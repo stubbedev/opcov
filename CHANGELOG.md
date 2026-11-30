@@ -16,6 +16,11 @@ as the release notes, and refuses to release a version that has no section here.
 - A repeated read of a property through a typed variable binds to the
   declared class instead of matching every class with a property of that
   name.
+- `new $class()` binds to the classes a function or method returns when
+  each of its return expressions is a `Foo::class` constant, a `match` or
+  ternary of them, or a local variable holding one, instead of matching
+  every changed constructor. An overridable method takes the union over its
+  overrides.
 
 ## [0.6.0] - 2026-11-28
 

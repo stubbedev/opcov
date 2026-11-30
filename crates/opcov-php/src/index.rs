@@ -559,7 +559,7 @@ impl Index {
             })
             .collect();
         let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
-        let inferred = inferred::infer_property_types(&mut metadata, &files);
+        let inferred = inferred::infer_types(&mut metadata, &files);
         populate_codebase(
             &mut metadata,
             &mut symbol_references,

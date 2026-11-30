@@ -1,7 +1,7 @@
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{Access, ClassLikeConstantSelector, Expression, Literal};
 
-const CLASS_CONSTANT: &[u8] = b"class";
+pub(crate) const CLASS_CONSTANT: &[u8] = b"class";
 
 pub(crate) fn string_literal(expression: &Expression<'_>) -> Option<String> {
     let Expression::Literal(Literal::String(string)) = expression else {

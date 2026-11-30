@@ -289,6 +289,60 @@ mod consumers {
     }
 
     #[test]
+    fn a_class_built_from_a_returned_class_constant_is_typed_by_the_return() {
+        let root = project_copy("consumers-returned-class");
+        let write = |path: &str, source: &str| {
+            std::fs::write(root.join(path), source).unwrap();
+        };
+        std::fs::create_dir_all(root.join("app/Made")).unwrap();
+        for class in ["Resolved", "Row"] {
+            write(
+                &format!("app/Made/{class}.php"),
+                &format!(
+                    "<?php\n\nnamespace App\\Made;\n\nclass {class}\n{{\n    public function __construct(public int $id)\n    {{\n    }}\n}}\n"
+                ),
+            );
+        }
+        write(
+            "app/Made/Factory.php",
+            "<?php\n\nnamespace App\\Made;\n\nclass Factory\n{\n    private static function pick(int $kind): string\n    {\n        return match ($kind) {\n            1 => Resolved::class,\n            default => throw new \\InvalidArgumentException(),\n        };\n    }\n\n    private function held(bool $flag)\n    {\n        $class = $flag ? Resolved::class : (Resolved::class);\n        return $class;\n    }\n\n    public function chosen(): string\n    {\n        return Resolved::class;\n    }\n\n    private function opaque(string $name): string\n    {\n        return $name;\n    }\n\n    public function make(int $kind): array\n    {\n        $picked = self::pick($kind);\n        $held = $this->held(true);\n        $chosen = $this->chosen();\n        $opaque = $this->opaque('x');\n        return [\n            new $picked(1),\n            new $held(1),\n            new $chosen(1),\n            new $opaque(1),\n        ];\n    }\n}\n",
+        );
+        write(
+            "app/Made/Child.php",
+            "<?php\n\nnamespace App\\Made;\n\nfinal class Child extends Factory\n{\n    public function chosen(): string\n    {\n        return Row::class;\n    }\n}\n",
+        );
+        let index = Index::build(&Project::open(&root).unwrap()).unwrap();
+        let request: Request = serde_json::from_str(
+            r#"{"targets": ["method App\\Made\\Resolved::__construct", "method App\\Made\\Row::__construct"], "within": ["app/Made/Factory.php"]}"#,
+        )
+        .unwrap();
+        let found: Vec<String> = index
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| {
+                return format!(
+                    "{}:{} {} {:?}",
+                    found.path, found.line, found.target, found.resolution
+                );
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "app/Made/Factory.php:38 method App\\Made\\Resolved::__construct Typed",
+                "app/Made/Factory.php:39 method App\\Made\\Resolved::__construct Typed",
+                "app/Made/Factory.php:40 method App\\Made\\Resolved::__construct Typed",
+                "app/Made/Factory.php:40 method App\\Made\\Row::__construct Typed",
+                "app/Made/Factory.php:41 method App\\Made\\Resolved::__construct ByName",
+                "app/Made/Factory.php:41 method App\\Made\\Row::__construct ByName",
+            ],
+            "a match, a ternary or a variable of ::class constants gives their classes; an overridable method adds its overrides' classes; \
+             a returned parameter leaves the class unknown"
+        );
+    }
+
+    #[test]
     fn a_receiver_typed_partly_as_any_object_matches_the_rest_by_name() {
         let root = project_copy("consumers-open-union");
         let write = |path: &str, source: &str| {

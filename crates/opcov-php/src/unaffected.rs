@@ -568,9 +568,30 @@ impl Diff<'_> {
         let retyped: Vec<String> = self
             .base
             .inferred
-            .union(&self.head.inferred)
+            .properties
+            .union(&self.head.inferred.properties)
             .filter(|key| return typed(self.base, key) != typed(self.head, key))
             .map(|(_, property)| return variable(property.as_bytes()))
+            .collect();
+        self.names.extend(retyped);
+    }
+
+    fn return_types(&mut self) {
+        fn returned<'i>(index: &'i Index, key: &(Word, Word)) -> Option<&'i TUnion> {
+            return index
+                .metadata
+                .function_likes
+                .get(key)
+                .and_then(|function| return function.return_type_metadata.as_ref())
+                .map(|metadata| return &metadata.type_union);
+        }
+        let retyped: Vec<String> = self
+            .base
+            .inferred
+            .returns
+            .union(&self.head.inferred.returns)
+            .filter(|key| return returned(self.base, key) != returned(self.head, key))
+            .map(|(_, function)| return short_name(&function.to_string()).to_ascii_lowercase())
             .collect();
         self.names.extend(retyped);
     }
@@ -756,6 +777,7 @@ fn unaffected(base: &Index, head: &Index, diff: &[&str]) -> Option<Vec<Option<us
     found.names.extend(suspects.absent.0.iter().cloned());
     found.constants();
     found.property_types();
+    found.return_types();
     found.traits();
     found.classes(&before, &after, &suspects)?;
     found.functions(&before, &after, &suspects);

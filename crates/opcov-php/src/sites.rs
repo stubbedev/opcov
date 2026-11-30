@@ -9,10 +9,9 @@ use mago_syntax::cst::{
 };
 use mago_syntax::walker::Walker;
 
-use crate::syntax::class_or_string;
+use crate::syntax::{CLASS_CONSTANT, class_or_string};
 use crate::types::Dispatch;
 
-const CLASS_CONSTANT: &[u8] = b"class";
 const THIS: &[u8] = b"$this";
 
 #[derive(Debug, Clone)]

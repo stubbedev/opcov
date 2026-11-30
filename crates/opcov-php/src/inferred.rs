@@ -2,26 +2,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::metadata::function_like::{FunctionLikeKind, FunctionLikeMetadata};
 use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::object::named::TNamedObject;
+use mago_codex::ttype::atomic::scalar::TScalar;
+use mago_codex::ttype::atomic::scalar::class_like_string::TClassLikeString;
 use mago_codex::ttype::union::TUnion;
 use mago_codex::visibility::Visibility;
 use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
 use mago_names::resolver::NameResolver;
+use mago_span::Span;
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment,
     AssignmentOperator, Call, Class, ClassLikeMemberSelector, Closure, ClosureUseClauseVariable,
     Enum, Expression, Foreach, ForeachTarget, Function, Global, Instantiation, Literal, Method,
-    Static, StaticItem, Trait, TryCatchClause, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator,
-    Unset, Variable,
+    Return, Static, StaticItem, Trait, TryCatchClause, UnaryPostfix, UnaryPrefix,
+    UnaryPrefixOperator, Unset, Variable,
 };
 use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word, word};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
+
+use crate::syntax::{CLASS_CONSTANT, class_constant};
 
 const THIS: &[u8] = b"$this";
 const CONSTRUCTOR: &str = "__construct";
@@ -107,12 +113,76 @@ enum Write {
 }
 
 #[derive(Debug, Default)]
+struct Origins {
+    classes: BTreeSet<String>,
+    variables: BTreeSet<String>,
+}
+
+impl Origins {
+    fn extend(&mut self, other: Self) {
+        self.classes.extend(other.classes);
+        self.variables.extend(other.variables);
+    }
+}
+
+type FunctionKey = (String, String);
+
+#[derive(Debug)]
+struct Body {
+    key: FunctionKey,
+    returns: Vec<Option<Origins>>,
+    writes: BTreeMap<String, Vec<Option<Origins>>>,
+}
+
+impl Body {
+    fn new(scope: &str, name: &[u8]) -> Self {
+        return Self {
+            key: (scope.to_owned(), text(name).to_ascii_lowercase()),
+            returns: Vec::new(),
+            writes: BTreeMap::new(),
+        };
+    }
+
+    fn write(&mut self, variable: &str, origins: Option<Origins>) {
+        self.writes
+            .entry(variable.to_owned())
+            .or_default()
+            .push(origins);
+    }
+
+    fn returned_classes(&self, parameters: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+        if self.writes.contains_key(EVERY_VARIABLE) {
+            return None;
+        }
+        let mut classes = BTreeSet::new();
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut pending: Vec<&Option<Origins>> = self.returns.iter().collect();
+        while let Some(origins) = pending.pop() {
+            let origins = origins.as_ref()?;
+            classes.extend(origins.classes.iter().cloned());
+            for variable in &origins.variables {
+                if !seen.insert(variable.as_str()) {
+                    continue;
+                }
+                if parameters.contains(&variable.to_ascii_lowercase()) {
+                    return None;
+                }
+                pending.extend(self.writes.get(variable)?);
+            }
+        }
+        return (!classes.is_empty()).then_some(classes);
+    }
+}
+
+#[derive(Debug, Default)]
 struct Collected {
     writes: Vec<(String, String, Write)>,
     dynamic: BTreeSet<String>,
     written: BTreeSet<(String, String, String)>,
     scopes: Vec<Option<String>>,
     frames: Vec<Option<String>>,
+    bodies: Vec<Option<Body>>,
+    functions: Vec<Body>,
 }
 
 impl Collected {
@@ -128,11 +198,47 @@ impl Collected {
         return self.frames.last().and_then(Option::as_ref);
     }
 
-    fn written(&mut self, variable: &str) {
+    fn written_in_method(&mut self, variable: &str) {
         let (Some(scope), Some(method)) = (self.scope().cloned(), self.method()) else {
             return;
         };
         self.written.insert((scope, method, variable.to_owned()));
+    }
+
+    fn written(&mut self, variable: &str, origins: Option<Origins>) {
+        if let Some(body) = self.bodies.last_mut().and_then(Option::as_mut) {
+            body.write(variable, origins);
+        }
+        self.written_in_method(variable);
+    }
+
+    fn captured(&mut self, variable: &str) {
+        let enclosing = self
+            .bodies
+            .len()
+            .checked_sub(2)
+            .and_then(|position| return self.bodies.get_mut(position))
+            .and_then(Option::as_mut);
+        if let Some(body) = enclosing {
+            body.write(variable, None);
+        }
+        self.written_in_method(variable);
+    }
+
+    fn returned(&mut self, origins: Option<Origins>) {
+        if let Some(body) = self.bodies.last_mut().and_then(Option::as_mut) {
+            body.returns.push(origins);
+        }
+    }
+
+    fn enter_body(&mut self, body: Option<Body>) {
+        self.bodies.push(body);
+    }
+
+    fn leave_body(&mut self) {
+        if let Some(Some(body)) = self.bodies.pop() {
+            self.functions.push(body);
+        }
     }
 
     fn property(&mut self, property: &str, write: Write) {
@@ -197,9 +303,9 @@ impl Reader<'_, '_> {
         }
         match expression {
             Expression::Variable(Variable::Direct(variable)) => {
-                collected.written(&variable_name(variable.name));
+                collected.written(&variable_name(variable.name), None);
             }
-            Expression::Variable(_) => collected.written(EVERY_VARIABLE),
+            Expression::Variable(_) => collected.written(EVERY_VARIABLE, None),
             Expression::ArrayAccess(access) => self.mark(access.array, collected),
             Expression::ArrayAppend(append) => self.mark(append.array, collected),
             Expression::Array(array) => self.elements(array.elements.iter(), collected),
@@ -268,6 +374,47 @@ impl Reader<'_, '_> {
         }
     }
 
+    fn origins(&self, expression: &Expression<'_>) -> Option<Origins> {
+        if let Some(class) = class_constant(self.names, expression) {
+            return Some(Origins {
+                classes: BTreeSet::from([class]),
+                variables: BTreeSet::new(),
+            });
+        }
+        return match expression {
+            Expression::Parenthesized(inner) => self.origins(inner.expression),
+            Expression::Throw(_) => Some(Origins::default()),
+            Expression::Variable(Variable::Direct(variable)) if variable.name != THIS => {
+                Some(Origins {
+                    classes: BTreeSet::new(),
+                    variables: BTreeSet::from([variable_name(variable.name)]),
+                })
+            }
+            Expression::Match(selection) => {
+                self.all(selection.arms.iter().map(|arm| return arm.expression()))
+            }
+            Expression::Conditional(conditional) => self.all(
+                [
+                    conditional.then.unwrap_or(conditional.condition),
+                    conditional.r#else,
+                ]
+                .into_iter(),
+            ),
+            _ => None,
+        };
+    }
+
+    fn all<'e, 'x: 'e>(
+        &self,
+        expressions: impl Iterator<Item = &'e Expression<'x>>,
+    ) -> Option<Origins> {
+        let mut origins = Origins::default();
+        for expression in expressions {
+            origins.extend(self.origins(expression)?);
+        }
+        return Some(origins);
+    }
+
     fn method_parameters(
         &self,
         method: &ClassLikeMemberSelector<'_>,
@@ -326,6 +473,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
     }
 
     fn walk_in_method(&self, method: &'ast Method<'arena>, collected: &mut Collected) {
+        let body = collected
+            .scope()
+            .map(|scope| return Body::new(scope, method.name.value));
+        collected.enter_body(body);
         collected
             .frames
             .push(Some(text(method.name.value).to_ascii_lowercase()));
@@ -333,25 +484,31 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
 
     fn walk_out_method(&self, _: &'ast Method<'arena>, collected: &mut Collected) {
         collected.frames.pop();
+        collected.leave_body();
     }
 
     fn walk_in_closure(&self, _: &'ast Closure<'arena>, collected: &mut Collected) {
+        collected.enter_body(None);
         collected.frames.push(None);
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, collected: &mut Collected) {
         collected.frames.pop();
+        collected.leave_body();
     }
 
     fn walk_in_arrow_function(&self, _: &'ast ArrowFunction<'arena>, collected: &mut Collected) {
+        collected.enter_body(None);
         collected.frames.push(None);
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, collected: &mut Collected) {
         collected.frames.pop();
+        collected.leave_body();
     }
 
-    fn walk_in_function(&self, _: &'ast Function<'arena>, collected: &mut Collected) {
+    fn walk_in_function(&self, function: &'ast Function<'arena>, collected: &mut Collected) {
+        collected.enter_body(Some(Body::new("", self.names.get(&function.name))));
         collected.scopes.push(None);
         collected.frames.push(None);
     }
@@ -359,6 +516,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
     fn walk_out_function(&self, _: &'ast Function<'arena>, collected: &mut Collected) {
         collected.scopes.pop();
         collected.frames.pop();
+        collected.leave_body();
+    }
+
+    fn walk_in_return(&self, statement: &'ast Return<'arena>, collected: &mut Collected) {
+        let origins = statement.value.and_then(|value| return self.origins(value));
+        collected.returned(origins);
     }
 
     fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, collected: &mut Collected) {
@@ -372,7 +535,16 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
                 collected.property(&property, write);
             }
             Some(Target::Dynamic) => collected.dynamic(),
-            None => self.mark(assignment.lhs, collected),
+            None => match (&assignment.operator, assignment.lhs) {
+                (
+                    AssignmentOperator::Assign(_),
+                    Expression::Variable(Variable::Direct(variable)),
+                ) => collected.written(
+                    &variable_name(variable.name),
+                    self.origins(assignment.rhs),
+                ),
+                _ => self.mark(assignment.lhs, collected),
+            },
         }
     }
 
@@ -407,15 +579,17 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
         collected: &mut Collected,
     ) {
         if let Some(variable) = &clause.variable {
-            collected.written(&variable_name(variable.name));
+            collected.written(&variable_name(variable.name), None);
         }
     }
 
     fn walk_in_global(&self, global: &'ast Global<'arena>, collected: &mut Collected) {
         for variable in &global.variables {
             match variable {
-                Variable::Direct(direct) => collected.written(&variable_name(direct.name)),
-                _ => collected.written(EVERY_VARIABLE),
+                Variable::Direct(direct) => {
+                    collected.written(&variable_name(direct.name), None);
+                }
+                _ => collected.written(EVERY_VARIABLE, None),
             }
         }
     }
@@ -426,7 +600,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
                 StaticItem::Abstract(item) => &item.variable,
                 StaticItem::Concrete(item) => &item.variable,
             };
-            collected.written(&variable_name(variable.name));
+            collected.written(&variable_name(variable.name), None);
         }
     }
 
@@ -436,7 +610,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
         collected: &mut Collected,
     ) {
         if variable.ampersand.is_some() {
-            collected.written(&variable_name(variable.variable.name));
+            collected.captured(&variable_name(variable.variable.name));
         }
     }
 
@@ -559,8 +733,10 @@ fn traits_of(metadata: &CodebaseMetadata, class: Word, into: &mut BTreeSet<Word>
     }
 }
 
-fn children(metadata: &CodebaseMetadata) -> BTreeMap<Word, Vec<Word>> {
-    let mut children: BTreeMap<Word, Vec<Word>> = BTreeMap::new();
+type Children = BTreeMap<Word, Vec<Word>>;
+
+fn children(metadata: &CodebaseMetadata) -> Children {
+    let mut children: Children = BTreeMap::new();
     #[expect(
         clippy::iter_over_hash_type,
         reason = "the children only feed a set of scopes, which no order changes"
@@ -576,26 +752,187 @@ fn children(metadata: &CodebaseMetadata) -> BTreeMap<Word, Vec<Word>> {
     return children;
 }
 
-fn scopes(
-    metadata: &CodebaseMetadata,
-    children: &BTreeMap<Word, Vec<Word>>,
-    candidate: &Candidate,
-) -> BTreeSet<Word> {
-    let mut classes = vec![candidate.class];
-    if candidate.protected {
-        let mut pending = vec![candidate.class];
-        while let Some(class) = pending.pop() {
-            for child in children.get(&class).into_iter().flatten() {
-                classes.push(*child);
-                pending.push(*child);
-            }
+fn descendants(children: &Children, class: Word) -> Vec<Word> {
+    let mut found = Vec::new();
+    let mut pending = vec![class];
+    while let Some(parent) = pending.pop() {
+        for child in children.get(&parent).into_iter().flatten() {
+            found.push(*child);
+            pending.push(*child);
         }
     }
+    return found;
+}
+
+fn with_traits(metadata: &CodebaseMetadata, classes: Vec<Word>) -> BTreeSet<Word> {
     let mut scopes: BTreeSet<Word> = classes.iter().copied().collect();
     for class in classes {
         traits_of(metadata, class, &mut scopes);
     }
     return scopes;
+}
+
+fn scopes(metadata: &CodebaseMetadata, children: &Children, candidate: &Candidate) -> BTreeSet<Word> {
+    let mut classes = vec![candidate.class];
+    if candidate.protected {
+        classes.extend(descendants(children, candidate.class));
+    }
+    return with_traits(metadata, classes);
+}
+
+type FunctionId = (Word, Word);
+
+struct Returning {
+    function: FunctionId,
+    overrides: BTreeSet<FunctionId>,
+}
+
+fn untyped_return(function: &FunctionLikeMetadata) -> bool {
+    return matches!(
+        function.kind,
+        FunctionLikeKind::Function | FunctionLikeKind::Method
+    )
+        && function
+            .return_type_metadata
+            .as_ref()
+            .is_none_or(|declared| {
+                return declared
+                    .type_union
+                    .get_single_string()
+                    .is_some_and(|string| return string.literal.is_none());
+            });
+}
+
+fn readable_body(function: &FunctionLikeMetadata) -> bool {
+    return !function.flags.has_yield()
+        && !function
+            .method_metadata
+            .as_ref()
+            .is_some_and(|method| return method.is_abstract);
+}
+
+fn names_a_class(function: &FunctionLikeMetadata, file: &File) -> bool {
+    let (Ok(start), Ok(end)) = (
+        usize::try_from(function.span.start.offset),
+        usize::try_from(function.span.end.offset),
+    ) else {
+        return false;
+    };
+    return file.contents.get(start..end).is_some_and(|code| {
+        return code
+            .windows(CLASS_CONSTANT.len())
+            .any(|window| return window.eq_ignore_ascii_case(CLASS_CONSTANT));
+    });
+}
+
+fn overrides(
+    metadata: &CodebaseMetadata,
+    children: &Children,
+    id: FunctionId,
+    function: &FunctionLikeMetadata,
+) -> Option<BTreeSet<FunctionId>> {
+    let (class, name) = id;
+    let Some(method) = &function.method_metadata else {
+        return Some(BTreeSet::from([id]));
+    };
+    let owner = metadata.class_likes.get(&class)?;
+    if method.is_final
+        || method.visibility.is_private()
+        || owner.flags.is_final()
+        || owner.kind.is_enum()
+    {
+        return Some(BTreeSet::from([id]));
+    }
+    if !owner.kind.is_class() {
+        return None;
+    }
+    let mut overrides: BTreeSet<FunctionId> =
+        with_traits(metadata, descendants(children, class))
+            .into_iter()
+            .filter(|scope| {
+                return metadata
+                    .class_likes
+                    .get(scope)
+                    .is_some_and(|declaring| return declaring.methods.contains(&name));
+            })
+            .map(|scope| return (scope, name))
+            .collect();
+    overrides.insert(id);
+    return Some(overrides);
+}
+
+fn returning(
+    metadata: &CodebaseMetadata,
+    children: &Children,
+    by_id: &BTreeMap<FileId, &File>,
+) -> Vec<(Returning, BTreeSet<FileId>)> {
+    let mut found = Vec::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "the candidates are sorted before they are returned"
+    )]
+    for (id, function) in &metadata.function_likes {
+        if !untyped_return(function) {
+            continue;
+        }
+        let Some(overrides) = overrides(metadata, children, *id, function) else {
+            continue;
+        };
+        let files: Option<BTreeSet<FileId>> = overrides
+            .iter()
+            .map(|key| {
+                let declared = metadata.function_likes.get(key)?;
+                let file = by_id.get(&declared.span.file_id)?;
+                return (readable_body(declared) && names_a_class(declared, file))
+                    .then_some(declared.span.file_id);
+            })
+            .collect();
+        let Some(files) = files else {
+            continue;
+        };
+        found.push((
+            Returning {
+                function: *id,
+                overrides,
+            },
+            files,
+        ));
+    }
+    found.sort_by(|left, right| return left.0.function.cmp(&right.0.function));
+    return found;
+}
+
+fn returned_type(
+    metadata: &CodebaseMetadata,
+    bodies: &BTreeMap<FunctionKey, Vec<Body>>,
+    returning: &Returning,
+) -> Option<TUnion> {
+    let mut classes = BTreeSet::new();
+    for (class, name) in &returning.overrides {
+        let function = metadata.function_likes.get(&(*class, *name))?;
+        let parameters: BTreeSet<String> = function
+            .parameters
+            .iter()
+            .map(|parameter| {
+                return variable_name(parameter.name.0.as_bytes()).to_ascii_lowercase();
+            })
+            .collect();
+        for body in bodies.get(&(class.to_string(), name.to_string()))? {
+            classes.extend(body.returned_classes(&parameters)?);
+        }
+    }
+    let atomics: Option<Vec<TAtomic>> = classes
+        .iter()
+        .map(|class| {
+            let found = metadata
+                .class_likes
+                .get(&ascii_lowercase_word(class.as_bytes()))?;
+            return Some(TAtomic::Scalar(TScalar::ClassLikeString(
+                TClassLikeString::literal(found.original_name),
+            )));
+        })
+        .collect();
+    return Some(TUnion::from_vec(atomics?));
 }
 
 fn read(file: &File, by_reference: &ByReference) -> Collected {
@@ -706,20 +1043,25 @@ fn inferred_type(
     return seen.then(|| return TUnion::from_vec(atomics));
 }
 
-pub(crate) type Inferred = BTreeSet<(Word, Word)>;
+#[derive(Debug, Default)]
+pub(crate) struct Inferred {
+    pub(crate) properties: BTreeSet<(Word, Word)>,
+    pub(crate) returns: BTreeSet<FunctionId>,
+}
 
-pub(crate) fn infer_property_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> Inferred {
-    let candidates = candidates(metadata);
-    if candidates.is_empty() {
-        return Inferred::new();
-    }
+fn inferred_metadata(typed: TUnion, span: Span) -> TypeMetadata {
+    let mut declared = TypeMetadata::new(typed, span);
+    declared.inferred = true;
+    return declared;
+}
+
+pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> Inferred {
     let by_id: BTreeMap<FileId, &File> = files
         .iter()
         .map(|file| return (file.file_id(), *file))
         .collect();
     let children = children(metadata);
-    let by_reference = ByReference::of(metadata);
-    let planned: Vec<(Candidate, BTreeSet<Word>, BTreeSet<FileId>)> = candidates
+    let planned: Vec<(Candidate, BTreeSet<Word>, BTreeSet<FileId>)> = candidates(metadata)
         .into_iter()
         .filter_map(|candidate| {
             let scopes = scopes(metadata, &children, &candidate);
@@ -734,15 +1076,23 @@ pub(crate) fn infer_property_types(metadata: &mut CodebaseMetadata, files: &[&Fi
             return Some((candidate, scopes, files));
         })
         .collect();
+    let returning = returning(metadata, &children, &by_id);
     let needed: BTreeSet<FileId> = planned
         .iter()
-        .flat_map(|(_, _, files)| return files.iter().copied())
+        .map(|(_, _, files)| return files)
+        .chain(returning.iter().map(|(_, files)| return files))
+        .flat_map(|files| return files.iter().copied())
         .collect();
+    if needed.is_empty() {
+        return Inferred::default();
+    }
+    let by_reference = ByReference::of(metadata);
     let mut writes = Writes {
         by_property: BTreeMap::new(),
         dynamic: BTreeSet::new(),
         written: BTreeSet::new(),
     };
+    let mut bodies: BTreeMap<FunctionKey, Vec<Body>> = BTreeMap::new();
     let read_files: Vec<&File> = needed
         .iter()
         .filter_map(|id| return by_id.get(id).copied())
@@ -761,8 +1111,11 @@ pub(crate) fn infer_property_types(metadata: &mut CodebaseMetadata, files: &[&Fi
         }
         writes.dynamic.extend(collected.dynamic);
         writes.written.extend(collected.written);
+        for body in collected.functions {
+            bodies.entry(body.key.clone()).or_default().push(body);
+        }
     }
-    let inferred: Vec<(Word, Word, TUnion)> = planned
+    let properties: Vec<(Word, Word, TUnion)> = planned
         .iter()
         .filter_map(|(candidate, scopes, _)| {
             let property = variable_name(candidate.property.as_bytes());
@@ -770,19 +1123,31 @@ pub(crate) fn infer_property_types(metadata: &mut CodebaseMetadata, files: &[&Fi
             return Some((candidate.class, candidate.property, typed));
         })
         .collect();
-    let mut typed_properties = Inferred::new();
-    for (class, property, typed) in inferred {
+    let returns: Vec<(FunctionId, TUnion)> = returning
+        .iter()
+        .filter_map(|(returning, _)| {
+            let typed = returned_type(metadata, &bodies, returning)?;
+            return Some((returning.function, typed));
+        })
+        .collect();
+    let mut inferred = Inferred::default();
+    for (class, property, typed) in properties {
         let Some(class_like) = metadata.class_likes.get_mut(&class) else {
             continue;
         };
-        typed_properties.insert((class, property));
+        inferred.properties.insert((class, property));
         let span = class_like.span;
         let Some(metadata) = class_like.properties.get_mut(&property) else {
             continue;
         };
-        let mut declared = TypeMetadata::new(typed, metadata.span.unwrap_or(span));
-        declared.inferred = true;
-        metadata.type_metadata = Some(declared);
+        metadata.type_metadata = Some(inferred_metadata(typed, metadata.span.unwrap_or(span)));
     }
-    return typed_properties;
+    for (id, typed) in returns {
+        let Some(function) = metadata.function_likes.get_mut(&id) else {
+            continue;
+        };
+        function.return_type_metadata = Some(inferred_metadata(typed, function.span));
+        inferred.returns.insert(id);
+    }
+    return inferred;
 }
