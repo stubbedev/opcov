@@ -145,7 +145,10 @@ pub struct Tree {
 
 impl Tree {
     pub fn typed(&self) -> impl Iterator<Item = &Consumer> {
-        return self.consumers.iter().filter(|consumer| return consumer.is_typed());
+        return self
+            .consumers
+            .iter()
+            .filter(|consumer| return consumer.is_typed());
     }
 
     #[must_use]
@@ -275,8 +278,7 @@ impl Index {
             .chain(extra.iter().cloned())
             .collect();
         let mut members: BTreeMap<String, Vec<Member>> = BTreeMap::new();
-        let mut consumers: BTreeMap<(String, String), (Consumer, Option<Member>)> =
-            BTreeMap::new();
+        let mut consumers: BTreeMap<(String, String), (Consumer, Option<Member>)> = BTreeMap::new();
         let mut untyped: BTreeSet<Untyped> = BTreeSet::new();
         for level in 1..=depth {
             if frontier.is_empty() {
@@ -304,28 +306,29 @@ impl Index {
                 }) {
                     continue;
                 }
-                let (consumer, _) = consumers
-                    .entry((found.path.clone(), key))
-                    .or_insert_with(|| {
-                        return (
-                            Consumer {
-                                depth: level,
-                                path: found.path.clone(),
-                                first: owner
-                                    .as_ref()
-                                    .map_or(found.line, |member| return member.first),
-                                last: owner
-                                    .as_ref()
-                                    .map_or(found.line, |member| return member.last),
-                                member: owner
-                                    .as_ref()
-                                    .map(|member| return member.target.to_string()),
-                                uses: BTreeSet::new(),
-                                resolution: Resolution::ByName,
-                            },
-                            owner.filter(|member| return member.is_callable()),
-                        );
-                    });
+                let (consumer, _) =
+                    consumers
+                        .entry((found.path.clone(), key))
+                        .or_insert_with(|| {
+                            return (
+                                Consumer {
+                                    depth: level,
+                                    path: found.path.clone(),
+                                    first: owner
+                                        .as_ref()
+                                        .map_or(found.line, |member| return member.first),
+                                    last: owner
+                                        .as_ref()
+                                        .map_or(found.line, |member| return member.last),
+                                    member: owner
+                                        .as_ref()
+                                        .map(|member| return member.target.to_string()),
+                                    uses: BTreeSet::new(),
+                                    resolution: Resolution::ByName,
+                                },
+                                owner.filter(|member| return member.is_callable()),
+                            );
+                        });
                 consumer.uses.insert(found.target.clone());
                 consumer.resolution = consumer.resolution.min(found.resolution);
             }

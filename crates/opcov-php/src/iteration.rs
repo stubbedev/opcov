@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use mago_analyzer::artifacts::AnalysisArtifacts;
+use mago_analyzer::settings::Settings;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::union::TUnion;
-use mago_analyzer::artifacts::AnalysisArtifacts;
-use mago_analyzer::settings::Settings;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     ArrowFunction, Assignment, BinaryOperator, Closure, Expression, For, Foreach, Function, Method,
@@ -45,9 +45,7 @@ impl Comparison {
             BinaryOperator::GreaterThan(_) => Some(Self::Greater),
             BinaryOperator::GreaterThanOrEqual(_) => Some(Self::AtLeast),
             BinaryOperator::Equal(_) => Some(Self::Equal),
-            BinaryOperator::NotEqual(_) | BinaryOperator::AngledNotEqual(_) => {
-                Some(Self::NotEqual)
-            }
+            BinaryOperator::NotEqual(_) | BinaryOperator::AngledNotEqual(_) => Some(Self::NotEqual),
             BinaryOperator::Identical(_) => Some(Self::Identical),
             BinaryOperator::NotIdentical(_) => Some(Self::NotIdentical),
             _ => None,
@@ -302,11 +300,7 @@ fn is_reference(expression: &Expression<'_>) -> bool {
     };
 }
 
-fn initial(
-    initializations: &[&Expression<'_>],
-    name: &[u8],
-    settings: &Settings,
-) -> Option<Span> {
+fn initial(initializations: &[&Expression<'_>], name: &[u8], settings: &Settings) -> Option<Span> {
     for initialization in initializations.iter().rev() {
         let Expression::Assignment(assignment) = bare(initialization) else {
             return None;

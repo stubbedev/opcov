@@ -899,8 +899,10 @@ const SWEEP: &str = r#""App\\Sweeper::sweep":{"span":null,"outcomes":[{"id":"o1"
 
 #[test]
 fn a_for_loop_whose_first_check_holds_on_constant_bounds_is_listed() {
-    let (directory, report) =
-        sources_project("gate_constant_bounds", &[("app/Sweeper.php", SWEEPER, SWEEP)]);
+    let (directory, report) = sources_project(
+        "gate_constant_bounds",
+        &[("app/Sweeper.php", SWEEPER, SWEEP)],
+    );
     composer(&directory);
     let output = gate(
         &directory,

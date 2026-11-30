@@ -1062,7 +1062,8 @@ mod tree {
     }
 
     #[test]
-    fn a_property_read_on_an_unknown_receiver_is_a_consumer_by_name_whose_callers_are_not_searched() {
+    fn a_property_read_on_an_unknown_receiver_is_a_consumer_by_name_whose_callers_are_not_searched()
+    {
         let index = written(
             "tree-by-name-read",
             "app/Labels",

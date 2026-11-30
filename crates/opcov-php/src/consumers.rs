@@ -120,7 +120,7 @@ impl Index {
         }
         .walk_program(program, &mut sites);
         let lines = Lines::of(source);
-        let mut sited = Sited::default();
+        let mut collected = Sited::default();
         let mut slots: BTreeMap<String, Option<usize>> = BTreeMap::new();
         let mut scopes: BTreeMap<String, usize> = BTreeMap::new();
         for located in &sites.found {
@@ -128,8 +128,8 @@ impl Index {
             let class = located.class.as_deref();
             let scope = class.map(|class| {
                 return *scopes.entry(class.to_owned()).or_insert_with(|| {
-                    sited.scopes.push(class.to_owned());
-                    return sited.scopes.len().saturating_sub(1);
+                    collected.scopes.push(class.to_owned());
+                    return collected.scopes.len().saturating_sub(1);
                 });
             });
             let used = class.filter(|_| return located.in_trait);
@@ -139,8 +139,8 @@ impl Index {
                     if users.is_empty() {
                         return None;
                     }
-                    sited.copies.push(users);
-                    return Some(sited.copies.len().saturating_sub(1));
+                    collected.copies.push(users);
+                    return Some(collected.copies.len().saturating_sub(1));
                 });
             });
             let this = if slot.is_some() {
@@ -154,7 +154,7 @@ impl Index {
                 this,
             };
             if let Some(reference) = context.resolve(&located.site) {
-                sited.resolved.push(Resolved {
+                collected.resolved.push(Resolved {
                     line,
                     scope,
                     copies: slot,
@@ -162,7 +162,7 @@ impl Index {
                 });
             }
         }
-        return sited;
+        return collected;
     }
 
     fn analyse(&self, file: &File) -> FileFacts {
@@ -274,14 +274,17 @@ impl Index {
                         );
                     return copies.into_iter().flat_map(move |(using, reference)| {
                         let scope = using.or_else(|| return facts.scope_of(entry));
-                        return matcher.matches(&reference, scope).into_iter().map(move |found| {
-                            return Use {
-                                target: matcher.attributed(found.target, using),
-                                path: source.path.clone(),
-                                line: entry.line,
-                                resolution: found.resolution,
-                            };
-                        });
+                        return matcher
+                            .matches(&reference, scope)
+                            .into_iter()
+                            .map(move |found| {
+                                return Use {
+                                    target: matcher.attributed(found.target, using),
+                                    path: source.path.clone(),
+                                    line: entry.line,
+                                    resolution: found.resolution,
+                                };
+                            });
                     });
                 });
             })
