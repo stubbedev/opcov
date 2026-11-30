@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
+use crate::analysis::Context;
 use crate::cache::{
     CacheError, Digest, Key, ScanCache, Stamp, decode_scanned, digest, encode_scanned,
 };
@@ -28,12 +29,13 @@ use crate::facts::FileFacts;
 use crate::hierarchy::{TraitUsers, trait_users};
 use crate::inferred::{self, Inferred};
 use crate::laravel;
-use crate::laravel::Hooks;
+use crate::laravel::{Hooks, ListenerSources, Listeners};
 use crate::project::Project;
 use crate::references::{Reach, referenced_classes};
 use crate::trait_scope::TraitScope;
 
 const PRELUDE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.bin"));
+pub(crate) const BOOTSTRAP: &str = "bootstrap/app.php";
 
 #[derive(Debug)]
 pub enum IndexError {
@@ -91,6 +93,8 @@ pub struct Index {
     pub(crate) sources: Vec<Source>,
     pub(crate) forwards: laravel::Forwards,
     pub(crate) hooks: Hooks,
+    pub(crate) listeners: Listeners,
+    pub(crate) bootstrap: Option<File>,
     pub(crate) symbol_references: SymbolReferences,
     pub(crate) trait_users: TraitUsers,
     pub(crate) inferred: Inferred,
@@ -420,6 +424,7 @@ fn scan_reachable(
     project: &Project,
     settings: &Settings,
     caching: Option<&Caching>,
+    bootstrap: Option<&File>,
 ) -> Result<Vec<Part>, IndexError> {
     let root = project.root();
     let sources: Vec<File> = project
@@ -455,6 +460,13 @@ fn scan_reachable(
             scope.spawn(|scope| walk.visit(scope, Visit::Path(path)));
         }
         scope.spawn(|scope| walk.visit(scope, Visit::Loaded(laravel::aliases_stub(root))));
+        if let Some(bootstrap) = bootstrap {
+            let copy = File::ephemeral(
+                Cow::Owned(bootstrap.name.to_vec()),
+                Cow::Owned(bootstrap.contents.to_vec()),
+            );
+            scope.spawn(|scope| walk.visit(scope, Visit::Loaded(copy)));
+        }
     });
     if let Some(failure) = failures
         .into_inner()
@@ -479,6 +491,37 @@ pub(crate) fn merged_hooks(sources: &[Source]) -> Hooks {
     return hooks;
 }
 
+fn bootstrap(project: &Project) -> Result<Option<File>, IndexError> {
+    return match load(project, &project.root().join(BOOTSTRAP)) {
+        Ok(file) => Ok(Some(file)),
+        Err(IndexError::Read { error, .. }) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    };
+}
+
+pub(crate) fn collect_listeners(
+    context: &Context<'_>,
+    sources: &[Source],
+    bootstrap: Option<&File>,
+) -> Listeners {
+    let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
+    let marked: Vec<&File> = sources
+        .iter()
+        .filter(|source| return source.record.hooks.registers_listeners())
+        .map(|source| return &source.file)
+        .collect();
+    return Listeners::collect(
+        context,
+        &ListenerSources {
+            files: &files,
+            marked: &marked,
+            bootstrap,
+        },
+    );
+}
+
 fn lock_digest(project: &Project) -> Result<Option<Digest>, IndexError> {
     let path = project.lock_file();
     return match std::fs::read(&path) {
@@ -491,8 +534,9 @@ fn lock_digest(project: &Project) -> Result<Option<Digest>, IndexError> {
 impl Index {
     pub fn build(project: &Project) -> Result<Self, IndexError> {
         let settings = Settings::default();
-        let parts = scan_reachable(project, &settings, None)?;
-        return Self::assemble(project, settings, parts);
+        let bootstrap = bootstrap(project)?;
+        let parts = scan_reachable(project, &settings, None, bootstrap.as_ref())?;
+        return Self::assemble(project, settings, parts, bootstrap);
     }
 
     pub fn build_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
@@ -501,7 +545,8 @@ impl Index {
         let mut cache = previous.emptied(lock);
         let (previous_entries, previous_vendor) = (previous.entries.len(), previous.vendor);
         let caching = Caching::new(previous, lock);
-        let mut parts = scan_reachable(project, &settings, Some(&caching))?;
+        let bootstrap = bootstrap(project)?;
+        let mut parts = scan_reachable(project, &settings, Some(&caching), bootstrap.as_ref())?;
         let mut parsed = 0_usize;
         for part in &mut parts {
             if part.fresh == Fresh::Parsed {
@@ -511,7 +556,7 @@ impl Index {
                 cache.entries.insert(key, bytes);
             }
         }
-        let index = Self::assemble(project, settings, parts)?;
+        let index = Self::assemble(project, settings, parts, bootstrap)?;
         let changed = parsed > 0
             || cache.entries.len() != previous_entries
             || cache.vendor != previous_vendor;
@@ -527,6 +572,7 @@ impl Index {
         project: &Project,
         settings: Settings,
         parts: Vec<Part>,
+        bootstrap: Option<File>,
     ) -> Result<Self, IndexError> {
         let root = project.root().to_path_buf();
         let scanned = parts.len();
@@ -574,6 +620,15 @@ impl Index {
         let trait_users = trait_users(&metadata);
         registry.register_expression_hook(TraitScope::new(trait_users.clone()));
         let hooks = merged_hooks(&sources);
+        let listeners = collect_listeners(
+            &Context {
+                metadata: &metadata,
+                registry: &registry,
+                settings: &settings,
+            },
+            &sources,
+            bootstrap.as_ref(),
+        );
         let positions = sources
             .iter()
             .enumerate()
@@ -592,6 +647,8 @@ impl Index {
             sources,
             forwards,
             hooks,
+            listeners,
+            bootstrap,
             symbol_references,
             trait_users,
             inferred,

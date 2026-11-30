@@ -98,6 +98,13 @@ fn coverage(coverage: Option<&NodeCoverage>) -> (String, String) {
     };
 }
 
+fn possibly(resolution: Resolution, kind: &str) -> String {
+    return match resolution {
+        Resolution::Typed => kind.to_owned(),
+        Resolution::ByName => format!("possible {kind}"),
+    };
+}
+
 fn entry(entry: &EntryPoint) -> String {
     return match entry {
         EntryPoint::Route(route) => {
@@ -105,11 +112,20 @@ fn entry(entry: &EntryPoint) -> String {
         }
         EntryPoint::Command { name } => format!("command {}", code(name)),
         EntryPoint::Job => "queued job".to_owned(),
-        EntryPoint::Listener { events } => format!(
-            "listener of {}",
-            events.iter().map(code).collect::<Vec<_>>().join(", ")
-        ),
-        EntryPoint::ModelHook { model, .. } => format!("model hook of {}", code(model)),
+        EntryPoint::Listener { events, resolution } => {
+            let mut named: Vec<String> = events.iter().map(code).collect();
+            if named.is_empty() {
+                named.push("events opcov cannot resolve".to_owned());
+            }
+            format!(
+                "{} of {}",
+                possibly(*resolution, "listener"),
+                named.join(", ")
+            )
+        }
+        EntryPoint::ModelHook {
+            model, resolution, ..
+        } => format!("{} of {}", possibly(*resolution, "model hook"), code(model)),
         EntryPoint::PhpunitTest { classes } => format!(
             "PHPUnit test in {}",
             classes.iter().map(code).collect::<Vec<_>>().join(", ")

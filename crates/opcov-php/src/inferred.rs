@@ -33,20 +33,20 @@ const CONSTRUCTOR: &str = "__construct";
 const EVERY_VARIABLE: &str = "*";
 
 #[derive(Debug, Default)]
-struct ByReference {
+pub(crate) struct ByReference {
     methods: BTreeMap<String, Vec<Parameter>>,
     functions: BTreeMap<String, Vec<Parameter>>,
 }
 
 #[derive(Debug, Clone)]
-struct Parameter {
+pub(crate) struct Parameter {
     position: usize,
     name: String,
     variadic: bool,
 }
 
 impl ByReference {
-    fn of(metadata: &CodebaseMetadata) -> Self {
+    pub(crate) fn of(metadata: &CodebaseMetadata) -> Self {
         let mut found = Self::default();
         #[expect(
             clippy::iter_over_hash_type,
@@ -83,7 +83,34 @@ impl ByReference {
         return found;
     }
 
-    fn writes(parameters: Option<&Vec<Parameter>>, position: usize, named: Option<&str>) -> bool {
+    pub(crate) fn function(&self, resolved: &str, local: &str) -> Option<&Vec<Parameter>> {
+        return self
+            .functions
+            .get(&resolved.to_ascii_lowercase())
+            .or_else(|| return self.functions.get(&local.to_ascii_lowercase()));
+    }
+
+    pub(crate) fn method(&self, name: &str) -> Option<&Vec<Parameter>> {
+        return self.methods.get(&name.to_ascii_lowercase());
+    }
+
+    pub(crate) fn selected(
+        &self,
+        method: &ClassLikeMemberSelector<'_>,
+    ) -> (Option<&Vec<Parameter>>, bool) {
+        return match method {
+            ClassLikeMemberSelector::Identifier(identifier) => {
+                (self.method(&text(identifier.value)), false)
+            }
+            _ => (None, true),
+        };
+    }
+
+    pub(crate) fn writes(
+        parameters: Option<&Vec<Parameter>>,
+        position: usize,
+        named: Option<&str>,
+    ) -> bool {
         return parameters.into_iter().flatten().any(|parameter| {
             return named.map_or_else(
                 || {
@@ -409,21 +436,6 @@ impl Reader<'_, '_> {
         }
         return Some(origins);
     }
-
-    fn method_parameters(
-        &self,
-        method: &ClassLikeMemberSelector<'_>,
-    ) -> (Option<&Vec<Parameter>>, bool) {
-        return match method {
-            ClassLikeMemberSelector::Identifier(identifier) => (
-                self.by_reference
-                    .methods
-                    .get(&text(identifier.value).to_ascii_lowercase()),
-                false,
-            ),
-            _ => (None, true),
-        };
-    }
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
@@ -616,31 +628,25 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
         match call {
             Call::Function(function) => {
                 let (parameters, unknown) = match function.function {
-                    Expression::Identifier(identifier) => {
-                        let resolved = text(self.names.get(identifier)).to_ascii_lowercase();
-                        let local = text(identifier.value()).to_ascii_lowercase();
-                        (
-                            self.by_reference
-                                .functions
-                                .get(&resolved)
-                                .or_else(|| return self.by_reference.functions.get(&local)),
-                            false,
-                        )
-                    }
+                    Expression::Identifier(identifier) => (
+                        self.by_reference
+                            .function(&text(self.names.get(identifier)), &text(identifier.value())),
+                        false,
+                    ),
                     _ => (None, true),
                 };
                 self.arguments(&function.argument_list, parameters, unknown, collected);
             }
             Call::Method(method) => {
-                let (parameters, unknown) = self.method_parameters(&method.method);
+                let (parameters, unknown) = self.by_reference.selected(&method.method);
                 self.arguments(&method.argument_list, parameters, unknown, collected);
             }
             Call::NullSafeMethod(method) => {
-                let (parameters, unknown) = self.method_parameters(&method.method);
+                let (parameters, unknown) = self.by_reference.selected(&method.method);
                 self.arguments(&method.argument_list, parameters, unknown, collected);
             }
             Call::StaticMethod(method) => {
-                let (parameters, unknown) = self.method_parameters(&method.method);
+                let (parameters, unknown) = self.by_reference.selected(&method.method);
                 self.arguments(&method.argument_list, parameters, unknown, collected);
             }
         }
@@ -648,7 +654,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
 
     fn walk_in_instantiation(&self, new: &'ast Instantiation<'arena>, collected: &mut Collected) {
         if let Some(arguments) = &new.argument_list {
-            let parameters = self.by_reference.methods.get(CONSTRUCTOR);
+            let parameters = self.by_reference.method(CONSTRUCTOR);
             self.arguments(arguments, parameters, false, collected);
         }
     }

@@ -2,15 +2,14 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    Access, AnonymousClass, Argument, ArgumentList, Class, ClassConstantAccess,
-    ClassLikeConstantSelector, ClassLikeMemberSelector, ConstantAccess, Enum, Expression,
-    FunctionCall, Identifier, Instantiation, LocalIdentifier, MethodCall, NullSafeMethodCall,
-    NullSafePropertyAccess, PropertyAccess, StaticMethodCall, StaticPropertyAccess, Trait,
-    Variable,
+    Access, AnonymousClass, ArgumentList, Class, ClassConstantAccess, ClassLikeConstantSelector,
+    ClassLikeMemberSelector, ConstantAccess, Enum, Expression, FunctionCall, Identifier,
+    Instantiation, LocalIdentifier, MethodCall, NullSafeMethodCall, NullSafePropertyAccess,
+    PropertyAccess, StaticMethodCall, StaticPropertyAccess, Trait, Variable,
 };
 use mago_syntax::walker::Walker;
 
-use crate::syntax::{CLASS_CONSTANT, class_or_string, is_this};
+use crate::syntax::{CLASS_CONSTANT, argument_value, class_or_string, is_this};
 use crate::types::Dispatch;
 
 #[derive(Debug, Clone)]
@@ -85,6 +84,7 @@ pub(crate) struct FirstArgument {
 pub(crate) enum Site {
     Function {
         candidates: Vec<String>,
+        first_argument: Option<FirstArgument>,
     },
     Constant {
         candidates: Vec<String>,
@@ -167,12 +167,7 @@ impl Collector<'_, '_> {
     }
 
     fn first_argument(&self, arguments: &ArgumentList<'_>) -> Option<FirstArgument> {
-        let value = arguments.arguments.first().map(|argument| {
-            return match argument {
-                Argument::Positional(positional) => positional.value,
-                Argument::Named(named) => named.value,
-            };
-        })?;
+        let value = arguments.arguments.first().map(argument_value)?;
         return Some(FirstArgument {
             span: value.span(),
             literal: class_or_string(self.names, value),
@@ -284,6 +279,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
                 sites,
                 Site::Function {
                     candidates: self.candidates(identifier),
+                    first_argument: self.first_argument(&call.argument_list),
                 },
                 call.span(),
             );

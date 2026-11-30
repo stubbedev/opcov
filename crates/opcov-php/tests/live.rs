@@ -116,6 +116,43 @@ mod live {
     }
 
     #[test]
+    fn a_body_edit_to_a_subscriber_remaps_its_listeners_like_a_fresh_build() {
+        let root = project("subscriber");
+        let before = results(&fresh(&root));
+        let (refresh, index) = refreshed(
+            &root,
+            &[(
+                "app/Listeners/PostSubscriber.php",
+                "return [PostPublished::class => 'onPublished'];",
+                "return [\\App\\Events\\CommentCreated::class => 'onPublished'];",
+            )],
+        );
+        assert_eq!(
+            refresh,
+            Refresh::Updated(vec!["app/Listeners/PostSubscriber.php".to_owned()])
+        );
+        let after = results(&index);
+        assert_eq!(after, results(&fresh(&root)));
+        assert_ne!(after, before, "onPublished now listens to CommentCreated");
+    }
+
+    #[test]
+    fn a_bootstrap_edit_asks_for_a_rebuild() {
+        let root = project("bootstrap");
+        let project = Project::open(&root).unwrap();
+        let mut index = Index::build(&project).unwrap();
+        let path = root.join("bootstrap/app.php");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "<?php\n").unwrap();
+        assert_eq!(
+            index.refresh(&project, &[path.as_path()]).unwrap(),
+            Refresh::Rebuild(
+                "bootstrap/app.php changed, which configures the application's events".to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn an_unchanged_file_leaves_the_index_alone() {
         let root = project("unchanged");
         let (refresh, _) = refreshed(

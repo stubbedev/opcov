@@ -203,7 +203,13 @@ impl Index {
     }
 
     fn matcher<'s>(&'s self, request: &'s Request) -> Matcher<'s> {
-        return Matcher::new(&self.metadata, &self.forwards, &self.hooks, request);
+        return Matcher::new(
+            &self.metadata,
+            &self.forwards,
+            &self.hooks,
+            &self.listeners,
+            request,
+        );
     }
 
     fn wanted<'s>(&'s self, request: &Request, needles: &BTreeSet<String>) -> Vec<&'s Source> {

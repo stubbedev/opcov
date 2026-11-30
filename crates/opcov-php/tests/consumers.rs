@@ -843,6 +843,10 @@ mod consumers {
             "<?php\n\nnamespace App\\Hidden;\n\nfinal class Subscriber\n{\n    use Sweeps;\n\n    private const LIMIT = 3;\n\n    private int $count = 0;\n\n    public function subscribe(): array\n    {\n        return [Shipped::class => 'onShipped'];\n    }\n\n    public function onShipped(Shipped $event): void\n    {\n        $this->sweep($event->account);\n        $this->count = self::LIMIT;\n        $this->tidy();\n    }\n\n    private function sweep(Account $account): void\n    {\n    }\n}\n",
         );
         write(
+            "app/Hidden/Events.php",
+            "<?php\n\nnamespace App\\Hidden;\n\nuse Illuminate\\Foundation\\Support\\Providers\\EventServiceProvider;\n\nfinal class Events extends EventServiceProvider\n{\n    protected $subscribe = [Subscriber::class];\n}\n",
+        );
+        write(
             "app/Hidden/Outsider.php",
             "<?php\n\nnamespace App\\Hidden;\n\nfinal class Outsider\n{\n    public function run(Subscriber $subscriber, mixed $any): void\n    {\n        new Shipped(new Account());\n        $subscriber->sweep(new Account());\n        $any->sweep(new Account());\n        $any->tidy();\n        echo Subscriber::LIMIT, $subscriber->count;\n    }\n}\n",
         );

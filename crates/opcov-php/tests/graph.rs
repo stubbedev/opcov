@@ -258,8 +258,8 @@ mod graph {
             (
                 serde_json::json!(1),
                 serde_json::json!(2),
-                serde_json::json!(24),
-                serde_json::json!(23)
+                serde_json::json!(25),
+                serde_json::json!(24)
             ),
             "the base index holds the overlaid routes.php besides the head's sources"
         );

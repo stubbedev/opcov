@@ -1,5 +1,7 @@
 use mago_names::ResolvedNames;
-use mago_syntax::cst::{Access, ClassLikeConstantSelector, Expression, Literal, Variable};
+use mago_syntax::cst::{
+    Access, Argument, ClassLikeConstantSelector, Expression, Literal, Variable,
+};
 
 pub(crate) const CLASS_CONSTANT: &[u8] = b"class";
 pub(crate) const THIS: &[u8] = b"$this";
@@ -40,4 +42,13 @@ pub(crate) fn class_or_string(
     expression: &Expression<'_>,
 ) -> Option<String> {
     return class_constant(names, expression).or_else(|| return string_literal(expression));
+}
+
+pub(crate) const fn argument_value<'a, 'arena>(
+    argument: &'a Argument<'arena>,
+) -> &'a Expression<'arena> {
+    return match argument {
+        Argument::Positional(positional) => positional.value,
+        Argument::Named(named) => named.value,
+    };
 }

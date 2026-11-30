@@ -13,7 +13,15 @@ use crate::hierarchy::Hierarchy;
 use crate::index::Index;
 use crate::matching::Framework;
 use crate::routes::{Route, Routes};
-use crate::target::{Kind, Target};
+use crate::target::{Kind, Resolution, Target};
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_typed(resolution: &Resolution) -> bool {
+    return *resolution == Resolution::Typed;
+}
 
 const TEST_CASE: &str = "PHPUnit\\Framework\\TestCase";
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
@@ -31,11 +39,15 @@ pub(super) enum EntryPoint {
     Job,
     Listener {
         events: Vec<String>,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
     },
     ModelHook {
         model: String,
         instance: Vec<String>,
         query: Vec<String>,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
     },
     PhpunitTest {
         classes: Vec<String>,
@@ -213,7 +225,8 @@ pub(super) fn of_member(index: &Index, routes: &RouteTable, target: &Target) -> 
         .cloned()
         .map(EntryPoint::Route)
         .collect();
-    let invocations = Framework::new(&index.metadata, &index.hooks).invocations(class, method);
+    let invocations =
+        Framework::new(&index.metadata, &index.hooks, &index.listeners).invocations(class, method);
     entries.extend(
         invocations
             .command
@@ -222,16 +235,30 @@ pub(super) fn of_member(index: &Index, routes: &RouteTable, target: &Target) -> 
     if invocations.queued {
         entries.push(EntryPoint::Job);
     }
-    if !invocations.events.is_empty() {
-        entries.push(EntryPoint::Listener {
-            events: invocations.events,
-        });
+    for resolution in [Resolution::Typed, Resolution::ByName] {
+        let mut events: Vec<String> = invocations
+            .listens
+            .iter()
+            .filter(|(_, heard)| return *heard == resolution)
+            .filter_map(|(event, _)| return event.name().map(str::to_owned))
+            .collect();
+        let unnamed = invocations
+            .listens
+            .iter()
+            .any(|(event, heard)| return *heard == resolution && event.name().is_none());
+        if events.is_empty() && !unnamed {
+            continue;
+        }
+        events.sort();
+        events.dedup();
+        entries.push(EntryPoint::Listener { events, resolution });
     }
     entries.extend(invocations.model_events.into_iter().map(|event| {
         return EntryPoint::ModelHook {
             model: event.model,
             instance: event.instance,
             query: event.query,
+            resolution: event.resolution,
         };
     }));
     let classes = test_classes(&index.metadata, class, method);

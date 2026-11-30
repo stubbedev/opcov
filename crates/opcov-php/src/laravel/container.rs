@@ -5,14 +5,14 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    Argument, ArgumentList, ArrowFunction, Class, ClassLikeMemberSelector, Closure, Expression,
+    ArgumentList, ArrowFunction, Class, ClassLikeMemberSelector, Closure, Expression,
     FunctionLikeReturnTypeHint, Hint, Method, MethodCall, Return, StaticMethodCall,
 };
 use mago_syntax::walker::Walker;
 use mago_word::Word;
 
 use super::members::key;
-use crate::syntax::{class_constant, string_literal};
+use crate::syntax::{argument_value, class_constant, string_literal};
 use crate::types::{Classes, Reading, classes_of};
 
 pub(super) const FACADE: &[u8] = b"Illuminate\\Support\\Facades\\Facade";
@@ -70,13 +70,6 @@ pub(super) struct Collector<'n, 'arena> {
 
 const fn range(span: Span) -> (u32, u32) {
     return (span.start.offset, span.end.offset);
-}
-
-const fn argument_value<'a>(argument: &'a Argument<'a>) -> &'a Expression<'a> {
-    return match argument {
-        Argument::Positional(positional) => positional.value,
-        Argument::Named(named) => named.value,
-    };
 }
 
 impl Collector<'_, '_> {

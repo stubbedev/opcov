@@ -2,14 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
-    Argument, ArgumentList, Array, ArrayElement, AttributeList, Class, ClassLikeMemberSelector,
-    Enum, Expression, LegacyArray, Method, PartialArgument, Property, PropertyItem, Sequence,
-    StaticMethodCall, Trait,
+    ArgumentList, Array, ArrayElement, AttributeList, Class, ClassLikeMemberSelector, Enum,
+    Expression, LegacyArray, Method, MethodCall, NullSafeMethodCall, PartialArgument, Property,
+    PropertyItem, Sequence, StaticMethodCall, Trait,
 };
 use mago_syntax::walker::Walker;
 
+use super::units::registering;
 use crate::hierarchy::Access;
-use crate::syntax::{class_constant, string_literal};
+use crate::syntax::{argument_value, class_constant, string_literal};
+use crate::target::Resolution;
 
 const OBSERVE: &[u8] = b"observe";
 const OBSERVED_BY: &str = "Illuminate\\Database\\Eloquent\\Attributes\\ObservedBy";
@@ -90,12 +92,20 @@ fn calls_of(event: &str) -> Option<&'static [Calls]> {
         .map(|(_, calls)| return *calls);
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Listening {
+    #[default]
+    Absent,
+    Registers,
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Hooks {
     observers: BTreeSet<(String, String)>,
     closures: BTreeMap<(String, String), BTreeSet<String>>,
     dispatched: BTreeSet<(String, String, String)>,
     commands: BTreeMap<String, String>,
+    listening: Listening,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +113,41 @@ pub(crate) struct ModelEvent {
     pub(crate) model: String,
     pub(crate) instance: Vec<String>,
     pub(crate) query: Vec<String>,
+    pub(crate) resolution: Resolution,
+}
+
+pub(crate) fn model_event_names() -> impl Iterator<Item = &'static str> {
+    return MODEL_EVENTS.iter().map(|(name, _)| return *name);
+}
+
+pub(crate) fn model_event(
+    model: String,
+    events: &[String],
+    resolution: Resolution,
+) -> Option<ModelEvent> {
+    let calls: Vec<Calls> = events
+        .iter()
+        .filter_map(|event| return calls_of(event))
+        .flatten()
+        .copied()
+        .collect();
+    let collect = |side: fn(&Calls) -> &'static [&'static str]| {
+        let mut names: Vec<String> = calls
+            .iter()
+            .flat_map(|calls| return side(calls).iter())
+            .map(|name| return (*name).to_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        return names;
+    };
+    let event = ModelEvent {
+        model,
+        instance: collect(|calls| return calls.instance),
+        query: collect(|calls| return calls.query),
+        resolution,
+    };
+    return (!event.instance.is_empty() || !event.query.is_empty()).then_some(event);
 }
 
 fn lower(text: &str) -> String {
@@ -119,6 +164,13 @@ impl Hooks {
         for (class, name) in other.commands {
             self.commands.entry(class).or_insert(name);
         }
+        if other.listening == Listening::Registers {
+            self.listening = Listening::Registers;
+        }
+    }
+
+    pub(crate) const fn registers_listeners(&self) -> bool {
+        return matches!(self.listening, Listening::Registers);
     }
 
     pub(crate) fn model_events(
@@ -126,7 +178,7 @@ impl Hooks {
         class: &str,
         method: &str,
         access: &Access,
-        listens_to: &[String],
+        listened: impl Fn(&str) -> Option<Resolution>,
     ) -> Vec<ModelEvent> {
         let (class_key, method_key) = (lower(class), lower(method));
         let observed = self
@@ -135,7 +187,9 @@ impl Hooks {
             .filter(|(observer, _)| {
                 return *access == Access::Shared && lower(observer) == class_key;
             })
-            .map(|(_, model)| return (model.clone(), vec![method.to_owned()]));
+            .map(|(_, model)| {
+                return (model.clone(), vec![method.to_owned()], Resolution::Typed);
+            });
         let closures = self
             .closures
             .iter()
@@ -143,43 +197,24 @@ impl Hooks {
                 return lower(owner) == class_key && lower(registering) == method_key;
             })
             .map(|((owner, _), events)| {
-                return (owner.clone(), events.iter().cloned().collect::<Vec<_>>());
+                return (
+                    owner.clone(),
+                    events.iter().cloned().collect::<Vec<_>>(),
+                    Resolution::Typed,
+                );
             });
         let dispatched = self
             .dispatched
             .iter()
-            .filter(|(_, _, event_class)| {
-                return listens_to
-                    .iter()
-                    .any(|listened| return listened.eq_ignore_ascii_case(event_class));
-            })
-            .map(|(model, event, _)| return (model.clone(), vec![event.clone()]));
+            .filter_map(|(model, event, event_class)| {
+                return listened(event_class)
+                    .map(|resolution| return (model.clone(), vec![event.clone()], resolution));
+            });
         return observed
             .chain(closures)
             .chain(dispatched)
-            .filter_map(|(model, events)| {
-                let calls: Vec<Calls> = events
-                    .iter()
-                    .filter_map(|event| return calls_of(event))
-                    .flatten()
-                    .copied()
-                    .collect();
-                let collect = |side: fn(&Calls) -> &'static [&'static str]| {
-                    let mut names: Vec<String> = calls
-                        .iter()
-                        .flat_map(|calls| return side(calls).iter())
-                        .map(|name| return (*name).to_owned())
-                        .collect();
-                    names.sort();
-                    names.dedup();
-                    return names;
-                };
-                let event = ModelEvent {
-                    model,
-                    instance: collect(|calls| return calls.instance),
-                    query: collect(|calls| return calls.query),
-                };
-                return (!event.instance.is_empty() || !event.query.is_empty()).then_some(event);
+            .filter_map(|(model, events, resolution)| {
+                return model_event(model, &events, resolution);
             })
             .collect();
     }
@@ -241,12 +276,7 @@ impl Collector<'_, '_> {
     }
 
     fn arguments<'a>(arguments: &'a ArgumentList<'a>) -> impl Iterator<Item = &'a Expression<'a>> {
-        return arguments.arguments.iter().map(|argument| {
-            return match argument {
-                Argument::Positional(positional) => positional.value,
-                Argument::Named(named) => named.value,
-            };
-        });
+        return arguments.arguments.iter().map(argument_value);
     }
 
     fn attributes(
@@ -285,6 +315,14 @@ impl Collector<'_, '_> {
             {
                 collecting.hooks.commands.insert(class.to_owned(), command);
             }
+        }
+    }
+
+    fn registering(selector: &ClassLikeMemberSelector<'_>, collecting: &mut Collecting) {
+        if let ClassLikeMemberSelector::Identifier(identifier) = selector
+            && registering(identifier.value).is_some()
+        {
+            collecting.hooks.listening = Listening::Registers;
         }
     }
 
@@ -397,11 +435,24 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         }
     }
 
+    fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
+        Self::registering(&call.method, collecting);
+    }
+
+    fn walk_in_null_safe_method_call(
+        &self,
+        call: &'ast NullSafeMethodCall<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        Self::registering(&call.method, collecting);
+    }
+
     fn walk_in_static_method_call(
         &self,
         call: &'ast StaticMethodCall<'arena>,
         collecting: &mut Collecting,
     ) {
+        Self::registering(&call.method, collecting);
         let ClassLikeMemberSelector::Identifier(selector) = &call.method else {
             return;
         };

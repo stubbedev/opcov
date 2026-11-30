@@ -29,6 +29,7 @@ pub(crate) const NEW: &str = "new";
 pub(crate) enum Reference {
     Function {
         candidates: Vec<String>,
+        names: Vec<String>,
     },
     Constant {
         candidates: Vec<String>,
@@ -68,7 +69,7 @@ pub(crate) fn short_name(name: &str) -> &str {
 impl Reference {
     fn lookup_names(&self) -> Vec<String> {
         return match self {
-            Self::Function { candidates } | Self::Constant { candidates } => candidates
+            Self::Function { candidates, .. } | Self::Constant { candidates } => candidates
                 .iter()
                 .map(|candidate| return short_name(candidate).to_ascii_lowercase())
                 .collect(),
@@ -433,8 +434,12 @@ impl Resolver<'_> {
 
     pub(crate) fn resolve(&self, site: &Site) -> Option<Reference> {
         return match site {
-            Site::Function { candidates } => Some(Reference::Function {
+            Site::Function {
+                candidates,
+                first_argument,
+            } => Some(Reference::Function {
                 candidates: candidates.clone(),
+                names: self.names(first_argument.as_ref()),
             }),
             Site::Constant { candidates } => Some(Reference::Constant {
                 candidates: candidates.clone(),

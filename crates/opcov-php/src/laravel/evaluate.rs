@@ -1,0 +1,1448 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+
+use mago_analyzer::artifacts::AnalysisArtifacts;
+use mago_database::file::{File, FileId};
+use mago_names::ResolvedNames;
+use mago_span::HasSpan;
+use mago_syntax::cst::{
+    Access, Argument, ArgumentList, ArrayElement, BinaryOperator, Call, ClassLikeConstantSelector,
+    ClassLikeMemberSelector, Expression, FunctionLikeParameter, Hint, Literal, MagicConstant,
+    MatchArm, PartialApplication, Variable,
+};
+use mago_syntax::walker::Walker;
+
+use super::units::{
+    Collector, Index, Receiver, Registering, Registration, Unit, Units, Variables, Write,
+    variable_name,
+};
+use super::values::{
+    Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_atomic, of_type,
+};
+use crate::analysis::{Context, with_analysis};
+use crate::hierarchy::Hierarchy;
+use crate::inferred::ByReference;
+use crate::syntax::argument_value;
+
+pub(crate) const DISPATCHER: &str = "Illuminate\\Contracts\\Events\\Dispatcher";
+pub(crate) const EVENT_FACADE: &str = "Illuminate\\Support\\Facades\\Event";
+pub(crate) const EVENT_SERVICE_PROVIDER: &str =
+    "Illuminate\\Foundation\\Support\\Providers\\EventServiceProvider";
+const APPLICATION: &str = "Illuminate\\Foundation\\Application";
+const APPLICATION_BUILDER: &str = "Illuminate\\Foundation\\Configuration\\ApplicationBuilder";
+const CONTAINER: &str = "Illuminate\\Contracts\\Container\\Container";
+const ARR: &str = "Illuminate\\Support\\Arr";
+const QUEUEABLE: &str = "Illuminate\\Events\\queueable";
+const EVENTS_BINDING: &str = "events";
+const APP_DIRECTORY: &str = "app";
+const ROUNDS: usize = 16;
+const BINDINGS: usize = 4096;
+const DEPTH: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Found {
+    Listen {
+        events: Possible,
+        listener: Option<Possible>,
+    },
+    Subscribe(Possible),
+    DisableDiscovery,
+    DiscoveryPaths {
+        replaces: bool,
+        paths: Possible,
+    },
+    Configured,
+    WithEvents(Option<Possible>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Arguments {
+    positional: Vec<Possible>,
+    named: BTreeMap<String, Possible>,
+}
+
+impl Arguments {
+    pub(crate) const fn positional(positional: Vec<Possible>) -> Self {
+        return Self {
+            positional,
+            named: BTreeMap::new(),
+        };
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Callee {
+    lookup: String,
+    late: Option<String>,
+    this: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Frame {
+    pub(crate) own: Option<String>,
+    pub(crate) late: Option<String>,
+    pub(crate) this: Option<String>,
+    pub(crate) arguments: Option<Arguments>,
+}
+
+impl Frame {
+    pub(crate) fn of(class: Option<&str>) -> Self {
+        let class = class.map(str::to_owned);
+        return Self {
+            own: class.clone(),
+            late: class.clone(),
+            this: class,
+            arguments: None,
+        };
+    }
+}
+
+type Env = BTreeMap<String, Possible>;
+type Binding = BTreeMap<String, Possible>;
+
+struct View<'v, 'ast, 'arena> {
+    units: &'v Units<'ast, 'arena>,
+    names: &'v ResolvedNames<'arena>,
+    artifacts: Option<&'v AnalysisArtifacts>,
+    directory: String,
+}
+
+struct Scope<'s, 'ast, 'arena> {
+    view: &'s View<'s, 'ast, 'arena>,
+    unit: &'s Unit<'ast, 'arena>,
+    frame: &'s Frame,
+    env: &'s Env,
+    binding: &'s Binding,
+}
+
+pub(crate) struct Evaluator<'e> {
+    context: &'e Context<'e>,
+    files: &'e HashMap<FileId, &'e File>,
+    by_reference: ByReference,
+    found: RefCell<Vec<Found>>,
+    stack: RefCell<Vec<(String, String)>>,
+    calls: RefCell<BTreeMap<Invoked, (Possible, Vec<Found>)>>,
+}
+
+type Invoked = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<Arguments>,
+);
+
+fn text(bytes: &[u8]) -> String {
+    return String::from_utf8_lossy(bytes).into_owned();
+}
+
+fn directory_of(file: &File) -> String {
+    let name = text(file.name.as_ref());
+    return name
+        .rsplit_once('/')
+        .map_or_else(String::new, |(directory, _)| return directory.to_owned());
+}
+
+fn arguments<'a, 'arena>(
+    list: &'a ArgumentList<'arena>,
+) -> Vec<(Option<String>, &'a Expression<'arena>)> {
+    return list
+        .arguments
+        .iter()
+        .map(|argument| {
+            let name = match argument {
+                Argument::Positional(_) => None,
+                Argument::Named(named) => Some(text(named.name.value)),
+            };
+            return (name, argument_value(argument));
+        })
+        .collect();
+}
+
+fn argument<'a, 'arena>(
+    list: &[(Option<String>, &'a Expression<'arena>)],
+    position: usize,
+    name: &str,
+) -> Option<&'a Expression<'arena>> {
+    return list
+        .iter()
+        .find(|(named, _)| return named.as_deref() == Some(name))
+        .or_else(|| {
+            return list
+                .get(position)
+                .filter(|(named, _)| return named.is_none());
+        })
+        .map(|(_, value)| return *value);
+}
+
+fn spreads(list: &ArgumentList<'_>) -> bool {
+    return list.arguments.iter().any(|argument| {
+        return matches!(argument, Argument::Positional(positional) if positional.ellipsis.is_some());
+    });
+}
+
+pub(crate) fn normalized(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    return parts.join("/");
+}
+
+fn joined_path(base: &str, relative: &str) -> String {
+    if relative.is_empty() {
+        return normalized(base);
+    }
+    return normalized(&format!("{base}/{relative}"));
+}
+
+fn concat(left: &Possible, right: &Possible) -> Possible {
+    let piece = |value: &Value| {
+        return match value {
+            Value::Text(text) => Some(text.clone()),
+            Value::Int(number) => Some(number.to_string()),
+            Value::Null | Value::Bool(false) => Some(String::new()),
+            Value::Bool(true) => Some("1".to_owned()),
+            _ => None,
+        };
+    };
+    let mut joined = Possible::default();
+    for left in left.iter() {
+        for right in right.iter() {
+            joined.join(match (piece(left), piece(right)) {
+                (Some(mut left), Some(right)) => {
+                    left.push_str(&right);
+                    Possible::of(Value::Text(left))
+                }
+                _ => Possible::unknown(),
+            });
+        }
+    }
+    return joined;
+}
+
+fn merged(arrays: &[Possible], renumber: bool) -> Possible {
+    let mut result = Possible::of(Value::Array(Vec::new()));
+    for array in arrays {
+        result = result.map(|left| {
+            let Value::Array(base) = left else {
+                return Possible::unknown();
+            };
+            return array.map(|right| {
+                let Value::Array(added) = right else {
+                    return match right {
+                        Value::Null => Possible::of(Value::Array(base.clone())),
+                        _ => Possible::unknown(),
+                    };
+                };
+                let mut entries = base.clone();
+                for (key, value) in added {
+                    let key = match key {
+                        Key::Int(_) if renumber => Key::Int(next_index(&entries)),
+                        other => other.clone(),
+                    };
+                    insert(&mut entries, key, value.clone());
+                }
+                return Possible::of(Value::Array(entries));
+            });
+        });
+    }
+    return result;
+}
+
+fn list(values: impl Iterator<Item = Possible>) -> Value {
+    let mut entries = Vec::new();
+    for value in values {
+        let key = Key::Int(next_index(&entries));
+        entries.push((key, value));
+    }
+    return Value::Array(entries);
+}
+
+fn lookup(container: &Possible, index: &Possible) -> Possible {
+    return container.map(|value| {
+        let Value::Array(entries) = value else {
+            return match value {
+                Value::Null => Possible::of(Value::Null),
+                _ => Possible::unknown(),
+            };
+        };
+        return index.map(|index| {
+            let key = key_of(index);
+            let mut found = Possible::default();
+            for (present, value) in entries {
+                if key == Key::Unknown || *present == Key::Unknown || *present == key {
+                    found.join(value.clone());
+                }
+            }
+            if found.is_empty() {
+                return Possible::of(Value::Null);
+            }
+            return found;
+        });
+    });
+}
+
+fn insert_path(entries: &mut Vec<(Key, Possible)>, path: &[Option<Possible>], value: &Possible) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
+    let keys: Vec<Key> = first.as_ref().map_or_else(
+        || return vec![Key::Int(next_index(entries))],
+        |keys| return keys.iter().map(key_of).collect(),
+    );
+    for key in keys {
+        if rest.is_empty() {
+            insert(entries, key, value.clone());
+            continue;
+        }
+        let existing = entries
+            .iter()
+            .find(|(present, _)| return *present == key)
+            .map_or_else(Possible::default, |(_, existing)| return existing.clone());
+        let mut nested = existing.map(|alternative| {
+            let Value::Array(nested) = alternative else {
+                return Possible::of(alternative.clone());
+            };
+            let mut nested = nested.clone();
+            insert_path(&mut nested, rest, value);
+            return Possible::of(Value::Array(nested));
+        });
+        if !nested.arrays().any(|_| return true) {
+            let mut fresh = Vec::new();
+            insert_path(&mut fresh, rest, value);
+            nested.join(Possible::of(Value::Array(fresh)));
+        }
+        insert(entries, key, nested);
+    }
+}
+
+fn index_path(value: &Possible, path: &[Possible]) -> Possible {
+    let mut current = value.clone();
+    for index in path {
+        current = lookup(&current, index);
+    }
+    return current;
+}
+
+fn array_function(name: &str, values: &[Possible]) -> Option<Possible> {
+    let first = values.first().cloned().unwrap_or_default();
+    let second = values.get(1).cloned().unwrap_or_else(Possible::unknown);
+    return Some(match name {
+        "array_merge" | "array_merge_recursive" => merged(values, true),
+        "array_replace" | "array_replace_recursive" => merged(values, false),
+        "array_values" => first.map(|value| {
+            return match value {
+                Value::Array(entries) => {
+                    Possible::of(list(entries.iter().map(|(_, value)| return value.clone())))
+                }
+                _ => Possible::unknown(),
+            };
+        }),
+        "array_keys" if values.len() == 1 => first.map(|value| {
+            return match value {
+                Value::Array(entries) => Possible::of(list(
+                    entries
+                        .iter()
+                        .map(|(key, _)| return Possible::of(key_value(key))),
+                )),
+                _ => Possible::unknown(),
+            };
+        }),
+        "array_unique" | "array_filter" if values.len() == 1 => first,
+        "array_fill_keys" => {
+            let filled = second;
+            first.map(|keys| {
+                let Value::Array(keys) = keys else {
+                    return Possible::unknown();
+                };
+                let mut entries = Vec::new();
+                for (_, key) in keys {
+                    for key in key.iter() {
+                        insert(&mut entries, key_of(key), filled.clone());
+                    }
+                }
+                return Possible::of(Value::Array(entries));
+            })
+        }
+        "array_combine" => {
+            let combined_values = second;
+            first.map(|keys| {
+                let Value::Array(keys) = keys else {
+                    return Possible::unknown();
+                };
+                return combined_values.map(|values| {
+                    let Value::Array(values) = values else {
+                        return Possible::unknown();
+                    };
+                    if keys.len() != values.len() {
+                        return Possible::unknown();
+                    }
+                    let mut entries = Vec::new();
+                    for ((_, key), (_, value)) in keys.iter().zip(values) {
+                        for key in key.iter() {
+                            insert(&mut entries, key_of(key), value.clone());
+                        }
+                    }
+                    return Possible::of(Value::Array(entries));
+                });
+            })
+        }
+        _ => return None,
+    });
+}
+
+fn path(base: &str, relative: Option<&Possible>) -> Possible {
+    let Some(relative) = relative else {
+        return Possible::text(base);
+    };
+    return relative.map(|value| {
+        return match value {
+            Value::Text(relative) => Possible::of(Value::Text(joined_path(base, relative))),
+            _ => Possible::unknown(),
+        };
+    });
+}
+
+impl<'e> Evaluator<'e> {
+    pub(crate) fn new(context: &'e Context<'e>, files: &'e HashMap<FileId, &'e File>) -> Self {
+        return Self {
+            context,
+            files,
+            by_reference: ByReference::of(context.metadata),
+            found: RefCell::new(Vec::new()),
+            stack: RefCell::new(Vec::new()),
+            calls: RefCell::new(BTreeMap::new()),
+        };
+    }
+
+    pub(crate) fn take(&self) -> Vec<Found> {
+        return std::mem::take(&mut *self.found.borrow_mut());
+    }
+
+    const fn hierarchy(&self) -> Hierarchy<'e> {
+        return Hierarchy(self.context.metadata);
+    }
+
+    fn is(&self, class: &str, ancestor: &str) -> bool {
+        return self.hierarchy().is(class, ancestor);
+    }
+
+    fn with_units<R>(
+        &self,
+        file: &File,
+        inspect: impl for<'v, 'ast, 'arena> FnOnce(&View<'v, 'ast, 'arena>) -> R,
+    ) -> R {
+        return with_analysis(self.context, file, |program, names, analysed| {
+            let mut units = Units::default();
+            Collector {
+                names,
+                by_reference: &self.by_reference,
+            }
+            .walk_program(program, &mut units);
+            let view = View {
+                units: &units,
+                names,
+                artifacts: analysed.ok(),
+                directory: directory_of(file),
+            };
+            return inspect(&view);
+        });
+    }
+
+    pub(crate) fn registrations_in(&self, file: &File) {
+        self.with_units(file, |view| {
+            for unit in &view.units.all {
+                let subscriber = unit
+                    .method
+                    .as_deref()
+                    .is_some_and(|method| return method.eq_ignore_ascii_case("subscribe"));
+                if unit.registrations.is_empty() || subscriber {
+                    continue;
+                }
+                self.run(view, unit, &Frame::of(unit.owner.as_deref()));
+            }
+        });
+    }
+
+    pub(crate) fn call(&self, class: &str, method: &str, frame: Frame) -> Option<Possible> {
+        let codebase = self.context.metadata;
+        let declaring = codebase
+            .get_declaring_method_class(class.as_bytes(), method.as_bytes())?
+            .to_string();
+        let metadata = codebase.get_method(declaring.as_bytes(), method.as_bytes())?;
+        let file = *self.files.get(&metadata.span.file_id)?;
+        let original = codebase.get_class_like(declaring.as_bytes()).map_or_else(
+            || return declaring.clone(),
+            |class| return class.original_name.to_string(),
+        );
+        let invoked: Invoked = (
+            original.to_ascii_lowercase(),
+            method.to_ascii_lowercase(),
+            frame.late.clone(),
+            frame.this.clone(),
+            frame.arguments.clone(),
+        );
+        if let Some((returned, found)) = self.calls.borrow().get(&invoked) {
+            self.found.borrow_mut().extend(found.iter().cloned());
+            return Some(returned.clone());
+        }
+        let key = (original.to_ascii_lowercase(), method.to_ascii_lowercase());
+        if self.stack.borrow().len() >= DEPTH || self.stack.borrow().contains(&key) {
+            return None;
+        }
+        self.stack.borrow_mut().push(key);
+        let before = self.found.borrow().len();
+        let frame = Frame {
+            own: Some(original.clone()),
+            ..frame
+        };
+        let returned = self.with_units(file, |view| {
+            let unit = view.units.method(&original, method)?;
+            return Some(self.run(view, unit, &frame));
+        });
+        self.stack.borrow_mut().pop();
+        if let Some(returned) = &returned {
+            let found = self
+                .found
+                .borrow()
+                .get(before..)
+                .map_or_else(Vec::new, <[Found]>::to_vec);
+            self.calls
+                .borrow_mut()
+                .insert(invoked, (returned.clone(), found));
+        }
+        return returned;
+    }
+
+    fn run(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Possible {
+        let env = self.environment(view, unit, frame);
+        let empty = Binding::new();
+        let scope = Scope {
+            view,
+            unit,
+            frame,
+            env: &env,
+            binding: &empty,
+        };
+        for placed in &unit.registrations {
+            for binding in self.bindings(&scope, placed.within) {
+                let bound = Scope {
+                    binding: &binding,
+                    ..scope
+                };
+                self.register(&bound, &placed.item);
+            }
+        }
+        let mut returned = Possible::default();
+        for placed in &unit.returns {
+            for binding in self.bindings(&scope, placed.within) {
+                let bound = Scope {
+                    binding: &binding,
+                    ..scope
+                };
+                returned.join(self.value(&bound, placed.item));
+            }
+        }
+        if unit.returns.is_empty() {
+            returned.join(Possible::of(Value::Null));
+        }
+        return returned;
+    }
+
+    fn environment(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Env {
+        let mut env = Env::new();
+        for _ in 0..ROUNDS {
+            let next = self.step(view, unit, frame, &env);
+            if next == env {
+                return env;
+            }
+            env = next;
+        }
+        let next = self.step(view, unit, frame, &env);
+        return next
+            .into_iter()
+            .map(|(variable, value)| {
+                let settled = env.get(&variable) == Some(&value);
+                return (
+                    variable,
+                    if settled {
+                        value
+                    } else {
+                        value.joined(Possible::unknown())
+                    },
+                );
+            })
+            .collect();
+    }
+
+    fn step(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame, env: &Env) -> Env {
+        let empty = Binding::new();
+        let scope = Scope {
+            view,
+            unit,
+            frame,
+            env,
+            binding: &empty,
+        };
+        let mut next = Env::new();
+        let mut elements: Vec<(String, Vec<Option<Possible>>, Possible)> = Vec::new();
+        for (variable, placed) in &unit.writes {
+            let previous = env.get(variable).cloned().unwrap_or_default();
+            let outer = match &placed.item {
+                Write::LoopKey(position) | Write::LoopValue(position, _) => unit
+                    .loops
+                    .get(*position)
+                    .and_then(|looped| return looped.parent),
+                _ => placed.within,
+            };
+            for binding in self.bindings(&scope, outer) {
+                let bound = Scope {
+                    binding: &binding,
+                    ..scope
+                };
+                let contributed = match &placed.item {
+                    Write::Assign(value) => self.value(&bound, value),
+                    Write::Merge(value) => {
+                        merged(&[previous.clone(), self.value(&bound, value)], false)
+                    }
+                    Write::Concat(value) => concat(&previous, &self.value(&bound, value)),
+                    Write::Destructure(source, path) => {
+                        let path = self.indexes(&bound, path);
+                        index_path(&self.value(&bound, source), &path)
+                    }
+                    Write::LoopKey(position) | Write::LoopValue(position, _) => {
+                        let Some(looped) = unit.loops.get(*position) else {
+                            continue;
+                        };
+                        let iterated = self.value(&bound, looped.iterated);
+                        let mut collected = Possible::default();
+                        for (key, value) in Self::entries(&iterated) {
+                            collected.join(match &placed.item {
+                                Write::LoopValue(_, path) => {
+                                    index_path(&value, &self.indexes(&bound, path))
+                                }
+                                _ => key,
+                            });
+                        }
+                        collected
+                    }
+                    Write::Element(path, value) => {
+                        let path = path
+                            .iter()
+                            .map(|index| return index.map(|index| return self.value(&bound, index)))
+                            .collect();
+                        let value = value.map_or_else(Possible::unknown, |value| {
+                            return self.value(&bound, value);
+                        });
+                        elements.push((variable.clone(), path, value));
+                        continue;
+                    }
+                    Write::Unknown => Possible::unknown(),
+                };
+                next.entry(variable.clone()).or_default().join(contributed);
+            }
+        }
+        for (variable, path, value) in elements {
+            let base = next.entry(variable).or_default();
+            if !base.arrays().any(|_| return true) {
+                base.join(Possible::of(Value::Array(Vec::new())));
+            }
+            *base = base.map(|alternative| {
+                let Value::Array(entries) = alternative else {
+                    return Possible::of(alternative.clone());
+                };
+                let mut entries = entries.clone();
+                insert_path(&mut entries, &path, &value);
+                return Possible::of(Value::Array(entries));
+            });
+        }
+        return next;
+    }
+
+    fn entries(iterated: &Possible) -> Vec<(Possible, Possible)> {
+        let mut entries = Vec::new();
+        for alternative in iterated.iter() {
+            match alternative {
+                Value::Array(elements) => {
+                    for (key, value) in elements {
+                        entries.push((Possible::of(key_value(key)), value.clone()));
+                    }
+                }
+                Value::Null => {}
+                _ => entries.push((Possible::unknown(), Possible::unknown())),
+            }
+        }
+        return entries;
+    }
+
+    fn indexes(&self, scope: &Scope<'_, '_, '_>, path: &[Index<'_, '_>]) -> Vec<Possible> {
+        return path
+            .iter()
+            .map(|index| {
+                return match index {
+                    Index::Position(position) => Possible::of(Value::Int(*position)),
+                    Index::Key(key) => self.value(scope, key),
+                };
+            })
+            .collect();
+    }
+
+    fn bindings(&self, scope: &Scope<'_, '_, '_>, within: Option<usize>) -> Vec<Binding> {
+        let Some(position) = within else {
+            return vec![Binding::new()];
+        };
+        let Some(looped) = scope.unit.loops.get(position) else {
+            return vec![Binding::new()];
+        };
+        let mut found = Vec::new();
+        for outer in self.bindings(scope, looped.parent) {
+            let bound = Scope {
+                binding: &outer,
+                ..*scope
+            };
+            let iterated = self.value(&bound, looped.iterated);
+            for (key, value) in Self::entries(&iterated) {
+                let mut binding = outer.clone();
+                if let Some(name) = &looped.key {
+                    binding.insert(name.clone(), key);
+                }
+                for (name, path) in &looped.values {
+                    let path = self.indexes(&bound, path);
+                    binding.insert(name.clone(), index_path(&value, &path));
+                }
+                found.push(binding);
+            }
+        }
+        if found.len() <= BINDINGS {
+            return found;
+        }
+        let mut collapsed = Binding::new();
+        for binding in found {
+            for (name, value) in binding {
+                collapsed.entry(name).or_default().join(value);
+            }
+        }
+        return vec![collapsed];
+    }
+
+    fn parameter(&self, scope: &Scope<'_, '_, '_>, name: &str) -> Option<Possible> {
+        let (position, parameter) = scope
+            .unit
+            .parameters
+            .iter()
+            .enumerate()
+            .find(|(_, parameter)| return variable_name(parameter.variable.name) == name)?;
+        let arguments = scope.frame.arguments.as_ref()?;
+        if let Some(bound) = arguments.named.get(name) {
+            return Some(bound.clone());
+        }
+        if parameter.ellipsis.is_some() {
+            return Some(Possible::of(list(
+                arguments.positional.iter().skip(position).cloned(),
+            )));
+        }
+        if let Some(bound) = arguments.positional.get(position) {
+            return Some(bound.clone());
+        }
+        return parameter
+            .default_value
+            .as_ref()
+            .map(|default| return self.value(scope, default.value));
+    }
+
+    fn analysed(scope: &Scope<'_, '_, '_>, expression: &Expression<'_>) -> Possible {
+        return scope
+            .view
+            .artifacts
+            .and_then(|artifacts| return artifacts.get_expression_type(&expression.span()))
+            .map_or_else(Possible::unknown, of_type);
+    }
+
+    fn variable(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        expression: &Expression<'_>,
+        name: &str,
+    ) -> Possible {
+        if name == "this" {
+            return scope
+                .frame
+                .this
+                .as_ref()
+                .map_or_else(Possible::unknown, |this| {
+                    return Possible::of(Value::Object(this.clone()));
+                });
+        }
+        if let Some(bound) = scope.binding.get(name) {
+            if scope.unit.writes_outside_loops(name) {
+                return bound
+                    .clone()
+                    .joined(scope.env.get(name).cloned().unwrap_or_default());
+            }
+            return bound.clone();
+        }
+        if scope.unit.variables == Variables::Dynamic {
+            return Possible::unknown();
+        }
+        let parameter = self.parameter(scope, name);
+        if scope.unit.is_written(name) {
+            let written = scope.env.get(name).cloned().unwrap_or_default();
+            return match parameter {
+                Some(parameter) => parameter.joined(written),
+                None => written,
+            };
+        }
+        return parameter.unwrap_or_else(|| return Self::analysed(scope, expression));
+    }
+
+    fn class_of(&self, scope: &Scope<'_, '_, '_>, expression: &Expression<'_>) -> Option<String> {
+        return match expression.unparenthesized() {
+            Expression::Identifier(identifier) => Some(text(scope.view.names.get(identifier))),
+            Expression::Self_(_) => scope.frame.own.clone(),
+            Expression::Static(_) => scope.frame.late.clone(),
+            Expression::Parent(_) => {
+                let own = scope.frame.own.as_ref()?;
+                let codebase = self.context.metadata;
+                let parent = codebase
+                    .get_class_like(own.as_bytes())?
+                    .direct_parent_class?;
+                codebase
+                    .get_class_like(parent.as_bytes())
+                    .map(|parent| return parent.original_name.to_string())
+            }
+            other => self.value(scope, other).iter().find_map(|value| {
+                return match value {
+                    Value::Text(class) | Value::Object(class) => Some(class.clone()),
+                    _ => None,
+                };
+            }),
+        };
+    }
+
+    fn constant(&self, class: &str, name: &str) -> Option<Possible> {
+        let codebase = self.context.metadata;
+        let mut current = codebase.get_class_like(class.as_bytes());
+        while let Some(metadata) = current {
+            if let Some(constant) = metadata.constants.get(&mago_word::word(name.as_bytes())) {
+                return constant.inferred_type.as_ref().map(of_atomic);
+            }
+            current = metadata
+                .direct_parent_class
+                .and_then(|parent| return codebase.get_class_like(parent.as_bytes()));
+        }
+        let metadata = codebase.get_class_like(class.as_bytes())?;
+        return metadata.all_parent_interfaces.iter().find_map(|interface| {
+            return codebase
+                .get_class_like(interface.as_bytes())?
+                .constants
+                .get(&mago_word::word(name.as_bytes()))?
+                .inferred_type
+                .as_ref()
+                .map(of_atomic);
+        });
+    }
+
+    fn property(&self, class: &str, name: &str) -> Option<Possible> {
+        let property = format!("${name}");
+        let declared = self
+            .context
+            .metadata
+            .get_declaring_property(class.as_bytes(), property.as_bytes())?;
+        return declared
+            .default_type_metadata
+            .as_ref()
+            .map(|default| return of_type(&default.type_union));
+    }
+
+    fn array(&self, scope: &Scope<'_, '_, '_>, elements: &[ArrayElement<'_>]) -> Possible {
+        let mut entries: Vec<(Key, Possible)> = Vec::new();
+        for element in elements {
+            match element {
+                ArrayElement::KeyValue(pair) => {
+                    let value = self.value(scope, pair.value);
+                    for key in self.value(scope, pair.key).iter() {
+                        insert(&mut entries, key_of(key), value.clone());
+                    }
+                }
+                ArrayElement::Value(value) => {
+                    let key = Key::Int(next_index(&entries));
+                    insert(&mut entries, key, self.value(scope, value.value));
+                }
+                ArrayElement::Variadic(spread) => {
+                    for alternative in self.value(scope, spread.value).iter() {
+                        let Value::Array(spread) = alternative else {
+                            insert(&mut entries, Key::Unknown, Possible::unknown());
+                            continue;
+                        };
+                        for (key, value) in spread {
+                            let key = match key {
+                                Key::Int(_) => Key::Int(next_index(&entries)),
+                                other => other.clone(),
+                            };
+                            insert(&mut entries, key, value.clone());
+                        }
+                    }
+                }
+                ArrayElement::Missing(_) => {}
+            }
+        }
+        return Possible::of(Value::Array(entries));
+    }
+
+    fn closure_events(
+        scope: &Scope<'_, '_, '_>,
+        parameters: &[&FunctionLikeParameter<'_>],
+    ) -> Vec<String> {
+        fn named(scope: &Scope<'_, '_, '_>, hint: &Hint<'_>, found: &mut Vec<String>) {
+            match hint {
+                Hint::Identifier(identifier) => found.push(text(scope.view.names.get(identifier))),
+                Hint::Nullable(nullable) => named(scope, nullable.hint, found),
+                Hint::Parenthesized(inner) => named(scope, inner.hint, found),
+                Hint::Union(union) => {
+                    named(scope, union.left, found);
+                    named(scope, union.right, found);
+                }
+                Hint::Self_(_) | Hint::Static(_) => found.extend(scope.frame.own.clone()),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        if let Some(hint) = parameters
+            .first()
+            .and_then(|parameter| return parameter.hint.as_ref())
+        {
+            named(scope, hint, &mut found);
+        }
+        return found;
+    }
+
+    fn closure(
+        scope: &Scope<'_, '_, '_>,
+        list: &mago_syntax::cst::FunctionLikeParameterList<'_>,
+    ) -> Possible {
+        let parameters: Vec<&FunctionLikeParameter<'_>> = list.parameters.iter().collect();
+        return Possible::of(Value::Closure {
+            member: scope.unit.member.clone(),
+            events: Self::closure_events(scope, &parameters),
+        });
+    }
+
+    fn method_value(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        object: &Expression<'_>,
+        selector: &ClassLikeMemberSelector<'_>,
+    ) -> Possible {
+        let ClassLikeMemberSelector::Identifier(identifier) = selector else {
+            return Possible::unknown();
+        };
+        let method = text(identifier.value);
+        return self.value(scope, object).map(|value| {
+            return match value {
+                Value::Object(class) => Possible::of(Value::Method(Member {
+                    class: class.clone(),
+                    method: method.clone(),
+                })),
+                _ => Possible::unknown(),
+            };
+        });
+    }
+
+    fn evaluated_arguments(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        list: &ArgumentList<'_>,
+    ) -> Option<Arguments> {
+        if spreads(list) {
+            return None;
+        }
+        let mut arguments = Arguments::default();
+        for (name, value) in self::arguments(list) {
+            let value = self.value(scope, value);
+            match name {
+                Some(name) => {
+                    arguments.named.insert(name, value);
+                }
+                None => arguments.positional.push(value),
+            }
+        }
+        return Some(arguments);
+    }
+
+    fn inline(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        callee: Callee,
+        method: &str,
+        list: &ArgumentList<'_>,
+        call: &Expression<'_>,
+    ) -> Possible {
+        let Some(arguments) = self.evaluated_arguments(scope, list) else {
+            return Self::analysed(scope, call);
+        };
+        let frame = Frame {
+            own: None,
+            late: callee.late,
+            this: callee.this,
+            arguments: Some(arguments),
+        };
+        return self
+            .call(&callee.lookup, method, frame)
+            .unwrap_or_else(|| return Self::analysed(scope, call));
+    }
+
+    fn function_call(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        call: &mago_syntax::cst::FunctionCall<'_>,
+        expression: &Expression<'_>,
+    ) -> Possible {
+        let Expression::Identifier(identifier) = call.function else {
+            return Self::analysed(scope, expression);
+        };
+        let resolved = text(scope.view.names.get(identifier));
+        let local = text(identifier.value())
+            .trim_start_matches('\\')
+            .to_ascii_lowercase();
+        if resolved.eq_ignore_ascii_case(QUEUEABLE) {
+            return call.argument_list.arguments.first().map_or_else(
+                Possible::unknown,
+                |closure| {
+                    return self.value(scope, argument_value(closure));
+                },
+            );
+        }
+        let values: Vec<Possible> = call
+            .argument_list
+            .arguments
+            .iter()
+            .map(|argument| return self.value(scope, argument_value(argument)))
+            .collect();
+        if spreads(&call.argument_list) {
+            return Self::analysed(scope, expression);
+        }
+        if let Some(array) = array_function(&local, &values) {
+            return array;
+        }
+        let first = values.first().cloned().unwrap_or_default();
+        return match local.as_str() {
+            "app" | "resolve" if values.len() == 1 => {
+                first.map(|value| return self.resolved(value))
+            }
+            "app_path" => path(APP_DIRECTORY, values.first()),
+            "base_path" => path("", values.first()),
+            "get_class" if values.is_empty() => scope
+                .frame
+                .own
+                .as_ref()
+                .map_or_else(Possible::unknown, |own| return Possible::text(own)),
+            "get_class" => first.map(|value| {
+                return match value {
+                    Value::Object(class) => Possible::text(class),
+                    _ => Possible::unknown(),
+                };
+            }),
+            "get_called_class" => scope
+                .frame
+                .late
+                .as_ref()
+                .map_or_else(Possible::unknown, |late| return Possible::text(late)),
+            _ => Self::analysed(scope, expression),
+        };
+    }
+
+    fn resolved(&self, value: &Value) -> Possible {
+        let Value::Text(abstract_name) = value else {
+            return Possible::unknown();
+        };
+        if abstract_name == EVENTS_BINDING || self.is(abstract_name, DISPATCHER) {
+            return Possible::of(Value::Dispatcher);
+        }
+        if self.hierarchy().exists(abstract_name) {
+            return Possible::of(Value::Object(abstract_name.clone()));
+        }
+        return Possible::unknown();
+    }
+
+    fn object_call(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        object: &Expression<'_>,
+        selector: &ClassLikeMemberSelector<'_>,
+        list: &ArgumentList<'_>,
+        expression: &Expression<'_>,
+    ) -> Possible {
+        let ClassLikeMemberSelector::Identifier(identifier) = selector else {
+            return Self::analysed(scope, expression);
+        };
+        let method = text(identifier.value);
+        let this = crate::syntax::is_this(object.unparenthesized());
+        return self.value(scope, object).map(|receiver| {
+            return match receiver {
+                Value::Dispatcher => Possible::of(Value::Null),
+                Value::Object(class)
+                    if (method.eq_ignore_ascii_case("make")
+                        || method.eq_ignore_ascii_case("get"))
+                        && self.is(class, CONTAINER) =>
+                {
+                    list.arguments
+                        .first()
+                        .map_or_else(Possible::unknown, |argument| {
+                            return self
+                                .value(scope, argument_value(argument))
+                                .map(|value| return self.resolved(value));
+                        })
+                }
+                Value::Object(class)
+                    if method.eq_ignore_ascii_case("path") && self.is(class, APPLICATION) =>
+                {
+                    let relative = list
+                        .arguments
+                        .first()
+                        .map(|argument| return self.value(scope, argument_value(argument)));
+                    path(APP_DIRECTORY, relative.as_ref())
+                }
+                Value::Object(class) => {
+                    let late = if this {
+                        scope.frame.late.clone()
+                    } else {
+                        Some(class.clone())
+                    };
+                    let callee = Callee {
+                        lookup: late.clone().unwrap_or_else(|| return class.clone()),
+                        late,
+                        this: Some(class.clone()),
+                    };
+                    self.inline(scope, callee, &method, list, expression)
+                }
+                _ => Self::analysed(scope, expression),
+            };
+        });
+    }
+
+    fn static_call(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        class: &Expression<'_>,
+        selector: &ClassLikeMemberSelector<'_>,
+        list: &ArgumentList<'_>,
+        expression: &Expression<'_>,
+    ) -> Possible {
+        let (ClassLikeMemberSelector::Identifier(identifier), Some(named)) =
+            (selector, self.class_of(scope, class))
+        else {
+            return Self::analysed(scope, expression);
+        };
+        let method = text(identifier.value);
+        if self.is(&named, ARR) && method.eq_ignore_ascii_case("wrap") {
+            return list
+                .arguments
+                .first()
+                .map_or_else(Possible::unknown, |argument| {
+                    return self.value(scope, argument_value(argument)).map(|value| {
+                        return match value {
+                            Value::Array(_) => Possible::of(value.clone()),
+                            Value::Null => Possible::of(Value::Array(Vec::new())),
+                            other => Possible::of(list_of(other.clone())),
+                        };
+                    });
+                });
+        }
+        if self.is(&named, EVENT_FACADE) && method.eq_ignore_ascii_case("getFacadeRoot") {
+            return Possible::of(Value::Dispatcher);
+        }
+        let forwards = matches!(
+            class.unparenthesized(),
+            Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_)
+        );
+        let late = if forwards {
+            scope.frame.late.clone()
+        } else {
+            Some(named.clone())
+        };
+        let this = if forwards {
+            scope.frame.this.clone()
+        } else {
+            None
+        };
+        let lookup = if matches!(class.unparenthesized(), Expression::Static(_)) {
+            late.clone().unwrap_or(named)
+        } else {
+            named
+        };
+        let callee = Callee { lookup, late, this };
+        return self.inline(scope, callee, &method, list, expression);
+    }
+
+    fn access(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        access: &Access<'_>,
+        expression: &Expression<'_>,
+    ) -> Possible {
+        return match access {
+            Access::ClassConstant(access) => {
+                let ClassLikeConstantSelector::Identifier(constant) = &access.constant else {
+                    return Self::analysed(scope, expression);
+                };
+                let Some(class) = self.class_of(scope, access.class) else {
+                    return Self::analysed(scope, expression);
+                };
+                if constant
+                    .value
+                    .eq_ignore_ascii_case(crate::syntax::CLASS_CONSTANT)
+                {
+                    let original = self
+                        .context
+                        .metadata
+                        .get_class_like(class.as_bytes())
+                        .map_or(class, |metadata| return metadata.original_name.to_string());
+                    return Possible::of(Value::Text(original));
+                }
+                self.constant(&class, &text(constant.value))
+                    .unwrap_or_else(|| return Self::analysed(scope, expression))
+            }
+            Access::Property(access) => {
+                let (true, ClassLikeMemberSelector::Identifier(property), Some(this)) = (
+                    crate::syntax::is_this(access.object),
+                    &access.property,
+                    scope.frame.this.as_ref(),
+                ) else {
+                    return Self::analysed(scope, expression);
+                };
+                self.property(this, &text(property.value))
+                    .unwrap_or_else(|| return Self::analysed(scope, expression))
+            }
+            Access::StaticProperty(access) => {
+                let (Variable::Direct(property), Some(class)) =
+                    (&access.property, self.class_of(scope, access.class))
+                else {
+                    return Self::analysed(scope, expression);
+                };
+                self.property(&class, &variable_name(property.name))
+                    .unwrap_or_else(|| return Self::analysed(scope, expression))
+            }
+            Access::NullSafeProperty(_) => Self::analysed(scope, expression),
+        };
+    }
+
+    fn first_class(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        application: &PartialApplication<'_>,
+    ) -> Possible {
+        return match application {
+            PartialApplication::Method(method) => {
+                self.method_value(scope, method.object, &method.method)
+            }
+            PartialApplication::StaticMethod(method) => {
+                let (Some(class), ClassLikeMemberSelector::Identifier(identifier)) =
+                    (self.class_of(scope, method.class), &method.method)
+                else {
+                    return Possible::unknown();
+                };
+                Possible::of(Value::Method(Member {
+                    class,
+                    method: text(identifier.value),
+                }))
+            }
+            PartialApplication::Function(_) => Possible::of(Value::Closure {
+                member: None,
+                events: Vec::new(),
+            }),
+        };
+    }
+
+    fn literal(
+        scope: &Scope<'_, '_, '_>,
+        literal: &Literal<'_>,
+        expression: &Expression<'_>,
+    ) -> Possible {
+        return match literal {
+            Literal::String(string) => string.value.map_or_else(
+                || return Self::analysed(scope, expression),
+                |value| return Possible::of(Value::Text(text(value))),
+            ),
+            Literal::Integer(integer) => integer
+                .value
+                .and_then(|value| return i64::try_from(value).ok())
+                .map_or_else(Possible::unknown, |value| {
+                    return Possible::of(Value::Int(value));
+                }),
+            Literal::True(_) => Possible::of(Value::Bool(true)),
+            Literal::False(_) => Possible::of(Value::Bool(false)),
+            Literal::Null(_) => Possible::of(Value::Null),
+            Literal::Float(_) => Self::analysed(scope, expression),
+        };
+    }
+
+    fn value(&self, scope: &Scope<'_, '_, '_>, expression: &Expression<'_>) -> Possible {
+        return match expression {
+            Expression::Parenthesized(inner) => self.value(scope, inner.expression),
+            Expression::Literal(literal) => Self::literal(scope, literal, expression),
+            Expression::Array(array) => self.array(scope, array.elements.as_slice()),
+            Expression::LegacyArray(array) => self.array(scope, array.elements.as_slice()),
+            Expression::Variable(Variable::Direct(variable)) => {
+                self.variable(scope, expression, &variable_name(variable.name))
+            }
+            Expression::Access(access) => self.access(scope, access, expression),
+            Expression::PartialApplication(application)
+                if application.is_first_class_callable() =>
+            {
+                self.first_class(scope, application)
+            }
+            Expression::ArrayAccess(access) => lookup(
+                &self.value(scope, access.array),
+                &self.value(scope, access.index),
+            ),
+            Expression::Binary(binary)
+                if matches!(binary.operator, BinaryOperator::StringConcat(_)) =>
+            {
+                concat(
+                    &self.value(scope, binary.lhs),
+                    &self.value(scope, binary.rhs),
+                )
+            }
+            Expression::Binary(binary)
+                if matches!(binary.operator, BinaryOperator::NullCoalesce(_)) =>
+            {
+                self.value(scope, binary.lhs)
+                    .joined(self.value(scope, binary.rhs))
+            }
+            Expression::Conditional(conditional) => self
+                .value(scope, conditional.then.unwrap_or(conditional.condition))
+                .joined(self.value(scope, conditional.r#else)),
+            Expression::Match(selection) => {
+                let mut arms = Possible::default();
+                for arm in &selection.arms {
+                    let arm = match arm {
+                        MatchArm::Expression(arm) => arm.expression,
+                        MatchArm::Default(arm) => arm.expression,
+                    };
+                    arms.join(self.value(scope, arm));
+                }
+                arms
+            }
+            Expression::Assignment(assignment) => self.value(scope, assignment.rhs),
+            Expression::Closure(closure) => Self::closure(scope, &closure.parameter_list),
+            Expression::ArrowFunction(arrow) => Self::closure(scope, &arrow.parameter_list),
+            Expression::Instantiation(new) => match new.class.unparenthesized() {
+                Expression::AnonymousClass(_) => Self::analysed(scope, expression),
+                class => self.class_of(scope, class).map_or_else(
+                    || return Self::analysed(scope, expression),
+                    |class| return Possible::of(Value::Object(class)),
+                ),
+            },
+            Expression::MagicConstant(MagicConstant::Class(_)) => {
+                scope.frame.own.as_ref().map_or_else(
+                    || return Self::analysed(scope, expression),
+                    |own| return Possible::text(own),
+                )
+            }
+            Expression::MagicConstant(MagicConstant::Directory(_)) => {
+                Possible::text(&scope.view.directory)
+            }
+            Expression::Call(Call::Function(call)) => self.function_call(scope, call, expression),
+            Expression::Call(Call::Method(call)) => self.object_call(
+                scope,
+                call.object,
+                &call.method,
+                &call.argument_list,
+                expression,
+            ),
+            Expression::Call(Call::NullSafeMethod(call)) => self.object_call(
+                scope,
+                call.object,
+                &call.method,
+                &call.argument_list,
+                expression,
+            ),
+            Expression::Call(Call::StaticMethod(call)) => self.static_call(
+                scope,
+                call.class,
+                &call.method,
+                &call.argument_list,
+                expression,
+            ),
+            _ => Self::analysed(scope, expression),
+        };
+    }
+
+    fn dispatcher(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        receiver: &Receiver<'_, '_>,
+        registering: Registering,
+    ) -> bool {
+        return match receiver {
+            Receiver::Object(object) => self.value(scope, object).iter().any(|value| {
+                return match (value, registering) {
+                    (Value::Dispatcher, Registering::Listen | Registering::Subscribe) => true,
+                    (Value::Object(class), Registering::Listen | Registering::Subscribe) => {
+                        self.is(class, DISPATCHER)
+                    }
+                    (Value::Object(class), Registering::WithEvents) => {
+                        self.is(class, APPLICATION_BUILDER)
+                    }
+                    _ => false,
+                };
+            }),
+            Receiver::Class(class) => self.class_of(scope, class).is_some_and(|class| {
+                return match registering {
+                    Registering::Listen | Registering::Subscribe => self.is(&class, EVENT_FACADE),
+                    Registering::DisableDiscovery
+                    | Registering::SetDiscoveryPaths
+                    | Registering::AddDiscoveryPaths => self.is(&class, EVENT_SERVICE_PROVIDER),
+                    Registering::Configure => self.is(&class, APPLICATION),
+                    Registering::WithEvents => false,
+                };
+            }),
+        };
+    }
+
+    fn register(&self, scope: &Scope<'_, '_, '_>, registration: &Registration<'_, '_>) {
+        if !self.dispatcher(scope, &registration.receiver, registration.registering) {
+            return;
+        }
+        let list = arguments(registration.arguments);
+        let spread = spreads(registration.arguments);
+        let given = |position: usize, name: &str| {
+            if spread {
+                return Some(Possible::unknown());
+            }
+            return argument(&list, position, name).map(|value| return self.value(scope, value));
+        };
+        let found = match registration.registering {
+            Registering::Listen => Found::Listen {
+                events: given(0, "events").unwrap_or_default(),
+                listener: given(1, "listener").filter(|listener| {
+                    return !listener.contains(&Value::Null) || listener.iter().count() > 1;
+                }),
+            },
+            Registering::Subscribe => Found::Subscribe(given(0, "subscriber").unwrap_or_default()),
+            Registering::DisableDiscovery => Found::DisableDiscovery,
+            Registering::SetDiscoveryPaths => Found::DiscoveryPaths {
+                replaces: true,
+                paths: given(0, "paths").unwrap_or_default(),
+            },
+            Registering::AddDiscoveryPaths => Found::DiscoveryPaths {
+                replaces: false,
+                paths: given(0, "paths").unwrap_or_default(),
+            },
+            Registering::Configure => Found::Configured,
+            Registering::WithEvents => Found::WithEvents(given(0, "discover")),
+        };
+        self.found.borrow_mut().push(found);
+    }
+}
+
+fn list_of(value: Value) -> Value {
+    return Value::Array(vec![(Key::Int(0), Possible::of(value))]);
+}

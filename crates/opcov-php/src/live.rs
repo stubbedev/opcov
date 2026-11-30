@@ -7,7 +7,8 @@ use mago_database::file::{File, FileId};
 use mago_word::{WordSet, empty_word};
 
 use crate::index::{
-    Index, IndexError, Record, Scanned, Source, load, merged_hooks, scan, signature,
+    BOOTSTRAP, Index, IndexError, Record, Scanned, Source, collect_listeners, load, merged_hooks,
+    scan, signature,
 };
 use crate::laravel;
 use crate::project::Project;
@@ -44,6 +45,11 @@ impl Index {
         project: &Project,
         relative: &str,
     ) -> Result<Result<Edit, String>, IndexError> {
+        if relative == BOOTSTRAP {
+            return Ok(Err(format!(
+                "{relative} changed, which configures the application's events"
+            )));
+        }
         let Some(position) = self.positions.get(relative).copied() else {
             if !self.reads(project, relative) {
                 return Ok(Ok(Edit::Same));
@@ -174,6 +180,7 @@ impl Index {
             updated.push(relative);
         }
         self.hooks = merged_hooks(&self.sources);
+        self.listeners = collect_listeners(&self.context(), &self.sources, self.bootstrap.as_ref());
         updated.sort();
         return Ok(Refresh::Updated(updated));
     }

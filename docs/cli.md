@@ -613,7 +613,24 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   reads the hooks from the code itself:
   - a queued job's `handle` and `failed` where the job is created or
     dispatched;
-  - an event subscriber's method where its event is created;
+  - an event listener where its event is created or dispatched. Listeners
+    are read from what Laravel registers: the arrays `subscribe()` returns
+    and the `listen()` calls it makes (method names, lists, `[Class, 'm']`,
+    `'Class@m'`, closures, first-class callables, and maps built in loops,
+    branches, `array_merge`, spreads and class constants) for subscribers in
+    an `EventServiceProvider`'s `$subscribe` or passed to
+    `Event::subscribe()`; the `$listen` array; `Event::listen()` and
+    `listen()` on the dispatcher anywhere, where a closure listens to its
+    first parameter's types; and event discovery as `bootstrap/app.php`
+    (`withEvents`) and the providers (`shouldDiscoverEvents`,
+    `discoverEventsWithin`) configure it, where each public `handle*` or
+    `__invoke` method listens to its first parameter's classes. A class
+    event is heard for that class or an interface it implements; a string
+    event where it is dispatched by name; a wildcard on every event it
+    matches; `eloquent.<event>: <Model>` on the calls that fire that model
+    event. A public method `subscribe()` does not map is no listener. A
+    registration whose event or listener the source does not decide makes
+    the listener a `by name` consumer;
   - a model event handler by the calls that fire the event. That covers an
     observer registered with `Model::observe()` or `#[ObservedBy]`, a
     `static::<event>()` closure registered in a model's or trait's method,
@@ -858,8 +875,10 @@ other side's lines were removed.
 | `route` | By the route, from `--routes`, on the method that runs it, including one a controller inherits. |
 | `command` | As the console command `name`. |
 | `job` | As a queued job's `handle` or `failed`. |
-| `listener` | By an event subscriber, for `events`. |
+| `listener` | By an event listener registration, for `events`. |
 | `model_hook` | By a model event of `model`, fired by the `instance` and `query` calls. |
+
+A `listener` or `model_hook` entry carries `resolution: "by_name"` when its registration was not decided by the source (shown as a possible listener or model hook in markdown); it is left out when typed.
 | `phpunit_test` | As a PHPUnit test in each concrete class of `classes` that runs it: a public method named `test…` or marked `#[Test]`. |
 | `pest_test` | As a Pest test file, which calls Pest's `test()`, `it()` or `describe()`. |
 

@@ -19,14 +19,22 @@ use crate::consumers::Untyped;
 mod aliases;
 mod builder_calls;
 mod container;
+mod evaluate;
 mod hooks;
+mod listeners;
 mod members;
 mod model;
+mod units;
+mod values;
 
 pub(crate) use builder_calls::DynamicWheres;
+pub(crate) use evaluate::{DISPATCHER, EVENT_FACADE};
 pub(crate) use hooks::{
-    Collecting as HookCollecting, Collector as HookCollector, Hooks, ModelEvent,
+    Collecting as HookCollecting, Collector as HookCollector, Hooks, ModelEvent, model_event,
+    model_event_names,
 };
+pub(crate) use listeners::{Listened, Listeners, Sources as ListenerSources, matches_pattern};
+
 use members::{Binding, Forwarding, Members, install, key, object};
 use model::{ELOQUENT_BUILDER, MODEL, MODEL_TEMPLATE, Model};
 
@@ -38,6 +46,17 @@ pub(crate) struct Facts {
     pub(crate) models: usize,
     pub(crate) facades: usize,
     pub(crate) untyped: Vec<Untyped>,
+}
+
+pub(crate) fn models(metadata: &CodebaseMetadata) -> Vec<String> {
+    return descendants(metadata, MODEL)
+        .into_iter()
+        .map(|model| return model.to_string())
+        .collect();
+}
+
+pub(crate) fn base_model() -> String {
+    return String::from_utf8_lossy(MODEL).into_owned();
 }
 
 pub(crate) fn aliases_stub(root: &Path) -> File {
