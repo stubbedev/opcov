@@ -9,6 +9,7 @@
 )]
 
 mod analysis;
+pub mod blade;
 mod cache;
 mod canonical;
 mod consumers;
