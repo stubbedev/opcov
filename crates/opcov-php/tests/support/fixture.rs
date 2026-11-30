@@ -21,7 +21,8 @@ fn copy(from: &Path, to: &Path) {
 
 pub(crate) fn project_copy(name: &str) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     if root.exists() {
         fs::remove_dir_all(&root).unwrap();
     }
