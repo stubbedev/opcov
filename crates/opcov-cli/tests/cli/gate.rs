@@ -633,16 +633,30 @@ fn an_enum_that_gains_a_case_makes_the_no_arm_outcome_count_again() {
     );
 }
 
+const SHEETS: &str = "<?php
+
+namespace App;
+
+abstract class Sheets
+{
+    /** @return non-empty-list<string> */
+    protected function sheetsFor(string $file): array
+    {
+        return [$file];
+    }
+}
+";
+
 const BUILDER: &str = "<?php
 
 namespace App;
 
-final class Builder
+final class Builder extends Sheets
 {
-    /** @return non-empty-list<string> */
-    private function sheetsFor(string $file): array
+    /** @return positive-int */
+    private function width(): int
     {
-        return [$file];
+        return 1;
     }
 
     public function build(array $files, array $rows): array
@@ -663,54 +677,195 @@ final class Builder
 }
 ";
 
+const BUILD: &str = r#""App\\Builder::build":{"span":null,"outcomes":[{"id":"o1","site":4,"kind":"LoopBack","line":16,"span":null,"hits":[0]},{"id":"o2","site":4,"kind":"LoopExit","line":16,"span":null,"hits":[0]},{"id":"o3","site":9,"kind":"LoopBack","line":19,"span":null,"hits":[0]},{"id":"o4","site":9,"kind":"LoopExit","line":19,"span":null,"hits":[0]},{"id":"o5","site":14,"kind":"LoopBack","line":22,"span":null,"hits":[0]},{"id":"o6","site":14,"kind":"LoopExit","line":22,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":4,"kind":"Foreach","line":16,"zero":[],"second":[0]},{"id":"l2","site":9,"kind":"Foreach","line":19,"zero":[],"second":[0]},{"id":"l3","site":14,"kind":"Foreach","line":22,"zero":[],"second":[0]}]}"#;
+
+const AUTOLOAD_MAP: &str = "<?php\n\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n\nreturn array(\n@ENTRIES@);\n";
+
+fn composer(directory: &Path) {
+    fs::write(
+        directory.join("composer.json"),
+        r#"{"autoload": {"psr-4": {"App\\": "app/"}}}"#,
+    )
+    .unwrap();
+    let maps = directory.join("vendor/composer");
+    fs::create_dir_all(&maps).unwrap();
+    for (map, entries) in [
+        (
+            "autoload_psr4.php",
+            "    'App\\\\' => array($baseDir . '/app'),\n",
+        ),
+        ("autoload_classmap.php", ""),
+        ("autoload_files.php", ""),
+    ] {
+        fs::write(maps.join(map), AUTOLOAD_MAP.replace("@ENTRIES@", entries)).unwrap();
+    }
+}
+
+fn builder_project(name: &str) -> (PathBuf, PathBuf) {
+    let (directory, report) = sources_project(name, &[("app/Builder.php", BUILDER, BUILD)]);
+    fs::write(directory.join("app/Sheets.php"), SHEETS).unwrap();
+    return (directory, report);
+}
+
+fn build_loops(output: &std::process::Output) -> Value {
+    let result = json(output);
+    let build = function(&result, "App\\Builder::build");
+    return serde_json::json!({
+        "loops_non_empty": build["loops_non_empty"],
+        "loops_never_zero": build["loops_never_zero"],
+        "stray_markers": build["stray_markers"],
+        "findings": result["findings"],
+    });
+}
+
 #[test]
-fn loops_known_to_be_non_empty_are_listed_and_stray_markers_fail_the_gate() {
-    let (directory, report) = sources_project(
-        "gate_non_empty",
-        &[(
-            "app/Builder.php",
-            BUILDER,
-            r#""App\\Builder::build":{"span":null,"outcomes":[{"id":"o1","site":4,"kind":"LoopBack","line":16,"span":null,"hits":[0]},{"id":"o2","site":4,"kind":"LoopExit","line":16,"span":null,"hits":[0]},{"id":"o3","site":9,"kind":"LoopBack","line":19,"span":null,"hits":[0]},{"id":"o4","site":9,"kind":"LoopExit","line":19,"span":null,"hits":[0]},{"id":"o5","site":14,"kind":"LoopBack","line":22,"span":null,"hits":[0]},{"id":"o6","site":14,"kind":"LoopExit","line":22,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":4,"kind":"Foreach","line":16,"zero":[],"second":[0]},{"id":"l2","site":9,"kind":"Foreach","line":19,"zero":[],"second":[0]},{"id":"l3","site":14,"kind":"Foreach","line":22,"zero":[],"second":[0]}]}"#,
-        )],
-    );
+fn a_foreach_over_a_method_a_parent_class_in_another_file_declares_non_empty_is_listed() {
+    let (directory, report) = builder_project("gate_non_empty");
+    composer(&directory);
     let output = gate(
         &directory,
         &report,
         &["--files", "app/Builder.php:15", "--format", "json"],
     );
-    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
-    let result = json(&output);
-    let build = function(&result, "App\\Builder::build");
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
-        build["loops_non_empty"],
-        serde_json::json!([
-            {"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "returns", "callee": "App\\Builder::sheetsFor", "declared": "non-empty-list<string>"}},
-            {"id": "l2", "kind": "Foreach", "line": 19, "because": {"by": "marker", "reason": "rows come from a fixed table"}}
-        ]),
-        "the documented return and the marker acknowledge their loops"
+        build_loops(&output),
+        serde_json::json!({
+            "loops_non_empty": [
+                {"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "type", "type": "non-empty-list<string>"}},
+                {"id": "l2", "kind": "Foreach", "line": 19, "because": {"by": "marker", "reason": "rows come from a fixed table"}}
+            ],
+            "loops_never_zero": [{"id": "l3", "kind": "Foreach", "line": 22}],
+            "stray_markers": [{"line": 25, "problem": "no loop starts on this line"}],
+            "findings": 2,
+        }),
+        "the inherited return type and the marker acknowledge their loops; an undocumented parameter and a stray marker are the findings"
     );
-    assert_eq!(
-        build["loops_never_zero"],
-        serde_json::json!([{"id": "l3", "kind": "Foreach", "line": 22}]),
-        "an undocumented parameter still needs a run with no element"
-    );
-    assert_eq!(
-        build["stray_markers"],
-        serde_json::json!([{"line": 25, "problem": "no loop starts on this line"}]),
-        "a marker whose loop is gone"
-    );
-    assert_eq!(result["findings"], 2, "the stray marker and l3");
     let text = stdout(&gate(
         &directory,
         &report,
         &["--files", "app/Builder.php:15"],
     ));
     for line in [
-        "    loop l1 (Foreach, line 16) cannot run zero times: App\\Builder::sheetsFor() is documented to return non-empty-list<string>\n",
+        "    loop l1 (Foreach, line 16) cannot run zero times: it iterates non-empty-list<string>\n",
         "    loop l2 (Foreach, line 19) cannot run zero times: marked non-empty: rows come from a fixed table\n",
         "    loop l3 (Foreach, line 22) never ran zero times\n",
         "    opcov marker on line 25: no loop starts on this line\n",
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
     }
+}
+
+#[test]
+fn without_a_composer_project_a_foreach_is_not_typed_and_still_counts() {
+    let (directory, report) = builder_project("gate_non_empty_untyped");
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let loops = build_loops(&output);
+    assert_eq!(
+        loops["loops_never_zero"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 16},
+            {"id": "l3", "kind": "Foreach", "line": 22}
+        ]),
+        "no index can type $this->sheetsFor()"
+    );
+    assert_eq!(loops["findings"], 3, "l1, l3 and the stray marker");
+}
+
+#[test]
+fn a_composer_project_that_cannot_be_indexed_fails_the_gate_with_exit_code_two() {
+    let (directory, report) = builder_project("gate_non_empty_broken");
+    composer(&directory);
+    fs::remove_file(directory.join("vendor/composer/autoload_psr4.php")).unwrap();
+    let output = gate(&directory, &report, &["--files", "app/Builder.php:15"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("cannot type the changed loops in "),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_function_whose_loops_ran_zero_times_or_carry_markers_needs_no_project() {
+    let (directory, report) = builder_project("gate_non_empty_unneeded");
+    composer(&directory);
+    fs::remove_file(directory.join("vendor/composer/autoload_psr4.php")).unwrap();
+    edit_report(&report, r#""line":16,"zero":[]"#, r#""line":16,"zero":[0]"#);
+    edit_report(&report, r#""line":22,"zero":[]"#, r#""line":22,"zero":[0]"#);
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        build_loops(&output)["findings"],
+        1,
+        "only the stray marker; the broken project is never opened"
+    );
+}
+
+#[test]
+fn a_running_server_types_the_loops_like_an_index_built_in_process() {
+    let (directory, report) = builder_project("gate_non_empty_served");
+    composer(&directory);
+    let runtime = directory.join("runtime");
+    fs::create_dir_all(&runtime).unwrap();
+    let opcov = |arguments: &[&str]| {
+        let mut command = Command::new(BINARY);
+        command.env("XDG_RUNTIME_DIR", &runtime).args(arguments);
+        return command;
+    };
+    let root = directory.to_str().unwrap();
+    let log = directory.join("serve.log");
+    let mut running = opcov(&["serve", "--root", root])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while fs::read_dir(&runtime).unwrap().next().is_none() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_mins(2),
+            "opcov serve did not listen"
+        );
+        assert!(running.try_wait().unwrap().is_none(), "opcov serve exited");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let arguments = [
+        "gate",
+        "--report",
+        report.to_str().unwrap(),
+        "--base",
+        root,
+        "--files",
+        "app/Builder.php:15",
+        "--format",
+        "json",
+    ];
+    let served = opcov(&arguments).output().unwrap();
+    let stop = opcov(&["serve", "--root", root, "--stop"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&stop), "opcov serve stopped\n");
+    assert!(running.wait().unwrap().success());
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("typed the loops of 1 file(s)"),
+        "the server answered"
+    );
+    assert_eq!(served.status.code(), Some(1), "{}", stderr(&served));
+    let in_process = opcov(&arguments).output().unwrap();
+    assert_eq!(build_loops(&served), build_loops(&in_process));
+    assert_eq!(
+        build_loops(&served)["loops_non_empty"][0]["because"],
+        serde_json::json!({"by": "type", "type": "non-empty-list<string>"})
+    );
 }

@@ -1,33 +1,27 @@
 use super::names::ClassName;
 use super::position::ByteSpan;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Declared {
-    Class(ClassName),
-    NonEmpty(String),
-}
-
 #[derive(Debug)]
 struct Annotation {
     name: Box<[u8]>,
-    declared: Declared,
+    declared: ClassName,
     statement: ByteSpan,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Bindings {
-    parameters: Vec<(Box<[u8]>, Declared)>,
+    parameters: Vec<(Box<[u8]>, ClassName)>,
     annotations: Vec<Annotation>,
     writes: Vec<(Box<[u8]>, u32)>,
     opaque: bool,
 }
 
 impl Bindings {
-    pub(super) fn parameter(&mut self, name: &[u8], declared: Declared) {
+    pub(super) fn parameter(&mut self, name: &[u8], declared: ClassName) {
         self.parameters.push((name.into(), declared));
     }
 
-    pub(super) fn annotate(&mut self, name: &[u8], declared: Declared, statement: ByteSpan) {
+    pub(super) fn annotate(&mut self, name: &[u8], declared: ClassName, statement: ByteSpan) {
         self.annotations.push(Annotation {
             name: name.into(),
             declared,
@@ -43,7 +37,7 @@ impl Bindings {
         self.opaque = true;
     }
 
-    pub(super) fn declared(&self, name: &[u8], at: u32) -> Option<&Declared> {
+    pub(super) fn declared(&self, name: &[u8], at: u32) -> Option<&ClassName> {
         if self.opaque {
             return None;
         }

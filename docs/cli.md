@@ -346,9 +346,10 @@ JSON output (one line):
 `verdict` is `pass` or `findings`; `kind` uses the report's outcome and loop
 kind spelling. `findings` counts every function finding plus one per
 `unloaded` file. `exhaustive_matches` (a `match` whose arms name every case
-of its subject's enum) and `loops_non_empty` (a loop marked or documented as
-never empty, with `because` saying how: `marker`, `variable` or `returns`)
-are listed but are not findings; every `stray_markers` entry is one.
+of its subject's enum) and `loops_non_empty` (a loop that cannot run zero
+times, with `because` saying why: `{"by":"marker","reason":...}` for an
+`opcov: non-empty` marker, `{"by":"type","type":...}` for a `foreach` whose
+iterated type cannot be empty) are listed but are not findings; every `stray_markers` entry is one.
 [gate.md](gate.md) says when each applies. An `unloaded` file's `changed` is `"whole_file"` or `parts`:
 its changed lines, and the lines that runs of removed lines stood before.
 
@@ -969,7 +970,8 @@ opcov serve --stop
 `opcov serve` indexes the project once, analyses every project file, and
 then keeps the index up to date as files change. While it runs,
 `opcov consumers` for the same root asks it instead of indexing the project
-itself, so a search after an edit takes milliseconds instead of seconds. The
+itself, so a search after an edit takes milliseconds instead of seconds.
+`opcov graph` and `opcov gate` (to type the loops it checks) ask it too. The
 results are the same either way.
 
 | Option | Meaning |

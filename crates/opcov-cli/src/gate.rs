@@ -12,18 +12,21 @@ use opcov_core::filter::{
     UnresolvedSelection,
 };
 use opcov_core::kind::EdgeKind;
+use opcov_core::kind::LoopKind;
 use opcov_core::report::{
     FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId, Settings,
     SourcePath, Span as ReportSpan, TestTable,
 };
+use opcov_php::Iteration;
 use opcov_syntax::{
-    ClassName, Construct, EnumCases, FunctionSource, Matching, NonEmpty, OutcomeRef, Span,
-    StrayMarker,
+    ClassName, Construct, ConstructKind, EnumCases, FunctionSource, Matching, OutcomeRef,
+    SourceFile, Span, StrayMarker,
 };
 use serde::{Serialize, Serializer};
 
 use crate::changes::{Change, ChangeSet, FileChange, resolve};
 use crate::failure::{Failure, Verdict};
+use crate::iterables::{self, Typed};
 use crate::source;
 use crate::stream;
 use crate::view::is_nested;
@@ -69,6 +72,22 @@ pub(crate) struct LoopFinding {
     id: LoopId,
     kind: LoopShape,
     line: Line,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub(crate) enum NonEmpty {
+    Marker { reason: String },
+    Type { r#type: String },
+}
+
+impl fmt::Display for NonEmpty {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Marker { reason } => write!(formatter, "marked non-empty: {reason}"),
+            Self::Type { r#type } => write!(formatter, "it iterates {type}"),
+        };
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -145,17 +164,44 @@ struct EnumCandidate {
 }
 
 #[derive(Debug)]
+struct ForeachCandidate {
+    finding: LoopFinding,
+    offset: u32,
+}
+
+#[derive(Debug)]
 struct Evaluated<'r> {
     result: FunctionResult<'r>,
     candidates: Vec<EnumCandidate>,
+    foreaches: Vec<ForeachCandidate>,
 }
 
 impl<'r> Evaluated<'r> {
-    fn finish(self, enums: &Enums) -> FunctionResult<'r> {
+    fn finish(self, enums: &Enums, typed: Option<&BTreeMap<u32, Iteration>>) -> FunctionResult<'r> {
         let Self {
             mut result,
             candidates,
+            foreaches,
         } = self;
+        for candidate in foreaches {
+            match typed.and_then(|typed| return typed.get(&candidate.offset)) {
+                Some(Iteration::NonEmpty { r#type }) => result.loops_non_empty.push(NonEmptyLoop {
+                    looped: candidate.finding,
+                    because: NonEmpty::Type {
+                        r#type: r#type.clone(),
+                    },
+                }),
+                Some(Iteration::MaybeEmpty { .. }) | None => {
+                    result.loops_never_zero.push(candidate.finding);
+                }
+            }
+        }
+        result
+            .loops_never_zero
+            .sort_by_key(|finding| return finding.id);
+        result
+            .loops_non_empty
+            .sort_by_key(|known| return known.looped.id);
         for candidate in candidates {
             let exhaustive = enums
                 .only(candidate.arms.name())
@@ -184,15 +230,25 @@ struct EvaluatedFile<'r> {
 }
 
 impl<'r> EvaluatedFile<'r> {
-    fn finish(self, enums: &Enums) -> FileResult<'r> {
+    fn finish(self, enums: &Enums, typed: &Typed) -> FileResult<'r> {
+        let iterations = typed.get(&self.path);
         return FileResult {
-            path: self.path,
             functions: self
                 .functions
                 .into_iter()
-                .map(|function| return function.finish(enums))
+                .map(|function| return function.finish(enums, iterations))
                 .collect(),
+            path: self.path,
         };
+    }
+
+    fn foreach_offsets(&self) -> BTreeSet<u32> {
+        return self
+            .functions
+            .iter()
+            .flat_map(|function| return function.foreaches.iter())
+            .map(|candidate| return candidate.offset)
+            .collect();
     }
 
     fn unresolved_enums(&self, enums: &Enums) -> impl Iterator<Item = Vec<u8>> {
@@ -413,16 +469,13 @@ fn enum_arms(
         .cloned();
 }
 
-fn non_empty(
-    function_source: &FunctionSource,
+fn loop_construct<'s>(
+    function_source: &'s FunctionSource,
     matching: &Matching,
     site: OpIndex,
-) -> Option<NonEmpty> {
+) -> Option<&'s Construct> {
     let location = matching.location(site, EdgeKind::LoopBack)?.ok()?;
-    return function_source
-        .construct(&location)
-        .and_then(Construct::non_empty)
-        .cloned();
+    return function_source.construct(&location);
 }
 
 #[derive(Debug, Default)]
@@ -431,6 +484,7 @@ struct Measured {
     candidates: Vec<EnumCandidate>,
     loops_never_zero: Vec<LoopFinding>,
     loops_non_empty: Vec<NonEmptyLoop>,
+    foreaches: Vec<ForeachCandidate>,
     loops_never_twice: Vec<LoopFinding>,
 }
 
@@ -490,15 +544,25 @@ fn measure(
             };
         };
         if never_zero(looped) {
-            match matching
-                .as_ref()
-                .and_then(|matching| return non_empty(function_source, matching, looped.site()))
-            {
-                Some(because) => measured.loops_non_empty.push(NonEmptyLoop {
-                    looped: finding(),
-                    because,
-                }),
-                None => measured.loops_never_zero.push(finding()),
+            let construct = matching.as_ref().and_then(|matching| {
+                return loop_construct(function_source, matching, looped.site());
+            });
+            match construct {
+                Some(construct) if let Some(reason) = construct.marker() => {
+                    measured.loops_non_empty.push(NonEmptyLoop {
+                        looped: finding(),
+                        because: NonEmpty::Marker {
+                            reason: reason.to_owned(),
+                        },
+                    });
+                }
+                Some(construct) if construct.kind() == ConstructKind::Loop(LoopKind::Foreach) => {
+                    measured.foreaches.push(ForeachCandidate {
+                        finding: finding(),
+                        offset: construct.offset(),
+                    });
+                }
+                Some(_) | None => measured.loops_never_zero.push(finding()),
             }
         }
         if looped.second().is_empty() {
@@ -511,11 +575,11 @@ fn measure(
 fn evaluate_function<'r>(
     tests: &'r TestTable,
     file: &FileCoverage,
-    functions: &[FunctionSource],
-    stray_markers: &[StrayMarker],
+    source: &SourceFile,
     index: usize,
     measured: Option<&Function>,
 ) -> Option<Evaluated<'r>> {
+    let functions = source.functions();
     let function_source = functions.get(index)?;
     let (first, last) = line_range(function_source.span());
     let within = |line: Line| return first <= line && line <= last;
@@ -538,6 +602,7 @@ fn evaluate_function<'r>(
         candidates,
         loops_never_zero,
         loops_non_empty,
+        foreaches,
         loops_never_twice,
     } = measured.map_or_else(Measured::default, |function| {
         return measure(function_source, function, within);
@@ -553,7 +618,8 @@ fn evaluate_function<'r>(
             loops_never_zero,
             loops_non_empty,
             loops_never_twice,
-            stray_markers: stray_markers
+            stray_markers: source
+                .stray_markers()
                 .iter()
                 .filter(|marker| return owner_of_line(functions, marker.line) == Some(index))
                 .cloned()
@@ -561,6 +627,7 @@ fn evaluate_function<'r>(
             lines,
         },
         candidates,
+        foreaches,
     });
 }
 
@@ -582,14 +649,7 @@ fn evaluate_file<'r>(
             let found = functions
                 .get(index)
                 .and_then(|function| return file.functions.get(function.key()));
-            return evaluate_function(
-                &header.tests,
-                file,
-                functions,
-                source.stray_markers(),
-                index,
-                found,
-            );
+            return evaluate_function(&header.tests, file, &source, index, found);
         })
         .collect();
     return Ok(EvaluatedFile {
@@ -742,9 +802,15 @@ pub(crate) fn evaluate<'r>(
             },
         )?;
     }
+    let foreaches = evaluated
+        .iter()
+        .map(|file| return (file.path.clone(), file.foreach_offsets()))
+        .filter(|(_, offsets)| return !offsets.is_empty())
+        .collect();
+    let typed = iterables::resolve(&header.paths, base, foreaches)?;
     let files: Vec<FileResult<'_>> = evaluated
         .into_iter()
-        .map(|file| return file.finish(&enums))
+        .map(|file| return file.finish(&enums, &typed))
         .collect();
     let measured: BTreeSet<&SourcePath> = files.iter().map(|file| return &file.path).collect();
     let missing = targets

@@ -15,7 +15,7 @@ use mago_syntax::cst::{
     NamedArgument, Namespace, NestedVariable, NullSafeMethodCall, NullSafePropertyAccess,
     PlainProperty, PositionalArgument, Program, PropertyConcreteItem, PropertyHook, PropertyItem,
     Return, Sequence, Statement, StaticItem, Switch, SwitchBody, SwitchCase, Trait, Trivia, Try,
-    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Use, UseItems, UseType, Variable, While,
+    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Use, UseItems, Variable, While,
 };
 use mago_syntax::walker::{
     MutWalker, walk_attribute_list_mut, walk_class_like_constant_mut, walk_constant_mut,
@@ -25,10 +25,8 @@ use mago_syntax::walker::{
 use opcov_core::encoding;
 use opcov_core::kind::LoopKind;
 
-use super::bindings::{Bindings, Declared};
-use super::construct::{
-    BodyPos, BranchKind, Clause, Detail, EnumCases, NonEmpty, Shape, SwitchSubject,
-};
+use super::bindings::Bindings;
+use super::construct::{BodyPos, BranchKind, Clause, Detail, EnumCases, Shape, SwitchSubject};
 use super::doc;
 use super::marker::{RawMarker, markers};
 use super::matching::{ConstructId, Site, SiteClass};
@@ -113,30 +111,6 @@ struct EnumSubject<T> {
     arms: EnumCases,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Callee {
-    Function(Box<[u8]>),
-    Method(ClassName, Box<[u8]>),
-}
-
-impl Callee {
-    fn method(class: ClassName, name: &[u8]) -> Self {
-        return Self::Method(class, name.to_ascii_lowercase().into_boxed_slice());
-    }
-}
-
-#[derive(Debug)]
-enum Iterated {
-    Variable { name: Vec<u8>, at: u32 },
-    Call(Callee),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Documented {
-    callee: String,
-    declared: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RawFunction {
     pub(super) key: RawKey,
@@ -144,7 +118,6 @@ pub(super) struct RawFunction {
     pub(super) constructs: Vec<RawConstruct>,
     pub(super) sites: Vec<Site<ByteSpan, ByteSpan>>,
     enum_subjects: Vec<EnumSubject<SubjectType>>,
-    iterated_calls: Vec<(usize, Callee)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,16 +126,6 @@ pub(super) struct Collected {
     pub(super) anonymous_classes: Vec<ByteSpan>,
     pub(super) enums: Vec<EnumCases>,
     pub(super) markers: Vec<RawMarker>,
-}
-
-fn acknowledge(constructs: &mut [RawConstruct], index: usize, reason: NonEmpty) {
-    if let Some(RawConstruct {
-        shape: Shape::Loop { non_empty, .. },
-        ..
-    }) = constructs.get_mut(index)
-    {
-        *non_empty = Some(reason);
-    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -196,9 +159,7 @@ struct Scope {
     constant: bool,
     this: Option<ClassContext>,
     bindings: Bindings,
-    parameter_docs: Vec<(Vec<u8>, String)>,
     enum_subjects: Vec<EnumSubject<Subject>>,
-    iterated: Vec<(usize, Iterated)>,
 }
 
 impl Scope {
@@ -210,7 +171,6 @@ impl Scope {
                 constructs: Vec::new(),
                 sites: Vec::new(),
                 enum_subjects: Vec::new(),
-                iterated_calls: Vec::new(),
             },
             root,
             deferred,
@@ -218,9 +178,7 @@ impl Scope {
             constant: false,
             this: None,
             bindings: Bindings::default(),
-            parameter_docs: Vec::new(),
             enum_subjects: Vec::new(),
-            iterated: Vec::new(),
         };
     }
 
@@ -229,32 +187,16 @@ impl Scope {
             mut function,
             bindings,
             enum_subjects,
-            iterated,
             ..
         } = self;
-        for (construct, iterated) in iterated {
-            match iterated {
-                Iterated::Call(callee) => function.iterated_calls.push((construct, callee)),
-                Iterated::Variable { name, at } => {
-                    if let Some(Declared::NonEmpty(declared)) = bindings.declared(&name, at) {
-                        let reason = NonEmpty::Variable {
-                            name: text(&name),
-                            declared: declared.clone(),
-                        };
-                        acknowledge(&mut function.constructs, construct, reason);
-                    }
-                }
-            }
-        }
         function.enum_subjects = enum_subjects
             .into_iter()
             .filter_map(|pending| {
                 let subject = match pending.subject {
                     Subject::Typed(typed) => typed,
-                    Subject::Variable { name, at } => match bindings.declared(&name, at)? {
-                        Declared::Class(class) => SubjectType::Class(class.clone()),
-                        Declared::NonEmpty(_) => return None,
-                    },
+                    Subject::Variable { name, at } => {
+                        SubjectType::Class(bindings.declared(&name, at)?.clone())
+                    }
                 };
                 return Some(EnumSubject {
                     construct: pending.construct,
@@ -276,7 +218,6 @@ struct Collector<'t> {
     properties: Vec<Vec<u8>>,
     property_types: BTreeMap<(ClassName, Box<[u8]>), Option<ClassName>>,
     enums: Vec<EnumCases>,
-    returns: BTreeMap<Callee, Option<Documented>>,
     current: Scope,
     parents: Vec<Scope>,
     finished: Vec<RawFunction>,
@@ -294,7 +235,6 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
         properties: Vec::new(),
         property_types: BTreeMap::new(),
         enums: Vec::new(),
-        returns: BTreeMap::new(),
         current: Scope::new(
             RawKey::Declaration(RawDeclaration::Main),
             ByteSpan::new(0, length),
@@ -311,7 +251,6 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
     let Collector {
         property_types,
         enums,
-        returns,
         current,
         mut finished,
         anonymous_classes,
@@ -335,15 +274,6 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
             }) = function.constructs.get_mut(pending.construct)
             {
                 *covers = Some(pending.arms);
-            }
-        }
-        for (construct, callee) in mem::take(&mut function.iterated_calls) {
-            if let Some(Some(documented)) = returns.get(&callee) {
-                let reason = NonEmpty::Returns {
-                    callee: documented.callee.clone(),
-                    declared: documented.declared.clone(),
-                };
-                acknowledge(&mut function.constructs, construct, reason);
             }
         }
     }
@@ -552,13 +482,8 @@ impl Collector<'_> {
         return Some(self.names.written_class(name));
     }
 
-    fn declared(&self, kind: &[u8]) -> Option<Declared> {
-        if doc::non_empty(kind) {
-            return Some(Declared::NonEmpty(text(kind)));
-        }
-        return doc::class_type(kind)
-            .and_then(|name| return self.written_class(name))
-            .map(Declared::Class);
+    fn declared(&self, kind: &[u8]) -> Option<ClassName> {
+        return doc::class_type(kind).and_then(|name| return self.written_class(name));
     }
 
     fn annotate(&mut self, statement: &Statement<'_>) {
@@ -640,76 +565,10 @@ impl Collector<'_> {
         return enumeration.map(|name| return EnumCases::new(name, cases));
     }
 
-    fn document(&mut self, start: u32) -> Option<String> {
-        let docblock = get_docblock_before_position(self.trivia, start)?;
-        self.current.parameter_docs = doc::tagged(docblock.value, b"param")
-            .into_iter()
-            .filter(|typed| return doc::non_empty(typed.kind))
-            .filter_map(|typed| {
-                return typed
-                    .variable
-                    .map(|name| return (name.to_vec(), text(typed.kind)));
-            })
-            .collect();
-        return doc::tagged(docblock.value, b"return")
-            .first()
-            .filter(|typed| return doc::non_empty(typed.kind))
-            .map(|typed| return text(typed.kind));
-    }
-
-    fn register_return(&mut self, callee: Callee, display: String, declared: Option<String>) {
-        let documented = declared.map(|declared| {
-            return Documented {
-                callee: display,
-                declared,
-            };
-        });
-        match self.returns.entry(callee) {
-            Entry::Vacant(entry) => {
-                entry.insert(documented);
-            }
-            Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-    }
-
     fn callee_class(&self, class: &Expression<'_>) -> Option<ClassName> {
         return match class {
             Expression::Self_(_) | Expression::Static(_) => self.member_class().cloned(),
             Expression::Identifier(identifier) => Some(self.names.class(identifier)),
-            _ => None,
-        };
-    }
-
-    fn iterated(&self, expression: &Expression<'_>) -> Option<Iterated> {
-        return match expression {
-            Expression::Parenthesized(inner) => self.iterated(inner.expression),
-            _ if is_this(expression) => None,
-            Expression::Variable(Variable::Direct(variable)) => Some(Iterated::Variable {
-                name: variable_name(variable.name),
-                at: variable.span.start.offset,
-            }),
-            Expression::Call(Call::Method(call)) if is_this(call.object) => {
-                let ClassLikeMemberSelector::Identifier(method) = &call.method else {
-                    return None;
-                };
-                self.member_class()
-                    .map(|class| return Iterated::Call(Callee::method(class.clone(), method.value)))
-            }
-            Expression::Call(Call::StaticMethod(call)) => {
-                let ClassLikeMemberSelector::Identifier(method) = &call.method else {
-                    return None;
-                };
-                self.callee_class(call.class)
-                    .map(|class| return Iterated::Call(Callee::method(class, method.value)))
-            }
-            Expression::Call(Call::Function(call)) => {
-                let Expression::Identifier(name) = call.function else {
-                    return None;
-                };
-                Some(Iterated::Call(Callee::Function(self.names.function(name))))
-            }
             _ => None,
         };
     }
@@ -880,10 +739,7 @@ impl Collector<'_> {
     }
 
     fn located_loop(&mut self, span: mago_span::Span, kind: LoopKind, claim: ByteSpan) {
-        let shape = Shape::Loop {
-            kind,
-            non_empty: None,
-        };
+        let shape = Shape::Loop { kind, marker: None };
         let id = self.record(ByteSpan::of(span), shape);
         self.site(id, SiteClass::LoopTest, vec![claim], Detail::Whole);
     }
@@ -921,31 +777,15 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
                 }
             }
             UseItems::MixedList(list) => {
-                for item in &list.items {
-                    match item.r#type {
-                        None => self.names.import_class(Some(&list.namespace), &item.item),
-                        Some(UseType::Function(_)) => {
-                            self.names
-                                .import_function(Some(&list.namespace), &item.item);
-                        }
-                        Some(UseType::Const(_)) => {}
-                    }
+                for item in list
+                    .items
+                    .iter()
+                    .filter(|item| return item.r#type.is_none())
+                {
+                    self.names.import_class(Some(&list.namespace), &item.item);
                 }
             }
-            UseItems::TypedSequence(sequence) => {
-                if matches!(sequence.r#type, UseType::Function(_)) {
-                    for item in &sequence.items {
-                        self.names.import_function(None, item);
-                    }
-                }
-            }
-            UseItems::TypedList(list) => {
-                if matches!(list.r#type, UseType::Function(_)) {
-                    for item in &list.items {
-                        self.names.import_function(Some(&list.namespace), item);
-                    }
-                }
-            }
+            UseItems::TypedSequence(_) | UseItems::TypedList(_) => {}
         }
     }
 
@@ -1134,11 +974,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         } else {
             Nesting::Nested
         };
-        let callee = Callee::Function(name.to_ascii_lowercase().into_boxed_slice());
-        let display = text(&name);
         self.enter_declaration(RawDeclaration::Function { name }, function.span(), nesting);
-        let returns = self.document(function.span().start.offset);
-        self.register_return(callee, display, returns);
     }
 
     fn walk_out_function(&mut self, _: &'ast Function<'arena>, (): &mut ()) {
@@ -1153,11 +989,6 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         };
         self.enter_declaration(key, method.span(), Nesting::Root);
         self.current.this = self.contexts.last().cloned().flatten();
-        let returns = self.document(method.span().start.offset);
-        if let Some(class) = self.member_class().cloned() {
-            let display = format!("{class}::{}", text(method.name.value));
-            self.register_return(Callee::method(class, method.name.value), display, returns);
-        }
     }
 
     fn walk_out_method(&mut self, _: &'ast Method<'arena>, (): &mut ()) {
@@ -1178,7 +1009,6 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
             self.write_variable(&captured.variable);
         }
         self.enter_closure(key, closure.span());
-        self.document(closure.span().start.offset);
     }
 
     fn walk_out_closure(&mut self, _: &'ast Closure<'arena>, (): &mut ()) {
@@ -1191,7 +1021,6 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
             body_end: arrow.expression.span().end.offset,
         };
         self.enter_closure(key, arrow.span());
-        self.document(arrow.span().start.offset);
     }
 
     fn walk_out_arrow_function(&mut self, _: &'ast ArrowFunction<'arena>, (): &mut ()) {
@@ -1230,16 +1059,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         let declared = parameter
             .hint
             .as_ref()
-            .and_then(|hint| return self.hint_class(hint, self.member_class()))
-            .map(Declared::Class)
-            .or_else(|| {
-                return self
-                    .current
-                    .parameter_docs
-                    .iter()
-                    .find(|(documented, _)| return *documented == name)
-                    .map(|(_, declared)| return Declared::NonEmpty(declared.clone()));
-            });
+            .and_then(|hint| return self.hint_class(hint, self.member_class()));
         if let Some(declared) = declared {
             self.current.bindings.parameter(&name, declared);
         }
@@ -1533,14 +1353,9 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         let claim = ByteSpan::of(foreach.expression.span());
         let shape = Shape::Loop {
             kind: LoopKind::Foreach,
-            non_empty: None,
+            marker: None,
         };
-        let iterated = self.iterated(foreach.expression);
         let id = self.record(ByteSpan::of(foreach.span()), shape);
-        if let (Some(_), Some(iterated)) = (id, iterated) {
-            let construct = self.current.function.constructs.len().saturating_sub(1);
-            self.current.iterated.push((construct, iterated));
-        }
         self.site(id, SiteClass::LoopEntry, vec![claim], Detail::Whole);
         self.site(id, SiteClass::LoopTest, vec![claim], Detail::Whole);
         self.looped(|walker| {

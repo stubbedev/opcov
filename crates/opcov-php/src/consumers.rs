@@ -10,7 +10,7 @@ use mago_syntax::cst::Program;
 use mago_syntax::walker::Walker;
 use rayon::prelude::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
-use crate::analysis::{Context, with_analysis};
+use crate::analysis::with_analysis;
 use crate::facts::{FileFacts, Reference, Resolved, Resolver, TraitCopy};
 use crate::hierarchy::Hierarchy;
 use crate::index::{Index, Source};
@@ -159,13 +159,8 @@ impl Index {
     }
 
     fn analyse(&self, file: &File) -> FileFacts {
-        let context = Context {
-            metadata: &self.metadata,
-            registry: &self.registry,
-            settings: &self.settings,
-        };
         let source = file.contents.as_ref();
-        return with_analysis(&context, file, |program, names, analysed| {
+        return with_analysis(&self.context(), file, |program, names, analysed| {
             return match analysed {
                 Ok(artifacts) => {
                     let (resolved, copies) =

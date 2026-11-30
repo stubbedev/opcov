@@ -551,173 +551,13 @@ final class Label
         );
     }
 
-    fn loop_reasons(file: &SourceFile, key: &str) -> Vec<Option<serde_json::Value>> {
+    fn loop_markers<'f>(file: &'f SourceFile, key: &str) -> Vec<Option<&'f str>> {
         return function(file, key)
             .constructs()
             .iter()
             .filter(|construct| return matches!(construct.kind(), ConstructKind::Loop(_)))
-            .map(|construct| {
-                return construct
-                    .non_empty()
-                    .map(|reason| return serde_json::to_value(reason).unwrap());
-            })
+            .map(Construct::marker)
             .collect();
-    }
-
-    #[test]
-    fn documented_non_empty_iterables_mark_their_foreach() {
-        let source = br"<?php
-namespace App;
-
-use function App\Support\pairs;
-
-final class Builder
-{
-    /** @return non-empty-list<array{string, string}> */
-    private function sheetsFor(File $file): array
-    {
-        return [['a', 'b']];
-    }
-
-    /** @return list<string> */
-    private function maybe(): array
-    {
-        return [];
-    }
-
-    /** @param non-empty-list<File> $files */
-    public function build(array $files, array $others): array
-    {
-        $out = [];
-        foreach ($files as $file) {
-            foreach ($this->sheetsFor($file) as [$sheet, $title]) {
-                $out[] = $sheet;
-            }
-        }
-        foreach (self::listed() as $item) {
-        }
-        foreach ($this->maybe() as $item) {
-        }
-        foreach ($others as $other) {
-        }
-        /** @var non-empty-array<string, int> $counts */
-        $counts = $this->counts();
-        foreach ($counts as $count) {
-        }
-        foreach (helper() as $value) {
-        }
-        return $out;
-    }
-
-    /** @phpstan-return non-empty-list<int> */
-    public static function listed(): array
-    {
-        return [1];
-    }
-
-    /** @param non-empty-list<int> $items */
-    public function rewritten(array $items): void
-    {
-        $items = [];
-        foreach ($items as $item) {
-        }
-    }
-
-    /** @param non-empty-string $text */
-    public function text(string $text): void
-    {
-        foreach ($text as $char) {
-        }
-    }
-}
-
-/** @return non-empty-list<int> */
-function helper(): array
-{
-    return [1];
-}
-";
-        let file = SourceFile::parse("builder.php".parse().unwrap(), source).unwrap();
-        let variable = |name: &str, declared: &str| {
-            return Some(serde_json::json!({"by": "variable", "name": name, "declared": declared}));
-        };
-        let returns = |callee: &str, declared: &str| {
-            return Some(
-                serde_json::json!({"by": "returns", "callee": callee, "declared": declared}),
-            );
-        };
-        assert_eq!(
-            loop_reasons(&file, "App\\Builder::build"),
-            vec![
-                variable("files", "non-empty-list<File>"),
-                returns(
-                    "App\\Builder::sheetsFor",
-                    "non-empty-list<array{string, string}>"
-                ),
-                returns("App\\Builder::listed", "non-empty-list<int>"),
-                None,
-                None,
-                variable("counts", "non-empty-array<string, int>"),
-                returns("App\\helper", "non-empty-list<int>"),
-            ],
-            "documented parameters, annotated variables and same-file returns"
-        );
-        assert_eq!(
-            loop_reasons(&file, "App\\Builder::rewritten"),
-            vec![None],
-            "a reassigned parameter loses its documented type"
-        );
-        assert_eq!(
-            loop_reasons(&file, "App\\Builder::text"),
-            vec![None],
-            "foreach over a string runs zero times"
-        );
-    }
-
-    #[test]
-    fn a_parameter_referenced_anywhere_in_its_function_loses_its_documented_type() {
-        let source = br"<?php
-namespace App;
-
-final class Builder
-{
-    /** @param non-empty-list<int> $items */
-    public function aliased(array $items): void
-    {
-        $alias = &$items;
-        $alias = [];
-        foreach ($items as $item) {
-        }
-    }
-
-    /** @param non-empty-list<int> $items */
-    public function shared(array $items): void
-    {
-        $holder = ['items' => &$items];
-        $holder['items'] = [];
-        foreach ($items as $item) {
-        }
-    }
-
-    /** @param non-empty-list<int> $items */
-    public function captured(array $items): void
-    {
-        (function () use (&$items) {
-            $items = [];
-        })();
-        foreach ($items as $item) {
-        }
-    }
-}
-";
-        let file = SourceFile::parse("builder.php".parse().unwrap(), source).unwrap();
-        for method in ["aliased", "shared", "captured"] {
-            assert_eq!(
-                loop_reasons(&file, &format!("App\\Builder::{method}")),
-                vec![None],
-                "{method}: a reference lets the parameter become empty"
-            );
-        }
     }
 
     #[test]
@@ -736,13 +576,8 @@ function f(array $rows, array $other): void
 ";
         let file = SourceFile::parse("markers.php".parse().unwrap(), source).unwrap();
         assert_eq!(
-            loop_reasons(&file, "f"),
-            vec![
-                Some(serde_json::json!({"by": "marker", "reason": "rows come from a fixed table"})),
-                None,
-                None,
-                None,
-            ],
+            loop_markers(&file, "f"),
+            vec![Some("rows come from a fixed table"), None, None, None],
             "only the marker with a reason on a single loop's line counts"
         );
         let stray: Vec<(u32, MarkerProblem)> = file

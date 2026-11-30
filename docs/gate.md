@@ -146,21 +146,31 @@ with the reason in `because`) instead of counting it, when
   `opcov: non-empty <reason>`; the reason is required and shown with the loop.
   The marker names the loop that starts on its line (the line of `foreach`,
   `for`, `while` or `do`);
-- or the `foreach` iterates an expression documented as `non-empty-list` or
-  `non-empty-array` (with or without type arguments, also through the
-  `@phpstan-` and `@psalm-` tags):
-  - a parameter whose `@param` says so, under the same conditions as an enum
-    parameter in [Matches over every case of an enum](#matches-over-every-case-of-an-enum)
-    (never assigned, unset, captured by reference or passed as a call argument
-    in the function);
-  - a variable whose `@var` says so, on the statement that assigns it, with no
-    other assignment to it;
-  - a call to a function, or through `$this->`, `self::`, `static::` or the
-    class name to a method, declared in the same file with such an `@return`.
+- or the type of the expression a `foreach` iterates says it cannot be empty.
+  The gate asks the analyzer of `opcov consumers` (mago) for that type, so
+  it is the type wherever it is declared: a method of a parent class or a
+  trait in another file, a `$this->` call inside a closure, a function, a
+  parameter's `@param`, a variable's `@var`, a union. The loop is listed
+  (`because` names the type) when every part of the type is a non-empty
+  array: `non-empty-list`, `non-empty-array`, or an array shape with a
+  required key, also through the `@phpstan-` and `@psalm-` tags. A `foreach`
+  over a variable the function takes a reference to (`&$items`, also in a
+  closure's `use`) still counts, since a write through the reference can
+  empty it unseen.
 
 `non-empty-string` does not count: `foreach` over a string runs zero times.
-Anything else, including a call to a method of another file, still needs a
-test that runs the loop with no element.
+Anything else, including `mixed`, an untyped value, a nullable list, an
+iterable or an object, still needs a test that runs the loop with no element.
+
+Typing a loop needs the project's index, so the gate builds it only when a
+changed function has a `foreach` that no test ran zero times and that carries
+no marker. It indexes the Composer project at the report's `paths.root` (or
+`--base` for a report with absolute paths), the way `opcov consumers` does,
+and asks a running [`opcov serve`](cli.md#opcov-serve) for that root instead
+when there is one. When the root has no `composer.json`, or the changed file
+is not one of the project's autoloaded sources, the loop is not typed and
+counts. A Composer project that cannot be indexed (missing autoload maps, an
+unreadable file) is an error (exit code 2).
 
 ```php
 foreach ($this->sheetsFor($file) as [$sheet, $title]) { // opcov: non-empty every file has a cover sheet

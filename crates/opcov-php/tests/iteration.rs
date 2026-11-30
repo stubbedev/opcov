@@ -1,0 +1,298 @@
+#[cfg(test)]
+mod iteration {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    use opcov_php::{Index, Iteration, IterationError, Iterations, Overlaid, Project};
+
+    const ROW: &str = "<?php
+
+namespace App\\Loops;
+
+final class Row
+{
+}
+";
+
+    const SHEETS: &str = "<?php
+
+namespace App\\Loops;
+
+abstract class Sheets
+{
+    /** @return non-empty-list<Row> */
+    protected function rows(): array
+    {
+        return [new Row()];
+    }
+
+    /** @return list<Row> */
+    protected function maybe(): array
+    {
+        return [];
+    }
+}
+";
+
+    const COUNTED: &str = "<?php
+
+namespace App\\Loops;
+
+trait Counted
+{
+    /** @return non-empty-array<string, int> */
+    protected function counts(): array
+    {
+        return ['a' => 1];
+    }
+}
+";
+
+    const BUILDER: &str = "<?php
+
+namespace App\\Loops;
+
+final class Builder extends Sheets
+{
+    use Counted;
+
+    /**
+     * @param non-empty-list<int>|non-empty-array<string, int> $union
+     * @param non-empty-string $text
+     * @param ?non-empty-list<int> $nullable
+     */
+    public function build(array $union, array $others, string $text, ?array $nullable): void
+    {
+        foreach ($this->rows() as $inherited) {
+        }
+        foreach ($this->counts() as $traited) {
+        }
+        $later = function (): void {
+            foreach ($this->rows() as $closed) {
+            }
+        };
+        foreach ($union as $unioned) {
+        }
+        foreach ($this->maybe() as $maybe) {
+        }
+        foreach ($others as $undocumented) {
+        }
+        foreach ($text as $character) {
+        }
+        foreach ($nullable as $nulled) {
+        }
+        foreach (self::listed() as $listed) {
+        }
+        foreach (helper() as $helped) {
+        }
+        foreach ($this->shaped() as $shape) {
+        }
+        foreach ($this->optional() as $optionalShape) {
+        }
+        /** @var non-empty-array<string, int> $annotated */
+        $annotated = $this->load();
+        foreach ($annotated as $annotation) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function rewritten(array $items): void
+    {
+        $items = [];
+        foreach ($items as $rewritten) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function aliased(array $items): void
+    {
+        $alias = &$items;
+        $alias = [];
+        foreach ($items as $aliasedItem) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function through(array $items): void
+    {
+        $alias = &$items;
+        $items = [];
+        foreach ($alias as $throughAlias) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function shared(array $items): void
+    {
+        $holder = ['items' => &$items];
+        $holder['items'] = [];
+        foreach ($items as $sharedItem) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function captured(array $items): void
+    {
+        (function () use (&$items): void {
+            $items = [];
+        })();
+        foreach ($items as $capturedItem) {
+        }
+    }
+
+    /** @phpstan-return non-empty-list<int> */
+    public static function listed(): array
+    {
+        return [1];
+    }
+
+    private function load(): array
+    {
+        return ['a' => 1];
+    }
+
+    /** @return array{id: int, name?: string} */
+    private function shaped(): array
+    {
+        return ['id' => 1];
+    }
+
+    /** @return array{id?: int} */
+    private function optional(): array
+    {
+        return [];
+    }
+}
+
+/** @return non-empty-list<int> */
+function helper(): array
+{
+    return [1];
+}
+";
+
+    const BUILDER_PATH: &str = "app/Loops/Builder.php";
+
+    fn index() -> &'static Index {
+        static INDEX: OnceLock<Index> = OnceLock::new();
+        return INDEX.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
+            let overlay = [
+                ("app/Loops/Row.php", ROW),
+                ("app/Loops/Sheets.php", SHEETS),
+                ("app/Loops/Counted.php", COUNTED),
+                (BUILDER_PATH, BUILDER),
+            ]
+            .into_iter()
+            .map(|(path, source)| {
+                return (
+                    PathBuf::from(path),
+                    Overlaid::Contents(source.as_bytes().to_vec()),
+                );
+            })
+            .collect();
+            let project = Project::open(&root).unwrap().overlaid(overlay);
+            return Index::build(&project).unwrap();
+        });
+    }
+
+    fn offset(target: &str) -> u32 {
+        let needle = format!(" as ${target})");
+        let end = BUILDER.find(&needle).unwrap();
+        let start = BUILDER.get(..end).unwrap().rfind("foreach (").unwrap();
+        return u32::try_from(start).unwrap();
+    }
+
+    fn iterations(targets: &[&str]) -> BTreeMap<String, Iteration> {
+        let offsets: BTreeSet<u32> = targets.iter().map(|target| return offset(target)).collect();
+        let Iterations::Analysed { loops } = index().iterations(BUILDER_PATH, &offsets).unwrap()
+        else {
+            panic!("{BUILDER_PATH} is indexed");
+        };
+        let typed: BTreeMap<u32, Iteration> = loops
+            .into_iter()
+            .map(|typed| return (typed.offset, typed.iteration))
+            .collect();
+        assert_eq!(typed.len(), targets.len(), "one answer per loop");
+        return targets
+            .iter()
+            .map(|target| return ((*target).to_owned(), typed[&offset(target)].clone()))
+            .collect();
+    }
+
+    fn non_empty(type_text: &str) -> Iteration {
+        return Iteration::NonEmpty {
+            r#type: type_text.to_owned(),
+        };
+    }
+
+    #[test]
+    fn a_foreach_over_a_type_that_cannot_be_empty_is_non_empty_wherever_the_type_is_declared() {
+        let found = iterations(&[
+            "inherited",
+            "traited",
+            "closed",
+            "unioned",
+            "listed",
+            "helped",
+            "annotation",
+            "shape",
+        ]);
+        let expected: BTreeMap<String, Iteration> = [
+            ("inherited", non_empty("non-empty-list<App\\Loops\\Row>")),
+            ("traited", non_empty("non-empty-array<string, int>")),
+            ("closed", non_empty("non-empty-list<App\\Loops\\Row>")),
+            (
+                "unioned",
+                non_empty("non-empty-array<string, int>|non-empty-list<int>"),
+            ),
+            ("listed", non_empty("non-empty-list<int>")),
+            ("helped", non_empty("non-empty-list<int>")),
+            ("annotation", non_empty("non-empty-array<string, int>")),
+            ("shape", non_empty("array{'id': int, 'name'?: string}")),
+        ]
+        .into_iter()
+        .map(|(target, iteration)| return (target.to_owned(), iteration))
+        .collect();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_foreach_over_anything_that_may_be_empty_or_is_not_an_array_stays_unproven() {
+        let found = iterations(&[
+            "maybe",
+            "optionalShape",
+            "undocumented",
+            "character",
+            "nulled",
+            "rewritten",
+            "aliasedItem",
+            "throughAlias",
+            "sharedItem",
+            "capturedItem",
+        ]);
+        for (target, iteration) in &found {
+            assert!(
+                matches!(iteration, Iteration::MaybeEmpty { .. }),
+                "{target}: {iteration:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_outside_the_index_is_reported_and_a_missing_foreach_is_an_error() {
+        let offsets = BTreeSet::from([0]);
+        assert_eq!(
+            index().iterations("tests/Unindexed.php", &offsets).unwrap(),
+            Iterations::NotIndexed
+        );
+        assert_eq!(
+            index().iterations(BUILDER_PATH, &offsets).unwrap_err(),
+            IterationError::NoForeach {
+                path: BUILDER_PATH.to_owned(),
+                offset: 0
+            }
+        );
+    }
+}

@@ -9,28 +9,6 @@ use super::names::ClassName;
 use super::position::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "by", rename_all = "snake_case")]
-pub enum NonEmpty {
-    Marker { reason: String },
-    Variable { name: String, declared: String },
-    Returns { callee: String, declared: String },
-}
-
-impl fmt::Display for NonEmpty {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        return match self {
-            Self::Marker { reason } => write!(formatter, "marked non-empty: {reason}"),
-            Self::Variable { name, declared } => {
-                write!(formatter, "${name} is documented as {declared}")
-            }
-            Self::Returns { callee, declared } => {
-                write!(formatter, "{callee}() is documented to return {declared}")
-            }
-        };
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnumCases {
     name: ClassName,
     cases: BTreeSet<String>,
@@ -177,7 +155,7 @@ pub(super) enum Shape<S> {
     Branch(BranchKind),
     Loop {
         kind: LoopKind,
-        non_empty: Option<NonEmpty>,
+        marker: Option<String>,
     },
     Match {
         arms: Vec<S>,
@@ -211,7 +189,7 @@ impl<S> Shape<S> {
     pub(super) fn try_map<T, E>(self, mut f: impl FnMut(S) -> Result<T, E>) -> Result<Shape<T>, E> {
         return Ok(match self {
             Self::Branch(branch) => Shape::Branch(branch),
-            Self::Loop { kind, non_empty } => Shape::Loop { kind, non_empty },
+            Self::Loop { kind, marker } => Shape::Loop { kind, marker },
             Self::Match {
                 arms,
                 default,
@@ -311,6 +289,7 @@ impl fmt::Display for Unmatched {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Construct {
     span: Span,
+    offset: u32,
     shape: Shape<Span>,
 }
 
@@ -369,8 +348,12 @@ pub(super) fn find(
 }
 
 impl Construct {
-    pub(super) const fn new(span: Span, shape: Shape<Span>) -> Self {
-        return Self { span, shape };
+    pub(super) const fn new(span: Span, offset: u32, shape: Shape<Span>) -> Self {
+        return Self {
+            span,
+            offset,
+            shape,
+        };
     }
 
     #[must_use]
@@ -384,6 +367,11 @@ impl Construct {
     }
 
     #[must_use]
+    pub const fn offset(&self) -> u32 {
+        return self.offset;
+    }
+
+    #[must_use]
     pub const fn covers(&self) -> Option<&EnumCases> {
         return match &self.shape {
             Shape::Match { covers, .. } => covers.as_ref(),
@@ -392,9 +380,9 @@ impl Construct {
     }
 
     #[must_use]
-    pub const fn non_empty(&self) -> Option<&NonEmpty> {
+    pub fn marker(&self) -> Option<&str> {
         return match &self.shape {
-            Shape::Loop { non_empty, .. } => non_empty.as_ref(),
+            Shape::Loop { marker, .. } => marker.as_deref(),
             _ => None,
         };
     }
@@ -403,9 +391,9 @@ impl Construct {
         return matches!(self.shape, Shape::Loop { .. });
     }
 
-    pub(super) fn mark_non_empty(&mut self, reason: String) {
-        if let Shape::Loop { non_empty, .. } = &mut self.shape {
-            *non_empty = Some(NonEmpty::Marker { reason });
+    pub(super) fn mark(&mut self, reason: String) {
+        if let Shape::Loop { marker, .. } = &mut self.shape {
+            *marker = Some(reason);
         }
     }
 
@@ -575,10 +563,10 @@ impl Construct {
 impl Serialize for Construct {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let covers = self.covers();
-        let non_empty = self.non_empty();
+        let marker = self.marker();
         let fields = 3_usize
             .saturating_add(usize::from(covers.is_some()))
-            .saturating_add(usize::from(non_empty.is_some()));
+            .saturating_add(usize::from(marker.is_some()));
         let mut state = serializer.serialize_struct("Construct", fields)?;
         state.serialize_field("kind", &self.kind())?;
         state.serialize_field("span", &self.span)?;
@@ -586,8 +574,8 @@ impl Serialize for Construct {
         if let Some(covers) = covers {
             state.serialize_field("covers", covers)?;
         }
-        if let Some(non_empty) = non_empty {
-            state.serialize_field("non_empty", non_empty)?;
+        if let Some(marker) = marker {
+            state.serialize_field("marker", marker)?;
         }
         return state.end();
     }

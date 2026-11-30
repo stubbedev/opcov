@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::failure::Failure;
-use crate::graph;
 use crate::output::write_stderr;
+use crate::{graph, iterables};
 use crate::{index, local};
 
 macro_rules! log {
@@ -55,6 +55,10 @@ enum Message {
         version: String,
         request: graph::Request,
     },
+    Loops {
+        version: String,
+        files: iterables::Files,
+    },
     Stop {
         version: String,
     },
@@ -65,6 +69,7 @@ enum Message {
 enum Reply {
     Answer { answer: Answer },
     Graph { rendered: String },
+    Loops { files: iterables::Answers },
     Stopped,
     Error { error: String },
 }
@@ -339,7 +344,9 @@ fn handle(
             return;
         }
     };
-    if let Message::Query { version, .. } | Message::Graph { version, .. } = &message
+    if let Message::Query { version, .. }
+    | Message::Graph { version, .. }
+    | Message::Loops { version, .. } = &message
         && version != VERSION
     {
         respond(
@@ -361,53 +368,60 @@ fn handle(
             }
         }
         Message::Query { query, .. } => {
-            let root = read(shared).project.root().to_path_buf();
-            let extra = query
+            let changed = query
                 .changes
                 .iter()
-                .map(|change| return root.join(&change.path))
-                .collect();
-            let reply = match sync(shared, pending, extra) {
-                Ok(()) => Reply::Answer {
-                    answer: read(shared).index.answer(&query),
-                },
-                Err(error) => Reply::Error {
-                    error: error.to_string(),
-                },
-            };
+                .map(|change| return change.path.clone());
+            let reply = synced(shared, pending, changed, |live| {
+                return Ok(Reply::Answer {
+                    answer: live.index.answer(&query),
+                });
+            });
             respond(stream, &reply);
         }
         Message::Graph { request, .. } => {
-            let root = read(shared).project.root().to_path_buf();
-            let extra = request
-                .changed_paths()
-                .into_iter()
-                .map(|path| return root.join(path))
-                .collect();
-            let reply = match sync(shared, pending, extra) {
-                Ok(()) => {
-                    let started = Instant::now();
-                    let described = {
-                        let served = read(shared);
-                        graph::build_on(&served.project, &served.index, &request)
-                    };
-                    log!("described a change in {:.1?}", started.elapsed());
-                    described.map_or_else(
-                        |error| {
-                            return Reply::Error {
-                                error: error.to_string(),
-                            };
-                        },
-                        |rendered| return Reply::Graph { rendered },
-                    )
-                }
-                Err(error) => Reply::Error {
-                    error: error.to_string(),
-                },
-            };
+            let reply = synced(shared, pending, request.changed_paths(), |live| {
+                let started = Instant::now();
+                let described = graph::build_on(&live.project, &live.index, &request);
+                log!("described a change in {:.1?}", started.elapsed());
+                return described.map(|rendered| return Reply::Graph { rendered });
+            });
+            respond(stream, &reply);
+        }
+        Message::Loops { files, .. } => {
+            let reply = synced(shared, pending, files.keys(), |live| {
+                let started = Instant::now();
+                let answered = iterables::answer(&live.index, &files);
+                log!(
+                    "typed the loops of {} file(s) in {:.1?}",
+                    files.len(),
+                    started.elapsed()
+                );
+                return answered.map(|files| return Reply::Loops { files });
+            });
             respond(stream, &reply);
         }
     }
+}
+
+fn synced<P: AsRef<Path>>(
+    shared: &Shared,
+    pending: &Pending,
+    changed: impl IntoIterator<Item = P>,
+    answer: impl FnOnce(&Live) -> Result<Reply, Failure>,
+) -> Reply {
+    let root = read(shared).project.root().to_path_buf();
+    let extra = changed
+        .into_iter()
+        .map(|path| return root.join(path))
+        .collect();
+    return sync(shared, pending, extra)
+        .and_then(|()| return answer(&read(shared)))
+        .unwrap_or_else(|error| {
+            return Reply::Error {
+                error: error.to_string(),
+            };
+        });
 }
 
 fn bind(path: &Path) -> Result<UnixListener, Failure> {
@@ -557,7 +571,7 @@ pub(crate) fn ask(root: &Path, query: &Query) -> Result<Option<Answer>, Failure>
     return match exchange(&mut stream, &message)? {
         Reply::Answer { answer } => Ok(Some(answer)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Graph { .. } | Reply::Stopped => Err(Failure::failed(
+        Reply::Graph { .. } | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve stopped instead of answering".to_owned(),
         )),
     };
@@ -574,8 +588,28 @@ pub(crate) fn graph(root: &Path, request: &graph::Request) -> Result<Option<Stri
     return match exchange(&mut stream, &message)? {
         Reply::Graph { rendered } => Ok(Some(rendered)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer { .. } | Reply::Stopped => Err(Failure::failed(
+        Reply::Answer { .. } | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve did not describe the change".to_owned(),
+        )),
+    };
+}
+
+pub(crate) fn iterations(
+    root: &Path,
+    files: &iterables::Files,
+) -> Result<Option<iterables::Answers>, Failure> {
+    let Ok(mut stream) = UnixStream::connect(socket_path(root)?) else {
+        return Ok(None);
+    };
+    let message = Message::Loops {
+        version: VERSION.to_owned(),
+        files: files.clone(),
+    };
+    return match exchange(&mut stream, &message)? {
+        Reply::Loops { files } => Ok(Some(files)),
+        Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
+        Reply::Answer { .. } | Reply::Graph { .. } | Reply::Stopped => Err(Failure::failed(
+            "opcov serve did not type the loops".to_owned(),
         )),
     };
 }
@@ -592,7 +626,7 @@ pub(crate) fn stop(root: &Path) -> Result<bool, Failure> {
     )? {
         Reply::Stopped => Ok(true),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer { .. } | Reply::Graph { .. } => Err(Failure::failed(
+        Reply::Answer { .. } | Reply::Graph { .. } | Reply::Loops { .. } => Err(Failure::failed(
             "opcov serve answered instead of stopping".to_owned(),
         )),
     };

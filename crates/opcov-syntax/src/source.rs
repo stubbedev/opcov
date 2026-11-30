@@ -23,8 +23,7 @@ mod position;
 
 use construct::find;
 pub use construct::{
-    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, NonEmpty,
-    Unmatched,
+    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, Unmatched,
 };
 pub use marker::{MarkerProblem, StrayMarker};
 pub use matching::{MatchedOutcome, Matching, OutcomeRef, outcome_refs};
@@ -398,6 +397,7 @@ impl Builder<'_> {
             .map(|RawConstruct { span, shape }| {
                 return Ok(Construct::new(
                     self.span(span)?,
+                    span.start,
                     shape.try_map(|part| return self.span(part))?,
                 ));
             })
@@ -446,7 +446,7 @@ impl Builder<'_> {
                 })
                 .collect();
             match loops.as_mut_slice() {
-                [only] => only.mark_non_empty(reason),
+                [only] => only.mark(reason),
                 [] => stray.push(StrayMarker {
                     line,
                     problem: MarkerProblem::NoLoop,

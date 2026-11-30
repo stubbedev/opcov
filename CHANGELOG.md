@@ -14,11 +14,13 @@ as the release notes, and refuses to release a version that has no section here.
 ### Added
 
 - `opcov gate` accepts `// opcov: non-empty <reason>` on the line a loop
-  starts, and infers a non-empty `foreach` from a same-file `@param`, `@var`
-  or `@return` of `non-empty-list` or `non-empty-array`; such loops are listed
-  as unable to run zero times instead of failing the gate. A marker without a
-  reason, with an unknown directive, or on a line where no single loop starts
-  is a finding, so a marker cannot outlive its loop.
+  starts, and types every other `foreach` that no test ran zero times with
+  the project's analyzer: a loop over a value declared non-empty anywhere
+  (a parent class, a trait, another file, a `$this->` call in a closure, a
+  union of non-empty arrays) is listed with `because` instead of failing the
+  gate. A running `opcov serve` answers when available. A marker without a
+  reason, with an unknown directive, or on a line where no single loop
+  starts is a finding, so a marker cannot outlive its loop.
 
 ### Fixed
 

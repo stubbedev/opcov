@@ -26,6 +26,7 @@ const SOURCE_EXTENSION: &str = "php";
 
 #[derive(Debug)]
 pub enum ProjectError {
+    NotComposer { manifest: PathBuf },
     Read { path: PathBuf, error: io::Error },
     Map { path: PathBuf, reason: &'static str },
 }
@@ -33,6 +34,11 @@ pub enum ProjectError {
 impl fmt::Display for ProjectError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         return match self {
+            Self::NotComposer { manifest } => write!(
+                formatter,
+                "not a composer project: {} does not exist",
+                manifest.display()
+            ),
             Self::Read { path, error } => {
                 write!(formatter, "cannot read {}: {error}", path.display())
             }
@@ -190,6 +196,7 @@ fn lower(text: &str) -> String {
 
 impl Project {
     pub fn open(root: &Path) -> Result<Self, ProjectError> {
+        let manifest = Self::manifest(root)?;
         let composer = root.join(COMPOSER_DIR);
         let vendor_dir = root.join(VENDOR);
         let vendor = vendor_dir.to_string_lossy().into_owned();
@@ -226,7 +233,6 @@ impl Project {
                 };
             })
             .collect();
-        let manifest = Self::manifest(root)?;
         let scope = Self::autoload_scope(root, &manifest, AUTOLOAD);
         let development = Self::autoload_scope(root, &manifest, AUTOLOAD_DEV);
         return Ok(Self {
@@ -244,6 +250,11 @@ impl Project {
     fn manifest(root: &Path) -> Result<serde_json::Value, ProjectError> {
         let path = root.join(ROOT_MANIFEST);
         let content = std::fs::read(&path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                return ProjectError::NotComposer {
+                    manifest: path.clone(),
+                };
+            }
             return ProjectError::Read {
                 path: path.clone(),
                 error,

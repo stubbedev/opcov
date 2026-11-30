@@ -13,10 +13,22 @@ use mago_names::resolver::NameResolver;
 use mago_syntax::cst::Program;
 use mago_syntax::parser::parse_file;
 
+use crate::index::Index;
+
 pub(crate) struct Context<'a> {
     pub(crate) metadata: &'a CodebaseMetadata,
     pub(crate) registry: &'a PluginRegistry,
     pub(crate) settings: &'a Settings,
+}
+
+impl Index {
+    pub(crate) const fn context(&self) -> Context<'_> {
+        return Context {
+            metadata: &self.metadata,
+            registry: &self.registry,
+            settings: &self.settings,
+        };
+    }
 }
 
 pub(crate) fn with_analysis<R>(
