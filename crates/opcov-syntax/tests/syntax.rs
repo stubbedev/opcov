@@ -460,6 +460,79 @@ final class Label
     }
 
     #[test]
+    fn a_parameter_referenced_anywhere_in_its_function_names_no_enum() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+final class Label
+{
+    public function aliased(Kind $suit): string
+    {
+        $alias = &$suit;
+        $alias = null;
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function listed(Kind $suit): string
+    {
+        $aliases = [&$suit];
+        $aliases[0] = null;
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function iterated(Kind $suit, array $suits): string
+    {
+        foreach ($suits as &$suit) {
+        }
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function globalised(Kind $suit): string
+    {
+        global $suit;
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function statically(Kind $suit): string
+    {
+        static $suit;
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function destructured(Kind $suit, array $pair): string
+    {
+        [&$suit] = $pair;
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function unpacked(Kind $suit, array $pair): string
+    {
+        list(, &$suit) = $pair;
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+}
+";
+        let file = SourceFile::parse("label.php".parse().unwrap(), source).unwrap();
+        for method in [
+            "aliased",
+            "listed",
+            "iterated",
+            "globalised",
+            "statically",
+            "destructured",
+            "unpacked",
+        ] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Label::{method}")),
+                serde_json::Value::Null,
+                "{method}: a reference lets the subject leave its enum"
+            );
+        }
+    }
+
+    #[test]
     fn arms_cover_a_declaration_only_when_they_name_each_of_its_cases() {
         let enums = b"<?php\nnamespace App\\Kinds;\nenum Suit { case Hearts; case Spades; }\nenum Grown { case Hearts; case Spades; case Clubs; }\nfunction pick(Suit $s, Grown $g) {\n    return [\n        match ($s) { Suit::Hearts => 1, Suit::Spades => 2 },\n        match ($g) { Grown::Hearts => 1, Grown::Spades => 2 },\n    ];\n}\n";
         let file = SourceFile::parse("enums.php".parse().unwrap(), enums).unwrap();
@@ -599,6 +672,52 @@ function helper(): array
             vec![None],
             "foreach over a string runs zero times"
         );
+    }
+
+    #[test]
+    fn a_parameter_referenced_anywhere_in_its_function_loses_its_documented_type() {
+        let source = br"<?php
+namespace App;
+
+final class Builder
+{
+    /** @param non-empty-list<int> $items */
+    public function aliased(array $items): void
+    {
+        $alias = &$items;
+        $alias = [];
+        foreach ($items as $item) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function shared(array $items): void
+    {
+        $holder = ['items' => &$items];
+        $holder['items'] = [];
+        foreach ($items as $item) {
+        }
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function captured(array $items): void
+    {
+        (function () use (&$items) {
+            $items = [];
+        })();
+        foreach ($items as $item) {
+        }
+    }
+}
+";
+        let file = SourceFile::parse("builder.php".parse().unwrap(), source).unwrap();
+        for method in ["aliased", "shared", "captured"] {
+            assert_eq!(
+                loop_reasons(&file, &format!("App\\Builder::{method}")),
+                vec![None],
+                "{method}: a reference lets the parameter become empty"
+            );
+        }
     }
 
     #[test]
