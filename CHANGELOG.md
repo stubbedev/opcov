@@ -11,6 +11,16 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `opcov gate` no longer fails a `for` loop that cannot run zero times
+  because its first check holds on constant bounds
+  (`for ($i = 1; $i <= self::MAX; $i++)` with `MAX = 3`). The start and the
+  bound must be constant expressions the analyzer resolves to one integer;
+  the loop is listed with `because` (`its bounds are constant: 1 <= 3`). A
+  start that fails the check, a variable or late-bound bound, or more than
+  one condition still counts.
+
 ## [0.6.1] - 2026-11-30
 
 ### Added

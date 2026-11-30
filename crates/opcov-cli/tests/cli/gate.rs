@@ -869,3 +869,73 @@ fn a_running_server_types_the_loops_like_an_index_built_in_process() {
         serde_json::json!({"by": "type", "type": "non-empty-list<string>"})
     );
 }
+
+const SWEEPER: &str = "<?php
+
+namespace App;
+
+final class Sweeper
+{
+    private const int MAX_SWEEPS = 3;
+
+    public function sweep(int $limit): int
+    {
+        $total = 0;
+        for ($sweep = 1; $sweep <= self::MAX_SWEEPS; $sweep++) {
+            $total += $sweep;
+        }
+        for ($late = 5; $late < self::MAX_SWEEPS; $late++) {
+            $total += $late;
+        }
+        for ($bounded = 0; $bounded < $limit; $bounded++) {
+            $total += $bounded;
+        }
+        return $total;
+    }
+}
+";
+
+const SWEEP: &str = r#""App\\Sweeper::sweep":{"span":null,"outcomes":[{"id":"o1","site":4,"kind":"LoopBack","line":12,"span":null,"hits":[0]},{"id":"o2","site":4,"kind":"LoopExit","line":12,"span":null,"hits":[0]},{"id":"o3","site":9,"kind":"LoopBack","line":15,"span":null,"hits":[0]},{"id":"o4","site":9,"kind":"LoopExit","line":15,"span":null,"hits":[0]},{"id":"o5","site":14,"kind":"LoopBack","line":18,"span":null,"hits":[0]},{"id":"o6","site":14,"kind":"LoopExit","line":18,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":4,"kind":"PreTest","line":12,"zero":[],"second":[0]},{"id":"l2","site":9,"kind":"PreTest","line":15,"zero":[],"second":[0]},{"id":"l3","site":14,"kind":"PreTest","line":18,"zero":[],"second":[0]}]}"#;
+
+#[test]
+fn a_for_loop_whose_first_check_holds_on_constant_bounds_is_listed() {
+    let (directory, report) =
+        sources_project("gate_constant_bounds", &[("app/Sweeper.php", SWEEPER, SWEEP)]);
+    composer(&directory);
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Sweeper.php:11", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let result = json(&output);
+    let sweep = function(&result, "App\\Sweeper::sweep");
+    assert_eq!(
+        sweep["loops_non_empty"],
+        serde_json::json!([
+            {"id": "l1", "kind": "PreTest", "line": 12, "because": {"by": "bounds", "first": {"left": 1, "comparison": "<=", "right": 3}}}
+        ]),
+        "1 <= self::MAX_SWEEPS holds before the first iteration"
+    );
+    assert_eq!(
+        sweep["loops_never_zero"],
+        serde_json::json!([
+            {"id": "l2", "kind": "PreTest", "line": 15},
+            {"id": "l3", "kind": "PreTest", "line": 18}
+        ]),
+        "5 < 3 skips the loop, and a parameter bound can be anything"
+    );
+    assert_eq!(result["findings"], 2, "l2 and l3");
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Sweeper.php:11"],
+    ));
+    for line in [
+        "    loop l1 (PreTest, line 12) cannot run zero times: its bounds are constant: 1 <= 3\n",
+        "    loop l2 (PreTest, line 15) never ran zero times\n",
+        "    loop l3 (PreTest, line 18) never ran zero times\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+}

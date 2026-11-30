@@ -17,7 +17,7 @@ use opcov_core::report::{
     FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId, Settings,
     SourcePath, Span as ReportSpan, TestTable,
 };
-use opcov_php::Iteration;
+use opcov_php::{Check, Iteration};
 use opcov_syntax::{
     ClassName, Construct, ConstructKind, EnumCases, FunctionSource, Matching, OutcomeRef,
     SourceFile, Span, StrayMarker,
@@ -79,6 +79,7 @@ pub(crate) struct LoopFinding {
 pub(crate) enum NonEmpty {
     Marker { reason: String },
     Type { r#type: String },
+    Bounds { first: Check },
 }
 
 impl fmt::Display for NonEmpty {
@@ -86,6 +87,7 @@ impl fmt::Display for NonEmpty {
         return match self {
             Self::Marker { reason } => write!(formatter, "marked non-empty: {reason}"),
             Self::Type { r#type } => write!(formatter, "it iterates {type}"),
+            Self::Bounds { first } => write!(formatter, "its bounds are constant: {first}"),
         };
     }
 }
@@ -164,7 +166,7 @@ struct EnumCandidate {
 }
 
 #[derive(Debug)]
-struct ForeachCandidate {
+struct AnalysedCandidate {
     finding: LoopFinding,
     offset: u32,
 }
@@ -173,7 +175,7 @@ struct ForeachCandidate {
 struct Evaluated<'r> {
     result: FunctionResult<'r>,
     candidates: Vec<EnumCandidate>,
-    foreaches: Vec<ForeachCandidate>,
+    analysed: Vec<AnalysedCandidate>,
 }
 
 impl<'r> Evaluated<'r> {
@@ -181,20 +183,23 @@ impl<'r> Evaluated<'r> {
         let Self {
             mut result,
             candidates,
-            foreaches,
+            analysed,
         } = self;
-        for candidate in foreaches {
-            match typed.and_then(|typed| return typed.get(&candidate.offset)) {
-                Some(Iteration::NonEmpty { r#type }) => result.loops_non_empty.push(NonEmptyLoop {
-                    looped: candidate.finding,
-                    because: NonEmpty::Type {
-                        r#type: r#type.clone(),
-                    },
-                }),
-                Some(Iteration::MaybeEmpty { .. }) | None => {
+        for candidate in analysed {
+            let because = match typed.and_then(|typed| return typed.get(&candidate.offset)) {
+                Some(Iteration::NonEmpty { r#type }) => NonEmpty::Type {
+                    r#type: r#type.clone(),
+                },
+                Some(Iteration::Entered { first }) => NonEmpty::Bounds { first: *first },
+                Some(Iteration::MaybeEmpty { .. } | Iteration::MaybeSkipped) | None => {
                     result.loops_never_zero.push(candidate.finding);
+                    continue;
                 }
-            }
+            };
+            result.loops_non_empty.push(NonEmptyLoop {
+                looped: candidate.finding,
+                because,
+            });
         }
         result
             .loops_never_zero
@@ -242,11 +247,11 @@ impl<'r> EvaluatedFile<'r> {
         };
     }
 
-    fn foreach_offsets(&self) -> BTreeSet<u32> {
+    fn analysed_offsets(&self) -> BTreeSet<u32> {
         return self
             .functions
             .iter()
-            .flat_map(|function| return function.foreaches.iter())
+            .flat_map(|function| return function.analysed.iter())
             .map(|candidate| return candidate.offset)
             .collect();
     }
@@ -484,7 +489,7 @@ struct Measured {
     candidates: Vec<EnumCandidate>,
     loops_never_zero: Vec<LoopFinding>,
     loops_non_empty: Vec<NonEmptyLoop>,
-    foreaches: Vec<ForeachCandidate>,
+    analysed: Vec<AnalysedCandidate>,
     loops_never_twice: Vec<LoopFinding>,
 }
 
@@ -556,8 +561,13 @@ fn measure(
                         },
                     });
                 }
-                Some(construct) if construct.kind() == ConstructKind::Loop(LoopKind::Foreach) => {
-                    measured.foreaches.push(ForeachCandidate {
+                Some(construct)
+                    if matches!(
+                        construct.kind(),
+                        ConstructKind::Loop(LoopKind::Foreach | LoopKind::For)
+                    ) =>
+                {
+                    measured.analysed.push(AnalysedCandidate {
                         finding: finding(),
                         offset: construct.offset(),
                     });
@@ -602,7 +612,7 @@ fn evaluate_function<'r>(
         candidates,
         loops_never_zero,
         loops_non_empty,
-        foreaches,
+        analysed,
         loops_never_twice,
     } = measured.map_or_else(Measured::default, |function| {
         return measure(function_source, function, within);
@@ -627,7 +637,7 @@ fn evaluate_function<'r>(
             lines,
         },
         candidates,
-        foreaches,
+        analysed,
     });
 }
 
@@ -802,12 +812,12 @@ pub(crate) fn evaluate<'r>(
             },
         )?;
     }
-    let foreaches = evaluated
+    let analysed = evaluated
         .iter()
-        .map(|file| return (file.path.clone(), file.foreach_offsets()))
+        .map(|file| return (file.path.clone(), file.analysed_offsets()))
         .filter(|(_, offsets)| return !offsets.is_empty())
         .collect();
-    let typed = iterables::resolve(&header.paths, base, foreaches)?;
+    let typed = iterables::resolve(&header.paths, base, analysed)?;
     let files: Vec<FileResult<'_>> = evaluated
         .into_iter()
         .map(|file| return file.finish(&enums, &typed))

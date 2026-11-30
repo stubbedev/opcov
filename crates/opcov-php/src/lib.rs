@@ -38,7 +38,7 @@ pub use cache::{CacheError, ScanCache};
 pub use consumers::{Search, Untyped, Use};
 pub use graph::{CoverageTarget, Graph, GraphError, Links, NodeCoverage, Ratio, Revision};
 pub use index::{Build, Index, IndexError, IndexStats};
-pub use iteration::{Iteration, IterationError, Iterations, TypedForeach};
+pub use iteration::{Check, Comparison, Iteration, IterationError, Iterations, TypedLoop};
 pub use live::Refresh;
 pub use members::Member;
 pub use project::{Overlaid, Project, ProjectError};

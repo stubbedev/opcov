@@ -4,7 +4,9 @@ mod iteration {
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
 
-    use opcov_php::{Index, Iteration, IterationError, Iterations, Overlaid, Project};
+    use opcov_php::{
+        Check, Comparison, Index, Iteration, IterationError, Iterations, Overlaid, Project,
+    };
 
     const ROW: &str = "<?php
 
@@ -56,6 +58,9 @@ namespace App\\Loops;
 final class Builder extends Sheets
 {
     use Counted;
+
+    private const int MAX_SWEEPS = 3;
+    private const START = 5;
 
     /**
      * @param non-empty-list<int>|non-empty-array<string, int> $union
@@ -141,6 +146,31 @@ final class Builder extends Sheets
         }
     }
 
+    public function sweep(int $limit): void
+    {
+        for ($sweep = 1; $sweep <= self::MAX_SWEEPS; $sweep++) {
+        }
+        for ($down = self::MAX_SWEEPS; (0 < $down); $down--) {
+        }
+        for ($paired = 0, $other = 10; $paired !== self::MAX_SWEEPS; $paired++) {
+        }
+        for ($late = self::START; $late < self::MAX_SWEEPS; $late++) {
+        }
+        for ($bounded = 0; $bounded < $limit; $bounded++) {
+        }
+        for ($counted = 0, $limit = 3; $counted < $limit; $counted++) {
+        }
+        for ($reassigned = 0, $reassigned = 7; $reassigned < 3; $reassigned++) {
+        }
+        for ($stepped = 0, $stepped++; $stepped < 3; $stepped++) {
+        }
+        for ($compound = 0; $compound < 3, $compound < self::MAX_SWEEPS; $compound++) {
+        }
+        for ($open = 0; ; $open++) {
+            break;
+        }
+    }
+
     /** @phpstan-return non-empty-list<int> */
     public static function listed(): array
     {
@@ -204,8 +234,13 @@ function helper(): array
         return u32::try_from(start).unwrap();
     }
 
-    fn iterations(targets: &[&str]) -> BTreeMap<String, Iteration> {
-        let offsets: BTreeSet<u32> = targets.iter().map(|target| return offset(target)).collect();
+    fn for_offset(counter: &str) -> u32 {
+        let start = BUILDER.find(&format!("for (${counter} = ")).unwrap();
+        return u32::try_from(start).unwrap();
+    }
+
+    fn answers(targets: &[&str], locate: fn(&str) -> u32) -> BTreeMap<String, Iteration> {
+        let offsets: BTreeSet<u32> = targets.iter().map(|target| return locate(target)).collect();
         let Iterations::Analysed { loops } = index().iterations(BUILDER_PATH, &offsets).unwrap()
         else {
             panic!("{BUILDER_PATH} is indexed");
@@ -217,8 +252,12 @@ function helper(): array
         assert_eq!(typed.len(), targets.len(), "one answer per loop");
         return targets
             .iter()
-            .map(|target| return ((*target).to_owned(), typed[&offset(target)].clone()))
+            .map(|target| return ((*target).to_owned(), typed[&locate(target)].clone()))
             .collect();
+    }
+
+    fn iterations(targets: &[&str]) -> BTreeMap<String, Iteration> {
+        return answers(targets, offset);
     }
 
     fn non_empty(type_text: &str) -> Iteration {
@@ -280,6 +319,59 @@ function helper(): array
         }
     }
 
+    fn entered(left: i64, comparison: Comparison, right: i64) -> Iteration {
+        return Iteration::Entered {
+            first: Check {
+                left,
+                comparison,
+                right,
+            },
+        };
+    }
+
+    #[test]
+    fn a_for_loop_whose_first_check_holds_on_constant_bounds_is_entered() {
+        let found = answers(&["sweep", "down", "paired"], for_offset);
+        let expected: BTreeMap<String, Iteration> = [
+            ("sweep", entered(1, Comparison::AtMost, 3)),
+            ("down", entered(0, Comparison::Less, 3)),
+            ("paired", entered(0, Comparison::NotIdentical, 3)),
+        ]
+        .into_iter()
+        .map(|(target, iteration)| return (target.to_owned(), iteration))
+        .collect();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_for_loop_whose_first_check_fails_or_is_not_constant_may_be_skipped() {
+        let found = answers(
+            &[
+                "late",
+                "bounded",
+                "counted",
+                "reassigned",
+                "stepped",
+                "compound",
+                "open",
+            ],
+            for_offset,
+        );
+        for (target, iteration) in &found {
+            assert_eq!(iteration, &Iteration::MaybeSkipped, "{target}");
+        }
+    }
+
+    #[test]
+    fn a_first_check_reads_as_its_source() {
+        let first = Check {
+            left: 1,
+            comparison: Comparison::AtMost,
+            right: 3,
+        };
+        assert_eq!(first.to_string(), "1 <= 3");
+    }
+
     #[test]
     fn a_file_outside_the_index_is_reported_and_a_missing_foreach_is_an_error() {
         let offsets = BTreeSet::from([0]);
@@ -289,7 +381,7 @@ function helper(): array
         );
         assert_eq!(
             index().iterations(BUILDER_PATH, &offsets).unwrap_err(),
-            IterationError::NoForeach {
+            IterationError::NoLoop {
                 path: BUILDER_PATH.to_owned(),
                 offset: 0
             }

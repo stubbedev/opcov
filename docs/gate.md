@@ -157,17 +157,26 @@ with the reason in `because`) instead of counting it, when
   over a variable the function takes a reference to (`&$items`, also in a
   closure's `use`) still counts, since a write through the reference can
   empty it unseen.
+- or a `for` loop's first check holds on constant bounds: its single
+  condition compares the counter with a constant expression (a literal, a
+  `self::` or `Foo::` constant, a global constant, or arithmetic on them)
+  using `<`, `<=`, `>`, `>=`, `==`, `!=`, `===` or `!==`, the counter's last
+  initialiser assigns it a constant expression, and the analyzer resolves
+  both to one integer. `because` shows the evaluated check, such as `1 <= 3`
+  (`"by": "bounds"` with `first` in JSON). A start that fails the check, a
+  variable or `static::` bound, a constant a subclass may override, or more
+  than one condition still counts.
 
 `non-empty-string` does not count: `foreach` over a string runs zero times.
 Anything else, including `mixed`, an untyped value, a nullable list, an
 iterable or an object, still needs a test that runs the loop with no element.
 
 Typing a loop needs the project's index, so the gate builds it only when a
-changed function has a `foreach` that no test ran zero times and that carries
-no marker. It indexes the Composer project at the report's `paths.root` (or
-`--base` for a report with absolute paths), the way `opcov consumers` does,
-and asks a running [`opcov serve`](cli.md#opcov-serve) for that root instead
-when there is one. When the root has no `composer.json`, or the changed file
+changed function has a `foreach` or `for` loop that no test ran zero times
+and that carries no marker. It indexes the Composer project at the report's
+`paths.root` (or `--base` for a report with absolute paths), the way
+`opcov consumers` does, and asks a running [`opcov serve`](cli.md#opcov-serve)
+for that root instead when there is one. When the root has no `composer.json`, or the changed file
 is not one of the project's autoloaded sources, the loop is not typed and
 counts. A Composer project that cannot be indexed (missing autoload maps, an
 unreadable file) is an error (exit code 2).
