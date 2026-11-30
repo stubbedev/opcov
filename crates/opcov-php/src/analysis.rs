@@ -39,7 +39,8 @@ pub(crate) fn with_analysis<R>(
         context.metadata,
         context.registry,
         context.settings.clone(),
-    );
+    )
+    .with_editor_artifacts();
     let analysed = analyzer.analyze_with_artifacts(program, &mut result);
     return inspect(program, &names, analysed.as_ref().map_err(Clone::clone));
 }

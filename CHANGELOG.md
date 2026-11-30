@@ -11,6 +11,12 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A repeated read of a property through a typed variable binds to the
+  declared class instead of matching every class with a property of that
+  name.
+
 ## [0.6.0] - 2026-11-28
 
 ### Added

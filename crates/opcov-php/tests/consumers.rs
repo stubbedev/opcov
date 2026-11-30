@@ -238,6 +238,57 @@ mod consumers {
     }
 
     #[test]
+    fn a_repeated_property_read_on_a_typed_variable_stays_its_class() {
+        let root = project_copy("consumers-repeated-property");
+        let write = |path: &str, source: &str| {
+            std::fs::write(root.join(path), source).unwrap();
+        };
+        std::fs::create_dir_all(root.join("app/Rows")).unwrap();
+        for class in ["Resolved", "Row"] {
+            write(
+                &format!("app/Rows/{class}.php"),
+                &format!(
+                    "<?php\n\nnamespace App\\Rows;\n\nfinal readonly class {class}\n{{\n    public function __construct(public int $fileId)\n    {{\n    }}\n}}\n"
+                ),
+            );
+        }
+        write(
+            "app/Rows/Reader.php",
+            "<?php\n\nnamespace App\\Rows;\n\nfinal class Reader\n{\n    public function read(Resolved $resolved): int\n    {\n        $first = $resolved->fileId;\n        return $first + $resolved->fileId;\n    }\n}\n",
+        );
+        let index = Index::build(&Project::open(&root).unwrap()).unwrap();
+        let request: Request = serde_json::from_str(
+            r#"{"targets": ["property App\\Rows\\Resolved::fileId", "property App\\Rows\\Row::fileId"], "within": ["app/Rows/Reader.php"]}"#,
+        )
+        .unwrap();
+        let found: Vec<(String, Resolution)> = index
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| {
+                return (
+                    format!("{}:{} {}", found.path, found.line, found.target),
+                    found.resolution,
+                );
+            })
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (
+                    "app/Rows/Reader.php:9 property App\\Rows\\Resolved::fileId".to_owned(),
+                    Resolution::Typed
+                ),
+                (
+                    "app/Rows/Reader.php:10 property App\\Rows\\Resolved::fileId".to_owned(),
+                    Resolution::Typed
+                ),
+            ],
+            "both reads of $resolved->fileId read Resolved::fileId, never Row::fileId"
+        );
+    }
+
+    #[test]
     fn a_receiver_typed_partly_as_any_object_matches_the_rest_by_name() {
         let root = project_copy("consumers-open-union");
         let write = |path: &str, source: &str| {
