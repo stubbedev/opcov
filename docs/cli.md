@@ -247,7 +247,7 @@ opcov gate --report out.json --files app/Foo.php:10-20,31 app/Bar.php
 | `--files <ENTRY>...` | Changed files as `path[:start-end[,start-end...]]`, or `@listfile` with one entry per line; `@-` reads the list from standard input. A bare path means the whole file; `:N` means line `N`. |
 | `--strip <N>` | Leading path components to remove from diff paths, as `patch -p` (default 1, which removes git's `a/` and `b/`). |
 | `--base <DIR>` | The directory changed paths are relative to (default: the current directory). They are resolved lexically against it and then made relative to the report's `paths.root`. |
-| `--format <text\|json\|files>` | Output format (default `text`). `files` prints one `path:first-last` per consumer, for `opcov gate --files @-`. |
+| `--format <text\|json>` | Output format (default `text`). `text` lists the findings per changed file and function and ends with a summary line; `json` writes the same result as one object on one line. Both are shown below. |
 
 Exactly one of `--diff` and `--files` is required.
 
@@ -1076,7 +1076,7 @@ opcov doctor --report out.json --format json
 |---|---|
 | `--php <BINARY>` | The PHP binary to check (default `php` from `PATH`). Not with `--report`. |
 | `--report <REPORT>` | The opcov report to diagnose instead of checking PHP. |
-| `--format <text\|json\|files>` | Output format (default `text`). `files` prints one `path:first-last` per consumer, for `opcov gate --files @-`. |
+| `--format <text\|json>` | Output format (default `text`). `text` lists the problems found and ends with a count; `json` writes the same diagnosis as one object on one line. Both are shown below for each mode. |
 
 ### Environment self-test
 
@@ -1147,3 +1147,8 @@ app/Foo.php
   App\Foo::bar o8 IfTrue on line 14: no source construct of this kind can produce an opcode on this line
 doctor: 1 of 8 outcome(s) have no source construct
 ```
+
+JSON output is one object with `outcomes`, `unmatched`,
+`unchecked_eval_entries` and `files`, each file with `path`,
+`missing_functions` (`function`, `reason`) and `unmatched_outcomes`
+(`function`, `id`, `kind`, `line`, `counts_toward_verdict`, `reason`).
