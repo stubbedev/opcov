@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use opcov_core::cfg::{FunctionKey, Line};
 use opcov_core::kind::EdgeKind;
-use opcov_core::report::{FileCoverage, Function, Header, Identified, OutcomeId, SourcePath};
+use opcov_core::report::{FileCoverage, Header, OutcomeId, SourcePath};
 use opcov_syntax::{OutcomeRef, SourceFile};
 use serde::Serialize;
 
@@ -60,24 +60,6 @@ impl Diagnosis {
     }
 }
 
-fn outcome_refs(function: &Function) -> Vec<(OutcomeId, OutcomeRef)> {
-    return function
-        .outcomes
-        .as_slice()
-        .iter()
-        .map(|outcome| {
-            return (
-                outcome.id(),
-                OutcomeRef {
-                    site: outcome.site(),
-                    kind: outcome.kind().get(),
-                    line: outcome.line(),
-                },
-            );
-        })
-        .collect();
-}
-
 fn diagnose_file(
     path: SourcePath,
     file: &FileCoverage,
@@ -101,7 +83,7 @@ fn diagnose_file(
                 continue;
             }
         };
-        let refs = outcome_refs(function);
+        let refs = source::outcome_refs(function);
         let probes: Vec<OutcomeRef> = refs.iter().map(|(_, outcome)| return *outcome).collect();
         let matching = located.match_outcomes(&probes);
         for ((id, outcome), matched) in refs.iter().zip(matching.outcomes()) {

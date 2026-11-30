@@ -11,14 +11,21 @@ use opcov_core::encoding;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+mod bindings;
 mod collect;
 mod construct;
+mod doc;
 mod matching;
+mod names;
 mod outline;
 mod position;
 
-pub use construct::{BranchKind, Construct, ConstructKind, ConstructOutcome, Location, Unmatched};
+use construct::find;
+pub use construct::{
+    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, Unmatched,
+};
 pub use matching::{MatchedOutcome, Matching, OutcomeRef, outcome_refs};
+pub use names::ClassName;
 pub use outline::{Divergence, Outline};
 pub use position::{Column, Position, Span};
 
@@ -148,6 +155,11 @@ impl FunctionSource {
     }
 
     #[must_use]
+    pub fn construct(&self, location: &Location) -> Option<&Construct> {
+        return find(&self.constructs, location.span, location.construct);
+    }
+
+    #[must_use]
     pub fn match_outcomes(&self, outcomes: &[OutcomeRef]) -> Matching {
         return Matching::new(&self.constructs, &self.sites, outcomes);
     }
@@ -167,6 +179,7 @@ impl Serialize for FunctionSource {
 pub struct SourceFile {
     path: FilePath,
     functions: Vec<FunctionSource>,
+    enums: Vec<EnumCases>,
 }
 
 struct Builder<'s> {
@@ -512,7 +525,14 @@ impl SourceFile {
         let collected = collect(program, length);
         let functions = builder.build(collected.functions, &collected.anonymous_classes)?;
         let extra = extra(&builder, &functions)?;
-        return Ok((Self { path, functions }, extra));
+        return Ok((
+            Self {
+                path,
+                functions,
+                enums: collected.enums,
+            },
+            extra,
+        ));
     }
 
     #[must_use]
@@ -523,6 +543,11 @@ impl SourceFile {
     #[must_use]
     pub fn functions(&self) -> &[FunctionSource] {
         return &self.functions;
+    }
+
+    #[must_use]
+    pub fn enums(&self) -> &[EnumCases] {
+        return &self.enums;
     }
 
     pub fn function(&self, key: &FunctionKey) -> Result<&FunctionSource, LookupError> {

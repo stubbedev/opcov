@@ -1,25 +1,35 @@
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use mago_span::HasSpan;
+use mago_syntax::comments::docblock::get_docblock_before_position;
 use mago_syntax::cst::{
-    AnonymousClass, Argument, ArgumentList, ArrowFunction, Assignment, AssignmentOperator,
-    AttributeList, Binary, BinaryOperator, Break, Call, Class, ClassLikeConstant, Closure,
-    Conditional, Constant, Continue, DoWhile, Enum, EnumCase, Expression, For, Foreach,
-    ForeachTarget, Function, FunctionLikeParameter, FunctionLikeParameterDefaultValue, Goto, Hint,
-    HookedProperty, Identifier, If, IfBody, Interface, IssetConstruct, Literal, Match, MatchArm,
-    Method, Namespace, NullSafeMethodCall, NullSafePropertyAccess, Program, PropertyConcreteItem,
-    PropertyHook, PropertyItem, Return, Sequence, Statement, Switch, SwitchBody, SwitchCase, Trait,
-    Try, While,
+    Access, AnonymousClass, Argument, ArgumentList, ArrowFunction, Assignment, AssignmentOperator,
+    AttributeList, Binary, BinaryOperator, Break, Call, Class, ClassLikeConstant,
+    ClassLikeConstantSelector, ClassLikeMember, ClassLikeMemberSelector, Closure, Conditional,
+    Constant, Construct as LanguageConstruct, Continue, DirectVariable, DoWhile, Enum, EnumCase,
+    EnumCaseItem, Expression, For, Foreach, ForeachTarget, Function, FunctionCall,
+    FunctionLikeParameter, FunctionLikeParameterDefaultValue, Global, Goto, Hint, HookedProperty,
+    If, IfBody, IndirectVariable, Interface, IssetConstruct, Literal, Match, MatchArm, Method,
+    NamedArgument, Namespace, NestedVariable, NullSafeMethodCall, NullSafePropertyAccess,
+    PlainProperty, PositionalArgument, Program, PropertyConcreteItem, PropertyHook, PropertyItem,
+    Return, Sequence, Statement, StaticItem, Switch, SwitchBody, SwitchCase, Trait, Trivia, Try,
+    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Use, UseItems, Variable, While,
 };
 use mago_syntax::walker::{
     MutWalker, walk_attribute_list_mut, walk_class_like_constant_mut, walk_constant_mut,
     walk_enum_case_mut, walk_function_like_parameter_default_value_mut,
     walk_property_concrete_item_mut,
 };
+use opcov_core::encoding;
 use opcov_core::kind::LoopKind;
 
-use super::construct::{BodyPos, BranchKind, Clause, Detail, Shape, SwitchSubject};
+use super::bindings::{Bindings, Declared};
+use super::construct::{BodyPos, BranchKind, Clause, Detail, EnumCases, Shape, SwitchSubject};
+use super::doc;
 use super::matching::{ConstructId, Site, SiteClass};
+use super::names::{ClassName, Names, identifier_bytes};
 use super::position::ByteSpan;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,17 +92,50 @@ enum Nesting {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum SubjectType {
+    Class(ClassName),
+    Property { class: ClassName, name: Box<[u8]> },
+}
+
+#[derive(Debug)]
+enum Subject {
+    Typed(SubjectType),
+    Variable { name: Vec<u8>, at: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EnumSubject<T> {
+    construct: usize,
+    subject: T,
+    arms: EnumCases,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RawFunction {
     pub(super) key: RawKey,
     pub(super) span: ByteSpan,
     pub(super) constructs: Vec<RawConstruct>,
     pub(super) sites: Vec<Site<ByteSpan, ByteSpan>>,
+    enum_subjects: Vec<EnumSubject<SubjectType>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Collected {
     pub(super) functions: Vec<RawFunction>,
     pub(super) anonymous_classes: Vec<ByteSpan>,
+    pub(super) enums: Vec<EnumCases>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClassKind {
+    Enum,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+struct ClassContext {
+    name: ClassName,
+    kind: ClassKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,30 +151,67 @@ struct Scope {
     deferred: bool,
     unwind: Vec<Unwind>,
     constant: bool,
+    this: Option<ClassContext>,
+    bindings: Bindings,
+    enum_subjects: Vec<EnumSubject<Subject>>,
 }
 
 impl Scope {
-    const fn new(key: RawKey, span: ByteSpan, root: RawDeclaration, deferred: bool) -> Self {
+    fn new(key: RawKey, span: ByteSpan, root: RawDeclaration, deferred: bool) -> Self {
         return Self {
             function: RawFunction {
                 key,
                 span,
                 constructs: Vec::new(),
                 sites: Vec::new(),
+                enum_subjects: Vec::new(),
             },
             root,
             deferred,
             unwind: Vec::new(),
             constant: false,
+            this: None,
+            bindings: Bindings::default(),
+            enum_subjects: Vec::new(),
         };
+    }
+
+    fn finish(self) -> RawFunction {
+        let Self {
+            mut function,
+            bindings,
+            enum_subjects,
+            ..
+        } = self;
+        function.enum_subjects = enum_subjects
+            .into_iter()
+            .filter_map(|pending| {
+                let subject = match pending.subject {
+                    Subject::Typed(typed) => typed,
+                    Subject::Variable { name, at } => match bindings.declared(&name, at)? {
+                        Declared::Class(class) => SubjectType::Class(class.clone()),
+                    },
+                };
+                return Some(EnumSubject {
+                    construct: pending.construct,
+                    subject,
+                    arms: pending.arms,
+                });
+            })
+            .collect();
+        return function;
     }
 }
 
 #[derive(Debug)]
-struct Collector {
-    namespace: Option<Vec<u8>>,
+struct Collector<'t> {
+    trivia: &'t [Trivia<'t>],
+    names: Names,
     classes: Vec<RawClass>,
+    contexts: Vec<Option<ClassContext>>,
     properties: Vec<Vec<u8>>,
+    property_types: BTreeMap<(ClassName, Box<[u8]>), Option<ClassName>>,
+    enums: Vec<EnumCases>,
     current: Scope,
     parents: Vec<Scope>,
     finished: Vec<RawFunction>,
@@ -142,9 +222,13 @@ struct Collector {
 
 pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
     let mut collector = Collector {
-        namespace: None,
+        trivia: program.trivia.as_slice(),
+        names: Names::default(),
         classes: Vec::new(),
+        contexts: Vec::new(),
         properties: Vec::new(),
+        property_types: BTreeMap::new(),
+        enums: Vec::new(),
         current: Scope::new(
             RawKey::Declaration(RawDeclaration::Main),
             ByteSpan::new(0, length),
@@ -158,20 +242,70 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
         enclosing_statements: 0,
     };
     collector.walk_program(program, &mut ());
-    let mut functions = collector.finished;
-    functions.push(collector.current.function);
+    let Collector {
+        property_types,
+        enums,
+        current,
+        mut finished,
+        anonymous_classes,
+        ..
+    } = collector;
+    finished.push(current.finish());
+    for function in &mut finished {
+        for pending in mem::take(&mut function.enum_subjects) {
+            let class = match pending.subject {
+                SubjectType::Class(class) => Some(class),
+                SubjectType::Property { class, name } => {
+                    property_types.get(&(class, name)).cloned().flatten()
+                }
+            };
+            if class.as_ref() != Some(pending.arms.name()) {
+                continue;
+            }
+            if let Some(RawConstruct {
+                shape: Shape::Match { covers, .. },
+                ..
+            }) = function.constructs.get_mut(pending.construct)
+            {
+                *covers = Some(pending.arms);
+            }
+        }
+    }
     return Collected {
-        functions,
-        anonymous_classes: collector.anonymous_classes,
+        functions: finished,
+        anonymous_classes,
+        enums,
     };
 }
 
-const fn identifier_bytes<'a>(identifier: &Identifier<'a>) -> &'a [u8] {
-    return match identifier {
-        Identifier::Local(local) => local.value,
-        Identifier::Qualified(qualified) => qualified.value,
-        Identifier::FullyQualified(fully) => fully.value,
+#[derive(Debug, Default)]
+struct Variables(Vec<(Vec<u8>, u32)>);
+
+impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Variables {
+    fn walk_in_direct_variable(&mut self, variable: &'ast DirectVariable<'arena>, (): &mut ()) {
+        self.0
+            .push((variable_name(variable.name), variable.span.start.offset));
+    }
+}
+
+fn assigned_variable(statement: &Statement<'_>) -> Option<Vec<u8>> {
+    let Statement::Expression(statement) = statement else {
+        return None;
     };
+    let Expression::Assignment(assignment) = statement.expression else {
+        return None;
+    };
+    let Expression::Variable(Variable::Direct(variable)) = assignment.lhs else {
+        return None;
+    };
+    return Some(variable_name(variable.name));
+}
+
+fn is_this(expression: &Expression<'_>) -> bool {
+    return matches!(
+        expression,
+        Expression::Variable(Variable::Direct(variable)) if variable.name == b"$this"
+    );
 }
 
 fn variable_name(name: &[u8]) -> Vec<u8> {
@@ -312,12 +446,150 @@ const fn is_destructuring(expression: &Expression<'_>) -> bool {
     );
 }
 
-impl Collector {
-    fn qualify(&self, name: &[u8]) -> Vec<u8> {
-        let Some(namespace) = &self.namespace else {
-            return name.to_vec();
+impl Collector<'_> {
+    fn member_class(&self) -> Option<&ClassName> {
+        return self.current.this.as_ref().map(|this| return &this.name);
+    }
+
+    fn lexical_class(&self) -> Option<&ClassName> {
+        return self
+            .contexts
+            .last()
+            .and_then(Option::as_ref)
+            .map(|context| return &context.name);
+    }
+
+    fn hint_class(&self, hint: &Hint<'_>, own: Option<&ClassName>) -> Option<ClassName> {
+        return match hint {
+            Hint::Identifier(identifier) => Some(self.names.class(identifier)),
+            Hint::Self_(_) | Hint::Static(_) => own.cloned(),
+            Hint::Parenthesized(inner) => self.hint_class(inner.hint, own),
+            _ => None,
         };
-        return [namespace.as_slice(), b"\\", name].concat();
+    }
+
+    fn written_class(&self, name: &[u8]) -> Option<ClassName> {
+        if name.eq_ignore_ascii_case(b"self") || name.eq_ignore_ascii_case(b"static") {
+            return self.member_class().cloned();
+        }
+        return Some(self.names.written_class(name));
+    }
+
+    fn declared(&self, kind: &[u8]) -> Option<Declared> {
+        return doc::class_type(kind)
+            .and_then(|name| return self.written_class(name))
+            .map(Declared::Class);
+    }
+
+    fn annotate(&mut self, statement: &Statement<'_>) {
+        let Some(docblock) =
+            get_docblock_before_position(self.trivia, statement.span().start.offset)
+        else {
+            return;
+        };
+        let span = ByteSpan::of(statement.span());
+        for typed in doc::tagged(docblock.value, b"var") {
+            let Some(name) = typed
+                .variable
+                .map(<[u8]>::to_vec)
+                .or_else(|| return assigned_variable(statement))
+            else {
+                continue;
+            };
+            if let Some(declared) = self.declared(typed.kind) {
+                self.current.bindings.annotate(&name, declared, span);
+            }
+        }
+    }
+
+    fn write(&mut self, expression: &Expression<'_>) {
+        let mut found = Variables::default();
+        found.walk_expression(expression, &mut ());
+        for (name, at) in found.0 {
+            self.current.bindings.write(&name, at);
+        }
+    }
+
+    fn write_variable(&mut self, variable: &DirectVariable<'_>) {
+        self.current
+            .bindings
+            .write(&variable_name(variable.name), variable.span.start.offset);
+    }
+
+    fn property_type(&mut self, class: ClassName, name: &[u8], hint: Option<&Hint<'_>>) {
+        let declared = hint.and_then(|hint| return self.hint_class(hint, Some(&class)));
+        match self
+            .property_types
+            .entry((class, variable_name(name).into_boxed_slice()))
+        {
+            Entry::Vacant(entry) => {
+                entry.insert(declared);
+            }
+            Entry::Occupied(mut entry) => {
+                entry.insert(None);
+            }
+        }
+    }
+
+    fn enum_case(&self, expression: &Expression<'_>) -> Option<(ClassName, String)> {
+        let Expression::Access(Access::ClassConstant(access)) = expression else {
+            return None;
+        };
+        let ClassLikeConstantSelector::Identifier(case) = &access.constant else {
+            return None;
+        };
+        let class = match access.class {
+            Expression::Self_(_) | Expression::Static(_) => self.member_class()?.clone(),
+            Expression::Identifier(identifier) => self.names.class(identifier),
+            _ => return None,
+        };
+        return Some((class, encoding::encode(case.value).into_owned()));
+    }
+
+    fn enum_arms(&self, r#match: &Match<'_>) -> Option<EnumCases> {
+        let mut enumeration: Option<ClassName> = None;
+        let mut cases = BTreeSet::new();
+        for arm in &r#match.arms {
+            let MatchArm::Expression(arm) = arm else {
+                return None;
+            };
+            for condition in &arm.conditions {
+                let (class, case) = self.enum_case(condition)?;
+                if *enumeration.get_or_insert_with(|| return class.clone()) != class {
+                    return None;
+                }
+                cases.insert(case);
+            }
+        }
+        return enumeration.map(|name| return EnumCases::new(name, cases));
+    }
+
+    fn subject(&self, expression: &Expression<'_>) -> Option<Subject> {
+        return match expression {
+            Expression::Parenthesized(inner) => self.subject(inner.expression),
+            _ if is_this(expression) => self
+                .current
+                .this
+                .as_ref()
+                .filter(|this| return this.kind == ClassKind::Enum)
+                .map(|this| return Subject::Typed(SubjectType::Class(this.name.clone()))),
+            Expression::Variable(Variable::Direct(variable)) => Some(Subject::Variable {
+                name: variable_name(variable.name),
+                at: variable.span.start.offset,
+            }),
+            Expression::Access(Access::Property(access)) if is_this(access.object) => {
+                let ClassLikeMemberSelector::Identifier(property) = &access.property else {
+                    return None;
+                };
+                self.member_class().map(|class| {
+                    return Subject::Typed(SubjectType::Property {
+                        class: class.clone(),
+                        name: property.value.into(),
+                    });
+                })
+            }
+            _ => None,
+        };
     }
 
     fn push(&mut self, scope: Scope) {
@@ -364,7 +636,7 @@ impl Collector {
     fn leave(&mut self) {
         if let Some(parent) = self.parents.pop() {
             let done = mem::replace(&mut self.current, parent);
-            self.finished.push(done.function);
+            self.finished.push(done.finish());
         }
     }
 
@@ -462,30 +734,145 @@ impl Collector {
         self.site(id, SiteClass::LoopTest, vec![claim], Detail::Whole);
     }
 
-    fn enter_class(&mut self, name: &[u8]) {
-        let class = RawClass::Named(self.qualify(name));
+    fn enter_class(&mut self, name: &[u8], kind: ClassKind) {
+        let qualified = self.names.qualify(name);
+        self.contexts.push(Some(ClassContext {
+            name: ClassName::new(&qualified),
+            kind,
+        }));
+        let class = RawClass::Named(qualified);
         self.classes.push(class);
     }
 
     fn leave_class(&mut self) {
+        self.contexts.pop();
         self.classes.pop();
     }
 }
 
-impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
+impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
     fn walk_in_namespace(&mut self, namespace: &'ast Namespace<'arena>, (): &mut ()) {
-        self.namespace = namespace
-            .name
-            .as_ref()
-            .map(|name| return identifier_bytes(name).to_vec());
+        self.names.enter(namespace.name.as_ref());
     }
 
     fn walk_out_namespace(&mut self, _: &'ast Namespace<'arena>, (): &mut ()) {
-        self.namespace = None;
+        self.names.leave();
+    }
+
+    fn walk_in_use(&mut self, r#use: &'ast Use<'arena>, (): &mut ()) {
+        match &r#use.items {
+            UseItems::Sequence(sequence) => {
+                for item in &sequence.items {
+                    self.names.import_class(None, item);
+                }
+            }
+            UseItems::MixedList(list) => {
+                for item in list.items.iter().filter(|item| return item.r#type.is_none()) {
+                    self.names.import_class(Some(&list.namespace), &item.item);
+                }
+            }
+            UseItems::TypedSequence(_) | UseItems::TypedList(_) => {}
+        }
+    }
+
+    fn walk_in_plain_property(&mut self, property: &'ast PlainProperty<'arena>, (): &mut ()) {
+        let Some(class) = self.lexical_class().cloned() else {
+            return;
+        };
+        for item in &property.items {
+            self.property_type(class.clone(), property_name(item), property.hint.as_ref());
+        }
+    }
+
+    fn walk_in_unary_prefix(&mut self, unary: &'ast UnaryPrefix<'arena>, (): &mut ()) {
+        if matches!(
+            unary.operator,
+            UnaryPrefixOperator::PreIncrement(_)
+                | UnaryPrefixOperator::PreDecrement(_)
+                | UnaryPrefixOperator::Reference(_)
+        ) {
+            self.write(unary.operand);
+        }
+    }
+
+    fn walk_in_unary_postfix(&mut self, unary: &'ast UnaryPostfix<'arena>, (): &mut ()) {
+        self.write(unary.operand);
+    }
+
+    fn walk_in_unset(&mut self, unset: &'ast Unset<'arena>, (): &mut ()) {
+        for value in &unset.values {
+            self.write(value);
+        }
+    }
+
+    fn walk_in_global(&mut self, global: &'ast Global<'arena>, (): &mut ()) {
+        for variable in &global.variables {
+            match variable {
+                Variable::Direct(variable) => self.write_variable(variable),
+                Variable::Indirect(_) | Variable::Nested(_) => {
+                    self.current.bindings.make_opaque();
+                }
+            }
+        }
+    }
+
+    fn walk_in_static_item(&mut self, item: &'ast StaticItem<'arena>, (): &mut ()) {
+        match item {
+            StaticItem::Abstract(item) => self.write_variable(&item.variable),
+            StaticItem::Concrete(item) => self.write_variable(&item.variable),
+        }
+    }
+
+    fn walk_in_positional_argument(
+        &mut self,
+        argument: &'ast PositionalArgument<'arena>,
+        (): &mut (),
+    ) {
+        if let Expression::Variable(Variable::Direct(variable)) = argument.value {
+            self.write_variable(variable);
+        }
+    }
+
+    fn walk_in_named_argument(&mut self, argument: &'ast NamedArgument<'arena>, (): &mut ()) {
+        if let Expression::Variable(Variable::Direct(variable)) = argument.value {
+            self.write_variable(variable);
+        }
+    }
+
+    fn walk_in_indirect_variable(&mut self, _: &'ast IndirectVariable<'arena>, (): &mut ()) {
+        self.current.bindings.make_opaque();
+    }
+
+    fn walk_in_nested_variable(&mut self, _: &'ast NestedVariable<'arena>, (): &mut ()) {
+        self.current.bindings.make_opaque();
+    }
+
+    fn walk_in_construct(&mut self, construct: &'ast LanguageConstruct<'arena>, (): &mut ()) {
+        if matches!(
+            construct,
+            LanguageConstruct::Eval(_)
+                | LanguageConstruct::Include(_)
+                | LanguageConstruct::IncludeOnce(_)
+                | LanguageConstruct::Require(_)
+                | LanguageConstruct::RequireOnce(_)
+        ) {
+            self.current.bindings.make_opaque();
+        }
+    }
+
+    fn walk_in_function_call(&mut self, call: &'ast FunctionCall<'arena>, (): &mut ()) {
+        let Expression::Identifier(name) = call.function else {
+            return;
+        };
+        let name = identifier_bytes(name);
+        let last = name.rsplit(|&byte| return byte == b'\\').next().unwrap_or(name);
+        if last.eq_ignore_ascii_case(b"extract") {
+            self.current.bindings.make_opaque();
+        }
     }
 
     fn walk_in_class(&mut self, class: &'ast Class<'arena>, (): &mut ()) {
-        self.enter_class(class.name.value);
+        self.enter_class(class.name.value, ClassKind::Other);
     }
 
     fn walk_out_class(&mut self, _: &'ast Class<'arena>, (): &mut ()) {
@@ -493,7 +880,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     }
 
     fn walk_in_interface(&mut self, interface: &'ast Interface<'arena>, (): &mut ()) {
-        self.enter_class(interface.name.value);
+        self.enter_class(interface.name.value, ClassKind::Other);
     }
 
     fn walk_out_interface(&mut self, _: &'ast Interface<'arena>, (): &mut ()) {
@@ -501,7 +888,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     }
 
     fn walk_in_trait(&mut self, r#trait: &'ast Trait<'arena>, (): &mut ()) {
-        self.enter_class(r#trait.name.value);
+        self.enter_class(r#trait.name.value, ClassKind::Other);
     }
 
     fn walk_out_trait(&mut self, _: &'ast Trait<'arena>, (): &mut ()) {
@@ -509,7 +896,24 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     }
 
     fn walk_in_enum(&mut self, r#enum: &'ast Enum<'arena>, (): &mut ()) {
-        self.enter_class(r#enum.name.value);
+        self.enter_class(r#enum.name.value, ClassKind::Enum);
+        let cases = r#enum
+            .members
+            .iter()
+            .filter_map(|member| {
+                let ClassLikeMember::EnumCase(case) = member else {
+                    return None;
+                };
+                let name = match &case.item {
+                    EnumCaseItem::Unit(item) => item.name.value,
+                    EnumCaseItem::Backed(item) => item.name.value,
+                };
+                return Some(encoding::encode(name).into_owned());
+            })
+            .collect();
+        if let Some(Some(context)) = self.contexts.last() {
+            self.enums.push(EnumCases::new(context.name.clone(), cases));
+        }
     }
 
     fn walk_out_enum(&mut self, _: &'ast Enum<'arena>, (): &mut ()) {
@@ -526,6 +930,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
         );
         self.anonymous_classes.push(span);
         self.classes.push(RawClass::Anonymous(span));
+        self.contexts.push(None);
         for member in &class.members {
             self.walk_class_like_member(member, context);
         }
@@ -536,6 +941,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
         if encloses(statement) {
             self.enclosing_statements = self.enclosing_statements.saturating_add(1);
         }
+        self.annotate(statement);
     }
 
     fn walk_out_statement(&mut self, statement: &'ast Statement<'arena>, (): &mut ()) {
@@ -545,7 +951,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     }
 
     fn walk_in_function(&mut self, function: &'ast Function<'arena>, (): &mut ()) {
-        let name = self.qualify(function.name.value);
+        let name = self.names.qualify(function.name.value);
         let nesting = if self.parents.is_empty() && self.enclosing_statements == 0 {
             Nesting::Root
         } else {
@@ -565,6 +971,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
             at: method.name.span.start.offset,
         };
         self.enter_declaration(key, method.span(), Nesting::Root);
+        self.current.this = self.contexts.last().cloned().flatten();
     }
 
     fn walk_out_method(&mut self, _: &'ast Method<'arena>, (): &mut ()) {
@@ -576,6 +983,14 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
             start: closure.function.span.start.offset,
             end: closure.body.right_brace.start.offset,
         };
+        for captured in closure
+            .use_clause
+            .iter()
+            .flat_map(|clause| return clause.variables.iter())
+            .filter(|captured| return captured.ampersand.is_some())
+        {
+            self.write_variable(&captured.variable);
+        }
         self.enter_closure(key, closure.span());
     }
 
@@ -598,6 +1013,9 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     fn walk_in_hooked_property(&mut self, property: &'ast HookedProperty<'arena>, (): &mut ()) {
         self.properties
             .push(variable_name(property_name(&property.item)));
+        if let Some(class) = self.lexical_class().cloned() {
+            self.property_type(class, property_name(&property.item), property.hint.as_ref());
+        }
     }
 
     fn walk_out_hooked_property(&mut self, _: &'ast HookedProperty<'arena>, (): &mut ()) {
@@ -611,6 +1029,23 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     ) {
         if parameter.hooks.is_some() {
             self.properties.push(variable_name(parameter.variable.name));
+        }
+        if !parameter.modifiers.is_empty()
+            && let Some(class) = self.member_class().cloned()
+        {
+            self.property_type(class, parameter.variable.name, parameter.hint.as_ref());
+        }
+        if parameter.ampersand.is_none()
+            && parameter.ellipsis.is_none()
+            && let Some(class) = parameter
+                .hint
+                .as_ref()
+                .and_then(|hint| return self.hint_class(hint, self.member_class()))
+        {
+            self.current.bindings.parameter(
+                &variable_name(parameter.variable.name),
+                Declared::Class(class),
+            );
         }
     }
 
@@ -632,6 +1067,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
             at: hook.name.span.start.offset,
         };
         self.enter_declaration(key, hook.span(), Nesting::Root);
+        self.current.this = self.contexts.last().cloned().flatten();
     }
 
     fn walk_out_property_hook(&mut self, _: &'ast PropertyHook<'arena>, (): &mut ()) {
@@ -741,6 +1177,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     }
 
     fn walk_assignment(&mut self, assignment: &'ast Assignment<'arena>, context: &mut ()) {
+        self.write(assignment.lhs);
         if matches!(assignment.operator, AssignmentOperator::Coalesce(_)) {
             self.walk_expression(assignment.lhs, context);
             self.branch(
@@ -845,8 +1282,20 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
                 .arms
                 .iter()
                 .position(|arm| return matches!(arm, MatchArm::Default(_))),
+            covers: None,
         };
+        let enum_subject = self
+            .enum_arms(r#match)
+            .zip(self.subject(r#match.expression));
         let id = self.record(ByteSpan::of(r#match.span()), shape);
+        if let (Some(_), Some((arms, subject))) = (id, enum_subject) {
+            let construct = self.current.function.constructs.len().saturating_sub(1);
+            self.current.enum_subjects.push(EnumSubject {
+                construct,
+                subject,
+                arms,
+            });
+        }
         self.site(id, SiteClass::Arms, claim, Detail::Whole);
     }
 
@@ -891,8 +1340,13 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
         self.site(id, SiteClass::LoopTest, vec![claim], Detail::Whole);
         self.looped(|walker| {
             match &foreach.target {
-                ForeachTarget::Value(target) => walker.walk_expression(target.value, &mut ()),
+                ForeachTarget::Value(target) => {
+                    walker.write(target.value);
+                    walker.walk_expression(target.value, &mut ());
+                }
                 ForeachTarget::KeyValue(target) => {
+                    walker.write(target.value);
+                    walker.write(target.key);
                     walker.walk_expression(target.value, &mut ());
                     walker.walk_expression(target.key, &mut ());
                 }
@@ -957,6 +1411,9 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
             catch_types(&clause.hint, &mut types);
             let first = types.first().copied();
             let count = types.len();
+            if let Some(variable) = &clause.variable {
+                self.write_variable(variable);
+            }
             let id = self.record(ByteSpan::of(clause.span()), Shape::Catch { types });
             if let Some(first) = first {
                 for index in 0..count {

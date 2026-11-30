@@ -6,8 +6,8 @@ mod syntax {
     use opcov_core::cfg::{Analysis, FilePath, FunctionKey, Line, OpIndex, Plan};
     use opcov_core::kind::{EdgeKind, LoopKind};
     use opcov_syntax::{
-        BranchKind, ConstructKind, FunctionSource, Location, LookupError, OutcomeRef, SourceFile,
-        SyntaxErrorKind, Unmatched, outcome_refs,
+        BranchKind, Construct, ConstructKind, FunctionSource, Location, LookupError, OutcomeRef,
+        SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
     };
 
     const FIXTURES: [&str; 5] = ["branches", "arms", "loops", "functions", "columns"];
@@ -283,6 +283,202 @@ mod syntax {
             "a match with a default arm cannot miss"
         );
         assert_eq!(spans(found[2].unwrap()).1, "9:10-12:6", "no arm matched");
+    }
+
+    fn cfg_golden(name: &str) -> (SourceFile, Vec<OutcomeRef>, FunctionKey) {
+        let path = golden_paths()
+            .into_iter()
+            .find(|path| return path.file_stem().unwrap() == name)
+            .unwrap();
+        let golden: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let analysis: Analysis = serde_json::from_value(golden["expected"].clone()).unwrap();
+        let file = SourceFile::parse(
+            golden["input"]["file"].as_str().unwrap().parse().unwrap(),
+            golden["source"].as_str().unwrap().as_bytes(),
+        )
+        .unwrap();
+        return (
+            file,
+            outcome_refs(&analysis.function),
+            analysis.function.key().clone(),
+        );
+    }
+
+    fn no_arm_covers(name: &str) -> Option<serde_json::Value> {
+        let (file, outcomes, key) = cfg_golden(name);
+        let function = file.function(&key).unwrap();
+        let matching = function.match_outcomes(&outcomes);
+        let no_arm = matching
+            .outcomes()
+            .iter()
+            .find(|matched| return matched.outcome.kind == EdgeKind::MatchNoArm)
+            .unwrap();
+        let construct = function
+            .construct(&no_arm.location.unwrap())
+            .unwrap();
+        return construct
+            .covers()
+            .map(|covers| return serde_json::to_value(covers).unwrap());
+    }
+
+    fn match_covers(file: &SourceFile, key: &str) -> Option<serde_json::Value> {
+        let found = function(file, key)
+            .constructs()
+            .iter()
+            .find(|construct| return construct.kind() == ConstructKind::Match)
+            .unwrap();
+        return found
+            .covers()
+            .map(|covers| return serde_json::to_value(covers).unwrap());
+    }
+
+    #[test]
+    fn a_match_over_this_inside_an_enum_names_the_cases_its_arms_cover() {
+        assert_eq!(
+            no_arm_covers("enum_method"),
+            Some(serde_json::json!({"name": "Suit", "cases": ["Hearts", "Spades"]})),
+            "the compiled MatchNoArm leads to the match over `$this`"
+        );
+        assert_eq!(
+            no_arm_covers("match_chain_no_default"),
+            None,
+            "a match over an untyped expression covers no enum"
+        );
+        let (file, ..) = cfg_golden("enum_method");
+        let declared = file.enums();
+        assert_eq!(
+            serde_json::to_value(declared).unwrap(),
+            serde_json::json!([{"name": "Suit", "cases": ["Hearts", "Spades"]}]),
+            "the file declares the enum with its cases"
+        );
+        let covers = file
+            .functions()
+            .iter()
+            .flat_map(|function| return function.constructs())
+            .find_map(Construct::covers)
+            .unwrap();
+        assert!(covers.covers(&declared[0]), "every case has an arm");
+    }
+
+    #[test]
+    fn typed_parameters_properties_and_annotated_variables_name_their_enum() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+final class Label
+{
+    private Kind $kind;
+    private ?Kind $maybe;
+
+    public function __construct(private Kind $promoted) {}
+
+    public function parameter(Kind $suit): string
+    {
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function property(): string
+    {
+        return match ($this->kind) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function promoted(): string
+    {
+        return match ($this->promoted) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function annotated(): string
+    {
+        /** @var Kind $local */
+        $local = $this->pick();
+        return match ($local) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function partial(Kind $suit): string
+    {
+        return match ($suit) { Kind::Hearts => 'h' };
+    }
+
+    public function reassigned(Kind $suit): string
+    {
+        $suit = $this->pick();
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function passed(Kind $suit): string
+    {
+        $this->inspect($suit);
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function nullable(): string
+    {
+        return match ($this->maybe) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function defaulted(Kind $suit): string
+    {
+        return match ($suit) { Kind::Hearts => 'h', default => 's' };
+    }
+
+    public function untyped($suit): string
+    {
+        return match ($suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function mixed(Kind $suit): string
+    {
+        return match ($suit) { Kind::Hearts => 'h', \App\Other::Spades => 's' };
+    }
+}
+";
+        let file = SourceFile::parse("label.php".parse().unwrap(), source).unwrap();
+        let both = serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts", "Spades"]});
+        for method in ["parameter", "property", "promoted", "annotated"] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Label::{method}")),
+                Some(both.clone()),
+                "{method}: the subject is a single enum and the arms name its cases"
+            );
+        }
+        assert_eq!(
+            match_covers(&file, "App\\Cards\\Label::partial"),
+            Some(serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts"]})),
+            "a missing case is kept for the gate to compare with the declaration"
+        );
+        for method in [
+            "reassigned",
+            "passed",
+            "nullable",
+            "defaulted",
+            "untyped",
+            "mixed",
+        ] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Label::{method}")),
+                None,
+                "{method}: the subject's enum is not proven"
+            );
+        }
+    }
+
+    #[test]
+    fn arms_cover_a_declaration_only_when_they_name_each_of_its_cases() {
+        let enums = b"<?php\nnamespace App\\Kinds;\nenum Suit { case Hearts; case Spades; }\nenum Grown { case Hearts; case Spades; case Clubs; }\nfunction pick(Suit $s, Grown $g) {\n    return [\n        match ($s) { Suit::Hearts => 1, Suit::Spades => 2 },\n        match ($g) { Grown::Hearts => 1, Grown::Spades => 2 },\n    ];\n}\n";
+        let file = SourceFile::parse("enums.php".parse().unwrap(), enums).unwrap();
+        let declared = file.enums();
+        let arms: Vec<_> = function(&file, "App\\Kinds\\pick")
+            .constructs()
+            .iter()
+            .filter_map(Construct::covers)
+            .collect();
+        assert_eq!(arms.len(), 2, "both matches name one enum");
+        assert!(arms[0].covers(&declared[0]), "Suit is covered");
+        assert!(!arms[1].covers(&declared[1]), "Grown gained Clubs");
+        assert!(!arms[0].covers(&declared[1]), "another enum is never covered");
     }
 
     #[test]

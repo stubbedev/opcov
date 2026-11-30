@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use opcov_core::cfg::{Line, LoopShape};
@@ -12,10 +13,10 @@ use opcov_core::filter::{
 };
 use opcov_core::kind::EdgeKind;
 use opcov_core::report::{
-    FileCoverage, Function, Header, HitSet, Identified, LoopId, OutcomeId, Settings, SourcePath,
-    Span as ReportSpan, TestTable,
+    FileCoverage, Function, Header, HitSet, Identified, LoopId, Outcome, OutcomeId, Settings,
+    SourcePath, Span as ReportSpan, TestTable,
 };
-use opcov_syntax::{FunctionSource, Span};
+use opcov_syntax::{ClassName, Construct, EnumCases, FunctionSource, Matching, OutcomeRef, Span};
 use serde::{Serialize, Serializer};
 
 use crate::changes::{Change, ChangeSet, FileChange, resolve};
@@ -32,6 +33,32 @@ pub(crate) struct OutcomeFinding {
     kind: EdgeKind,
     line: Line,
     span: Option<ReportSpan>,
+}
+
+impl OutcomeFinding {
+    fn of(outcome: &Outcome) -> Self {
+        return Self {
+            id: outcome.id(),
+            kind: outcome.kind().get(),
+            line: outcome.line(),
+            span: outcome.span(),
+        };
+    }
+
+    fn location(&self) -> String {
+        return self.span.map_or_else(
+            || return format!("line {}", self.line),
+            |span| return span.to_string(),
+        );
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ExhaustiveMatch {
+    #[serde(flatten)]
+    outcome: OutcomeFinding,
+    #[serde(rename = "enum")]
+    enumeration: ClassName,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,6 +81,7 @@ pub(crate) struct FunctionResult<'r> {
     in_report: bool,
     uncovered_lines: Vec<Line>,
     unseen_outcomes: Vec<OutcomeFinding>,
+    exhaustive_matches: Vec<ExhaustiveMatch>,
     loops_never_zero: Vec<LoopFinding>,
     loops_never_twice: Vec<LoopFinding>,
     lines: Vec<LineTests<'r>>,
@@ -74,6 +102,98 @@ impl FunctionResult<'_> {
 pub(crate) struct FileResult<'r> {
     path: SourcePath,
     functions: Vec<FunctionResult<'r>>,
+}
+
+#[derive(Debug, Default)]
+struct Enums(BTreeMap<ClassName, Vec<EnumCases>>);
+
+impl Enums {
+    fn add(&mut self, declarations: impl IntoIterator<Item = EnumCases>) {
+        for declaration in declarations {
+            self.0
+                .entry(declaration.name().clone())
+                .or_default()
+                .push(declaration);
+        }
+    }
+
+    fn only(&self, name: &ClassName) -> Option<&EnumCases> {
+        return match self.0.get(name).map(Vec::as_slice) {
+            Some([only]) => Some(only),
+            _ => None,
+        };
+    }
+}
+
+#[derive(Debug)]
+struct EnumCandidate {
+    finding: OutcomeFinding,
+    arms: EnumCases,
+}
+
+#[derive(Debug)]
+struct Evaluated<'r> {
+    result: FunctionResult<'r>,
+    candidates: Vec<EnumCandidate>,
+}
+
+impl<'r> Evaluated<'r> {
+    fn finish(self, enums: &Enums) -> FunctionResult<'r> {
+        let Self {
+            mut result,
+            candidates,
+        } = self;
+        for candidate in candidates {
+            let exhaustive = enums
+                .only(candidate.arms.name())
+                .is_some_and(|declaration| return candidate.arms.covers(declaration));
+            if exhaustive {
+                result.exhaustive_matches.push(ExhaustiveMatch {
+                    enumeration: candidate.arms.name().clone(),
+                    outcome: candidate.finding,
+                });
+            } else {
+                result.unseen_outcomes.push(candidate.finding);
+            }
+        }
+        result.unseen_outcomes.sort_by_key(|finding| return finding.id);
+        return result;
+    }
+}
+
+#[derive(Debug)]
+struct EvaluatedFile<'r> {
+    path: SourcePath,
+    functions: Vec<Evaluated<'r>>,
+    enums: Vec<EnumCases>,
+}
+
+impl<'r> EvaluatedFile<'r> {
+    fn finish(self, enums: &Enums) -> FileResult<'r> {
+        return FileResult {
+            path: self.path,
+            functions: self
+                .functions
+                .into_iter()
+                .map(|function| return function.finish(enums))
+                .collect(),
+        };
+    }
+
+    fn unresolved_enums(&self, enums: &Enums) -> impl Iterator<Item = Vec<u8>> {
+        return self
+            .functions
+            .iter()
+            .flat_map(|function| return function.candidates.iter())
+            .map(|candidate| return candidate.arms.name())
+            .filter(|name| return !enums.0.contains_key(*name))
+            .map(|name| return name.short_key().to_vec());
+    }
+}
+
+fn stem_key(path: &SourcePath) -> Option<Vec<u8>> {
+    let stem = Path::new(path.as_str()).file_stem()?.to_str()?;
+    return Some(stem.to_ascii_lowercase().into_bytes());
 }
 
 #[derive(Debug, Serialize)]
@@ -262,15 +382,31 @@ pub(crate) fn test_names<'r>(tests: &'r TestTable, hits: &HitSet) -> Vec<&'r str
         .collect();
 }
 
+fn enum_arms(
+    function_source: &FunctionSource,
+    matching: &Matching,
+    outcome: &Outcome,
+) -> Option<EnumCases> {
+    let kind = outcome.kind().get();
+    if kind != EdgeKind::MatchNoArm {
+        return None;
+    }
+    let location = matching.location(outcome.site(), kind)?.ok()?;
+    return function_source
+        .construct(&location)
+        .and_then(Construct::covers)
+        .cloned();
+}
+
 fn evaluate_function<'r>(
     tests: &'r TestTable,
     file: &FileCoverage,
     functions: &[FunctionSource],
     index: usize,
     measured: Option<&Function>,
-) -> Option<FunctionResult<'r>> {
-    let source = functions.get(index)?;
-    let (first, last) = line_range(source.span());
+) -> Option<Evaluated<'r>> {
+    let function_source = functions.get(index)?;
+    let (first, last) = line_range(function_source.span());
     let within = |line: Line| return first <= line && line <= last;
     let mut uncovered_lines = Vec::new();
     let mut lines = Vec::new();
@@ -287,28 +423,40 @@ fn evaluate_function<'r>(
         });
     }
     let mut unseen_outcomes = Vec::new();
+    let mut candidates = Vec::new();
     let mut loops_never_zero = Vec::new();
     let mut loops_never_twice = Vec::new();
     if let Some(function) = measured {
-        unseen_outcomes.extend(
-            function
-                .outcomes
-                .as_slice()
-                .iter()
-                .filter(|outcome| {
-                    return outcome.hits().is_empty()
-                        && outcome.kind().get().counts_toward_verdict()
-                        && within(outcome.line());
-                })
-                .map(|outcome| {
-                    return OutcomeFinding {
-                        id: outcome.id(),
-                        kind: outcome.kind().get(),
-                        line: outcome.line(),
-                        span: outcome.span(),
-                    };
-                }),
-        );
+        let unseen: Vec<&Outcome> = function
+            .outcomes
+            .as_slice()
+            .iter()
+            .filter(|outcome| {
+                return outcome.hits().is_empty()
+                    && outcome.kind().get().counts_toward_verdict()
+                    && within(outcome.line());
+            })
+            .collect();
+        let matching = unseen
+            .iter()
+            .any(|outcome| return outcome.kind().get() == EdgeKind::MatchNoArm)
+            .then(|| {
+                let probes: Vec<OutcomeRef> = source::outcome_refs(function)
+                    .into_iter()
+                    .map(|(_, probe)| return probe)
+                    .collect();
+                return function_source.match_outcomes(&probes);
+            });
+        for outcome in unseen {
+            let finding = OutcomeFinding::of(outcome);
+            match matching
+                .as_ref()
+                .and_then(|matching| return enum_arms(function_source, matching, outcome))
+            {
+                Some(arms) => candidates.push(EnumCandidate { finding, arms }),
+                None => unseen_outcomes.push(finding),
+            }
+        }
         for looped in function
             .loops
             .as_slice()
@@ -330,15 +478,19 @@ fn evaluate_function<'r>(
             }
         }
     }
-    return Some(FunctionResult {
-        key: source.key().to_string(),
-        span: source.span(),
-        in_report: measured.is_some(),
-        uncovered_lines,
-        unseen_outcomes,
-        loops_never_zero,
-        loops_never_twice,
-        lines,
+    return Some(Evaluated {
+        result: FunctionResult {
+            key: function_source.key().to_string(),
+            span: function_source.span(),
+            in_report: measured.is_some(),
+            uncovered_lines,
+            unseen_outcomes,
+            exhaustive_matches: Vec::new(),
+            loops_never_zero,
+            loops_never_twice,
+            lines,
+        },
+        candidates,
     });
 }
 
@@ -347,7 +499,7 @@ fn evaluate_file<'r>(
     path: SourcePath,
     file: &FileCoverage,
     changes: &[&FileChange],
-) -> Result<FileResult<'r>, Failure> {
+) -> Result<EvaluatedFile<'r>, Failure> {
     let source = source::load(&header.paths, &path, file)?;
     let functions = source.functions();
     let mut selected = BTreeSet::new();
@@ -363,9 +515,10 @@ fn evaluate_file<'r>(
             return evaluate_function(&header.tests, file, functions, index, found);
         })
         .collect();
-    return Ok(FileResult {
+    return Ok(EvaluatedFile {
         path,
         functions: results,
+        enums: source.enums().to_vec(),
     });
 }
 
@@ -471,7 +624,7 @@ pub(crate) fn evaluate<'r>(
             }),
         }
     }
-    let mut files = Vec::with_capacity(targets.len());
+    let mut evaluated = Vec::with_capacity(targets.len());
     stream::entries(
         report,
         header,
@@ -481,10 +634,41 @@ pub(crate) fn evaluate<'r>(
             return evaluate_file(header, path, &file, parts);
         },
         &mut |result| {
-            files.push(result);
+            evaluated.push(result);
             return Ok(());
         },
     )?;
+    let mut enums = Enums::default();
+    for file in &mut evaluated {
+        enums.add(mem::take(&mut file.enums));
+    }
+    let wanted: BTreeSet<Vec<u8>> = evaluated
+        .iter()
+        .flat_map(|file| return file.unresolved_enums(&enums))
+        .collect();
+    if !wanted.is_empty() {
+        stream::entries(
+            report,
+            header,
+            &|path| {
+                return !targets.contains_key(path)
+                    && stream::source_files(path)
+                    && stem_key(path).is_some_and(|stem| return wanted.contains(&stem));
+            },
+            &|_, path, file| {
+                return source::load(&header.paths, &path, &file)
+                    .map(|declared| return declared.enums().to_vec());
+            },
+            &mut |declarations| {
+                enums.add(declarations);
+                return Ok(());
+            },
+        )?;
+    }
+    let files: Vec<FileResult<'_>> = evaluated
+        .into_iter()
+        .map(|file| return file.finish(&enums))
+        .collect();
     let measured: BTreeSet<&SourcePath> = files.iter().map(|file| return &file.path).collect();
     let missing = targets
         .into_iter()
@@ -557,14 +741,22 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
         )?;
     }
     for outcome in &function.unseen_outcomes {
-        let at = outcome.span.map_or_else(
-            || return format!("line {}", outcome.line),
-            |span| return span.to_string(),
-        );
         writeln!(
             out,
-            "    unseen outcome {} {:?} at {at}",
-            outcome.id, outcome.kind
+            "    unseen outcome {} {:?} at {}",
+            outcome.id,
+            outcome.kind,
+            outcome.location()
+        )?;
+    }
+    for exhaustive in &function.exhaustive_matches {
+        writeln!(
+            out,
+            "    outcome {} {:?} at {} cannot be taken: the arms name every case of enum {}",
+            exhaustive.outcome.id,
+            exhaustive.outcome.kind,
+            exhaustive.outcome.location(),
+            exhaustive.enumeration
         )?;
     }
     for looped in &function.loops_never_zero {

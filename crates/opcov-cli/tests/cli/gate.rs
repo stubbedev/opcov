@@ -1,11 +1,13 @@
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::fixture::{BINARY, Extras, project, run, stderr, stdout};
+use super::fixture::{
+    BINARY, Extras, project, report_of, run, sha256, stderr, stdout, workspace,
+};
 
 fn gate(directory: &Path, report: &Path, arguments: &[&str]) -> std::process::Output {
     let mut all = vec![
@@ -458,5 +460,170 @@ fn rejects_bad_input_with_exit_code_two() {
         output.status.code(),
         Some(2),
         "an unreadable report is an error"
+    );
+}
+
+const SUIT: &str = "<?php
+
+namespace App;
+
+enum Suit: string
+{
+    case Hearts = 'h';
+    case Spades = 's';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Hearts => 'Hearts',
+            self::Spades => 'Spades',
+        };
+    }
+
+    public function isRed(): bool
+    {
+        return match ($this) {
+            self::Hearts => true,
+        };
+    }
+}
+";
+
+const LABEL: &str = "<?php
+
+namespace App;
+
+final class Label
+{
+    public function of(Suit $suit): string
+    {
+        return match ($suit) {
+            Suit::Hearts => 'red',
+            Suit::Spades => 'black',
+        };
+    }
+}
+";
+
+fn source_entry(path: &str, source: &str, functions: &str) -> String {
+    return format!(
+        r#""{path}":{{"sha256":"{}","lines":{{}},"functions":{{{functions}}}}}"#,
+        sha256(source.as_bytes())
+    );
+}
+
+fn sources_project(name: &str, sources: &[(&str, &str, &str)]) -> (PathBuf, PathBuf) {
+    let directory = workspace(name);
+    let mut entries = Vec::with_capacity(sources.len());
+    for &(path, source, functions) in sources {
+        fs::write(directory.join(path), source).unwrap();
+        entries.push(source_entry(path, source, functions));
+    }
+    let report = directory.join("report.json");
+    fs::write(
+        &report,
+        report_of(directory.to_str().unwrap(), &entries.join(",")),
+    )
+    .unwrap();
+    return (directory, report);
+}
+
+fn enum_project(name: &str) -> (PathBuf, PathBuf) {
+    return sources_project(
+        name,
+        &[
+            (
+                "app/Label.php",
+                LABEL,
+                r#""App\\Label::of":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":9,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":9,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":"MatchNoArm","line":9,"span":null,"hits":[]}],"loops":[]}"#,
+            ),
+            (
+                "app/Suit.php",
+                SUIT,
+                r#""App\\Suit::isRed":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":20,"span":null,"hits":[0,1]},{"id":"o2","site":3,"kind":"MatchNoArm","line":20,"span":null,"hits":[]}],"loops":[]},"App\\Suit::label":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":12,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":"MatchNoArm","line":12,"span":null,"hits":[]}],"loops":[]}"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
+    let (directory, report) = enum_project("gate_enum_match");
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Suit.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let result = json(&output);
+    let label = function(&result, "App\\Suit::label");
+    assert_eq!(
+        label["unseen_outcomes"],
+        serde_json::json!([]),
+        "`match ($this)` over every case cannot reach MatchNoArm"
+    );
+    assert_eq!(
+        label["exhaustive_matches"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 12, "span": null, "enum": "App\\Suit"}]),
+        "the outcome stays visible"
+    );
+    let is_red = function(&result, "App\\Suit::isRed");
+    assert_eq!(
+        is_red["unseen_outcomes"],
+        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 20, "span": null}]),
+        "a match missing a case still counts"
+    );
+    assert_eq!(is_red["exhaustive_matches"], serde_json::json!([]), "missing case");
+    assert_eq!(result["findings"], 1, "only the incomplete match is a finding");
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Suit.php"]));
+    assert!(
+        text.contains(
+            "    outcome o3 MatchNoArm at line 12 cannot be taken: the arms name every case of enum App\\Suit\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_typed_parameter_resolves_its_enum_from_a_file_the_change_does_not_touch() {
+    let (directory, report) = enum_project("gate_enum_parameter");
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Label.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let result = json(&output);
+    assert_eq!(
+        function(&result, "App\\Label::of")["exhaustive_matches"][0]["enum"],
+        "App\\Suit",
+        "the enum is read from app/Suit.php"
+    );
+}
+
+#[test]
+fn an_enum_that_gains_a_case_makes_the_no_arm_outcome_count_again() {
+    let grown = SUIT.replace(
+        "    case Spades = 's';\n",
+        "    case Spades = 's';\n    case Clubs = 'c';\n",
+    );
+    let (directory, report) = sources_project(
+        "gate_enum_grown",
+        &[(
+            "app/Suit.php",
+            grown.as_str(),
+            r#""App\\Suit::label":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":13,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":13,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":"MatchNoArm","line":13,"span":null,"hits":[]}],"loops":[]}"#,
+        )],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Suit.php:13", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert_eq!(
+        function(&json(&output), "App\\Suit::label")["unseen_outcomes"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 13, "span": null}]),
+        "Clubs reaches no arm"
     );
 }

@@ -4,8 +4,10 @@ use std::io;
 use std::path::PathBuf;
 
 use opcov_core::cfg::{FilePath, KeyError};
-use opcov_core::report::{FileCoverage, PathBase, Sha256, SourcePath};
-use opcov_syntax::{SourceFile, SyntaxError};
+use opcov_core::report::{
+    FileCoverage, Function, Identified, OutcomeId, PathBase, Sha256, SourcePath,
+};
+use opcov_syntax::{OutcomeRef, SourceFile, SyntaxError};
 
 use crate::failure::Failure;
 
@@ -85,6 +87,24 @@ pub(crate) fn key_file(path: &SourcePath) -> Result<FilePath, SourceError> {
 
 pub(crate) fn parse(path: &SourcePath, source: &[u8]) -> Result<SourceFile, SourceError> {
     return SourceFile::parse(key_file(path)?, source).map_err(SourceError::Syntax);
+}
+
+pub(crate) fn outcome_refs(function: &Function) -> Vec<(OutcomeId, OutcomeRef)> {
+    return function
+        .outcomes
+        .as_slice()
+        .iter()
+        .map(|outcome| {
+            return (
+                outcome.id(),
+                OutcomeRef {
+                    site: outcome.site(),
+                    kind: outcome.kind().get(),
+                    line: outcome.line(),
+                },
+            );
+        })
+        .collect();
 }
 
 pub(crate) fn load(

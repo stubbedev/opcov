@@ -21,6 +21,11 @@ as the release notes, and refuses to release a version that has no section here.
   ternary of them, or a local variable holding one, instead of matching
   every changed constructor. An overridable method takes the union over its
   overrides.
+- `opcov gate` no longer fails on the `MatchNoArm` outcome of a `match`
+  without `default` whose arms name every case of the subject's enum (`$this`
+  in the enum, an enum-typed parameter or property, or an `@var` variable);
+  it lists the outcome as one no value can take. A missing case, or a case
+  the enum gains later, counts again.
 
 ## [0.6.0] - 2026-11-28
 

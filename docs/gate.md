@@ -108,6 +108,33 @@ The gate checks the functions the diff touches. A change to a method can break
 its callers, which the diff does not touch; opcov builds no call graph, so pass
 the callers you want checked as extra `--files path:start-end` entries.
 
+### Matches over every case of an enum
+
+A `match` without a `default` arm has a `MatchNoArm` outcome: no arm matched
+and PHP threw `UnhandledMatchError`. When the subject is a single enum and the
+arms name every case of that enum, no value can reach it, so the gate lists the
+outcome under "cannot be taken" (`exhaustive_matches` in `--format json`, with
+the enum's name) instead of counting it. The report keeps the outcome, so a
+match that misses a case, or an enum that gains one later, counts again.
+
+The subject is a single enum when it is
+
+- `$this` in a method of the enum,
+- a parameter declared with the enum as its type (not nullable, not a union,
+  not by reference or variadic) that the function never assigns, unsets,
+  captures by reference, passes as a call argument, or reaches through
+  `$$name`, `extract()`, `include` or `eval`,
+- a variable whose `@var` tag names the enum, on the statement that assigns it,
+  with no other assignment to it in the function,
+- or `$this->property`, where the class in the same file declares the property
+  with the enum as its type (including a promoted constructor parameter).
+
+Each arm condition must be `Enum::CASE`, `self::CASE` or `static::CASE` of
+that enum. The gate reads the enum's cases from the changed files and, when
+the enum is declared in none of them, from the report's files named after the
+enum (`Suit.php` for `App\Suit`). An enum declared in no such file, or declared
+more than once, is not resolved, and the outcome counts.
+
 ### Running only the tests the change can reach
 
 The gate looks only at the changed functions, so only the tests that reach

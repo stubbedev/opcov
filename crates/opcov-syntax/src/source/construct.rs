@@ -1,8 +1,33 @@
+use std::collections::BTreeSet;
+
 use opcov_core::kind::{EdgeKind, LoopKind};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+use super::names::ClassName;
 use super::position::Span;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EnumCases {
+    name: ClassName,
+    cases: BTreeSet<String>,
+}
+
+impl EnumCases {
+    pub(super) const fn new(name: ClassName, cases: BTreeSet<String>) -> Self {
+        return Self { name, cases };
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &ClassName {
+        return &self.name;
+    }
+
+    #[must_use]
+    pub fn covers(&self, declaration: &Self) -> bool {
+        return self.name == declaration.name && declaration.cases.is_subset(&self.cases);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BranchKind {
@@ -131,6 +156,7 @@ pub(super) enum Shape<S> {
     Match {
         arms: Vec<S>,
         default: Option<usize>,
+        covers: Option<EnumCases>,
     },
     Switch {
         subject: SwitchSubject,
@@ -160,9 +186,14 @@ impl<S> Shape<S> {
         return Ok(match self {
             Self::Branch(branch) => Shape::Branch(branch),
             Self::Loop(kind) => Shape::Loop(kind),
-            Self::Match { arms, default } => Shape::Match {
+            Self::Match {
+                arms,
+                default,
+                covers,
+            } => Shape::Match {
                 arms: arms.into_iter().map(f).collect::<Result<_, _>>()?,
                 default,
+                covers,
             },
             Self::Switch { subject, clauses } => Shape::Switch {
                 subject,
@@ -298,6 +329,19 @@ fn rank<T: Copy>(items: &[T], index: u32) -> Result<T, Unmatched> {
         });
 }
 
+pub(super) fn find(
+    constructs: &[Construct],
+    span: Span,
+    kind: ConstructKind,
+) -> Option<&Construct> {
+    let position = constructs
+        .binary_search_by_key(&(span, kind), |construct| {
+            return (construct.span(), construct.kind());
+        })
+        .ok()?;
+    return constructs.get(position);
+}
+
 impl Construct {
     pub(super) const fn new(span: Span, shape: Shape<Span>) -> Self {
         return Self { span, shape };
@@ -311,6 +355,14 @@ impl Construct {
     #[must_use]
     pub const fn span(&self) -> Span {
         return self.span;
+    }
+
+    #[must_use]
+    pub const fn covers(&self) -> Option<&EnumCases> {
+        return match &self.shape {
+            Shape::Match { covers, .. } => covers.as_ref(),
+            _ => None,
+        };
     }
 
     const fn plain(&self, outcome: EdgeKind) -> ConstructOutcome {
@@ -342,7 +394,7 @@ impl Construct {
                 .iter()
                 .map(|&outcome| return self.plain(outcome))
                 .collect(),
-            Shape::Match { arms, default } => (0_u32..)
+            Shape::Match { arms, default, .. } => (0_u32..)
                 .zip(arms)
                 .map(|(arm, &span)| {
                     return ConstructOutcome {
@@ -476,10 +528,15 @@ impl Construct {
 
 impl Serialize for Construct {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("Construct", 3)?;
+        let covers = self.covers();
+        let fields = if covers.is_some() { 4 } else { 3 };
+        let mut state = serializer.serialize_struct("Construct", fields)?;
         state.serialize_field("kind", &self.kind())?;
         state.serialize_field("span", &self.span)?;
         state.serialize_field("outcomes", &self.outcomes())?;
+        if let Some(covers) = covers {
+            state.serialize_field("covers", covers)?;
+        }
         return state.end();
     }
 }

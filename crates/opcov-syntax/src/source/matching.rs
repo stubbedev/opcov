@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use opcov_core::cfg::{Function, Line, LoopSite, LoopTest, OpIndex, Plan};
 use opcov_core::kind::{EdgeKind, LoopKind};
 
-use super::construct::{Construct, ConstructKind, Detail, Location, Unmatched};
+use super::construct::{Construct, ConstructKind, Detail, Location, Unmatched, find};
 use super::position::{LineRange, Span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -207,14 +207,8 @@ impl Matching {
                 };
                 let location = site.and_then(|index| {
                     let site = sites.get(index).ok_or(Unmatched::NoConstruct)?;
-                    let wanted = (site.construct.span, site.construct.kind);
-                    let position = constructs
-                        .binary_search_by_key(&wanted, |construct| {
-                            return (construct.span(), construct.kind());
-                        })
-                        .ok()
+                    let construct = find(constructs, site.construct.span, site.construct.kind)
                         .ok_or(Unmatched::NoConstruct)?;
-                    let construct = constructs.get(position).ok_or(Unmatched::NoConstruct)?;
                     return construct.resolve(site.detail, outcome.kind);
                 });
                 return MatchedOutcome { outcome, location };
