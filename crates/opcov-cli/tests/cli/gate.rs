@@ -5,9 +5,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::fixture::{
-    BINARY, Extras, project, report_of, run, sha256, stderr, stdout, workspace,
-};
+use super::fixture::{BINARY, Extras, project, report_of, run, sha256, stderr, stdout, workspace};
 
 fn gate(directory: &Path, report: &Path, arguments: &[&str]) -> std::process::Output {
     let mut all = vec![
@@ -573,8 +571,15 @@ fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
         serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 20, "span": null}]),
         "a match missing a case still counts"
     );
-    assert_eq!(is_red["exhaustive_matches"], serde_json::json!([]), "missing case");
-    assert_eq!(result["findings"], 1, "only the incomplete match is a finding");
+    assert_eq!(
+        is_red["exhaustive_matches"],
+        serde_json::json!([]),
+        "missing case"
+    );
+    assert_eq!(
+        result["findings"], 1,
+        "only the incomplete match is a finding"
+    );
     let text = stdout(&gate(&directory, &report, &["--files", "app/Suit.php"]));
     assert!(
         text.contains(
@@ -695,7 +700,11 @@ fn loops_known_to_be_non_empty_are_listed_and_stray_markers_fail_the_gate() {
         "a marker whose loop is gone"
     );
     assert_eq!(result["findings"], 2, "the stray marker and l3");
-    let text = stdout(&gate(&directory, &report, &["--files", "app/Builder.php:15"]));
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15"],
+    ));
     for line in [
         "    loop l1 (Foreach, line 16) cannot run zero times: App\\Builder::sheetsFor() is documented to return non-empty-list<string>\n",
         "    loop l2 (Foreach, line 19) cannot run zero times: marked non-empty: rows come from a fixed table\n",

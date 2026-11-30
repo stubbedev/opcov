@@ -539,10 +539,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
                 (
                     AssignmentOperator::Assign(_),
                     Expression::Variable(Variable::Direct(variable)),
-                ) => collected.written(
-                    &variable_name(variable.name),
-                    self.origins(assignment.rhs),
-                ),
+                ) => collected.written(&variable_name(variable.name), self.origins(assignment.rhs)),
                 _ => self.mark(assignment.lhs, collected),
             },
         }
@@ -772,7 +769,11 @@ fn with_traits(metadata: &CodebaseMetadata, classes: Vec<Word>) -> BTreeSet<Word
     return scopes;
 }
 
-fn scopes(metadata: &CodebaseMetadata, children: &Children, candidate: &Candidate) -> BTreeSet<Word> {
+fn scopes(
+    metadata: &CodebaseMetadata,
+    children: &Children,
+    candidate: &Candidate,
+) -> BTreeSet<Word> {
     let mut classes = vec![candidate.class];
     if candidate.protected {
         classes.extend(descendants(children, candidate.class));
@@ -791,16 +792,15 @@ fn untyped_return(function: &FunctionLikeMetadata) -> bool {
     return matches!(
         function.kind,
         FunctionLikeKind::Function | FunctionLikeKind::Method
-    )
-        && function
-            .return_type_metadata
-            .as_ref()
-            .is_none_or(|declared| {
-                return declared
-                    .type_union
-                    .get_single_string()
-                    .is_some_and(|string| return string.literal.is_none());
-            });
+    ) && function
+        .return_type_metadata
+        .as_ref()
+        .is_none_or(|declared| {
+            return declared
+                .type_union
+                .get_single_string()
+                .is_some_and(|string| return string.literal.is_none());
+        });
 }
 
 fn readable_body(function: &FunctionLikeMetadata) -> bool {
@@ -846,17 +846,16 @@ fn overrides(
     if !owner.kind.is_class() {
         return None;
     }
-    let mut overrides: BTreeSet<FunctionId> =
-        with_traits(metadata, descendants(children, class))
-            .into_iter()
-            .filter(|scope| {
-                return metadata
-                    .class_likes
-                    .get(scope)
-                    .is_some_and(|declaring| return declaring.methods.contains(&name));
-            })
-            .map(|scope| return (scope, name))
-            .collect();
+    let mut overrides: BTreeSet<FunctionId> = with_traits(metadata, descendants(children, class))
+        .into_iter()
+        .filter(|scope| {
+            return metadata
+                .class_likes
+                .get(scope)
+                .is_some_and(|declaring| return declaring.methods.contains(&name));
+        })
+        .map(|scope| return (scope, name))
+        .collect();
     overrides.insert(id);
     return Some(overrides);
 }

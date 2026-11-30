@@ -6,8 +6,8 @@ mod syntax {
     use opcov_core::cfg::{Analysis, FilePath, FunctionKey, Line, OpIndex, Plan};
     use opcov_core::kind::{EdgeKind, LoopKind};
     use opcov_syntax::{
-        BranchKind, Construct, ConstructKind, FunctionSource, Location, LookupError,
-        MarkerProblem, OutcomeRef, SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
+        BranchKind, Construct, ConstructKind, FunctionSource, Location, LookupError, MarkerProblem,
+        OutcomeRef, SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
     };
 
     const FIXTURES: [&str; 5] = ["branches", "arms", "loops", "functions", "columns"];
@@ -305,7 +305,7 @@ mod syntax {
         );
     }
 
-    fn no_arm_covers(name: &str) -> Option<serde_json::Value> {
+    fn no_arm_covers(name: &str) -> serde_json::Value {
         let (file, outcomes, key) = cfg_golden(name);
         let function = file.function(&key).unwrap();
         let matching = function.match_outcomes(&outcomes);
@@ -314,35 +314,29 @@ mod syntax {
             .iter()
             .find(|matched| return matched.outcome.kind == EdgeKind::MatchNoArm)
             .unwrap();
-        let construct = function
-            .construct(&no_arm.location.unwrap())
-            .unwrap();
-        return construct
-            .covers()
-            .map(|covers| return serde_json::to_value(covers).unwrap());
+        let construct = function.construct(&no_arm.location.unwrap()).unwrap();
+        return serde_json::to_value(construct.covers()).unwrap();
     }
 
-    fn match_covers(file: &SourceFile, key: &str) -> Option<serde_json::Value> {
+    fn match_covers(file: &SourceFile, key: &str) -> serde_json::Value {
         let found = function(file, key)
             .constructs()
             .iter()
             .find(|construct| return construct.kind() == ConstructKind::Match)
             .unwrap();
-        return found
-            .covers()
-            .map(|covers| return serde_json::to_value(covers).unwrap());
+        return serde_json::to_value(found.covers()).unwrap();
     }
 
     #[test]
     fn a_match_over_this_inside_an_enum_names_the_cases_its_arms_cover() {
         assert_eq!(
             no_arm_covers("enum_method"),
-            Some(serde_json::json!({"name": "Suit", "cases": ["Hearts", "Spades"]})),
+            serde_json::json!({"name": "Suit", "cases": ["Hearts", "Spades"]}),
             "the compiled MatchNoArm leads to the match over `$this`"
         );
         assert_eq!(
             no_arm_covers("match_chain_no_default"),
-            None,
+            serde_json::Value::Null,
             "a match over an untyped expression covers no enum"
         );
         let (file, ..) = cfg_golden("enum_method");
@@ -440,13 +434,13 @@ final class Label
         for method in ["parameter", "property", "promoted", "annotated"] {
             assert_eq!(
                 match_covers(&file, &format!("App\\Cards\\Label::{method}")),
-                Some(both.clone()),
+                both.clone(),
                 "{method}: the subject is a single enum and the arms name its cases"
             );
         }
         assert_eq!(
             match_covers(&file, "App\\Cards\\Label::partial"),
-            Some(serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts"]})),
+            serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts"]}),
             "a missing case is kept for the gate to compare with the declaration"
         );
         for method in [
@@ -459,7 +453,7 @@ final class Label
         ] {
             assert_eq!(
                 match_covers(&file, &format!("App\\Cards\\Label::{method}")),
-                None,
+                serde_json::Value::Null,
                 "{method}: the subject's enum is not proven"
             );
         }
@@ -478,7 +472,10 @@ final class Label
         assert_eq!(arms.len(), 2, "both matches name one enum");
         assert!(arms[0].covers(&declared[0]), "Suit is covered");
         assert!(!arms[1].covers(&declared[1]), "Grown gained Clubs");
-        assert!(!arms[0].covers(&declared[1]), "another enum is never covered");
+        assert!(
+            !arms[0].covers(&declared[1]),
+            "another enum is never covered"
+        );
     }
 
     fn loop_reasons(file: &SourceFile, key: &str) -> Vec<Option<serde_json::Value>> {
@@ -572,7 +569,9 @@ function helper(): array
             return Some(serde_json::json!({"by": "variable", "name": name, "declared": declared}));
         };
         let returns = |callee: &str, declared: &str| {
-            return Some(serde_json::json!({"by": "returns", "callee": callee, "declared": declared}));
+            return Some(
+                serde_json::json!({"by": "returns", "callee": callee, "declared": declared}),
+            );
         };
         assert_eq!(
             loop_reasons(&file, "App\\Builder::build"),
@@ -638,7 +637,10 @@ function f(array $rows, array $other): void
                 (6, MarkerProblem::NoLoop),
                 (7, MarkerProblem::NoReason),
                 (9, MarkerProblem::SeveralLoops(2)),
-                (10, MarkerProblem::UnknownDirective(String::from("nonempty typo"))),
+                (
+                    10,
+                    MarkerProblem::UnknownDirective(String::from("nonempty typo"))
+                ),
             ],
             "every marker that acknowledges no loop is reported"
         );

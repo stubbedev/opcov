@@ -542,11 +542,13 @@ impl Construct {
             (Shape::Branch(branch), Detail::Whole, _) if branch.outcomes().contains(&kind) => {
                 Ok(self.locate(self.span))
             }
-            (Shape::Loop { kind: loop_kind, .. }, Detail::Whole, _)
-                if loop_outcomes(*loop_kind).contains(&kind) =>
-            {
-                Ok(self.locate(self.span))
-            }
+            (
+                Shape::Loop {
+                    kind: loop_kind, ..
+                },
+                Detail::Whole,
+                _,
+            ) if loop_outcomes(*loop_kind).contains(&kind) => Ok(self.locate(self.span)),
             (Shape::Match { arms, .. }, Detail::Whole, EdgeKind::MatchArm(arm)) => {
                 rank(arms, arm).map(|span| return self.locate(span))
             }

@@ -13,8 +13,8 @@ use opcov_core::filter::{
 };
 use opcov_core::kind::EdgeKind;
 use opcov_core::report::{
-    FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId,
-    Settings, SourcePath, Span as ReportSpan, TestTable,
+    FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId, Settings,
+    SourcePath, Span as ReportSpan, TestTable,
 };
 use opcov_syntax::{
     ClassName, Construct, EnumCases, FunctionSource, Matching, NonEmpty, OutcomeRef, Span,
@@ -169,7 +169,9 @@ impl<'r> Evaluated<'r> {
                 result.unseen_outcomes.push(candidate.finding);
             }
         }
-        result.unseen_outcomes.sort_by_key(|finding| return finding.id);
+        result
+            .unseen_outcomes
+            .sort_by_key(|finding| return finding.id);
         return result;
     }
 }

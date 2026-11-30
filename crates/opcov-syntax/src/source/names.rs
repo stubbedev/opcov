@@ -87,16 +87,21 @@ pub(super) const fn identifier_bytes<'a>(identifier: &Identifier<'a>) -> &'a [u8
 
 fn joined(prefix: Option<&Identifier<'_>>, item: &UseItem<'_>) -> (Box<[u8]>, Box<[u8]>) {
     let name = unrooted(identifier_bytes(&item.name));
-    let target: Box<[u8]> = match prefix {
-        Some(prefix) => [unrooted(identifier_bytes(prefix)), &[SEPARATOR], name]
-            .concat()
-            .into_boxed_slice(),
-        None => name.into(),
-    };
+    let target: Box<[u8]> = prefix.map_or_else(
+        || return name.into(),
+        |prefix| {
+            return [unrooted(identifier_bytes(prefix)), &[SEPARATOR], name]
+                .concat()
+                .into_boxed_slice();
+        },
+    );
     let alias = item
         .alias
         .as_ref()
-        .map_or_else(|| return last_segment(&target), |alias| return alias.identifier.value)
+        .map_or_else(
+            || return last_segment(&target),
+            |alias| return alias.identifier.value,
+        )
         .to_ascii_lowercase()
         .into_boxed_slice();
     return (alias, target);
@@ -147,7 +152,10 @@ impl Names {
             Identifier::Local(_) => self
                 .functions
                 .get(name.to_ascii_lowercase().as_slice())
-                .map_or_else(|| return self.qualify(name), |target| return target.to_vec()),
+                .map_or_else(
+                    || return self.qualify(name),
+                    |target| return target.to_vec(),
+                ),
         };
         return resolved.to_ascii_lowercase().into_boxed_slice();
     }
@@ -160,13 +168,16 @@ impl Names {
         if name.first() == Some(&SEPARATOR) {
             return ClassName::new(name);
         }
-        let (first, rest) = match name.iter().position(|&byte| return byte == SEPARATOR) {
-            Some(at) => name.split_at(at),
-            None => (name, &[][..]),
-        };
-        return match self.classes.get(first.to_ascii_lowercase().as_slice()) {
-            Some(target) => ClassName::new(&[target.as_ref(), rest].concat()),
-            None => ClassName::new(&self.qualify(name)),
-        };
+        let (first, rest) = name
+            .iter()
+            .position(|&byte| return byte == SEPARATOR)
+            .map_or((name, &[][..]), |at| return name.split_at(at));
+        return self
+            .classes
+            .get(first.to_ascii_lowercase().as_slice())
+            .map_or_else(
+                || return ClassName::new(&self.qualify(name)),
+                |target| return ClassName::new(&[target.as_ref(), rest].concat()),
+            );
     }
 }

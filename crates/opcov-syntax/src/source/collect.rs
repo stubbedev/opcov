@@ -15,8 +15,7 @@ use mago_syntax::cst::{
     NamedArgument, Namespace, NestedVariable, NullSafeMethodCall, NullSafePropertyAccess,
     PlainProperty, PositionalArgument, Program, PropertyConcreteItem, PropertyHook, PropertyItem,
     Return, Sequence, Statement, StaticItem, Switch, SwitchBody, SwitchCase, Trait, Trivia, Try,
-    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Use, UseItems, UseType, Variable,
-    While,
+    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Use, UseItems, UseType, Variable, While,
 };
 use mago_syntax::walker::{
     MutWalker, walk_attribute_list_mut, walk_class_like_constant_mut, walk_constant_mut,
@@ -926,7 +925,8 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
                     match item.r#type {
                         None => self.names.import_class(Some(&list.namespace), &item.item),
                         Some(UseType::Function(_)) => {
-                            self.names.import_function(Some(&list.namespace), &item.item);
+                            self.names
+                                .import_function(Some(&list.namespace), &item.item);
                         }
                         Some(UseType::Const(_)) => {}
                     }
@@ -1039,7 +1039,10 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
             return;
         };
         let name = identifier_bytes(name);
-        let last = name.rsplit(|&byte| return byte == b'\\').next().unwrap_or(name);
+        let last = name
+            .rsplit(|&byte| return byte == b'\\')
+            .next()
+            .unwrap_or(name);
         if last.eq_ignore_ascii_case(b"extract") {
             self.current.bindings.make_opaque();
         }
