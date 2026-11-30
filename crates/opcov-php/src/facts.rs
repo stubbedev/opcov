@@ -19,6 +19,7 @@ use mago_codex::visibility::Visibility;
 use mago_span::Span;
 use mago_word::{Word, ascii_lowercase_word, word};
 
+use crate::eloquent::{BUILDER, MODEL, MODEL_TEMPLATE, RELATED_TEMPLATE, RELATION};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::Forwards;
 use crate::sites::{
@@ -31,17 +32,12 @@ use crate::types::{
     Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings,
 };
 
-const BUILDER: &str = "Illuminate\\Database\\Eloquent\\Builder";
-const RELATION: &str = "Illuminate\\Database\\Eloquent\\Relations\\Relation";
-const MODEL: &str = "Illuminate\\Database\\Eloquent\\Model";
-const BUILDER_TEMPLATE: &str = "TModel";
-const RELATION_TEMPLATE: &str = "TRelatedModel";
 pub(crate) const NEW: &str = "new";
 const CLOSURE: &str = "Closure";
 const INVOKE: &str = "__invoke";
 const TO_STRING: &str = "__toString";
 const JSON_SERIALIZE: &str = "jsonSerialize";
-const CONSTRUCTOR: &str = "__construct";
+pub(crate) const CONSTRUCTOR: &str = "__construct";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Magic {
@@ -118,6 +114,29 @@ fn visible(
     };
 }
 
+pub(crate) fn real_method(
+    codebase: &CodebaseMetadata,
+    class: &str,
+    member: &str,
+) -> Option<(String, Visibility)> {
+    let declaring = codebase.get_declaring_method_class(class.as_bytes(), member.as_bytes())?;
+    let lowered = ascii_lowercase_word(member.as_bytes());
+    let pseudo = codebase
+        .get_class_like(declaring.as_bytes())
+        .is_some_and(|metadata| {
+            return metadata.pseudo_methods.contains(&lowered)
+                || metadata.static_pseudo_methods.contains(&lowered);
+        });
+    if pseudo {
+        return None;
+    }
+    return codebase
+        .get_method(declaring.as_bytes(), member.as_bytes())
+        .filter(|method| return !method.flags.is_magic_method())
+        .and_then(|method| return method.method_metadata.as_ref())
+        .map(|method| return (declaring.to_string(), method.visibility));
+}
+
 pub(crate) fn serves(
     hierarchy: Hierarchy<'_>,
     magic: Magic,
@@ -127,25 +146,9 @@ pub(crate) fn serves(
 ) -> bool {
     let codebase = hierarchy.codebase();
     if magic.kind() == Kind::Method {
-        let Some(declaring) =
-            codebase.get_declaring_method_class(class.as_bytes(), member.as_bytes())
-        else {
-            return false;
-        };
-        let lowered = ascii_lowercase_word(member.as_bytes());
-        let pseudo = codebase
-            .get_class_like(declaring.as_bytes())
-            .is_some_and(|metadata| {
-                return metadata.pseudo_methods.contains(&lowered)
-                    || metadata.static_pseudo_methods.contains(&lowered);
-            });
-        return codebase
-            .get_method(declaring.as_bytes(), member.as_bytes())
-            .filter(|method| return !pseudo && !method.flags.is_magic_method())
-            .and_then(|method| return method.method_metadata.as_ref())
-            .is_some_and(|method| {
-                return visible(hierarchy, scope, &declaring.to_string(), method.visibility);
-            });
+        return real_method(codebase, class, member).is_some_and(|(declaring, visibility)| {
+            return visible(hierarchy, scope, &declaring, visibility);
+        });
     }
     let property = format!("${member}");
     let Some(declaring) =
@@ -755,8 +758,7 @@ impl Resolver<'_> {
             let TAtomic::Object(TObject::Named(named)) = atomic else {
                 continue;
             };
-            for (ancestor, template) in [(BUILDER, BUILDER_TEMPLATE), (RELATION, RELATION_TEMPLATE)]
-            {
+            for (ancestor, template) in [(BUILDER, MODEL_TEMPLATE), (RELATION, RELATED_TEMPLATE)] {
                 let Some(bound) = self.template_argument(
                     &named.name.to_string(),
                     named.get_type_parameters(),

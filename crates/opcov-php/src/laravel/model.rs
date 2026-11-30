@@ -16,21 +16,22 @@ use super::members::{
     Binding, Forwarding, Member, Members, declared_return, key, named_objects, object,
     object_union, returned_objects, static_magic,
 };
+use crate::eloquent;
+use crate::facts::{Magic, serves};
+use crate::hierarchy::Hierarchy;
 use crate::types::literal_strings;
 
-pub(super) const MODEL: &[u8] = b"Illuminate\\Database\\Eloquent\\Model";
-pub(super) const ELOQUENT_BUILDER: &[u8] = b"Illuminate\\Database\\Eloquent\\Builder";
-pub(super) const COLLECTION: &[u8] = b"Illuminate\\Database\\Eloquent\\Collection";
-pub(super) const MODEL_TEMPLATE: &[u8] = b"TModel";
-pub(super) const QUERY_BUILDER: &[u8] = b"Illuminate\\Database\\Query\\Builder";
-pub(super) const RELATION: &[u8] = b"Illuminate\\Database\\Eloquent\\Relations\\Relation";
+pub(super) const MODEL: &[u8] = eloquent::MODEL.as_bytes();
+pub(super) const ELOQUENT_BUILDER: &[u8] = eloquent::BUILDER.as_bytes();
+pub(super) const COLLECTION: &[u8] = eloquent::COLLECTION.as_bytes();
+pub(super) const MODEL_TEMPLATE: &[u8] = eloquent::MODEL_TEMPLATE.as_bytes();
+pub(super) const QUERY_BUILDER: &[u8] = eloquent::QUERY_BUILDER.as_bytes();
+pub(super) const RELATION: &[u8] = eloquent::RELATION.as_bytes();
 const KEY_TEMPLATE: &[u8] = b"TKey";
-const SCOPE_ATTRIBUTE: &[u8] = b"Illuminate\\Database\\Eloquent\\Attributes\\Scope";
-const SCOPE_PREFIX: &str = "scope";
-const RELATED_TEMPLATE: &[u8] = b"TRelatedModel";
+const RELATED_TEMPLATE: &[u8] = eloquent::RELATED_TEMPLATE.as_bytes();
 const QUERY_FACTORIES: [&[u8]; 5] = [
     b"query",
-    b"newQuery",
+    eloquent::NEW_QUERY.as_bytes(),
     b"newModelQuery",
     b"newQueryWithoutScopes",
     b"newQueryWithoutRelationships",
@@ -150,6 +151,13 @@ impl Model {
             }
             if let Some((name, scope)) = scope_method(&binding, metadata, function)
                 && !class.declaring_method_ids.contains_key(&name)
+                && !serves(
+                    Hierarchy(metadata),
+                    Magic::Call,
+                    &self.builder.name.to_string(),
+                    &scope.original_name.to_string(),
+                    Some(eloquent::MODEL),
+                )
             {
                 members.insert(
                     name,
@@ -389,28 +397,12 @@ fn relation_property(
     ));
 }
 
-fn scope_name(function: &FunctionLikeMetadata) -> Option<String> {
-    let original = function.original_name.to_string();
-    if function.attributes.iter().any(|attribute| {
-        return attribute
-            .name
-            .as_bytes()
-            .eq_ignore_ascii_case(SCOPE_ATTRIBUTE);
-    }) {
-        return Some(original);
-    }
-    let rest = original.strip_prefix(SCOPE_PREFIX)?;
-    let mut characters = rest.chars();
-    let first = characters.next()?;
-    return Some(first.to_lowercase().chain(characters).collect());
-}
-
 fn scope_method(
     binding: &Binding,
     metadata: &CodebaseMetadata,
     source: &FunctionLikeMetadata,
 ) -> Option<(Word, FunctionLikeMetadata)> {
-    let public = scope_name(source)?;
+    let public = eloquent::scope(source)?.name;
     let name = key(public.as_bytes());
     let mut function = FunctionLikeMetadata::new(
         FunctionLikeKind::Method,

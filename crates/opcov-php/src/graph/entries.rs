@@ -10,9 +10,9 @@ use serde::Serialize;
 use super::middleware::GlobalMiddleware;
 use crate::hierarchy::Hierarchy;
 use crate::index::Index;
-use crate::matching::Framework;
 use crate::routes::{RouteEntry, RouteTable};
 use crate::target::{Kind, Resolution, Target};
+use crate::triggers::{Cause, Event, Framework, Side};
 
 #[expect(
     clippy::trivially_copy_pass_by_ref,
@@ -191,27 +191,37 @@ pub(super) fn of_member(
                 };
             }),
     );
-    let invocations =
-        Framework::new(&index.metadata, &index.hooks, &index.listeners).invocations(class, method);
-    entries.extend(
-        invocations
-            .command
-            .map(|name| return EntryPoint::Command { name }),
-    );
-    if invocations.queued {
-        entries.push(EntryPoint::Job);
+    let triggers =
+        Framework::new(&index.metadata, &index.hooks, &index.listeners).triggers(class, method);
+    for trigger in &triggers {
+        match &trigger.cause {
+            Cause::Job => entries.push(EntryPoint::Job),
+            Cause::Command(name) => entries.push(EntryPoint::Command { name: name.clone() }),
+            Cause::ModelHook(model) => entries.push(EntryPoint::ModelHook {
+                model: model.clone(),
+                instance: trigger.members(Side::Instance),
+                query: trigger.members(Side::Query),
+                resolution: trigger.resolution,
+            }),
+            Cause::Listener(_) | Cause::Scope => {}
+        }
     }
     for resolution in [Resolution::Typed, Resolution::ByName] {
-        let mut events: Vec<String> = invocations
-            .listens
+        let heard: Vec<&Event> = triggers
             .iter()
-            .filter(|(_, heard)| return *heard == resolution)
-            .filter_map(|(event, _)| return event.name().map(str::to_owned))
+            .filter(|trigger| return trigger.resolution == resolution)
+            .filter_map(|trigger| {
+                return match &trigger.cause {
+                    Cause::Listener(event) => Some(event),
+                    Cause::Job | Cause::Command(_) | Cause::ModelHook(_) | Cause::Scope => None,
+                };
+            })
             .collect();
-        let unnamed = invocations
-            .listens
+        let mut events: Vec<String> = heard
             .iter()
-            .any(|(event, heard)| return *heard == resolution && event.name().is_none());
+            .filter_map(|event| return event.name().map(str::to_owned))
+            .collect();
+        let unnamed = heard.iter().any(|event| return event.name().is_none());
         if events.is_empty() && !unnamed {
             continue;
         }
@@ -219,14 +229,6 @@ pub(super) fn of_member(
         events.dedup();
         entries.push(EntryPoint::Listener { events, resolution });
     }
-    entries.extend(invocations.model_events.into_iter().map(|event| {
-        return EntryPoint::ModelHook {
-            model: event.model,
-            instance: event.instance,
-            query: event.query,
-            resolution: event.resolution,
-        };
-    }));
     let classes = test_classes(&index.metadata, class, method);
     if !classes.is_empty() {
         entries.push(EntryPoint::PhpunitTest { classes });

@@ -19,6 +19,9 @@ const AS_COMMAND: &str = "Symfony\\Component\\Console\\Attribute\\AsCommand";
 const DISPATCHES_EVENTS: &[u8] = b"$dispatchesEvents";
 const SIGNATURE: &[u8] = b"$signature";
 const NAME: &[u8] = b"$name";
+const MACRO: &[u8] = b"macro";
+const MIXIN: &[u8] = b"mixin";
+const RESOLVE_RELATION: &[u8] = b"resolveRelationUsing";
 
 const CREATING: Calls = Calls {
     instance: &["save", "saveOrFail", "push"],
@@ -99,6 +102,30 @@ pub(crate) enum Listening {
     Registers,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+enum Name {
+    Literal(String),
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+enum Registers {
+    Macro(Name),
+    Mixin(Option<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+struct Registration {
+    holder: Option<String>,
+    registers: Registers,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+struct RelationResolver {
+    model: Option<String>,
+    name: Name,
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Hooks {
     observers: BTreeSet<(String, String)>,
@@ -106,6 +133,8 @@ pub(crate) struct Hooks {
     dispatched: BTreeSet<(String, String, String)>,
     commands: BTreeMap<String, String>,
     listening: Listening,
+    macros: BTreeSet<Registration>,
+    relation_resolvers: BTreeSet<RelationResolver>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +196,43 @@ impl Hooks {
         if other.listening == Listening::Registers {
             self.listening = Listening::Registers;
         }
+        self.macros.extend(other.macros);
+        self.relation_resolvers.extend(other.relation_resolvers);
+    }
+
+    pub(crate) fn macros_naming(
+        &self,
+        name: &str,
+        mixes: impl Fn(&str) -> bool,
+    ) -> Vec<(Option<String>, Resolution)> {
+        return self
+            .macros
+            .iter()
+            .filter_map(|registration| {
+                let sure = match &registration.registers {
+                    Registers::Macro(Name::Literal(named)) => {
+                        (named == name).then_some(Resolution::Typed)?
+                    }
+                    Registers::Mixin(Some(mixin)) => mixes(mixin).then_some(Resolution::Typed)?,
+                    Registers::Macro(Name::Unknown) | Registers::Mixin(None) => Resolution::ByName,
+                };
+                return Some((registration.holder.clone(), sure));
+            })
+            .collect();
+    }
+
+    pub(crate) fn relations_naming(&self, name: &str) -> Vec<(Option<String>, Resolution)> {
+        return self
+            .relation_resolvers
+            .iter()
+            .filter_map(|resolver| {
+                let sure = match &resolver.name {
+                    Name::Literal(named) => (named == name).then_some(Resolution::Typed)?,
+                    Name::Unknown => Resolution::ByName,
+                };
+                return Some((resolver.model.clone(), sure));
+            })
+            .collect();
     }
 
     pub(crate) const fn registers_listeners(&self) -> bool {
@@ -318,6 +384,58 @@ impl Collector<'_, '_> {
         }
     }
 
+    fn first_argument<'a>(arguments: &'a ArgumentList<'a>) -> Option<&'a Expression<'a>> {
+        return arguments.arguments.first().map(argument_value);
+    }
+
+    fn name_of(arguments: &ArgumentList<'_>) -> Name {
+        return Self::first_argument(arguments)
+            .and_then(string_literal)
+            .map_or(Name::Unknown, Name::Literal);
+    }
+
+    fn mixin_of(&self, arguments: &ArgumentList<'_>) -> Option<String> {
+        let Expression::Instantiation(instantiation) = Self::first_argument(arguments)? else {
+            return None;
+        };
+        let Expression::Identifier(class) = instantiation.class else {
+            return None;
+        };
+        return Some(text(self.names.get(class)));
+    }
+
+    fn macro_registration(
+        &self,
+        holder: Option<String>,
+        selector: &ClassLikeMemberSelector<'_>,
+        arguments: &ArgumentList<'_>,
+        collecting: &mut Collecting,
+    ) {
+        let ClassLikeMemberSelector::Identifier(selector) = selector else {
+            return;
+        };
+        let method = selector.value;
+        if method.eq_ignore_ascii_case(MACRO) {
+            collecting.hooks.macros.insert(Registration {
+                holder,
+                registers: Registers::Macro(Self::name_of(arguments)),
+            });
+        } else if method.eq_ignore_ascii_case(MIXIN) {
+            collecting.hooks.macros.insert(Registration {
+                holder,
+                registers: Registers::Mixin(self.mixin_of(arguments)),
+            });
+        } else if method.eq_ignore_ascii_case(RESOLVE_RELATION) {
+            collecting
+                .hooks
+                .relation_resolvers
+                .insert(RelationResolver {
+                    model: holder,
+                    name: Self::name_of(arguments),
+                });
+        }
+    }
+
     fn registering(selector: &ClassLikeMemberSelector<'_>, collecting: &mut Collecting) {
         if let ClassLikeMemberSelector::Identifier(identifier) = selector
             && registering(identifier.value).is_some()
@@ -437,6 +555,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
         Self::registering(&call.method, collecting);
+        self.macro_registration(None, &call.method, &call.argument_list, collecting);
     }
 
     fn walk_in_null_safe_method_call(
@@ -445,6 +564,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         Self::registering(&call.method, collecting);
+        self.macro_registration(None, &call.method, &call.argument_list, collecting);
     }
 
     fn walk_in_static_method_call(
@@ -463,6 +583,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             Expression::Self_(_) | Expression::Static(_) => current.clone(),
             _ => None,
         };
+        self.macro_registration(model.clone(), &call.method, &call.argument_list, collecting);
         let Some(model) = model else {
             return;
         };

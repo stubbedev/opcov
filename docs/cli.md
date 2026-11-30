@@ -728,7 +728,18 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   builder and to the query builder, and `query()` returns it. A forwarded
   method's parameters are bound to the model too, so the closure in
   `Post::chunk(100, function ($posts) {…})` gets a collection of `Post`.
-- **Scopes:** `scopeX` and `#[Scope]` methods become builder methods.
+- **Scopes:** `scopeX` and `#[Scope]` methods become builder methods, and a
+  call by the scope's public name (`Post::published()`,
+  `Post::query()->published()`, `$post->published()`,
+  `$post->comments()->published()`) is a consumer of the scope method,
+  including scopes in traits the model uses, wherever Laravel would really
+  dispatch to it: a real method of that name on the model, builder or
+  relation, a `Model::__call` pass-through (`increment*`), a relation
+  resolver, or a builder or relation macro or mixin registered with that
+  name takes the call first, and a registration whose name cannot be read
+  makes the edge `by name`. A private scope has no consumers, because Laravel
+  cannot call it. A job dispatched through the Bus (`Job::dispatch()`) is not
+  an event dispatch.
 - **Dynamic wheres:** `where{Column}()` returns the builder.
 - **Model collections:** a model's collection is read from a `newCollection()`
   override, `#[CollectedBy]`, `protected static string $collectionClass` or

@@ -14,6 +14,7 @@ mod cache;
 mod canonical;
 mod consumers;
 mod declaration;
+mod eloquent;
 mod facts;
 mod graph;
 mod hierarchy;
@@ -32,6 +33,7 @@ mod syntax;
 mod target;
 mod trait_scope;
 mod tree;
+mod triggers;
 mod types;
 mod unaffected;
 
