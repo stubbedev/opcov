@@ -331,6 +331,13 @@ impl Walk<'_> {
         return self.obtain_file(&load(self.project, path)?, reach);
     }
 
+    fn fail(&self, error: IndexError) {
+        self.failures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(error);
+    }
+
     fn visit<'scope>(&'scope self, scope: &rayon::Scope<'scope>, visit: Visit) {
         let obtained = match &visit {
             Visit::Source(file) => self.obtain_file(file, Reach::Everything),
@@ -350,10 +357,7 @@ impl Walk<'_> {
         } = match obtained {
             Ok(obtained) => obtained,
             Err(error) => {
-                self.failures
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(error);
+                self.fail(error);
                 return;
             }
         };
@@ -384,9 +388,21 @@ impl Walk<'_> {
                 fresh,
                 entry,
             });
-        let unseen = unseen.into_iter();
-        for path in unseen.filter_map(|class| return self.project.class_file(&class)) {
-            if claim(self.seen, path.clone()) {
+        for class in unseen {
+            match laravel::real_time_facade(self.project, &class) {
+                Ok(Some(stub)) => {
+                    scope.spawn(move |scope| self.visit(scope, Visit::Loaded(stub)));
+                    continue;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.fail(error);
+                    continue;
+                }
+            }
+            if let Some(path) = self.project.class_file(&class)
+                && claim(self.seen, path.clone())
+            {
                 scope.spawn(move |scope| self.visit(scope, Visit::Path(path)));
             }
         }
@@ -461,6 +477,7 @@ fn scan_reachable(
         scanned: &scanned,
         failures: &failures,
     };
+    let aliases = laravel::aliases_stub(root)?;
     rayon::scope(|scope| {
         for file in sources {
             scope.spawn(|scope| walk.visit(scope, Visit::Source(file)));
@@ -468,7 +485,7 @@ fn scan_reachable(
         for path in always {
             scope.spawn(|scope| walk.visit(scope, Visit::Path(path)));
         }
-        scope.spawn(|scope| walk.visit(scope, Visit::Loaded(laravel::aliases_stub(root))));
+        scope.spawn(|scope| walk.visit(scope, Visit::Loaded(aliases)));
         if let Some(bootstrap) = bootstrap {
             let copy = File::ephemeral(
                 Cow::Owned(bootstrap.name.to_vec()),
@@ -622,10 +639,15 @@ impl Index {
             mago_word::WordSet::default(),
             HashSet::default(),
         );
-        let mut registry = PluginRegistry::with_library_providers();
         let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
-        let facts = laravel::apply(&mut metadata, &registry, &settings, &files);
-        registry.register_method_provider(facts.provider);
+        let facts = laravel::apply(
+            &mut metadata,
+            &settings,
+            &files,
+            project,
+            bootstrap.as_ref(),
+        )?;
+        let mut registry = facts.registry;
         let forwards = facts.forwards;
         let trait_users = trait_users(&metadata);
         registry.register_expression_hook(TraitScope::new(trait_users.clone()));

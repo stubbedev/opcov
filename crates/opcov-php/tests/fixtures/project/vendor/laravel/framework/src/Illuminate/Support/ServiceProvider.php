@@ -4,6 +4,10 @@ namespace Illuminate\Support;
 
 abstract class ServiceProvider
 {
-    /** @var object */
+    /**
+     * The application instance.
+     *
+     * @var \Illuminate\Contracts\Foundation\Application
+     */
     protected $app;
 }

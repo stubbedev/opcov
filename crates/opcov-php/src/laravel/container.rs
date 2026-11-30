@@ -1,264 +1,1488 @@
 use std::collections::BTreeMap;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
+use mago_codex::build_synthetic_name;
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::metadata::attribute::AttributeMetadata;
+use mago_codex::ttype::combiner::CombinerOptions;
+use mago_codex::ttype::union::TUnion;
+use mago_codex::ttype::{combine_union_types, get_mixed_keyed_array, get_string};
+use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    ArgumentList, ArrowFunction, Class, ClassLikeMemberSelector, Closure, Expression,
-    FunctionLikeReturnTypeHint, Hint, Method, MethodCall, Return, StaticMethodCall,
+    ArgumentList, ArrayElement, ArrowFunction, Assignment, Binary, BinaryOperator, Call, Class,
+    ClassLikeMemberSelector, Closure, Conditional, DoWhile, Expression, For, Foreach, Function,
+    FunctionLikeParameterList, FunctionLikeReturnTypeHint, Hint, If, Match, Method, MethodCall,
+    Return, StaticMethodCall, Switch, Try, Variable, While,
 };
 use mago_syntax::walker::Walker;
 use mago_word::Word;
 
-use super::members::key;
-use crate::syntax::{argument_value, class_constant, string_literal};
-use crate::types::{Classes, Reading, classes_of};
+use super::bindings::{Bound, Condition, Extender, Produced, Returned, Table, class_union, known};
+use super::values::{Key, Possible, Value, of_type};
+use crate::syntax::{Slot, argument_value, class_or_string};
+use crate::types::{Classes, Reading, classes_of, literal_strings};
 
 pub(super) const FACADE: &[u8] = b"Illuminate\\Support\\Facades\\Facade";
 pub(super) const SERVICE_PROVIDER: &[u8] = b"Illuminate\\Support\\ServiceProvider";
+const APPLICATION_BUILDER: &[u8] = b"Illuminate\\Foundation\\Configuration\\ApplicationBuilder";
+const BIND_ATTRIBUTE: &[u8] = b"Illuminate\\Container\\Attributes\\Bind";
+const BIND_WHEN_ATTRIBUTE: &[u8] = b"Illuminate\\Container\\Attributes\\BindWhen";
 const ACCESSOR: &[u8] = b"getFacadeAccessor";
-const BINDERS: [&[u8]; 6] = [
-    b"bind",
-    b"singleton",
-    b"scoped",
-    b"instance",
-    b"bindIf",
-    b"singletonIf",
-];
+const WILDCARD: &str = "*";
+const CLOSURE: &str = "closure";
+const APPLICATION_KEY: &str = "app";
+const PRIMITIVE: char = '$';
+const BINDINGS_PROPERTY: &[u8] = b"$bindings";
+const SINGLETONS_PROPERTY: &[u8] = b"$singletons";
 
-#[derive(Debug, Clone)]
-enum Name {
-    Key(String),
-    Class(String),
-}
-
-impl Name {
-    fn lookup(&self) -> String {
-        return match self {
-            Self::Key(name) | Self::Class(name) => name.to_ascii_lowercase(),
-        };
-    }
+#[derive(Debug, Clone, Copy)]
+enum Binder {
+    Bind(Condition),
+    Instance,
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Bound {
-    Closure(Span),
-    Expression(Span),
+enum Giving {
+    Value,
+    Tagged,
+    Config,
 }
 
-#[derive(Debug, Clone)]
-enum Binding {
-    Class(String),
-    Deferred(Bound),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pairs {
+    Bindings,
+    Singletons,
 }
 
-#[derive(Default)]
-pub(super) struct Found {
-    accessors: Vec<(String, Name)>,
-    bindings: Vec<(Name, Binding)>,
-    returns: BTreeMap<(u32, u32), Vec<Span>>,
-    hinted: BTreeMap<(u32, u32), String>,
-    classes: Vec<String>,
-    closures: Vec<Option<(u32, u32)>>,
-    in_accessor: bool,
+#[derive(Debug, Clone, Copy)]
+enum Callback {
+    Resolving,
+    BeforeResolving,
+    Rebinding,
+    AttributeResolving,
 }
 
-pub(super) struct Collector<'n, 'arena> {
-    pub(super) names: &'n ResolvedNames<'arena>,
+#[derive(Debug, Clone, Copy)]
+enum Registers {
+    Bind(Binder),
+    Extend,
+    Alias,
+    Tag,
+    Handler,
+    Callback(Callback),
+    Give(Giving),
+    Builder(Pairs),
+}
+
+const REGISTERS: [(&[u8], Registers); 22] = [
+    (b"bind", Registers::Bind(Binder::Bind(Condition::Always))),
+    (
+        b"singleton",
+        Registers::Bind(Binder::Bind(Condition::Always)),
+    ),
+    (b"scoped", Registers::Bind(Binder::Bind(Condition::Always))),
+    (
+        b"bindIf",
+        Registers::Bind(Binder::Bind(Condition::Conditional)),
+    ),
+    (
+        b"singletonIf",
+        Registers::Bind(Binder::Bind(Condition::Conditional)),
+    ),
+    (
+        b"scopedIf",
+        Registers::Bind(Binder::Bind(Condition::Conditional)),
+    ),
+    (b"instance", Registers::Bind(Binder::Instance)),
+    (b"extend", Registers::Extend),
+    (b"alias", Registers::Alias),
+    (b"tag", Registers::Tag),
+    (b"whenHasAttribute", Registers::Handler),
+    (b"resolving", Registers::Callback(Callback::Resolving)),
+    (b"afterResolving", Registers::Callback(Callback::Resolving)),
+    (
+        b"beforeResolving",
+        Registers::Callback(Callback::BeforeResolving),
+    ),
+    (b"rebinding", Registers::Callback(Callback::Rebinding)),
+    (
+        b"afterResolvingAttribute",
+        Registers::Callback(Callback::AttributeResolving),
+    ),
+    (b"give", Registers::Give(Giving::Value)),
+    (b"giveTagged", Registers::Give(Giving::Tagged)),
+    (b"giveConfig", Registers::Give(Giving::Config)),
+    (b"withBindings", Registers::Builder(Pairs::Bindings)),
+    (b"withSingletons", Registers::Builder(Pairs::Singletons)),
+    (
+        b"withScopedSingletons",
+        Registers::Builder(Pairs::Singletons),
+    ),
+];
+const WHEN: &[u8] = b"when";
+const NEEDS: &[u8] = b"needs";
+
+fn named(selector: &ClassLikeMemberSelector<'_>) -> Option<Registers> {
+    let ClassLikeMemberSelector::Identifier(identifier) = selector else {
+        return None;
+    };
+    return REGISTERS
+        .iter()
+        .find(|(name, _)| return identifier.value.eq_ignore_ascii_case(name))
+        .map(|(_, registers)| return *registers);
+}
+
+const fn is_method(selector: &ClassLikeMemberSelector<'_>, name: &[u8]) -> bool {
+    return matches!(selector, ClassLikeMemberSelector::Identifier(identifier) if identifier.value.eq_ignore_ascii_case(name));
+}
+
+fn argument<'a, 'arena>(
+    list: &'a ArgumentList<'arena>,
+    position: usize,
+    name: &str,
+) -> Option<&'a Expression<'arena>> {
+    return list
+        .arguments
+        .iter()
+        .enumerate()
+        .find(|(index, argument)| return Slot::of(*index, argument).binds(position, name, false))
+        .map(|(_, argument)| return argument_value(argument));
 }
 
 const fn range(span: Span) -> (u32, u32) {
     return (span.start.offset, span.end.offset);
 }
 
+fn type_of<'a>(
+    artifacts: &'a AnalysisArtifacts,
+    expression: &Expression<'_>,
+) -> Option<&'a TUnion> {
+    return artifacts.get_expression_type(&expression.span());
+}
+
+fn combined(
+    codebase: &CodebaseMetadata,
+    unions: impl IntoIterator<Item = TUnion>,
+) -> Option<TUnion> {
+    return unions.into_iter().reduce(|left, right| {
+        return combine_union_types(&left, &right, codebase, CombinerOptions::default());
+    });
+}
+
+fn texts(possible: &Possible) -> Vec<String> {
+    return possible
+        .iter()
+        .filter_map(|value| {
+            return match value {
+                Value::Text(text) => Some(text.clone()),
+                _ => None,
+            };
+        })
+        .collect();
+}
+
+fn listed(union: &TUnion) -> Vec<String> {
+    return of_type(union)
+        .arrays()
+        .flat_map(|entries| return entries.iter())
+        .flat_map(|(_, value)| return texts(value))
+        .collect();
+}
+
+#[derive(Debug, Clone)]
+enum Concrete {
+    Itself,
+    Closure(Span),
+    Names(Vec<String>, Option<TUnion>),
+    Listed(Vec<String>, TUnion),
+    Value(TUnion),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+enum Abstracts {
+    Names(Vec<String>),
+    Hinted(Span),
+}
+
+#[derive(Debug, Clone)]
+enum Given {
+    Concrete(Concrete),
+    Tagged(Vec<String>),
+    Config,
+}
+
+#[derive(Debug, Clone)]
+enum Record {
+    Bind {
+        abstracts: Abstracts,
+        concrete: Concrete,
+        binder: Binder,
+        condition: Condition,
+    },
+    Extend {
+        abstracts: Vec<String>,
+        closure: Option<Span>,
+        condition: Condition,
+    },
+    Alias {
+        abstracts: Vec<String>,
+        aliases: Vec<String>,
+    },
+    Tag {
+        abstracts: Vec<String>,
+        tags: Vec<String>,
+    },
+    Handler {
+        attributes: Vec<String>,
+        closure: Option<Span>,
+    },
+    Give {
+        consumers: Vec<String>,
+        needs: Vec<String>,
+        given: Given,
+        condition: Condition,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct Yielded {
+    union: Option<TUnion>,
+    input: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Body {
+    hints: Vec<String>,
+    returns: Vec<Yielded>,
+}
+
+#[derive(Debug, Clone)]
+struct Builder {
+    consumers: Vec<String>,
+    needs: Option<Vec<String>>,
+    receiver: Role,
+}
+
+#[derive(Debug, Clone)]
+struct Frame {
+    closure: Option<(u32, u32)>,
+    input: Option<Vec<u8>>,
+    builders: BTreeMap<Vec<u8>, Builder>,
+}
+
+impl Frame {
+    const fn of(closure: Option<(u32, u32)>, input: Option<Vec<u8>>) -> Self {
+        return Self {
+            closure,
+            input,
+            builders: BTreeMap::new(),
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Role {
+    Container(TUnion),
+    Application,
+    Parameters,
+    Abstract,
+    Subscribed(Vec<String>),
+    ExtenderInput(Vec<String>),
+    Attribute(Vec<String>),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+struct Typing {
+    closure: Span,
+    roles: Vec<Role>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Pending {
+    closure: Word,
+    span: Span,
+    roles: Vec<Role>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Typed {
+    pub(super) closure: Word,
+    pub(super) position: usize,
+    pub(super) union: TUnion,
+}
+
+impl Role {
+    fn union(&self, table: &Table, codebase: &CodebaseMetadata, closure: Span) -> Option<TUnion> {
+        return match self {
+            Self::Container(union) => Some(union.clone()),
+            Self::Application => table.made(codebase, APPLICATION_KEY),
+            Self::Parameters => Some(get_mixed_keyed_array()),
+            Self::Abstract => Some(get_string()),
+            Self::Subscribed(names) => {
+                let unions: Option<Vec<TUnion>> = names
+                    .iter()
+                    .map(|name| return table.subscribed(codebase, name))
+                    .collect();
+                combined(codebase, unions?)
+            }
+            Self::ExtenderInput(names) => {
+                let unions: Option<Vec<TUnion>> = names
+                    .iter()
+                    .map(|name| return table.extender_input(codebase, name, closure))
+                    .collect();
+                combined(codebase, unions?)
+            }
+            Self::Attribute(names) => {
+                let unions: Option<Vec<TUnion>> = names
+                    .iter()
+                    .map(|name| return class_union(codebase, name))
+                    .collect();
+                combined(codebase, unions?)
+            }
+            Self::Unknown => None,
+        };
+    }
+}
+
+impl Pending {
+    pub(super) fn typed(&self, table: &Table, codebase: &CodebaseMetadata) -> Vec<Typed> {
+        return self
+            .roles
+            .iter()
+            .enumerate()
+            .filter_map(|(position, role)| {
+                return role.union(table, codebase, self.span).map(|union| {
+                    return Typed {
+                        closure: self.closure,
+                        position,
+                        union,
+                    };
+                });
+            })
+            .collect();
+    }
+}
+
+pub(super) struct Found<'a> {
+    artifacts: &'a AnalysisArtifacts,
+    file: &'a File,
+    collected: Collected,
+}
+
+impl<'a> Found<'a> {
+    pub(super) fn new(artifacts: &'a AnalysisArtifacts, file: &'a File) -> Self {
+        return Self {
+            artifacts,
+            file,
+            collected: Collected::default(),
+        };
+    }
+
+    pub(super) fn record(self, table: &mut Table, codebase: &CodebaseMetadata) -> Vec<Pending> {
+        let pending = self
+            .collected
+            .typings
+            .iter()
+            .map(|typing| {
+                return Pending {
+                    closure: build_synthetic_name(CLOSURE, self.file, typing.closure),
+                    span: typing.closure,
+                    roles: typing.roles.clone(),
+                };
+            })
+            .collect();
+        self.collected.record(table, codebase);
+        return pending;
+    }
+}
+
+#[derive(Default)]
+struct Collected {
+    records: Vec<Record>,
+    accessors: Vec<(String, Vec<String>)>,
+    bodies: BTreeMap<(u32, u32), Body>,
+    frames: Vec<Frame>,
+    typings: Vec<Typing>,
+    classes: Vec<String>,
+    branching: usize,
+    in_accessor: bool,
+}
+
+pub(super) struct Collector<'c, 'arena> {
+    pub(super) names: &'c ResolvedNames<'arena>,
+    pub(super) codebase: &'c CodebaseMetadata,
+    pub(super) table: &'c Table,
+}
+
+fn first_parameter(parameters: &FunctionLikeParameterList<'_>) -> Option<Vec<u8>> {
+    return parameters
+        .parameters
+        .first()
+        .map(|parameter| return parameter.variable.name.to_vec());
+}
+
+fn returns_input(value: &Expression<'_>, input: Option<&[u8]>) -> bool {
+    return matches!((value.unparenthesized(), input), (Expression::Variable(Variable::Direct(variable)), Some(input)) if variable.name == input);
+}
+
 impl Collector<'_, '_> {
-    fn name(&self, expression: &Expression<'_>) -> Option<Name> {
-        return class_constant(self.names, expression)
-            .map(Name::Class)
-            .or_else(|| return string_literal(expression).map(Name::Key));
+    fn strings(&self, artifacts: &AnalysisArtifacts, expression: &Expression<'_>) -> Vec<String> {
+        let Some(union) = type_of(artifacts, expression) else {
+            return class_or_string(self.names, expression)
+                .into_iter()
+                .collect();
+        };
+        let literal = literal_strings(union);
+        if !literal.is_empty() && literal.len() == union.types.len() {
+            return literal;
+        }
+        return listed(union);
     }
 
-    fn binding(&self, arguments: &ArgumentList<'_>, found: &mut Found) {
-        let mut values = arguments.arguments.iter().map(argument_value);
-        let Some(name) = values.next().and_then(|first| return self.name(first)) else {
-            return;
+    fn concrete(&self, artifacts: &AnalysisArtifacts, expression: &Expression<'_>) -> Concrete {
+        match expression.unparenthesized() {
+            Expression::Closure(closure) => return Concrete::Closure(closure.span()),
+            Expression::ArrowFunction(arrow) => return Concrete::Closure(arrow.span()),
+            _ => {}
+        }
+        let Some(union) = type_of(artifacts, expression) else {
+            return class_or_string(self.names, expression).map_or(Concrete::Unknown, |name| {
+                return Concrete::Names(vec![name], None);
+            });
         };
-        let binding = match (values.next(), &name) {
-            (None, Name::Class(class)) => Binding::Class(class.clone()),
-            (None, Name::Key(_)) => return,
-            (Some(Expression::Closure(closure)), _) => {
-                Binding::Deferred(Bound::Closure(closure.span()))
-            }
-            (Some(Expression::ArrowFunction(arrow)), _) => {
-                Binding::Deferred(Bound::Closure(arrow.span()))
-            }
-            (Some(other), _) => class_constant(self.names, other).map_or_else(
-                || return Binding::Deferred(Bound::Expression(other.span())),
-                Binding::Class,
-            ),
-        };
-        found.bindings.push((name, binding));
+        let literal = literal_strings(union);
+        if !literal.is_empty() && literal.len() == union.types.len() {
+            return Concrete::Names(literal, Some(union.clone()));
+        }
+        let listed = listed(union);
+        if !listed.is_empty() {
+            return Concrete::Listed(listed, union.clone());
+        }
+        return known(union).map_or(Concrete::Unknown, Concrete::Value);
     }
 
-    fn hint(&self, hint: Option<&FunctionLikeReturnTypeHint<'_>>) -> Option<String> {
-        return match &hint?.hint {
+    fn hints(&self, hint: Option<&FunctionLikeReturnTypeHint<'_>>) -> Vec<String> {
+        let mut found = Vec::new();
+        if let Some(hint) = hint {
+            self.hint_classes(&hint.hint, &mut found);
+        }
+        return found;
+    }
+
+    fn hint_classes(&self, hint: &Hint<'_>, found: &mut Vec<String>) {
+        match hint {
             Hint::Identifier(identifier) => {
-                Some(String::from_utf8_lossy(self.names.get(identifier)).into_owned())
+                found.push(String::from_utf8_lossy(self.names.get(identifier)).into_owned());
             }
+            Hint::Nullable(nullable) => self.hint_classes(nullable.hint, found),
+            Hint::Parenthesized(parenthesized) => self.hint_classes(parenthesized.hint, found),
+            Hint::Union(union) => {
+                self.hint_classes(union.left, found);
+                self.hint_classes(union.right, found);
+            }
+            _ => {}
+        }
+    }
+
+    fn receives_container(&self, artifacts: &AnalysisArtifacts, object: &Expression<'_>) -> bool {
+        let Some(union) = type_of(artifacts, object) else {
+            return false;
+        };
+        return classes_of(union, None, Reading::Objects)
+            .known()
+            .iter()
+            .any(|class| return self.table.is_container(self.codebase, class));
+    }
+
+    fn receives(
+        &self,
+        artifacts: &AnalysisArtifacts,
+        object: &Expression<'_>,
+        class: &[u8],
+    ) -> bool {
+        let Some(union) = type_of(artifacts, object) else {
+            return false;
+        };
+        let Classes::Known(classes) = classes_of(union, None, Reading::Objects) else {
+            return false;
+        };
+        return classes.iter().any(|known| {
+            return known.as_bytes().eq_ignore_ascii_case(class)
+                || self.codebase.is_instance_of(known.as_bytes(), class);
+        });
+    }
+
+    fn static_class(&self, class: &Expression<'_>) -> Option<String> {
+        let Expression::Identifier(identifier) = class else {
+            return None;
+        };
+        return Some(String::from_utf8_lossy(self.names.get(identifier)).into_owned());
+    }
+
+    fn static_container(&self, class: &Expression<'_>) -> bool {
+        return self
+            .static_class(class)
+            .is_some_and(|name| return self.table.is_container(self.codebase, &name));
+    }
+
+    fn receiver(artifacts: &AnalysisArtifacts, object: &Expression<'_>) -> Role {
+        return type_of(artifacts, object)
+            .and_then(known)
+            .map_or(Role::Unknown, Role::Container);
+    }
+
+    fn static_receiver(&self, class: &Expression<'_>) -> Role {
+        return self
+            .static_class(class)
+            .and_then(|name| return self.table.accessor(&name).map(str::to_owned))
+            .and_then(|accessor| return self.table.made(self.codebase, &accessor))
+            .map_or(Role::Unknown, Role::Container);
+    }
+
+    fn type_closure(
+        expression: Option<&Expression<'_>>,
+        roles: Vec<Role>,
+        found: &mut Found<'_>,
+    ) -> Option<Span> {
+        let closure = match expression.map(Expression::unparenthesized) {
+            Some(Expression::Closure(closure)) => closure.span(),
+            Some(Expression::ArrowFunction(arrow)) => arrow.span(),
+            _ => return None,
+        };
+        found.collected.typings.push(Typing { closure, roles });
+        return Some(closure);
+    }
+
+    fn builder_of(
+        &self,
+        artifacts: &AnalysisArtifacts,
+        expression: &Expression<'_>,
+        found: &Found<'_>,
+    ) -> Option<Builder> {
+        return match expression.unparenthesized() {
+            Expression::Call(Call::Method(call)) if is_method(&call.method, NEEDS) => {
+                let mut builder = self.builder_of(artifacts, call.object, found)?;
+                builder.needs = Some(
+                    argument(&call.argument_list, 0, "abstract")
+                        .map_or_else(Vec::new, |needs| return self.strings(artifacts, needs)),
+                );
+                Some(builder)
+            }
+            Expression::Call(Call::Method(call))
+                if is_method(&call.method, WHEN)
+                    && self.receives_container(artifacts, call.object) =>
+            {
+                Some(Builder {
+                    consumers: argument(&call.argument_list, 0, "concrete").map_or_else(
+                        Vec::new,
+                        |consumers| {
+                            return self.strings(artifacts, consumers);
+                        },
+                    ),
+                    needs: None,
+                    receiver: Self::receiver(artifacts, call.object),
+                })
+            }
+            Expression::Call(Call::StaticMethod(call))
+                if is_method(&call.method, WHEN) && self.static_container(call.class) =>
+            {
+                Some(Builder {
+                    consumers: argument(&call.argument_list, 0, "concrete").map_or_else(
+                        Vec::new,
+                        |consumers| {
+                            return self.strings(artifacts, consumers);
+                        },
+                    ),
+                    needs: None,
+                    receiver: self.static_receiver(call.class),
+                })
+            }
+            Expression::Variable(Variable::Direct(variable)) => found
+                .collected
+                .frames
+                .last()
+                .and_then(|frame| return frame.builders.get(variable.name))
+                .cloned(),
             _ => None,
         };
     }
+
+    const fn condition(found: &Found<'_>, condition: Condition) -> Condition {
+        return if found.collected.branching > 0 {
+            Condition::Conditional
+        } else {
+            condition
+        };
+    }
+
+    fn register(
+        &self,
+        registers: Registers,
+        list: &ArgumentList<'_>,
+        receiver: Role,
+        found: &mut Found<'_>,
+    ) {
+        let artifacts = found.artifacts;
+        match registers {
+            Registers::Bind(binder) => self.bind(binder, list, receiver, found),
+            Registers::Extend => {
+                let Some(extended) = argument(list, 0, "abstract") else {
+                    return;
+                };
+                let abstracts = self.strings(artifacts, extended);
+                let closure = Self::type_closure(
+                    argument(list, 1, "closure"),
+                    vec![Role::ExtenderInput(abstracts.clone()), receiver],
+                    found,
+                );
+                found.collected.records.push(Record::Extend {
+                    abstracts,
+                    closure,
+                    condition: Self::condition(found, Condition::Always),
+                });
+            }
+            Registers::Callback(callback) => self.callback(callback, list, receiver, found),
+            Registers::Alias => {
+                if let (Some(abstract_), Some(alias)) =
+                    (argument(list, 0, "abstract"), argument(list, 1, "alias"))
+                {
+                    found.collected.records.push(Record::Alias {
+                        abstracts: self.strings(artifacts, abstract_),
+                        aliases: self.strings(artifacts, alias),
+                    });
+                }
+            }
+            Registers::Tag => {
+                let Some(abstracts) = argument(list, 0, "abstracts") else {
+                    return;
+                };
+                let tags = list
+                    .arguments
+                    .iter()
+                    .skip(1)
+                    .flat_map(|tag| return self.strings(artifacts, argument_value(tag)))
+                    .collect();
+                found.collected.records.push(Record::Tag {
+                    abstracts: self.strings(artifacts, abstracts),
+                    tags,
+                });
+            }
+            Registers::Handler => {
+                let Some(attribute) = argument(list, 0, "attribute") else {
+                    return;
+                };
+                let attributes = self.strings(artifacts, attribute);
+                let closure = Self::type_closure(
+                    argument(list, 1, "handler"),
+                    vec![Role::Attribute(attributes.clone()), receiver, Role::Unknown],
+                    found,
+                );
+                found.collected.records.push(Record::Handler {
+                    attributes,
+                    closure,
+                });
+            }
+            Registers::Give(_) | Registers::Builder(_) => {}
+        }
+    }
+
+    fn callback(
+        &self,
+        callback: Callback,
+        list: &ArgumentList<'_>,
+        receiver: Role,
+        found: &mut Found<'_>,
+    ) {
+        let artifacts = found.artifacts;
+        let Some(first) =
+            argument(list, 0, "abstract").or_else(|| return argument(list, 0, "attribute"))
+        else {
+            return;
+        };
+        let (named, closure) = match first.unparenthesized() {
+            Expression::Closure(_) | Expression::ArrowFunction(_) => (Vec::new(), Some(first)),
+            _ => (
+                self.strings(artifacts, first),
+                argument(list, 1, "callback"),
+            ),
+        };
+        let subject = if named.is_empty() {
+            Role::Unknown
+        } else {
+            Role::Subscribed(named.clone())
+        };
+        let roles = match callback {
+            Callback::Resolving => vec![subject, receiver],
+            Callback::BeforeResolving => vec![Role::Abstract, Role::Parameters, receiver],
+            Callback::Rebinding => vec![receiver, subject],
+            Callback::AttributeResolving => vec![Role::Attribute(named), Role::Unknown, receiver],
+        };
+        Self::type_closure(closure, roles, found);
+    }
+
+    fn bind(&self, binder: Binder, list: &ArgumentList<'_>, receiver: Role, found: &mut Found<'_>) {
+        let artifacts = found.artifacts;
+        let Some(first) = argument(list, 0, "abstract") else {
+            return;
+        };
+        let condition = match binder {
+            Binder::Bind(condition) => Self::condition(found, condition),
+            Binder::Instance => Self::condition(found, Condition::Always),
+        };
+        let concrete_name = match binder {
+            Binder::Bind(_) => "concrete",
+            Binder::Instance => "instance",
+        };
+        let (abstracts, concrete) = match self.concrete(artifacts, first) {
+            Concrete::Closure(span) => (Abstracts::Hinted(span), Concrete::Closure(span)),
+            _ => (
+                Abstracts::Names(self.strings(artifacts, first)),
+                argument(list, 1, concrete_name).map_or(Concrete::Itself, |concrete| {
+                    return self.concrete(artifacts, concrete);
+                }),
+            ),
+        };
+        if let Concrete::Closure(_) = concrete {
+            let closure = match abstracts {
+                Abstracts::Hinted(_) => Some(first),
+                Abstracts::Names(_) => argument(list, 1, concrete_name),
+            };
+            Self::type_closure(closure, vec![receiver, Role::Parameters], found);
+        }
+        found.collected.records.push(Record::Bind {
+            abstracts,
+            concrete,
+            binder,
+            condition,
+        });
+    }
+
+    fn pairs(&self, pairs: Pairs, list: &ArgumentList<'_>, found: &mut Found<'_>) {
+        let artifacts = found.artifacts;
+        let Some(array) = argument(list, 0, "bindings")
+            .or_else(|| return argument(list, 0, "singletons"))
+            .or_else(|| return argument(list, 0, "scopedsingletons"))
+        else {
+            return;
+        };
+        let condition = Self::condition(found, Condition::Always);
+        let elements = match array.unparenthesized() {
+            Expression::Array(array) => array.elements.as_slice(),
+            Expression::LegacyArray(array) => array.elements.as_slice(),
+            other => {
+                if let Some(union) = type_of(artifacts, other) {
+                    found
+                        .collected
+                        .records
+                        .extend(typed_pairs(pairs, union, condition));
+                }
+                return;
+            }
+        };
+        for element in elements {
+            let record = match element {
+                ArrayElement::KeyValue(pair) => {
+                    Self::type_closure(
+                        Some(pair.value),
+                        vec![Role::Application, Role::Parameters],
+                        found,
+                    );
+                    Record::Bind {
+                        abstracts: Abstracts::Names(self.strings(artifacts, pair.key)),
+                        concrete: self.concrete(artifacts, pair.value),
+                        binder: Binder::Bind(condition),
+                        condition,
+                    }
+                }
+                ArrayElement::Value(single) if pairs == Pairs::Singletons => Record::Bind {
+                    abstracts: Abstracts::Names(self.strings(artifacts, single.value)),
+                    concrete: Concrete::Itself,
+                    binder: Binder::Bind(condition),
+                    condition,
+                },
+                ArrayElement::Value(_) | ArrayElement::Variadic(_) | ArrayElement::Missing(_) => {
+                    continue;
+                }
+            };
+            found.collected.records.push(record);
+        }
+    }
+
+    fn give(&self, call: &MethodCall<'_>, giving: Giving, found: &mut Found<'_>) {
+        let artifacts = found.artifacts;
+        let Some(Builder {
+            consumers,
+            needs: Some(needs),
+            receiver,
+        }) = self.builder_of(artifacts, call.object, found)
+        else {
+            return;
+        };
+        let given = match giving {
+            Giving::Value => {
+                let implementation = argument(&call.argument_list, 0, "implementation");
+                Self::type_closure(implementation, vec![receiver, Role::Parameters], found);
+                implementation.map_or(Given::Concrete(Concrete::Unknown), |implementation| {
+                    return Given::Concrete(self.concrete(artifacts, implementation));
+                })
+            }
+            Giving::Tagged => Given::Tagged(
+                argument(&call.argument_list, 0, "tag")
+                    .map_or_else(Vec::new, |tag| return self.strings(artifacts, tag)),
+            ),
+            Giving::Config => Given::Config,
+        };
+        found.collected.records.push(Record::Give {
+            consumers,
+            needs,
+            given,
+            condition: Self::condition(found, Condition::Always),
+        });
+    }
+
+    fn remember(&self, assignment: &Assignment<'_>, found: &mut Found<'_>) {
+        let Expression::Variable(Variable::Direct(variable)) = assignment.lhs else {
+            return;
+        };
+        let builder = self.builder_of(found.artifacts, assignment.rhs, found);
+        let Some(frame) = found.collected.frames.last_mut() else {
+            return;
+        };
+        match builder {
+            Some(builder) => frame.builders.insert(variable.name.to_vec(), builder),
+            None => frame.builders.remove(variable.name),
+        };
+    }
+
+    fn narrow_builder(&self, call: &MethodCall<'_>, found: &mut Found<'_>) {
+        let Expression::Variable(Variable::Direct(variable)) = call.object.unparenthesized() else {
+            return;
+        };
+        let Some(Builder {
+            consumers,
+            receiver,
+            ..
+        }) = self.builder_of(found.artifacts, call.object, found)
+        else {
+            return;
+        };
+        let needs = argument(&call.argument_list, 0, "abstract").map_or_else(Vec::new, |needs| {
+            return self.strings(found.artifacts, needs);
+        });
+        if let Some(frame) = found.collected.frames.last_mut() {
+            frame.builders.insert(
+                variable.name.to_vec(),
+                Builder {
+                    consumers,
+                    needs: Some(needs),
+                    receiver,
+                },
+            );
+        }
+    }
+
+    fn enter_closure(
+        &self,
+        span: Span,
+        parameters: &FunctionLikeParameterList<'_>,
+        hint: Option<&FunctionLikeReturnTypeHint<'_>>,
+        found: &mut Found<'_>,
+    ) {
+        let span = range(span);
+        found.collected.bodies.entry(span).or_default().hints = self.hints(hint);
+        found
+            .collected
+            .frames
+            .push(Frame::of(Some(span), first_parameter(parameters)));
+        found.collected.branching = found.collected.branching.saturating_add(1);
+    }
 }
 
-fn binds(selector: &ClassLikeMemberSelector<'_>) -> bool {
-    return matches!(selector, ClassLikeMemberSelector::Identifier(identifier) if BINDERS.iter().any(|binder| return identifier.value.eq_ignore_ascii_case(binder)));
+fn returned(
+    artifacts: &AnalysisArtifacts,
+    value: &Expression<'_>,
+    input: Option<&[u8]>,
+) -> Yielded {
+    return Yielded {
+        union: type_of(artifacts, value).and_then(known),
+        input: returns_input(value, input),
+    };
 }
 
-impl<'ast, 'arena> Walker<'ast, 'arena, Found> for Collector<'_, 'arena> {
-    fn walk_in_class(&self, class: &'ast Class<'arena>, found: &mut Found) {
-        found.classes.push(
+fn typed_pairs(pairs: Pairs, union: &TUnion, condition: Condition) -> Vec<Record> {
+    let mut records = Vec::new();
+    for entries in of_type(union).arrays() {
+        for (key, value) in entries {
+            let names = texts(value);
+            let concrete = if names.len() == value.iter().count() && !names.is_empty() {
+                Concrete::Names(names.clone(), None)
+            } else {
+                Concrete::Unknown
+            };
+            let (abstracts, concrete) = match (key, pairs) {
+                (Key::Text(abstract_), _) => (vec![abstract_.clone()], concrete),
+                (Key::Int(_), Pairs::Singletons) => (names, Concrete::Itself),
+                (Key::Int(_) | Key::Unknown, Pairs::Bindings)
+                | (Key::Unknown, Pairs::Singletons) => {
+                    continue;
+                }
+            };
+            records.push(Record::Bind {
+                abstracts: Abstracts::Names(abstracts),
+                concrete,
+                binder: Binder::Bind(condition),
+                condition,
+            });
+        }
+    }
+    return records;
+}
+
+const fn opens_branch(operator: &BinaryOperator<'_>) -> bool {
+    return matches!(
+        operator,
+        BinaryOperator::And(_)
+            | BinaryOperator::Or(_)
+            | BinaryOperator::LowAnd(_)
+            | BinaryOperator::LowOr(_)
+            | BinaryOperator::NullCoalesce(_)
+    );
+}
+
+macro_rules! branches {
+    ($($walk_in:ident, $walk_out:ident, $node:ident;)*) => {
+        $(
+            fn $walk_in(&self, _: &'ast $node<'arena>, found: &mut Found<'_>) {
+                found.collected.branching = found.collected.branching.saturating_add(1);
+            }
+
+            fn $walk_out(&self, _: &'ast $node<'arena>, found: &mut Found<'_>) {
+                found.collected.branching = found.collected.branching.saturating_sub(1);
+            }
+        )*
+    };
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Found<'_>> for Collector<'_, 'arena> {
+    branches! {
+        walk_in_if, walk_out_if, If;
+        walk_in_switch, walk_out_switch, Switch;
+        walk_in_for, walk_out_for, For;
+        walk_in_foreach, walk_out_foreach, Foreach;
+        walk_in_while, walk_out_while, While;
+        walk_in_do_while, walk_out_do_while, DoWhile;
+        walk_in_try, walk_out_try, Try;
+        walk_in_conditional, walk_out_conditional, Conditional;
+        walk_in_match, walk_out_match, Match;
+    }
+
+    fn walk_in_binary(&self, binary: &'ast Binary<'arena>, found: &mut Found<'_>) {
+        if opens_branch(&binary.operator) {
+            found.collected.branching = found.collected.branching.saturating_add(1);
+        }
+    }
+
+    fn walk_out_binary(&self, binary: &'ast Binary<'arena>, found: &mut Found<'_>) {
+        if opens_branch(&binary.operator) {
+            found.collected.branching = found.collected.branching.saturating_sub(1);
+        }
+    }
+
+    fn walk_in_class(&self, class: &'ast Class<'arena>, found: &mut Found<'_>) {
+        found.collected.classes.push(
             String::from_utf8_lossy(self.names.resolve(&class.name).unwrap_or(class.name.value))
                 .into_owned(),
         );
     }
 
-    fn walk_out_class(&self, _: &'ast Class<'arena>, found: &mut Found) {
-        found.classes.pop();
+    fn walk_out_class(&self, _: &'ast Class<'arena>, found: &mut Found<'_>) {
+        found.collected.classes.pop();
     }
 
-    fn walk_in_method(&self, method: &'ast Method<'arena>, found: &mut Found) {
-        found.in_accessor = method.name.value.eq_ignore_ascii_case(ACCESSOR);
-        found.closures.push(None);
+    fn walk_in_method(&self, method: &'ast Method<'arena>, found: &mut Found<'_>) {
+        found.collected.in_accessor = method.name.value.eq_ignore_ascii_case(ACCESSOR);
+        found.collected.frames.push(Frame::of(None, None));
     }
 
-    fn walk_out_method(&self, _: &'ast Method<'arena>, found: &mut Found) {
-        found.in_accessor = false;
-        found.closures.pop();
+    fn walk_out_method(&self, _: &'ast Method<'arena>, found: &mut Found<'_>) {
+        found.collected.in_accessor = false;
+        found.collected.frames.pop();
     }
 
-    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, found: &mut Found) {
-        let span = range(closure.span());
-        if let Some(hint) = self.hint(closure.return_type_hint.as_ref()) {
-            found.hinted.insert(span, hint);
-        }
-        found.closures.push(Some(span));
+    fn walk_in_function(&self, _: &'ast Function<'arena>, found: &mut Found<'_>) {
+        found.collected.frames.push(Frame::of(None, None));
+        found.collected.branching = found.collected.branching.saturating_add(1);
     }
 
-    fn walk_out_closure(&self, _: &'ast Closure<'arena>, found: &mut Found) {
-        found.closures.pop();
+    fn walk_out_function(&self, _: &'ast Function<'arena>, found: &mut Found<'_>) {
+        found.collected.frames.pop();
+        found.collected.branching = found.collected.branching.saturating_sub(1);
     }
 
-    fn walk_in_arrow_function(&self, arrow: &'ast ArrowFunction<'arena>, found: &mut Found) {
-        let span = range(arrow.span());
-        if let Some(hint) = self.hint(arrow.return_type_hint.as_ref()) {
-            found.hinted.insert(span, hint);
-        }
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, found: &mut Found<'_>) {
+        self.enter_closure(
+            closure.span(),
+            &closure.parameter_list,
+            closure.return_type_hint.as_ref(),
+            found,
+        );
+    }
+
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, found: &mut Found<'_>) {
+        found.collected.frames.pop();
+        found.collected.branching = found.collected.branching.saturating_sub(1);
+    }
+
+    fn walk_in_arrow_function(&self, arrow: &'ast ArrowFunction<'arena>, found: &mut Found<'_>) {
+        let artifacts = found.artifacts;
+        self.enter_closure(
+            arrow.span(),
+            &arrow.parameter_list,
+            arrow.return_type_hint.as_ref(),
+            found,
+        );
+        let input = first_parameter(&arrow.parameter_list);
+        let returned = returned(artifacts, arrow.expression, input.as_deref());
         found
-            .returns
-            .entry(span)
+            .collected
+            .bodies
+            .entry(range(arrow.span()))
             .or_default()
-            .push(arrow.expression.span());
+            .returns
+            .push(returned);
     }
 
-    fn walk_in_return(&self, statement: &'ast Return<'arena>, found: &mut Found) {
+    fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, found: &mut Found<'_>) {
+        found.collected.frames.pop();
+        found.collected.branching = found.collected.branching.saturating_sub(1);
+    }
+
+    fn walk_in_return(&self, statement: &'ast Return<'arena>, found: &mut Found<'_>) {
+        let artifacts = found.artifacts;
         let Some(value) = statement.value else {
             return;
         };
-        if let Some(closure) = found.closures.last().copied().flatten() {
-            found.returns.entry(closure).or_default().push(value.span());
+        let Some(frame) = found.collected.frames.last().cloned() else {
+            return;
+        };
+        if let Some(closure) = frame.closure {
+            let returned = returned(artifacts, value, frame.input.as_deref());
+            found
+                .collected
+                .bodies
+                .entry(closure)
+                .or_default()
+                .returns
+                .push(returned);
             return;
         }
-        if let (true, Some(class), Some(name)) = (
-            found.in_accessor,
-            found.classes.last().cloned(),
-            self.name(value),
+        if let (true, Some(class)) = (
+            found.collected.in_accessor,
+            found.collected.classes.last().cloned(),
         ) {
-            found.accessors.push((class, name));
+            found
+                .collected
+                .accessors
+                .push((class, self.strings(artifacts, value)));
         }
     }
 
-    fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, found: &mut Found) {
-        if binds(&call.method) {
-            self.binding(&call.argument_list, found);
-        }
+    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, found: &mut Found<'_>) {
+        self.remember(assignment, found);
     }
 
-    fn walk_in_static_method_call(&self, call: &'ast StaticMethodCall<'arena>, found: &mut Found) {
-        if binds(&call.method) {
-            self.binding(&call.argument_list, found);
+    fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, found: &mut Found<'_>) {
+        let artifacts = found.artifacts;
+        if is_method(&call.method, NEEDS) {
+            self.narrow_builder(call, found);
         }
-    }
-}
-
-fn single_class(artifacts: &AnalysisArtifacts, span: &Span) -> Option<String> {
-    let Classes::Known(classes) =
-        classes_of(artifacts.get_expression_type(span)?, None, Reading::Objects)
-    else {
-        return None;
-    };
-    let mut classes = classes.into_iter();
-    let class = classes.next()?;
-    return classes.next().is_none().then_some(class);
-}
-
-#[derive(Default)]
-pub(super) struct Bindings {
-    keys: BTreeMap<String, String>,
-    accessors: Vec<(String, Name)>,
-}
-
-impl Bindings {
-    pub(super) fn add(&mut self, found: Found, artifacts: &AnalysisArtifacts) {
-        let returned = |span: Span| -> Option<String> {
-            let closure = range(span);
-            if let Some(hint) = found.hinted.get(&closure) {
-                return Some(hint.clone());
-            }
-            let mut classes = found
-                .returns
-                .get(&closure)?
-                .iter()
-                .map(|value| return single_class(artifacts, value));
-            let first = classes.next()??;
-            return classes
-                .all(|class| return class.as_ref() == Some(&first))
-                .then_some(first);
+        let Some(registers) = named(&call.method) else {
+            return;
         };
-        for (name, binding) in &found.bindings {
-            let class = match binding {
-                Binding::Class(class) => Some(class.clone()),
-                Binding::Deferred(Bound::Closure(span)) => returned(*span),
-                Binding::Deferred(Bound::Expression(span)) => single_class(artifacts, span),
-            };
-            if let Some(class) = class {
-                self.keys.entry(name.lookup()).or_insert(class);
+        match registers {
+            Registers::Builder(pairs) => {
+                if self.receives(artifacts, call.object, APPLICATION_BUILDER) {
+                    self.pairs(pairs, &call.argument_list, found);
+                }
+            }
+            Registers::Give(giving) => self.give(call, giving, found),
+            other => {
+                if self.receives_container(artifacts, call.object) {
+                    let receiver = Self::receiver(artifacts, call.object);
+                    self.register(other, &call.argument_list, receiver, found);
+                }
             }
         }
-        self.accessors.extend(found.accessors);
     }
 
-    pub(super) fn facades(&self, metadata: &CodebaseMetadata) -> BTreeMap<Word, Word> {
-        let mut facades = BTreeMap::new();
-        for (facade, name) in &self.accessors {
-            if !metadata.is_instance_of(facade.as_bytes(), FACADE) {
-                continue;
-            }
-            let target = match name {
-                Name::Class(class) => self.keys.get(&name.lookup()).unwrap_or(class),
-                Name::Key(_) => match self.keys.get(&name.lookup()) {
-                    Some(class) => class,
-                    None => continue,
-                },
-            };
-            let (Some(facade), Some(target)) = (
-                metadata.class_likes.get(&key(facade.as_bytes())),
-                metadata.class_likes.get(&key(target.as_bytes())),
-            ) else {
-                continue;
-            };
-            facades.insert(facade.original_name, target.original_name);
+    fn walk_in_static_method_call(
+        &self,
+        call: &'ast StaticMethodCall<'arena>,
+        found: &mut Found<'_>,
+    ) {
+        let Some(registers) = named(&call.method) else {
+            return;
+        };
+        if self.static_container(call.class) {
+            let receiver = self.static_receiver(call.class);
+            self.register(registers, &call.argument_list, receiver, found);
         }
-        return facades;
     }
+}
+
+impl Collected {
+    fn body_returns(
+        &self,
+        codebase: &CodebaseMetadata,
+        closure: Option<Span>,
+        input: bool,
+    ) -> Vec<Returned> {
+        let Some(body) = closure.and_then(|closure| return self.bodies.get(&range(closure))) else {
+            return vec![Returned::Unknown];
+        };
+        let returned: Option<Vec<Returned>> = body
+            .returns
+            .iter()
+            .map(|value| {
+                if input && value.input {
+                    return Some(Returned::Input);
+                }
+                return value.union.clone().map(Returned::Type);
+            })
+            .collect();
+        if let Some(returned) = returned.filter(|returned| return !returned.is_empty()) {
+            return returned;
+        }
+        let hinted: Option<Vec<TUnion>> = body
+            .hints
+            .iter()
+            .map(|hint| return class_union(codebase, hint))
+            .collect();
+        return combined(codebase, hinted.into_iter().flatten()).map_or_else(
+            || return vec![Returned::Unknown],
+            |union| return vec![Returned::Type(union)],
+        );
+    }
+
+    fn closure_produced(&self, codebase: &CodebaseMetadata, closure: Span) -> Produced {
+        let returned: Option<Vec<TUnion>> = self
+            .body_returns(codebase, Some(closure), false)
+            .into_iter()
+            .map(|returned| {
+                return match returned {
+                    Returned::Type(union) => Some(union),
+                    Returned::Input | Returned::Unknown => None,
+                };
+            })
+            .collect();
+        return returned
+            .and_then(|unions| return combined(codebase, unions))
+            .map_or(Produced::Unknown, Produced::Type);
+    }
+
+    fn produced(
+        &self,
+        codebase: &CodebaseMetadata,
+        abstract_: &str,
+        concrete: &Concrete,
+        binder: Binder,
+    ) -> Vec<Produced> {
+        return match (concrete, binder) {
+            (Concrete::Itself, _) => vec![Produced::Resolve(abstract_.to_owned())],
+            (Concrete::Closure(closure), _) => vec![self.closure_produced(codebase, *closure)],
+            (Concrete::Names(names, _), Binder::Bind(_)) => names
+                .iter()
+                .map(|name| return Produced::Resolve(name.clone()))
+                .collect(),
+            (
+                Concrete::Names(_, Some(union))
+                | Concrete::Listed(_, union)
+                | Concrete::Value(union),
+                Binder::Instance,
+            ) => vec![known(union).map_or(Produced::Unknown, Produced::Type)],
+            (Concrete::Listed(..) | Concrete::Value(_) | Concrete::Unknown, Binder::Bind(_))
+            | (Concrete::Names(_, None) | Concrete::Unknown, Binder::Instance) => {
+                vec![Produced::Unknown]
+            }
+        };
+    }
+
+    fn given(&self, codebase: &CodebaseMetadata, needs: &str, given: &Given) -> Vec<Produced> {
+        let primitive = needs.starts_with(PRIMITIVE);
+        return match given {
+            Given::Concrete(Concrete::Closure(closure)) => {
+                vec![self.closure_produced(codebase, *closure)]
+            }
+            Given::Concrete(
+                Concrete::Names(_, Some(union))
+                | Concrete::Listed(_, union)
+                | Concrete::Value(union),
+            ) if primitive => vec![known(union).map_or(Produced::Unknown, Produced::Type)],
+            Given::Concrete(Concrete::Names(_, None)) if primitive => vec![Produced::Unknown],
+            Given::Concrete(Concrete::Names(names, _)) => names
+                .iter()
+                .map(|name| return Produced::Resolve(name.clone()))
+                .collect(),
+            Given::Concrete(Concrete::Listed(names, _)) => vec![Produced::Each(names.clone())],
+            Given::Concrete(Concrete::Value(union)) => vec![Produced::Type(union.clone())],
+            Given::Concrete(Concrete::Itself | Concrete::Unknown) | Given::Config => {
+                vec![Produced::Unknown]
+            }
+            Given::Tagged(tags) => tags
+                .iter()
+                .map(|tag| return Produced::Tagged(tag.clone()))
+                .collect(),
+        };
+    }
+
+    fn record_bind(
+        &self,
+        table: &mut Table,
+        codebase: &CodebaseMetadata,
+        abstracts: &Abstracts,
+        concrete: &Concrete,
+        binder: Binder,
+        condition: Condition,
+    ) {
+        let abstracts = match abstracts {
+            Abstracts::Names(names) => names.clone(),
+            Abstracts::Hinted(closure) => self
+                .bodies
+                .get(&range(*closure))
+                .map_or_else(Vec::new, |body| return body.hints.clone()),
+        };
+        for abstract_ in &abstracts {
+            let produced = self.produced(codebase, abstract_, concrete, binder);
+            let condition =
+                Condition::of(abstracts.len().saturating_mul(produced.len()), condition);
+            for produced in produced {
+                table.bind(
+                    abstract_.clone(),
+                    Bound {
+                        produced,
+                        condition,
+                    },
+                );
+            }
+        }
+    }
+
+    fn record_give(
+        &self,
+        table: &mut Table,
+        codebase: &CodebaseMetadata,
+        consumers: &[String],
+        needs: &[String],
+        given: &Given,
+        condition: Condition,
+    ) {
+        for consumer in consumers {
+            for need in needs {
+                let produced = self.given(codebase, need, given);
+                let condition =
+                    Condition::of(needs.len().saturating_mul(produced.len()), condition);
+                for produced in produced {
+                    table.contextual(
+                        consumer.clone(),
+                        need.clone(),
+                        Bound {
+                            produced,
+                            condition,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn record(self, table: &mut Table, codebase: &CodebaseMetadata) {
+        for record in &self.records {
+            match record {
+                Record::Bind {
+                    abstracts,
+                    concrete,
+                    binder,
+                    condition,
+                } => self.record_bind(table, codebase, abstracts, concrete, *binder, *condition),
+                Record::Extend {
+                    abstracts,
+                    closure,
+                    condition,
+                } => {
+                    let returns = self.body_returns(codebase, *closure, true);
+                    let condition = Condition::of(abstracts.len(), *condition);
+                    for abstract_ in abstracts {
+                        table
+                            .extenders
+                            .entry(abstract_.clone())
+                            .or_default()
+                            .push(Extender {
+                                returns: returns.clone(),
+                                condition,
+                                closure: *closure,
+                            });
+                    }
+                }
+                Record::Alias { abstracts, aliases } => {
+                    if let ([abstract_], [alias]) = (abstracts.as_slice(), aliases.as_slice()) {
+                        table.aliases.insert(alias.clone(), abstract_.clone());
+                    }
+                }
+                Record::Tag { abstracts, tags } => {
+                    for tag in tags {
+                        table
+                            .tags
+                            .entry(tag.clone())
+                            .or_default()
+                            .extend(abstracts.iter().cloned());
+                    }
+                }
+                Record::Handler {
+                    attributes,
+                    closure,
+                } => {
+                    let returns = self.body_returns(codebase, *closure, false);
+                    for attribute in attributes {
+                        table
+                            .handlers
+                            .insert(attribute.to_ascii_lowercase(), returns.clone());
+                    }
+                }
+                Record::Give {
+                    consumers,
+                    needs,
+                    given,
+                    condition,
+                } => self.record_give(table, codebase, consumers, needs, given, *condition),
+            }
+        }
+        for (facade, names) in self.accessors {
+            if let [name] = names.as_slice() {
+                table
+                    .accessors
+                    .insert(facade.to_ascii_lowercase(), name.clone());
+            }
+        }
+    }
+}
+
+fn attribute_text(
+    attribute: &AttributeMetadata,
+    position: usize,
+    name: &[u8],
+) -> Option<Vec<String>> {
+    let argument = attribute
+        .arguments
+        .iter()
+        .enumerate()
+        .find(|(index, argument)| {
+            return argument.name.map_or(*index == position, |named| {
+                return named.as_bytes().eq_ignore_ascii_case(name);
+            });
+        })
+        .map(|(_, argument)| return argument)?;
+    let union = argument.value_type.as_ref()?;
+    let literal = literal_strings(union);
+    if !literal.is_empty() && literal.len() == union.types.len() {
+        return Some(literal);
+    }
+    return Some(listed(union));
+}
+
+pub(super) fn attribute_strings(
+    attribute: &AttributeMetadata,
+    position: usize,
+    name: &[u8],
+) -> Vec<String> {
+    return attribute_text(attribute, position, name).unwrap_or_default();
+}
+
+pub(super) fn attributed(codebase: &CodebaseMetadata) -> BTreeMap<String, Vec<Bound>> {
+    let mut attributed = BTreeMap::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "each class adds its own entry to an ordered map, so the order classes are visited in does not matter"
+    )]
+    for (name, class) in &codebase.class_likes {
+        let binds: Vec<(Vec<String>, bool)> = class
+            .attributes
+            .iter()
+            .filter_map(|attribute| {
+                let concrete = attribute_strings(attribute, 0, b"concrete");
+                if attribute
+                    .name
+                    .as_bytes()
+                    .eq_ignore_ascii_case(BIND_WHEN_ATTRIBUTE)
+                {
+                    return Some((concrete, false));
+                }
+                if !attribute
+                    .name
+                    .as_bytes()
+                    .eq_ignore_ascii_case(BIND_ATTRIBUTE)
+                {
+                    return None;
+                }
+                let wildcard = attribute_text(attribute, 1, b"environments")
+                    .is_none_or(|environments| return environments == [WILDCARD]);
+                return Some((concrete, wildcard));
+            })
+            .collect();
+        if binds.is_empty() {
+            continue;
+        }
+        let always = matches!(binds.as_slice(), [(concrete, true)] if concrete.len() == 1);
+        let bounds = binds
+            .into_iter()
+            .flat_map(|(concrete, _)| return concrete)
+            .map(|concrete| {
+                return Bound {
+                    produced: Produced::Resolve(concrete),
+                    condition: if always {
+                        Condition::Always
+                    } else {
+                        Condition::Conditional
+                    },
+                };
+            })
+            .collect();
+        attributed.insert(name.to_string(), bounds);
+    }
+    return attributed;
+}
+
+pub(super) fn provider_pairs(codebase: &CodebaseMetadata, providers: &[String], table: &mut Table) {
+    for provider in providers {
+        for (property, pairs) in [
+            (BINDINGS_PROPERTY, Pairs::Bindings),
+            (SINGLETONS_PROPERTY, Pairs::Singletons),
+        ] {
+            let Some(default) = codebase
+                .get_property(provider.as_bytes(), property)
+                .and_then(|property| return property.default_type_metadata.as_ref())
+            else {
+                continue;
+            };
+            let collected = Collected {
+                records: typed_pairs(pairs, &default.type_union, Condition::Always),
+                ..Collected::default()
+            };
+            collected.record(table, codebase);
+        }
+    }
+}
+
+pub(super) fn is_abstract_or_interface(codebase: &CodebaseMetadata, class: &str) -> bool {
+    return codebase
+        .get_class_like(class.as_bytes())
+        .is_some_and(|metadata| return metadata.flags.is_abstract() || !metadata.kind.is_class());
+}
+
+pub(super) fn union_of(codebase: &CodebaseMetadata, unions: Vec<Option<TUnion>>) -> Option<TUnion> {
+    let unions: Option<Vec<TUnion>> = unions.into_iter().collect();
+    return combined(codebase, unions?);
 }

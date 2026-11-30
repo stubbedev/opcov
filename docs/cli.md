@@ -733,8 +733,35 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
 - **Relations:** a relation method with a generic `@return` (`HasMany<Post, $this>`) gives
   the model a typed property: the related model, or a collection of it.
 - **Relation chains:** calls on a relation reach the related model's builder.
-- **Facades:** a facade resolves to the class its accessor is bound to in a
-  service provider (`bind`, `singleton`, `scoped`, `instance`).
+- **Container bindings:** one binding table is built from every way the
+  application binds: `bind`, `singleton`, `scoped`, `instance` and their `*If`
+  forms (called on the container or the `App` facade, never on other objects
+  such as `Route::bind`), a closure bound by its return type, a provider's
+  `$bindings` and `$singletons`, `withBindings`/`withSingletons`/
+  `withScopedSingletons` in `bootstrap/app.php`, `#[Bind]`/`#[BindWhen]` on a
+  class, `alias()`, `tag()`, `extend()` and the aliases Laravel registers in
+  `Application::registerCoreContainerAliases` (`'cache'` is a `CacheManager`).
+  A closure binds the union of what it returns, or its declared return type.
+  Closures the container calls get their untyped parameters typed: a binding's
+  concrete closure receives the container, an `extend()` closure the service it
+  extends, and `resolving()`/`afterResolving()` callbacks the resolved object.
+- **Container resolution:** `app('key')`, `resolve()`, `make()`, `makeWith()`,
+  `get()`, `App::make()`, `$app['key']` and `$app->key` return what the key is
+  bound to, and `tagged()` what its tagged bindings resolve to. A class name
+  narrows to its concrete only when it is bound once and unconditionally (not
+  in a branch, closure or loop, not by a `*If` form, not by an
+  environment-specific `#[Bind]`); otherwise it keeps the class. A key whose
+  binding cannot be typed stays untyped and matches by name.
+- **Injected parameters:** `when(A::class)->needs(B::class)->give(…)`,
+  `when([A::class, B::class])`, a builder kept in a local variable, and
+  `giveTagged()` type the parameter of A's constructor, including readonly
+  promoted properties A inherits. `#[Give]`, `#[Tag]` and any other contextual
+  attribute (`#[DB]`, an application's own) type it by what the attribute
+  resolves to, when that is narrower than the declared type. `giveConfig`,
+  `#[Config]` and other runtime values keep the declared type.
+- **Facades:** a facade resolves to what its accessor is bound to, forwarding
+  to each class when that is a union, and a real-time facade `Facades\App\X`
+  to `App\X`.
 - **Aliases:** the root aliases in `config/app.php` (`Artisan`, `DB`, …)
   resolve to their classes.
 
