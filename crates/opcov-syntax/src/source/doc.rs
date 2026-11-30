@@ -80,6 +80,15 @@ pub(super) fn tagged<'d>(doc: &'d [u8], tag: &[u8]) -> Vec<Typed<'d>> {
     return prefixed;
 }
 
+pub(super) fn non_empty(kind: &[u8]) -> bool {
+    let name = kind
+        .iter()
+        .position(|&byte| return byte == b'<')
+        .map_or(kind, |at| return kind.split_at(at).0);
+    return name.eq_ignore_ascii_case(b"non-empty-list")
+        || name.eq_ignore_ascii_case(b"non-empty-array");
+}
+
 pub(super) fn class_type(kind: &[u8]) -> Option<&[u8]> {
     let name = kind.strip_prefix(b"\\").unwrap_or(kind);
     let first = name.first()?;

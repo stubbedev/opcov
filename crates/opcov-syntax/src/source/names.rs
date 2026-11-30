@@ -85,21 +85,41 @@ pub(super) const fn identifier_bytes<'a>(identifier: &Identifier<'a>) -> &'a [u8
     };
 }
 
+fn joined(prefix: Option<&Identifier<'_>>, item: &UseItem<'_>) -> (Box<[u8]>, Box<[u8]>) {
+    let name = unrooted(identifier_bytes(&item.name));
+    let target: Box<[u8]> = match prefix {
+        Some(prefix) => [unrooted(identifier_bytes(prefix)), &[SEPARATOR], name]
+            .concat()
+            .into_boxed_slice(),
+        None => name.into(),
+    };
+    let alias = item
+        .alias
+        .as_ref()
+        .map_or_else(|| return last_segment(&target), |alias| return alias.identifier.value)
+        .to_ascii_lowercase()
+        .into_boxed_slice();
+    return (alias, target);
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Names {
     namespace: Option<Vec<u8>>,
     classes: BTreeMap<Box<[u8]>, Box<[u8]>>,
+    functions: BTreeMap<Box<[u8]>, Box<[u8]>>,
 }
 
 impl Names {
     pub(super) fn enter(&mut self, namespace: Option<&Identifier<'_>>) {
         self.namespace = namespace.map(|name| return unrooted(identifier_bytes(name)).to_vec());
         self.classes.clear();
+        self.functions.clear();
     }
 
     pub(super) fn leave(&mut self) {
         self.namespace = None;
         self.classes.clear();
+        self.functions.clear();
     }
 
     pub(super) fn qualify(&self, name: &[u8]) -> Vec<u8> {
@@ -110,19 +130,26 @@ impl Names {
     }
 
     pub(super) fn import_class(&mut self, prefix: Option<&Identifier<'_>>, item: &UseItem<'_>) {
-        let name = unrooted(identifier_bytes(&item.name));
-        let target: Box<[u8]> = match prefix {
-            Some(prefix) => [unrooted(identifier_bytes(prefix)), &[SEPARATOR], name]
-                .concat()
-                .into_boxed_slice(),
-            None => name.into(),
+        let (alias, target) = joined(prefix, item);
+        self.classes.insert(alias, target);
+    }
+
+    pub(super) fn import_function(&mut self, prefix: Option<&Identifier<'_>>, item: &UseItem<'_>) {
+        let (alias, target) = joined(prefix, item);
+        self.functions.insert(alias, target);
+    }
+
+    pub(super) fn function(&self, identifier: &Identifier<'_>) -> Box<[u8]> {
+        let name = identifier_bytes(identifier);
+        let resolved = match identifier {
+            Identifier::FullyQualified(_) => unrooted(name).to_vec(),
+            Identifier::Qualified(_) => self.written_class(name).key.into_vec(),
+            Identifier::Local(_) => self
+                .functions
+                .get(name.to_ascii_lowercase().as_slice())
+                .map_or_else(|| return self.qualify(name), |target| return target.to_vec()),
         };
-        let alias = item
-            .alias
-            .as_ref()
-            .map_or_else(|| return last_segment(&target), |alias| return alias.identifier.value);
-        self.classes
-            .insert(alias.to_ascii_lowercase().into_boxed_slice(), target);
+        return resolved.to_ascii_lowercase().into_boxed_slice();
     }
 
     pub(super) fn class(&self, identifier: &Identifier<'_>) -> ClassName {

@@ -6,8 +6,8 @@ mod syntax {
     use opcov_core::cfg::{Analysis, FilePath, FunctionKey, Line, OpIndex, Plan};
     use opcov_core::kind::{EdgeKind, LoopKind};
     use opcov_syntax::{
-        BranchKind, Construct, ConstructKind, FunctionSource, Location, LookupError, OutcomeRef,
-        SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
+        BranchKind, Construct, ConstructKind, FunctionSource, Location, LookupError,
+        MarkerProblem, OutcomeRef, SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
     };
 
     const FIXTURES: [&str; 5] = ["branches", "arms", "loops", "functions", "columns"];
@@ -479,6 +479,169 @@ final class Label
         assert!(arms[0].covers(&declared[0]), "Suit is covered");
         assert!(!arms[1].covers(&declared[1]), "Grown gained Clubs");
         assert!(!arms[0].covers(&declared[1]), "another enum is never covered");
+    }
+
+    fn loop_reasons(file: &SourceFile, key: &str) -> Vec<Option<serde_json::Value>> {
+        return function(file, key)
+            .constructs()
+            .iter()
+            .filter(|construct| return matches!(construct.kind(), ConstructKind::Loop(_)))
+            .map(|construct| {
+                return construct
+                    .non_empty()
+                    .map(|reason| return serde_json::to_value(reason).unwrap());
+            })
+            .collect();
+    }
+
+    #[test]
+    fn documented_non_empty_iterables_mark_their_foreach() {
+        let source = br"<?php
+namespace App;
+
+use function App\Support\pairs;
+
+final class Builder
+{
+    /** @return non-empty-list<array{string, string}> */
+    private function sheetsFor(File $file): array
+    {
+        return [['a', 'b']];
+    }
+
+    /** @return list<string> */
+    private function maybe(): array
+    {
+        return [];
+    }
+
+    /** @param non-empty-list<File> $files */
+    public function build(array $files, array $others): array
+    {
+        $out = [];
+        foreach ($files as $file) {
+            foreach ($this->sheetsFor($file) as [$sheet, $title]) {
+                $out[] = $sheet;
+            }
+        }
+        foreach (self::listed() as $item) {
+        }
+        foreach ($this->maybe() as $item) {
+        }
+        foreach ($others as $other) {
+        }
+        /** @var non-empty-array<string, int> $counts */
+        $counts = $this->counts();
+        foreach ($counts as $count) {
+        }
+        foreach (helper() as $value) {
+        }
+        return $out;
+    }
+
+    /** @phpstan-return non-empty-list<int> */
+    public static function listed(): array
+    {
+        return [1];
+    }
+
+    /** @param non-empty-list<int> $items */
+    public function rewritten(array $items): void
+    {
+        $items = [];
+        foreach ($items as $item) {
+        }
+    }
+
+    /** @param non-empty-string $text */
+    public function text(string $text): void
+    {
+        foreach ($text as $char) {
+        }
+    }
+}
+
+/** @return non-empty-list<int> */
+function helper(): array
+{
+    return [1];
+}
+";
+        let file = SourceFile::parse("builder.php".parse().unwrap(), source).unwrap();
+        let variable = |name: &str, declared: &str| {
+            return Some(serde_json::json!({"by": "variable", "name": name, "declared": declared}));
+        };
+        let returns = |callee: &str, declared: &str| {
+            return Some(serde_json::json!({"by": "returns", "callee": callee, "declared": declared}));
+        };
+        assert_eq!(
+            loop_reasons(&file, "App\\Builder::build"),
+            vec![
+                variable("files", "non-empty-list<File>"),
+                returns(
+                    "App\\Builder::sheetsFor",
+                    "non-empty-list<array{string, string}>"
+                ),
+                returns("App\\Builder::listed", "non-empty-list<int>"),
+                None,
+                None,
+                variable("counts", "non-empty-array<string, int>"),
+                returns("App\\helper", "non-empty-list<int>"),
+            ],
+            "documented parameters, annotated variables and same-file returns"
+        );
+        assert_eq!(
+            loop_reasons(&file, "App\\Builder::rewritten"),
+            vec![None],
+            "a reassigned parameter loses its documented type"
+        );
+        assert_eq!(
+            loop_reasons(&file, "App\\Builder::text"),
+            vec![None],
+            "foreach over a string runs zero times"
+        );
+    }
+
+    #[test]
+    fn opcov_markers_mark_the_loop_starting_on_their_line() {
+        let source = b"<?php
+function f(array $rows, array $other): void
+{
+    foreach ($rows as $row) { // opcov: non-empty rows come from a fixed table
+    }
+    // opcov: non-empty nothing here
+    foreach ($other as $o) { // opcov: non-empty
+    }
+    foreach ($other as $o) {} foreach ($rows as $r) {} // opcov: non-empty two loops
+    $x = 1; # opcov: nonempty typo
+}
+";
+        let file = SourceFile::parse("markers.php".parse().unwrap(), source).unwrap();
+        assert_eq!(
+            loop_reasons(&file, "f"),
+            vec![
+                Some(serde_json::json!({"by": "marker", "reason": "rows come from a fixed table"})),
+                None,
+                None,
+                None,
+            ],
+            "only the marker with a reason on a single loop's line counts"
+        );
+        let stray: Vec<(u32, MarkerProblem)> = file
+            .stray_markers()
+            .iter()
+            .map(|marker| return (marker.line.get(), marker.problem.clone()))
+            .collect();
+        assert_eq!(
+            stray,
+            vec![
+                (6, MarkerProblem::NoLoop),
+                (7, MarkerProblem::NoReason),
+                (9, MarkerProblem::SeveralLoops(2)),
+                (10, MarkerProblem::UnknownDirective(String::from("nonempty typo"))),
+            ],
+            "every marker that acknowledges no loop is reported"
+        );
     }
 
     #[test]

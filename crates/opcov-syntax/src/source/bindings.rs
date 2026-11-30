@@ -4,6 +4,7 @@ use super::position::ByteSpan;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Declared {
     Class(ClassName),
+    NonEmpty(String),
 }
 
 #[derive(Debug)]

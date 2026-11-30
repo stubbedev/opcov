@@ -15,6 +15,7 @@ mod bindings;
 mod collect;
 mod construct;
 mod doc;
+mod marker;
 mod matching;
 mod names;
 mod outline;
@@ -22,8 +23,10 @@ mod position;
 
 use construct::find;
 pub use construct::{
-    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, Unmatched,
+    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, NonEmpty,
+    Unmatched,
 };
+pub use marker::{MarkerProblem, StrayMarker};
 pub use matching::{MatchedOutcome, Matching, OutcomeRef, outcome_refs};
 pub use names::ClassName;
 pub use outline::{Divergence, Outline};
@@ -32,6 +35,7 @@ pub use position::{Column, Position, Span};
 use collect::{
     Placement, RawClass, RawClosure, RawConstruct, RawDeclaration, RawFunction, RawKey, collect,
 };
+use marker::RawMarker;
 use matching::Site;
 use outline::{Body, OutlineError, outline};
 use position::{ByteSpan, LineIndex, LineRange, OffsetOutOfRange, next_token};
@@ -180,6 +184,7 @@ pub struct SourceFile {
     path: FilePath,
     functions: Vec<FunctionSource>,
     enums: Vec<EnumCases>,
+    stray_markers: Vec<StrayMarker>,
 }
 
 struct Builder<'s> {
@@ -418,6 +423,43 @@ impl Builder<'_> {
         });
     }
 
+    fn attach_markers(
+        &self,
+        functions: &mut [FunctionSource],
+        markers: Vec<RawMarker>,
+    ) -> Result<Vec<StrayMarker>, SyntaxError> {
+        let mut stray = Vec::new();
+        for marker in markers {
+            let line = self.line(marker.offset)?;
+            let reason = match marker.parsed {
+                Ok(reason) => reason,
+                Err(problem) => {
+                    stray.push(StrayMarker { line, problem });
+                    continue;
+                }
+            };
+            let mut loops: Vec<&mut Construct> = functions
+                .iter_mut()
+                .flat_map(|function| return function.constructs.iter_mut())
+                .filter(|construct| {
+                    return construct.is_loop() && construct.span().start().line() == line;
+                })
+                .collect();
+            match loops.as_mut_slice() {
+                [only] => only.mark_non_empty(reason),
+                [] => stray.push(StrayMarker {
+                    line,
+                    problem: MarkerProblem::NoLoop,
+                }),
+                several => stray.push(StrayMarker {
+                    line,
+                    problem: MarkerProblem::SeveralLoops(several.len()),
+                }),
+            }
+        }
+        return Ok(stray);
+    }
+
     fn outline(&self, functions: &[FunctionSource]) -> Result<Outline, SyntaxError> {
         let bodies = functions.iter().map(|function| {
             return Body {
@@ -523,13 +565,15 @@ impl SourceFile {
             }));
         }
         let collected = collect(program, length);
-        let functions = builder.build(collected.functions, &collected.anonymous_classes)?;
+        let mut functions = builder.build(collected.functions, &collected.anonymous_classes)?;
+        let stray_markers = builder.attach_markers(&mut functions, collected.markers)?;
         let extra = extra(&builder, &functions)?;
         return Ok((
             Self {
                 path,
                 functions,
                 enums: collected.enums,
+                stray_markers,
             },
             extra,
         ));
@@ -548,6 +592,11 @@ impl SourceFile {
     #[must_use]
     pub fn enums(&self) -> &[EnumCases] {
         return &self.enums;
+    }
+
+    #[must_use]
+    pub fn stray_markers(&self) -> &[StrayMarker] {
+        return &self.stray_markers;
     }
 
     pub fn function(&self, key: &FunctionKey) -> Result<&FunctionSource, LookupError> {

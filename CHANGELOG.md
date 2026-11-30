@@ -11,6 +11,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Added
+
+- `opcov gate` accepts `// opcov: non-empty <reason>` on the line a loop
+  starts, and infers a non-empty `foreach` from a same-file `@param`, `@var`
+  or `@return` of `non-empty-list` or `non-empty-array`; such loops are listed
+  as unable to run zero times instead of failing the gate. A marker without a
+  reason, with an unknown directive, or on a line where no single loop starts
+  is a finding, so a marker cannot outlive its loop.
+
 ### Fixed
 
 - A repeated read of a property through a typed variable binds to the

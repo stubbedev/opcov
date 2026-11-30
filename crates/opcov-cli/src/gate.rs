@@ -6,17 +6,20 @@ use std::io::{self, Write};
 use std::mem;
 use std::path::{Path, PathBuf};
 
-use opcov_core::cfg::{Line, LoopShape};
+use opcov_core::cfg::{Line, LoopShape, OpIndex};
 use opcov_core::filter::{
     CaseSensitivity, CompiledFile, Decision, PatternMatch, Selection, SkipReason,
     UnresolvedSelection,
 };
 use opcov_core::kind::EdgeKind;
 use opcov_core::report::{
-    FileCoverage, Function, Header, HitSet, Identified, LoopId, Outcome, OutcomeId, Settings,
-    SourcePath, Span as ReportSpan, TestTable,
+    FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId,
+    Settings, SourcePath, Span as ReportSpan, TestTable,
 };
-use opcov_syntax::{ClassName, Construct, EnumCases, FunctionSource, Matching, OutcomeRef, Span};
+use opcov_syntax::{
+    ClassName, Construct, EnumCases, FunctionSource, Matching, NonEmpty, OutcomeRef, Span,
+    StrayMarker,
+};
 use serde::{Serialize, Serializer};
 
 use crate::changes::{Change, ChangeSet, FileChange, resolve};
@@ -69,6 +72,13 @@ pub(crate) struct LoopFinding {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct NonEmptyLoop {
+    #[serde(flatten)]
+    looped: LoopFinding,
+    because: NonEmpty,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct LineTests<'r> {
     line: Line,
     tests: Vec<&'r str>,
@@ -83,7 +93,9 @@ pub(crate) struct FunctionResult<'r> {
     unseen_outcomes: Vec<OutcomeFinding>,
     exhaustive_matches: Vec<ExhaustiveMatch>,
     loops_never_zero: Vec<LoopFinding>,
+    loops_non_empty: Vec<NonEmptyLoop>,
     loops_never_twice: Vec<LoopFinding>,
+    stray_markers: Vec<StrayMarker>,
     lines: Vec<LineTests<'r>>,
 }
 
@@ -94,7 +106,8 @@ impl FunctionResult<'_> {
             .len()
             .saturating_add(self.unseen_outcomes.len())
             .saturating_add(self.loops_never_zero.len())
-            .saturating_add(self.loops_never_twice.len());
+            .saturating_add(self.loops_never_twice.len())
+            .saturating_add(self.stray_markers.len());
     }
 }
 
@@ -398,10 +411,106 @@ fn enum_arms(
         .cloned();
 }
 
+fn non_empty(
+    function_source: &FunctionSource,
+    matching: &Matching,
+    site: OpIndex,
+) -> Option<NonEmpty> {
+    let location = matching.location(site, EdgeKind::LoopBack)?.ok()?;
+    return function_source
+        .construct(&location)
+        .and_then(Construct::non_empty)
+        .cloned();
+}
+
+#[derive(Debug, Default)]
+struct Measured {
+    unseen_outcomes: Vec<OutcomeFinding>,
+    candidates: Vec<EnumCandidate>,
+    loops_never_zero: Vec<LoopFinding>,
+    loops_non_empty: Vec<NonEmptyLoop>,
+    loops_never_twice: Vec<LoopFinding>,
+}
+
+fn never_zero(looped: &Loop) -> bool {
+    return looped.zero().is_some_and(HitSet::is_empty);
+}
+
+fn measure(
+    function_source: &FunctionSource,
+    function: &Function,
+    within: impl Fn(Line) -> bool,
+) -> Measured {
+    let mut measured = Measured::default();
+    let unseen: Vec<&Outcome> = function
+        .outcomes
+        .as_slice()
+        .iter()
+        .filter(|outcome| {
+            return outcome.hits().is_empty()
+                && outcome.kind().get().counts_toward_verdict()
+                && within(outcome.line());
+        })
+        .collect();
+    let loops: Vec<&Loop> = function
+        .loops
+        .as_slice()
+        .iter()
+        .filter(|looped| return within(looped.line()))
+        .collect();
+    let needs_matching = unseen
+        .iter()
+        .any(|outcome| return outcome.kind().get() == EdgeKind::MatchNoArm)
+        || loops.iter().any(|looped| return never_zero(looped));
+    let matching = needs_matching.then(|| {
+        let probes: Vec<OutcomeRef> = source::outcome_refs(function)
+            .into_iter()
+            .map(|(_, probe)| return probe)
+            .collect();
+        return function_source.match_outcomes(&probes);
+    });
+    for outcome in unseen {
+        let finding = OutcomeFinding::of(outcome);
+        match matching
+            .as_ref()
+            .and_then(|matching| return enum_arms(function_source, matching, outcome))
+        {
+            Some(arms) => measured.candidates.push(EnumCandidate { finding, arms }),
+            None => measured.unseen_outcomes.push(finding),
+        }
+    }
+    for looped in loops {
+        let finding = || {
+            return LoopFinding {
+                id: looped.id(),
+                kind: looped.kind().get(),
+                line: looped.line(),
+            };
+        };
+        if never_zero(looped) {
+            match matching
+                .as_ref()
+                .and_then(|matching| return non_empty(function_source, matching, looped.site()))
+            {
+                Some(because) => measured.loops_non_empty.push(NonEmptyLoop {
+                    looped: finding(),
+                    because,
+                }),
+                None => measured.loops_never_zero.push(finding()),
+            }
+        }
+        if looped.second().is_empty() {
+            measured.loops_never_twice.push(finding());
+        }
+    }
+    return measured;
+}
+
 fn evaluate_function<'r>(
     tests: &'r TestTable,
     file: &FileCoverage,
     functions: &[FunctionSource],
+    stray_markers: &[StrayMarker],
     index: usize,
     measured: Option<&Function>,
 ) -> Option<Evaluated<'r>> {
@@ -422,62 +531,15 @@ fn evaluate_function<'r>(
             tests: test_names(tests, hits),
         });
     }
-    let mut unseen_outcomes = Vec::new();
-    let mut candidates = Vec::new();
-    let mut loops_never_zero = Vec::new();
-    let mut loops_never_twice = Vec::new();
-    if let Some(function) = measured {
-        let unseen: Vec<&Outcome> = function
-            .outcomes
-            .as_slice()
-            .iter()
-            .filter(|outcome| {
-                return outcome.hits().is_empty()
-                    && outcome.kind().get().counts_toward_verdict()
-                    && within(outcome.line());
-            })
-            .collect();
-        let matching = unseen
-            .iter()
-            .any(|outcome| return outcome.kind().get() == EdgeKind::MatchNoArm)
-            .then(|| {
-                let probes: Vec<OutcomeRef> = source::outcome_refs(function)
-                    .into_iter()
-                    .map(|(_, probe)| return probe)
-                    .collect();
-                return function_source.match_outcomes(&probes);
-            });
-        for outcome in unseen {
-            let finding = OutcomeFinding::of(outcome);
-            match matching
-                .as_ref()
-                .and_then(|matching| return enum_arms(function_source, matching, outcome))
-            {
-                Some(arms) => candidates.push(EnumCandidate { finding, arms }),
-                None => unseen_outcomes.push(finding),
-            }
-        }
-        for looped in function
-            .loops
-            .as_slice()
-            .iter()
-            .filter(|looped| return within(looped.line()))
-        {
-            let finding = || {
-                return LoopFinding {
-                    id: looped.id(),
-                    kind: looped.kind().get(),
-                    line: looped.line(),
-                };
-            };
-            if looped.zero().is_some_and(HitSet::is_empty) {
-                loops_never_zero.push(finding());
-            }
-            if looped.second().is_empty() {
-                loops_never_twice.push(finding());
-            }
-        }
-    }
+    let Measured {
+        unseen_outcomes,
+        candidates,
+        loops_never_zero,
+        loops_non_empty,
+        loops_never_twice,
+    } = measured.map_or_else(Measured::default, |function| {
+        return measure(function_source, function, within);
+    });
     return Some(Evaluated {
         result: FunctionResult {
             key: function_source.key().to_string(),
@@ -487,7 +549,13 @@ fn evaluate_function<'r>(
             unseen_outcomes,
             exhaustive_matches: Vec::new(),
             loops_never_zero,
+            loops_non_empty,
             loops_never_twice,
+            stray_markers: stray_markers
+                .iter()
+                .filter(|marker| return owner_of_line(functions, marker.line) == Some(index))
+                .cloned()
+                .collect(),
             lines,
         },
         candidates,
@@ -512,7 +580,14 @@ fn evaluate_file<'r>(
             let found = functions
                 .get(index)
                 .and_then(|function| return file.functions.get(function.key()));
-            return evaluate_function(&header.tests, file, functions, index, found);
+            return evaluate_function(
+                &header.tests,
+                file,
+                functions,
+                source.stray_markers(),
+                index,
+                found,
+            );
         })
         .collect();
     return Ok(EvaluatedFile {
@@ -766,11 +841,25 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
             looped.id, looped.kind, looped.line
         )?;
     }
+    for known in &function.loops_non_empty {
+        writeln!(
+            out,
+            "    loop {} ({:?}, line {}) cannot run zero times: {}",
+            known.looped.id, known.looped.kind, known.looped.line, known.because
+        )?;
+    }
     for looped in &function.loops_never_twice {
         writeln!(
             out,
             "    loop {} ({:?}, line {}) never ran two or more times",
             looped.id, looped.kind, looped.line
+        )?;
+    }
+    for marker in &function.stray_markers {
+        writeln!(
+            out,
+            "    opcov marker on line {}: {}",
+            marker.line, marker.problem
         )?;
     }
     for line in function

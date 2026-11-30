@@ -135,6 +135,43 @@ the enum is declared in none of them, from the report's files named after the
 enum (`Suit.php` for `App\Suit`). An enum declared in no such file, or declared
 more than once, is not resolved, and the outcome counts.
 
+### Loops that cannot run zero times
+
+A loop no test ran zero times is a finding, but some loops cannot run zero
+times: a `foreach` over a list that always has an element. The gate lists such
+a loop under "cannot run zero times" (`loops_non_empty` in `--format json`,
+with the reason in `because`) instead of counting it, when
+
+- the loop's line carries a marker, a `//` or `#` comment
+  `opcov: non-empty <reason>`; the reason is required and shown with the loop.
+  The marker names the loop that starts on its line (the line of `foreach`,
+  `for`, `while` or `do`);
+- or the `foreach` iterates an expression documented as `non-empty-list` or
+  `non-empty-array` (with or without type arguments, also through the
+  `@phpstan-` and `@psalm-` tags):
+  - a parameter whose `@param` says so, under the same conditions as an enum
+    parameter in [Matches over every case of an enum](#matches-over-every-case-of-an-enum)
+    (never assigned, unset, captured by reference or passed as a call argument
+    in the function);
+  - a variable whose `@var` says so, on the statement that assigns it, with no
+    other assignment to it;
+  - a call to a function, or through `$this->`, `self::`, `static::` or the
+    class name to a method, declared in the same file with such an `@return`.
+
+`non-empty-string` does not count: `foreach` over a string runs zero times.
+Anything else, including a call to a method of another file, still needs a
+test that runs the loop with no element.
+
+```php
+foreach ($this->sheetsFor($file) as [$sheet, $title]) { // opcov: non-empty every file has a cover sheet
+```
+
+A marker that acknowledges no loop fails the gate when the function around it
+changes, as a finding listed under the function: a marker with no reason, an
+unknown `opcov:` directive, a marker on a line where no loop starts (the loop
+was removed or moved) and a marker on a line where several loops start
+(`stray_markers` in `--format json`).
+
 ### Running only the tests the change can reach
 
 The gate looks only at the changed functions, so only the tests that reach

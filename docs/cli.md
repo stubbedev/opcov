@@ -314,23 +314,30 @@ Text output:
 app/Foo.php
   App\Foo::bar (lines 7-17)
     unseen outcome o6 LoopSkip at line 13
+    outcome o9 MatchNoArm at line 21 cannot be taken: the arms name every case of enum App\Suit
     loop l1 (Foreach, line 13) never ran zero times
+    loop l2 (Foreach, line 18) cannot run zero times: marked non-empty: rows come from a fixed table
     loop l1 (Foreach, line 13) never ran two or more times
+    opcov marker on line 25: no loop starts on this line
     line 9: T\A::one, T\B::two
 app/New.php
   never loaded by any test: changed lines 3-5; lines removed before 9
 not in the report: README.md (not a .php file)
-gate: 4 finding(s) in 1 changed function(s) and 1 changed file(s) no test loaded
+gate: 5 finding(s) in 1 changed function(s) and 1 changed file(s) no test loaded
 ```
 
 JSON output (one line):
 
 ```json
-{"verdict":"findings","findings":4,"files":[{"path":"app/Foo.php","functions":[{
-  "key":"App\\Foo::bar","span":[7,5,17,6],"in_report":true,"uncovered_lines":[],
+{"verdict":"findings","findings":5,"files":[{"path":"app/Foo.php","functions":[{
+  "key":"App\\Foo::bar","span":[7,5,27,6],"in_report":true,"uncovered_lines":[],
   "unseen_outcomes":[{"id":"o6","kind":"LoopSkip","line":13,"span":null}],
+  "exhaustive_matches":[{"id":"o9","kind":"MatchNoArm","line":21,"span":null,"enum":"App\\Suit"}],
   "loops_never_zero":[{"id":"l1","kind":"Foreach","line":13}],
+  "loops_non_empty":[{"id":"l2","kind":"Foreach","line":18,
+    "because":{"by":"marker","reason":"rows come from a fixed table"}}],
   "loops_never_twice":[{"id":"l1","kind":"Foreach","line":13}],
+  "stray_markers":[{"line":25,"problem":"no loop starts on this line"}],
   "lines":[{"line":9,"tests":["T\\A::one","T\\B::two"]}]}]}],
   "unloaded":[{"path":"app/New.php","changed":{"parts":{"lines":[3,4,5],"removed_before":[9]}}}],
   "unmeasured":[{"path":"README.md","reason":"not a .php file"}]}
@@ -338,7 +345,11 @@ JSON output (one line):
 
 `verdict` is `pass` or `findings`; `kind` uses the report's outcome and loop
 kind spelling. `findings` counts every function finding plus one per
-`unloaded` file. An `unloaded` file's `changed` is `"whole_file"` or `parts`:
+`unloaded` file. `exhaustive_matches` (a `match` whose arms name every case
+of its subject's enum) and `loops_non_empty` (a loop marked or documented as
+never empty, with `because` saying how: `marker`, `variable` or `returns`)
+are listed but are not findings; every `stray_markers` entry is one.
+[gate.md](gate.md) says when each applies. An `unloaded` file's `changed` is `"whole_file"` or `parts`:
 its changed lines, and the lines that runs of removed lines stood before.
 
 ### Diff input

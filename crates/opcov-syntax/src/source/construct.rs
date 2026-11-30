@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fmt;
 
 use opcov_core::kind::{EdgeKind, LoopKind};
 use serde::ser::SerializeStruct;
@@ -6,6 +7,28 @@ use serde::{Serialize, Serializer};
 
 use super::names::ClassName;
 use super::position::Span;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum NonEmpty {
+    Marker { reason: String },
+    Variable { name: String, declared: String },
+    Returns { callee: String, declared: String },
+}
+
+impl fmt::Display for NonEmpty {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Marker { reason } => write!(formatter, "marked non-empty: {reason}"),
+            Self::Variable { name, declared } => {
+                write!(formatter, "${name} is documented as {declared}")
+            }
+            Self::Returns { callee, declared } => {
+                write!(formatter, "{callee}() is documented to return {declared}")
+            }
+        };
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnumCases {
@@ -152,7 +175,10 @@ pub(super) struct Clause<S> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Shape<S> {
     Branch(BranchKind),
-    Loop(LoopKind),
+    Loop {
+        kind: LoopKind,
+        non_empty: Option<NonEmpty>,
+    },
     Match {
         arms: Vec<S>,
         default: Option<usize>,
@@ -174,7 +200,7 @@ impl<S> Shape<S> {
     pub(super) const fn kind(&self) -> ConstructKind {
         return match self {
             Self::Branch(branch) => ConstructKind::Branch(*branch),
-            Self::Loop(kind) => ConstructKind::Loop(*kind),
+            Self::Loop { kind, .. } => ConstructKind::Loop(*kind),
             Self::Match { .. } => ConstructKind::Match,
             Self::Switch { .. } => ConstructKind::Switch,
             Self::Catch { .. } => ConstructKind::Catch,
@@ -185,7 +211,7 @@ impl<S> Shape<S> {
     pub(super) fn try_map<T, E>(self, mut f: impl FnMut(S) -> Result<T, E>) -> Result<Shape<T>, E> {
         return Ok(match self {
             Self::Branch(branch) => Shape::Branch(branch),
-            Self::Loop(kind) => Shape::Loop(kind),
+            Self::Loop { kind, non_empty } => Shape::Loop { kind, non_empty },
             Self::Match {
                 arms,
                 default,
@@ -246,8 +272,8 @@ pub enum Unmatched {
     ArmOutOfRange { arm: u32, arms: usize },
 }
 
-impl std::fmt::Display for Unmatched {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Unmatched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         return match self {
             Self::NotFromSource => {
                 f.write_str("the outcome is engine-internal and has no source construct")
@@ -365,6 +391,24 @@ impl Construct {
         };
     }
 
+    #[must_use]
+    pub const fn non_empty(&self) -> Option<&NonEmpty> {
+        return match &self.shape {
+            Shape::Loop { non_empty, .. } => non_empty.as_ref(),
+            _ => None,
+        };
+    }
+
+    pub(super) const fn is_loop(&self) -> bool {
+        return matches!(self.shape, Shape::Loop { .. });
+    }
+
+    pub(super) fn mark_non_empty(&mut self, reason: String) {
+        if let Shape::Loop { non_empty, .. } = &mut self.shape {
+            *non_empty = Some(NonEmpty::Marker { reason });
+        }
+    }
+
     const fn plain(&self, outcome: EdgeKind) -> ConstructOutcome {
         return ConstructOutcome {
             kind: outcome,
@@ -390,7 +434,7 @@ impl Construct {
                 .outcomes()
                 .map(|kind| return self.plain(kind))
                 .to_vec(),
-            Shape::Loop(kind) => loop_outcomes(*kind)
+            Shape::Loop { kind, .. } => loop_outcomes(*kind)
                 .iter()
                 .map(|&outcome| return self.plain(outcome))
                 .collect(),
@@ -498,7 +542,7 @@ impl Construct {
             (Shape::Branch(branch), Detail::Whole, _) if branch.outcomes().contains(&kind) => {
                 Ok(self.locate(self.span))
             }
-            (Shape::Loop(loop_kind), Detail::Whole, _)
+            (Shape::Loop { kind: loop_kind, .. }, Detail::Whole, _)
                 if loop_outcomes(*loop_kind).contains(&kind) =>
             {
                 Ok(self.locate(self.span))
@@ -529,13 +573,19 @@ impl Construct {
 impl Serialize for Construct {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let covers = self.covers();
-        let fields = if covers.is_some() { 4 } else { 3 };
+        let non_empty = self.non_empty();
+        let fields = 3_usize
+            .saturating_add(usize::from(covers.is_some()))
+            .saturating_add(usize::from(non_empty.is_some()));
         let mut state = serializer.serialize_struct("Construct", fields)?;
         state.serialize_field("kind", &self.kind())?;
         state.serialize_field("span", &self.span)?;
         state.serialize_field("outcomes", &self.outcomes())?;
         if let Some(covers) = covers {
             state.serialize_field("covers", covers)?;
+        }
+        if let Some(non_empty) = non_empty {
+            state.serialize_field("non_empty", non_empty)?;
         }
         return state.end();
     }

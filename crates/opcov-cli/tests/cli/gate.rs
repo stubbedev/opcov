@@ -627,3 +627,81 @@ fn an_enum_that_gains_a_case_makes_the_no_arm_outcome_count_again() {
         "Clubs reaches no arm"
     );
 }
+
+const BUILDER: &str = "<?php
+
+namespace App;
+
+final class Builder
+{
+    /** @return non-empty-list<string> */
+    private function sheetsFor(string $file): array
+    {
+        return [$file];
+    }
+
+    public function build(array $files, array $rows): array
+    {
+        $out = [];
+        foreach ($this->sheetsFor('x') as $sheet) {
+            $out[] = $sheet;
+        }
+        foreach ($rows as $row) { // opcov: non-empty rows come from a fixed table
+            $out[] = $row;
+        }
+        foreach ($files as $file) {
+            $out[] = $file;
+        }
+        // opcov: non-empty the loop that stood here is gone
+        return $out;
+    }
+}
+";
+
+#[test]
+fn loops_known_to_be_non_empty_are_listed_and_stray_markers_fail_the_gate() {
+    let (directory, report) = sources_project(
+        "gate_non_empty",
+        &[(
+            "app/Builder.php",
+            BUILDER,
+            r#""App\\Builder::build":{"span":null,"outcomes":[{"id":"o1","site":4,"kind":"LoopBack","line":16,"span":null,"hits":[0]},{"id":"o2","site":4,"kind":"LoopExit","line":16,"span":null,"hits":[0]},{"id":"o3","site":9,"kind":"LoopBack","line":19,"span":null,"hits":[0]},{"id":"o4","site":9,"kind":"LoopExit","line":19,"span":null,"hits":[0]},{"id":"o5","site":14,"kind":"LoopBack","line":22,"span":null,"hits":[0]},{"id":"o6","site":14,"kind":"LoopExit","line":22,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":4,"kind":"Foreach","line":16,"zero":[],"second":[0]},{"id":"l2","site":9,"kind":"Foreach","line":19,"zero":[],"second":[0]},{"id":"l3","site":14,"kind":"Foreach","line":22,"zero":[],"second":[0]}]}"#,
+        )],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let result = json(&output);
+    let build = function(&result, "App\\Builder::build");
+    assert_eq!(
+        build["loops_non_empty"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "returns", "callee": "App\\Builder::sheetsFor", "declared": "non-empty-list<string>"}},
+            {"id": "l2", "kind": "Foreach", "line": 19, "because": {"by": "marker", "reason": "rows come from a fixed table"}}
+        ]),
+        "the documented return and the marker acknowledge their loops"
+    );
+    assert_eq!(
+        build["loops_never_zero"],
+        serde_json::json!([{"id": "l3", "kind": "Foreach", "line": 22}]),
+        "an undocumented parameter still needs a run with no element"
+    );
+    assert_eq!(
+        build["stray_markers"],
+        serde_json::json!([{"line": 25, "problem": "no loop starts on this line"}]),
+        "a marker whose loop is gone"
+    );
+    assert_eq!(result["findings"], 2, "the stray marker and l3");
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Builder.php:15"]));
+    for line in [
+        "    loop l1 (Foreach, line 16) cannot run zero times: App\\Builder::sheetsFor() is documented to return non-empty-list<string>\n",
+        "    loop l2 (Foreach, line 19) cannot run zero times: marked non-empty: rows come from a fixed table\n",
+        "    loop l3 (Foreach, line 22) never ran zero times\n",
+        "    opcov marker on line 25: no loop starts on this line\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+}
