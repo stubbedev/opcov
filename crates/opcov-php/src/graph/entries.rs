@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::visibility::Visibility;
@@ -12,7 +10,7 @@ use serde::Serialize;
 use crate::hierarchy::Hierarchy;
 use crate::index::Index;
 use crate::matching::Framework;
-use crate::routes::{Route, Routes};
+use crate::routes::{RouteEntry, RouteTable};
 use crate::target::{Kind, Resolution, Target};
 
 #[expect(
@@ -32,7 +30,7 @@ const PEST_TESTS: [&str; 3] = ["test", "it", "describe"];
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum EntryPoint {
-    Route(Route),
+    Route(RouteEntry),
     Command {
         name: String,
     },
@@ -53,60 +51,6 @@ pub(super) enum EntryPoint {
         classes: Vec<String>,
     },
     PestTest,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(super) struct BrokenRoute {
-    pub(super) route: Route,
-    pub(super) action: String,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct RouteTable {
-    by_method: BTreeMap<(String, String), Vec<Route>>,
-    pub(super) broken: Vec<BrokenRoute>,
-}
-
-impl RouteTable {
-    pub(super) fn new(routes: &Routes, head: &Index) -> Self {
-        let mut table = Self::default();
-        for (route, action) in &routes.routes {
-            let declaring = head
-                .metadata
-                .get_declaring_method_class(action.class.as_bytes(), action.method.as_bytes());
-            let Some(declaring) = declaring else {
-                let indexed = head
-                    .metadata
-                    .get_class_like(action.class.as_bytes())
-                    .is_some();
-                if !indexed && !action.in_sources {
-                    continue;
-                }
-                table.broken.push(BrokenRoute {
-                    route: route.clone(),
-                    action: format!("{}@{}", action.class, action.method),
-                });
-                continue;
-            };
-            table
-                .by_method
-                .entry((
-                    declaring.to_string().to_ascii_lowercase(),
-                    action.method.to_ascii_lowercase(),
-                ))
-                .or_default()
-                .push(route.clone());
-        }
-        table.broken.sort();
-        return table;
-    }
-
-    fn routes(&self, class: &str, method: &str) -> &[Route] {
-        return self
-            .by_method
-            .get(&(class.to_ascii_lowercase(), method.to_ascii_lowercase()))
-            .map_or(&[], Vec::as_slice);
-    }
 }
 
 fn original(codebase: &CodebaseMetadata, class: &[u8]) -> Option<String> {
@@ -220,7 +164,7 @@ pub(super) fn of_member(index: &Index, routes: &RouteTable, target: &Target) -> 
     };
     let method = target.member.as_str();
     let mut entries: Vec<EntryPoint> = routes
-        .routes(class, method)
+        .entering(target)
         .iter()
         .cloned()
         .map(EntryPoint::Route)

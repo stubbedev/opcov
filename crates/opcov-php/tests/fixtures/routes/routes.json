@@ -1,0 +1,34 @@
+[
+    {
+        "domain": null,
+        "method": "GET|HEAD",
+        "uri": "feed",
+        "name": null,
+        "action": "App\\Http\\Controllers\\Feed",
+        "middleware": ["App\\Http\\Middleware\\Locale", "App\\Http\\Middleware\\Hollow", "App\\Http\\Middleware\\Missing", "Closure"]
+    },
+    {
+        "domain": null,
+        "method": "GET|HEAD",
+        "uri": "posts/{post}",
+        "name": "posts.show",
+        "action": "App\\Http\\Controllers\\PostController@show",
+        "middleware": ["App\\Http\\Middleware\\Timing", "App\\Http\\Middleware\\Authenticate"]
+    },
+    {
+        "domain": null,
+        "method": "PUT",
+        "uri": "posts/{post}",
+        "name": "posts.update",
+        "action": "App\\Http\\Controllers\\PostController@update",
+        "middleware": ["App\\Http\\Middleware\\Authenticate:sanctum", "Illuminate\\Auth\\Middleware\\Authorize:update,post"]
+    },
+    {
+        "domain": null,
+        "method": "GET|HEAD",
+        "uri": "up",
+        "name": null,
+        "action": "Closure",
+        "middleware": ["App\\Http\\Middleware\\Timing"]
+    }
+]

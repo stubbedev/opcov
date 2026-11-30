@@ -267,7 +267,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Verdict, Failure> {
     if inputs.via == Via::Serve {
         serve::ensure(inputs.root)?;
     }
-    let answer = consumers::find(inputs.root, &query, inputs.via)?.answer;
+    let answer = consumers::find(inputs.root, &query, None, inputs.via)?.answer;
     let ran = match plan(inputs, &patch)? {
         Run::Everything(reason) => Some(run_everything(inputs, &reason)?),
         Run::Selected(filter) => Some(run_selected(inputs, &filter, &patch)?),

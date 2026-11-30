@@ -15,6 +15,8 @@ mod serve_cli {
     const STARTUP: Duration = Duration::from_mins(2);
     const POLL: Duration = Duration::from_millis(50);
     const REQUEST: &str = "method App\\Services\\Report::render";
+    const PROJECT: &str = "project";
+    const ROUTED: &str = "routes";
 
     struct Server(Child);
 
@@ -39,15 +41,16 @@ mod serve_cli {
         }
     }
 
-    fn workspace(name: &str) -> (PathBuf, PathBuf) {
+    fn workspace(name: &str, fixture: &str) -> (PathBuf, PathBuf) {
         let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("serve-{name}"));
         if base.exists() {
             fs::remove_dir_all(&base).unwrap();
         }
         let root = base.join("project");
         let runtime = runtime_directory(name);
-        let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../opcov-php/tests/fixtures/project");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../opcov-php/tests/fixtures")
+            .join(fixture);
         copy(&fixture, &root);
         return (root, runtime);
     }
@@ -109,7 +112,7 @@ mod serve_cli {
 
     #[test]
     fn a_running_server_answers_like_a_search_in_process_and_follows_edits() {
-        let (root, runtime) = workspace("edits");
+        let (root, runtime) = workspace("edits", PROJECT);
         let mut running = start(&runtime, &root, Stdio::null());
         let served = consumers(&runtime, &root, &[]);
         assert_eq!(served["served"], true, "the server answers");
@@ -167,7 +170,7 @@ mod serve_cli {
 
     #[test]
     fn reading_or_touching_files_through_a_linked_root_neither_rebuilds_nor_updates_the_index() {
-        let (project, runtime) = workspace("reads");
+        let (project, runtime) = workspace("reads", PROJECT);
         let root = project.with_file_name("linked");
         std::os::unix::fs::symlink(&project, &root).unwrap();
         let log = project.with_file_name("serve.log");
@@ -207,7 +210,7 @@ mod serve_cli {
 
     #[test]
     fn a_running_server_describes_a_change_like_a_graph_in_process() {
-        let (root, runtime) = workspace("graph");
+        let (root, runtime) = workspace("graph", PROJECT);
         let log = root.parent().unwrap().join("serve.log");
         let mut running = start(
             &runtime,
@@ -266,8 +269,87 @@ mod serve_cli {
     }
 
     #[test]
+    fn a_running_server_lists_the_routes_that_enter_each_consumer_like_a_search_in_process() {
+        let (root, runtime) = workspace("routes", ROUTED);
+        let routes = root.join("routes.json");
+        let mut running = start(&runtime, &root, Stdio::null());
+        let search = |extra: &[&str]| {
+            let mut arguments = vec![
+                "consumers",
+                "--root",
+                root.to_str().unwrap(),
+                "--target",
+                "method App\\Services\\Audit::record",
+                "--routes",
+                routes.to_str().unwrap(),
+            ];
+            arguments.extend_from_slice(extra);
+            let output = opcov(&runtime, &arguments);
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return output.stdout;
+        };
+        let served: serde_json::Value =
+            serde_json::from_slice(&search(&["--format", "json"])).unwrap();
+        assert_eq!(served["served"], true, "the server answers");
+        let entered: Vec<String> = served["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|entered| {
+                let member = entered["member"].as_str().unwrap();
+                return entered["routes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(move |route| {
+                        return format!(
+                            "{member} {} {} as {} {}",
+                            route["methods"][0].as_str().unwrap(),
+                            route["uri"].as_str().unwrap(),
+                            route["as"].as_str().unwrap(),
+                            route["parameters"]
+                        );
+                    });
+            })
+            .collect();
+        assert_eq!(
+            entered,
+            [
+                "method App\\Http\\Controllers\\PostController::update PUT posts/{post} as action null",
+                "method App\\Http\\Middleware\\Authenticate::terminate GET posts/{post} as middleware []",
+                "method App\\Http\\Middleware\\Authenticate::terminate PUT posts/{post} as middleware [\"sanctum\"]",
+            ],
+            "the action that records and the middleware that records when it terminates are entered by their routes"
+        );
+        assert_eq!(
+            without_origin(served),
+            without_origin(
+                serde_json::from_slice(&search(&["--format", "json", "--no-serve"])).unwrap()
+            ),
+            "the server reads the route table as a search in process does"
+        );
+        let text = String::from_utf8(search(&["--no-serve"])).unwrap();
+        assert!(
+            text.contains(
+                "entered by routes:\n  method App\\Http\\Controllers\\PostController::update\tPUT posts/{post} (action)\n  method App\\Http\\Middleware\\Authenticate::terminate\tGET|HEAD posts/{post} (middleware)\n  method App\\Http\\Middleware\\Authenticate::terminate\tPUT posts/{post} (middleware with sanctum)\n"
+            ),
+            "{text}"
+        );
+        opcov(
+            &runtime,
+            &["serve", "--root", root.to_str().unwrap(), "--stop"],
+        );
+        assert!(running.0.wait().unwrap().success());
+        fs::remove_dir_all(&runtime).unwrap();
+    }
+
+    #[test]
     fn a_search_in_process_reuses_its_index_cache_and_rebuilds_a_corrupt_one() {
-        let (root, runtime) = workspace("cache");
+        let (root, runtime) = workspace("cache", PROJECT);
         let cache = root.join(".opcov/index.cache");
         let cold = consumers(&runtime, &root, &["--no-serve"]);
         let written = fs::read(&cache).unwrap();

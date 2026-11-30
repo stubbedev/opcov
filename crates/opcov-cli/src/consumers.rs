@@ -1,17 +1,29 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use opcov_php::{Answer, Changed, FileChange, Project, Query, Request, Target, Tree};
-use serde::Serialize;
+use std::collections::BTreeMap;
+
+use opcov_php::{
+    Answer, Changed, FileChange, Index, Project, Query, Request, RouteEntry, RouteTable, Target,
+    Tree,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::changes::{Change, ChangeSet, FileChange as Lines};
 use crate::failure::Failure;
-use crate::{index, serve};
+use crate::{index, routes, serve};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Entered {
+    member: String,
+    routes: Vec<RouteEntry>,
+}
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Found {
     #[serde(flatten)]
     pub(crate) answer: Answer,
+    pub(crate) routes: Vec<Entered>,
     served: bool,
 }
 
@@ -77,19 +89,64 @@ pub(crate) enum Via {
     Process,
 }
 
-pub(crate) fn find(root: &Path, query: &Query, via: Via) -> Result<Found, Failure> {
+fn entered(table: &RouteTable, tree: &Tree) -> Result<Vec<Entered>, Failure> {
+    let consumers = tree
+        .consumers
+        .iter()
+        .filter_map(|consumer| return consumer.member.as_deref())
+        .map(|member| {
+            return member
+                .parse::<Target>()
+                .map_err(|error| return Failure::failed(error.to_string()));
+        })
+        .collect::<Result<Vec<Target>, Failure>>()?;
+    let entered: BTreeMap<String, Vec<RouteEntry>> = tree
+        .changed
+        .iter()
+        .map(|member| return &member.target)
+        .chain(&consumers)
+        .map(|target| return (target.to_string(), table.entering(target).to_vec()))
+        .filter(|(_, routes)| return !routes.is_empty())
+        .collect();
+    return Ok(entered
+        .into_iter()
+        .map(|(member, routes)| return Entered { member, routes })
+        .collect());
+}
+
+pub(crate) fn answer(
+    project: &Project,
+    index: &Index,
+    query: &Query,
+    routes: Option<&Path>,
+) -> Result<(Answer, Vec<Entered>), Failure> {
+    let answer = index.answer(query);
+    let table = routes::table(routes, project, index)?;
+    let entered = entered(&table, &answer.tree)?;
+    return Ok((answer, entered));
+}
+
+pub(crate) fn find(
+    root: &Path,
+    query: &Query,
+    routes: Option<&Path>,
+    via: Via,
+) -> Result<Found, Failure> {
     if via == Via::Serve
-        && let Some(answer) = serve::ask(root, query)?
+        && let Some((answer, routes)) = serve::ask(root, query, routes)?
     {
         return Ok(Found {
             answer,
+            routes,
             served: true,
         });
     }
     let project = Project::open(root).map_err(|error| return Failure::failed(error.to_string()))?;
     let index = index::build(&project)?;
+    let (answer, routes) = answer(&project, &index, query, routes)?;
     return Ok(Found {
-        answer: index.answer(query),
+        answer,
+        routes,
         served: false,
     });
 }
@@ -123,6 +180,18 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
                 consumer.depth,
                 uses.join(", ")
             )?;
+        }
+    }
+    if !found.routes.is_empty() {
+        writeln!(out, "entered by routes:")?;
+        for entered in &found.routes {
+            for entry in &entered.routes {
+                writeln!(
+                    out,
+                    "  {}\t{} ({})",
+                    entered.member, entry.route, entry.runs
+                )?;
+            }
         }
     }
     if !found.answer.tree.untyped.is_empty() {

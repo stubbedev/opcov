@@ -9,7 +9,9 @@ mod graph {
     use std::path::PathBuf;
     use std::sync::OnceLock;
 
-    use opcov_php::{Changed, FileChange, Graph, Index, Overlaid, Project, Revision, Routes};
+    use opcov_php::{
+        Changed, FileChange, Graph, Index, Overlaid, Project, Revision, RouteTable, Routes,
+    };
 
     use crate::fixture::project_copy;
 
@@ -130,7 +132,7 @@ mod graph {
                 index: &head_index,
                 changes: &head_changes,
             },
-            &Routes::default(),
+            &RouteTable::default(),
             &[],
             2,
         )
@@ -297,7 +299,7 @@ mod graph {
                     index: &head_index,
                     changes: &[parts(RUNS, vec![(echo, echo)], vec![dropped])],
                 },
-                &Routes::default(),
+                &RouteTable::default(),
                 &[],
                 1,
             )
@@ -363,7 +365,7 @@ mod graph {
                 index: head,
                 changes: sides.head_changes,
             },
-            &Routes::default(),
+            &RouteTable::default(),
             &[],
             2,
         )
@@ -797,7 +799,7 @@ mod graph {
     ];
 
     const ROUTE_TABLE: &str = r#"[
-        {"domain": null, "method": "GET|HEAD", "uri": "ping", "name": "ping.show", "action": "App\\Http\\Controllers\\PingController@show", "middleware": ["web"]},
+        {"domain": null, "method": "GET|HEAD", "uri": "ping", "name": "ping.show", "action": "App\\Http\\Controllers\\PingController@show", "middleware": []},
         {"domain": null, "method": "POST", "uri": "invoked", "name": null, "action": "App\\Http\\Controllers\\Invoked", "middleware": []},
         {"domain": null, "method": "DELETE", "uri": "gone", "name": null, "action": "App\\Http\\Controllers\\PingController@gone", "middleware": []},
         {"domain": null, "method": "GET|HEAD", "uri": "up", "name": null, "action": "Closure", "middleware": []},
@@ -828,9 +830,12 @@ mod graph {
         let index =
             || return Index::build(&Project::open(&root).unwrap().with_development()).unwrap();
         let (base, head) = (index(), index());
-        let routes = Routes::parse(ROUTE_TABLE.as_bytes())
-            .unwrap()
-            .located(&Project::open(&root).unwrap().with_development());
+        let routes = RouteTable::new(
+            &Routes::parse(ROUTE_TABLE.as_bytes()).unwrap(),
+            &Project::open(&root).unwrap().with_development(),
+            &head,
+        )
+        .unwrap();
         let graph = serde_json::to_value(
             Graph::walk(
                 Revision {
@@ -864,8 +869,8 @@ mod graph {
             entries,
             [
                 r#"method App\Console\Reindex::handle [{"kind":"command","name":"app:reindex"}]"#.to_owned(),
-                r#"method App\Http\Controllers\BaseController::show [{"kind":"route","methods":["GET","HEAD"],"uri":"ping","name":"ping.show","domain":null}]"#.to_owned(),
-                r#"method App\Http\Controllers\Invoked::__invoke [{"kind":"route","methods":["POST"],"uri":"invoked","name":null,"domain":null}]"#.to_owned(),
+                r#"method App\Http\Controllers\BaseController::show [{"kind":"route","methods":["GET","HEAD"],"uri":"ping","name":"ping.show","domain":null,"as":"action"}]"#.to_owned(),
+                r#"method App\Http\Controllers\Invoked::__invoke [{"kind":"route","methods":["POST"],"uri":"invoked","name":null,"domain":null,"as":"action"}]"#.to_owned(),
                 r#"method App\Jobs\SendDigest::failed [{"kind":"job"}]"#.to_owned(),
                 r#"method App\Jobs\SendDigest::handle [{"kind":"job"}]"#.to_owned(),
                 format!(
@@ -883,7 +888,7 @@ mod graph {
         );
         assert_eq!(
             graph["risks"]["broken_routes"].to_string(),
-            r#"[{"route":{"methods":["DELETE"],"uri":"gone","name":null,"domain":null},"action":"App\\Http\\Controllers\\PingController@gone"},{"route":{"methods":["GET","HEAD"],"uri":"deleted","name":null,"domain":null},"action":"App\\Http\\Controllers\\DeletedController@index"}]"#,
+            r#"[{"route":{"methods":["DELETE"],"uri":"gone","name":null,"domain":null},"as":"action","method":"App\\Http\\Controllers\\PingController@gone"},{"route":{"methods":["GET","HEAD"],"uri":"deleted","name":null,"domain":null},"as":"action","method":"App\\Http\\Controllers\\DeletedController@index"}]"#,
             "PingController has no gone method and the autoload maps put the missing DeletedController in app/; \
              the Fortify controller is vendor code the index never read, so nothing says it is gone"
         );
@@ -918,7 +923,7 @@ mod graph {
                 index: &head,
                 changes: &changes,
             },
-            &Routes::default(),
+            &RouteTable::default(),
             &[],
             1,
         )

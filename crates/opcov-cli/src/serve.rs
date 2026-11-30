@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::failure::Failure;
 use crate::output::write_stderr;
-use crate::{graph, iterables};
+use crate::{consumers, graph, iterables};
 use crate::{index, local};
 
 macro_rules! log {
@@ -50,6 +50,7 @@ enum Message {
     Query {
         version: String,
         query: Query,
+        routes: Option<PathBuf>,
     },
     Graph {
         version: String,
@@ -67,11 +68,20 @@ enum Message {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "reply")]
 enum Reply {
-    Answer { answer: Answer },
-    Graph { rendered: String },
-    Loops { files: iterables::Answers },
+    Answer {
+        answer: Answer,
+        routes: Vec<consumers::Entered>,
+    },
+    Graph {
+        rendered: String,
+    },
+    Loops {
+        files: iterables::Answers,
+    },
     Stopped,
-    Error { error: String },
+    Error {
+        error: String,
+    },
 }
 
 type Fingerprint = Option<[u8; 32]>;
@@ -367,15 +377,15 @@ fn handle(
                 log!("cannot wake the listener to stop: {error}");
             }
         }
-        Message::Query { query, .. } => {
+        Message::Query { query, routes, .. } => {
             let changed = query
                 .changes
                 .iter()
                 .map(|change| return change.path.clone());
             let reply = synced(shared, pending, changed, |live| {
-                return Ok(Reply::Answer {
-                    answer: live.index.answer(&query),
-                });
+                let (answer, routes) =
+                    consumers::answer(&live.project, &live.index, &query, routes.as_deref())?;
+                return Ok(Reply::Answer { answer, routes });
             });
             respond(stream, &reply);
         }
@@ -560,16 +570,21 @@ pub(crate) fn ensure(root: &Path) -> Result<(), Failure> {
     return Ok(());
 }
 
-pub(crate) fn ask(root: &Path, query: &Query) -> Result<Option<Answer>, Failure> {
+pub(crate) fn ask(
+    root: &Path,
+    query: &Query,
+    routes: Option<&Path>,
+) -> Result<Option<(Answer, Vec<consumers::Entered>)>, Failure> {
     let Ok(mut stream) = UnixStream::connect(socket_path(root)?) else {
         return Ok(None);
     };
     let message = Message::Query {
         version: VERSION.to_owned(),
         query: query.clone(),
+        routes: routes.map(Path::to_path_buf),
     };
     return match exchange(&mut stream, &message)? {
-        Reply::Answer { answer } => Ok(Some(answer)),
+        Reply::Answer { answer, routes } => Ok(Some((answer, routes))),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
         Reply::Graph { .. } | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve stopped instead of answering".to_owned(),

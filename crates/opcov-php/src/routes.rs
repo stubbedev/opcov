@@ -1,13 +1,19 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::index::Index;
 use crate::project::Project;
+use crate::target::{Kind, Target};
 
 const CLOSURE: &str = "Closure";
 const INVOKE: &str = "__invoke";
+const HANDLE: &str = "handle";
+const CONSTRUCT: &str = "__construct";
+const TERMINATE: &str = "terminate";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Route {
     pub methods: Vec<String>,
     pub uri: String,
@@ -15,17 +21,72 @@ pub struct Route {
     pub domain: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Action {
-    pub(crate) class: String,
+impl fmt::Display for Route {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return write!(formatter, "{} {}", self.methods.join("|"), self.uri);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "snake_case")]
+pub enum Runs {
+    Action,
+    Controller,
+    Middleware { parameters: Vec<String> },
+}
+
+impl fmt::Display for Runs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Action => write!(formatter, "action"),
+            Self::Controller => write!(formatter, "controller constructor"),
+            Self::Middleware { parameters } if parameters.is_empty() => {
+                write!(formatter, "middleware")
+            }
+            Self::Middleware { parameters } => {
+                write!(formatter, "middleware with {}", parameters.join(","))
+            }
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RouteEntry {
+    #[serde(flatten)]
+    pub route: Route,
+    #[serde(flatten)]
+    pub runs: Runs,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct BrokenRoute {
+    pub(crate) route: Route,
+    #[serde(flatten)]
+    pub(crate) runs: Runs,
     pub(crate) method: String,
-    pub(crate) in_sources: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Action {
+    class: String,
+    method: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Middleware {
+    class: String,
+    parameters: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Declared {
+    route: Route,
+    action: Option<Action>,
+    middleware: Vec<Middleware>,
 }
 
 #[derive(Debug, Default, Clone)]
-pub struct Routes {
-    pub(crate) routes: Vec<(Route, Action)>,
-}
+pub struct Routes(Vec<Declared>);
 
 #[derive(Debug, Deserialize)]
 struct Listed {
@@ -34,25 +95,41 @@ struct Listed {
     uri: String,
     name: Option<String>,
     action: String,
+    middleware: Vec<String>,
 }
 
 #[derive(Debug)]
-pub struct RoutesError(serde_json::Error);
+pub enum RoutesError {
+    Json(serde_json::Error),
+    NoClass { route: Route, middleware: String },
+}
 
 impl fmt::Display for RoutesError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        return write!(
-            formatter,
-            "the routes are not the JSON array `php artisan route:list --json` writes: {}",
-            self.0
-        );
+        return match self {
+            Self::Json(error) => write!(
+                formatter,
+                "the routes are not the JSON array `php artisan route:list --json` writes: {error}"
+            ),
+            Self::NoClass { route, middleware } => write!(
+                formatter,
+                "the route {route} runs the middleware {middleware:?}, which names no class: `php artisan route:list` leaves a middleware group unexpanded unless it is given `-vv`, and an alias the application does not define stays a bare name"
+            ),
+        };
     }
 }
 
 impl std::error::Error for RoutesError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        return Some(&self.0);
+        return match self {
+            Self::Json(error) => Some(error),
+            Self::NoClass { .. } => None,
+        };
     }
+}
+
+fn class_name(listed: &str) -> String {
+    return listed.trim_start_matches('\\').to_owned();
 }
 
 fn action(listed: &str) -> Option<Action> {
@@ -61,36 +138,194 @@ fn action(listed: &str) -> Option<Action> {
     }
     let (class, method) = listed.split_once('@').unwrap_or((listed, INVOKE));
     return Some(Action {
-        class: class.trim_start_matches('\\').to_owned(),
+        class: class_name(class),
         method: method.to_owned(),
-        in_sources: false,
+    });
+}
+
+fn middleware(listed: &str) -> Option<Middleware> {
+    if listed == CLOSURE {
+        return None;
+    }
+    let Some((class, parameters)) = listed.split_once(':') else {
+        return Some(Middleware {
+            class: class_name(listed),
+            parameters: Vec::new(),
+        });
+    };
+    return Some(Middleware {
+        class: class_name(class),
+        parameters: parameters.split(',').map(str::to_owned).collect(),
     });
 }
 
 impl Routes {
-    #[must_use]
-    pub fn located(mut self, project: &Project) -> Self {
-        for (_, action) in &mut self.routes {
-            action.in_sources = project.places_in_sources(&action.class);
-        }
-        return self;
-    }
-
     pub fn parse(json: &[u8]) -> Result<Self, RoutesError> {
-        let listed: Vec<Listed> = serde_json::from_slice(json).map_err(RoutesError)?;
-        let routes = listed
+        let listed: Vec<Listed> = serde_json::from_slice(json).map_err(RoutesError::Json)?;
+        let declared = listed
             .into_iter()
-            .filter_map(|listed| {
-                let action = action(&listed.action)?;
-                let route = Route {
-                    methods: listed.method.split('|').map(str::to_owned).collect(),
-                    uri: listed.uri,
-                    name: listed.name,
-                    domain: listed.domain,
+            .map(|listed| {
+                return Declared {
+                    route: Route {
+                        methods: listed.method.split('|').map(str::to_owned).collect(),
+                        uri: listed.uri,
+                        name: listed.name,
+                        domain: listed.domain,
+                    },
+                    action: action(&listed.action),
+                    middleware: listed
+                        .middleware
+                        .iter()
+                        .filter_map(|listed| return middleware(listed))
+                        .collect(),
                 };
-                return Some((route, action));
             })
             .collect();
-        return Ok(Self { routes });
+        return Ok(Self(declared));
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct RouteTable {
+    by_method: BTreeMap<(String, String), Vec<RouteEntry>>,
+    broken: Vec<BrokenRoute>,
+}
+
+struct Builder<'a> {
+    project: &'a Project,
+    index: &'a Index,
+    table: RouteTable,
+}
+
+impl Builder<'_> {
+    fn declaring(&self, class: &str, method: &str) -> Option<String> {
+        return self
+            .index
+            .metadata
+            .get_declaring_method_class(class.as_bytes(), method.as_bytes())
+            .map(|declaring| return declaring.to_string());
+    }
+
+    fn indexed(&self, class: &str) -> bool {
+        return self
+            .index
+            .metadata
+            .get_class_like(class.as_bytes())
+            .is_some();
+    }
+
+    fn enter(&mut self, declaring: &str, method: &str, route: &Route, runs: &Runs) {
+        self.table
+            .by_method
+            .entry((declaring.to_ascii_lowercase(), method.to_ascii_lowercase()))
+            .or_default()
+            .push(RouteEntry {
+                route: route.clone(),
+                runs: runs.clone(),
+            });
+    }
+
+    fn enter_if_declared(&mut self, class: &str, method: &str, route: &Route, runs: &Runs) {
+        if let Some(declaring) = self.declaring(class, method) {
+            self.enter(&declaring, method, route, runs);
+        }
+    }
+
+    fn runs(
+        &mut self,
+        class: &str,
+        method: &str,
+        otherwise: Option<&str>,
+        route: &Route,
+        runs: &Runs,
+    ) {
+        let found = std::iter::once(method)
+            .chain(otherwise)
+            .find_map(|candidate| {
+                return self
+                    .declaring(class, candidate)
+                    .map(|declaring| return (declaring, candidate));
+            });
+        if let Some((declaring, ran)) = found {
+            self.enter(&declaring, ran, route, runs);
+            return;
+        }
+        if !self.indexed(class) && !self.project.places_in_sources(class) {
+            return;
+        }
+        self.table.broken.push(BrokenRoute {
+            route: route.clone(),
+            runs: runs.clone(),
+            method: format!("{class}@{method}"),
+        });
+    }
+
+    fn action(&mut self, route: &Route, action: &Action) {
+        self.runs(&action.class, &action.method, None, route, &Runs::Action);
+        self.enter_if_declared(&action.class, CONSTRUCT, route, &Runs::Controller);
+    }
+
+    fn middleware(&mut self, route: &Route, middleware: &Middleware) -> Result<(), RoutesError> {
+        let class = middleware.class.as_str();
+        let known = self.indexed(class)
+            || self.project.places_in_sources(class)
+            || self.project.class_file(class).is_some();
+        if !known {
+            return Err(RoutesError::NoClass {
+                route: route.clone(),
+                middleware: class.to_owned(),
+            });
+        }
+        let runs = Runs::Middleware {
+            parameters: middleware.parameters.clone(),
+        };
+        self.runs(class, HANDLE, Some(INVOKE), route, &runs);
+        self.enter_if_declared(class, CONSTRUCT, route, &runs);
+        self.enter_if_declared(class, TERMINATE, route, &runs);
+        return Ok(());
+    }
+}
+
+impl RouteTable {
+    pub fn new(routes: &Routes, project: &Project, index: &Index) -> Result<Self, RoutesError> {
+        let mut builder = Builder {
+            project,
+            index,
+            table: Self::default(),
+        };
+        for declared in &routes.0 {
+            if let Some(action) = &declared.action {
+                builder.action(&declared.route, action);
+            }
+            for middleware in &declared.middleware {
+                builder.middleware(&declared.route, middleware)?;
+            }
+        }
+        let mut table = builder.table;
+        for entries in table.by_method.values_mut() {
+            entries.sort();
+            entries.dedup();
+        }
+        table.broken.sort();
+        table.broken.dedup();
+        return Ok(table);
+    }
+
+    #[must_use]
+    pub fn entering(&self, target: &Target) -> &[RouteEntry] {
+        let (Kind::Method, Some(class)) = (target.kind, target.class.as_deref()) else {
+            return &[];
+        };
+        return self
+            .by_method
+            .get(&(
+                class.to_ascii_lowercase(),
+                target.member.to_ascii_lowercase(),
+            ))
+            .map_or(&[], Vec::as_slice);
+    }
+
+    pub(crate) fn broken(&self) -> &[BrokenRoute] {
+        return &self.broken;
     }
 }

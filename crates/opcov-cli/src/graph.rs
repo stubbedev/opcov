@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::{panic, thread};
 
-use opcov_php::{FileChange, Graph, Index, Links, Overlaid, Project, Revision, Routes};
+use opcov_php::{FileChange, Graph, Index, Links, Overlaid, Project, Revision};
 use serde::{Deserialize, Serialize};
 
 mod coverage;
@@ -18,7 +18,7 @@ use crate::changes::{
 use crate::consumers;
 use crate::failure::Failure;
 use crate::gate::PHP_EXTENSION;
-use crate::index;
+use crate::{index, routes};
 
 fn is_php(path: &Path) -> bool {
     return path
@@ -95,21 +95,6 @@ fn side_changes(
     return consumers::changes(&set);
 }
 
-fn routes(path: Option<&Path>, project: &Project) -> Result<Routes, Failure> {
-    let Some(path) = path else {
-        return Ok(Routes::default());
-    };
-    let bytes = fs::read(path).map_err(|error| return Failure::io("read", path, &error))?;
-    return Routes::parse(&bytes)
-        .map(|routes| return routes.located(project))
-        .map_err(|error| {
-            return Failure::failed(format!(
-                "cannot read the routes {}: {error}",
-                path.display()
-            ));
-        });
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Format {
@@ -168,7 +153,7 @@ fn describe(
     request: &Request,
 ) -> Result<String, Failure> {
     let root = project.root();
-    let routes = routes(request.routes.as_deref(), project)?;
+    let routes = routes::table(request.routes.as_deref(), project, head_index)?;
     let head_changes = side_changes(ChangeSet::of_patch(patch), patch, |file| {
         return file.new.as_ref();
     });

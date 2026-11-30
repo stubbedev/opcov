@@ -42,6 +42,6 @@ pub use iteration::{Check, Comparison, Iteration, IterationError, Iterations, Ty
 pub use live::Refresh;
 pub use members::Member;
 pub use project::{Overlaid, Project, ProjectError};
-pub use routes::{Route, Routes, RoutesError};
+pub use routes::{Route, RouteEntry, RouteTable, Routes, RoutesError, Runs};
 pub use target::{Kind, Request, Resolution, Target, TargetError};
 pub use tree::{Answer, Changed, Consumer, FileChange, Query, Tree};

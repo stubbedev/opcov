@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::entries::BrokenRoute;
 use super::{Edge, EdgeChange, Node, NodeChange, NodeId};
+use crate::routes::BrokenRoute;
 use crate::target::Resolution;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]

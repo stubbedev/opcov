@@ -30,6 +30,7 @@ mod index;
 mod iterables;
 mod local;
 mod output;
+mod routes;
 mod serve;
 mod snapshot;
 mod source;
@@ -309,6 +310,12 @@ struct ConsumersArgs {
     depth: u32,
     #[arg(
         long,
+        value_name = "JSON",
+        help = "Laravel's route table, as `php artisan route:list --json -vv` writes it: each changed member and consumer a route runs lists that route, as its action, its controller's constructor or its middleware"
+    )]
+    routes: Option<PathBuf>,
+    #[arg(
+        long,
         value_enum,
         default_value_t = ConsumersFormat::Text,
         help = "Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error)"
@@ -373,7 +380,7 @@ struct GraphArgs {
     #[arg(
         long,
         value_name = "JSON",
-        help = "Laravel's route table at the head, as `php artisan route:list --json` writes it: each route is listed on the method it runs, and a route whose method is gone is a risk"
+        help = "Laravel's route table at the head, as `php artisan route:list --json -vv` writes it: each route is listed on the methods it runs (its action, its controller's constructor and its middleware), and a route whose method is gone is a risk"
     )]
     routes: Option<PathBuf>,
     #[arg(
@@ -720,7 +727,12 @@ fn consumers_report(args: &ConsumersArgs) -> Result<Verdict, Failure> {
     } else {
         consumers::Via::Serve
     };
-    let found = consumers::find(&root, &query, via)?;
+    let found = consumers::find(
+        &root,
+        &query,
+        absolute(args.routes.as_deref())?.as_deref(),
+        via,
+    )?;
     write_stdout(|out| {
         return match args.format {
             ConsumersFormat::Text => consumers::render_text(out, &found),

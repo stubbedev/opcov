@@ -107,9 +107,12 @@ fn possibly(resolution: Resolution, kind: &str) -> String {
 
 fn entry(entry: &EntryPoint) -> String {
     return match entry {
-        EntryPoint::Route(route) => {
-            format!("route {} {}", route.methods.join(", "), code(&route.uri))
-        }
+        EntryPoint::Route(entry) => format!(
+            "route {} {} ({})",
+            entry.route.methods.join(", "),
+            code(&entry.route.uri),
+            entry.runs
+        ),
         EntryPoint::Command { name } => format!("command {}", code(name)),
         EntryPoint::Job => "queued job".to_owned(),
         EntryPoint::Listener { events, resolution } => {
@@ -300,14 +303,15 @@ impl Graph {
             out,
             "####",
             "Routes whose method is gone",
-            "The route table lists these routes, but the head has no method for their action.",
+            "The route table lists these routes, but the head has no method for their action or middleware.",
             &risks.broken_routes,
             |broken| {
                 return format!(
-                    "{} {} → {}",
+                    "{} {} → {} ({})",
                     broken.route.methods.join(", "),
                     code(&broken.route.uri),
-                    code(&broken.action)
+                    code(&broken.method),
+                    broken.runs
                 );
             },
         )?;

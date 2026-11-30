@@ -546,6 +546,7 @@ running PHP.
 | `--strip <N>` | Leading path components to remove from diff paths (default 1, which removes git's `a/` and `b/`). |
 | `--depth <N>` | Call-graph levels to follow (default 1). At depth 2, the code that uses the typed consumers is found too. |
 | `--format <text\|json\|files>` | Output format (default `text`). `files` prints one `path:first-last` per typed consumer, for `opcov gate --files @-`. |
+| `--routes <JSON>` | Laravel's route table, as `php artisan route:list --json -vv` writes it. Each changed member and consumer a route runs lists that route under `routes`, as `graph --routes` lists it in `entries`. |
 
 ### Which code is indexed
 
@@ -761,6 +762,12 @@ the by-name consumers. `--format json` writes
 `member` is null for code outside any function, `resolution` is `typed` or
 `by_name`, and `served` says whether `opcov serve` answered.
 
+With `--routes`, the text output adds `entered by routes:`, one line per
+member and route (`method Class::name<TAB>GET|HEAD uri (middleware with 60,1)`),
+and the JSON adds
+`"routes": [{"member", "routes": [{"methods", "uri", "name", "domain", "as", "parameters"}]}]`,
+empty without `--routes`.
+
 `--format files` lists only the typed consumers, since it feeds the gate, and
 says on standard error how many by-name consumers it left out. The text and
 JSON outputs list them for review.
@@ -795,7 +802,7 @@ moved, disappeared or started to land elsewhere shows on the side it is on.
 | `--strip <N>` | Leading path components to remove from diff paths (default 1, which removes git's `a/` and `b/`). |
 | `--path <PATH>` | Search only this directory or file, relative to the root (repeatable), on both sides. The default is every source the root `composer.json` autoloads. |
 | `--depth <N>` | Call-graph levels of consumers to follow (default 2). |
-| `--routes <JSON>` | Laravel's route table at the head, as `php artisan route:list --json` writes it. Each route is listed on the method it runs. |
+| `--routes <JSON>` | Laravel's route table at the head, as `php artisan route:list --json -vv` writes it. Without `-vv`, `route:list` leaves middleware groups such as `web` unexpanded, and a middleware that names no class stops the run. Each route is listed on the methods it runs: its action, its controller's constructor, and each middleware's constructor, `handle` (or `__invoke` without one) and `terminate`. |
 | `--tests` | Also index the `autoload-dev` sources, so the tests that use changed code are nodes. The head index then reads the cache without writing it. On an 8,881-file Laravel application with 3,543 test files, a 59-file change takes 6.6 s and 4.4 GB instead of 4 s and 2.9 GB; `--report` names the tests that reached each member without indexing them. |
 | `--report <REPORT>` | A baseline opcov report of the base. Each member at the base gets its coverage and the tests that reached it. |
 | `--format <FORMAT>` | `json` (default), the whole graph, or `markdown`, a summary for a pull request comment. |
@@ -871,13 +878,13 @@ through a typed receiver still matches a member the branch removed: a
   "risks": {
     "stops_resolving": [{"from": "method App\\Uses\\Overriding::run", "to": "method App\\Services\\Report::render", "via": null}],
     "starts_resolving": [], "untouched_signature_callers": [], "unproven_uses": [],
-    "broken_routes": [{"route": {"methods": ["DELETE"], "uri": "gone", "name": null, "domain": null}, "action": "App\\Http\\Controllers\\PingController@gone"}],
+    "broken_routes": [{"route": {"methods": ["DELETE"], "uri": "gone", "name": null, "domain": null}, "as": "action", "method": "App\\Http\\Controllers\\PingController@gone"}],
     "untested": null
   },
   "nodes": [
     {"id": "method App\\Services\\Report::render", "kind": "method", "change": "body_changed",
      "resolution": "typed", "depth": 0,
-     "entries": [{"kind": "route", "methods": ["GET", "HEAD"], "uri": "report", "name": "report.show", "domain": null}],
+     "entries": [{"kind": "route", "methods": ["GET", "HEAD"], "uri": "report", "name": "report.show", "domain": null, "as": "action"}],
      "impact": {"callers": 3, "proven_callers": 2, "entry_points": 1},
      "coverage": {"state": "measured", "lines": {"covered": 6, "total": 6}, "outcomes": {"covered": 5, "total": 6}, "tests": ["Tests\\ReportTest::renders"]},
      "changed": {"base": {"ranges": [[22, 22]], "removed_before": []}, "head": {"ranges": [[20, 20]], "removed_before": []}},
@@ -931,7 +938,7 @@ other side's lines were removed.
 
 | `kind` | Entered |
 |---|---|
-| `route` | By the route, from `--routes`, on the method that runs it, including one a controller inherits. |
+| `route` | By the route, from `--routes`. `as` says how: `action`, the method the route runs, including one a controller inherits; `controller`, the constructor the router runs when it makes the controller; `middleware`, a middleware's constructor, `handle` (or `__invoke`) and `terminate`, with the `parameters` after its `:` (`throttle:60,1` gives `["60", "1"]`). The route table already holds the controller's own middleware (`$this->middleware()`, `HasMiddleware`, `#[Middleware]`) and resolves aliases; global middleware is not in it. |
 | `command` | As the console command `name`. |
 | `job` | As a queued job's `handle` or `failed`. |
 | `listener` | By an event listener registration, for `events`. |
@@ -980,7 +987,7 @@ any function.
 | `starts_resolving` | The `now_resolves` edges. |
 | `untouched_signature_callers` | Uses at the head, from unchanged code, of a member whose signature changed. |
 | `unproven_uses` | Uses at the head of a changed member, matched by name only. |
-| `broken_routes` | Routes from `--routes` whose method the head does not have. |
+| `broken_routes` | Routes from `--routes` whose method the head does not have: an action, or a middleware without `handle` or `__invoke`, whose class the head lacks or the autoload maps put in the sources. `method` is `Class@method` and `as` says which. |
 | `untested` | With `--report`, the members no baseline test reached; null without a report. |
 
 `untyped` lists, per side, the files the analyzer could not type, whose uses
@@ -1026,7 +1033,7 @@ jobs:
           curl -fsSLO "${base}/SHA256SUMS"
           grep " ${asset}\$" SHA256SUMS | sha256sum -c -
           install -m 0755 "${asset}" /usr/local/bin/opcov
-      - run: php artisan route:list --json > "$RUNNER_TEMP/routes.json"
+      - run: php artisan route:list --json -vv > "$RUNNER_TEMP/routes.json"
       - name: Describe the change
         env:
           BASE: origin/${{ github.base_ref }}

@@ -7,7 +7,7 @@ use serde::{Serialize, Serializer};
 use crate::consumers::{Search, Untyped, Use};
 use crate::index::{Index, IndexStats};
 use crate::members::{Member, innermost_callable};
-use crate::routes::Routes;
+use crate::routes::RouteTable;
 use crate::target::{Kind, Request, Resolution, Target};
 use crate::tree::{FileChange, Hunks, attributed, split_via};
 use crate::unaffected::MemberChange;
@@ -16,7 +16,7 @@ mod entries;
 mod markdown;
 mod review;
 
-use entries::{EntryPoint, RouteTable};
+use entries::EntryPoint;
 pub use markdown::Links;
 use review::{Impact, Risks};
 pub use review::{NodeCoverage, Ratio};
@@ -662,7 +662,7 @@ impl Graph {
     pub fn walk(
         base: Revision<'_>,
         head: Revision<'_>,
-        routes: &Routes,
+        routes: &RouteTable,
         within: &[String],
         depth: u32,
     ) -> Result<Self, GraphError> {
@@ -697,15 +697,14 @@ impl Graph {
         };
         let edges = merge.edges();
         let mut nodes = merge.nodes(&edges);
-        let table = RouteTable::new(routes, head.index);
         for node in &mut nodes {
-            node.entries = node_entries(&node.id, base.index, head.index, &table);
+            node.entries = node_entries(&node.id, base.index, head.index, routes);
         }
         let impacts = review::impacts(&nodes, &edges);
         for (node, impact) in nodes.iter_mut().zip(impacts) {
             node.impact = impact;
         }
-        let risks = Risks::of(&nodes, &edges, table.broken);
+        let risks = Risks::of(&nodes, &edges, routes.broken().to_vec());
         return Ok(Self {
             version: VERSION,
             depth,
