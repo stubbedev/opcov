@@ -276,7 +276,7 @@ mod container {
         assert_eq!(
             index.refresh(&project, &[path.as_path()]).unwrap(),
             Refresh::Rebuild(
-                "app/Http/PhotoController.php declares app\\http\\photocontroller, whose body the framework facts read"
+                "app/Http/PhotoController.php declares App\\Http\\PhotoController, from which the framework facts are derived"
                     .to_owned()
             ),
             "the contextual binding typed PhotoController's constructor parameter"

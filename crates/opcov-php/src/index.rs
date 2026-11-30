@@ -30,13 +30,14 @@ use crate::hierarchy::{TraitUsers, trait_users};
 use crate::inferred::{self, Inferred};
 use crate::laravel;
 use crate::laravel::{Hooks, ListenerSources, Listeners};
-use crate::project::Project;
+use crate::project::{
+    Application, BOOTSTRAP, CallSite, Inclusion, Loading, Loads, Project, Resolved, loads,
+};
 use crate::references::{Reach, referenced_classes};
 use crate::sites::names_members_dynamically;
 use crate::trait_scope::TraitScope;
 
 const PRELUDE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.bin"));
-pub(crate) const BOOTSTRAP: &str = "bootstrap/app.php";
 
 #[derive(Debug)]
 pub enum IndexError {
@@ -191,6 +192,13 @@ pub(crate) struct Scanned {
     pub(crate) references: BTreeSet<String>,
     pub(crate) hooks: Hooks,
     pub(crate) dynamic: bool,
+    pub(crate) loads: Loads,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    return mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 }
 
 fn claim<T: Eq + std::hash::Hash>(seen: &Mutex<HashSet<T>>, item: T) -> bool {
@@ -289,6 +297,10 @@ struct Walk<'a> {
     looked_up: &'a Mutex<HashSet<String>>,
     scanned: &'a Mutex<Vec<Part>>,
     failures: &'a Mutex<Vec<IndexError>>,
+    application: Option<&'a Application>,
+    unresolved: &'a Mutex<Vec<Untyped>>,
+    called: &'a Mutex<Vec<(PathBuf, Inclusion)>>,
+    calls: &'a Mutex<Vec<(PathBuf, CallSite)>>,
 }
 
 impl Walk<'_> {
@@ -338,6 +350,87 @@ impl Walk<'_> {
             .push(error);
     }
 
+    fn include<'scope>(
+        &'scope self,
+        scope: &rayon::Scope<'scope>,
+        application: &Application,
+        includer: &str,
+        loads: Loads,
+    ) {
+        let path = self.root.join(includer);
+        locked(self.calls).extend(
+            loads
+                .calls
+                .into_iter()
+                .map(|call| return (path.clone(), call)),
+        );
+        for inclusion in loads.inclusions {
+            if inclusion.takes_arguments() {
+                locked(self.called).push((path.clone(), inclusion));
+                continue;
+            }
+            match self.project.resolve(application, &path, &inclusion) {
+                Resolved::Files(files) => {
+                    for file in self.claimed(files) {
+                        scope.spawn(move |scope| self.visit_script(scope, &file));
+                    }
+                }
+                Resolved::Unknown if inclusion.loading == Loading::Certain => {
+                    locked(self.unresolved).push(unresolved(includer, inclusion.line));
+                }
+                Resolved::Unknown => {}
+            }
+        }
+    }
+
+    fn claimed(&self, files: Vec<PathBuf>) -> Vec<PathBuf> {
+        return files
+            .into_iter()
+            .filter(|file| return self.project.holds_script(file) && claim(self.seen, file.clone()))
+            .collect();
+    }
+
+    fn settle(&self, application: &Application) -> Vec<PathBuf> {
+        let calls = locked(self.calls).clone();
+        let called = locked(self.called).clone();
+        let mut fresh = Vec::new();
+        for (includer, inclusion) in &called {
+            let found = self
+                .project
+                .resolve_called(application, includer, inclusion, &calls);
+            fresh.extend(self.claimed(found.files));
+        }
+        return fresh;
+    }
+
+    fn report_called(&self, application: &Application) {
+        let calls = locked(self.calls).clone();
+        let called = locked(self.called).clone();
+        let mut reports = Vec::new();
+        for (includer, inclusion) in &called {
+            let found = self
+                .project
+                .resolve_called(application, includer, inclusion, &calls);
+            if !found.matched && inclusion.loading == Loading::Certain {
+                reports.push(unresolved(
+                    &logical_name(self.root, includer),
+                    inclusion.line,
+                ));
+            }
+            reports.extend(found.unresolved.iter().map(|(caller, line)| {
+                return unresolved(&logical_name(self.root, caller), *line);
+            }));
+        }
+        locked(self.unresolved).extend(reports);
+    }
+
+    fn visit_script<'scope>(&'scope self, scope: &rayon::Scope<'scope>, path: &Path) {
+        match load(self.project, path) {
+            Ok(file) => self.visit(scope, Visit::Source(file)),
+            Err(error) => self.fail(error),
+        }
+    }
+
     fn visit<'scope>(&'scope self, scope: &rayon::Scope<'scope>, visit: Visit) {
         let obtained = match &visit {
             Visit::Source(file) => self.obtain_file(file, Reach::Everything),
@@ -351,16 +444,17 @@ impl Walk<'_> {
                     references,
                     hooks,
                     dynamic,
+                    loads,
                 },
             fresh,
             entry,
         } = match obtained {
             Ok(obtained) => obtained,
-            Err(error) => {
-                self.fail(error);
-                return;
-            }
+            Err(error) => return self.fail(error),
         };
+        if let (Visit::Source(file), Some(application)) = (&visit, self.application) {
+            self.include(scope, application, &file_name(file), loads);
+        }
         let unseen: Vec<String> = references
             .iter()
             .filter(|class| return claim(self.looked_up, class.to_ascii_lowercase()))
@@ -420,14 +514,38 @@ pub(crate) fn scan(file: &File, settings: &Settings, reach: Reach) -> Scanned {
         laravel::HookCollector { names: &names }.walk_program(program, &mut collecting);
     }
     let mut metadata = scan_program(&arena, file, program, &names, settings.version);
-    if reach == Reach::Everything {
-        metadata.set_file_signature(file.file_id(), build_file_signature(file, program, &names));
-    }
+    let loaded = match reach {
+        Reach::Everything => {
+            metadata
+                .set_file_signature(file.file_id(), build_file_signature(file, program, &names));
+            loads(file, program, &names)
+        }
+        Reach::Declarations => Loads::default(),
+    };
     return Scanned {
         metadata,
         references,
         hooks: collecting.hooks,
         dynamic,
+        loads: loaded,
+    };
+}
+
+fn unsettled(line: u32) -> Untyped {
+    return Untyped {
+        path: BOOTSTRAP.to_owned(),
+        error: format!(
+            "line {line} sets an application path opcov cannot evaluate, so the scripts are found from Laravel's default paths"
+        ),
+    };
+}
+
+fn unresolved(includer: &str, line: u32) -> Untyped {
+    return Untyped {
+        path: includer.to_owned(),
+        error: format!(
+            "line {line} loads a file whose path opcov cannot evaluate, so the uses in that file are not searched"
+        ),
     };
 }
 
@@ -449,8 +567,8 @@ fn scan_reachable(
     project: &Project,
     settings: &Settings,
     caching: Option<&Caching>,
-    bootstrap: Option<&File>,
-) -> Result<Vec<Part>, IndexError> {
+    application: Option<&Application>,
+) -> Result<(Vec<Part>, Vec<Untyped>), IndexError> {
     let root = project.root();
     let sources: Vec<File> = project
         .source_files()
@@ -465,8 +583,22 @@ fn scan_reachable(
         .filter(|path| return claim(&seen, (*path).clone()))
         .cloned()
         .collect();
+    let scripts: Vec<PathBuf> = application
+        .map_or_else(Vec::new, |application| return project.scripts(application))
+        .into_iter()
+        .filter(|path| return claim(&seen, path.clone()))
+        .collect();
     let failures: Mutex<Vec<IndexError>> = Mutex::new(Vec::new());
     let scanned: Mutex<Vec<Part>> = Mutex::new(Vec::new());
+    let called: Mutex<Vec<(PathBuf, Inclusion)>> = Mutex::new(Vec::new());
+    let calls: Mutex<Vec<(PathBuf, CallSite)>> = Mutex::new(Vec::new());
+    let unresolved: Mutex<Vec<Untyped>> = Mutex::new(
+        application
+            .map_or(&[][..], Application::unresolved)
+            .iter()
+            .map(|line| return unsettled(*line))
+            .collect(),
+    );
     let walk = Walk {
         project,
         root,
@@ -476,6 +608,10 @@ fn scan_reachable(
         looked_up: &looked_up,
         scanned: &scanned,
         failures: &failures,
+        application,
+        unresolved: &unresolved,
+        called: &called,
+        calls: &calls,
     };
     let aliases = laravel::aliases_stub(root)?;
     rayon::scope(|scope| {
@@ -485,15 +621,25 @@ fn scan_reachable(
         for path in always {
             scope.spawn(|scope| walk.visit(scope, Visit::Path(path)));
         }
-        scope.spawn(|scope| walk.visit(scope, Visit::Loaded(aliases)));
-        if let Some(bootstrap) = bootstrap {
-            let copy = File::ephemeral(
-                Cow::Owned(bootstrap.name.to_vec()),
-                Cow::Owned(bootstrap.contents.to_vec()),
-            );
-            scope.spawn(|scope| walk.visit(scope, Visit::Loaded(copy)));
+        for path in &scripts {
+            scope.spawn(|scope| walk.visit_script(scope, path));
         }
+        scope.spawn(|scope| walk.visit(scope, Visit::Loaded(aliases)));
     });
+    if let Some(application) = application {
+        loop {
+            let fresh = walk.settle(application);
+            if fresh.is_empty() {
+                break;
+            }
+            rayon::scope(|scope| {
+                for path in &fresh {
+                    scope.spawn(|scope| walk.visit_script(scope, path));
+                }
+            });
+        }
+        walk.report_called(application);
+    }
     if let Some(failure) = failures
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -506,7 +652,12 @@ fn scan_reachable(
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     parts.sort_by(|left, right| return left.name.cmp(&right.name));
-    return Ok(parts);
+    let mut unresolved = unresolved
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    unresolved.sort();
+    unresolved.dedup();
+    return Ok((parts, unresolved));
 }
 
 pub(crate) fn merged_hooks(sources: &[Source]) -> Hooks {
@@ -527,6 +678,15 @@ fn bootstrap(project: &Project) -> Result<Option<File>, IndexError> {
     };
 }
 
+pub(crate) fn application(project: &Project) -> Result<Option<Application>, IndexError> {
+    return project.application().map_err(|error| {
+        return IndexError::Read {
+            path: project.root().join(BOOTSTRAP),
+            error,
+        };
+    });
+}
+
 pub(crate) fn collect_listeners(
     context: &Context<'_>,
     sources: &[Source],
@@ -535,7 +695,10 @@ pub(crate) fn collect_listeners(
     let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
     let marked: Vec<&File> = sources
         .iter()
-        .filter(|source| return source.record.hooks.registers_listeners())
+        .filter(|source| {
+            return source.record.hooks.registers_listeners()
+                && bootstrap.is_none_or(|bootstrap| return bootstrap.name != source.file.name);
+        })
         .map(|source| return &source.file)
         .collect();
     return Listeners::collect(
@@ -561,8 +724,9 @@ impl Index {
     pub fn build(project: &Project) -> Result<Self, IndexError> {
         let settings = Settings::default();
         let bootstrap = bootstrap(project)?;
-        let parts = scan_reachable(project, &settings, None, bootstrap.as_ref())?;
-        return Self::assemble(project, settings, parts, bootstrap);
+        let application = application(project)?;
+        let (parts, unresolved) = scan_reachable(project, &settings, None, application.as_ref())?;
+        return Ok(Self::assemble(project, settings, parts, bootstrap)?.unresolved(unresolved));
     }
 
     pub fn build_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
@@ -572,7 +736,9 @@ impl Index {
         let (previous_entries, previous_vendor) = (previous.entries.len(), previous.vendor);
         let caching = Caching::new(previous, lock);
         let bootstrap = bootstrap(project)?;
-        let mut parts = scan_reachable(project, &settings, Some(&caching), bootstrap.as_ref())?;
+        let application = application(project)?;
+        let (mut parts, unresolved) =
+            scan_reachable(project, &settings, Some(&caching), application.as_ref())?;
         let mut parsed = 0_usize;
         for part in &mut parts {
             if part.fresh == Fresh::Parsed {
@@ -582,7 +748,7 @@ impl Index {
                 cache.entries.insert(key, bytes);
             }
         }
-        let index = Self::assemble(project, settings, parts, bootstrap)?;
+        let index = Self::assemble(project, settings, parts, bootstrap)?.unresolved(unresolved);
         let changed = parsed > 0
             || cache.entries.len() != previous_entries
             || cache.vendor != previous_vendor;
@@ -689,6 +855,28 @@ impl Index {
             root,
             stats,
         });
+    }
+
+    fn unresolved(mut self, unresolved: Vec<Untyped>) -> Self {
+        self.untyped.extend(unresolved);
+        self.untyped.sort();
+        self.untyped.dedup();
+        return self;
+    }
+
+    #[must_use]
+    pub fn scripts(&self, project: &Project) -> Vec<PathBuf> {
+        return self
+            .sources
+            .iter()
+            .map(|source| return self.root.join(&source.path))
+            .filter(|path| {
+                return !project
+                    .scope()
+                    .iter()
+                    .any(|directory| return path.starts_with(directory));
+            })
+            .collect();
     }
 
     pub const fn stats(&self) -> IndexStats {

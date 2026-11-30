@@ -147,7 +147,8 @@ mod live {
         assert_eq!(
             index.refresh(&project, &[path.as_path()]).unwrap(),
             Refresh::Rebuild(
-                "bootstrap/app.php changed, which configures the application's events".to_owned()
+                "bootstrap/app.php changed, which configures the application and the scripts it loads"
+                    .to_owned()
             )
         );
     }

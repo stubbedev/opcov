@@ -7,6 +7,7 @@ use mago_syntax::cst::{Call, Expression, Statement};
 use mago_syntax::parser::parse_file;
 use serde::Serialize;
 
+use super::middleware::GlobalMiddleware;
 use crate::hierarchy::Hierarchy;
 use crate::index::Index;
 use crate::matching::Framework;
@@ -51,6 +52,11 @@ pub(super) enum EntryPoint {
         classes: Vec<String>,
     },
     PestTest,
+    EveryRequest {
+        middleware: String,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
+    },
 }
 
 fn original(codebase: &CodebaseMetadata, class: &[u8]) -> Option<String> {
@@ -158,7 +164,12 @@ pub(super) fn is_pest_file(index: &Index, path: &str) -> bool {
     });
 }
 
-pub(super) fn of_member(index: &Index, routes: &RouteTable, target: &Target) -> Vec<EntryPoint> {
+pub(super) fn of_member(
+    index: &Index,
+    routes: &RouteTable,
+    global: &GlobalMiddleware,
+    target: &Target,
+) -> Vec<EntryPoint> {
     let (Kind::Method, Some(class)) = (target.kind, target.class.as_deref()) else {
         return Vec::new();
     };
@@ -169,6 +180,17 @@ pub(super) fn of_member(index: &Index, routes: &RouteTable, target: &Target) -> 
         .cloned()
         .map(EntryPoint::Route)
         .collect();
+    entries.extend(
+        global
+            .entering(target)
+            .into_iter()
+            .map(|(middleware, resolution)| {
+                return EntryPoint::EveryRequest {
+                    middleware,
+                    resolution,
+                };
+            }),
+    );
     let invocations =
         Framework::new(&index.metadata, &index.hooks, &index.listeners).invocations(class, method);
     entries.extend(

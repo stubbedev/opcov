@@ -558,6 +558,23 @@ large `vendor/` costs only the parts the application uses. Run
 `composer install` (or `composer dump-autoload`) first; without the maps
 `consumers` cannot run.
 
+When `bootstrap/app.php` exists, opcov also indexes the files Laravel loads
+outside the autoloader: `bootstrap/app.php`, the provider list
+(`bootstrap/providers.php`, or `.laravel/providers.php`) when
+`Application::configure()` keeps it, every PHP file under the config
+directory, and every file the application loads from there or from any
+source: `require`/`include`, `withRouting(web:, api:, commands:, channels:)`,
+`withBroadcasting`, `withCommands`, `Route::group(…, $file)` and
+`->group($file)`, `loadRoutesFrom`, and `foreach (glob(…) as $f) require $f`.
+Paths are evaluated from literals, `__DIR__`, `dirname`, the `*_path()`
+helpers, `$app->basePath()`, class constants, static methods that return a
+path, and method parameters filled by a static call; `configure(basePath:)`
+and `useConfigPath()` move the paths. A file reached only through a path opcov
+cannot evaluate is listed under `untyped` with the line that loads it. Uses in
+scripts are consumers like any others, with `member` null for code outside a
+function. Config files make their `::class` references visible; which config
+keys are calls is not modelled.
+
 ### The index cache
 
 A search in process keeps what it learned from each file in
@@ -993,6 +1010,7 @@ other side's lines were removed.
 | `job` | As a queued job's `handle` or `failed`. |
 | `listener` | By an event listener registration, for `events`. |
 | `model_hook` | By a model event of `model`, fired by the `instance` and `query` calls. |
+| `every_request` | As the global middleware `middleware`: its `handle` (or `__invoke`), `__construct` and `terminate`, read from `withMiddleware` in `bootstrap/app.php` (`use`, `append`, `prepend`, `remove`, `replace`, `insertBefore`, `insertAfter`, over Laravel's default stack) or, without it, from the HTTP kernel's `$middleware`. Middleware added under a condition is `by_name`; group middleware comes from `--routes`. |
 
 A `listener` or `model_hook` entry carries `resolution: "by_name"` when its registration was not decided by the source (shown as a possible listener or model hook in markdown); it is left out when typed.
 | `phpunit_test` | As a PHPUnit test in each concrete class of `classes` that runs it: a public method named `test…` or marked `#[Test]`. |

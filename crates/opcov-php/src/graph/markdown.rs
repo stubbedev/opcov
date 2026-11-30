@@ -134,6 +134,14 @@ fn entry(entry: &EntryPoint) -> String {
             classes.iter().map(code).collect::<Vec<_>>().join(", ")
         ),
         EntryPoint::PestTest => "Pest test file".to_owned(),
+        EntryPoint::EveryRequest {
+            middleware,
+            resolution,
+        } => format!(
+            "every request, as {} {}",
+            possibly(*resolution, "global middleware"),
+            code(middleware)
+        ),
     };
 }
 

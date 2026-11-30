@@ -1,17 +1,21 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
+use mago_allocator::LocalArena;
 use mago_codex::populator::populate_codebase_after_body_edit;
 use mago_codex::symbol::SymbolIdentifier;
 use mago_database::file::{File, FileId};
+use mago_names::resolver::NameResolver;
+use mago_syntax::parser::parse_file;
 use mago_word::{WordSet, empty_word};
+use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::index::{
-    BOOTSTRAP, Index, IndexError, Record, Scanned, Source, collect_listeners, load, merged_hooks,
+    Index, IndexError, Record, Scanned, Source, application, collect_listeners, load, merged_hooks,
     scan, signature,
 };
 use crate::laravel;
-use crate::project::Project;
+use crate::project::{Application, BOOTSTRAP, Loads, Project, Resolved, loads, may_include};
 use crate::references::Reach;
 use crate::unaffected::declares_in;
 
@@ -27,31 +31,107 @@ enum Edit {
     Body(usize, File, Box<Scanned>),
 }
 
+fn included(file: &File) -> Loads {
+    let arena = LocalArena::new();
+    let program = parse_file(&arena, file);
+    let names = NameResolver::new(&arena).resolve(program);
+    return loads(file, program, &names);
+}
+
+fn mentions_glob(contents: &[u8]) -> bool {
+    return contents
+        .windows(GLOB.len())
+        .any(|window| return window.eq_ignore_ascii_case(GLOB));
+}
+
+const GLOB: &[u8] = b"glob";
+
 impl Index {
-    fn reads(&self, project: &Project, relative: &str) -> bool {
+    fn reads(&self, project: &Project, application: Option<&Application>, relative: &str) -> bool {
         let absolute = project.root().join(relative);
-        return project
-            .scope()
-            .iter()
-            .any(|directory| return absolute.starts_with(directory))
+        let scripted = application.is_some_and(|application| {
+            return absolute.starts_with(application.config())
+                || application.providers() == Some(absolute.as_path())
+                || self.globbed(project, application, &absolute);
+        });
+        return scripted
+            || project
+                .scope()
+                .iter()
+                .any(|directory| return absolute.starts_with(directory))
             || declares_in(
                 &self.metadata,
                 &BTreeSet::from([FileId::new(relative.as_bytes())]),
             );
     }
 
+    fn globbed(&self, project: &Project, application: &Application, absolute: &Path) -> bool {
+        return self.sources.par_iter().any(|source| {
+            if !mentions_glob(source.file.contents.as_ref()) {
+                return false;
+            }
+            let includer = project.root().join(&source.path);
+            return included(&source.file)
+                .inclusions
+                .iter()
+                .filter(|inclusion| return inclusion.globs())
+                .any(|inclusion| {
+                    return matches!(
+                        project.resolve(application, &includer, inclusion),
+                        Resolved::Files(files) if files.iter().any(|file| return file == absolute)
+                    );
+                });
+        });
+    }
+
+    fn declared(&self, source: &Source) -> Vec<String> {
+        return source
+            .record
+            .keys
+            .class_like_names
+            .iter()
+            .map(|name| {
+                return self.metadata.class_likes.get(name).map_or_else(
+                    || return name.to_string(),
+                    |class| {
+                        return class.original_name.to_string();
+                    },
+                );
+            })
+            .collect();
+    }
+
+    fn feeds_inclusions(&self, source: &Source) -> Option<String> {
+        return self.declared(source).into_iter().find(|class| {
+            return self.sources.par_iter().any(|other| {
+                return other.path != source.path
+                    && other
+                        .record
+                        .references
+                        .iter()
+                        .any(|referenced| return referenced.eq_ignore_ascii_case(class))
+                    && may_include(other.file.contents.as_ref())
+                    && included(&other.file)
+                        .inclusions
+                        .iter()
+                        .any(|inclusion| return inclusion.names_class(class));
+            });
+        });
+    }
+
     fn classify(
         &self,
         project: &Project,
+        application: Option<&Application>,
         relative: &str,
     ) -> Result<Result<Edit, String>, IndexError> {
         if relative == BOOTSTRAP {
             return Ok(Err(format!(
-                "{relative} changed, which configures the application's events"
+                "{relative} changed, which configures the application and the scripts it loads"
             )));
         }
         let Some(position) = self.positions.get(relative).copied() else {
-            if !self.reads(project, relative) {
+            if !self.reads(project, application, relative) {
                 return Ok(Ok(Edit::Same));
             }
             return Ok(Err(format!("{relative} is not an indexed project source")));
@@ -73,18 +153,23 @@ impl Index {
         if signature(&scanned.metadata) != source.record.signature {
             return Ok(Err(format!("{relative} changed a declaration")));
         }
-        let declared = source
-            .record
-            .keys
-            .class_like_names
-            .iter()
-            .map(ToString::to_string);
-        if let Some(class) = declared
-            .clone()
+        if scanned.loads != included(&source.file) {
+            return Ok(Err(format!(
+                "{relative} changed which files the application loads"
+            )));
+        }
+        if let Some(class) = self.feeds_inclusions(source) {
+            return Ok(Err(format!(
+                "{relative} declares {class}, which names a file the application loads"
+            )));
+        }
+        if let Some(class) = self
+            .declared(source)
+            .into_iter()
             .find(|class| return laravel::derives_facts_from_body(&self.metadata, class))
         {
             return Ok(Err(format!(
-                "{relative} declares {class}, whose body the framework facts read"
+                "{relative} declares {class}, from which the framework facts are derived"
             )));
         }
         let reaches_new = scanned.references.iter().any(|class| {
@@ -157,6 +242,7 @@ impl Index {
     }
 
     pub fn refresh(&mut self, project: &Project, changed: &[&Path]) -> Result<Refresh, IndexError> {
+        let application = application(project)?;
         let mut edits = Vec::new();
         for path in changed {
             let relative = path
@@ -164,7 +250,7 @@ impl Index {
                 .unwrap_or(path)
                 .to_string_lossy()
                 .into_owned();
-            match self.classify(project, &relative)? {
+            match self.classify(project, application.as_ref(), &relative)? {
                 Ok(Edit::Same) => {}
                 Ok(Edit::Body(position, file, scanned)) => {
                     edits.push((relative, position, file, scanned));

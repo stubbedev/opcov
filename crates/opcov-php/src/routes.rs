@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use mago_codex::metadata::CodebaseMetadata;
 use serde::{Deserialize, Serialize};
 
 use crate::index::Index;
@@ -185,6 +186,33 @@ impl Routes {
     }
 }
 
+fn declaring(metadata: &CodebaseMetadata, class: &str, method: &str) -> Option<String> {
+    return metadata
+        .get_declaring_method_class(class.as_bytes(), method.as_bytes())
+        .map(|declaring| return declaring.to_string());
+}
+
+pub(crate) fn middleware_handler(
+    metadata: &CodebaseMetadata,
+    class: &str,
+) -> Option<(String, &'static str)> {
+    return [HANDLE, INVOKE].into_iter().find_map(|method| {
+        return declaring(metadata, class, method).map(|declaring| return (declaring, method));
+    });
+}
+
+pub(crate) fn middleware_lifecycle(
+    metadata: &CodebaseMetadata,
+    class: &str,
+) -> Vec<(String, &'static str)> {
+    return [CONSTRUCT, TERMINATE]
+        .into_iter()
+        .filter_map(|method| {
+            return declaring(metadata, class, method).map(|declaring| return (declaring, method));
+        })
+        .collect();
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct RouteTable {
     by_method: BTreeMap<(String, String), Vec<RouteEntry>>,
@@ -198,14 +226,6 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn declaring(&self, class: &str, method: &str) -> Option<String> {
-        return self
-            .index
-            .metadata
-            .get_declaring_method_class(class.as_bytes(), method.as_bytes())
-            .map(|declaring| return declaring.to_string());
-    }
-
     fn indexed(&self, class: &str) -> bool {
         return self
             .index
@@ -226,30 +246,12 @@ impl Builder<'_> {
     }
 
     fn enter_if_declared(&mut self, class: &str, method: &str, route: &Route, runs: &Runs) {
-        if let Some(declaring) = self.declaring(class, method) {
+        if let Some(declaring) = declaring(&self.index.metadata, class, method) {
             self.enter(&declaring, method, route, runs);
         }
     }
 
-    fn runs(
-        &mut self,
-        class: &str,
-        method: &str,
-        otherwise: Option<&str>,
-        route: &Route,
-        runs: &Runs,
-    ) {
-        let found = std::iter::once(method)
-            .chain(otherwise)
-            .find_map(|candidate| {
-                return self
-                    .declaring(class, candidate)
-                    .map(|declaring| return (declaring, candidate));
-            });
-        if let Some((declaring, ran)) = found {
-            self.enter(&declaring, ran, route, runs);
-            return;
-        }
+    fn broken(&mut self, class: &str, method: &str, route: &Route, runs: &Runs) {
         if !self.indexed(class) && !self.project.places_in_sources(class) {
             return;
         }
@@ -261,7 +263,10 @@ impl Builder<'_> {
     }
 
     fn action(&mut self, route: &Route, action: &Action) {
-        self.runs(&action.class, &action.method, None, route, &Runs::Action);
+        match declaring(&self.index.metadata, &action.class, &action.method) {
+            Some(declaring) => self.enter(&declaring, &action.method, route, &Runs::Action),
+            None => self.broken(&action.class, &action.method, route, &Runs::Action),
+        }
         self.enter_if_declared(&action.class, CONSTRUCT, route, &Runs::Controller);
     }
 
@@ -279,9 +284,16 @@ impl Builder<'_> {
         let runs = Runs::Middleware {
             parameters: middleware.parameters.clone(),
         };
-        self.runs(class, HANDLE, Some(INVOKE), route, &runs);
-        self.enter_if_declared(class, CONSTRUCT, route, &runs);
-        self.enter_if_declared(class, TERMINATE, route, &runs);
+        let metadata = &self.index.metadata;
+        let handler = middleware_handler(metadata, class);
+        let lifecycle = middleware_lifecycle(metadata, class);
+        match handler {
+            Some((declaring, method)) => self.enter(&declaring, method, route, &runs),
+            None => self.broken(class, HANDLE, route, &runs),
+        }
+        for (declaring, method) in lifecycle {
+            self.enter(&declaring, method, route, &runs);
+        }
         return Ok(());
     }
 }

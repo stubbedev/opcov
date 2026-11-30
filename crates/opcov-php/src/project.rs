@@ -11,6 +11,12 @@ use mago_syntax::cst::{
 };
 use mago_syntax::parser::parse_file;
 
+mod scripts;
+
+pub(crate) use scripts::{
+    Application, BOOTSTRAP, CallSite, Inclusion, Loading, Loads, Resolved, loads, may_include,
+};
+
 const COMPOSER_DIR: &str = "vendor/composer";
 const PSR4_MAP: &str = "autoload_psr4.php";
 const CLASS_MAP: &str = "autoload_classmap.php";

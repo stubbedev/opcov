@@ -14,10 +14,12 @@ use crate::unaffected::MemberChange;
 
 mod entries;
 mod markdown;
+mod middleware;
 mod review;
 
 use entries::EntryPoint;
 pub use markdown::Links;
+use middleware::GlobalMiddleware;
 use review::{Impact, Risks};
 pub use review::{NodeCoverage, Ratio};
 
@@ -377,11 +379,22 @@ struct Merge {
     modifications: BTreeMap<NodeId, MemberChange>,
 }
 
-fn node_entries(id: &NodeId, base: &Index, head: &Index, routes: &RouteTable) -> Vec<EntryPoint> {
+struct Entering<'e> {
+    index: &'e Index,
+    global: GlobalMiddleware,
+}
+
+fn node_entries(
+    id: &NodeId,
+    base: &Entering<'_>,
+    head: &Entering<'_>,
+    routes: &RouteTable,
+) -> Vec<EntryPoint> {
     return match id {
         NodeId::Member(target) => {
             let class = target.class.as_deref().unwrap_or_default();
-            let index = if head
+            let side = if head
+                .index
                 .metadata
                 .get_method(class.as_bytes(), target.member.as_bytes())
                 .is_some()
@@ -390,13 +403,13 @@ fn node_entries(id: &NodeId, base: &Index, head: &Index, routes: &RouteTable) ->
             } else {
                 base
             };
-            entries::of_member(index, routes, target)
+            entries::of_member(side.index, routes, &side.global, target)
         }
         NodeId::Script(path) => {
-            let index = if head.positions.contains_key(path) {
-                head
+            let index = if head.index.positions.contains_key(path) {
+                head.index
             } else {
-                base
+                base.index
             };
             if entries::is_pest_file(index, path) {
                 vec![EntryPoint::PestTest]
@@ -697,8 +710,18 @@ impl Graph {
         };
         let edges = merge.edges();
         let mut nodes = merge.nodes(&edges);
+        let (base_entering, head_entering) = (
+            Entering {
+                index: base.index,
+                global: GlobalMiddleware::of(base.index),
+            },
+            Entering {
+                index: head.index,
+                global: GlobalMiddleware::of(head.index),
+            },
+        );
         for node in &mut nodes {
-            node.entries = node_entries(&node.id, base.index, head.index, routes);
+            node.entries = node_entries(&node.id, &base_entering, &head_entering, routes);
         }
         let impacts = review::impacts(&nodes, &edges);
         for (node, impact) in nodes.iter_mut().zip(impacts) {
