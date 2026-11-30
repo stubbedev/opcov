@@ -149,6 +149,7 @@ impl Index {
             signature: signature(&scanned.metadata),
             references: scanned.references,
             hooks: scanned.hooks,
+            dynamic: scanned.dynamic,
         };
         if let Some(slot) = self.sources.get_mut(position) {
             *slot = Source::new(file, record);

@@ -107,7 +107,7 @@ impl Index {
 
     fn resolve_sites(
         &self,
-        source: &[u8],
+        file: &File,
         program: &Program<'_>,
         names: &ResolvedNames<'_>,
         artifacts: Option<&AnalysisArtifacts>,
@@ -117,9 +117,10 @@ impl Index {
         Collector {
             names,
             codebase: &self.metadata,
+            file,
         }
         .walk_program(program, &mut sites);
-        let lines = Lines::of(source);
+        let lines = Lines::of(file.contents.as_ref());
         let mut collected = Sited::default();
         let mut slots: BTreeMap<String, Option<usize>> = BTreeMap::new();
         let mut scopes: BTreeMap<String, usize> = BTreeMap::new();
@@ -152,13 +153,18 @@ impl Index {
                 hierarchy,
                 artifacts,
                 this,
+                forwards: &self.forwards,
+                users: slot
+                    .and_then(|index| return collected.copies.get(index))
+                    .map_or(&[], Vec::as_slice),
             };
-            if let Some(reference) = context.resolve(&located.site) {
+            for (reference, certainty) in context.resolve(&located.site) {
                 collected.resolved.push(Resolved {
                     line,
                     scope,
                     copies: slot,
                     reference,
+                    certainty,
                 });
             }
         }
@@ -166,15 +172,14 @@ impl Index {
     }
 
     fn analyse(&self, file: &File) -> FileFacts {
-        let source = file.contents.as_ref();
         return with_analysis(&self.context(), file, |program, names, analysed| {
             return match analysed {
                 Ok(artifacts) => FileFacts::new(
-                    self.resolve_sites(source, program, names, Some(artifacts)),
+                    self.resolve_sites(file, program, names, Some(artifacts)),
                     None,
                 ),
                 Err(error) => FileFacts::new(
-                    self.resolve_sites(source, program, names, None),
+                    self.resolve_sites(file, program, names, None),
                     Some(error.to_string()),
                 ),
             };
@@ -214,6 +219,9 @@ impl Index {
 
     fn wanted<'s>(&'s self, request: &Request, needles: &BTreeSet<String>) -> Vec<&'s Source> {
         let mentions = Mentions::new(needles);
+        let matcher = self.matcher(request);
+        let everywhere = matcher.implied();
+        let named_members = matcher.names_members();
         return self
             .sources
             .par_iter()
@@ -223,7 +231,11 @@ impl Index {
                 }
                 return match (source.facts.get(), &mentions) {
                     (Some(facts), _) => facts.mentions(needles),
-                    (None, Ok(mentions)) => mentions.in_source(source.file.contents.as_ref()),
+                    (None, Ok(mentions)) => {
+                        everywhere
+                            || named_members && source.record.dynamic
+                            || mentions.in_source(source.file.contents.as_ref())
+                    }
                     (None, Err(_)) => true,
                 };
             })
@@ -288,7 +300,7 @@ impl Index {
                                     target: matcher.attributed(found.target, using),
                                     path: source.path.clone(),
                                     line: entry.line,
-                                    resolution: found.resolution,
+                                    resolution: found.resolution.max(entry.certainty),
                                 };
                             });
                     });

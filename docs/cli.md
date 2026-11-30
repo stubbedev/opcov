@@ -609,6 +609,65 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   types and `null`. Any other write (an untyped value, `.=`, `[] =`, a
   reference, a dynamic `$this->$name =`, or passing it to a by-reference
   parameter) leaves it untyped.
+- **A first-class callable is the call it names:** `$order->total(...)`,
+  `Order::find(...)` and `helper(...)` match as `$order->total()`,
+  `Order::find()` and `helper()` do.
+- **A callable value is a use where it is taken as a callable.** The value
+  is in a callable position when:
+  - it is passed to a parameter whose declared or documented type accepts a
+    callable (`callable`, `Closure`, `callable-string`, `callable-array`,
+    `callable-object`, `array{class-string, string}`, or a template
+    bounded by one of them), or to a parameter the function asserts is
+    callable when it returns true (`is_callable`). That covers PHP's
+    built-ins (`array_map`, `usort`, `call_user_func`,
+    `Closure::fromCallable`) and Laravel's docblocks
+    (`Route::get(string $uri, array|string|callable|null $action)`,
+    `Gate::define`, `Container::call`, `Event::listen`). A facade call
+    reads both the facade's `@method` and the class it forwards to, a
+    method a class does not declare is looked up in its `@mixin` classes,
+    and `$this` in a trait is each class that uses it;
+  - it is returned from a function, method, closure or arrow function whose
+    return type accepts a callable;
+  - it is assigned to a property, or is a property's default, whose type
+    accepts a callable;
+  - it is invoked: `$value(…)` or `… |> $value`.
+
+  In that position `[$object, 'm']` matches as `$object->m()`,
+  `[Foo::class, 'm']`, `[self::class, 'm']` and `[static::class, 'm']` as
+  `Foo::m()`, `self::m()` and `static::m()`, `'Foo::m'` as `Foo::m()`,
+  `'Foo@m'` (Laravel's form) as a call of `m` on a `Foo` instance,
+  `'name'` as the function `name()`, and an object as its `__invoke`. A
+  value that is no literal (`$handler`, `$this->callback`, `new Foo`) is
+  read from its type the same way. A parameter, return or property with
+  no type at all may take a callable, so a callable there, and one passed
+  to a call whose target is unknown, matches by name. Anywhere else (a
+  `mixed`, `array` or `string` parameter, `in_array`, a plain array) it is
+  no use.
+- **A member name the source does not spell matches every member by
+  name.** `$service->$name()`, `[$service, $name]` in a callable position,
+  `$service->$property`, `Foo::{$constant}` and `Foo::$$property` match
+  each method, property or constant of the receiver's type by name, or of
+  any class when the receiver's type is unknown too. A name the analyzer
+  narrows to literal strings (`$name = 'save'`) is those members, typed.
+- **PHP's implicit calls are uses of the magic methods they call,** matched
+  through the value's type like any receiver:
+  - `__toString` where an object becomes a string: `(string)`, `echo`,
+    `print`, interpolation in a string or heredoc, `.` and `.=`;
+  - `jsonSerialize` for an object passed to `json_encode`, also inside an
+    array;
+  - `__invoke` where an object is invoked or taken as a callable (above);
+  - `__get`, `__set`, `__isset` and `__unset` for a read, a write, an
+    `isset()` and an `unset()` of an instance property the class does not
+    declare or that the calling code may not access; `empty()` and `??`
+    call `__isset` then `__get`, `??=` and `++` also `__set`;
+  - `__call` and `__callStatic` for a call of a method the class does not
+    declare (a `@method` tag or a method Laravel declares to the analyzer
+    is no declaration) or that the calling code may not access. A
+    `self::`, `static::` or `parent::` call, or a call on a class `$this`
+    is an instance of, from code with `$this` goes to `__call`.
+
+  An implicit call on a value of unknown type matches by name, as a call
+  on an unknown receiver does.
 - **Code the framework calls is used where it is triggered.** `consumers`
   reads the hooks from the code itself:
   - a queued job's `handle` and `failed` where the job is created or

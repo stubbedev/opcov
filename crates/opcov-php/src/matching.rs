@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_word::{ascii_lowercase_word, word};
 
-use crate::facts::{NEW, Reference, short_name};
+use crate::facts::{IMPLIED, Magic, NEW, Reference, serves, short_name};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{
     DISPATCHER, EVENT_FACADE, Forwards, Hooks, Listened, Listeners, ModelEvent, base_model,
@@ -516,6 +516,82 @@ impl<'c> Matcher<'c> {
             .collect();
     }
 
+    fn any_use(
+        &self,
+        kind: Kind,
+        receivers: &Classes,
+        dispatch: Dispatch,
+        scope: Option<&str>,
+    ) -> Vec<Match> {
+        let receivers = if kind == Kind::Method {
+            self.with_forwards(receivers)
+        } else {
+            receivers.clone()
+        };
+        return self
+            .members
+            .iter()
+            .filter(|((declared_kind, _), _)| return *declared_kind == kind)
+            .flat_map(|(_, declared)| return declared.iter())
+            .filter(|declared| return self.hierarchy.sees(scope, &declared.access))
+            .filter_map(|declared| {
+                receivers.matching(|receiver| {
+                    return self.reaches(
+                        dispatch,
+                        kind,
+                        receiver,
+                        &declared.class,
+                        &declared.target.member,
+                    );
+                })?;
+                return Some(Match {
+                    target: declared.target.to_string(),
+                    resolution: Resolution::ByName,
+                });
+            })
+            .collect();
+    }
+
+    fn magic_use(
+        &self,
+        magic: Magic,
+        member: Option<&str>,
+        receivers: &Classes,
+        dispatch: Dispatch,
+        scope: Option<&str>,
+    ) -> Vec<Match> {
+        let method = magic.method();
+        let candidates = self
+            .members
+            .get(&(Kind::Method, Kind::Method.member_key(method)))
+            .into_iter()
+            .flatten();
+        return candidates
+            .filter(|declared| return self.hierarchy.sees(scope, &declared.access))
+            .filter_map(|declared| {
+                let reached = receivers.matching(|receiver| {
+                    let runtime = if self.hierarchy.is(&declared.class, receiver) {
+                        declared.class.as_str()
+                    } else {
+                        receiver
+                    };
+                    return self.reaches(dispatch, Kind::Method, receiver, &declared.class, method)
+                        && member.is_none_or(|member| {
+                            return !serves(self.hierarchy, magic, runtime, member, scope);
+                        });
+                })?;
+                return Some(Match {
+                    target: declared.target.to_string(),
+                    resolution: if member.is_some() {
+                        reached
+                    } else {
+                        Resolution::ByName
+                    },
+                });
+            })
+            .collect();
+    }
+
     fn global_use(&self, kind: Kind, candidates: &[String]) -> Vec<Match> {
         return candidates
             .iter()
@@ -769,7 +845,30 @@ impl<'c> Matcher<'c> {
                 receivers,
                 dispatch,
             } => self.member_use(Kind::Property, member, receivers, *dispatch, scope),
+            Reference::Any {
+                kind,
+                receivers,
+                dispatch,
+            } => self.any_use(*kind, receivers, *dispatch, scope),
+            Reference::Magic {
+                magic,
+                member,
+                receivers,
+                dispatch,
+            } => self.magic_use(*magic, member.as_deref(), receivers, *dispatch, scope),
         };
+    }
+
+    pub(crate) fn implied(&self) -> bool {
+        return IMPLIED.iter().any(|method| {
+            return self
+                .members
+                .contains_key(&(Kind::Method, Kind::Method.member_key(method)));
+        });
+    }
+
+    pub(crate) const fn names_members(&self) -> bool {
+        return !self.members.is_empty();
     }
 
     pub(crate) fn needles(&self) -> BTreeSet<String> {

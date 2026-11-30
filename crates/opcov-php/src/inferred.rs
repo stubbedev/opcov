@@ -16,7 +16,7 @@ use mago_names::ResolvedNames;
 use mago_names::resolver::NameResolver;
 use mago_span::Span;
 use mago_syntax::cst::{
-    Access, AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment,
+    Access, AnonymousClass, ArgumentList, ArrayElement, ArrowFunction, Assignment,
     AssignmentOperator, Call, Class, ClassLikeMemberSelector, Closure, ClosureUseClauseVariable,
     Enum, Expression, Foreach, ForeachTarget, Function, Global, Instantiation, Literal, Method,
     Return, Static, StaticItem, Trait, TryCatchClause, UnaryPostfix, UnaryPrefix,
@@ -27,7 +27,9 @@ use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word, word};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
-use crate::syntax::{CLASS_CONSTANT, THIS, class_constant, is_this};
+use crate::syntax::{
+    CLASS_CONSTANT, Slot, THIS, argument_value, class_constant, is_this, parameter_name,
+};
 
 const CONSTRUCTOR: &str = "__construct";
 const EVERY_VARIABLE: &str = "*";
@@ -61,9 +63,7 @@ impl ByReference {
                 .map(|(position, parameter)| {
                     return Parameter {
                         position,
-                        name: String::from_utf8_lossy(parameter.name.0.as_bytes())
-                            .trim_start_matches('$')
-                            .to_ascii_lowercase(),
+                        name: parameter_name(parameter.name.0.as_bytes()),
                         variadic: parameter.flags.is_variadic(),
                     };
                 })
@@ -106,19 +106,9 @@ impl ByReference {
         };
     }
 
-    pub(crate) fn writes(
-        parameters: Option<&Vec<Parameter>>,
-        position: usize,
-        named: Option<&str>,
-    ) -> bool {
+    pub(crate) fn writes(parameters: Option<&Vec<Parameter>>, slot: &Slot) -> bool {
         return parameters.into_iter().flatten().any(|parameter| {
-            return named.map_or_else(
-                || {
-                    return parameter.position == position
-                        || parameter.variadic && parameter.position <= position;
-                },
-                |name| return parameter.name == name,
-            );
+            return slot.binds(parameter.position, &parameter.name, parameter.variadic);
         });
     }
 }
@@ -383,15 +373,8 @@ impl Reader<'_, '_> {
         collected: &mut Collected,
     ) {
         for (position, argument) in arguments.arguments.iter().enumerate() {
-            let (value, named) = match argument {
-                Argument::Positional(positional) => (positional.value, None),
-                Argument::Named(named) => (
-                    named.value,
-                    Some(text(named.name.value).to_ascii_lowercase()),
-                ),
-            };
-            if unknown_callee || ByReference::writes(parameters, position, named.as_deref()) {
-                self.mark(value, collected);
+            if unknown_callee || ByReference::writes(parameters, &Slot::of(position, argument)) {
+                self.mark(argument_value(argument), collected);
             }
         }
     }

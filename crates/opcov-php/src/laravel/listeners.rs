@@ -9,6 +9,7 @@ use super::evaluate::{Arguments, EVENT_SERVICE_PROVIDER, Evaluator, Found, Frame
 use super::values::{Key, Possible, Value};
 use crate::analysis::Context;
 use crate::hierarchy::{Access, Hierarchy};
+use crate::syntax::class_callback;
 use crate::target::Resolution;
 use crate::types::{Reading, classes_of};
 
@@ -24,7 +25,6 @@ const DEFAULT_DISCOVERY: &str = "app/Listeners";
 const DEFAULT_METHOD: &str = "handle";
 const INVOKE: &str = "__invoke";
 const WILDCARD: char = '*';
-const CALLBACK: char = '@';
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Listened {
@@ -141,11 +141,10 @@ fn handlers(value: &Value) -> Vec<Handler> {
     };
     return match value {
         Value::Text(callback) => {
-            let (class, method) = callback
-                .split_once(CALLBACK)
-                .unwrap_or((callback.as_str(), DEFAULT_METHOD));
+            let (class, method) = class_callback(callback)
+                .unwrap_or_else(|| return (callback.trim_start_matches('\\'), DEFAULT_METHOD));
             vec![Handler {
-                class: Some(class.trim_start_matches('\\').to_owned()),
+                class: Some(class.to_owned()),
                 method: Some(method.to_owned()),
                 invocation: Invocation::Resolved,
             }]

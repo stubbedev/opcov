@@ -364,6 +364,10 @@ final class Creates
                 ]
             ),
             vec![
+                typed("app/Shop/BuiltSubscriber.php:16 method App\\Shop\\BuiltSubscriber::placed"),
+                typed("app/Shop/BuiltSubscriber.php:16 method App\\Shop\\BuiltSubscriber::shipped"),
+                typed("app/Shop/BuiltSubscriber.php:19 method App\\Shop\\BuiltSubscriber::money"),
+                typed("app/Shop/BuiltSubscriber.php:21 method App\\Shop\\BuiltSubscriber::both"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\BuiltSubscriber::both"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\BuiltSubscriber::placed"),
                 typed("app/Shop/Creates.php:8 method App\\Shop\\BuiltSubscriber::shipped"),
@@ -374,7 +378,8 @@ final class Creates
                 typed("app/Shop/Creates.php:11 method App\\Shop\\BuiltSubscriber::branch"),
             ],
             "a loop over a constant map keeps each event with its own method, a loop over a list, an array of events, \
-             a Class@method string, a first-class callable, a map built in a for loop and a branch, a spread and array_merge all register"
+             a Class@method string, a first-class callable, a map built in a for loop and a branch, a spread and array_merge all register; \
+             each listener passed to the typed dispatcher is also a callable use where it is written"
         );
     }
 
@@ -460,13 +465,15 @@ final class Creates
                 ]
             ),
             vec![
+                by_name("app/Shop/BaseSubscriber.php:9 method App\\Shop\\BaseSubscriber::shipped"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\BaseSubscriber::placed"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\OverridingSubscriber::placed"),
                 typed("app/Shop/Creates.php:8 method App\\Shop\\BaseSubscriber::shipped"),
                 typed("app/Shop/Creates.php:9 method App\\Shop\\OverridingSubscriber::paid"),
             ],
             "the child runs the parent's subscribe with static bound to itself, reaching the parent's methods it inherits, \
-             and an override merging parent::subscribe() keeps the parent's map for its own override"
+             and an override merging parent::subscribe() keeps the parent's map for its own override; \
+             the listener passed to the untyped $events is a callable use by name only"
         );
     }
 
@@ -648,6 +655,7 @@ final class Creates
                 ]
             ),
             vec![
+                typed("app/Shop/Booting.php:15 method App\\Shop\\InvokedListener::paid"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\PlacedListener::audit"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\PlacedListener::handle"),
                 typed("app/Shop/Creates.php:7 method App\\Shop\\PlacedListener::notify"),
@@ -657,7 +665,8 @@ final class Creates
                 typed("app/Shop/Creates.php:11 method App\\Shop\\Booting::boot"),
             ],
             "a class listener is its handle, or __invoke without one; Class@method and [Class, method] name the method; \
-             the facade, a typed dispatcher and app('events') register, and a closure, queued or not, listens from the member it is written in to its parameter's types"
+             the facade, a typed dispatcher and app('events') register, and a closure, queued or not, listens from the member it is written in to its parameter's types; \
+             the [Class, method] passed to the facade's callable parameter is also a use where it is written"
         );
     }
 

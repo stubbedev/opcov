@@ -32,6 +32,7 @@ use crate::laravel;
 use crate::laravel::{Hooks, ListenerSources, Listeners};
 use crate::project::Project;
 use crate::references::{Reach, referenced_classes};
+use crate::sites::names_members_dynamically;
 use crate::trait_scope::TraitScope;
 
 const PRELUDE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.bin"));
@@ -131,6 +132,7 @@ pub(crate) struct Record {
     pub(crate) signature: Signature,
     pub(crate) references: BTreeSet<String>,
     pub(crate) hooks: Hooks,
+    pub(crate) dynamic: bool,
 }
 
 pub(crate) struct Source {
@@ -188,6 +190,7 @@ pub(crate) struct Scanned {
     pub(crate) metadata: CodebaseMetadata,
     pub(crate) references: BTreeSet<String>,
     pub(crate) hooks: Hooks,
+    pub(crate) dynamic: bool,
 }
 
 fn claim<T: Eq + std::hash::Hash>(seen: &Mutex<HashSet<T>>, item: T) -> bool {
@@ -340,6 +343,7 @@ impl Walk<'_> {
                     metadata,
                     references,
                     hooks,
+                    dynamic,
                 },
             fresh,
             entry,
@@ -359,7 +363,10 @@ impl Walk<'_> {
             .cloned()
             .collect();
         let (name, origin) = match visit {
-            Visit::Source(file) => (file.name.to_vec(), Origin::Source(file, references)),
+            Visit::Source(file) => (
+                file.name.to_vec(),
+                Origin::Source(file, references, dynamic),
+            ),
             Visit::Loaded(file) => (file.name.to_vec(), Origin::Declarations),
             Visit::Path(path) => (
                 logical_name(self.root, &path).into_bytes(),
@@ -392,6 +399,7 @@ pub(crate) fn scan(file: &File, settings: &Settings, reach: Reach) -> Scanned {
     let names = NameResolver::new(&arena).resolve(program);
     let references = referenced_classes(file.contents.as_ref(), program, &names, reach);
     let mut collecting = laravel::HookCollecting::default();
+    let dynamic = reach == Reach::Everything && names_members_dynamically(program);
     if reach == Reach::Everything {
         laravel::HookCollector { names: &names }.walk_program(program, &mut collecting);
     }
@@ -403,11 +411,12 @@ pub(crate) fn scan(file: &File, settings: &Settings, reach: Reach) -> Scanned {
         metadata,
         references,
         hooks: collecting.hooks,
+        dynamic,
     };
 }
 
 enum Origin {
-    Source(File, BTreeSet<String>),
+    Source(File, BTreeSet<String>, bool),
     Declarations,
 }
 
@@ -582,24 +591,25 @@ impl Index {
             ..
         } = Prelude::decode(PRELUDE)
             .map_err(|error| return IndexError::Prelude(error.to_string()))?;
-        let mut owned: Vec<(File, CodebaseMetadata, BTreeSet<String>, Hooks)> = Vec::new();
+        let mut owned: Vec<(File, CodebaseMetadata, BTreeSet<String>, Hooks, bool)> = Vec::new();
         for part in parts {
             match part.origin {
-                Origin::Source(file, references) => {
+                Origin::Source(file, references, dynamic) => {
                     metadata.extend_ref(&part.metadata);
-                    owned.push((file, part.metadata, references, part.hooks));
+                    owned.push((file, part.metadata, references, part.hooks, dynamic));
                 }
                 Origin::Declarations => metadata.extend(part.metadata),
             }
         }
         let sources: Vec<Source> = owned
             .into_iter()
-            .map(|(file, part, references, hooks)| {
+            .map(|(file, part, references, hooks, dynamic)| {
                 let record = Record {
                     keys: part.extract_owned_keys(&metadata),
                     signature: signature(&part),
                     references,
                     hooks,
+                    dynamic,
                 };
                 return Source::new(file, record);
             })

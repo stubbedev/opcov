@@ -1,17 +1,16 @@
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
-    AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment,
-    AssignmentOperator, Call, Class, ClassLikeMemberSelector, Closure, ClosureUseClauseVariable,
-    Enum, Expression, Foreach, ForeachTarget, Function, FunctionLikeParameter, Global, Interface,
-    Method, MethodBody, MethodCall, NullSafeMethodCall, Return, Static, StaticItem,
-    StaticMethodCall, Trait, TryCatchClause, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator,
-    Variable,
+    AnonymousClass, ArgumentList, ArrayElement, ArrowFunction, Assignment, AssignmentOperator,
+    Call, Class, ClassLikeMemberSelector, Closure, ClosureUseClauseVariable, Enum, Expression,
+    Foreach, ForeachTarget, Function, FunctionLikeParameter, Global, Interface, Method, MethodBody,
+    MethodCall, NullSafeMethodCall, Return, Static, StaticItem, StaticMethodCall, Trait,
+    TryCatchClause, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Variable,
 };
 use mago_syntax::walker::Walker;
 
 use super::values::Member;
 use crate::inferred::ByReference;
-use crate::syntax::argument_value;
+use crate::syntax::{Slot, argument_value};
 
 const PUSHES: [&str; 2] = ["array_push", "array_unshift"];
 
@@ -356,11 +355,7 @@ impl<'ast, 'arena> Collector<'_, 'arena> {
         units: &mut Units<'ast, 'arena>,
     ) {
         for (position, argument) in arguments.arguments.iter().enumerate() {
-            let named = match argument {
-                Argument::Positional(_) => None,
-                Argument::Named(named) => Some(text(named.name.value).to_ascii_lowercase()),
-            };
-            if unknown_callee || ByReference::writes(parameters, position, named.as_deref()) {
+            if unknown_callee || ByReference::writes(parameters, &Slot::of(position, argument)) {
                 Self::mark(argument_value(argument), units);
             }
         }
