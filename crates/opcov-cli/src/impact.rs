@@ -268,7 +268,7 @@ struct Measured<'p> {
 
 enum Planned<'p> {
     Decided(Decided),
-    Measured(Measured<'p>),
+    Measured(Box<Measured<'p>>),
 }
 
 struct Plan<'p> {
@@ -362,14 +362,14 @@ impl Context<'_> {
                 classes.into_iter().collect(),
             )));
         }
-        return Ok(Planned::Measured(Measured {
+        return Ok(Planned::Measured(Box::new(Measured {
             index,
             old,
             patch: change,
             base_sha: Sha256::digest(&base_bytes),
             base,
             current,
-        }));
+        })));
     }
 
     fn unloaded<'r>(&mut self, path: &SourcePath) -> Result<Effect<'r>, Failure> {
@@ -610,7 +610,7 @@ pub(crate) fn evaluate<'r>(
             Planned::Decided(decided) => effects.push(Some(decided.into())),
             Planned::Measured(measured) => {
                 effects.push(None);
-                plan.measured.insert(measured.old.clone(), measured);
+                plan.measured.insert(measured.old.clone(), *measured);
             }
         }
     }
