@@ -26,6 +26,14 @@ as the release notes, and refuses to release a version that has no section here.
   calls a private method: a subscriber's private helper no longer counts as
   a listener for the class of its first parameter, and a private `handle` is
   no job or command entry point.
+- `opcov consumers` marks a consumer `by name` when only a use matched by
+  name links it to a change: a method call or property read on a receiver of
+  unknown type (`mixed`, `object`, an untyped return or parameter). The text
+  output shows `[depth N, by name]` and JSON carries `resolution`. A by-name
+  consumer is not searched to the next depth, and `--format files` and
+  `opcov check` leave it out of the gate, saying on standard error how many
+  they left out. A changed `update()` no longer pulls every `->update()` in
+  the app, and its callers, into the gate.
 
 ## [0.6.1] - 2026-11-30
 

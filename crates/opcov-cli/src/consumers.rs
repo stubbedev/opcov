@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use opcov_php::{Answer, Changed, FileChange, Project, Query, Request, Target};
+use opcov_php::{Answer, Changed, FileChange, Project, Query, Request, Target, Tree};
 use serde::Serialize;
 
 use crate::changes::{Change, ChangeSet, FileChange as Lines};
@@ -113,9 +113,10 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
                 .as_deref()
                 .unwrap_or("(outside any function)");
             let uses: Vec<&str> = consumer.uses.iter().map(String::as_str).collect();
+            let by_name = if consumer.is_typed() { "" } else { ", by name" };
             writeln!(
                 out,
-                "  {}:{}-{}\t{member}\t[depth {}] uses {}",
+                "  {}:{}-{}\t{member}\t[depth {}{by_name}] uses {}",
                 consumer.path,
                 consumer.first,
                 consumer.last,
@@ -135,9 +136,10 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
     }
     return writeln!(
         out,
-        "consumers: {} changed member(s), {} consumer(s); analysed {} of {} project file(s); {} file(s) indexed, {} model(s), {} facade(s){}",
+        "consumers: {} changed member(s), {} consumer(s), {} by name; analysed {} of {} project file(s); {} file(s) indexed, {} model(s), {} facade(s){}",
         found.answer.tree.changed.len(),
         found.answer.tree.consumers.len(),
+        found.answer.tree.by_name(),
         found.answer.tree.analysed,
         found.answer.index.sources,
         found.answer.index.scanned,
@@ -157,12 +159,23 @@ pub(crate) fn render_json(out: &mut dyn Write, found: &Found) -> io::Result<()> 
 }
 
 pub(crate) fn render_files(out: &mut dyn Write, found: &Found) -> io::Result<()> {
-    for consumer in &found.answer.tree.consumers {
+    for consumer in found.answer.tree.typed() {
         writeln!(
             out,
             "{}:{}-{}",
             consumer.path, consumer.first, consumer.last
         )?;
     }
-    return Ok(());
+    return render_excluded(&mut io::stderr().lock(), "consumers", &found.answer.tree);
+}
+
+pub(crate) fn render_excluded(out: &mut dyn Write, command: &str, tree: &Tree) -> io::Result<()> {
+    let excluded = tree.by_name();
+    if excluded == 0 {
+        return Ok(());
+    }
+    return writeln!(
+        out,
+        "{command}: left out {excluded} consumer(s) matched by name only: no chain of typed uses connects them to a changed member, so they are not gated (`opcov consumers` lists them as `by name`)"
+    );
 }

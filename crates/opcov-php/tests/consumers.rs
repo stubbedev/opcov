@@ -888,6 +888,8 @@ mod tree {
 
     use opcov_php::{Changed, FileChange, Index, Project, Query, Request, Tree};
 
+    use crate::fixture::project_copy;
+
     fn index() -> &'static Index {
         static INDEX: OnceLock<Index> = OnceLock::new();
         return INDEX.get_or_init(|| {
@@ -977,6 +979,120 @@ mod tree {
                 "2 app/Uses/Framework.php:13-22 method App\\Uses\\Framework::run uses method App\\Actions\\Publish::run",
             ],
             "the trait's run is Publish's copy, and its caller is the next level"
+        );
+    }
+
+    fn written(name: &str, directory: &str, files: &[(&str, &str)]) -> Index {
+        let root = project_copy(name);
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+        for (path, source) in files {
+            std::fs::write(root.join(directory).join(path), source).unwrap();
+        }
+        return Index::build(&Project::open(&root).unwrap()).unwrap();
+    }
+
+    fn resolved_consumers(index: &Index, target: &str, within: &str) -> Vec<String> {
+        return index
+            .answer(&Query {
+                changes: Vec::new(),
+                request: Request {
+                    targets: vec![target.parse().unwrap()],
+                    within: vec![within.to_owned()],
+                },
+                depth: 2,
+            })
+            .tree
+            .consumers
+            .iter()
+            .map(|consumer| {
+                let uses: Vec<&str> = consumer.uses.iter().map(String::as_str).collect();
+                return format!(
+                    "{} {} {:?} uses {}",
+                    consumer.depth,
+                    consumer.member.as_deref().unwrap_or("-"),
+                    consumer.resolution,
+                    uses.join(", ")
+                );
+            })
+            .collect();
+    }
+
+    #[test]
+    fn a_call_on_an_unknown_receiver_is_a_consumer_by_name_whose_callers_are_not_searched() {
+        let index = written(
+            "tree-by-name-call",
+            "app/Chain",
+            &[
+                (
+                    "Service.php",
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal class Service\n{\n    public function update(array $data): void\n    {\n    }\n}\n",
+                ),
+                (
+                    "Repo.php",
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal class Repo\n{\n    /** @return object */\n    public function find()\n    {\n        return new \\stdClass();\n    }\n}\n",
+                ),
+                (
+                    "Unknown.php",
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal class Unknown\n{\n    public function store(Repo $repo): void\n    {\n        $repo->find()->update([]);\n    }\n}\n",
+                ),
+                (
+                    "Untyped.php",
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal class Untyped\n{\n    public function save($thing): void\n    {\n        $thing->update([]);\n    }\n}\n",
+                ),
+                (
+                    "Typed.php",
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal class Typed\n{\n    public function apply(Service $service): void\n    {\n        $service->update([]);\n    }\n}\n",
+                ),
+                (
+                    "Caller.php",
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal class Caller\n{\n    public function run(Unknown $unknown, Untyped $untyped, Typed $typed): void\n    {\n        $unknown->store(new Repo());\n        $untyped->save(null);\n        $typed->apply(new Service());\n    }\n}\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            resolved_consumers(&index, "method App\\Chain\\Service::update", "app/Chain"),
+            [
+                "1 method App\\Chain\\Typed::apply Typed uses method App\\Chain\\Service::update",
+                "1 method App\\Chain\\Unknown::store ByName uses method App\\Chain\\Service::update",
+                "1 method App\\Chain\\Untyped::save ByName uses method App\\Chain\\Service::update",
+                "2 method App\\Chain\\Caller::run Typed uses method App\\Chain\\Typed::apply",
+            ],
+            "an @return object and an untyped parameter reach update by name only, so Caller is searched for apply but not for store or save"
+        );
+    }
+
+    #[test]
+    fn a_property_read_on_an_unknown_receiver_is_a_consumer_by_name_whose_callers_are_not_searched() {
+        let index = written(
+            "tree-by-name-read",
+            "app/Labels",
+            &[
+                (
+                    "ByteUnit.php",
+                    "<?php\n\nnamespace App\\Labels;\n\nfinal class ByteUnit\n{\n    public function __construct(public readonly string $name)\n    {\n    }\n}\n",
+                ),
+                (
+                    "Row.php",
+                    "<?php\n\nnamespace App\\Labels;\n\nfinal class Row\n{\n    public string $name = '';\n}\n",
+                ),
+                (
+                    "Reader.php",
+                    "<?php\n\nnamespace App\\Labels;\n\nfinal class Reader\n{\n    public function fromData(ByteUnit $unit): string\n    {\n        return $unit->name;\n    }\n\n    public function fromRow(Row $row): string\n    {\n        return $row->name;\n    }\n\n    public function fromMixed(mixed $value): string\n    {\n        return $value->name;\n    }\n}\n",
+                ),
+                (
+                    "Shows.php",
+                    "<?php\n\nnamespace App\\Labels;\n\nfinal class Shows\n{\n    public function data(Reader $reader, ByteUnit $unit): string\n    {\n        return $reader->fromData($unit);\n    }\n\n    public function mixed(Reader $reader): string\n    {\n        return $reader->fromMixed(null);\n    }\n}\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            resolved_consumers(&index, "property App\\Labels\\ByteUnit::name", "app/Labels"),
+            [
+                "1 method App\\Labels\\Reader::fromData Typed uses property App\\Labels\\ByteUnit::name",
+                "1 method App\\Labels\\Reader::fromMixed ByName uses property App\\Labels\\ByteUnit::name",
+                "2 method App\\Labels\\Shows::data Typed uses method App\\Labels\\Reader::fromData",
+            ],
+            "a read on a typed ByteUnit is typed, on a Row it is no use, and on mixed it is by name and not followed to its callers"
         );
     }
 }

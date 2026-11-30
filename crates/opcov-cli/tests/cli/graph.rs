@@ -480,3 +480,54 @@ fn revisions_are_read_from_git_without_a_checkout() {
         assert!(markdown.contains(&expected), "{expected} in {markdown}");
     }
 }
+
+#[test]
+fn a_consumer_matched_by_name_is_tagged_and_left_out_of_the_files_to_gate() {
+    let root = php_project("consumers-by-name");
+    fs::write(
+        root.join("app/Uses/Loose.php"),
+        "<?php\n\nnamespace App\\Uses;\n\nfinal class Loose\n{\n    public function show(mixed $report): string\n    {\n        return $report->render();\n    }\n}\n",
+    )
+    .unwrap();
+    let consumers = |format: &str| {
+        return run(&[
+            "consumers",
+            "--root",
+            root.to_str().unwrap(),
+            "--target",
+            "method App\\Services\\Report::render",
+            "--path",
+            "app/Uses/Loose.php",
+            "--path",
+            RECEIVERS,
+            "--format",
+            format,
+            "--no-serve",
+        ]);
+    };
+    let text = consumers("text");
+    assert!(text.status.success(), "{}", stderr(&text));
+    let listed: Vec<String> = stdout(&text)
+        .lines()
+        .filter(|line| return line.starts_with("  "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  app/Uses/Loose.php:7-10\tmethod App\\Uses\\Loose::show\t[depth 1, by name] uses method App\\Services\\Report::render",
+            "  app/Uses/Receivers.php:13-24\tmethod App\\Uses\\Receivers::run\t[depth 1] uses method App\\Services\\Report::render",
+        ],
+        "a mixed receiver reaches render by name only; Receivers::run has typed receivers too"
+    );
+    let files = consumers("files");
+    assert!(files.status.success(), "{}", stderr(&files));
+    assert_eq!(
+        (stdout(&files), stderr(&files)),
+        (
+            "app/Uses/Receivers.php:13-24\n".to_owned(),
+            "consumers: left out 1 consumer(s) matched by name only: no chain of typed uses connects them to a changed member, so they are not gated (`opcov consumers` lists them as `by name`)\n".to_owned()
+        ),
+        "only typed consumers are handed to the gate, and the one left out is counted"
+    );
+}

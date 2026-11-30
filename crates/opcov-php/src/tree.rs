@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::consumers::Untyped;
 use crate::index::{Index, IndexStats};
 use crate::members::{Collector, Lines, Member, Members, innermost_callable};
-use crate::target::{Request, Target};
+use crate::target::{Request, Resolution, Target};
 
 const VIA: &str = " via ";
 
@@ -125,6 +125,14 @@ pub struct Consumer {
     pub last: u32,
     pub member: Option<String>,
     pub uses: BTreeSet<String>,
+    pub resolution: Resolution,
+}
+
+impl Consumer {
+    #[must_use]
+    pub const fn is_typed(&self) -> bool {
+        return matches!(self.resolution, Resolution::Typed);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +141,21 @@ pub struct Tree {
     pub consumers: Vec<Consumer>,
     pub analysed: usize,
     pub untyped: Vec<Untyped>,
+}
+
+impl Tree {
+    pub fn typed(&self) -> impl Iterator<Item = &Consumer> {
+        return self.consumers.iter().filter(|consumer| return consumer.is_typed());
+    }
+
+    #[must_use]
+    pub fn by_name(&self) -> usize {
+        return self
+            .consumers
+            .iter()
+            .filter(|consumer| return !consumer.is_typed())
+            .count();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,18 +263,20 @@ impl Index {
         within: &[String],
         depth: u32,
     ) -> Tree {
-        let mut known: BTreeSet<String> = changed
+        let targets: BTreeSet<String> = changed
             .iter()
             .map(|member| return member.target.to_string())
             .chain(extra.iter().map(ToString::to_string))
             .collect();
+        let mut searched = targets.clone();
         let mut frontier: Vec<Target> = changed
             .iter()
             .map(|member| return member.target.clone())
             .chain(extra.iter().cloned())
             .collect();
         let mut members: BTreeMap<String, Vec<Member>> = BTreeMap::new();
-        let mut consumers: BTreeMap<(String, String), Consumer> = BTreeMap::new();
+        let mut consumers: BTreeMap<(String, String), (Consumer, Option<Member>)> =
+            BTreeMap::new();
         let mut untyped: BTreeSet<Untyped> = BTreeSet::new();
         for level in 1..=depth {
             if frontier.is_empty() {
@@ -274,38 +299,48 @@ impl Index {
                     |member| return member.target.to_string(),
                 );
                 if owner.as_ref().is_some_and(|member| {
-                    return known.contains(&member.target.to_string())
+                    return targets.contains(&member.target.to_string())
                         && !consumers.contains_key(&(found.path.clone(), key.clone()));
                 }) {
                     continue;
                 }
-                let consumer = consumers
+                let (consumer, _) = consumers
                     .entry((found.path.clone(), key))
                     .or_insert_with(|| {
-                        return Consumer {
-                            depth: level,
-                            path: found.path.clone(),
-                            first: owner
-                                .as_ref()
-                                .map_or(found.line, |member| return member.first),
-                            last: owner
-                                .as_ref()
-                                .map_or(found.line, |member| return member.last),
-                            member: owner
-                                .as_ref()
-                                .map(|member| return member.target.to_string()),
-                            uses: BTreeSet::new(),
-                        };
+                        return (
+                            Consumer {
+                                depth: level,
+                                path: found.path.clone(),
+                                first: owner
+                                    .as_ref()
+                                    .map_or(found.line, |member| return member.first),
+                                last: owner
+                                    .as_ref()
+                                    .map_or(found.line, |member| return member.last),
+                                member: owner
+                                    .as_ref()
+                                    .map(|member| return member.target.to_string()),
+                                uses: BTreeSet::new(),
+                                resolution: Resolution::ByName,
+                            },
+                            owner.filter(|member| return member.is_callable()),
+                        );
                     });
                 consumer.uses.insert(found.target.clone());
-                if let Some(member) = owner.filter(|member| return member.is_callable())
-                    && known.insert(member.target.to_string())
-                {
-                    frontier.push(member.target);
-                }
+                consumer.resolution = consumer.resolution.min(found.resolution);
             }
+            frontier = consumers
+                .values()
+                .filter(|(consumer, _)| return consumer.is_typed())
+                .filter_map(|(_, callable)| return callable.as_ref())
+                .filter(|member| return searched.insert(member.target.to_string()))
+                .map(|member| return member.target.clone())
+                .collect();
         }
-        let mut consumers: Vec<Consumer> = consumers.into_values().collect();
+        let mut consumers: Vec<Consumer> = consumers
+            .into_values()
+            .map(|(consumer, _)| return consumer)
+            .collect();
         consumers.sort_by(|left, right| {
             return (left.depth, &left.path, left.first).cmp(&(
                 right.depth,

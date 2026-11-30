@@ -304,14 +304,14 @@ struct ConsumersArgs {
         long,
         value_name = "N",
         default_value_t = 1,
-        help = "Call-graph levels to follow: 1 finds the code that uses the targets, 2 also the code that uses those consumers"
+        help = "Call-graph levels to follow: 1 finds the code that uses the targets, 2 also the code that uses the typed consumers"
     )]
     depth: u32,
     #[arg(
         long,
         value_enum,
         default_value_t = ConsumersFormat::Text,
-        help = "Output format: text, json, or files (one `path:first-last` per consumer, for `opcov gate --files @-`)"
+        help = "Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error)"
     )]
     format: ConsumersFormat,
     #[arg(

@@ -11,7 +11,7 @@ use crate::changes::{Change, ChangeSet, FileChange, LineRange, Patch};
 use crate::consumers::{self, Via};
 use crate::failure::{Failure, Verdict};
 use crate::impact::{self, Filter, Scope};
-use crate::output::write_stdout;
+use crate::output::{write_stderr, write_stdout};
 use crate::serve;
 use crate::snapshot::{self, report_digest};
 use crate::stitch;
@@ -184,7 +184,7 @@ fn plan(inputs: &Inputs<'_>, patch: &Patch) -> Result<Run, Failure> {
 
 fn consumer_changes(answer: &Answer) -> ChangeSet {
     let mut set = ChangeSet::default();
-    for consumer in &answer.tree.consumers {
+    for consumer in answer.tree.typed() {
         let range = Line::new(consumer.first)
             .zip(Line::new(consumer.last))
             .and_then(|(first, last)| return LineRange::new(first, last));
@@ -205,9 +205,10 @@ fn summary(out: &mut dyn Write, answer: &Answer, ran: Option<&Ran>) -> io::Resul
     );
     return writeln!(
         out,
-        "check: {} changed member(s), {} consumer(s) to depth; {tests}",
+        "check: {} changed member(s), {} consumer(s) to depth, {} by name; {tests}",
         answer.tree.changed.len(),
-        answer.tree.consumers.len()
+        answer.tree.consumers.len(),
+        answer.tree.by_name()
     );
 }
 
@@ -298,6 +299,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Verdict, Failure> {
     let header = stream::header(inputs.report)?;
     let mut changes = ChangeSet::of_patch(&patch);
     changes.merge(consumer_changes(&answer));
+    write_stderr(|out| return consumers::render_excluded(out, "check", &answer.tree))?;
     let result = gate::evaluate(inputs.report, &header, &changes, inputs.root)?;
     write_stdout(|out| {
         gate::render_text(out, &result)?;

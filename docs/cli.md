@@ -544,8 +544,8 @@ running PHP.
 | `--no-serve` | Search in this process even when `opcov serve` runs for the project. |
 | `--diff <DIFF>` | A unified diff of the change, relative to the root (`git diff -U0`), or `-` for standard input. The members it changes are targets. |
 | `--strip <N>` | Leading path components to remove from diff paths (default 1, which removes git's `a/` and `b/`). |
-| `--depth <N>` | Call-graph levels to follow (default 1). At depth 2, the code that uses the consumers is found too. |
-| `--format <text\|json\|files>` | Output format (default `text`). `files` prints one `path:first-last` per consumer, for `opcov gate --files @-`. |
+| `--depth <N>` | Call-graph levels to follow (default 1). At depth 2, the code that uses the typed consumers is found too. |
+| `--format <text\|json\|files>` | Output format (default `text`). `files` prints one `path:first-last` per typed consumer, for `opcov gate --files @-`. |
 
 ### Which code is indexed
 
@@ -588,7 +588,9 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
 - **Unknown receivers match by name:** a receiver whose type is unknown
   (`mixed`, `object`) matches. When only part of its type is unknown
   (`Account|iterable`), the known part matches by type and the rest by name.
-  A missed use is worse than an extra one.
+  A missed use is worse than an extra one, but a use matched by name is no
+  proof: its consumer is reported `by name`, is not searched further, and is
+  not gated (see [Changed members and depth](#changed-members-and-depth)).
 - **A private member is used only from its class:** a private method,
   property or constant matches only code in the class that declares it, and
   for a trait's private member the trait and the classes that use it. The
@@ -666,14 +668,26 @@ copy of the trait method, so the next level looks for the callers of
 `<class>::<method>`. Each level searches for the consumers the previous level
 found, until `--depth` levels or no new consumer.
 
+A consumer is `typed` when a chain of uses matched by type connects it to a
+changed member, and `by name` when every chain passes through a use matched
+by name, as `resolution` means for the nodes of [`opcov graph`](#opcov-graph).
+Only typed consumers are searched at the next level: a by-name consumer is
+reported, but the code that calls it is not, so a changed `update()` does not
+pull in the callers of every `->update()` on an unknown receiver.
+
 ### Output
 
 The text output lists the changed members and then the consumers, each as
-`path:first-last`, the member, its depth and the targets it uses, then a
-summary. `--format json` writes
-`{"changed": [{"path", "first", "last", "target"}], "consumers": [{"depth", "path", "first", "last", "member", "uses"}], "analysed", "untyped": [{"path", "error"}], "index"}`;
-`member` is null for code outside any function, and `served` says whether
-`opcov serve` answered.
+`path:first-last`, the member, its depth (`[depth 2]`, or `[depth 2, by name]`
+for a by-name consumer) and the targets it uses, then a summary that counts
+the by-name consumers. `--format json` writes
+`{"changed": [{"path", "first", "last", "target"}], "consumers": [{"depth", "path", "first", "last", "member", "uses", "resolution"}], "analysed", "untyped": [{"path", "error"}], "index"}`;
+`member` is null for code outside any function, `resolution` is `typed` or
+`by_name`, and `served` says whether `opcov serve` answered.
+
+`--format files` lists only the typed consumers, since it feeds the gate, and
+says on standard error how many by-name consumers it left out. The text and
+JSON outputs list them for review.
 
 A file is analysed only when it names a target as a whole word, and each
 file is analysed at most once however many levels search it; `analysed`
@@ -1027,8 +1041,10 @@ without git:
 4. It lays the run over the report, as [`stitch`](#opcov-stitch) does, so
    the report stays the report of a run of every test and is the baseline
    of the next check.
-5. It gates the changed functions and the consumers' line ranges against
-   the report and prints the verdict.
+5. It gates the changed functions and the typed consumers' line ranges
+   against the report and prints the verdict. The by-name consumers are not
+   gated; standard error says how many were left out, and the summary
+   counts them.
 
 The first check, or one after the report was written by something else,
 runs every test and takes the snapshot. A check with no change returns at
