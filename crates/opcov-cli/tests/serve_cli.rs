@@ -1,9 +1,15 @@
 #[cfg(test)]
+#[path = "support/runtime.rs"]
+mod runtime;
+
+#[cfg(test)]
 mod serve_cli {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Output, Stdio};
     use std::time::{Duration, Instant};
+
+    use super::runtime::runtime_directory;
 
     const BINARY: &str = env!("CARGO_BIN_EXE_opcov");
     const STARTUP: Duration = Duration::from_mins(2);
@@ -39,11 +45,7 @@ mod serve_cli {
             fs::remove_dir_all(&base).unwrap();
         }
         let root = base.join("project");
-        let runtime = std::env::temp_dir().join(format!("opcov-{name}-{}", std::process::id()));
-        if runtime.exists() {
-            fs::remove_dir_all(&runtime).unwrap();
-        }
-        fs::create_dir_all(&runtime).unwrap();
+        let runtime = runtime_directory(name);
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../opcov-php/tests/fixtures/project");
         copy(&fixture, &root);

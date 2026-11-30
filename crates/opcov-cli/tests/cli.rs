@@ -3,6 +3,10 @@
 mod fixture;
 
 #[cfg(test)]
+#[path = "support/runtime.rs"]
+mod runtime;
+
+#[cfg(test)]
 #[path = "cli/convert.rs"]
 mod convert;
 

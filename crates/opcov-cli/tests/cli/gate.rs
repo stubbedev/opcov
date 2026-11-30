@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use super::fixture::{BINARY, Extras, project, report_of, run, sha256, stderr, stdout, workspace};
+use super::runtime::runtime_directory;
 
 fn gate(directory: &Path, report: &Path, arguments: &[&str]) -> std::process::Output {
     let mut all = vec![
@@ -815,8 +816,7 @@ fn a_function_whose_loops_ran_zero_times_or_carry_markers_needs_no_project() {
 fn a_running_server_types_the_loops_like_an_index_built_in_process() {
     let (directory, report) = builder_project("gate_non_empty_served");
     composer(&directory);
-    let runtime = directory.join("runtime");
-    fs::create_dir_all(&runtime).unwrap();
+    let runtime = runtime_directory("gate-non-empty-served");
     let opcov = |arguments: &[&str]| {
         let mut command = Command::new(BINARY);
         command.env("XDG_RUNTIME_DIR", &runtime).args(arguments);
