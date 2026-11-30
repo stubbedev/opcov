@@ -20,6 +20,12 @@ as the release notes, and refuses to release a version that has no section here.
   the loop is listed with `because` (`its bounds are constant: 1 <= 3`). A
   start that fails the check, a variable or late-bound bound, or more than
   one condition still counts.
+- A private method, property or constant is used only from its own class
+  (and, for a trait's private member, the trait and the classes using it),
+  instead of by every same-named call or read elsewhere. The framework never
+  calls a private method: a subscriber's private helper no longer counts as
+  a listener for the class of its first parameter, and a private `handle` is
+  no job or command entry point.
 
 ## [0.6.1] - 2026-11-30
 

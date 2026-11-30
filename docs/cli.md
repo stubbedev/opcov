@@ -589,6 +589,11 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   (`mixed`, `object`) matches. When only part of its type is unknown
   (`Account|iterable`), the known part matches by type and the rest by name.
   A missed use is worse than an extra one.
+- **A private member is used only from its class:** a private method,
+  property or constant matches only code in the class that declares it, and
+  for a trait's private member the trait and the classes that use it. The
+  framework never calls a private method, so it is no event or model
+  listener, queued job or command entry point.
 - **Traits are analysed per using class.** A use the using class decides
   (`(new static())->handle()` in a trait) is reported as
   `<target> via <class>`; any other use belongs to the trait. `parent::` in

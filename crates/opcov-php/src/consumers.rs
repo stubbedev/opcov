@@ -11,7 +11,7 @@ use mago_syntax::walker::Walker;
 use rayon::prelude::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
 use crate::analysis::with_analysis;
-use crate::facts::{FileFacts, Reference, Resolved, Resolver, TraitCopy};
+use crate::facts::{FileFacts, Reference, Resolved, Resolver, Sited, TraitCopy};
 use crate::hierarchy::Hierarchy;
 use crate::index::{Index, Source};
 use crate::matching::Matcher;
@@ -111,7 +111,7 @@ impl Index {
         program: &Program<'_>,
         names: &ResolvedNames<'_>,
         artifacts: Option<&AnalysisArtifacts>,
-    ) -> (Vec<Resolved>, Vec<Vec<TraitCopy>>) {
+    ) -> Sited {
         let hierarchy = Hierarchy(&self.metadata);
         let mut sites = Sites::default();
         Collector {
@@ -120,12 +120,18 @@ impl Index {
         }
         .walk_program(program, &mut sites);
         let lines = Lines::of(source);
-        let mut resolved = Vec::new();
-        let mut copies: Vec<Vec<TraitCopy>> = Vec::new();
+        let mut sited = Sited::default();
         let mut slots: BTreeMap<String, Option<usize>> = BTreeMap::new();
+        let mut scopes: BTreeMap<String, usize> = BTreeMap::new();
         for located in &sites.found {
             let line = lines.line(located.offset);
             let class = located.class.as_deref();
+            let scope = class.map(|class| {
+                return *scopes.entry(class.to_owned()).or_insert_with(|| {
+                    sited.scopes.push(class.to_owned());
+                    return sited.scopes.len().saturating_sub(1);
+                });
+            });
             let used = class.filter(|_| return located.in_trait);
             let slot = used.and_then(|used| {
                 return *slots.entry(used.to_owned()).or_insert_with(|| {
@@ -133,8 +139,8 @@ impl Index {
                     if users.is_empty() {
                         return None;
                     }
-                    copies.push(users);
-                    return Some(copies.len().saturating_sub(1));
+                    sited.copies.push(users);
+                    return Some(sited.copies.len().saturating_sub(1));
                 });
             });
             let this = if slot.is_some() {
@@ -148,29 +154,29 @@ impl Index {
                 this,
             };
             if let Some(reference) = context.resolve(&located.site) {
-                resolved.push(Resolved {
+                sited.resolved.push(Resolved {
                     line,
+                    scope,
                     copies: slot,
                     reference,
                 });
             }
         }
-        return (resolved, copies);
+        return sited;
     }
 
     fn analyse(&self, file: &File) -> FileFacts {
         let source = file.contents.as_ref();
         return with_analysis(&self.context(), file, |program, names, analysed| {
             return match analysed {
-                Ok(artifacts) => {
-                    let (resolved, copies) =
-                        self.resolve_sites(source, program, names, Some(artifacts));
-                    FileFacts::new(resolved, copies, None)
-                }
-                Err(error) => {
-                    let (resolved, copies) = self.resolve_sites(source, program, names, None);
-                    FileFacts::new(resolved, copies, Some(error.to_string()))
-                }
+                Ok(artifacts) => FileFacts::new(
+                    self.resolve_sites(source, program, names, Some(artifacts)),
+                    None,
+                ),
+                Err(error) => FileFacts::new(
+                    self.resolve_sites(source, program, names, None),
+                    Some(error.to_string()),
+                ),
             };
         });
     }
@@ -267,7 +273,8 @@ impl Index {
                             },
                         );
                     return copies.into_iter().flat_map(move |(using, reference)| {
-                        return matcher.matches(&reference).into_iter().map(move |found| {
+                        let scope = using.or_else(|| return facts.scope_of(entry));
+                        return matcher.matches(&reference, scope).into_iter().map(move |found| {
                             return Use {
                                 target: matcher.attributed(found.target, using),
                                 path: source.path.clone(),

@@ -143,40 +143,50 @@ pub(crate) struct TraitCopy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Resolved {
     pub(crate) line: u32,
+    pub(crate) scope: Option<usize>,
     pub(crate) copies: Option<usize>,
     pub(crate) reference: Reference,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct FileFacts {
+pub(crate) struct Sited {
     pub(crate) resolved: Vec<Resolved>,
+    pub(crate) scopes: Vec<String>,
     pub(crate) copies: Vec<Vec<TraitCopy>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct FileFacts {
+    sited: Sited,
     pub(crate) names: BTreeSet<String>,
     pub(crate) untyped: Option<String>,
 }
 
 impl FileFacts {
-    pub(crate) fn new(
-        resolved: Vec<Resolved>,
-        copies: Vec<Vec<TraitCopy>>,
-        untyped: Option<String>,
-    ) -> Self {
-        let names = resolved
+    pub(crate) fn new(sited: Sited, untyped: Option<String>) -> Self {
+        let names = sited
+            .resolved
             .iter()
             .flat_map(|entry| return entry.reference.lookup_names())
             .collect();
         return Self {
-            resolved,
-            copies,
+            sited,
             names,
             untyped,
         };
     }
 
+    pub(crate) fn scope_of(&self, entry: &Resolved) -> Option<&str> {
+        return entry
+            .scope
+            .and_then(|index| return self.sited.scopes.get(index))
+            .map(String::as_str);
+    }
+
     pub(crate) fn copies_of(&self, entry: &Resolved) -> Option<&[TraitCopy]> {
         return entry
             .copies
-            .and_then(|index| return self.copies.get(index))
+            .and_then(|index| return self.sited.copies.get(index))
             .map(Vec::as_slice);
     }
 
@@ -190,7 +200,7 @@ impl FileFacts {
         &'f self,
         needles: &'f BTreeSet<String>,
     ) -> impl Iterator<Item = &'f Resolved> {
-        return self.resolved.iter().filter(|entry| {
+        return self.sited.resolved.iter().filter(|entry| {
             return entry
                 .reference
                 .lookup_names()

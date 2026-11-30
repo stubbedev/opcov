@@ -8,6 +8,7 @@ use mago_syntax::cst::{
 };
 use mago_syntax::walker::Walker;
 
+use crate::hierarchy::Access;
 use crate::syntax::{class_constant, string_literal};
 
 const OBSERVE: &[u8] = b"observe";
@@ -124,13 +125,16 @@ impl Hooks {
         &self,
         class: &str,
         method: &str,
+        access: &Access,
         listens_to: &[String],
     ) -> Vec<ModelEvent> {
         let (class_key, method_key) = (lower(class), lower(method));
         let observed = self
             .observers
             .iter()
-            .filter(|(observer, _)| return lower(observer) == class_key)
+            .filter(|(observer, _)| {
+                return *access == Access::Shared && lower(observer) == class_key;
+            })
             .map(|(_, model)| return (model.clone(), vec![method.to_owned()]));
         let closures = self
             .closures

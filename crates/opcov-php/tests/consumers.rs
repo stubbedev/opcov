@@ -818,6 +818,67 @@ mod consumers {
             "parent:: in Camel is Base for its user Child, and never Unrelated"
         );
     }
+
+    #[test]
+    fn a_private_member_is_used_only_from_its_own_class_and_the_framework_never_calls_it() {
+        let root = project_copy("consumers-private");
+        let write = |path: &str, source: &str| {
+            std::fs::write(root.join(path), source).unwrap();
+        };
+        std::fs::create_dir_all(root.join("app/Hidden")).unwrap();
+        write(
+            "app/Hidden/Account.php",
+            "<?php\n\nnamespace App\\Hidden;\n\nfinal class Account\n{\n}\n",
+        );
+        write(
+            "app/Hidden/Shipped.php",
+            "<?php\n\nnamespace App\\Hidden;\n\nfinal class Shipped\n{\n    public function __construct(public Account $account)\n    {\n    }\n}\n",
+        );
+        write(
+            "app/Hidden/Sweeps.php",
+            "<?php\n\nnamespace App\\Hidden;\n\ntrait Sweeps\n{\n    public function again(): void\n    {\n        $this->tidy();\n    }\n\n    private function tidy(): void\n    {\n    }\n}\n",
+        );
+        write(
+            "app/Hidden/Subscriber.php",
+            "<?php\n\nnamespace App\\Hidden;\n\nfinal class Subscriber\n{\n    use Sweeps;\n\n    private const LIMIT = 3;\n\n    private int $count = 0;\n\n    public function subscribe(): array\n    {\n        return [Shipped::class => 'onShipped'];\n    }\n\n    public function onShipped(Shipped $event): void\n    {\n        $this->sweep($event->account);\n        $this->count = self::LIMIT;\n        $this->tidy();\n    }\n\n    private function sweep(Account $account): void\n    {\n    }\n}\n",
+        );
+        write(
+            "app/Hidden/Outsider.php",
+            "<?php\n\nnamespace App\\Hidden;\n\nfinal class Outsider\n{\n    public function run(Subscriber $subscriber, mixed $any): void\n    {\n        new Shipped(new Account());\n        $subscriber->sweep(new Account());\n        $any->sweep(new Account());\n        $any->tidy();\n        echo Subscriber::LIMIT, $subscriber->count;\n    }\n}\n",
+        );
+        let index = Index::build(&Project::open(&root).unwrap()).unwrap();
+        let request: Request = serde_json::from_str(
+            r#"{"targets": ["method App\\Hidden\\Subscriber::sweep", "method App\\Hidden\\Subscriber::onShipped", "constant App\\Hidden\\Subscriber::LIMIT", "property App\\Hidden\\Subscriber::count", "method App\\Hidden\\Sweeps::tidy"], "within": ["app/Hidden"]}"#,
+        )
+        .unwrap();
+        let found: Vec<(String, Resolution)> = index
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| {
+                return (
+                    format!("{}:{} {}", found.path, found.line, found.target),
+                    found.resolution,
+                );
+            })
+            .collect();
+        let typed = |text: &str| return (text.to_owned(), Resolution::Typed);
+        assert_eq!(
+            found,
+            vec![
+                typed("app/Hidden/Outsider.php:9 method App\\Hidden\\Subscriber::onShipped"),
+                typed("app/Hidden/Subscriber.php:20 method App\\Hidden\\Subscriber::sweep"),
+                typed("app/Hidden/Subscriber.php:21 constant App\\Hidden\\Subscriber::LIMIT"),
+                typed("app/Hidden/Subscriber.php:21 property App\\Hidden\\Subscriber::count"),
+                typed("app/Hidden/Subscriber.php:22 method App\\Hidden\\Sweeps::tidy"),
+                typed(
+                    "app/Hidden/Sweeps.php:9 method App\\Hidden\\Sweeps::tidy via App\\Hidden\\Subscriber"
+                ),
+            ],
+            "a private method, constant and property are reached only from their class, a private trait method from the trait and its user; \
+             no receiver outside, typed or unknown, reaches them, and creating the private method's parameter class is no event it listens to"
+        );
+    }
 }
 
 #[cfg(test)]

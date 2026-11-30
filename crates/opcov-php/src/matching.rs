@@ -6,7 +6,7 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_word::{ascii_lowercase_word, word};
 
 use crate::facts::{NEW, Reference, short_name};
-use crate::hierarchy::Hierarchy;
+use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::Forwards;
 use crate::laravel::{Hooks, ModelEvent};
 use crate::target::{Kind, Request, Resolution, Target};
@@ -89,6 +89,13 @@ impl<'c> Framework<'c> {
     }
 
     pub(crate) fn invocations(self, class: &str, method: &str) -> Invocations {
+        let access = self.hierarchy.access(Kind::Method, class, method);
+        if access != Access::Shared {
+            return Invocations {
+                model_events: self.hooks.model_events(class, method, &access, &[]),
+                ..Invocations::default()
+            };
+        }
         let queue_entry = QUEUE_ENTRY_METHODS
             .iter()
             .any(|entry| return entry.eq_ignore_ascii_case(method));
@@ -99,7 +106,7 @@ impl<'c> Framework<'c> {
         .flatten();
         return Invocations {
             queued: queue_entry && self.bus_dispatched(class),
-            model_events: self.hooks.model_events(class, method, &events),
+            model_events: self.hooks.model_events(class, method, &access, &events),
             events,
             command,
         };
@@ -138,11 +145,17 @@ impl<'c> Framework<'c> {
     }
 }
 
+struct Declared {
+    target: Target,
+    class: String,
+    access: Access,
+}
+
 pub(crate) struct Matcher<'c> {
     hierarchy: Hierarchy<'c>,
     codebase: &'c CodebaseMetadata,
     forwards: &'c Forwards,
-    members: BTreeMap<(Kind, String), Vec<Target>>,
+    members: BTreeMap<(Kind, String), Vec<Declared>>,
     globals: BTreeMap<(Kind, String), Target>,
     creations: BTreeMap<String, Vec<Creation>>,
     model_events: Vec<Fired>,
@@ -173,7 +186,11 @@ impl<'c> Matcher<'c> {
                 matcher.globals.insert(key, target.clone());
                 continue;
             };
-            matcher.members.entry(key).or_default().push(target.clone());
+            matcher.members.entry(key).or_default().push(Declared {
+                target: target.clone(),
+                class: class.clone(),
+                access: matcher.hierarchy.access(target.kind, class, &target.member),
+            });
             if target.kind != Kind::Method {
                 continue;
             }
@@ -375,6 +392,7 @@ impl<'c> Matcher<'c> {
         member: &str,
         receivers: &Classes,
         dispatch: Dispatch,
+        scope: Option<&str>,
     ) -> Vec<Match> {
         let candidates = self
             .members
@@ -382,13 +400,13 @@ impl<'c> Matcher<'c> {
             .into_iter()
             .flatten();
         return candidates
-            .filter_map(|target| {
-                let class = target.class.as_ref()?;
+            .filter(|declared| return self.hierarchy.sees(scope, &declared.access))
+            .filter_map(|declared| {
                 let resolution = receivers.matching(|receiver| {
-                    return self.reaches(dispatch, kind, receiver, class, member);
+                    return self.reaches(dispatch, kind, receiver, &declared.class, member);
                 })?;
                 return Some(Match {
-                    target: target.to_string(),
+                    target: declared.target.to_string(),
                     resolution,
                 });
             })
@@ -518,7 +536,7 @@ impl<'c> Matcher<'c> {
         return found;
     }
 
-    pub(crate) fn matches(&self, reference: &Reference) -> Vec<Match> {
+    pub(crate) fn matches(&self, reference: &Reference, scope: Option<&str>) -> Vec<Match> {
         return match reference {
             Reference::Function { candidates } => self.global_use(Kind::Function, candidates),
             Reference::Constant { candidates } => self.global_use(Kind::GlobalConstant, candidates),
@@ -533,6 +551,7 @@ impl<'c> Matcher<'c> {
                     member,
                     &self.with_forwards(receivers),
                     Dispatch::Late,
+                    scope,
                 );
                 found.extend(self.model_event_use(member, receivers, query));
                 found.extend(self.command_use(member, receivers, names));
@@ -544,12 +563,13 @@ impl<'c> Matcher<'c> {
                 dispatch,
                 names,
             } => {
-                let mut found = self.member_use(Kind::Method, member, receivers, *dispatch);
+                let mut found = self.member_use(Kind::Method, member, receivers, *dispatch, scope);
                 found.extend(self.member_use(
                     Kind::Method,
                     member,
                     &Classes::Known(self.forwarded(receivers)),
                     Dispatch::Late,
+                    scope,
                 ));
                 let created: Vec<String> = receivers
                     .known()
@@ -563,7 +583,8 @@ impl<'c> Matcher<'c> {
                 found
             }
             Reference::New { classes, dispatch } => {
-                let mut found = self.member_use(Kind::Method, CONSTRUCTOR, classes, *dispatch);
+                let mut found =
+                    self.member_use(Kind::Method, CONSTRUCTOR, classes, *dispatch, scope);
                 found.extend(resolved(
                     self.creation_use(classes.known()),
                     Resolution::Typed,
@@ -574,12 +595,12 @@ impl<'c> Matcher<'c> {
                 member,
                 classes,
                 dispatch,
-            } => self.member_use(Kind::Constant, member, classes, *dispatch),
+            } => self.member_use(Kind::Constant, member, classes, *dispatch, scope),
             Reference::Property {
                 member,
                 receivers,
                 dispatch,
-            } => self.member_use(Kind::Property, member, receivers, *dispatch),
+            } => self.member_use(Kind::Property, member, receivers, *dispatch, scope),
         };
     }
 
