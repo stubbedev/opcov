@@ -791,9 +791,13 @@ empty without `--routes`.
 says on standard error how many by-name consumers it left out. The text and
 JSON outputs list them for review.
 
-A file is analysed only when it names a target as a whole word, and each
-file is analysed at most once however many levels search it; `analysed`
-counts those files. When the analyzer fails on a file, its uses are matched
+A file is analysed only when it names a target as a whole word, or when it
+could reach a target without spelling it: every file when a target is a
+magic method that implicit calls reach (`__toString`, `__invoke`, `__get`,
+…), and a file that names members dynamically (`$x->$name()`, a callable
+pair whose method is not a literal) when a target is a member. Each file is
+analysed at most once however many levels search it; `analysed` counts
+those files. When the analyzer fails on a file, its uses are matched
 by name, as for a receiver of unknown type, and the file is listed under
 `untyped` with the analyzer's error.
 
