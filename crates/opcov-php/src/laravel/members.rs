@@ -38,18 +38,21 @@ pub(super) fn declared_return(function: &FunctionLikeMetadata) -> Option<&TUnion
         .map(|declared| return &declared.type_union);
 }
 
+pub(super) fn named_objects(union: &TUnion) -> impl Iterator<Item = &TNamedObject> {
+    return union.types.iter().filter_map(|atomic| {
+        return match atomic {
+            TAtomic::Object(TObject::Named(object)) => Some(object),
+            _ => None,
+        };
+    });
+}
+
 pub(super) fn returned_objects(
     function: &FunctionLikeMetadata,
 ) -> impl Iterator<Item = &TNamedObject> {
     return declared_return(function)
         .into_iter()
-        .flat_map(|union| return union.types.iter())
-        .filter_map(|atomic| {
-            return match atomic {
-                TAtomic::Object(TObject::Named(object)) => Some(object),
-                _ => None,
-            };
-        });
+        .flat_map(named_objects);
 }
 
 pub(super) struct Binding {
@@ -216,6 +219,34 @@ impl Forwarding {
     }
 }
 
+const fn derived(property: &PropertyMetadata) -> bool {
+    return property.span.is_some();
+}
+
+fn yields(metadata: &CodebaseMetadata, target: Word, owner: Word, name: Word) -> bool {
+    let Some(class) = metadata.class_likes.get(&target) else {
+        return true;
+    };
+    if class.properties.contains_key(&name) {
+        return true;
+    }
+    let Some(existing) = class.magic_properties.get(&name) else {
+        return false;
+    };
+    if !derived(existing) {
+        return true;
+    }
+    if target == owner {
+        return false;
+    }
+    return class.magic_property_ids.get(&name).is_none_or(|declaring| {
+        let declaring = key(declaring.as_bytes());
+        return declaring == target
+            || declaring == owner
+            || !metadata.is_instance_of(owner.as_bytes(), declaring.as_bytes());
+    });
+}
+
 pub(super) fn install(metadata: &mut CodebaseMetadata, owner: Word, members: Members) {
     let owner_key = key(owner.as_bytes());
     let Some(class) = metadata.class_likes.get(&owner_key) else {
@@ -252,18 +283,17 @@ pub(super) fn install(metadata: &mut CodebaseMetadata, owner: Word, members: Mem
             }
             Member::Property { name, value } => {
                 for target in &owners {
+                    if yields(metadata, *target, owner_key, name) {
+                        continue;
+                    }
                     let Some(class) = metadata.class_likes.get_mut(target) else {
                         continue;
                     };
-                    if class.properties.contains_key(&name)
-                        || class.magic_properties.contains_key(&name)
-                    {
-                        continue;
-                    }
                     let mut property =
                         PropertyMetadata::new(VariableIdentifier(name), MetadataFlags::empty());
                     property.read_visibility = Visibility::Public;
                     property.write_visibility = Visibility::Public;
+                    property.span = Some(span);
                     property.type_metadata = Some(TypeMetadata::new(value.clone(), span));
                     class.magic_properties.insert(name, property);
                     class.magic_property_ids.insert(name, declaring);

@@ -704,13 +704,32 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
 Laravel resolves much of its API at runtime. `consumers` declares the facts it
 needs to the analyzer, so chains keep their types instead of becoming `mixed`:
 
-- **Model builders:** a model's builder is the class its `newEloquentBuilder()`
-  returns, or `Builder<Model>`. Static calls on the model forward to that
+- **Model builders:** a model's builder is read the way Laravel picks it: a
+  `newEloquentBuilder()` override's return type, `#[UseEloquentBuilder]` (on
+  the class, its traits or a parent), `protected static string $builder`,
+  `@use HasBuilder<B>`, or else `Builder<Model>`. Static calls on the model forward to that
   builder and to the query builder, and `query()` returns it. A forwarded
   method's parameters are bound to the model too, so the closure in
   `Post::chunk(100, function ($posts) {…})` gets a collection of `Post`.
 - **Scopes:** `scopeX` and `#[Scope]` methods become builder methods.
 - **Dynamic wheres:** `where{Column}()` returns the builder.
+- **Model collections:** a model's collection is read from a `newCollection()`
+  override, `#[CollectedBy]`, `protected static string $collectionClass` or
+  `@use HasCollection<C>`, and types to-many relation properties,
+  `Model::all()` and every builder or relation call that returns the Eloquent
+  collection.
+- **Attribute reads:** `$model->attribute` carries the type Laravel returns, in
+  Laravel's precedence: a declared property or `@property` docblock, then a
+  `getXAttribute` accessor (its declared return type), then an
+  `x(): Attribute` accessor (typed from an `Attribute<TGet, TSet>` return
+  docblock), then the `$casts` cast, then `created_at`/`updated_at` as the
+  model's `asDateTime` type while timestamps are on. Casts cover the date
+  casts (`immutable_*` through `toImmutable()`), the scalar casts,
+  `collection`, `encrypted:*`, enums, cast classes (the declared return of
+  `get`) and `Castable` classes (through `castUsing`). An attribute whose type
+  cannot be read (`array`/`json`/`object` casts, inbound-only casts, an
+  accessor without a declared type, or a model whose casts come from a
+  `casts()` method) stays untyped and matches by name.
 - **Relations:** a relation method with a generic `@return` (`HasMany<Post, $this>`) gives
   the model a typed property: the related model, or a collection of it.
 - **Relation chains:** calls on a relation reach the related model's builder.
