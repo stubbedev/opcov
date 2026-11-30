@@ -2,15 +2,18 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
+use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::object::named::TNamedObject;
+use mago_codex::ttype::expander::{StaticClassType, TypeExpansionOptions, expand_union};
 use mago_codex::ttype::union::TUnion;
+use mago_codex::ttype::{add_optional_union_type, get_mixed};
 use mago_span::Span;
-use mago_word::{ascii_lowercase_word, word};
+use mago_word::{Word, ascii_lowercase_word, word};
 
 use crate::hierarchy::Hierarchy;
-use crate::sites::{ClassReference, FirstArgument, Receiver, Site};
+use crate::sites::{ClassReference, FirstArgument, Link, Receiver, Site};
 use crate::types::{
     Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings,
 };
@@ -197,6 +200,62 @@ impl FileFacts {
     }
 }
 
+fn declared_property_type(
+    codebase: &CodebaseMetadata,
+    object: &TObject,
+    class: Word,
+    property: Word,
+) -> Option<TUnion> {
+    let (class, name) = (class.as_bytes(), property.as_bytes());
+    let (declaring, declared) = codebase
+        .get_declaring_property_class(class, name)
+        .zip(codebase.get_declaring_property(class, name))
+        .or_else(|| {
+            let declaring = *codebase
+                .get_class_like(class)?
+                .magic_property_ids
+                .get(&property)?;
+            return Some((
+                declaring,
+                codebase.get_declaring_magic_property(class, name)?,
+            ));
+        })?;
+    let mut declared = declared.type_metadata.as_ref()?.type_union.clone();
+    expand_union(
+        codebase,
+        &mut declared,
+        &TypeExpansionOptions {
+            self_class: Some(declaring),
+            static_class_type: StaticClassType::Object(object.clone()),
+            ..TypeExpansionOptions::default()
+        },
+    );
+    return Some(declared);
+}
+
+fn read_property(
+    codebase: &CodebaseMetadata,
+    owner: &TAtomic,
+    property: Word,
+    read: &mut Option<TUnion>,
+) {
+    let declared = match owner {
+        TAtomic::Null => return,
+        TAtomic::GenericParameter(parameter) => {
+            for constraint in parameter.constraint.types.iter() {
+                read_property(codebase, constraint, property, read);
+            }
+            return;
+        }
+        TAtomic::Object(object @ TObject::Named(named)) => {
+            declared_property_type(codebase, object, named.name, property)
+        }
+        _ => None,
+    };
+    let declared = declared.unwrap_or_else(get_mixed);
+    *read = Some(add_optional_union_type(declared, read.as_ref(), codebase));
+}
+
 pub(crate) struct Resolver<'a> {
     pub(crate) hierarchy: Hierarchy<'a>,
     pub(crate) artifacts: Option<&'a AnalysisArtifacts>,
@@ -212,11 +271,24 @@ impl Resolver<'_> {
         if let Some(recorded) = self.type_of(&receiver.span) {
             return Some(Cow::Borrowed(recorded));
         }
-        let this = self.this.filter(|_| return receiver.is_this)?;
-        let object = TNamedObject::new_this(word(this.as_bytes()));
-        return Some(Cow::Owned(TUnion::from_atomic(TAtomic::Object(
-            TObject::Named(object),
-        ))));
+        return match &receiver.link {
+            Link::This => {
+                let object = TNamedObject::new_this(word(self.this?.as_bytes()));
+                Some(Cow::Owned(TUnion::from_atomic(TAtomic::Object(
+                    TObject::Named(object),
+                ))))
+            }
+            Link::Property { object, member } => {
+                let owner = self.receiver_type(object)?;
+                let property = word(format!("${member}").as_bytes());
+                let mut read = None;
+                for atomic in owner.types.iter() {
+                    read_property(self.hierarchy.codebase(), atomic, property, &mut read);
+                }
+                read.map(Cow::Owned)
+            }
+            Link::Other => None,
+        };
     }
 
     fn objects(&self, receiver: &Receiver) -> Classes {

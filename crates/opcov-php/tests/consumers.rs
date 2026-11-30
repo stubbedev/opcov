@@ -289,6 +289,83 @@ mod consumers {
     }
 
     #[test]
+    fn a_repeated_chained_property_read_binds_every_link_to_its_declared_class() {
+        let root = project_copy("consumers-repeated-chain");
+        let write = |path: &str, source: &str| {
+            std::fs::write(root.join(path), source).unwrap();
+        };
+        std::fs::create_dir_all(root.join("app/Chain")).unwrap();
+        for (class, properties) in [
+            ("Holder", "public Inner $a, public ?Inner $maybe"),
+            ("Inner", "public Leaf $b"),
+            ("Leaf", "public int $c"),
+            (
+                "Other",
+                "public int $a, public int $b, public int $c, public int $maybe",
+            ),
+        ] {
+            write(
+                &format!("app/Chain/{class}.php"),
+                &format!(
+                    "<?php\n\nnamespace App\\Chain;\n\nfinal readonly class {class}\n{{\n    public function __construct({properties})\n    {{\n    }}\n}}\n"
+                ),
+            );
+        }
+        write(
+            "app/Chain/Reader.php",
+            "<?php\n\nnamespace App\\Chain;\n\nfinal class Reader\n{\n    public function two(Holder $x): Leaf\n    {\n        $first = $x->a->b;\n        return $first === $x->a->b ? $first : $x->a->b;\n    }\n\n    public function three(Holder $x): int\n    {\n        $first = $x->a->b->c;\n        return $first + $x->a->b->c;\n    }\n\n    public function nullable(Holder $x): ?int\n    {\n        $first = $x->maybe?->b?->c;\n        return $first ?? $x->maybe?->b?->c;\n    }\n\n    public function magic(Magic $m): Leaf\n    {\n        $first = $m->inner->b;\n        return $first === $m->inner->b ? $first : $m->inner->b;\n    }\n}\n",
+        );
+        write(
+            "app/Chain/Magic.php",
+            "<?php\n\nnamespace App\\Chain;\n\n/**\n * @property-read Inner $inner\n */\nfinal class Magic\n{\n    public function __get(string $name): mixed\n    {\n        return null;\n    }\n}\n",
+        );
+        let index = Index::build(&Project::open(&root).unwrap()).unwrap();
+        let request: Request = serde_json::from_str(
+            r#"{"targets": ["property App\\Chain\\Holder::a", "property App\\Chain\\Holder::maybe", "property App\\Chain\\Inner::b", "property App\\Chain\\Leaf::c", "property App\\Chain\\Other::a", "property App\\Chain\\Other::b", "property App\\Chain\\Other::c", "property App\\Chain\\Other::maybe"], "within": ["app/Chain/Reader.php"]}"#,
+        )
+        .unwrap();
+        let mut found: Vec<(String, u32, String, Resolution)> = index
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| return (found.path, found.line, found.target, found.resolution))
+            .collect();
+        found.sort();
+        let typed = |line: u32, target: &str| {
+            return (
+                "app/Chain/Reader.php".to_owned(),
+                line,
+                format!("property App\\Chain\\{target}"),
+                Resolution::Typed,
+            );
+        };
+        assert_eq!(
+            found,
+            vec![
+                typed(9, "Holder::a"),
+                typed(9, "Inner::b"),
+                typed(10, "Holder::a"),
+                typed(10, "Inner::b"),
+                typed(15, "Holder::a"),
+                typed(15, "Inner::b"),
+                typed(15, "Leaf::c"),
+                typed(16, "Holder::a"),
+                typed(16, "Inner::b"),
+                typed(16, "Leaf::c"),
+                typed(21, "Holder::maybe"),
+                typed(21, "Inner::b"),
+                typed(21, "Leaf::c"),
+                typed(22, "Holder::maybe"),
+                typed(22, "Inner::b"),
+                typed(22, "Leaf::c"),
+                typed(27, "Inner::b"),
+                typed(28, "Inner::b"),
+            ],
+            "every link of a repeated chain reads its declared class, never Other"
+        );
+    }
+
+    #[test]
     fn a_class_built_from_a_returned_class_constant_is_typed_by_the_return() {
         let root = project_copy("consumers-returned-class");
         let write = |path: &str, source: &str| {

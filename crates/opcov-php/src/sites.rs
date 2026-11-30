@@ -2,17 +2,16 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    AnonymousClass, Argument, ArgumentList, Class, ClassConstantAccess, ClassLikeConstantSelector,
-    ClassLikeMemberSelector, ConstantAccess, Enum, Expression, FunctionCall, Identifier,
-    Instantiation, LocalIdentifier, MethodCall, NullSafeMethodCall, NullSafePropertyAccess,
-    PropertyAccess, StaticMethodCall, StaticPropertyAccess, Trait, Variable,
+    Access, AnonymousClass, Argument, ArgumentList, Class, ClassConstantAccess,
+    ClassLikeConstantSelector, ClassLikeMemberSelector, ConstantAccess, Enum, Expression,
+    FunctionCall, Identifier, Instantiation, LocalIdentifier, MethodCall, NullSafeMethodCall,
+    NullSafePropertyAccess, PropertyAccess, StaticMethodCall, StaticPropertyAccess, Trait,
+    Variable,
 };
 use mago_syntax::walker::Walker;
 
-use crate::syntax::{CLASS_CONSTANT, class_or_string};
+use crate::syntax::{CLASS_CONSTANT, class_or_string, is_this};
 use crate::types::Dispatch;
-
-const THIS: &[u8] = b"$this";
 
 #[derive(Debug, Clone)]
 pub(crate) enum ClassReference {
@@ -33,17 +32,45 @@ impl ClassReference {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
+pub(crate) enum Link {
+    This,
+    Property {
+        object: Box<Receiver>,
+        member: String,
+    },
+    Other,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Receiver {
     pub(crate) span: Span,
-    pub(crate) is_this: bool,
+    pub(crate) link: Link,
 }
 
 impl Receiver {
     fn of(object: &Expression<'_>) -> Self {
+        let property = |inner: &Expression<'_>, property: &ClassLikeMemberSelector<'_>| {
+            return selector(property).map_or(Link::Other, |member| {
+                return Link::Property {
+                    object: Box::new(Self::of(inner)),
+                    member,
+                };
+            });
+        };
+        let link = match object.unparenthesized() {
+            unwrapped if is_this(unwrapped) => Link::This,
+            Expression::Access(Access::Property(access)) => {
+                property(access.object, &access.property)
+            }
+            Expression::Access(Access::NullSafeProperty(access)) => {
+                property(access.object, &access.property)
+            }
+            _ => Link::Other,
+        };
         return Self {
             span: object.span(),
-            is_this: matches!(object, Expression::Variable(Variable::Direct(variable)) if variable.name == THIS),
+            link,
         };
     }
 }

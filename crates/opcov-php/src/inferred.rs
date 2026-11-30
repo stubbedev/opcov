@@ -27,9 +27,8 @@ use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word, word};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
-use crate::syntax::{CLASS_CONSTANT, class_constant};
+use crate::syntax::{CLASS_CONSTANT, THIS, class_constant, is_this};
 
-const THIS: &[u8] = b"$this";
 const CONSTRUCTOR: &str = "__construct";
 const EVERY_VARIABLE: &str = "*";
 
@@ -260,10 +259,6 @@ fn text(bytes: &[u8]) -> String {
 
 fn variable_name(variable: &[u8]) -> String {
     return text(variable.strip_prefix(b"$").unwrap_or(variable));
-}
-
-fn is_this(expression: &Expression<'_>) -> bool {
-    return matches!(expression, Expression::Variable(Variable::Direct(variable)) if variable.name == THIS);
 }
 
 enum Target {

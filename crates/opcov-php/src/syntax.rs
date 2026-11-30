@@ -1,7 +1,12 @@
 use mago_names::ResolvedNames;
-use mago_syntax::cst::{Access, ClassLikeConstantSelector, Expression, Literal};
+use mago_syntax::cst::{Access, ClassLikeConstantSelector, Expression, Literal, Variable};
 
 pub(crate) const CLASS_CONSTANT: &[u8] = b"class";
+pub(crate) const THIS: &[u8] = b"$this";
+
+pub(crate) fn is_this(expression: &Expression<'_>) -> bool {
+    return matches!(expression, Expression::Variable(Variable::Direct(variable)) if variable.name == THIS);
+}
 
 pub(crate) fn string_literal(expression: &Expression<'_>) -> Option<String> {
     let Expression::Literal(Literal::String(string)) = expression else {

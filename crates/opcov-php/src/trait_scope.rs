@@ -6,12 +6,11 @@ use mago_codex::ttype::combine_union_types;
 use mago_codex::ttype::combiner::CombinerOptions;
 use mago_codex::ttype::expander::{StaticClassType, TypeExpansionOptions, expand_union};
 use mago_codex::ttype::union::TUnion;
-use mago_syntax::cst::{Access, Call, ClassLikeMemberSelector, Expression, Variable};
+use mago_syntax::cst::{Access, Call, ClassLikeMemberSelector, Expression};
 use mago_word::{Word, word};
 
 use crate::hierarchy::TraitUsers;
-
-const THIS: &[u8] = b"$this";
+use crate::syntax::is_this;
 
 static META: ProviderMeta = ProviderMeta::new(
     "opcov-trait-scope",
@@ -33,10 +32,6 @@ impl TraitScope {
 enum Member<'a> {
     Method(&'a [u8]),
     Property(&'a [u8]),
-}
-
-fn is_this(expression: &Expression<'_>) -> bool {
-    return matches!(expression, Expression::Variable(Variable::Direct(variable)) if variable.name == THIS);
 }
 
 const fn named<'a>(selector: &ClassLikeMemberSelector<'a>) -> Option<&'a [u8]> {
