@@ -69,16 +69,16 @@
         },
         {
             "name": "nikic/php-parser",
-            "version": "v5.9.0",
+            "version": "v5.10.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nikic/PHP-Parser.git",
-                "reference": "9e33da9553fe7786f0962b35f4e4ecf01be89def"
+                "reference": "95d3450d7b8421795182fb4e310aa3c949423fa7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nikic/PHP-Parser/zipball/9e33da9553fe7786f0962b35f4e4ecf01be89def",
-                "reference": "9e33da9553fe7786f0962b35f4e4ecf01be89def",
+                "url": "https://api.github.com/repos/nikic/PHP-Parser/zipball/95d3450d7b8421795182fb4e310aa3c949423fa7",
+                "reference": "95d3450d7b8421795182fb4e310aa3c949423fa7",
                 "shasum": ""
             },
             "require": {
@@ -120,10 +120,10 @@
             ],
             "support": {
                 "issues": "https://github.com/nikic/PHP-Parser/issues",
-                "source": "https://github.com/nikic/PHP-Parser/tree/v5.9.0"
+                "source": "https://github.com/nikic/PHP-Parser/tree/v5.10.0"
             },
-            "time": "2026-09-13T18:51:52+00:00",
-            "published-time": "2026-09-13T18:53:16+00:00"
+            "time": "2026-11-28T17:47:43+00:00",
+            "published-time": "2026-11-28T17:48:41+00:00"
         },
         {
             "name": "opcov/phpunit",
@@ -131,24 +131,31 @@
             "dist": {
                 "type": "path",
                 "url": "../../..",
-                "reference": "74875a05cc2cbde9346a95c470d2e075d131b3a5"
+                "reference": "ec4fda8c492f38f566213584c2f8be5856dcb2ce"
             },
             "require": {
+                "composer-plugin-api": "^2.2",
                 "ext-dom": "*",
                 "ext-json": "*",
                 "php": "~8.4.0 || ~8.5.0 || ~8.6.0",
                 "phpunit/phpunit": "^12.0 || ^13.3"
             },
             "suggest": {
+                "ext-curl": "Downloads the opcov CLI; without it allow_url_fopen and ext-openssl are used",
                 "ext-opcov": "The opcov extension that collects the coverage; see docs/install.md",
-                "ext-pcntl": "Required by vendor/bin/opcov-phpunit to start the test runner",
+                "ext-pcntl": "Required by vendor/bin/opcov-phpunit to start the test runner, and lets vendor/bin/opcov replace itself with the opcov CLI",
                 "ext-posix": "Required by vendor/bin/opcov-phpunit to create its private run directory"
             },
             "bin": [
+                "bin/opcov",
                 "bin/opcov-phpunit",
                 "bin/opcov-cov"
             ],
-            "type": "library",
+            "type": "composer-plugin",
+            "extra": {
+                "class": "OpCov\\PHPUnit\\Cli\\ComposerPlugin",
+                "plugin-optional": true
+            },
             "autoload": {
                 "psr-4": {
                     "OpCov\\PHPUnit\\": "src/"
@@ -162,7 +169,7 @@
             "license": [
                 "MIT"
             ],
-            "description": "PHPUnit 12/13 and Pest 4 integration for the opcov coverage extension",
+            "description": "PHPUnit 12/13 and Pest 4/5 integration for the opcov coverage extension",
             "homepage": "https://github.com/stubbedev/opcov",
             "keywords": [
                 "code-coverage",
