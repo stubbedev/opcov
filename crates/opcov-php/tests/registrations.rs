@@ -77,6 +77,7 @@ mod registrations {
                 typed(59, BOOT),
                 typed(60, BOOT),
                 typed(61, BOOT),
+                typed(74, BOOT),
             ],
             "Str::handleize and Collection::evens run the closures boot() registers; Stringable keeps its own \
              macros and Str::lower is a real method; the backups disk uses the dropbox driver and the local disk \
@@ -84,7 +85,8 @@ mod registrations {
              comes from LOG_CHANNEL, so Log::info possibly does; the api guard uses the token request guard and \
              the ldap user provider while the default web guard uses neither; the Request facade and the request \
              it resolves to share the macro and path() is a real method; a model forwards to its Eloquent builder \
-             and that builder mixes in the query builder; every Carbon class shares Carbon's global macros"
+             and that builder mixes in the query builder; every Carbon class shares Carbon's global macros; \
+             Cache::get uses the default store, whose driver is mongo, and the file store does not"
         );
     }
 
@@ -126,7 +128,7 @@ mod registrations {
         assert_eq!(
             found,
             [(
-                "app/Providers/AppServiceProvider.php:38".to_owned(),
+                "app/Providers/AppServiceProvider.php:39".to_owned(),
                 Resolution::Typed
             )],
             "Macroable::mixin invokes every method of the mixin to get the closure it registers"
@@ -253,14 +255,15 @@ mod registrations {
                 r#"method App\Exceptions\Handler::register [{"kind":"exception_handler","handles":"reported","exceptions":["App\\Exceptions\\PaymentFailed"]}]"#,
                 r#"method App\Listeners\WarmCaches::handle [{"kind":"listener","events":["Laravel\\Octane\\Events\\WorkerStarting"]}]"#,
                 r#"method App\Logging\Tapper::__invoke [{"kind":"configured","key":"logging.channels.daily.tap"}]"#,
-                r#"method App\Providers\AppServiceProvider::boot [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"},{"kind":"macro","classes":["Carbon\\Traits\\Macro"],"name":"quarterName"},{"kind":"macro","classes":["Illuminate\\Database\\Eloquent\\Builder"],"name":"whereActive"},{"kind":"macro","classes":["Illuminate\\Database\\Query\\Builder"],"name":"explainPlan"},{"kind":"macro","classes":["Illuminate\\Http\\Request"],"name":"tenant"},{"kind":"macro","classes":["Illuminate\\Support\\Collection"],"name":"evens"},{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"handleize"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"ldap"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"token"},{"kind":"driver","manager":"Illuminate\\Filesystem\\FilesystemManager","driver":"dropbox"},{"kind":"driver","manager":"Illuminate\\Log\\LogManager","driver":"graylog"}]"#,
+                r#"method App\Providers\AppServiceProvider::boot [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"},{"kind":"macro","classes":["Carbon\\Traits\\Macro"],"name":"quarterName"},{"kind":"macro","classes":["Illuminate\\Database\\Eloquent\\Builder"],"name":"whereActive"},{"kind":"macro","classes":["Illuminate\\Database\\Query\\Builder"],"name":"explainPlan"},{"kind":"macro","classes":["Illuminate\\Http\\Request"],"name":"tenant"},{"kind":"macro","classes":["Illuminate\\Support\\Collection"],"name":"evens"},{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"handleize"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"ldap"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"token"},{"kind":"driver","manager":"Illuminate\\Cache\\CacheManager","driver":"mongo"},{"kind":"driver","manager":"Illuminate\\Filesystem\\FilesystemManager","driver":"dropbox"},{"kind":"driver","manager":"Illuminate\\Log\\LogManager","driver":"graylog"}]"#,
                 r#"method App\Providers\AppServiceProvider::register [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"register"}]"#,
+                r#"method App\Providers\AppServiceProvider::warm [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"}]"#,
                 r#"method App\Providers\LazyProvider::register [{"kind":"provider","provider":"App\\Providers\\LazyProvider","phase":"register","load":{"deferred":["App\\Services\\Lazy"]}}]"#,
                 r#"method App\Support\StrMixin::slugish [{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"slugish"}]"#,
                 r#"script bootstrap/app.php [{"kind":"exception_handler","handles":"rendered","exceptions":["App\\Exceptions\\QuotaExceeded"]}]"#,
             ],
             "registered providers' register and boot run on every request, a deferred one when its service \
-             resolves, and UnlistedProvider is never registered; boot's closures are macros and drivers; the \
+             resolves, a method boot() hands to booted() runs with it, and UnlistedProvider is never registered; boot's closures are macros and drivers; the \
              tap class, the Octane listener, the legacy handler's reportable callback and bootstrap/app.php's \
              render callback are entered by the framework"
         );

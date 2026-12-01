@@ -25,6 +25,14 @@ abstract class ServiceProvider
     }
 
     /**
+     * @param  \Closure  $callback
+     * @return void
+     */
+    public function booted($callback)
+    {
+    }
+
+    /**
      * @return \Illuminate\Support\DefaultProviders
      */
     public static function defaultProviders()

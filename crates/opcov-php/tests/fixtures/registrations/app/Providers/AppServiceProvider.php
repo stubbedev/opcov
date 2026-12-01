@@ -9,6 +9,7 @@ use Illuminate\Http\Request as HttpRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
@@ -64,6 +65,16 @@ class AppServiceProvider extends ServiceProvider
         $this->manager()->extend('mystery', function () {
             return null;
         });
+
+        Cache::extend('mongo', function ($app) {
+            return null;
+        });
+
+        $this->booted([$this, 'warm']);
+    }
+
+    public function warm(): void
+    {
     }
 
     private function manager(): mixed

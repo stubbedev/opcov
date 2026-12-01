@@ -68,4 +68,10 @@ class Calls
         $reports->render();
         $reports->getDefaultDriver();
     }
+
+    public function caches(): void
+    {
+        \Illuminate\Support\Facades\Cache::get('key');
+        \Illuminate\Support\Facades\Cache::store('file');
+    }
 }

@@ -1221,6 +1221,11 @@ other side's lines were removed.
 | `listener` | By an event listener registration, for `events`. |
 | `model_hook` | By a model event of `model`, fired by the `instance` and `query` calls. |
 | `every_request` | As the global middleware `middleware`: its `handle` (or `__invoke`), `__construct` and `terminate`, read from `withMiddleware` in `bootstrap/app.php` (`use`, `append`, `prepend`, `remove`, `replace`, `insertBefore`, `insertAfter`, over Laravel's default stack) or, without it, from the HTTP kernel's `$middleware`. Middleware added under a condition is `by_name`; group middleware comes from `--routes`. |
+| `provider` | As a registered service provider's `register` or `boot` (`phase`), or a method they hand to `booting()`/`booted()`, on every request and command. `registered: "conditionally"` when the registration sits under a condition; `load: {"deferred": [...]}` for a deferrable provider, entered when a service from its `provides()` is resolved. |
+| `macro` | As a macro `name` registered with `macro()` or `mixin()` on `classes`, reached by calls the class serves through `__call`/`__callStatic`. |
+| `driver` | As a custom driver of `manager` (`extend`, `addConnector`, `Auth::provider`, `Auth::viaRequest`), reached when a call selects an instance whose config uses that driver, or forwards to the configured default. |
+| `configured` | As a callback named in config at `key`, such as `logging.channels.X.tap` or `.via`, or an Octane listener. |
+| `exception_handler` | As a `reportable`/`renderable` (or `withExceptions` `report`/`render`/…) callback for `exceptions`, or for any exception when that list is empty. |
 
 A `listener` or `model_hook` entry carries `resolution: "by_name"` when its registration was not decided by the source (shown as a possible listener or model hook in markdown); it is left out when typed.
 | `phpunit_test` | As a PHPUnit test in each concrete class of `classes` that runs it: a public method named `test…` or marked `#[Test]`. |

@@ -3,15 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
     Access, ArgumentList, ArrowFunction, Call, Class, ClassLikeMemberSelector, Closure, Enum,
-    Expression, Function, FunctionLikeParameterList, Hint, Method, MethodBody, MethodCall,
+    Expression, Function, FunctionLikeParameterList, Method, MethodBody, MethodCall,
     NullSafeMethodCall, PartialApplication, Program, Statement, StaticMethodCall, Trait, Variable,
 };
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
 use crate::syntax::{
-    Callback as Text, argument_value, callable_pair, callback, class_or_string, is_this,
-    string_literal,
+    Callback as Text, argument_value, callable_pair, callback, class_or_string, hint_classes,
+    is_this, string_literal,
 };
 use crate::target::Resolution;
 
@@ -28,6 +28,7 @@ pub(crate) use resolved::{
 
 const MACRO: &[u8] = b"macro";
 const MIXIN: &[u8] = b"mixin";
+const BOOTING: [&[u8]; 2] = [b"booting", b"booted"];
 const PROVIDES: &[u8] = b"provides";
 const DEFAULT_DRIVER: &[u8] = b"getDefaultDriver";
 const CONFIG_FUNCTION: &[u8] = b"config";
@@ -154,6 +155,9 @@ pub(crate) enum Registers {
         handled: Handled,
         runs: Runs,
     },
+    Booting {
+        runs: Runs,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -221,7 +225,9 @@ impl Collected {
                     | Registers::Mixin {
                         receiver, through, ..
                     } => (receiver, through, Resolution::ByName),
-                    Registers::Extension { .. } | Registers::Exception { .. } => return None,
+                    Registers::Extension { .. }
+                    | Registers::Exception { .. }
+                    | Registers::Booting { .. } => return None,
                 };
                 let holder = match through {
                     Through::Class => receiver.class().map(str::to_owned),
@@ -296,30 +302,18 @@ fn returned<'a, 'arena>(method: &'a Method<'arena>) -> Option<&'a Expression<'ar
 }
 
 impl Collector<'_, '_> {
-    fn hint_classes(&self, hint: &Hint<'_>, found: &mut Vec<String>) {
-        match hint {
-            Hint::Identifier(identifier) => found.push(text(self.names.get(identifier))),
-            Hint::Nullable(nullable) => self.hint_classes(nullable.hint, found),
-            Hint::Parenthesized(parenthesized) => self.hint_classes(parenthesized.hint, found),
-            Hint::Union(union) => {
-                self.hint_classes(union.left, found);
-                self.hint_classes(union.right, found);
-            }
-            Hint::Intersection(intersection) => {
-                self.hint_classes(intersection.left, found);
-                self.hint_classes(intersection.right, found);
-            }
-            _ => {}
-        }
-    }
-
-    fn parameters(&self, list: &FunctionLikeParameterList<'_>) -> BTreeMap<String, String> {
+    fn parameters(
+        &self,
+        list: &FunctionLikeParameterList<'_>,
+        collecting: &Collecting,
+    ) -> BTreeMap<String, String> {
+        let own = Self::current(collecting).map(|class| return class.name.as_str());
         return list
             .parameters
             .iter()
             .filter_map(|parameter| {
                 let mut found = Vec::new();
-                self.hint_classes(parameter.hint.as_ref()?, &mut found);
+                hint_classes(self.names, parameter.hint.as_ref()?, own, &mut found);
                 let [class] = found.as_slice() else {
                     return None;
                 };
@@ -532,7 +526,7 @@ impl Collector<'_, '_> {
         };
     }
 
-    fn handled(&self, expression: Option<&Expression<'_>>) -> Handled {
+    fn handled(&self, expression: Option<&Expression<'_>>, collecting: &Collecting) -> Handled {
         let Some(
             Expression::Closure(Closure {
                 parameter_list: list,
@@ -554,7 +548,12 @@ impl Collector<'_, '_> {
             return Handled::Untyped;
         };
         let mut found = Vec::new();
-        self.hint_classes(hint, &mut found);
+        hint_classes(
+            self.names,
+            hint,
+            Self::current(collecting).map(|class| return class.name.as_str()),
+            &mut found,
+        );
         if found.is_empty() {
             return Handled::Untyped;
         }
@@ -611,6 +610,15 @@ impl Collector<'_, '_> {
                 name: self.name(nth(arguments, 0)),
                 runs,
             }
+        } else if BOOTING
+            .iter()
+            .any(|booting| return method.eq_ignore_ascii_case(booting))
+        {
+            let runs = self.runs(nth(arguments, 0), collecting);
+            if !matches!(runs, Runs::Method { .. }) {
+                return;
+            }
+            Registers::Booting { runs }
         } else if let Some((_, handling, typing)) = HANDLERS
             .iter()
             .find(|(name, _, _)| return method.eq_ignore_ascii_case(name))
@@ -624,7 +632,7 @@ impl Collector<'_, '_> {
                 receiver: self.receiver(receiver, collecting),
                 handling: *handling,
                 handled: match typing {
-                    Typing::FirstParameter => self.handled(callback),
+                    Typing::FirstParameter => self.handled(callback, collecting),
                     Typing::Any => Handled::Any,
                 },
                 runs,
@@ -741,7 +749,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting.method = Some(text(method.name.value));
         collecting
             .scopes
-            .push(self.parameters(&method.parameter_list));
+            .push(self.parameters(&method.parameter_list, collecting));
         self.declared(method, collecting);
     }
 
@@ -754,7 +762,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting.functions = collecting.functions.saturating_add(1);
         collecting
             .scopes
-            .push(self.parameters(&function.parameter_list));
+            .push(self.parameters(&function.parameter_list, collecting));
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, collecting: &mut Collecting) {
@@ -765,7 +773,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     fn walk_in_closure(&self, closure: &'ast Closure<'arena>, collecting: &mut Collecting) {
         collecting
             .scopes
-            .push(self.parameters(&closure.parameter_list));
+            .push(self.parameters(&closure.parameter_list, collecting));
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, collecting: &mut Collecting) {
@@ -778,7 +786,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         let mut scope = collecting.scopes.last().cloned().unwrap_or_default();
-        scope.extend(self.parameters(&arrow.parameter_list));
+        scope.extend(self.parameters(&arrow.parameter_list, collecting));
         collecting.scopes.push(scope);
     }
 

@@ -749,6 +749,24 @@ impl Resolving<'_> {
             } => {
                 self.exception(path, owner, receiver, *handling, handled, runs);
             }
+            Registers::Booting { runs } => self.booting(owner, runs),
+        }
+    }
+
+    fn booting(&mut self, owner: Option<&Owner>, runs: &Runs) {
+        let (Some(owner), Runs::Method { class, method }) = (owner, runs) else {
+            return;
+        };
+        let booted: Vec<Reached> = self
+            .members
+            .get(&key(&owner.class, &owner.method))
+            .into_iter()
+            .flatten()
+            .filter(|reached| return matches!(reached.reach, Reach::Provider { .. }))
+            .cloned()
+            .collect();
+        for reached in booted {
+            self.reach_member(class, method, reached);
         }
     }
 
