@@ -850,6 +850,15 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   order; a model's `toJson` reaches its `toArray`, and a collection serializes
   its items.
 
+- **Evaluated registrations:** listeners set in `$listen`/`$subscribe` by
+  `register()` or the constructor count, while writes in `boot()` do not,
+  because Laravel reads both before `boot()` runs. When
+  `bootstrap/cache/events.php` exists, each provider's cached map replaces
+  `$listen` and discovery. A `DiscoverEvents::guessClassNamesUsing()` callback
+  makes discovered listeners `by name`. Contextual bindings
+  (`when()->needs()->give()`) are followed when the builder is passed to or
+  returned from another method.
+
 ### Request
 
 ```json

@@ -108,6 +108,12 @@ pub(super) fn contained(codebase: &CodebaseMetadata, inner: &TUnion, outer: &TUn
 pub(super) fn class_union(codebase: &CodebaseMetadata, name: &str) -> Option<TUnion> {
     return codebase
         .get_class_like(name.as_bytes())
+        .filter(|class| {
+            return class
+                .original_name
+                .as_bytes()
+                .eq_ignore_ascii_case(name.trim_start_matches('\\').as_bytes());
+        })
         .map(|class| return object_union(object(class.original_name, None)));
 }
 

@@ -2,35 +2,38 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
-use mago_database::file::{File, FileId};
+use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
 use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, Argument, ArgumentList, ArrayElement, BinaryOperator, Call, ClassLikeConstantSelector,
-    ClassLikeMemberSelector, Expression, FunctionLikeParameter, Hint, Literal, MagicConstant,
-    MatchArm, PartialApplication, Variable,
+    ClassLikeMemberSelector, Expression, FunctionLikeParameter, Literal, MagicConstant, MatchArm,
+    PartialApplication, UnaryPrefixOperator, Variable,
 };
 use mago_syntax::walker::Walker;
 
+use super::bindings::Table;
 use super::units::{
     Collector, Index, Receiver, Registering, Registration, Unit, Units, Variables, Write,
-    variable_name,
+    property_variable, variable_name, variable_property,
 };
 use super::values::{
-    Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_atomic, of_type,
+    Contextual, Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_atomic,
+    of_type,
 };
 use crate::analysis::{Context, with_analysis};
 use crate::hierarchy::Hierarchy;
 use crate::inferred::ByReference;
-use crate::syntax::argument_value;
+use crate::syntax::{argument_value, hint_classes};
 
 pub(crate) const DISPATCHER: &str = "Illuminate\\Contracts\\Events\\Dispatcher";
 pub(crate) const EVENT_FACADE: &str = "Illuminate\\Support\\Facades\\Event";
 pub(crate) const EVENT_SERVICE_PROVIDER: &str =
     "Illuminate\\Foundation\\Support\\Providers\\EventServiceProvider";
 const APPLICATION: &str = "Illuminate\\Foundation\\Application";
+const DISCOVER_EVENTS: &str = "Illuminate\\Foundation\\Events\\DiscoverEvents";
 const APPLICATION_BUILDER: &str = "Illuminate\\Foundation\\Configuration\\ApplicationBuilder";
-const CONTAINER: &str = "Illuminate\\Contracts\\Container\\Container";
+pub(crate) const CONTAINER: &str = "Illuminate\\Contracts\\Container\\Container";
 const ARR: &str = "Illuminate\\Support\\Arr";
 const QUEUEABLE: &str = "Illuminate\\Events\\queueable";
 const EVENTS_BINDING: &str = "events";
@@ -53,6 +56,18 @@ pub(crate) enum Found {
     },
     Configured,
     WithEvents(Option<Possible>),
+    GuessesClassNames,
+    Property {
+        class: String,
+        property: String,
+        value: Possible,
+    },
+    Give {
+        file: FileId,
+        call: (u32, u32),
+        builders: Possible,
+        conditional: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -105,6 +120,7 @@ struct View<'v, 'ast, 'arena> {
     names: &'v ResolvedNames<'arena>,
     artifacts: Option<&'v AnalysisArtifacts>,
     directory: String,
+    file: FileId,
 }
 
 struct Scope<'s, 'ast, 'arena> {
@@ -118,10 +134,12 @@ struct Scope<'s, 'ast, 'arena> {
 pub(crate) struct Evaluator<'e> {
     context: &'e Context<'e>,
     files: &'e HashMap<FileId, &'e File>,
+    table: Option<&'e Table>,
     by_reference: ByReference,
     found: RefCell<Vec<Found>>,
     stack: RefCell<Vec<(String, String)>>,
     calls: RefCell<BTreeMap<Invoked, (Possible, Vec<Found>)>>,
+    assumed: RefCell<BTreeMap<(String, String), Possible>>,
 }
 
 type Invoked = (
@@ -202,7 +220,7 @@ fn joined_path(base: &str, relative: &str) -> String {
     return normalized(&format!("{base}/{relative}"));
 }
 
-fn concat(left: &Possible, right: &Possible) -> Possible {
+pub(super) fn concat(left: &Possible, right: &Possible) -> Possible {
     let piece = |value: &Value| {
         return match value {
             Value::Text(text) => Some(text.clone()),
@@ -356,6 +374,25 @@ fn array_function(name: &str, values: &[Possible]) -> Option<Possible> {
             };
         }),
         "array_unique" | "array_filter" if values.len() == 1 => first,
+        "implode" | "join" => first.map(|separator| {
+            let Value::Text(separator) = separator else {
+                return Possible::unknown();
+            };
+            return second.map(|pieces| {
+                let Value::Array(pieces) = pieces else {
+                    return Possible::unknown();
+                };
+                let mut joined = Possible::text("");
+                for (position, (_, piece)) in pieces.iter().enumerate() {
+                    joined = if position == 0 {
+                        concat(&joined, piece)
+                    } else {
+                        concat(&concat(&joined, &Possible::text(separator)), piece)
+                    };
+                }
+                return joined;
+            });
+        }),
         "array_fill_keys" => {
             let filled = second;
             first.map(|keys| {
@@ -415,11 +452,29 @@ impl<'e> Evaluator<'e> {
         return Self {
             context,
             files,
+            table: None,
             by_reference: ByReference::of(context.metadata),
             found: RefCell::new(Vec::new()),
             stack: RefCell::new(Vec::new()),
             calls: RefCell::new(BTreeMap::new()),
+            assumed: RefCell::new(BTreeMap::new()),
         };
+    }
+
+    pub(crate) fn resolving(self, table: &'e Table) -> Self {
+        return Self {
+            table: Some(table),
+            ..self
+        };
+    }
+
+    pub(crate) fn assume(&self, class: &str, property: &str, value: Possible) {
+        self.assumed
+            .borrow_mut()
+            .entry((class.to_ascii_lowercase(), property.to_owned()))
+            .or_default()
+            .join(value);
+        self.calls.borrow_mut().clear();
     }
 
     pub(crate) fn take(&self) -> Vec<Found> {
@@ -451,6 +506,7 @@ impl<'e> Evaluator<'e> {
                 names,
                 artifacts: analysed.ok(),
                 directory: directory_of(file),
+                file: file.file_id(),
             };
             return inspect(&view);
         });
@@ -469,6 +525,44 @@ impl<'e> Evaluator<'e> {
                 self.run(view, unit, &Frame::of(unit.owner.as_deref()));
             }
         });
+    }
+
+    pub(crate) fn returned(&self, file: &File) -> Possible {
+        return self.with_units(file, |view| {
+            return view
+                .units
+                .all
+                .first()
+                .map_or_else(Possible::unknown, |unit| {
+                    return self.run(view, unit, &Frame::default());
+                });
+        });
+    }
+
+    pub(crate) fn effects_in(&self, file: &File, origin: impl Fn(Option<&str>) -> Option<bool>) {
+        self.with_units(file, |view| {
+            for (position, unit) in view.units.all.iter().enumerate() {
+                if unit.registrations.is_empty() && unit.passes.is_empty() {
+                    continue;
+                }
+                let Some(conditional) = origin(unit.owner.as_deref()) else {
+                    continue;
+                };
+                let before = self.found.borrow().len();
+                self.run(view, unit, &Frame::of(unit.owner.as_deref()));
+                if conditional || position > 0 && unit.method.is_none() {
+                    self.conditioned(before);
+                }
+            }
+        });
+    }
+
+    fn conditioned(&self, from: usize) {
+        for found in self.found.borrow_mut().iter_mut().skip(from) {
+            if let Found::Give { conditional, .. } = found {
+                *conditional = true;
+            }
+        }
     }
 
     pub(crate) fn call(&self, class: &str, method: &str, frame: Frame) -> Option<Possible> {
@@ -540,6 +634,22 @@ impl<'e> Evaluator<'e> {
                 self.register(&bound, &placed.item);
             }
         }
+        for placed in &unit.passes {
+            for binding in self.bindings(&scope, placed.within) {
+                let bound = Scope {
+                    binding: &binding,
+                    ..scope
+                };
+                if !self.carries(&bound, placed.item) {
+                    continue;
+                }
+                let before = self.found.borrow().len();
+                self.value(&bound, placed.item);
+                if placed.conditional {
+                    self.conditioned(before);
+                }
+            }
+        }
         let mut returned = Possible::default();
         for placed in &unit.returns {
             for binding in self.bindings(&scope, placed.within) {
@@ -553,7 +663,43 @@ impl<'e> Evaluator<'e> {
         if unit.returns.is_empty() {
             returned.join(Possible::of(Value::Null));
         }
+        if let Some(this) = &frame.this {
+            for (variable, value) in &env {
+                if let Some(property) = variable_property(variable) {
+                    self.found.borrow_mut().push(Found::Property {
+                        class: this.clone(),
+                        property: property.to_owned(),
+                        value: value.clone(),
+                    });
+                }
+            }
+        }
         return returned;
+    }
+
+    fn carries(&self, scope: &Scope<'_, '_, '_>, call: &Expression<'_>) -> bool {
+        let (own, list) = match call.unparenthesized() {
+            Expression::Call(Call::Method(call)) => (
+                crate::syntax::is_this(call.object.unparenthesized()),
+                &call.argument_list,
+            ),
+            Expression::Call(Call::NullSafeMethod(call)) => (
+                crate::syntax::is_this(call.object.unparenthesized()),
+                &call.argument_list,
+            ),
+            Expression::Call(Call::StaticMethod(call)) => (
+                matches!(
+                    call.class.unparenthesized(),
+                    Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_)
+                ),
+                &call.argument_list,
+            ),
+            _ => return false,
+        };
+        return own
+            || list.arguments.iter().any(|argument| {
+                return holds_builder(&self.value(scope, argument_value(argument)));
+            });
     }
 
     fn environment(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Env {
@@ -582,6 +728,61 @@ impl<'e> Evaluator<'e> {
             .collect();
     }
 
+    fn decided(&self, scope: &Scope<'_, '_, '_>, condition: &Expression<'_>) -> Option<bool> {
+        return match condition.unparenthesized() {
+            Expression::UnaryPrefix(prefix)
+                if matches!(prefix.operator, UnaryPrefixOperator::Not(_)) =>
+            {
+                self.decided(scope, prefix.operand)
+                    .map(|decided| return !decided)
+            }
+            Expression::Binary(binary) if matches!(binary.operator, BinaryOperator::And(_)) => {
+                match (
+                    self.decided(scope, binary.lhs),
+                    self.decided(scope, binary.rhs),
+                ) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                }
+            }
+            Expression::Call(Call::Function(call)) => {
+                let Expression::Identifier(identifier) = call.function else {
+                    return None;
+                };
+                let name = text(identifier.value())
+                    .trim_start_matches('\\')
+                    .to_ascii_lowercase();
+                let [argument] = call.argument_list.arguments.as_slice() else {
+                    return None;
+                };
+                let value = self.value(scope, argument_value(argument));
+                let checks = |test: fn(&Value) -> bool| {
+                    if value
+                        .iter()
+                        .any(|value| return matches!(value, Value::Unknown))
+                    {
+                        return None;
+                    }
+                    if value.iter().all(test) {
+                        return Some(true);
+                    }
+                    return value
+                        .iter()
+                        .all(|value| return !test(value))
+                        .then_some(false);
+                };
+                match name.as_str() {
+                    "is_array" => checks(|value| return matches!(value, Value::Array(_))),
+                    "is_string" => checks(|value| return matches!(value, Value::Text(_))),
+                    "is_null" => checks(|value| return matches!(value, Value::Null)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+    }
+
     fn step(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame, env: &Env) -> Env {
         let empty = Binding::new();
         let scope = Scope {
@@ -592,6 +793,17 @@ impl<'e> Evaluator<'e> {
             binding: &empty,
         };
         let mut next = Env::new();
+        if let Some(this) = &frame.this {
+            for (variable, _) in &unit.writes {
+                if let Some(property) = variable_property(variable) {
+                    next.insert(
+                        variable.clone(),
+                        self.property(this, property)
+                            .unwrap_or_else(Possible::unknown),
+                    );
+                }
+            }
+        }
         let mut elements: Vec<(String, Vec<Option<Possible>>, Possible)> = Vec::new();
         for (variable, placed) in &unit.writes {
             let previous = env.get(variable).cloned().unwrap_or_default();
@@ -607,6 +819,12 @@ impl<'e> Evaluator<'e> {
                     binding: &binding,
                     ..scope
                 };
+                if placed
+                    .guard
+                    .is_some_and(|guard| return self.decided(&bound, guard) == Some(false))
+                {
+                    continue;
+                }
                 let contributed = match &placed.item {
                     Write::Assign(value) => self.value(&bound, value),
                     Write::Merge(value) => {
@@ -849,16 +1067,25 @@ impl<'e> Evaluator<'e> {
         });
     }
 
-    fn property(&self, class: &str, name: &str) -> Option<Possible> {
+    pub(crate) fn property(&self, class: &str, name: &str) -> Option<Possible> {
         let property = format!("${name}");
         let declared = self
             .context
             .metadata
             .get_declaring_property(class.as_bytes(), property.as_bytes())?;
-        return declared
+        let default = declared
             .default_type_metadata
             .as_ref()
             .map(|default| return of_type(&default.type_union));
+        let assumed = self
+            .assumed
+            .borrow()
+            .get(&(class.to_ascii_lowercase(), name.to_owned()))
+            .cloned();
+        return match (default, assumed) {
+            (Some(default), Some(assumed)) => Some(default.joined(assumed)),
+            (default, assumed) => default.or(assumed),
+        };
     }
 
     fn array(&self, scope: &Scope<'_, '_, '_>, elements: &[ArrayElement<'_>]) -> Possible {
@@ -900,25 +1127,17 @@ impl<'e> Evaluator<'e> {
         scope: &Scope<'_, '_, '_>,
         parameters: &[&FunctionLikeParameter<'_>],
     ) -> Vec<String> {
-        fn named(scope: &Scope<'_, '_, '_>, hint: &Hint<'_>, found: &mut Vec<String>) {
-            match hint {
-                Hint::Identifier(identifier) => found.push(text(scope.view.names.get(identifier))),
-                Hint::Nullable(nullable) => named(scope, nullable.hint, found),
-                Hint::Parenthesized(inner) => named(scope, inner.hint, found),
-                Hint::Union(union) => {
-                    named(scope, union.left, found);
-                    named(scope, union.right, found);
-                }
-                Hint::Self_(_) | Hint::Static(_) => found.extend(scope.frame.own.clone()),
-                _ => {}
-            }
-        }
         let mut found = Vec::new();
         if let Some(hint) = parameters
             .first()
             .and_then(|parameter| return parameter.hint.as_ref())
         {
-            named(scope, hint, &mut found);
+            hint_classes(
+                scope.view.names,
+                hint,
+                scope.frame.own.as_deref(),
+                &mut found,
+            );
         }
         return found;
     }
@@ -1058,6 +1277,16 @@ impl<'e> Evaluator<'e> {
         };
     }
 
+    fn facade_root(&self, facade: &str) -> Option<Possible> {
+        let table = self.table?;
+        let classes = table.classes(self.context.metadata, table.accessor(facade)?)?;
+        let mut root = Possible::default();
+        for class in classes {
+            root.join(Possible::of(Value::Object(class)));
+        }
+        return Some(root);
+    }
+
     fn resolved(&self, value: &Value) -> Possible {
         let Value::Text(abstract_name) = value else {
             return Possible::unknown();
@@ -1084,21 +1313,60 @@ impl<'e> Evaluator<'e> {
         };
         let method = text(identifier.value);
         let this = crate::syntax::is_this(object.unparenthesized());
-        return self.value(scope, object).map(|receiver| {
+        let receivers = self.value(scope, object);
+        return self.call_on(scope, &receivers, &method, this, list, expression);
+    }
+
+    fn call_on(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        receivers: &Possible,
+        method: &str,
+        this: bool,
+        list: &ArgumentList<'_>,
+        expression: &Expression<'_>,
+    ) -> Possible {
+        let first = || {
+            return list
+                .arguments
+                .first()
+                .map_or_else(Possible::unknown, |argument| {
+                    return self.value(scope, argument_value(argument));
+                });
+        };
+        return receivers.map(|receiver| {
             return match receiver {
-                Value::Dispatcher => Possible::of(Value::Null),
+                Value::Builder(builder) if method.eq_ignore_ascii_case("needs") => {
+                    first().map(|needs| {
+                        return Possible::of(Value::Builder(Contextual {
+                            needs: match needs {
+                                Value::Text(needs) => {
+                                    Some(needs.trim_start_matches('\\').to_owned())
+                                }
+                                _ => None,
+                            },
+                            ..builder.clone()
+                        }));
+                    })
+                }
+                Value::Dispatcher | Value::Builder(_) => Possible::of(Value::Null),
+                Value::Object(class)
+                    if method.eq_ignore_ascii_case("when") && self.is(class, CONTAINER) =>
+                {
+                    first().map(|consumers| {
+                        return Possible::of(Value::Builder(Contextual {
+                            consumers: class_names(consumers),
+                            needs: None,
+                            receiver: Some(class.clone()),
+                        }));
+                    })
+                }
                 Value::Object(class)
                     if (method.eq_ignore_ascii_case("make")
                         || method.eq_ignore_ascii_case("get"))
                         && self.is(class, CONTAINER) =>
                 {
-                    list.arguments
-                        .first()
-                        .map_or_else(Possible::unknown, |argument| {
-                            return self
-                                .value(scope, argument_value(argument))
-                                .map(|value| return self.resolved(value));
-                        })
+                    first().map(|value| return self.resolved(value))
                 }
                 Value::Object(class)
                     if method.eq_ignore_ascii_case("path") && self.is(class, APPLICATION) =>
@@ -1120,7 +1388,7 @@ impl<'e> Evaluator<'e> {
                         late,
                         this: Some(class.clone()),
                     };
-                    self.inline(scope, callee, &method, list, expression)
+                    self.inline(scope, callee, method, list, expression)
                 }
                 _ => Self::analysed(scope, expression),
             };
@@ -1157,6 +1425,9 @@ impl<'e> Evaluator<'e> {
         }
         if self.is(&named, EVENT_FACADE) && method.eq_ignore_ascii_case("getFacadeRoot") {
             return Possible::of(Value::Dispatcher);
+        }
+        if let Some(root) = self.facade_root(&named) {
+            return self.call_on(scope, &root, &method, false, list, expression);
         }
         let forwards = matches!(
             class.unparenthesized(),
@@ -1217,8 +1488,17 @@ impl<'e> Evaluator<'e> {
                 ) else {
                     return Self::analysed(scope, expression);
                 };
-                self.property(this, &text(property.value))
-                    .unwrap_or_else(|| return Self::analysed(scope, expression))
+                let name = text(property.value);
+                let variable = property_variable(&name);
+                let written = scope
+                    .unit
+                    .is_written(&variable)
+                    .then(|| return scope.env.get(&variable).cloned().unwrap_or_default());
+                match (self.property(this, &name), written) {
+                    (_, Some(written)) => written,
+                    (Some(declared), None) => declared,
+                    (None, None) => Self::analysed(scope, expression),
+                }
             }
             Access::StaticProperty(access) => {
                 let (Variable::Direct(property), Some(class)) =
@@ -1400,14 +1680,36 @@ impl<'e> Evaluator<'e> {
                     Registering::DisableDiscovery
                     | Registering::SetDiscoveryPaths
                     | Registering::AddDiscoveryPaths => self.is(&class, EVENT_SERVICE_PROVIDER),
+                    Registering::GuessClassNames => self.is(&class, DISCOVER_EVENTS),
                     Registering::Configure => self.is(&class, APPLICATION),
-                    Registering::WithEvents => false,
+                    Registering::WithEvents | Registering::Give => false,
                 };
             }),
         };
     }
 
+    fn give(&self, scope: &Scope<'_, '_, '_>, registration: &Registration<'_, '_>) {
+        let Receiver::Object(object) = registration.receiver else {
+            return;
+        };
+        let builders = self.value(scope, object);
+        if !holds_builder(&builders) {
+            return;
+        }
+        let span = registration.call;
+        self.found.borrow_mut().push(Found::Give {
+            file: scope.view.file,
+            call: (span.start.offset, span.end.offset),
+            builders,
+            conditional: false,
+        });
+    }
+
     fn register(&self, scope: &Scope<'_, '_, '_>, registration: &Registration<'_, '_>) {
+        if registration.registering == Registering::Give {
+            self.give(scope, registration);
+            return;
+        }
         if !self.dispatcher(scope, &registration.receiver, registration.registering) {
             return;
         }
@@ -1438,9 +1740,33 @@ impl<'e> Evaluator<'e> {
             },
             Registering::Configure => Found::Configured,
             Registering::WithEvents => Found::WithEvents(given(0, "discover")),
+            Registering::GuessClassNames => Found::GuessesClassNames,
+            Registering::Give => return,
         };
         self.found.borrow_mut().push(found);
     }
+}
+
+fn holds_builder(possible: &Possible) -> bool {
+    return possible.iter().any(|value| {
+        return match value {
+            Value::Builder(_) => true,
+            Value::Array(entries) => entries.iter().any(|(_, value)| return holds_builder(value)),
+            _ => false,
+        };
+    });
+}
+
+fn class_names(value: &Value) -> Vec<String> {
+    return match value {
+        Value::Text(class) => vec![class.trim_start_matches('\\').to_owned()],
+        Value::Array(entries) => entries
+            .iter()
+            .flat_map(|(_, element)| return element.iter())
+            .flat_map(class_names)
+            .collect(),
+        _ => Vec::new(),
+    };
 }
 
 fn list_of(value: Value) -> Value {
