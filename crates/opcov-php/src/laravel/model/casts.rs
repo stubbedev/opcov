@@ -13,6 +13,7 @@ use mago_codex::ttype::{get_bool, get_float, get_int, get_string};
 use mago_word::word;
 
 use super::super::members::{Binding, declared_return, key, named_objects, object, object_union};
+use crate::types::union_of;
 
 const CASTABLE: &[u8] = b"Illuminate\\Contracts\\Database\\Eloquent\\Castable";
 const CASTS_ATTRIBUTES: &[u8] = b"Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes";
@@ -84,7 +85,7 @@ impl Typing {
                 types.push(atomic.clone());
             }
         }
-        return Self::Typed(TUnion::from_vec(types));
+        return union_of(types).map_or(Self::Untyped, Self::Typed);
     }
 
     fn nullable(self) -> Self {

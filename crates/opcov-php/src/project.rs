@@ -206,6 +206,10 @@ fn lower(text: &str) -> String {
 
 impl Project {
     pub fn open(root: &Path) -> Result<Self, ProjectError> {
+        return crate::parallel::analysed(|| return Self::opened(root));
+    }
+
+    fn opened(root: &Path) -> Result<Self, ProjectError> {
         let manifest = Self::manifest(root)?;
         let composer = root.join(COMPOSER_DIR);
         let vendor_dir = root.join(VENDOR);

@@ -3,3 +3,6 @@ allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
+disallowed-methods = [
+  { path = "mago_codex::ttype::union::TUnion::from_vec", reason = "an empty Vec makes an empty union, which mago rejects; build unions with types::union_of" },
+]

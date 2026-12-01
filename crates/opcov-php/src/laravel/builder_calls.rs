@@ -14,6 +14,7 @@ use mago_word::{Word, ascii_lowercase_word};
 
 use super::members::{Binding, declared_return, named_objects, object, object_union};
 use crate::eloquent;
+use crate::types::union_of;
 
 use super::model::{COLLECTION, ELOQUENT_BUILDER, MODEL, collection, collection_of};
 
@@ -166,5 +167,8 @@ fn replaced(codebase: &CodebaseMetadata, union: &TUnion) -> Option<TUnion> {
             )));
         })
         .collect();
-    return changed.then(|| return TUnion::from_vec(types));
+    if !changed {
+        return None;
+    }
+    return union_of(types);
 }

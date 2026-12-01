@@ -719,6 +719,10 @@ impl Diff<'_> {
 
 impl Index {
     pub fn share_unaffected(&mut self, donor: &Self, diff: &[&str]) -> usize {
+        return crate::parallel::analysed(|| return self.shared_unaffected(donor, diff));
+    }
+
+    fn shared_unaffected(&mut self, donor: &Self, diff: &[&str]) -> usize {
         let Some(donors) = unaffected(self, donor, diff) else {
             return 0;
         };

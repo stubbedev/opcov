@@ -940,6 +940,10 @@ impl Index {
         path: &str,
         offsets: &BTreeSet<u32>,
     ) -> Result<Iterations, IterationError> {
+        return crate::parallel::analysed(|| return self.iterated(path, offsets));
+    }
+
+    fn iterated(&self, path: &str, offsets: &BTreeSet<u32>) -> Result<Iterations, IterationError> {
         let Some(source) = self
             .positions
             .get(path)

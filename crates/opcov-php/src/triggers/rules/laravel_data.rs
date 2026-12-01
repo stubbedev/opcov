@@ -20,9 +20,9 @@ use crate::facts::{CONSTRUCTOR, flattened_atomics, short_name};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{Mapping, descendants};
 use crate::sites::{Arity, Calling};
-use crate::target::Resolution;
+use crate::target::{Resolution, Unknown};
 use crate::triggers::{Cause, Moment, Occasion, Occurrence, Passes, Trigger};
-use crate::types::{Classes, literal_strings};
+use crate::types::{Classes, literal_strings, union_of};
 
 const BASE_DATA: &str = "Spatie\\LaravelData\\Contracts\\BaseData";
 const CREATION_CONTEXT: &str = "Spatie\\LaravelData\\Support\\Creation\\CreationContext";
@@ -470,10 +470,10 @@ impl DataUse {
             }
             return chosen(&selection, self.method.as_deref());
         }
-        let item = items.map(|items| {
+        let item = items.and_then(|items| {
             let mut atomics = Vec::new();
             flattened_atomics(items, &mut atomics);
-            return Cow::Owned(TUnion::from_vec(atomics));
+            return union_of(atomics).map(Cow::Owned);
         });
         let payloads = Payloads {
             types: vec![item],
@@ -526,7 +526,7 @@ impl DataUse {
         }
         return self
             .entered(hierarchy, &self.data, entry)
-            .map(|_| return Resolution::ByName);
+            .map(|_| return Resolution::Unresolved(Unknown::Receiver));
     }
 
     fn passed(&self, hierarchy: Hierarchy<'_>, passes: &Passes<'_>) -> Option<Resolution> {

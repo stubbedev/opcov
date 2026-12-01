@@ -14,7 +14,9 @@ use crate::facts::{Magic, Reference, Resolver, flattened_atomics, real_method, s
 use crate::hierarchy::Scope;
 use crate::sites::{Callee, Conversion, Name, Receiver, Usage};
 use crate::syntax::Slot;
-use crate::types::{Classes, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings};
+use crate::types::{
+    Classes, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings, union_of,
+};
 
 pub(crate) const UNKNOWN_NAME: &str = "\0eloquent";
 pub(crate) const SERIALIZED: &str = "\0serialized";
@@ -419,8 +421,11 @@ impl Resolver<'_> {
         };
         let mut atomics = Vec::new();
         flattened_atomics(&union, &mut atomics);
+        let Some(flattened) = union_of(atomics) else {
+            return Vec::new();
+        };
         return self
-            .eloquent_models(&TUnion::from_vec(atomics), SERIALIZABLE)
+            .eloquent_models(&flattened, SERIALIZABLE)
             .into_iter()
             .map(|models| return Reference::Eloquent(Implied::Serialized { models }))
             .collect();

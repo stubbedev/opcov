@@ -14,6 +14,7 @@ use super::returns::{Prover, Reached, Ungrouped, member, one_of};
 use super::{Iteration, Unproven, bare};
 use crate::laravel::bound_to;
 use crate::syntax::{Slot, argument_value};
+use crate::types::union_of;
 
 pub(super) const CHUNKING: [&[u8]; 4] = [
     b"chunk",
@@ -138,7 +139,7 @@ fn rows_of(chunks: &[TUnion]) -> Option<TUnion> {
             upper_bounds(atomic, &mut rows);
         }
     }
-    return Some(TUnion::from_vec(rows));
+    return union_of(rows);
 }
 
 const fn by_value(parameter: &FunctionLikeParameter<'_>) -> bool {

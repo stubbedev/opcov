@@ -4,7 +4,7 @@ use mago_codex::ttype::atomic::scalar::TScalar;
 use mago_codex::ttype::atomic::scalar::class_like_string::TClassLikeString;
 use mago_codex::ttype::union::TUnion;
 
-use crate::target::Resolution;
+use crate::target::{Resolution, Unknown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dispatch {
@@ -82,7 +82,11 @@ impl Classes {
             .iter()
             .filter_map(|class| return reaches(class))
             .min()
-            .or_else(|| return self.is_open().then_some(Resolution::ByName));
+            .or_else(|| {
+                return self
+                    .is_open()
+                    .then_some(Resolution::Unresolved(Unknown::Receiver));
+            });
     }
 }
 
@@ -149,7 +153,8 @@ impl Collected {
                 self.unknown = true;
             }
             (
-                TAtomic::Null
+                TAtomic::Object(TObject::WithProperties(_))
+                | TAtomic::Null
                 | TAtomic::Void
                 | TAtomic::Never
                 | TAtomic::Scalar(_)
@@ -162,12 +167,32 @@ impl Collected {
     }
 }
 
+pub(crate) fn union_of(atomics: Vec<TAtomic>) -> Option<TUnion> {
+    if atomics.is_empty() {
+        return None;
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place a union is built from atomics, after ruling out the empty Vec"
+    )]
+    let union = TUnion::from_vec(atomics);
+    return Some(union);
+}
+
 pub(crate) fn classes_of(union: &TUnion, this: Option<&str>, reading: Reading) -> Classes {
+    return classes_in(union.types.iter(), this, reading);
+}
+
+pub(crate) fn classes_in<'a>(
+    atomics: impl IntoIterator<Item = &'a TAtomic>,
+    this: Option<&str>,
+    reading: Reading,
+) -> Classes {
     let mut collected = Collected {
         classes: Vec::new(),
         unknown: false,
     };
-    for atomic in union.types.iter() {
+    for atomic in atomics {
         collected.atomic(atomic, this, reading);
     }
     collected.classes.sort();

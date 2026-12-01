@@ -13,7 +13,7 @@ use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::union::TUnion;
 use mago_word::{ascii_lowercase_word, word};
 
-use crate::types::literal_strings;
+use crate::types::{literal_strings, union_of};
 
 pub(crate) use implied::{INSTANTIATED, Implied, Key, Path, SERIALIZED, UNKNOWN_NAME, Use};
 pub(crate) use naming::{RELATION_DEFINITIONS, factory_relation, reads_arguments};
@@ -593,7 +593,7 @@ fn sealed(union: &TUnion) -> bool {
     });
 }
 
-fn merged_tables(property: Option<&TUnion>, method: &TUnion) -> TUnion {
+fn merged_tables(property: Option<&TUnion>, method: &TUnion) -> Option<TUnion> {
     let empty = mago_codex::ttype::atomic::array::keyed::TKeyedArray::new();
     let assigned: Vec<&mago_codex::ttype::atomic::array::keyed::TKeyedArray> = property
         .into_iter()
@@ -623,7 +623,7 @@ fn merged_tables(property: Option<&TUnion>, method: &TUnion) -> TUnion {
             merged.push(TAtomic::Array(TArray::Keyed(combined)));
         }
     }
-    return TUnion::from_vec(merged);
+    return union_of(merged);
 }
 
 pub(crate) fn cast_table(codebase: &CodebaseMetadata, model: &str) -> CastTable {
@@ -657,7 +657,7 @@ pub(crate) fn cast_table(codebase: &CodebaseMetadata, model: &str) -> CastTable 
         },
         |returned| {
             return CastTable {
-                table: Some(merged_tables(property, returned)),
+                table: merged_tables(property, returned),
                 complete: true,
             };
         },

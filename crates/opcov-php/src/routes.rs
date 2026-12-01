@@ -358,6 +358,10 @@ impl Builder<'_> {
 
 impl RouteTable {
     pub fn new(routes: &Routes, project: &Project, index: &Index) -> Result<Self, RoutesError> {
+        return crate::parallel::analysed(|| return Self::checked(routes, project, index));
+    }
+
+    fn checked(routes: &Routes, project: &Project, index: &Index) -> Result<Self, RoutesError> {
         let checker = Builder {
             project,
             index,

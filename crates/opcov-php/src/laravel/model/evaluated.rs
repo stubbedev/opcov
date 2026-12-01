@@ -32,6 +32,7 @@ use crate::analysis::{Analyses, Context};
 use crate::eloquent::ATTRIBUTE;
 use crate::index::{IndexError, load};
 use crate::project::Project;
+use crate::types::union_of;
 
 const CASTABLE: &[u8] = b"Illuminate\\Contracts\\Database\\Eloquent\\Castable";
 const CASTS_METHOD: &str = "casts";
@@ -56,7 +57,7 @@ fn literal(value: &Value) -> Option<TAtomic> {
                     if *key != Key::Int(i64::try_from(position).ok()?) {
                         return None;
                     }
-                    return Some((position, (false, union_of(part)?)));
+                    return Some((position, (false, literal_union(part)?)));
                 })
                 .collect();
             Some(TAtomic::Array(TArray::List(TList::from_known_elements(
@@ -67,10 +68,9 @@ fn literal(value: &Value) -> Option<TAtomic> {
     };
 }
 
-fn union_of(possible: &Possible) -> Option<TUnion> {
+fn literal_union(possible: &Possible) -> Option<TUnion> {
     let atomics: Option<Vec<TAtomic>> = possible.iter().map(literal).collect();
-    let atomics = atomics?;
-    return (!atomics.is_empty()).then(|| return TUnion::from_vec(atomics));
+    return union_of(atomics?);
 }
 
 fn table_of(possible: &Possible) -> Option<TUnion> {
@@ -86,14 +86,14 @@ fn table_of(possible: &Possible) -> Option<TUnion> {
             };
             items.insert(
                 ArrayKey::String(word(name.as_bytes())),
-                (false, union_of(cast).unwrap_or_else(get_mixed)),
+                (false, literal_union(cast).unwrap_or_else(get_mixed)),
             );
         }
         let mut table = TKeyedArray::new();
         table.known_items = Some(Arc::new(items));
         tables.push(TAtomic::Array(TArray::Keyed(table)));
     }
-    return (!tables.is_empty()).then(|| return TUnion::from_vec(tables));
+    return union_of(tables);
 }
 
 fn declares(metadata: &CodebaseMetadata, class: Word, method: &str) -> bool {
@@ -121,14 +121,6 @@ fn returns_attribute(metadata: &CodebaseMetadata, class: Word, method: Word) -> 
                     return matches!(atomic, TAtomic::Object(TObject::Named(named)) if named.get_type_parameters().is_some_and(|parameters| return !parameters.is_empty()));
                 });
             });
-}
-
-pub(in crate::laravel) fn evaluates_body(metadata: &CodebaseMetadata, class: &str) -> bool {
-    let name = word(class.as_bytes());
-    if !metadata.is_instance_of(class.as_bytes(), MODEL) {
-        return false;
-    }
-    return declares(metadata, name, CASTS_METHOD) || !wanted_of(metadata, name).is_empty();
 }
 
 fn vendored_castables(
@@ -321,10 +313,12 @@ fn typed_bodies(
                     Need::Relation => atomics.extend(relation_returns(metadata, union)),
                 }
             }
-            if !known || atomics.is_empty() {
+            if !known {
                 continue;
             }
-            let union = TUnion::from_vec(atomics);
+            let Some(union) = union_of(atomics) else {
+                continue;
+            };
             let returned = match want.need {
                 Need::Getter => object_union(object(word(ATTRIBUTE.as_bytes()), Some(vec![union]))),
                 Need::Relation => union,
