@@ -74,7 +74,7 @@ fn verb_of(member: &str) -> Option<Verb> {
         .map(|(_, verb)| return *verb);
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Uri {
     Literal(String),
     Text(Span),
@@ -85,7 +85,7 @@ pub(crate) enum Uri {
     Property(String, Span),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Called {
     Pair { class: String, method: String },
     Text(FirstArgument),

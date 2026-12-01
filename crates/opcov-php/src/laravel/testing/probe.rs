@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mago_names::ResolvedNames;
 use mago_span::HasSpan;
@@ -10,7 +10,7 @@ use mago_syntax::cst::{
 };
 use mago_syntax::walker::Walker;
 
-use super::{Called, Mocked, Named, Probe, Sender, Uri, pest, verb_of};
+use super::{ALTERNATIVES, Called, Mocked, Named, Probe, Sender, Uri, pest, verb_of};
 use crate::sites::{ClassReference, FirstArgument, Link, Located, Receiver, Site};
 use crate::syntax::{argument_value, callable_pair, class_or_string, is_this, string_literal};
 
@@ -222,6 +222,49 @@ fn patch(probe: &mut Probe, properties: &BTreeMap<String, Vec<Bound>>) {
     }
 }
 
+fn weight(uri: &Uri) -> usize {
+    return match uri {
+        Uri::Pieces(parts) | Uri::Alternatives(parts) => parts
+            .iter()
+            .fold(0, |total, part| return total.saturating_add(weight(part))),
+        Uri::Literal(_) | Uri::Text(_) | Uri::Route(_) | Uri::Action(_) | Uri::Property(..) => 1,
+    };
+}
+
+fn assigned(bindings: &[Bound]) -> Option<Uri> {
+    let mut alternatives: BTreeSet<&Uri> = BTreeSet::new();
+    let mut total = 0_usize;
+    let options = bindings
+        .iter()
+        .filter_map(|bound| {
+            return match bound {
+                Bound::Uri(uri) => Some(uri),
+                Bound::Mock(_) => None,
+            };
+        })
+        .flat_map(|uri| {
+            return match uri {
+                Uri::Alternatives(options) => options.as_slice(),
+                single => std::slice::from_ref(single),
+            };
+        });
+    for option in options {
+        if !alternatives.insert(option) {
+            continue;
+        }
+        total = total.saturating_add(weight(option));
+        if total > ALTERNATIVES {
+            return None;
+        }
+    }
+    if alternatives.is_empty() {
+        return None;
+    }
+    return Some(Uri::Alternatives(
+        alternatives.into_iter().cloned().collect(),
+    ));
+}
+
 fn lower(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).to_ascii_lowercase();
 }
@@ -414,17 +457,7 @@ impl Prober<'_, '_> {
                     .and_then(|method| return self.generated(&method, argument_list, probing))
             }
             Expression::Variable(Variable::Direct(variable)) => {
-                let assigned: Vec<Uri> = probing
-                    .bindings(variable.name)
-                    .iter()
-                    .filter_map(|bound| {
-                        return match bound {
-                            Bound::Uri(uri) => Some(uri.clone()),
-                            Bound::Mock(_) => None,
-                        };
-                    })
-                    .collect();
-                (!assigned.is_empty()).then_some(Uri::Alternatives(assigned))
+                assigned(probing.bindings(variable.name))
             }
             _ => None,
         };
