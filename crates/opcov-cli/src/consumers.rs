@@ -154,16 +154,15 @@ pub(crate) fn find(
     query: &Query,
     routes: Option<&Path>,
     via: Via,
+    sources: index::Sources,
 ) -> Result<Found, Failure> {
     if via == Via::Serve
-        && let Some(answered) = serve::ask(root, query, routes)?
+        && let Some(answered) = serve::ask(root, query, routes, sources)?
     {
         return Ok(Found::of(answered, true));
     }
-    let project = Project::open(root)
-        .map_err(|error| return Failure::failed(error.to_string()))?
-        .with_routes(routes.map(Path::to_path_buf));
-    let index = index::build(&project)?;
+    let project = index::open(root, routes.map(Path::to_path_buf), sources)?;
+    let index = sources.build(&project)?;
     return Ok(Found::of(answer(&project, &index, query, routes)?, false));
 }
 

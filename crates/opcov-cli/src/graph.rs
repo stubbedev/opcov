@@ -109,7 +109,7 @@ pub(crate) struct Request {
     pub(crate) strip: usize,
     pub(crate) within: Vec<String>,
     pub(crate) depth: u32,
-    pub(crate) tests: bool,
+    pub(crate) sources: index::Sources,
     pub(crate) routes: Option<PathBuf>,
     pub(crate) report: Option<PathBuf>,
     pub(crate) format: Format,
@@ -134,16 +134,6 @@ impl Request {
         return parse_diff(&self.source, &self.diff, self.strip)
             .map_err(|error| return Failure::failed(error.to_string()));
     }
-}
-
-fn open(root: &Path, request: &Request) -> Result<Project, Failure> {
-    let opened = Project::open(root)
-        .map_err(|error| return failed(&error))?
-        .with_routes(request.routes.clone());
-    if request.tests {
-        return Ok(opened.with_development());
-    }
-    return Ok(opened);
 }
 
 fn describe(
@@ -204,10 +194,11 @@ pub(crate) fn build(
     head: &BTreeMap<PathBuf, Overlaid>,
 ) -> Result<String, Failure> {
     let patch = request.patch()?;
-    let project = open(root, request)?.overlaid(head.clone());
+    let project =
+        index::open(root, request.routes.clone(), request.sources)?.overlaid(head.clone());
     let overlay = overlay(root, &patch, head)?;
     let base_project = project.clone().with_routes(None).overlaid(overlay.clone());
-    let persisted = !request.tests && head.is_empty();
+    let persisted = request.sources == index::Sources::Autoloaded && head.is_empty();
     let (head_index, base_index) = thread::scope(|scope| {
         let base = scope.spawn(|| return index::build_unpersisted(&base_project));
         let head = if persisted {

@@ -546,6 +546,7 @@ running PHP.
 | `--strip <N>` | Leading path components to remove from diff paths (default 1, which removes git's `a/` and `b/`). |
 | `--depth <N>` | Call-graph levels to follow (default 1). At depth 2, the code that uses the typed consumers is found too. |
 | `--format <text\|json\|files>` | Output format (default `text`). `files` prints one `path:first-last` per typed consumer, for `opcov gate --files @-`. |
+| `--tests` | Also index and search the `autoload-dev` sources, so the tests that use the targets are consumers. `opcov serve` keeps a second index for these searches, built on the first one. |
 | `--routes <JSON>` | Laravel's route table, as `php artisan route:list --json -vv` writes it. Each changed member and consumer a route runs lists that route under `routes`, as `graph --routes` lists it in `entries`. |
 
 ### Which code is indexed

@@ -323,6 +323,11 @@ struct ConsumersArgs {
     format: ConsumersFormat,
     #[arg(
         long,
+        help = "Also index and search the autoload-dev sources, so the tests that use the targets are consumers"
+    )]
+    tests: bool,
+    #[arg(
+        long,
         help = "Search in this process even when opcov serve runs for the project"
     )]
     no_serve: bool,
@@ -743,6 +748,7 @@ fn consumers_report(args: &ConsumersArgs) -> Result<Verdict, Failure> {
         &query,
         absolute(args.routes.as_deref())?.as_deref(),
         via,
+        index::Sources::of(args.tests),
     )?;
     write_stdout(|out| {
         return match args.format {
@@ -796,7 +802,7 @@ fn graph_report(args: &GraphArgs) -> Result<Verdict, Failure> {
         strip,
         within: args.path.clone(),
         depth: args.depth,
-        tests: args.tests,
+        sources: index::Sources::of(args.tests),
         routes: absolute(args.routes.as_deref())?,
         report: absolute(args.report.as_deref())?,
         format: match args.format {

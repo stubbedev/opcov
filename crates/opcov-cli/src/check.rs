@@ -15,7 +15,7 @@ use crate::output::{write_stderr, write_stdout};
 use crate::serve;
 use crate::snapshot::{self, report_digest};
 use crate::stitch;
-use crate::{gate, stream};
+use crate::{gate, index, stream};
 
 const FILTER: &str = "--filter";
 const BASE_SUFFIX: &str = ".base";
@@ -212,6 +212,22 @@ fn summary(out: &mut dyn Write, answer: &Answer, ran: Option<&Ran>) -> io::Resul
     );
 }
 
+fn rebaseline(
+    inputs: &Inputs<'_>,
+    files: &[PathBuf],
+    reason: &str,
+    message: impl Fn(&str) -> String,
+) -> Result<Verdict, Failure> {
+    let ran = run_everything(inputs, reason)?;
+    snapshot::take(inputs.report, inputs.root, files)?;
+    write_stdout(|out| return writeln!(out, "{}", message(&ran.tests)))?;
+    return Ok(if ran.status.success() {
+        Verdict::Clean
+    } else {
+        Verdict::Findings
+    });
+}
+
 pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Verdict, Failure> {
     if recover(inputs.report)? {
         write_stdout(|out| {
@@ -226,20 +242,11 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Verdict, Failure> {
     let files = project.all_files();
     let Some(previous) = snapshot::load(inputs.report)?.filter(|_| return inputs.report.is_file())
     else {
-        let ran = run_everything(inputs, "no baseline yet")?;
-        snapshot::take(inputs.report, inputs.root, &files)?;
-        write_stdout(|out| {
-            return writeln!(
-                out,
-                "check: wrote the baseline {} by running {}",
-                inputs.report.display(),
-                ran.tests
+        return rebaseline(inputs, &files, "no baseline yet", |tests| {
+            return format!(
+                "check: wrote the baseline {} by running {tests}",
+                inputs.report.display()
             );
-        })?;
-        return Ok(if ran.status.success() {
-            Verdict::Clean
-        } else {
-            Verdict::Findings
         });
     };
     let patch = previous.patch(inputs.root, &files)?;
@@ -253,21 +260,24 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Verdict, Failure> {
         depth: inputs.depth,
     };
     if previous.report() != report_digest(inputs.report)? {
-        let ran = run_everything(inputs, "the report changed since the last check")?;
-        snapshot::take(inputs.report, inputs.root, &files)?;
-        write_stdout(|out| {
-            return writeln!(out, "check: rebuilt the baseline by running {}", ran.tests);
-        })?;
-        return Ok(if ran.status.success() {
-            Verdict::Clean
-        } else {
-            Verdict::Findings
-        });
+        return rebaseline(
+            inputs,
+            &files,
+            "the report changed since the last check",
+            |tests| return format!("check: rebuilt the baseline by running {tests}"),
+        );
     }
     if inputs.via == Via::Serve {
         serve::ensure(inputs.root)?;
     }
-    let answer = consumers::find(inputs.root, &query, None, inputs.via)?.answer;
+    let answer = consumers::find(
+        inputs.root,
+        &query,
+        None,
+        inputs.via,
+        index::Sources::Autoloaded,
+    )?
+    .answer;
     let ran = match plan(inputs, &patch)? {
         Run::Everything(reason) => Some(run_everything(inputs, &reason)?),
         Run::Selected(filter) => Some(run_selected(inputs, &filter, &patch)?),

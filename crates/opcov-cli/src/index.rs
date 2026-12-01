@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use opcov_php::{Build, CacheError, Index, Project, ScanCache};
+use serde::{Deserialize, Serialize};
 
 use crate::failure::Failure;
 use crate::local;
@@ -96,4 +97,44 @@ pub(crate) fn build(project: &Project) -> Result<Index, Failure> {
 
 pub(crate) fn build_unpersisted(project: &Project) -> Result<Index, Failure> {
     return Ok(build_cached(project)?.1.index);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Sources {
+    Autoloaded,
+    WithTests,
+}
+
+impl Sources {
+    pub(crate) const fn of(tests: bool) -> Self {
+        if tests {
+            return Self::WithTests;
+        }
+        return Self::Autoloaded;
+    }
+
+    pub(crate) fn scoped(self, project: Project) -> Project {
+        return match self {
+            Self::Autoloaded => project,
+            Self::WithTests => project.with_development(),
+        };
+    }
+
+    pub(crate) fn build(self, project: &Project) -> Result<Index, Failure> {
+        return match self {
+            Self::Autoloaded => build(project),
+            Self::WithTests => build_unpersisted(project),
+        };
+    }
+}
+
+pub(crate) fn open(
+    root: &Path,
+    routes: Option<PathBuf>,
+    sources: Sources,
+) -> Result<Project, Failure> {
+    let project = Project::open(root)
+        .map_err(|error| return Failure::failed(error.to_string()))?
+        .with_routes(routes);
+    return Ok(sources.scoped(project));
 }

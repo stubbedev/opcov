@@ -51,6 +51,7 @@ enum Message {
         version: String,
         query: Query,
         routes: Option<PathBuf>,
+        sources: index::Sources,
     },
     Graph {
         version: String,
@@ -77,11 +78,29 @@ enum Reply {
 
 type Fingerprint = Option<[u8; 32]>;
 
+struct Tested {
+    project: Project,
+    index: Index,
+}
+
 struct Live {
     project: Project,
     index: Index,
+    tested: Option<Tested>,
     inputs: BTreeMap<PathBuf, Fingerprint>,
     routes: Option<(PathBuf, Fingerprint)>,
+}
+
+impl Live {
+    fn scoped(&self, sources: index::Sources) -> Result<(&Project, &Index), Failure> {
+        return match (sources, &self.tested) {
+            (index::Sources::Autoloaded, _) => Ok((&self.project, &self.index)),
+            (index::Sources::WithTests, Some(tested)) => Ok((&tested.project, &tested.index)),
+            (index::Sources::WithTests, None) => Err(Failure::failed(
+                "the index of the autoload-dev sources was dropped while answering".to_owned(),
+            )),
+        };
+    }
 }
 
 type Shared = Arc<RwLock<Live>>;
@@ -176,9 +195,32 @@ fn build(root: &Path, routes: Option<&Path>) -> Result<Live, Failure> {
     return Ok(Live {
         project,
         index,
+        tested: None,
         inputs,
         routes,
     });
+}
+
+fn develop(shared: &Shared, sources: index::Sources) -> Result<(), Failure> {
+    if sources == index::Sources::Autoloaded || read(shared).tested.is_some() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    let mut live = write(shared);
+    if live.tested.is_some() {
+        return Ok(());
+    }
+    let project = sources.scoped(live.project.clone());
+    let index = sources.build(&project)?;
+    log!(
+        "indexed {} file(s) with the autoload-dev sources in {:.1?}",
+        index.stats().scanned,
+        started.elapsed()
+    );
+    live.tested = Some(Tested { project, index });
+    drop(live);
+    warm(shared);
+    return Ok(());
 }
 
 fn route(shared: &Shared, routes: Option<&Path>) -> Result<(), Failure> {
@@ -220,7 +262,12 @@ fn warm(shared: &Shared) {
     let shared = Arc::clone(shared);
     thread::spawn(move || {
         let started = Instant::now();
-        let analysed = read(&shared).index.warm();
+        let live = read(&shared);
+        let analysed: usize = std::iter::once(&live.index)
+            .chain(live.tested.as_ref().map(|tested| return &tested.index))
+            .map(|index| return index.warm())
+            .sum();
+        drop(live);
         log!("analysed {analysed} file(s) in {:.1?}", started.elapsed());
     });
 }
@@ -253,7 +300,20 @@ fn sync(shared: &Shared, pending: &Pending, extra: Vec<PathBuf>) -> Result<(), F
         if changed.is_empty() {
             return Ok(());
         }
-        let Live { project, index, .. } = &mut *live;
+        let Live {
+            project,
+            index,
+            tested,
+            ..
+        } = &mut *live;
+        if let Some(Tested { project, index }) = tested
+            && let Refresh::Rebuild(reason) = index
+                .refresh(project, &changed)
+                .map_err(|error| return Failure::failed(error.to_string()))?
+        {
+            *tested = None;
+            log!("dropped the index of the autoload-dev sources: {reason}");
+        }
         index
             .refresh(project, &changed)
             .map_err(|error| return Failure::failed(error.to_string()))?
@@ -306,7 +366,8 @@ fn watch(
     })
     .map_err(|error| return Failure::failed(format!("cannot watch the project: {error}")))?;
     let root = project.root();
-    let mut targets: Vec<(PathBuf, RecursiveMode)> = project
+    let mut targets: Vec<(PathBuf, RecursiveMode)> = index::Sources::WithTests
+        .scoped(project.clone())
         .scope()
         .iter()
         .map(|path| return (path.clone(), RecursiveMode::Recursive))
@@ -397,29 +458,33 @@ fn handle(
                 log!("cannot wake the listener to stop: {error}");
             }
         }
-        Message::Query { query, routes, .. } => {
+        Message::Query {
+            query,
+            routes,
+            sources,
+            ..
+        } => {
             let changed = query
                 .changes
                 .iter()
                 .map(|change| return change.path.clone());
-            let reply = route(shared, routes.as_deref()).map_or_else(
-                |error| {
-                    return Reply::Error {
-                        error: error.to_string(),
-                    };
-                },
-                |()| {
-                    return synced(shared, pending, changed, |live| {
-                        let answered = consumers::answer(
-                            &live.project,
-                            &live.index,
-                            &query,
-                            routes.as_deref(),
-                        )?;
-                        return Ok(Reply::Answer(answered));
-                    });
-                },
-            );
+            let reply = route(shared, routes.as_deref())
+                .and_then(|()| return develop(shared, sources))
+                .map_or_else(
+                    |error| {
+                        return Reply::Error {
+                            error: error.to_string(),
+                        };
+                    },
+                    |()| {
+                        return synced(shared, pending, changed, |live| {
+                            let (project, index) = live.scoped(sources)?;
+                            let answered =
+                                consumers::answer(project, index, &query, routes.as_deref())?;
+                            return Ok(Reply::Answer(answered));
+                        });
+                    },
+                );
             respond(stream, &reply);
         }
         Message::Graph { request, .. } => {
@@ -620,6 +685,7 @@ pub(crate) fn ask(
     root: &Path,
     query: &Query,
     routes: Option<&Path>,
+    sources: index::Sources,
 ) -> Result<Option<consumers::Answered>, Failure> {
     let Ok(mut stream) = UnixStream::connect(socket_path(root)?) else {
         return Ok(None);
@@ -628,6 +694,7 @@ pub(crate) fn ask(
         version: VERSION.to_owned(),
         query: query.clone(),
         routes: routes.map(Path::to_path_buf),
+        sources,
     };
     return match exchange(&mut stream, &message)? {
         Reply::Answer(answered) => Ok(Some(answered)),
