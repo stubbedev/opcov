@@ -3,7 +3,7 @@ mod container {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    use opcov_php::{Index, Overlaid, Project, Refresh, Request, Resolution};
+    use opcov_php::{Index, Overlaid, Project, Refresh, Request, Resolution, Unknown};
 
     const USES: &str = "app/Uses/Resolutions.php";
 
@@ -44,8 +44,8 @@ mod container {
         return (text.to_owned(), Resolution::Dispatched);
     }
 
-    fn by_name(text: &str) -> (String, Resolution) {
-        return (text.to_owned(), Resolution::ByName);
+    fn unknown_receiver(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Unresolved(Unknown::Receiver));
     }
 
     #[test]
@@ -55,7 +55,7 @@ mod container {
         let expected: Vec<(String, Resolution)> = (26..=34)
             .map(|line| return typed(&format!("{USES}:{line} {run}")))
             .chain([
-                by_name(&format!("{USES}:35 {run}")),
+                unknown_receiver(&format!("{USES}:35 {run}")),
                 typed(&format!("{USES}:71 {run}")),
                 typed(&format!("{USES}:77 {run}")),
                 typed(&format!("{USES}:78 {run}")),
@@ -164,7 +164,7 @@ mod container {
         let index = index();
         assert_eq!(
             uses(&index, USES, &["App\\Services\\Post::publish"]),
-            [by_name(
+            [unknown_receiver(
                 "app/Uses/Resolutions.php:56 method App\\Services\\Post::publish"
             )],
             "Route::bind() is called on the router facade, not on the container"
@@ -264,7 +264,7 @@ mod container {
     }
 
     #[test]
-    fn a_body_edit_in_a_class_whose_parameters_the_container_typed_rebuilds() {
+    fn a_body_edit_in_a_class_whose_parameters_the_container_typed_refreshes_like_a_fresh_build() {
         let mut index = index();
         let edited = |path: &str| {
             let source = std::fs::read_to_string(root().join(path)).unwrap();
@@ -285,11 +285,30 @@ mod container {
         let (project, path) = edited("app/Http/PhotoController.php");
         assert_eq!(
             index.refresh(&project, &[path.as_path()]).unwrap(),
-            Refresh::Rebuild(
-                "app/Http/PhotoController.php declares App\\Http\\PhotoController, from which the framework facts are derived"
-                    .to_owned()
+            Refresh::Updated(vec!["app/Http/PhotoController.php".to_owned()]),
+            "the container's narrowing is derived again with the edited body"
+        );
+        let uploads = [
+            "App\\Services\\LocalFilesystem::upload",
+            "App\\Services\\S3Filesystem::upload",
+        ];
+        let served = uses(&index, "app/Http/PhotoController.php", &uploads);
+        assert_eq!(
+            served,
+            uses(
+                &Index::build(&project).unwrap(),
+                "app/Http/PhotoController.php",
+                &uploads
             ),
-            "the contextual binding typed PhotoController's constructor parameter"
+            "the served index answers like a fresh build"
+        );
+        assert!(
+            served
+                .iter()
+                .filter(|(_, resolution)| return *resolution == Resolution::Typed)
+                .count()
+                == 2,
+            "both uploads reach the contextually bound filesystem: {served:?}"
         );
     }
 

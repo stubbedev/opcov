@@ -1,19 +1,20 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mago_allocator::LocalArena;
-use mago_codex::populator::populate_codebase_after_body_edit;
-use mago_codex::symbol::SymbolIdentifier;
+use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::metadata::class_like::ClassLikeMetadata;
+use mago_codex::metadata::function_like::FunctionLikeMetadata;
+use mago_codex::metadata::ttype::TypeMetadata;
 use mago_database::file::{File, FileId};
 use mago_names::resolver::NameResolver;
 use mago_syntax::parser::parse_file;
-use mago_word::{WordSet, empty_word};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::index::{
-    Index, IndexError, Record, Scanned, Source, application, collect_listeners, load, merged_hooks,
-    scan, signature,
+    Derivation, Index, IndexError, Record, Scanned, Source, application, derive, load, scan,
+    signature,
 };
 use crate::laravel;
 use crate::laravel::routing;
@@ -32,6 +33,8 @@ enum Edit {
     Same,
     Body(usize, File, Box<Scanned>),
 }
+
+type Edits = BTreeMap<usize, (File, Box<Scanned>)>;
 
 fn included(file: &File) -> Loads {
     let arena = LocalArena::new();
@@ -182,15 +185,15 @@ impl Index {
         if let Some(class) = self
             .declared(source)
             .into_iter()
-            .find(|class| return laravel::derives_facts_from_body(&self.metadata, class))
+            .find(|class| return laravel::is_service_provider(&self.metadata, class))
         {
             return Ok(Err(format!(
-                "{relative} declares {class}, from which the framework facts are derived"
+                "{relative} declares {class}, a service provider, which decides the providers Laravel registers and the scripts and views it loads"
             )));
         }
-        if scanned.hooks.objects().built() != source.record.hooks.objects().built() {
+        if scanned.hooks.views() != source.record.hooks.views() {
             return Ok(Err(format!(
-                "{relative} changed which classes it constructs, which decides the constructor parameters the container fills"
+                "{relative} changed what it renders or registers with the view factory, which the templates are compiled against"
             )));
         }
         let reaches_new = scanned.references.iter().any(|class| {
@@ -206,65 +209,50 @@ impl Index {
         return Ok(Ok(Edit::Body(position, file, Box::new(scanned))));
     }
 
-    fn apply_body_edit(&mut self, position: usize, file: File, scanned: Box<Scanned>) {
-        let Some(source) = self.sources.get(position) else {
-            return;
-        };
-        let classes: Vec<String> = scanned
-            .metadata
-            .class_likes
-            .values()
-            .map(|class| return class.original_name.to_string())
-            .collect();
-        self.metadata.remove_entries_by_keys(&source.record.keys);
-        self.metadata.extend_ref(&scanned.metadata);
-        let keys = scanned.metadata.extract_owned_keys(&self.metadata);
-        let dirty: HashSet<SymbolIdentifier, _> = keys
-            .function_like_keys
-            .iter()
-            .copied()
-            .chain(
-                keys.class_like_names
-                    .iter()
-                    .map(|name| return (*name, empty_word())),
-            )
-            .chain(
-                keys.constant_names
-                    .iter()
-                    .map(|name| return (*name, empty_word())),
-            )
-            .collect();
-        let edited: BTreeSet<_> = keys.class_like_names.iter().copied().collect();
-        let safe: WordSet = self
-            .metadata
-            .class_likes
-            .keys()
-            .filter(|name| return !edited.contains(*name))
-            .copied()
-            .collect();
-        populate_codebase_after_body_edit(
-            &mut self.metadata,
-            &mut self.symbol_references,
-            safe,
-            dirty,
-        );
-        self.forwards
-            .extend(laravel::reinstall_models(&mut self.metadata, &classes));
-        let record = Record {
-            keys,
-            signature: signature(&scanned.metadata),
-            references: scanned.references,
-            hooks: scanned.hooks,
-            dynamic: scanned.dynamic,
-        };
-        if let Some(slot) = self.sources.get_mut(position) {
-            *slot = Source::new(file, record);
+    fn swap_sources(&mut self, mut edits: Edits) -> BTreeMap<usize, Source> {
+        let mut previous = BTreeMap::new();
+        for (position, slot) in self.sources.iter_mut().enumerate() {
+            let Some((file, scanned)) = edits.remove(&position) else {
+                continue;
+            };
+            let Scanned {
+                metadata,
+                references,
+                hooks,
+                dynamic,
+                ..
+            } = *scanned;
+            let record = Record {
+                keys: self.codebase.replace(&slot.record.keys, &metadata),
+                signature: signature(&metadata),
+                references,
+                hooks,
+                dynamic,
+            };
+            previous.insert(position, std::mem::replace(slot, Source::new(file, record)));
         }
+        return previous;
+    }
+
+    fn restore_sources(&mut self, previous: BTreeMap<usize, Source>) {
+        let rescanned: Edits = previous
+            .into_iter()
+            .map(|(position, source)| {
+                let scanned = scan(&source.file, &self.settings, Reach::Everything);
+                return (position, (source.file, Box::new(scanned)));
+            })
+            .collect();
+        self.swap_sources(rescanned);
     }
 
     pub fn refresh(&mut self, project: &Project, changed: &[&Path]) -> Result<Refresh, IndexError> {
+        return crate::parallel::analysed(|| return self.refreshed(project, changed));
+    }
+
+    fn refreshed(&mut self, project: &Project, changed: &[&Path]) -> Result<Refresh, IndexError> {
         let application = application(project)?;
-        let mut edits = Vec::new();
+        let mut edits = Edits::new();
+        let mut updated = Vec::new();
         for path in changed {
             let relative = path
                 .strip_prefix(project.root())
@@ -274,7 +262,8 @@ impl Index {
             match self.classify(project, application.as_ref(), &relative)? {
                 Ok(Edit::Same) => {}
                 Ok(Edit::Body(position, file, scanned)) => {
-                    edits.push((relative, position, file, scanned));
+                    edits.insert(position, (file, scanned));
+                    updated.push(relative);
                 }
                 Err(reason) => return Ok(Refresh::Rebuild(reason)),
             }
@@ -282,36 +271,101 @@ impl Index {
         if edits.is_empty() {
             return Ok(Refresh::Unchanged);
         }
-        let mut updated = Vec::new();
-        let mut reshaped = false;
-        for (relative, position, file, scanned) in edits {
-            reshaped |= self.sources.get(position).is_none_or(|source| {
-                return source.record.hooks.objects().bodies() != scanned.hooks.objects().bodies();
+        let previous = self.swap_sources(edits);
+        let derived = match derive(
+            &self.codebase,
+            Derivation {
+                project,
+                settings: &self.settings,
+                sources: &self.sources,
+                bootstrap: self.bootstrap.as_ref(),
+                registered: &self.registered,
+                base: self.registrations.base().clone(),
+            },
+        ) {
+            Ok(derived) => derived,
+            Err(error) => {
+                self.restore_sources(previous);
+                return Err(error);
+            }
+        };
+        let reshaped = previous.iter().any(|(position, source)| {
+            return self.sources.get(*position).is_none_or(|edited| {
+                return edited.record.hooks.objects().bodies()
+                    != source.record.hooks.objects().bodies();
             });
-            self.apply_body_edit(position, file, scanned);
-            updated.push(relative);
-        }
-        if reshaped {
+        });
+        let stale = reshaped || types_changed(&self.metadata, &derived.metadata);
+        self.install(derived);
+        if stale {
             for source in &mut self.sources {
                 source.facts = Arc::new(OnceLock::new());
             }
         }
-        self.hooks = merged_hooks(&self.sources);
-        self.views.forget_data();
+        let mut views = std::mem::take(&mut self.views);
+        views.forget_data();
+        self.views = views.with_listeners(&self.context(), &self.sources);
         self.implied = OnceLock::new();
         self.routes = routing::table(project, self)?;
-        self.listeners = collect_listeners(
-            &self.context(),
-            &self.sources,
-            self.bootstrap.as_ref(),
-            &self.registered,
-        );
-        self.registrations =
-            self.registrations
-                .refreshed(&self.metadata, &self.registered, &self.sources);
-        self.packages =
-            laravel::Packages::collect(&self.context(), &self.sources, &self.registrations);
         updated.sort();
+        updated.dedup();
         return Ok(Refresh::Updated(updated));
     }
+}
+
+fn same_type(before: Option<&TypeMetadata>, after: Option<&TypeMetadata>) -> bool {
+    return match (before, after) {
+        (None, None) => true,
+        (Some(before), Some(after)) => {
+            before.type_union == after.type_union
+                && before.from_docblock == after.from_docblock
+                && before.inferred == after.inferred
+        }
+        _ => false,
+    };
+}
+
+fn same_function(before: &FunctionLikeMetadata, after: &FunctionLikeMetadata) -> bool {
+    return before.flags == after.flags
+        && same_type(
+            before.return_type_metadata.as_ref(),
+            after.return_type_metadata.as_ref(),
+        )
+        && before.parameters.len() == after.parameters.len()
+        && before
+            .parameters
+            .iter()
+            .zip(&after.parameters)
+            .all(|(before, after)| {
+                return same_type(before.type_metadata.as_ref(), after.type_metadata.as_ref());
+            });
+}
+
+fn same_properties(before: &ClassLikeMetadata, after: &ClassLikeMetadata) -> bool {
+    return before.properties.len() == after.properties.len()
+        && before.properties.iter().all(|(name, property)| {
+            return after.properties.get(name).is_some_and(|other| {
+                return same_type(
+                    property.type_metadata.as_ref(),
+                    other.type_metadata.as_ref(),
+                );
+            });
+        });
+}
+
+fn types_changed(before: &CodebaseMetadata, after: &CodebaseMetadata) -> bool {
+    return before.function_likes.len() != after.function_likes.len()
+        || before.class_likes.len() != after.class_likes.len()
+        || before.function_likes.iter().any(|(key, function)| {
+            return after
+                .function_likes
+                .get(key)
+                .is_none_or(|other| return !same_function(function, other));
+        })
+        || before.class_likes.iter().any(|(name, class)| {
+            return after
+                .class_likes
+                .get(name)
+                .is_none_or(|other| return !same_properties(class, other));
+        });
 }
