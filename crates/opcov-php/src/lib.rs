@@ -36,6 +36,7 @@ mod tree;
 mod triggers;
 mod types;
 mod unaffected;
+mod views;
 
 pub use cache::{CacheError, ScanCache};
 pub use consumers::{Search, Untyped, Use};

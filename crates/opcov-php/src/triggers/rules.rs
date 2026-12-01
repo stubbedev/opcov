@@ -1,35 +1,85 @@
+mod attributes;
 mod console;
 mod eloquent;
 mod events;
+mod factories;
+mod gate;
+mod laravel_data;
+mod lifecycle;
+mod mcp;
+mod messaging;
+mod models;
+mod prune;
 mod queue;
+mod registrations;
+mod relations;
+mod requests;
+mod serialisation;
+mod testing;
+mod views;
 
 use std::borrow::Cow;
 
 use mago_codex::metadata::CodebaseMetadata;
 use mago_word::ascii_lowercase_word;
 
-use super::{Armed, Cause, Channel, Creation, Event, Occasion, Occurrence, Trigger, any_is};
-use crate::facts::{NEW, Reference};
+use super::{Armed, Channel, Event, Occasion, Occurrence, Passes, Passing, Trigger, any_is};
+use crate::facts::{Magic, NEW, Reference};
 use crate::hierarchy::{Access, Hierarchy};
-use crate::laravel::{Hooks, Listeners};
+use crate::laravel::{Hooks, Listeners, Packages, Registrations};
+use crate::routes::RouteTable;
 use crate::sites::Calling;
 use crate::target::{Kind, Resolution};
 use crate::types::Classes;
+use crate::views::Catalog;
 
 pub(crate) use eloquent::ScopeCall;
+pub(crate) use gate::AbilityCheck;
+pub(crate) use laravel_data::DataUse;
+pub(crate) use models::ModelUse;
+pub(crate) use registrations::Registered;
+pub(crate) use requests::{
+    COLLECTS_RESOURCES, HANDINGS, Invocation, RULES, Recipient, VALIDATING, invocation,
+    returned_rules, routed, validation,
+};
+pub(crate) use testing::RouteUse;
+pub(crate) use views::ViewUse;
 
-static FEATURES: [&Feature; 4] = [
+static FEATURES: [&Feature; 18] = [
+    &attributes::FEATURE,
     &console::FEATURE,
     &eloquent::FEATURE,
     &events::FEATURE,
+    &factories::FEATURE,
+    &gate::FEATURE,
+    &laravel_data::FEATURE,
+    &lifecycle::FEATURE,
+    &mcp::FEATURE,
+    &messaging::FEATURE,
+    &prune::FEATURE,
     &queue::FEATURE,
+    &registrations::FEATURE,
+    &relations::FEATURE,
+    &requests::FEATURE,
+    &serialisation::FEATURE,
+    &testing::FEATURE,
+    &views::FEATURE,
 ];
+
+static PASSING: [&[&[&str]]; 5] = [
+    gate::PASSED,
+    laravel_data::PASSED,
+    mcp::PASSED,
+    messaging::PASSED,
+    queue::PASSED,
+];
+
+static RETURNING: [&[&str]; 1] = [gate::RETURNED];
 
 type Rule = fn(Framework<'_>, &Member<'_>) -> Vec<Trigger>;
 
 struct Feature {
     rules: &'static [Rule],
-    created: &'static [Created],
     creators: &'static [Creator],
     callers: &'static [Caller],
 }
@@ -37,13 +87,16 @@ struct Feature {
 enum Base {
     Implements(&'static str),
     Uses(&'static str),
+    Extends(&'static str),
 }
 
-struct Created {
-    cause: Cause,
-    bases: &'static [Base],
+struct Hooked {
+    requires: &'static [Base],
     members: &'static [&'static str],
 }
+
+const HANDLE: &str = "handle";
+const INVOKE: &str = "__invoke";
 
 struct Creator {
     used: &'static str,
@@ -75,6 +128,20 @@ fn listed(list: &[&str], wanted: &str) -> bool {
     return list.iter().any(|name| return same(name, wanted));
 }
 
+pub(crate) fn returns(method: &str) -> bool {
+    return RETURNING
+        .iter()
+        .any(|methods| return listed(methods, method));
+}
+
+pub(crate) fn passes(member: &str) -> bool {
+    return PASSING
+        .iter()
+        .flat_map(|lists| return lists.iter())
+        .any(|members| return listed(members, member))
+        || registrations::passes(member);
+}
+
 fn creators() -> impl Iterator<Item = &'static Creator> {
     return FEATURES
         .iter()
@@ -92,6 +159,10 @@ pub(crate) struct Framework<'c> {
     hierarchy: Hierarchy<'c>,
     hooks: &'c Hooks,
     listeners: &'c Listeners,
+    views: &'c Catalog,
+    registrations: &'c Registrations,
+    routes: &'c RouteTable,
+    packages: &'c Packages,
 }
 
 impl<'c> Framework<'c> {
@@ -99,12 +170,24 @@ impl<'c> Framework<'c> {
         codebase: &'c CodebaseMetadata,
         hooks: &'c Hooks,
         listeners: &'c Listeners,
+        views: &'c Catalog,
+        registrations: &'c Registrations,
+        routes: &'c RouteTable,
+        packages: &'c Packages,
     ) -> Self {
         return Self {
             hierarchy: Hierarchy(codebase),
             hooks,
             listeners,
+            views,
+            registrations,
+            routes,
+            packages,
         };
+    }
+
+    pub(crate) const fn hierarchy(self) -> Hierarchy<'c> {
+        return self.hierarchy;
     }
 
     const fn codebase(self) -> &'c CodebaseMetadata {
@@ -117,29 +200,34 @@ impl<'c> Framework<'c> {
                 .codebase()
                 .class_implements(class.as_bytes(), interface.as_bytes()),
             Base::Uses(used) => self.hierarchy.uses_trait(class, used),
+            Base::Extends(parent) => {
+                self.hierarchy.exists(parent) && self.hierarchy.is(class, parent)
+            }
         };
     }
 
-    fn created(self, member: &Member<'_>) -> impl Iterator<Item = Trigger> {
-        let shared = member.access == Access::Shared;
-        return FEATURES
-            .iter()
-            .flat_map(|feature| return feature.created.iter())
-            .filter(move |entry| {
-                return shared
-                    && listed(entry.members, member.method)
-                    && entry
-                        .bases
-                        .iter()
-                        .any(|base| return self.based_on(member.class, base));
-            })
-            .map(|entry| {
-                return Trigger {
-                    cause: entry.cause.clone(),
-                    occasions: vec![Occasion::Creation(Creation::Runs)],
-                    resolution: Resolution::Typed,
-                };
-            });
+    fn hooked<'h>(
+        self,
+        hooks: impl IntoIterator<Item = &'h Hooked>,
+        class: &str,
+        method: &str,
+    ) -> bool {
+        return hooks.into_iter().any(|hooked| {
+            return listed(hooked.members, method)
+                && hooked
+                    .requires
+                    .iter()
+                    .all(|base| return self.based_on(class, base));
+        });
+    }
+
+    fn entry_method<'m>(self, class: &str, method: &'m str) -> &'m str {
+        let invoked = same(method, INVOKE)
+            && self
+                .codebase()
+                .get_declaring_method_class(class.as_bytes(), HANDLE.as_bytes())
+                .is_none();
+        return if invoked { HANDLE } else { method };
     }
 
     pub(crate) fn triggers(self, class: &str, method: &str) -> Vec<Trigger> {
@@ -151,14 +239,10 @@ impl<'c> Framework<'c> {
             access,
             listens,
         };
-        return self
-            .created(&member)
-            .chain(
-                FEATURES
-                    .iter()
-                    .flat_map(|feature| return feature.rules.iter())
-                    .flat_map(|rule| return rule(self, &member)),
-            )
+        return FEATURES
+            .iter()
+            .flat_map(|feature| return feature.rules.iter())
+            .flat_map(|rule| return rule(self, &member))
             .collect();
     }
 
@@ -256,6 +340,12 @@ impl<'c> Framework<'c> {
     }
 
     pub(crate) fn occurrences(self, reference: &Reference) -> Vec<Occurrence<'_>> {
+        let mut found = self.referenced(reference);
+        found.extend(self.handed(reference));
+        return found;
+    }
+
+    fn referenced(self, reference: &Reference) -> Vec<Occurrence<'_>> {
         return match reference {
             Reference::Function { candidates, names } => Self::named(names, |callee| {
                 return match callee {
@@ -299,17 +389,63 @@ impl<'c> Framework<'c> {
             Reference::New { classes, .. } => {
                 vec![Occurrence::Created(Cow::Borrowed(classes.known()))]
             }
+            Reference::Property {
+                member, receivers, ..
+            }
+            | Reference::Magic {
+                magic: Magic::Get,
+                member: Some(member),
+                receivers,
+                ..
+            } => vec![Occurrence::Read { member, receivers }],
+            Reference::Magic {
+                magic: Magic::Call | Magic::CallStatic,
+                member: Some(member),
+                receivers,
+                ..
+            } => vec![Occurrence::Forwarded { member, receivers }],
             Reference::Constant { .. }
             | Reference::ClassConstant { .. }
-            | Reference::Property { .. }
             | Reference::Any { .. }
-            | Reference::Magic { .. } => Vec::new(),
+            | Reference::Magic { .. }
+            | Reference::Handed { .. }
+            | Reference::Ruled { .. } => Vec::new(),
+            Reference::Eloquent(implied) => vec![Occurrence::Implied(implied)],
+            Reference::Tested(tested) => testing::occurrences(self, tested),
+            Reference::Passed {
+                member,
+                receivers,
+                arguments,
+                arity,
+                within,
+                origin,
+            } => vec![Occurrence::Passed(Passes {
+                member,
+                receivers,
+                arguments,
+                arity: *arity,
+                within: within.as_deref(),
+                origin: origin.as_ref(),
+            })],
         };
+    }
+
+    pub(crate) fn gated(self, armed: &Armed) -> (Vec<String>, Vec<String>) {
+        let mut needles = Vec::new();
+        let mut seeds = Vec::new();
+        for occasion in armed.occasions() {
+            if let Occasion::Model(model) = occasion {
+                needles.extend(model.needles(self.codebase()));
+                seeds.push(model.seed().to_owned());
+            }
+        }
+        return (needles, seeds);
     }
 
     pub(crate) fn needles(self, armed: &Armed) -> Vec<String> {
         let mut needles = Vec::new();
         for occasion in armed.occasions() {
+            needles.extend(self.lifecycle_needles(occasion));
             match occasion {
                 Occasion::Creation(_) => {
                     needles.push(NEW.to_owned());
@@ -317,8 +453,18 @@ impl<'c> Framework<'c> {
                         needles.extend(self.creator_methods(creator));
                     }
                 }
-                Occasion::Call { members, .. } => needles.extend(members.iter().cloned()),
+                Occasion::Meets { .. } | Occasion::Model(_) => {}
+                Occasion::Call { members, .. } | Occasion::Passed(Passing { members, .. }) => {
+                    needles.extend(members.iter().cloned());
+                }
                 Occasion::Scope(call) => needles.push(call.name().to_owned()),
+                Occasion::Ability(_) => needles.extend(AbilityCheck::needles()),
+                Occasion::Data(data) => needles.extend(data.needles(self.codebase())),
+                Occasion::View(view) => needles.extend(view.needles()),
+                Occasion::Requested(_) => needles.extend(RouteUse::needles()),
+                Occasion::Registered(registered) => {
+                    needles.extend(Self::registered_needles(registered));
+                }
                 Occasion::Naming { channel, .. } => {
                     for caller in callers().filter(|caller| return caller.channel == *channel) {
                         match &caller.callee {

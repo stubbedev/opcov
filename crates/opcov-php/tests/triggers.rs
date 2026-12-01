@@ -187,7 +187,18 @@ mod triggers {
         );
     }
 
-    const SHOP: [(&str, &str); 3] = [
+    const SHOP: [(&str, &str); 4] = [
+        (
+            "bootstrap/providers.php",
+            "<?php
+
+return [
+    App\\Providers\\AppServiceProvider::class,
+    App\\Providers\\EventServiceProvider::class,
+    App\\Shop\\ShopEvents::class,
+];
+",
+        ),
         (
             "app/Shop/ShopEvents.php",
             "<?php

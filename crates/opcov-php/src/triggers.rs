@@ -1,15 +1,22 @@
 mod rules;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
+use crate::eloquent::Implied;
+use crate::facts::Passed;
 use crate::hierarchy::Hierarchy;
 use crate::laravel::matches_pattern;
-use crate::sites::Calling;
+use crate::routes::Route;
+use crate::sites::{Arity, Calling};
 use crate::target::{Resolution, Target};
 use crate::types::Classes;
 
-pub(crate) use rules::Framework;
-use rules::ScopeCall;
+use rules::{AbilityCheck, DataUse, ModelUse, Registered, RouteUse, ScopeCall, ViewUse};
+pub(crate) use rules::{
+    COLLECTS_RESOURCES, Framework, HANDINGS, Invocation, RULES, Recipient, VALIDATING, invocation,
+    passes, returned_rules, returns, routed, validation,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Event {
@@ -56,17 +63,103 @@ pub(crate) enum Side {
 pub(crate) enum Channel {
     Command,
     Event,
+    Job,
+    Rule,
+    View,
+    Livewire,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Creation {
-    Runs,
+    Runs { class: String, method: String },
     Heard(Event),
+}
+
+impl Creation {
+    fn creates(&self, hierarchy: Hierarchy<'_>, created: &str) -> bool {
+        return match self {
+            Self::Runs { class, method } => {
+                hierarchy.is(created, class)
+                    && hierarchy
+                        .codebase()
+                        .get_declaring_method_class(created.as_bytes(), method.as_bytes())
+                        .is_some_and(|declaring| {
+                            return declaring.as_bytes().eq_ignore_ascii_case(class.as_bytes());
+                        })
+            }
+            Self::Heard(event) => event.hears(hierarchy, created),
+        };
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Moment {
+    Resolved,
+    Thrown,
+    Reported,
+    Responded,
+    Collected,
+}
+
+impl Moment {
+    pub(crate) const fn words(self) -> &'static [&'static str] {
+        return match self {
+            Self::Resolved => &[],
+            Self::Thrown => &["throw", "throw_if", "throw_unless"],
+            Self::Reported => &["report", "report_if", "report_unless"],
+            Self::Responded => &["return", "fn", "abort", "abort_if", "abort_unless"],
+            Self::Collected => &["toresourcecollection"],
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Whose {
+    Instance(Creation),
+    Kind(String),
+    Any,
+}
+
+impl Whose {
+    fn meets(
+        &self,
+        hierarchy: Hierarchy<'_>,
+        moment: Moment,
+        occurrence: &Occurrence<'_>,
+    ) -> Option<Resolution> {
+        let Occurrence::Met {
+            moment: met,
+            classes,
+            resolution,
+        } = occurrence
+        else {
+            return None;
+        };
+        if moment != *met {
+            return None;
+        }
+        let reached = match self {
+            Self::Any => Some(Resolution::Typed),
+            Self::Instance(creation) => classes.matching(|class| {
+                return hierarchy.exists(class) && creation.creates(hierarchy, class);
+            }),
+            Self::Kind(kind) => classes.matching(|class| {
+                return hierarchy.exists(class)
+                    && hierarchy.exists(kind)
+                    && hierarchy.is(class, kind);
+            }),
+        };
+        return reached.map(|reached| return reached.max(*resolution));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Occasion {
     Creation(Creation),
+    Meets {
+        moment: Moment,
+        whose: Whose,
+    },
     Call {
         side: Side,
         class: String,
@@ -77,6 +170,71 @@ pub(crate) enum Occasion {
         event: Event,
     },
     Scope(ScopeCall),
+    Passed(Passing),
+    Ability(AbilityCheck),
+    Model(ModelUse),
+    Data(DataUse),
+    View(ViewUse),
+    Registered(Registered),
+    Requested(RouteUse),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Items {
+    Value,
+    Each,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Passing {
+    pub(crate) class: String,
+    pub(crate) members: Vec<String>,
+    pub(crate) at: At,
+    pub(crate) passed: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum At {
+    Argument(usize, Items),
+    Origin,
+}
+
+pub(crate) struct Passes<'r> {
+    pub(crate) member: &'r str,
+    pub(crate) receivers: &'r Classes,
+    pub(crate) arguments: &'r [Passed],
+    pub(crate) arity: Arity,
+    pub(crate) within: Option<&'r str>,
+    pub(crate) origin: Option<&'r Classes>,
+}
+
+impl Passing {
+    fn reached(&self, hierarchy: Hierarchy<'_>, passes: &Passes<'_>) -> Option<Resolution> {
+        if !self
+            .members
+            .iter()
+            .any(|name| return name.eq_ignore_ascii_case(passes.member))
+        {
+            return None;
+        }
+        let called = any_is(hierarchy, passes.receivers, &self.class)?;
+        let unknown = Classes::unknown();
+        let classes = match self.at {
+            At::Argument(position, items) => {
+                let argument = passes.arguments.get(position)?;
+                match items {
+                    Items::Value => &argument.classes,
+                    Items::Each => &argument.each,
+                }
+            }
+            At::Origin => passes.origin.unwrap_or(&unknown),
+        };
+        let reached = any_is(hierarchy, classes, &self.passed)?;
+        if called == Resolution::ByName && reached == Resolution::ByName {
+            return None;
+        }
+        return Some(reached.max(called));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +244,11 @@ pub(crate) enum Cause {
     Listener(Event),
     ModelHook(String),
     Scope,
+    Lifecycle,
+    Message,
+    Ability,
+    Implicit,
+    Request,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,8 +268,16 @@ impl Trigger {
                     Occasion::Call { side, members, .. } if *side == wanted => Some(members),
                     Occasion::Call { .. }
                     | Occasion::Creation(_)
+                    | Occasion::Meets { .. }
                     | Occasion::Naming { .. }
-                    | Occasion::Scope(_) => None,
+                    | Occasion::Scope(_)
+                    | Occasion::Passed(_)
+                    | Occasion::Ability(_)
+                    | Occasion::Model(_)
+                    | Occasion::Data(_)
+                    | Occasion::View(_)
+                    | Occasion::Registered(_)
+                    | Occasion::Requested(_) => None,
                 };
             })
             .flatten()
@@ -117,6 +288,7 @@ impl Trigger {
 
 pub(crate) enum Occurrence<'r> {
     Created(Cow<'r, [String]>),
+    Passed(Passes<'r>),
     Called {
         member: &'r str,
         calling: Calling,
@@ -128,6 +300,21 @@ pub(crate) enum Occurrence<'r> {
         names: Cow<'r, [String]>,
         resolution: Resolution,
     },
+    Met {
+        moment: Moment,
+        classes: Cow<'r, Classes>,
+        resolution: Resolution,
+    },
+    Implied(&'r Implied),
+    Read {
+        member: &'r str,
+        receivers: &'r Classes,
+    },
+    Forwarded {
+        member: &'r str,
+        receivers: &'r Classes,
+    },
+    Requested(BTreeMap<Route, Resolution>),
 }
 
 pub(crate) fn any_is(
@@ -147,37 +334,43 @@ pub(crate) fn any_is(
     });
 }
 
+fn passed_reached(
+    occasion: &Occasion,
+    hierarchy: Hierarchy<'_>,
+    passes: &Passes<'_>,
+    scope: Option<&str>,
+) -> Option<Resolution> {
+    return match occasion {
+        Occasion::Passed(passing) => passing.reached(hierarchy, passes),
+        Occasion::Ability(check) => check.reached(hierarchy, passes, scope),
+        Occasion::Creation(_)
+        | Occasion::Meets { .. }
+        | Occasion::Call { .. }
+        | Occasion::Naming { .. }
+        | Occasion::Scope(_)
+        | Occasion::Model(_)
+        | Occasion::Data(_)
+        | Occasion::View(_)
+        | Occasion::Registered(_)
+        | Occasion::Requested(_) => None,
+    };
+}
+
 pub(crate) struct Armed {
     pub(crate) target: String,
-    class: String,
-    method: String,
     trigger: Trigger,
 }
 
 impl Armed {
-    pub(crate) fn new(target: &Target, class: &str, trigger: Trigger) -> Self {
+    pub(crate) fn new(target: &Target, trigger: Trigger) -> Self {
         return Self {
             target: target.to_string(),
-            class: class.to_owned(),
-            method: target.member.clone(),
             trigger,
         };
     }
 
     pub(crate) fn occasions(&self) -> &[Occasion] {
         return &self.trigger.occasions;
-    }
-
-    fn runs_on(&self, hierarchy: Hierarchy<'_>, created: &str) -> bool {
-        return hierarchy.is(created, &self.class)
-            && hierarchy
-                .codebase()
-                .get_declaring_method_class(created.as_bytes(), self.method.as_bytes())
-                .is_some_and(|declaring| {
-                    return declaring
-                        .as_bytes()
-                        .eq_ignore_ascii_case(self.class.as_bytes());
-                });
     }
 
     fn occasion_reached(
@@ -192,12 +385,7 @@ impl Armed {
             (Occasion::Creation(creation), Occurrence::Created(classes)) => classes
                 .iter()
                 .filter(|created| return hierarchy.exists(created))
-                .any(|created| {
-                    return match creation {
-                        Creation::Runs => self.runs_on(hierarchy, created),
-                        Creation::Heard(event) => event.hears(hierarchy, created),
-                    };
-                })
+                .any(|created| return creation.creates(hierarchy, created))
                 .then_some(resolution),
             (
                 Occasion::Call {
@@ -255,11 +443,35 @@ impl Armed {
             ) => call
                 .reached(hierarchy, member, *calling, receivers, query, scope)
                 .map(|reached| return reached.max(resolution)),
+            (Occasion::Passed(_) | Occasion::Ability(_), Occurrence::Passed(passes)) => {
+                passed_reached(occasion, hierarchy, passes, scope)
+                    .map(|reached| return reached.max(resolution))
+            }
+            (Occasion::Model(model), _) => model
+                .reached(hierarchy, occurrence)
+                .map(|reached| return reached.max(resolution)),
+            (Occasion::Data(data), _) => data
+                .reached(hierarchy, occurrence, scope)
+                .map(|reached| return reached.max(resolution)),
+            (Occasion::View(view), _) => view
+                .reached(hierarchy, occurrence)
+                .map(|reached| return reached.max(resolution)),
+            (Occasion::Registered(registered), _) => registered
+                .reached(hierarchy, occurrence)
+                .map(|reached| return reached.max(resolution)),
+            (Occasion::Requested(requested), _) => requested
+                .reached(occurrence)
+                .map(|reached| return reached.max(resolution)),
+            (Occasion::Meets { moment, whose }, _) => whose
+                .meets(hierarchy, *moment, occurrence)
+                .map(|reached| return reached.max(resolution)),
             (
                 Occasion::Creation(_)
                 | Occasion::Call { .. }
                 | Occasion::Naming { .. }
-                | Occasion::Scope(_),
+                | Occasion::Scope(_)
+                | Occasion::Passed(_)
+                | Occasion::Ability(_),
                 _,
             ) => None,
         };

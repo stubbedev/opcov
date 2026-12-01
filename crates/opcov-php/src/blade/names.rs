@@ -114,6 +114,44 @@ impl Views {
     pub fn exists(&self, name: &str, lookup: &dyn Lookup) -> bool {
         return self.find(name, lookup).is_ok();
     }
+
+    #[must_use]
+    pub fn directories(&self) -> Vec<&Path> {
+        return self
+            .paths
+            .iter()
+            .chain(self.hints.iter().flat_map(|(_, paths)| return paths.iter()))
+            .map(PathBuf::as_path)
+            .collect();
+    }
+
+    #[must_use]
+    pub fn names_of(&self, file: &Path) -> Vec<String> {
+        let view_name = |base: &Path| {
+            let relative = file.strip_prefix(base).ok()?.to_str()?;
+            let stem = self
+                .extensions
+                .iter()
+                .find_map(|extension| return relative.strip_suffix(&format!(".{extension}")))?;
+            return (!stem.contains('.')).then(|| return stem.replace('/', "."));
+        };
+        let mut names: Vec<String> = self
+            .paths
+            .iter()
+            .filter_map(|base| return view_name(base))
+            .collect();
+        for (hint, paths) in &self.hints {
+            names.extend(
+                paths
+                    .iter()
+                    .filter_map(|base| return view_name(base))
+                    .map(|name| return format!("{hint}{HINT}{name}")),
+            );
+        }
+        names.sort();
+        names.dedup();
+        return names;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -473,6 +511,16 @@ impl LivewireFinder {
             Some((_, slot)) => *slot = path,
             None => self.view_components.push((name.to_owned(), path)),
         }
+    }
+
+    #[must_use]
+    pub fn view_directories(&self) -> Vec<&Path> {
+        return self
+            .view_locations
+            .iter()
+            .chain(self.view_namespaces.iter().map(|(_, path)| return path))
+            .map(PathBuf::as_path)
+            .collect();
     }
 
     #[must_use]

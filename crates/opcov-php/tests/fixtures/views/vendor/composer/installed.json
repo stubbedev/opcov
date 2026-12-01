@@ -1,0 +1,12 @@
+{
+    "packages": [
+        {
+            "name": "livewire/livewire",
+            "extra": {
+                "laravel": {
+                    "providers": ["Livewire\\LivewireServiceProvider"]
+                }
+            }
+        }
+    ]
+}

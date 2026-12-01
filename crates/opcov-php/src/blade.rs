@@ -18,6 +18,7 @@ pub use names::{
     Lookup, ViewError, Views, is_single_file_component,
 };
 pub use php::ShortOpenTag;
+pub(crate) use strings::studly;
 
 use compiler::Compiler;
 use text::Text;

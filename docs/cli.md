@@ -976,6 +976,22 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   attribute. A file is searched for a model's implicit calls only when it
   references a class that can reach the model.
 
+- **Blade templates and Livewire components are searched:** every
+  `.blade.php` under the view paths (`config/view.php`, `loadViewsFrom`,
+  `View::addNamespace`/`addLocation`, anonymous component paths, Livewire
+  component locations and namespaces) is compiled as Laravel and Livewire
+  compile it, and uses inside it are reported at the template's path and
+  line. Variables are typed from what the views that render the template pass
+  (`view('x', [...])`), from component public properties, and from `$this` in
+  Livewire views; other variables match by name. `<x-component>` reaches the
+  component's constructor and `render`; Livewire tags and `wire:` directives
+  reach the component's lifecycle hooks, actions and `updating*`/`updated*`
+  hooks; `#[On]` listeners are reached by `dispatch`, `#[Computed]` methods by
+  `$this->name`, and view composers and creators by every render of a matching
+  view, including through `@extends`, `@include` and components. Directives
+  registered with `Blade::directive` and `Blade::if` compile when their
+  handler returns a string template.
+
 ### Request
 
 ```json
