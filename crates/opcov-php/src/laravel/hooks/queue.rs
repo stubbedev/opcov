@@ -13,8 +13,6 @@ use crate::syntax::{argument_value, class_constant};
 const MIDDLEWARE: &[u8] = b"middleware";
 const JOB: &[u8] = b"job";
 const THROUGH: &[u8] = b"through";
-const DISPATCH: &[u8] = b"dispatch";
-const DISPATCHES: [&[u8]; 3] = [DISPATCH, b"dispatchIf", b"dispatchUnless"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Listed {
@@ -63,25 +61,6 @@ fn named(selector: &ClassLikeMemberSelector<'_>, names: &[&[u8]]) -> bool {
     return names
         .iter()
         .any(|name| return selector.value.eq_ignore_ascii_case(name));
-}
-
-fn dispatched(names: &ResolvedNames<'_>, object: &Expression<'_>) -> bool {
-    let mut current = object.unparenthesized();
-    while let Expression::Call(Call::Method(call)) = current {
-        current = call.object.unparenthesized();
-    }
-    return match current {
-        Expression::Instantiation(_) => true,
-        Expression::Call(Call::StaticMethod(call)) => named(&call.method, &DISPATCHES),
-        Expression::Call(Call::Function(call)) => match call.function {
-            Expression::Identifier(function) => {
-                names.get(function).eq_ignore_ascii_case(DISPATCH)
-                    || function.value().eq_ignore_ascii_case(DISPATCH)
-            }
-            _ => false,
-        },
-        _ => false,
-    };
 }
 
 fn listed(names: &ResolvedNames<'_>, expression: &Expression<'_>) -> Option<Listed> {
@@ -154,7 +133,7 @@ impl Queued {
 
     pub(crate) fn method_call(&mut self, names: &ResolvedNames<'_>, call: &MethodCall<'_>) {
         self.schedule(names, &call.method, &call.argument_list);
-        if !named(&call.method, &[THROUGH]) || !dispatched(names, call.object) {
+        if !named(&call.method, &[THROUGH]) {
             return;
         }
         let Some(argument) = call.argument_list.arguments.first() else {

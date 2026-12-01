@@ -1004,6 +1004,13 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   `addObservableEvents`, `getObservableEvents()`) run where a model method
   fires them. A provider without `listens()` registers nothing.
 
+- **More implicit calls:** inherited constants through `self::{$c}`,
+  destructuring patterns at any depth over `ArrayAccess` elements, `serialize`
+  and `var_dump`/`dd`/`dump` following into the objects a value holds,
+  string coercion of `@method` parameters, middleware given to `through()` on
+  a job held in a variable, and resource collections (constructed or typed)
+  reaching their items' constructor and array hooks.
+
 ### Request
 
 ```json

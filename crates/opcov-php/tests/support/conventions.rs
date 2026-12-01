@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::fixture::project_copy;
 
-fn overlay(from: &Path, to: &Path) {
+pub(crate) fn overlay(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let target = to.join(entry.file_name());
