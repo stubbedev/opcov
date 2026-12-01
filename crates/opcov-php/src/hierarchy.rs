@@ -35,6 +35,55 @@ pub(crate) enum Access {
     Private(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Scoped {
+    Class(String),
+    Derived(String),
+    Unbound,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope<'s> {
+    Class(&'s str),
+    Derived(&'s str),
+    Outside,
+    Unbound,
+}
+
+impl<'s> Scope<'s> {
+    pub(crate) const fn of(class: Option<&'s str>) -> Self {
+        return match class {
+            Some(class) => Self::Class(class),
+            None => Self::Outside,
+        };
+    }
+
+    pub(crate) fn stored(scoped: Option<&'s Scoped>) -> Self {
+        return match scoped {
+            Some(Scoped::Class(class)) => Self::Class(class),
+            Some(Scoped::Derived(base)) => Self::Derived(base),
+            Some(Scoped::Unbound) => Self::Unbound,
+            None => Self::Outside,
+        };
+    }
+
+    pub(crate) const fn class(self) -> Option<&'s str> {
+        return match self {
+            Self::Class(class) | Self::Derived(class) => Some(class),
+            Self::Outside | Self::Unbound => None,
+        };
+    }
+
+    pub(crate) fn persisted(self) -> Option<Scoped> {
+        return match self {
+            Self::Class(class) => Some(Scoped::Class(class.to_owned())),
+            Self::Derived(base) => Some(Scoped::Derived(base.to_owned())),
+            Self::Unbound => Some(Scoped::Unbound),
+            Self::Outside => None,
+        };
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Audience {
     Everyone,
@@ -189,19 +238,28 @@ impl<'c> Hierarchy<'c> {
             .to_string();
     }
 
-    pub(crate) fn sees(self, scope: Option<&str>, audience: &Audience) -> bool {
+    pub(crate) fn sees(self, scope: Scope<'_>, audience: &Audience) -> bool {
+        let scope = match (scope, audience) {
+            (_, Audience::Everyone) | (Scope::Unbound, _) => return true,
+            (Scope::Outside, _) | (Scope::Derived(_), Audience::Own(_)) => return false,
+            (Scope::Derived(base), Audience::Family(roots)) => {
+                return roots.iter().any(|root| {
+                    return self.is(base, root)
+                        || self.is_trait(root) && self.uses_trait(base, root);
+                });
+            }
+            (Scope::Class(scope), _) => scope,
+        };
         return match audience {
             Audience::Everyone => true,
-            Audience::Own(declaring) => scope.is_some_and(|scope| {
-                return scope.eq_ignore_ascii_case(declaring)
-                    || self.is_trait(declaring) && self.uses_trait(scope, declaring);
-            }),
-            Audience::Family(roots) => scope.is_some_and(|scope| {
-                return roots.iter().any(|root| {
-                    return self.is(scope, root)
-                        || self.is(root, scope)
-                        || self.is_trait(root) && self.uses_trait(scope, root);
-                });
+            Audience::Own(declaring) => {
+                scope.eq_ignore_ascii_case(declaring)
+                    || self.is_trait(declaring) && self.uses_trait(scope, declaring)
+            }
+            Audience::Family(roots) => roots.iter().any(|root| {
+                return self.is(scope, root)
+                    || self.is(root, scope)
+                    || self.is_trait(root) && self.uses_trait(scope, root);
             }),
         };
     }

@@ -615,6 +615,19 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   for a trait's private member the trait and the classes that use it. The
   framework never calls a private method, so it is no event or model
   listener, queued job or command entry point.
+- **Rebound closures run as their bound class:** a macro (`Macroable::macro`,
+  a static Eloquent `Builder::macro`) or a closure returned by a mixin method
+  runs as the macroable class, a manager `extend` driver as the manager, an
+  `Artisan::command` closure as `ClosureCommand`, `Blade::directive(…, true)`
+  as the Blade compiler, `buildTemporaryUrlsUsing` as the filesystem adapter,
+  a factory `state` closure with the factory as `$this`, and `Closure::bind`,
+  `bindTo` and `call` as the object and scope they are given; `self::` names
+  the scope and `static::` the bound object's class. Pest's `test`, `it`,
+  `beforeEach` and `afterEach` closures run as Pest's generated subclass of
+  the file's TestCase (its private members are not visible), and
+  `beforeAll`/`afterAll` with that scope and no `$this`. When a binding
+  cannot be decided, the closure's member uses stay reachable by name.
+  Registrations made inside a plain function count like those in a method.
 - **A protected member is used only from inside its hierarchy:** the class
   that first declares it (for a method or property, the topmost ancestor
   declaring it non-private), that class's ancestors and descendants, and the

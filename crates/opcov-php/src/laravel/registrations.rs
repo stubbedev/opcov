@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mago_names::ResolvedNames;
+use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, ArgumentList, ArrayElement, ArrowFunction, BinaryOperator, Call, Class,
     ClassLikeMemberSelector, Closure, Enum, Expression, Function, FunctionLikeParameterList,
@@ -10,6 +11,7 @@ use mago_syntax::cst::{
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
+use crate::binding::Closed;
 use crate::syntax::{
     Callback as Text, argument_value, callable_pair, callback, class_or_string, hint_classes,
     is_this, string_literal,
@@ -43,7 +45,7 @@ const INVOKE: &str = "__invoke";
 const APPLICATION_CONTRACT: &str = "Illuminate\\Contracts\\Foundation\\Application";
 const EXTENSIONS: [(&[u8], Extension); 4] = [
     (b"extend", Extension::Driver),
-    (b"addConnector", Extension::Driver),
+    (b"addConnector", Extension::Connector),
     (b"viaRequest", Extension::RequestGuard),
     (b"provider", Extension::UserProvider),
 ];
@@ -67,6 +69,13 @@ const HANDLERS: [(&[u8], Handling, Typing); 13] = [
 pub(crate) struct Owner {
     pub(crate) class: String,
     pub(crate) method: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Origin {
+    Member(Owner),
+    Function(String),
+    Script,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -101,7 +110,7 @@ pub(crate) enum Name {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Runs {
-    Closure,
+    Closure(Closed),
     Method { class: String, method: String },
     Unknown,
 }
@@ -109,6 +118,7 @@ pub(crate) enum Runs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Extension {
     Driver,
+    Connector,
     RequestGuard,
     UserProvider,
 }
@@ -165,7 +175,7 @@ pub(crate) enum Registers {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Registration {
-    pub(crate) owner: Option<Owner>,
+    pub(crate) origin: Origin,
     pub(crate) registers: Registers,
 }
 
@@ -251,14 +261,8 @@ struct Collecting {
     collected: Collected,
     classes: Vec<Option<Declared>>,
     method: Option<String>,
-    functions: usize,
+    functions: Vec<String>,
     scopes: Vec<BTreeMap<String, String>>,
-}
-
-enum Place {
-    Member(Owner),
-    Script,
-    Elsewhere,
 }
 
 struct Declared {
@@ -333,17 +337,17 @@ impl Collector<'_, '_> {
         return collecting.classes.last().and_then(Option::as_ref);
     }
 
-    fn place(collecting: &Collecting) -> Place {
-        if collecting.functions > 0 {
-            return Place::Elsewhere;
+    fn origin(collecting: &Collecting) -> Option<Origin> {
+        if let Some(function) = collecting.functions.last() {
+            return Some(Origin::Function(function.clone()));
         }
         return match (collecting.classes.last(), &collecting.method) {
-            (None, _) => Place::Script,
-            (Some(Some(class)), Some(method)) => Place::Member(Owner {
+            (None, _) => Some(Origin::Script),
+            (Some(Some(class)), Some(method)) => Some(Origin::Member(Owner {
                 class: class.name.clone(),
                 method: method.clone(),
-            }),
-            (Some(_), _) => Place::Elsewhere,
+            })),
+            (Some(_), _) => None,
         };
     }
 
@@ -521,7 +525,9 @@ impl Collector<'_, '_> {
         };
         let this = || return Self::current(collecting).map(|class| return class.name.clone());
         return match expression {
-            Expression::Closure(_) | Expression::ArrowFunction(_) => Runs::Closure,
+            Expression::Closure(_) | Expression::ArrowFunction(_) => {
+                Runs::Closure(Closed::of(expression.span()))
+            }
             Expression::Instantiation(instantiation) => method(
                 self.class_of(instantiation.class, collecting),
                 Some(INVOKE.as_bytes()),
@@ -675,15 +681,13 @@ impl Collector<'_, '_> {
         } else {
             return;
         };
-        let owner = match Self::place(collecting) {
-            Place::Member(owner) => Some(owner),
-            Place::Script => None,
-            Place::Elsewhere => return,
+        let Some(origin) = Self::origin(collecting) else {
+            return;
         };
         collecting
             .collected
             .registrations
-            .insert(Registration { owner, registers });
+            .insert(Registration { origin, registers });
     }
 
     fn listed(&self, value: &Expression<'_>) -> Option<Vec<String>> {
@@ -805,14 +809,18 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_function(&self, function: &'ast Function<'arena>, collecting: &mut Collecting) {
-        collecting.functions = collecting.functions.saturating_add(1);
+        collecting.functions.push(text(
+            self.names
+                .resolve(&function.name)
+                .unwrap_or(function.name.value),
+        ));
         collecting
             .scopes
             .push(self.parameters(&function.parameter_list, collecting));
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, collecting: &mut Collecting) {
-        collecting.functions = collecting.functions.saturating_sub(1);
+        collecting.functions.pop();
         collecting.scopes.pop();
     }
 

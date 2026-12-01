@@ -11,6 +11,7 @@ use super::{
     factory_model, folded,
 };
 use crate::facts::{Magic, Reference, Resolver, flattened_atomics, real_method, serves};
+use crate::hierarchy::Scope;
 use crate::sites::{Callee, Conversion, Name, Receiver, Usage};
 use crate::syntax::Slot;
 use crate::types::{Classes, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings};
@@ -351,7 +352,7 @@ impl Resolver<'_> {
             .iter()
             .filter(|model| {
                 return !usage.magics().iter().all(|magic| {
-                    return serves(self.hierarchy, *magic, model, key, self.this);
+                    return serves(self.hierarchy, *magic, model, key, Scope::of(self.this));
                 });
             })
             .cloned()

@@ -8,9 +8,10 @@ use mago_word::ascii_lowercase_word;
 use super::configuration::{Base, Configuration, entries, field};
 use super::families::{AUTH, Family, Instances, Keyed, LOG};
 use super::{
-    Collected, DefaultDriver, Extension, Handled, Handling, Name, Owner, Receiver, Registers, Runs,
-    Through,
+    Collected, DefaultDriver, Extension, Handled, Handling, Name, Origin, Receiver, Registers,
+    Runs, Through,
 };
+use crate::binding::{Binding, Closed};
 use crate::consumers::Untyped;
 use crate::hierarchy::Hierarchy;
 use crate::index::Source;
@@ -25,6 +26,8 @@ use crate::types::{Classes, Reading, classes_of};
 const MACROS_PROPERTY: &[u8] = b"$macros";
 const MACRO_METHOD: &str = "macro";
 const CARBON_MACRO: &str = "Carbon\\Traits\\Macro";
+const EXTEND_METHOD: &str = "extend";
+const REBINDS_CALLBACKS: &str = "Illuminate\\Support\\RebindsCallbacksToSelf";
 const EXCEPTIONS: &str = "Illuminate\\Foundation\\Configuration\\Exceptions";
 const HANDLER: &str = "Illuminate\\Foundation\\Exceptions\\Handler";
 const DEFERRABLE: &[u8] = b"Illuminate\\Contracts\\Support\\DeferrableProvider";
@@ -151,6 +154,9 @@ impl Containers {
 pub(crate) struct Registrations {
     members: BTreeMap<(String, String), Vec<Reached>>,
     scripts: BTreeMap<String, Vec<Reached>>,
+    functions: BTreeMap<String, Vec<Reached>>,
+    bound: BTreeMap<String, Vec<(Closed, Binding)>>,
+    mixed: BTreeMap<(String, String), Binding>,
     forwards: Forwards,
     base: Base,
     containers: Containers,
@@ -268,6 +274,9 @@ struct Resolving<'r> {
     collected: Collected,
     members: BTreeMap<(String, String), Vec<Reached>>,
     scripts: BTreeMap<String, Vec<Reached>>,
+    functions: BTreeMap<String, Vec<Reached>>,
+    bound: BTreeMap<String, Vec<(Closed, Binding)>>,
+    mixed: BTreeMap<(String, String), Binding>,
     untyped: Vec<Untyped>,
 }
 
@@ -307,23 +316,25 @@ impl Resolving<'_> {
         }
     }
 
-    fn reach(&mut self, path: &str, owner: Option<&Owner>, runs: &Runs, reached: Reached) {
-        match (runs, owner) {
-            (Runs::Method { class, method }, _) => self.reach_member(class, method, reached),
-            (Runs::Closure, Some(owner)) => {
-                let at = key(&owner.class, &owner.method);
-                let list = self.members.entry(at).or_default();
-                if !list.contains(&reached) {
-                    list.push(reached);
-                }
+    fn reach(&mut self, path: &str, origin: &Origin, runs: &Runs, reached: Reached) {
+        let list = match (runs, origin) {
+            (Runs::Method { class, method }, _) => {
+                self.reach_member(class, method, reached);
+                return;
             }
-            (Runs::Closure, None) => {
-                let list = self.scripts.entry(path.to_owned()).or_default();
-                if !list.contains(&reached) {
-                    list.push(reached);
-                }
-            }
-            (Runs::Unknown, _) => {}
+            (Runs::Unknown, _) => return,
+            (Runs::Closure(_), Origin::Member(owner)) => self
+                .members
+                .entry(key(&owner.class, &owner.method))
+                .or_default(),
+            (Runs::Closure(_), Origin::Function(function)) => self
+                .functions
+                .entry(function.trim_start_matches('\\').to_ascii_lowercase())
+                .or_default(),
+            (Runs::Closure(_), Origin::Script) => self.scripts.entry(path.to_owned()).or_default(),
+        };
+        if !list.contains(&reached) {
+            list.push(reached);
         }
     }
 
@@ -362,11 +373,12 @@ impl Resolving<'_> {
         };
     }
 
-    fn unattributed(&mut self, path: &str, owner: Option<&Owner>, what: &str) {
-        let place = owner.map_or_else(
-            || return String::from("the file's top level"),
-            |owner| return format!("{}::{}", owner.class, owner.method),
-        );
+    fn unattributed(&mut self, path: &str, origin: &Origin, what: &str) {
+        let place = match origin {
+            Origin::Member(owner) => format!("{}::{}", owner.class, owner.method),
+            Origin::Function(function) => format!("{function}()"),
+            Origin::Script => String::from("the file's top level"),
+        };
         self.untyped.push(Untyped {
             path: path.to_owned(),
             error: format!(
@@ -577,14 +589,14 @@ impl Resolving<'_> {
     fn extension(
         &mut self,
         path: &str,
-        owner: Option<&Owner>,
+        origin: &Origin,
         receiver: &Receiver,
         extension: Extension,
         name: &Name,
         runs: &Runs,
     ) {
         let Some(classes) = self.classes(receiver) else {
-            self.unattributed(path, owner, "a driver");
+            self.unattributed(path, origin, "a driver");
             return;
         };
         let names = self.names(name);
@@ -597,9 +609,10 @@ impl Resolving<'_> {
                     self.guards_providing(names.as_deref())
                 }
                 Extension::UserProvider | Extension::RequestGuard if family != &AUTH => continue,
-                Extension::Driver | Extension::RequestGuard | Extension::UserProvider => {
-                    self.instances(family, &manager, names.as_deref())
-                }
+                Extension::Driver
+                | Extension::Connector
+                | Extension::RequestGuard
+                | Extension::UserProvider => self.instances(family, &manager, names.as_deref()),
             };
             let default = self.default(family, &manager, &chosen);
             let fixed = self.fixed(family, &chosen);
@@ -614,7 +627,7 @@ impl Resolving<'_> {
             };
             self.reach(
                 path,
-                owner,
+                origin,
                 runs,
                 Reached {
                     reach: Reach::Driver {
@@ -648,6 +661,59 @@ impl Resolving<'_> {
         stores.sort();
         stores.dedup();
         return Stores::Known(stores);
+    }
+
+    fn bind(&mut self, path: &str, closed: Closed, binding: Binding) {
+        self.bound
+            .entry(path.to_owned())
+            .or_default()
+            .push((closed, binding));
+    }
+
+    fn macro_binding(&self, receiver: &Receiver, through: Through) -> Option<Binding> {
+        let Some(classes) = self.classes(receiver) else {
+            return Some(Binding::Unknown);
+        };
+        let global = classes
+            .iter()
+            .filter(|class| {
+                return through == Through::Class
+                    || self
+                        .codebase()
+                        .get_declaring_method_class(class.as_bytes(), MACRO_METHOD.as_bytes())
+                        .is_some();
+            })
+            .count();
+        return match global {
+            0 => None,
+            all if all == classes.len() => Some(Binding::to_one(&classes)),
+            _ => Some(Binding::Unknown),
+        };
+    }
+
+    fn driver_binding(&self, receiver: &Receiver) -> Option<Binding> {
+        let Some(classes) = self.classes(receiver) else {
+            return Some(Binding::Unknown);
+        };
+        let rebinding = classes
+            .iter()
+            .filter(|class| {
+                return self
+                    .codebase()
+                    .get_declaring_method_class(class.as_bytes(), EXTEND_METHOD.as_bytes())
+                    .is_some_and(|declaring| {
+                        return self.hierarchy.exists(REBINDS_CALLBACKS)
+                            && self
+                                .hierarchy
+                                .uses_trait(&declaring.to_string(), REBINDS_CALLBACKS);
+                    });
+            })
+            .count();
+        return match rebinding {
+            0 => None,
+            all if all == classes.len() => Some(Binding::to_one(&classes)),
+            _ => Some(Binding::Unknown),
+        };
     }
 
     fn registers_statically(&self, receiver: &Receiver) -> bool {
@@ -689,7 +755,15 @@ impl Resolving<'_> {
             .collect();
         methods.sort();
         let holder = receiver.class().map(str::to_owned);
+        let binding = self
+            .classes(receiver)
+            .map_or(Binding::Unknown, |classes| return Binding::to_one(&classes));
         for (class, method) in methods {
+            let bound = self.mixed.remove(&key(&class, &method)).map_or_else(
+                || return binding.clone(),
+                |seen| return seen.merge(&binding),
+            );
+            self.mixed.insert(key(&class, &method), bound);
             self.reach_member(
                 &class,
                 &method,
@@ -742,14 +816,14 @@ impl Resolving<'_> {
                     _ => (None, Resolution::ByName),
                 }
             }
-            (Handled::Untyped, Runs::Closure | Runs::Unknown) => (None, Resolution::ByName),
+            (Handled::Untyped, Runs::Closure(_) | Runs::Unknown) => (None, Resolution::ByName),
         };
     }
 
     fn exception(
         &mut self,
         path: &str,
-        owner: Option<&Owner>,
+        origin: &Origin,
         receiver: &Receiver,
         handling: Handling,
         handled: &Handled,
@@ -771,7 +845,7 @@ impl Resolving<'_> {
         let (handled, resolution) = self.handled(runs, handled);
         self.reach(
             path,
-            owner,
+            origin,
             runs,
             Reached {
                 reach: Reach::Exception { handling, handled },
@@ -780,7 +854,7 @@ impl Resolving<'_> {
         );
     }
 
-    fn registration(&mut self, path: &str, owner: Option<&Owner>, registers: &Registers) {
+    fn registration(&mut self, path: &str, origin: &Origin, registers: &Registers) {
         match registers {
             Registers::Macro {
                 receiver,
@@ -801,9 +875,14 @@ impl Resolving<'_> {
                     (Stores::Known(_), Some(_), true) => Resolution::Typed,
                     _ => Resolution::ByName,
                 };
+                if let Runs::Closure(closed) = runs
+                    && let Some(binding) = self.macro_binding(receiver, *through)
+                {
+                    self.bind(path, *closed, binding);
+                }
                 self.reach(
                     path,
-                    owner,
+                    origin,
                     runs,
                     Reached {
                         reach: Reach::Macro { stores, name },
@@ -823,7 +902,7 @@ impl Resolving<'_> {
                     };
                     self.mixin(receiver, mixin, global);
                 }
-                None => self.unattributed(path, owner, "a mixin"),
+                None => self.unattributed(path, origin, "a mixin"),
             },
             Registers::Extension {
                 receiver,
@@ -831,7 +910,12 @@ impl Resolving<'_> {
                 name,
                 runs,
             } => {
-                self.extension(path, owner, receiver, *extension, name, runs);
+                if let (Extension::Driver, Runs::Closure(closed)) = (extension, runs)
+                    && let Some(binding) = self.driver_binding(receiver)
+                {
+                    self.bind(path, *closed, binding);
+                }
+                self.extension(path, origin, receiver, *extension, name, runs);
             }
             Registers::Exception {
                 receiver,
@@ -839,14 +923,14 @@ impl Resolving<'_> {
                 handled,
                 runs,
             } => {
-                self.exception(path, owner, receiver, *handling, handled, runs);
+                self.exception(path, origin, receiver, *handling, handled, runs);
             }
-            Registers::Booting { runs } => self.booting(owner, runs),
+            Registers::Booting { runs } => self.booting(origin, runs),
         }
     }
 
-    fn booting(&mut self, owner: Option<&Owner>, runs: &Runs) {
-        let (Some(owner), Runs::Method { class, method }) = (owner, runs) else {
+    fn booting(&mut self, origin: &Origin, runs: &Runs) {
+        let (Origin::Member(owner), Runs::Method { class, method }) = (origin, runs) else {
             return;
         };
         let booted: Vec<Reached> = self
@@ -1028,16 +1112,15 @@ impl Registrations {
             collected,
             members: BTreeMap::new(),
             scripts: BTreeMap::new(),
+            functions: BTreeMap::new(),
+            bound: BTreeMap::new(),
+            mixed: BTreeMap::new(),
             untyped: Vec::new(),
         };
         resolving.providers(inputs.registered);
         for source in inputs.sources {
             for registration in source.record.hooks.registrations().registrations() {
-                resolving.registration(
-                    &source.path,
-                    registration.owner.as_ref(),
-                    &registration.registers,
-                );
+                resolving.registration(&source.path, &registration.origin, &registration.registers);
             }
         }
         resolving.log_callbacks();
@@ -1045,6 +1128,9 @@ impl Registrations {
         let Resolving {
             members,
             scripts,
+            functions,
+            bound,
+            mixed,
             configuration,
             untyped,
             ..
@@ -1052,6 +1138,9 @@ impl Registrations {
         return Self {
             members,
             scripts,
+            functions,
+            bound,
+            mixed,
             forwards: inputs.forwards.clone(),
             base: inputs.base,
             containers: inputs.containers,
@@ -1080,6 +1169,21 @@ impl Registrations {
         return self
             .members
             .get(&key(class, method))
+            .map_or(&[], Vec::as_slice);
+    }
+
+    pub(crate) fn bound(&self, path: &str) -> &[(Closed, Binding)] {
+        return self.bound.get(path).map_or(&[], Vec::as_slice);
+    }
+
+    pub(crate) fn mixed(&self, class: &str, method: &str) -> Option<&Binding> {
+        return self.mixed.get(&key(class, method));
+    }
+
+    pub(crate) fn reaching_function(&self, function: &str) -> &[Reached] {
+        return self
+            .functions
+            .get(&function.trim_start_matches('\\').to_ascii_lowercase())
             .map_or(&[], Vec::as_slice);
     }
 

@@ -432,6 +432,15 @@ impl Framework<'_> {
     }
 }
 
+pub(super) fn function_registered(framework: Framework<'_>, function: &str) -> Vec<Trigger> {
+    return framework
+        .registrations
+        .reaching_function(function)
+        .iter()
+        .flat_map(|reached| return framework.occasions(reached))
+        .collect();
+}
+
 fn registered(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
     return framework
         .registrations
