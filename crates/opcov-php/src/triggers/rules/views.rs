@@ -9,7 +9,7 @@ use crate::hierarchy::{Access, Hierarchy};
 use crate::target::Resolution;
 use crate::triggers::{Cause, Channel, Event, Occasion, Occurrence, Side, Trigger, any_is};
 use crate::types::literal_strings;
-use crate::views::{BLADE_COMPONENT, Callback, Composer, FACTORY, LIVEWIRE_COMPONENT};
+use crate::views::{BLADE_COMPONENT, Callback, Composer, FACTORY, LIVEWIRE_COMPONENT, Listening};
 
 const VIEW_FACADE: &str = "Illuminate\\Support\\Facades\\View";
 const FACTORY_CONTRACT: &str = "Illuminate\\Contracts\\View\\Factory";
@@ -279,15 +279,26 @@ fn listeners(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
         return Vec::new();
     }
     let attributed = attribute_values(framework, member, ON);
-    let legacy = legacy_listeners(framework, member);
-    if attributed.is_none() && legacy.is_empty() {
+    let (legacy, open) = match framework.views.listening(member.class) {
+        Some(Listening::Events(events)) => (
+            events
+                .iter()
+                .filter(|(_, handler)| return same(handler, member.method))
+                .map(|(event, _)| return event.clone())
+                .collect(),
+            false,
+        ),
+        Some(Listening::Unknown) => (Vec::new(), member.access == Access::Shared),
+        None => (legacy_listeners(framework, member), false),
+    };
+    if attributed.is_none() && legacy.is_empty() && !open {
         return Vec::new();
     }
     let mut events = attributed.unwrap_or_default();
     events.extend(legacy);
     events.sort();
     events.dedup();
-    let occasions: Vec<Occasion> = if events.is_empty() {
+    let occasions: Vec<Occasion> = if events.is_empty() || open {
         vec![Occasion::Naming {
             channel: Channel::Livewire,
             event: Event::Any,

@@ -201,7 +201,7 @@ const MAKE: &[u8] = b"make";
 const GET_FINDER: &[u8] = b"getFinder";
 const APP_FACADE: &str = "Illuminate\\Support\\Facades\\App";
 
-fn named_service(name: &str) -> Option<ViewService> {
+pub(crate) fn named_service(name: &str) -> Option<ViewService> {
     let name = name.trim_start_matches(NAMESPACE_SEPARATOR);
     return SERVICES
         .iter()
@@ -292,4 +292,110 @@ pub(crate) fn view_service(
         }
         _ => None,
     };
+}
+
+const RESOLVING: [&[u8]; 3] = [b"callAfterResolving", b"afterResolving", b"resolving"];
+
+#[derive(Debug, Default)]
+pub(crate) struct ServiceBindings {
+    bound: Vec<(Vec<u8>, ViewService)>,
+    marks: Vec<usize>,
+    callbacks: Vec<(u32, ViewService)>,
+}
+
+fn nth_argument<'a, 'arena>(
+    list: &'a mago_syntax::cst::ArgumentList<'arena>,
+    position: usize,
+    name: &str,
+) -> Option<&'a Expression<'arena>> {
+    return list
+        .arguments
+        .iter()
+        .enumerate()
+        .find_map(|(at, argument)| {
+            return match argument {
+                Argument::Named(named) if named.name.value == name.as_bytes() => Some(named.value),
+                Argument::Positional(positional) if at == position => Some(positional.value),
+                Argument::Named(_) | Argument::Positional(_) => None,
+            };
+        });
+}
+
+impl ServiceBindings {
+    pub(crate) fn resolving(
+        &mut self,
+        names: &ResolvedNames<'_>,
+        method: &[u8],
+        list: &mago_syntax::cst::ArgumentList<'_>,
+    ) {
+        use mago_span::HasSpan;
+        if !RESOLVING
+            .iter()
+            .any(|resolving| return method.eq_ignore_ascii_case(resolving))
+        {
+            return;
+        }
+        let (Some(abstract_), Some(callback)) = (
+            nth_argument(list, 0, "abstract"),
+            nth_argument(list, 1, "callback"),
+        ) else {
+            return;
+        };
+        if let Some(service) = class_or_string(names, abstract_.unparenthesized())
+            .and_then(|name| return named_service(&name))
+        {
+            self.callbacks
+                .push((callback.unparenthesized().span().start.offset, service));
+        }
+    }
+
+    pub(crate) fn enter(
+        &mut self,
+        names: &ResolvedNames<'_>,
+        start: u32,
+        parameters: &mago_syntax::cst::FunctionLikeParameterList<'_>,
+    ) {
+        self.marks.push(self.bound.len());
+        let resolved = self
+            .callbacks
+            .iter()
+            .find(|(at, _)| return *at == start)
+            .map(|(_, service)| return *service);
+        for (position, parameter) in parameters.parameters.iter().enumerate() {
+            let hinted = match &parameter.hint {
+                Some(Hint::Identifier(identifier)) => {
+                    named_service(&String::from_utf8_lossy(names.get(identifier)))
+                }
+                _ => None,
+            };
+            if let Some(service) =
+                hinted.or_else(|| return resolved.filter(|_| return position == 0))
+            {
+                self.bound.push((parameter.variable.name.to_vec(), service));
+            }
+        }
+    }
+
+    pub(crate) fn leave(&mut self) {
+        if let Some(mark) = self.marks.pop() {
+            self.bound.truncate(mark);
+        }
+    }
+
+    pub(crate) fn service(
+        &self,
+        names: &ResolvedNames<'_>,
+        expression: &Expression<'_>,
+    ) -> Option<ViewService> {
+        if let Expression::Variable(Variable::Direct(variable)) = expression.unparenthesized()
+            && let Some((_, service)) = self
+                .bound
+                .iter()
+                .rev()
+                .find(|(name, _)| return name.as_slice() == variable.name)
+        {
+            return Some(*service);
+        }
+        return view_service(names, expression);
+    }
 }

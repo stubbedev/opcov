@@ -8,4 +8,9 @@ class Money
     {
         return number_format($amount, 2);
     }
+
+    public static function stamp(int $value): string
+    {
+        return (string) $value;
+    }
 }

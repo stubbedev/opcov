@@ -1,4 +1,5 @@
 use mago_names::ResolvedNames;
+use mago_span::HasSpan;
 use mago_syntax::cst::{
     ArgumentList, ArrayElement, ArrowFunction, Binary, BinaryOperator, Call, Class,
     ClassLikeMemberSelector, Closure, CompositeString, Enum, Expression, FunctionLikeParameterList,
@@ -9,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::blade::{Directives, EchoFormat, Handler, InvalidDirective, Piece, Stringables};
 use crate::syntax::{
-    ViewService, class_callback, class_or_string, is_this, string_literal, view_service,
+    ServiceBindings, ViewService, class_callback, class_or_string, is_this, string_literal,
+    view_service,
 };
 
 const VIEW: &[u8] = b"Illuminate\\Support\\Facades\\View";
@@ -220,6 +222,7 @@ struct Collecting {
     hooks: ViewHooks,
     classes: Vec<Option<String>>,
     rendering: Vec<bool>,
+    services: ServiceBindings,
 }
 
 struct Collector<'n, 'arena> {
@@ -715,26 +718,46 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting
             .rendering
             .push(method.name.value.eq_ignore_ascii_case(RENDER));
+        collecting.services.enter(
+            self.names,
+            method.span().start.offset,
+            &method.parameter_list,
+        );
     }
 
     fn walk_out_method(&self, _: &'ast Method<'arena>, collecting: &mut Collecting) {
         collecting.rendering.pop();
+        collecting.services.leave();
     }
 
-    fn walk_in_closure(&self, _: &'ast Closure<'arena>, collecting: &mut Collecting) {
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, collecting: &mut Collecting) {
         collecting.rendering.push(false);
+        collecting.services.enter(
+            self.names,
+            closure.span().start.offset,
+            &closure.parameter_list,
+        );
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, collecting: &mut Collecting) {
         collecting.rendering.pop();
+        collecting.services.leave();
     }
 
-    fn walk_in_arrow_function(&self, _: &'ast ArrowFunction<'arena>, collecting: &mut Collecting) {
+    fn walk_in_arrow_function(
+        &self,
+        arrow: &'ast ArrowFunction<'arena>,
+        collecting: &mut Collecting,
+    ) {
         collecting.rendering.push(false);
+        collecting
+            .services
+            .enter(self.names, arrow.span().start.offset, &arrow.parameter_list);
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, collecting: &mut Collecting) {
         collecting.rendering.pop();
+        collecting.services.leave();
     }
 
     fn walk_in_return(&self, returned: &'ast Return<'arena>, collecting: &mut Collecting) {
@@ -757,10 +780,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             return;
         };
         let list = &call.argument_list;
-        if let Some(service) = view_service(self.names, call.object) {
+        if let Some(service) = collecting.services.service(self.names, call.object) {
             self.registered(service, method.value, list, collecting);
             return;
         }
+        collecting
+            .services
+            .resolving(self.names, method.value, list);
         if !is_this(call.object) || !method.value.eq_ignore_ascii_case(b"loadViewComponentsAs") {
             return;
         }

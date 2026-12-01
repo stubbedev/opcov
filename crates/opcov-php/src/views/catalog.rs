@@ -7,29 +7,35 @@ use mago_allocator::LocalArena;
 use mago_analyzer::settings::Settings as Analysis;
 use mago_codex::get_anonymous_class_name;
 use mago_codex::metadata::CodebaseMetadata;
-use mago_database::file::File;
+use mago_database::file::{File, FileId, HasFileId};
 use mago_span::{HasSpan, Span};
 use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
-use super::data::{Flow, ViewData, passed};
+use super::LIVEWIRE_COMPONENT;
+use super::data::{Flow, Passed, ViewData, each, passed};
 use super::environment::{Inputs, Shapes, Wired, wire};
 use super::registrations::{Composer, ViewHooks};
 use super::template::{ClassPortion, Mount, Mounted, PROLOGUE, Segment, Template};
+use crate::analysis::Context;
 use crate::blade::{
     AttributeValue, CompileError, Compiled, ComponentTarget, Environment, Inclusion, LivewireName,
     LivewireTarget, Lookup, camel, compile as compile_template, is_single_file_component,
     strip_zaps,
 };
 use crate::consumers::Untyped;
-use crate::index::{IndexError, load};
+use crate::hierarchy::Hierarchy;
+use crate::index::{IndexError, Source, load};
 use crate::laravel::matches_pattern;
+use crate::laravel::returned_entries;
 use crate::members::Member;
 use crate::project::{Application, Project, ViewPath};
 use crate::target::{Kind, Target};
 
 const EXTENSION: &str = ".blade.php";
+const GET_LISTENERS: &str = "getListeners";
+const LIVEWIRE_NAMESPACE: &str = "Livewire\\";
 const SEPARATOR: &str = "?>";
 const DEPTH: usize = 32;
 
@@ -41,7 +47,14 @@ pub(crate) struct Catalog {
     directories: Vec<PathBuf>,
     flows: Vec<Flow>,
     renderers: BTreeMap<String, BTreeSet<String>>,
+    listeners: BTreeMap<String, Listening>,
     data: OnceLock<ViewData>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Listening {
+    Events(Vec<(String, String)>),
+    Unknown,
 }
 
 #[derive(Default)]
@@ -58,6 +71,63 @@ impl Catalog {
 
     pub(crate) fn data(&self, collect: impl FnOnce() -> ViewData) -> &ViewData {
         return self.data.get_or_init(collect);
+    }
+
+    pub(crate) fn with_listeners(mut self, context: &Context<'_>, sources: &[Source]) -> Self {
+        self.evaluate_listeners(context, sources);
+        return self;
+    }
+
+    fn evaluate_listeners(&mut self, context: &Context<'_>, sources: &[Source]) {
+        let hierarchy = Hierarchy(context.metadata);
+        if !hierarchy.exists(LIVEWIRE_COMPONENT) {
+            return;
+        }
+        let by_id: HashMap<FileId, &File> = sources
+            .iter()
+            .map(|source| return (source.file.file_id(), &source.file))
+            .collect();
+        let mut classes: Vec<String> = context
+            .metadata
+            .class_likes
+            .values()
+            .map(|class| return class.original_name.to_string())
+            .filter(|class| return hierarchy.is(class, LIVEWIRE_COMPONENT))
+            .filter(|class| {
+                return context
+                    .metadata
+                    .get_declaring_method_class(class.as_bytes(), GET_LISTENERS.as_bytes())
+                    .is_some_and(|declaring| {
+                        return !declaring.to_string().starts_with(LIVEWIRE_NAMESPACE);
+                    });
+            })
+            .collect();
+        classes.sort();
+        for class in classes {
+            let listening = returned_entries(context, &by_id, &class, GET_LISTENERS).map_or(
+                Listening::Unknown,
+                |entries| {
+                    return Listening::Events(
+                        entries
+                            .into_iter()
+                            .flat_map(|(event, handlers)| {
+                                return handlers.into_iter().map(move |handler| {
+                                    return (
+                                        event.clone().unwrap_or_else(|| return handler.clone()),
+                                        handler,
+                                    );
+                                });
+                            })
+                            .collect(),
+                    );
+                },
+            );
+            self.listeners.insert(class.to_ascii_lowercase(), listening);
+        }
+    }
+
+    pub(crate) fn listening(&self, class: &str) -> Option<&Listening> {
+        return self.listeners.get(&class.to_ascii_lowercase());
     }
 
     pub(crate) fn aliases(&self, name: &str) -> Vec<String> {
@@ -88,6 +158,10 @@ impl Catalog {
                 member: name.to_owned(),
             },
         });
+    }
+
+    pub(crate) fn class_lines(&self, path: &str) -> Option<u32> {
+        return self.templates.get(path)?.class_lines();
     }
 
     pub(crate) fn lines(&self, path: &str) -> Option<u32> {
@@ -240,9 +314,8 @@ fn compile_one(
         Some((start, end)) => (
             Cow::Owned(blanked(&template, start, end)),
             template
-                .get(start..end)
-                .zip(u32::try_from(start).ok())
-                .map(|(class, offset)| return (class.to_owned(), offset)),
+                .get(..end)
+                .map(|class| return (blanked(class, 0, start), 0)),
         ),
         None => (Cow::Borrowed(template.as_str()), None),
     };
@@ -399,7 +472,8 @@ const fn inclusion_flow(inclusion: Inclusion) -> Option<(bool, usize)> {
         Inclusion::IncludeIsolated | Inclusion::Component | Inclusion::ComponentFirst => {
             Some((false, 1))
         }
-        Inclusion::Each | Inclusion::ComponentAlias => None,
+        Inclusion::ComponentAlias => None,
+        Inclusion::Each => Some((false, 0)),
     };
 }
 
@@ -410,11 +484,16 @@ fn flows(own: &[String], compiled: &Compiled) -> Vec<Flow> {
         .iter()
         .filter_map(|view| {
             let (inherits, position) = inclusion_flow(view.inclusion)?;
+            let passed = if view.inclusion == Inclusion::Each {
+                each(&view.expression)
+            } else {
+                passed(&view.expression, position)
+            };
             return Some(Flow {
                 from: own.to_vec(),
                 to: view.names.clone(),
                 inherits,
-                passed: passed(&view.expression, position),
+                passed,
             });
         })
         .collect();
@@ -436,8 +515,10 @@ fn flows(own: &[String], compiled: &Compiled) -> Vec<Flow> {
                                     return byte.is_ascii_alphanumeric() || byte == b'_';
                                 });
                         })
-                        .map(str::to_owned),
-                    AttributeValue::Literal(_) | AttributeValue::Flag => None,
+                        .map_or(Passed::Unknown, |name| {
+                            return Passed::Variable(name.to_owned());
+                        }),
+                    AttributeValue::Literal(_) | AttributeValue::Flag => Passed::Unknown,
                 };
                 return (camel(&attribute.name), variable);
             })

@@ -225,9 +225,7 @@ impl Index {
     }
 
     pub(crate) fn members_of(&self, path: &str) -> Vec<Member> {
-        if let Some(member) = self.views.member(path) {
-            return vec![member];
-        }
+        let view = self.views.member(path);
         let Some(file) = self
             .positions
             .get(path)
@@ -242,12 +240,23 @@ impl Index {
         let lines = Lines::of(file.contents.as_ref());
         let mut members = Members::default();
         Collector {
+            file,
             names: &names,
             lines: &lines,
             path,
         }
         .walk_program(program, &mut members);
-        return members.found;
+        let Some(view) = view else {
+            return members.found;
+        };
+        let class_lines = self.views.class_lines(path).unwrap_or(0);
+        let mut found: Vec<Member> = members
+            .found
+            .into_iter()
+            .filter(|member| return member.last <= class_lines)
+            .collect();
+        found.push(view);
+        return found;
     }
 
     pub(crate) fn changed_members(&self, changes: &[FileChange]) -> Vec<Member> {

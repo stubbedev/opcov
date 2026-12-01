@@ -20,7 +20,7 @@ use super::location::{
     text,
 };
 use crate::members::Lines;
-use crate::syntax::{ViewService, argument_value, is_this, view_service};
+use crate::syntax::{ServiceBindings, ViewService, argument_value, is_this, view_service};
 
 const ROUTE_FACADE: &[u8] = b"Illuminate\\Support\\Facades\\Route";
 const ROUTER_VARIABLE: &[u8] = b"$router";
@@ -153,6 +153,7 @@ struct Collecting {
     scopes: Vec<Scope>,
     loops: Vec<usize>,
     callbacks: Vec<(u32, Location)>,
+    services: ServiceBindings,
     found: Loads,
 }
 
@@ -372,9 +373,12 @@ impl Collector<'_, '_> {
         };
         self.call_site(collecting, receiver, method.value, list, offset);
         let name = lower(method.value);
-        if let Some(service) = view_service(self.names, object) {
+        if let Some(service) = collecting.services.service(self.names, object) {
             self.view_registration(collecting, service, &name, list, offset);
         }
+        collecting
+            .services
+            .resolving(self.names, method.value, list);
         if matches!(name.as_str(), "each" | "map")
             && let Expression::Call(Call::Function(collected)) = object.unparenthesized()
             && let Expression::Identifier(function) = collected.function
@@ -597,6 +601,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             &method.parameter_list,
             method.span().start.offset,
         );
+        collecting.services.enter(
+            self.names,
+            method.span().start.offset,
+            &method.parameter_list,
+        );
     }
 
     fn walk_out_method(
@@ -605,22 +614,35 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         collecting.leave();
+        collecting.services.leave();
     }
 
     fn walk_in_function(&self, function: &'ast Function<'arena>, collecting: &mut Collecting) {
         collecting.enter(None, &function.parameter_list, function.span().start.offset);
+        collecting.services.enter(
+            self.names,
+            function.span().start.offset,
+            &function.parameter_list,
+        );
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, collecting: &mut Collecting) {
         collecting.leave();
+        collecting.services.leave();
     }
 
     fn walk_in_closure(&self, closure: &'ast Closure<'arena>, collecting: &mut Collecting) {
         collecting.enter(None, &closure.parameter_list, closure.span().start.offset);
+        collecting.services.enter(
+            self.names,
+            closure.span().start.offset,
+            &closure.parameter_list,
+        );
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, collecting: &mut Collecting) {
         collecting.leave();
+        collecting.services.leave();
     }
 
     fn walk_in_arrow_function(
@@ -629,10 +651,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         collecting.enter(None, &arrow.parameter_list, arrow.span().start.offset);
+        collecting
+            .services
+            .enter(self.names, arrow.span().start.offset, &arrow.parameter_list);
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, collecting: &mut Collecting) {
         collecting.leave();
+        collecting.services.leave();
     }
 
     fn walk_in_assignment(

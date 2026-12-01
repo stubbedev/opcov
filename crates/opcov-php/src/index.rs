@@ -1147,12 +1147,14 @@ impl Index {
         let trait_users = trait_users(&metadata);
         registry.register_expression_hook(TraitScope::new(trait_users.clone()));
         let hooks = merged_hooks(&sources);
+        let context = Context {
+            metadata: &metadata,
+            registry: &registry,
+            settings: &settings,
+        };
+        let views = views.with_listeners(&context, &sources);
         let listeners = collect_listeners(
-            &Context {
-                metadata: &metadata,
-                registry: &registry,
-                settings: &settings,
-            },
+            &context,
             &sources,
             bootstrap.as_ref(),
             &registered,

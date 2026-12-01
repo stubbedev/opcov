@@ -1,3 +1,5 @@
+use mago_codex::get_anonymous_class_name;
+use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
@@ -54,6 +56,7 @@ impl Member {
 }
 
 pub(crate) struct Collector<'n, 'arena> {
+    pub(crate) file: &'n File,
     pub(crate) names: &'n ResolvedNames<'arena>,
     pub(crate) lines: &'n Lines,
     pub(crate) path: &'n str,
@@ -230,8 +233,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Members> for Collector<'_, 'arena> {
         members.classes.pop();
     }
 
-    fn walk_in_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, members: &mut Members) {
-        members.classes.push(None);
+    fn walk_in_anonymous_class(&self, class: &'ast AnonymousClass<'arena>, members: &mut Members) {
+        let name = get_anonymous_class_name(self.file, class.span()).to_string();
+        members.classes.push(Some(name.clone()));
+        self.class_members(&name, &class.members, members);
     }
 
     fn walk_out_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, members: &mut Members) {

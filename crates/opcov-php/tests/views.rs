@@ -61,7 +61,7 @@ mod views {
     fn every_template_under_the_view_paths_is_indexed() {
         assert_eq!(
             index().templates(),
-            18,
+            26,
             "templates under resources/views, the shop and legacy namespaces and the runtime location"
         );
         assert_eq!(
@@ -119,8 +119,11 @@ mod views {
                 "resources/views/components/byline.blade.php:2".to_owned(),
                 "resources/views/components/⚡poll.blade.php:11".to_owned(),
                 "resources/views/components/⚡poll.blade.php:17".to_owned(),
+                "resources/views/emails/digest.blade.php:1".to_owned(),
+                "resources/views/emails/published.blade.php:1".to_owned(),
                 "resources/views/emails/welcome.blade.php:1".to_owned(),
                 "resources/views/livewire/⚡tally/tally.blade.php:1".to_owned(),
+                "resources/views/partials/item.blade.php:1".to_owned(),
                 "resources/views/partials/post.blade.php:1".to_owned(),
                 "resources/views/preview.blade.php:1".to_owned(),
                 format!("{PROFILE}:4"),
@@ -151,12 +154,20 @@ mod views {
     fn component_tags_construct_and_render_the_class() {
         assert_eq!(
             typed("method App\\View\\Components\\Alert::__construct"),
-            at(PROFILE, &[5]),
+            [
+                at(PROFILE, &[5]),
+                at("resources/views/stamped.blade.php", &[2])
+            ]
+            .concat(),
             "<x-alert> resolves the component through the container"
         );
         assert_eq!(
             typed("method App\\View\\Components\\Alert::render"),
-            at(PROFILE, &[5]),
+            [
+                at(PROFILE, &[5]),
+                at("resources/views/stamped.blade.php", &[2])
+            ]
+            .concat(),
             "resolveView() calls render()"
         );
     }
@@ -170,6 +181,37 @@ mod views {
                 .collect::<Vec<_>>(),
             at(PROFILE, &[7]),
             "@money expands to the PHP its handler returns"
+        );
+    }
+
+    #[test]
+    fn registrations_in_after_resolving_callbacks_count_like_the_facade() {
+        assert_eq!(
+            typed("method App\\Support\\Money::stamp"),
+            at("resources/views/stamped.blade.php", &[1]),
+            "callAfterResolving(BladeCompiler::class, fn (BladeCompiler $blade) => $blade->directive(...))"
+        );
+    }
+
+    #[test]
+    fn path_registrations_in_after_resolving_callbacks_add_view_paths() {
+        let request = Request {
+            targets: vec!["method App\\Models\\Post::title".parse().unwrap()],
+            within: vec!["kit".to_owned(), "archive".to_owned()],
+        };
+        let found: Vec<String> = index()
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| return format!("{}:{}", found.path, found.line))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "archive/views/entry.blade.php:1".to_owned(),
+                "kit/components/badge.blade.php:1".to_owned(),
+            ],
+            "$blade->anonymousComponentPath and $view->addNamespace inside resolving callbacks register view paths"
         );
     }
 
@@ -238,6 +280,30 @@ mod views {
             ]
             .to_vec(),
             "the legacy $listeners property maps the event to its handler"
+        );
+        assert_eq!(
+            typed("method App\\Livewire\\Inbox::reload"),
+            [
+                "app/Livewire/Search.php:13".to_owned(),
+                format!("{COUNTER}:5")
+            ]
+            .to_vec(),
+            "an overridden getListeners() is evaluated for its event map"
+        );
+        let request = Request {
+            targets: vec!["method App\\Livewire\\Ticker::ping".parse().unwrap()],
+            within: vec!["app/Livewire/Search.php".to_owned()],
+        };
+        let pinged: Vec<String> = index()
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| return format!("{}:{} {:?}", found.path, found.line, found.resolution))
+            .collect();
+        assert_eq!(
+            pinged,
+            vec!["app/Livewire/Search.php:13 ByName".to_owned()],
+            "a getListeners() opcov cannot evaluate hears every event by name"
         );
         assert_eq!(
             typed("method App\\Livewire\\Counter::total"),
@@ -403,6 +469,7 @@ mod views {
             vec![
                 "app/View/Components/Alert.php:21 Typed".to_owned(),
                 format!("{PROFILE}:5 Typed"),
+                "resources/views/stamped.blade.php:2 Typed".to_owned(),
             ],
             "render() makes the view and <x-alert> renders it through the class"
         );
@@ -448,6 +515,39 @@ mod views {
                 ),
             ],
             "the search continues from the including template to the code that renders it"
+        );
+    }
+
+    #[test]
+    fn anonymous_classes_are_targets_named_by_file_and_line() {
+        const POLL: &str = "resources/views/components/⚡poll.blade.php";
+        let vote = format!("method {{anonymous-class:{POLL}:6:1}}::vote");
+        assert_eq!(
+            typed(&vote),
+            at(POLL, &[17]),
+            "wire:click reaches the single-file component's method"
+        );
+        let answer = index().answer(&Query {
+            changes: vec![FileChange {
+                path: POLL.to_owned(),
+                changed: Changed::Parts {
+                    ranges: vec![(11, 11)],
+                    deletions: Vec::new(),
+                },
+            }],
+            request: Request::default(),
+            depth: 1,
+        });
+        let changed: Vec<String> = answer
+            .tree
+            .changed
+            .iter()
+            .map(|member| return member.target.to_string())
+            .collect();
+        assert_eq!(
+            changed,
+            vec!["view components.⚡poll".to_owned(), vote],
+            "a change inside the class portion changes its method and the template"
         );
     }
 }

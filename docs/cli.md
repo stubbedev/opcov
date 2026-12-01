@@ -1018,6 +1018,14 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   traits); if any of them returns something else, the instantiation stays
   `by name`.
 
+- **Livewire listeners and anonymous classes:** a Livewire component's
+  `getListeners()` override is evaluated, `@each` types its item from the
+  collection's element type, a mailable's public properties and a
+  `MailMessage`'s view data type its view, and registrations inside
+  `callAfterResolving`/`afterResolving` callbacks or through injected Blade,
+  view and Livewire services count like the facade forms. Members of an
+  anonymous class are addressed as `{anonymous-class:<path>:<line>:<column>}`,
+  for example `method {anonymous-class:resources/views/components/⚡poll.blade.php:6:1}::vote`.
 - **Views as targets:** `view <name>` (for example `view profile`,
   `view shop::cart`) is a target, used wherever the view renders: `view()`,
   `View::make`, `response()->view`, `Route::view`, a mailable's

@@ -2082,3 +2082,36 @@ fn class_names(value: &Value) -> Vec<String> {
 fn list_of(value: Value) -> Value {
     return Value::Array(vec![(Key::Int(0), Possible::of(value))]);
 }
+
+pub(crate) type Entries = Vec<(Option<String>, Vec<String>)>;
+
+pub(crate) fn returned_entries(
+    context: &Context<'_>,
+    files: &HashMap<FileId, &File>,
+    class: &str,
+    method: &str,
+) -> Option<Entries> {
+    let returned = Evaluator::new(context, files).call(class, method, Frame::of(Some(class)))?;
+    let mut entries: Entries = Vec::new();
+    for value in returned.iter() {
+        let Value::Array(items) = value else {
+            return None;
+        };
+        for (key, possible) in items {
+            let key = match key {
+                Key::Text(text) => Some(text.clone()),
+                Key::Int(_) => None,
+                Key::Unknown => return None,
+            };
+            let mut texts = Vec::new();
+            for item in possible.iter() {
+                let Value::Text(text) = item else {
+                    return None;
+                };
+                texts.push(text.clone());
+            }
+            entries.push((key, texts));
+        }
+    }
+    return Some(entries);
+}

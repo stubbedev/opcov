@@ -10,7 +10,7 @@ use crate::index::Scanned;
 use crate::references::Reach;
 
 const MAGIC: &[u8] = b"opcov scan cache 1\n";
-const FORMAT: &[u8] = b"opcov scan cache format 11";
+const FORMAT: &[u8] = b"opcov scan cache format 12";
 const DIGEST_BYTES: usize = 32;
 const FILE_ID_PROBE: &[u8] = b"opcov";
 

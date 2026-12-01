@@ -146,13 +146,15 @@ fn property(member: &str, class: &str) -> Reference {
     };
 }
 
-struct Public {
-    name: String,
-    type_id: Option<String>,
-    class: Option<String>,
+pub(super) struct Public {
+    pub(super) name: String,
+    pub(super) type_id: Option<String>,
+    pub(super) class: Option<String>,
+    pub(super) union: Option<mago_codex::ttype::union::TUnion>,
+    pub(super) declaring: String,
 }
 
-fn public_properties(codebase: &CodebaseMetadata, class: &str) -> Vec<Public> {
+pub(super) fn public_properties(codebase: &CodebaseMetadata, class: &str) -> Vec<Public> {
     let Some(metadata) = codebase.get_class_like(class.as_bytes()) else {
         return Vec::new();
     };
@@ -187,6 +189,8 @@ fn public_properties(codebase: &CodebaseMetadata, class: &str) -> Vec<Public> {
                 name: name.to_string().trim_start_matches('$').to_owned(),
                 type_id,
                 class,
+                union: union.cloned(),
+                declaring: declaring.to_string(),
             });
         })
         .collect();
@@ -479,6 +483,18 @@ impl Template {
             .find(|name| return !name.contains("::"))
             .or_else(|| return self.names.first())
             .map(String::as_str);
+    }
+
+    pub(crate) fn class_lines(&self) -> Option<u32> {
+        let portion = self.class_portion?;
+        let segment = self.segments.first()?;
+        let end = u32::try_from(portion.length).ok()?;
+        return Some(
+            segment
+                .compiled
+                .template_location(portion.template_offset.saturating_add(end))
+                .line,
+        );
     }
 
     pub(crate) fn lines(&self) -> u32 {

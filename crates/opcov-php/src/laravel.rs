@@ -55,7 +55,9 @@ pub(crate) use conventions::{
     names_member as convention_member, pipes, possible as possible_serialisers,
     words as convention_words,
 };
-pub(crate) use evaluate::{CONTAINER, DISPATCHER, EVENT_FACADE, EVENT_SERVICE_PROVIDER};
+pub(crate) use evaluate::{
+    CONTAINER, DISPATCHER, EVENT_FACADE, EVENT_SERVICE_PROVIDER, returned_entries,
+};
 pub(crate) use fired::Dispatches;
 pub(crate) use gate::{
     Abilities, AbilityName, Gate, ability_method, bound_by_actions, bound_parameter, public_method,
