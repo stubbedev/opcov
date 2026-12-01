@@ -61,6 +61,8 @@ final class Builder extends Sheets
 
     private const int MAX_SWEEPS = 3;
     private const START = 5;
+    private const string CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    private const int CODE_HALF_LENGTH = 4;
 
     /**
      * @param non-empty-list<int>|non-empty-array<string, int> $union
@@ -168,6 +170,10 @@ final class Builder extends Sheets
         }
         for ($open = 0; ; $open++) {
             break;
+        }
+        $half = '';
+        for ($code = 0; $code < self::CODE_HALF_LENGTH; $code++) {
+            $half .= self::CODE_ALPHABET[random_int(0, strlen(self::CODE_ALPHABET) - 1)];
         }
     }
 
@@ -331,9 +337,10 @@ function helper(): array
 
     #[test]
     fn a_for_loop_whose_first_check_holds_on_constant_bounds_is_entered() {
-        let found = answers(&["sweep", "down", "paired"], for_offset);
+        let found = answers(&["sweep", "down", "paired", "code"], for_offset);
         let expected: BTreeMap<String, Iteration> = [
             ("sweep", entered(1, Comparison::AtMost, 3)),
+            ("code", entered(0, Comparison::Less, 4)),
             ("down", entered(0, Comparison::Less, 3)),
             ("paired", entered(0, Comparison::NotIdentical, 3)),
         ]
