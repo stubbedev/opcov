@@ -28,7 +28,8 @@ const BUDGET: usize = 16;
 const KEPT: usize = 64;
 const HELD: &[u8] = b"$this->";
 const CONSTRUCTOR: &[u8] = b"__construct";
-const DYNAMIC_SCOPE: [&[u8]; 4] = [b"compact", b"extract", b"get_defined_vars", b"parse_str"];
+pub(super) const DYNAMIC_SCOPE: [&[u8]; 4] =
+    [b"compact", b"extract", b"get_defined_vars", b"parse_str"];
 
 type Name = Vec<u8>;
 type Touch = (Name, Option<Slot>);

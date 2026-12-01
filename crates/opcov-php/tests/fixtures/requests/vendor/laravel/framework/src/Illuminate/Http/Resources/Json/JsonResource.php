@@ -19,6 +19,9 @@ class JsonResource implements JsonSerializable, Responsable
         return new static(...$parameters);
     }
 
+    /**
+     * @return \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+     */
     public static function collection($resource)
     {
         return new AnonymousResourceCollection($resource, static::class);

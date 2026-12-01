@@ -649,6 +649,23 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   `beforeAll`/`afterAll` with that scope and no `$this`. When a binding
   cannot be decided, the closure's member uses stay reachable by name.
   Registrations made inside a plain function count like those in a method.
+- **An untyped macro parameter is what the macro's calls pass:** in a
+  closure registered with `macro('name', function ($data) { … })`, a
+  parameter with no native or docblock type, not by reference or variadic,
+  that the closure never reassigns (no assignment, `++`/`--`, `&`, `foreach`
+  target, `catch`, `global`, `static`, `unset`, by-reference argument,
+  `use (&$data)`, variable variable, `extract`, `parse_str`, `compact` or
+  `get_defined_vars`) is used as an
+  object of the classes the positional argument has at every call naming
+  the macro, on any receiver. A member use on it then reaches only what both
+  the analyzer's type there (narrowed by `instanceof`, `match (true)`) and
+  some passed class allow, so `$data instanceof JsonResource ?
+  $data->toArray() : …` reaches the collections the callers pass and not
+  every resource. The parameter keeps its analyzed type when no call names
+  the macro, a call passes no positional argument there (a spread, a named
+  argument, a default) or one of unknown type, or the name also appears as
+  a string or a first-class callable, since the macro may then be called
+  where opcov cannot see.
 - **A protected member is used only from inside its hierarchy:** the class
   that first declares it (for a method or property, the topmost ancestor
   declaring it non-private), that class's ancestors and descendants, and the

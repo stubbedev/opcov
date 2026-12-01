@@ -297,6 +297,7 @@ impl Index {
         });
         let stale = reshaped
             || self.fresh != derived.fresh
+            || self.supplied != derived.supplied
             || types_changed(&self.metadata, &derived.metadata);
         self.install(derived);
         if stale {

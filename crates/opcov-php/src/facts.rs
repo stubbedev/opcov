@@ -33,7 +33,7 @@ use crate::laravel::{
     Owner, VALUE_TEMPLATE, item_encoding, possible_serialisers, serialisation_chain,
     serialisation_entries,
 };
-use crate::narrowing::{Dispatching, Narrowing, slot};
+use crate::narrowing::{Dispatching, Narrowing, slot, within};
 use crate::sites::{
     Arity, By, Callable, Callee, Calling, ClassReference, Conversion, Enclosing, FirstArgument,
     Handed, Holder, Implicit, Invoked, Iteration, Link, Name, Origin, Passage, Position, Receiver,
@@ -526,6 +526,7 @@ pub(crate) enum Reference {
     Static {
         member: String,
         receivers: Classes,
+        runs_as: Classes,
         dispatch: Dispatch,
         names: Vec<String>,
         objects: Vec<String>,
@@ -713,8 +714,13 @@ impl Reference {
                 copy(receivers);
                 copy(query);
             }
-            Self::Static { receivers, .. }
-            | Self::Property { receivers, .. }
+            Self::Static {
+                receivers, runs_as, ..
+            } => {
+                copy(receivers);
+                copy(runs_as);
+            }
+            Self::Property { receivers, .. }
             | Self::Any { receivers, .. }
             | Self::Magic { receivers, .. } => copy(receivers),
             Self::New { classes, .. }
@@ -1026,11 +1032,15 @@ impl Resolver<'_> {
         if let Some(narrowed) = self.narrowing.receiver(receiver.span) {
             return Classes::Known(narrowed.to_vec());
         }
-        return self
+        let classes = self
             .receiver_type(receiver)
             .map_or(Classes::unknown(), |union| {
                 return classes_of(&union, self.this, Reading::Objects);
             });
+        let Some(supplied) = self.narrowing.supplied(receiver.span) else {
+            return classes;
+        };
+        return within(self.hierarchy, &classes, supplied);
     }
 
     const fn own(&self) -> Option<&str> {
@@ -1060,6 +1070,19 @@ impl Resolver<'_> {
         return parent.map_or(Classes::unknown(), |parent| {
             return Classes::Known(vec![parent.original_name.to_string()]);
         });
+    }
+
+    fn runs_as(&self, reference: &ClassReference) -> Classes {
+        return match reference {
+            ClassReference::Own
+            | ClassReference::Late
+            | ClassReference::Parent(_)
+            | ClassReference::UsersParent => self.this.map_or_else(
+                || return self.classes(reference),
+                |class| return Classes::Known(vec![class.to_owned()]),
+            ),
+            ClassReference::Named(_) | ClassReference::Expression(_) => self.classes(reference),
+        };
     }
 
     pub(crate) fn classes(&self, reference: &ClassReference) -> Classes {
@@ -1424,6 +1447,7 @@ impl Resolver<'_> {
         objects: &[String],
     ) -> Vec<Reference> {
         let receivers = self.classes(class);
+        let runs_as = self.runs_as(class);
         let dispatch = class.dispatch();
         let magic = self.class_magic(class, &receivers, calling);
         let Members::Named(members) = self.members(member) else {
@@ -1441,6 +1465,7 @@ impl Resolver<'_> {
             found.push(Reference::Static {
                 member,
                 receivers: receivers.clone(),
+                runs_as: runs_as.clone(),
                 dispatch,
                 names: names.to_vec(),
                 objects: objects.to_vec(),
@@ -1529,6 +1554,7 @@ impl Resolver<'_> {
                 vec![Reference::Static {
                     member: method.to_owned(),
                     receivers: self.classes(&class),
+                    runs_as: self.runs_as(&class),
                     dispatch: class.dispatch(),
                     names: Vec::new(),
                     objects: Vec::new(),
@@ -2300,7 +2326,7 @@ impl Resolver<'_> {
         if !member.eq_ignore_ascii_case(RESOURCE_COLLECTION_FACTORY) {
             return Vec::new();
         }
-        let classes = self.classes(class);
+        let classes = self.runs_as(class);
         let resources: Vec<String> = classes
             .known()
             .iter()
@@ -2324,6 +2350,7 @@ impl Resolver<'_> {
         let constructed = Reference::Static {
             member: CONSTRUCTOR.to_owned(),
             receivers: Classes::Known(collected.clone()),
+            runs_as: Classes::Known(collected.clone()),
             dispatch: Dispatch::Exact,
             names: Vec::new(),
             objects: Vec::new(),

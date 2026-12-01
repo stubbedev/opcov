@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
+use mago_database::file::FileId;
 use mago_names::ResolvedNames;
-use mago_span::{HasSpan, Span};
+use mago_span::{HasSpan, Position, Span};
 use mago_syntax::cst::{
     AnonymousClass, ArgumentList, ArrowFunction, Assignment, AssignmentOperator, Class,
     ClassLikeMemberSelector, Closure, Enum, Expression, Function, FunctionCall, Literal, Method,
@@ -41,6 +42,10 @@ impl Closed {
             start: span.start.offset,
             end: span.end.offset,
         };
+    }
+
+    pub(crate) const fn span(self, file: FileId) -> Span {
+        return Span::new(file, Position::new(self.start), Position::new(self.end));
     }
 
     const fn encloses(self, offset: u32) -> bool {

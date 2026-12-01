@@ -136,7 +136,9 @@ mod requests {
                 );
             });
         };
-        let mut expected: Vec<String> = Vec::new();
+        let mut expected: Vec<String> = ["render", "report"]
+            .map(|hook| return format!("{TABLES}20 method App\\Exceptions\\Handler::{hook} Typed"))
+            .to_vec();
         expected.extend(thrown(12, "Typed"));
         expected.extend(handled(12));
         expected.extend(thrown(17, "Typed"));
@@ -181,7 +183,10 @@ mod requests {
             "method App\\Http\\Resources\\UserResource::with",
             "method App\\Http\\Resources\\ProfileResource::toArray",
             "method App\\Http\\Resources\\TagResource::toArray",
-        ]);
+        ])
+        .into_iter()
+        .filter(|found| return !found.starts_with(TABLES))
+        .collect::<Vec<String>>();
         let user = |line: u32| {
             return ["toArray", "with"].map(|hook| {
                 return format!(
@@ -189,7 +194,16 @@ mod requests {
                 );
             });
         };
-        let mut expected: Vec<String> = Vec::new();
+        let mut expected: Vec<String> = [17, 32]
+            .into_iter()
+            .flat_map(|line| {
+                return ["toArray", "with"].map(|hook| {
+                    return format!(
+                        "app/Http/Controllers/Tables/TableController.php:{line} method App\\Http\\Resources\\UserResource::{hook} Typed"
+                    );
+                });
+            })
+            .collect();
         for line in 20..=23 {
             expected.extend(user(line));
         }
@@ -211,6 +225,81 @@ mod requests {
         assert_eq!(
             found, expected,
             "new, make, collection, toResource with the guessed or #[UseResource] class and toResourceCollection, with a class or guessed from the collection's element type, create the resource; a collection collects its items by name, $collects or #[Collects], which reaches only the item hooks"
+        );
+    }
+
+    #[test]
+    fn a_resource_collecting_through_its_parent_collects_only_itself() {
+        let found = uses(&[
+            "method App\\Http\\Resources\\DownloadResource::toArray",
+            "method App\\Http\\Resources\\TagResource::toArray",
+        ])
+        .into_iter()
+        .filter(|found| return found.starts_with("app/Http/Resources/"))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                "app/Http/Resources/DownloadResource.php:11 method App\\Http\\Resources\\DownloadResource::toArray Typed"
+            ],
+            "parent::collection() in a resource's own collection() collects that resource, not every JsonResource"
+        );
+    }
+
+    const TABLES: &str = "app/Providers/TableResponseProvider.php:";
+
+    fn table_uses(lines: std::ops::RangeInclusive<u32>) -> Vec<String> {
+        return uses(&[
+            "method App\\Http\\Resources\\TagResource::toArray",
+            "method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray",
+            "method Illuminate\\Pagination\\LengthAwarePaginator::toArray",
+        ])
+        .into_iter()
+        .filter(|found| {
+            return found
+                .strip_prefix(TABLES)
+                .and_then(|rest| return rest.split_once(' '))
+                .and_then(|(line, _)| return line.parse::<u32>().ok())
+                .is_some_and(|line| return lines.contains(&line));
+        })
+        .collect();
+    }
+
+    #[test]
+    fn an_untyped_macro_parameter_is_only_what_the_macro_calls_pass() {
+        assert_eq!(
+            table_uses(15..=24),
+            [
+                "app/Providers/TableResponseProvider.php:17 method App\\Http\\Resources\\TagResource::toArray Unresolved(Receiver)",
+                "app/Providers/TableResponseProvider.php:17 method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray Unresolved(Receiver)",
+                "app/Providers/TableResponseProvider.php:17 method Illuminate\\Pagination\\LengthAwarePaginator::toArray Unresolved(Receiver)",
+                "app/Providers/TableResponseProvider.php:18 method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray Typed",
+            ],
+            "every tableFrontend call passes a resource collection, so the JsonResource arm reaches only ResourceCollection::toArray and the paginator arm nothing; ->resource stays untyped"
+        );
+    }
+
+    #[test]
+    fn a_macro_parameter_an_untyped_value_is_passed_to_keeps_its_narrowed_type() {
+        assert_eq!(
+            table_uses(26..=30),
+            [
+                "app/Providers/TableResponseProvider.php:27 method App\\Http\\Resources\\TagResource::toArray Typed",
+                "app/Providers/TableResponseProvider.php:27 method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray Typed",
+            ],
+            "a tableLoose call passes an untyped value, so the JsonResource narrowing still reaches every resource"
+        );
+    }
+
+    #[test]
+    fn a_reassigned_macro_parameter_keeps_its_narrowed_type() {
+        assert_eq!(
+            table_uses(32..=37),
+            [
+                "app/Providers/TableResponseProvider.php:34 method App\\Http\\Resources\\TagResource::toArray Typed",
+                "app/Providers/TableResponseProvider.php:34 method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray Typed",
+            ],
+            "tableUnwrapped reassigns $data, so what its callers pass no longer limits it"
         );
     }
 

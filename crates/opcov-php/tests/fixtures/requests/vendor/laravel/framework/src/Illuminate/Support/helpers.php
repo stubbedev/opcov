@@ -13,3 +13,10 @@ if (! function_exists('collect')) {
         return new \Illuminate\Support\Collection($value);
     }
 }
+
+if (! function_exists('request')) {
+    function request($key = null, $default = null): \Illuminate\Http\Request
+    {
+        return new \Illuminate\Http\Request();
+    }
+}

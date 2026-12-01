@@ -35,7 +35,7 @@ use crate::laravel::{
     AuthUsers, ConfigurationBase, ExplicitModelClosures, Hooks, ListenerSources, Listeners,
     ModelClosures, RegisteredProviders, RegistrationInputs, Registrations,
 };
-use crate::narrowing::{Held, Unshared};
+use crate::narrowing::{Held, Supplied, Unshared};
 use crate::project::{
     Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Project, Provided,
     Registration, Resolved, ViewPath, calls, loads,
@@ -132,6 +132,7 @@ pub struct Index {
     pub(crate) routes: RouteTable,
     pub(crate) codebase: Codebase,
     pub(crate) fresh: Unshared,
+    pub(crate) supplied: Supplied,
     pub(crate) held: OnceLock<Held>,
     root: PathBuf,
     stats: IndexStats,
@@ -1104,6 +1105,7 @@ pub(crate) struct Derived {
     pub(crate) models: usize,
     pub(crate) facades: usize,
     pub(crate) fresh: Unshared,
+    pub(crate) supplied: Supplied,
 }
 
 pub(crate) fn derive(
@@ -1178,6 +1180,7 @@ pub(crate) fn derive(
         registry: &registry,
         settings,
     };
+    let supplied = Supplied::collect(&context, sources);
     let listeners = collect_listeners(&context, sources, bootstrap, registered);
     let packages = laravel::Packages::collect(&context, sources, &registrations);
     return Ok(Derived {
@@ -1195,6 +1198,7 @@ pub(crate) fn derive(
         models: facts.models,
         facades: facts.facades,
         fresh: facts.fresh,
+        supplied,
     });
 }
 
@@ -1330,6 +1334,7 @@ impl Index {
             routes: RouteTable::default(),
             codebase,
             fresh: derived.fresh,
+            supplied: derived.supplied,
             held: OnceLock::new(),
             root,
             stats,
@@ -1354,8 +1359,10 @@ impl Index {
             models,
             facades,
             fresh,
+            supplied,
         } = derived;
         self.fresh = fresh;
+        self.supplied = supplied;
         self.held = OnceLock::new();
         self.metadata = metadata;
         self.symbol_references = symbol_references;

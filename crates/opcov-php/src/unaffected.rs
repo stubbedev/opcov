@@ -608,6 +608,16 @@ impl Diff<'_> {
         });
     }
 
+    fn supplied(&mut self) {
+        let differing: Vec<FileId> = self
+            .base
+            .supplied
+            .differing(&self.head.supplied)
+            .map(|path| return FileId::new(path.as_bytes()))
+            .collect();
+        self.files.extend(differing);
+    }
+
     fn traits(&mut self) {
         let (base, head) = (&self.base.trait_users, &self.head.trait_users);
         let declaring: Vec<FileId> = base
@@ -784,6 +794,7 @@ fn unaffected(base: &Index, head: &Index, diff: &[&str]) -> Option<Vec<Option<us
     found.property_types();
     found.return_types();
     found.traits();
+    found.supplied();
     found.classes(&before, &after, &suspects)?;
     found.functions(&before, &after, &suspects);
     let mentions = Mentions::new(&found.names).ok()?;

@@ -209,6 +209,20 @@ impl Collected {
         return self.registrations.iter();
     }
 
+    pub(crate) fn macro_closures(&self) -> impl Iterator<Item = (&str, Closed)> {
+        return self.registrations.iter().filter_map(|registration| {
+            let Registers::Macro {
+                name: Name::Literal(name),
+                runs: Runs::Closure(closed),
+                ..
+            } = &registration.registers
+            else {
+                return None;
+            };
+            return Some((name.as_str(), *closed));
+        });
+    }
+
     pub(crate) fn macros_naming(
         &self,
         name: &str,

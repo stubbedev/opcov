@@ -616,7 +616,9 @@ impl Framework<'_> {
                 receivers, names, ..
             }
             | Reference::Static {
-                receivers, names, ..
+                runs_as: receivers,
+                names,
+                ..
             } => (Some(receivers), names.as_slice()),
             _ => (None, [].as_slice()),
         };

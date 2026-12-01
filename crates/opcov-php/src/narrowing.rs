@@ -3,6 +3,7 @@ mod built;
 mod flow;
 mod held;
 mod reads;
+mod supplied;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -19,6 +20,7 @@ pub(crate) use built::{
 };
 pub(crate) use flow::{keeps, narrow};
 pub(crate) use reads::{Holder, reads};
+pub(crate) use supplied::{Spans, Supplied, within};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Objects {
@@ -76,6 +78,7 @@ pub(crate) struct Narrowing {
     receivers: HashMap<(u32, u32), Vec<String>>,
     states: HashMap<(u32, u32), Arc<Narrowed>>,
     constructed: Vec<Constructed>,
+    supplied: Spans,
 }
 
 #[derive(Debug, Clone)]
@@ -117,6 +120,20 @@ impl Narrowing {
             .receivers
             .get(&(span.start.offset, span.end.offset))
             .map(Vec::as_slice);
+    }
+
+    pub(crate) fn supplied(&self, span: Span) -> Option<&[String]> {
+        return self
+            .supplied
+            .get(&(span.start.offset, span.end.offset))
+            .map(Vec::as_slice);
+    }
+
+    pub(crate) fn supplied_by(mut self, supplied: Option<&Spans>) -> Self {
+        if let Some(supplied) = supplied {
+            self.supplied.clone_from(supplied);
+        }
+        return self;
     }
 
     pub(crate) fn state(&self, span: Span) -> Option<&Arc<Narrowed>> {

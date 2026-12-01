@@ -223,11 +223,12 @@ impl Index {
             file,
         }
         .walk_program(program, &mut sites);
-        let case = testing::test_case(self, &String::from_utf8_lossy(file.name.as_ref()));
+        let path = String::from_utf8_lossy(file.name.as_ref());
+        let case = testing::test_case(self, &path);
         sites.found.extend(testing::probes(names, program, &case));
         let lines = Lines::of(file.contents.as_ref());
         let bindings = self.bindings(file, program, names, artifacts, template, &case);
-        let narrowing = self.narrowing(names, program, artifacts);
+        let narrowing = self.narrowing(&path, template, names, program, artifacts);
         let mut collected = Sited::default();
         let mut slots: BTreeMap<String, Option<usize>> = BTreeMap::new();
         let mut scopes: BTreeMap<Scoped, usize> = BTreeMap::new();
@@ -318,11 +319,13 @@ impl Index {
 
     fn narrowing(
         &self,
+        path: &str,
+        template: Option<&Prepared<'_>>,
         names: &ResolvedNames<'_>,
         program: &Program<'_>,
         artifacts: Option<&AnalysisArtifacts>,
     ) -> Narrowing {
-        return artifacts.map_or_else(Narrowing::default, |artifacts| {
+        let narrowing = artifacts.map_or_else(Narrowing::default, |artifacts| {
             return narrow(
                 names,
                 program,
@@ -332,6 +335,11 @@ impl Index {
                 self.held(),
             );
         });
+        let supplied = template
+            .is_none()
+            .then(|| return self.supplied.of(path))
+            .flatten();
+        return narrowing.supplied_by(supplied);
     }
 
     fn entered(&self, entry: &Resolved, using: Option<&str>) -> Resolution {
