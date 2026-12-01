@@ -4,8 +4,8 @@ use std::path::Path;
 use std::collections::BTreeMap;
 
 use opcov_php::{
-    Answer, Changed, FileChange, Index, Project, Query, Request, RouteEntry, RouteTable, Target,
-    Tree, Untyped,
+    Answer, Changed, FileChange, Index, Project, Query, Request, Resolution, RouteEntry,
+    RouteTable, Target, Tree, Untyped,
 };
 use serde::{Deserialize, Serialize};
 
@@ -185,7 +185,11 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
                 .as_deref()
                 .unwrap_or("(outside any function)");
             let uses: Vec<&str> = consumer.uses.iter().map(String::as_str).collect();
-            let by_name = if consumer.is_typed() { "" } else { ", by name" };
+            let by_name = match consumer.resolution {
+                Resolution::Typed => "",
+                Resolution::Dispatched => ", possible",
+                Resolution::ByName => ", by name",
+            };
             writeln!(
                 out,
                 "  {}:{}-{}\t{member}\t[depth {}{by_name}] uses {}",
@@ -252,7 +256,7 @@ pub(crate) fn render_json(out: &mut dyn Write, found: &Found) -> io::Result<()> 
 }
 
 pub(crate) fn render_files(out: &mut dyn Write, found: &Found) -> io::Result<()> {
-    for consumer in found.answer.tree.typed() {
+    for consumer in found.answer.tree.gated() {
         writeln!(
             out,
             "{}:{}-{}",

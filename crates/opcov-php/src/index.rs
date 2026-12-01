@@ -1135,6 +1135,7 @@ impl Index {
             HashSet::default(),
         );
         let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
+        let hooks = merged_hooks(&sources);
         let facts = laravel::apply(
             &mut metadata,
             &settings,
@@ -1142,12 +1143,12 @@ impl Index {
             project,
             bootstrap.as_ref(),
             &registered,
+            hooks.objects().built(),
         )?;
         let mut registry = facts.registry;
         let forwards = facts.forwards;
         let trait_users = trait_users(&metadata);
         registry.register_expression_hook(TraitScope::new(trait_users.clone()));
-        let hooks = merged_hooks(&sources);
         let context = Context {
             metadata: &metadata,
             registry: &registry,

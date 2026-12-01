@@ -593,6 +593,18 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
 - **A member use is matched by the receiver's type.** `$report->render()`
   reaches `Report::render`. A same-named method of an unrelated class does
   not, and neither does an override in a subclass.
+- **Interface dispatch can be possible:** when the receiver is an interface
+  or abstract class with more than one implementation of the method and
+  nothing determines which one runs, the use is `possible` (`dispatched` in
+  JSON); it is searched further and gated like a typed use. After
+  `$o->setX(new Foo)` (or `app(Foo::class)`, a delegating setter, or
+  `$o->prop = …`) in the same function, `$o->getX()->m()`, `$o->prop->m()`
+  and a method of `$o` calling `$this->prop->m()` reach `m` only on `Foo`,
+  until `$o` is reassigned, passed on, stored, captured or referenced, a
+  method that may write the property is called, or a branch, loop or `try`
+  that sets it ends. A constructor parameter the container fills takes its
+  contextual or unconditional binding, and so does a property assigned only
+  from it, unless the class is constructed explicitly.
 - **Supertypes match:** a call through a supertype or interface the target
   implements matches, since dispatch can land on the target. That holds for
   an object receiver and for `static::` and `new static`, which dispatch

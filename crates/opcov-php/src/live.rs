@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use mago_allocator::LocalArena;
 use mago_codex::populator::populate_codebase_after_body_edit;
@@ -188,6 +188,11 @@ impl Index {
                 "{relative} declares {class}, from which the framework facts are derived"
             )));
         }
+        if scanned.hooks.objects().built() != source.record.hooks.objects().built() {
+            return Ok(Err(format!(
+                "{relative} changed which classes it constructs, which decides the constructor parameters the container fills"
+            )));
+        }
         let reaches_new = scanned.references.iter().any(|class| {
             return !source.record.references.contains(class)
                 && !self.metadata.class_like_exists(class.as_bytes())
@@ -278,9 +283,18 @@ impl Index {
             return Ok(Refresh::Unchanged);
         }
         let mut updated = Vec::new();
+        let mut reshaped = false;
         for (relative, position, file, scanned) in edits {
+            reshaped |= self.sources.get(position).is_none_or(|source| {
+                return source.record.hooks.objects().bodies() != scanned.hooks.objects().bodies();
+            });
             self.apply_body_edit(position, file, scanned);
             updated.push(relative);
+        }
+        if reshaped {
+            for source in &mut self.sources {
+                source.facts = Arc::new(OnceLock::new());
+            }
         }
         self.hooks = merged_hooks(&self.sources);
         self.views.forget_data();

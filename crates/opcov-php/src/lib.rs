@@ -9,9 +9,11 @@
 )]
 
 mod analysis;
+mod binding;
 pub mod blade;
 mod cache;
 mod canonical;
+mod chains;
 mod consumers;
 mod declaration;
 mod eloquent;
@@ -25,6 +27,7 @@ mod laravel;
 mod live;
 mod matching;
 mod members;
+mod narrowing;
 mod project;
 mod references;
 mod routes;

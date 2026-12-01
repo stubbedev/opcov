@@ -6,6 +6,7 @@ use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
+use crate::chains::{Chains, Reached};
 use crate::consumers::Untyped;
 use crate::index::{Index, IndexStats};
 use crate::members::{Collector, Lines, Member, Members, innermost_callable};
@@ -130,8 +131,8 @@ pub struct Consumer {
 
 impl Consumer {
     #[must_use]
-    pub const fn is_typed(&self) -> bool {
-        return matches!(self.resolution, Resolution::Typed);
+    pub const fn is_gated(&self) -> bool {
+        return !self.resolution.is_by_name();
     }
 }
 
@@ -144,11 +145,11 @@ pub struct Tree {
 }
 
 impl Tree {
-    pub fn typed(&self) -> impl Iterator<Item = &Consumer> {
+    pub fn gated(&self) -> impl Iterator<Item = &Consumer> {
         return self
             .consumers
             .iter()
-            .filter(|consumer| return consumer.is_typed());
+            .filter(|consumer| return consumer.is_gated());
     }
 
     #[must_use]
@@ -156,7 +157,7 @@ impl Tree {
         return self
             .consumers
             .iter()
-            .filter(|consumer| return !consumer.is_typed())
+            .filter(|consumer| return !consumer.is_gated())
             .count();
     }
 }
@@ -190,6 +191,37 @@ pub(crate) fn attributed(member: &Member, via: Option<&str>) -> Member {
         member.target.class = Some(class.to_owned());
     }
     return member;
+}
+
+impl Index {
+    fn reached(
+        &self,
+        chains: &Chains<String>,
+        searched: &BTreeMap<String, Target>,
+    ) -> BTreeMap<String, Reached> {
+        return chains.resolve(|held, classes, used| {
+            return searched
+                .get(used)
+                .and_then(|target| return self.rematch(held, classes, target));
+        });
+    }
+}
+
+fn consumer_at(path: &str, line: u32, owner: Option<Member>) -> (Consumer, Option<Member>) {
+    return (
+        Consumer {
+            depth: 0,
+            path: path.to_owned(),
+            first: owner.as_ref().map_or(line, |member| return member.first),
+            last: owner.as_ref().map_or(line, |member| return member.last),
+            member: owner
+                .as_ref()
+                .map(|member| return member.target.to_string()),
+            uses: BTreeSet::new(),
+            resolution: Resolution::ByName,
+        },
+        owner.filter(|member| return member.is_callable()),
+    );
 }
 
 impl Index {
@@ -286,15 +318,18 @@ impl Index {
             .map(|member| return member.target.to_string())
             .chain(extra.iter().map(ToString::to_string))
             .collect();
-        let mut searched = targets.clone();
-        let mut frontier: Vec<Target> = changed
+        let mut searched: BTreeMap<String, Target> = changed
             .iter()
-            .map(|member| return member.target.clone())
-            .chain(extra.iter().cloned())
+            .map(|member| return &member.target)
+            .chain(extra)
+            .map(|target| return (target.to_string(), target.clone()))
             .collect();
+        let mut frontier: Vec<Target> = searched.values().cloned().collect();
+        let mut chains: Chains<String> = Chains::new(targets.clone());
         let mut members: BTreeMap<String, Vec<Member>> = BTreeMap::new();
         let mut consumers: BTreeMap<(String, String), (Consumer, Option<Member>)> = BTreeMap::new();
         let mut untyped: BTreeSet<Untyped> = BTreeSet::new();
+        let mut reached: BTreeMap<String, Reached> = BTreeMap::new();
         for level in 1..=depth {
             if frontier.is_empty() {
                 break;
@@ -308,7 +343,7 @@ impl Index {
                 let in_file = members
                     .entry(found.path.clone())
                     .or_insert_with(|| return self.members_of(&found.path));
-                let via = split_via(&found.target).1;
+                let (used, via) = split_via(&found.target);
                 let owner = innermost_callable(in_file, found.line)
                     .map(|member| return attributed(member, via));
                 let key = owner.as_ref().map_or_else(
@@ -321,44 +356,49 @@ impl Index {
                 }) {
                     continue;
                 }
-                let (consumer, _) =
-                    consumers
-                        .entry((found.path.clone(), key))
-                        .or_insert_with(|| {
-                            return (
-                                Consumer {
-                                    depth: level,
-                                    path: found.path.clone(),
-                                    first: owner
-                                        .as_ref()
-                                        .map_or(found.line, |member| return member.first),
-                                    last: owner
-                                        .as_ref()
-                                        .map_or(found.line, |member| return member.last),
-                                    member: owner
-                                        .as_ref()
-                                        .map(|member| return member.target.to_string()),
-                                    uses: BTreeSet::new(),
-                                    resolution: Resolution::ByName,
-                                },
-                                owner.filter(|member| return member.is_callable()),
-                            );
-                        });
-                consumer.uses.insert(found.target.clone());
-                consumer.resolution = consumer.resolution.min(found.resolution);
+                for context in found.contexts {
+                    chains.link(
+                        key.clone(),
+                        used.to_owned(),
+                        found.target.clone(),
+                        level,
+                        context,
+                    );
+                }
+                consumers
+                    .entry((found.path.clone(), key))
+                    .or_insert_with(|| return consumer_at(&found.path, found.line, owner));
             }
+            reached = self.reached(&chains, &searched);
             frontier = consumers
-                .values()
-                .filter(|(consumer, _)| return consumer.is_typed())
-                .filter_map(|(_, callable)| return callable.as_ref())
-                .filter(|member| return searched.insert(member.target.to_string()))
-                .map(|member| return member.target.clone())
+                .iter()
+                .filter(|((_, key), _)| {
+                    return reached
+                        .get(key)
+                        .is_some_and(|reached| return !reached.resolution.is_by_name());
+                })
+                .filter_map(|(_, (_, callable))| return callable.as_ref())
+                .map(|member| return &member.target)
+                .filter(|target| {
+                    return searched
+                        .insert(target.to_string(), (*target).clone())
+                        .is_none();
+                })
+                .cloned()
                 .collect();
         }
-        let mut consumers: Vec<Consumer> = consumers
-            .into_values()
-            .map(|(consumer, _)| return consumer)
-            .collect();
+        let consumers = consumers
+            .into_iter()
+            .filter_map(|((_, key), (consumer, _))| {
+                let reached = reached.get(&key)?;
+                return Some(Consumer {
+                    depth: reached.level,
+                    uses: reached.uses.clone(),
+                    resolution: reached.resolution,
+                    ..consumer
+                });
+            });
+        let mut consumers: Vec<Consumer> = consumers.collect();
         consumers.sort_by(|left, right| {
             return (left.depth, &left.path, left.first).cmp(&(
                 right.depth,

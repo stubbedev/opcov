@@ -12,7 +12,7 @@ use crate::eloquent::{
     lowered_first, model_factories, property_default,
 };
 use crate::facts::{Magic, real_method, serves};
-use crate::hierarchy::{Access, Hierarchy};
+use crate::hierarchy::{Access, Hierarchy, Scope};
 use crate::laravel::{
     Dispatches, EVENT_SERVICE_PROVIDER, ModelEvent, Observed, base_model, matches_pattern,
     model_event, model_event_names, models as models_of,
@@ -57,7 +57,7 @@ impl Shadow {
     const fn of(holder: Option<&String>, sure: Resolution) -> Self {
         return match (holder, sure) {
             (Some(_), Resolution::Typed) => Self::Certain,
-            (None, _) | (Some(_), Resolution::ByName) => Self::Possible,
+            (None, _) | (Some(_), Resolution::Dispatched | Resolution::ByName) => Self::Possible,
         };
     }
 
@@ -176,7 +176,7 @@ impl ScopeCall {
     }
 
     fn handled(&self, hierarchy: Hierarchy<'_>, class: &str, scope: Option<&str>) -> bool {
-        return serves(hierarchy, Magic::Call, class, &self.name, scope);
+        return serves(hierarchy, Magic::Call, class, &self.name, Scope::of(scope));
     }
 
     fn builder_call(

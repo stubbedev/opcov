@@ -40,6 +40,10 @@ mod container {
         return (text.to_owned(), Resolution::Typed);
     }
 
+    fn dispatched(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Dispatched);
+    }
+
     fn by_name(text: &str) -> (String, Resolution) {
         return (text.to_owned(), Resolution::ByName);
     }
@@ -89,16 +93,17 @@ mod container {
             ),
             [
                 typed("app/Uses/Resolutions.php:40 method App\\Services\\StripeGateway::refund"),
-                typed("app/Uses/Resolutions.php:41 method App\\Services\\Dhl::track"),
-                typed("app/Uses/Resolutions.php:41 method App\\Services\\Ups::track"),
+                dispatched("app/Uses/Resolutions.php:41 method App\\Services\\Dhl::track"),
+                dispatched("app/Uses/Resolutions.php:41 method App\\Services\\Ups::track"),
                 typed("app/Uses/Resolutions.php:45 method App\\Services\\FileStore::put"),
-                typed("app/Uses/Resolutions.php:46 method App\\Services\\RedisQueue::push"),
-                typed("app/Uses/Resolutions.php:46 method App\\Services\\SyncQueue::push"),
+                dispatched("app/Uses/Resolutions.php:46 method App\\Services\\RedisQueue::push"),
+                dispatched("app/Uses/Resolutions.php:46 method App\\Services\\SyncQueue::push"),
                 typed("app/Uses/Resolutions.php:48 method App\\Services\\SmtpMailer::send"),
                 typed("app/Uses/Resolutions.php:76 method App\\Services\\StripeGateway::refund"),
             ],
             "bind(), a lone #[Bind] and a closure bound by its return type narrow to the concrete, through get() too; \
-             bindings in branches and an environment-specific #[Bind] keep the abstract"
+             bindings in branches and an environment-specific #[Bind] keep the abstract, so its implementations are \
+             only possibly reached"
         );
     }
 
@@ -202,10 +207,12 @@ mod container {
                 ),
                 typed("app/Http/AudioController.php:15 method App\\Services\\S3Filesystem::upload"),
                 typed("app/Http/AvatarUploader.php:9 method App\\Services\\S3Filesystem::upload"),
-                typed(
+                dispatched(
                     "app/Http/BannerUploader.php:9 method App\\Services\\LocalFilesystem::upload"
                 ),
-                typed("app/Http/BannerUploader.php:9 method App\\Services\\S3Filesystem::upload"),
+                dispatched(
+                    "app/Http/BannerUploader.php:9 method App\\Services\\S3Filesystem::upload"
+                ),
                 typed("app/Http/Digest.php:12 method App\\Services\\DailyReport::render"),
                 typed("app/Http/Digest.php:12 method App\\Services\\WeeklyReport::render"),
                 typed(
@@ -222,13 +229,16 @@ mod container {
                     "app/Http/Stats.php:16 method Illuminate\\Database\\Connection::getDriverName"
                 ),
                 typed("app/Http/Tenancy.php:16 method App\\Services\\AcmeTenant::identify"),
-                typed(
+                dispatched(
                     "app/Http/VideoController.php:15 method App\\Services\\LocalFilesystem::upload"
                 ),
-                typed("app/Http/VideoController.php:15 method App\\Services\\S3Filesystem::upload"),
+                dispatched(
+                    "app/Http/VideoController.php:15 method App\\Services\\S3Filesystem::upload"
+                ),
             ],
             "when()->needs()->give(), App::when(), a builder kept in a variable, when([...]) and giveTagged() type \
-             only their consumers, an inherited constructor's promoted property included; #[Give], #[Tag], #[DB] and an \
+             only their consumers, an inherited constructor's promoted property included, and an unbound consumer \
+             possibly reaches every implementation; #[Give], #[Tag], #[DB] and an \
              application attribute type the parameter by what they resolve to"
         );
     }

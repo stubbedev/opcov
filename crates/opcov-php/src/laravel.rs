@@ -21,6 +21,7 @@ use crate::analysis::{Analyses, Context};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::infer_static_literals;
+use crate::narrowing::Built;
 use crate::project::{Application, Project};
 
 mod aliases;
@@ -76,6 +77,7 @@ pub(crate) use packages::{Mapping, Packages, Transport};
 use bindings::Table;
 use members::{Binding, Forwarding, Member, Members, install, key, object};
 pub(crate) use members::{declared_return, named_objects};
+pub(crate) use model::{Attribute, attribute as model_attribute};
 use model::{ELOQUENT_BUILDER, MODEL, MODEL_TEMPLATE, Model};
 pub(crate) use providers::{APP_FACADE, RegisteredProviders};
 pub(crate) use registrations::{
@@ -94,6 +96,14 @@ pub(crate) struct Facts {
     pub(crate) models: usize,
     pub(crate) facades: usize,
     pub(crate) untyped: Vec<Untyped>,
+}
+
+pub(crate) fn bound_to(
+    metadata: &CodebaseMetadata,
+    receiver: &mago_codex::ttype::atomic::object::named::TNamedObject,
+    union: &TUnion,
+) -> TUnion {
+    return Binding::for_object(metadata, receiver.clone()).bind(metadata, union);
 }
 
 pub(crate) fn models(metadata: &CodebaseMetadata) -> Vec<String> {
@@ -471,6 +481,7 @@ pub(crate) fn apply(
     project: &Project,
     bootstrap: Option<&File>,
     registered: &RegisteredProviders,
+    built: &Built,
 ) -> Result<Facts, IndexError> {
     let inputs = inputs(metadata, sources, project, bootstrap, registered)?;
     let read: Vec<&File> = sources
@@ -501,7 +512,7 @@ pub(crate) fn apply(
         }
         .attributes(&table, &mut untyped)?
     };
-    injection::narrow(metadata, &table, &resolved);
+    injection::narrow(metadata, &table, &resolved, built, sources);
     let bodies = {
         let registry = container_calls::registry(&table);
         let context = Context {

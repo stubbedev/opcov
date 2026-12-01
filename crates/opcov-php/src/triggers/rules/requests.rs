@@ -815,7 +815,7 @@ impl Invocation {
 
     const fn of(resolution: Resolution) -> Self {
         return match resolution {
-            Resolution::Typed => Self::Proven,
+            Resolution::Typed | Resolution::Dispatched => Self::Proven,
             Resolution::ByName => Self::Unproven,
         };
     }

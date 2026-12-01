@@ -76,7 +76,10 @@ static PASSING: [&[&[&str]]; 5] = [
 
 static RETURNING: [&[&str]; 1] = [gate::RETURNED];
 
-static FUNCTION_RULES: [FunctionRule; 1] = [events::function_listeners];
+static FUNCTION_RULES: [FunctionRule; 2] = [
+    events::function_listeners,
+    registrations::function_registered,
+];
 
 type Rule = fn(Framework<'_>, &Member<'_>) -> Vec<Trigger>;
 

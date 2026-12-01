@@ -24,14 +24,16 @@ use mago_codex::visibility::Visibility;
 use mago_span::Span;
 use mago_word::{Word, ascii_lowercase_word, word};
 
+use crate::binding::Rebinding;
 use crate::eloquent::{BUILDER, Implied, MODEL, MODEL_TEMPLATE, RELATED_TEMPLATE, RELATION};
-use crate::hierarchy::Hierarchy;
+use crate::hierarchy::{Hierarchy, Scope, Scoped};
 use crate::laravel::testing::Tested;
 use crate::laravel::{
     Action, CONVENTIONS, ENUMERABLE, Encoding, Forwards, HANDLE, Handling, INVOKABLE, Invokable,
     Owner, VALUE_TEMPLATE, item_encoding, possible_serialisers, serialisation_chain,
     serialisation_entries,
 };
+use crate::narrowing::{Dispatching, Narrowing, slot};
 use crate::sites::{
     Arity, By, Callable, Callee, Calling, ClassReference, Conversion, Enclosing, FirstArgument,
     Handed, Holder, Implicit, Invoked, Iteration, Link, Name, Origin, Passage, Position, Receiver,
@@ -265,7 +267,7 @@ pub(crate) fn serves(
     magic: Magic,
     class: &str,
     member: &str,
-    scope: Option<&str>,
+    scope: Scope<'_>,
 ) -> bool {
     let codebase = hierarchy.codebase();
     if magic.kind() == Kind::Method {
@@ -672,6 +674,26 @@ impl Reference {
 }
 
 impl Reference {
+    pub(crate) fn narrowed(&self, classes: &[String]) -> Option<Self> {
+        let Self::Method {
+            member,
+            query,
+            names,
+            objects,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        return Some(Self::Method {
+            member: member.clone(),
+            receivers: Classes::Known(classes.to_vec()),
+            query: query.clone(),
+            names: names.clone(),
+            objects: objects.clone(),
+        });
+    }
+
     pub(crate) fn for_copy(&self, user: &str, parent: Option<&str>) -> Self {
         let copy = |classes: &Classes| return classes.for_copy(user, parent);
         return match self {
@@ -786,12 +808,13 @@ pub(crate) struct Resolved {
     pub(crate) reference: Reference,
     pub(crate) certainty: Resolution,
     pub(crate) routed: Option<Action>,
+    pub(crate) dispatching: Dispatching,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Sited {
     pub(crate) resolved: Vec<Resolved>,
-    pub(crate) scopes: Vec<String>,
+    pub(crate) scopes: Vec<Scoped>,
     pub(crate) copies: Vec<Vec<TraitCopy>>,
 }
 
@@ -824,11 +847,16 @@ impl FileFacts {
         };
     }
 
-    pub(crate) fn scope_of(&self, entry: &Resolved) -> Option<&str> {
-        return entry
-            .scope
-            .and_then(|index| return self.sited.scopes.get(index))
-            .map(String::as_str);
+    pub(crate) fn scope_of(&self, entry: &Resolved) -> Scope<'_> {
+        return Scope::stored(
+            entry
+                .scope
+                .and_then(|index| return self.sited.scopes.get(index)),
+        );
+    }
+
+    pub(crate) fn scoped(&self, index: usize) -> Option<&Scoped> {
+        return self.sited.scopes.get(index);
     }
 
     pub(crate) fn copies_of(&self, entry: &Resolved) -> Option<&[TraitCopy]> {
@@ -916,12 +944,22 @@ fn read_property(
     *read = Some(add_optional_union_type(declared, read.as_ref(), codebase));
 }
 
+fn rooted_at_this(receiver: &Receiver) -> bool {
+    return match &receiver.link {
+        Link::This => true,
+        Link::Property { object, .. } => rooted_at_this(object),
+        Link::Element { .. } | Link::Offset { .. } | Link::Other => false,
+    };
+}
+
 pub(crate) struct Resolver<'a> {
     pub(crate) hierarchy: Hierarchy<'a>,
     pub(crate) artifacts: Option<&'a AnalysisArtifacts>,
     pub(crate) this: Option<&'a str>,
     pub(crate) forwards: &'a Forwards,
     pub(crate) users: &'a [TraitCopy],
+    pub(crate) rebinding: Rebinding<'a>,
+    pub(crate) narrowing: &'a Narrowing,
 }
 
 impl Resolver<'_> {
@@ -992,7 +1030,11 @@ impl Resolver<'_> {
             Link::Offset { container } => return self.offset_type(container).map(Cow::Owned),
             Link::This | Link::Property { .. } | Link::Other => {}
         }
-        if let Some(recorded) = self.type_of(&receiver.span) {
+        let recorded = match self.rebinding {
+            Rebinding::Rebound { .. } if rooted_at_this(receiver) => None,
+            Rebinding::Lexical | Rebinding::Rebound { .. } => self.type_of(&receiver.span),
+        };
+        if let Some(recorded) = recorded {
             return Some(Cow::Borrowed(recorded));
         }
         return match &receiver.link {
@@ -1015,12 +1057,47 @@ impl Resolver<'_> {
         };
     }
 
+    pub(crate) fn dispatching(&self, site: &Site) -> Dispatching {
+        let Some(receiver) = site.method_receiver() else {
+            return Dispatching::default();
+        };
+        let lexical = self
+            .this
+            .filter(|_| return self.users.is_empty() && self.rebinding == Rebinding::Lexical);
+        return Dispatching {
+            held: receiver
+                .held_property()
+                .zip(lexical)
+                .and_then(|(property, class)| {
+                    return slot(self.hierarchy.codebase(), class, property);
+                }),
+            state: self.narrowing.state(receiver.span).cloned(),
+        };
+    }
+
     pub(crate) fn objects(&self, receiver: &Receiver) -> Classes {
+        if let Some(narrowed) = self.narrowing.receiver(receiver.span) {
+            return Classes::Known(narrowed.to_vec());
+        }
         return self
             .receiver_type(receiver)
             .map_or(Classes::unknown(), |union| {
                 return classes_of(&union, self.this, Reading::Objects);
             });
+    }
+
+    const fn own(&self) -> Option<&str> {
+        return match self.rebinding {
+            Rebinding::Lexical => self.this,
+            Rebinding::Rebound { scope } => scope.class(),
+        };
+    }
+
+    const fn seeing(&self) -> Scope<'_> {
+        return match self.rebinding {
+            Rebinding::Lexical => Scope::of(self.this),
+            Rebinding::Rebound { scope } => scope,
+        };
     }
 
     fn users_parent(&self) -> Classes {
@@ -1041,14 +1118,31 @@ impl Resolver<'_> {
     pub(crate) fn classes(&self, reference: &ClassReference) -> Classes {
         return match reference {
             ClassReference::Named(name) => Classes::Known(vec![name.clone()]),
-            ClassReference::Own | ClassReference::Late => {
-                self.this.map_or(Classes::unknown(), |class| {
-                    return Classes::Known(vec![class.to_owned()]);
-                })
-            }
+            ClassReference::Own => self.own().map_or(Classes::unknown(), |class| {
+                return Classes::Known(vec![class.to_owned()]);
+            }),
+            ClassReference::Late => self.this.map_or(Classes::unknown(), |class| {
+                return Classes::Known(vec![class.to_owned()]);
+            }),
             ClassReference::Parent(parent) => {
-                parent.as_ref().map_or(Classes::unknown(), |parent| {
-                    return Classes::Known(vec![parent.clone()]);
+                let parent = match self.rebinding {
+                    Rebinding::Lexical => parent.clone(),
+                    Rebinding::Rebound {
+                        scope: Scope::Derived(base),
+                    } => Some(base.to_owned()),
+                    Rebinding::Rebound { scope } => scope
+                        .class()
+                        .and_then(|scope| {
+                            return self.hierarchy.codebase().get_class_like(scope.as_bytes());
+                        })
+                        .and_then(|scope| return scope.direct_parent_class)
+                        .and_then(|parent| {
+                            return self.hierarchy.codebase().get_class_like(parent.as_bytes());
+                        })
+                        .map(|parent| return parent.original_name.to_string()),
+                };
+                parent.map_or(Classes::unknown(), |parent| {
+                    return Classes::Known(vec![parent]);
                 })
             }
             ClassReference::UsersParent => self.users_parent(),
@@ -1318,7 +1412,7 @@ impl Resolver<'_> {
             .iter()
             .filter(|class| {
                 return member.is_none_or(|member| {
-                    return !serves(self.hierarchy, magic, class, member, self.this);
+                    return !serves(self.hierarchy, magic, class, member, self.seeing());
                 });
             })
             .cloned()

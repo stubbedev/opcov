@@ -184,7 +184,7 @@ fn plan(inputs: &Inputs<'_>, patch: &Patch) -> Result<Run, Failure> {
 
 fn consumer_changes(answer: &Answer) -> ChangeSet {
     let mut set = ChangeSet::default();
-    for consumer in answer.tree.typed() {
+    for consumer in answer.tree.gated() {
         let range = Line::new(consumer.first)
             .zip(Line::new(consumer.last))
             .and_then(|(first, last)| return LineRange::new(first, last));

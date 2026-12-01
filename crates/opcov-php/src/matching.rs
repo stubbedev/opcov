@@ -9,7 +9,7 @@ use crate::eloquent::reaching;
 use crate::facts::{
     CONSTRUCTOR, DESTRUCTOR, IMPLIED, Magic, NEW, Reference, implied_words, serves, short_name,
 };
-use crate::hierarchy::{Audience, Hierarchy};
+use crate::hierarchy::{Audience, Hierarchy, Scope};
 use crate::laravel::testing::Tested;
 use crate::laravel::{Forwards, convention_words};
 use crate::target::{Kind, Request, Resolution, Target};
@@ -235,6 +235,56 @@ impl<'c> Matcher<'c> {
         };
     }
 
+    fn resolution(
+        &self,
+        dispatch: Dispatch,
+        kind: Kind,
+        receiver: &str,
+        class: &str,
+        member: &str,
+    ) -> Option<Resolution> {
+        if !self.reaches(dispatch, kind, receiver, class, member) {
+            return None;
+        }
+        let undetermined = dispatch == Dispatch::Late
+            && kind == Kind::Method
+            && !self.hierarchy.is_trait(class)
+            && !self.hierarchy.is(receiver, class)
+            && self.several_bodies(receiver, member);
+        return Some(if undetermined {
+            Resolution::Dispatched
+        } else {
+            Resolution::Typed
+        });
+    }
+
+    fn several_bodies(&self, receiver: &str, member: &str) -> bool {
+        let codebase = self.codebase;
+        let instantiable = |class: &str| {
+            return codebase
+                .get_class_like(class.as_bytes())
+                .is_some_and(|metadata| {
+                    return metadata.kind.is_enum()
+                        || metadata.kind.is_class() && !metadata.flags.is_abstract();
+                });
+        };
+        if instantiable(receiver) {
+            return false;
+        }
+        let bodies: BTreeSet<String> = codebase
+            .get_all_descendants(receiver.as_bytes())
+            .iter()
+            .map(ToString::to_string)
+            .filter(|class| return instantiable(class))
+            .filter_map(|class| {
+                return codebase
+                    .get_declaring_method_class(class.as_bytes(), member.as_bytes())
+                    .map(|declaring| return declaring.to_string().to_ascii_lowercase());
+            })
+            .collect();
+        return bodies.len() > 1;
+    }
+
     fn trait_copy(&self, receiver: &str, used: &str) -> Option<String> {
         let used = ascii_lowercase_word(used.as_bytes());
         let mut current = self.codebase.get_class_like(receiver.as_bytes());
@@ -255,7 +305,7 @@ impl<'c> Matcher<'c> {
         member: &str,
         receivers: &Classes,
         dispatch: Dispatch,
-        scope: Option<&str>,
+        scope: Scope<'_>,
     ) -> Vec<Match> {
         let candidates = self
             .members
@@ -265,8 +315,8 @@ impl<'c> Matcher<'c> {
         return candidates
             .filter(|declared| return self.hierarchy.sees(scope, &declared.audience))
             .filter_map(|declared| {
-                let resolution = receivers.matching(|receiver| {
-                    return self.reaches(dispatch, kind, receiver, &declared.class, member);
+                let resolution = receivers.resolving(|receiver| {
+                    return self.resolution(dispatch, kind, receiver, &declared.class, member);
                 })?;
                 return Some(Match {
                     target: declared.target.to_string(),
@@ -281,7 +331,7 @@ impl<'c> Matcher<'c> {
         kind: Kind,
         receivers: &Classes,
         dispatch: Dispatch,
-        scope: Option<&str>,
+        scope: Scope<'_>,
     ) -> Vec<Match> {
         let receivers = if kind == Kind::Method {
             self.with_forwards(receivers)
@@ -318,7 +368,7 @@ impl<'c> Matcher<'c> {
         member: Option<&str>,
         receivers: &Classes,
         dispatch: Dispatch,
-        scope: Option<&str>,
+        scope: Scope<'_>,
     ) -> Vec<Match> {
         let method = magic.method();
         let candidates = self
@@ -381,7 +431,7 @@ impl<'c> Matcher<'c> {
         return found;
     }
 
-    fn member_uses(&self, reference: &Reference, scope: Option<&str>) -> Vec<Match> {
+    fn member_uses(&self, reference: &Reference, scope: Scope<'_>) -> Vec<Match> {
         return match reference {
             Reference::Function { candidates, .. } => self.global_use(Kind::Function, candidates),
             Reference::Constant { candidates } => self.global_use(Kind::GlobalConstant, candidates),
@@ -457,9 +507,9 @@ impl<'c> Matcher<'c> {
         };
     }
 
-    pub(crate) fn matches(&self, reference: &Reference, scope: Option<&str>) -> Vec<Match> {
+    pub(crate) fn matches(&self, reference: &Reference, scope: Scope<'_>) -> Vec<Match> {
         let mut found = self.member_uses(reference, scope);
-        found.extend(self.triggered(reference, scope));
+        found.extend(self.triggered(reference, scope.class()));
         return found;
     }
 

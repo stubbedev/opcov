@@ -21,6 +21,7 @@ use super::testing::{self, PestBindings};
 use super::units::registering;
 use crate::eloquent;
 use crate::hierarchy::Access;
+use crate::narrowing::{self, Objects};
 use crate::syntax::{argument_value, class_constant, string_literal};
 use crate::target::Resolution;
 use crate::views::{self, ViewHooks};
@@ -149,6 +150,7 @@ pub(crate) struct Hooks {
     pest: PestBindings,
     mcp: McpRegistrations,
     fired: Fired,
+    objects: Objects,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +223,11 @@ impl Hooks {
         self.requests.extend(other.requests);
         self.mcp.extend(other.mcp);
         self.fired.extend(other.fired);
+        self.objects.extend(other.objects);
+    }
+
+    pub(crate) const fn objects(&self) -> &Objects {
+        return &self.objects;
     }
 
     pub(crate) const fn fired(&self) -> &Fired {
@@ -505,6 +512,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting.hooks.requests = requests::collect(self.names, program);
         collecting.hooks.mcp = packages::collect(self.names, program);
         collecting.hooks.fired = fired::collect(self.names, program);
+        collecting.hooks.objects = narrowing::collect(self.names, program);
     }
 
     fn walk_in_class(&self, class: &'ast Class<'arena>, collecting: &mut Collecting) {

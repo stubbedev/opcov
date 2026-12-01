@@ -102,7 +102,7 @@ fn coverage(coverage: Option<&NodeCoverage>) -> (String, String) {
 fn possibly(resolution: Resolution, kind: &str) -> String {
     return match resolution {
         Resolution::Typed => kind.to_owned(),
-        Resolution::ByName => format!("possible {kind}"),
+        Resolution::Dispatched | Resolution::ByName => format!("possible {kind}"),
     };
 }
 

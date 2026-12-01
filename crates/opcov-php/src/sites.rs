@@ -100,6 +100,19 @@ pub(crate) struct Receiver {
 }
 
 impl Receiver {
+    pub(crate) fn held_property(&self) -> Option<&str> {
+        return match &self.link {
+            Link::Property { object, member } if matches!(object.link, Link::This) => {
+                Some(member.as_str())
+            }
+            Link::This
+            | Link::Property { .. }
+            | Link::Element { .. }
+            | Link::Offset { .. }
+            | Link::Other => None,
+        };
+    }
+
     fn of(object: &Expression<'_>) -> Self {
         let property = |inner: &Expression<'_>, property: &ClassLikeMemberSelector<'_>| {
             return match name(property) {
@@ -340,6 +353,18 @@ pub(crate) enum Site {
         arguments: Vec<(Slot, Span)>,
     },
     Tested(crate::laravel::testing::Probe),
+}
+
+impl Site {
+    pub(crate) const fn method_receiver(&self) -> Option<&Receiver> {
+        return match self {
+            Self::Call {
+                callee: Callee::Method { receiver, .. },
+                ..
+            } => Some(receiver),
+            _ => None,
+        };
+    }
 }
 
 #[derive(Debug, Clone)]

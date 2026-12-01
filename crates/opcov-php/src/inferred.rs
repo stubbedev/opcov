@@ -1104,6 +1104,38 @@ struct Writes {
     written: BTreeSet<(String, String, String)>,
 }
 
+fn writes_in(
+    metadata: &CodebaseMetadata,
+    files: &[&File],
+) -> (Writes, BTreeMap<FunctionKey, Vec<Body>>) {
+    let by_reference = ByReference::of(metadata);
+    let mut writes = Writes {
+        by_property: BTreeMap::new(),
+        dynamic: BTreeSet::new(),
+        written: BTreeSet::new(),
+    };
+    let mut bodies: BTreeMap<FunctionKey, Vec<Body>> = BTreeMap::new();
+    let collections: Vec<Collected> = files
+        .par_iter()
+        .map(|file| return read(file, &by_reference))
+        .collect();
+    for collected in collections {
+        for (scope, property, write) in collected.writes {
+            writes
+                .by_property
+                .entry((scope, property))
+                .or_default()
+                .push(write);
+        }
+        writes.dynamic.extend(collected.dynamic);
+        writes.written.extend(collected.written);
+        for body in collected.functions {
+            bodies.entry(body.key.clone()).or_default().push(body);
+        }
+    }
+    return (writes, bodies);
+}
+
 fn assigned_type(
     metadata: &CodebaseMetadata,
     writes: &Writes,
@@ -1236,35 +1268,11 @@ pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> I
     if needed.is_empty() {
         return Inferred::default();
     }
-    let by_reference = ByReference::of(metadata);
-    let mut writes = Writes {
-        by_property: BTreeMap::new(),
-        dynamic: BTreeSet::new(),
-        written: BTreeSet::new(),
-    };
-    let mut bodies: BTreeMap<FunctionKey, Vec<Body>> = BTreeMap::new();
     let read_files: Vec<&File> = needed
         .iter()
         .filter_map(|id| return by_id.get(id).copied())
         .collect();
-    let collections: Vec<Collected> = read_files
-        .par_iter()
-        .map(|file| return read(file, &by_reference))
-        .collect();
-    for collected in collections {
-        for (scope, property, write) in collected.writes {
-            writes
-                .by_property
-                .entry((scope, property))
-                .or_default()
-                .push(write);
-        }
-        writes.dynamic.extend(collected.dynamic);
-        writes.written.extend(collected.written);
-        for body in collected.functions {
-            bodies.entry(body.key.clone()).or_default().push(body);
-        }
-    }
+    let (writes, bodies) = writes_in(metadata, &read_files);
     let properties: Vec<(Word, Word, TUnion)> = planned
         .iter()
         .filter_map(|(candidate, scopes, _)| {
@@ -1300,6 +1308,125 @@ pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> I
         inferred.returns.insert(id);
     }
     return inferred;
+}
+
+pub(crate) struct Fed {
+    pub(crate) class: Word,
+    pub(crate) property: Word,
+    pub(crate) parameter: String,
+}
+
+fn fed_by(
+    writes: &Writes,
+    scopes: &BTreeSet<Word>,
+    property: &str,
+    promoted: bool,
+) -> Option<String> {
+    let mut parameter: Option<String> = None;
+    for scope in scopes {
+        let scope = scope.to_string();
+        if writes.dynamic.contains(&scope) {
+            return None;
+        }
+        for write in writes
+            .by_property
+            .get(&(scope.clone(), property.to_owned()))
+            .into_iter()
+            .flatten()
+        {
+            let Write::Assigned(Assigned::Parameter { method, variable }) = write else {
+                return None;
+            };
+            let changed = |name: &str| {
+                return writes
+                    .written
+                    .contains(&(scope.clone(), method.clone(), name.to_owned()));
+            };
+            if promoted
+                || method != CONSTRUCTOR
+                || changed(variable)
+                || changed(EVERY_VARIABLE)
+                || parameter
+                    .replace(variable.clone())
+                    .is_some_and(|earlier| return earlier != *variable)
+            {
+                return None;
+            }
+        }
+    }
+    return if promoted {
+        Some(property.to_owned())
+    } else {
+        parameter
+    };
+}
+
+pub(crate) fn fed_by_constructor(
+    metadata: &CodebaseMetadata,
+    files: &[&File],
+    classes: &BTreeSet<Word>,
+) -> Vec<Fed> {
+    let by_id: BTreeMap<FileId, &File> = files
+        .iter()
+        .map(|file| return (file.file_id(), *file))
+        .collect();
+    let subtypes = subtypes(metadata);
+    let mut planned: Vec<(Candidate, BTreeSet<Word>, bool)> = Vec::new();
+    let mut needed: BTreeSet<FileId> = BTreeSet::new();
+    for class in classes {
+        let Some(class_like) = metadata.class_likes.get(class) else {
+            continue;
+        };
+        let mut properties: Vec<(&Word, &mago_codex::metadata::property::PropertyMetadata)> =
+            class_like.properties.iter().collect();
+        properties.sort_by_key(|(name, _)| return **name);
+        for (name, property) in properties {
+            let hidden = |visibility: Visibility| {
+                return matches!(visibility, Visibility::Private | Visibility::Protected);
+            };
+            if property.flags.is_static()
+                || !property.hooks.is_empty()
+                || !hidden(property.write_visibility)
+            {
+                continue;
+            }
+            let candidate = Candidate {
+                class: *class,
+                property: *name,
+                protected: property.write_visibility == Visibility::Protected,
+            };
+            let scopes = scopes(metadata, &subtypes, &candidate);
+            let files: Option<BTreeSet<FileId>> = scopes
+                .iter()
+                .map(|scope| {
+                    let file = metadata.class_likes.get(scope)?.span.file_id;
+                    return by_id.contains_key(&file).then_some(file);
+                })
+                .collect();
+            let Some(files) = files else {
+                continue;
+            };
+            needed.extend(files);
+            planned.push((candidate, scopes, property.flags.is_promoted_property()));
+        }
+    }
+    let read_files: Vec<&File> = needed
+        .iter()
+        .filter_map(|id| return by_id.get(id).copied())
+        .collect();
+    let (writes, _) = writes_in(metadata, &read_files);
+    return planned
+        .into_iter()
+        .filter_map(|(candidate, scopes, promoted)| {
+            let property = variable_name(candidate.property.as_bytes());
+            let parameter = fed_by(&writes, &scopes, &property, promoted)?;
+            return Some(Fed {
+                class: candidate.class,
+                property: candidate.property,
+                parameter,
+            });
+        })
+        .collect();
 }
 
 const STATIC_ACCESS: &[u8] = b"::$";

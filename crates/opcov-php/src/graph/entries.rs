@@ -414,6 +414,11 @@ pub(super) fn of_member(
         events.dedup();
         entries.push(EntryPoint::Listener { events, resolution });
     }
+    if target.kind == Kind::Function && target.class.is_none() {
+        entries.extend(registered(
+            index.registrations.reaching_function(&target.member),
+        ));
+    }
     if let (Kind::Method, Some(class)) = (target.kind, target.class.as_deref()) {
         let method = target.member.as_str();
         entries.extend(mcp_servers(index, class, method));

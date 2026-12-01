@@ -70,10 +70,19 @@ impl Classes {
     }
 
     pub(crate) fn matching(&self, reaches: impl Fn(&str) -> bool) -> Option<Resolution> {
-        if self.known().iter().any(|class| return reaches(class)) {
-            return Some(Resolution::Typed);
-        }
-        return self.is_open().then_some(Resolution::ByName);
+        return self.resolving(|class| return reaches(class).then_some(Resolution::Typed));
+    }
+
+    pub(crate) fn resolving(
+        &self,
+        reaches: impl Fn(&str) -> Option<Resolution>,
+    ) -> Option<Resolution> {
+        return self
+            .known()
+            .iter()
+            .filter_map(|class| return reaches(class))
+            .min()
+            .or_else(|| return self.is_open().then_some(Resolution::ByName));
     }
 }
 

@@ -44,6 +44,13 @@ mod providers {
         return (format!("{USES}:{line} method {target}"), Resolution::Typed);
     }
 
+    fn dispatched(line: u32, target: &str) -> (String, Resolution) {
+        return (
+            format!("{USES}:{line} method {target}"),
+            Resolution::Dispatched,
+        );
+    }
+
     fn by_name(line: u32, target: &str) -> (String, Resolution) {
         return (format!("{USES}:{line} method {target}"), Resolution::ByName);
     }
@@ -108,11 +115,11 @@ mod providers {
             uses(&index_of(&[]), &targets),
             [
                 typed(23, targets[0]),
-                typed(24, targets[0]),
-                typed(24, targets[1]),
+                dispatched(24, targets[0]),
+                dispatched(24, targets[1]),
             ],
             "a key the conditionally registered provider binds resolves, while the interface it binds keeps \
-             its abstract because the binding may not exist"
+             its abstract because the binding may not exist, so either implementation is only possibly reached"
         );
         let unconditional = "<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Support\\ServiceProvider;\n\n\
             class GateProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        \

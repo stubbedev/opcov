@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Serialize, Serializer};
 
+use crate::chains::{Chains, Reached as Chained};
 use crate::consumers::{Search, Untyped, Use};
 use crate::index::{Index, IndexStats};
 use crate::members::{Member, innermost_callable};
@@ -156,7 +157,6 @@ impl Frontier {
     }
 }
 
-#[derive(Debug, Default)]
 struct Side {
     hunks: BTreeMap<NodeId, Hunks>,
     paths: BTreeSet<String>,
@@ -166,6 +166,27 @@ struct Side {
     touched: BTreeSet<NodeId>,
     edges: BTreeMap<EdgeKey, Calls>,
     untyped: BTreeSet<Untyped>,
+    chains: Chains<NodeId>,
+    labels: BTreeMap<(NodeId, String), EdgeKey>,
+    resolved: BTreeMap<NodeId, Chained>,
+}
+
+impl Default for Side {
+    fn default() -> Self {
+        return Self {
+            hunks: BTreeMap::new(),
+            paths: BTreeSet::new(),
+            files: BTreeMap::new(),
+            declared: BTreeMap::new(),
+            reached: BTreeMap::new(),
+            touched: BTreeSet::new(),
+            edges: BTreeMap::new(),
+            untyped: BTreeSet::new(),
+            chains: Chains::new(BTreeSet::new()),
+            labels: BTreeMap::new(),
+            resolved: BTreeMap::new(),
+        };
+    }
 }
 
 impl Side {
@@ -258,6 +279,22 @@ impl Side {
             |member| return NodeId::Member(member.target.clone()),
         );
         let resolution = found.resolution;
+        let key = EdgeKey {
+            from: from.clone(),
+            to: to.clone(),
+            via: via.map(str::to_owned),
+        };
+        for context in found.contexts {
+            self.chains.link(
+                from.clone(),
+                to.clone(),
+                found.target.clone(),
+                depth,
+                context,
+            );
+        }
+        self.labels
+            .insert((from.clone(), found.target), key.clone());
         let site = Site {
             path: found.path,
             line: found.line,
@@ -266,20 +303,13 @@ impl Side {
         if let Some(member) = &owner {
             frontier.search(&member.target, &from);
         }
-        let sites = self
-            .edges
-            .entry(EdgeKey {
-                from,
-                to,
-                via: via.map(str::to_owned),
-            })
-            .or_insert_with(|| {
-                return Calls {
-                    sites: BTreeSet::new(),
-                    in_changed_code,
-                    resolution,
-                };
-            });
+        let sites = self.edges.entry(key).or_insert_with(|| {
+            return Calls {
+                sites: BTreeSet::new(),
+                in_changed_code,
+                resolution,
+            };
+        });
         sites.sites.insert(site);
         sites.in_changed_code |= in_changed_code;
         sites.resolution = sites.resolution.min(resolution);
@@ -298,6 +328,29 @@ impl Side {
             self.follow(index, found, depth, frontier)?;
         }
         return Ok(());
+    }
+
+    fn resolve(&mut self, index: &Index) {
+        self.resolved = self.chains.resolve(|held, classes, used| {
+            return match used {
+                NodeId::Member(target) => index.rematch(held, classes, target),
+                NodeId::Script(_) => None,
+            };
+        });
+    }
+
+    fn admitted(&self) -> BTreeSet<EdgeKey> {
+        return self
+            .labels
+            .iter()
+            .filter(|((from, label), _)| {
+                return self
+                    .resolved
+                    .get(from)
+                    .is_some_and(|reached| return reached.uses.contains(label));
+            })
+            .map(|(_, key)| return key.clone())
+            .collect();
     }
 
     fn location(&self, id: &NodeId) -> Option<Location> {
@@ -452,29 +505,6 @@ fn modifications(
         .collect();
 }
 
-fn proven<'e>(
-    changed: impl Iterator<Item = &'e NodeId>,
-    edges: &'e [Edge],
-) -> BTreeSet<&'e NodeId> {
-    let mut callers: BTreeMap<&NodeId, Vec<&NodeId>> = BTreeMap::new();
-    for edge in edges
-        .iter()
-        .filter(|edge| return edge.resolution == Resolution::Typed)
-    {
-        callers.entry(&edge.to).or_default().push(&edge.from);
-    }
-    let mut proven: BTreeSet<&NodeId> = changed.collect();
-    let mut pending: Vec<&NodeId> = proven.iter().copied().collect();
-    while let Some(id) = pending.pop() {
-        for caller in callers.get(id).into_iter().flatten() {
-            if proven.insert(caller) {
-                pending.push(caller);
-            }
-        }
-    }
-    return proven;
-}
-
 impl Merge {
     fn in_diff(&self, path: &str) -> bool {
         return self.base.paths.contains(path) || self.head.paths.contains(path);
@@ -533,13 +563,23 @@ impl Merge {
             .unwrap_or_default();
     }
 
-    fn node(&self, id: NodeId, proven: &BTreeSet<&NodeId>) -> Node {
+    fn resolution(&self, id: &NodeId) -> Option<Resolution> {
+        if self.depth(id) == 0 {
+            return Some(Resolution::Typed);
+        }
+        return [&self.base, &self.head]
+            .into_iter()
+            .filter_map(|side| {
+                return side
+                    .resolved
+                    .get(id)
+                    .map(|reached| return reached.resolution);
+            })
+            .min();
+    }
+
+    fn node(&self, id: NodeId, resolution: Resolution) -> Node {
         let (base, head) = self.locations(&id);
-        let resolution = if proven.contains(&id) {
-            Resolution::Typed
-        } else {
-            Resolution::ByName
-        };
         return Node {
             kind: id.kind(),
             change: self.change(&id),
@@ -558,20 +598,19 @@ impl Merge {
         };
     }
 
-    fn nodes(&self, edges: &[Edge]) -> Vec<Node> {
+    fn nodes(&self) -> Vec<Node> {
         let ids: BTreeSet<&NodeId> = self
             .base
             .reached
             .keys()
             .chain(self.head.reached.keys())
             .collect();
-        let proven = proven(
-            ids.iter().copied().filter(|id| return self.depth(id) == 0),
-            edges,
-        );
         let mut nodes: Vec<Node> = ids
             .iter()
-            .map(|id| return self.node((*id).clone(), &proven))
+            .filter_map(|id| {
+                let resolution = self.resolution(id)?;
+                return Some(self.node((*id).clone(), resolution));
+            })
             .collect();
         nodes.sort_by(|left, right| return (left.depth, &left.id).cmp(&(right.depth, &right.id)));
         return nodes;
@@ -585,11 +624,23 @@ impl Merge {
             .chain(self.head.edges.keys())
             .cloned()
             .collect();
+        let (base_admitted, head_admitted) = (self.base.admitted(), self.head.admitted());
         return keys
             .into_iter()
-            .map(|key| {
-                let base = self.base.edges.remove(&key);
-                let head = self.head.edges.remove(&key);
+            .filter_map(|key| {
+                let base = self
+                    .base
+                    .edges
+                    .remove(&key)
+                    .filter(|_| return base_admitted.contains(&key));
+                let head = self
+                    .head
+                    .edges
+                    .remove(&key)
+                    .filter(|_| return head_admitted.contains(&key));
+                if base.is_none() && head.is_none() {
+                    return None;
+                }
                 let change = match (&base, &head) {
                     (Some(_), Some(_)) => EdgeChange::Kept,
                     (None, Some(head)) if !head.in_changed_code => EdgeChange::NowResolves,
@@ -603,7 +654,7 @@ impl Merge {
                     .map(|sites| return sites.resolution)
                     .min()
                     .unwrap_or(Resolution::ByName);
-                return Edge {
+                return Some(Edge {
                     from: key.from,
                     to: key.to,
                     via: key.via,
@@ -611,7 +662,7 @@ impl Merge {
                     resolution,
                     base: listed(base),
                     head: listed(head),
-                };
+                });
             })
             .collect();
     }
@@ -687,6 +738,17 @@ impl Graph {
                 side.seed(revision.index, change, &mut frontier);
             }
         }
+        let roots: BTreeSet<NodeId> = sides
+            .iter()
+            .flat_map(|side| return side.reached.iter())
+            .filter(|(_, reached)| return reached.depth == 0)
+            .map(|(id, _)| return id.clone())
+            .collect();
+        for side in &mut sides {
+            for root in &roots {
+                side.chains.root(root.clone());
+            }
+        }
         for level in 1..=depth {
             if frontier.pending.is_empty() {
                 break;
@@ -701,6 +763,9 @@ impl Graph {
             base_side.absorb(base.index, base.index.uses(&request), level, &mut frontier)?;
             head_side.absorb(head.index, found, level, &mut frontier)?;
         }
+        for (side, revision) in sides.iter_mut().zip(revisions) {
+            side.resolve(revision.index);
+        }
         let [base_side, head_side] = sides;
         let modifications = modifications(&base_side, &head_side, base, head);
         let mut merge = Merge {
@@ -709,7 +774,7 @@ impl Graph {
             modifications,
         };
         let edges = merge.edges();
-        let mut nodes = merge.nodes(&edges);
+        let mut nodes = merge.nodes();
         let (base_entering, head_entering) = (
             Entering {
                 index: base.index,

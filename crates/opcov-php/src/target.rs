@@ -59,7 +59,15 @@ impl Kind {
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
     Typed,
+    Dispatched,
     ByName,
+}
+
+impl Resolution {
+    #[must_use]
+    pub const fn is_by_name(self) -> bool {
+        return matches!(self, Self::ByName);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

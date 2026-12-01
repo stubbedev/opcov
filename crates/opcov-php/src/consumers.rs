@@ -14,26 +14,31 @@ use mago_syntax::walker::Walker;
 use rayon::prelude::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
 use crate::analysis::with_analysis;
+use crate::binding::{self, Binding, Bindings, Deciding, Rebinding, Scoping};
+use crate::chains::{Context, Held};
 use crate::facts::{FileFacts, Reference, Resolved, Resolver, Sited, TraitCopy};
-use crate::hierarchy::Hierarchy;
+use crate::hierarchy::{Hierarchy, Scope, Scoped};
 use crate::index::{Index, Source};
 use crate::laravel::Action;
 use crate::laravel::testing;
 use crate::matching::Matcher;
 use crate::members::Lines;
+use crate::narrowing::{Dispatching, Narrowing, narrow};
 use crate::sites::{Collector, Dynamism, Sites};
-use crate::target::{Request, Resolution};
+use crate::target::{Request, Resolution, Target};
 use crate::triggers::Framework;
 use crate::triggers::routed;
 use crate::types::USING_CLASS;
 use crate::views::{Prepared, Renders, ViewData, collect_data, renders_views};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Use {
     pub path: String,
     pub line: u32,
     pub target: String,
     pub resolution: Resolution,
+    #[serde(skip)]
+    pub(crate) contexts: Vec<Context>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -125,9 +130,31 @@ fn implied_by(
                 reference,
                 certainty: Resolution::Typed,
                 routed: None,
+                dispatching: Dispatching::default(),
             };
         })
         .collect();
+}
+
+fn held_by(
+    facts: &FileFacts,
+    entry: &Resolved,
+    reference: &Reference,
+    floor: Resolution,
+) -> Option<Arc<Held>> {
+    if !matches!(reference, Reference::Method { .. }) {
+        return None;
+    }
+    let slot = entry.dispatching.held.as_ref()?;
+    return Some(Arc::new(Held {
+        slot: slot.clone(),
+        reference: reference.clone(),
+        scope: entry
+            .scope
+            .and_then(|index| return facts.scoped(index))
+            .cloned(),
+        floor,
+    }));
 }
 
 impl Index {
@@ -153,6 +180,33 @@ impl Index {
             .collect();
     }
 
+    fn bindings(
+        &self,
+        file: &File,
+        program: &Program<'_>,
+        names: &ResolvedNames<'_>,
+        artifacts: Option<&AnalysisArtifacts>,
+        template: Option<&Prepared<'_>>,
+        case: &str,
+    ) -> Bindings {
+        if template.is_some() {
+            return Bindings::default();
+        }
+        let deciding = Deciding {
+            hierarchy: Hierarchy(&self.metadata),
+            artifacts,
+            forwards: &self.forwards,
+            registrations: &self.registrations,
+            case,
+        };
+        let mut bindings = binding::collect(names, program).decide(&deciding);
+        bindings.extend(
+            self.registrations
+                .bound(&String::from_utf8_lossy(file.name.as_ref())),
+        );
+        return bindings;
+    }
+
     fn resolve_sites(
         &self,
         file: &File,
@@ -172,25 +226,50 @@ impl Index {
         let case = testing::test_case(self, &String::from_utf8_lossy(file.name.as_ref()));
         sites.found.extend(testing::probes(names, program, &case));
         let lines = Lines::of(file.contents.as_ref());
+        let bindings = self.bindings(file, program, names, artifacts, template, &case);
+        let narrowing = self.narrowing(names, program, artifacts);
         let mut collected = Sited::default();
         let mut slots: BTreeMap<String, Option<usize>> = BTreeMap::new();
-        let mut scopes: BTreeMap<String, usize> = BTreeMap::new();
+        let mut scopes: BTreeMap<Scoped, usize> = BTreeMap::new();
         for located in &sites.found {
             let line = template.map_or_else(
                 || return lines.line(located.offset),
                 |template| return template.line(located.offset),
             );
-            let class = located
+            let lexical = located
                 .class
                 .as_deref()
                 .or_else(|| return template.and_then(Prepared::this));
-            let scope = class.map(|class| {
-                return *scopes.entry(class.to_owned()).or_insert_with(|| {
-                    collected.scopes.push(class.to_owned());
+            let binding = bindings.innermost(located.offset);
+            let (class, seen, rebinding) = match binding {
+                None => (lexical, Scope::of(lexical), Rebinding::Lexical),
+                Some(Binding::Bound { this, scope }) => {
+                    let scope = match scope {
+                        Scoping::Lexical => Scope::of(lexical),
+                        Scoping::Class(class) => Scope::Class(class),
+                        Scoping::Derived(base) => Scope::Derived(base),
+                    };
+                    (
+                        this.as_deref().or_else(|| return scope.class()),
+                        scope,
+                        Rebinding::Rebound { scope },
+                    )
+                }
+                Some(Binding::Unknown) => (
+                    None,
+                    Scope::Unbound,
+                    Rebinding::Rebound {
+                        scope: Scope::Unbound,
+                    },
+                ),
+            };
+            let scope = seen.persisted().map(|stored| {
+                return *scopes.entry(stored.clone()).or_insert_with(|| {
+                    collected.scopes.push(stored);
                     return collected.scopes.len().saturating_sub(1);
                 });
             });
-            let used = class.filter(|_| return located.in_trait);
+            let used = class.filter(|_| return located.in_trait && binding.is_none());
             let slot = used.and_then(|used| {
                 return *slots.entry(used.to_owned()).or_insert_with(|| {
                     let users = self.copies_for(used);
@@ -214,6 +293,12 @@ impl Index {
                 users: slot
                     .and_then(|index| return collected.copies.get(index))
                     .map_or(&[], Vec::as_slice),
+                rebinding,
+                narrowing: &narrowing,
+            };
+            let floor = match binding {
+                Some(Binding::Unknown) => Resolution::ByName,
+                Some(Binding::Bound { .. }) | None => Resolution::Typed,
             };
             let routed = context.route_action(&located.site);
             for (reference, certainty) in context.resolve(&located.site) {
@@ -222,12 +307,30 @@ impl Index {
                     scope,
                     copies: slot,
                     reference,
-                    certainty,
+                    certainty: certainty.max(floor),
                     routed: routed.clone(),
+                    dispatching: context.dispatching(&located.site),
                 });
             }
         }
         return collected;
+    }
+
+    fn narrowing(
+        &self,
+        names: &ResolvedNames<'_>,
+        program: &Program<'_>,
+        artifacts: Option<&AnalysisArtifacts>,
+    ) -> Narrowing {
+        return artifacts.map_or_else(Narrowing::default, |artifacts| {
+            return narrow(
+                names,
+                program,
+                &self.metadata,
+                artifacts,
+                self.hooks.objects().bodies(),
+            );
+        });
     }
 
     fn entered(&self, entry: &Resolved, using: Option<&str>) -> Resolution {
@@ -419,6 +522,26 @@ impl Index {
         });
     }
 
+    pub(crate) fn rematch(
+        &self,
+        held: &Held,
+        classes: &[String],
+        used: &Target,
+    ) -> Option<Resolution> {
+        let reference = held.reference.narrowed(classes)?;
+        let request = Request {
+            targets: vec![used.clone()],
+            within: Vec::new(),
+        };
+        return self
+            .matcher(&request)
+            .matches(&reference, Scope::stored(held.scope.as_ref()))
+            .into_iter()
+            .map(|found| return found.resolution)
+            .min()
+            .map(|found| return found.max(held.floor));
+    }
+
     #[must_use]
     pub fn uses(&self, request: &Request) -> Search {
         let matcher = &self.matcher(request);
@@ -453,7 +576,8 @@ impl Index {
                             },
                         );
                     return copies.into_iter().flat_map(move |(using, reference)| {
-                        let scope = using.or_else(|| return facts.scope_of(entry));
+                        let scope =
+                            using.map_or_else(|| return facts.scope_of(entry), Scope::Class);
                         let entered = self.entered(entry, using);
                         let unseen = entered == Resolution::ByName && reference.receivers_unknown();
                         return matcher
@@ -461,21 +585,38 @@ impl Index {
                             .into_iter()
                             .filter(move |_| return !unseen)
                             .map(move |found| {
+                                let floor = entry.certainty.max(entered);
+                                let resolution = found.resolution.max(floor);
                                 return Use {
                                     target: matcher.attributed(found.target, using),
                                     path: source.path.clone(),
                                     line: entry.line,
-                                    resolution: found.resolution.max(entry.certainty).max(entered),
+                                    resolution,
+                                    contexts: vec![Context {
+                                        resolution,
+                                        held: held_by(facts, entry, &reference, floor),
+                                        state: entry.dispatching.state.clone(),
+                                    }],
                                 };
                             });
                     });
                 });
             })
             .collect();
-        found.sort();
+        found.sort_by(|left, right| {
+            return (&left.path, left.line, &left.target, left.resolution).cmp(&(
+                &right.path,
+                right.line,
+                &right.target,
+                right.resolution,
+            ));
+        });
         found.dedup_by(|later, kept| {
-            return (&later.path, later.line, &later.target)
-                == (&kept.path, kept.line, &kept.target);
+            if (&later.path, later.line, &later.target) != (&kept.path, kept.line, &kept.target) {
+                return false;
+            }
+            kept.contexts.append(&mut later.contexts);
+            return true;
         });
         let mut untyped: Vec<Untyped> = self
             .untyped

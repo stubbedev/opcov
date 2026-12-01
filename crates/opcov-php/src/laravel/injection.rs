@@ -5,6 +5,7 @@ use mago_codex::metadata::attribute::AttributeMetadata;
 use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
 use mago_codex::metadata::ttype::TypeMetadata;
+use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::union::TUnion;
 use mago_database::file::{File, FileId};
 use mago_names::ResolvedNames;
@@ -19,6 +20,8 @@ use super::members::{declared_return, key, named_objects};
 use crate::analysis::{Context, with_analysis};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
+use crate::inferred::fed_by_constructor;
+use crate::narrowing::{Built, Injected};
 use crate::project::Project;
 
 pub(super) const CONTEXTUAL_ATTRIBUTE: &[u8] =
@@ -241,13 +244,48 @@ fn parameter_class(parameter: &FunctionLikeParameterMetadata) -> Option<String> 
     return (declared.types.len() == 1).then(|| return object.name.to_string());
 }
 
+struct Container<'c> {
+    codebase: &'c CodebaseMetadata,
+    table: &'c Table,
+    resolved: &'c BTreeMap<String, TUnion>,
+    built: &'c Built,
+}
+
+struct Consumer<'c> {
+    class: &'c str,
+    constructor: &'c FunctionLikeMetadata,
+}
+
+impl Consumer<'_> {
+    fn required(&self) -> usize {
+        return self
+            .constructor
+            .parameters
+            .iter()
+            .filter(|parameter| {
+                return !parameter.flags.has_default() && !parameter.flags.is_variadic();
+            })
+            .count();
+    }
+}
+
+fn parameter_named(parameter: &FunctionLikeParameterMetadata) -> String {
+    return String::from_utf8_lossy(parameter.name.0.as_bytes())
+        .trim_start_matches('$')
+        .to_owned();
+}
+
 fn received(
-    codebase: &CodebaseMetadata,
-    table: &Table,
-    resolved: &BTreeMap<String, TUnion>,
-    consumer: Option<&str>,
+    container: &Container<'_>,
+    consumer: Option<&Consumer<'_>>,
     parameter: &FunctionLikeParameterMetadata,
 ) -> Option<TUnion> {
+    let Container {
+        codebase,
+        table,
+        resolved,
+        built,
+    } = *container;
     if let Some((attribute, kind)) = contextual_attribute(codebase, parameter) {
         return match kind {
             Contextual::Give => match attribute_strings(attribute, 0, b"class").as_slice() {
@@ -265,13 +303,25 @@ fn received(
         };
     }
     let consumer = consumer?;
-    let needs = parameter_class(parameter).unwrap_or_else(|| {
-        return format!(
-            "{PRIMITIVE}{}",
-            String::from_utf8_lossy(parameter.name.0.as_bytes()).trim_start_matches('$')
-        );
-    });
-    return table.received(codebase, consumer, &needs);
+    let named = parameter_named(parameter);
+    if built.passes(
+        codebase,
+        &Injected {
+            class: consumer.class,
+            parameter: &named,
+            required: consumer.required(),
+        },
+    ) {
+        return None;
+    }
+    let needs = parameter_class(parameter).unwrap_or_else(|| return format!("{PRIMITIVE}{named}"));
+    return table
+        .received(codebase, consumer.class, &needs)
+        .or_else(|| {
+            return (!parameter.flags.is_variadic())
+                .then(|| return table.made(codebase, &needs))
+                .flatten();
+        });
 }
 
 struct Narrowed {
@@ -281,23 +331,28 @@ struct Narrowed {
 }
 
 fn narrowed_parameters(
-    codebase: &CodebaseMetadata,
-    table: &Table,
-    resolved: &BTreeMap<String, TUnion>,
+    container: &Container<'_>,
     function: (Word, Word),
     metadata: &FunctionLikeMetadata,
 ) -> Vec<Narrowed> {
-    let consumer = (function.1.as_bytes().eq_ignore_ascii_case(CONSTRUCTOR))
+    let codebase = container.codebase;
+    let class = (function.1.as_bytes().eq_ignore_ascii_case(CONSTRUCTOR))
         .then(|| return codebase.get_class_like(function.0.as_bytes()))
         .flatten()
         .map(|class| return class.original_name.to_string());
+    let consumer = class.as_deref().map(|class| {
+        return Consumer {
+            class,
+            constructor: metadata,
+        };
+    });
     return metadata
         .parameters
         .iter()
         .enumerate()
         .filter_map(|(position, parameter)| {
             let declared = &parameter.get_type_metadata()?.type_union;
-            let union = received(codebase, table, resolved, consumer.as_deref(), parameter)?;
+            let union = received(container, consumer.as_ref(), parameter)?;
             return (union != *declared && contained(codebase, &union, declared)).then_some(
                 Narrowed {
                     function,
@@ -317,7 +372,14 @@ struct Inherited {
     union: TUnion,
 }
 
-fn inherited_parameters(codebase: &CodebaseMetadata, table: &Table) -> Vec<Inherited> {
+fn inherited_parameters(container: &Container<'_>) -> Vec<Inherited> {
+    let Container {
+        codebase, table, ..
+    } = *container;
+    let unresolved = Container {
+        resolved: &BTreeMap::new(),
+        ..*container
+    };
     let consumers: BTreeSet<&str> = table
         .contextual
         .keys()
@@ -349,15 +411,14 @@ fn inherited_parameters(codebase: &CodebaseMetadata, table: &Table) -> Vec<Inher
             if !parameter.flags.is_promoted_property() || !readonly {
                 continue;
             }
+            let class_name = class.original_name.to_string();
+            let consumer = Consumer {
+                class: &class_name,
+                constructor,
+            };
             let (Some(declared), Some(union)) = (
                 parameter.get_type_metadata(),
-                received(
-                    codebase,
-                    table,
-                    &BTreeMap::new(),
-                    Some(&class.original_name.to_string()),
-                    parameter,
-                ),
+                received(&unresolved, Some(&consumer), parameter),
             ) else {
                 continue;
             };
@@ -379,8 +440,16 @@ pub(super) fn narrow(
     metadata: &mut CodebaseMetadata,
     table: &Table,
     resolved: &BTreeMap<String, TUnion>,
+    built: &Built,
+    sources: &[&File],
 ) {
     let codebase: &CodebaseMetadata = metadata;
+    let container = Container {
+        codebase,
+        table,
+        resolved,
+        built,
+    };
     let mut planned: Vec<Narrowed> = codebase
         .function_likes
         .iter()
@@ -388,13 +457,14 @@ pub(super) fn narrow(
             return !class.is_empty() && function.method_metadata.is_some();
         })
         .flat_map(|(function, metadata)| {
-            return narrowed_parameters(codebase, table, resolved, *function, metadata);
+            return narrowed_parameters(&container, *function, metadata);
         })
         .collect();
     planned.sort_by(|left, right| {
         return (left.function, left.position).cmp(&(right.function, right.position));
     });
-    let inherited = inherited_parameters(codebase, table);
+    let inherited = inherited_parameters(&container);
+    let fed = fed_properties(codebase, sources, &planned);
     for narrowed in planned {
         let (class, method) = narrowed.function;
         let Some(parameter) = metadata
@@ -440,6 +510,83 @@ pub(super) fn narrow(
             .appearing_property_ids
             .insert(narrowed.property, narrowed.consumer);
     }
+    for fed in fed {
+        let Some(class) = metadata.class_likes.get_mut(&fed.class) else {
+            continue;
+        };
+        let span = class.span;
+        if let Some(property) = class.properties.get_mut(&fed.property) {
+            property.type_metadata =
+                Some(TypeMetadata::new(fed.union, property.span.unwrap_or(span)));
+        }
+    }
+}
+
+struct FedProperty {
+    class: Word,
+    property: Word,
+    union: TUnion,
+}
+
+fn fed_properties(
+    codebase: &CodebaseMetadata,
+    sources: &[&File],
+    planned: &[Narrowed],
+) -> Vec<FedProperty> {
+    let constructed: BTreeMap<(Word, String), &TUnion> = planned
+        .iter()
+        .filter(|narrowed| {
+            return narrowed
+                .function
+                .1
+                .as_bytes()
+                .eq_ignore_ascii_case(CONSTRUCTOR);
+        })
+        .filter_map(|narrowed| {
+            let parameter = codebase
+                .function_likes
+                .get(&narrowed.function)?
+                .parameters
+                .get(narrowed.position)?;
+            return Some((
+                (narrowed.function.0, parameter_named(parameter)),
+                &narrowed.union,
+            ));
+        })
+        .collect();
+    let classes: BTreeSet<Word> = constructed.keys().map(|(class, _)| return *class).collect();
+    return fed_by_constructor(codebase, sources, &classes)
+        .into_iter()
+        .filter_map(|fed| {
+            let union = *constructed.get(&(fed.class, fed.parameter.clone()))?;
+            let declared = codebase
+                .class_likes
+                .get(&fed.class)?
+                .properties
+                .get(&fed.property)?
+                .type_metadata
+                .as_ref()?;
+            let union = if declared.type_union.is_nullable() {
+                TUnion::from_vec(
+                    union
+                        .types
+                        .iter()
+                        .cloned()
+                        .chain(std::iter::once(TAtomic::Null))
+                        .collect(),
+                )
+            } else {
+                union.clone()
+            };
+            return (union != declared.type_union
+                && contained(codebase, &union, &declared.type_union))
+            .then_some(FedProperty {
+                class: fed.class,
+                property: fed.property,
+                union,
+            });
+        })
+        .collect();
 }
 
 pub(super) fn narrows(metadata: &CodebaseMetadata, class: &str) -> bool {

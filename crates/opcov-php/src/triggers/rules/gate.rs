@@ -449,7 +449,7 @@ impl AbilityCheck {
         let unshadowed = Self::subjects_reach(hierarchy, &asked.subjects, |subject| {
             return match self.gate.takes_over(hierarchy, subject, &name) {
                 Some(Resolution::Typed) => None,
-                Some(Resolution::ByName) => Some(Resolution::ByName),
+                Some(Resolution::Dispatched | Resolution::ByName) => Some(Resolution::ByName),
                 None => Some(Resolution::Typed),
             };
         })?;
