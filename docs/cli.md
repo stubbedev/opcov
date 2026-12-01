@@ -899,6 +899,20 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   `toArray`, `with`, `withResponse` and the other rendering hooks, and a
   resource collection reaches the `toArray` of the resource it collects.
 
+- **Mail, notifications and broadcasts:** a mailable's `build`, `envelope`,
+  `content`, `attachments`, `headers` and queue hooks run where it is created;
+  a notification's `via`, `shouldSend`, `toMail`, `toDatabase`, `toArray`,
+  `toBroadcast` and other hooks where it is created, any other public
+  `to{Channel}` method `by name`; a notifiable's
+  `routeNotificationFor{Channel}`, `receivesBroadcastNotificationsOn` and
+  `preferredLocale` where it is notified. A `ShouldBroadcast` event's
+  `broadcastOn`, `broadcastAs`, `broadcastWith`, `broadcastWhen` and queue
+  hooks run where it is created or dispatched, and
+  `broadcast($event)->toOthers()`/`->via()` reach its
+  `dontBroadcastToCurrentUser`/`broadcastVia`; a `BroadcastsEvents` model's
+  hooks run with the model events that broadcast; a channel class's `join`
+  where `Broadcast::channel()` registers it.
+
 ### Request
 
 ```json
