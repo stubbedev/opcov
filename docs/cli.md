@@ -926,6 +926,23 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   only a method the gate alone has, or a literal ability, makes a call a
   check.
 
+- **Route table without `--routes`:** routes are read from the scripts the
+  application loads (route files, `withRouting` files and closures, provider
+  routes), with groups, prefixes, names, resources and controller groups, and
+  middleware aliases and groups resolved from `withMiddleware` or a legacy HTTP
+  kernel as Laravel resolves them. With `--routes`, that table replaces the
+  scripts' routes for every feature that reads it.
+- **Test-side edges:** with tests indexed, a test's HTTP call (`get`,
+  `getJson`, `post`, `json`, `call`, …, and Pest's `Pest\Laravel` functions)
+  uses the action, controller constructor and middleware of the route it
+  requests, by `route()` name, `action()` or URI; a URI opcov cannot evaluate
+  reaches every route by name. Pest closures are bound to the TestCase
+  `tests/Pest.php` or the file names. A Mockery, facade or PHPUnit expectation
+  (`shouldReceive('m')`, `expects`, `allows`, `spy`, `partialMock`,
+  `createMock(C::class)->method('m')`, `onlyMethods`) uses `m` of the mocked
+  class or of the facade's bound class. Fake assertions only name classes and
+  reach nothing.
+
 ### Request
 
 ```json

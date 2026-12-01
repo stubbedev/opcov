@@ -1,0 +1,4 @@
+[
+    {"domain": null, "method": "GET|HEAD", "uri": "listed/orders", "name": "listed.orders", "action": "App\\Http\\Controllers\\OrderController@index", "middleware": []},
+    {"domain": null, "method": "GET|HEAD", "uri": "reports", "name": "reports", "action": "App\\Http\\Controllers\\ReportController", "middleware": []}
+]
