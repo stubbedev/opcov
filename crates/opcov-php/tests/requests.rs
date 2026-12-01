@@ -1,0 +1,268 @@
+#[cfg(test)]
+mod requests {
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    use opcov_php::{Index, Project, Request};
+
+    const MODERN: &str = "app/Http/Controllers/Modern/";
+
+    fn root() -> PathBuf {
+        return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/requests");
+    }
+
+    fn index() -> &'static Index {
+        static INDEX: OnceLock<Index> = OnceLock::new();
+        return INDEX.get_or_init(|| {
+            return Index::build(&Project::open(&root()).unwrap()).unwrap();
+        });
+    }
+
+    fn uses(targets: &[&str]) -> Vec<String> {
+        let request = Request {
+            targets: targets
+                .iter()
+                .map(|target| return target.parse().unwrap())
+                .collect(),
+            within: vec!["app".to_owned()],
+        };
+        return index()
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| {
+                return format!(
+                    "{}:{} {} {:?}",
+                    found.path, found.line, found.target, found.resolution
+                );
+            })
+            .collect();
+    }
+
+    #[test]
+    fn a_form_request_runs_its_hooks_wherever_the_container_resolves_it() {
+        let found = uses(&[
+            "method App\\Http\\Requests\\StoreUser::authorize",
+            "method App\\Http\\Requests\\StoreUser::rules",
+            "method App\\Http\\Requests\\StoreUser::prepareForValidation",
+            "method App\\Http\\Requests\\StoreUser::messages",
+            "method App\\Http\\Requests\\StoreUser::withValidator",
+            "method App\\Http\\Requests\\BaseRequest::authorize",
+            "method App\\Validation\\Checked::validateResolved",
+        ])
+        .into_iter()
+        .filter(|found| return !found.starts_with(MODERN))
+        .collect::<Vec<String>>();
+        let hooks = |path: &str, resolution: &str| {
+            return ["authorize", "messages", "prepareForValidation", "rules"].map(|hook| {
+                return format!(
+                    "{path} method App\\Http\\Requests\\StoreUser::{hook} {resolution}"
+                );
+            });
+        };
+        let mut expected: Vec<String> = Vec::new();
+        expected.push(
+            "app/Console/Sync.php:10 method App\\Http\\Requests\\BaseRequest::authorize Typed"
+                .to_owned(),
+        );
+        expected.extend(hooks("app/Http/Controllers/UserController.php:12", "Typed"));
+        expected.push(
+            "app/Http/Controllers/UserController.php:12 method App\\Validation\\Checked::validateResolved Typed"
+                .to_owned(),
+        );
+        expected.extend([
+            "app/Http/Controllers/UserController.php:17 method App\\Http\\Requests\\BaseRequest::authorize Typed".to_owned(),
+            "app/Http/Controllers/UserController.php:27 method App\\Http\\Requests\\BaseRequest::authorize Typed".to_owned(),
+        ]);
+        expected.extend(hooks("app/Jobs/Process.php:12", "Typed"));
+        expected.extend(hooks("app/Routing/Routes.php:14", "Typed"));
+        expected.extend(hooks("app/Routing/Routes.php:18", "Typed"));
+        expected.extend(hooks("app/Routing/Routes.php:24", "ByName"));
+        expected.extend(hooks("app/Routing/Routes.php:26", "Typed"));
+        expected.push(
+            "app/Routing/Routes.php:27 method App\\Http\\Requests\\BaseRequest::authorize Typed"
+                .to_owned(),
+        );
+        expected.extend(hooks("app/Routing/Routes.php:28", "Typed"));
+        expected.extend(hooks("app/Services/Plain.php:10", "ByName"));
+        assert_eq!(
+            found, expected,
+            "a parameter of a routed controller action or its controller's constructor, a command or job handle, route closure or Container::call closure, and app(), resolve() and make() resolve the request; an inherited hook is reached through a subclass; a private hook, a private method, a closure handed to a declared non-container callee and a non-hook method are not; a closure kept for later and a public method of an unproven class resolve it by name"
+        );
+    }
+
+    #[test]
+    fn a_rule_object_in_a_rules_array_runs_its_validation_hooks() {
+        let found = uses(&[
+            "method App\\Rules\\Uppercase::validate",
+            "method App\\Rules\\Uppercase::setData",
+            "method App\\Rules\\Uppercase::helper",
+            "method App\\Rules\\Legacy::passes",
+            "method App\\Rules\\Legacy::message",
+        ]);
+        assert_eq!(
+            found,
+            [
+                "app/Http/Requests/StoreUser.php:18 method App\\Rules\\Legacy::message Typed",
+                "app/Http/Requests/StoreUser.php:18 method App\\Rules\\Legacy::passes Typed",
+                "app/Http/Requests/StoreUser.php:18 method App\\Rules\\Uppercase::setData Typed",
+                "app/Http/Requests/StoreUser.php:18 method App\\Rules\\Uppercase::validate Typed",
+            ],
+            "constructing a ValidationRule, DataAwareRule or Rule reaches the methods the validator calls, and no other method"
+        );
+    }
+
+    #[test]
+    fn throwing_or_reporting_an_exception_reaches_its_hooks_and_the_application_handler() {
+        let found = uses(&[
+            "method App\\Exceptions\\Failed::report",
+            "method App\\Exceptions\\Failed::context",
+            "method App\\Exceptions\\Failed::render",
+            "method App\\Exceptions\\Handler::report",
+            "method App\\Exceptions\\Handler::render",
+            "method App\\Exceptions\\Handler::register",
+        ]);
+        let thrown = |line: u32, resolution: &str| {
+            return ["context", "render", "report"].map(|hook| {
+                return format!(
+                    "app/Uses/Errors.php:{line} method App\\Exceptions\\Failed::{hook} {resolution}"
+                );
+            });
+        };
+        let handled = |line: u32| {
+            return ["render", "report"].map(|hook| {
+                return format!(
+                    "app/Uses/Errors.php:{line} method App\\Exceptions\\Handler::{hook} Typed"
+                );
+            });
+        };
+        let mut expected: Vec<String> = Vec::new();
+        expected.extend(thrown(12, "Typed"));
+        expected.extend(handled(12));
+        expected.extend(thrown(17, "Typed"));
+        expected.extend(handled(17));
+        expected.extend([
+            "app/Uses/Errors.php:18 method App\\Exceptions\\Failed::context Typed".to_owned(),
+            "app/Uses/Errors.php:18 method App\\Exceptions\\Failed::report Typed".to_owned(),
+            "app/Uses/Errors.php:18 method App\\Exceptions\\Handler::report Typed".to_owned(),
+        ]);
+        expected.extend(handled(19));
+        expected.extend(handled(20));
+        expected.extend(thrown(25, "ByName"));
+        expected.extend(handled(25));
+        expected.extend(handled(30));
+        assert_eq!(
+            found, expected,
+            "throw and throw_if reach the exception's report, context and render and the handler's; report() reaches only the reporting hooks; abort and any other throw reach the handler; an exception of unknown type reaches the exception's hooks by name; the handler's register is not reached"
+        );
+    }
+
+    #[test]
+    fn a_responsable_returned_from_a_route_or_passed_to_abort_builds_the_response() {
+        let found = uses(&["method App\\Http\\Responses\\Download::toResponse"]);
+        assert_eq!(
+            found,
+            [
+                "app/Http/Controllers/UserController.php:19 method App\\Http\\Responses\\Download::toResponse Typed",
+                "app/Routing/Routes.php:15 method App\\Http\\Responses\\Download::toResponse Typed",
+                "app/Routing/Routes.php:17 method App\\Http\\Responses\\Download::toResponse Typed",
+                "app/Services/Plain.php:12 method App\\Http\\Responses\\Download::toResponse ByName",
+                "app/Uses/Errors.php:20 method App\\Http\\Responses\\Download::toResponse Typed",
+                "app/Uses/Errors.php:25 method App\\Http\\Responses\\Download::toResponse ByName",
+            ],
+            "a controller action and a route closure or arrow function return it, abort() renders it and an unknown throwable may be it; a public method of an unproven class returns it by name; a private method, a Container::call closure and a closure handed to a collection do not"
+        );
+    }
+
+    #[test]
+    fn creating_a_resource_reaches_the_hooks_that_render_it_and_its_collected_items() {
+        let found = uses(&[
+            "method App\\Http\\Resources\\UserResource::toArray",
+            "method App\\Http\\Resources\\UserResource::with",
+            "method App\\Http\\Resources\\ProfileResource::toArray",
+            "method App\\Http\\Resources\\TagResource::toArray",
+        ]);
+        let user = |line: u32| {
+            return ["toArray", "with"].map(|hook| {
+                return format!(
+                    "app/Uses/Resources.php:{line} method App\\Http\\Resources\\UserResource::{hook} Typed"
+                );
+            });
+        };
+        let mut expected: Vec<String> = Vec::new();
+        for line in 20..=23 {
+            expected.extend(user(line));
+        }
+        expected.push(
+            "app/Uses/Resources.php:24 method App\\Http\\Resources\\ProfileResource::toArray Typed"
+                .to_owned(),
+        );
+        expected.extend(user(25));
+        expected.extend([
+            "app/Uses/Resources.php:26 method App\\Http\\Resources\\UserResource::toArray Typed"
+                .to_owned(),
+            "app/Uses/Resources.php:27 method App\\Http\\Resources\\TagResource::toArray Typed"
+                .to_owned(),
+            "app/Uses/Resources.php:28 method App\\Http\\Resources\\ProfileResource::toArray Typed"
+                .to_owned(),
+            "app/Uses/Resources.php:29 method App\\Http\\Resources\\UserResource::toArray Typed"
+                .to_owned(),
+        ]);
+        assert_eq!(
+            found, expected,
+            "new, make, collection, toResource with the guessed or #[UseResource] class and toResourceCollection, with a class or guessed from the collection's element type, create the resource; a collection collects its items by name, $collects or #[Collects], which reaches only the item hooks"
+        );
+    }
+
+    #[test]
+    fn a_method_the_route_scripts_register_is_a_route_action_without_a_controller_parent() {
+        let found: Vec<String> = uses(&["method App\\Http\\Requests\\StoreUser::rules"])
+            .into_iter()
+            .filter(|found| return found.starts_with(MODERN))
+            .collect();
+        let line = |controller: &str, line: u32, resolution: &str| {
+            return format!(
+                "{MODERN}{controller}Controller.php:{line} method App\\Http\\Requests\\StoreUser::rules {resolution}"
+            );
+        };
+        let mut expected = Vec::new();
+        for controller in [
+            "Article", "Grouped", "Invoked", "Photo", "Profile", "String", "Tagged",
+        ] {
+            expected.push(line(controller, 9, "Typed"));
+            expected.push(line(controller, 13, "ByName"));
+        }
+        assert_eq!(
+            found, expected,
+            "an array action, an invokable class, a Class@method string, a string method in a controller group, resource, apiSingleton and apiResources method sets with only and except make a method a route action; a method none of them registers stays by name"
+        );
+    }
+
+    #[test]
+    fn a_rule_string_reaches_the_validator_extension_registered_for_it() {
+        let found = uses(&[
+            "method App\\Validation\\NameRule::check",
+            "method App\\Validation\\NameRule::replace",
+            "method App\\Validation\\NameRule::validate",
+            "method App\\Validation\\FlagRule::present",
+            "method App\\Validation\\DependentRule::validate",
+        ]);
+        assert_eq!(
+            found,
+            [
+                "app/Http/Requests/StoreUser.php:18 method App\\Validation\\NameRule::check Typed",
+                "app/Http/Requests/StoreUser.php:18 method App\\Validation\\NameRule::replace Typed",
+                "app/Providers/ValidationProvider.php:14 method App\\Validation\\NameRule::check Typed",
+                "app/Providers/ValidationProvider.php:15 method App\\Validation\\FlagRule::present Typed",
+                "app/Services/Plain.php:22 method App\\Validation\\FlagRule::present ByName",
+                "app/Uses/Validates.php:13 method App\\Validation\\NameRule::check Typed",
+                "app/Uses/Validates.php:13 method App\\Validation\\NameRule::replace Typed",
+                "app/Uses/Validates.php:14 method App\\Validation\\FlagRule::present Typed",
+                "app/Uses/Validates.php:15 method App\\Validation\\DependentRule::validate Typed",
+                "app/Uses/Validates.php:16 method App\\Validation\\NameRule::check Typed",
+                "app/Uses/Validates.php:16 method App\\Validation\\NameRule::replace Typed",
+            ],
+            "a rule string in a form request's rules(), Request::validate, Validator::make, validator() or Factory::make reaches the extend, extendImplicit, extendDependent and replacer callables registered under its snake-cased name, a Class@method string, a callable pair or a class's validate/replace; rules() of another class reaches them by name; an array passed to any other method does not; the registrations name their callables"
+        );
+    }
+}

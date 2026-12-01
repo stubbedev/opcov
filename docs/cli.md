@@ -878,6 +878,27 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   `handle` (or `__invoke`), `isHidden`, `initialize`, `interact`, the
   `Isolatable` hooks and the `PromptsForMissingInput` hooks.
 
+- **Request lifecycle:** a parameter the container resolves (a controller
+  action or constructor, a command or job `handle`, a route closure, a
+  `Container::call` closure, or `app()`/`resolve()`/`make()`) reaches the form
+  request's hooks (`authorize`, `rules`, `prepareForValidation`, `messages`,
+  `attributes`, `withValidator`, `after`, `passedValidation`,
+  `failedValidation`, …) and `validateResolved`. A controller method is a
+  route action when the route scripts or `--routes` register it, whether or
+  not the controller extends `Illuminate\Routing\Controller`; any other
+  public method resolves it by name. Constructing a rule object reaches
+  `validate`, `__invoke`, `passes`, `message`, `setData` and `setValidator`,
+  and a rule string reaches the callable `Validator::extend`,
+  `extendImplicit`, `extendDependent` or `replacer` registered for it.
+  `throw`, `throw_if` and `throw_unless` reach the exception's `report`,
+  `context` and `render` and the application handler's report and render
+  methods; `report()` reaches only the reporting ones; `abort()` reaches the
+  handler. A `Responsable` returned from a route or passed to `abort()`
+  reaches `toResponse`. Creating a resource (`new`, `make`, `collection`,
+  `toResource`, `toResourceCollection`, with or without a class) reaches
+  `toArray`, `with`, `withResponse` and the other rendering hooks, and a
+  resource collection reaches the `toArray` of the resource it collects.
+
 ### Request
 
 ```json
