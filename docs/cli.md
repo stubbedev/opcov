@@ -913,6 +913,19 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   hooks run with the model events that broadcast; a channel class's `join`
   where `Broadcast::channel()` registers it.
 
+- **Gate and policies:** an ability checked with a literal ability
+  (`Gate::allows`/`denies`/`check`/`any`/`none`/`authorize`/`inspect`/`raw`,
+  `$user->can`/`canAny`/`cannot`, `$this->authorize()` with the ability
+  guessed through `resourceAbilityMap`, `authorizeResource`, `Route::can`,
+  `can:` middleware on routes or controllers, `@can` in compiled Blade)
+  reaches the policy method of the subject's class (an explicit mapping,
+  `#[UsePolicy]`, the `Policies` naming convention, a mapped parent class),
+  else the `Gate::define`/`Gate::resource` callback, plus the policy's
+  `before` and every `Gate::before`/`after` callback. An ability or subject
+  the source does not decide makes it `by name`; on an object of unknown type
+  only a method the gate alone has, or a literal ability, makes a call a
+  check.
+
 ### Request
 
 ```json

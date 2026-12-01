@@ -4,7 +4,9 @@ use std::fmt;
 use mago_codex::metadata::CodebaseMetadata;
 use serde::{Deserialize, Serialize};
 
+use crate::hierarchy::Hierarchy;
 use crate::index::Index;
+use crate::laravel::bound_parameter;
 use crate::project::Project;
 use crate::target::{Kind, Target};
 
@@ -13,6 +15,8 @@ const INVOKE: &str = "__invoke";
 const HANDLE: &str = "handle";
 const CONSTRUCT: &str = "__construct";
 const TERMINATE: &str = "terminate";
+const AUTHORIZE: &str = "Illuminate\\Auth\\Middleware\\Authorize";
+const CLASS_SEPARATOR: char = '\\';
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Route {
@@ -34,6 +38,7 @@ pub enum Runs {
     Action,
     Controller,
     Middleware { parameters: Vec<String> },
+    Ability { ability: String },
 }
 
 impl fmt::Display for Runs {
@@ -47,6 +52,7 @@ impl fmt::Display for Runs {
             Self::Middleware { parameters } => {
                 write!(formatter, "middleware with {}", parameters.join(","))
             }
+            Self::Ability { ability } => write!(formatter, "ability {ability}"),
         };
     }
 }
@@ -68,22 +74,29 @@ pub(crate) struct BrokenRoute {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Action {
-    class: String,
-    method: String,
+pub(crate) struct Action {
+    pub(crate) class: String,
+    pub(crate) method: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Middleware {
-    class: String,
-    parameters: Vec<String>,
+pub(crate) struct Middleware {
+    pub(crate) class: String,
+    pub(crate) parameters: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Declared {
-    route: Route,
-    action: Option<Action>,
-    middleware: Vec<Middleware>,
+pub(crate) struct Declared {
+    pub(crate) route: Route,
+    pub(crate) action: Option<Action>,
+    pub(crate) middleware: Vec<Middleware>,
+    pub(crate) precedence: Option<Precedence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Precedence {
+    pub(crate) group: (usize, usize),
+    pub(crate) position: usize,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -161,6 +174,10 @@ fn middleware(listed: &str) -> Option<Middleware> {
 }
 
 impl Routes {
+    pub(crate) const fn declared(declared: Vec<Declared>) -> Self {
+        return Self(declared);
+    }
+
     pub fn parse(json: &[u8]) -> Result<Self, RoutesError> {
         let listed: Vec<Listed> = serde_json::from_slice(json).map_err(RoutesError::Json)?;
         let declared = listed
@@ -179,6 +196,7 @@ impl Routes {
                         .iter()
                         .filter_map(|listed| return middleware(listed))
                         .collect(),
+                    precedence: None,
                 };
             })
             .collect();
@@ -217,6 +235,8 @@ pub(crate) fn middleware_lifecycle(
 pub struct RouteTable {
     by_method: BTreeMap<(String, String), Vec<RouteEntry>>,
     broken: Vec<BrokenRoute>,
+    declared: Vec<Declared>,
+    names: BTreeMap<String, Vec<usize>>,
 }
 
 struct Builder<'a> {
@@ -270,7 +290,7 @@ impl Builder<'_> {
         self.enter_if_declared(&action.class, CONSTRUCT, route, &Runs::Controller);
     }
 
-    fn middleware(&mut self, route: &Route, middleware: &Middleware) -> Result<(), RoutesError> {
+    fn known(&self, route: &Route, middleware: &Middleware) -> Result<(), RoutesError> {
         let class = middleware.class.as_str();
         let known = self.indexed(class)
             || self.project.places_in_sources(class)
@@ -281,6 +301,11 @@ impl Builder<'_> {
                 middleware: class.to_owned(),
             });
         }
+        return Ok(());
+    }
+
+    fn middleware(&mut self, route: &Route, middleware: &Middleware) {
+        let class = middleware.class.as_str();
         let runs = Runs::Middleware {
             parameters: middleware.parameters.clone(),
         };
@@ -294,12 +319,59 @@ impl Builder<'_> {
         for (declaring, method) in lifecycle {
             self.enter(&declaring, method, route, &runs);
         }
-        return Ok(());
+    }
+}
+
+impl Builder<'_> {
+    fn bound_model(&self, action: Option<&Action>, model: &str) -> Option<String> {
+        let model = model.trim();
+        if model.contains(CLASS_SEPARATOR) {
+            return Some(model.trim_start_matches(CLASS_SEPARATOR).to_owned());
+        }
+        let action = action?;
+        return bound_parameter(&self.index.metadata, &action.class, &action.method, model);
+    }
+
+    fn abilities(&mut self, route: &Route, action: Option<&Action>, middleware: &Middleware) {
+        if !middleware.class.eq_ignore_ascii_case(AUTHORIZE) {
+            return;
+        }
+        let Some((ability, models)) = middleware.parameters.split_first() else {
+            return;
+        };
+        let subject = models
+            .first()
+            .and_then(|model| return self.bound_model(action, model));
+        let runs = Runs::Ability {
+            ability: ability.clone(),
+        };
+        let reached = self.index.hooks.gate().checked(
+            Hierarchy(&self.index.metadata),
+            ability,
+            subject.as_deref(),
+        );
+        for (class, method) in reached {
+            self.enter_if_declared(&class, &method, route, &runs);
+        }
     }
 }
 
 impl RouteTable {
     pub fn new(routes: &Routes, project: &Project, index: &Index) -> Result<Self, RoutesError> {
+        let checker = Builder {
+            project,
+            index,
+            table: Self::default(),
+        };
+        for declared in &routes.0 {
+            for middleware in &declared.middleware {
+                checker.known(&declared.route, middleware)?;
+            }
+        }
+        return Ok(Self::build(routes, project, index));
+    }
+
+    pub(crate) fn build(routes: &Routes, project: &Project, index: &Index) -> Self {
         let mut builder = Builder {
             project,
             index,
@@ -310,7 +382,8 @@ impl RouteTable {
                 builder.action(&declared.route, action);
             }
             for middleware in &declared.middleware {
-                builder.middleware(&declared.route, middleware)?;
+                builder.middleware(&declared.route, middleware);
+                builder.abilities(&declared.route, declared.action.as_ref(), middleware);
             }
         }
         let mut table = builder.table;
@@ -320,7 +393,27 @@ impl RouteTable {
         }
         table.broken.sort();
         table.broken.dedup();
-        return Ok(table);
+        for (position, declared) in routes.0.iter().enumerate() {
+            if let Some(name) = &declared.route.name {
+                table.names.entry(name.clone()).or_default().push(position);
+            }
+        }
+        table.declared.clone_from(&routes.0);
+        return table;
+    }
+
+    pub(crate) fn declared(&self) -> &[Declared] {
+        return &self.declared;
+    }
+
+    pub(crate) fn named(&self, name: &str) -> impl Iterator<Item = &Declared> {
+        let declared = self.declared();
+        return self
+            .names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(move |position| return declared.get(*position));
     }
 
     #[must_use]
