@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
-    Access, ArgumentList, ArrowFunction, Call, Class, ClassLikeMemberSelector, Closure, Enum,
-    Expression, Function, FunctionLikeParameterList, Method, MethodBody, MethodCall,
-    NullSafeMethodCall, PartialApplication, Program, Statement, StaticMethodCall, Trait, Variable,
+    Access, ArgumentList, ArrayElement, ArrowFunction, BinaryOperator, Call, Class,
+    ClassLikeMemberSelector, Closure, Enum, Expression, Function, FunctionLikeParameterList,
+    Method, MethodBody, MethodCall, NullSafeMethodCall, PartialApplication, Program, Statement,
+    StaticMethodCall, Trait, Variable,
 };
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,9 @@ const MACRO: &[u8] = b"macro";
 const MIXIN: &[u8] = b"mixin";
 const BOOTING: [&[u8]; 2] = [b"booting", b"booted"];
 const PROVIDES: &[u8] = b"provides";
-const DEFAULT_DRIVER: &[u8] = b"getDefaultDriver";
+const WHEN: &[u8] = b"when";
+const DEFAULTS: [&[u8]; 2] = [b"getDefaultDriver", b"getDefaultInstance"];
+const INSTANCE_CONFIG: &[u8] = b"getInstanceConfig";
 const CONFIG_FUNCTION: &[u8] = b"config";
 const CONFIG_PROPERTY: &[u8] = b"config";
 const GET: &[u8] = b"get";
@@ -176,14 +179,18 @@ pub(crate) enum DefaultDriver {
 pub(crate) struct Collected {
     registrations: BTreeSet<Registration>,
     provides: BTreeMap<String, Vec<String>>,
+    when: BTreeMap<String, Vec<String>>,
     defaults: BTreeMap<String, DefaultDriver>,
+    instances: BTreeMap<String, String>,
 }
 
 impl Collected {
     pub(crate) fn extend(&mut self, other: Self) {
         self.registrations.extend(other.registrations);
         self.provides.extend(other.provides);
+        self.when.extend(other.when);
         self.defaults.extend(other.defaults);
+        self.instances.extend(other.instances);
     }
 
     pub(crate) fn registrations(&self) -> impl Iterator<Item = &Registration> {
@@ -438,7 +445,24 @@ impl Collector<'_, '_> {
             .map_or(Name::Unknown, Name::Config);
     }
 
-    fn config_key(&self, expression: &Expression<'_>) -> Option<String> {
+    fn configuration(expression: &Expression<'_>) -> bool {
+        return match expression.unparenthesized() {
+            Expression::Access(Access::Property(access)) => {
+                is_this(access.object)
+                    && selected(&access.property).is_some_and(|property| {
+                        return property.eq_ignore_ascii_case(CONFIG_PROPERTY);
+                    })
+            }
+            Expression::ArrayAccess(access) => string_literal(access.index)
+                .is_some_and(|key| return key.as_bytes().eq_ignore_ascii_case(CONFIG_FUNCTION)),
+            _ => false,
+        };
+    }
+
+    fn config_argument<'a, 'arena>(
+        &self,
+        expression: &'a Expression<'arena>,
+    ) -> Option<&'a Expression<'arena>> {
         return match expression.unparenthesized() {
             Expression::Call(Call::Function(call)) => {
                 let Expression::Identifier(function) = call.function else {
@@ -451,24 +475,35 @@ impl Collector<'_, '_> {
                 {
                     return None;
                 }
-                nth(&call.argument_list, 0).and_then(string_literal)
+                nth(&call.argument_list, 0)
             }
             Expression::Call(Call::Method(call)) => {
-                let configured = matches!(call.object.unparenthesized(), Expression::Access(Access::Property(access)) if is_this(access.object) && selected(&access.property).is_some_and(|property| return property.eq_ignore_ascii_case(CONFIG_PROPERTY)));
                 let getting = selected(&call.method)
                     .is_some_and(|method| return method.eq_ignore_ascii_case(GET));
-                (configured && getting)
-                    .then(|| return nth(&call.argument_list, 0).and_then(string_literal))
+                (getting && Self::configuration(call.object))
+                    .then(|| return nth(&call.argument_list, 0))
                     .flatten()
             }
             Expression::ArrayAccess(access) => {
-                let configured = matches!(access.array.unparenthesized(), Expression::ArrayAccess(inner) if string_literal(inner.index).is_some_and(|key| return key.as_bytes().eq_ignore_ascii_case(CONFIG_FUNCTION)));
-                configured
-                    .then(|| return string_literal(access.index))
-                    .flatten()
+                Self::configuration(access.array).then_some(access.index)
             }
             _ => None,
         };
+    }
+
+    fn config_key(&self, expression: &Expression<'_>) -> Option<String> {
+        return self.config_argument(expression).and_then(string_literal);
+    }
+
+    fn config_prefix(&self, expression: &Expression<'_>) -> Option<String> {
+        let Expression::Binary(binary) = self.config_argument(expression)?.unparenthesized() else {
+            return None;
+        };
+        if !matches!(binary.operator, BinaryOperator::StringConcat(_)) {
+            return None;
+        }
+        return string_literal(binary.lhs)
+            .and_then(|prefix| return prefix.strip_suffix('.').map(str::to_owned));
     }
 
     fn runs(&self, expression: Option<&Expression<'_>>, collecting: &Collecting) -> Runs {
@@ -651,6 +686,20 @@ impl Collector<'_, '_> {
             .insert(Registration { owner, registers });
     }
 
+    fn listed(&self, value: &Expression<'_>) -> Option<Vec<String>> {
+        return super::providers::elements(value)?
+            .iter()
+            .map(|element| {
+                return match element {
+                    ArrayElement::Value(value) => class_or_string(self.names, value.value),
+                    ArrayElement::KeyValue(_)
+                    | ArrayElement::Variadic(_)
+                    | ArrayElement::Missing(_) => None,
+                };
+            })
+            .collect();
+    }
+
     fn declared(&self, method: &Method<'_>, collecting: &mut Collecting) {
         let Some(class) = Self::current(collecting).map(|class| return class.name.clone()) else {
             return;
@@ -659,24 +708,21 @@ impl Collector<'_, '_> {
             return;
         };
         if method.name.value.eq_ignore_ascii_case(PROVIDES) {
-            let Some(elements) = super::providers::elements(value) else {
-                return;
-            };
-            let services: Option<Vec<String>> = elements
-                .iter()
-                .map(|element| {
-                    return match element {
-                        mago_syntax::cst::ArrayElement::Value(value) => {
-                            class_or_string(self.names, value.value)
-                        }
-                        _ => None,
-                    };
-                })
-                .collect();
-            if let Some(services) = services {
+            if let Some(services) = self.listed(value) {
                 collecting.collected.provides.insert(class, services);
             }
-        } else if method.name.value.eq_ignore_ascii_case(DEFAULT_DRIVER) {
+        } else if method.name.value.eq_ignore_ascii_case(WHEN) {
+            if let Some(events) = self.listed(value) {
+                collecting.collected.when.insert(class, events);
+            }
+        } else if method.name.value.eq_ignore_ascii_case(INSTANCE_CONFIG) {
+            if let Some(prefix) = self.config_prefix(value) {
+                collecting.collected.instances.insert(class, prefix);
+            }
+        } else if DEFAULTS
+            .iter()
+            .any(|default| return method.name.value.eq_ignore_ascii_case(default))
+        {
             let default = string_literal(value)
                 .map(DefaultDriver::Literal)
                 .or_else(|| return self.config_key(value).map(DefaultDriver::Config));

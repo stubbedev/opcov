@@ -125,8 +125,11 @@ impl Registered {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Load {
     Eager,
-    Deferred(Vec<String>),
-    DeferredUnread,
+    Deferred {
+        services: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        events: Vec<String>,
+    },
 }
 
 impl Load {
@@ -166,8 +169,10 @@ fn registered(reached: &[Reached]) -> Vec<EntryPoint> {
                     },
                     load: match loading {
                         Loading::Eager => Load::Eager,
-                        Loading::Deferred(Some(services)) => Load::Deferred(services.clone()),
-                        Loading::Deferred(None) => Load::DeferredUnread,
+                        Loading::Deferred { services, events } => Load::Deferred {
+                            services: services.clone(),
+                            events: events.clone(),
+                        },
                     },
                 }),
                 Reach::Macro { stores, name } => Some(EntryPoint::Macro {

@@ -34,6 +34,14 @@ class FilesystemManager
     }
 
     /**
+     * @return \Illuminate\Filesystem\Filesystem
+     */
+    public function cloud()
+    {
+        return $this->disk();
+    }
+
+    /**
      * @param  string  $driver
      * @param  \Closure  $callback
      * @return $this

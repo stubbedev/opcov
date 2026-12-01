@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::events::heard;
 use super::{Feature, Framework, Member, same};
-use crate::facts::short_name;
+use crate::facts::{NEW, short_name};
 use crate::hierarchy::Hierarchy;
 use crate::laravel::{
     Chosen, ExceptionHandling as Handling, Family, Loading, Reach, Reached, Selection, Stores,
@@ -11,9 +11,10 @@ use crate::laravel::{
 use crate::sites::Arity;
 use crate::target::Resolution;
 use crate::triggers::{
-    At, Cause, Event, Items, Moment, Occasion, Occurrence, Passes, Passing, Trigger, Whose,
+    At, Cause, Channel, Creation, Event, Items, Moment, Occasion, Occurrence, Passes, Passing,
+    Trigger, Whose, any_is,
 };
-use crate::types::Classes;
+use crate::types::{Classes, literal_strings};
 
 const MIXIN: &str = "mixin";
 const MAGIC: [&str; 2] = ["__call", "__callStatic"];
@@ -68,6 +69,7 @@ fn known(classes: &Classes, reaches: impl Fn(&str) -> bool) -> bool {
 
 fn chosen(selection: &Selection, wanted: &[String]) -> Option<Resolution> {
     return match &selection.chosen {
+        Chosen::Every(resolution) => Some(*resolution),
         Chosen::Any => Some(Resolution::ByName),
         Chosen::Named(instances) => instances
             .iter()
@@ -79,7 +81,7 @@ fn chosen(selection: &Selection, wanted: &[String]) -> Option<Resolution> {
 
 fn anything(selection: &Selection) -> Option<Resolution> {
     let named = match &selection.chosen {
-        Chosen::Any => true,
+        Chosen::Every(_) | Chosen::Any => true,
         Chosen::Named(named) => !named.is_empty(),
     };
     return (named || selection.default.is_some()).then_some(Resolution::ByName);
@@ -118,6 +120,57 @@ impl Registered {
             (None, Arity::AtLeast) => anything(selection),
             (Some(first), _) if first.strings.is_empty() => anything(selection),
             (Some(first), _) => chosen(selection, &first.strings),
+        };
+    }
+
+    fn connected(
+        selection: &Selection,
+        hierarchy: Hierarchy<'_>,
+        created: &[String],
+    ) -> Option<Resolution> {
+        let jobs = selection.family.jobs?;
+        let codebase = hierarchy.codebase();
+        return created
+            .iter()
+            .filter(|class| {
+                return hierarchy.exists(class)
+                    && codebase.class_implements(class.as_bytes(), jobs.queued.as_bytes());
+            })
+            .filter_map(|class| {
+                let connection: Vec<String> = codebase
+                    .get_declaring_property(class.as_bytes(), jobs.property.as_bytes())
+                    .and_then(|property| return property.default_type_metadata.as_ref())
+                    .map_or_else(Vec::new, |default| {
+                        return literal_strings(&default.type_union);
+                    });
+                return if connection.is_empty() {
+                    selection.default
+                } else {
+                    chosen(selection, &connection)
+                };
+            })
+            .min();
+    }
+
+    fn rerouted(
+        selection: &Selection,
+        hierarchy: Hierarchy<'_>,
+        passes: &Passes<'_>,
+    ) -> Option<Resolution> {
+        let jobs = selection.family.jobs?;
+        if !jobs
+            .choosers
+            .iter()
+            .any(|chooser| return same(chooser, passes.member))
+        {
+            return None;
+        }
+        jobs.chained
+            .iter()
+            .find_map(|chained| return any_is(hierarchy, passes.receivers, chained))?;
+        return match passes.arguments.first() {
+            Some(first) if !first.strings.is_empty() => chosen(selection, &first.strings),
+            Some(_) | None => anything(selection),
         };
     }
 
@@ -165,6 +218,33 @@ impl Registered {
             }
             (Self::Selected { selection, aliases }, Occurrence::Passed(passes)) => {
                 Self::passed(selection, aliases, hierarchy, passes)
+                    .or_else(|| return Self::rerouted(selection, hierarchy, passes))
+            }
+            (Self::Selected { selection, .. }, Occurrence::Created(created)) => {
+                Self::connected(selection, hierarchy, created)
+            }
+            (
+                Self::Selected { selection, aliases },
+                Occurrence::Called {
+                    member, receivers, ..
+                },
+            ) if selection
+                .fixed
+                .iter()
+                .any(|(fixed, _)| return same(fixed, member)) =>
+            {
+                known(receivers, |class| {
+                    return Self::manages(hierarchy, selection, aliases, class);
+                })
+                .then(|| {
+                    return selection
+                        .fixed
+                        .iter()
+                        .filter(|(fixed, _)| return same(fixed, member))
+                        .map(|(_, resolution)| return *resolution)
+                        .min();
+                })
+                .flatten()
             }
             (
                 Self::Selected { selection, aliases },
@@ -214,19 +294,35 @@ impl Framework<'_> {
         let hierarchy = self.hierarchy;
         return match &reached.reach {
             Reach::Provider {
-                loading: Loading::Deferred(Some(services)),
+                loading: Loading::Deferred { services, events },
                 ..
-            } => vec![trigger(
-                services
-                    .iter()
-                    .map(|service| {
-                        return Occasion::Meets {
-                            moment: Moment::Resolved,
-                            whose: Whose::Kind(service.clone()),
-                        };
-                    })
-                    .collect(),
-            )],
+            } => {
+                let resolved = services.iter().flatten().map(|service| {
+                    return Occasion::Meets {
+                        moment: Moment::Resolved,
+                        whose: Whose::Kind(service.clone()),
+                    };
+                });
+                let fired = events.iter().flat_map(|event| {
+                    let named = if hierarchy.exists(event) {
+                        Event::Class(event.clone())
+                    } else {
+                        Event::Named(event.clone())
+                    };
+                    let created = matches!(named, Event::Class(_))
+                        .then(|| return Occasion::Creation(Creation::Heard(named.clone())));
+                    return created.into_iter().chain(std::iter::once(Occasion::Naming {
+                        channel: Channel::Event,
+                        event: named,
+                    }));
+                });
+                let occasions: Vec<Occasion> = resolved.chain(fired).collect();
+                if occasions.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![trigger(occasions)]
+                }
+            }
             Reach::Provider { .. } => Vec::new(),
             Reach::Macro { stores, name } => {
                 vec![trigger(vec![Occasion::Registered(Registered::Macro {
@@ -310,6 +406,7 @@ impl Framework<'_> {
                 .family
                 .needles()
                 .chain(MAGIC)
+                .chain(selection.family.jobs.map(|_| return NEW))
                 .map(str::to_owned)
                 .chain(
                     selection

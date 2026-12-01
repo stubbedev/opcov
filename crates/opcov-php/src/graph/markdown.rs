@@ -113,11 +113,21 @@ fn provider_entry(provider: &str, phase: Booting, registered: Registered, load: 
     };
     let when = match load {
         Load::Eager => "every request and command".to_owned(),
-        Load::Deferred(services) => format!(
-            "when {} is resolved",
-            services.iter().map(code).collect::<Vec<_>>().join(", ")
-        ),
-        Load::DeferredUnread => "when a service it defers is resolved".to_owned(),
+        Load::Deferred { services, events } => {
+            let resolved = services.as_ref().map_or_else(
+                || return "a service it defers".to_owned(),
+                |services| return services.iter().map(code).collect::<Vec<_>>().join(", "),
+            );
+            let fired = if events.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " or {} fires",
+                    events.iter().map(code).collect::<Vec<_>>().join(", ")
+                )
+            };
+            format!("when {resolved} is resolved{fired}")
+        }
     };
     let condition = match registered {
         Registered::Always => "",

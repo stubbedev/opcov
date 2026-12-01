@@ -74,4 +74,21 @@ class Calls
         \Illuminate\Support\Facades\Cache::get('key');
         \Illuminate\Support\Facades\Cache::store('file');
     }
+
+    public function connections(\App\Support\ChannelPool $pool): void
+    {
+        \Illuminate\Support\Facades\DB::connection('warehouse');
+        \Illuminate\Support\Facades\DB::connection('analytics');
+        \Illuminate\Support\Facades\DB::connection('mysql');
+        \Illuminate\Support\Facades\DB::table('users');
+        \Illuminate\Support\Facades\Redis::connection('cache');
+        $pool->instance('primary');
+        $pool->instance('backup');
+        $pool->publish();
+        \Illuminate\Support\Facades\Storage::cloud();
+        \App\Jobs\ShipOrder::dispatch();
+        \App\Jobs\SendInvoice::dispatch();
+        \App\Jobs\SendInvoice::dispatch()->onConnection('fifo');
+        new \App\Events\CachesWarmed();
+    }
 }

@@ -10,13 +10,6 @@ mod registrations {
 
     const CALLS: &str = "app/Uses/Calls.php";
     const BOOT: &str = "App\\Providers\\AppServiceProvider::boot";
-    const REGISTERED_KINDS: [&str; 5] = [
-        "provider",
-        "macro",
-        "driver",
-        "configured",
-        "exception_handler",
-    ];
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registrations");
@@ -78,6 +71,7 @@ mod registrations {
                 typed(60, BOOT),
                 typed(61, BOOT),
                 typed(74, BOOT),
+                typed(88, BOOT),
             ],
             "Str::handleize and Collection::evens run the closures boot() registers; Stringable keeps its own \
              macros and Str::lower is a real method; the backups disk uses the dropbox driver and the local disk \
@@ -86,7 +80,8 @@ mod registrations {
              the ldap user provider while the default web guard uses neither; the Request facade and the request \
              it resolves to share the macro and path() is a real method; a model forwards to its Eloquent builder \
              and that builder mixes in the query builder; every Carbon class shares Carbon's global macros; \
-             Cache::get uses the default store, whose driver is mongo, and the file store does not"
+             Cache::get uses the default store, whose driver is mongo, and the file store does not; \
+             Storage::cloud() uses filesystems.cloud, the backups disk"
         );
     }
 
@@ -98,6 +93,52 @@ mod registrations {
             [typed(66, boot), typed(68, boot)],
             "driver('pdf') names it; render() is forwarded to the default driver, which getDefaultDriver() \
              reads from reports.driver; csv is another driver and getDefaultDriver() is a real method"
+        );
+    }
+
+    #[test]
+    fn a_database_extension_is_keyed_by_connection_name_or_driver() {
+        let warehouse = "App\\Providers\\WarehouseProvider::boot";
+        let analytics = "App\\Providers\\AnalyticsProvider::boot";
+        assert_eq!(
+            uses(&[warehouse, analytics]),
+            [typed(80, warehouse), typed(81, analytics)],
+            "DatabaseManager::makeConnection tries the extension under the connection's name, then under its \
+             driver; the default mysql connection, which DB::table uses, matches neither"
+        );
+    }
+
+    #[test]
+    fn a_redis_client_extension_serves_every_connection_of_the_configured_client() {
+        let boot = "App\\Providers\\RedisProvider::boot";
+        assert_eq!(
+            uses(&[boot]),
+            [by_name(84, boot)],
+            "RedisManager's connector is picked by database.redis.client, which REDIS_CLIENT overrides; the \
+             Redis facade's 'redis' key is bound, so it resolves to the binding and not to PHP's \\Redis class, \
+             since container keys are case-sensitive"
+        );
+    }
+
+    #[test]
+    fn a_multiple_instance_manager_reads_its_instances_from_its_own_config() {
+        let boot = "App\\Providers\\PoolProvider::boot";
+        assert_eq!(
+            uses(&[boot]),
+            [typed(85, boot), typed(87, boot)],
+            "getInstanceConfig() reads pools.instances.<name> and getDefaultInstance() pools.default; primary \
+             uses the sqs driver, backup does not, and publish() is forwarded to the default instance"
+        );
+    }
+
+    #[test]
+    fn a_queued_job_reaches_the_connector_of_its_connection() {
+        let boot = "App\\Providers\\QueueProvider::boot";
+        assert_eq!(
+            uses(&[boot]),
+            [typed(89, boot), typed(91, boot)],
+            "ShipOrder's $connection is fifo, whose driver is sqs-fifo; SendInvoice goes to the default redis \
+             connection unless onConnection('fifo') reroutes it"
         );
     }
 
@@ -156,8 +197,12 @@ mod registrations {
     fn resolving_a_deferred_service_loads_its_provider() {
         assert_eq!(
             uses(&["App\\Providers\\LazyProvider::register"]),
-            [typed(40, "App\\Providers\\LazyProvider::register")],
-            "LazyProvider is deferrable and provides Lazy, so resolving Lazy registers it"
+            [
+                typed(40, "App\\Providers\\LazyProvider::register"),
+                typed(92, "App\\Providers\\LazyProvider::register"),
+            ],
+            "LazyProvider is deferrable and provides Lazy, so resolving Lazy registers it, and its when() \
+             lists CachesWarmed, so that event loads it too"
         );
     }
 
@@ -198,15 +243,6 @@ mod registrations {
         };
     }
 
-    fn registered(entry: &serde_json::Value) -> bool {
-        let kind = entry["kind"].as_str().unwrap();
-        return REGISTERED_KINDS.contains(&kind)
-            || kind == "listener"
-                && entry["events"]
-                    .as_array()
-                    .is_some_and(|events| return !events.is_empty());
-    }
-
     #[test]
     fn each_registration_is_an_entry_point() {
         let changed = [
@@ -233,21 +269,8 @@ mod registrations {
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|node| {
-                let owned: Vec<&serde_json::Value> = node["entries"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|entry| return registered(entry))
-                    .collect();
-                return (!owned.is_empty()).then(|| {
-                    return format!(
-                        "{} {}",
-                        node["id"].as_str().unwrap(),
-                        serde_json::to_string(&owned).unwrap()
-                    );
-                });
-            })
+            .filter(|node| return !node["entries"].as_array().unwrap().is_empty())
+            .map(|node| return format!("{} {}", node["id"].as_str().unwrap(), node["entries"]))
             .collect();
         assert_eq!(
             entries,
@@ -258,14 +281,16 @@ mod registrations {
                 r#"method App\Providers\AppServiceProvider::boot [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"},{"kind":"macro","classes":["Carbon\\Traits\\Macro"],"name":"quarterName"},{"kind":"macro","classes":["Illuminate\\Database\\Eloquent\\Builder"],"name":"whereActive"},{"kind":"macro","classes":["Illuminate\\Database\\Query\\Builder"],"name":"explainPlan"},{"kind":"macro","classes":["Illuminate\\Http\\Request"],"name":"tenant"},{"kind":"macro","classes":["Illuminate\\Support\\Collection"],"name":"evens"},{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"handleize"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"ldap"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"token"},{"kind":"driver","manager":"Illuminate\\Cache\\CacheManager","driver":"mongo"},{"kind":"driver","manager":"Illuminate\\Filesystem\\FilesystemManager","driver":"dropbox"},{"kind":"driver","manager":"Illuminate\\Log\\LogManager","driver":"graylog"}]"#,
                 r#"method App\Providers\AppServiceProvider::register [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"register"}]"#,
                 r#"method App\Providers\AppServiceProvider::warm [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"}]"#,
-                r#"method App\Providers\LazyProvider::register [{"kind":"provider","provider":"App\\Providers\\LazyProvider","phase":"register","load":{"deferred":["App\\Services\\Lazy"]}}]"#,
+                r#"method App\Providers\LazyProvider::register [{"kind":"provider","provider":"App\\Providers\\LazyProvider","phase":"register","load":{"deferred":{"services":["App\\Services\\Lazy"],"events":["App\\Events\\CachesWarmed"]}}}]"#,
                 r#"method App\Support\StrMixin::slugish [{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"slugish"}]"#,
                 r#"script bootstrap/app.php [{"kind":"exception_handler","handles":"rendered","exceptions":["App\\Exceptions\\QuotaExceeded"]}]"#,
             ],
             "registered providers' register and boot run on every request, a deferred one when its service \
              resolves, a method boot() hands to booted() runs with it, and UnlistedProvider is never registered; boot's closures are macros and drivers; the \
              tap class, the Octane listener, the legacy handler's reportable callback and bootstrap/app.php's \
-             render callback are entered by the framework"
+             render callback are entered by the framework; \
+             none of them is a listener of any event or a model hook, because the framework's \
+             EventServiceProvider::listens() returns its empty $listen"
         );
     }
 }

@@ -6,7 +6,7 @@ use mago_codex::visibility::Visibility;
 use mago_word::ascii_lowercase_word;
 
 use super::configuration::{Base, Configuration, entries, field};
-use super::families::{AUTH, Family, Instances, LOG};
+use super::families::{AUTH, Family, Instances, Keyed, LOG};
 use super::{
     Collected, DefaultDriver, Extension, Handled, Handling, Name, Owner, Receiver, Registers, Runs,
     Through,
@@ -18,7 +18,7 @@ use crate::laravel::Forwards;
 use crate::laravel::bindings::{Condition, Table};
 use crate::laravel::container::FACADE;
 use crate::laravel::providers::RegisteredProviders;
-use crate::laravel::values::{Key, Possible, Value};
+use crate::laravel::values::{Key, Possible, Value, of_type};
 use crate::target::Resolution;
 use crate::types::{Classes, Reading, classes_of};
 
@@ -29,6 +29,9 @@ const EXCEPTIONS: &str = "Illuminate\\Foundation\\Configuration\\Exceptions";
 const HANDLER: &str = "Illuminate\\Foundation\\Exceptions\\Handler";
 const DEFERRABLE: &[u8] = b"Illuminate\\Contracts\\Support\\DeferrableProvider";
 const PROVIDES: &str = "provides";
+const WHEN: &str = "when";
+const DRIVER_KEY: &[u8] = b"$driverKey";
+const DRIVER: &str = "driver";
 const HANDLE: &str = "handle";
 const INVOKE: &str = "__invoke";
 const CUSTOM_DRIVER: &str = "custom";
@@ -62,7 +65,10 @@ pub(crate) enum Certainty {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Loading {
     Eager,
-    Deferred(Option<Vec<String>>),
+    Deferred {
+        services: Option<Vec<String>>,
+        events: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,6 +80,7 @@ pub(crate) enum Stores {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Chosen {
     Named(Vec<(String, Resolution)>),
+    Every(Resolution),
     Any,
 }
 
@@ -83,6 +90,7 @@ pub(crate) struct Selection {
     pub(crate) managers: Vec<String>,
     pub(crate) chosen: Chosen,
     pub(crate) default: Option<Resolution>,
+    pub(crate) fixed: Vec<(&'static str, Resolution)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,8 +265,7 @@ struct Resolving<'r> {
     forwards: &'r Forwards,
     containers: &'r Containers,
     configuration: Configuration,
-    defaults: BTreeMap<String, DefaultDriver>,
-    provides: BTreeMap<String, Vec<String>>,
+    collected: Collected,
     members: BTreeMap<(String, String), Vec<Reached>>,
     scripts: BTreeMap<String, Vec<Reached>>,
     untyped: Vec<Untyped>,
@@ -399,52 +406,135 @@ impl Resolving<'_> {
         return exact.or_else(|| return unknown.then_some(Resolution::ByName));
     }
 
-    fn default(&self, family: &Family, manager: &str, chosen: &Chosen) -> Option<Resolution> {
-        let configured = match family.instances {
-            Instances::Configured { default, .. } => Some(self.configuration.get(default)),
-            Instances::Drivers { default } => {
-                let collected = self
-                    .defaults
-                    .iter()
-                    .find(|(class, _)| return self.hierarchy.is(manager, class))
-                    .map(|(_, default)| return default);
-                match (collected, default) {
-                    (Some(DefaultDriver::Literal(literal)), _) => Some(Possible::text(literal)),
-                    (Some(DefaultDriver::Config(key)), _) => Some(self.configuration.get(key)),
-                    (None, Some(key)) => Some(self.configuration.get(key)),
-                    (None, None) => None,
-                }
-            }
-        };
-        let Some(configured) = configured else {
-            return Some(Resolution::ByName);
-        };
-        return match chosen {
-            Chosen::Any => Some(Resolution::ByName),
-            Chosen::Named(named) => Self::matching(&configured, named),
+    fn declared_default(&self, manager: &str, fallback: Option<&str>) -> Option<Possible> {
+        let collected = self
+            .collected
+            .defaults
+            .iter()
+            .find(|(class, _)| return self.hierarchy.is(manager, class))
+            .map(|(_, default)| return default);
+        return match (collected, fallback) {
+            (Some(DefaultDriver::Literal(literal)), _) => Some(Possible::text(literal)),
+            (Some(DefaultDriver::Config(key)), _) => Some(self.configuration.get(key)),
+            (None, Some(key)) => Some(self.configuration.get(key)),
+            (None, None) => None,
         };
     }
 
-    fn instances(&self, family: &Family, names: Option<&[(String, Resolution)]>) -> Chosen {
+    fn default(&self, family: &Family, manager: &str, chosen: &Chosen) -> Option<Resolution> {
+        let configured = match family.instances {
+            Instances::Configured { default, .. } => Some(self.configuration.get(default)),
+            Instances::Drivers { default } => self.declared_default(manager, default),
+            Instances::Declared => self.declared_default(manager, None),
+            Instances::Client { .. } => None,
+        };
+        return match chosen {
+            Chosen::Every(resolution) => Some(*resolution),
+            Chosen::Any => Some(Resolution::ByName),
+            Chosen::Named(named) => configured.map_or(Some(Resolution::ByName), |configured| {
+                return Self::matching(&configured, named);
+            }),
+        };
+    }
+
+    fn fixed(&self, family: &Family, chosen: &Chosen) -> Vec<(&'static str, Resolution)> {
+        return family
+            .fixed
+            .iter()
+            .filter_map(|fixed| {
+                let mut configured = self.configuration.get(fixed.key);
+                if configured.contains(&Value::Null) {
+                    configured.join(Possible::text(fixed.fallback));
+                }
+                let resolution = match chosen {
+                    Chosen::Every(resolution) => Some(*resolution),
+                    Chosen::Any => Some(Resolution::ByName),
+                    Chosen::Named(named) => Self::matching(&configured, named),
+                }?;
+                return Some((fixed.member, resolution));
+            })
+            .collect();
+    }
+
+    fn configured(
+        &self,
+        collection: &str,
+        driver: &str,
+        keyed: Keyed,
+        names: &[(String, Resolution)],
+    ) -> Chosen {
+        return Chosen::Named(
+            entries(&self.configuration.get(collection))
+                .into_iter()
+                .filter_map(|(instance, value)| {
+                    let Key::Text(instance) = instance else {
+                        return None;
+                    };
+                    let by_name = names
+                        .iter()
+                        .filter(|(name, _)| return *name == instance)
+                        .map(|(_, resolution)| return *resolution)
+                        .min();
+                    let resolution = match (keyed, by_name) {
+                        (Keyed::NameOrDriver, Some(resolution)) => Some(resolution),
+                        (Keyed::Driver | Keyed::NameOrDriver, _) => {
+                            Self::matching(&field(&value, driver), names)
+                        }
+                    }?;
+                    return Some((instance, resolution));
+                })
+                .collect(),
+        );
+    }
+
+    fn driver_key(&self, manager: &str) -> String {
+        return self
+            .codebase()
+            .get_declaring_property(manager.as_bytes(), DRIVER_KEY)
+            .and_then(|property| return property.default_type_metadata.as_ref())
+            .and_then(|default| {
+                return texts(&of_type(&default.type_union)).0.into_iter().next();
+            })
+            .unwrap_or_else(|| return DRIVER.to_owned());
+    }
+
+    fn instances(
+        &self,
+        family: &Family,
+        manager: &str,
+        names: Option<&[(String, Resolution)]>,
+    ) -> Chosen {
         let Some(names) = names else {
             return Chosen::Any;
         };
         return match family.instances {
             Instances::Drivers { .. } => Chosen::Named(names.to_vec()),
             Instances::Configured {
-                collection, driver, ..
-            } => Chosen::Named(
-                entries(&self.configuration.get(collection))
-                    .into_iter()
-                    .filter_map(|(instance, value)| {
-                        let Key::Text(instance) = instance else {
-                            return None;
-                        };
-                        return Self::matching(&field(&value, driver), names)
-                            .map(|resolution| return (instance, resolution));
-                    })
-                    .collect(),
-            ),
+                collection,
+                driver,
+                keyed,
+                ..
+            } => self.configured(collection, driver, keyed, names),
+            Instances::Client { key, fallback } => {
+                let mut client = self.configuration.get(key);
+                if client.contains(&Value::Null) {
+                    client.join(Possible::text(fallback));
+                }
+                Self::matching(&client, names).map_or(Chosen::Named(Vec::new()), Chosen::Every)
+            }
+            Instances::Declared => self
+                .collected
+                .instances
+                .iter()
+                .find(|(class, _)| return self.hierarchy.is(manager, class))
+                .map_or(Chosen::Any, |(_, prefix)| {
+                    return self.configured(
+                        prefix,
+                        &self.driver_key(manager),
+                        Keyed::Driver,
+                        names,
+                    );
+                }),
         };
     }
 
@@ -508,10 +598,11 @@ impl Resolving<'_> {
                 }
                 Extension::UserProvider | Extension::RequestGuard if family != &AUTH => continue,
                 Extension::Driver | Extension::RequestGuard | Extension::UserProvider => {
-                    self.instances(family, names.as_deref())
+                    self.instances(family, &manager, names.as_deref())
                 }
             };
             let default = self.default(family, &manager, &chosen);
+            let fixed = self.fixed(family, &chosen);
             let driver = match name {
                 Name::Literal(literal) => Some(literal.clone()),
                 Name::Config(_) | Name::Unknown => None,
@@ -534,6 +625,7 @@ impl Resolving<'_> {
                             managers: vec![manager.clone()],
                             chosen,
                             default,
+                            fixed,
                         },
                     },
                     resolution,
@@ -790,6 +882,7 @@ impl Resolving<'_> {
                 managers: vec![LOG.manager.to_owned()],
                 default: Self::matching(&fallback, &named),
                 chosen: Chosen::Named(named),
+                fixed: Vec::new(),
             };
             let (drivers, _) = texts(&field(&value, "driver"));
             let mut callbacks: Vec<(String, String)> = Vec::new();
@@ -870,18 +963,22 @@ impl Resolving<'_> {
                 .codebase()
                 .class_implements(class.as_bytes(), DEFERRABLE);
             let loading = if deferred {
-                let (provides_class, _) = self.declaring(&class, PROVIDES);
-                Loading::Deferred(
-                    self.provides
+                let listed = |method: &str, lists: &BTreeMap<String, Vec<String>>| {
+                    let (declaring, _) = self.declaring(&class, method);
+                    return lists
                         .iter()
-                        .find(|(declared, _)| return declared.eq_ignore_ascii_case(&provides_class))
-                        .map(|(_, services)| {
-                            return services
+                        .find(|(declared, _)| return declared.eq_ignore_ascii_case(&declaring))
+                        .map(|(_, listed)| {
+                            return listed
                                 .iter()
-                                .map(|service| return self.original(service))
-                                .collect();
-                        }),
-                )
+                                .map(|name| return self.original(name))
+                                .collect::<Vec<String>>();
+                        });
+                };
+                Loading::Deferred {
+                    services: listed(PROVIDES, &self.collected.provides),
+                    events: listed(WHEN, &self.collected.when).unwrap_or_default(),
+                }
             } else {
                 Loading::Eager
             };
@@ -928,8 +1025,7 @@ impl Registrations {
             forwards: inputs.forwards,
             containers: &inputs.containers,
             configuration,
-            defaults: collected.defaults.clone(),
-            provides: collected.provides.clone(),
+            collected,
             members: BTreeMap::new(),
             scripts: BTreeMap::new(),
             untyped: Vec::new(),

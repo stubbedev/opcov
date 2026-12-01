@@ -388,6 +388,14 @@ impl Table {
         let Some(declared) = class_union(codebase, name) else {
             return resolved;
         };
+        let spelled = codebase
+            .get_class_like(name.as_bytes())
+            .is_some_and(|class| {
+                return class.original_name.as_bytes() == name.trim_start_matches('\\').as_bytes();
+            });
+        if !spelled && resolved.is_some() {
+            return resolved;
+        }
         return Some(
             resolved
                 .filter(|typed| {
