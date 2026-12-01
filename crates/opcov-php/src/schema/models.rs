@@ -55,11 +55,12 @@ fn attribute_value(
     name: &[u8],
 ) -> Option<Literal> {
     let attribute = class_attribute(metadata, model, TABLE_ATTRIBUTE, Lookup::Classes)?;
-    return Some(
-        attribute_argument(attribute, position, Some(name)).map_or(Literal::Null, |argument| {
+    return Some(attribute_argument(attribute, position, Some(name)).map_or(
+        Literal::Null,
+        |argument| {
             return literal(argument.value_type.as_ref());
-        }),
-    );
+        },
+    ));
 }
 
 fn own_table_attribute(metadata: &CodebaseMetadata, model: &str) -> bool {
