@@ -21,9 +21,10 @@ use mago_syntax::cst::{
 };
 use mago_syntax::cst::{BinaryOperator, DirectVariable, If};
 use mago_syntax::walker::Walker;
-use mago_word::ascii_lowercase_word;
+use mago_word::{Word, ascii_lowercase_word};
 
-use super::{Comparison, bare, is_reference, non_empty, variable};
+use super::keys::{Evaluate, Here, Keys, Kind, Value};
+use super::{Comparison, KeyGap, bare, is_reference, non_empty, variable};
 use crate::laravel::{Attribute, model_attribute};
 use crate::syntax::{argument_value, string_literal};
 
@@ -71,6 +72,7 @@ enum Holder {
 struct Fact {
     holder: Holder,
     rows: Option<TUnion>,
+    value: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -513,8 +515,14 @@ enum Goal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Reached {
     NonEmpty,
-    MaybeEmpty(Option<Ungrouped>),
+    MaybeEmpty(Option<Why>),
     Unfollowed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Why {
+    Ungrouped(Ungrouped),
+    Keys(KeyGap),
 }
 
 struct Flow {
@@ -599,6 +607,9 @@ pub(super) struct Prover<'p, 'arena> {
     goal: Goal,
     reached: Cell<Option<bool>>,
     ungrouped: RefCell<Option<Ungrouped>>,
+    keyed: RefCell<Option<KeyGap>>,
+    unread: RefCell<BTreeMap<Vec<u8>, KeyGap>>,
+    keys: Option<(&'p dyn Evaluate, Option<Word>)>,
 }
 
 impl<'p, 'arena> Prover<'p, 'arena> {
@@ -615,6 +626,83 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             goal: Goal::Returns,
             reached: Cell::new(None),
             ungrouped: RefCell::new(None),
+            keyed: RefCell::new(None),
+            unread: RefCell::new(BTreeMap::new()),
+            keys: None,
+        };
+    }
+
+    pub(super) fn with_keys(mut self, keys: &'p dyn Evaluate, class: Option<Word>) -> Self {
+        self.keys = Some((keys, class));
+        return self;
+    }
+
+    pub(super) fn chunk(&self, receiver: &Expression<'arena>, classes: Vec<Word>) -> Option<Value> {
+        let (keys, class) = self.keys?;
+        let bound = |_: &[u8]| return None;
+        let here = Here {
+            names: self.names,
+            artifacts: self.artifacts,
+            class,
+            bound: &bound,
+        };
+        return Some(Value::Rows(std::sync::Arc::new(
+            keys.chunked(&here, receiver, classes),
+        )));
+    }
+
+    fn bound(&self, facts: &Facts, name: &[u8]) -> Option<Value> {
+        return facts
+            .0
+            .get(name)
+            .and_then(|fact| return fact.value.clone())
+            .or_else(|| {
+                return self
+                    .unread
+                    .borrow()
+                    .get(name)
+                    .map(|gap| return Value::Unknown(Some(gap.clone())));
+            });
+    }
+
+    fn evaluated(&self, expression: &Expression<'arena>, facts: &Facts) -> Option<Value> {
+        let (keys, class) = self.keys?;
+        let bound = |name: &[u8]| return self.bound(facts, name);
+        let here = Here {
+            names: self.names,
+            artifacts: self.artifacts,
+            class,
+            bound: &bound,
+        };
+        return Some(keys.evaluated(&here, expression));
+    }
+
+    fn valued(&self, expression: &Expression<'arena>, facts: &Facts) -> Option<Value> {
+        return self
+            .evaluated(expression, facts)
+            .filter(|value| return value.kind().is_some());
+    }
+
+    fn queried(&self, call: &MethodCall<'arena>, facts: &Facts) -> bool {
+        let Some((keys, class)) = self.keys else {
+            return false;
+        };
+        if !member(&call.method).is_some_and(Keys::terminal) {
+            return false;
+        }
+        let bound = |name: &[u8]| return self.bound(facts, name);
+        let here = Here {
+            names: self.names,
+            artifacts: self.artifacts,
+            class,
+            bound: &bound,
+        };
+        return match keys.found(&here, call) {
+            Ok(()) => true,
+            Err(gap) => {
+                self.keyed.borrow_mut().get_or_insert(gap);
+                false
+            }
         };
     }
 
@@ -643,6 +731,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         closure: &Closure<'arena>,
         parameter: &[u8],
         rows: Option<TUnion>,
+        chunk: Option<Value>,
         target: u32,
     ) -> Reached {
         let mut aliased = BTreeSet::new();
@@ -654,13 +743,18 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 closure.body.statements.as_slice(),
                 Flow {
                     reachable: true,
-                    facts: self.seeded(parameter, Holder::Collection, rows),
+                    facts: self.seeded(parameter, Holder::Collection, rows, chunk),
                 },
             )
             .is_ok();
         return match self.reached.get() {
             Some(true) if walked => Reached::NonEmpty,
-            Some(_) => Reached::MaybeEmpty(self.ungrouped.take()),
+            Some(_) => Reached::MaybeEmpty(
+                self.keyed
+                    .take()
+                    .map(Why::Keys)
+                    .or_else(|| return self.ungrouped.take().map(Why::Ungrouped)),
+            ),
             None => Reached::Unfollowed,
         };
     }
@@ -680,6 +774,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             && foreach.span().start.offset == target
         {
             self.ungrouped.take();
+            self.keyed.take();
             self.reached.set(Some(
                 reachable && self.non_empty(foreach.expression, &facts),
             ));
@@ -872,16 +967,33 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         let Expression::Assignment(assignment) = bare(expression) else {
             return self.after(expression, facts);
         };
-        let proven = assignment.operator.is_assign() && self.non_empty(assignment.rhs, &facts);
+        let evaluated = assignment
+            .operator
+            .is_assign()
+            .then(|| return self.evaluated(assignment.rhs, &facts))
+            .flatten();
+        if let Some(name) = variable(assignment.lhs) {
+            let gap = evaluated.clone().and_then(Value::gap);
+            let mut unread = self.unread.borrow_mut();
+            if let Some(gap) = gap {
+                unread.insert(name.to_vec(), gap);
+            } else {
+                unread.remove(name);
+            }
+        }
+        let valued = evaluated.filter(|value| return value.kind().is_some());
+        let proven = assignment.operator.is_assign()
+            && (valued.is_some() || self.non_empty(assignment.rhs, &facts));
         let after = self.after(expression, facts);
-        let (true, Some(name), Some(holder)) = (
-            proven,
-            variable(assignment.lhs),
-            self.holder(assignment.rhs),
-        ) else {
+        let holder = match valued.as_ref().and_then(Value::kind) {
+            Some(Kind::Array) => Some(Holder::Array),
+            Some(Kind::Collection) => Some(Holder::Collection),
+            None => self.holder(assignment.rhs),
+        };
+        let (true, Some(name), Some(holder)) = (proven, variable(assignment.lhs), holder) else {
             return after;
         };
-        return after.with(self.fact(name, holder));
+        return after.with(self.seeded(name, holder, None, valued));
     }
 
     fn holder(&self, expression: &Expression<'arena>) -> Option<Holder> {
@@ -913,7 +1025,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         });
     }
 
-    fn trusted_class(&self, class: &[u8]) -> bool {
+    pub(super) fn trusted_class(&self, class: &[u8]) -> bool {
         return self.metadata.is_instance_of(class, COLLECTION)
             && self.declared_in_trusted(class, &PRIMITIVES);
     }
@@ -946,6 +1058,12 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                         .flatten()
                         .all(|descendant| return each(descendant.as_bytes()));
             });
+        });
+    }
+
+    pub(super) fn keeps_framework(&self, union: &TUnion, method: &[u8]) -> bool {
+        return self.lineage(union, |class| {
+            return self.declared_in_trusted(class, &[method]);
         });
     }
 
@@ -1183,14 +1301,27 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn fact(&self, name: &[u8], holder: Holder) -> Facts {
-        return self.seeded(name, holder, None);
+        return self.seeded(name, holder, None, None);
     }
 
-    fn seeded(&self, name: &[u8], holder: Holder, rows: Option<TUnion>) -> Facts {
+    fn seeded(
+        &self,
+        name: &[u8],
+        holder: Holder,
+        rows: Option<TUnion>,
+        value: Option<Value>,
+    ) -> Facts {
         if self.aliased.contains(name) {
             return Facts::default();
         }
-        return Facts(BTreeMap::from([(name.to_vec(), Fact { holder, rows })]));
+        return Facts(BTreeMap::from([(
+            name.to_vec(),
+            Fact {
+                holder,
+                rows,
+                value,
+            },
+        )]));
     }
 
     fn counted(&self, expression: &Expression<'arena>) -> Option<(&'arena [u8], Holder)> {
@@ -1284,7 +1415,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn non_empty(&self, expression: &Expression<'arena>, facts: &Facts) -> bool {
-        if self.typed_non_empty(expression) {
+        if self.typed_non_empty(expression) || self.valued(expression, facts).is_some() {
             return true;
         }
         return match expression {
@@ -1323,6 +1454,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 })
             }
             Expression::Call(Call::Function(call)) => self.function_result(call, facts),
+            Expression::Call(Call::Method(call)) if self.queried(call, facts) => true,
             Expression::Call(Call::Method(call)) => {
                 self.keeps(call, facts)
                     && self.holder(call.object) == Some(Holder::Collection)

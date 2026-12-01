@@ -1041,7 +1041,7 @@ final class Exporter
 
 const EXPORT: &str = r#""{closure}@app/Exporter.php:12-19":{"span":null,"outcomes":[{"id":"o1","site":@FIRST@,"kind":"LoopBack","line":13,"span":null,"hits":[0]},{"id":"o2","site":@FIRST@,"kind":"LoopExit","line":13,"span":null,"hits":[0]},{"id":"o3","site":@SECOND@,"kind":"LoopBack","line":16,"span":null,"hits":[0]},{"id":"o4","site":@SECOND@,"kind":"LoopExit","line":16,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":@FIRST@,"kind":"Foreach","line":13,"zero":[],"second":[0]},{"id":"l2","site":@SECOND@,"kind":"Foreach","line":16,"zero":[],"second":[0]}]}"#;
 
-const LARAVEL_STUBS: &str = "../opcov-php/tests/fixtures/chunk_callbacks/vendor/laravel";
+const LARAVEL_STUBS: &str = "../opcov-php/tests/fixtures/foreign_keys/vendor/laravel";
 const LARAVEL_MAPPING: &str = "    'Illuminate\\\\Support\\\\' => array($vendorDir . '/laravel/framework/src/Illuminate/Collections'),\n    'Illuminate\\\\Database\\\\' => array($vendorDir . '/laravel/framework/src/Illuminate/Database'),\n";
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -1099,6 +1099,136 @@ fn a_foreach_over_the_chunk_a_query_builder_passes_its_callback_is_listed() {
     for line in [
         "    loop l1 (Foreach, line 13) cannot run zero times: Illuminate\\Database\\Query\\Builder::chunk calls its callback only with a non-empty chunk\n",
         "    loop l2 (Foreach, line 16) never ran zero times; not proven non-empty: Illuminate\\Database\\Query\\Builder::chunk passes $rows a non-empty chunk, but the loop does not iterate a value proven to keep it non-empty\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+}
+
+const KEYED_EXPORTER: &str = "<?php
+
+namespace App;
+
+use App\\Models\\Client;
+use App\\Models\\File;
+use Illuminate\\Support\\Collection;
+
+final class Exporter
+{
+    public function owners(): void
+    {
+        File::query()->chunk(100, function (Collection $files): void {
+            foreach (Client::whereIn('id', $files->pluck('client_id')->all())->get() as $owner) {
+                $this->send($owner);
+            }
+        });
+    }
+
+    public function reviewers(): void
+    {
+        File::query()->chunk(100, function (Collection $files): void {
+            foreach (Client::whereIn('id', $files->pluck('reviewer_id')->all())->get() as $reviewer) {
+                $this->send($reviewer);
+            }
+        });
+    }
+
+    private function send(mixed $value): void
+    {
+    }
+}
+";
+
+const KEYED_MIGRATION: &str = "<?php
+
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('clients', function (Blueprint $table) {
+            $table->id();
+        });
+        Schema::create('files', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('client_id')->constrained();
+            $table->foreignId('reviewer_id')->nullable()->constrained('clients');
+        });
+    }
+};
+";
+
+fn keyed_loop(closure: &str, line: u32, site: u32) -> String {
+    return format!(
+        r#""{{closure}}@app/Exporter.php:{closure}":{{"span":null,"outcomes":[{{"id":"o1","site":{site},"kind":"LoopBack","line":{line},"span":null,"hits":[0]}},{{"id":"o2","site":{site},"kind":"LoopExit","line":{line},"span":null,"hits":[0]}}],"loops":[{{"id":"l1","site":{site},"kind":"Foreach","line":{line},"zero":[],"second":[0]}}]}}"#
+    );
+}
+
+#[test]
+fn a_foreach_over_a_query_on_the_rows_a_chunk_points_at_is_listed() {
+    let functions = format!(
+        "{},{}",
+        keyed_loop("13-17", 14, 3),
+        keyed_loop("22-26", 23, 3)
+    );
+    let (directory, report) = sources_project(
+        "gate_chunk_keys",
+        &[("app/Exporter.php", KEYED_EXPORTER, &functions)],
+    );
+    composer_mapping(&directory, LARAVEL_MAPPING);
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(LARAVEL_STUBS),
+        &directory.join("vendor/laravel"),
+    );
+    for (path, source) in [
+        (
+            "bootstrap/app.php",
+            "<?php\n\nuse Illuminate\\Foundation\\Application;\n\nreturn Application::configure(basePath: dirname(__DIR__))->create();\n",
+        ),
+        (
+            "app/Models/Client.php",
+            "<?php\n\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\n\nfinal class Client extends Model\n{\n}\n",
+        ),
+        (
+            "app/Models/File.php",
+            "<?php\n\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\n\nfinal class File extends Model\n{\n}\n",
+        ),
+        (
+            "database/migrations/2024_01_01_000000_create_tables.php",
+            KEYED_MIGRATION,
+        ),
+    ] {
+        let target = directory.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, source).unwrap();
+    }
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Exporter.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let result = json(&output);
+    assert_eq!(
+        function(&result, "{closure}@app/Exporter.php:13-17")["loops_non_empty"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 14, "because": {"by": "chunk", "method": "Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk"}}
+        ]),
+        "every file has a client_id that names an existing client"
+    );
+    assert_eq!(
+        function(&result, "{closure}@app/Exporter.php:22-26")["loops_never_zero"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 23, "unproven": {"why": "chunk_keys", "method": "Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk", "gap": {"gap": "nullable", "table": "files", "column": "reviewer_id"}}}
+        ]),
+        "a nullable reviewer_id may be null on every file of the chunk"
+    );
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Exporter.php"]));
+    for line in [
+        "    loop l1 (Foreach, line 14) cannot run zero times: Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk calls its callback only with a non-empty chunk\n",
+        "    loop l1 (Foreach, line 23) never ran zero times; not proven non-empty: Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk passes a non-empty chunk, but opcov cannot prove the loop's query finds a row: files.reviewer_id is nullable\n",
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
     }

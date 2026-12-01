@@ -188,7 +188,7 @@ impl Model {
     }
 }
 
-pub(super) fn collection_of(metadata: &CodebaseMetadata, model: Word) -> Word {
+pub(crate) fn collection_of(metadata: &CodebaseMetadata, model: Word) -> Word {
     return chosen(metadata, model, &COLLECTED);
 }
 

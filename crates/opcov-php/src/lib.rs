@@ -33,6 +33,7 @@ mod parallel;
 mod project;
 mod references;
 mod routes;
+mod schema;
 mod sites;
 mod syntax;
 mod target;
@@ -48,7 +49,7 @@ pub use consumers::{Search, Untyped, Use};
 pub use graph::{CoverageTarget, Graph, GraphError, Links, NodeCoverage, Ratio, Revision};
 pub use index::{Build, Index, IndexError, IndexStats};
 pub use iteration::{
-    Check, Comparison, Iteration, IterationError, Iterations, TypedLoop, Unproven,
+    Check, Comparison, Iteration, IterationError, Iterations, KeyGap, TypedLoop, Unproven,
 };
 pub use live::Refresh;
 pub use members::Member;

@@ -125,6 +125,7 @@ pub struct Index {
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) views: Catalog,
     pub(crate) implied: OnceLock<HashMap<String, FileFacts>>,
+    pub(crate) schema: OnceLock<crate::schema::Schema>,
     pub(crate) registrations: Registrations,
     pub(crate) packages: laravel::Packages,
     pub(crate) routes: RouteTable,
@@ -1315,6 +1316,7 @@ impl Index {
             untyped: derived.untyped,
             views,
             implied: OnceLock::new(),
+            schema: OnceLock::new(),
             registrations: derived.registrations,
             packages: derived.packages,
             registered,
@@ -1428,6 +1430,10 @@ impl Index {
 
     pub const fn stats(&self) -> IndexStats {
         return self.stats;
+    }
+
+    pub(crate) fn schema(&self) -> &crate::schema::Schema {
+        return self.schema.get_or_init(|| return crate::schema::built(self));
     }
 
     pub fn root(&self) -> &Path {

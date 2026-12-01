@@ -81,7 +81,7 @@ pub(crate) use packages::{Mapping, Packages, Transport};
 use bindings::Table;
 use members::{Binding, Forwarding, Member, Members, install, key, object};
 pub(crate) use members::{declared_return, named_objects};
-pub(crate) use model::{Attribute, attribute as model_attribute};
+pub(crate) use model::{Attribute, attribute as model_attribute, collection_of};
 use model::{ELOQUENT_BUILDER, MODEL, MODEL_TEMPLATE, Model};
 pub(crate) use model_closures::{Explicit as ExplicitModelClosures, ModelClosures};
 pub(crate) use providers::{APP_FACADE, RegisteredProviders};

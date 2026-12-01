@@ -9,10 +9,12 @@ use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::union::TUnion;
 use mago_span::HasSpan;
 use mago_syntax::cst::{Argument, Closure, Expression, FunctionLikeParameter, MethodCall};
+use mago_word::Word;
 
-use super::returns::{Prover, Reached, Ungrouped, member, one_of};
+use super::returns::{Prover, Reached, Ungrouped, Why, member, one_of};
 use super::{Iteration, Unproven, bare};
-use crate::laravel::bound_to;
+use crate::eloquent;
+use crate::laravel::{bound_to, collection_of};
 use crate::syntax::{Slot, argument_value};
 use crate::types::union_of;
 
@@ -32,12 +34,16 @@ const FORWARDING: &[u8] = b"__call";
 const CALLBACK_POSITION: usize = 1;
 const CALLBACK_NAME: &str = "callback";
 const ROWS_POSITION: usize = 1;
+const ELOQUENT_BUILDER: &[u8] = b"Illuminate\\Database\\Eloquent\\Builder";
+const QUERY_BUILDER: &[u8] = b"Illuminate\\Database\\Query\\Builder";
+const SUPPORT_COLLECTION: &[u8] = b"Illuminate\\Support\\Collection";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Chunking<'ast, 'arena> {
     call: &'ast MethodCall<'arena>,
     name: &'arena [u8],
     closure: &'ast Closure<'arena>,
+    class: Option<Word>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,12 +148,57 @@ fn rows_of(chunks: &[TUnion]) -> Option<TUnion> {
     return union_of(rows);
 }
 
+fn collections(
+    metadata: &CodebaseMetadata,
+    builders: &[TNamedObject],
+    rows: Option<&TUnion>,
+) -> Option<Vec<Word>> {
+    let eloquent = |builder: &TNamedObject| {
+        return metadata.is_instance_of(builder.name.as_bytes(), ELOQUENT_BUILDER);
+    };
+    if builders.iter().all(|builder| {
+        return !eloquent(builder)
+            && metadata.is_instance_of(builder.name.as_bytes(), QUERY_BUILDER);
+    }) {
+        return Some(vec![mago_word::word(SUPPORT_COLLECTION)]);
+    }
+    if !builders.iter().all(eloquent) {
+        return None;
+    }
+    let mut collected = Vec::new();
+    for atomic in rows?.types.iter() {
+        let TAtomic::Object(TObject::Named(model)) = atomic else {
+            return None;
+        };
+        let class = metadata.get_class_like(model.name.as_bytes())?;
+        if !metadata.is_instance_of(model.name.as_bytes(), eloquent::MODEL.as_bytes()) {
+            return None;
+        }
+        collected.push(collection_of(metadata, class.original_name));
+        let mut descendants: Vec<Word> = metadata
+            .all_class_like_descendants
+            .get(&class.name)
+            .into_iter()
+            .flatten()
+            .filter_map(|descendant| return metadata.class_likes.get(descendant))
+            .map(|descendant| return descendant.original_name)
+            .collect();
+        descendants.sort();
+        collected.extend(
+            descendants
+                .into_iter()
+                .map(|descendant| return collection_of(metadata, descendant)),
+        );
+    }
+    return Some(collected);
+}
+
 const fn by_value(parameter: &FunctionLikeParameter<'_>) -> bool {
     return parameter.ampersand.is_none() && parameter.ellipsis.is_none();
 }
 
 impl<'ast, 'arena> Chunking<'ast, 'arena> {
-    pub(super) fn of(call: &'ast MethodCall<'arena>) -> Option<Self> {
+    pub(super) fn of(call: &'ast MethodCall<'arena>, class: Option<Word>) -> Option<Self> {
         let name = member(&call.method)?;
         if !one_of(name, &CHUNKING) {
             return None;
@@ -169,7 +220,12 @@ impl<'ast, 'arena> Chunking<'ast, 'arena> {
             call,
             name,
             closure,
+            class,
         });
+    }
+
+    pub(super) const fn class(&self) -> Option<Word> {
+        return self.class;
     }
 
     pub(super) fn offset(&self) -> u32 {
@@ -194,7 +250,7 @@ impl<'ast, 'arena> Chunking<'ast, 'arena> {
 
     pub(super) fn iteration(
         &self,
-        prover: &mut Prover<'_, 'arena>,
+        mut prover: Prover<'_, 'arena>,
         shadowed: &BTreeSet<Vec<u8>>,
         target: u32,
         r#type: Option<&str>,
@@ -239,28 +295,42 @@ impl<'ast, 'arena> Chunking<'ast, 'arena> {
         } else {
             chunks.clone()
         };
+        let rows = chunks.as_deref().and_then(rows_of);
+        let exact = collections(prover.metadata, &builders, rows.as_ref());
         let trusted = by_value(parameter)
-            && bounds.is_some_and(|bounds| {
-                return bounds.iter().all(|bound| return prover.trusted(bound));
-            });
+            && exact.as_ref().map_or_else(
+                || {
+                    return bounds.is_some_and(|bounds| {
+                        return bounds.iter().all(|bound| return prover.trusted(bound));
+                    });
+                },
+                |exact| {
+                    return exact
+                        .iter()
+                        .all(|class| return prover.trusted_class(class.as_bytes()));
+                },
+            );
         if !trusted {
             return unproven(Some(Unproven::ChunkParameter {
                 method,
                 parameter: variable,
             }));
         }
-        let rows = chunks.as_deref().and_then(rows_of);
-        return match prover.callback(self.closure, parameter.variable.name, rows, target) {
+        let chunk = prover.chunk(self.call.object, exact.unwrap_or_default());
+        return match prover.callback(self.closure, parameter.variable.name, rows, chunk, target) {
             Reached::NonEmpty => Iteration::Chunked { method },
             Reached::MaybeEmpty(None) => unproven(Some(Unproven::ChunkKept {
                 method,
                 parameter: variable,
             })),
-            Reached::MaybeEmpty(Some(Ungrouped::Rows { key })) => {
+            Reached::MaybeEmpty(Some(Why::Ungrouped(Ungrouped::Rows { key }))) => {
                 unproven(Some(Unproven::ChunkRows { method, key }))
             }
-            Reached::MaybeEmpty(Some(Ungrouped::Attribute { model, key })) => {
+            Reached::MaybeEmpty(Some(Why::Ungrouped(Ungrouped::Attribute { model, key }))) => {
                 unproven(Some(Unproven::ChunkAttribute { method, model, key }))
+            }
+            Reached::MaybeEmpty(Some(Why::Keys(gap))) => {
+                unproven(Some(Unproven::ChunkKeys { method, gap }))
             }
             Reached::Unfollowed => unproven(Some(Unproven::ChunkUnfollowed { method })),
         };

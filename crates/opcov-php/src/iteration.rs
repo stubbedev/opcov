@@ -1,4 +1,5 @@
 mod callbacks;
+mod keys;
 mod returns;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,11 +23,13 @@ use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word};
 use serde::{Deserialize, Serialize};
 
-use crate::analysis::with_analysis;
+use crate::analysis::{Analyses, with_analysis};
 use crate::index::{Index, Source};
 use crate::inferred::{FunctionId, callees, subtypes};
 use crate::syntax::is_this;
 use callbacks::{CHUNKING, Chunking, RELATION};
+use keys::Keys;
+use mago_allocator::LocalArena;
 use returns::{Ending, Gap, Prover};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +179,155 @@ pub enum Unproven {
     ChunkUnfollowed {
         method: String,
     },
+    ChunkKeys {
+        method: String,
+        gap: KeyGap,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "gap")]
+pub enum KeyGap {
+    Followed {
+        method: String,
+    },
+    OuterJoin {
+        method: String,
+    },
+    Selected {
+        key: String,
+    },
+    Attribute {
+        model: String,
+        key: String,
+    },
+    Helper {
+        function: String,
+    },
+    Values,
+    Constraint {
+        method: String,
+    },
+    Join {
+        table: String,
+    },
+    GlobalScope {
+        model: String,
+    },
+    SoftDeletes {
+        model: String,
+    },
+    Connection {
+        model: String,
+    },
+    Table {
+        model: String,
+    },
+    NoWhereIn,
+    NoForeignKey {
+        table: String,
+        column: String,
+    },
+    Nullable {
+        table: String,
+        column: String,
+    },
+    NoTable {
+        table: String,
+    },
+    NoColumn {
+        table: String,
+        column: String,
+    },
+    Schema {
+        table: String,
+        column: String,
+        path: String,
+        line: u32,
+    },
+    References {
+        table: String,
+        column: String,
+        references: String,
+        queried: String,
+    },
+}
+
+impl fmt::Display for KeyGap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Followed { method } if method.is_empty() => write!(
+                formatter,
+                "it builds the query from an expression opcov does not follow"
+            ),
+            Self::Followed { method } => {
+                write!(formatter, "it calls {method}, which opcov does not follow")
+            }
+            Self::OuterJoin { method } => write!(
+                formatter,
+                "the chunk query's {method} may leave the plucked column null"
+            ),
+            Self::Selected { key } => write!(
+                formatter,
+                "no column the chunk query selects gives the rows' {key}"
+            ),
+            Self::Attribute { model, key } => write!(
+                formatter,
+                "the {key} attribute of {model} may not hold the column's value"
+            ),
+            Self::Helper { function } => write!(
+                formatter,
+                "{function} is not proven to return the ids it is given"
+            ),
+            Self::Values => write!(
+                formatter,
+                "the whereIn values are not ids plucked from the chunk"
+            ),
+            Self::Constraint { method } => write!(
+                formatter,
+                "the query also calls {method}, which may filter out every row"
+            ),
+            Self::Join { table } => write!(formatter, "the query joins {table}"),
+            Self::GlobalScope { model } => write!(formatter, "{model} has a global scope"),
+            Self::SoftDeletes { model } => write!(
+                formatter,
+                "{model} uses SoftDeletes and the query does not call withTrashed()"
+            ),
+            Self::Connection { model } => write!(
+                formatter,
+                "{model} names a database connection, so the migrations may not describe its table"
+            ),
+            Self::Table { model } => write!(formatter, "opcov cannot tell the table of {model}"),
+            Self::NoWhereIn => write!(formatter, "the query has no single whereIn"),
+            Self::NoForeignKey { table, column } => write!(
+                formatter,
+                "{table}.{column} has no foreign key in the migrations"
+            ),
+            Self::Nullable { table, column } => write!(formatter, "{table}.{column} is nullable"),
+            Self::NoTable { table } => write!(formatter, "no migration creates {table}"),
+            Self::NoColumn { table, column } => {
+                write!(formatter, "no migration creates {table}.{column}")
+            }
+            Self::Schema {
+                table,
+                column,
+                path,
+                line,
+            } => write!(
+                formatter,
+                "opcov cannot follow the schema change on line {line} of {path}, so the foreign key of {table}.{column} is unknown"
+            ),
+            Self::References {
+                table,
+                column,
+                references,
+                queried,
+            } => write!(
+                formatter,
+                "{table}.{column} references {references}, not {queried}"
+            ),
+        };
+    }
 }
 
 impl fmt::Display for Unproven {
@@ -220,6 +372,10 @@ impl fmt::Display for Unproven {
             Self::ChunkMacro { method } => write!(
                 formatter,
                 "a macro may replace {method}, which Relation would otherwise forward to the Eloquent builder"
+            ),
+            Self::ChunkKeys { method, gap } => write!(
+                formatter,
+                "{method} passes a non-empty chunk, but opcov cannot prove the loop's query finds a row: {gap}"
             ),
             Self::ChunkUnfollowed { method } => write!(
                 formatter,
@@ -608,7 +764,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
     }
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, loops: &mut Loops<'ast, 'arena>) {
-        if let Some(chunking) = Chunking::of(call) {
+        if let Some(chunking) = Chunking::of(call, loops.classes.last().copied().flatten()) {
             loops.callbacks.insert(chunking.offset(), chunking);
         }
     }
@@ -952,7 +1108,15 @@ impl Index {
             return Ok(Iterations::NotIndexed);
         };
         let shadowed = self.shadowed_on_relations();
-        let answers = with_analysis(&self.context(), &source.file, |program, names, analysed| {
+        let context = self.context();
+        let arena = LocalArena::new();
+        let analyses = Analyses::new(
+            &context,
+            &arena,
+            self.sources.iter().map(|indexed| return &indexed.file),
+        );
+        let keys = Keys::new(self, &analyses, self.schema());
+        let answers = with_analysis(&context, &source.file, |program, names, analysed| {
             let artifacts = analysed.map_err(|error| {
                 return IterationError::Analysis {
                     path: path.to_owned(),
@@ -986,12 +1150,15 @@ impl Index {
                                         unproven: None,
                                     }),
                                     Some(chunking),
-                                ) => Answer::Known(chunking.iteration(
-                                    &mut Prover::new(&self.metadata, names, artifacts),
-                                    &shadowed,
-                                    offset,
-                                    r#type.as_deref(),
-                                )),
+                                ) => Answer::Known(
+                                    chunking.iteration(
+                                        Prover::new(&self.metadata, names, artifacts)
+                                            .with_keys(&keys, chunking.class()),
+                                        &shadowed,
+                                        offset,
+                                        r#type.as_deref(),
+                                    ),
+                                ),
                                 (answer, _) => answer,
                             }
                         }

@@ -47,6 +47,13 @@ impl ModelRegistrations {
         self.events.extend(other.events);
     }
 
+    pub(crate) fn holders(&self) -> impl Iterator<Item = &str> {
+        return self
+            .global_scopes
+            .iter()
+            .map(|registered| return registered.holder.as_str());
+    }
+
     pub(crate) fn scoped_models(
         &self,
         hierarchy: Hierarchy<'_>,
