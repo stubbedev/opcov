@@ -1,7 +1,6 @@
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::visibility::Visibility;
-use mago_database::file::FileId;
 use mago_names::resolver::NameResolver;
 use mago_syntax::cst::{Call, Expression, Statement};
 use mago_syntax::parser::parse_file;
@@ -10,9 +9,13 @@ use serde::Serialize;
 use super::middleware::GlobalMiddleware;
 use crate::hierarchy::Hierarchy;
 use crate::index::Index;
+use crate::laravel::testing::declared_by_pest;
+use crate::laravel::{
+    Certainty, ExceptionHandling as Handling, Loading, Phase, Reach, Reached, Stores, Transport,
+};
 use crate::routes::{RouteEntry, RouteTable};
 use crate::target::{Kind, Resolution, Target};
-use crate::triggers::{Cause, Event, Framework, Side};
+use crate::triggers::{Cause, Event, Side};
 
 #[expect(
     clippy::trivially_copy_pass_by_ref,
@@ -25,7 +28,6 @@ fn is_typed(resolution: &Resolution) -> bool {
 const TEST_CASE: &str = "PHPUnit\\Framework\\TestCase";
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
 const TEST_PREFIX: &str = "test";
-const PEST_FUNCTIONS: &str = "vendor/pestphp/pest/src/Functions.php";
 const PEST_TESTS: [&str; 3] = ["test", "it", "describe"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -57,6 +59,156 @@ pub(super) enum EntryPoint {
         #[serde(skip_serializing_if = "is_typed")]
         resolution: Resolution,
     },
+    Provider {
+        provider: String,
+        phase: Booting,
+        #[serde(skip_serializing_if = "Registered::is_always")]
+        registered: Registered,
+        #[serde(skip_serializing_if = "Load::is_eager")]
+        load: Load,
+    },
+    Macro {
+        classes: Vec<String>,
+        name: Option<String>,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
+    },
+    Driver {
+        manager: String,
+        driver: Option<String>,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
+    },
+    Configured {
+        key: String,
+    },
+    McpServer {
+        transport: Transport,
+        handle: Option<String>,
+        server: Option<String>,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
+    },
+    ExceptionHandler {
+        handles: Handles,
+        exceptions: Vec<String>,
+        #[serde(skip_serializing_if = "is_typed")]
+        resolution: Resolution,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Booting {
+    Register,
+    Boot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Registered {
+    Always,
+    Conditionally,
+}
+
+impl Registered {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes the field by reference"
+    )]
+    const fn is_always(&self) -> bool {
+        return matches!(self, Self::Always);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Load {
+    Eager,
+    Deferred(Vec<String>),
+    DeferredUnread,
+}
+
+impl Load {
+    const fn is_eager(&self) -> bool {
+        return matches!(self, Self::Eager);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Handles {
+    Reported,
+    Rendered,
+    ReportedAndRendered,
+}
+
+fn registered(reached: &[Reached]) -> Vec<EntryPoint> {
+    return reached
+        .iter()
+        .filter_map(|reached| {
+            let resolution = reached.resolution;
+            return match &reached.reach {
+                Reach::Provider {
+                    provider,
+                    phase,
+                    certainty,
+                    loading,
+                } => Some(EntryPoint::Provider {
+                    provider: provider.clone(),
+                    phase: match phase {
+                        Phase::Register => Booting::Register,
+                        Phase::Boot => Booting::Boot,
+                    },
+                    registered: match certainty {
+                        Certainty::Always => Registered::Always,
+                        Certainty::Conditional => Registered::Conditionally,
+                    },
+                    load: match loading {
+                        Loading::Eager => Load::Eager,
+                        Loading::Deferred(Some(services)) => Load::Deferred(services.clone()),
+                        Loading::Deferred(None) => Load::DeferredUnread,
+                    },
+                }),
+                Reach::Macro { stores, name } => Some(EntryPoint::Macro {
+                    classes: match stores {
+                        Stores::Known(stores) => stores.clone(),
+                        Stores::Any => Vec::new(),
+                    },
+                    name: name.clone(),
+                    resolution,
+                }),
+                Reach::Driver {
+                    driver, selection, ..
+                } => Some(EntryPoint::Driver {
+                    manager: selection.family.manager.to_owned(),
+                    driver: driver.clone(),
+                    resolution,
+                }),
+                Reach::Configured { key, .. } => Some(EntryPoint::Configured { key: key.clone() }),
+                Reach::Exception { handling, handled } => Some(EntryPoint::ExceptionHandler {
+                    handles: match handling {
+                        Handling::Report => Handles::Reported,
+                        Handling::Render => Handles::Rendered,
+                        Handling::Both => Handles::ReportedAndRendered,
+                    },
+                    exceptions: handled.clone().unwrap_or_default(),
+                    resolution,
+                }),
+                Reach::Mixed { .. } | Reach::Listens { .. } => None,
+            };
+        })
+        .collect();
+}
+
+pub(super) fn of_script(index: &Index, path: &str) -> Vec<EntryPoint> {
+    let mut entries = registered(index.registrations.scripted(path));
+    if is_pest_file(index, path) {
+        entries.push(EntryPoint::PestTest);
+    }
+    entries.sort();
+    entries.dedup();
+    return entries;
 }
 
 fn original(codebase: &CodebaseMetadata, class: &[u8]) -> Option<String> {
@@ -123,15 +275,8 @@ const fn innermost_call<'a>(mut expression: &'a Expression<'a>) -> Option<&'a Ex
     }
 }
 
-pub(super) fn is_pest_file(index: &Index, path: &str) -> bool {
-    let declared_by_pest = |name: &str| {
-        return index
-            .metadata
-            .get_function(name.as_bytes())
-            .is_some_and(|function| {
-                return function.span.file_id == FileId::new(PEST_FUNCTIONS.as_bytes());
-            });
-    };
+fn is_pest_file(index: &Index, path: &str) -> bool {
+    let declared_by_pest = |name: &str| return declared_by_pest(&index.metadata, name);
     let Some(source) = index
         .positions
         .get(path)
@@ -164,6 +309,29 @@ pub(super) fn is_pest_file(index: &Index, path: &str) -> bool {
     });
 }
 
+fn mcp_servers(index: &Index, class: &str, method: &str) -> Vec<EntryPoint> {
+    let hierarchy = Hierarchy(&index.metadata);
+    let mut entries = Vec::new();
+    for (server, resolution) in index.framework().mcp_servers(class, method) {
+        for served in index.packages.served() {
+            let reached = match &served.server {
+                Some(named) if hierarchy.exists(named) && hierarchy.is(named, &server) => {
+                    resolution
+                }
+                Some(_) => continue,
+                None => Resolution::ByName,
+            };
+            entries.push(EntryPoint::McpServer {
+                transport: served.transport,
+                handle: served.handle.clone(),
+                server: served.server.clone(),
+                resolution: reached,
+            });
+        }
+    }
+    return entries;
+}
+
 pub(super) fn of_member(
     index: &Index,
     routes: &RouteTable,
@@ -191,8 +359,7 @@ pub(super) fn of_member(
                 };
             }),
     );
-    let triggers =
-        Framework::new(&index.metadata, &index.hooks, &index.listeners).triggers(class, method);
+    let triggers = index.framework().triggers(class, method);
     for trigger in &triggers {
         match &trigger.cause {
             Cause::Job => entries.push(EntryPoint::Job),
@@ -203,7 +370,13 @@ pub(super) fn of_member(
                 query: trigger.members(Side::Query),
                 resolution: trigger.resolution,
             }),
-            Cause::Listener(_) | Cause::Scope => {}
+            Cause::Listener(_)
+            | Cause::Scope
+            | Cause::Lifecycle
+            | Cause::Message
+            | Cause::Ability
+            | Cause::Implicit
+            | Cause::Request => {}
         }
     }
     for resolution in [Resolution::Typed, Resolution::ByName] {
@@ -213,7 +386,15 @@ pub(super) fn of_member(
             .filter_map(|trigger| {
                 return match &trigger.cause {
                     Cause::Listener(event) => Some(event),
-                    Cause::Job | Cause::Command(_) | Cause::ModelHook(_) | Cause::Scope => None,
+                    Cause::Job
+                    | Cause::Command(_)
+                    | Cause::ModelHook(_)
+                    | Cause::Scope
+                    | Cause::Lifecycle
+                    | Cause::Message
+                    | Cause::Ability
+                    | Cause::Implicit
+                    | Cause::Request => None,
                 };
             })
             .collect();
@@ -229,6 +410,8 @@ pub(super) fn of_member(
         events.dedup();
         entries.push(EntryPoint::Listener { events, resolution });
     }
+    entries.extend(mcp_servers(index, class, method));
+    entries.extend(registered(index.registrations.reaching(class, method)));
     let classes = test_classes(&index.metadata, class, method);
     if !classes.is_empty() {
         entries.push(EntryPoint::PhpunitTest { classes });

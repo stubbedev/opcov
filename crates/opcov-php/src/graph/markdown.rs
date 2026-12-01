@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::io::{self, Write};
 
-use super::entries::EntryPoint;
+use super::entries::{Booting, EntryPoint, Handles, Load, Registered};
 use super::review::{Link, NodeCoverage, Ratio};
 use super::{Graph, Location, Node, NodeChange, NodeId};
+use crate::laravel::Transport;
 use crate::target::Resolution;
 
 const SHOWN: usize = 50;
@@ -105,6 +106,60 @@ fn possibly(resolution: Resolution, kind: &str) -> String {
     };
 }
 
+fn provider_entry(provider: &str, phase: Booting, registered: Registered, load: &Load) -> String {
+    let method = match phase {
+        Booting::Register => "register",
+        Booting::Boot => "boot",
+    };
+    let when = match load {
+        Load::Eager => "every request and command".to_owned(),
+        Load::Deferred(services) => format!(
+            "when {} is resolved",
+            services.iter().map(code).collect::<Vec<_>>().join(", ")
+        ),
+        Load::DeferredUnread => "when a service it defers is resolved".to_owned(),
+    };
+    let condition = match registered {
+        Registered::Always => "",
+        Registered::Conditionally => ", if its conditional registration runs",
+    };
+    return format!(
+        "{when}, as service provider {}{condition}",
+        code(format!("{provider}::{method}"))
+    );
+}
+
+fn macro_entry(classes: &[String], name: Option<&str>, resolution: Resolution) -> String {
+    let name = name.map_or_else(
+        || return "a macro opcov cannot name".to_owned(),
+        |name| return format!("macro {}", code(name)),
+    );
+    let on = if classes.is_empty() {
+        "a macroable class opcov cannot resolve".to_owned()
+    } else {
+        classes.iter().map(code).collect::<Vec<_>>().join(", ")
+    };
+    return format!("{} on {on}", possibly(resolution, &name));
+}
+
+fn mcp_server(
+    transport: Transport,
+    handle: Option<&str>,
+    server: Option<&str>,
+    resolution: Resolution,
+) -> String {
+    let (kind, unread) = match transport {
+        Transport::Web => ("MCP web server", "at a route opcov cannot read"),
+        Transport::Local => ("MCP local server", "under a handle opcov cannot read"),
+    };
+    let handle = handle.map_or_else(|| return unread.to_owned(), code);
+    let server = server.map_or_else(
+        || return "a server class opcov cannot resolve".to_owned(),
+        code,
+    );
+    return format!("{} {handle} ({server})", possibly(resolution, kind));
+}
+
 fn entry(entry: &EntryPoint) -> String {
     return match entry {
         EntryPoint::Route(entry) => format!(
@@ -142,6 +197,60 @@ fn entry(entry: &EntryPoint) -> String {
             possibly(*resolution, "global middleware"),
             code(middleware)
         ),
+        EntryPoint::Provider {
+            provider,
+            phase,
+            registered,
+            load,
+        } => provider_entry(provider, *phase, *registered, load),
+        EntryPoint::Macro {
+            classes,
+            name,
+            resolution,
+        } => macro_entry(classes, name.as_deref(), *resolution),
+        EntryPoint::Driver {
+            manager,
+            driver,
+            resolution,
+        } => {
+            let driver = driver.as_ref().map_or_else(
+                || return "driver opcov cannot name".to_owned(),
+                |driver| return format!("driver {}", code(driver)),
+            );
+            format!("{} of {}", possibly(*resolution, &driver), code(manager))
+        }
+        EntryPoint::Configured { key } => format!("callback configured at {}", code(key)),
+        EntryPoint::McpServer {
+            transport,
+            handle,
+            server,
+            resolution,
+        } => mcp_server(
+            *transport,
+            handle.as_deref(),
+            server.as_deref(),
+            *resolution,
+        ),
+        EntryPoint::ExceptionHandler {
+            handles,
+            exceptions,
+            resolution,
+        } => {
+            let handles = match handles {
+                Handles::Reported => "reported",
+                Handles::Rendered => "rendered",
+                Handles::ReportedAndRendered => "reported and rendered",
+            };
+            let exceptions = if exceptions.is_empty() {
+                "any exception".to_owned()
+            } else {
+                exceptions.iter().map(code).collect::<Vec<_>>().join(", ")
+            };
+            format!(
+                "{} when {exceptions} is {handles}",
+                possibly(*resolution, "exception handler")
+            )
+        }
     };
 }
 

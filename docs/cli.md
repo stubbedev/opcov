@@ -943,6 +943,19 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   class or of the facade's bound class. Fake assertions only name classes and
   reach nothing.
 
+- **Packages:** spatie/laravel-data and laravel/mcp are modelled when
+  installed. `X::from`, `optional`, `validateAndCreate`, `collect`, `factory`
+  and container injection of a Data class reach the magic `from*`/`collect*`
+  creator the payload's type selects, and `pipeline`, `normalizers`,
+  `prepareForPipeline`, the constructor and `#[WithCast]` and `config/data.php`
+  casts when no creator surely takes the payload. Validation hooks are certain
+  for requests, `validate` and `validateAndCreate`, and by name otherwise.
+  Transforming or returning Data reaches `with`, the `include`/`exclude` hooks
+  and transformers. `Mcp::web` and `Mcp::local` reach the server's
+  `boot`/`handle` and the hooks of every tool, resource and prompt it lists,
+  including those its constructor and `boot` add, and are graph entry points
+  (`mcp_server`).
+
 ### Request
 
 ```json
