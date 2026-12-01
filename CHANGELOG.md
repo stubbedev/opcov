@@ -11,6 +11,80 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-01
+
+### Added
+
+- `opcov consumers` and `opcov graph` model the code a Laravel 13
+  application runs without a visible call, so a change to it has consumers
+  (epic #74). Each edge follows Laravel's own source; what the source does
+  not decide is reported as `possible`, `by name` or an unresolved use,
+  never guessed:
+  - event listeners from every registration form (`subscribe()`, `$listen`,
+    `Event::listen`, discovery, cached event maps, wildcard, string and
+    `eloquent.*` events, functions and closures);
+  - first-class, array and string callables, `__invoke`, `__toString`,
+    `jsonSerialize`, property and method magic, `ArrayAccess`, iteration,
+    `count`, `clone`, serialization hooks, `__destruct` and string coercion;
+  - `routes/`, `bootstrap/`, `config/`, migrations and every file the
+    application or a registered provider loads, as scripts, with a static
+    route table read from them (groups, resources, middleware aliases and
+    groups);
+  - route middleware and controller constructors as route entries, global
+    middleware as `every_request` entries, and `consumers --routes`;
+  - container bindings in every form, typing `app()`, `make()`, `$app['key']`,
+    injected parameters and facades, from the providers Laravel registers,
+    package providers included;
+  - Eloquent builders, collections and attribute types; scopes, accessors,
+    mutators, casts, relations (properties and relation strings), global
+    scopes, boot and initialize methods, model events, factories and
+    pruning;
+  - FormRequest hooks, rule objects and validator extensions, exception
+    hooks and handlers, `Responsable`, API resources;
+  - every hook the queue calls on jobs and queued listeners, and command
+    lifecycle hooks;
+  - mailable, notification, notifiable and broadcast hooks;
+  - Gate abilities and policies from every check form, `can:` middleware
+    included;
+  - providers' `register`/`boot`, macros, mixins, Manager drivers, config
+    callbacks and exception callbacks as entries;
+  - Blade templates and Livewire components, compiled as Laravel and
+    Livewire compile them and searched with typed view data; `view <name>`
+    targets;
+  - HTTP calls and mock expectations in PHPUnit and Pest tests;
+  - spatie/laravel-data and laravel/mcp.
+- `opcov consumers --tests` indexes the `autoload-dev` sources, served and in
+  process.
+- `opcov gate` proves a `foreach` over `$this->m()` non-empty through every
+  return path of every method the call can reach, guards included, and says
+  which return it could not prove when the loop is still held.
+- `opcov serve --routes` builds the served index from Laravel's route table.
+- Uses opcov cannot type (a receiver of unknown type, a member name the
+  source does not spell) are reported apart as unresolved uses (text
+  heading, JSON `unresolved_uses`, graph `untyped_uses` risk) and are no
+  longer consumers, searched further or gated.
+- Undecided interface or abstract dispatch is marked `possible`
+  (`dispatched` in JSON) and is still searched and gated; strategies set
+  through setters, constructor injection and container bindings narrow it.
+- Typed receivers: the authenticated user from `config/auth.php`, return
+  types inferred from method bodies (and refined for bare generic returns),
+  model event closures, closures rebound by macros, drivers and
+  `Closure::bind`, and Pest closures as their TestCase.
+- `opcov gate` proves loops over chunk callbacks' rows and over keys plucked
+  from them through foreign keys read from the migrations.
+
+### Changed
+
+- `--routes` expects `php artisan route:list --json -vv`; without `-vv` a
+  middleware group is not expanded and the run stops and says so.
+- Loads opcov cannot evaluate are reported under their own `unresolved` key
+  and heading, not under `untyped`.
+- The scan cache format changed; the first run rebuilds the cache.
+- Protected members are used only from inside their class hierarchy.
+- `opcov serve` re-derives every inferred and framework fact after a body
+  edit; only a service-provider edit rebuilds.
+- Analysis runs on a dedicated thread pool sized for mago's recursion caps.
+
 ### Fixed
 
 - `opcov gate` no longer fails a `for` loop that cannot run zero times
@@ -26,14 +100,23 @@ as the release notes, and refuses to release a version that has no section here.
   calls a private method: a subscriber's private helper no longer counts as
   a listener for the class of its first parameter, and a private `handle` is
   no job or command entry point.
-- `opcov consumers` marks a consumer `by name` when only a use matched by
-  name links it to a change: a method call or property read on a receiver of
-  unknown type (`mixed`, `object`, an untyped return or parameter). The text
-  output shows `[depth N, by name]` and JSON carries `resolution`. A by-name
-  consumer is not searched to the next depth, and `--format files` and
-  `opcov check` leave it out of the gate, saying on standard error how many
-  they left out. A changed `update()` no longer pulls every `->update()` in
-  the app, and its callers, into the gate.
+- `opcov consumers` no longer counts a method call or property read on a
+  receiver of unknown type (`mixed`, `object`, an untyped return or
+  parameter) as a consumer of every changed member of that name: it is
+  reported as an unresolved use. A consumer reached only through a framework
+  registration the source does not decide is marked `by name` (`[depth N, by
+  name]`, JSON `resolution`); it is not searched to the next depth, and
+  `--format files` and `opcov check` leave it out of the gate, saying on
+  standard error how many they left out. A changed `update()` no longer pulls
+  every `->update()` in the app, and its callers, into the gate.
+- `new $class()` where `$class` comes from an abstract, interface or
+  overridden method returning `::class` constants matches only those classes'
+  constructors, not every changed constructor (#103).
+- A call to a scope by its public name is a consumer of the `scopeX` method,
+  with Laravel's precedence for real methods, macros and relation resolvers.
+- `app('auth')`, `app('db')` and similar keys resolve to their services
+  instead of the facade class, and `app('redis')` to the `RedisManager`.
+- `opcov gate` and `opcov doctor` document only the formats they accept.
 
 ## [0.6.1] - 2026-11-30
 
@@ -375,7 +458,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.1...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.2...main
+[0.6.2]: https://github.com/stubbedev/opcov/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/stubbedev/opcov/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/stubbedev/opcov/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stubbedev/opcov/compare/v0.4.0...v0.5.0
