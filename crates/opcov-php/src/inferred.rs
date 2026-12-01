@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
-use mago_codex::metadata::function_like::{FunctionLikeKind, FunctionLikeMetadata};
+use mago_codex::metadata::class_like::ClassLikeMetadata;
+use mago_codex::metadata::function_like::{FunctionLikeKind, FunctionLikeMetadata, MethodMetadata};
 use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
@@ -779,32 +780,40 @@ fn traits_of(metadata: &CodebaseMetadata, class: Word, into: &mut BTreeSet<Word>
     }
 }
 
-type Children = BTreeMap<Word, Vec<Word>>;
+pub(crate) type Subtypes = BTreeMap<Word, Vec<Word>>;
 
-fn children(metadata: &CodebaseMetadata) -> Children {
-    let mut children: Children = BTreeMap::new();
+pub(crate) fn subtypes(metadata: &CodebaseMetadata) -> Subtypes {
+    let mut subtypes: Subtypes = BTreeMap::new();
     #[expect(
         clippy::iter_over_hash_type,
-        reason = "the children only feed a set of scopes, which no order changes"
+        reason = "the subtypes only feed sets of scopes and receivers, which no order changes"
     )]
     for (name, class_like) in &metadata.class_likes {
-        if let Some(parent) = class_like.direct_parent_class {
-            children
-                .entry(ascii_lowercase_word(parent.as_bytes()))
+        let supertypes = class_like
+            .direct_parent_class
+            .iter()
+            .chain(&class_like.direct_parent_interfaces)
+            .chain(&class_like.used_traits);
+        for supertype in supertypes {
+            subtypes
+                .entry(ascii_lowercase_word(supertype.as_bytes()))
                 .or_default()
                 .push(*name);
         }
     }
-    return children;
+    return subtypes;
 }
 
-fn descendants(children: &Children, class: Word) -> Vec<Word> {
+fn descendants(subtypes: &Subtypes, class: Word) -> Vec<Word> {
     let mut found = Vec::new();
+    let mut seen = BTreeSet::from([class]);
     let mut pending = vec![class];
     while let Some(parent) = pending.pop() {
-        for child in children.get(&parent).into_iter().flatten() {
-            found.push(*child);
-            pending.push(*child);
+        for child in subtypes.get(&parent).into_iter().flatten() {
+            if seen.insert(*child) {
+                found.push(*child);
+                pending.push(*child);
+            }
         }
     }
     return found;
@@ -820,17 +829,17 @@ fn with_traits(metadata: &CodebaseMetadata, classes: Vec<Word>) -> BTreeSet<Word
 
 fn scopes(
     metadata: &CodebaseMetadata,
-    children: &Children,
+    subtypes: &Subtypes,
     candidate: &Candidate,
 ) -> BTreeSet<Word> {
     let mut classes = vec![candidate.class];
     if candidate.protected {
-        classes.extend(descendants(children, candidate.class));
+        classes.extend(descendants(subtypes, candidate.class));
     }
     return with_traits(metadata, classes);
 }
 
-type FunctionId = (Word, Word);
+pub(crate) type FunctionId = (Word, Word);
 
 struct Returning {
     function: FunctionId,
@@ -853,11 +862,7 @@ fn untyped_return(function: &FunctionLikeMetadata) -> bool {
 }
 
 fn readable_body(function: &FunctionLikeMetadata) -> bool {
-    return !function.flags.has_yield()
-        && !function
-            .method_metadata
-            .as_ref()
-            .is_some_and(|method| return method.is_abstract);
+    return !function.flags.has_yield() && !abstract_method(function);
 }
 
 fn names_a_class(function: &FunctionLikeMetadata, file: &File) -> bool {
@@ -874,9 +879,109 @@ fn names_a_class(function: &FunctionLikeMetadata, file: &File) -> bool {
     });
 }
 
-fn overrides(
+fn abstract_method(function: &FunctionLikeMetadata) -> bool {
+    return function
+        .method_metadata
+        .as_ref()
+        .is_some_and(|method| return method.is_abstract);
+}
+
+fn implemented(metadata: &CodebaseMetadata, scope: Word, name: Word) -> Option<FunctionId> {
+    return metadata
+        .function_likes
+        .get(&(scope, name))
+        .filter(|function| return !abstract_method(function))
+        .map(|_| return (scope, name));
+}
+
+enum Provided {
+    Nothing,
+    Method(FunctionId),
+    Unknown,
+}
+
+fn from_traits(metadata: &CodebaseMetadata, scope: Word, name: Word) -> Provided {
+    let Some(class_like) = metadata.class_likes.get(&scope) else {
+        return Provided::Unknown;
+    };
+    let wanted = class_like
+        .trait_alias_map
+        .get(&name)
+        .copied()
+        .unwrap_or(name);
+    let mut found: Option<FunctionId> = None;
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "two different traits providing the method give up on it, whatever the order"
+    )]
+    for used in &class_like.used_traits {
+        let provided = match implemented(metadata, *used, wanted) {
+            Some(own) => own,
+            None => match from_traits(metadata, *used, wanted) {
+                Provided::Method(provided) => provided,
+                Provided::Nothing => continue,
+                Provided::Unknown => return Provided::Unknown,
+            },
+        };
+        if found
+            .replace(provided)
+            .is_some_and(|earlier| return earlier != provided)
+        {
+            return Provided::Unknown;
+        }
+    }
+    return found.map_or(Provided::Nothing, Provided::Method);
+}
+
+fn dispatched(metadata: &CodebaseMetadata, receiver: Word, name: Word) -> Option<FunctionId> {
+    let mut current = receiver;
+    loop {
+        if let Some(own) = implemented(metadata, current, name) {
+            return Some(own);
+        }
+        match from_traits(metadata, current, name) {
+            Provided::Method(provided) => return Some(provided),
+            Provided::Unknown => return None,
+            Provided::Nothing => {}
+        }
+        let parent = metadata.class_likes.get(&current)?.direct_parent_class?;
+        current = ascii_lowercase_word(parent.as_bytes());
+    }
+}
+
+fn instantiable(metadata: &CodebaseMetadata, class: Word) -> bool {
+    return metadata.class_likes.get(&class).is_some_and(|class_like| {
+        return class_like.kind.is_enum()
+            || class_like.kind.is_class() && !class_like.flags.is_abstract();
+    });
+}
+
+const fn sealed(owner: &ClassLikeMetadata, method: &MethodMetadata) -> bool {
+    return !owner.kind.is_trait()
+        && (method.is_final
+            || method.visibility.is_private()
+            || owner.flags.is_final()
+            || owner.kind.is_enum());
+}
+
+fn receivers_run(
     metadata: &CodebaseMetadata,
-    children: &Children,
+    subtypes: &Subtypes,
+    scope: Word,
+    name: Word,
+) -> Option<BTreeSet<FunctionId>> {
+    let mut receivers = descendants(subtypes, scope);
+    receivers.push(scope);
+    return receivers
+        .into_iter()
+        .filter(|receiver| return instantiable(metadata, *receiver))
+        .map(|receiver| return dispatched(metadata, receiver, name))
+        .collect();
+}
+
+fn implementations(
+    metadata: &CodebaseMetadata,
+    subtypes: &Subtypes,
     id: FunctionId,
     function: &FunctionLikeMetadata,
 ) -> Option<BTreeSet<FunctionId>> {
@@ -884,34 +989,31 @@ fn overrides(
     let Some(method) = &function.method_metadata else {
         return Some(BTreeSet::from([id]));
     };
-    let owner = metadata.class_likes.get(&class)?;
-    if method.is_final
-        || method.visibility.is_private()
-        || owner.flags.is_final()
-        || owner.kind.is_enum()
-    {
+    if sealed(metadata.class_likes.get(&class)?, method) {
         return Some(BTreeSet::from([id]));
     }
-    if !owner.kind.is_class() {
-        return None;
+    let mut found = receivers_run(metadata, subtypes, class, name)?;
+    if !method.is_abstract {
+        found.insert(id);
     }
-    let mut overrides: BTreeSet<FunctionId> = with_traits(metadata, descendants(children, class))
-        .into_iter()
-        .filter(|scope| {
-            return metadata
-                .class_likes
-                .get(scope)
-                .is_some_and(|declaring| return declaring.methods.contains(&name));
-        })
-        .map(|scope| return (scope, name))
-        .collect();
-    overrides.insert(id);
-    return Some(overrides);
+    return (!found.is_empty()).then_some(found);
+}
+
+pub(crate) fn callees(
+    metadata: &CodebaseMetadata,
+    subtypes: &Subtypes,
+    scope: Word,
+    name: Word,
+) -> Option<BTreeSet<FunctionId>> {
+    if let Some(function) = metadata.function_likes.get(&(scope, name)) {
+        return implementations(metadata, subtypes, (scope, name), function);
+    }
+    return receivers_run(metadata, subtypes, scope, name).filter(|found| return !found.is_empty());
 }
 
 fn returning(
     metadata: &CodebaseMetadata,
-    children: &Children,
+    subtypes: &Subtypes,
     by_id: &BTreeMap<FileId, &File>,
 ) -> Vec<(Returning, BTreeSet<FileId>)> {
     let mut found = Vec::new();
@@ -923,7 +1025,7 @@ fn returning(
         if !untyped_return(function) {
             continue;
         }
-        let Some(overrides) = overrides(metadata, children, *id, function) else {
+        let Some(overrides) = implementations(metadata, subtypes, *id, function) else {
             continue;
         };
         let files: Option<BTreeSet<FileId>> = overrides
@@ -1108,11 +1210,11 @@ pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> I
         .iter()
         .map(|file| return (file.file_id(), *file))
         .collect();
-    let children = children(metadata);
+    let subtypes = subtypes(metadata);
     let planned: Vec<(Candidate, BTreeSet<Word>, BTreeSet<FileId>)> = candidates(metadata)
         .into_iter()
         .filter_map(|candidate| {
-            let scopes = scopes(metadata, &children, &candidate);
+            let scopes = scopes(metadata, &subtypes, &candidate);
             let files: Option<BTreeSet<FileId>> = scopes
                 .iter()
                 .map(|scope| {
@@ -1124,7 +1226,7 @@ pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> I
             return Some((candidate, scopes, files));
         })
         .collect();
-    let returning = returning(metadata, &children, &by_id);
+    let returning = returning(metadata, &subtypes, &by_id);
     let needed: BTreeSet<FileId> = planned
         .iter()
         .map(|(_, _, files)| return files)
@@ -1328,7 +1430,7 @@ pub(crate) fn infer_static_literals(metadata: &mut CodebaseMetadata, files: &[&F
     if candidates.is_empty() {
         return;
     }
-    let children = children(metadata);
+    let subtypes = subtypes(metadata);
     let read_ids: BTreeSet<FileId> = files.iter().map(|file| return file.file_id()).collect();
     let readable: Vec<&StaticCandidate> = candidates
         .iter()
@@ -1337,7 +1439,7 @@ pub(crate) fn infer_static_literals(metadata: &mut CodebaseMetadata, files: &[&F
                 Visibility::Public => return true,
                 Visibility::Protected => {
                     let mut classes = vec![candidate.class];
-                    classes.extend(descendants(&children, candidate.class));
+                    classes.extend(descendants(&subtypes, candidate.class));
                     classes
                 }
                 Visibility::Private => vec![candidate.class],

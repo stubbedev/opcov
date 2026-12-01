@@ -1012,6 +1012,12 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   a job held in a variable, and resource collections (constructed or typed)
   reaching their items' constructor and array hooks.
 
+- **Class strings through dispatch:** `new $class()` where `$class` comes
+  from `$this->m()` takes the `::class` constants every implementation late
+  static binding can reach returns (abstract and interface methods, overrides,
+  traits); if any of them returns something else, the instantiation stays
+  `by name`.
+
 ### Request
 
 ```json
