@@ -1,0 +1,1017 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::visibility::Visibility;
+use mago_word::ascii_lowercase_word;
+
+use super::configuration::{Base, Configuration, entries, field};
+use super::families::{AUTH, Family, Instances, LOG};
+use super::{
+    Collected, DefaultDriver, Extension, Handled, Handling, Name, Owner, Receiver, Registers, Runs,
+    Through,
+};
+use crate::consumers::Untyped;
+use crate::hierarchy::Hierarchy;
+use crate::index::Source;
+use crate::laravel::Forwards;
+use crate::laravel::bindings::{Condition, Table};
+use crate::laravel::container::FACADE;
+use crate::laravel::providers::RegisteredProviders;
+use crate::laravel::values::{Key, Possible, Value};
+use crate::target::Resolution;
+use crate::types::{Classes, Reading, classes_of};
+
+const MACROS_PROPERTY: &[u8] = b"$macros";
+const MACRO_METHOD: &str = "macro";
+const CARBON_MACRO: &str = "Carbon\\Traits\\Macro";
+const EXCEPTIONS: &str = "Illuminate\\Foundation\\Configuration\\Exceptions";
+const HANDLER: &str = "Illuminate\\Foundation\\Exceptions\\Handler";
+const DEFERRABLE: &[u8] = b"Illuminate\\Contracts\\Support\\DeferrableProvider";
+const PROVIDES: &str = "provides";
+const HANDLE: &str = "handle";
+const INVOKE: &str = "__invoke";
+const CUSTOM_DRIVER: &str = "custom";
+const TAP_ARGUMENTS: char = ':';
+const OCTANE_LISTENERS: &str = "octane.listeners";
+const USER_PROVIDERS: &str = "auth.providers";
+const GUARD_PROVIDER: &str = "provider";
+const DEFAULT_PROVIDER: &str = "auth.defaults.provider";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Phase {
+    Register,
+    Boot,
+}
+
+impl Phase {
+    pub(crate) const fn method(self) -> &'static str {
+        return match self {
+            Self::Register => "register",
+            Self::Boot => "boot",
+        };
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Certainty {
+    Always,
+    Conditional,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Loading {
+    Eager,
+    Deferred(Option<Vec<String>>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stores {
+    Known(Vec<String>),
+    Any,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Chosen {
+    Named(Vec<(String, Resolution)>),
+    Any,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Selection {
+    pub(crate) family: &'static Family,
+    pub(crate) managers: Vec<String>,
+    pub(crate) chosen: Chosen,
+    pub(crate) default: Option<Resolution>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Provider {
+        provider: String,
+        phase: Phase,
+        certainty: Certainty,
+        loading: Loading,
+    },
+    Macro {
+        stores: Stores,
+        name: Option<String>,
+    },
+    Mixed {
+        holder: String,
+        mixin: String,
+    },
+    Driver {
+        extension: Extension,
+        driver: Option<String>,
+        selection: Selection,
+    },
+    Configured {
+        key: String,
+        selection: Selection,
+    },
+    Listens {
+        key: String,
+        event: String,
+    },
+    Exception {
+        handling: Handling,
+        handled: Option<Vec<String>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reached {
+    pub(crate) reach: Reach,
+    pub(crate) resolution: Resolution,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Containers(Option<Arc<Table>>);
+
+impl Containers {
+    pub(in crate::laravel) const fn of(table: Arc<Table>) -> Self {
+        return Self(Some(table));
+    }
+
+    fn classes(&self, codebase: &CodebaseMetadata, name: &str) -> Option<Vec<String>> {
+        return self.0.as_ref()?.classes(codebase, name);
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Registrations {
+    members: BTreeMap<(String, String), Vec<Reached>>,
+    scripts: BTreeMap<String, Vec<Reached>>,
+    forwards: Forwards,
+    base: Base,
+    containers: Containers,
+    configuration: Configuration,
+    untyped: Vec<Untyped>,
+}
+
+pub(crate) struct Inputs<'i> {
+    pub(crate) codebase: &'i CodebaseMetadata,
+    pub(crate) forwards: &'i Forwards,
+    pub(crate) containers: Containers,
+    pub(crate) base: Base,
+    pub(crate) registered: &'i RegisteredProviders,
+    pub(crate) sources: &'i [Source],
+}
+
+fn key(class: &str, method: &str) -> (String, String) {
+    return (
+        class.trim_start_matches('\\').to_ascii_lowercase(),
+        method.to_ascii_lowercase(),
+    );
+}
+
+fn texts(possible: &Possible) -> (Vec<String>, bool) {
+    let mut found = Vec::new();
+    let mut unknown = false;
+    for value in possible.iter() {
+        match value {
+            Value::Text(text) => found.push(text.clone()),
+            Value::Unknown => unknown = true,
+            _ => {}
+        }
+    }
+    return (found, unknown);
+}
+
+fn listed(possible: &Possible) -> (Vec<String>, bool) {
+    let mut found = Vec::new();
+    let mut unknown = false;
+    for value in possible.iter() {
+        match value {
+            Value::Array(items) => {
+                for (_, item) in items {
+                    let (texts, open) = texts(item);
+                    found.extend(texts);
+                    unknown |= open;
+                }
+            }
+            Value::Text(text) => found.push(text.clone()),
+            Value::Unknown => unknown = true,
+            _ => {}
+        }
+    }
+    return (found, unknown);
+}
+
+fn certain(possible: &Possible) -> Resolution {
+    return if possible.iter().count() == 1 {
+        Resolution::Typed
+    } else {
+        Resolution::ByName
+    };
+}
+
+pub(crate) fn store(hierarchy: Hierarchy<'_>, class: &str) -> Option<String> {
+    let codebase = hierarchy.codebase();
+    if hierarchy.exists(CARBON_MACRO) && hierarchy.uses_trait(class, CARBON_MACRO) {
+        return Some(CARBON_MACRO.to_owned());
+    }
+    let declaring = codebase.get_declaring_property_class(class.as_bytes(), MACROS_PROPERTY)?;
+    if !hierarchy.is_trait(&declaring.to_string()) {
+        return codebase
+            .get_class_like(declaring.as_bytes())
+            .map(|metadata| return metadata.original_name.to_string());
+    }
+    let used = ascii_lowercase_word(declaring.as_bytes());
+    let mut current = codebase.get_class_like(class.as_bytes());
+    while let Some(metadata) = current {
+        if metadata.used_traits.contains(&used) {
+            return Some(metadata.original_name.to_string());
+        }
+        current = metadata
+            .direct_parent_class
+            .and_then(|parent| return codebase.get_class_like(parent.as_bytes()));
+    }
+    return None;
+}
+
+pub(crate) fn mixed_in(hierarchy: Hierarchy<'_>, class: &str) -> Vec<String> {
+    let codebase = hierarchy.codebase();
+    let Some(metadata) = codebase.get_class_like(class.as_bytes()) else {
+        return Vec::new();
+    };
+    return std::iter::once(metadata)
+        .chain(
+            metadata
+                .all_parent_classes
+                .iter()
+                .filter_map(|parent| return codebase.get_class_like(parent.as_bytes())),
+        )
+        .flat_map(|ancestor| return ancestor.mixins.iter())
+        .flat_map(|mixin| {
+            return classes_of(&mixin.type_union, Some(class), Reading::Objects)
+                .known()
+                .to_vec();
+        })
+        .collect();
+}
+
+struct Resolving<'r> {
+    hierarchy: Hierarchy<'r>,
+    forwards: &'r Forwards,
+    containers: &'r Containers,
+    configuration: Configuration,
+    defaults: BTreeMap<String, DefaultDriver>,
+    provides: BTreeMap<String, Vec<String>>,
+    members: BTreeMap<(String, String), Vec<Reached>>,
+    scripts: BTreeMap<String, Vec<Reached>>,
+    untyped: Vec<Untyped>,
+}
+
+impl Resolving<'_> {
+    const fn codebase(&self) -> &CodebaseMetadata {
+        return self.hierarchy.codebase();
+    }
+
+    fn original(&self, class: &str) -> String {
+        return self
+            .codebase()
+            .get_class_like(class.as_bytes())
+            .map_or_else(
+                || return class.trim_start_matches('\\').to_owned(),
+                |metadata| {
+                    return metadata.original_name.to_string();
+                },
+            );
+    }
+
+    fn declaring(&self, class: &str, method: &str) -> (String, String) {
+        let declaring = self
+            .codebase()
+            .get_declaring_method_class(class.as_bytes(), method.as_bytes())
+            .map_or_else(
+                || return class.to_owned(),
+                |declaring| return declaring.to_string(),
+            );
+        return key(&declaring, method);
+    }
+
+    fn reach_member(&mut self, class: &str, method: &str, reached: Reached) {
+        let at = self.declaring(class, method);
+        let list = self.members.entry(at).or_default();
+        if !list.contains(&reached) {
+            list.push(reached);
+        }
+    }
+
+    fn reach(&mut self, path: &str, owner: Option<&Owner>, runs: &Runs, reached: Reached) {
+        match (runs, owner) {
+            (Runs::Method { class, method }, _) => self.reach_member(class, method, reached),
+            (Runs::Closure, Some(owner)) => {
+                let at = key(&owner.class, &owner.method);
+                let list = self.members.entry(at).or_default();
+                if !list.contains(&reached) {
+                    list.push(reached);
+                }
+            }
+            (Runs::Closure, None) => {
+                let list = self.scripts.entry(path.to_owned()).or_default();
+                if !list.contains(&reached) {
+                    list.push(reached);
+                }
+            }
+            (Runs::Unknown, _) => {}
+        }
+    }
+
+    fn classes(&self, receiver: &Receiver) -> Option<Vec<String>> {
+        let hierarchy = self.hierarchy;
+        return match receiver {
+            Receiver::Class(class) => {
+                let facade = hierarchy.exists(class)
+                    && self.codebase().is_instance_of(class.as_bytes(), FACADE);
+                match self.forwards.get(&class.to_ascii_lowercase()) {
+                    Some(targets) if facade => Some(targets.clone()),
+                    _ if facade => None,
+                    _ => Some(vec![self.original(class)]),
+                }
+            }
+            Receiver::Property { class, property } => {
+                let property = self
+                    .codebase()
+                    .get_declaring_property(class.as_bytes(), format!("${property}").as_bytes())?;
+                let union = property
+                    .type_metadata
+                    .as_ref()
+                    .or(property.type_declaration_metadata.as_ref())?;
+                let classes = classes_of(&union.type_union, Some(class), Reading::Objects);
+                (!classes.is_open() && !classes.known().is_empty())
+                    .then(|| return classes.known().to_vec())
+            }
+            Receiver::Container(name) => {
+                self.containers.classes(self.codebase(), name).or_else(|| {
+                    return hierarchy
+                        .exists(name)
+                        .then(|| return vec![self.original(name)]);
+                })
+            }
+            Receiver::Unknown => None,
+        };
+    }
+
+    fn unattributed(&mut self, path: &str, owner: Option<&Owner>, what: &str) {
+        let place = owner.map_or_else(
+            || return String::from("the file's top level"),
+            |owner| return format!("{}::{}", owner.class, owner.method),
+        );
+        self.untyped.push(Untyped {
+            path: path.to_owned(),
+            error: format!(
+                "{place} registers {what} on a receiver opcov cannot type, so the code it registers has no consumers"
+            ),
+        });
+    }
+
+    fn names(&self, name: &Name) -> Option<Vec<(String, Resolution)>> {
+        return match name {
+            Name::Literal(literal) => Some(vec![(literal.clone(), Resolution::Typed)]),
+            Name::Config(key) => {
+                let value = self.configuration.get(key);
+                let (found, unknown) = texts(&value);
+                if unknown {
+                    return None;
+                }
+                let resolution = certain(&value);
+                Some(
+                    found
+                        .into_iter()
+                        .map(|name| return (name, resolution))
+                        .collect(),
+                )
+            }
+            Name::Unknown => None,
+        };
+    }
+
+    fn matching(possible: &Possible, names: &[(String, Resolution)]) -> Option<Resolution> {
+        let (found, unknown) = texts(possible);
+        let exact = names
+            .iter()
+            .filter(|(name, _)| return found.contains(name))
+            .map(|(_, resolution)| return (*resolution).max(certain(possible)))
+            .min();
+        return exact.or_else(|| return unknown.then_some(Resolution::ByName));
+    }
+
+    fn default(&self, family: &Family, manager: &str, chosen: &Chosen) -> Option<Resolution> {
+        let configured = match family.instances {
+            Instances::Configured { default, .. } => Some(self.configuration.get(default)),
+            Instances::Drivers { default } => {
+                let collected = self
+                    .defaults
+                    .iter()
+                    .find(|(class, _)| return self.hierarchy.is(manager, class))
+                    .map(|(_, default)| return default);
+                match (collected, default) {
+                    (Some(DefaultDriver::Literal(literal)), _) => Some(Possible::text(literal)),
+                    (Some(DefaultDriver::Config(key)), _) => Some(self.configuration.get(key)),
+                    (None, Some(key)) => Some(self.configuration.get(key)),
+                    (None, None) => None,
+                }
+            }
+        };
+        let Some(configured) = configured else {
+            return Some(Resolution::ByName);
+        };
+        return match chosen {
+            Chosen::Any => Some(Resolution::ByName),
+            Chosen::Named(named) => Self::matching(&configured, named),
+        };
+    }
+
+    fn instances(&self, family: &Family, names: Option<&[(String, Resolution)]>) -> Chosen {
+        let Some(names) = names else {
+            return Chosen::Any;
+        };
+        return match family.instances {
+            Instances::Drivers { .. } => Chosen::Named(names.to_vec()),
+            Instances::Configured {
+                collection, driver, ..
+            } => Chosen::Named(
+                entries(&self.configuration.get(collection))
+                    .into_iter()
+                    .filter_map(|(instance, value)| {
+                        let Key::Text(instance) = instance else {
+                            return None;
+                        };
+                        return Self::matching(&field(&value, driver), names)
+                            .map(|resolution| return (instance, resolution));
+                    })
+                    .collect(),
+            ),
+        };
+    }
+
+    fn guards_providing(&self, names: Option<&[(String, Resolution)]>) -> Chosen {
+        let Some(names) = names else {
+            return Chosen::Any;
+        };
+        let providers: Vec<(String, Resolution)> = entries(&self.configuration.get(USER_PROVIDERS))
+            .into_iter()
+            .filter_map(|(provider, value)| {
+                let Key::Text(provider) = provider else {
+                    return None;
+                };
+                return Self::matching(&field(&value, "driver"), names)
+                    .map(|resolution| return (provider, resolution));
+            })
+            .collect();
+        let Instances::Configured { collection, .. } = AUTH.instances else {
+            return Chosen::Named(Vec::new());
+        };
+        let fallback = self.configuration.get(DEFAULT_PROVIDER);
+        return Chosen::Named(
+            entries(&self.configuration.get(collection))
+                .into_iter()
+                .filter_map(|(guard, value)| {
+                    let Key::Text(guard) = guard else {
+                        return None;
+                    };
+                    let mut provider = field(&value, GUARD_PROVIDER);
+                    if provider.contains(&Value::Null) {
+                        provider.join(fallback.clone());
+                    }
+                    return Self::matching(&provider, &providers)
+                        .map(|resolution| return (guard, resolution));
+                })
+                .collect(),
+        );
+    }
+
+    fn extension(
+        &mut self,
+        path: &str,
+        owner: Option<&Owner>,
+        receiver: &Receiver,
+        extension: Extension,
+        name: &Name,
+        runs: &Runs,
+    ) {
+        let Some(classes) = self.classes(receiver) else {
+            self.unattributed(path, owner, "a driver");
+            return;
+        };
+        let names = self.names(name);
+        for manager in classes {
+            let Some(family) = Family::of(self.hierarchy, &manager) else {
+                continue;
+            };
+            let chosen = match extension {
+                Extension::UserProvider if family == &AUTH => {
+                    self.guards_providing(names.as_deref())
+                }
+                Extension::UserProvider | Extension::RequestGuard if family != &AUTH => continue,
+                Extension::Driver | Extension::RequestGuard | Extension::UserProvider => {
+                    self.instances(family, names.as_deref())
+                }
+            };
+            let default = self.default(family, &manager, &chosen);
+            let driver = match name {
+                Name::Literal(literal) => Some(literal.clone()),
+                Name::Config(_) | Name::Unknown => None,
+            };
+            let resolution = if names.is_some() {
+                Resolution::Typed
+            } else {
+                Resolution::ByName
+            };
+            self.reach(
+                path,
+                owner,
+                runs,
+                Reached {
+                    reach: Reach::Driver {
+                        extension,
+                        driver,
+                        selection: Selection {
+                            family,
+                            managers: vec![manager.clone()],
+                            chosen,
+                            default,
+                        },
+                    },
+                    resolution,
+                },
+            );
+        }
+    }
+
+    fn stores(&self, receiver: &Receiver) -> Stores {
+        let Some(classes) = self.classes(receiver) else {
+            return Stores::Any;
+        };
+        let mut stores: Vec<String> = classes
+            .iter()
+            .filter_map(|class| return store(self.hierarchy, class))
+            .collect();
+        if stores.len() != classes.len() || stores.is_empty() {
+            return Stores::Any;
+        }
+        stores.sort();
+        stores.dedup();
+        return Stores::Known(stores);
+    }
+
+    fn registers_statically(&self, receiver: &Receiver) -> bool {
+        return self.classes(receiver).is_some_and(|classes| {
+            return classes.iter().all(|class| {
+                return self
+                    .codebase()
+                    .get_declaring_method_class(class.as_bytes(), MACRO_METHOD.as_bytes())
+                    .is_some();
+            });
+        });
+    }
+
+    fn mixin(&mut self, receiver: &Receiver, mixin: &str, global: bool) {
+        let stores = self.stores(receiver);
+        let resolution = match (&stores, global) {
+            (Stores::Known(_), true) => Resolution::Typed,
+            _ => Resolution::ByName,
+        };
+        let Some(metadata) = self.codebase().get_class_like(mixin.as_bytes()) else {
+            return;
+        };
+        let mixin = metadata.original_name.to_string();
+        let mut methods: Vec<(String, String)> = metadata
+            .declaring_method_ids
+            .values()
+            .filter_map(|id| {
+                let class = id.get_class_name().to_string();
+                let method = self.codebase().get_method_by_id(id)?;
+                let private = method
+                    .method_metadata
+                    .as_ref()
+                    .is_some_and(|metadata| return metadata.visibility == Visibility::Private);
+                if private {
+                    return None;
+                }
+                return Some((class, method.original_name.to_string()));
+            })
+            .collect();
+        methods.sort();
+        let holder = receiver.class().map(str::to_owned);
+        for (class, method) in methods {
+            self.reach_member(
+                &class,
+                &method,
+                Reached {
+                    reach: Reach::Macro {
+                        stores: stores.clone(),
+                        name: Some(method.clone()),
+                    },
+                    resolution,
+                },
+            );
+            if let Some(holder) = &holder {
+                self.reach_member(
+                    &class,
+                    &method,
+                    Reached {
+                        reach: Reach::Mixed {
+                            holder: holder.clone(),
+                            mixin: mixin.clone(),
+                        },
+                        resolution: Resolution::Typed,
+                    },
+                );
+            }
+        }
+    }
+
+    fn handled(&self, runs: &Runs, handled: &Handled) -> (Option<Vec<String>>, Resolution) {
+        return match (handled, runs) {
+            (Handled::Any, _) => (None, Resolution::Typed),
+            (Handled::Declared(classes), _) => (Some(classes.clone()), Resolution::Typed),
+            (Handled::Untyped, Runs::Method { class, method }) => {
+                let first = self
+                    .codebase()
+                    .get_method(class.as_bytes(), method.as_bytes())
+                    .and_then(|method| return method.parameters.first())
+                    .and_then(|parameter| {
+                        return parameter
+                            .type_declaration_metadata
+                            .as_ref()
+                            .or(parameter.type_metadata.as_ref());
+                    })
+                    .map(|union| {
+                        return classes_of(&union.type_union, Some(class), Reading::Objects);
+                    });
+                match first {
+                    Some(Classes::Known(classes)) if !classes.is_empty() => {
+                        (Some(classes), Resolution::Typed)
+                    }
+                    _ => (None, Resolution::ByName),
+                }
+            }
+            (Handled::Untyped, Runs::Closure | Runs::Unknown) => (None, Resolution::ByName),
+        };
+    }
+
+    fn exception(
+        &mut self,
+        path: &str,
+        owner: Option<&Owner>,
+        receiver: &Receiver,
+        handling: Handling,
+        handled: &Handled,
+        runs: &Runs,
+    ) {
+        let Some(classes) = self.classes(receiver) else {
+            return;
+        };
+        let configures = classes.iter().any(|class| {
+            return [EXCEPTIONS, HANDLER].iter().any(|configured| {
+                return self.hierarchy.exists(configured)
+                    && self.hierarchy.exists(class)
+                    && self.hierarchy.is(class, configured);
+            });
+        });
+        if !configures {
+            return;
+        }
+        let (handled, resolution) = self.handled(runs, handled);
+        self.reach(
+            path,
+            owner,
+            runs,
+            Reached {
+                reach: Reach::Exception { handling, handled },
+                resolution,
+            },
+        );
+    }
+
+    fn registration(&mut self, path: &str, owner: Option<&Owner>, registers: &Registers) {
+        match registers {
+            Registers::Macro {
+                receiver,
+                through,
+                name,
+                runs,
+            } => {
+                let stores = self.stores(receiver);
+                let name = match name {
+                    Name::Literal(literal) => Some(literal.clone()),
+                    Name::Config(_) | Name::Unknown => None,
+                };
+                let global = match through {
+                    Through::Class => true,
+                    Through::Instance => self.registers_statically(receiver),
+                };
+                let resolution = match (&stores, &name, global) {
+                    (Stores::Known(_), Some(_), true) => Resolution::Typed,
+                    _ => Resolution::ByName,
+                };
+                self.reach(
+                    path,
+                    owner,
+                    runs,
+                    Reached {
+                        reach: Reach::Macro { stores, name },
+                        resolution,
+                    },
+                );
+            }
+            Registers::Mixin {
+                receiver,
+                through,
+                mixin,
+            } => match mixin {
+                Some(mixin) => {
+                    let global = match through {
+                        Through::Class => true,
+                        Through::Instance => self.registers_statically(receiver),
+                    };
+                    self.mixin(receiver, mixin, global);
+                }
+                None => self.unattributed(path, owner, "a mixin"),
+            },
+            Registers::Extension {
+                receiver,
+                extension,
+                name,
+                runs,
+            } => {
+                self.extension(path, owner, receiver, *extension, name, runs);
+            }
+            Registers::Exception {
+                receiver,
+                handling,
+                handled,
+                runs,
+            } => {
+                self.exception(path, owner, receiver, *handling, handled, runs);
+            }
+        }
+    }
+
+    fn log_callbacks(&mut self) {
+        let Instances::Configured {
+            collection,
+            default,
+            ..
+        } = LOG.instances
+        else {
+            return;
+        };
+        let fallback = self.configuration.get(default);
+        for (channel, value) in entries(&self.configuration.get(collection)) {
+            let Key::Text(channel) = channel else {
+                continue;
+            };
+            let named = vec![(channel.clone(), Resolution::Typed)];
+            let selection = Selection {
+                family: &LOG,
+                managers: vec![LOG.manager.to_owned()],
+                default: Self::matching(&fallback, &named),
+                chosen: Chosen::Named(named),
+            };
+            let (drivers, _) = texts(&field(&value, "driver"));
+            let mut callbacks: Vec<(String, String)> = Vec::new();
+            if drivers.iter().any(|driver| return driver == CUSTOM_DRIVER) {
+                let (via, _) = texts(&field(&value, "via"));
+                callbacks.extend(
+                    via.into_iter()
+                        .map(|class| return (class, "via"))
+                        .map(|(class, slot)| return (class, slot.to_owned())),
+                );
+            }
+            let (taps, _) = listed(&field(&value, "tap"));
+            callbacks.extend(taps.into_iter().map(|tap| {
+                let class = tap
+                    .split_once(TAP_ARGUMENTS)
+                    .map_or(tap.as_str(), |(class, _)| return class)
+                    .to_owned();
+                return (class, "tap".to_owned());
+            }));
+            for (class, slot) in callbacks {
+                self.reach_member(
+                    &class,
+                    INVOKE,
+                    Reached {
+                        reach: Reach::Configured {
+                            key: format!("logging.channels.{channel}.{slot}"),
+                            selection: selection.clone(),
+                        },
+                        resolution: Resolution::Typed,
+                    },
+                );
+            }
+        }
+    }
+
+    fn octane_listeners(&mut self) {
+        for (event, value) in entries(&self.configuration.get(OCTANE_LISTENERS)) {
+            let Key::Text(event) = event else {
+                continue;
+            };
+            let (listeners, _) = listed(&value);
+            for listener in listeners {
+                let declares = |method: &str| {
+                    return self
+                        .codebase()
+                        .get_declaring_method_class(listener.as_bytes(), method.as_bytes())
+                        .is_some();
+                };
+                let method = if !declares(HANDLE) && declares(INVOKE) {
+                    INVOKE
+                } else {
+                    HANDLE
+                };
+                let event = self.original(&event);
+                self.reach_member(
+                    &listener,
+                    method,
+                    Reached {
+                        reach: Reach::Listens {
+                            key: format!("{OCTANE_LISTENERS}.{event}"),
+                            event,
+                        },
+                        resolution: Resolution::Typed,
+                    },
+                );
+            }
+        }
+    }
+
+    fn providers(&mut self, registered: &RegisteredProviders) {
+        for provider in registered.providers() {
+            let class = self.original(&provider.class);
+            let certainty = match provider.condition {
+                Condition::Always => Certainty::Always,
+                Condition::Conditional => Certainty::Conditional,
+            };
+            let deferred = self
+                .codebase()
+                .class_implements(class.as_bytes(), DEFERRABLE);
+            let loading = if deferred {
+                let (provides_class, _) = self.declaring(&class, PROVIDES);
+                Loading::Deferred(
+                    self.provides
+                        .iter()
+                        .find(|(declared, _)| return declared.eq_ignore_ascii_case(&provides_class))
+                        .map(|(_, services)| {
+                            return services
+                                .iter()
+                                .map(|service| return self.original(service))
+                                .collect();
+                        }),
+                )
+            } else {
+                Loading::Eager
+            };
+            for phase in [Phase::Register, Phase::Boot] {
+                if self
+                    .codebase()
+                    .get_declaring_method_class(class.as_bytes(), phase.method().as_bytes())
+                    .is_none()
+                {
+                    continue;
+                }
+                self.reach_member(
+                    &class,
+                    phase.method(),
+                    Reached {
+                        reach: Reach::Provider {
+                            provider: class.clone(),
+                            phase,
+                            certainty,
+                            loading: loading.clone(),
+                        },
+                        resolution: Resolution::Typed,
+                    },
+                );
+            }
+        }
+    }
+}
+
+impl Registrations {
+    pub(crate) fn resolve(inputs: Inputs<'_>) -> Self {
+        let mut collected = Collected::default();
+        for source in inputs.sources {
+            collected.extend(source.record.hooks.registrations().clone());
+        }
+        let configuration = inputs.base.configuration(
+            inputs
+                .sources
+                .iter()
+                .map(|source| return (source.path.as_str(), &source.file)),
+        );
+        let mut resolving = Resolving {
+            hierarchy: Hierarchy(inputs.codebase),
+            forwards: inputs.forwards,
+            containers: &inputs.containers,
+            configuration,
+            defaults: collected.defaults.clone(),
+            provides: collected.provides.clone(),
+            members: BTreeMap::new(),
+            scripts: BTreeMap::new(),
+            untyped: Vec::new(),
+        };
+        resolving.providers(inputs.registered);
+        for source in inputs.sources {
+            for registration in source.record.hooks.registrations().registrations() {
+                resolving.registration(
+                    &source.path,
+                    registration.owner.as_ref(),
+                    &registration.registers,
+                );
+            }
+        }
+        resolving.log_callbacks();
+        resolving.octane_listeners();
+        let Resolving {
+            members,
+            scripts,
+            configuration,
+            untyped,
+            ..
+        } = resolving;
+        return Self {
+            members,
+            scripts,
+            forwards: inputs.forwards.clone(),
+            base: inputs.base,
+            containers: inputs.containers,
+            configuration,
+            untyped,
+        };
+    }
+
+    pub(crate) fn refreshed(
+        &self,
+        codebase: &CodebaseMetadata,
+        registered: &RegisteredProviders,
+        sources: &[Source],
+    ) -> Self {
+        return Self::resolve(Inputs {
+            codebase,
+            forwards: &self.forwards,
+            containers: self.containers.clone(),
+            base: self.base.clone(),
+            registered,
+            sources,
+        });
+    }
+
+    pub(crate) fn reaching(&self, class: &str, method: &str) -> &[Reached] {
+        return self
+            .members
+            .get(&key(class, method))
+            .map_or(&[], Vec::as_slice);
+    }
+
+    pub(crate) fn scripted(&self, path: &str) -> &[Reached] {
+        return self.scripts.get(path).map_or(&[], Vec::as_slice);
+    }
+
+    pub(crate) fn untyped(&self) -> &[Untyped] {
+        return &self.untyped;
+    }
+
+    pub(crate) fn configured(&self, key: &str) -> Possible {
+        return self.configuration.get(key);
+    }
+
+    pub(crate) fn aliases(
+        &self,
+        hierarchy: Hierarchy<'_>,
+        reaches: impl Fn(&str) -> bool,
+    ) -> BTreeSet<String> {
+        return self
+            .forwards
+            .keys()
+            .filter(|alias| {
+                return Self::forwarded(hierarchy, &self.forwards, alias)
+                    .iter()
+                    .any(|class| return reaches(class));
+            })
+            .cloned()
+            .collect();
+    }
+
+    fn forwarded(hierarchy: Hierarchy<'_>, forwards: &Forwards, alias: &str) -> Vec<String> {
+        let mut seen: BTreeSet<String> = BTreeSet::from([alias.to_ascii_lowercase()]);
+        let mut pending: Vec<String> = forwards.get(alias).cloned().unwrap_or_default();
+        let mut reached = Vec::new();
+        while let Some(class) = pending.pop() {
+            if !seen.insert(class.to_ascii_lowercase()) {
+                continue;
+            }
+            if let Some(targets) = forwards.get(&class.to_ascii_lowercase()) {
+                pending.extend(targets.iter().cloned());
+            }
+            pending.extend(mixed_in(hierarchy, &class));
+            reached.push(class);
+        }
+        return reached;
+    }
+}
