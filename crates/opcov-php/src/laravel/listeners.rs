@@ -6,10 +6,12 @@ use mago_database::file::{File, FileId, HasFileId};
 use mago_word::Word;
 
 use super::container::SERVICE_PROVIDER;
+use super::descendants;
 use super::evaluate::{Arguments, EVENT_SERVICE_PROVIDER, Evaluator, Found, Frame, normalized};
 use super::providers::RegisteredProviders;
-use super::values::{Key, Possible, Value};
+use super::values::{Callable, Key, Possible, Value};
 use crate::analysis::Context;
+use crate::eloquent::MODEL;
 use crate::hierarchy::{Access, Hierarchy};
 use crate::syntax::class_callback;
 use crate::target::Resolution;
@@ -27,6 +29,8 @@ const DEFAULT_DISCOVERY: &str = "app/Listeners";
 const DEFAULT_METHOD: &str = "handle";
 const INVOKE: &str = "__invoke";
 const BEFORE_BOOTING: [&str; 2] = ["__construct", "register"];
+const OBSERVABLE_EVENTS: &str = "getObservableEvents";
+const HAS_EVENTS: &str = "Illuminate\\Database\\Eloquent\\Concerns\\HasEvents";
 const WILDCARD: char = '*';
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,6 +45,7 @@ enum Invocation {
     Resolved,
     Direct,
     Enclosing,
+    Function,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,6 +65,42 @@ struct Registration {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Listeners {
     registrations: Vec<Registration>,
+    observables: BTreeMap<String, Observables>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Observed {
+    Listed(Resolution),
+    Unlisted,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Observables {
+    known: BTreeSet<String>,
+    open: bool,
+}
+
+impl Observables {
+    fn of(returned: &Possible) -> Self {
+        let mut observables = Self::default();
+        for alternative in returned.iter() {
+            let Value::Array(entries) = alternative else {
+                observables.open = true;
+                continue;
+            };
+            for (_, event) in entries {
+                for event in event.iter() {
+                    match event {
+                        Value::Text(event) => {
+                            observables.known.insert(event.clone());
+                        }
+                        _ => observables.open = true,
+                    }
+                }
+            }
+        }
+        return observables;
+    }
 }
 
 pub(crate) fn matches_pattern(pattern: &str, name: &str) -> bool {
@@ -115,7 +156,16 @@ fn events_of(value: &Value) -> Vec<Listened> {
         | Value::Dispatcher
         | Value::Closure { .. }
         | Value::Method(_)
+        | Value::Function(_)
         | Value::Builder(_) => Vec::new(),
+    };
+}
+
+fn function_handler(name: &str) -> Handler {
+    return Handler {
+        class: None,
+        method: Some(name.trim_start_matches('\\').to_owned()),
+        invocation: Invocation::Function,
     };
 }
 
@@ -187,20 +237,25 @@ fn handlers(value: &Value) -> Vec<Handler> {
             invocation: Invocation::Direct,
         }],
         Value::Closure {
-            member: Some(member),
+            within: Some(Callable::Method(member)),
             ..
         } => vec![Handler {
             class: Some(member.class.clone()),
             method: Some(member.method.clone()),
             invocation: Invocation::Enclosing,
         }],
+        Value::Closure {
+            within: Some(Callable::Function(function)),
+            ..
+        }
+        | Value::Function(function) => vec![function_handler(function)],
         Value::Object(class) => vec![Handler {
             class: Some(class.clone()),
             method: Some(INVOKE.to_owned()),
             invocation: Invocation::Direct,
         }],
         Value::Unknown => vec![unknown],
-        Value::Closure { member: None, .. }
+        Value::Closure { within: None, .. }
         | Value::Null
         | Value::Bool(_)
         | Value::Int(_)
@@ -440,24 +495,23 @@ impl Building<'_> {
         subscribers: &mut Vec<(Possible, Resolution)>,
         discovery: &mut Settings,
     ) {
+        let mut state = BTreeMap::new();
         for method in BEFORE_BOOTING {
-            self.evaluator
-                .call(provider, method, Self::own_frame(provider));
-        }
-        let mut others = Vec::new();
-        for found in self.evaluator.take() {
-            match found {
-                Found::Property {
-                    class,
-                    property,
-                    value,
-                } if property == LISTEN_PROPERTY || property == SUBSCRIBE_PROPERTY => {
-                    self.evaluator.assume(&class, &property, value);
-                }
-                other => others.push(other),
+            let frame = Frame {
+                properties: state.clone(),
+                ..Self::own_frame(provider)
+            };
+            if let Some((_, properties)) = self.evaluator.call_state(provider, method, frame) {
+                state = properties;
             }
         }
-        self.handle(others, Resolution::Typed, subscribers, discovery);
+        for (property, value) in state {
+            if property == LISTEN_PROPERTY || property == SUBSCRIBE_PROPERTY {
+                self.evaluator.assume(provider, &property, value);
+            }
+        }
+        let found = self.evaluator.take();
+        self.handle(found, Resolution::Typed, subscribers, discovery);
     }
 
     fn handle(
@@ -559,6 +613,9 @@ impl Building<'_> {
     }
 
     fn provider_listens(&mut self, provider: &str) {
+        if !self.method_exists(provider, LISTENS) {
+            return;
+        }
         let mapping = if self.declared_by_framework(provider, LISTENS) {
             self.property(provider, LISTEN_PROPERTY)
         } else {
@@ -614,7 +671,10 @@ impl Building<'_> {
     }
 
     fn provider_discovery(&self, provider: &str, global: &Paths) -> Option<Discovery> {
-        if self.declared_by_framework(provider, SHOULD_DISCOVER) {
+        if self.declared_by_framework(provider, SHOULD_DISCOVER)
+            || !self.method_exists(provider, SHOULD_DISCOVER)
+            || !self.method_exists(provider, DISCOVER_WITHIN)
+        {
             return None;
         }
         let should = self.call(provider, SHOULD_DISCOVER, Self::own_frame(provider));
@@ -635,10 +695,8 @@ impl Building<'_> {
         discovery: &mut Settings,
     ) {
         let frame = Frame {
-            own: None,
-            late: Some(subscriber.to_owned()),
-            this: Some(subscriber.to_owned()),
             arguments: Some(Arguments::positional(vec![Possible::of(Value::Dispatcher)])),
+            ..Frame::of(Some(subscriber))
         };
         let returned = self.evaluator.call(subscriber, SUBSCRIBE, frame);
         self.drain(resolution, pending, discovery);
@@ -720,6 +778,28 @@ impl Building<'_> {
                 }
             }
         }
+    }
+
+    fn observables(&self) -> BTreeMap<String, Observables> {
+        let mut found = BTreeMap::new();
+        for model in descendants(self.codebase, MODEL.as_bytes()) {
+            let model = model.to_string();
+            let overridden = self
+                .codebase
+                .get_declaring_method_class(model.as_bytes(), OBSERVABLE_EVENTS.as_bytes())
+                .is_some_and(|declaring| {
+                    return !declaring
+                        .as_bytes()
+                        .eq_ignore_ascii_case(HAS_EVENTS.as_bytes())
+                        && !declaring.as_bytes().eq_ignore_ascii_case(MODEL.as_bytes());
+                });
+            if !overridden {
+                continue;
+            }
+            let returned = self.call(&model, OBSERVABLE_EVENTS, Self::own_frame(&model));
+            found.insert(model.to_ascii_lowercase(), Observables::of(&returned));
+        }
+        return found;
     }
 
     fn discover(
@@ -932,8 +1012,10 @@ impl Listeners {
         }
         building.subscribers(subscribers, &mut settings);
         building.discover(&settings, &providers, cache.as_ref(), &paths_of);
+        let observables = building.observables();
         return Self {
             registrations: building.registrations.into_iter().collect(),
+            observables,
         };
     }
 
@@ -961,6 +1043,7 @@ impl Listeners {
             return name.to_owned();
         };
         return match (&handler.class, &handler.method, handler.invocation) {
+            (_, _, Invocation::Function) => None,
             (Some(owner), Some(name), Invocation::Enclosing) => (owner.eq_ignore_ascii_case(class)
                 && name.eq_ignore_ascii_case(method))
             .then_some(Resolution::Typed),
@@ -984,14 +1067,45 @@ impl Listeners {
         method: &str,
         access: &Access,
     ) -> Vec<(Listened, Resolution)> {
+        return self.heard(|handler| {
+            if *access != Access::Shared && handler.invocation != Invocation::Enclosing {
+                return None;
+            }
+            return Self::reaches(codebase, handler, class, method);
+        });
+    }
+
+    pub(crate) fn observable(&self, model: &str, event: &str) -> Option<Observed> {
+        let observables = self.observables.get(&model.to_ascii_lowercase())?;
+        if observables.known.contains(event) {
+            return Some(Observed::Listed(Resolution::Typed));
+        }
+        if observables.open {
+            return Some(Observed::Listed(Resolution::ByName));
+        }
+        return Some(Observed::Unlisted);
+    }
+
+    pub(crate) fn function_listened(&self, function: &str) -> Vec<(Listened, Resolution)> {
+        let function = function.trim_start_matches('\\');
+        return self.heard(|handler| {
+            return match (&handler.class, &handler.method, handler.invocation) {
+                (None, Some(name), Invocation::Function) => name
+                    .eq_ignore_ascii_case(function)
+                    .then_some(Resolution::Typed),
+                (None, None, _) => Some(Resolution::ByName),
+                _ => None,
+            };
+        });
+    }
+
+    fn heard(
+        &self,
+        reached: impl Fn(&Handler) -> Option<Resolution>,
+    ) -> Vec<(Listened, Resolution)> {
         let mut found: BTreeMap<Listened, Resolution> = BTreeMap::new();
         for registration in &self.registrations {
-            if *access != Access::Shared && registration.handler.invocation != Invocation::Enclosing
-            {
-                continue;
-            }
-            let Some(reached) = Self::reaches(codebase, &registration.handler, class, method)
-            else {
+            let Some(reached) = reached(&registration.handler) else {
                 continue;
             };
             let resolution = reached.max(registration.resolution);

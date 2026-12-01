@@ -33,6 +33,16 @@ fn listeners(_: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
     return heard(&member.listens);
 }
 
+pub(super) fn function_listeners(framework: Framework<'_>, function: &str) -> Vec<Trigger> {
+    let listens: Vec<(Event, Resolution)> = framework
+        .listeners
+        .function_listened(function)
+        .into_iter()
+        .map(|(listened, resolution)| return (framework.classified(listened), resolution))
+        .collect();
+    return heard(&listens);
+}
+
 pub(super) fn heard(listens: &[(Event, Resolution)]) -> Vec<Trigger> {
     return listens
         .iter()

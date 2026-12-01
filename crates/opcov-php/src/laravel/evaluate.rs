@@ -14,8 +14,8 @@ use mago_syntax::walker::Walker;
 
 use super::bindings::Table;
 use super::units::{
-    Collector, Index, Receiver, Registering, Registration, Unit, Units, Variables, Write,
-    property_variable, variable_name, variable_property,
+    Certainty, Collector, Index, Jump, Loop, Node, Receiver, Registering, Registration, Unit,
+    Units, Variables, Write, property_variable, variable_name, variable_property,
 };
 use super::values::{
     Contextual, Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_atomic,
@@ -90,6 +90,50 @@ struct Callee {
     lookup: String,
     late: Option<String>,
     this: Option<String>,
+    own: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Ran {
+    returned: Possible,
+    properties: Env,
+}
+
+#[derive(Debug, Default)]
+struct Paths {
+    fall: Option<Env>,
+    breaks: Vec<(usize, Env)>,
+    continues: Vec<(usize, Env)>,
+    returns: Option<Env>,
+}
+
+impl Paths {
+    fn absorb(&mut self, other: Self) {
+        self.breaks.extend(other.breaks);
+        self.continues.extend(other.continues);
+        self.returns = joined_some(self.returns.take(), other.returns);
+    }
+
+    fn leave(&mut self, levels: Self) -> (Option<Env>, Option<Env>) {
+        let mut broken = None;
+        let mut continued = None;
+        for (level, env) in levels.breaks {
+            if level <= 1 {
+                broken = joined_some(broken, Some(env));
+            } else {
+                self.breaks.push((level.saturating_sub(1), env));
+            }
+        }
+        for (level, env) in levels.continues {
+            if level <= 1 {
+                continued = joined_some(continued, Some(env));
+            } else {
+                self.continues.push((level.saturating_sub(1), env));
+            }
+        }
+        self.returns = joined_some(self.returns.take(), levels.returns);
+        return (broken, continued);
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -98,6 +142,7 @@ pub(crate) struct Frame {
     pub(crate) late: Option<String>,
     pub(crate) this: Option<String>,
     pub(crate) arguments: Option<Arguments>,
+    pub(crate) properties: BTreeMap<String, Possible>,
 }
 
 impl Frame {
@@ -108,12 +153,13 @@ impl Frame {
             late: class.clone(),
             this: class,
             arguments: None,
+            properties: BTreeMap::new(),
         };
     }
 }
 
 type Env = BTreeMap<String, Possible>;
-type Binding = BTreeMap<String, Possible>;
+type Snapshots = Vec<Vec<Env>>;
 
 struct View<'v, 'ast, 'arena> {
     units: &'v Units<'ast, 'arena>,
@@ -128,7 +174,6 @@ struct Scope<'s, 'ast, 'arena> {
     unit: &'s Unit<'ast, 'arena>,
     frame: &'s Frame,
     env: &'s Env,
-    binding: &'s Binding,
 }
 
 pub(crate) struct Evaluator<'e> {
@@ -138,7 +183,7 @@ pub(crate) struct Evaluator<'e> {
     by_reference: ByReference,
     found: RefCell<Vec<Found>>,
     stack: RefCell<Vec<(String, String)>>,
-    calls: RefCell<BTreeMap<Invoked, (Possible, Vec<Found>)>>,
+    calls: RefCell<BTreeMap<Invoked, (Ran, Vec<Found>)>>,
     assumed: RefCell<BTreeMap<(String, String), Possible>>,
 }
 
@@ -148,6 +193,7 @@ type Invoked = (
     Option<String>,
     Option<String>,
     Option<Arguments>,
+    Env,
 );
 
 fn text(bytes: &[u8]) -> String {
@@ -534,7 +580,7 @@ impl<'e> Evaluator<'e> {
                 .all
                 .first()
                 .map_or_else(Possible::unknown, |unit| {
-                    return self.run(view, unit, &Frame::default());
+                    return self.run(view, unit, &Frame::default()).returned;
                 });
         });
     }
@@ -566,6 +612,30 @@ impl<'e> Evaluator<'e> {
     }
 
     pub(crate) fn call(&self, class: &str, method: &str, frame: Frame) -> Option<Possible> {
+        return self
+            .invoke(class, method, frame)
+            .map(|ran| return ran.returned);
+    }
+
+    pub(crate) fn call_state(
+        &self,
+        class: &str,
+        method: &str,
+        frame: Frame,
+    ) -> Option<(Possible, BTreeMap<String, Possible>)> {
+        let ran = self.invoke(class, method, frame)?;
+        let properties = ran
+            .properties
+            .into_iter()
+            .filter_map(|(variable, value)| {
+                return variable_property(&variable)
+                    .map(|property| return (property.to_owned(), value));
+            })
+            .collect();
+        return Some((ran.returned, properties));
+    }
+
+    fn invoke(&self, class: &str, method: &str, frame: Frame) -> Option<Ran> {
         let codebase = self.context.metadata;
         let declaring = codebase
             .get_declaring_method_class(class.as_bytes(), method.as_bytes())?
@@ -582,10 +652,11 @@ impl<'e> Evaluator<'e> {
             frame.late.clone(),
             frame.this.clone(),
             frame.arguments.clone(),
+            frame.properties.clone(),
         );
-        if let Some((returned, found)) = self.calls.borrow().get(&invoked) {
+        if let Some((ran, found)) = self.calls.borrow().get(&invoked) {
             self.found.borrow_mut().extend(found.iter().cloned());
-            return Some(returned.clone());
+            return Some(ran.clone());
         }
         let key = (original.to_ascii_lowercase(), method.to_ascii_lowercase());
         if self.stack.borrow().len() >= DEPTH || self.stack.borrow().contains(&key) {
@@ -597,12 +668,12 @@ impl<'e> Evaluator<'e> {
             own: Some(original.clone()),
             ..frame
         };
-        let returned = self.with_units(file, |view| {
+        let ran = self.with_units(file, |view| {
             let unit = view.units.method(&original, method)?;
             return Some(self.run(view, unit, &frame));
         });
         self.stack.borrow_mut().pop();
-        if let Some(returned) = &returned {
+        if let Some(ran) = &ran {
             let found = self
                 .found
                 .borrow()
@@ -610,41 +681,38 @@ impl<'e> Evaluator<'e> {
                 .map_or_else(Vec::new, <[Found]>::to_vec);
             self.calls
                 .borrow_mut()
-                .insert(invoked, (returned.clone(), found));
+                .insert(invoked, (ran.clone(), found));
         }
-        return returned;
+        return ran;
     }
 
-    fn run(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Possible {
-        let env = self.environment(view, unit, frame);
-        let empty = Binding::new();
-        let scope = Scope {
+    fn run(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Ran {
+        let entry = self.entry(view, unit, frame);
+        let mut snapshots: Snapshots = vec![Vec::new(); unit.points];
+        let base = Scope {
             view,
             unit,
             frame,
-            env: &env,
-            binding: &empty,
+            env: &entry,
+        };
+        let paths = self.flow(&base, &unit.flow, entry.clone(), Some(&mut snapshots));
+        let exit = joined_some(paths.fall.clone(), paths.returns).unwrap_or_default();
+        let at = |point: usize| -> &[Env] {
+            return snapshots.get(point).map_or(&[], Vec::as_slice);
         };
         for placed in &unit.registrations {
-            for binding in self.bindings(&scope, placed.within) {
-                let bound = Scope {
-                    binding: &binding,
-                    ..scope
-                };
-                self.register(&bound, &placed.item);
+            for env in at(placed.point) {
+                self.register(&Scope { env, ..base }, &placed.item);
             }
         }
         for placed in &unit.passes {
-            for binding in self.bindings(&scope, placed.within) {
-                let bound = Scope {
-                    binding: &binding,
-                    ..scope
-                };
-                if !self.carries(&bound, placed.item) {
+            for env in at(placed.point) {
+                let scope = Scope { env, ..base };
+                if !self.carries(&scope, placed.item) {
                     continue;
                 }
                 let before = self.found.borrow().len();
-                self.value(&bound, placed.item);
+                self.value(&scope, placed.item);
                 if placed.conditional {
                     self.conditioned(before);
                 }
@@ -652,19 +720,16 @@ impl<'e> Evaluator<'e> {
         }
         let mut returned = Possible::default();
         for placed in &unit.returns {
-            for binding in self.bindings(&scope, placed.within) {
-                let bound = Scope {
-                    binding: &binding,
-                    ..scope
-                };
-                returned.join(self.value(&bound, placed.item));
+            for env in at(placed.point) {
+                returned.join(self.value(&Scope { env, ..base }, placed.item));
             }
         }
-        if unit.returns.is_empty() {
+        if paths.fall.is_some() {
             returned.join(Possible::of(Value::Null));
         }
+        let properties = own_properties(&exit);
         if let Some(this) = &frame.this {
-            for (variable, value) in &env {
+            for (variable, value) in &properties {
                 if let Some(property) = variable_property(variable) {
                     self.found.borrow_mut().push(Found::Property {
                         class: this.clone(),
@@ -674,7 +739,46 @@ impl<'e> Evaluator<'e> {
                 }
             }
         }
-        return returned;
+        return Ran {
+            returned,
+            properties,
+        };
+    }
+
+    fn entry(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Env {
+        let empty = Env::new();
+        let scope = Scope {
+            view,
+            unit,
+            frame,
+            env: &empty,
+        };
+        let mut entry = Env::new();
+        for parameter in &unit.parameters {
+            let name = variable_name(parameter.variable.name);
+            if let Some(value) = self.parameter(&scope, &name) {
+                entry.insert(name, value);
+            }
+        }
+        let Some(this) = &frame.this else {
+            return entry;
+        };
+        for (property, value) in &frame.properties {
+            entry.insert(property_variable(property), value.clone());
+        }
+        for variable in &unit.written {
+            if entry.contains_key(variable) {
+                continue;
+            }
+            if let Some(property) = variable_property(variable) {
+                entry.insert(
+                    variable.clone(),
+                    self.property(this, property)
+                        .unwrap_or_else(Possible::unknown),
+                );
+            }
+        }
+        return entry;
     }
 
     fn carries(&self, scope: &Scope<'_, '_, '_>, call: &Expression<'_>) -> bool {
@@ -700,32 +804,6 @@ impl<'e> Evaluator<'e> {
             || list.arguments.iter().any(|argument| {
                 return holds_builder(&self.value(scope, argument_value(argument)));
             });
-    }
-
-    fn environment(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame) -> Env {
-        let mut env = Env::new();
-        for _ in 0..ROUNDS {
-            let next = self.step(view, unit, frame, &env);
-            if next == env {
-                return env;
-            }
-            env = next;
-        }
-        let next = self.step(view, unit, frame, &env);
-        return next
-            .into_iter()
-            .map(|(variable, value)| {
-                let settled = env.get(&variable) == Some(&value);
-                return (
-                    variable,
-                    if settled {
-                        value
-                    } else {
-                        value.joined(Possible::unknown())
-                    },
-                );
-            })
-            .collect();
     }
 
     fn decided(&self, scope: &Scope<'_, '_, '_>, condition: &Expression<'_>) -> Option<bool> {
@@ -783,105 +861,343 @@ impl<'e> Evaluator<'e> {
         };
     }
 
-    fn step(&self, view: &View<'_, '_, '_>, unit: &Unit<'_, '_>, frame: &Frame, env: &Env) -> Env {
-        let empty = Binding::new();
-        let scope = Scope {
-            view,
-            unit,
-            frame,
-            env,
-            binding: &empty,
-        };
-        let mut next = Env::new();
-        if let Some(this) = &frame.this {
-            for (variable, _) in &unit.writes {
-                if let Some(property) = variable_property(variable) {
-                    next.insert(
-                        variable.clone(),
-                        self.property(this, property)
-                            .unwrap_or_else(Possible::unknown),
-                    );
-                }
-            }
-        }
-        let mut elements: Vec<(String, Vec<Option<Possible>>, Possible)> = Vec::new();
-        for (variable, placed) in &unit.writes {
-            let previous = env.get(variable).cloned().unwrap_or_default();
-            let outer = match &placed.item {
-                Write::LoopKey(position) | Write::LoopValue(position, _) => unit
-                    .loops
-                    .get(*position)
-                    .and_then(|looped| return looped.parent),
-                _ => placed.within,
+    fn flow(
+        &self,
+        base: &Scope<'_, '_, '_>,
+        nodes: &[Node<'_, '_>],
+        env: Env,
+        mut snapshots: Option<&mut Snapshots>,
+    ) -> Paths {
+        let mut paths = Paths::default();
+        let mut current = Some(env);
+        for node in nodes {
+            let Some(env) = current.as_mut() else {
+                break;
             };
-            for binding in self.bindings(&scope, outer) {
-                let bound = Scope {
-                    binding: &binding,
-                    ..scope
-                };
-                if placed
-                    .guard
-                    .is_some_and(|guard| return self.decided(&bound, guard) == Some(false))
-                {
-                    continue;
+            match node {
+                Node::Write {
+                    variable,
+                    write,
+                    certainty,
+                } => {
+                    let value = self.written(&Scope { env, ..*base }, variable, write);
+                    settle(env, variable, value, *certainty);
                 }
-                let contributed = match &placed.item {
-                    Write::Assign(value) => self.value(&bound, value),
-                    Write::Merge(value) => {
-                        merged(&[previous.clone(), self.value(&bound, value)], false)
+                Node::Destructure {
+                    source,
+                    targets,
+                    certainty,
+                } => {
+                    let scope = Scope { env, ..*base };
+                    let source = self.value(&scope, source);
+                    let assigned: Vec<(String, Possible)> = targets
+                        .iter()
+                        .map(|(variable, path)| {
+                            let path = self.indexes(&scope, path);
+                            return (variable.clone(), index_path(&source, &path));
+                        })
+                        .collect();
+                    for (variable, value) in assigned {
+                        settle(env, &variable, value, *certainty);
                     }
-                    Write::Concat(value) => concat(&previous, &self.value(&bound, value)),
-                    Write::Destructure(source, path) => {
-                        let path = self.indexes(&bound, path);
-                        index_path(&self.value(&bound, source), &path)
+                }
+                Node::Point(point) => {
+                    if let Some(recorded) = snapshots
+                        .as_deref_mut()
+                        .and_then(|snapshots| return snapshots.get_mut(*point))
+                    {
+                        record(recorded, env);
                     }
-                    Write::LoopKey(position) | Write::LoopValue(position, _) => {
-                        let Some(looped) = unit.loops.get(*position) else {
-                            continue;
-                        };
-                        let iterated = self.value(&bound, looped.iterated);
-                        let mut collected = Possible::default();
-                        for (key, value) in Self::entries(&iterated) {
-                            collected.join(match &placed.item {
-                                Write::LoopValue(_, path) => {
-                                    index_path(&value, &self.indexes(&bound, path))
-                                }
-                                _ => key,
-                            });
+                }
+                Node::OwnCall(call) => {
+                    let properties = self.own_call(&Scope { env, ..*base }, call);
+                    env.extend(properties);
+                }
+                Node::Jump(jump) => {
+                    let Some(env) = current.take() else {
+                        break;
+                    };
+                    match jump {
+                        Jump::Return => {
+                            paths.returns = joined_some(paths.returns.take(), Some(env));
                         }
-                        collected
+                        Jump::Break(level) => paths.breaks.push((*level, env)),
+                        Jump::Continue(level) => paths.continues.push((*level, env)),
+                        Jump::Exit => {}
                     }
-                    Write::Element(path, value) => {
-                        let path = path
-                            .iter()
-                            .map(|index| return index.map(|index| return self.value(&bound, index)))
-                            .collect();
-                        let value = value.map_or_else(Possible::unknown, |value| {
-                            return self.value(&bound, value);
-                        });
-                        elements.push((variable.clone(), path, value));
-                        continue;
+                }
+                Node::Branch { arms, exhaustive } => {
+                    let mut merged = (!exhaustive).then(|| return env.clone());
+                    for arm in arms {
+                        if arm.guard.is_some_and(|guard| {
+                            return self.decided(&Scope { env, ..*base }, guard) == Some(false);
+                        }) {
+                            continue;
+                        }
+                        let out = self.flow(base, &arm.body, env.clone(), snapshots.as_deref_mut());
+                        merged = joined_some(merged, out.fall.clone());
+                        paths.absorb(out);
                     }
-                    Write::Unknown => Possible::unknown(),
-                };
-                next.entry(variable.clone()).or_default().join(contributed);
+                    current = merged;
+                }
+                Node::Switch { cases, exhaustive } => {
+                    let start = env.clone();
+                    let mut carried: Option<Env> = None;
+                    let mut out = (!exhaustive).then(|| return start.clone());
+                    for case in cases {
+                        let entered = joined_env(start.clone(), carried.take().unwrap_or_default());
+                        let mut ran = self.flow(base, case, entered, snapshots.as_deref_mut());
+                        carried = ran.fall.take();
+                        let (broken, continued) = paths.leave(ran);
+                        out = joined_some(joined_some(out, broken), continued);
+                    }
+                    current = joined_some(out, carried);
+                }
+                Node::Loop { looped, body } => {
+                    let before = env.clone();
+                    let ran = self.looped(base, *looped, body, &before, snapshots.as_deref_mut());
+                    current.clone_from(&ran.fall);
+                    paths.absorb(ran);
+                }
             }
         }
-        for (variable, path, value) in elements {
-            let base = next.entry(variable).or_default();
-            if !base.arrays().any(|_| return true) {
-                base.join(Possible::of(Value::Array(Vec::new())));
-            }
-            *base = base.map(|alternative| {
-                let Value::Array(entries) = alternative else {
-                    return Possible::of(alternative.clone());
-                };
-                let mut entries = entries.clone();
-                insert_path(&mut entries, &path, &value);
-                return Possible::of(Value::Array(entries));
+        paths.fall = current;
+        return paths;
+    }
+
+    fn looped(
+        &self,
+        base: &Scope<'_, '_, '_>,
+        looped: Option<usize>,
+        body: &[Node<'_, '_>],
+        before: &Env,
+        snapshots: Option<&mut Snapshots>,
+    ) -> Paths {
+        let mut iterates = false;
+        let elements = looped
+            .and_then(|position| return base.unit.loops.get(position))
+            .map(|looped| {
+                let iterated = self.value(
+                    &Scope {
+                        env: before,
+                        ..*base
+                    },
+                    looped.iterated,
+                );
+                iterates = always_iterates(&iterated);
+                return (looped, bounded(Self::entries(&iterated)));
             });
+        let mut head = before.clone();
+        for round in 0..=ROUNDS {
+            let mut outer = Paths::default();
+            let ran = self.iteration(base, elements.as_ref(), body, &head, None);
+            let fall = ran.fall.clone();
+            let (_, continued) = outer.leave(ran);
+            let next = joined_env(
+                before.clone(),
+                joined_some(fall, continued).unwrap_or_default(),
+            );
+            if next == head {
+                break;
+            }
+            head = if round == ROUNDS {
+                widened(&head, next)
+            } else {
+                next
+            };
         }
-        return next;
+        let mut paths = Paths::default();
+        let ran = self.iteration(base, elements.as_ref(), body, &head, snapshots);
+        let fall = ran.fall.clone();
+        let (broken, continued) = paths.leave(ran);
+        let after = joined_some(fall, continued);
+        let finished = if iterates {
+            after
+        } else {
+            joined_some(Some(head), after)
+        };
+        paths.fall = joined_some(finished, broken);
+        return paths;
+    }
+
+    fn iteration(
+        &self,
+        base: &Scope<'_, '_, '_>,
+        elements: Option<&(&Loop<'_, '_>, Vec<(Possible, Possible)>)>,
+        body: &[Node<'_, '_>],
+        head: &Env,
+        mut snapshots: Option<&mut Snapshots>,
+    ) -> Paths {
+        let Some((looped, elements)) = elements else {
+            return self.flow(base, body, head.clone(), snapshots);
+        };
+        let mut joined = Paths::default();
+        for (key, value) in elements {
+            let mut bound = head.clone();
+            if let Some(name) = &looped.key {
+                bound.insert(name.clone(), key.clone());
+            }
+            for (name, path) in &looped.values {
+                let path = self.indexes(&Scope { env: head, ..*base }, path);
+                bound.insert(name.clone(), index_path(value, &path));
+            }
+            let ran = self.flow(base, body, bound, snapshots.as_deref_mut());
+            joined.fall = joined_some(joined.fall.take(), ran.fall.clone());
+            joined.absorb(ran);
+        }
+        if elements.is_empty() {
+            joined.fall = Some(head.clone());
+        }
+        return joined;
+    }
+
+    fn own_call(&self, scope: &Scope<'_, '_, '_>, call: &Call<'_>) -> Env {
+        let (callees, selector, list) = match call {
+            Call::Method(call) => (
+                self.object_callees(scope, call.object),
+                &call.method,
+                &call.argument_list,
+            ),
+            Call::NullSafeMethod(call) => (
+                self.object_callees(scope, call.object),
+                &call.method,
+                &call.argument_list,
+            ),
+            Call::StaticMethod(call) => (
+                self.class_of(scope, call.class)
+                    .map(|named| return Self::static_callee(scope, call.class, named))
+                    .into_iter()
+                    .collect(),
+                &call.method,
+                &call.argument_list,
+            ),
+            Call::Function(_) => return Env::new(),
+        };
+        let (ClassLikeMemberSelector::Identifier(identifier), Some(arguments)) =
+            (selector, self.evaluated_arguments(scope, list))
+        else {
+            return Env::new();
+        };
+        let method = text(identifier.value);
+        let mut properties: Option<Env> = None;
+        for callee in callees {
+            let frame = Self::frame(scope, &callee, arguments.clone());
+            if let Some(ran) = self.invoke(&callee.lookup, &method, frame) {
+                properties = joined_some(properties, Some(ran.properties));
+            }
+        }
+        return properties.unwrap_or_default();
+    }
+
+    fn object_callees(&self, scope: &Scope<'_, '_, '_>, object: &Expression<'_>) -> Vec<Callee> {
+        return self
+            .value(scope, object)
+            .iter()
+            .filter_map(|value| {
+                return match value {
+                    Value::Object(class) => Some(Self::object_callee(scope, class, true)),
+                    _ => None,
+                };
+            })
+            .collect();
+    }
+
+    fn object_callee(scope: &Scope<'_, '_, '_>, class: &str, this: bool) -> Callee {
+        let late = if this {
+            scope.frame.late.clone()
+        } else {
+            Some(class.to_owned())
+        };
+        return Callee {
+            lookup: late.clone().unwrap_or_else(|| return class.to_owned()),
+            late,
+            this: Some(class.to_owned()),
+            own: this,
+        };
+    }
+
+    fn static_callee(scope: &Scope<'_, '_, '_>, class: &Expression<'_>, named: String) -> Callee {
+        let forwards = matches!(
+            class.unparenthesized(),
+            Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_)
+        );
+        let late = if forwards {
+            scope.frame.late.clone()
+        } else {
+            Some(named.clone())
+        };
+        let this = if forwards {
+            scope.frame.this.clone()
+        } else {
+            None
+        };
+        let lookup = if matches!(class.unparenthesized(), Expression::Static(_)) {
+            late.clone().unwrap_or(named)
+        } else {
+            named
+        };
+        return Callee {
+            lookup,
+            late,
+            this,
+            own: forwards,
+        };
+    }
+
+    fn frame(scope: &Scope<'_, '_, '_>, callee: &Callee, arguments: Arguments) -> Frame {
+        return Frame {
+            own: None,
+            late: callee.late.clone(),
+            this: callee.this.clone(),
+            arguments: Some(arguments),
+            properties: if callee.own {
+                own_properties(scope.env)
+                    .into_iter()
+                    .filter_map(|(variable, value)| {
+                        return variable_property(&variable)
+                            .map(|property| return (property.to_owned(), value));
+                    })
+                    .collect()
+            } else {
+                BTreeMap::new()
+            },
+        };
+    }
+
+    fn written(
+        &self,
+        scope: &Scope<'_, '_, '_>,
+        variable: &str,
+        write: &Write<'_, '_>,
+    ) -> Possible {
+        let previous = || return scope.env.get(variable).cloned().unwrap_or_default();
+        return match write {
+            Write::Assign(value) => self.value(scope, value),
+            Write::Merge(value) => merged(&[previous(), self.value(scope, value)], false),
+            Write::Concat(value) => concat(&previous(), &self.value(scope, value)),
+            Write::Element(path, value) => {
+                let path: Vec<Option<Possible>> = path
+                    .iter()
+                    .map(|index| return index.map(|index| return self.value(scope, index)))
+                    .collect();
+                let value = value.map_or_else(Possible::unknown, |value| {
+                    return self.value(scope, value);
+                });
+                let mut base = previous();
+                if !base.arrays().any(|_| return true) {
+                    base.join(Possible::of(Value::Array(Vec::new())));
+                }
+                base.map(|alternative| {
+                    let Value::Array(entries) = alternative else {
+                        return Possible::of(alternative.clone());
+                    };
+                    let mut entries = entries.clone();
+                    insert_path(&mut entries, &path, &value);
+                    return Possible::of(Value::Array(entries));
+                })
+            }
+            Write::Unknown => Possible::unknown(),
+        };
     }
 
     fn entries(iterated: &Possible) -> Vec<(Possible, Possible)> {
@@ -910,44 +1226,6 @@ impl<'e> Evaluator<'e> {
                 };
             })
             .collect();
-    }
-
-    fn bindings(&self, scope: &Scope<'_, '_, '_>, within: Option<usize>) -> Vec<Binding> {
-        let Some(position) = within else {
-            return vec![Binding::new()];
-        };
-        let Some(looped) = scope.unit.loops.get(position) else {
-            return vec![Binding::new()];
-        };
-        let mut found = Vec::new();
-        for outer in self.bindings(scope, looped.parent) {
-            let bound = Scope {
-                binding: &outer,
-                ..*scope
-            };
-            let iterated = self.value(&bound, looped.iterated);
-            for (key, value) in Self::entries(&iterated) {
-                let mut binding = outer.clone();
-                if let Some(name) = &looped.key {
-                    binding.insert(name.clone(), key);
-                }
-                for (name, path) in &looped.values {
-                    let path = self.indexes(&bound, path);
-                    binding.insert(name.clone(), index_path(&value, &path));
-                }
-                found.push(binding);
-            }
-        }
-        if found.len() <= BINDINGS {
-            return found;
-        }
-        let mut collapsed = Binding::new();
-        for binding in found {
-            for (name, value) in binding {
-                collapsed.entry(name).or_default().join(value);
-            }
-        }
-        return vec![collapsed];
     }
 
     fn parameter(&self, scope: &Scope<'_, '_, '_>, name: &str) -> Option<Possible> {
@@ -998,26 +1276,15 @@ impl<'e> Evaluator<'e> {
                     return Possible::of(Value::Object(this.clone()));
                 });
         }
-        if let Some(bound) = scope.binding.get(name) {
-            if scope.unit.writes_outside_loops(name) {
-                return bound
-                    .clone()
-                    .joined(scope.env.get(name).cloned().unwrap_or_default());
-            }
-            return bound.clone();
-        }
         if scope.unit.variables == Variables::Dynamic {
             return Possible::unknown();
         }
-        let parameter = self.parameter(scope, name);
-        if scope.unit.is_written(name) {
-            let written = scope.env.get(name).cloned().unwrap_or_default();
-            return match parameter {
-                Some(parameter) => parameter.joined(written),
-                None => written,
-            };
+        if let Some(value) = scope.env.get(name) {
+            return value.clone();
         }
-        return parameter.unwrap_or_else(|| return Self::analysed(scope, expression));
+        return self
+            .parameter(scope, name)
+            .unwrap_or_else(|| return Self::analysed(scope, expression));
     }
 
     fn class_of(&self, scope: &Scope<'_, '_, '_>, expression: &Expression<'_>) -> Option<String> {
@@ -1082,10 +1349,7 @@ impl<'e> Evaluator<'e> {
             .borrow()
             .get(&(class.to_ascii_lowercase(), name.to_owned()))
             .cloned();
-        return match (default, assumed) {
-            (Some(default), Some(assumed)) => Some(default.joined(assumed)),
-            (default, assumed) => default.or(assumed),
-        };
+        return assumed.or(default);
     }
 
     fn array(&self, scope: &Scope<'_, '_, '_>, elements: &[ArrayElement<'_>]) -> Possible {
@@ -1148,7 +1412,7 @@ impl<'e> Evaluator<'e> {
     ) -> Possible {
         let parameters: Vec<&FunctionLikeParameter<'_>> = list.parameters.iter().collect();
         return Possible::of(Value::Closure {
-            member: scope.unit.member.clone(),
+            within: scope.unit.within.clone(),
             events: Self::closure_events(scope, &parameters),
         });
     }
@@ -1198,7 +1462,7 @@ impl<'e> Evaluator<'e> {
     fn inline(
         &self,
         scope: &Scope<'_, '_, '_>,
-        callee: Callee,
+        callee: &Callee,
         method: &str,
         list: &ArgumentList<'_>,
         call: &Expression<'_>,
@@ -1206,12 +1470,7 @@ impl<'e> Evaluator<'e> {
         let Some(arguments) = self.evaluated_arguments(scope, list) else {
             return Self::analysed(scope, call);
         };
-        let frame = Frame {
-            own: None,
-            late: callee.late,
-            this: callee.this,
-            arguments: Some(arguments),
-        };
+        let frame = Self::frame(scope, callee, arguments);
         return self
             .call(&callee.lookup, method, frame)
             .unwrap_or_else(|| return Self::analysed(scope, call));
@@ -1378,17 +1637,8 @@ impl<'e> Evaluator<'e> {
                     path(APP_DIRECTORY, relative.as_ref())
                 }
                 Value::Object(class) => {
-                    let late = if this {
-                        scope.frame.late.clone()
-                    } else {
-                        Some(class.clone())
-                    };
-                    let callee = Callee {
-                        lookup: late.clone().unwrap_or_else(|| return class.clone()),
-                        late,
-                        this: Some(class.clone()),
-                    };
-                    self.inline(scope, callee, method, list, expression)
+                    let callee = Self::object_callee(scope, class, this);
+                    self.inline(scope, &callee, method, list, expression)
                 }
                 _ => Self::analysed(scope, expression),
             };
@@ -1429,27 +1679,8 @@ impl<'e> Evaluator<'e> {
         if let Some(root) = self.facade_root(&named) {
             return self.call_on(scope, &root, &method, false, list, expression);
         }
-        let forwards = matches!(
-            class.unparenthesized(),
-            Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_)
-        );
-        let late = if forwards {
-            scope.frame.late.clone()
-        } else {
-            Some(named.clone())
-        };
-        let this = if forwards {
-            scope.frame.this.clone()
-        } else {
-            None
-        };
-        let lookup = if matches!(class.unparenthesized(), Expression::Static(_)) {
-            late.clone().unwrap_or(named)
-        } else {
-            named
-        };
-        let callee = Callee { lookup, late, this };
-        return self.inline(scope, callee, &method, list, expression);
+        let callee = Self::static_callee(scope, class, named);
+        return self.inline(scope, &callee, &method, list, expression);
     }
 
     fn access(
@@ -1490,10 +1721,7 @@ impl<'e> Evaluator<'e> {
                 };
                 let name = text(property.value);
                 let variable = property_variable(&name);
-                let written = scope
-                    .unit
-                    .is_written(&variable)
-                    .then(|| return scope.env.get(&variable).cloned().unwrap_or_default());
+                let written = scope.env.get(&variable).cloned();
                 match (self.property(this, &name), written) {
                     (_, Some(written)) => written,
                     (Some(declared), None) => declared,
@@ -1533,10 +1761,18 @@ impl<'e> Evaluator<'e> {
                     method: text(identifier.value),
                 }))
             }
-            PartialApplication::Function(_) => Possible::of(Value::Closure {
-                member: None,
-                events: Vec::new(),
-            }),
+            PartialApplication::Function(application) => {
+                let Expression::Identifier(identifier) = application.function else {
+                    return Possible::unknown();
+                };
+                let resolved = text(scope.view.names.get(identifier));
+                let name = if self.context.metadata.function_exists(resolved.as_bytes()) {
+                    resolved
+                } else {
+                    text(identifier.value()).trim_start_matches('\\').to_owned()
+                };
+                Possible::of(Value::Function(name))
+            }
         };
     }
 
@@ -1745,6 +1981,80 @@ impl<'e> Evaluator<'e> {
         };
         self.found.borrow_mut().push(found);
     }
+}
+
+fn settle(env: &mut Env, variable: &str, value: Possible, certainty: Certainty) {
+    let value = match certainty {
+        Certainty::Always => value,
+        Certainty::Maybe => value.joined(env.get(variable).cloned().unwrap_or_default()),
+    };
+    env.insert(variable.to_owned(), value);
+}
+
+fn always_iterates(iterated: &Possible) -> bool {
+    return !iterated.is_empty()
+        && iterated.iter().all(|alternative| {
+            return matches!(alternative, Value::Array(entries) if !entries.is_empty());
+        });
+}
+
+fn joined_some(left: Option<Env>, right: Option<Env>) -> Option<Env> {
+    return match (left, right) {
+        (Some(left), Some(right)) => Some(joined_env(left, right)),
+        (left, right) => left.or(right),
+    };
+}
+
+fn own_properties(env: &Env) -> Env {
+    return env
+        .iter()
+        .filter(|(variable, _)| return variable_property(variable).is_some())
+        .map(|(variable, value)| return (variable.clone(), value.clone()))
+        .collect();
+}
+
+fn record(recorded: &mut Vec<Env>, env: &Env) {
+    if recorded.contains(env) {
+        return;
+    }
+    if recorded.len() < BINDINGS {
+        recorded.push(env.clone());
+        return;
+    }
+    let collapsed = recorded.drain(..).fold(env.clone(), joined_env);
+    recorded.push(collapsed);
+}
+
+fn joined_env(mut left: Env, right: Env) -> Env {
+    for (variable, value) in right {
+        left.entry(variable).or_default().join(value);
+    }
+    return left;
+}
+
+fn widened(settled: &Env, next: Env) -> Env {
+    return next
+        .into_iter()
+        .map(|(variable, value)| {
+            if settled.get(&variable) == Some(&value) {
+                return (variable, value);
+            }
+            return (variable, value.joined(Possible::unknown()));
+        })
+        .collect();
+}
+
+fn bounded(entries: Vec<(Possible, Possible)>) -> Vec<(Possible, Possible)> {
+    if entries.len() <= BINDINGS {
+        return entries;
+    }
+    let mut key = Possible::default();
+    let mut value = Possible::default();
+    for (each_key, each_value) in entries {
+        key.join(each_key);
+        value.join(each_value);
+    }
+    return vec![(key, value)];
 }
 
 fn holds_builder(possible: &Possible) -> bool {

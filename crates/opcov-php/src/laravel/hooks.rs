@@ -10,6 +10,7 @@ use mago_syntax::walker::Walker;
 
 mod queue;
 
+use super::fired::{self, Fired};
 use super::gate::{self, Gate};
 use super::model_registrations::{self, ModelRegistrations};
 use super::packages::{self, McpRegistrations};
@@ -147,6 +148,7 @@ pub(crate) struct Hooks {
     routes: RouteScript,
     pest: PestBindings,
     mcp: McpRegistrations,
+    fired: Fired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +220,38 @@ impl Hooks {
         self.views.extend(other.views);
         self.requests.extend(other.requests);
         self.mcp.extend(other.mcp);
+        self.fired.extend(other.fired);
+    }
+
+    pub(crate) const fn fired(&self) -> &Fired {
+        return &self.fired;
+    }
+
+    pub(crate) fn dispatched_by(
+        &self,
+        listened: impl Fn(&str) -> Option<Resolution>,
+    ) -> Vec<(String, String, Resolution)> {
+        return self
+            .dispatched
+            .iter()
+            .filter_map(|(model, event, event_class)| {
+                return listened(event_class)
+                    .map(|resolution| return (model.clone(), event.clone(), resolution));
+            })
+            .collect();
+    }
+
+    pub(crate) fn observed_models(&self, class: &str, access: &Access) -> Vec<String> {
+        if *access != Access::Shared {
+            return Vec::new();
+        }
+        let class_key = lower(class);
+        return self
+            .observers
+            .iter()
+            .filter(|(observer, _)| return lower(observer) == class_key)
+            .map(|(_, model)| return model.clone())
+            .collect();
     }
 
     pub(crate) const fn mcp(&self) -> &McpRegistrations {
@@ -283,14 +317,9 @@ impl Hooks {
     ) -> Vec<ModelEvent> {
         let (class_key, method_key) = (lower(class), lower(method));
         let observed = self
-            .observers
-            .iter()
-            .filter(|(observer, _)| {
-                return *access == Access::Shared && lower(observer) == class_key;
-            })
-            .map(|(_, model)| {
-                return (model.clone(), vec![method.to_owned()], Resolution::Typed);
-            });
+            .observed_models(class, access)
+            .into_iter()
+            .map(|model| return (model, vec![method.to_owned()], Resolution::Typed));
         let closures = self
             .closures
             .iter()
@@ -305,12 +334,9 @@ impl Hooks {
                 );
             });
         let dispatched = self
-            .dispatched
-            .iter()
-            .filter_map(|(model, event, event_class)| {
-                return listened(event_class)
-                    .map(|resolution| return (model.clone(), vec![event.clone()], resolution));
-            });
+            .dispatched_by(listened)
+            .into_iter()
+            .map(|(model, event, resolution)| return (model, vec![event], resolution));
         return observed
             .chain(closures)
             .chain(dispatched)
@@ -478,6 +504,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting.hooks.views = views::collect(self.names, program);
         collecting.hooks.requests = requests::collect(self.names, program);
         collecting.hooks.mcp = packages::collect(self.names, program);
+        collecting.hooks.fired = fired::collect(self.names, program);
     }
 
     fn walk_in_class(&self, class: &'ast Class<'arena>, collecting: &mut Collecting) {

@@ -29,6 +29,7 @@ mod container;
 mod container_calls;
 mod conventions;
 mod evaluate;
+mod fired;
 mod gate;
 mod hooks;
 mod injection;
@@ -55,6 +56,7 @@ pub(crate) use conventions::{
     words as convention_words,
 };
 pub(crate) use evaluate::{CONTAINER, DISPATCHER, EVENT_FACADE, EVENT_SERVICE_PROVIDER};
+pub(crate) use fired::Dispatches;
 pub(crate) use gate::{
     Abilities, AbilityName, Gate, ability_method, bound_by_actions, bound_parameter, public_method,
     resolved_ability,
@@ -63,7 +65,9 @@ pub(crate) use hooks::{
     Collecting as HookCollecting, Collector as HookCollector, Hooks, Listed, Made, ModelEvent,
     model_event, model_event_names,
 };
-pub(crate) use listeners::{Listened, Listeners, Sources as ListenerSources, matches_pattern};
+pub(crate) use listeners::{
+    Listened, Listeners, Observed, Sources as ListenerSources, matches_pattern,
+};
 pub(crate) use packages::{Mapping, Packages, Transport};
 
 use bindings::Table;

@@ -1,18 +1,21 @@
+use std::collections::BTreeSet;
+
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     Access, AnonymousClass, ArgumentList, ArrayElement, ArrowFunction, Assignment,
-    AssignmentOperator, Binary, Call, Class, ClassLikeMemberSelector, Closure,
-    ClosureUseClauseVariable, Conditional, DoWhile, Enum, Expression, ExpressionStatement, For,
-    Foreach, ForeachTarget, Function, FunctionLikeParameter, Global, If, IfBody, Interface, Match,
-    Method, MethodBody, MethodCall, NullSafeMethodCall, Return, Static, StaticItem,
-    StaticMethodCall, Switch, Trait, Try, TryCatchClause, UnaryPostfix, UnaryPrefix,
+    AssignmentOperator, Binary, Break, Call, Class, ClassLikeMemberSelector, Closure,
+    ClosureUseClauseVariable, Conditional, Continue, DieConstruct, DoWhile, Enum, ExitConstruct,
+    Expression, ExpressionStatement, For, Foreach, ForeachTarget, Function, FunctionLikeParameter,
+    Global, If, IfBody, Interface, Literal, Match, Method, MethodBody, MethodCall,
+    NullSafeMethodCall, Return, Sequence, Statement, Static, StaticItem, StaticMethodCall, Switch,
+    SwitchBody, SwitchCase, Throw, Trait, Try, TryCatchClause, UnaryPostfix, UnaryPrefix,
     UnaryPrefixOperator, Variable, While,
 };
 use mago_syntax::walker::Walker;
 
 use super::container::{branches, opens_branch};
-use super::values::Member;
+use super::values::{Callable, Member};
 use crate::inferred::ByReference;
 use crate::syntax::{Slot, argument_value, is_this};
 
@@ -71,11 +74,10 @@ pub(crate) struct Registration<'ast, 'arena> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Placed<'ast, 'arena, T> {
+pub(crate) struct Placed<T> {
     pub(crate) item: T,
-    pub(crate) within: Option<usize>,
+    pub(crate) point: usize,
     pub(crate) conditional: bool,
-    pub(crate) guard: Option<&'ast Expression<'arena>>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,18 +95,77 @@ pub(crate) enum Write<'ast, 'arena> {
         Vec<Option<&'ast Expression<'arena>>>,
         Option<&'ast Expression<'arena>>,
     ),
-    Destructure(&'ast Expression<'arena>, Vec<Index<'ast, 'arena>>),
-    LoopKey(usize),
-    LoopValue(usize, Vec<Index<'ast, 'arena>>),
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Certainty {
+    Always,
+    Maybe,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Loop<'ast, 'arena> {
     pub(crate) iterated: &'ast Expression<'arena>,
-    pub(crate) parent: Option<usize>,
     pub(crate) key: Option<String>,
     pub(crate) values: Vec<(String, Vec<Index<'ast, 'arena>>)>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Arm<'ast, 'arena> {
+    pub(crate) guard: Option<&'ast Expression<'arena>>,
+    pub(crate) body: Vec<Node<'ast, 'arena>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Jump {
+    Return,
+    Break(usize),
+    Continue(usize),
+    Exit,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Node<'ast, 'arena> {
+    Write {
+        variable: String,
+        write: Write<'ast, 'arena>,
+        certainty: Certainty,
+    },
+    Destructure {
+        source: &'ast Expression<'arena>,
+        targets: Vec<(String, Vec<Index<'ast, 'arena>>)>,
+        certainty: Certainty,
+    },
+    Point(usize),
+    Jump(Jump),
+    OwnCall(&'ast Call<'arena>),
+    Branch {
+        arms: Vec<Arm<'ast, 'arena>>,
+        exhaustive: bool,
+    },
+    Switch {
+        cases: Vec<Vec<Self>>,
+        exhaustive: bool,
+    },
+    Loop {
+        looped: Option<usize>,
+        body: Vec<Self>,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Shape {
+    Branch { exhaustive: bool },
+    Switch { exhaustive: bool },
+    Loop(Option<usize>),
+}
+
+#[derive(Debug)]
+struct Construct<'ast, 'arena> {
+    start: u32,
+    shape: Shape,
+    arms: Vec<((u32, u32), Arm<'ast, 'arena>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,97 +178,155 @@ pub(crate) enum Variables {
 pub(crate) struct Unit<'ast, 'arena> {
     pub(crate) owner: Option<String>,
     pub(crate) method: Option<String>,
-    pub(crate) member: Option<Member>,
+    pub(crate) within: Option<Callable>,
     pub(crate) parameters: Vec<&'ast FunctionLikeParameter<'arena>>,
     pub(crate) loops: Vec<Loop<'ast, 'arena>>,
-    pub(crate) writes: Vec<(String, Placed<'ast, 'arena, Write<'ast, 'arena>>)>,
-    pub(crate) registrations: Vec<Placed<'ast, 'arena, Registration<'ast, 'arena>>>,
-    pub(crate) returns: Vec<Placed<'ast, 'arena, &'ast Expression<'arena>>>,
-    pub(crate) passes: Vec<Placed<'ast, 'arena, &'ast Expression<'arena>>>,
+    pub(crate) flow: Vec<Node<'ast, 'arena>>,
+    pub(crate) points: usize,
+    pub(crate) written: BTreeSet<String>,
+    pub(crate) registrations: Vec<Placed<Registration<'ast, 'arena>>>,
+    pub(crate) returns: Vec<Placed<&'ast Expression<'arena>>>,
+    pub(crate) passes: Vec<Placed<&'ast Expression<'arena>>>,
     pub(crate) variables: Variables,
-    open: Vec<usize>,
+    constructs: Vec<Construct<'ast, 'arena>>,
     branches: usize,
-    guards: Vec<(&'ast Expression<'arena>, Span)>,
+    optional: usize,
 }
 
 impl<'ast, 'arena> Unit<'ast, 'arena> {
     const fn new(
         owner: Option<String>,
         method: Option<String>,
-        member: Option<Member>,
+        within: Option<Callable>,
         parameters: Vec<&'ast FunctionLikeParameter<'arena>>,
     ) -> Self {
         return Self {
             owner,
             method,
-            member,
+            within,
             parameters,
             loops: Vec::new(),
-            writes: Vec::new(),
+            flow: Vec::new(),
+            points: 0,
+            written: BTreeSet::new(),
             registrations: Vec::new(),
             returns: Vec::new(),
             passes: Vec::new(),
             variables: Variables::Named,
-            open: Vec::new(),
+            constructs: Vec::new(),
             branches: 0,
-            guards: Vec::new(),
+            optional: 0,
         };
     }
 
-    fn within(&self) -> Option<usize> {
-        return self.open.last().copied();
+    fn push(&mut self, at: u32, node: Node<'ast, 'arena>) {
+        for construct in self.constructs.iter_mut().rev() {
+            if let Some((_, arm)) = construct
+                .arms
+                .iter_mut()
+                .find(|((start, end), _)| return *start <= at && at < *end)
+            {
+                arm.body.push(node);
+                return;
+            }
+        }
+        self.flow.push(node);
     }
 
-    fn placed<T>(&self, item: T) -> Placed<'ast, 'arena, T> {
+    fn placed<T>(&mut self, item: T, at: u32) -> Placed<T> {
+        let point = self.points;
+        self.points = self.points.saturating_add(1);
+        self.push(at, Node::Point(point));
         return Placed {
             item,
-            within: self.within(),
+            point,
             conditional: self.branches > 0,
-            guard: None,
         };
     }
 
-    fn write(&mut self, variable: String, write: Write<'ast, 'arena>) {
-        let written = match &write {
-            Write::Assign(value)
-            | Write::Merge(value)
-            | Write::Concat(value)
-            | Write::Destructure(value, _)
-            | Write::Element(_, Some(value)) => Some(value.span()),
-            Write::Element(_, None) | Write::LoopKey(_) | Write::LoopValue(..) | Write::Unknown => {
-                None
-            }
+    const fn certainty(&self) -> Certainty {
+        return if self.optional > 0 {
+            Certainty::Maybe
+        } else {
+            Certainty::Always
         };
-        let guard = written.and_then(|written| {
-            return self
-                .guards
-                .iter()
-                .rev()
-                .find(|(_, then)| {
-                    return then.start.offset <= written.start.offset
-                        && written.end.offset <= then.end.offset;
+    }
+
+    fn write(&mut self, variable: String, write: Write<'ast, 'arena>, at: u32) {
+        let certainty = self.certainty();
+        self.record(variable, write, certainty, at);
+    }
+
+    fn jump(&mut self, jump: Jump, at: u32) {
+        if self.optional == 0 {
+            self.push(at, Node::Jump(jump));
+        }
+    }
+
+    fn record(
+        &mut self,
+        variable: String,
+        write: Write<'ast, 'arena>,
+        certainty: Certainty,
+        at: u32,
+    ) {
+        self.written.insert(variable.clone());
+        self.push(
+            at,
+            Node::Write {
+                variable,
+                write,
+                certainty,
+            },
+        );
+    }
+
+    fn construct(
+        &mut self,
+        start: u32,
+        shape: Shape,
+        arms: Vec<((u32, u32), Option<&'ast Expression<'arena>>)>,
+    ) {
+        self.branches = self.branches.saturating_add(1);
+        self.constructs.push(Construct {
+            start,
+            shape,
+            arms: arms
+                .into_iter()
+                .map(|(range, guard)| {
+                    return (
+                        range,
+                        Arm {
+                            guard,
+                            body: Vec::new(),
+                        },
+                    );
                 })
-                .map(|(condition, _)| return *condition);
+                .collect(),
         });
-        let placed = Placed {
-            guard,
-            ..self.placed(write)
+    }
+
+    fn finish(&mut self) {
+        self.branches = self.branches.saturating_sub(1);
+        let Some(construct) = self.constructs.pop() else {
+            return;
         };
-        self.writes.push((variable, placed));
-    }
-
-    pub(crate) fn writes_outside_loops(&self, variable: &str) -> bool {
-        return self.writes.iter().any(|(written, placed)| {
-            return written == variable
-                && !matches!(placed.item, Write::LoopKey(_) | Write::LoopValue(..));
-        });
-    }
-
-    pub(crate) fn is_written(&self, variable: &str) -> bool {
-        return self
-            .writes
-            .iter()
-            .any(|(written, _)| return written == variable);
+        let mut arms = construct.arms.into_iter().map(|(_, arm)| return arm);
+        let node = match construct.shape {
+            Shape::Branch { exhaustive } => Node::Branch {
+                arms: arms.collect(),
+                exhaustive,
+            },
+            Shape::Switch { exhaustive } => Node::Switch {
+                cases: arms.map(|arm| return arm.body).collect(),
+                exhaustive,
+            },
+            Shape::Loop(looped) => Node::Loop {
+                looped,
+                body: arms.next().map_or_else(Vec::new, |arm| return arm.body),
+            },
+        };
+        self.push(construct.start, node);
     }
 }
 
@@ -237,9 +356,9 @@ impl<'ast, 'arena> Units<'ast, 'arena> {
         return self.classes.last().cloned().flatten();
     }
 
-    fn member(&self) -> Option<Member> {
+    fn within(&self) -> Option<Callable> {
         let position = *self.open.last()?;
-        return self.all.get(position)?.member.clone();
+        return self.all.get(position)?.within.clone();
     }
 
     fn open(&mut self, unit: Unit<'ast, 'arena>) {
@@ -268,13 +387,39 @@ impl<'ast, 'arena> Units<'ast, 'arena> {
 fn enter(units: &mut Units<'_, '_>) {
     if let Some(unit) = units.current() {
         unit.branches = unit.branches.saturating_add(1);
+        unit.optional = unit.optional.saturating_add(1);
     }
 }
 
 fn leave(units: &mut Units<'_, '_>) {
     if let Some(unit) = units.current() {
         unit.branches = unit.branches.saturating_sub(1);
+        unit.optional = unit.optional.saturating_sub(1);
     }
+}
+
+fn level(expression: Option<&Expression<'_>>) -> usize {
+    return expression
+        .and_then(|expression| {
+            return match expression.unparenthesized() {
+                Expression::Literal(Literal::Integer(integer)) => integer.value,
+                _ => None,
+            };
+        })
+        .and_then(|level| return usize::try_from(level).ok())
+        .filter(|level| return *level > 0)
+        .unwrap_or(1);
+}
+
+const fn range(span: Span) -> (u32, u32) {
+    return (span.start.offset, span.end.offset);
+}
+
+fn statements_range(statements: &Sequence<'_, Statement<'_>>, fallback: Span) -> (u32, u32) {
+    return statements.first().zip(statements.last()).map_or_else(
+        || return range(fallback),
+        |(first, last)| return range(first.span().join(last.span())),
+    );
 }
 
 pub(crate) struct Collector<'n, 'arena> {
@@ -394,6 +539,7 @@ impl<'ast, 'arena> Collector<'_, 'arena> {
     }
 
     fn mark(expression: &'ast Expression<'arena>, units: &mut Units<'ast, 'arena>) {
+        let at = expression.span().start.offset;
         let mut ignored = Vec::new();
         let root = match expression.unparenthesized() {
             Expression::Variable(Variable::Direct(_))
@@ -419,7 +565,7 @@ impl<'ast, 'arena> Collector<'_, 'arena> {
                         .map(|(name, _)| return name)
                         .chain(unknown)
                     {
-                        unit.write(variable, Write::Unknown);
+                        unit.record(variable, Write::Unknown, Certainty::Maybe, at);
                     }
                 }
                 None
@@ -427,7 +573,7 @@ impl<'ast, 'arena> Collector<'_, 'arena> {
             _ => None,
         };
         if let (Some(root), Some(unit)) = (root, units.current()) {
-            unit.write(root, Write::Unknown);
+            unit.record(root, Write::Unknown, Certainty::Maybe, at);
         }
     }
 
@@ -470,8 +616,9 @@ impl<'ast, 'arena> Collector<'_, 'arena> {
         let Some(unit) = units.current() else {
             return true;
         };
+        let at = call.span().start.offset;
         for value in arguments {
-            unit.write(root.clone(), Write::Element(path.clone(), Some(value)));
+            unit.write(root.clone(), Write::Element(path.clone(), Some(value)), at);
         }
         return true;
     }
@@ -490,13 +637,32 @@ impl<'ast, 'arena> Collector<'_, 'arena> {
         else {
             return;
         };
-        let placed = unit.placed(Registration {
-            receiver,
-            registering,
-            arguments,
-            call,
-        });
+        let placed = unit.placed(
+            Registration {
+                receiver,
+                registering,
+                arguments,
+                call,
+            },
+            call.start.offset,
+        );
         unit.registrations.push(placed);
+    }
+
+    fn looping(span: Span, units: &mut Units<'ast, 'arena>) {
+        if let Some(unit) = units.current() {
+            unit.construct(
+                span.start.offset,
+                Shape::Loop(None),
+                vec![(range(span), None)],
+            );
+        }
+    }
+
+    fn finished(units: &mut Units<'ast, 'arena>) {
+        if let Some(unit) = units.current() {
+            unit.finish();
+        }
     }
 
     fn parameters(
@@ -572,17 +738,17 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
     fn walk_in_method(&self, method: &'ast Method<'arena>, units: &mut Units<'ast, 'arena>) {
         let owner = units.class();
         let name = text(method.name.value);
-        let member = owner.clone().map(|class| {
-            return Member {
+        let within = owner.clone().map(|class| {
+            return Callable::Method(Member {
                 class,
                 method: name.clone(),
-            };
+            });
         });
         let parameters = match method.body {
             MethodBody::Concrete(_) => Self::parameters(&method.parameter_list),
             MethodBody::Abstract(_) => Vec::new(),
         };
-        units.open(Unit::new(owner, Some(name), member, parameters));
+        units.open(Unit::new(owner, Some(name), within, parameters));
     }
 
     fn walk_out_method(&self, _: &'ast Method<'arena>, units: &mut Units<'ast, 'arena>) {
@@ -590,10 +756,15 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
     }
 
     fn walk_in_function(&self, function: &'ast Function<'arena>, units: &mut Units<'ast, 'arena>) {
+        let name = text(
+            self.names
+                .resolve(&function.name)
+                .unwrap_or(function.name.value),
+        );
         units.open(Unit::new(
             None,
             None,
-            None,
+            Some(Callable::Function(name)),
             Self::parameters(&function.parameter_list),
         ));
     }
@@ -603,11 +774,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
     }
 
     fn walk_in_closure(&self, closure: &'ast Closure<'arena>, units: &mut Units<'ast, 'arena>) {
-        let (owner, member) = (units.class(), units.member());
+        let (owner, within) = (units.class(), units.within());
         units.open(Unit::new(
             owner,
             None,
-            member,
+            within,
             Self::parameters(&closure.parameter_list),
         ));
     }
@@ -621,22 +792,26 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
         arrow: &'ast ArrowFunction<'arena>,
         units: &mut Units<'ast, 'arena>,
     ) {
-        let (owner, member) = (units.class(), units.member());
-        let mut unit = Unit::new(owner, None, member, Self::parameters(&arrow.parameter_list));
-        unit.returns.push(Placed {
-            item: arrow.expression,
-            within: None,
-            conditional: false,
-            guard: None,
-        });
-        units.open(unit);
+        let (owner, within) = (units.class(), units.within());
+        units.open(Unit::new(
+            owner,
+            None,
+            within,
+            Self::parameters(&arrow.parameter_list),
+        ));
     }
 
     fn walk_out_arrow_function(
         &self,
-        _: &'ast ArrowFunction<'arena>,
+        arrow: &'ast ArrowFunction<'arena>,
         units: &mut Units<'ast, 'arena>,
     ) {
+        if let Some(unit) = units.current() {
+            let at = arrow.expression.span().start.offset;
+            let placed = unit.placed(arrow.expression, at);
+            unit.returns.push(placed);
+            unit.push(at, Node::Jump(Jump::Return));
+        }
         units.close();
     }
 
@@ -652,7 +827,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
             return;
         };
         if let Some(unit) = units.all.get_mut(enclosing) {
-            unit.write(variable_name(variable.variable.name), Write::Unknown);
+            unit.record(
+                variable_name(variable.variable.name),
+                Write::Unknown,
+                Certainty::Maybe,
+                variable.span().start.offset,
+            );
         }
     }
 
@@ -669,63 +849,149 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
         Self::target(value, Vec::new(), &mut values, &mut unknown);
         let key_name = key.and_then(direct);
         let index = unit.loops.len();
+        unit.written.extend(key_name.iter().cloned());
+        unit.written
+            .extend(values.iter().map(|(name, _)| return name.clone()));
         unit.loops.push(Loop {
             iterated: foreach.expression,
-            parent: unit.within(),
-            key: key_name.clone(),
-            values: values.clone(),
+            key: key_name,
+            values,
         });
-        if let Some(name) = key_name {
-            unit.write(name, Write::LoopKey(index));
-        }
-        for (name, path) in values {
-            unit.write(name, Write::LoopValue(index, path));
-        }
+        let body = foreach.body.span();
+        unit.construct(
+            foreach.span().start.offset,
+            Shape::Loop(Some(index)),
+            vec![(range(body), None)],
+        );
         for name in unknown {
-            unit.write(name, Write::Unknown);
-        }
-        unit.open.push(index);
-        enter(units);
-    }
-
-    fn walk_in_if(&self, statement: &'ast If<'arena>, units: &mut Units<'ast, 'arena>) {
-        enter(units);
-        let then = match &statement.body {
-            IfBody::Statement(body) => Some(body.statement.span()),
-            IfBody::ColonDelimited(body) => body
-                .statements
-                .first()
-                .zip(body.statements.last())
-                .map(|(first, last)| return first.span().join(last.span())),
-        };
-        if let (Some(unit), Some(then)) = (units.current(), then) {
-            unit.guards.push((statement.condition, then));
-        }
-    }
-
-    fn walk_out_if(&self, statement: &'ast If<'arena>, units: &mut Units<'ast, 'arena>) {
-        leave(units);
-        let opened = matches!(&statement.body, IfBody::Statement(_))
-            || matches!(&statement.body, IfBody::ColonDelimited(body) if !body.statements.is_empty());
-        if let (Some(unit), true) = (units.current(), opened) {
-            unit.guards.pop();
+            unit.write(name, Write::Unknown, body.start.offset);
         }
     }
 
     fn walk_out_foreach(&self, _: &'ast Foreach<'arena>, units: &mut Units<'ast, 'arena>) {
-        leave(units);
         if let Some(unit) = units.current() {
-            unit.open.pop();
+            unit.finish();
         }
+    }
+
+    fn walk_in_for(&self, statement: &'ast For<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::looping(statement.span(), units);
+    }
+
+    fn walk_out_for(&self, _: &'ast For<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::finished(units);
+    }
+
+    fn walk_in_while(&self, statement: &'ast While<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::looping(statement.span(), units);
+    }
+
+    fn walk_out_while(&self, _: &'ast While<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::finished(units);
+    }
+
+    fn walk_in_do_while(&self, statement: &'ast DoWhile<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::looping(statement.span(), units);
+    }
+
+    fn walk_out_do_while(&self, _: &'ast DoWhile<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::finished(units);
+    }
+
+    fn walk_in_if(&self, statement: &'ast If<'arena>, units: &mut Units<'ast, 'arena>) {
+        let mut arms = Vec::new();
+        let exhaustive = match &statement.body {
+            IfBody::Statement(body) => {
+                arms.push((range(body.statement.span()), Some(statement.condition)));
+                for clause in &body.else_if_clauses {
+                    arms.push((range(clause.span()), Some(clause.condition)));
+                }
+                if let Some(clause) = &body.else_clause {
+                    arms.push((range(clause.span()), None));
+                }
+                body.else_clause.is_some()
+            }
+            IfBody::ColonDelimited(body) => {
+                arms.push((
+                    statements_range(&body.statements, body.colon),
+                    Some(statement.condition),
+                ));
+                for clause in &body.else_if_clauses {
+                    arms.push((range(clause.span()), Some(clause.condition)));
+                }
+                if let Some(clause) = &body.else_clause {
+                    arms.push((range(clause.span()), None));
+                }
+                body.else_clause.is_some()
+            }
+        };
+        if let Some(unit) = units.current() {
+            unit.construct(
+                statement.span().start.offset,
+                Shape::Branch { exhaustive },
+                arms,
+            );
+        }
+    }
+
+    fn walk_out_if(&self, _: &'ast If<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::finished(units);
+    }
+
+    fn walk_in_switch(&self, statement: &'ast Switch<'arena>, units: &mut Units<'ast, 'arena>) {
+        let cases = match &statement.body {
+            SwitchBody::BraceDelimited(body) => &body.cases,
+            SwitchBody::ColonDelimited(body) => &body.cases,
+        };
+        let exhaustive = cases
+            .iter()
+            .any(|case| return matches!(case, SwitchCase::Default(_)));
+        let arms = cases
+            .iter()
+            .map(|case| return (range(case.span()), None))
+            .collect();
+        if let Some(unit) = units.current() {
+            unit.construct(
+                statement.span().start.offset,
+                Shape::Switch { exhaustive },
+                arms,
+            );
+        }
+    }
+
+    fn walk_out_switch(&self, _: &'ast Switch<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::finished(units);
+    }
+
+    fn walk_in_try(&self, statement: &'ast Try<'arena>, units: &mut Units<'ast, 'arena>) {
+        let mut arms = vec![(range(statement.block.span()), None)];
+        arms.extend(
+            statement
+                .catch_clauses
+                .iter()
+                .map(|clause| return (range(clause.span()), None)),
+        );
+        arms.extend(
+            statement
+                .finally_clause
+                .iter()
+                .map(|clause| return (range(clause.span()), None)),
+        );
+        if let Some(unit) = units.current() {
+            unit.construct(
+                statement.span().start.offset,
+                Shape::Branch { exhaustive: false },
+                arms,
+            );
+        }
+    }
+
+    fn walk_out_try(&self, _: &'ast Try<'arena>, units: &mut Units<'ast, 'arena>) {
+        Self::finished(units);
     }
 
     branches! {
         Units<'ast, 'arena>, enter, leave;
-        walk_in_switch, walk_out_switch, Switch;
-        walk_in_for, walk_out_for, For;
-        walk_in_while, walk_out_while, While;
-        walk_in_do_while, walk_out_do_while, DoWhile;
-        walk_in_try, walk_out_try, Try;
         walk_in_conditional, walk_out_conditional, Conditional;
         walk_in_match, walk_out_match, Match;
     }
@@ -742,7 +1008,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
         }
     }
 
-    fn walk_in_statement_expression(
+    fn walk_out_statement_expression(
         &self,
         statement: &'ast ExpressionStatement<'arena>,
         units: &mut Units<'ast, 'arena>,
@@ -754,12 +1020,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
             return;
         }
         if let Some(unit) = units.current() {
-            let placed = unit.placed(statement.expression);
+            let placed = unit.placed(statement.expression, statement.span().start.offset);
             unit.passes.push(placed);
         }
     }
 
-    fn walk_in_assignment(
+    fn walk_out_assignment(
         &self,
         assignment: &'ast Assignment<'arena>,
         units: &mut Units<'ast, 'arena>,
@@ -775,11 +1041,20 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
             let Some(unit) = units.current() else {
                 return;
             };
-            for (name, path) in found {
-                unit.write(name, Write::Destructure(assignment.rhs, path));
-            }
+            let at = assignment.span().start.offset;
+            let certainty = unit.certainty();
+            unit.written
+                .extend(found.iter().map(|(name, _)| return name.clone()));
+            unit.push(
+                at,
+                Node::Destructure {
+                    source: assignment.rhs,
+                    targets: found,
+                    certainty,
+                },
+            );
             for name in unknown {
-                unit.write(name, Write::Unknown);
+                unit.write(name, Write::Unknown, at);
             }
             return;
         }
@@ -800,6 +1075,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
             assignment.operator,
             AssignmentOperator::Assign(_) | AssignmentOperator::Coalesce(_)
         );
+        let certainty = if matches!(assignment.operator, AssignmentOperator::Coalesce(_)) {
+            Certainty::Maybe
+        } else {
+            unit.certainty()
+        };
         let write = match (path.is_empty(), &assignment.operator) {
             (true, _) if replaces => Write::Assign(assignment.rhs),
             (true, AssignmentOperator::Addition(_)) => Write::Merge(assignment.rhs),
@@ -808,7 +1088,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
             (false, _) if replaces => Write::Element(path, Some(assignment.rhs)),
             (false, _) => Write::Element(path, None),
         };
-        unit.write(root, write);
+        unit.record(root, write, certainty, assignment.span().start.offset);
     }
 
     fn walk_in_unary_prefix(
@@ -840,7 +1120,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
         };
         for variable in &global.variables {
             match variable {
-                Variable::Direct(direct) => unit.write(variable_name(direct.name), Write::Unknown),
+                Variable::Direct(direct) => unit.write(
+                    variable_name(direct.name),
+                    Write::Unknown,
+                    direct.span().start.offset,
+                ),
                 Variable::Indirect(_) | Variable::Nested(_) => unit.variables = Variables::Dynamic,
             }
         }
@@ -855,7 +1139,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
                 StaticItem::Abstract(item) => &item.variable,
                 StaticItem::Concrete(item) => &item.variable,
             };
-            unit.write(variable_name(variable.name), Write::Unknown);
+            unit.write(
+                variable_name(variable.name),
+                Write::Unknown,
+                variable.span().start.offset,
+            );
         }
     }
 
@@ -865,34 +1153,73 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
         units: &mut Units<'ast, 'arena>,
     ) {
         if let (Some(variable), Some(unit)) = (&clause.variable, units.current()) {
-            unit.write(variable_name(variable.name), Write::Unknown);
+            unit.write(
+                variable_name(variable.name),
+                Write::Unknown,
+                variable.span().start.offset,
+            );
         }
     }
 
-    fn walk_in_return(&self, statement: &'ast Return<'arena>, units: &mut Units<'ast, 'arena>) {
-        let (Some(value), Some(unit)) = (statement.value, units.current()) else {
+    fn walk_out_return(&self, statement: &'ast Return<'arena>, units: &mut Units<'ast, 'arena>) {
+        let Some(unit) = units.current() else {
             return;
         };
-        let placed = unit.placed(value);
-        unit.returns.push(placed);
+        let at = statement.span().start.offset;
+        if let Some(value) = statement.value {
+            let placed = unit.placed(value, at);
+            unit.returns.push(placed);
+        }
+        unit.jump(Jump::Return, at);
     }
 
-    fn walk_in_call(&self, call: &'ast Call<'arena>, units: &mut Units<'ast, 'arena>) {
-        match call {
-            Call::Function(function) => {
-                if Self::pushes(function, units) {
-                    return;
-                }
-                let (parameters, unknown) = match function.function {
-                    Expression::Identifier(identifier) => (
-                        self.by_reference
-                            .function(&text(self.names.get(identifier)), &text(identifier.value())),
-                        false,
-                    ),
-                    _ => (None, true),
-                };
-                Self::arguments(&function.argument_list, parameters, unknown, units);
-            }
+    fn walk_in_break(&self, statement: &'ast Break<'arena>, units: &mut Units<'ast, 'arena>) {
+        if let Some(unit) = units.current() {
+            unit.jump(
+                Jump::Break(level(statement.level)),
+                statement.span().start.offset,
+            );
+        }
+    }
+
+    fn walk_in_continue(&self, statement: &'ast Continue<'arena>, units: &mut Units<'ast, 'arena>) {
+        if let Some(unit) = units.current() {
+            unit.jump(
+                Jump::Continue(level(statement.level)),
+                statement.span().start.offset,
+            );
+        }
+    }
+
+    fn walk_out_throw(&self, thrown: &'ast Throw<'arena>, units: &mut Units<'ast, 'arena>) {
+        if let Some(unit) = units.current() {
+            unit.jump(Jump::Exit, thrown.span().start.offset);
+        }
+    }
+
+    fn walk_out_exit_construct(
+        &self,
+        construct: &'ast ExitConstruct<'arena>,
+        units: &mut Units<'ast, 'arena>,
+    ) {
+        if let Some(unit) = units.current() {
+            unit.jump(Jump::Exit, construct.span().start.offset);
+        }
+    }
+
+    fn walk_out_die_construct(
+        &self,
+        construct: &'ast DieConstruct<'arena>,
+        units: &mut Units<'ast, 'arena>,
+    ) {
+        if let Some(unit) = units.current() {
+            unit.jump(Jump::Exit, construct.span().start.offset);
+        }
+    }
+
+    fn walk_out_call(&self, call: &'ast Call<'arena>, units: &mut Units<'ast, 'arena>) {
+        let own = match call {
+            Call::Function(_) => return,
             Call::Method(MethodCall {
                 object,
                 method,
@@ -912,8 +1239,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
                     argument_list,
                     call.span(),
                 );
-                let (parameters, unknown) = self.by_reference.selected(method);
-                Self::arguments(argument_list, parameters, unknown, units);
+                is_this(object.unparenthesized())
             }
             Call::StaticMethod(StaticMethodCall {
                 class,
@@ -928,6 +1254,48 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Units<'ast, 'arena>> for Collector<'_, '
                     argument_list,
                     call.span(),
                 );
+                matches!(
+                    class.unparenthesized(),
+                    Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_)
+                )
+            }
+        };
+        if let (true, Some(unit)) = (own, units.current()) {
+            unit.push(call.span().start.offset, Node::OwnCall(call));
+        }
+    }
+
+    fn walk_in_call(&self, call: &'ast Call<'arena>, units: &mut Units<'ast, 'arena>) {
+        match call {
+            Call::Function(function) => {
+                if Self::pushes(function, units) {
+                    return;
+                }
+                let (parameters, unknown) = match function.function {
+                    Expression::Identifier(identifier) => (
+                        self.by_reference
+                            .function(&text(self.names.get(identifier)), &text(identifier.value())),
+                        false,
+                    ),
+                    _ => (None, true),
+                };
+                Self::arguments(&function.argument_list, parameters, unknown, units);
+            }
+            Call::Method(MethodCall {
+                method,
+                argument_list,
+                ..
+            })
+            | Call::NullSafeMethod(NullSafeMethodCall {
+                method,
+                argument_list,
+                ..
+            })
+            | Call::StaticMethod(StaticMethodCall {
+                method,
+                argument_list,
+                ..
+            }) => {
                 let (parameters, unknown) = self.by_reference.selected(method);
                 Self::arguments(argument_list, parameters, unknown, units);
             }

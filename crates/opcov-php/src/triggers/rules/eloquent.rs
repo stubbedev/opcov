@@ -14,8 +14,8 @@ use crate::eloquent::{
 use crate::facts::{Magic, real_method, serves};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{
-    EVENT_SERVICE_PROVIDER, ModelEvent, base_model, matches_pattern, model_event,
-    model_event_names, models as models_of,
+    Dispatches, EVENT_SERVICE_PROVIDER, ModelEvent, Observed, base_model, matches_pattern,
+    model_event, model_event_names, models as models_of,
 };
 use crate::sites::Calling;
 use crate::target::Resolution;
@@ -26,6 +26,7 @@ const ELOQUENT_PREFIX: &str = "eloquent.";
 const ELOQUENT_SEPARATOR: &str = ": ";
 const THROUGH: &str = "through";
 const OBSERVERS: &str = "$observers";
+const OBSERVABLES: &str = "$observables";
 const TOUCH: &str = "touch";
 const CREATE: &str = "create";
 const FACTORY_CREATES: [&str; 4] = ["create", "createOne", "createMany", "lazy"];
@@ -416,7 +417,127 @@ fn hooked_events(framework: Framework<'_>, member: &Member<'_>) -> Vec<ModelEven
     {
         events.extend(model_event(model, &fired, Resolution::Typed));
     }
+    events.extend(custom_events(framework, member));
     return events;
+}
+
+fn is_default_event(event: &str) -> bool {
+    return model_event_names().any(|name| return name == event);
+}
+
+fn custom_events(framework: Framework<'_>, member: &Member<'_>) -> Vec<ModelEvent> {
+    let mut found = Vec::new();
+    if member.access == Access::Shared && !is_default_event(member.method) {
+        let mut observed = framework
+            .hooks
+            .observed_models(member.class, &member.access);
+        observed.extend(provided_observers(framework, member.class));
+        observed.sort();
+        observed.dedup();
+        for model in observed {
+            if let Some(observable) = observable(framework, &model, member.method) {
+                found.extend(fired_events(
+                    framework,
+                    &model,
+                    member.method,
+                    Dispatches::Everything,
+                    observable,
+                ));
+            }
+        }
+    }
+    for (event, resolution) in &member.listens {
+        let Event::Named(name) = event else {
+            continue;
+        };
+        if let Some((fired, model)) = eloquent_event(name)
+            && !is_default_event(fired)
+        {
+            found.extend(fired_events(
+                framework,
+                model,
+                fired,
+                Dispatches::Everything,
+                *resolution,
+            ));
+        }
+    }
+    for (model, event, resolution) in framework.hooks.dispatched_by(|event_class| {
+        return framework.heard_as(&member.listens, event_class);
+    }) {
+        if !is_default_event(&event) {
+            found.extend(fired_events(
+                framework,
+                &model,
+                &event,
+                Dispatches::CustomClass,
+                resolution,
+            ));
+        }
+    }
+    return found;
+}
+
+fn holds(framework: Framework<'_>, model: &str, class: &str) -> bool {
+    let hierarchy = framework.hierarchy;
+    return hierarchy.exists(model)
+        && (model.eq_ignore_ascii_case(class)
+            || hierarchy.exists(class) && hierarchy.is(model, class)
+            || hierarchy.uses_trait(model, class));
+}
+
+fn observable(framework: Framework<'_>, model: &str, event: &str) -> Option<Resolution> {
+    if let Some(overridden) = framework.listeners.observable(model, event) {
+        return match overridden {
+            Observed::Listed(resolution) => Some(resolution),
+            Observed::Unlisted => None,
+        };
+    }
+    let declared =
+        property_default(framework.codebase(), model, OBSERVABLES).is_some_and(|observables| {
+            return listed_strings(observables)
+                .iter()
+                .any(|observable| return observable == event);
+        });
+    if declared {
+        return Some(Resolution::Typed);
+    }
+    return framework
+        .hooks
+        .fired()
+        .observable(|class| return holds(framework, model, class), event);
+}
+
+fn fired_events(
+    framework: Framework<'_>,
+    model: &str,
+    event: &str,
+    reached: Dispatches,
+    resolution: Resolution,
+) -> Vec<ModelEvent> {
+    let firing = framework.hooks.fired().firing(
+        |class| return holds(framework, model, class),
+        event,
+        reached,
+    );
+    return [Resolution::Typed, Resolution::ByName]
+        .into_iter()
+        .filter_map(|certainty| {
+            let instance: Vec<String> = firing
+                .iter()
+                .filter(|(_, fired)| return *fired == certainty)
+                .map(|(method, _)| return method.clone())
+                .collect();
+            return (!instance.is_empty()).then(|| {
+                return ModelEvent {
+                    model: model.to_owned(),
+                    instance,
+                    query: Vec::new(),
+                    resolution: resolution.max(certainty),
+                };
+            });
+        })
+        .collect();
 }
 
 fn propagated(framework: Framework<'_>, event: &ModelEvent) -> Vec<Occasion> {

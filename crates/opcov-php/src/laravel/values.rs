@@ -18,6 +18,12 @@ pub(crate) struct Member {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Callable {
+    Method(Member),
+    Function(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Contextual {
     pub(crate) consumers: Vec<String>,
     pub(crate) needs: Option<String>,
@@ -41,10 +47,11 @@ pub(crate) enum Value {
     Object(String),
     Dispatcher,
     Closure {
-        member: Option<Member>,
+        within: Option<Callable>,
         events: Vec<String>,
     },
     Method(Member),
+    Function(String),
     Builder(Contextual),
     Unknown,
 }
@@ -170,6 +177,7 @@ pub(crate) fn key_of(value: &Value) -> Key {
         | Value::Dispatcher
         | Value::Closure { .. }
         | Value::Method(_)
+        | Value::Function(_)
         | Value::Builder(_)
         | Value::Unknown => Key::Unknown,
     };

@@ -992,6 +992,18 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   registered with `Blade::directive` and `Blade::if` compile when their
   handler returns a string template.
 
+- **Evaluated values follow statement order:** registrations, bindings,
+  casts and listener properties are evaluated flow-sensitively: a
+  reassignment replaces, branches join where they meet, loops iterate to a
+  fixed point, `return`/`break`/`continue`/`throw`/`exit` end their path,
+  writes inside one expression follow PHP's order, and a helper called on
+  `$this` sees and returns the caller's property state. Event listeners can
+  be functions (`Event::listen(X::class, my_function(...))`), dispatching a
+  variable (`event($e)`) reaches the listeners of its type and, by name, its
+  subclasses', and observer methods for custom events (`$observables`,
+  `addObservableEvents`, `getObservableEvents()`) run where a model method
+  fires them. A provider without `listens()` registers nothing.
+
 ### Request
 
 ```json
