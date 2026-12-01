@@ -7,7 +7,7 @@ use mago_allocator::LocalArena;
 use mago_analyzer::settings::Settings as Analysis;
 use mago_codex::get_anonymous_class_name;
 use mago_codex::metadata::CodebaseMetadata;
-use mago_database::file::{File, FileId, HasFileId};
+use mago_database::file::File;
 use mago_span::{HasSpan, Span};
 use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
@@ -18,7 +18,7 @@ use super::data::{Flow, Passed, ViewData, each, passed};
 use super::environment::{Inputs, Shapes, Wired, wire};
 use super::registrations::{Composer, ViewHooks};
 use super::template::{ClassPortion, Mount, Mounted, PROLOGUE, Segment, Template};
-use crate::analysis::Context;
+use crate::analysis::{Analyses, Context};
 use crate::blade::{
     AttributeValue, CompileError, Compiled, ComponentTarget, Environment, Inclusion, LivewireName,
     LivewireTarget, Lookup, camel, compile as compile_template, is_single_file_component,
@@ -73,6 +73,10 @@ impl Catalog {
         return self.data.get_or_init(collect);
     }
 
+    pub(crate) fn forget_data(&mut self) {
+        self.data = OnceLock::new();
+    }
+
     pub(crate) fn with_listeners(mut self, context: &Context<'_>, sources: &[Source]) -> Self {
         self.evaluate_listeners(context, sources);
         return self;
@@ -83,10 +87,12 @@ impl Catalog {
         if !hierarchy.exists(LIVEWIRE_COMPONENT) {
             return;
         }
-        let by_id: HashMap<FileId, &File> = sources
-            .iter()
-            .map(|source| return (source.file.file_id(), &source.file))
-            .collect();
+        let arena = LocalArena::new();
+        let analyses = Analyses::new(
+            context,
+            &arena,
+            sources.iter().map(|source| return &source.file),
+        );
         let mut classes: Vec<String> = context
             .metadata
             .class_likes
@@ -104,7 +110,7 @@ impl Catalog {
             .collect();
         classes.sort();
         for class in classes {
-            let listening = returned_entries(context, &by_id, &class, GET_LISTENERS).map_or(
+            let listening = returned_entries(&analyses, &class, GET_LISTENERS).map_or(
                 Listening::Unknown,
                 |entries| {
                     return Listening::Events(

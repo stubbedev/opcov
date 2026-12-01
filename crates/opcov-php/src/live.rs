@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use mago_allocator::LocalArena;
 use mago_codex::populator::populate_codebase_after_body_edit;
@@ -282,6 +283,8 @@ impl Index {
             updated.push(relative);
         }
         self.hooks = merged_hooks(&self.sources);
+        self.views.forget_data();
+        self.implied = OnceLock::new();
         self.routes = routing::table(project, self)?;
         self.listeners = collect_listeners(
             &self.context(),

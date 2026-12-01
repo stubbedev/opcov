@@ -43,6 +43,7 @@ use crate::triggers::{Invocation, Moment, Recipient, invocation, returned_rules,
 use crate::types::{
     Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings,
 };
+use crate::views::Renders;
 
 pub(crate) const NEW: &str = "new";
 const VIEW_FACTORY: &str = "Illuminate\\View\\Factory";
@@ -808,10 +809,11 @@ pub(crate) struct FileFacts {
     pub(crate) names: BTreeSet<String>,
     names_any: bool,
     pub(crate) untyped: Option<String>,
+    pub(crate) renders: Renders,
 }
 
 impl FileFacts {
-    pub(crate) fn new(sited: Sited, untyped: Option<String>) -> Self {
+    pub(crate) fn new(sited: Sited, untyped: Option<String>, renders: Renders) -> Self {
         let names = sited
             .resolved
             .iter()
@@ -826,6 +828,7 @@ impl FileFacts {
             names,
             names_any,
             untyped,
+            renders,
         };
     }
 

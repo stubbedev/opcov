@@ -1,6 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::ttype::atomic::TAtomic;
@@ -27,7 +28,7 @@ use super::super::members::{key, object, object_union};
 use super::super::values::{Key, Possible, Value};
 use super::super::{class_file_id, descendants};
 use super::{MODEL, RELATION};
-use crate::analysis::{Context, with_analysis};
+use crate::analysis::{Analyses, Context};
 use crate::eloquent::ATTRIBUTE;
 use crate::index::{IndexError, load};
 use crate::project::Project;
@@ -282,12 +283,12 @@ fn relation_returns(metadata: &CodebaseMetadata, returned: &TUnion) -> Vec<TAtom
 }
 
 fn typed_bodies(
-    context: &Context<'_>,
+    analyses: &Analyses<'_>,
     file: &File,
     wanted: &[Wanted],
 ) -> Vec<(Word, Word, TUnion)> {
-    let metadata = context.metadata;
-    return with_analysis(context, file, |program: &Program<'_>, names, analysed| {
+    let metadata = analyses.context.metadata;
+    return analyses.with(file, |program: &Program<'_>, names, analysed| {
         let Ok(artifacts) = analysed else {
             return Vec::new();
         };
@@ -386,13 +387,9 @@ pub(in crate::laravel) fn evaluate(
 ) -> Result<Bodies, IndexError> {
     let metadata = context.metadata;
     let vendored = vendored_castables(metadata, sources, project)?;
-    let files: HashMap<FileId, &File> = sources
-        .iter()
-        .copied()
-        .chain(vendored.iter())
-        .map(|file| return (file.file_id(), file))
-        .collect();
-    let evaluator = Evaluator::new(context, &files);
+    let arena = LocalArena::new();
+    let analyses = Analyses::new(context, &arena, sources.iter().copied().chain(&vendored));
+    let evaluator = Evaluator::new(&analyses);
     let mut returns = Vec::new();
     let mut by_file: BTreeMap<FileId, Vec<Wanted>> = BTreeMap::new();
     for model in descendants(metadata, MODEL) {
@@ -405,7 +402,8 @@ pub(in crate::laravel) fn evaluate(
         {
             returns.push((model, word(CASTS_METHOD.as_bytes()), table));
         }
-        if let Some(id) = class_file_id(metadata, model).filter(|id| return files.contains_key(id))
+        if let Some(id) =
+            class_file_id(metadata, model).filter(|id| return analyses.file(*id).is_some())
         {
             by_file
                 .entry(id)
@@ -417,8 +415,8 @@ pub(in crate::laravel) fn evaluate(
         if wanted.is_empty() {
             continue;
         }
-        if let Some(file) = files.get(id) {
-            returns.extend(typed_bodies(context, file, wanted));
+        if let Some(file) = analyses.file(*id) {
+            returns.extend(typed_bodies(&analyses, file, wanted));
         }
     }
     return Ok(Bodies { returns });

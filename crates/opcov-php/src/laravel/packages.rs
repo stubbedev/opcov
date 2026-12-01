@@ -1,6 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
-use mago_database::file::{File, FileId, HasFileId};
+use mago_allocator::LocalArena;
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{ClassLikeMemberSelector, Expression, Program, StaticMethodCall};
 use mago_syntax::walker::Walker;
@@ -10,7 +10,7 @@ use super::Registrations;
 use super::descendants;
 use super::evaluate::{Evaluator, Found, Frame};
 use super::values::{Key, Possible, Value};
-use crate::analysis::Context;
+use crate::analysis::{Analyses, Context};
 use crate::index::Source;
 use crate::syntax::{argument_value, class_or_string, string_literal};
 
@@ -169,11 +169,13 @@ impl Packages {
         for source in sources {
             registered.extend(source.record.hooks.mcp().served.iter().cloned());
         }
-        let files: HashMap<FileId, &File> = sources
-            .iter()
-            .map(|source| return (source.file.file_id(), &source.file))
-            .collect();
-        let evaluator = Evaluator::new(context, &files);
+        let arena = LocalArena::new();
+        let analyses = Analyses::new(
+            context,
+            &arena,
+            sources.iter().map(|source| return &source.file),
+        );
+        let evaluator = Evaluator::new(&analyses);
         let mut listed = BTreeMap::new();
         for server in descendants(context.metadata, MCP_SERVER.as_bytes()) {
             let server = server.to_string();

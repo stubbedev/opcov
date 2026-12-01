@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::visibility::Visibility;
 use mago_database::file::{File, FileId, HasFileId};
@@ -10,7 +11,7 @@ use super::descendants;
 use super::evaluate::{Arguments, EVENT_SERVICE_PROVIDER, Evaluator, Found, Frame, normalized};
 use super::providers::RegisteredProviders;
 use super::values::{Callable, Key, Possible, Value};
-use crate::analysis::Context;
+use crate::analysis::{Analyses, Context};
 use crate::eloquent::MODEL;
 use crate::hierarchy::{Access, Hierarchy};
 use crate::syntax::class_callback;
@@ -944,13 +945,16 @@ impl Listeners {
             .iter()
             .map(|file| return (file.file_id(), *file))
             .collect();
-        let mut evaluated: HashMap<FileId, &File> = sources
-            .registered
-            .loaded()
-            .iter()
-            .map(|file| return (file.file_id(), file))
-            .collect();
-        evaluated.extend(files.iter().map(|(id, file)| return (*id, *file)));
+        let arena = LocalArena::new();
+        let analyses = Analyses::new(
+            context,
+            &arena,
+            sources
+                .registered
+                .loaded()
+                .iter()
+                .chain(sources.files.iter().copied()),
+        );
         let paths_of: HashMap<FileId, String> = sources
             .files
             .iter()
@@ -963,7 +967,7 @@ impl Listeners {
             .collect();
         let mut building = Building {
             codebase: context.metadata,
-            evaluator: Evaluator::new(context, &evaluated),
+            evaluator: Evaluator::new(&analyses),
             files: &files,
             registrations: BTreeSet::new(),
         };

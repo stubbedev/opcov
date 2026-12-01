@@ -5,7 +5,7 @@ mod registrations;
 mod template;
 
 pub(crate) use catalog::{Catalog, Compilation, Listening, compile};
-pub(crate) use data::{ViewData, collect as collect_data};
+pub(crate) use data::{Renders, ViewData, collect as collect_data, mentions_view as renders_views};
 pub(crate) use registrations::{Callback, Composer, ViewHooks, collect};
 pub(crate) use template::Prepared;
 

@@ -1,12 +1,15 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use aho_corasick::{AhoCorasick, MatchKind};
+use mago_allocator::LocalArena;
 use mago_analyzer::artifacts::AnalysisArtifacts;
+use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_syntax::cst::Program;
+use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 use rayon::prelude::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
@@ -23,7 +26,7 @@ use crate::target::{Request, Resolution};
 use crate::triggers::Framework;
 use crate::triggers::routed;
 use crate::types::USING_CLASS;
-use crate::views::{Prepared, ViewData, collect_data};
+use crate::views::{Prepared, Renders, ViewData, collect_data, renders_views};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct Use {
@@ -104,6 +107,27 @@ impl Mentions {
                 && !(bounds.end && after.is_some_and(|byte| return is_name_byte(*byte)));
         });
     }
+}
+
+fn implied_by(
+    template: &Prepared<'_>,
+    program: &Program<'_>,
+    codebase: &CodebaseMetadata,
+) -> Vec<Resolved> {
+    return template
+        .implied(program, codebase)
+        .into_iter()
+        .map(|(line, reference)| {
+            return Resolved {
+                line,
+                scope: None,
+                copies: None,
+                reference,
+                certainty: Resolution::Typed,
+                routed: None,
+            };
+        })
+        .collect();
 }
 
 impl Index {
@@ -221,24 +245,39 @@ impl Index {
 
     fn view_data(&self) -> &ViewData {
         return self.views.data(|| {
-            if self.views.templates() == 0 {
-                return ViewData::default();
-            }
-            let files: Vec<&File> = self
+            let rendering: Vec<&Source> = self
                 .sources
                 .iter()
-                .filter(|other| return self.views.template(&other.path).is_none())
-                .map(|other| return &other.file)
+                .filter(|source| {
+                    return self.views.template(&source.path).is_none()
+                        && renders_views(source.file.contents.as_ref());
+                })
                 .collect();
-            return collect_data(&self.context(), &files, self.views.flows());
+            rendering.par_iter().for_each(|source| {
+                self.facts_of(source);
+            });
+            return collect_data(
+                rendering
+                    .iter()
+                    .map(|source| return &self.facts_of(source).renders),
+                self.views.flows(),
+            );
         });
     }
 
-    fn analyse(&self, source: &Source, data: &ViewData) -> FileFacts {
+    fn ready_for(&self, pending: &[&Source]) {
+        if pending.iter().any(|source| {
+            return source.facts.get().is_none() && self.views.template(&source.path).is_some();
+        }) {
+            self.view_data();
+        }
+    }
+
+    fn analyse(&self, source: &Source) -> FileFacts {
         let Some(template) = self.views.template(&source.path) else {
             return self.analyse_file(&source.file, None);
         };
-        let prepared = template.prepare(&source.file, &self.metadata, data);
+        let prepared = template.prepare(&source.file, &self.metadata, self.view_data());
         return self.analyse_file(&prepared.file, Some(&prepared));
     }
 
@@ -249,36 +288,50 @@ impl Index {
                 Err(error) => (None, Some(error.to_string())),
             };
             let mut sited = self.resolve_sites(file, program, names, artifacts, template);
-            if let Some(template) = template {
-                sited
-                    .resolved
-                    .extend(template.implied(program, &self.metadata).into_iter().map(
-                        |(line, reference)| {
-                            return Resolved {
-                                line,
-                                scope: None,
-                                copies: None,
-                                reference,
-                                certainty: Resolution::Typed,
-                                routed: None,
-                            };
-                        },
-                    ));
-            }
-            return FileFacts::new(sited, untyped);
+            let Some(template) = template else {
+                let renders = Renders::of(&self.metadata, file, program, names, artifacts);
+                return FileFacts::new(sited, untyped, renders);
+            };
+            sited
+                .resolved
+                .extend(implied_by(template, program, &self.metadata));
+            return FileFacts::new(sited, untyped, Renders::default());
         });
     }
 
-    fn facts_of<'s>(&self, source: &'s Source, data: &ViewData) -> &'s FileFacts {
-        return source
-            .facts
-            .get_or_init(|| return self.analyse(source, data));
+    fn implied(&self) -> &HashMap<String, FileFacts> {
+        return self.implied.get_or_init(|| {
+            let unrendered = ViewData::default();
+            return self
+                .sources
+                .par_iter()
+                .filter_map(|source| {
+                    let template = self.views.template(&source.path)?;
+                    let prepared = template.prepare(&source.file, &self.metadata, &unrendered);
+                    let arena = LocalArena::new();
+                    let program = parse_file(&arena, &prepared.file);
+                    let sited = Sited {
+                        resolved: implied_by(&prepared, program, &self.metadata),
+                        ..Sited::default()
+                    };
+                    return Some((
+                        source.path.clone(),
+                        FileFacts::new(sited, None, Renders::default()),
+                    ));
+                })
+                .collect();
+        });
+    }
+
+    fn facts_of<'s>(&self, source: &'s Source) -> &'s FileFacts {
+        return source.facts.get_or_init(|| return self.analyse(source));
     }
 
     pub fn warm(&self) -> usize {
-        let data = self.view_data();
+        let all: Vec<&Source> = self.sources.iter().collect();
+        self.ready_for(&all);
         self.sources.par_iter().for_each(|source| {
-            self.facts_of(source, data);
+            self.facts_of(source);
         });
         return self.sources.len();
     }
@@ -313,6 +366,7 @@ impl Index {
         let mentions = Mentions::new(&text);
         let everywhere = matcher.implied();
         let named_members = matcher.names_members();
+        let implied = self.implied();
         return self
             .sources
             .par_iter()
@@ -337,7 +391,9 @@ impl Index {
                                 }
                             || mentions.in_source(source.file.contents.as_ref())
                             || matcher.gates(&source.record.references)
-                            || self.views.template(&source.path).is_some()
+                            || implied
+                                .get(&source.path)
+                                .is_some_and(|implied| return implied.mentions(&text))
                     }
                     (None, Err(_)) => true,
                 };
@@ -347,18 +403,19 @@ impl Index {
 
     pub(crate) fn analyse_wanted(indexes: &[&Self], request: &Request) {
         let mut claimed: HashSet<*const OnceLock<FileFacts>> = HashSet::new();
-        let mut pending: Vec<(&Self, &ViewData, &Source)> = Vec::new();
+        let mut pending: Vec<(&Self, &Source)> = Vec::new();
         for index in indexes {
             let needles = index.matcher(request).needles();
-            let data = index.view_data();
-            for source in index.wanted(request, &needles) {
+            let wanted = index.wanted(request, &needles);
+            index.ready_for(&wanted);
+            for source in wanted {
                 if source.facts.get().is_none() && claimed.insert(Arc::as_ptr(&source.facts)) {
-                    pending.push((index, data, source));
+                    pending.push((index, source));
                 }
             }
         }
-        pending.par_iter().for_each(|(index, data, source)| {
-            index.facts_of(source, data);
+        pending.par_iter().for_each(|(index, source)| {
+            index.facts_of(source);
         });
     }
 
@@ -366,11 +423,11 @@ impl Index {
     pub fn uses(&self, request: &Request) -> Search {
         let matcher = &self.matcher(request);
         let needles = matcher.needles();
-        let data = self.view_data();
-        let analysed: Vec<(&Source, &FileFacts)> = self
-            .wanted(request, &needles)
+        let wanted = self.wanted(request, &needles);
+        self.ready_for(&wanted);
+        let analysed: Vec<(&Source, &FileFacts)> = wanted
             .into_par_iter()
-            .map(|source| return (source, self.facts_of(source, data)))
+            .map(|source| return (source, self.facts_of(source)))
             .collect();
         let mut found: Vec<Use> = analysed
             .par_iter()

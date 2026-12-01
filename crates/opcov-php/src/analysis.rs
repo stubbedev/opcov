@@ -1,3 +1,6 @@
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
 use mago_allocator::LocalArena;
 use mago_analyzer::Analyzer;
 use mago_analyzer::analysis_result::AnalysisResult;
@@ -7,7 +10,7 @@ use mago_analyzer::plugin::PluginRegistry;
 use mago_analyzer::settings::Settings;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::reference::SymbolReferences;
-use mago_database::file::File;
+use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
 use mago_names::resolver::NameResolver;
 use mago_syntax::cst::Program;
@@ -31,6 +34,88 @@ impl Index {
     }
 }
 
+fn analyse<'arena>(
+    arena: &'arena LocalArena,
+    context: &Context<'_>,
+    file: &File,
+    program: &'arena Program<'arena>,
+    names: &ResolvedNames<'arena>,
+) -> Result<AnalysisArtifacts, AnalysisError> {
+    let mut result = AnalysisResult::new(SymbolReferences::new());
+    return Analyzer::new(
+        arena,
+        file,
+        names,
+        context.metadata,
+        context.registry,
+        context.settings.clone(),
+    )
+    .with_editor_artifacts()
+    .analyze_with_artifacts(program, &mut result);
+}
+
+struct Analysed<'a> {
+    program: &'a Program<'a>,
+    names: ResolvedNames<'a>,
+    artifacts: Result<AnalysisArtifacts, AnalysisError>,
+}
+
+pub(crate) struct Analyses<'a> {
+    pub(crate) context: &'a Context<'a>,
+    arena: &'a LocalArena,
+    files: HashMap<FileId, (&'a File, OnceCell<Analysed<'a>>)>,
+}
+
+impl<'a> Analyses<'a> {
+    pub(crate) fn new(
+        context: &'a Context<'a>,
+        arena: &'a LocalArena,
+        files: impl IntoIterator<Item = &'a File>,
+    ) -> Self {
+        return Self {
+            context,
+            arena,
+            files: files
+                .into_iter()
+                .map(|file| return (file.file_id(), (file, OnceCell::new())))
+                .collect(),
+        };
+    }
+
+    pub(crate) fn file(&self, id: FileId) -> Option<&'a File> {
+        return self.files.get(&id).map(|(file, _)| return *file);
+    }
+
+    pub(crate) fn with<R>(
+        &self,
+        file: &File,
+        inspect: impl FnOnce(
+            &Program<'_>,
+            &ResolvedNames<'_>,
+            Result<&AnalysisArtifacts, AnalysisError>,
+        ) -> R,
+    ) -> R {
+        let Some((held, analysed)) = self.files.get(&file.file_id()) else {
+            return with_analysis(self.context, file, inspect);
+        };
+        let analysed = analysed.get_or_init(|| {
+            let program = parse_file(self.arena, held);
+            let names = NameResolver::new(self.arena).resolve(program);
+            let artifacts = analyse(&LocalArena::new(), self.context, held, program, &names);
+            return Analysed {
+                program,
+                names,
+                artifacts,
+            };
+        });
+        return inspect(
+            analysed.program,
+            &analysed.names,
+            analysed.artifacts.as_ref().map_err(Clone::clone),
+        );
+    }
+}
+
 pub(crate) fn with_analysis<R>(
     context: &Context<'_>,
     file: &File,
@@ -43,16 +128,6 @@ pub(crate) fn with_analysis<R>(
     let arena = LocalArena::new();
     let program = parse_file(&arena, file);
     let names = NameResolver::new(&arena).resolve(program);
-    let mut result = AnalysisResult::new(SymbolReferences::new());
-    let analyzer = Analyzer::new(
-        &arena,
-        file,
-        &names,
-        context.metadata,
-        context.registry,
-        context.settings.clone(),
-    )
-    .with_editor_artifacts();
-    let analysed = analyzer.analyze_with_artifacts(program, &mut result);
+    let analysed = analyse(&arena, context, file, program, &names);
     return inspect(program, &names, analysed.as_ref().map_err(Clone::clone));
 }

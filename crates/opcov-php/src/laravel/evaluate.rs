@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_database::file::{File, FileId, HasFileId};
@@ -21,7 +21,7 @@ use super::values::{
     Contextual, Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_atomic,
     of_type,
 };
-use crate::analysis::{Context, with_analysis};
+use crate::analysis::{Analyses, Context};
 use crate::hierarchy::Hierarchy;
 use crate::inferred::ByReference;
 use crate::syntax::{argument_value, hint_classes};
@@ -178,7 +178,7 @@ struct Scope<'s, 'ast, 'arena> {
 
 pub(crate) struct Evaluator<'e> {
     context: &'e Context<'e>,
-    files: &'e HashMap<FileId, &'e File>,
+    analyses: &'e Analyses<'e>,
     table: Option<&'e Table>,
     by_reference: ByReference,
     found: RefCell<Vec<Found>>,
@@ -494,10 +494,11 @@ fn path(base: &str, relative: Option<&Possible>) -> Possible {
 }
 
 impl<'e> Evaluator<'e> {
-    pub(crate) fn new(context: &'e Context<'e>, files: &'e HashMap<FileId, &'e File>) -> Self {
+    pub(crate) fn new(analyses: &'e Analyses<'e>) -> Self {
+        let context = analyses.context;
         return Self {
             context,
-            files,
+            analyses,
             table: None,
             by_reference: ByReference::of(context.metadata),
             found: RefCell::new(Vec::new()),
@@ -540,7 +541,7 @@ impl<'e> Evaluator<'e> {
         file: &File,
         inspect: impl for<'v, 'ast, 'arena> FnOnce(&View<'v, 'ast, 'arena>) -> R,
     ) -> R {
-        return with_analysis(self.context, file, |program, names, analysed| {
+        return self.analyses.with(file, |program, names, analysed| {
             let mut units = Units::default();
             Collector {
                 names,
@@ -641,7 +642,7 @@ impl<'e> Evaluator<'e> {
             .get_declaring_method_class(class.as_bytes(), method.as_bytes())?
             .to_string();
         let metadata = codebase.get_method(declaring.as_bytes(), method.as_bytes())?;
-        let file = *self.files.get(&metadata.span.file_id)?;
+        let file = self.analyses.file(metadata.span.file_id)?;
         let original = codebase.get_class_like(declaring.as_bytes()).map_or_else(
             || return declaring.clone(),
             |class| return class.original_name.to_string(),
@@ -2085,13 +2086,12 @@ fn list_of(value: Value) -> Value {
 
 pub(crate) type Entries = Vec<(Option<String>, Vec<String>)>;
 
-pub(crate) fn returned_entries(
-    context: &Context<'_>,
-    files: &HashMap<FileId, &File>,
+pub(crate) fn returned_entries<'a>(
+    analyses: &'a Analyses<'a>,
     class: &str,
     method: &str,
 ) -> Option<Entries> {
-    let returned = Evaluator::new(context, files).call(class, method, Frame::of(Some(class)))?;
+    let returned = Evaluator::new(analyses).call(class, method, Frame::of(Some(class)))?;
     let mut entries: Entries = Vec::new();
     for value in returned.iter() {
         let Value::Array(items) = value else {

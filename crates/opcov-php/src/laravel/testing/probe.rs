@@ -5,8 +5,9 @@ use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment,
     AssignmentOperator, BinaryOperator, Call, Class, ClassLikeMemberSelector, Closure,
-    CompositeString, Enum, Expression, FunctionCall, FunctionLikeParameterList, Interface, Method,
-    MethodCall, Program, StaticMethodCall, StringPart, Trait, Variable,
+    CompositeString, DirectVariable, Enum, Expression, FunctionCall, FunctionLikeParameterList,
+    Interface, Method, MethodCall, Program, PropertyAccess, StaticMethodCall, StringPart, Trait,
+    Variable,
 };
 use mago_syntax::walker::Walker;
 
@@ -74,7 +75,73 @@ struct Frame {
 }
 
 #[derive(Default)]
+struct Read {
+    variables: BTreeSet<Vec<u8>>,
+    properties: BTreeSet<String>,
+}
+
+impl Read {
+    fn reads(&self, target: &Expression<'_>) -> bool {
+        if let Expression::Variable(Variable::Direct(variable)) = target {
+            return self.variables.contains(variable.name);
+        }
+        return property_of(target)
+            .is_some_and(|property| return self.properties.contains(&property));
+    }
+
+    fn add(&mut self, expression: &Expression<'_>) -> bool {
+        let before = self.variables.len().saturating_add(self.properties.len());
+        Reader.walk_expression(expression, self);
+        return self.variables.len().saturating_add(self.properties.len()) != before;
+    }
+}
+
+struct Reader;
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Read> for Reader {
+    fn walk_in_direct_variable(&self, variable: &'ast DirectVariable<'arena>, read: &mut Read) {
+        read.variables.insert(variable.name.to_vec());
+    }
+
+    fn walk_in_property_access(&self, access: &'ast PropertyAccess<'arena>, read: &mut Read) {
+        if !is_this(access.object) {
+            return;
+        }
+        if let ClassLikeMemberSelector::Identifier(property) = &access.property {
+            read.properties
+                .insert(String::from_utf8_lossy(property.value).into_owned());
+        }
+    }
+}
+
+#[derive(Default)]
+struct Sending<'ast, 'arena> {
+    uris: Vec<&'ast Expression<'arena>>,
+    assignments: Vec<(&'ast Expression<'arena>, &'ast Expression<'arena>)>,
+}
+
+impl Sending<'_, '_> {
+    fn read(&self) -> Read {
+        let mut read = Read::default();
+        for uri in &self.uris {
+            read.add(uri);
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (target, value) in &self.assignments {
+                if read.reads(target) {
+                    changed |= read.add(value);
+                }
+            }
+        }
+        return read;
+    }
+}
+
+#[derive(Default)]
 struct Probing {
+    read: Read,
     found: Vec<Located>,
     owners: Vec<usize>,
     frames: Vec<Frame>,
@@ -265,6 +332,16 @@ fn assigned(bindings: &[Bound]) -> Option<Uri> {
     ));
 }
 
+fn sent<'a, 'arena>(
+    member: &str,
+    arguments: &[&'a Expression<'arena>],
+) -> Option<(Option<&'a Expression<'arena>>, &'a Expression<'arena>)> {
+    return match verb_of(member)? {
+        super::Verb::Fixed(_) => Some((None, arguments.first().copied()?)),
+        super::Verb::Argument => Some((arguments.first().copied(), arguments.get(1).copied()?)),
+    };
+}
+
 fn lower(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).to_ascii_lowercase();
 }
@@ -326,10 +403,16 @@ fn property_of(expression: &Expression<'_>) -> Option<String> {
 }
 
 pub(crate) fn probes(names: &ResolvedNames<'_>, program: &Program<'_>, case: &str) -> Vec<Located> {
-    let mut probing = Probing::default();
+    let prober = Prober { names, case };
+    let mut sending = Sending::default();
+    prober.walk_program(program, &mut sending);
+    let mut probing = Probing {
+        read: sending.read(),
+        ..Probing::default()
+    };
     probing.scopes.push(BTreeMap::new());
     probing.pest.push(None);
-    Prober { names, case }.walk_program(program, &mut probing);
+    prober.walk_program(program, &mut probing);
     return probing.found;
 }
 
@@ -658,19 +741,10 @@ impl Prober<'_, '_> {
         offset: u32,
         probing: &mut Probing,
     ) {
-        let Some(verb) = verb_of(member) else {
+        let Some((verb, uri)) = sent(member, arguments) else {
             return;
         };
-        let (verb, uri) = match verb {
-            super::Verb::Fixed(_) => (None, arguments.first()),
-            super::Verb::Argument => (
-                arguments.first().map(|verb| return self.spelled(verb)),
-                arguments.get(1),
-            ),
-        };
-        let Some(uri) = uri else {
-            return;
-        };
+        let verb = verb.map(|verb| return self.spelled(verb));
         let uri = self.uri(uri, probing);
         probing.push(
             Probe::Request {
@@ -758,6 +832,49 @@ impl Prober<'_, '_> {
             }
             _ => None,
         };
+    }
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Sending<'ast, 'arena>> for Prober<'_, 'arena> {
+    fn walk_in_assignment(
+        &self,
+        assignment: &'ast Assignment<'arena>,
+        sending: &mut Sending<'ast, 'arena>,
+    ) {
+        if matches!(assignment.operator, AssignmentOperator::Assign(_)) {
+            sending.assignments.push((assignment.lhs, assignment.rhs));
+        }
+    }
+
+    fn walk_in_function_call(
+        &self,
+        call: &'ast FunctionCall<'arena>,
+        sending: &mut Sending<'ast, 'arena>,
+    ) {
+        let Some((_, resolved)) = self.function_names(call.function) else {
+            return;
+        };
+        if !pest::from_plugin(&resolved) {
+            return;
+        }
+        let member = resolved.rsplit('\\').next().unwrap_or_default();
+        if let Some((_, uri)) = sent(member, &values(&call.argument_list)) {
+            sending.uris.push(uri);
+        }
+    }
+
+    fn walk_in_method_call(
+        &self,
+        call: &'ast MethodCall<'arena>,
+        sending: &mut Sending<'ast, 'arena>,
+    ) {
+        let ClassLikeMemberSelector::Identifier(identifier) = &call.method else {
+            return;
+        };
+        let member = String::from_utf8_lossy(identifier.value);
+        if let Some((_, uri)) = sent(&member, &values(&call.argument_list)) {
+            sending.uris.push(uri);
+        }
     }
 }
 
@@ -875,10 +992,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Probing> for Prober<'_, 'arena> {
         if !matches!(assignment.operator, AssignmentOperator::Assign(_)) {
             return;
         }
-        let bound = self.mock_source(assignment.rhs, probing).map_or_else(
-            || return Bound::Uri(self.uri(assignment.rhs, probing)),
-            Bound::Mock,
-        );
+        let bound = match self.mock_source(assignment.rhs, probing) {
+            Some(mocked) => Bound::Mock(mocked),
+            None if probing.read.reads(assignment.lhs) => {
+                Bound::Uri(self.uri(assignment.rhs, probing))
+            }
+            None => return,
+        };
         if let Expression::Variable(Variable::Direct(variable)) = assignment.lhs {
             if let Some(scope) = probing.scopes.last_mut() {
                 scope.entry(variable.name.to_vec()).or_default().push(bound);

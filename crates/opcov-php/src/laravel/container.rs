@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_codex::build_synthetic_name;
@@ -23,7 +23,7 @@ use super::bindings::{Bound, Condition, Extender, Produced, Returned, Table, cla
 use super::evaluate::{Evaluator, Found as Evaluated};
 use super::providers::RegisteredProviders;
 use super::values::{Contextual, Key, Possible, Value, of_type};
-use crate::analysis::Context;
+use crate::analysis::Analyses;
 use crate::syntax::{Slot, argument_value, class_or_string, hint_classes};
 use crate::types::{Classes, Reading, classes_of, literal_strings};
 
@@ -310,20 +310,16 @@ fn origin(
     };
 }
 
-pub(super) fn builders(
-    context: &Context<'_>,
+pub(super) fn builders<'a>(
+    analyses: &'a Analyses<'a>,
     files: &[&File],
-    table: &Table,
+    table: &'a Table,
     registered: &RegisteredProviders,
 ) -> Builders {
-    let evaluated: HashMap<FileId, &File> = files
-        .iter()
-        .map(|file| return (file.file_id(), *file))
-        .collect();
-    let evaluator = Evaluator::new(context, &evaluated).resolving(table);
+    let evaluator = Evaluator::new(analyses).resolving(table);
     for file in files {
         evaluator.effects_in(file, |owner| {
-            return origin(context.metadata, registered, owner);
+            return origin(analyses.context.metadata, registered, owner);
         });
     }
     let mut builders = Builders::default();

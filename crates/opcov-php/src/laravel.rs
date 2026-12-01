@@ -2,6 +2,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use mago_allocator::LocalArena;
 use mago_analyzer::plugin::PluginRegistry;
 use mago_analyzer::settings::Settings;
 use mago_codex::metadata::CodebaseMetadata;
@@ -16,7 +17,7 @@ use mago_syntax::walker::Walker;
 use mago_word::{Word, empty_word, word};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
-use crate::analysis::{Context, with_analysis};
+use crate::analysis::{Analyses, Context};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::infer_static_literals;
@@ -231,12 +232,14 @@ fn collected<'f>(
     previous: &Table,
 ) -> (Table, Vec<container::Typed>, Vec<Untyped>) {
     let files: Vec<&File> = files.collect();
-    let builders = container::builders(context, &files, previous, registered);
+    let arena = LocalArena::new();
+    let analyses = Analyses::new(context, &arena, files.iter().copied());
+    let builders = container::builders(&analyses, &files, previous, registered);
     let mut table = statics.clone();
     let mut pending = Vec::new();
     let mut untyped = Vec::new();
     for file in files {
-        with_analysis(context, file, |program, names, analysed| match analysed {
+        analyses.with(file, |program, names, analysed| match analysed {
             Ok(artifacts) => {
                 let mut found = container::Found::new(artifacts, file);
                 container::Collector {

@@ -14,15 +14,13 @@ use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     AnonymousClass, Argument, ArgumentList, ArrayElement, Call, Class, ClassLikeMemberSelector,
-    Expression, ExpressionStatement, FunctionCall, Instantiation, MethodCall, Statement,
+    Expression, ExpressionStatement, FunctionCall, Instantiation, MethodCall, Program, Statement,
     StaticMethodCall, Variable,
 };
 use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
-use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 use super::template::{docblock_type, public_properties};
-use crate::analysis::{Context, with_analysis};
 use crate::hierarchy::Hierarchy;
 use crate::syntax::{argument_value, class_or_string, is_this, string_literal};
 
@@ -642,7 +640,7 @@ fn typed(
     return found;
 }
 
-fn mentions_view(contents: &[u8]) -> bool {
+pub(crate) fn mentions_view(contents: &[u8]) -> bool {
     return NEEDLES.iter().any(|needle| {
         return contents
             .windows(needle.len())
@@ -729,25 +727,37 @@ pub(crate) fn each(expression: &str) -> Vec<(String, Passed)> {
     .unwrap_or_default();
 }
 
-pub(crate) fn collect(context: &Context<'_>, files: &[&File], flows: &[Flow]) -> ViewData {
-    let found: Vec<BTreeMap<String, Variables>> = files
-        .par_iter()
-        .filter(|file| return mentions_view(file.contents.as_ref()))
-        .map(|file| {
-            return with_analysis(context, file, |program, names, analysed| {
-                let mut sites = Sites::default();
-                Rendered { names }.walk_program(program, &mut sites);
-                return analysed.map_or_else(
-                    |_| return BTreeMap::new(),
-                    |artifacts| return typed(context.metadata, artifacts, sites),
-                );
-            });
-        })
-        .collect();
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Renders(BTreeMap<String, Variables>);
+
+impl Renders {
+    pub(crate) fn of(
+        codebase: &CodebaseMetadata,
+        file: &File,
+        program: &Program<'_>,
+        names: &ResolvedNames<'_>,
+        analysed: Option<&AnalysisArtifacts>,
+    ) -> Self {
+        if !mentions_view(file.contents.as_ref()) {
+            return Self::default();
+        }
+        let Some(artifacts) = analysed else {
+            return Self::default();
+        };
+        let mut sites = Sites::default();
+        Rendered { names }.walk_program(program, &mut sites);
+        return Self(typed(codebase, artifacts, sites));
+    }
+}
+
+pub(crate) fn collect<'r>(
+    renderings: impl Iterator<Item = &'r Renders>,
+    flows: &[Flow],
+) -> ViewData {
     let mut data = ViewData::default();
-    for file in found {
-        for (view, variables) in file {
-            merge(data.0.entry(view).or_default(), variables);
+    for rendering in renderings {
+        for (view, variables) in &rendering.0 {
+            merge(data.0.entry(view.clone()).or_default(), variables.clone());
         }
     }
     data.flow(flows);

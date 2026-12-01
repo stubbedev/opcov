@@ -123,6 +123,7 @@ pub struct Index {
     pub(crate) positions: HashMap<String, usize>,
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) views: Catalog,
+    pub(crate) implied: OnceLock<HashMap<String, FileFacts>>,
     pub(crate) registrations: Registrations,
     pub(crate) packages: laravel::Packages,
     pub(crate) routes: RouteTable,
@@ -1153,12 +1154,7 @@ impl Index {
             settings: &settings,
         };
         let views = views.with_listeners(&context, &sources);
-        let listeners = collect_listeners(
-            &context,
-            &sources,
-            bootstrap.as_ref(),
-            &registered,
-        );
+        let listeners = collect_listeners(&context, &sources, bootstrap.as_ref(), &registered);
         let registrations = Registrations::resolve(RegistrationInputs {
             codebase: &metadata,
             forwards: &forwards,
@@ -1197,6 +1193,7 @@ impl Index {
             inferred,
             untyped: facts.untyped,
             views,
+            implied: OnceLock::new(),
             registrations,
             packages,
             registered,

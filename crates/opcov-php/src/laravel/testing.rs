@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use mago_span::Span;
 
+use super::values::ALTERNATIVES;
 use crate::facts::{Reference, Resolver};
 use crate::hierarchy::Hierarchy;
 use crate::routes::{Declared, Precedence, Route, RouteTable};
@@ -26,7 +27,6 @@ const NAMESPACE: char = '\\';
 const DEMETER: &str = "->";
 const ALIAS: &str = "alias:";
 const OVERLOAD: &str = "overload:";
-const ALTERNATIVES: usize = 64;
 
 const GET: &str = "GET";
 const POST: &str = "POST";
