@@ -1,8 +1,8 @@
 mod attributes;
 mod casts;
+mod evaluated;
 
 use mago_codex::metadata::CodebaseMetadata;
-use mago_codex::metadata::attribute::{AttributeArgumentMetadata, AttributeMetadata};
 use mago_codex::metadata::flags::MetadataFlags;
 use mago_codex::metadata::function_like::{FunctionLikeKind, FunctionLikeMetadata};
 use mago_codex::metadata::ttype::TypeMetadata;
@@ -12,11 +12,15 @@ use mago_codex::ttype::get_int;
 use mago_codex::ttype::union::TUnion;
 use mago_word::{Word, word};
 
+pub(super) use evaluated::{
+    evaluate as evaluate_bodies, evaluates_body, install as install_bodies,
+};
+
 use super::members::{
     Binding, Forwarding, Member, Members, declared_return, key, named_objects, object,
-    object_union, returned_objects, static_magic,
+    object_union, static_magic,
 };
-use crate::eloquent;
+use crate::eloquent::{self, Lookup, attribute_argument, class_attribute};
 use crate::facts::{Magic, serves};
 use crate::hierarchy::Hierarchy;
 use crate::types::literal_strings;
@@ -28,7 +32,6 @@ pub(super) const MODEL_TEMPLATE: &[u8] = eloquent::MODEL_TEMPLATE.as_bytes();
 pub(super) const QUERY_BUILDER: &[u8] = eloquent::QUERY_BUILDER.as_bytes();
 pub(super) const RELATION: &[u8] = eloquent::RELATION.as_bytes();
 const KEY_TEMPLATE: &[u8] = b"TKey";
-const RELATED_TEMPLATE: &[u8] = eloquent::RELATED_TEMPLATE.as_bytes();
 const QUERY_FACTORIES: [&[u8]; 5] = [
     b"query",
     eloquent::NEW_QUERY.as_bytes(),
@@ -36,6 +39,14 @@ const QUERY_FACTORIES: [&[u8]; 5] = [
     b"newQueryWithoutScopes",
     b"newQueryWithoutRelationships",
 ];
+const HAS_FACTORY: &[u8] = b"Illuminate\\Database\\Eloquent\\Factories\\HasFactory";
+const FACTORY_METHOD: &[u8] = b"factory";
+const NEW_FACTORY: &[u8] = b"newFactory";
+const FACTORY_PROPERTY: &[u8] = b"$factory";
+const USE_FACTORY: &str = "Illuminate\\Database\\Eloquent\\Attributes\\UseFactory";
+const FACTORY_NAMESPACE: &str = "Database\\Factories\\";
+const FACTORY_SUFFIX: &str = "Factory";
+const MODELS_SEGMENT: &str = "Models";
 const TO_MANY: [&[u8]; 5] = [
     b"Illuminate\\Database\\Eloquent\\Relations\\HasMany",
     b"Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany",
@@ -43,12 +54,6 @@ const TO_MANY: [&[u8]; 5] = [
     b"Illuminate\\Database\\Eloquent\\Relations\\MorphToMany",
     b"Illuminate\\Database\\Eloquent\\Relations\\HasManyThrough",
 ];
-
-#[derive(Clone, Copy)]
-pub(super) enum Lookup {
-    ClassesAndTraits,
-    Classes,
-}
 
 #[derive(Clone, Copy)]
 enum Accepts {
@@ -172,6 +177,9 @@ impl Model {
             let name = word(format!("${attribute}").as_bytes());
             members.insert(name, Member::Property { name, value });
         }
+        if let Some(factory) = factory_method(metadata, self.name) {
+            members.insert(key(FACTORY_METHOD), factory);
+        }
         Forwarding::new(self.forwarded(), binding).add(metadata, self.name, &mut members);
         return members;
     }
@@ -272,58 +280,14 @@ fn overridden(metadata: &CodebaseMetadata, model: Word, choice: &Choice) -> Opti
     return Some(class.map_or(Found::Base, Found::Class));
 }
 
-pub(super) fn class_attribute<'m>(
-    metadata: &'m CodebaseMetadata,
-    model: Word,
-    attribute: &[u8],
-    lookup: Lookup,
-) -> Option<&'m AttributeMetadata> {
-    let mut current = metadata.class_likes.get(&key(model.as_bytes()));
-    while let Some(class) = current {
-        let traits = match lookup {
-            Lookup::ClassesAndTraits => class.direct_trait_names().collect(),
-            Lookup::Classes => Vec::new(),
-        };
-        let found = class.attributes.iter().chain(
-            traits
-                .into_iter()
-                .filter_map(|used| return metadata.class_likes.get(&key(used.as_bytes())))
-                .flat_map(|used| return used.attributes.iter()),
-        );
-        if let Some(attribute) = found
-            .into_iter()
-            .find(|found| return found.name.as_bytes().eq_ignore_ascii_case(attribute))
-        {
-            return Some(attribute);
-        }
-        current = class
-            .direct_parent_class
-            .and_then(|parent| return metadata.class_likes.get(&key(parent.as_bytes())));
-    }
-    return None;
-}
-
-pub(super) fn argument<'a>(
-    attribute: &'a AttributeMetadata,
-    position: usize,
-    parameter: Option<&[u8]>,
-) -> Option<&'a AttributeArgumentMetadata> {
-    let named = attribute.arguments.iter().find(|argument| {
-        return argument.name.is_some_and(|name| {
-            return parameter.is_some_and(|parameter| return name.as_bytes() == parameter);
-        });
-    });
-    let positional = attribute
-        .arguments
-        .iter()
-        .take_while(|argument| return argument.name.is_none())
-        .nth(position);
-    return named.or(positional);
-}
-
 fn attributed(metadata: &CodebaseMetadata, model: Word, choice: &Choice) -> Option<Found> {
-    let attribute = class_attribute(metadata, model, choice.attribute, choice.lookup)?;
-    let Some(value) = argument(attribute, 0, choice.parameter) else {
+    let attribute = class_attribute(
+        metadata,
+        &model.to_string(),
+        &String::from_utf8_lossy(choice.attribute),
+        choice.lookup,
+    )?;
+    let Some(value) = attribute_argument(attribute, 0, choice.parameter) else {
         return match choice.accepts {
             Accepts::Subclass => Some(Found::Base),
             Accepts::Any => None,
@@ -369,11 +333,7 @@ fn relation_property(
     metadata: &CodebaseMetadata,
     function: &FunctionLikeMetadata,
 ) -> Option<(Word, TUnion)> {
-    let relation = returned_objects(function)
-        .find(|returned| return metadata.is_instance_of(returned.name.as_bytes(), RELATION))?;
-    let class = metadata.class_likes.get(&key(relation.name.as_bytes()))?;
-    let position = class.template_types.get_index_of(&word(RELATED_TEMPLATE))?;
-    let related = relation.get_type_parameters()?.get(position).cloned()?;
+    let (relation, related) = eloquent::relation_of(metadata, function)?;
     let many = TO_MANY
         .iter()
         .any(|ancestor| return metadata.is_instance_of(relation.name.as_bytes(), ancestor));
@@ -420,4 +380,124 @@ fn scope_method(
         );
     function.return_type_metadata = Some(TypeMetadata::new(returns, source.span));
     return Some((name, static_magic(function)));
+}
+
+fn factory_classes(metadata: &CodebaseMetadata, union: &TUnion) -> Vec<Word> {
+    return named_objects(union)
+        .filter(|returned| {
+            return !returned
+                .name
+                .as_bytes()
+                .eq_ignore_ascii_case(eloquent::FACTORY.as_bytes())
+                && metadata.is_instance_of(returned.name.as_bytes(), eloquent::FACTORY.as_bytes());
+        })
+        .filter_map(|returned| return original(metadata, returned.name.as_bytes()))
+        .collect();
+}
+
+fn conventional_factories(metadata: &CodebaseMetadata, model: Word) -> Vec<Word> {
+    let name = model.to_string();
+    let segments: Vec<&str> = name.split('\\').collect();
+    let mut found = Vec::new();
+    for start in 1..segments.len() {
+        let rest = segments.get(start..).unwrap_or_default();
+        let stripped = match rest.split_first() {
+            Some((first, tail)) if *first == MODELS_SEGMENT && !tail.is_empty() => tail,
+            _ => rest,
+        };
+        let candidate = format!("{FACTORY_NAMESPACE}{}{FACTORY_SUFFIX}", stripped.join("\\"));
+        if metadata.is_instance_of(candidate.as_bytes(), eloquent::FACTORY.as_bytes())
+            && let Some(class) = original(metadata, candidate.as_bytes())
+            && !found.contains(&class)
+        {
+            found.push(class);
+        }
+    }
+    return found;
+}
+
+fn chosen_factories(metadata: &CodebaseMetadata, model: Word) -> Vec<Word> {
+    let overridden = metadata
+        .get_declaring_method_class(model.as_bytes(), NEW_FACTORY)
+        .filter(|declaring| return !declaring.as_bytes().eq_ignore_ascii_case(HAS_FACTORY));
+    if overridden.is_some() {
+        let returned = bound_return(metadata, model, NEW_FACTORY);
+        let mut found = returned
+            .as_ref()
+            .map_or_else(Vec::new, |union| return factory_classes(metadata, union));
+        if returned
+            .as_ref()
+            .is_none_or(|union| return union.is_nullable() || found.is_empty())
+        {
+            found.extend(conventional_factories(metadata, model));
+        }
+        return found;
+    }
+    let assigned = metadata
+        .get_declaring_property_class(model.as_bytes(), FACTORY_PROPERTY)
+        .filter(|declaring| return !declaring.as_bytes().eq_ignore_ascii_case(HAS_FACTORY))
+        .and_then(|_| return metadata.get_declaring_property(model.as_bytes(), FACTORY_PROPERTY))
+        .and_then(|property| return property.default_type_metadata.as_ref())
+        .and_then(|default| return literal_class(metadata, &default.type_union));
+    if let Some(factory) = assigned {
+        return vec![factory];
+    }
+    let attributed = metadata
+        .get_class_like(model.as_bytes())
+        .and_then(|class| {
+            return class.attributes.iter().find(|attribute| {
+                return attribute
+                    .name
+                    .as_bytes()
+                    .eq_ignore_ascii_case(USE_FACTORY.as_bytes());
+            });
+        })
+        .and_then(|attribute| return attribute_argument(attribute, 0, Some(b"factoryClass")))
+        .and_then(|argument| return argument.value_type.as_ref())
+        .and_then(|value| return literal_class(metadata, value));
+    if let Some(factory) = attributed {
+        return vec![factory];
+    }
+    return conventional_factories(metadata, model);
+}
+
+fn factory_method(metadata: &CodebaseMetadata, model: Word) -> Option<Member> {
+    if !metadata.class_uses_trait(model.as_bytes(), HAS_FACTORY)
+        && !metadata
+            .get_class_like(model.as_bytes())
+            .is_some_and(|class| {
+                return class.all_parent_classes.iter().any(|parent| {
+                    return metadata.class_uses_trait(parent.as_bytes(), HAS_FACTORY);
+                });
+            })
+    {
+        return None;
+    }
+    if bound_return(metadata, model, FACTORY_METHOD)
+        .is_some_and(|returned| return !factory_classes(metadata, &returned).is_empty())
+    {
+        return None;
+    }
+    let factories = chosen_factories(metadata, model);
+    if factories.is_empty() {
+        return None;
+    }
+    let source = metadata.get_declaring_method(model.as_bytes(), FACTORY_METHOD)?;
+    let mut function = source.clone();
+    let returned = TUnion::from_vec(
+        factories
+            .into_iter()
+            .map(|factory| {
+                return TAtomic::Object(mago_codex::ttype::atomic::object::TObject::Named(object(
+                    factory, None,
+                )));
+            })
+            .collect(),
+    );
+    function.return_type_metadata = Some(TypeMetadata::new(returned, source.span));
+    function.return_type_declaration_metadata = None;
+    return Some(Member::Method {
+        name: key(FACTORY_METHOD),
+        function: Box::new(function),
+    });
 }

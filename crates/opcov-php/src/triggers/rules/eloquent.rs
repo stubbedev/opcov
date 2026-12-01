@@ -3,11 +3,19 @@ use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::visibility::Visibility;
 
 use super::{Feature, Framework, Member};
-use crate::eloquent::{self, BUILDER, Declared, MODEL, NEW_QUERY, RELATION, lowered_first};
+use mago_codex::ttype::atomic::array::TArray;
+use mago_codex::ttype::atomic::array::key::ArrayKey;
+
+use super::relations::{touched, touching};
+use crate::eloquent::{
+    self, BUILDER, Declared, MODEL, NEW_QUERY, RELATION, Relationship, listed_strings,
+    lowered_first, model_factories, property_default,
+};
 use crate::facts::{Magic, real_method, serves};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{
-    ModelEvent, base_model, matches_pattern, model_event, model_event_names, models as models_of,
+    EVENT_SERVICE_PROVIDER, ModelEvent, base_model, matches_pattern, model_event,
+    model_event_names, models as models_of,
 };
 use crate::sites::Calling;
 use crate::target::Resolution;
@@ -17,6 +25,10 @@ use crate::types::Classes;
 const ELOQUENT_PREFIX: &str = "eloquent.";
 const ELOQUENT_SEPARATOR: &str = ": ";
 const THROUGH: &str = "through";
+const OBSERVERS: &str = "$observers";
+const TOUCH: &str = "touch";
+const CREATE: &str = "create";
+const FACTORY_CREATES: [&str; 4] = ["create", "createOne", "createMany", "lazy"];
 const MODEL_CALLS: [&str; 8] = [
     "increment",
     "decrement",
@@ -30,7 +42,6 @@ const MODEL_CALLS: [&str; 8] = [
 
 pub(super) static FEATURE: Feature = Feature {
     rules: &[model_hooks, scopes],
-    created: &[],
     creators: &[],
     callers: &[],
 };
@@ -68,10 +79,13 @@ struct Shadows {
 impl Shadows {
     fn of(framework: Framework<'_>, name: &str) -> Self {
         let hierarchy = framework.hierarchy;
-        let macros = framework.hooks.macros_naming(name, |mixin| {
-            return real_method(hierarchy.codebase(), mixin, name)
-                .is_some_and(|(_, visibility)| return visibility != Visibility::Private);
-        });
+        let macros = framework
+            .hooks
+            .registrations()
+            .macros_naming(name, |mixin| {
+                return real_method(hierarchy.codebase(), mixin, name)
+                    .is_some_and(|(_, visibility)| return visibility != Visibility::Private);
+            });
         let on = |family: &str| {
             return macros
                 .iter()
@@ -330,7 +344,55 @@ fn listened_model_events(
     return found;
 }
 
-fn model_hooks(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
+fn provided_observers(framework: Framework<'_>, observer: &str) -> Vec<String> {
+    let codebase = framework.codebase();
+    let mut models = Vec::new();
+    for provider in codebase
+        .all_class_like_descendants
+        .get(&eloquent::key(EVENT_SERVICE_PROVIDER))
+        .into_iter()
+        .flatten()
+        .filter_map(|provider| return codebase.get_class_like(provider.as_bytes()))
+    {
+        let provider = provider.original_name.to_string();
+        let Some(observers) = property_default(codebase, &provider, OBSERVERS) else {
+            continue;
+        };
+        for atomic in observers.types.iter() {
+            let TAtomic::Array(TArray::Keyed(keyed)) = atomic else {
+                continue;
+            };
+            for (key, (_, registered)) in keyed
+                .known_items
+                .iter()
+                .flat_map(|known| return known.iter())
+            {
+                let model = match key {
+                    ArrayKey::String(model) => model.to_string(),
+                    ArrayKey::ClassLikeConstant {
+                        class_like_name,
+                        constant_name,
+                    } if constant_name.as_bytes().eq_ignore_ascii_case(b"class") => {
+                        class_like_name.to_string()
+                    }
+                    ArrayKey::Integer(_) | ArrayKey::ClassLikeConstant { .. } => continue,
+                };
+                if listed_strings(registered).iter().any(|registered| {
+                    return registered
+                        .trim_start_matches('\\')
+                        .eq_ignore_ascii_case(observer);
+                }) {
+                    models.push(model);
+                }
+            }
+        }
+    }
+    models.sort();
+    models.dedup();
+    return models;
+}
+
+fn hooked_events(framework: Framework<'_>, member: &Member<'_>) -> Vec<ModelEvent> {
     let mut events =
         framework
             .hooks
@@ -338,22 +400,80 @@ fn model_hooks(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
                 return framework.heard_as(&member.listens, event_class);
             });
     events.extend(listened_model_events(framework, &member.listens));
-    return events
+    if member.access == Access::Shared {
+        events.extend(
+            provided_observers(framework, member.class)
+                .into_iter()
+                .filter_map(|model| {
+                    return model_event(model, &[member.method.to_owned()], Resolution::Typed);
+                }),
+        );
+    }
+    for (model, fired) in framework
+        .hooks
+        .models()
+        .registered_events(member.class, member.method)
+    {
+        events.extend(model_event(model, &fired, Resolution::Typed));
+    }
+    return events;
+}
+
+fn propagated(framework: Framework<'_>, event: &ModelEvent) -> Vec<Occasion> {
+    let codebase = framework.codebase();
+    let hierarchy = framework.hierarchy;
+    let mut occasions = Vec::new();
+    if event.instance.iter().any(|member| return member == TOUCH) {
+        for child in models_of(codebase) {
+            let touches_parent = touched(framework, &child).iter().any(|relation| {
+                let Relationship::Typed(related) = eloquent::related(codebase, &child, relation)
+                else {
+                    return false;
+                };
+                return related.iter().any(|related| {
+                    return hierarchy.exists(related) && hierarchy.is(related, &event.model);
+                });
+            });
+            if touches_parent {
+                occasions.extend(touching(&child));
+            }
+        }
+    }
+    if event.query.iter().any(|member| return member == CREATE) {
+        for factory in model_factories(codebase, &event.model) {
+            occasions.push(Occasion::Call {
+                side: Side::Instance,
+                class: factory,
+                members: FACTORY_CREATES
+                    .iter()
+                    .map(|member| return (*member).to_owned())
+                    .collect(),
+            });
+        }
+    }
+    return occasions;
+}
+
+fn model_hooks(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
+    return hooked_events(framework, member)
         .into_iter()
         .map(|event| {
-            let occasions = [(Side::Instance, event.instance), (Side::Query, event.query)]
-                .into_iter()
-                .filter(|(_, members)| return !members.is_empty())
-                .map(|(side, members)| {
-                    return Occasion::Call {
-                        side,
-                        class: event.model.clone(),
-                        members,
-                    };
-                })
-                .collect();
+            let mut occasions = propagated(framework, &event);
+            let model = event.model.clone();
+            occasions.extend(
+                [(Side::Instance, event.instance), (Side::Query, event.query)]
+                    .into_iter()
+                    .filter(|(_, members)| return !members.is_empty())
+                    .map(|(side, members)| {
+                        return Occasion::Call {
+                            side,
+                            class: model.clone(),
+                            members,
+                        };
+                    }),
+            );
             return Trigger {
-                cause: Cause::ModelHook(event.model),
+                cause: Cause::ModelHook(model),
                 occasions,
                 resolution: event.resolution,
             };

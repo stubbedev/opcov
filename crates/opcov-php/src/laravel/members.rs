@@ -30,7 +30,7 @@ pub(super) fn object_union(object: TNamedObject) -> TUnion {
     return TUnion::from_atomic(TAtomic::Object(TObject::Named(object)));
 }
 
-pub(super) fn declared_return(function: &FunctionLikeMetadata) -> Option<&TUnion> {
+pub(crate) fn declared_return(function: &FunctionLikeMetadata) -> Option<&TUnion> {
     return function
         .return_type_metadata
         .as_ref()
@@ -38,21 +38,13 @@ pub(super) fn declared_return(function: &FunctionLikeMetadata) -> Option<&TUnion
         .map(|declared| return &declared.type_union);
 }
 
-pub(super) fn named_objects(union: &TUnion) -> impl Iterator<Item = &TNamedObject> {
+pub(crate) fn named_objects(union: &TUnion) -> impl Iterator<Item = &TNamedObject> {
     return union.types.iter().filter_map(|atomic| {
         return match atomic {
             TAtomic::Object(TObject::Named(object)) => Some(object),
             _ => None,
         };
     });
-}
-
-pub(super) fn returned_objects(
-    function: &FunctionLikeMetadata,
-) -> impl Iterator<Item = &TNamedObject> {
-    return declared_return(function)
-        .into_iter()
-        .flat_map(named_objects);
 }
 
 pub(super) struct Binding {

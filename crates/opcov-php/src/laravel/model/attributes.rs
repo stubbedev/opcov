@@ -12,18 +12,16 @@ use mago_word::Word;
 
 use super::super::members::{Binding, declared_return, object};
 use super::super::values::{Key, Value, of_type};
+use super::MODEL;
 use super::casts::{AS_DATE_TIME, Typing, model_method, typed};
-use super::{Lookup, MODEL, argument, class_attribute};
+use crate::eloquent::{Lookup, attribute_argument, cast_table, class_attribute, snake};
 
-const HAS_ATTRIBUTES: &[u8] = b"Illuminate\\Database\\Eloquent\\Concerns\\HasAttributes";
 const HAS_TIMESTAMPS: &[u8] = b"Illuminate\\Database\\Eloquent\\Concerns\\HasTimestamps";
 const ATTRIBUTE: &[u8] = b"Illuminate\\Database\\Eloquent\\Casts\\Attribute";
-const WITHOUT_TIMESTAMPS: &[u8] = b"Illuminate\\Database\\Eloquent\\Attributes\\WithoutTimestamps";
-const TABLE: &[u8] = b"Illuminate\\Database\\Eloquent\\Attributes\\Table";
+const WITHOUT_TIMESTAMPS: &str = "Illuminate\\Database\\Eloquent\\Attributes\\WithoutTimestamps";
+const TABLE: &str = "Illuminate\\Database\\Eloquent\\Attributes\\Table";
 const TABLE_TIMESTAMPS: &[u8] = b"timestamps";
 const TABLE_TIMESTAMPS_POSITION: usize = 4;
-const CASTS_PROPERTY: &[u8] = b"$casts";
-const CASTS_METHOD: &[u8] = b"casts";
 const TIMESTAMPS_PROPERTY: &[u8] = b"$timestamps";
 const TIMESTAMP_COLUMNS: [(&[u8], &[u8]); 2] = [
     (b"getCreatedAtColumn", b"CREATED_AT"),
@@ -113,10 +111,8 @@ fn declared_by_framework(
 }
 
 fn casts(metadata: &CodebaseMetadata, receiver: &TNamedObject) -> Casts {
-    let assigned = metadata
-        .get_declaring_property(receiver.name.as_bytes(), CASTS_PROPERTY)
-        .and_then(|property| return property.default_type_metadata.as_ref())
-        .map(|default| return of_type(&default.type_union));
+    let table = cast_table(metadata, &receiver.name.to_string());
+    let assigned = table.table.as_ref().map(of_type);
     let alternatives: Vec<&[(Key, super::super::values::Possible)]> = assigned
         .iter()
         .flat_map(|possible| return possible.arrays())
@@ -141,14 +137,7 @@ fn casts(metadata: &CodebaseMetadata, receiver: &TNamedObject) -> Casts {
                 .flat_map(|entries| return entries.iter())
                 .all(|(key, _)| return !matches!(key, Key::Unknown));
     });
-    if !complete
-        || !declared_by_framework(
-            metadata,
-            receiver.name,
-            CASTS_METHOD,
-            &[MODEL, HAS_ATTRIBUTES],
-        )
-    {
+    if !complete || !table.complete {
         return Casts::Open(keys);
     }
     let mut typings = BTreeMap::new();
@@ -228,9 +217,10 @@ fn timestamped(metadata: &CodebaseMetadata, model: Word) -> Option<bool> {
     if !declared {
         return Some(false);
     }
+    let class = model.to_string();
     if class_attribute(
         metadata,
-        model,
+        &class,
         WITHOUT_TIMESTAMPS,
         Lookup::ClassesAndTraits,
     )
@@ -238,10 +228,10 @@ fn timestamped(metadata: &CodebaseMetadata, model: Word) -> Option<bool> {
     {
         return Some(false);
     }
-    let Some(table) = class_attribute(metadata, model, TABLE, Lookup::ClassesAndTraits) else {
+    let Some(table) = class_attribute(metadata, &class, TABLE, Lookup::ClassesAndTraits) else {
         return Some(true);
     };
-    return match argument(table, TABLE_TIMESTAMPS_POSITION, Some(TABLE_TIMESTAMPS)) {
+    return match attribute_argument(table, TABLE_TIMESTAMPS_POSITION, Some(TABLE_TIMESTAMPS)) {
         None => Some(true),
         Some(argument) => {
             let value = argument.value_type.as_ref()?;
@@ -343,27 +333,6 @@ fn accessor(
     return Some(getter.map_or(Typing::Untyped, |getter| {
         return bound(metadata, receiver, getter);
     }));
-}
-
-fn snake(name: &str) -> String {
-    if name
-        .chars()
-        .all(|character| return character.is_ascii_lowercase())
-    {
-        return name.to_owned();
-    }
-    let mut snake = String::with_capacity(name.len().saturating_mul(2));
-    for (position, character) in name
-        .chars()
-        .filter(|character| return !character.is_whitespace())
-        .enumerate()
-    {
-        if position > 0 && character.is_ascii_uppercase() {
-            snake.push('_');
-        }
-        snake.push(character.to_ascii_lowercase());
-    }
-    return snake;
 }
 
 fn lower_first(name: &str) -> String {

@@ -99,13 +99,12 @@ mod eloquent_types {
                 "46 method App\\Values\\Secret::hash ByName",
                 "48 method Carbon\\Carbon::format ByName",
                 "48 method Carbon\\CarbonImmutable::format ByName",
-                "49 method Carbon\\Carbon::format ByName",
-                "49 method Carbon\\CarbonImmutable::format ByName",
+                "49 method Carbon\\Carbon::format Typed",
                 "54 method Carbon\\CarbonImmutable::format Typed",
                 "55 method Carbon\\CarbonImmutable::format Typed",
                 "57 method App\\Values\\Status::label ByName",
             ],
-            "datetime, immutable_datetime, date, the timestamps, an enum, AsCollection, AsEnumCollection with its enum, a cast class and a Castable type the read; an inbound cast, disabled timestamps and an unread casts() stay untyped; a subclass's $casts replaces its parent's"
+            "datetime, immutable_datetime, date, the timestamps, an enum, AsCollection, AsEnumCollection with its enum, a cast class and a Castable type the read; an evaluated casts() method types its keys; an inbound cast and disabled timestamps stay untyped; a subclass's $casts replaces its parent's"
         );
     }
 
@@ -121,10 +120,10 @@ mod eloquent_types {
             [
                 "43 method App\\Values\\Headline::shout Typed",
                 "44 method App\\Values\\Slug::value Typed",
-                "45 method App\\Values\\Excerpt::text ByName",
+                "45 method App\\Values\\Excerpt::text Typed",
                 "47 method App\\Values\\Headline::shout Typed",
             ],
-            "getXAttribute beats the string cast, Attribute<TGet> types the read, an Attribute without a declared getter type stays untyped, and @property beats the enum cast"
+            "getXAttribute beats the string cast, Attribute<TGet> types the read, an Attribute without a docblock is typed by its getter closure, and @property beats the enum cast"
         );
     }
 }

@@ -13,14 +13,16 @@ use mago_codex::ttype::union::TUnion;
 use mago_word::{Word, ascii_lowercase_word};
 
 use super::members::{Binding, declared_return, named_objects, object, object_union};
+use crate::eloquent;
+
 use super::model::{COLLECTION, ELOQUENT_BUILDER, MODEL, collection, collection_of};
 
 const DYNAMIC_WHERE: &[u8] = b"where";
 
 static META: ProviderMeta = ProviderMeta::new(
     "opcov-laravel-builder-calls",
-    "Eloquent dynamic wheres and model collections",
-    "Builder::__call turns where{Column}() into a where and returns the builder; a model's collection class replaces the Eloquent collection of it",
+    "Eloquent dynamic wheres, model collections and factory relations",
+    "Builder::__call turns where{Column}() into a where and returns the builder; a model's collection class replaces the Eloquent collection of it; Factory::__call returns the factory for has{Relation}() and for{Relation}()",
 );
 static TARGETS: [MethodTarget; 1] = [MethodTarget::any_class(b"*")];
 
@@ -49,6 +51,7 @@ impl MethodReturnTypeProvider for DynamicWheres {
     ) -> Option<TUnion> {
         return self
             .dynamic_where(context, class_name, method_name)
+            .or_else(|| return factory_relation(context, class_name, method_name))
             .or_else(|| return collected(context, class_name, method_name, invocation));
     }
 }
@@ -79,6 +82,26 @@ impl DynamicWheres {
             .get(&class.name)
             .map(|builder| return object_union(builder.clone()));
     }
+}
+
+fn factory_relation(
+    context: &ProviderContext<'_, '_, '_>,
+    class_name: &[u8],
+    method_name: &[u8],
+) -> Option<TUnion> {
+    let codebase = context.codebase();
+    let class = codebase.get_class_like(class_name)?;
+    let method = String::from_utf8_lossy(method_name);
+    let relationship = eloquent::factory_relation(&method)?;
+    if relationship.is_empty()
+        || class
+            .declaring_method_ids
+            .contains_key(&ascii_lowercase_word(method_name))
+        || !codebase.is_instance_of(class_name, eloquent::FACTORY.as_bytes())
+    {
+        return None;
+    }
+    return Some(object_union(TNamedObject::new_this(class.original_name)));
 }
 
 fn names_collection(union: &TUnion) -> bool {

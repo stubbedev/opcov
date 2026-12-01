@@ -956,6 +956,26 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   including those its constructor and `boot` add, and are graph entry points
   (`mcp_server`).
 
+- **Implicit Eloquent calls:** reading, writing or filling an attribute
+  (`$m->x`, `fill`/`create`/`update`/`firstOrCreate` keys, `setAttribute`)
+  reaches `getXAttribute`, `setXAttribute`, `x(): Attribute` and the
+  attribute's cast class (`get`/`set`/`castUsing`); serialising a model or
+  collection reaches `$appends` accessors and `toArray` overrides. A relation
+  property read and every relation string (`with`, `load*`, `has`,
+  `whereHas`, `withCount`, `with*`, nested `a.b`, closures, `:columns`,
+  `as alias`, `loadMorph` maps, `whereBelongsTo`, factory `has`/`for`)
+  calls the relation on the model at each step, with relations typed from
+  their body when they declare no generics. `#[ScopedBy]` and
+  `addGlobalScope` scopes apply on executing queries and relation fetches;
+  `boot*`, `booted`, `#[Boot]` and `initialize*` run where the model is
+  instantiated or fetched; `retrieved`, external `Model::creating(fn)`,
+  `$touches` and `EventServiceProvider::$observers` fire model hooks;
+  `X::factory()` is typed and reaches `definition`/`configure`;
+  `model:prune` reaches `prunable`/`pruning`. A `casts()` method is evaluated
+  and merged over `$casts`, and an `Attribute` getter closure types its
+  attribute. A file is searched for a model's implicit calls only when it
+  references a class that can reach the model.
+
 ### Request
 
 ```json
