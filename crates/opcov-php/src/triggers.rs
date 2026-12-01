@@ -69,6 +69,12 @@ pub(crate) enum Channel {
     Livewire,
 }
 
+impl Channel {
+    pub(crate) const fn names_objects(self) -> bool {
+        return matches!(self, Self::Event);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Creation {
     Runs { class: String, method: String },

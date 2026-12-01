@@ -166,3 +166,130 @@ pub(crate) fn hint_classes(
         _ => {}
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewService {
+    Factory,
+    Finder,
+    Blade,
+    Livewire,
+}
+
+const SERVICES: [(&str, ViewService); 14] = [
+    ("view", ViewService::Factory),
+    ("Illuminate\\Support\\Facades\\View", ViewService::Factory),
+    ("Illuminate\\Contracts\\View\\Factory", ViewService::Factory),
+    ("Illuminate\\View\\Factory", ViewService::Factory),
+    ("view.finder", ViewService::Finder),
+    ("Illuminate\\View\\ViewFinderInterface", ViewService::Finder),
+    ("Illuminate\\View\\FileViewFinder", ViewService::Finder),
+    ("blade.compiler", ViewService::Blade),
+    ("Illuminate\\Support\\Facades\\Blade", ViewService::Blade),
+    (
+        "Illuminate\\View\\Compilers\\BladeCompiler",
+        ViewService::Blade,
+    ),
+    ("livewire", ViewService::Livewire),
+    ("livewire.finder", ViewService::Livewire),
+    ("Livewire\\Livewire", ViewService::Livewire),
+    ("Livewire\\LivewireManager", ViewService::Livewire),
+];
+const RESOLVERS: [&[u8]; 2] = [b"app", b"resolve"];
+const APPLICATION_PROPERTY: &[u8] = b"app";
+const APPLICATION_VARIABLE: &[u8] = b"$app";
+const MAKE: &[u8] = b"make";
+const GET_FINDER: &[u8] = b"getFinder";
+const APP_FACADE: &str = "Illuminate\\Support\\Facades\\App";
+
+fn named_service(name: &str) -> Option<ViewService> {
+    let name = name.trim_start_matches(NAMESPACE_SEPARATOR);
+    return SERVICES
+        .iter()
+        .find(|(known, _)| return known.eq_ignore_ascii_case(name))
+        .map(|(_, service)| return *service);
+}
+
+fn names_function(
+    names: &ResolvedNames<'_>,
+    function: &mago_syntax::cst::Identifier<'_>,
+    wanted: &[u8],
+) -> bool {
+    return names.get(function).eq_ignore_ascii_case(wanted)
+        || function.value().eq_ignore_ascii_case(wanted);
+}
+
+fn is_application(names: &ResolvedNames<'_>, expression: &Expression<'_>) -> bool {
+    return match expression.unparenthesized() {
+        Expression::Variable(Variable::Direct(variable)) => variable.name == APPLICATION_VARIABLE,
+        Expression::Access(Access::Property(access)) => {
+            is_this(access.object)
+                && matches!(&access.property, mago_syntax::cst::ClassLikeMemberSelector::Identifier(property) if property.value == APPLICATION_PROPERTY)
+        }
+        Expression::Call(mago_syntax::cst::Call::Function(call)) => {
+            matches!(call.function, Expression::Identifier(function) if RESOLVERS.iter().any(|resolver| return names_function(names, function, resolver)))
+                && call.argument_list.arguments.is_empty()
+        }
+        _ => false,
+    };
+}
+
+fn resolved_service(
+    names: &ResolvedNames<'_>,
+    arguments: &mago_syntax::cst::ArgumentList<'_>,
+) -> Option<ViewService> {
+    let first = arguments.arguments.first().map(argument_value)?;
+    return class_or_string(names, first.unparenthesized())
+        .and_then(|name| return named_service(&name));
+}
+
+pub(crate) fn view_service(
+    names: &ResolvedNames<'_>,
+    expression: &Expression<'_>,
+) -> Option<ViewService> {
+    use mago_syntax::cst::{Call, ClassLikeMemberSelector};
+    return match expression.unparenthesized() {
+        Expression::Identifier(class) => named_service(&String::from_utf8_lossy(names.get(class))),
+        Expression::Call(Call::Function(call)) => {
+            let Expression::Identifier(function) = call.function else {
+                return None;
+            };
+            let resolver = RESOLVERS
+                .iter()
+                .any(|resolver| return names_function(names, function, resolver));
+            if !resolver {
+                return None;
+            }
+            resolved_service(names, &call.argument_list)
+        }
+        Expression::ArrayAccess(access) if is_application(names, access.array) => {
+            string_literal(access.index.unparenthesized())
+                .and_then(|name| return named_service(&name))
+        }
+        Expression::Call(Call::Method(call)) => {
+            let ClassLikeMemberSelector::Identifier(method) = &call.method else {
+                return None;
+            };
+            if method.value.eq_ignore_ascii_case(MAKE) && is_application(names, call.object) {
+                return resolved_service(names, &call.argument_list);
+            }
+            (method.value.eq_ignore_ascii_case(GET_FINDER)
+                && view_service(names, call.object) == Some(ViewService::Factory))
+            .then_some(ViewService::Finder)
+        }
+        Expression::Call(Call::StaticMethod(call)) => {
+            let (Expression::Identifier(class), ClassLikeMemberSelector::Identifier(method)) =
+                (call.class, &call.method)
+            else {
+                return None;
+            };
+            let class = String::from_utf8_lossy(names.get(class)).into_owned();
+            if method.value.eq_ignore_ascii_case(MAKE) && class.eq_ignore_ascii_case(APP_FACADE) {
+                return resolved_service(names, &call.argument_list);
+            }
+            (method.value.eq_ignore_ascii_case(GET_FINDER)
+                && named_service(&class) == Some(ViewService::Factory))
+            .then_some(ViewService::Finder)
+        }
+        _ => None,
+    };
+}

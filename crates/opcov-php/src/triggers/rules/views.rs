@@ -1,3 +1,8 @@
+use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::atomic::array::TArray;
+use mago_codex::ttype::atomic::array::key::ArrayKey;
+use mago_codex::ttype::union::TUnion;
+
 use super::{Callee, Caller, Feature, Framework, Member, same};
 use crate::facts::CONSTRUCTOR;
 use crate::hierarchy::{Access, Hierarchy};
@@ -13,6 +18,7 @@ const MAILABLE: &str = "Illuminate\\Mail\\Mailable";
 const MAIL_MESSAGE: &str = "Illuminate\\Notifications\\Messages\\MailMessage";
 const ON: &str = "Livewire\\Attributes\\On";
 const COMPUTED: &str = "Livewire\\Attributes\\Computed";
+const LISTENERS: &str = "$listeners";
 const RENDER: &str = "render";
 const RESOLVE: &str = "resolve";
 const RESOLVE_VIEW: &str = "resolveView";
@@ -125,6 +131,28 @@ fn composed(framework: Framework<'_>, composer: &Composer) -> Vec<Occasion> {
         });
     }
     return occasions;
+}
+
+pub(super) fn rendered(framework: Framework<'_>, name: &str) -> Vec<Trigger> {
+    let mut occasions = Vec::new();
+    for alias in framework.views.aliases(name) {
+        occasions.extend(framework.views.renderers(&alias).map(|class| {
+            return Occasion::Call {
+                side: Side::Instance,
+                class: class.clone(),
+                members: vec![RESOLVE_VIEW.to_owned(), RENDER.to_owned()],
+            };
+        }));
+        occasions.push(Occasion::Naming {
+            channel: Channel::View,
+            event: Event::Named(alias),
+        });
+    }
+    return vec![Trigger {
+        cause: Cause::Implicit,
+        occasions,
+        resolution: Resolution::Typed,
+    }];
 }
 
 fn composers(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
@@ -250,9 +278,15 @@ fn listeners(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
     if !livewire(framework, member) {
         return Vec::new();
     }
-    let Some(events) = attribute_values(framework, member, ON) else {
+    let attributed = attribute_values(framework, member, ON);
+    let legacy = legacy_listeners(framework, member);
+    if attributed.is_none() && legacy.is_empty() {
         return Vec::new();
-    };
+    }
+    let mut events = attributed.unwrap_or_default();
+    events.extend(legacy);
+    events.sort();
+    events.dedup();
     let occasions: Vec<Occasion> = if events.is_empty() {
         vec![Occasion::Naming {
             channel: Channel::Livewire,
@@ -274,6 +308,54 @@ fn listeners(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
         occasions,
         resolution: Resolution::Typed,
     }];
+}
+
+fn legacy_listeners(framework: Framework<'_>, member: &Member<'_>) -> Vec<String> {
+    let codebase = framework.codebase();
+    let Some(declaring) =
+        codebase.get_declaring_property_class(member.class.as_bytes(), LISTENERS.as_bytes())
+    else {
+        return Vec::new();
+    };
+    let Some(default) = codebase
+        .get_property(declaring.as_bytes(), LISTENERS.as_bytes())
+        .and_then(|property| return property.default_type_metadata.as_ref())
+    else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    for atomic in default.type_union.types.iter() {
+        let TAtomic::Array(array) = atomic else {
+            continue;
+        };
+        let entries: Vec<(Option<String>, &TUnion)> = match array {
+            TArray::Keyed(keyed) => keyed
+                .known_items
+                .iter()
+                .flat_map(|items| return items.iter())
+                .map(|(key, (_, value))| {
+                    return match key {
+                        ArrayKey::String(key) => (Some(key.to_string()), value),
+                        _ => (None, value),
+                    };
+                })
+                .collect(),
+            TArray::List(list) => list
+                .known_elements
+                .iter()
+                .flat_map(|elements| return elements.values())
+                .map(|(_, value)| return (None, value))
+                .collect(),
+        };
+        for (key, value) in entries {
+            for handler in literal_strings(value) {
+                if same(&handler, member.method) {
+                    events.push(key.clone().unwrap_or_else(|| return handler.clone()));
+                }
+            }
+        }
+    }
+    return events;
 }
 
 fn computed(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {

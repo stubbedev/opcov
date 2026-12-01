@@ -20,15 +20,12 @@ use super::location::{
     text,
 };
 use crate::members::Lines;
-use crate::syntax::{argument_value, is_this};
+use crate::syntax::{ViewService, argument_value, is_this, view_service};
 
 const ROUTE_FACADE: &[u8] = b"Illuminate\\Support\\Facades\\Route";
-const VIEW_FACADE: &[u8] = b"Illuminate\\Support\\Facades\\View";
-const BLADE_FACADE: &[u8] = b"Illuminate\\Support\\Facades\\Blade";
-const LIVEWIRE_FACADE: &[u8] = b"Livewire\\Livewire";
 const ROUTER_VARIABLE: &[u8] = b"$router";
 const COLLECT: &[u8] = b"collect";
-const TRIGGERS: [&str; 18] = [
+const TRIGGERS: [&str; 19] = [
     "require",
     "include",
     "group",
@@ -47,6 +44,7 @@ const TRIGGERS: [&str; 18] = [
     "addlocation",
     "prependlocation",
     "anonymouscomponentpath",
+    "setpaths",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -66,6 +64,7 @@ pub(crate) enum Loading {
 pub(crate) enum Loaded {
     Scripts,
     Views { namespace: Location },
+    ViewNamespace { namespace: Location },
     ViewLocation,
     AnonymousComponents { prefix: Location },
     LivewireViews { namespace: Location },
@@ -373,6 +372,9 @@ impl Collector<'_, '_> {
         };
         self.call_site(collecting, receiver, method.value, list, offset);
         let name = lower(method.value);
+        if let Some(service) = view_service(self.names, object) {
+            self.view_registration(collecting, service, &name, list, offset);
+        }
         if matches!(name.as_str(), "each" | "map")
             && let Expression::Call(Call::Function(collected)) = object.unparenthesized()
             && let Expression::Identifier(function) = collected.function
@@ -453,7 +455,7 @@ impl Collector<'_, '_> {
     fn view_registration(
         &self,
         collecting: &mut Collecting,
-        facade: &[u8],
+        service: ViewService,
         method: &str,
         list: &ArgumentList<'_>,
         offset: u32,
@@ -463,53 +465,51 @@ impl Collector<'_, '_> {
             return argument(list, position, name)
                 .map_or(Location::Unknown, |value| return reader.location(value));
         };
-        let registered = if facade.eq_ignore_ascii_case(VIEW_FACADE) {
-            match method {
-                "addnamespace" | "prependnamespace" | "replacenamespace" => {
-                    argument(list, 1, "hints").map(|hints| {
-                        return (
-                            reader.location(hints),
-                            Loaded::Views {
-                                namespace: located(0, "namespace"),
-                            },
-                        );
-                    })
-                }
-                "addlocation" | "prependlocation" => argument(list, 0, "location")
-                    .map(|location| return (reader.location(location), Loaded::ViewLocation)),
-                _ => None,
-            }
-        } else if facade.eq_ignore_ascii_case(BLADE_FACADE) && method == "anonymouscomponentpath" {
-            argument(list, 0, "path").map(|path| {
+        let registered = match (service, method) {
+            (
+                ViewService::Factory | ViewService::Finder,
+                "addnamespace" | "prependnamespace" | "replacenamespace",
+            ) => argument(list, 1, "hints").map(|hints| {
                 return (
-                    reader.location(path),
-                    Loaded::AnonymousComponents {
-                        prefix: located(1, "prefix"),
+                    reader.location(hints),
+                    Loaded::ViewNamespace {
+                        namespace: located(0, "namespace"),
                     },
                 );
-            })
-        } else if facade.eq_ignore_ascii_case(LIVEWIRE_FACADE) {
-            match method {
-                "addlocation" => argument(list, 0, "viewPath").map(|path| {
-                    return (
-                        reader.location(path),
-                        Loaded::LivewireViews {
-                            namespace: Location::Unknown,
-                        },
-                    );
-                }),
-                "addnamespace" => argument(list, 1, "viewPath").map(|path| {
-                    return (
-                        reader.location(path),
-                        Loaded::LivewireViews {
-                            namespace: located(0, "namespace"),
-                        },
-                    );
-                }),
-                _ => None,
+            }),
+            (ViewService::Factory | ViewService::Finder, "addlocation" | "prependlocation") => {
+                argument(list, 0, "location")
+                    .map(|location| return (reader.location(location), Loaded::ViewLocation))
             }
-        } else {
-            None
+            (ViewService::Finder, "setpaths") => argument(list, 0, "paths")
+                .map(|paths| return (reader.location(paths), Loaded::ViewLocation)),
+            (ViewService::Blade, "anonymouscomponentpath") => {
+                argument(list, 0, "path").map(|path| {
+                    return (
+                        reader.location(path),
+                        Loaded::AnonymousComponents {
+                            prefix: located(1, "prefix"),
+                        },
+                    );
+                })
+            }
+            (ViewService::Livewire, "addlocation") => argument(list, 0, "viewPath").map(|path| {
+                return (
+                    reader.location(path),
+                    Loaded::LivewireViews {
+                        namespace: Location::Unknown,
+                    },
+                );
+            }),
+            (ViewService::Livewire, "addnamespace") => argument(list, 1, "viewPath").map(|path| {
+                return (
+                    reader.location(path),
+                    Loaded::LivewireViews {
+                        namespace: located(0, "namespace"),
+                    },
+                );
+            }),
+            _ => None,
         };
         if let Some((location, loaded)) = registered {
             self.record(collecting, Loading::Certain, location, loaded, offset);
@@ -776,8 +776,8 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         if file_facade && matches!(name.as_str(), "requireonce" | "getrequire" | "require") {
             self.required(collecting, list, offset);
         }
-        if let Expression::Identifier(class) = call.class {
-            self.view_registration(collecting, self.names.get(class), &name, list, offset);
+        if let Some(service) = view_service(self.names, call.class) {
+            self.view_registration(collecting, service, &name, list, offset);
         }
     }
 }

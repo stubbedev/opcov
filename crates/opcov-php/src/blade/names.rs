@@ -432,7 +432,8 @@ fn normalize_class(class: &str) -> String {
     return class.trim_matches('\\').to_owned();
 }
 
-fn strip_zaps(name: &str) -> String {
+#[must_use]
+pub fn strip_zaps(name: &str) -> String {
     return name
         .replace(ZAPS[2], "")
         .replace(ZAPS[1], "")

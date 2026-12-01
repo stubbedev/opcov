@@ -15,10 +15,10 @@ use std::path::PathBuf;
 
 pub use names::{
     ClassShape, ComponentError, ComponentTarget, Components, Entry, LivewireFinder, LivewireTarget,
-    Lookup, ViewError, Views, is_single_file_component,
+    Lookup, ViewError, Views, is_single_file_component, strip_zaps,
 };
 pub use php::ShortOpenTag;
-pub(crate) use strings::studly;
+pub(crate) use strings::{camel, studly};
 
 use compiler::Compiler;
 use text::Text;
@@ -415,6 +415,16 @@ impl Compiled {
     #[must_use]
     pub fn islands(&self) -> &[Island] {
         return &self.islands;
+    }
+
+    #[must_use]
+    pub fn line_count(&self) -> u32 {
+        return u32::try_from(self.lines.len()).unwrap_or(u32::MAX);
+    }
+
+    #[must_use]
+    pub fn template_location(&self, template_offset: u32) -> Location {
+        return location(&self.lines, template_offset);
     }
 
     #[must_use]

@@ -3,23 +3,31 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use mago_allocator::LocalArena;
 use mago_analyzer::settings::Settings as Analysis;
+use mago_codex::get_anonymous_class_name;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::File;
+use mago_span::{HasSpan, Span};
+use mago_syntax::parser::parse_file;
+use mago_syntax::walker::Walker;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
-use super::data::ViewData;
+use super::data::{Flow, ViewData, passed};
 use super::environment::{Inputs, Shapes, Wired, wire};
 use super::registrations::{Composer, ViewHooks};
-use super::template::{Mount, Mounted, PROLOGUE, Segment, Template};
+use super::template::{ClassPortion, Mount, Mounted, PROLOGUE, Segment, Template};
 use crate::blade::{
-    CompileError, Compiled, ComponentTarget, Environment, LivewireName, LivewireTarget, Lookup,
-    compile as compile_template,
+    AttributeValue, CompileError, Compiled, ComponentTarget, Environment, Inclusion, LivewireName,
+    LivewireTarget, Lookup, camel, compile as compile_template, is_single_file_component,
+    strip_zaps,
 };
 use crate::consumers::Untyped;
-use crate::index::IndexError;
+use crate::index::{IndexError, load};
 use crate::laravel::matches_pattern;
+use crate::members::Member;
 use crate::project::{Application, Project, ViewPath};
+use crate::target::{Kind, Target};
 
 const EXTENSION: &str = ".blade.php";
 const SEPARATOR: &str = "?>";
@@ -31,6 +39,8 @@ pub(crate) struct Catalog {
     edges: BTreeMap<String, BTreeSet<String>>,
     composers: Vec<Composer>,
     directories: Vec<PathBuf>,
+    flows: Vec<Flow>,
+    renderers: BTreeMap<String, BTreeSet<String>>,
     data: OnceLock<ViewData>,
 }
 
@@ -48,6 +58,44 @@ impl Catalog {
 
     pub(crate) fn data(&self, collect: impl FnOnce() -> ViewData) -> &ViewData {
         return self.data.get_or_init(collect);
+    }
+
+    pub(crate) fn aliases(&self, name: &str) -> Vec<String> {
+        let mut aliases: BTreeSet<String> = self
+            .templates
+            .values()
+            .filter(|template| return template.names.iter().any(|known| return known == name))
+            .flat_map(|template| return template.names.iter().cloned())
+            .collect();
+        aliases.insert(name.to_owned());
+        return aliases.into_iter().collect();
+    }
+
+    pub(crate) fn renderers(&self, name: &str) -> impl Iterator<Item = &String> {
+        return self.renderers.get(name).into_iter().flatten();
+    }
+
+    pub(crate) fn member(&self, path: &str) -> Option<Member> {
+        let template = self.templates.get(path)?;
+        let name = template.primary_name()?;
+        return Some(Member {
+            path: path.to_owned(),
+            first: 1,
+            last: template.lines(),
+            target: Target {
+                kind: Kind::View,
+                class: None,
+                member: name.to_owned(),
+            },
+        });
+    }
+
+    pub(crate) fn lines(&self, path: &str) -> Option<u32> {
+        return self.templates.get(path).map(Template::lines);
+    }
+
+    pub(crate) fn flows(&self) -> &[Flow] {
+        return &self.flows;
     }
 
     pub(crate) fn holds(&self, path: &Path) -> bool {
@@ -134,14 +182,43 @@ fn templates_under(
 struct Built {
     path: PathBuf,
     compiled: Compiled,
+    class: Option<(String, u32)>,
 }
+
+const PHP_OPEN: &str = "<?php";
+const PHP_CLOSE: &str = "?>";
+
+fn class_portion(template: &str) -> Option<(usize, usize)> {
+    let open = template.find(PHP_OPEN)?;
+    let close = template
+        .get(open..)?
+        .find(PHP_CLOSE)?
+        .saturating_add(open)
+        .saturating_add(PHP_CLOSE.len());
+    return Some((open, close));
+}
+
+fn blanked(template: &str, start: usize, end: usize) -> String {
+    return template
+        .char_indices()
+        .map(|(at, character)| {
+            return if (start..end).contains(&at) && character != '\n' {
+                ' '
+            } else {
+                character
+            };
+        })
+        .collect();
+}
+
+type Compiling = Result<(Compiled, Option<(String, u32)>), String>;
 
 fn compile_one(
     project: &Project,
     path: &Path,
     environment: &Environment,
     lookup: &dyn Lookup,
-) -> Result<Result<Compiled, String>, IndexError> {
+) -> Result<Compiling, IndexError> {
     let bytes = project.read(path).map_err(|error| {
         return IndexError::Read {
             path: path.to_path_buf(),
@@ -154,15 +231,33 @@ fn compile_one(
         ));
     };
     let display = path.to_string_lossy();
-    return Ok(
-        compile_template(&template, Some(&display), environment, lookup).map_err(
-            |error: CompileError| return format!("the template does not compile: {error}"),
+    let portion = environment
+        .livewire
+        .as_ref()
+        .filter(|_| return is_single_file_component(&template))
+        .and_then(|_| return class_portion(&template));
+    let (source, class) = match portion {
+        Some((start, end)) => (
+            Cow::Owned(blanked(&template, start, end)),
+            template
+                .get(start..end)
+                .zip(u32::try_from(start).ok())
+                .map(|(class, offset)| return (class.to_owned(), offset)),
         ),
+        None => (Cow::Borrowed(template.as_str()), None),
+    };
+    return Ok(
+        compile_template(&source, Some(&display), environment, lookup)
+            .map(|compiled| return (compiled, class))
+            .map_err(|error: CompileError| {
+                return format!("the template does not compile: {error}");
+            }),
     );
 }
 
-fn contents(compiled: &Compiled) -> (Vec<u8>, Vec<Segment>) {
-    let mut contents = PROLOGUE.as_bytes().to_vec();
+fn contents(compiled: &Compiled, class: Option<&str>) -> (Vec<u8>, Vec<Segment>) {
+    let mut contents = class.map_or_else(Vec::new, |class| return class.as_bytes().to_vec());
+    contents.extend_from_slice(PROLOGUE.as_bytes());
     let mut segments = vec![Segment {
         start: contents.len(),
         compiled: compiled.clone(),
@@ -184,6 +279,7 @@ struct Linking<'a> {
     lookup: &'a dyn Lookup,
     names: BTreeMap<PathBuf, Vec<String>>,
     class_views: ClassViews,
+    anonymous: BTreeMap<PathBuf, String>,
 }
 
 impl Linking<'_> {
@@ -202,6 +298,15 @@ impl Linking<'_> {
             .as_ref()?
             .finder
             .resolve(name, self.lookup);
+    }
+
+    fn mount_anonymous(&self, path: &Path, line: u32, mounts: &mut Vec<Mount>) {
+        if let Some(class) = self.anonymous.get(path) {
+            mounts.push(Mount {
+                line,
+                mounted: Mounted::Class(class.clone()),
+            });
+        }
     }
 
     fn path_names(&self, path: &Path) -> impl Iterator<Item = &String> {
@@ -241,8 +346,15 @@ impl Linking<'_> {
                         mounted: Mounted::Class(class),
                     });
                 }
-                Some(LivewireTarget::MultiFile(path) | LivewireTarget::SingleFile(path)) => {
+                Some(LivewireTarget::SingleFile(path)) => {
                     rendered.extend(self.path_names(&path).cloned());
+                    self.mount_anonymous(&path, livewire.location.line, mounts);
+                }
+                Some(LivewireTarget::MultiFile(directory)) => {
+                    if let Some((view, _)) = multi_file(&directory) {
+                        rendered.extend(self.path_names(&view).cloned());
+                    }
+                    self.mount_anonymous(&directory, livewire.location.line, mounts);
                 }
                 None => {}
             }
@@ -275,6 +387,71 @@ fn directories(project: &Project, environment: &Environment) -> Vec<PathBuf> {
     return directories;
 }
 
+const fn inclusion_flow(inclusion: Inclusion) -> Option<(bool, usize)> {
+    return match inclusion {
+        Inclusion::Include
+        | Inclusion::IncludeIf
+        | Inclusion::IncludeAlias
+        | Inclusion::IncludeFirst
+        | Inclusion::Extends
+        | Inclusion::ExtendsFirst => Some((true, 1)),
+        Inclusion::IncludeWhen | Inclusion::IncludeUnless => Some((true, 2)),
+        Inclusion::IncludeIsolated | Inclusion::Component | Inclusion::ComponentFirst => {
+            Some((false, 1))
+        }
+        Inclusion::Each | Inclusion::ComponentAlias => None,
+    };
+}
+
+fn flows(own: &[String], compiled: &Compiled) -> Vec<Flow> {
+    let references = compiled.references();
+    let mut found: Vec<Flow> = references
+        .views
+        .iter()
+        .filter_map(|view| {
+            let (inherits, position) = inclusion_flow(view.inclusion)?;
+            return Some(Flow {
+                from: own.to_vec(),
+                to: view.names.clone(),
+                inherits,
+                passed: passed(&view.expression, position),
+            });
+        })
+        .collect();
+    found.extend(references.components.iter().filter_map(|component| {
+        let ComponentTarget::View(name) = &component.target else {
+            return None;
+        };
+        let passed = component
+            .attributes
+            .iter()
+            .map(|attribute| {
+                let variable = match &attribute.value {
+                    AttributeValue::Expression(expression) => expression
+                        .trim()
+                        .strip_prefix('$')
+                        .filter(|name| {
+                            return !name.is_empty()
+                                && name.bytes().all(|byte| {
+                                    return byte.is_ascii_alphanumeric() || byte == b'_';
+                                });
+                        })
+                        .map(str::to_owned),
+                    AttributeValue::Literal(_) | AttributeValue::Flag => None,
+                };
+                return (camel(&attribute.name), variable);
+            })
+            .collect();
+        return Some(Flow {
+            from: own.to_vec(),
+            to: vec![name.clone()],
+            inherits: false,
+            passed,
+        });
+    }));
+    return found;
+}
+
 fn discovered(project: &Project, directories: &[PathBuf]) -> Vec<PathBuf> {
     let mut found: BTreeSet<PathBuf> = BTreeSet::new();
     for directory in directories {
@@ -292,7 +469,7 @@ fn compiled_all(
     untyped: &mut Vec<Untyped>,
 ) -> Result<Vec<Built>, IndexError> {
     let found = discovered(project, directories);
-    let results: Vec<(PathBuf, Result<Compiled, String>)> = found
+    let results: Vec<(PathBuf, Compiling)> = found
         .par_iter()
         .map(|path| {
             return compile_one(project, path, environment, lookup)
@@ -302,9 +479,10 @@ fn compiled_all(
     let mut compiled: Vec<Built> = Vec::with_capacity(results.len());
     for (path, result) in results {
         match result {
-            Ok(template) => compiled.push(Built {
+            Ok((template, class)) => compiled.push(Built {
                 path,
                 compiled: template,
+                class,
             }),
             Err(error) => untyped.push(Untyped {
                 path: logical(project.root(), &path),
@@ -362,24 +540,152 @@ fn class_views(
     return class_views;
 }
 
+fn multi_file(directory: &Path) -> Option<(PathBuf, PathBuf)> {
+    let stem = strip_zaps(directory.file_name()?.to_str()?);
+    return Some((
+        directory.join(format!("{stem}{EXTENSION}")),
+        directory.join(format!("{stem}.php")),
+    ));
+}
+
+struct AnonymousClass(Option<Span>);
+
+struct FirstAnonymous;
+
+impl<'ast, 'arena> Walker<'ast, 'arena, AnonymousClass> for FirstAnonymous {
+    fn walk_in_anonymous_class(
+        &self,
+        class: &'ast mago_syntax::cst::AnonymousClass<'arena>,
+        found: &mut AnonymousClass,
+    ) {
+        if found.0.is_none() {
+            found.0 = Some(class.span());
+        }
+    }
+}
+
+fn anonymous_class(file: &File) -> Option<String> {
+    let arena = LocalArena::new();
+    let program = parse_file(&arena, file);
+    let mut found = AnonymousClass(None);
+    FirstAnonymous.walk_program(program, &mut found);
+    return found
+        .0
+        .map(|span| return get_anonymous_class_name(file, span).to_string());
+}
+
+struct Stored {
+    path: PathBuf,
+    compiled: Compiled,
+    file: File,
+    class: Option<ClassPortion>,
+    segments: Vec<Segment>,
+}
+
+fn stored(root: &Path, compiled: Vec<Built>) -> Vec<Stored> {
+    return compiled
+        .into_iter()
+        .map(
+            |Built {
+                 path,
+                 compiled,
+                 class,
+             }| {
+                let (bytes, segments) = contents(
+                    &compiled,
+                    class.as_ref().map(|(class, _)| return class.as_str()),
+                );
+                let file = File::ephemeral(
+                    Cow::Owned(logical(root, &path).into_bytes()),
+                    Cow::Owned(bytes),
+                );
+                let class = class.map(|(class, template_offset)| {
+                    return ClassPortion {
+                        length: class.len(),
+                        template_offset,
+                    };
+                });
+                return Stored {
+                    path,
+                    compiled,
+                    file,
+                    class,
+                    segments,
+                };
+            },
+        )
+        .collect();
+}
+
+fn anonymous_owners(
+    project: &Project,
+    stored: &[Stored],
+) -> Result<(BTreeMap<PathBuf, String>, Vec<File>), IndexError> {
+    let mut owners = BTreeMap::new();
+    let mut classes = Vec::new();
+    for template in stored {
+        if template.class.is_some()
+            && let Some(class) = anonymous_class(&template.file)
+        {
+            owners.insert(template.path.clone(), class);
+            continue;
+        }
+        let Some(directory) = template.path.parent() else {
+            continue;
+        };
+        let Some((view, class_path)) = multi_file(directory) else {
+            continue;
+        };
+        if view != template.path || !project.exists(&class_path) {
+            continue;
+        }
+        let file = load(project, &class_path)?;
+        if let Some(class) = anonymous_class(&file) {
+            owners.insert(directory.to_path_buf(), class.clone());
+            owners.insert(template.path.clone(), class);
+            classes.push(file);
+        }
+    }
+    return Ok((owners, classes));
+}
+
 fn catalogued(
-    root: &Path,
     linking: &Linking<'_>,
     hooks: &ViewHooks,
-    compiled: Vec<Built>,
+    stored: Vec<Stored>,
 ) -> (Catalog, Vec<File>) {
     let mut catalog = Catalog {
         composers: hooks.composers().to_vec(),
         ..Catalog::default()
     };
-    let mut files = Vec::with_capacity(compiled.len());
-    for Built { path, compiled } in compiled {
+    for (class, views) in linking.class_views.values() {
+        for view in views {
+            catalog
+                .renderers
+                .entry(view.clone())
+                .or_default()
+                .insert(class.clone());
+        }
+    }
+    let mut files = Vec::with_capacity(stored.len());
+    for Stored {
+        path,
+        compiled,
+        file,
+        class,
+        segments,
+    } in stored
+    {
         let mut mounts = Vec::new();
         let mut rendered = linking.rendered(&compiled, &mut mounts);
         for island in compiled.islands() {
             rendered.extend(linking.rendered(&island.compiled, &mut mounts));
         }
         let own: Vec<String> = linking.path_names(&path).cloned().collect();
+        catalog.flows.extend(flows(&own, &compiled));
+        for island in compiled.islands() {
+            catalog.flows.extend(flows(&own, &island.compiled));
+        }
         for name in &own {
             catalog
                 .edges
@@ -387,27 +693,24 @@ fn catalogued(
                 .or_default()
                 .extend(rendered.iter().cloned());
         }
-        let owners: Vec<String> = linking
+        let mut owners: Vec<String> = linking
             .class_views
             .values()
             .filter(|(_, views)| return own.iter().any(|name| return views.contains(name)))
             .map(|(class, _)| return class.clone())
             .collect();
-        let (bytes, segments) = contents(&compiled);
-        let name = logical(root, &path);
+        owners.extend(linking.anonymous.get(&path).cloned());
         catalog.templates.insert(
-            name.clone(),
+            String::from_utf8_lossy(file.name.as_ref()).into_owned(),
             Template {
+                class_portion: class,
                 segments,
                 names: own,
                 owners,
                 mounts,
             },
         );
-        files.push(File::ephemeral(
-            Cow::Owned(name.into_bytes()),
-            Cow::Owned(bytes),
-        ));
+        files.push(file);
     }
     return (catalog, files);
 }
@@ -424,7 +727,6 @@ pub(crate) fn compile(
     let Wired {
         environment,
         livewire_views,
-        invalid,
         unevaluated,
     } = wire(&Inputs {
         project,
@@ -433,16 +735,7 @@ pub(crate) fn compile(
         paths,
         providers,
     })?;
-    let mut untyped: Vec<Untyped> = invalid
-        .iter()
-        .map(|error| {
-            return Untyped {
-                path: String::new(),
-                error: format!("a registered Blade directive is rejected by Laravel: {error}"),
-            };
-        })
-        .chain(unevaluated)
-        .collect();
+    let mut untyped: Vec<Untyped> = unevaluated;
     let lookup = Shapes::new(project, analysis, metadata);
     let directories = directories(project, &environment);
     let compiled = compiled_all(project, &environment, &directories, &lookup, &mut untyped)?;
@@ -462,13 +755,17 @@ pub(crate) fn compile(
         &names,
         &lookup,
     );
+    let stored = stored(project.root(), compiled);
+    let (anonymous, classes) = anonymous_owners(project, &stored)?;
     let linking = Linking {
         environment: &environment,
         lookup: &lookup,
         names,
         class_views,
+        anonymous,
     };
-    let (mut catalog, files) = catalogued(project.root(), &linking, hooks, compiled);
+    let (mut catalog, mut files) = catalogued(&linking, hooks, stored);
+    files.extend(classes);
     catalog.directories = directories;
     return Ok(Compilation {
         files,

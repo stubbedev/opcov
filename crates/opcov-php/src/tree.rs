@@ -208,6 +208,9 @@ impl Index {
     }
 
     pub(crate) fn line_count(&self, path: &str) -> Option<u32> {
+        if let Some(lines) = self.views.lines(path) {
+            return Some(lines);
+        }
         let source = self
             .positions
             .get(path)
@@ -222,6 +225,9 @@ impl Index {
     }
 
     pub(crate) fn members_of(&self, path: &str) -> Vec<Member> {
+        if let Some(member) = self.views.member(path) {
+            return vec![member];
+        }
         let Some(file) = self
             .positions
             .get(path)

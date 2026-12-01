@@ -396,6 +396,7 @@ impl Signatures {
             Kind::Function | Kind::GlobalConstant => {
                 short_name(&target.member).to_ascii_lowercase()
             }
+            Kind::View => target.member.clone(),
             Kind::Method | Kind::Property | Kind::Constant => target.member.to_ascii_lowercase(),
         };
         let class = target

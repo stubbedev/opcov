@@ -24,12 +24,12 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_word::ascii_lowercase_word;
 
 use super::{Armed, Channel, Event, Occasion, Occurrence, Passes, Passing, Trigger, any_is};
-use crate::facts::{Magic, NEW, Reference};
+use crate::facts::{Magic, NEW, RESOURCE_COLLECTION_FACTORY, Reference};
 use crate::hierarchy::{Access, Hierarchy};
-use crate::laravel::{Hooks, Listeners, Packages, Registrations};
+use crate::laravel::{Hooks, Listeners, Packages, Registrations, descendants};
 use crate::routes::RouteTable;
 use crate::sites::Calling;
-use crate::target::{Kind, Resolution};
+use crate::target::{Kind, Resolution, Target};
 use crate::types::Classes;
 use crate::views::Catalog;
 
@@ -76,7 +76,11 @@ static PASSING: [&[&[&str]]; 5] = [
 
 static RETURNING: [&[&str]; 1] = [gate::RETURNED];
 
+static FUNCTION_RULES: [FunctionRule; 1] = [events::function_listeners];
+
 type Rule = fn(Framework<'_>, &Member<'_>) -> Vec<Trigger>;
+
+type FunctionRule = fn(Framework<'_>, &str) -> Vec<Trigger>;
 
 struct Feature {
     rules: &'static [Rule],
@@ -230,6 +234,18 @@ impl<'c> Framework<'c> {
         return if invoked { HANDLE } else { method };
     }
 
+    pub(crate) fn target_triggers(self, target: &Target) -> Vec<Trigger> {
+        return match (target.kind, target.class.as_deref()) {
+            (Kind::Method, Some(class)) => self.triggers(class, &target.member),
+            (Kind::Function, None) => FUNCTION_RULES
+                .iter()
+                .flat_map(|rule| return rule(self, &target.member))
+                .collect(),
+            (Kind::View, None) => views::rendered(self, &target.member),
+            _ => Vec::new(),
+        };
+    }
+
     pub(crate) fn triggers(self, class: &str, method: &str) -> Vec<Trigger> {
         let access = self.hierarchy.access(Kind::Method, class, method);
         let listens = self.listens(class, method, &access);
@@ -264,10 +280,12 @@ impl<'c> Framework<'c> {
             .map(|method| return method.to_string());
     }
 
-    fn named(
-        names: &[String],
+    fn named<'r>(
+        self,
+        names: &'r [String],
+        objects: &[String],
         called: impl Fn(&Callee) -> Option<Resolution>,
-    ) -> Vec<Occurrence<'_>> {
+    ) -> Vec<Occurrence<'r>> {
         let mut channels: Vec<(Channel, Resolution)> = Vec::new();
         for caller in callers() {
             let Some(resolution) = called(&caller.callee) else {
@@ -281,16 +299,37 @@ impl<'c> Framework<'c> {
                 None => channels.push((caller.channel, resolution)),
             }
         }
-        return channels
-            .into_iter()
-            .map(|(channel, resolution)| {
-                return Occurrence::Named {
+        let mut found = Vec::new();
+        for (channel, resolution) in channels {
+            if !channel.names_objects() || objects.is_empty() {
+                found.push(Occurrence::Named {
                     channel,
                     names: Cow::Borrowed(names),
                     resolution,
-                };
-            })
-            .collect();
+                });
+                continue;
+            }
+            let mut dispatched = names.to_vec();
+            dispatched.extend_from_slice(objects);
+            found.push(Occurrence::Named {
+                channel,
+                names: Cow::Owned(dispatched),
+                resolution,
+            });
+            let held: Vec<String> = objects
+                .iter()
+                .flat_map(|object| return descendants(self.codebase(), object.as_bytes()))
+                .map(|class| return class.to_string())
+                .collect();
+            if !held.is_empty() {
+                found.push(Occurrence::Named {
+                    channel,
+                    names: Cow::Owned(held),
+                    resolution: resolution.max(Resolution::ByName),
+                });
+            }
+        }
+        return found;
     }
 
     fn named_by_method<'r>(
@@ -298,8 +337,9 @@ impl<'c> Framework<'c> {
         member: &str,
         receivers: &Classes,
         names: &'r [String],
+        objects: &[String],
     ) -> Vec<Occurrence<'r>> {
-        return Self::named(names, |callee| {
+        return self.named(names, objects, |callee| {
             return match callee {
                 Callee::Method(class, methods) if listed(methods, member) => {
                     any_is(self.hierarchy, receivers, class)
@@ -347,7 +387,11 @@ impl<'c> Framework<'c> {
 
     fn referenced(self, reference: &Reference) -> Vec<Occurrence<'_>> {
         return match reference {
-            Reference::Function { candidates, names } => Self::named(names, |callee| {
+            Reference::Function {
+                candidates,
+                names,
+                objects,
+            } => self.named(names, objects, |callee| {
                 return match callee {
                     Callee::Function(function)
                         if candidates
@@ -364,18 +408,20 @@ impl<'c> Framework<'c> {
                 receivers,
                 query,
                 names,
+                objects,
             } => std::iter::once(Occurrence::Called {
                 member,
                 calling: Calling::Object,
                 receivers,
                 query,
             })
-            .chain(self.named_by_method(member, receivers, names))
+            .chain(self.named_by_method(member, receivers, names, objects))
             .collect(),
             Reference::Static {
                 member,
                 receivers,
                 names,
+                objects,
                 ..
             } => std::iter::once(Occurrence::Called {
                 member,
@@ -383,7 +429,7 @@ impl<'c> Framework<'c> {
                 receivers,
                 query: receivers,
             })
-            .chain(self.named_by_method(member, receivers, names))
+            .chain(self.named_by_method(member, receivers, names, objects))
             .chain(self.creations(member, receivers))
             .collect(),
             Reference::New { classes, .. } => {
@@ -449,6 +495,7 @@ impl<'c> Framework<'c> {
             match occasion {
                 Occasion::Creation(_) => {
                     needles.push(NEW.to_owned());
+                    needles.push(RESOURCE_COLLECTION_FACTORY.to_owned());
                     for creator in creators() {
                         needles.extend(self.creator_methods(creator));
                     }

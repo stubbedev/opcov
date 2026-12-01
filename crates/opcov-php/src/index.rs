@@ -933,12 +933,20 @@ fn templates(
     paths: &[ViewPath],
 ) -> Result<views::Compilation, IndexError> {
     let mut hooks = ViewHooks::default();
+    let mut invalid = Vec::new();
     for part in parts {
+        let (_, rejected) = part.hooks.views().directives();
+        invalid.extend(rejected.into_iter().map(|error| {
+            return Untyped {
+                path: String::from_utf8_lossy(&part.name).into_owned(),
+                error: format!("Laravel rejects the Blade directive this file registers: {error}"),
+            };
+        }));
         hooks.extend(part.hooks.views().clone());
     }
     let metadata: Vec<&CodebaseMetadata> = parts.iter().map(|part| return &part.metadata).collect();
     let providers: Vec<String> = registered.classes().map(str::to_owned).collect();
-    return views::compile(
+    let mut compilation = views::compile(
         project,
         application,
         settings,
@@ -946,7 +954,9 @@ fn templates(
         paths,
         &providers,
         &metadata,
-    );
+    )?;
+    compilation.untyped.extend(invalid);
+    return Ok(compilation);
 }
 
 fn positions(sources: &[Source]) -> HashMap<String, usize> {

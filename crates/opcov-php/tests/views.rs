@@ -3,7 +3,7 @@ mod views {
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
 
-    use opcov_php::{Index, Project, Refresh, Request};
+    use opcov_php::{Changed, FileChange, Index, Project, Query, Refresh, Request, Untyped};
 
     const PROFILE: &str = "resources/views/profile.blade.php";
     const ALERT: &str = "resources/views/components/alert.blade.php";
@@ -61,10 +61,44 @@ mod views {
     fn every_template_under_the_view_paths_is_indexed() {
         assert_eq!(
             index().templates(),
-            8,
-            "templates under resources/views and the shop namespace"
+            18,
+            "templates under resources/views, the shop and legacy namespaces and the runtime location"
         );
-        assert_eq!(index().unresolved(), Vec::new(), "every template compiles");
+        assert_eq!(
+            index().unresolved(),
+            vec![Untyped {
+                path: "app/Providers/AppServiceProvider.php".to_owned(),
+                error: "Laravel rejects the Blade directive this file registers: the directive name [not-a-name] is not valid: directive names must only contain alphanumeric characters and underscores".to_owned(),
+            }],
+            "every template compiles, and the rejected directive names the file that registers it"
+        );
+    }
+
+    #[test]
+    fn runtime_finder_registrations_add_view_paths() {
+        let request = Request {
+            targets: vec!["method App\\Models\\Post::title".parse().unwrap()],
+            within: vec![
+                "runtime".to_owned(),
+                "legacy".to_owned(),
+                "resources/views/vendor".to_owned(),
+            ],
+        };
+        let found: Vec<String> = index()
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| return format!("{}:{} {:?}", found.path, found.line, found.resolution))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "legacy/views/page.blade.php:1 Typed".to_owned(),
+                "resources/views/vendor/legacy/page.blade.php:1 ByName".to_owned(),
+                "runtime/views/report.blade.php:1 ByName".to_owned(),
+            ],
+            "app('view')->addNamespace names legacy::page without the published override loadViewsFrom adds, and View::getFinder()->addLocation adds a location"
+        );
     }
 
     #[test]
@@ -80,8 +114,18 @@ mod views {
     fn view_data_types_the_template_variables() {
         assert_eq!(
             typed("method App\\Models\\Post::title"),
-            at(PROFILE, &[4]),
-            "view('profile', ['post' => $post]) types $post in the template"
+            vec![
+                "legacy/views/page.blade.php:1".to_owned(),
+                "resources/views/components/byline.blade.php:2".to_owned(),
+                "resources/views/components/⚡poll.blade.php:11".to_owned(),
+                "resources/views/components/⚡poll.blade.php:17".to_owned(),
+                "resources/views/emails/welcome.blade.php:1".to_owned(),
+                "resources/views/livewire/⚡tally/tally.blade.php:1".to_owned(),
+                "resources/views/partials/post.blade.php:1".to_owned(),
+                "resources/views/preview.blade.php:1".to_owned(),
+                format!("{PROFILE}:4"),
+            ],
+            "view() data, ->with(), Content(with:), @include inheritance and component attributes type $post"
         );
     }
 
@@ -120,7 +164,10 @@ mod views {
     #[test]
     fn custom_directives_compile_through_their_handler() {
         assert_eq!(
-            typed("method App\\Support\\Money::format"),
+            typed("method App\\Support\\Money::format")
+                .into_iter()
+                .filter(|found| return found.starts_with("resources/"))
+                .collect::<Vec<_>>(),
             at(PROFILE, &[7]),
             "@money expands to the PHP its handler returns"
         );
@@ -184,6 +231,15 @@ mod views {
             "#[On('saved')] hears $this->dispatch('saved') and $dispatch('saved')"
         );
         assert_eq!(
+            typed("method App\\Livewire\\Search::reload"),
+            [
+                "app/Livewire/Search.php:13".to_owned(),
+                format!("{COUNTER}:5")
+            ]
+            .to_vec(),
+            "the legacy $listeners property maps the event to its handler"
+        );
+        assert_eq!(
             typed("method App\\Livewire\\Counter::total"),
             at(COUNTER, &[3]),
             "#[Computed] runs when the view reads $this->total"
@@ -199,8 +255,22 @@ mod views {
         );
         assert_eq!(
             typed("method App\\View\\Composers\\NavigationComposer::compose"),
-            [at(CONTROLLER, &[11]), at(PROFILE, &[1])].concat(),
-            "View::composer('layouts.*') runs for views that extend a layout"
+            [
+                at(CONTROLLER, &[11]),
+                at("resources/views/about.blade.php", &[1]),
+                at(PROFILE, &[1]),
+                at("routes/web.php", &[7]),
+            ]
+            .concat(),
+            "View::composer('layouts.*') runs for views that extend a layout, Route::view included"
+        );
+        assert_eq!(
+            typed("method Illuminate\\View\\Factory::make")
+                .into_iter()
+                .filter(|found| return found.starts_with("app/Mail"))
+                .collect::<Vec<_>>(),
+            at("app/Mail/Welcome.php", &[17]),
+            "a mailable's Content(view:) renders its view"
         );
     }
 
@@ -271,6 +341,113 @@ mod views {
                 .unwrap()
                 .contains(&(root().join("resources/views"), true)),
             "opcov serve watches the view paths recursively"
+        );
+    }
+
+    #[test]
+    fn invoking_a_closure_held_in_a_variable_runs_its_body_only() {
+        let within = |target: &str| {
+            let request = Request {
+                targets: vec![target.parse().unwrap()],
+                within: vec!["app/Support/Invoker.php".to_owned(), PROFILE.to_owned()],
+            };
+            return index()
+                .uses(&request)
+                .uses
+                .into_iter()
+                .map(|found| return format!("{}:{} {:?}", found.path, found.line, found.resolution))
+                .collect::<Vec<_>>();
+        };
+        assert_eq!(
+            within("method App\\Models\\Post::excerpt"),
+            Vec::<String>::new(),
+            "a closure literal or a Livewire tag's $__split(...) names no member"
+        );
+        assert_eq!(
+            within("method App\\Support\\Money::format"),
+            vec![
+                "app/Support/Invoker.php:13 Typed".to_owned(),
+                "app/Support/Invoker.php:14 Typed".to_owned(),
+                format!("{PROFILE}:7 Typed"),
+            ],
+            "a first-class callable invokes the method it was made from"
+        );
+    }
+
+    #[test]
+    fn templates_are_view_targets_reached_where_they_render() {
+        let rendered = |target: &str| {
+            let request = Request {
+                targets: vec![target.parse().unwrap()],
+                within: Vec::new(),
+            };
+            return index()
+                .uses(&request)
+                .uses
+                .into_iter()
+                .map(|found| return format!("{}:{} {:?}", found.path, found.line, found.resolution))
+                .collect::<Vec<_>>();
+        };
+        assert_eq!(
+            rendered("view partials.post"),
+            vec![format!("{PROFILE}:11 Typed")],
+            "@include renders the partial"
+        );
+        assert_eq!(
+            rendered("view profile"),
+            vec![format!("{CONTROLLER}:11 Typed")],
+            "view('profile') renders the template"
+        );
+        assert_eq!(
+            rendered("view components.alert"),
+            vec![
+                "app/View/Components/Alert.php:21 Typed".to_owned(),
+                format!("{PROFILE}:5 Typed"),
+            ],
+            "render() makes the view and <x-alert> renders it through the class"
+        );
+    }
+
+    #[test]
+    fn a_changed_template_is_a_member_whose_renderers_are_consumers() {
+        let answer = index().answer(&Query {
+            changes: vec![FileChange {
+                path: "resources/views/partials/post.blade.php".to_owned(),
+                changed: Changed::Whole,
+            }],
+            request: Request::default(),
+            depth: 2,
+        });
+        let changed: Vec<String> = answer
+            .tree
+            .changed
+            .iter()
+            .map(|member| return member.target.to_string())
+            .collect();
+        assert_eq!(changed, vec!["view partials.post".to_owned()]);
+        let consumers: Vec<(u32, String, Option<String>)> = answer
+            .tree
+            .consumers
+            .iter()
+            .map(|consumer| {
+                return (
+                    consumer.depth,
+                    consumer.path.clone(),
+                    consumer.member.clone(),
+                );
+            })
+            .collect();
+        assert_eq!(
+            consumers,
+            vec![
+                (1, PROFILE.to_owned(), Some("view profile".to_owned())),
+                (
+                    2,
+                    CONTROLLER.to_owned(),
+                    Some("method App\\Http\\Controllers\\ProfileController::show".to_owned())
+                ),
+            ],
+            "the search continues from the including template to the code that renders it"
         );
     }
 }

@@ -343,10 +343,9 @@ pub(super) fn of_member(
     global: &GlobalMiddleware,
     target: &Target,
 ) -> Vec<EntryPoint> {
-    let (Kind::Method, Some(class)) = (target.kind, target.class.as_deref()) else {
+    if !matches!(target.kind, Kind::Method | Kind::Function) {
         return Vec::new();
-    };
-    let method = target.member.as_str();
+    }
     let mut entries: Vec<EntryPoint> = routes
         .entering(target)
         .iter()
@@ -364,7 +363,7 @@ pub(super) fn of_member(
                 };
             }),
     );
-    let triggers = index.framework().triggers(class, method);
+    let triggers = index.framework().target_triggers(target);
     for trigger in &triggers {
         match &trigger.cause {
             Cause::Job => entries.push(EntryPoint::Job),
@@ -415,11 +414,14 @@ pub(super) fn of_member(
         events.dedup();
         entries.push(EntryPoint::Listener { events, resolution });
     }
-    entries.extend(mcp_servers(index, class, method));
-    entries.extend(registered(index.registrations.reaching(class, method)));
-    let classes = test_classes(&index.metadata, class, method);
-    if !classes.is_empty() {
-        entries.push(EntryPoint::PhpunitTest { classes });
+    if let (Kind::Method, Some(class)) = (target.kind, target.class.as_deref()) {
+        let method = target.member.as_str();
+        entries.extend(mcp_servers(index, class, method));
+        entries.extend(registered(index.registrations.reaching(class, method)));
+        let classes = test_classes(&index.metadata, class, method);
+        if !classes.is_empty() {
+            entries.push(EntryPoint::PhpunitTest { classes });
+        }
     }
     entries.sort();
     entries.dedup();

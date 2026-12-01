@@ -12,4 +12,10 @@ class Search extends Component
     {
         $this->dispatch('saved');
     }
+
+    protected $listeners = ['saved' => 'reload'];
+
+    public function reload(): void
+    {
+    }
 }

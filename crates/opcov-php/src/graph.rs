@@ -41,6 +41,7 @@ impl NodeId {
                 Kind::Property => NodeKind::Property,
                 Kind::Function => NodeKind::Function,
                 Kind::GlobalConstant => NodeKind::GlobalConstant,
+                Kind::View => NodeKind::View,
             },
             Self::Script(_) => NodeKind::Script,
         };
@@ -70,6 +71,7 @@ enum NodeKind {
     Property,
     Function,
     GlobalConstant,
+    View,
     Script,
 }
 

@@ -57,6 +57,7 @@ pub(crate) struct Provided {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Registration {
     Views,
+    Namespace,
     Location,
     AnonymousComponents,
     Livewire,
@@ -249,6 +250,7 @@ impl Project {
         let (registration, namespace) = match &inclusion.loaded {
             Loaded::Scripts => return Some(Vec::new()),
             Loaded::Views { namespace } => (Registration::Views, namespace),
+            Loaded::ViewNamespace { namespace } => (Registration::Namespace, namespace),
             Loaded::ViewLocation => (Registration::Location, &location::Location::Unknown),
             Loaded::AnonymousComponents { prefix } => (Registration::AnonymousComponents, prefix),
             Loaded::LivewireViews { namespace } => (Registration::Livewire, namespace),

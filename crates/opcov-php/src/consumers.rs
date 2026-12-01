@@ -230,7 +230,7 @@ impl Index {
                 .filter(|other| return self.views.template(&other.path).is_none())
                 .map(|other| return &other.file)
                 .collect();
-            return collect_data(&self.context(), &files);
+            return collect_data(&self.context(), &files, self.views.flows());
         });
     }
 

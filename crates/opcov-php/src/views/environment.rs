@@ -13,8 +13,8 @@ use mago_syntax::parser::parse_file;
 
 use super::registrations::{BladeCall, LivewireCall, ViewHooks};
 use crate::blade::{
-    ClassShape, Components, Entry, Environment, InvalidDirective, Livewire, LivewireFinder, Lookup,
-    Markers, ShortOpenTag, SmartKeys, Views,
+    ClassShape, Components, Entry, Environment, Livewire, LivewireFinder, Lookup, Markers,
+    ShortOpenTag, SmartKeys, Views,
 };
 use crate::consumers::Untyped;
 use crate::index::IndexError;
@@ -151,7 +151,6 @@ impl Lookup for Shapes<'_> {
 pub(super) struct Wired {
     pub(super) environment: Environment,
     pub(super) livewire_views: Option<PathBuf>,
-    pub(super) invalid: Vec<InvalidDirective>,
     pub(super) unevaluated: Vec<Untyped>,
 }
 
@@ -404,9 +403,15 @@ pub(super) fn wire(inputs: &Inputs<'_>) -> Result<Wired, IndexError> {
                 }
                 views.add_namespace(namespace, path.directory.clone());
             }
+            (Registration::Namespace, Some(namespace)) => {
+                views.add_namespace(namespace, path.directory.clone());
+            }
             (Registration::Location, _) => views.add_location(path.directory.clone()),
             (
-                Registration::Views | Registration::AnonymousComponents | Registration::Livewire,
+                Registration::Views
+                | Registration::Namespace
+                | Registration::AnonymousComponents
+                | Registration::Livewire,
                 _,
             ) => {}
         }
@@ -419,7 +424,7 @@ pub(super) fn wire(inputs: &Inputs<'_>) -> Result<Wired, IndexError> {
         &mut components,
         &compiled,
     )?;
-    let (directives, invalid) = inputs.hooks.directives();
+    let (directives, _) = inputs.hooks.directives();
     let (livewire, livewire_views) = livewire.map_or((None, None), |(livewire, views)| {
         return (Some(livewire), Some(views));
     });
@@ -435,7 +440,6 @@ pub(super) fn wire(inputs: &Inputs<'_>) -> Result<Wired, IndexError> {
             livewire,
         },
         livewire_views,
-        invalid,
         unevaluated: settings.unevaluated,
     });
 }

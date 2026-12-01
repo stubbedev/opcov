@@ -68,6 +68,12 @@ const TRAIT_REQUESTING: [&str; 9] = [
 ];
 const UPDATING: [&str; 2] = ["updating", "updated"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ClassPortion {
+    pub(super) length: usize,
+    pub(super) template_offset: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Segment {
     pub(super) start: usize,
@@ -88,6 +94,7 @@ pub(super) struct Mount {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Template {
+    pub(super) class_portion: Option<ClassPortion>,
     pub(super) segments: Vec<Segment>,
     pub(super) names: Vec<String>,
     pub(super) owners: Vec<String>,
@@ -97,6 +104,7 @@ pub(crate) struct Template {
 pub(crate) struct Prepared<'t> {
     pub(crate) file: File,
     template: &'t Template,
+    inserted: usize,
     shift: usize,
     livewire: Vec<String>,
     blade: Vec<String>,
@@ -116,6 +124,7 @@ fn method(member: &str, class: &str) -> Reference {
         receivers: known(class),
         query: known(class),
         names: Vec::new(),
+        objects: Vec::new(),
     };
 }
 
@@ -125,6 +134,7 @@ fn named(member: &str, class: &str, names: Vec<String>) -> Reference {
         receivers: known(class),
         query: known(class),
         names,
+        objects: Vec::new(),
     };
 }
 
@@ -196,6 +206,12 @@ pub(super) fn docblock_type(union: &mago_codex::ttype::union::TUnion) -> Option<
         }
     }
     return (!parts.is_empty()).then(|| return parts.join("|"));
+}
+
+fn is_class_name(class: &str) -> bool {
+    return class.bytes().all(|byte| {
+        return byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'\\' || byte >= 0x80;
+    });
 }
 
 fn traits(codebase: &CodebaseMetadata, class: &ClassLikeMetadata, found: &mut BTreeSet<String>) {
@@ -431,7 +447,9 @@ impl Template {
         };
         match (livewire, blade) {
             ([class], []) => {
-                declared.push(format!("/** @var \\{class} $this */ "));
+                if is_class_name(class) {
+                    declared.push(format!("/** @var \\{class} $this */ "));
+                }
                 typed(&mut declared, class);
             }
             ([], [class]) => {
@@ -454,6 +472,22 @@ impl Template {
         return format!("<?php {prologue}{SEPARATOR}");
     }
 
+    pub(crate) fn primary_name(&self) -> Option<&str> {
+        return self
+            .names
+            .iter()
+            .find(|name| return !name.contains("::"))
+            .or_else(|| return self.names.first())
+            .map(String::as_str);
+    }
+
+    pub(crate) fn lines(&self) -> u32 {
+        return self
+            .segments
+            .first()
+            .map_or(1, |segment| return segment.compiled.line_count());
+    }
+
     pub(crate) fn prepare<'t>(
         &'t self,
         file: &File,
@@ -473,11 +507,20 @@ impl Template {
         let blade = owned(BLADE_COMPONENT);
         let prologue = self.prologue(codebase, data, &livewire, &blade);
         let shift = prologue.len();
-        let mut contents = prologue.into_bytes();
-        contents.extend_from_slice(file.contents.as_ref());
+        let stored: &[u8] = file.contents.as_ref();
+        let inserted = self
+            .class_portion
+            .map_or(0, |portion| return portion.length)
+            .min(stored.len());
+        let (class, view) = stored.split_at(inserted);
+        let mut contents = Vec::with_capacity(stored.len().saturating_add(shift));
+        contents.extend_from_slice(class);
+        contents.extend_from_slice(prologue.as_bytes());
+        contents.extend_from_slice(view);
         return Prepared {
             file: File::ephemeral(Cow::Owned(file.name.to_vec()), Cow::Owned(contents)),
             template: self,
+            inserted,
             shift,
             livewire,
             blade,
@@ -487,12 +530,26 @@ impl Template {
 
 impl Prepared<'_> {
     pub(crate) fn line(&self, offset: u32) -> u32 {
-        let Some(within) = usize::try_from(offset)
-            .ok()
-            .and_then(|offset| return offset.checked_sub(self.shift))
-        else {
+        let Ok(at) = usize::try_from(offset) else {
             return 1;
         };
+        if at < self.inserted {
+            let (Some(portion), Some(segment)) =
+                (self.template.class_portion, self.template.segments.first())
+            else {
+                return 1;
+            };
+            return segment
+                .compiled
+                .template_location(portion.template_offset.saturating_add(offset))
+                .line;
+        }
+        let Some(within) = at.checked_sub(self.shift) else {
+            return 1;
+        };
+        if within < self.inserted {
+            return 1;
+        }
         let index = self
             .template
             .segments

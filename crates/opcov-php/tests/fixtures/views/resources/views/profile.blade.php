@@ -8,4 +8,6 @@
     @include('partials.footer')
     <livewire:counter />
     @livewire($widget)
+    @include('partials.post')
+    <x-byline :post="$post" />
 @endsection

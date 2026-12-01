@@ -17,6 +17,7 @@ class AppServiceProvider extends ServiceProvider
         Blade::component('notice', Alert::class);
         Blade::directive('money', fn ($amount) => "<?php echo \\App\\Support\\Money::format($amount); ?>");
         Blade::if('admin', fn () => true);
+        Blade::directive('not-a-name', fn () => '');
         View::composer('profile', ProfileComposer::class);
         View::composer('layouts.*', NavigationComposer::class);
         View::composer(config('shop.views'), CartComposer::class);

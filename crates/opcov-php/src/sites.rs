@@ -1,3 +1,5 @@
+mod contained;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use mago_codex::metadata::CodebaseMetadata;
@@ -82,6 +84,12 @@ pub(crate) enum Link {
         object: Box<Receiver>,
         member: String,
     },
+    Element {
+        iterable: Box<Receiver>,
+    },
+    Offset {
+        container: Box<Receiver>,
+    },
     Other,
 }
 
@@ -125,7 +133,7 @@ pub(crate) enum Name {
     Dynamic(Span),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct FirstArgument {
     pub(crate) span: Span,
     pub(crate) literal: Option<String>,
@@ -365,6 +373,7 @@ pub(crate) struct Sites {
     recipients: BTreeMap<u32, Callee>,
     strict: bool,
     vias: BTreeMap<(u32, u32), Name>,
+    contained: BTreeSet<Word>,
     pub(crate) found: Vec<Located>,
 }
 
@@ -437,6 +446,8 @@ pub(crate) struct Collector<'n, 'arena> {
     pub(crate) codebase: &'n CodebaseMetadata,
     pub(crate) file: &'n File,
 }
+
+const ROUTE_VIEW: &str = "view";
 
 fn text(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).into_owned();
@@ -646,9 +657,11 @@ const FIRST_ARGUMENT: [(&str, &str, Implicit); 9] = [
     ("var_export", "value", Implicit::Exported),
     ("print_r", "value", Implicit::Dumped),
 ];
-const EVERY_ARGUMENT: [(&str, Implicit); 2] = [
+const EVERY_ARGUMENT: [(&str, Implicit); 4] = [
     ("var_dump", Implicit::Dumped),
     ("debug_zval_dump", Implicit::Dumped),
+    ("dump", Implicit::Dumped),
+    ("dd", Implicit::Dumped),
 ];
 const ITERATOR_TO_ARRAY: &str = "iterator_to_array";
 pub(crate) const UNSERIALIZE: &str = "unserialize";
@@ -1259,7 +1272,7 @@ impl Collector<'_, '_> {
             | Callee::Static {
                 member: Name::Literal(member),
                 ..
-            } => reads_arguments(member),
+            } => reads_arguments(member) || member.eq_ignore_ascii_case(ROUTE_VIEW),
             Callee::New(_) => true,
             Callee::Function(_) | Callee::Method { .. } | Callee::Static { .. } => false,
         };
@@ -1323,6 +1336,36 @@ impl Collector<'_, '_> {
             },
         };
         Self::push(sites, site, value.span());
+    }
+
+    fn destructured(pattern: &Expression<'_>, value: Receiver, sites: &mut Sites) {
+        let elements = match pattern.unparenthesized() {
+            Expression::Array(array) => array.elements.as_slice(),
+            Expression::LegacyArray(array) => array.elements.as_slice(),
+            Expression::List(list) => list.elements.as_slice(),
+            _ => return,
+        };
+        for element in elements {
+            let nested = match element {
+                mago_syntax::cst::ArrayElement::KeyValue(pair) => pair.value,
+                mago_syntax::cst::ArrayElement::Value(value) => value.value,
+                mago_syntax::cst::ArrayElement::Variadic(_)
+                | mago_syntax::cst::ArrayElement::Missing(_) => continue,
+            };
+            let offset = Receiver {
+                span: nested.span(),
+                link: Link::Offset {
+                    container: Box::new(value.clone()),
+                },
+            };
+            Self::destructured(nested, offset, sites);
+        }
+        let span = pattern.span();
+        let site = Site::Implicit {
+            value,
+            call: Implicit::Offset(Usage::Read),
+        };
+        Self::push(sites, site, span);
     }
 
     fn convert(expression: &Expression<'_>, conversion: Conversion, sites: &mut Sites) {
@@ -1417,6 +1460,10 @@ impl Collector<'_, '_> {
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
+    fn walk_in_program(&self, program: &'ast Program<'arena>, sites: &mut Sites) {
+        sites.contained = contained::contained(self.file, program);
+    }
+
     fn walk_in_class(&self, class: &'ast Class<'arena>, sites: &mut Sites) {
         self.enter(&class.name, sites, false);
     }
@@ -1526,10 +1573,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         } else {
             sites.calling()
         };
-        let enclosing = Enclosing::Closure(self.closure_name(arrow.span()));
+        let name = self.closure_name(arrow.span());
+        let enclosing = Enclosing::Closure(name);
         let returned = Position::Returned(enclosing.clone());
         Self::coerce(arrow.expression, &returned, sites);
-        self.place(arrow.expression, returned, sites);
+        if !sites.contained.contains(&name) {
+            self.place(arrow.expression, returned, sites);
+        }
         Self::open(sites, enclosing, calling, arrow.span());
         self.parameters(&arrow.parameter_list, sites);
         if let Some(invoked) = Self::invoked(sites) {
@@ -1551,9 +1601,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             return;
         };
         let position = Position::Returned(body.enclosing.clone());
+        let contained =
+            matches!(&body.enclosing, Enclosing::Closure(name) if sites.contained.contains(name));
         Self::returned(value, sites);
         Self::coerce(value, &position, sites);
-        self.place(value, position, sites);
+        if !contained {
+            self.place(value, position, sites);
+        }
         if let Some(invoked) = Self::invoked(sites) {
             if let Enclosing::Method { name, .. } = &invoked.enclosing
                 && name.eq_ignore_ascii_case(RULES)
@@ -1618,12 +1672,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             Self::coerce(assignment.rhs, &position, sites);
             self.place(assignment.rhs, position, sites);
         }
-        if let (
-            AssignmentOperator::Assign(_),
-            Expression::Array(_) | Expression::LegacyArray(_) | Expression::List(_),
-        ) = (&assignment.operator, assignment.lhs.unparenthesized())
-        {
-            Self::implicit(assignment.rhs, Implicit::Offset(Usage::Read), sites);
+        if let AssignmentOperator::Assign(_) = assignment.operator {
+            Self::destructured(
+                assignment.lhs,
+                Receiver::of(assignment.rhs.unparenthesized()),
+                sites,
+            );
         }
     }
 
@@ -1746,6 +1800,17 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             ForeachTarget::KeyValue(_) => Iteration::Entries,
         };
         Self::implicit(foreach.expression, Implicit::Iterated(iteration), sites);
+        let target = match &foreach.target {
+            ForeachTarget::Value(target) => target.value,
+            ForeachTarget::KeyValue(target) => target.value,
+        };
+        let element = Receiver {
+            span: target.span(),
+            link: Link::Element {
+                iterable: Box::new(Receiver::of(foreach.expression)),
+            },
+        };
+        Self::destructured(target, element, sites);
     }
 
     fn walk_in_yield_from(&self, yielded: &'ast YieldFrom<'arena>, sites: &mut Sites) {

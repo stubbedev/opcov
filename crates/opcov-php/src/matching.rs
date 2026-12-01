@@ -60,6 +60,12 @@ impl<'c> Matcher<'c> {
             gate: BTreeSet::new(),
         };
         for target in &request.targets {
+            matcher.armed.extend(
+                framework
+                    .target_triggers(target)
+                    .into_iter()
+                    .map(|trigger| return Armed::new(target, trigger)),
+            );
             let key = (target.kind, target.kind.member_key(&target.member));
             let Some(class) = &target.class else {
                 matcher.globals.insert(key, target.clone());
@@ -70,15 +76,6 @@ impl<'c> Matcher<'c> {
                 class: class.clone(),
                 access: matcher.hierarchy.access(target.kind, class, &target.member),
             });
-            if target.kind != Kind::Method {
-                continue;
-            }
-            matcher.armed.extend(
-                framework
-                    .triggers(class, &target.member)
-                    .into_iter()
-                    .map(|trigger| return Armed::new(target, trigger)),
-            );
         }
         let mut seeds = Vec::new();
         for armed in &matcher.armed {
@@ -103,7 +100,7 @@ impl<'c> Matcher<'c> {
                 .get_declaring_property_class(receiver.as_bytes(), format!("${member}").as_bytes())
                 .map(|class| return class.to_string()),
             Kind::Constant => self.declaring_constant(receiver, member),
-            Kind::Function | Kind::GlobalConstant => None,
+            Kind::Function | Kind::GlobalConstant | Kind::View => None,
         };
     }
 
@@ -179,8 +176,10 @@ impl<'c> Matcher<'c> {
     fn nearest_constant(&self, receiver: &str, member: &str) -> Option<String> {
         let name = word(member.as_bytes());
         let declares = |metadata: &mago_codex::metadata::class_like::ClassLikeMetadata| {
-            return metadata.constants.contains_key(&name)
-                || metadata.enum_cases.contains_key(&name);
+            return metadata.constants.get(&name).is_some_and(|constant| {
+                return constant.span.file_id == metadata.span.file_id
+                    && metadata.span.contains(&constant.span.start);
+            }) || metadata.enum_cases.contains_key(&name);
         };
         let mut current = self.codebase.get_class_like(receiver.as_bytes());
         let start = current;
@@ -207,7 +206,7 @@ impl<'c> Matcher<'c> {
         return match kind {
             Kind::Method | Kind::Property => self.declaring(kind, receiver, member),
             Kind::Constant => self.nearest_constant(receiver, member),
-            Kind::Function | Kind::GlobalConstant => None,
+            Kind::Function | Kind::GlobalConstant | Kind::View => None,
         };
     }
 

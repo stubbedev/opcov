@@ -91,7 +91,7 @@ impl<'c> Hierarchy<'c> {
                 .filter(|constant| return constant.visibility.is_private())
                 .and_then(|_| return codebase.get_class_like(class))
                 .map(|declaring| return declaring.original_name),
-            Kind::Function | Kind::GlobalConstant => None,
+            Kind::Function | Kind::GlobalConstant | Kind::View => None,
         };
         return private.map_or(Access::Shared, |declaring| {
             return Access::Private(declaring.to_string());

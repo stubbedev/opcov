@@ -10,6 +10,7 @@ pub enum Kind {
     Property,
     Function,
     GlobalConstant,
+    View,
 }
 
 impl Kind {
@@ -20,6 +21,7 @@ impl Kind {
             Self::Property => "property",
             Self::Function => "function",
             Self::GlobalConstant => "global-constant",
+            Self::View => "view",
         };
     }
 
@@ -30,24 +32,25 @@ impl Kind {
             Self::Property,
             Self::Function,
             Self::GlobalConstant,
+            Self::View,
         ]
         .into_iter()
         .find(|kind| return kind.name() == name);
     }
 
     pub(crate) const fn is_global(self) -> bool {
-        return matches!(self, Self::Function | Self::GlobalConstant);
+        return matches!(self, Self::Function | Self::GlobalConstant | Self::View);
     }
 
     #[must_use]
     pub const fn is_callable(self) -> bool {
-        return matches!(self, Self::Method | Self::Function);
+        return matches!(self, Self::Method | Self::Function | Self::View);
     }
 
     pub(crate) fn member_key(self, member: &str) -> String {
         return match self {
             Self::Method | Self::Function | Self::GlobalConstant => member.to_ascii_lowercase(),
-            Self::Constant | Self::Property => member.to_owned(),
+            Self::Constant | Self::Property | Self::View => member.to_owned(),
         };
     }
 }
@@ -95,6 +98,17 @@ impl FromStr for Target {
         let (kind, name) = text.split_once(' ').ok_or_else(invalid)?;
         let kind = Kind::parse(kind).ok_or_else(invalid)?;
         let name = name.trim_start_matches('\\');
+        if kind == Kind::View {
+            return if name.is_empty() {
+                Err(invalid())
+            } else {
+                Ok(Self {
+                    kind,
+                    class: None,
+                    member: name.to_owned(),
+                })
+            };
+        }
         if kind.is_global() {
             return if name.is_empty() || name.contains("::") {
                 Err(invalid())

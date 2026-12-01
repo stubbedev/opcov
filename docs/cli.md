@@ -1018,6 +1018,18 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   traits); if any of them returns something else, the instantiation stays
   `by name`.
 
+- **Views as targets:** `view <name>` (for example `view profile`,
+  `view shop::cart`) is a target, used wherever the view renders: `view()`,
+  `View::make`, `response()->view`, `Route::view`, a mailable's
+  `Content(view:)`, `@include`/`@extends`/`@component`, `<x-…>` components and
+  the classes whose `render()` returns it. A changed Blade template is itself
+  a changed member, so depth 2 continues to the code that renders it. Data
+  passed with `->with()`, `@include` (with its parent's variables),
+  `Content(with:)`, `Route::view` and component attributes types the
+  template; Livewire's `$listeners`, single-file and multi-file components,
+  runtime `View::getFinder()`/`app('view')` registrations and a closure
+  invoked from a variable are followed.
+
 ### Request
 
 ```json

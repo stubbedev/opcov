@@ -8,11 +8,11 @@ use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
 use crate::blade::{Directives, EchoFormat, Handler, InvalidDirective, Piece, Stringables};
-use crate::syntax::{class_callback, class_or_string, is_this, string_literal};
+use crate::syntax::{
+    ViewService, class_callback, class_or_string, is_this, string_literal, view_service,
+};
 
-const BLADE: &[u8] = b"Illuminate\\Support\\Facades\\Blade";
 const VIEW: &[u8] = b"Illuminate\\Support\\Facades\\View";
-const LIVEWIRE: &[u8] = b"Livewire\\Livewire";
 const RENDER: &[u8] = b"render";
 const VIEW_FUNCTION: &[u8] = b"view";
 const LAYOUTS: [&str; 2] = ["layout", "extends"];
@@ -639,6 +639,30 @@ impl Collector<'_, '_> {
     }
 }
 
+impl Collector<'_, '_> {
+    fn registered(
+        &self,
+        service: ViewService,
+        method: &[u8],
+        list: &ArgumentList<'_>,
+        collecting: &mut Collecting,
+    ) {
+        let method = text(method).to_ascii_lowercase();
+        match (service, method.as_str()) {
+            (ViewService::Blade, _) => self.blade(&method, list, collecting),
+            (ViewService::Factory, "composer") => {
+                self.composer(list, ViewEvent::Composing, collecting);
+            }
+            (ViewService::Factory, "creator") => {
+                self.composer(list, ViewEvent::Creating, collecting);
+            }
+            (ViewService::Factory, "composers") => self.composers(list, collecting),
+            (ViewService::Livewire, _) => self.livewire(&method, list, collecting),
+            (ViewService::Factory | ViewService::Finder, _) => {}
+        }
+    }
+}
+
 impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     fn walk_in_program(&self, _: &'ast Program<'arena>, collecting: &mut Collecting) {
         collecting.classes.clear();
@@ -732,10 +756,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         let ClassLikeMemberSelector::Identifier(method) = &call.method else {
             return;
         };
+        let list = &call.argument_list;
+        if let Some(service) = view_service(self.names, call.object) {
+            self.registered(service, method.value, list, collecting);
+            return;
+        }
         if !is_this(call.object) || !method.value.eq_ignore_ascii_case(b"loadViewComponentsAs") {
             return;
         }
-        let list = &call.argument_list;
         if let (Ok(Some(prefix)), Some(components)) = (
             optional_text(list, 0, "prefix"),
             argument(list, 1, "components"),
@@ -749,25 +777,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         call: &'ast StaticMethodCall<'arena>,
         collecting: &mut Collecting,
     ) {
-        let (Expression::Identifier(class), ClassLikeMemberSelector::Identifier(method)) =
-            (call.class, &call.method)
-        else {
+        let ClassLikeMemberSelector::Identifier(method) = &call.method else {
             return;
         };
-        let facade = self.names.get(class);
-        let method = text(method.value).to_ascii_lowercase();
-        let list = &call.argument_list;
-        if facade.eq_ignore_ascii_case(BLADE) {
-            self.blade(&method, list, collecting);
-        } else if facade.eq_ignore_ascii_case(VIEW) {
-            match method.as_str() {
-                "composer" => self.composer(list, ViewEvent::Composing, collecting),
-                "creator" => self.composer(list, ViewEvent::Creating, collecting),
-                "composers" => self.composers(list, collecting),
-                _ => {}
-            }
-        } else if facade.eq_ignore_ascii_case(LIVEWIRE) {
-            self.livewire(&method, list, collecting);
+        if let Some(service) = view_service(self.names, call.class) {
+            self.registered(service, method.value, &call.argument_list, collecting);
         }
     }
 }
