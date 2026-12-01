@@ -18,8 +18,7 @@ use super::units::{
     Units, Variables, Write, property_variable, variable_name, variable_property,
 };
 use super::values::{
-    Contextual, Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_atomic,
-    of_type,
+    Contextual, Key, Member, Possible, Value, insert, key_of, key_value, next_index, of_type,
 };
 use crate::analysis::{Analyses, Context};
 use crate::hierarchy::Hierarchy;
@@ -1317,7 +1316,7 @@ impl<'e> Evaluator<'e> {
         let mut current = codebase.get_class_like(class.as_bytes());
         while let Some(metadata) = current {
             if let Some(constant) = metadata.constants.get(&mago_word::word(name.as_bytes())) {
-                return constant.inferred_type.as_ref().map(of_atomic);
+                return constant.inferred_type.as_ref().map(of_type);
             }
             current = metadata
                 .direct_parent_class
@@ -1331,7 +1330,7 @@ impl<'e> Evaluator<'e> {
                 .get(&mago_word::word(name.as_bytes()))?
                 .inferred_type
                 .as_ref()
-                .map(of_atomic);
+                .map(of_type);
         });
     }
 

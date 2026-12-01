@@ -11,11 +11,11 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-mago-allocator = "=1.61.0"
-mago-database = "=1.61.0"
-mago-span = "=1.61.0"
-mago-syntax = "=1.61.0"
-mago-syntax-core = "=1.61.0"
+mago-allocator = "=1.62.0"
+mago-database = "=1.62.0"
+mago-span = "=1.62.0"
+mago-syntax = "=1.62.0"
+mago-syntax-core = "=1.62.0"
 opcov-core.workspace = true
 serde.workspace = true
 

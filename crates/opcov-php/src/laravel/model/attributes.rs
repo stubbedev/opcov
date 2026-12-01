@@ -289,6 +289,9 @@ fn date_columns(metadata: &CodebaseMetadata, model: Word) -> Vec<String> {
                 .get_class_constant(model.as_bytes(), constant)?
                 .inferred_type
                 .as_ref()?;
+            let [inferred] = inferred.types.as_ref() else {
+                return None;
+            };
             return match inferred {
                 TAtomic::Scalar(TScalar::String(string)) => string
                     .get_known_literal_value()

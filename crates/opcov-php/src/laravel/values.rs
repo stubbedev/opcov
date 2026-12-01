@@ -257,7 +257,7 @@ fn array_of(array: &TArray) -> Value {
     return Value::Array(entries);
 }
 
-pub(crate) fn of_atomic(atomic: &TAtomic) -> Possible {
+fn of_atomic(atomic: &TAtomic) -> Possible {
     let value = match atomic {
         TAtomic::Null | TAtomic::Void => Value::Null,
         TAtomic::Never => return Possible::default(),

@@ -650,6 +650,9 @@ impl<'arena> Migrator<'_, 'arena> {
             .get_class_constant(&class, constant.value)?
             .inferred_type
             .as_ref()?;
+        let [inferred] = inferred.types.as_ref() else {
+            return None;
+        };
         return match inferred {
             TAtomic::Scalar(TScalar::String(string)) => string
                 .get_known_literal_value()
