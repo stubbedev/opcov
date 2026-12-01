@@ -21,7 +21,7 @@ use crate::analysis::{Analyses, Context};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::infer_static_literals;
-use crate::narrowing::Built;
+use crate::narrowing::{Objects, Unshared};
 use crate::project::{Application, Project};
 
 mod aliases;
@@ -101,6 +101,7 @@ pub(crate) struct Facts {
     pub(crate) models: usize,
     pub(crate) facades: usize,
     pub(crate) untyped: Vec<Untyped>,
+    pub(crate) fresh: Unshared,
 }
 
 pub(crate) fn bound_to(
@@ -456,7 +457,7 @@ pub(crate) fn apply(
     project: &Project,
     bootstrap: Option<&File>,
     registered: &RegisteredProviders,
-    built: &[(&File, &Built)],
+    objects: &[(&File, &Objects)],
 ) -> Result<Facts, IndexError> {
     let inputs = inputs(metadata, sources, project, bootstrap, registered)?;
     let read: Vec<&File> = sources
@@ -486,9 +487,13 @@ pub(crate) fn apply(
             sources: &by_id,
         }
         .attributes(&table, &mut untyped)?;
-        (resolved, injection::constructions(&context, &table, built))
+        (
+            resolved,
+            injection::constructions(&context, &table, objects),
+        )
     };
     injection::narrow(metadata, &table, &resolved, &built, sources);
+    let fresh = injection::fresh(metadata, &table, &built, objects);
     let bodies = {
         let registry = container_calls::registry(&table);
         let context = Context {
@@ -540,5 +545,6 @@ pub(crate) fn apply(
         models: models.len(),
         facades: facades.len(),
         untyped,
+        fresh,
     });
 }

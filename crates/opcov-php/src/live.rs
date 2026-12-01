@@ -295,7 +295,9 @@ impl Index {
                     != source.record.hooks.objects().bodies();
             });
         });
-        let stale = reshaped || types_changed(&self.metadata, &derived.metadata);
+        let stale = reshaped
+            || self.fresh != derived.fresh
+            || types_changed(&self.metadata, &derived.metadata);
         self.install(derived);
         if stale {
             for source in &mut self.sources {

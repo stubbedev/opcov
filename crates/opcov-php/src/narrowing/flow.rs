@@ -20,11 +20,14 @@ use mago_syntax::cst::{
 use mago_syntax::walker::Walker;
 
 use super::bodies::{Bodies, Body, Own};
-use super::{Narrowed, Narrowing, Slot, slot};
-use crate::syntax::THIS;
+use super::{Constructed, Held, Narrowed, Narrowing, Slot, slot};
+use crate::syntax::{THIS, is_this};
 use crate::types::{Classes, Reading, classes_of};
 
 const BUDGET: usize = 16;
+const KEPT: usize = 64;
+const HELD: &[u8] = b"$this->";
+const CONSTRUCTOR: &[u8] = b"__construct";
 const DYNAMIC_SCOPE: [&[u8]; 4] = [b"compact", b"extract", b"get_defined_vars", b"parse_str"];
 
 type Name = Vec<u8>;
@@ -109,6 +112,18 @@ impl Scope {
     fn poison(&mut self, name: &[u8]) {
         self.clear(name);
         self.vars.entry(name.to_vec()).or_default().poisoned = true;
+        if name == THIS {
+            let held: Vec<Name> = self
+                .vars
+                .keys()
+                .filter(|held| return held.starts_with(HELD))
+                .cloned()
+                .collect();
+            for held in held {
+                self.clear(&held);
+                self.vars.entry(held).or_default().poisoned = true;
+            }
+        }
     }
 
     fn poison_all(&mut self) {
@@ -318,6 +333,29 @@ struct Narrower<'a, 'arena> {
     names: &'a ResolvedNames<'arena>,
     codebase: &'a CodebaseMetadata,
     bodies: &'a Bodies,
+    held: &'a Held,
+}
+
+fn this_access<'e, 'arena>(
+    expression: &'e Expression<'arena>,
+) -> Option<(&'e PropertyAccess<'arena>, String)> {
+    let Expression::Access(Access::Property(access)) = expression.unparenthesized() else {
+        return None;
+    };
+    if !is_this(access.object.unparenthesized()) {
+        return None;
+    }
+    return literal(&access.property).map(|property| return (access, property));
+}
+
+fn tracked(expression: &Expression<'_>) -> Option<Name> {
+    if let Some(variable) = direct(expression) {
+        return Some(variable.name.to_vec());
+    }
+    let (_, property) = this_access(expression)?;
+    let mut name = HELD.to_vec();
+    name.extend_from_slice(property.as_bytes());
+    return Some(name);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,9 +375,9 @@ impl Narrower<'_, '_> {
     }
 
     fn receivers(flow: &Flow<'_>, object: &Expression<'_>) -> Option<Vec<String>> {
-        let variable = direct(object)?;
+        let name = tracked(object)?;
         let scope = flow.scopes.last()?;
-        if variable.name == THIS {
+        if name == THIS {
             return scope.this.clone().map(|this| return vec![this]);
         }
         let classes = Self::classes(flow, object.span(), scope.this.as_deref())?;
@@ -505,7 +543,7 @@ impl Narrower<'_, '_> {
         let parameter = receivers.iter().find_map(|receiver| {
             return self
                 .codebase
-                .get_method(receiver.as_bytes(), method.as_bytes())
+                .get_declaring_method(receiver.as_bytes(), method.as_bytes())
                 .and_then(|function| return function.parameters.get(position))
                 .map(|parameter| return parameter.name.0.to_string());
         })?;
@@ -533,10 +571,10 @@ impl Narrower<'_, '_> {
         span: Span,
         flow: &mut Flow<'_>,
     ) {
-        let Some(variable) = direct(object) else {
+        let Some(name) = tracked(object) else {
             return;
         };
-        let name = variable.name;
+        let name = name.as_slice();
         let Some(scope) = flow.scopes.last() else {
             return;
         };
@@ -592,12 +630,13 @@ impl Narrower<'_, '_> {
                     .keys()
                     .filter(|slot| {
                         return !receivers.iter().all(|receiver| {
+                            let mut kept = KEPT;
                             return self.keeps(
                                 receiver,
                                 &method,
                                 slot,
                                 &mut BTreeSet::new(),
-                                &mut budget,
+                                &mut kept,
                             );
                         });
                     })
@@ -725,11 +764,11 @@ impl Narrower<'_, '_> {
                     .map(|declaring| return declaring.to_string());
             })
             .flatten();
-        let mut budget = BUDGET;
         let lost: Vec<Slot> = narrowed
             .keys()
             .filter(|slot| {
                 let visited = &mut BTreeSet::new();
+                let mut budget = KEPT;
                 return !match (&inherited, parent) {
                     (Some(declaring), _) => {
                         self.keeps_body(&this, declaring, method, slot, visited, &mut budget)
@@ -902,11 +941,52 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
         let this = instance
             .then(|| return flow.classes.last().cloned().flatten())
             .flatten();
+        let constructor = method.name.value.eq_ignore_ascii_case(CONSTRUCTOR);
+        let seeds = this
+            .as_deref()
+            .filter(|_| return !constructor)
+            .map_or(&[][..], |class| {
+                return self.held.seeds(self.codebase, class);
+            });
         flow.enter_function(this, None);
+        if let Some(scope) = flow.scope() {
+            for (property, narrowed) in seeds {
+                let mut name = HELD.to_vec();
+                name.extend_from_slice(property.as_bytes());
+                scope.vars.insert(
+                    name,
+                    Var {
+                        narrowed: narrowed.clone(),
+                        poisoned: false,
+                    },
+                );
+            }
+        }
     }
 
-    fn walk_out_method(&self, _: &'ast Method<'arena>, flow: &mut Flow<'f>) {
-        flow.scopes.pop();
+    fn walk_out_method(&self, method: &'ast Method<'arena>, flow: &mut Flow<'f>) {
+        let Some(scope) = flow.scopes.pop() else {
+            return;
+        };
+        if flow.dry || !method.name.value.eq_ignore_ascii_case(CONSTRUCTOR) {
+            return;
+        }
+        let Some(class) = scope.this else {
+            return;
+        };
+        for (name, var) in scope.vars {
+            let Some(property) = name.strip_prefix(HELD) else {
+                continue;
+            };
+            if var.poisoned || var.narrowed.is_empty() {
+                continue;
+            }
+            flow.narrowing.constructed.push(Constructed {
+                class: class.clone(),
+                property: String::from_utf8_lossy(property).into_owned(),
+                narrowed: var.narrowed,
+            });
+        }
     }
 
     fn walk_in_function(&self, _: &'ast Function<'arena>, flow: &mut Flow<'f>) {
@@ -1213,6 +1293,7 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
                 if let Some(variable) = direct(access.object) {
                     flow.allow(variable.span);
                 }
+                flow.allow(access.span());
             }
             pattern => Self::targets(pattern, flow),
         }
@@ -1230,6 +1311,10 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
         match assignment.lhs.unparenthesized() {
             Expression::Access(Access::Property(_)) => {
                 self.written_property(assignment.lhs, assignment.rhs, assign && !referenced, flow);
+                if let (Some(name), Some(scope)) = (tracked(assignment.lhs), flow.scopes.last_mut())
+                {
+                    scope.assign(&name);
+                }
             }
             Expression::Variable(Variable::Direct(variable)) if referenced => {
                 if let Some(scope) = flow.scope() {
@@ -1243,6 +1328,9 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, flow: &mut Flow<'f>) {
         if let Some(variable) = direct(call.object) {
             flow.allow(variable.span);
+        }
+        if let Some((access, _)) = this_access(call.object) {
+            flow.allow(access.span());
         }
     }
 
@@ -1263,6 +1351,9 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
     ) {
         if let Some(variable) = direct(call.object) {
             flow.allow(variable.span);
+        }
+        if let Some((access, _)) = this_access(call.object) {
+            flow.allow(access.span());
         }
         flow.register(Node::Expression, call.argument_list.span());
     }
@@ -1307,6 +1398,17 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
     fn walk_in_property_access(&self, access: &'ast PropertyAccess<'arena>, flow: &mut Flow<'f>) {
         if let Some(variable) = direct(access.object) {
             flow.allow(variable.span);
+        }
+        if !is_this(access.object.unparenthesized()) || flow.allowed.contains(&key(access.span())) {
+            return;
+        }
+        let Some(property) = literal(&access.property) else {
+            return;
+        };
+        let mut name = HELD.to_vec();
+        name.extend_from_slice(property.as_bytes());
+        if let Some(scope) = flow.scope() {
+            scope.poison(&name);
         }
     }
 
@@ -1408,6 +1510,7 @@ pub(crate) fn narrow(
     codebase: &CodebaseMetadata,
     artifacts: &AnalysisArtifacts,
     bodies: &Bodies,
+    held: &Held,
 ) -> Narrowing {
     let mut flow = Flow::new(artifacts);
     flow.enter_function(None, None);
@@ -1415,7 +1518,27 @@ pub(crate) fn narrow(
         names,
         codebase,
         bodies,
+        held,
     }
     .walk_program(program, &mut flow);
     return flow.narrowing;
+}
+
+pub(crate) fn keeps(
+    codebase: &CodebaseMetadata,
+    bodies: &Bodies,
+    receiver: &str,
+    method: &str,
+    kept: &Slot,
+) -> bool {
+    let held = Held::default();
+    let names = ResolvedNames::default();
+    let narrower = Narrower {
+        names: &names,
+        codebase,
+        bodies,
+        held: &held,
+    };
+    let mut budget = KEPT;
+    return narrower.keeps(receiver, method, kept, &mut BTreeSet::new(), &mut budget);
 }

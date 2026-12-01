@@ -329,6 +329,7 @@ impl Index {
                 &self.metadata,
                 artifacts,
                 self.hooks.objects().bodies(),
+                self.held(),
             );
         });
     }

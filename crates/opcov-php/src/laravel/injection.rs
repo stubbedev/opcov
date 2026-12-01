@@ -22,7 +22,7 @@ use crate::analysis::{Context, with_analysis};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::fed_by_constructor;
-use crate::narrowing::{Built, Filled, Forwarded, Injected, Typing};
+use crate::narrowing::{Built, Filled, Forwarded, Injected, Objects, Typing, Unshared};
 use crate::project::Project;
 use crate::types::{Classes, Reading, classes_of};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
@@ -478,13 +478,14 @@ fn inherited_parameters(container: &Container<'_>) -> Vec<Inherited> {
 pub(super) fn constructions(
     context: &Context<'_>,
     table: &Table,
-    built: &[(&File, &Built)],
+    objects: &[(&File, &Objects)],
 ) -> Built {
     let codebase = context.metadata;
     let container = |class: &str| return table.is_container(codebase, class);
-    let resolved: Vec<Built> = built
+    let resolved: Vec<Built> = objects
         .par_iter()
-        .map(|(file, built)| {
+        .map(|(file, objects)| {
+            let built = objects.built();
             if !built.needs_types() {
                 let typing = Typing {
                     class_names: &|_, _| return None,
@@ -516,6 +517,119 @@ pub(super) fn constructions(
         merged.extend(built);
     }
     return merged;
+}
+
+const SHARED_ATTRIBUTES: [&[u8]; 2] = [
+    b"Illuminate\\Container\\Attributes\\Singleton",
+    b"Illuminate\\Container\\Attributes\\Scoped",
+];
+
+fn shared(codebase: &CodebaseMetadata, class: &str) -> bool {
+    return codebase
+        .get_class_like(class.as_bytes())
+        .is_none_or(|metadata| {
+            return metadata.attributes.iter().any(|attribute| {
+                return SHARED_ATTRIBUTES
+                    .iter()
+                    .any(|shared| return attribute.name.as_bytes().eq_ignore_ascii_case(shared));
+            });
+        });
+}
+
+fn fresh_parameter(
+    codebase: &CodebaseMetadata,
+    table: &Table,
+    built: &Built,
+    class: &str,
+    property: &str,
+) -> bool {
+    let Some(constructor) = codebase.get_method(class.as_bytes(), CONSTRUCTOR) else {
+        return false;
+    };
+    let Some((position, parameter)) = constructor
+        .parameters
+        .iter()
+        .enumerate()
+        .find(|(_, parameter)| return parameter_named(parameter) == property)
+    else {
+        return false;
+    };
+    let Some(needs) = parameter_class(parameter) else {
+        return false;
+    };
+    let Some(original) = codebase.get_class_like(class.as_bytes()) else {
+        return false;
+    };
+    let name = original.original_name.to_string();
+    let consumer = Consumer {
+        class: &name,
+        constructor,
+    };
+    let injected = Injected {
+        class: consumer.class,
+        parameter: property,
+        position,
+        required: consumer.required(),
+    };
+    if contextual_attribute(codebase, parameter).is_some()
+        || table.binds(&needs)
+        || table.binds_for(consumer.class, &needs)
+        || shared(codebase, &needs)
+    {
+        return false;
+    }
+    return match built.fills(codebase, &injected) {
+        Filled::Explicitly => false,
+        Filled::ByContainer(forwarded) => forwarded.iter().all(|forwarded| {
+            return fresh_parameter(codebase, table, built, forwarded.child, forwarded.parameter);
+        }),
+    };
+}
+
+fn fresh_property(
+    codebase: &CodebaseMetadata,
+    table: &Table,
+    built: &Built,
+    class: &str,
+    property: &str,
+) -> bool {
+    let named = format!("${property}");
+    let declared_here = codebase
+        .get_declaring_property_class(class.as_bytes(), named.as_bytes())
+        .is_some_and(|declaring| {
+            return declaring.as_bytes().eq_ignore_ascii_case(class.as_bytes());
+        });
+    let readonly = codebase
+        .get_property(class.as_bytes(), named.as_bytes())
+        .is_some_and(|declared| return declared.flags.is_readonly());
+    let promoted = codebase
+        .get_method(class.as_bytes(), CONSTRUCTOR)
+        .is_some_and(|constructor| {
+            return constructor.parameters.iter().any(|parameter| {
+                return parameter.flags.is_promoted_property()
+                    && parameter_named(parameter) == property;
+            });
+        });
+    return declared_here
+        && readonly
+        && promoted
+        && fresh_parameter(codebase, table, built, class, property);
+}
+
+pub(super) fn fresh(
+    codebase: &CodebaseMetadata,
+    table: &Table,
+    built: &Built,
+    objects: &[(&File, &Objects)],
+) -> Unshared {
+    return objects
+        .iter()
+        .flat_map(|(_, objects)| return objects.bodies().configured())
+        .filter(|(class, property)| {
+            return fresh_property(codebase, table, built, class, property);
+        })
+        .map(|(class, property)| return (class.to_owned(), property.to_owned()))
+        .collect();
 }
 
 pub(super) fn narrow(

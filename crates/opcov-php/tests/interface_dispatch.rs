@@ -47,6 +47,11 @@ mod interface_dispatch {
         assert_eq!(
             consumers("App\\Search\\FileIndexStrategy::buildDocument"),
             [
+                consumer(
+                    "Search\\AbstractContext::addDocument",
+                    1,
+                    Resolution::Dispatched
+                ),
                 consumer("Search\\ContextualIndexer::index", 1, Resolution::Typed),
                 consumer("Search\\ExplicitIndexer::index", 1, Resolution::Dispatched),
                 consumer(
@@ -55,7 +60,18 @@ mod interface_dispatch {
                     Resolution::Dispatched
                 ),
                 consumer("Search\\OptionalIndexer::index", 1, Resolution::Dispatched),
+                consumer(
+                    "Search\\PooledContext::addDocument",
+                    1,
+                    Resolution::Dispatched
+                ),
                 consumer("Search\\SharedIndexer::index", 1, Resolution::Typed),
+                consumer("Actions\\BuiltAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\EscapingAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\ExposedAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\MutatingAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\PooledAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\WritableAction::handle", 2, Resolution::Dispatched),
                 consumer("Jobs\\BranchJob::handle", 2, Resolution::Dispatched),
                 consumer("Jobs\\FileJob::handle", 2, Resolution::Typed),
                 consumer("Jobs\\IndexerJob::contextual", 2, Resolution::Typed),
@@ -67,7 +83,7 @@ mod interface_dispatch {
                 consumer("Jobs\\WidenedJob::reassign", 2, Resolution::Dispatched),
                 consumer("Jobs\\WidenedJob::loop", 2, Resolution::Dispatched),
             ],
-            "a getter or a context method used after the setter took another class, through a delegating setter too, and a constructor parameter bound to another class are no consumers, also for a protected property a subclass inherits or forwards through parent::__construct and when a class is built by `new $class` whose class-string is declared or inferred, while a `new $class(...)` of an unknown class keeps only a class its arguments could construct possible; a subclass writing the changed class into the property makes it typed; a strategy set to the changed class or contextually bound to it is typed; a call through the interface whose class is not determined, also after a branch, a widening set, a method writing the property, an escape, a reassignment or in a loop that sets it again, is possible"
+            "a getter or a context method used after the setter took another class, through a delegating setter too, and a constructor parameter bound to another class are no consumers, also for a protected property a subclass inherits or forwards through parent::__construct and when a class is built by `new $class` whose class-string is declared or inferred, while a `new $class(...)` of an unknown class keeps only a class its arguments could construct possible; a subclass writing the changed class into the property makes it typed; a strategy set in the constructor on a readonly, unshared context property holds in every method of the class, also through a subclass that forwards its own parameter to parent::__construct and a setter the context inherits, unless the property is writable, its class is a singleton, the class is built explicitly, another method writes it, it escapes, or code outside reads it to write it; a strategy set to the changed class or contextually bound to it is typed; a call through the interface whose class is not determined, also after a branch, a widening set, a method writing the property, an escape, a reassignment or in a loop that sets it again, is possible"
         );
     }
 
@@ -76,7 +92,13 @@ mod interface_dispatch {
         assert_eq!(
             consumers("App\\Search\\QdrantIndexStrategy::buildDocument"),
             [
+                consumer("Actions\\HeldAction::handle", 1, Resolution::Typed),
                 consumer("Jobs\\QdrantJob::handle", 1, Resolution::Typed),
+                consumer(
+                    "Search\\AbstractContext::addDocument",
+                    1,
+                    Resolution::Dispatched
+                ),
                 consumer("Search\\BaseIndexer::index", 1, Resolution::Typed),
                 consumer("Search\\ChildIndexer::reindex", 1, Resolution::Typed),
                 consumer("Search\\ExplicitIndexer::index", 1, Resolution::Dispatched),
@@ -88,11 +110,25 @@ mod interface_dispatch {
                 ),
                 consumer("Search\\InjectedIndexer::index", 1, Resolution::Typed),
                 consumer("Search\\OptionalIndexer::index", 1, Resolution::Dispatched),
+                consumer(
+                    "Search\\PooledContext::addDocument",
+                    1,
+                    Resolution::Dispatched
+                ),
                 consumer("Search\\SharedIndexer::index", 1, Resolution::Typed),
+                consumer("Actions\\BuiltAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\EscapingAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\ExposedAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\ForwardedAction::handle", 2, Resolution::Typed),
+                consumer("Actions\\MutatingAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\PooledAction::handle", 2, Resolution::Dispatched),
+                consumer("Actions\\ReadAction::handle", 2, Resolution::Typed),
+                consumer("Actions\\WritableAction::handle", 2, Resolution::Dispatched),
                 consumer("Jobs\\BranchJob::handle", 2, Resolution::Dispatched),
                 consumer("Jobs\\DelegatedJob::handle", 2, Resolution::Typed),
                 consumer("Jobs\\IndexerJob::injected", 2, Resolution::Typed),
                 consumer("Jobs\\IndexerJob::explicit", 2, Resolution::Dispatched),
+                consumer("Jobs\\InheritedJob::handle", 2, Resolution::Typed),
                 consumer("Jobs\\UnresolvedJob::handle", 2, Resolution::Dispatched),
                 consumer("Jobs\\WidenedJob::reset", 2, Resolution::Dispatched),
                 consumer("Jobs\\WidenedJob::swap", 2, Resolution::Dispatched),

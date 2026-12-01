@@ -40,16 +40,38 @@ pub(crate) enum Body {
     Opaque,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Holding {
+    pub(crate) configured: BTreeSet<String>,
+    pub(crate) calls: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) escapes: BTreeSet<String>,
+    pub(crate) dynamic: bool,
+    pub(crate) delegates: bool,
+}
+
+impl Holding {
+    fn extend(&mut self, other: Self) {
+        self.configured.extend(other.configured);
+        for (property, calls) in other.calls {
+            self.calls.entry(property).or_default().extend(calls);
+        }
+        self.escapes.extend(other.escapes);
+        self.dynamic |= other.dynamic;
+        self.delegates |= other.delegates;
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Bodies {
     methods: BTreeMap<(String, String), Body>,
+    holdings: BTreeMap<String, Holding>,
     #[serde(skip)]
     setters: BTreeSet<String>,
 }
 
 impl PartialEq for Bodies {
     fn eq(&self, other: &Self) -> bool {
-        return self.methods == other.methods;
+        return self.methods == other.methods && self.holdings == other.holdings;
     }
 }
 
@@ -67,6 +89,22 @@ impl Bodies {
         for (key, body) in other.methods {
             self.insert(key, body);
         }
+        for (class, holding) in other.holdings {
+            self.holdings.entry(class).or_default().extend(holding);
+        }
+    }
+
+    pub(crate) fn holding(&self, class: &str) -> Option<&Holding> {
+        return self.holdings.get(&class.to_ascii_lowercase());
+    }
+
+    pub(crate) fn configured(&self) -> impl Iterator<Item = (&str, &str)> {
+        return self.holdings.iter().flat_map(|(class, holding)| {
+            return holding
+                .configured
+                .iter()
+                .map(move |property| return (class.as_str(), property.as_str()));
+        });
     }
 
     pub(crate) fn of(&self, class: &str, method: &str) -> Option<&Body> {
@@ -428,10 +466,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effects> for EffectWalker {
             return;
         }
         let span = variable.span;
-        if effects.closures > 0
-            || !effects
-                .allowed
-                .contains(&(span.start.offset, span.end.offset))
+        if !effects
+            .allowed
+            .contains(&(span.start.offset, span.end.offset))
         {
             effects.opaque = true;
         }
@@ -541,9 +578,142 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         let Some(body) = summarize(method) else {
             return;
         };
+        let class = class.clone();
         let key = (class.clone(), text(method.name.value).to_ascii_lowercase());
         collecting.bodies.insert(key, body);
+        if let MethodBody::Concrete(block) = &method.body {
+            let constructor = method.name.value.eq_ignore_ascii_case(b"__construct");
+            let delegates = constructor
+                && block.statements.iter().any(|statement| {
+                    let Statement::Expression(statement) = statement else {
+                        return false;
+                    };
+                    let Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) =
+                        statement.expression.unparenthesized()
+                    else {
+                        return false;
+                    };
+                    return matches!(call.class, Expression::Parent(_))
+                        && literal_member(&call.method).as_deref() == Some("__construct");
+                });
+            let mut held = Held {
+                constructor,
+                holding: Holding {
+                    delegates,
+                    ..Holding::default()
+                },
+                receivers: BTreeSet::new(),
+            };
+            for statement in &block.statements {
+                HeldWalker.walk_statement(statement, &mut held);
+            }
+            collecting
+                .bodies
+                .holdings
+                .entry(class)
+                .or_default()
+                .extend(held.holding);
+        }
     }
+}
+
+struct Held {
+    constructor: bool,
+    holding: Holding,
+    receivers: BTreeSet<(u32, u32)>,
+}
+
+struct HeldWalker;
+
+impl HeldWalker {
+    fn receiver(object: &Expression<'_>, selector: &ClassLikeMemberSelector<'_>, held: &mut Held) {
+        let Some(property) = this_property(object) else {
+            return;
+        };
+        let span = object.unparenthesized().span();
+        held.receivers.insert((span.start.offset, span.end.offset));
+        if held.constructor {
+            held.holding.configured.insert(property);
+            return;
+        }
+        match literal_member(selector) {
+            Some(method) => {
+                held.holding
+                    .calls
+                    .entry(property)
+                    .or_default()
+                    .insert(method);
+            }
+            None => {
+                held.holding.escapes.insert(property);
+            }
+        }
+    }
+
+    fn fetched(
+        object: &Expression<'_>,
+        selector: &ClassLikeMemberSelector<'_>,
+        span: (u32, u32),
+        held: &mut Held,
+    ) {
+        if !is_this(object.unparenthesized()) {
+            return;
+        }
+        let Some(property) = literal_member_text(selector) else {
+            held.holding.dynamic = true;
+            return;
+        };
+        if !held.constructor && !held.receivers.contains(&span) {
+            held.holding.escapes.insert(property);
+        }
+    }
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Held> for HeldWalker {
+    fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, held: &mut Held) {
+        Self::receiver(call.object, &call.method, held);
+    }
+
+    fn walk_in_null_safe_method_call(
+        &self,
+        call: &'ast NullSafeMethodCall<'arena>,
+        held: &mut Held,
+    ) {
+        Self::receiver(call.object, &call.method, held);
+    }
+
+    fn walk_in_property_access(&self, access: &'ast PropertyAccess<'arena>, held: &mut Held) {
+        let span = access.span();
+        Self::fetched(
+            access.object,
+            &access.property,
+            (span.start.offset, span.end.offset),
+            held,
+        );
+    }
+
+    fn walk_in_null_safe_property_access(
+        &self,
+        access: &'ast NullSafePropertyAccess<'arena>,
+        held: &mut Held,
+    ) {
+        let span = access.span();
+        Self::fetched(
+            access.object,
+            &access.property,
+            (span.start.offset, span.end.offset),
+            held,
+        );
+    }
+}
+
+fn literal_member_text(selector: &ClassLikeMemberSelector<'_>) -> Option<String> {
+    return match selector {
+        ClassLikeMemberSelector::Identifier(identifier) => Some(text(identifier.value)),
+        ClassLikeMemberSelector::Variable(_)
+        | ClassLikeMemberSelector::Expression(_)
+        | ClassLikeMemberSelector::Missing(_) => None,
+    };
 }
 
 pub(super) fn collect(names: &ResolvedNames<'_>, program: &Program<'_>) -> Bodies {

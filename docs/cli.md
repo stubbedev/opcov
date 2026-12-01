@@ -605,6 +605,15 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   that sets it ends. A constructor parameter the container fills takes its
   contextual or unconditional binding, and so does a property assigned only
   from it, unless the class is constructed explicitly.
+- **A strategy configured in the constructor holds in every method:** after
+  `$this->ctx->setStrategy(...)` in the constructor, calls through
+  `$this->ctx` in any method of the class and its subclasses see that
+  strategy when `ctx` is a promoted readonly property, the container builds
+  its object fresh for this class (no binding, alias, contextual binding or
+  `#[Singleton]`/`#[Scoped]` for its class, and the class is never
+  constructed explicitly), no other method writes the strategy or passes
+  `$this->ctx` on, and no code reads `->ctx` from an object that may be this
+  class except to call a method that cannot write it or to iterate it.
 - **Supertypes match:** a call through a supertype or interface the target
   implements matches, since dispatch can land on the target. That holds for
   an object receiver and for `static::` and `new static`, which dispatch

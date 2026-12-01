@@ -24,7 +24,9 @@ final class IndexContext
 
     public function describe(): string
     {
-        return $this->indexStrategy === null ? 'idle' : 'ready';
+        $state = fn (): string => $this->indexStrategy === null ? 'idle' : 'ready';
+
+        return $state();
     }
 
     public function swap(IndexStrategyInterface $other, bool $when): void

@@ -1,8 +1,10 @@
 mod bodies;
 mod built;
 mod flow;
+mod held;
+mod reads;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use mago_codex::metadata::CodebaseMetadata;
@@ -13,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use bodies::Bodies;
 pub(crate) use built::{Built, Filled, Forwarded, Injected, Typing};
-pub(crate) use flow::narrow;
+pub(crate) use flow::{keeps, narrow};
+pub(crate) use reads::{Holder, reads};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Objects {
@@ -70,6 +73,40 @@ pub(crate) struct Dispatching {
 pub(crate) struct Narrowing {
     receivers: HashMap<(u32, u32), Vec<String>>,
     states: HashMap<(u32, u32), Arc<Narrowed>>,
+    constructed: Vec<Constructed>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Constructed {
+    pub(crate) class: String,
+    pub(crate) property: String,
+    pub(crate) narrowed: Narrowed,
+}
+
+pub(crate) type Unshared = BTreeSet<(String, String)>;
+
+#[derive(Debug, Default)]
+pub(crate) struct Held(BTreeMap<String, Vec<(String, Narrowed)>>);
+
+impl Held {
+    pub(crate) fn hold(&mut self, constructed: Constructed) {
+        self.0
+            .entry(constructed.class.to_ascii_lowercase())
+            .or_default()
+            .push((constructed.property, constructed.narrowed));
+    }
+
+    pub(crate) fn seeds(&self, codebase: &CodebaseMetadata, class: &str) -> &[(String, Narrowed)] {
+        let Some(constructor) =
+            codebase.get_declaring_method_class(class.as_bytes(), b"__construct")
+        else {
+            return &[];
+        };
+        return self
+            .0
+            .get(&constructor.to_string().to_ascii_lowercase())
+            .map_or(&[], Vec::as_slice);
+    }
 }
 
 impl Narrowing {
@@ -82,5 +119,9 @@ impl Narrowing {
 
     pub(crate) fn state(&self, span: Span) -> Option<&Arc<Narrowed>> {
         return self.states.get(&(span.start.offset, span.end.offset));
+    }
+
+    pub(crate) fn constructed(self) -> Vec<Constructed> {
+        return self.constructed;
     }
 }

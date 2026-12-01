@@ -35,6 +35,7 @@ use crate::laravel::{
     AuthUsers, ConfigurationBase, ExplicitModelClosures, Hooks, ListenerSources, Listeners,
     ModelClosures, RegisteredProviders, RegistrationInputs, Registrations,
 };
+use crate::narrowing::{Held, Unshared};
 use crate::project::{
     Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Project, Provided,
     Registration, Resolved, ViewPath, calls, loads,
@@ -130,6 +131,8 @@ pub struct Index {
     pub(crate) packages: laravel::Packages,
     pub(crate) routes: RouteTable,
     pub(crate) codebase: Codebase,
+    pub(crate) fresh: Unshared,
+    pub(crate) held: OnceLock<Held>,
     root: PathBuf,
     stats: IndexStats,
 }
@@ -1100,6 +1103,7 @@ pub(crate) struct Derived {
     pub(crate) packages: laravel::Packages,
     pub(crate) models: usize,
     pub(crate) facades: usize,
+    pub(crate) fresh: Unshared,
 }
 
 pub(crate) fn derive(
@@ -1136,7 +1140,7 @@ pub(crate) fn derive(
         registered,
         &sources
             .iter()
-            .map(|source| return (&source.file, source.record.hooks.objects().built()))
+            .map(|source| return (&source.file, source.record.hooks.objects()))
             .collect::<Vec<_>>(),
     )?;
     let mut registry = facts.registry;
@@ -1190,6 +1194,7 @@ pub(crate) fn derive(
         packages,
         models: facts.models,
         facades: facts.facades,
+        fresh: facts.fresh,
     });
 }
 
@@ -1324,6 +1329,8 @@ impl Index {
             positions,
             routes: RouteTable::default(),
             codebase,
+            fresh: derived.fresh,
+            held: OnceLock::new(),
             root,
             stats,
         };
@@ -1346,7 +1353,10 @@ impl Index {
             packages,
             models,
             facades,
+            fresh,
         } = derived;
+        self.fresh = fresh;
+        self.held = OnceLock::new();
         self.metadata = metadata;
         self.symbol_references = symbol_references;
         self.registry = registry;
@@ -1433,7 +1443,9 @@ impl Index {
     }
 
     pub(crate) fn schema(&self) -> &crate::schema::Schema {
-        return self.schema.get_or_init(|| return crate::schema::built(self));
+        return self
+            .schema
+            .get_or_init(|| return crate::schema::built(self));
     }
 
     pub fn root(&self) -> &Path {
