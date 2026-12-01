@@ -348,7 +348,7 @@ kind spelling. `findings` counts every function finding plus one per
 `unloaded` file. `exhaustive_matches` (a `match` whose arms name every case
 of its subject's enum) and `loops_non_empty` (a loop that cannot run zero
 times, with `because` saying why: `{"by":"marker","reason":...}` for an
-`opcov: non-empty` marker, `{"by":"type","type":...}` for a `foreach` whose
+`opcov: non-empty` marker, `{"by":"type","type":...}`, `{"by":"returns","methods":[...]}` for a `foreach` over `$this->m()`, `self::m()` or `static::m()` when every method the call can run returns a non-empty value on every path (a non-empty type or array literal, or a value a guard such as `empty($x)`, `count($x) === 0` or `$c->isEmpty()` with an early exit proved non-empty, through `map`, `values`, `keys`, `all`, `toArray`, `array_values`, `array_keys` or `array_map`) for a `foreach` whose
 iterated type cannot be empty) are listed but are not findings; every `stray_markers` entry is one.
 [gate.md](gate.md) says when each applies. An `unloaded` file's `changed` is `"whole_file"` or `parts`:
 its changed lines, and the lines that runs of removed lines stood before.

@@ -17,7 +17,7 @@ use opcov_core::report::{
     FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId, Settings,
     SourcePath, Span as ReportSpan, TestTable,
 };
-use opcov_php::{Check, Iteration};
+use opcov_php::{Check, Iteration, Unproven};
 use opcov_syntax::{
     ClassName, Construct, ConstructKind, EnumCases, FunctionSource, Matching, OutcomeRef,
     SourceFile, Span, StrayMarker,
@@ -79,6 +79,7 @@ pub(crate) struct LoopFinding {
 pub(crate) enum NonEmpty {
     Marker { reason: String },
     Type { r#type: String },
+    Returns { methods: Vec<String> },
     Bounds { first: Check },
 }
 
@@ -87,9 +88,22 @@ impl fmt::Display for NonEmpty {
         return match self {
             Self::Marker { reason } => write!(formatter, "marked non-empty: {reason}"),
             Self::Type { r#type } => write!(formatter, "it iterates {type}"),
+            Self::Returns { methods } => write!(
+                formatter,
+                "every return of {} is non-empty",
+                methods.join(", ")
+            ),
             Self::Bounds { first } => write!(formatter, "its bounds are constant: {first}"),
         };
     }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct NeverZero {
+    #[serde(flatten)]
+    looped: LoopFinding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unproven: Option<Unproven>,
 }
 
 #[derive(Debug, Serialize)]
@@ -113,7 +127,7 @@ pub(crate) struct FunctionResult<'r> {
     uncovered_lines: Vec<Line>,
     unseen_outcomes: Vec<OutcomeFinding>,
     exhaustive_matches: Vec<ExhaustiveMatch>,
-    loops_never_zero: Vec<LoopFinding>,
+    loops_never_zero: Vec<NeverZero>,
     loops_non_empty: Vec<NonEmptyLoop>,
     loops_never_twice: Vec<LoopFinding>,
     stray_markers: Vec<StrayMarker>,
@@ -190,9 +204,22 @@ impl<'r> Evaluated<'r> {
                 Some(Iteration::NonEmpty { r#type }) => NonEmpty::Type {
                     r#type: r#type.clone(),
                 },
+                Some(Iteration::Returned { methods }) => NonEmpty::Returns {
+                    methods: methods.clone(),
+                },
                 Some(Iteration::Entered { first }) => NonEmpty::Bounds { first: *first },
-                Some(Iteration::MaybeEmpty { .. } | Iteration::MaybeSkipped) | None => {
-                    result.loops_never_zero.push(candidate.finding);
+                Some(Iteration::MaybeEmpty { unproven, .. }) => {
+                    result.loops_never_zero.push(NeverZero {
+                        looped: candidate.finding,
+                        unproven: unproven.clone(),
+                    });
+                    continue;
+                }
+                Some(Iteration::MaybeSkipped) | None => {
+                    result.loops_never_zero.push(NeverZero {
+                        looped: candidate.finding,
+                        unproven: None,
+                    });
                     continue;
                 }
             };
@@ -203,7 +230,7 @@ impl<'r> Evaluated<'r> {
         }
         result
             .loops_never_zero
-            .sort_by_key(|finding| return finding.id);
+            .sort_by_key(|never| return never.looped.id);
         result
             .loops_non_empty
             .sort_by_key(|known| return known.looped.id);
@@ -487,7 +514,7 @@ fn loop_construct<'s>(
 struct Measured {
     unseen_outcomes: Vec<OutcomeFinding>,
     candidates: Vec<EnumCandidate>,
-    loops_never_zero: Vec<LoopFinding>,
+    loops_never_zero: Vec<NeverZero>,
     loops_non_empty: Vec<NonEmptyLoop>,
     analysed: Vec<AnalysedCandidate>,
     loops_never_twice: Vec<LoopFinding>,
@@ -572,7 +599,10 @@ fn measure(
                         offset: construct.offset(),
                     });
                 }
-                Some(_) | None => measured.loops_never_zero.push(finding()),
+                Some(_) | None => measured.loops_never_zero.push(NeverZero {
+                    looped: finding(),
+                    unproven: None,
+                }),
             }
         }
         if looped.second().is_empty() {
@@ -912,12 +942,17 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
             exhaustive.enumeration
         )?;
     }
-    for looped in &function.loops_never_zero {
-        writeln!(
+    for never in &function.loops_never_zero {
+        let looped = &never.looped;
+        write!(
             out,
             "    loop {} ({:?}, line {}) never ran zero times",
             looped.id, looped.kind, looped.line
         )?;
+        match &never.unproven {
+            Some(unproven) => writeln!(out, "; not proven non-empty: {unproven}")?,
+            None => writeln!(out)?,
+        }
     }
     for known in &function.loops_non_empty {
         writeln!(

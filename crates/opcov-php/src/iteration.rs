@@ -1,21 +1,31 @@
+mod returns;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_analyzer::settings::Settings;
+use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::union::TUnion;
+use mago_database::file::{File, FileId, HasFileId};
+use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    ArrowFunction, Assignment, BinaryOperator, Closure, Expression, For, Foreach, Function, Method,
-    PropertyHook, UnaryPrefix, Variable,
+    AnonymousClass, ArrowFunction, Assignment, BinaryOperator, Call, Class,
+    ClassLikeMemberSelector, Closure, Enum, Expression, For, Foreach, Function, Method,
+    PropertyHook, Trait, UnaryPrefix, Variable,
 };
 use mago_syntax::walker::Walker;
+use mago_word::{Word, ascii_lowercase_word};
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::with_analysis;
-use crate::index::Index;
+use crate::index::{Index, Source};
+use crate::inferred::{FunctionId, callees, subtypes};
+use crate::syntax::is_this;
+use returns::{Ending, Gap, Prover};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Comparison {
@@ -99,10 +109,54 @@ impl fmt::Display for Check {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "iteration")]
 pub enum Iteration {
-    NonEmpty { r#type: String },
-    MaybeEmpty { r#type: Option<String> },
-    Entered { first: Check },
+    NonEmpty {
+        r#type: String,
+    },
+    Returned {
+        methods: Vec<String>,
+    },
+    MaybeEmpty {
+        r#type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unproven: Option<Unproven>,
+    },
+    Entered {
+        first: Check,
+    },
     MaybeSkipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "why")]
+pub enum Unproven {
+    Return { method: String, line: u32 },
+    FallsThrough { method: String },
+    Generator { method: String },
+    Unread { method: String },
+    Dispatch { method: String },
+}
+
+impl fmt::Display for Unproven {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Return { method, line } => write!(
+                formatter,
+                "the return on line {line} of {method} may be empty"
+            ),
+            Self::FallsThrough { method } => write!(
+                formatter,
+                "{method} can end without a return and declares no return type"
+            ),
+            Self::Generator { method } => write!(formatter, "{method} is a generator"),
+            Self::Unread { method } => {
+                write!(formatter, "the body of {method} is not in the index")
+            }
+            Self::Dispatch { method } => write!(
+                formatter,
+                "not every method a call to {method} can run is in the index"
+            ),
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,22 +208,43 @@ enum Aliasing {
     Referenced,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Called {
+    scope: Word,
+    name: Word,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Iterated {
     span: Span,
     aliasing: Aliasing,
+    called: Option<Called>,
 }
 
-fn iteration(iterated: Option<&TUnion>, aliasing: Aliasing) -> Iteration {
-    let Some(union) = iterated else {
-        return Iteration::MaybeEmpty { r#type: None };
-    };
-    let r#type = union.get_id().to_string();
-    if aliasing == Aliasing::Unaliased && non_empty(union) {
-        return Iteration::NonEmpty { r#type };
+enum Answer {
+    Known(Iteration),
+    Called {
+        called: Called,
+        r#type: Option<String>,
+    },
+}
+
+fn iteration(iterated: Option<&TUnion>, found: Iterated) -> Answer {
+    let r#type = iterated.map(|union| return union.get_id().to_string());
+    if let (Some(union), Some(r#type)) = (iterated, &r#type)
+        && found.aliasing == Aliasing::Unaliased
+        && non_empty(union)
+    {
+        return Answer::Known(Iteration::NonEmpty {
+            r#type: r#type.clone(),
+        });
     }
-    return Iteration::MaybeEmpty {
-        r#type: Some(r#type),
+    return match found.called {
+        Some(called) => Answer::Called { called, r#type },
+        None => Answer::Known(Iteration::MaybeEmpty {
+            r#type,
+            unproven: None,
+        }),
     };
 }
 
@@ -229,6 +304,7 @@ struct Pending {
     offset: u32,
     span: Span,
     variable: Option<Vec<u8>>,
+    called: Option<Called>,
 }
 
 #[derive(Default)]
@@ -240,6 +316,7 @@ struct Scope {
 #[derive(Default)]
 struct Loops {
     scopes: Vec<Scope>,
+    classes: Vec<Option<Word>>,
     found: BTreeMap<u32, Found>,
 }
 
@@ -267,6 +344,7 @@ impl Loops {
                 Found::Foreach(Iterated {
                     span: pending.span,
                     aliasing,
+                    called: pending.called,
                 }),
             );
         }
@@ -342,12 +420,70 @@ fn first_check(r#for: &For<'_>, settings: &Settings) -> Option<FirstCheck> {
     });
 }
 
-struct Wanted<'w> {
-    offsets: &'w BTreeSet<u32>,
-    settings: &'w Settings,
+fn called_name<'a>(expression: &Expression<'a>) -> Option<&'a [u8]> {
+    let (receiver, selector) = match bare(expression) {
+        Expression::Call(Call::Method(call)) if is_this(call.object) => (true, &call.method),
+        Expression::Call(Call::StaticMethod(call)) => (
+            matches!(call.class, Expression::Self_(_) | Expression::Static(_)),
+            &call.method,
+        ),
+        _ => return None,
+    };
+    return match selector {
+        ClassLikeMemberSelector::Identifier(identifier) if receiver => Some(identifier.value),
+        _ => None,
+    };
 }
 
-impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
+struct Wanted<'w, 'arena> {
+    offsets: &'w BTreeSet<u32>,
+    settings: &'w Settings,
+    names: &'w ResolvedNames<'arena>,
+    metadata: &'w CodebaseMetadata,
+    file: &'w File,
+}
+
+fn class_named(name: &[u8], loops: &mut Loops) {
+    loops.classes.push(Some(ascii_lowercase_word(name)));
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_, 'arena> {
+    fn walk_in_class(&self, class: &'ast Class<'arena>, loops: &mut Loops) {
+        class_named(self.names.get(&class.name), loops);
+    }
+
+    fn walk_out_class(&self, _: &'ast Class<'arena>, loops: &mut Loops) {
+        loops.classes.pop();
+    }
+
+    fn walk_in_trait(&self, used: &'ast Trait<'arena>, loops: &mut Loops) {
+        class_named(self.names.get(&used.name), loops);
+    }
+
+    fn walk_out_trait(&self, _: &'ast Trait<'arena>, loops: &mut Loops) {
+        loops.classes.pop();
+    }
+
+    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, loops: &mut Loops) {
+        class_named(self.names.get(&enumeration.name), loops);
+    }
+
+    fn walk_out_enum(&self, _: &'ast Enum<'arena>, loops: &mut Loops) {
+        loops.classes.pop();
+    }
+
+    fn walk_in_anonymous_class(&self, anonymous: &'ast AnonymousClass<'arena>, loops: &mut Loops) {
+        loops.classes.push(
+            self.metadata
+                .get_anonymous_class(self.file, anonymous.span())
+                .map(|class_like| return class_like.name),
+        );
+    }
+
+    fn walk_out_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, loops: &mut Loops) {
+        loops.classes.pop();
+    }
+
     fn walk_in_for(&self, r#for: &'ast For<'arena>, loops: &mut Loops) {
         let offset = r#for.span().start.offset;
         if self.offsets.contains(&offset) {
@@ -362,11 +498,24 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
         if !self.offsets.contains(&offset) {
             return;
         }
+        let called = loops
+            .classes
+            .last()
+            .copied()
+            .flatten()
+            .zip(called_name(foreach.expression))
+            .map(|(scope, name)| {
+                return Called {
+                    scope,
+                    name: ascii_lowercase_word(name),
+                };
+            });
         if let Some(scope) = loops.scopes.last_mut() {
             scope.loops.push(Pending {
                 offset,
                 span: foreach.expression.span(),
                 variable: variable(foreach.expression).map(<[u8]>::to_vec),
+                called,
             });
         }
     }
@@ -439,7 +588,209 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
     }
 }
 
+type Proofs = BTreeMap<FunctionId, Result<(), Unproven>>;
+
+struct Bodies<'w> {
+    wanted: &'w BTreeSet<u32>,
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, BTreeMap<u32, &'ast Method<'arena>>> for Bodies<'_> {
+    fn walk_in_method(
+        &self,
+        method: &'ast Method<'arena>,
+        found: &mut BTreeMap<u32, &'ast Method<'arena>>,
+    ) {
+        let offset = method.span().start.offset;
+        if self.wanted.contains(&offset) {
+            found.insert(offset, method);
+        }
+    }
+}
+
+struct Body {
+    id: FunctionId,
+    offset: u32,
+    ending: Ending,
+}
+
 impl Index {
+    fn method_name(&self, (class, name): FunctionId) -> String {
+        let method = self
+            .metadata
+            .get_declaring_method(class.as_bytes(), name.as_bytes())
+            .map_or(name, |function| return function.original_name);
+        let class = self
+            .metadata
+            .class_likes
+            .get(&class)
+            .map_or(class, |class_like| return class_like.original_name);
+        return format!("{class}::{method}");
+    }
+
+    fn prove_file(
+        &self,
+        source: &Source,
+        bodies: &[Body],
+        proofs: &mut Proofs,
+    ) -> Result<(), IterationError> {
+        let wanted: BTreeSet<u32> = bodies.iter().map(|body| return body.offset).collect();
+        let proven = with_analysis(&self.context(), &source.file, |program, names, analysed| {
+            let artifacts = analysed.map_err(|error| {
+                return IterationError::Analysis {
+                    path: source.path.clone(),
+                    error: error.to_string(),
+                };
+            })?;
+            let mut methods = BTreeMap::new();
+            Bodies { wanted: &wanted }.walk_program(program, &mut methods);
+            return Ok(bodies
+                .iter()
+                .map(|body| {
+                    let method = self.method_name(body.id);
+                    let Some(declared) = methods.get(&body.offset) else {
+                        return (body.id, Err(Unproven::Unread { method }));
+                    };
+                    let proof = Prover::new(&self.metadata, names, artifacts)
+                        .method(declared, body.ending)
+                        .map_err(|gap| {
+                            return match gap {
+                                Gap::Return(offset) => Unproven::Return {
+                                    method,
+                                    line: source.file.line_number(offset).saturating_add(1),
+                                },
+                                Gap::FallsThrough => Unproven::FallsThrough { method },
+                            };
+                        });
+                    return (body.id, proof);
+                })
+                .collect::<Vec<(FunctionId, Result<(), Unproven>)>>());
+        })?;
+        proofs.extend(proven);
+        return Ok(());
+    }
+
+    fn proofs(&self, ids: &BTreeSet<FunctionId>) -> Result<Proofs, IterationError> {
+        let mut proofs = Proofs::new();
+        let mut by_file: BTreeMap<FileId, Vec<Body>> = BTreeMap::new();
+        for &id in ids {
+            let method = self.method_name(id);
+            let Some(function) = self.metadata.function_likes.get(&id) else {
+                proofs.insert(id, Err(Unproven::Unread { method }));
+                continue;
+            };
+            if function.flags.has_yield() {
+                proofs.insert(id, Err(Unproven::Generator { method }));
+                continue;
+            }
+            let ending = if function
+                .return_type_declaration_metadata
+                .as_ref()
+                .is_some_and(|declared| return !declared.type_union.is_void())
+            {
+                Ending::Returns
+            } else {
+                Ending::MayFallThrough
+            };
+            by_file
+                .entry(function.span.file_id)
+                .or_default()
+                .push(Body {
+                    id,
+                    offset: function.span.start.offset,
+                    ending,
+                });
+        }
+        let sources: BTreeMap<FileId, &Source> = self
+            .sources
+            .iter()
+            .filter(|source| return by_file.contains_key(&source.file.file_id()))
+            .map(|source| return (source.file.file_id(), source))
+            .collect();
+        for (file, bodies) in &by_file {
+            match sources.get(file) {
+                Some(source) => self.prove_file(source, bodies, &mut proofs)?,
+                None => {
+                    for body in bodies {
+                        let method = self.method_name(body.id);
+                        proofs.insert(body.id, Err(Unproven::Unread { method }));
+                    }
+                }
+            }
+        }
+        return Ok(proofs);
+    }
+
+    fn answered(&self, answers: Vec<(u32, Answer)>) -> Result<Vec<TypedLoop>, IterationError> {
+        let wanted: BTreeSet<Called> = answers
+            .iter()
+            .filter_map(|(_, answer)| {
+                return match answer {
+                    Answer::Called { called, .. } => Some(*called),
+                    Answer::Known(_) => None,
+                };
+            })
+            .collect();
+        let mut dispatched: BTreeMap<Called, Option<BTreeSet<FunctionId>>> = BTreeMap::new();
+        if !wanted.is_empty() {
+            let subtypes = subtypes(&self.metadata);
+            for called in wanted {
+                dispatched.insert(
+                    called,
+                    callees(&self.metadata, &subtypes, called.scope, called.name),
+                );
+            }
+        }
+        let ids: BTreeSet<FunctionId> = dispatched.values().flatten().flatten().copied().collect();
+        let proofs = self.proofs(&ids)?;
+        return Ok(answers
+            .into_iter()
+            .map(|(offset, answer)| {
+                let iteration = match answer {
+                    Answer::Known(iteration) => iteration,
+                    Answer::Called { called, r#type } => {
+                        self.through_returns(called, r#type, dispatched.get(&called), &proofs)
+                    }
+                };
+                return TypedLoop { offset, iteration };
+            })
+            .collect());
+    }
+
+    fn through_returns(
+        &self,
+        called: Called,
+        r#type: Option<String>,
+        dispatched: Option<&Option<BTreeSet<FunctionId>>>,
+        proofs: &Proofs,
+    ) -> Iteration {
+        let Some(Some(ids)) = dispatched else {
+            return Iteration::MaybeEmpty {
+                r#type,
+                unproven: Some(Unproven::Dispatch {
+                    method: self.method_name((called.scope, called.name)),
+                }),
+            };
+        };
+        let unproven = ids.iter().find_map(|id| {
+            return match proofs.get(id) {
+                Some(Ok(())) => None,
+                Some(Err(unproven)) => Some(unproven.clone()),
+                None => Some(Unproven::Unread {
+                    method: self.method_name(*id),
+                }),
+            };
+        });
+        if let Some(unproven) = unproven {
+            return Iteration::MaybeEmpty {
+                r#type,
+                unproven: Some(unproven),
+            };
+        }
+        return Iteration::Returned {
+            methods: ids.iter().map(|id| return self.method_name(*id)).collect(),
+        };
+    }
+
     pub fn iterations(
         &self,
         path: &str,
@@ -452,7 +803,7 @@ impl Index {
         else {
             return Ok(Iterations::NotIndexed);
         };
-        let loops = with_analysis(&self.context(), &source.file, |program, _, analysed| {
+        let answers = with_analysis(&self.context(), &source.file, |program, names, analysed| {
             let artifacts = analysed.map_err(|error| {
                 return IterationError::Analysis {
                     path: path.to_owned(),
@@ -464,6 +815,9 @@ impl Index {
             Wanted {
                 offsets,
                 settings: &self.settings,
+                names,
+                metadata: &self.metadata,
+                file: &source.file,
             }
             .walk_program(program, &mut found);
             found.leave();
@@ -471,17 +825,17 @@ impl Index {
                 .found
                 .into_iter()
                 .map(|(offset, found)| {
-                    let iteration = match found {
-                        Found::Foreach(iterated) => iteration(
-                            artifacts.get_expression_type(&iterated.span),
-                            iterated.aliasing,
-                        ),
-                        Found::For(first) => entry(first, artifacts),
+                    let answer = match found {
+                        Found::Foreach(iterated) => {
+                            iteration(artifacts.get_expression_type(&iterated.span), iterated)
+                        }
+                        Found::For(first) => Answer::Known(entry(first, artifacts)),
                     };
-                    return TypedLoop { offset, iteration };
+                    return (offset, answer);
                 })
-                .collect::<Vec<TypedLoop>>());
+                .collect::<Vec<(u32, Answer)>>());
         })?;
+        let loops = self.answered(answers)?;
         let typed: BTreeSet<u32> = loops.iter().map(|typed| return typed.offset).collect();
         if let Some(&offset) = offsets.difference(&typed).next() {
             return Err(IterationError::NoLoop {

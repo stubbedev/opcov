@@ -870,6 +870,74 @@ fn a_running_server_types_the_loops_like_an_index_built_in_process() {
     );
 }
 
+fn returning_project(name: &str, sheets_for: &str) -> (PathBuf, PathBuf) {
+    let (directory, report) = builder_project(name);
+    composer(&directory);
+    fs::write(
+        directory.join("app/Sheets.php"),
+        format!(
+            "<?php\n\nnamespace App;\n\nabstract class Sheets\n{{\n    protected function sheetsFor(string $file): array\n    {{\n{sheets_for}    }}\n}}\n"
+        ),
+    )
+    .unwrap();
+    return (directory, report);
+}
+
+#[test]
+fn a_foreach_over_a_method_whose_every_return_is_non_empty_is_listed() {
+    let (directory, report) = returning_project(
+        "gate_non_empty_returns",
+        "        if ($file === '') {\n            return ['default'];\n        }\n        return [$file];\n",
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        build_loops(&output)["loops_non_empty"][0],
+        serde_json::json!({"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "returns", "methods": ["App\\Sheets::sheetsFor"]}}),
+        "the declared type is a plain array, but both returns are non-empty literals"
+    );
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15"],
+    ));
+    let line = "    loop l1 (Foreach, line 16) cannot run zero times: every return of App\\Sheets::sheetsFor is non-empty\n";
+    assert!(text.contains(line), "{line:?} in {text}");
+}
+
+#[test]
+fn a_foreach_over_a_method_with_a_return_that_may_be_empty_says_which() {
+    let (directory, report) = returning_project(
+        "gate_non_empty_unproven",
+        "        return $file === '' ? [] : [$file];\n",
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        build_loops(&output)["loops_never_zero"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 16, "unproven": {"why": "return", "method": "App\\Sheets::sheetsFor", "line": 9}},
+            {"id": "l3", "kind": "Foreach", "line": 22}
+        ]),
+        "the ternary can return []; a parameter is no method call, so it carries no reason"
+    );
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15"],
+    ));
+    let line = "    loop l1 (Foreach, line 16) never ran zero times; not proven non-empty: the return on line 9 of App\\Sheets::sheetsFor may be empty\n";
+    assert!(text.contains(line), "{line:?} in {text}");
+}
+
 const SWEEPER: &str = "<?php
 
 namespace App;
