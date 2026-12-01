@@ -78,27 +78,21 @@ mod returned_iterables {
     #[test]
     fn a_loop_over_a_private_method_whose_every_return_is_non_empty_cannot_run_zero_times() {
         let targets = [
-            "[$sheet, $title]",
             "$emptyGuarded",
             "$countGuarded",
             "$bangGuarded",
             "$lessGuarded",
             "$identicalGuarded",
-            "$notEmptyBranch",
-            "$countedElse",
             "$ternary",
             "$matched",
         ];
         let found = iterations(EXPORTER, &targets);
         let expected: BTreeMap<String, Iteration> = [
-            ("[$sheet, $title]", "sheetsFor"),
             ("$emptyGuarded", "emptyGuarded"),
             ("$countGuarded", "countGuarded"),
             ("$bangGuarded", "bangGuarded"),
             ("$lessGuarded", "lessGuarded"),
             ("$identicalGuarded", "identicalGuarded"),
-            ("$notEmptyBranch", "notEmptyBranch"),
-            ("$countedElse", "countedElse"),
             ("$ternary", "ternary"),
             ("$matched", "matched"),
         ]
@@ -112,7 +106,7 @@ mod returned_iterables {
         .collect();
         assert_eq!(
             found, expected,
-            "literals, and values a guard on an array or a Laravel Collection proved non-empty, kept so by map, values, keys, all, toArray, array_values, array_keys and array_map"
+            "literals, and values a guard on an array proved non-empty, kept so by array_values, array_keys and array_map"
         );
     }
 
@@ -129,6 +123,9 @@ mod returned_iterables {
                 "$aliasedGuard",
                 "$fallsThrough",
                 "$generated",
+                "[$sheet, $title]",
+                "$notEmptyBranch",
+                "$countedElse",
             ],
         );
         let reasons: BTreeMap<&str, Option<&Unproven>> = found
@@ -142,6 +139,9 @@ mod returned_iterables {
             ("$emptyOnObject", at("Exporter::emptyOnObject", 127)),
             ("$lying", at("Exporter::lying", 135)),
             ("$aliasedGuard", at("Exporter::aliasedGuard", 147)),
+            ("[$sheet, $title]", at("Exporter::sheetsFor", 22)),
+            ("$notEmptyBranch", at("Exporter::notEmptyBranch", 68)),
+            ("$countedElse", at("Exporter::countedElse", 80)),
             (
                 "$fallsThrough",
                 Unproven::FallsThrough {
@@ -162,7 +162,8 @@ mod returned_iterables {
         assert_eq!(
             reasons, expected,
             "filter loses non-emptiness; a call, a write or a by-reference capture between guard and return forgets it; empty() proves nothing on an object; \
-             a Collection subclass overriding isEmpty is not trusted; an untyped method can fall off its end; a generator may yield nothing"
+             a Collection subclass overriding isEmpty is not trusted, and since LyingCollection extends Collection, \
+             no guard on a Collection-typed value is trusted either; an untyped method can fall off its end; a generator may yield nothing"
         );
     }
 

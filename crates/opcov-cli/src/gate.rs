@@ -80,6 +80,7 @@ pub(crate) enum NonEmpty {
     Marker { reason: String },
     Type { r#type: String },
     Returns { methods: Vec<String> },
+    Chunk { method: String },
     Bounds { first: Check },
 }
 
@@ -92,6 +93,10 @@ impl fmt::Display for NonEmpty {
                 formatter,
                 "every return of {} is non-empty",
                 methods.join(", ")
+            ),
+            Self::Chunk { method } => write!(
+                formatter,
+                "{method} calls its callback only with a non-empty chunk"
             ),
             Self::Bounds { first } => write!(formatter, "its bounds are constant: {first}"),
         };
@@ -206,6 +211,9 @@ impl<'r> Evaluated<'r> {
                 },
                 Some(Iteration::Returned { methods }) => NonEmpty::Returns {
                     methods: methods.clone(),
+                },
+                Some(Iteration::Chunked { method }) => NonEmpty::Chunk {
+                    method: method.clone(),
                 },
                 Some(Iteration::Entered { first }) => NonEmpty::Bounds { first: *first },
                 Some(Iteration::MaybeEmpty { unproven, .. }) => {

@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 
@@ -7,20 +8,24 @@ use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::union::TUnion;
 use mago_names::ResolvedNames;
-use mago_span::HasSpan;
+use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, Assignment, Call,
-    ClassLikeMemberSelector, Closure, ClosureUseClauseVariable, Construct, EvalConstruct,
-    Expression, Function, FunctionCall, FunctionLikeParameter, Global, IfBody, IncludeConstruct,
-    IncludeOnceConstruct, IndirectVariable, Label, Literal, MatchArm, Method, MethodBody,
-    NestedVariable, RequireConstruct, RequireOnceConstruct, Return, Statement, StaticAbstractItem,
-    StaticConcreteItem, UnaryPrefix, UnaryPrefixOperator, Variable,
+    ClassLikeMemberSelector, Closure, ClosureUseClauseVariable, Construct, Echo, EvalConstruct,
+    Expression, ForBody, Foreach, ForeachBody, ForeachTarget, Function, FunctionCall,
+    FunctionLikeParameter, Global, IfBody, IncludeConstruct, IncludeOnceConstruct,
+    IndirectVariable, Label, Literal, MatchArm, Method, MethodBody, MethodCall, NestedVariable,
+    RequireConstruct, RequireOnceConstruct, Return, Statement, StaticAbstractItem,
+    StaticConcreteItem, StaticItem, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset,
+    Variable, VariadicArrayElement, WhileBody,
 };
 use mago_syntax::cst::{BinaryOperator, DirectVariable, If};
 use mago_syntax::walker::Walker;
+use mago_word::ascii_lowercase_word;
 
 use super::{Comparison, bare, is_reference, non_empty, variable};
-use crate::syntax::argument_value;
+use crate::laravel::{Attribute, model_attribute};
+use crate::syntax::{argument_value, string_literal};
 
 const COLLECTION: &[u8] = b"Illuminate\\Support\\Collection";
 const TRUSTED: [&[u8]; 3] = [
@@ -43,6 +48,17 @@ const PRIMITIVES: [&[u8]; 12] = [
     b"toArray",
 ];
 const PRESERVING: [&[u8]; 5] = [b"map", b"values", b"keys", b"all", b"toArray"];
+const KEYING: [&[u8]; 2] = [b"keyBy", b"groupBy"];
+const RETRIEVING: [&[u8]; 2] = [b"valueRetriever", b"useAsCallable"];
+const GROUP_BY: &[u8] = b"groupBy";
+const NESTED_KEY: [char; 3] = ['.', '*', '{'];
+const DATABASE_ROW: &[u8] = b"stdClass";
+const MODEL: &[u8] = b"Illuminate\\Database\\Eloquent\\Model";
+const ARRAYISH: [&[u8]; 3] = [
+    b"Illuminate\\Contracts\\Support\\Arrayable",
+    b"Traversable",
+    b"ArrayAccess",
+];
 const OVERWRITING: [&[u8]; 2] = [b"extract", b"parse_str"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +67,14 @@ enum Holder {
     Collection,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fact {
+    holder: Holder,
+    rows: Option<TUnion>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Facts(BTreeMap<Vec<u8>, Holder>);
+struct Facts(BTreeMap<Vec<u8>, Fact>);
 
 impl Facts {
     fn with(mut self, other: Self) -> Self {
@@ -62,7 +84,7 @@ impl Facts {
 
     fn meet(mut self, other: &Self) -> Self {
         self.0
-            .retain(|name, holder| return other.0.get(name) == Some(holder));
+            .retain(|name, fact| return other.0.get(name) == Some(fact));
         return self;
     }
 
@@ -70,11 +92,87 @@ impl Facts {
         if touched.everything {
             return Self::default();
         }
-        self.0.retain(|name, holder| {
+        self.0.retain(|name, fact| {
             return !(touched.variables.contains(name)
-                || effectful && *holder == Holder::Collection);
+                || effectful && fact.holder == Holder::Collection);
         });
         return self;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Ungrouped {
+    Rows { key: String },
+    Attribute { model: String, key: String },
+}
+
+#[derive(Default)]
+struct Effected {
+    effectful: bool,
+    iterated: Vec<Span>,
+}
+
+struct Effects;
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Effected> for Effects {
+    fn walk_in_expression(&self, expression: &'ast Expression<'arena>, effected: &mut Effected) {
+        let free = match expression {
+            Expression::Literal(_)
+            | Expression::MagicConstant(_)
+            | Expression::ConstantAccess(_)
+            | Expression::Identifier(_)
+            | Expression::Closure(_)
+            | Expression::ArrowFunction(_)
+            | Expression::Self_(_)
+            | Expression::Static(_)
+            | Expression::Parent(_)
+            | Expression::Variable(Variable::Direct(_))
+            | Expression::Parenthesized(_)
+            | Expression::Array(_)
+            | Expression::LegacyArray(_)
+            | Expression::Access(Access::ClassConstant(_))
+            | Expression::Conditional(_)
+            | Expression::Construct(Construct::Isset(_) | Construct::Empty(_)) => true,
+            Expression::Binary(binary) => {
+                !matches!(binary.operator, BinaryOperator::StringConcat(_))
+            }
+            Expression::UnaryPrefix(unary) => match unary.operator {
+                UnaryPrefixOperator::Not(_)
+                | UnaryPrefixOperator::Negation(_)
+                | UnaryPrefixOperator::Plus(_)
+                | UnaryPrefixOperator::BitwiseNot(_) => true,
+                UnaryPrefixOperator::PreIncrement(_) | UnaryPrefixOperator::PreDecrement(_) => {
+                    variable(unary.operand).is_some()
+                }
+                _ => false,
+            },
+            Expression::UnaryPostfix(unary) => variable(unary.operand).is_some(),
+            Expression::Assignment(assignment) => variable(assignment.lhs).is_some(),
+            _ => false,
+        };
+        if !free {
+            effected.effectful = true;
+        }
+    }
+
+    fn walk_in_variadic_array_element(
+        &self,
+        _: &'ast VariadicArrayElement<'arena>,
+        effected: &mut Effected,
+    ) {
+        effected.effectful = true;
+    }
+
+    fn walk_in_unset(&self, _: &'ast Unset<'arena>, effected: &mut Effected) {
+        effected.effectful = true;
+    }
+
+    fn walk_in_echo(&self, _: &'ast Echo<'arena>, effected: &mut Effected) {
+        effected.effectful = true;
+    }
+
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, effected: &mut Effected) {
+        effected.iterated.push(foreach.expression.span());
     }
 }
 
@@ -149,6 +247,113 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Touched> for Toucher {
     fn walk_in_label(&self, _: &'ast Label<'arena>, touched: &mut Touched) {
         touched.labels = true;
     }
+}
+
+struct Writes;
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Touched> for Writes {
+    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, touched: &mut Touched) {
+        Toucher.walk_expression(assignment.lhs, touched);
+    }
+
+    fn walk_in_foreach_target(&self, target: &'ast ForeachTarget<'arena>, touched: &mut Touched) {
+        Toucher.walk_foreach_target(target, touched);
+    }
+
+    fn walk_in_argument(&self, argument: &'ast Argument<'arena>, touched: &mut Touched) {
+        Toucher.walk_argument(argument, touched);
+    }
+
+    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, touched: &mut Touched) {
+        if unary.operator.is_reference()
+            || matches!(
+                unary.operator,
+                UnaryPrefixOperator::PreIncrement(_) | UnaryPrefixOperator::PreDecrement(_)
+            )
+        {
+            Toucher.walk_expression(unary.operand, touched);
+        }
+    }
+
+    fn walk_in_unary_postfix(&self, unary: &'ast UnaryPostfix<'arena>, touched: &mut Touched) {
+        Toucher.walk_expression(unary.operand, touched);
+    }
+
+    fn walk_in_unset(&self, unset: &'ast Unset<'arena>, touched: &mut Touched) {
+        for value in &unset.values {
+            Toucher.walk_expression(value, touched);
+        }
+    }
+
+    fn walk_in_global(&self, global: &'ast Global<'arena>, touched: &mut Touched) {
+        Toucher.walk_global(global, touched);
+    }
+
+    fn walk_in_static_item(&self, item: &'ast StaticItem<'arena>, touched: &mut Touched) {
+        Toucher.walk_static_item(item, touched);
+    }
+
+    fn walk_in_indirect_variable(&self, _: &'ast IndirectVariable<'arena>, touched: &mut Touched) {
+        touched.everything = true;
+    }
+
+    fn walk_in_nested_variable(&self, _: &'ast NestedVariable<'arena>, touched: &mut Touched) {
+        touched.everything = true;
+    }
+
+    fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, touched: &mut Touched) {
+        Toucher.walk_in_function_call(call, touched);
+    }
+
+    fn walk_in_eval_construct(
+        &self,
+        construct: &'ast EvalConstruct<'arena>,
+        touched: &mut Touched,
+    ) {
+        Toucher.walk_in_eval_construct(construct, touched);
+    }
+
+    fn walk_in_include_construct(
+        &self,
+        construct: &'ast IncludeConstruct<'arena>,
+        touched: &mut Touched,
+    ) {
+        Toucher.walk_in_include_construct(construct, touched);
+    }
+
+    fn walk_in_include_once_construct(
+        &self,
+        construct: &'ast IncludeOnceConstruct<'arena>,
+        touched: &mut Touched,
+    ) {
+        Toucher.walk_in_include_once_construct(construct, touched);
+    }
+
+    fn walk_in_require_construct(
+        &self,
+        construct: &'ast RequireConstruct<'arena>,
+        touched: &mut Touched,
+    ) {
+        Toucher.walk_in_require_construct(construct, touched);
+    }
+
+    fn walk_in_require_once_construct(
+        &self,
+        construct: &'ast RequireOnceConstruct<'arena>,
+        touched: &mut Touched,
+    ) {
+        Toucher.walk_in_require_once_construct(construct, touched);
+    }
+
+    fn walk_in_label(&self, label: &'ast Label<'arena>, touched: &mut Touched) {
+        Toucher.walk_in_label(label, touched);
+    }
+}
+
+fn written_by_statement(statement: &Statement<'_>) -> Touched {
+    let mut written = Touched::default();
+    Writes.walk_statement(statement, &mut written);
+    return written;
 }
 
 fn touched_by_expression(expression: &Expression<'_>) -> Touched {
@@ -299,6 +504,19 @@ pub(super) enum Ending {
     MayFallThrough,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    Returns,
+    Loop(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Reached {
+    NonEmpty,
+    MaybeEmpty(Option<Ungrouped>),
+    Unfollowed,
+}
+
 struct Flow {
     reachable: bool,
     facts: Facts,
@@ -360,14 +578,14 @@ fn ends(expression: &Expression<'_>) -> bool {
     );
 }
 
-const fn member<'a>(selector: &ClassLikeMemberSelector<'a>) -> Option<&'a [u8]> {
+pub(super) const fn member<'a>(selector: &ClassLikeMemberSelector<'a>) -> Option<&'a [u8]> {
     return match selector {
         ClassLikeMemberSelector::Identifier(identifier) => Some(identifier.value),
         _ => None,
     };
 }
 
-fn one_of(name: &[u8], names: &[&[u8]]) -> bool {
+pub(super) fn one_of(name: &[u8], names: &[&[u8]]) -> bool {
     return names
         .iter()
         .any(|wanted| return name.eq_ignore_ascii_case(wanted));
@@ -378,6 +596,9 @@ pub(super) struct Prover<'p, 'arena> {
     pub(super) names: &'p ResolvedNames<'arena>,
     pub(super) artifacts: &'p AnalysisArtifacts,
     aliased: BTreeSet<Vec<u8>>,
+    goal: Goal,
+    reached: Cell<Option<bool>>,
+    ungrouped: RefCell<Option<Ungrouped>>,
 }
 
 impl<'p, 'arena> Prover<'p, 'arena> {
@@ -391,6 +612,9 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             names,
             artifacts,
             aliased: BTreeSet::new(),
+            goal: Goal::Returns,
+            reached: Cell::new(None),
+            ungrouped: RefCell::new(None),
         };
     }
 
@@ -414,6 +638,33 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         return Ok(());
     }
 
+    pub(super) fn callback(
+        &mut self,
+        closure: &Closure<'arena>,
+        parameter: &[u8],
+        rows: Option<TUnion>,
+        target: u32,
+    ) -> Reached {
+        let mut aliased = BTreeSet::new();
+        Aliases.walk_closure(closure, &mut aliased);
+        self.aliased = aliased;
+        self.goal = Goal::Loop(target);
+        let walked = self
+            .statements(
+                closure.body.statements.as_slice(),
+                Flow {
+                    reachable: true,
+                    facts: self.seeded(parameter, Holder::Collection, rows),
+                },
+            )
+            .is_ok();
+        return match self.reached.get() {
+            Some(true) if walked => Reached::NonEmpty,
+            Some(_) => Reached::MaybeEmpty(self.ungrouped.take()),
+            None => Reached::Unfollowed,
+        };
+    }
+
     fn statements(&self, statements: &[Statement<'arena>], flow: Flow) -> Result<Flow, Gap> {
         let mut flow = flow;
         for statement in statements {
@@ -425,6 +676,21 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     fn statement(&self, statement: &Statement<'arena>, flow: Flow) -> Result<Flow, Gap> {
         let Flow { reachable, facts } = flow;
         let facts = if reachable { facts } else { Facts::default() };
+        if let (Goal::Loop(target), Statement::Foreach(foreach)) = (self.goal, statement)
+            && foreach.span().start.offset == target
+        {
+            self.ungrouped.take();
+            self.reached.set(Some(
+                reachable && self.non_empty(foreach.expression, &facts),
+            ));
+        }
+        if let Goal::Loop(target) = self.goal
+            && reachable
+            && statement.span().start.offset < target
+            && target < statement.span().end.offset
+        {
+            self.descend(statement, &facts)?;
+        }
         return match statement {
             Statement::Return(returned) => {
                 self.returned(returned, &facts)?;
@@ -465,6 +731,61 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 })
             }
         };
+    }
+
+    fn effectful(&self, statement: &Statement<'arena>) -> bool {
+        let mut effected = Effected::default();
+        Effects.walk_statement(statement, &mut effected);
+        return effected.effectful
+            || effected.iterated.iter().any(|iterated| {
+                return !self
+                    .artifacts
+                    .get_expression_type(iterated)
+                    .is_some_and(|union| return self.holder_of(union).is_some());
+            });
+    }
+
+    fn descend(&self, statement: &Statement<'arena>, facts: &Facts) -> Result<(), Gap> {
+        let body: &[Statement<'arena>] = match statement {
+            Statement::Try(attempt) => {
+                self.statements(
+                    attempt.block.statements.as_slice(),
+                    Flow {
+                        reachable: true,
+                        facts: facts.clone(),
+                    },
+                )?;
+                return Ok(());
+            }
+            Statement::Foreach(foreach) => match &foreach.body {
+                ForeachBody::Statement(body) => slice::from_ref(*body),
+                ForeachBody::ColonDelimited(body) => body.statements.as_slice(),
+            },
+            Statement::For(r#for) => match &r#for.body {
+                ForBody::Statement(body) => slice::from_ref(*body),
+                ForBody::ColonDelimited(body) => body.statements.as_slice(),
+            },
+            Statement::While(r#while) => match &r#while.body {
+                WhileBody::Statement(body) => slice::from_ref(*body),
+                WhileBody::ColonDelimited(body) => body.statements.as_slice(),
+            },
+            Statement::DoWhile(r#do) => slice::from_ref(r#do.statement),
+            _ => return Ok(()),
+        };
+        let written = written_by_statement(statement);
+        let invariant = if written.labels {
+            Facts::default()
+        } else {
+            facts.clone().disturbed(&written, self.effectful(statement))
+        };
+        self.statements(
+            body,
+            Flow {
+                reachable: true,
+                facts: invariant,
+            },
+        )?;
+        return Ok(());
     }
 
     fn branches(&self, conditional: &If<'arena>, flow: Flow) -> Result<Flow, Gap> {
@@ -528,6 +849,9 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn returned(&self, returned: &Return<'arena>, facts: &Facts) -> Result<(), Gap> {
+        if let Goal::Loop(_) = self.goal {
+            return Ok(());
+        }
         if returned
             .value
             .is_some_and(|value| return self.non_empty(value, facts))
@@ -561,7 +885,10 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn holder(&self, expression: &Expression<'arena>) -> Option<Holder> {
-        let union = self.artifacts.get_expression_type(expression)?;
+        return self.holder_of(self.artifacts.get_expression_type(expression)?);
+    }
+
+    fn holder_of(&self, union: &TUnion) -> Option<Holder> {
         if union.types.is_empty() {
             return None;
         }
@@ -575,22 +902,165 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         return self.trusted(union).then_some(Holder::Collection);
     }
 
-    fn trusted(&self, union: &TUnion) -> bool {
-        return union.types.iter().all(|atomic| {
-            let TAtomic::Object(TObject::Named(named)) = atomic else {
-                return false;
-            };
-            let class = named.name.as_bytes();
-            return self.metadata.is_instance_of(class, COLLECTION)
-                && PRIMITIVES.iter().all(|method| {
-                    return self
-                        .metadata
-                        .get_declaring_method_class(class, method)
-                        .is_some_and(|declaring| {
-                            return one_of(declaring.as_bytes(), &TRUSTED);
-                        });
+    fn declared_in_trusted(&self, class: &[u8], methods: &[&[u8]]) -> bool {
+        return methods.iter().all(|method| {
+            return self
+                .metadata
+                .get_declaring_method_class(class, method)
+                .is_some_and(|declaring| {
+                    return one_of(declaring.as_bytes(), &TRUSTED);
                 });
         });
+    }
+
+    fn trusted_class(&self, class: &[u8]) -> bool {
+        return self.metadata.is_instance_of(class, COLLECTION)
+            && self.declared_in_trusted(class, &PRIMITIVES);
+    }
+
+    fn classes(union: &TUnion) -> Option<Vec<&[u8]>> {
+        if union.types.is_empty() {
+            return None;
+        }
+        return union
+            .types
+            .iter()
+            .map(|atomic| {
+                return match atomic {
+                    TAtomic::Object(TObject::Named(named)) => Some(named.name.as_bytes()),
+                    _ => None,
+                };
+            })
+            .collect();
+    }
+
+    fn lineage(&self, union: &TUnion, each: impl Fn(&[u8]) -> bool) -> bool {
+        return Self::classes(union).is_some_and(|classes| {
+            return classes.into_iter().all(|class| {
+                return each(class)
+                    && self
+                        .metadata
+                        .all_class_like_descendants
+                        .get(&ascii_lowercase_word(class))
+                        .into_iter()
+                        .flatten()
+                        .all(|descendant| return each(descendant.as_bytes()));
+            });
+        });
+    }
+
+    pub(super) fn trusted(&self, union: &TUnion) -> bool {
+        return self.lineage(union, |class| return self.trusted_class(class));
+    }
+
+    fn array_like(&self, union: &TUnion) -> bool {
+        return union.types.is_empty()
+            || union.types.iter().any(|atomic| {
+                return match atomic {
+                    TAtomic::Scalar(_) | TAtomic::Null | TAtomic::Object(TObject::Enum(_)) => false,
+                    TAtomic::Object(TObject::Named(named)) => ARRAYISH.iter().any(|arrayish| {
+                        return self
+                            .metadata
+                            .is_instance_of(named.name.as_bytes(), arrayish);
+                    }),
+                    _ => true,
+                };
+            });
+    }
+
+    fn grouped(&self, rows: &TUnion, key: &str) -> Result<(), Ungrouped> {
+        let unread = || {
+            return Ungrouped::Rows {
+                key: key.to_owned(),
+            };
+        };
+        let classes = Self::classes(rows).ok_or_else(unread)?;
+        let lineage: Vec<&[u8]> = classes
+            .into_iter()
+            .flat_map(|class| {
+                let descendants = self
+                    .metadata
+                    .all_class_like_descendants
+                    .get(&ascii_lowercase_word(class))
+                    .into_iter()
+                    .flatten()
+                    .map(|descendant| return descendant.as_bytes());
+                return std::iter::once(class).chain(descendants);
+            })
+            .collect();
+        for class in lineage {
+            if class.eq_ignore_ascii_case(DATABASE_ROW) {
+                continue;
+            }
+            let model = self
+                .metadata
+                .get_class_like(class)
+                .filter(|_| return self.metadata.is_instance_of(class, MODEL))
+                .ok_or_else(unread)?
+                .original_name;
+            let scalar = match model_attribute(self.metadata, model, key) {
+                Attribute::Raw => true,
+                Attribute::Typed(union) => !self.array_like(&union),
+                Attribute::Unknown => false,
+            };
+            if !scalar {
+                return Err(Ungrouped::Attribute {
+                    model: model.to_string(),
+                    key: key.to_owned(),
+                });
+            }
+        }
+        return Ok(());
+    }
+
+    fn keeps(&self, call: &MethodCall<'arena>, facts: &Facts) -> bool {
+        let Some(method) = member(&call.method) else {
+            return false;
+        };
+        if one_of(method, &PRESERVING) {
+            return true;
+        }
+        if !one_of(method, &KEYING) {
+            return false;
+        }
+        let retrieving = self
+            .artifacts
+            .get_expression_type(call.object)
+            .is_some_and(|union| {
+                return self.lineage(union, |class| {
+                    return self.declared_in_trusted(class, &[method])
+                        && self.declared_in_trusted(class, &RETRIEVING);
+                });
+            });
+        if !retrieving {
+            return false;
+        }
+        if !method.eq_ignore_ascii_case(GROUP_BY) {
+            return true;
+        }
+        let Some(key) = positional(&call.argument_list)
+            .and_then(|arguments| return arguments.first().copied())
+            .and_then(|key| return string_literal(bare(key)))
+            .filter(|key| return !key.contains(NESTED_KEY))
+        else {
+            return false;
+        };
+        let rows = variable(call.object)
+            .and_then(|name| return facts.0.get(name))
+            .and_then(|fact| return fact.rows.as_ref());
+        let grouped = rows.map_or_else(
+            || {
+                return Err(Ungrouped::Rows { key: key.clone() });
+            },
+            |rows| return self.grouped(rows, &key),
+        );
+        return match grouped {
+            Ok(()) => true,
+            Err(ungrouped) => {
+                self.ungrouped.borrow_mut().get_or_insert(ungrouped);
+                false
+            }
+        };
     }
 
     fn called(&self, call: &FunctionCall<'arena>) -> Option<Vec<u8>> {
@@ -713,10 +1183,14 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn fact(&self, name: &[u8], holder: Holder) -> Facts {
+        return self.seeded(name, holder, None);
+    }
+
+    fn seeded(&self, name: &[u8], holder: Holder, rows: Option<TUnion>) -> Facts {
         if self.aliased.contains(name) {
             return Facts::default();
         }
-        return Facts(BTreeMap::from([(name.to_vec(), holder)]));
+        return Facts(BTreeMap::from([(name.to_vec(), Fact { holder, rows })]));
     }
 
     fn counted(&self, expression: &Expression<'arena>) -> Option<(&'arena [u8], Holder)> {
@@ -850,7 +1324,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             }
             Expression::Call(Call::Function(call)) => self.function_result(call, facts),
             Expression::Call(Call::Method(call)) => {
-                member(&call.method).is_some_and(|method| return one_of(method, &PRESERVING))
+                self.keeps(call, facts)
                     && self.holder(call.object) == Some(Holder::Collection)
                     && call
                         .argument_list

@@ -1,3 +1,4 @@
+mod callbacks;
 mod returns;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +15,7 @@ use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     AnonymousClass, ArrowFunction, Assignment, BinaryOperator, Call, Class,
-    ClassLikeMemberSelector, Closure, Enum, Expression, For, Foreach, Function, Method,
+    ClassLikeMemberSelector, Closure, Enum, Expression, For, Foreach, Function, Method, MethodCall,
     PropertyHook, Trait, UnaryPrefix, Variable,
 };
 use mago_syntax::walker::Walker;
@@ -25,6 +26,7 @@ use crate::analysis::with_analysis;
 use crate::index::{Index, Source};
 use crate::inferred::{FunctionId, callees, subtypes};
 use crate::syntax::is_this;
+use callbacks::{CHUNKING, Chunking, RELATION};
 use returns::{Ending, Gap, Prover};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +117,9 @@ pub enum Iteration {
     Returned {
         methods: Vec<String>,
     },
+    Chunked {
+        method: String,
+    },
     MaybeEmpty {
         r#type: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,11 +134,48 @@ pub enum Iteration {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "why")]
 pub enum Unproven {
-    Return { method: String, line: u32 },
-    FallsThrough { method: String },
-    Generator { method: String },
-    Unread { method: String },
-    Dispatch { method: String },
+    Return {
+        method: String,
+        line: u32,
+    },
+    FallsThrough {
+        method: String,
+    },
+    Generator {
+        method: String,
+    },
+    Unread {
+        method: String,
+    },
+    Dispatch {
+        method: String,
+    },
+    ChunkReceiver {
+        method: String,
+    },
+    ChunkParameter {
+        method: String,
+        parameter: String,
+    },
+    ChunkKept {
+        method: String,
+        parameter: String,
+    },
+    ChunkRows {
+        method: String,
+        key: String,
+    },
+    ChunkAttribute {
+        method: String,
+        model: String,
+        key: String,
+    },
+    ChunkMacro {
+        method: String,
+    },
+    ChunkUnfollowed {
+        method: String,
+    },
 }
 
 impl fmt::Display for Unproven {
@@ -154,6 +196,34 @@ impl fmt::Display for Unproven {
             Self::Dispatch { method } => write!(
                 formatter,
                 "not every method a call to {method} can run is in the index"
+            ),
+            Self::ChunkReceiver { method } => write!(
+                formatter,
+                "{method} is not the chunk method of a Laravel query or Eloquent builder"
+            ),
+            Self::ChunkParameter { method, parameter } => write!(
+                formatter,
+                "the parameter {parameter} of the callback of {method} is not a by-value Laravel Collection opcov trusts"
+            ),
+            Self::ChunkKept { method, parameter } => write!(
+                formatter,
+                "{method} passes {parameter} a non-empty chunk, but the loop does not iterate a value proven to keep it non-empty"
+            ),
+            Self::ChunkRows { method, key } => write!(
+                formatter,
+                "opcov cannot read the type of the rows {method} passes, so groupBy('{key}') may put a row in no group"
+            ),
+            Self::ChunkAttribute { method, model, key } => write!(
+                formatter,
+                "the {key} attribute of {model} may hold an array, so groupBy('{key}') on the rows {method} passes may put a row in no group"
+            ),
+            Self::ChunkMacro { method } => write!(
+                formatter,
+                "a macro may replace {method}, which Relation would otherwise forward to the Eloquent builder"
+            ),
+            Self::ChunkUnfollowed { method } => write!(
+                formatter,
+                "the loop is inside a statement opcov does not follow from the start of the callback of {method}"
             ),
         };
     }
@@ -215,10 +285,11 @@ struct Called {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Iterated {
+struct Iterated<'ast, 'arena> {
     span: Span,
     aliasing: Aliasing,
     called: Option<Called>,
+    callback: Option<Chunking<'ast, 'arena>>,
 }
 
 enum Answer {
@@ -229,7 +300,7 @@ enum Answer {
     },
 }
 
-fn iteration(iterated: Option<&TUnion>, found: Iterated) -> Answer {
+fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
     let r#type = iterated.map(|union| return union.get_id().to_string());
     if let (Some(union), Some(r#type)) = (iterated, &r#type)
         && found.aliasing == Aliasing::Unaliased
@@ -263,8 +334,8 @@ struct FirstCheck {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Found {
-    Foreach(Iterated),
+enum Found<'ast, 'arena> {
+    Foreach(Iterated<'ast, 'arena>),
     For(Option<FirstCheck>),
 }
 
@@ -300,29 +371,35 @@ fn entry(first: Option<FirstCheck>, artifacts: &AnalysisArtifacts) -> Iteration 
     };
 }
 
-struct Pending {
+struct Pending<'ast, 'arena> {
     offset: u32,
     span: Span,
     variable: Option<Vec<u8>>,
     called: Option<Called>,
+    callback: Option<Chunking<'ast, 'arena>>,
 }
 
 #[derive(Default)]
-struct Scope {
+struct Scope<'ast, 'arena> {
     referenced: BTreeSet<Vec<u8>>,
-    loops: Vec<Pending>,
+    loops: Vec<Pending<'ast, 'arena>>,
+    callback: Option<Chunking<'ast, 'arena>>,
 }
 
 #[derive(Default)]
-struct Loops {
-    scopes: Vec<Scope>,
+struct Loops<'ast, 'arena> {
+    scopes: Vec<Scope<'ast, 'arena>>,
     classes: Vec<Option<Word>>,
-    found: BTreeMap<u32, Found>,
+    found: BTreeMap<u32, Found<'ast, 'arena>>,
+    callbacks: BTreeMap<u32, Chunking<'ast, 'arena>>,
 }
 
-impl Loops {
-    fn enter(&mut self) {
-        self.scopes.push(Scope::default());
+impl<'ast, 'arena> Loops<'ast, 'arena> {
+    fn enter(&mut self, callback: Option<Chunking<'ast, 'arena>>) {
+        self.scopes.push(Scope {
+            callback,
+            ..Scope::default()
+        });
     }
 
     fn leave(&mut self) {
@@ -345,6 +422,7 @@ impl Loops {
                     span: pending.span,
                     aliasing,
                     called: pending.called,
+                    callback: pending.callback,
                 }),
             );
         }
@@ -443,36 +521,40 @@ struct Wanted<'w, 'arena> {
     file: &'w File,
 }
 
-fn class_named(name: &[u8], loops: &mut Loops) {
+fn class_named(name: &[u8], loops: &mut Loops<'_, '_>) {
     loops.classes.push(Some(ascii_lowercase_word(name)));
 }
 
-impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_, 'arena> {
-    fn walk_in_class(&self, class: &'ast Class<'arena>, loops: &mut Loops) {
+impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'arena> {
+    fn walk_in_class(&self, class: &'ast Class<'arena>, loops: &mut Loops<'ast, 'arena>) {
         class_named(self.names.get(&class.name), loops);
     }
 
-    fn walk_out_class(&self, _: &'ast Class<'arena>, loops: &mut Loops) {
+    fn walk_out_class(&self, _: &'ast Class<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.classes.pop();
     }
 
-    fn walk_in_trait(&self, used: &'ast Trait<'arena>, loops: &mut Loops) {
+    fn walk_in_trait(&self, used: &'ast Trait<'arena>, loops: &mut Loops<'ast, 'arena>) {
         class_named(self.names.get(&used.name), loops);
     }
 
-    fn walk_out_trait(&self, _: &'ast Trait<'arena>, loops: &mut Loops) {
+    fn walk_out_trait(&self, _: &'ast Trait<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.classes.pop();
     }
 
-    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, loops: &mut Loops) {
+    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, loops: &mut Loops<'ast, 'arena>) {
         class_named(self.names.get(&enumeration.name), loops);
     }
 
-    fn walk_out_enum(&self, _: &'ast Enum<'arena>, loops: &mut Loops) {
+    fn walk_out_enum(&self, _: &'ast Enum<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.classes.pop();
     }
 
-    fn walk_in_anonymous_class(&self, anonymous: &'ast AnonymousClass<'arena>, loops: &mut Loops) {
+    fn walk_in_anonymous_class(
+        &self,
+        anonymous: &'ast AnonymousClass<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
         loops.classes.push(
             self.metadata
                 .get_anonymous_class(self.file, anonymous.span())
@@ -480,11 +562,15 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_, 'arena> {
         );
     }
 
-    fn walk_out_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, loops: &mut Loops) {
+    fn walk_out_anonymous_class(
+        &self,
+        _: &'ast AnonymousClass<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
         loops.classes.pop();
     }
 
-    fn walk_in_for(&self, r#for: &'ast For<'arena>, loops: &mut Loops) {
+    fn walk_in_for(&self, r#for: &'ast For<'arena>, loops: &mut Loops<'ast, 'arena>) {
         let offset = r#for.span().start.offset;
         if self.offsets.contains(&offset) {
             loops
@@ -493,7 +579,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_, 'arena> {
         }
     }
 
-    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, loops: &mut Loops) {
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, loops: &mut Loops<'ast, 'arena>) {
         let offset = foreach.span().start.offset;
         if !self.offsets.contains(&offset) {
             return;
@@ -516,57 +602,88 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_, 'arena> {
                 span: foreach.expression.span(),
                 variable: variable(foreach.expression).map(<[u8]>::to_vec),
                 called,
+                callback: scope.callback,
             });
         }
     }
 
-    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, loops: &mut Loops) {
+    fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, loops: &mut Loops<'ast, 'arena>) {
+        if let Some(chunking) = Chunking::of(call) {
+            loops.callbacks.insert(chunking.offset(), chunking);
+        }
+    }
+
+    fn walk_in_unary_prefix(
+        &self,
+        unary: &'ast UnaryPrefix<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
         if let Some(name) = variable(unary.operand).filter(|_| return unary.operator.is_reference())
         {
             loops.reference(name);
         }
     }
 
-    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, loops: &mut Loops) {
+    fn walk_in_assignment(
+        &self,
+        assignment: &'ast Assignment<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
         if let Some(name) = variable(assignment.lhs).filter(|_| return is_reference(assignment.rhs))
         {
             loops.reference(name);
         }
     }
 
-    fn walk_in_function(&self, _: &'ast Function<'arena>, loops: &mut Loops) {
-        loops.enter();
+    fn walk_in_function(&self, _: &'ast Function<'arena>, loops: &mut Loops<'ast, 'arena>) {
+        loops.enter(None);
     }
 
-    fn walk_out_function(&self, _: &'ast Function<'arena>, loops: &mut Loops) {
+    fn walk_out_function(&self, _: &'ast Function<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.leave();
     }
 
-    fn walk_in_method(&self, _: &'ast Method<'arena>, loops: &mut Loops) {
-        loops.enter();
+    fn walk_in_method(&self, _: &'ast Method<'arena>, loops: &mut Loops<'ast, 'arena>) {
+        loops.enter(None);
     }
 
-    fn walk_out_method(&self, _: &'ast Method<'arena>, loops: &mut Loops) {
+    fn walk_out_method(&self, _: &'ast Method<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.leave();
     }
 
-    fn walk_in_property_hook(&self, _: &'ast PropertyHook<'arena>, loops: &mut Loops) {
-        loops.enter();
+    fn walk_in_property_hook(
+        &self,
+        _: &'ast PropertyHook<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
+        loops.enter(None);
     }
 
-    fn walk_out_property_hook(&self, _: &'ast PropertyHook<'arena>, loops: &mut Loops) {
+    fn walk_out_property_hook(
+        &self,
+        _: &'ast PropertyHook<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
         loops.leave();
     }
 
-    fn walk_in_arrow_function(&self, _: &'ast ArrowFunction<'arena>, loops: &mut Loops) {
-        loops.enter();
+    fn walk_in_arrow_function(
+        &self,
+        _: &'ast ArrowFunction<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
+        loops.enter(None);
     }
 
-    fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, loops: &mut Loops) {
+    fn walk_out_arrow_function(
+        &self,
+        _: &'ast ArrowFunction<'arena>,
+        loops: &mut Loops<'ast, 'arena>,
+    ) {
         loops.leave();
     }
 
-    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, loops: &mut Loops) {
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, loops: &mut Loops<'ast, 'arena>) {
         let captured: Vec<&[u8]> = closure
             .use_clause
             .iter()
@@ -577,13 +694,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_, 'arena> {
         for name in &captured {
             loops.reference(name);
         }
-        loops.enter();
+        let callback = loops.callbacks.get(&closure.span().start.offset).copied();
+        loops.enter(callback);
         for name in &captured {
             loops.reference(name);
         }
     }
 
-    fn walk_out_closure(&self, _: &'ast Closure<'arena>, loops: &mut Loops) {
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.leave();
     }
 }
@@ -791,6 +909,32 @@ impl Index {
         };
     }
 
+    fn shadowed_on_relations(&self) -> BTreeSet<Vec<u8>> {
+        return CHUNKING
+            .iter()
+            .filter(|method| {
+                let name = String::from_utf8_lossy(method);
+                return self
+                    .hooks
+                    .registrations()
+                    .macros_naming(&name, |mixin| {
+                        return self
+                            .metadata
+                            .get_declaring_method(mixin.as_bytes(), method)
+                            .is_some();
+                    })
+                    .iter()
+                    .any(|(holder, _)| {
+                        return holder.as_deref().is_none_or(|holder| {
+                            return self.metadata.is_instance_of(holder.as_bytes(), RELATION)
+                                || self.metadata.is_instance_of(RELATION, holder.as_bytes());
+                        });
+                    });
+            })
+            .map(|method| return method.to_ascii_lowercase())
+            .collect();
+    }
+
     pub fn iterations(
         &self,
         path: &str,
@@ -803,6 +947,7 @@ impl Index {
         else {
             return Ok(Iterations::NotIndexed);
         };
+        let shadowed = self.shadowed_on_relations();
         let answers = with_analysis(&self.context(), &source.file, |program, names, analysed| {
             let artifacts = analysed.map_err(|error| {
                 return IterationError::Analysis {
@@ -811,7 +956,7 @@ impl Index {
                 };
             })?;
             let mut found = Loops::default();
-            found.enter();
+            found.enter(None);
             Wanted {
                 offsets,
                 settings: &self.settings,
@@ -827,7 +972,24 @@ impl Index {
                 .map(|(offset, found)| {
                     let answer = match found {
                         Found::Foreach(iterated) => {
-                            iteration(artifacts.get_expression_type(&iterated.span), iterated)
+                            match (
+                                iteration(artifacts.get_expression_type(&iterated.span), &iterated),
+                                iterated.callback,
+                            ) {
+                                (
+                                    Answer::Known(Iteration::MaybeEmpty {
+                                        r#type,
+                                        unproven: None,
+                                    }),
+                                    Some(chunking),
+                                ) => Answer::Known(chunking.iteration(
+                                    &mut Prover::new(&self.metadata, names, artifacts),
+                                    &shadowed,
+                                    offset,
+                                    r#type.as_deref(),
+                                )),
+                                (answer, _) => answer,
+                            }
                         }
                         Found::For(first) => Answer::Known(entry(first, artifacts)),
                     };

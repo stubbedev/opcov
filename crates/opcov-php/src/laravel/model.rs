@@ -12,6 +12,7 @@ use mago_codex::ttype::get_int;
 use mago_codex::ttype::union::TUnion;
 use mago_word::{Word, word};
 
+pub(crate) use attributes::{Attribute, attribute};
 pub(super) use evaluated::{
     evaluate as evaluate_bodies, evaluates_body, install as install_bodies,
 };
@@ -22,7 +23,7 @@ use super::members::{
 };
 use crate::eloquent::{self, Lookup, attribute_argument, class_attribute};
 use crate::facts::{Magic, serves};
-use crate::hierarchy::Hierarchy;
+use crate::hierarchy::{Hierarchy, Scope};
 use crate::types::literal_strings;
 
 pub(super) const MODEL: &[u8] = eloquent::MODEL.as_bytes();
@@ -161,7 +162,7 @@ impl Model {
                     Magic::Call,
                     &self.builder.name.to_string(),
                     &scope.original_name.to_string(),
-                    Some(eloquent::MODEL),
+                    Scope::Class(eloquent::MODEL),
                 )
             {
                 members.insert(

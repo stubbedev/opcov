@@ -8,6 +8,7 @@ use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::atomic::scalar::TScalar;
 use mago_codex::ttype::get_mixed;
 use mago_codex::ttype::union::TUnion;
+use mago_codex::visibility::Visibility;
 use mago_word::Word;
 
 use super::super::members::{Binding, declared_return, object};
@@ -33,6 +34,37 @@ const MUTATOR_SUFFIX: &str = "Attribute";
 enum Casts {
     Known(BTreeMap<String, Typing>),
     Open(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Attribute {
+    Raw,
+    Typed(TUnion),
+    Unknown,
+}
+
+pub(crate) fn attribute(metadata: &CodebaseMetadata, model: Word, name: &str) -> Attribute {
+    let property = format!("${name}");
+    if metadata
+        .get_declaring_property(model.as_bytes(), property.as_bytes())
+        .is_some_and(|declared| return declared.read_visibility == Visibility::Public)
+    {
+        return Attribute::Unknown;
+    }
+    if let Some((_, union)) = read(metadata, model)
+        .into_iter()
+        .find(|(key, _)| return key == name)
+    {
+        return if union.is_mixed() {
+            Attribute::Unknown
+        } else {
+            Attribute::Typed(union)
+        };
+    }
+    return match casts(metadata, &object(model, None)) {
+        Casts::Known(_) => Attribute::Raw,
+        Casts::Open(_) => Attribute::Unknown,
+    };
 }
 
 pub(super) fn read(metadata: &CodebaseMetadata, model: Word) -> Vec<(String, TUnion)> {

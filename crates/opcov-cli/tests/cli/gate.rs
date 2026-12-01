@@ -683,6 +683,10 @@ const BUILD: &str = r#""App\\Builder::build":{"span":null,"outcomes":[{"id":"o1"
 const AUTOLOAD_MAP: &str = "<?php\n\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n\nreturn array(\n@ENTRIES@);\n";
 
 fn composer(directory: &Path) {
+    composer_mapping(directory, "");
+}
+
+fn composer_mapping(directory: &Path, mapped: &str) {
     fs::write(
         directory.join("composer.json"),
         r#"{"autoload": {"psr-4": {"App\\": "app/"}}}"#,
@@ -690,11 +694,9 @@ fn composer(directory: &Path) {
     .unwrap();
     let maps = directory.join("vendor/composer");
     fs::create_dir_all(&maps).unwrap();
+    let psr4 = format!("{mapped}    'App\\\\' => array($baseDir . '/app'),\n");
     for (map, entries) in [
-        (
-            "autoload_psr4.php",
-            "    'App\\\\' => array($baseDir . '/app'),\n",
-        ),
+        ("autoload_psr4.php", psr4.as_str()),
         ("autoload_classmap.php", ""),
         ("autoload_files.php", ""),
     ] {
@@ -1005,6 +1007,98 @@ fn a_for_loop_whose_first_check_holds_on_constant_bounds_is_listed() {
         "    loop l1 (PreTest, line 12) cannot run zero times: its bounds are constant: 1 <= 3\n",
         "    loop l2 (PreTest, line 15) never ran zero times\n",
         "    loop l3 (PreTest, line 18) never ran zero times\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+}
+
+const EXPORTER: &str = "<?php
+
+namespace App;
+
+use Illuminate\\Database\\Query\\Builder;
+use Illuminate\\Support\\Collection;
+
+final class Exporter
+{
+    public function grouped(Builder $query): void
+    {
+        $query->chunk(100, function (Collection $rows): void {
+            foreach ($rows->groupBy('client_id') as $clientRows) {
+                $this->send($clientRows);
+            }
+            foreach ($rows->filter() as $kept) {
+                $this->send($kept);
+            }
+        });
+    }
+
+    private function send(mixed $value): void
+    {
+    }
+}
+";
+
+const EXPORT: &str = r#""{closure}@app/Exporter.php:12-19":{"span":null,"outcomes":[{"id":"o1","site":@FIRST@,"kind":"LoopBack","line":13,"span":null,"hits":[0]},{"id":"o2","site":@FIRST@,"kind":"LoopExit","line":13,"span":null,"hits":[0]},{"id":"o3","site":@SECOND@,"kind":"LoopBack","line":16,"span":null,"hits":[0]},{"id":"o4","site":@SECOND@,"kind":"LoopExit","line":16,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":@FIRST@,"kind":"Foreach","line":13,"zero":[],"second":[0]},{"id":"l2","site":@SECOND@,"kind":"Foreach","line":16,"zero":[],"second":[0]}]}"#;
+
+const LARAVEL_STUBS: &str = "../opcov-php/tests/fixtures/chunk_callbacks/vendor/laravel";
+const LARAVEL_MAPPING: &str = "    'Illuminate\\\\Support\\\\' => array($vendorDir . '/laravel/framework/src/Illuminate/Collections'),\n    'Illuminate\\\\Database\\\\' => array($vendorDir . '/laravel/framework/src/Illuminate/Database'),\n";
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_foreach_over_the_chunk_a_query_builder_passes_its_callback_is_listed() {
+    let export = EXPORT.replace("@FIRST@", "3").replace("@SECOND@", "8");
+    let (directory, report) = sources_project(
+        "gate_chunk_callback",
+        &[("app/Exporter.php", EXPORTER, &export)],
+    );
+    composer_mapping(&directory, LARAVEL_MAPPING);
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(LARAVEL_STUBS),
+        &directory.join("vendor/laravel"),
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Exporter.php:13", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let result = json(&output);
+    let callback = function(&result, "{closure}@app/Exporter.php:12-19");
+    assert_eq!(
+        callback["loops_non_empty"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 13, "because": {"by": "chunk", "method": "Illuminate\\Database\\Query\\Builder::chunk"}}
+        ]),
+        "chunk calls its callback only with a non-empty chunk, and grouping database rows by a column keeps every row"
+    );
+    assert_eq!(
+        callback["loops_never_zero"],
+        serde_json::json!([
+            {"id": "l2", "kind": "Foreach", "line": 16, "unproven": {"why": "chunk_kept", "method": "Illuminate\\Database\\Query\\Builder::chunk", "parameter": "$rows"}}
+        ]),
+        "the first loop's calls may change the chunk, and filter may drop every row"
+    );
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Exporter.php:13"],
+    ));
+    for line in [
+        "    loop l1 (Foreach, line 13) cannot run zero times: Illuminate\\Database\\Query\\Builder::chunk calls its callback only with a non-empty chunk\n",
+        "    loop l2 (Foreach, line 16) never ran zero times; not proven non-empty: Illuminate\\Database\\Query\\Builder::chunk passes $rows a non-empty chunk, but the loop does not iterate a value proven to keep it non-empty\n",
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
     }
