@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::visibility::Visibility;
+use mago_word::ascii_lowercase_word;
 
 use crate::target::Kind;
 
@@ -31,6 +33,13 @@ pub(crate) fn trait_users(codebase: &CodebaseMetadata) -> TraitUsers {
 pub(crate) enum Access {
     Shared,
     Private(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Audience {
+    Everyone,
+    Family(Vec<String>),
+    Own(String),
 }
 
 #[derive(Clone, Copy)]
@@ -68,43 +77,132 @@ impl<'c> Hierarchy<'c> {
             });
     }
 
-    pub(crate) fn access(self, kind: Kind, class: &str, member: &str) -> Access {
+    fn declared(self, kind: Kind, class: &str, member: &str) -> Option<(Visibility, String)> {
         let codebase = self.0;
         let class = class.as_bytes();
-        let private = match kind {
-            Kind::Method => codebase
-                .get_declaring_method(class, member.as_bytes())
-                .and_then(|method| return method.method_metadata.as_ref())
-                .filter(|method| return method.visibility.is_private())
-                .and_then(|_| return codebase.get_declaring_method_class(class, member.as_bytes())),
+        return match kind {
+            Kind::Method => {
+                let visibility = codebase
+                    .get_declaring_method(class, member.as_bytes())?
+                    .method_metadata
+                    .as_ref()?
+                    .visibility;
+                let declaring = codebase.get_declaring_method_class(class, member.as_bytes())?;
+                Some((visibility, declaring.to_string()))
+            }
             Kind::Property => {
                 let property = format!("${member}");
-                codebase
-                    .get_declaring_property(class, property.as_bytes())
-                    .filter(|declared| return declared.read_visibility.is_private())
-                    .and_then(|_| {
-                        return codebase.get_declaring_property_class(class, property.as_bytes());
-                    })
+                let visibility = codebase
+                    .get_declaring_property(class, property.as_bytes())?
+                    .read_visibility;
+                let declaring =
+                    codebase.get_declaring_property_class(class, property.as_bytes())?;
+                Some((visibility, declaring.to_string()))
             }
-            Kind::Constant => codebase
-                .get_class_constant(class, member.as_bytes())
-                .filter(|constant| return constant.visibility.is_private())
-                .and_then(|_| return codebase.get_class_like(class))
-                .map(|declaring| return declaring.original_name),
+            Kind::Constant => {
+                let visibility = codebase
+                    .get_class_constant(class, member.as_bytes())?
+                    .visibility;
+                let declaring = codebase.get_class_like(class)?.original_name;
+                Some((visibility, declaring.to_string()))
+            }
             Kind::Function | Kind::GlobalConstant | Kind::View => None,
         };
-        return private.map_or(Access::Shared, |declaring| {
-            return Access::Private(declaring.to_string());
-        });
     }
 
-    pub(crate) fn sees(self, scope: Option<&str>, access: &Access) -> bool {
-        let Access::Private(declaring) = access else {
-            return true;
+    pub(crate) fn access(self, kind: Kind, class: &str, member: &str) -> Access {
+        return match self.declared(kind, class, member) {
+            Some((Visibility::Private, declaring)) => Access::Private(declaring),
+            _ => Access::Shared,
         };
-        return scope.is_some_and(|scope| {
-            return scope.eq_ignore_ascii_case(declaring)
-                || self.is_trait(declaring) && self.uses_trait(scope, declaring);
-        });
+    }
+
+    pub(crate) fn audience(self, kind: Kind, class: &str, member: &str) -> Audience {
+        return self.declared(kind, class, member).map_or(
+            Audience::Everyone,
+            |(visibility, declaring)| {
+                return self.audience_of(kind, class, member, visibility, declaring);
+            },
+        );
+    }
+
+    pub(crate) fn audience_of(
+        self,
+        kind: Kind,
+        class: &str,
+        member: &str,
+        visibility: Visibility,
+        declaring: String,
+    ) -> Audience {
+        return match visibility {
+            Visibility::Public => Audience::Everyone,
+            Visibility::Private => Audience::Own(declaring),
+            Visibility::Protected => Audience::Family(self.family(kind, class, member, declaring)),
+        };
+    }
+
+    fn family(self, kind: Kind, class: &str, member: &str, declaring: String) -> Vec<String> {
+        let root = if kind == Kind::Constant {
+            declaring
+        } else {
+            self.root(kind, class, member)
+        };
+        if !self.is_trait(&root) {
+            return vec![root];
+        }
+        let lowered = ascii_lowercase_word(root.as_bytes());
+        let mut family: Vec<String> = self
+            .0
+            .class_likes
+            .values()
+            .filter(|metadata| return metadata.used_traits.contains(&lowered))
+            .map(|metadata| {
+                let user = metadata.original_name.to_string();
+                if kind == Kind::Constant {
+                    return user;
+                }
+                return self.root(kind, &user, member);
+            })
+            .collect();
+        family.push(root);
+        family.sort();
+        family.dedup();
+        return family;
+    }
+
+    fn root(self, kind: Kind, class: &str, member: &str) -> String {
+        let Some(metadata) = self.0.get_class_like(class.as_bytes()) else {
+            return class.to_owned();
+        };
+        return metadata
+            .all_parent_classes
+            .iter()
+            .filter_map(|parent| return self.0.get_class_like(parent.as_bytes()))
+            .filter(|parent| {
+                return self
+                    .declared(kind, &parent.original_name.to_string(), member)
+                    .is_some_and(|(visibility, _)| return !visibility.is_private());
+            })
+            .min_by_key(|parent| return parent.all_parent_classes.len())
+            .unwrap_or(metadata)
+            .original_name
+            .to_string();
+    }
+
+    pub(crate) fn sees(self, scope: Option<&str>, audience: &Audience) -> bool {
+        return match audience {
+            Audience::Everyone => true,
+            Audience::Own(declaring) => scope.is_some_and(|scope| {
+                return scope.eq_ignore_ascii_case(declaring)
+                    || self.is_trait(declaring) && self.uses_trait(scope, declaring);
+            }),
+            Audience::Family(roots) => scope.is_some_and(|scope| {
+                return roots.iter().any(|root| {
+                    return self.is(scope, root)
+                        || self.is(root, scope)
+                        || self.is_trait(root) && self.uses_trait(scope, root);
+                });
+            }),
+        };
     }
 }

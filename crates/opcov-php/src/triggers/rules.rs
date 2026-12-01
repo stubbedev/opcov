@@ -242,6 +242,7 @@ impl<'c> Framework<'c> {
                 .flat_map(|rule| return rule(self, &target.member))
                 .collect(),
             (Kind::View, None) => views::rendered(self, &target.member),
+            (Kind::Property, Some(class)) => console::configured(self, class, &target.member),
             _ => Vec::new(),
         };
     }

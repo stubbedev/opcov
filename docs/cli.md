@@ -615,6 +615,16 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
   for a trait's private member the trait and the classes that use it. The
   framework never calls a private method, so it is no event or model
   listener, queued job or command entry point.
+- **A protected member is used only from inside its hierarchy:** the class
+  that first declares it (for a method or property, the topmost ancestor
+  declaring it non-private), that class's ancestors and descendants, and the
+  classes using a trait that declares it. A read or call outside that
+  hierarchy is never a use, not even by name on a receiver of unknown type;
+  inside it, an unknown receiver is still a by-name use. A property Laravel
+  reads when it constructs an Artisan command (`$signature`, `$name`,
+  `$description`, `$help`, `$hidden`, `$aliases`, and
+  `$isolated`/`$isolatedExitCode` on an `Isolatable` command) is used
+  wherever that command, or a subclass inheriting it, runs.
 - **Traits are analysed per using class.** A use the using class decides
   (`(new static())->handle()` in a trait) is reported as
   `<target> via <class>`; any other use belongs to the trait. `parent::` in

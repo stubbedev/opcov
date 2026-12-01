@@ -25,7 +25,7 @@ use mago_span::Span;
 use mago_word::{Word, ascii_lowercase_word, word};
 
 use crate::eloquent::{BUILDER, Implied, MODEL, MODEL_TEMPLATE, RELATED_TEMPLATE, RELATION};
-use crate::hierarchy::{Access, Hierarchy};
+use crate::hierarchy::Hierarchy;
 use crate::laravel::testing::Tested;
 use crate::laravel::{
     Action, CONVENTIONS, ENUMERABLE, Encoding, Forwards, HANDLE, Handling, INVOKABLE, Invokable,
@@ -227,23 +227,6 @@ pub(crate) fn implied_words(method: &str) -> Vec<&'static str> {
     return Vec::new();
 }
 
-fn visible(
-    hierarchy: Hierarchy<'_>,
-    scope: Option<&str>,
-    declaring: &str,
-    visibility: Visibility,
-) -> bool {
-    return match visibility {
-        Visibility::Public => true,
-        Visibility::Private => hierarchy.sees(scope, &Access::Private(declaring.to_owned())),
-        Visibility::Protected => scope.is_some_and(|scope| {
-            return hierarchy.is(scope, declaring)
-                || hierarchy.is(declaring, scope)
-                || hierarchy.is_trait(declaring) && hierarchy.uses_trait(scope, declaring);
-        }),
-    };
-}
-
 pub(crate) fn real_method(
     codebase: &CodebaseMetadata,
     class: &str,
@@ -287,7 +270,9 @@ pub(crate) fn serves(
     let codebase = hierarchy.codebase();
     if magic.kind() == Kind::Method {
         return real_method(codebase, class, member).is_some_and(|(declaring, visibility)| {
-            return visible(hierarchy, scope, &declaring, visibility);
+            let audience =
+                hierarchy.audience_of(Kind::Method, class, member, visibility, declaring);
+            return hierarchy.sees(scope, &audience);
         });
     }
     let property = format!("${member}");
@@ -304,7 +289,14 @@ pub(crate) fn serves(
             } else {
                 declared.read_visibility
             };
-            return visible(hierarchy, scope, &declaring.to_string(), visibility);
+            let audience = hierarchy.audience_of(
+                Kind::Property,
+                class,
+                member,
+                visibility,
+                declaring.to_string(),
+            );
+            return hierarchy.sees(scope, &audience);
         });
 }
 

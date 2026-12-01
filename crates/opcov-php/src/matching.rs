@@ -9,7 +9,7 @@ use crate::eloquent::reaching;
 use crate::facts::{
     CONSTRUCTOR, DESTRUCTOR, IMPLIED, Magic, NEW, Reference, implied_words, serves, short_name,
 };
-use crate::hierarchy::{Access, Hierarchy};
+use crate::hierarchy::{Audience, Hierarchy};
 use crate::laravel::testing::Tested;
 use crate::laravel::{Forwards, convention_words};
 use crate::target::{Kind, Request, Resolution, Target};
@@ -30,7 +30,7 @@ fn lower(text: &str) -> String {
 struct Declared {
     target: Target,
     class: String,
-    access: Access,
+    audience: Audience,
 }
 
 pub(crate) struct Matcher<'c> {
@@ -74,7 +74,9 @@ impl<'c> Matcher<'c> {
             matcher.members.entry(key).or_default().push(Declared {
                 target: target.clone(),
                 class: class.clone(),
-                access: matcher.hierarchy.access(target.kind, class, &target.member),
+                audience: matcher
+                    .hierarchy
+                    .audience(target.kind, class, &target.member),
             });
         }
         let mut seeds = Vec::new();
@@ -261,7 +263,7 @@ impl<'c> Matcher<'c> {
             .into_iter()
             .flatten();
         return candidates
-            .filter(|declared| return self.hierarchy.sees(scope, &declared.access))
+            .filter(|declared| return self.hierarchy.sees(scope, &declared.audience))
             .filter_map(|declared| {
                 let resolution = receivers.matching(|receiver| {
                     return self.reaches(dispatch, kind, receiver, &declared.class, member);
@@ -291,7 +293,7 @@ impl<'c> Matcher<'c> {
             .iter()
             .filter(|((declared_kind, _), _)| return *declared_kind == kind)
             .flat_map(|(_, declared)| return declared.iter())
-            .filter(|declared| return self.hierarchy.sees(scope, &declared.access))
+            .filter(|declared| return self.hierarchy.sees(scope, &declared.audience))
             .filter_map(|declared| {
                 receivers.matching(|receiver| {
                     return self.reaches(
@@ -325,7 +327,7 @@ impl<'c> Matcher<'c> {
             .into_iter()
             .flatten();
         return candidates
-            .filter(|declared| return self.hierarchy.sees(scope, &declared.access))
+            .filter(|declared| return self.hierarchy.sees(scope, &declared.audience))
             .filter_map(|declared| {
                 let reached = receivers.matching(|receiver| {
                     let runtime = if self.hierarchy.is(&declared.class, receiver) {
