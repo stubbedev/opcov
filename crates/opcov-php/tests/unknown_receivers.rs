@@ -178,4 +178,34 @@ mod unknown_receivers {
              arguments, a Stringable Label for a string and a spread may construct it, so those stay unresolved uses"
         );
     }
+
+    #[test]
+    fn untyped_object_typed_and_magic_receivers_make_no_consumer_of_a_dto_property() {
+        let answer = index().answer(&Query {
+            changes: Vec::new(),
+            request: request(
+                &["property App\\Data\\Handoff::id"],
+                &["app/Uses/Ids.php", "app/Http/Requests/HostRequest.php"],
+            ),
+            depth: 2,
+        });
+        assert!(
+            answer.tree.consumers.is_empty(),
+            "{:?}: an untyped iterated value, an object-typed row, a relation property typed as its model and a \
+             FormRequest route property cannot hold the DTO",
+            answer.tree.consumers
+        );
+        let typed: Vec<String> = uses(
+            &["property App\\Data\\Handoff::id"],
+            &["app/Uses/Ids.php", "app/Http/Requests/HostRequest.php"],
+        )
+        .into_iter()
+        .filter(|found| return !found.contains("Unresolved"))
+        .collect();
+        assert_eq!(
+            typed,
+            Vec::<String>::new(),
+            "no use is matched by type or by name"
+        );
+    }
 }
