@@ -12,16 +12,19 @@ use mago_syntax::cst::{
 use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 
-use crate::index::{IndexError, load};
-use crate::project::Project;
-use crate::syntax::{class_constant, string_literal};
+use super::providers::{
+    APP_CONFIG, APP_KEY, CONFIG_CACHE, discovered, elements, framework_config, keyed, optional,
+    parsed, returned,
+};
+use crate::index::{IndexError, application};
+use crate::project::{Application, Project};
+use crate::syntax::{class_constant, class_or_string, string_literal};
 
-const CONFIG: &str = "config/app.php";
-const FACADE: &str = "vendor/laravel/framework/src/Illuminate/Support/Facades/Facade.php";
-const SECTION: &str = "aliases";
+const FACADE: &str = "Illuminate\\Support\\Facades\\Facade";
+const ALIASES: &str = "aliases";
 const DEFAULTS: &[u8] = b"defaultAliases";
 const STUB: &[u8] = b"<laravel class aliases>";
-const APPLICATION: &str = "vendor/laravel/framework/src/Illuminate/Foundation/Application.php";
+const APPLICATION: &str = "Illuminate\\Foundation\\Application";
 const CORE_ALIASES: &[u8] = b"registerCoreContainerAliases";
 const ALIAS_LOADER: &str = "Illuminate\\Foundation\\AliasLoader";
 const FACADE_STUB: &str = "stubs/facade.stub";
@@ -72,7 +75,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Pairs> for Collector<'_, 'arena> {
         let key = string_literal(element.key);
         if matches!(self.source, Source::Config)
             && pairs.section.is_none()
-            && key.as_deref() == Some(SECTION)
+            && key.as_deref() == Some(ALIASES)
         {
             pairs.section = Some(element.value.span());
             return;
@@ -82,7 +85,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Pairs> for Collector<'_, 'arena> {
                 .section
                 .is_some_and(|section| return contains(section, element.span()));
         if let (true, Some(alias), Some(class)) =
-            (inside, key, class_constant(self.names, element.value))
+            (inside, key, class_or_string(self.names, element.value))
         {
             pairs.found.push((alias, class));
         }
@@ -100,27 +103,80 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Pairs> for Collector<'_, 'arena> {
     }
 }
 
-fn vendored(root: &Path, relative: &str) -> Result<Option<File>, IndexError> {
-    let path = root.join(relative);
-    let content = match std::fs::read(&path) {
-        Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(IndexError::Read { path, error }),
-    };
-    return Ok(Some(File::ephemeral(
-        Cow::Owned(relative.as_bytes().to_vec()),
-        Cow::Owned(content),
-    )));
-}
-
-fn pairs_in(root: &Path, relative: &str, source: Source) -> Result<Pairs, IndexError> {
+fn pairs_in(project: &Project, path: Option<&Path>, source: Source) -> Result<Pairs, IndexError> {
     let mut pairs = Pairs::default();
-    if let Some(file) = vendored(root, relative)? {
+    if let Some(path) = path
+        && let Some(file) = optional(project, path)?
+    {
         walk(&file, |names, program| {
             Collector { names, source }.walk_program(program, &mut pairs);
         });
     }
     return Ok(pairs);
+}
+
+fn cached_aliases(
+    project: &Project,
+    application: &Application,
+) -> Result<Option<Vec<(String, String)>>, IndexError> {
+    let Some(file) = optional(project, &application.bootstrap().join(CONFIG_CACHE))? else {
+        return Ok(None);
+    };
+    return Ok(Some(parsed(&file, |program, names| {
+        return returned(program)
+            .and_then(|config| return keyed(config, APP_KEY))
+            .and_then(|app| return keyed(app, ALIASES))
+            .and_then(elements)
+            .into_iter()
+            .flatten()
+            .filter_map(|element| {
+                return match element {
+                    ArrayElement::KeyValue(pair) => Some((
+                        string_literal(pair.key)?,
+                        class_or_string(names, pair.value)?,
+                    )),
+                    ArrayElement::Value(_)
+                    | ArrayElement::Variadic(_)
+                    | ArrayElement::Missing(_) => None,
+                };
+            })
+            .collect();
+    })));
+}
+
+fn configured_aliases(
+    project: &Project,
+    application: &Application,
+) -> Result<Vec<(String, String)>, IndexError> {
+    if let Some(cached) = cached_aliases(project, application)? {
+        return Ok(cached);
+    }
+    let own = pairs_in(
+        project,
+        Some(&application.config().join(APP_CONFIG)),
+        Source::Config,
+    )?;
+    let configured = if own.section.is_some() {
+        own
+    } else {
+        pairs_in(
+            project,
+            framework_config(project).as_deref(),
+            Source::Config,
+        )?
+    };
+    let mut listed = if configured.uses_defaults {
+        pairs_in(
+            project,
+            project.class_file(FACADE).as_deref(),
+            Source::Defaults,
+        )?
+        .found
+    } else {
+        Vec::new()
+    };
+    listed.extend(configured.found);
+    return Ok(listed);
 }
 
 fn walk(file: &File, inspect: impl FnOnce(&ResolvedNames<'_>, &mago_syntax::cst::Program<'_>)) {
@@ -130,15 +186,36 @@ fn walk(file: &File, inspect: impl FnOnce(&ResolvedNames<'_>, &mago_syntax::cst:
     inspect(&names, program);
 }
 
-pub(crate) fn stub(root: &Path) -> Result<File, IndexError> {
-    let configured = pairs_in(root, CONFIG, Source::Config)?;
-    let mut aliases = if configured.uses_defaults {
-        pairs_in(root, FACADE, Source::Defaults)?.found
-    } else {
-        Vec::new()
+pub(super) fn class_aliases(project: &Project) -> Result<Vec<(String, String)>, IndexError> {
+    let Some(application) = application(project)? else {
+        return Ok(Vec::new());
     };
-    aliases.extend(configured.found);
-    let mut bound: Vec<String> = core_container_aliases(root)?
+    let mut listed = configured_aliases(project, &application)?;
+    let discovery = discovered(project, &application)?;
+    listed.extend(
+        discovery
+            .configurations
+            .iter()
+            .filter_map(|laravel| return laravel.get(ALIASES)?.as_object())
+            .flat_map(|aliases| {
+                return aliases.iter().filter_map(|(alias, class)| {
+                    return class
+                        .as_str()
+                        .map(|class| return (alias.clone(), class.to_owned()));
+                });
+            }),
+    );
+    let mut aliases: Vec<(String, String)> = Vec::new();
+    for (alias, class) in listed {
+        aliases.retain(|(existing, _)| return *existing != alias);
+        aliases.push((alias, class));
+    }
+    return Ok(aliases);
+}
+
+pub(crate) fn stub(project: &Project) -> Result<File, IndexError> {
+    let aliases = class_aliases(project)?;
+    let mut bound: Vec<String> = core_container_aliases(project)?
         .into_iter()
         .map(|(class, _)| return class)
         .collect();
@@ -201,19 +278,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, CoreAliases> for CoreCollector<'_, 'aren
     }
 }
 
-fn read(project: &Project, path: &Path) -> Result<Option<File>, IndexError> {
-    return match load(project, path) {
-        Ok(file) => Ok(Some(file)),
-        Err(IndexError::Read { error, .. }) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    };
-}
-
-pub(super) fn core_container_aliases(root: &Path) -> Result<Vec<(String, String)>, IndexError> {
+pub(super) fn core_container_aliases(
+    project: &Project,
+) -> Result<Vec<(String, String)>, IndexError> {
     let mut aliases = CoreAliases::default();
-    if let Some(file) = vendored(root, APPLICATION)? {
+    if let Some(path) = project.class_file(APPLICATION)
+        && let Some(file) = optional(project, &path)?
+    {
         walk(&file, |names, program| {
             CoreCollector { names }.walk_program(program, &mut aliases);
         });
@@ -234,7 +305,7 @@ pub(crate) fn real_time_facade(project: &Project, class: &str) -> Result<Option<
     else {
         return Ok(None);
     };
-    let Some(stub) = read(project, &stub)? else {
+    let Some(stub) = optional(project, &stub)? else {
         return Ok(None);
     };
     let (namespace, name) = class

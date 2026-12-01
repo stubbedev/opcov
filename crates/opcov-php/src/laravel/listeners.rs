@@ -5,7 +5,9 @@ use mago_codex::visibility::Visibility;
 use mago_database::file::{File, FileId, HasFileId};
 use mago_word::Word;
 
+use super::container::SERVICE_PROVIDER;
 use super::evaluate::{Arguments, EVENT_SERVICE_PROVIDER, Evaluator, Found, Frame, normalized};
+use super::providers::RegisteredProviders;
 use super::values::{Key, Possible, Value};
 use crate::analysis::Context;
 use crate::hierarchy::{Access, Hierarchy};
@@ -24,6 +26,7 @@ const DISCOVERABLE: &str = "Illuminate\\Contracts\\Events\\ShouldBeDiscovered";
 const DEFAULT_DISCOVERY: &str = "app/Listeners";
 const DEFAULT_METHOD: &str = "handle";
 const INVOKE: &str = "__invoke";
+const BEFORE_BOOTING: [&str; 2] = ["__construct", "register"];
 const WILDCARD: char = '*';
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -111,7 +114,8 @@ fn events_of(value: &Value) -> Vec<Listened> {
         | Value::Bool(_)
         | Value::Dispatcher
         | Value::Closure { .. }
-        | Value::Method(_) => Vec::new(),
+        | Value::Method(_)
+        | Value::Builder(_) => Vec::new(),
     };
 }
 
@@ -200,7 +204,8 @@ fn handlers(value: &Value) -> Vec<Handler> {
         | Value::Null
         | Value::Bool(_)
         | Value::Int(_)
-        | Value::Dispatcher => Vec::new(),
+        | Value::Dispatcher
+        | Value::Builder(_) => Vec::new(),
     };
 }
 
@@ -425,7 +430,44 @@ impl Building<'_> {
         subscribers: &mut Vec<(Possible, Resolution)>,
         discovery: &mut Settings,
     ) {
+        let found = self.evaluator.take();
+        self.handle(found, resolution, subscribers, discovery);
+    }
+
+    fn registered_state(
+        &mut self,
+        provider: &str,
+        subscribers: &mut Vec<(Possible, Resolution)>,
+        discovery: &mut Settings,
+    ) {
+        for method in BEFORE_BOOTING {
+            self.evaluator
+                .call(provider, method, Self::own_frame(provider));
+        }
+        let mut others = Vec::new();
         for found in self.evaluator.take() {
+            match found {
+                Found::Property {
+                    class,
+                    property,
+                    value,
+                } if property == LISTEN_PROPERTY || property == SUBSCRIBE_PROPERTY => {
+                    self.evaluator.assume(&class, &property, value);
+                }
+                other => others.push(other),
+            }
+        }
+        self.handle(others, Resolution::Typed, subscribers, discovery);
+    }
+
+    fn handle(
+        &mut self,
+        found: Vec<Found>,
+        resolution: Resolution,
+        subscribers: &mut Vec<(Possible, Resolution)>,
+        discovery: &mut Settings,
+    ) {
+        for found in found {
             match found {
                 Found::Listen { events, listener } => {
                     self.listen(&events, listener.as_ref(), resolution);
@@ -440,6 +482,8 @@ impl Building<'_> {
                     }
                 }
                 Found::Configured => discovery.configured = true,
+                Found::GuessesClassNames => discovery.guessed = true,
+                Found::Give { .. } | Found::Property { .. } => {}
                 Found::WithEvents(argument) => {
                     discovery.configured = true;
                     let Some(argument) = argument else {
@@ -459,34 +503,59 @@ impl Building<'_> {
         }
     }
 
-    fn providers(&self) -> Vec<String> {
-        let mut found: Vec<String> = self
-            .codebase
-            .class_likes
-            .values()
-            .filter(|metadata| {
-                return metadata.kind.is_class()
-                    && !metadata.flags.is_abstract()
-                    && self.files.contains_key(&metadata.span.file_id)
-                    && self
-                        .hierarchy()
-                        .is(&metadata.original_name.to_string(), EVENT_SERVICE_PROVIDER);
-            })
-            .map(|metadata| return metadata.original_name.to_string())
-            .collect();
-        found.sort();
+    fn providers(&self, registered: &RegisteredProviders) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for provider in registered.classes() {
+            let Some(metadata) = self.codebase.get_class_like(provider.as_bytes()) else {
+                continue;
+            };
+            let name = metadata.original_name.to_string();
+            if metadata.kind.is_class()
+                && !metadata.flags.is_abstract()
+                && self.hierarchy().is(&name, EVENT_SERVICE_PROVIDER)
+                && !found.contains(&name)
+            {
+                found.push(name);
+            }
+        }
         return found;
     }
 
-    fn property(&self, class: &str, property: &str) -> Possible {
-        let name = format!("${property}");
-        return self
-            .codebase
-            .get_declaring_property(class.as_bytes(), name.as_bytes())
-            .and_then(|declared| return declared.default_type_metadata.as_ref())
-            .map_or_else(Possible::unknown, |default| {
-                return super::values::of_type(&default.type_union);
+    fn declared_in(&self, files: &BTreeSet<FileId>) -> HashMap<FileId, Vec<String>> {
+        let mut declared: HashMap<FileId, Vec<String>> = HashMap::new();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each file's classes only answer whether any of them runs, which no order changes"
+        )]
+        for metadata in self.codebase.class_likes.values() {
+            if metadata.kind.is_class() && files.contains(&metadata.span.file_id) {
+                declared
+                    .entry(metadata.span.file_id)
+                    .or_default()
+                    .push(metadata.original_name.to_string());
+            }
+        }
+        return declared;
+    }
+
+    fn runs(&self, registered: &RegisteredProviders, declared: Option<&Vec<String>>) -> bool {
+        let Some(declared) = declared else {
+            return true;
+        };
+        return declared.is_empty()
+            || declared.iter().any(|class| {
+                return registered.executed(class).is_some()
+                    || !self
+                        .codebase
+                        .is_instance_of(class.as_bytes(), SERVICE_PROVIDER);
             });
+    }
+
+    fn property(&self, class: &str, property: &str) -> Possible {
+        return self
+            .evaluator
+            .property(class, property)
+            .unwrap_or_else(Possible::unknown);
     }
 
     fn provider_listens(&mut self, provider: &str) {
@@ -495,6 +564,30 @@ impl Building<'_> {
         } else {
             self.call(provider, LISTENS, Self::own_frame(provider))
         };
+        self.mapped(&mapping);
+    }
+
+    fn cached_listens(&mut self, cache: &Possible, provider: &str) {
+        let mut mapping = Possible::default();
+        for alternative in cache.iter() {
+            let Value::Array(entries) = alternative else {
+                mapping.join(Possible::unknown());
+                continue;
+            };
+            for (key, events) in entries {
+                match key {
+                    Key::Text(cached) if cached.eq_ignore_ascii_case(provider) => {
+                        mapping.join(events.clone());
+                    }
+                    Key::Unknown => mapping.join(events.clone()),
+                    Key::Text(_) | Key::Int(_) => {}
+                }
+            }
+        }
+        self.mapped(&mapping);
+    }
+
+    fn mapped(&mut self, mapping: &Possible) {
         for alternative in mapping.iter() {
             let entries = match alternative {
                 Value::Array(entries) => entries.clone(),
@@ -629,6 +722,42 @@ impl Building<'_> {
         }
     }
 
+    fn discover(
+        &mut self,
+        settings: &Settings,
+        providers: &[String],
+        cache: Option<&Possible>,
+        paths_of: &HashMap<FileId, String>,
+    ) {
+        let framework = settings.configured && !settings.disabled;
+        if let Some(cache) = cache {
+            if framework {
+                self.cached_listens(cache, EVENT_SERVICE_PROVIDER);
+            }
+            return;
+        }
+        let global = settings
+            .paths
+            .clone()
+            .unwrap_or_else(|| return Paths::Known(BTreeSet::from([DEFAULT_DISCOVERY.to_owned()])));
+        let mut discoveries: Vec<Discovery> = providers
+            .iter()
+            .filter_map(|provider| return self.provider_discovery(provider, &global))
+            .collect();
+        if framework {
+            discoveries.push(Discovery {
+                paths: global,
+                resolution: Resolution::Typed,
+            });
+        }
+        for mut discovery in discoveries {
+            if settings.guessed {
+                discovery.resolution = Resolution::ByName;
+            }
+            self.discovered(&discovery, paths_of);
+        }
+    }
+
     fn discovered(&mut self, discovery: &Discovery, paths_of: &HashMap<FileId, String>) {
         let classes: Vec<(String, FileId)> = self
             .codebase
@@ -717,6 +846,7 @@ impl Building<'_> {
 struct Settings {
     configured: bool,
     disabled: bool,
+    guessed: bool,
     paths: Option<Paths>,
 }
 
@@ -724,6 +854,7 @@ pub(crate) struct Sources<'r> {
     pub(crate) files: &'r [&'r File],
     pub(crate) marked: &'r [&'r File],
     pub(crate) bootstrap: Option<&'r File>,
+    pub(crate) registered: &'r RegisteredProviders,
 }
 
 impl Listeners {
@@ -733,6 +864,13 @@ impl Listeners {
             .iter()
             .map(|file| return (file.file_id(), *file))
             .collect();
+        let mut evaluated: HashMap<FileId, &File> = sources
+            .registered
+            .loaded()
+            .iter()
+            .map(|file| return (file.file_id(), file))
+            .collect();
+        evaluated.extend(files.iter().map(|(id, file)| return (*id, *file)));
         let paths_of: HashMap<FileId, String> = sources
             .files
             .iter()
@@ -745,19 +883,41 @@ impl Listeners {
             .collect();
         let mut building = Building {
             codebase: context.metadata,
-            evaluator: Evaluator::new(context, &files),
+            evaluator: Evaluator::new(context, &evaluated),
             files: &files,
             registrations: BTreeSet::new(),
         };
         let mut subscribers = Vec::new();
         let mut settings = Settings::default();
-        for file in sources.marked.iter().chain(sources.bootstrap.iter()) {
+        let marked_ids: BTreeSet<FileId> = sources
+            .marked
+            .iter()
+            .map(|file| return file.file_id())
+            .collect();
+        let declared = building.declared_in(&marked_ids);
+        let running: Vec<&File> = sources
+            .marked
+            .iter()
+            .copied()
+            .filter(|file| return building.runs(sources.registered, declared.get(&file.file_id())))
+            .collect();
+        for file in running.into_iter().chain(sources.bootstrap) {
             building.evaluator.registrations_in(file);
             building.drain(Resolution::Typed, &mut subscribers, &mut settings);
         }
-        let providers = building.providers();
+        let providers = building.providers(sources.registered);
         for provider in &providers {
-            building.provider_listens(provider);
+            building.registered_state(provider, &mut subscribers, &mut settings);
+        }
+        let cache = sources
+            .registered
+            .events()
+            .map(|file| return building.evaluator.returned(file));
+        for provider in &providers {
+            match &cache {
+                Some(cache) => building.cached_listens(cache, provider),
+                None => building.provider_listens(provider),
+            }
             for listed in building.property(provider, SUBSCRIBE_PROPERTY).iter() {
                 match listed {
                     Value::Array(entries) => subscribers.extend(
@@ -771,23 +931,7 @@ impl Listeners {
             }
         }
         building.subscribers(subscribers, &mut settings);
-        let global = settings
-            .paths
-            .clone()
-            .unwrap_or_else(|| return Paths::Known(BTreeSet::from([DEFAULT_DISCOVERY.to_owned()])));
-        let mut discoveries: Vec<Discovery> = providers
-            .iter()
-            .filter_map(|provider| return building.provider_discovery(provider, &global))
-            .collect();
-        if settings.configured && !settings.disabled {
-            discoveries.push(Discovery {
-                paths: global,
-                resolution: Resolution::Typed,
-            });
-        }
-        for discovery in &discoveries {
-            building.discovered(discovery, &paths_of);
-        }
+        building.discover(&settings, &providers, cache.as_ref(), &paths_of);
         return Self {
             registrations: building.registrations.into_iter().collect(),
         };

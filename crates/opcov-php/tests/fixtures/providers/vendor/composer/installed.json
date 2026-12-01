@@ -1,0 +1,27 @@
+{
+    "packages": [
+        {
+            "name": "acme/toolkit",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Acme\\Toolkit\\ToolkitServiceProvider"
+                    ],
+                    "aliases": {
+                        "Toolkit": "Acme\\Toolkit\\Toolkit"
+                    }
+                }
+            }
+        },
+        {
+            "name": "shelved/kit",
+            "extra": {
+                "laravel": {
+                    "providers": "Shelved\\Kit\\KitServiceProvider"
+                }
+            }
+        }
+    ],
+    "dev": true,
+    "dev-package-names": []
+}

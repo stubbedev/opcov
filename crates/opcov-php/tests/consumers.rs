@@ -92,18 +92,22 @@ mod consumers {
         assert_eq!(
             found,
             [
+                "app/Models/Post.php:18 method App\\Models\\MakesSlug::bootMakesSlug",
                 "app/Uses/Eloquent.php:12 method App\\Models\\Post::publish",
                 "app/Uses/Eloquent.php:13 method App\\Models\\Post::publish",
                 "app/Uses/Eloquent.php:14 method App\\Models\\Post::publish",
                 "app/Uses/Eloquent.php:15 method App\\Models\\Comment::approve",
+                "app/Uses/Eloquent.php:15 method App\\Models\\MakesSlug::bootMakesSlug",
                 "app/Uses/Eloquent.php:16 method App\\Models\\Comment::approve",
+                "app/Uses/Eloquent.php:16 method App\\Models\\MakesSlug::bootMakesSlug",
                 "app/Uses/Eloquent.php:17 method App\\Models\\Comment::approve",
+                "app/Uses/Eloquent.php:17 method App\\Models\\MakesSlug::bootMakesSlug",
                 "app/Uses/Eloquent.php:18 method App\\Observers\\PostObserver::created",
                 "app/Uses/Eloquent.php:19 method App\\Observers\\PostObserver::created",
                 "app/Uses/Eloquent.php:20 method App\\Listeners\\CommentSubscriber::onCreated",
                 "app/Uses/Eloquent.php:20 method App\\Models\\MakesSlug::bootMakesSlug",
             ],
-            "static forwarding to a custom builder, dynamic wheres, query builder mixins, scopes, relation methods and properties all keep the model; an observer, a trait's boot closure and a dispatched event's subscriber fire on their own model's calls only"
+            "static forwarding to a custom builder, dynamic wheres, query builder mixins, scopes, relation methods and properties all keep the model; an observer, a trait's boot closure and a dispatched event's subscriber fire on their own model's calls only, and the trait's boot method runs wherever the using model is first instantiated: a relation definition, a fetch through a relation and a static call"
         );
     }
 
@@ -849,6 +853,10 @@ mod consumers {
         write(
             "app/Hidden/Outsider.php",
             "<?php\n\nnamespace App\\Hidden;\n\nfinal class Outsider\n{\n    public function run(Subscriber $subscriber, mixed $any): void\n    {\n        new Shipped(new Account());\n        $subscriber->sweep(new Account());\n        $any->sweep(new Account());\n        $any->tidy();\n        echo Subscriber::LIMIT, $subscriber->count;\n    }\n}\n",
+        );
+        write(
+            "bootstrap/providers.php",
+            "<?php\n\nreturn [\n    App\\Providers\\AppServiceProvider::class,\n    App\\Providers\\EventServiceProvider::class,\n    App\\Hidden\\Events::class,\n];\n",
         );
         let index = Index::build(&Project::open(&root).unwrap()).unwrap();
         let request: Request = serde_json::from_str(

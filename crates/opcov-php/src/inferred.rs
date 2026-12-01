@@ -29,7 +29,9 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::syntax::{
     CLASS_CONSTANT, Slot, THIS, argument_value, class_constant, is_this, parameter_name,
+    string_literal,
 };
+use crate::types::literal_strings;
 
 const CONSTRUCTOR: &str = "__construct";
 const EVERY_VARIABLE: &str = "*";
@@ -190,9 +192,24 @@ impl Body {
     }
 }
 
+#[derive(Debug, Clone)]
+enum Owner {
+    Class(String),
+    Parent(String),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+struct StaticWrite {
+    owner: Owner,
+    property: Option<String>,
+    literal: Option<String>,
+}
+
 #[derive(Debug, Default)]
 struct Collected {
     writes: Vec<(String, String, Write)>,
+    statics: Vec<StaticWrite>,
     dynamic: BTreeSet<String>,
     written: BTreeSet<(String, String, String)>,
     scopes: Vec<Option<String>>,
@@ -268,6 +285,15 @@ impl Collected {
             self.dynamic.insert(scope);
         }
     }
+
+    fn static_write(&mut self, target: (Owner, Option<String>), literal: Option<String>) {
+        let (owner, property) = target;
+        self.statics.push(StaticWrite {
+            owner,
+            property,
+            literal,
+        });
+    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -305,7 +331,37 @@ impl Reader<'_, '_> {
         });
     }
 
+    fn static_property(
+        &self,
+        expression: &Expression<'_>,
+        collected: &Collected,
+    ) -> Option<(Owner, Option<String>)> {
+        let Expression::Access(Access::StaticProperty(access)) = expression else {
+            return None;
+        };
+        let scope = collected.scope().cloned();
+        let owner = match access.class {
+            Expression::Identifier(identifier) => {
+                Owner::Class(text(self.names.get(identifier)).to_ascii_lowercase())
+            }
+            Expression::Self_(_) | Expression::Static(_) => {
+                scope.map_or(Owner::Unknown, Owner::Class)
+            }
+            Expression::Parent(_) => scope.map_or(Owner::Unknown, Owner::Parent),
+            _ => Owner::Unknown,
+        };
+        let property = match &access.property {
+            Variable::Direct(variable) => Some(text(variable.name)),
+            Variable::Indirect(_) | Variable::Nested(_) => None,
+        };
+        return Some((owner, property));
+    }
+
     fn mark(&self, expression: &Expression<'_>, collected: &mut Collected) {
+        if let Some(target) = self.static_property(expression, collected) {
+            collected.static_write(target, None);
+            return;
+        }
         if let Some(target) = Self::this_property(expression) {
             match target {
                 Target::Property(property) => collected.property(&property, Write::Other),
@@ -515,6 +571,15 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected> for Reader<'_, 'arena> {
     }
 
     fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, collected: &mut Collected) {
+        if let Some(target) = self.static_property(assignment.lhs, collected) {
+            let literal = if matches!(assignment.operator, AssignmentOperator::Assign(_)) {
+                string_literal(assignment.rhs)
+            } else {
+                None
+            };
+            collected.static_write(target, literal);
+            return;
+        }
         match Self::this_property(assignment.lhs) {
             Some(Target::Property(property)) => {
                 let write = if matches!(assignment.operator, AssignmentOperator::Assign(_)) {
@@ -1133,4 +1198,203 @@ pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> I
         inferred.returns.insert(id);
     }
     return inferred;
+}
+
+const STATIC_ACCESS: &[u8] = b"::$";
+
+struct StaticCandidate {
+    class: Word,
+    property: Word,
+    literal: String,
+    visibility: Visibility,
+}
+
+fn static_candidates(metadata: &CodebaseMetadata) -> Vec<StaticCandidate> {
+    let mut found = Vec::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "the candidates are sorted before they are returned"
+    )]
+    for (class, class_like) in &metadata.class_likes {
+        if !class_like.kind.is_class() {
+            continue;
+        }
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "the candidates are sorted before they are returned"
+        )]
+        for (name, property) in &class_like.properties {
+            if !property.flags.is_static() || !property.hooks.is_empty() {
+                continue;
+            }
+            let Some(default) = property.default_type_metadata.as_ref() else {
+                continue;
+            };
+            let literals = literal_strings(&default.type_union);
+            let [literal] = literals.as_slice() else {
+                continue;
+            };
+            if default.type_union.types.len() != 1 {
+                continue;
+            }
+            found.push(StaticCandidate {
+                class: *class,
+                property: *name,
+                literal: literal.clone(),
+                visibility: property.write_visibility,
+            });
+        }
+    }
+    found.sort_by(|left, right| {
+        return (left.class, left.property).cmp(&(right.class, right.property));
+    });
+    return found;
+}
+
+fn declaring(metadata: &CodebaseMetadata, class: &str, property: &str) -> Option<Word> {
+    let class_like = metadata
+        .class_likes
+        .get(&ascii_lowercase_word(class.as_bytes()))?;
+    return class_like
+        .declaring_property_ids
+        .get(&word(property.as_bytes()))
+        .map(|declaring| return ascii_lowercase_word(declaring.as_bytes()));
+}
+
+#[derive(Default)]
+struct StaticWrites {
+    literals: BTreeMap<(Word, Word), BTreeSet<String>>,
+    unknown: BTreeSet<(Word, Word)>,
+    unknown_property: BTreeSet<Word>,
+    unknown_owner: BTreeSet<Word>,
+    anywhere: bool,
+}
+
+impl StaticWrites {
+    fn record(&mut self, metadata: &CodebaseMetadata, write: StaticWrite) {
+        let class = match write.owner {
+            Owner::Class(class) => Some(class),
+            Owner::Parent(scope) => metadata
+                .class_likes
+                .get(&word(scope.as_bytes()))
+                .and_then(|class_like| return class_like.direct_parent_class)
+                .map(|parent| return parent.to_string().to_ascii_lowercase()),
+            Owner::Unknown => None,
+        };
+        match (class, write.property) {
+            (None, None) => self.anywhere = true,
+            (None, Some(property)) => {
+                self.unknown_property.insert(word(property.as_bytes()));
+            }
+            (Some(class), None) => {
+                self.unknown_owner
+                    .insert(ascii_lowercase_word(class.as_bytes()));
+            }
+            (Some(class), Some(property)) => {
+                let Some(declaring) = declaring(metadata, &class, &property) else {
+                    return;
+                };
+                let key = (declaring, word(property.as_bytes()));
+                match write.literal {
+                    Some(literal) => {
+                        self.literals.entry(key).or_default().insert(literal);
+                    }
+                    None => {
+                        self.unknown.insert(key);
+                    }
+                }
+            }
+        }
+    }
+
+    fn keeps(&self, metadata: &CodebaseMetadata, candidate: &StaticCandidate) -> bool {
+        let key = (candidate.class, candidate.property);
+        return !self.anywhere
+            && !self.unknown.contains(&key)
+            && !self.unknown_property.contains(&candidate.property)
+            && !self.unknown_owner.iter().any(|owner| {
+                return metadata.is_instance_of(owner.as_bytes(), candidate.class.as_bytes());
+            })
+            && self.literals.get(&key).is_none_or(|literals| {
+                return literals
+                    .iter()
+                    .all(|literal| return *literal == candidate.literal);
+            });
+    }
+}
+
+pub(crate) fn infer_static_literals(metadata: &mut CodebaseMetadata, files: &[&File]) {
+    let candidates = static_candidates(metadata);
+    if candidates.is_empty() {
+        return;
+    }
+    let children = children(metadata);
+    let read_ids: BTreeSet<FileId> = files.iter().map(|file| return file.file_id()).collect();
+    let readable: Vec<&StaticCandidate> = candidates
+        .iter()
+        .filter(|candidate| {
+            let restricted = match candidate.visibility {
+                Visibility::Public => return true,
+                Visibility::Protected => {
+                    let mut classes = vec![candidate.class];
+                    classes.extend(descendants(&children, candidate.class));
+                    classes
+                }
+                Visibility::Private => vec![candidate.class],
+            };
+            return with_traits(metadata, restricted).iter().all(|scope| {
+                return metadata
+                    .class_likes
+                    .get(scope)
+                    .is_some_and(|class_like| return read_ids.contains(&class_like.span.file_id));
+            });
+        })
+        .collect();
+    if readable.is_empty() {
+        return;
+    }
+    let by_reference = ByReference::of(metadata);
+    let collections: Vec<Collected> = files
+        .par_iter()
+        .filter(|file| {
+            return file
+                .contents
+                .windows(STATIC_ACCESS.len())
+                .any(|window| return window == STATIC_ACCESS);
+        })
+        .map(|file| return read(file, &by_reference))
+        .collect();
+    let mut writes = StaticWrites::default();
+    for collected in collections {
+        for write in collected.statics {
+            writes.record(metadata, write);
+        }
+    }
+    let typed: Vec<(Word, Word, TUnion)> = readable
+        .iter()
+        .filter(|candidate| return writes.keeps(metadata, candidate))
+        .filter_map(|candidate| {
+            let property = metadata
+                .class_likes
+                .get(&candidate.class)?
+                .properties
+                .get(&candidate.property)?;
+            let default = property.default_type_metadata.as_ref()?;
+            return Some((
+                candidate.class,
+                candidate.property,
+                default.type_union.clone(),
+            ));
+        })
+        .collect();
+    for (class, property, union) in typed {
+        let Some(class_like) = metadata.class_likes.get_mut(&class) else {
+            continue;
+        };
+        let span = class_like.span;
+        let Some(property) = class_like.properties.get_mut(&property) else {
+            continue;
+        };
+        property.type_metadata = Some(inferred_metadata(union, property.span.unwrap_or(span)));
+    }
 }

@@ -91,6 +91,18 @@ class SubOrderPlaced extends OrderPlaced
         return (text.to_owned(), Resolution::ByName);
     }
 
+    fn registering(classes: &[&str]) -> String {
+        let listed: String = [
+            "App\\Providers\\AppServiceProvider",
+            "App\\Providers\\EventServiceProvider",
+        ]
+        .iter()
+        .chain(classes)
+        .map(|class| return format!("    {class}::class,\n"))
+        .collect();
+        return format!("<?php\n\nreturn [\n{listed}];\n");
+    }
+
     fn provider(subscribers: &str, listen: &str) -> String {
         return format!(
             "<?php
@@ -112,10 +124,12 @@ final class ShopEvents extends EventServiceProvider
     #[test]
     fn a_public_helper_on_a_subscriber_is_no_listener_and_a_mapped_object_typed_method_is() {
         let provider = provider("FilterDisplaySubscriber::class", "");
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-issue-72",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/FilterDisplaySubscriber.php",
                     "<?php
@@ -195,10 +209,12 @@ final class Creates
     #[test]
     fn every_form_of_the_subscribe_array_maps_its_listeners() {
         let provider = provider("ArraySubscriber::class", "");
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-array",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/ArraySubscriber.php",
                     "<?php
@@ -284,10 +300,12 @@ final class Creates
     #[test]
     fn listen_calls_and_built_up_maps_in_subscribe_keep_each_event_with_its_method() {
         let provider = provider("BuiltSubscriber::class", "");
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-built",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/BuiltSubscriber.php",
                     "<?php
@@ -386,10 +404,12 @@ final class Creates
     #[test]
     fn an_inherited_subscribe_maps_the_registered_child_and_parent_subscribe_is_merged() {
         let provider = provider("ChildSubscriber::class, OverridingSubscriber::class", "");
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-inherited",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/BaseSubscriber.php",
                     "<?php
@@ -480,10 +500,12 @@ final class Creates
     #[test]
     fn string_wildcard_and_eloquent_events_reach_their_dispatches_and_model_calls() {
         let provider = provider("NamedSubscriber::class", "");
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-named",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/NamedSubscriber.php",
                     "<?php
@@ -566,10 +588,12 @@ final class Fires
             "",
             "OrderPlaced::class => [PlacedListener::class, 'App\\\\Shop\\\\PlacedListener@audit', [PlacedListener::class, 'notify']], OrderShipped::class => [InvokedListener::class]",
         );
+        let shop_providers = registering(&["App\\Shop\\ShopEvents", "App\\Shop\\Booting"]);
         let index = index(
             "listeners-listen",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/PlacedListener.php",
                     "<?php
@@ -808,10 +832,12 @@ final class Creates
     #[test]
     fn a_registration_opcov_cannot_resolve_is_reported_by_name() {
         let provider = provider("OpaqueSubscriber::class", "");
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-unresolved",
             &[
                 ("app/Shop/ShopEvents.php", &provider),
+                ("bootstrap/providers.php", &shop_providers),
                 (
                     "app/Shop/OpaqueSubscriber.php",
                     "<?php
@@ -1005,6 +1031,7 @@ final class Registers
 
     #[test]
     fn a_provider_that_discovers_reads_its_own_directories_and_the_listeners_choice() {
+        let shop_providers = registering(&["App\\Shop\\ShopEvents"]);
         let index = index(
             "listeners-provider-discovery",
             &[
@@ -1078,6 +1105,18 @@ final class DefaultListener
 }
 ",
                 ),
+                (
+                    "bootstrap/app.php",
+                    "<?php
+
+use Illuminate\\Foundation\\Application;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withEvents(false)
+    ->create();
+",
+                ),
+                ("bootstrap/providers.php", &shop_providers),
                 ("app/Shop/Creates.php", CREATES),
             ],
         );
@@ -1093,8 +1132,8 @@ final class DefaultListener
             vec![typed(
                 "app/Shop/Creates.php:7 method App\\Shop\\Found\\Kept::__invoke"
             )],
-            "the provider discovers its own directory only, without bootstrap/app.php there is no framework discovery, \
-             and a listener that declines discovery is skipped"
+            "the provider discovers its own directory only, withEvents(false) turns the framework's discovery of \
+             app/Listeners off, and a listener that declines discovery is skipped"
         );
     }
 

@@ -1,6 +1,5 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mago_analyzer::plugin::PluginRegistry;
@@ -20,40 +19,71 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use crate::analysis::{Context, with_analysis};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
-use crate::project::Project;
+use crate::inferred::infer_static_literals;
+use crate::project::{Application, Project};
 
 mod aliases;
 mod bindings;
 mod builder_calls;
 mod container;
 mod container_calls;
+mod conventions;
 mod evaluate;
+mod gate;
 mod hooks;
 mod injection;
 mod listeners;
 mod members;
 mod model;
+mod model_registrations;
+mod packages;
+mod providers;
+mod registrations;
+mod requests;
+pub(crate) mod routing;
+pub(crate) mod testing;
 mod units;
 mod values;
 
 pub(crate) use aliases::real_time_facade;
 pub(crate) use builder_calls::DynamicWheres;
-pub(crate) use evaluate::{DISPATCHER, EVENT_FACADE};
+pub(crate) use conventions::{
+    CALL, CONVENTIONS, ENUMERABLE, Encoding, HANDLE, Handling, INVOKE as INVOKABLE, Invokable,
+    Owner, VALUE_TEMPLATE, VIA, callers as serialisation_callers, chained as serialisation_chain,
+    entries as serialisation_entries, item_encoding, names_function as convention_function,
+    names_member as convention_member, pipes, possible as possible_serialisers,
+    words as convention_words,
+};
+pub(crate) use evaluate::{CONTAINER, DISPATCHER, EVENT_FACADE, EVENT_SERVICE_PROVIDER};
+pub(crate) use gate::{
+    Abilities, AbilityName, Gate, ability_method, bound_by_actions, bound_parameter, public_method,
+    resolved_ability,
+};
 pub(crate) use hooks::{
-    Collecting as HookCollecting, Collector as HookCollector, Hooks, ModelEvent, model_event,
-    model_event_names,
+    Collecting as HookCollecting, Collector as HookCollector, Hooks, Listed, Made, ModelEvent,
+    model_event, model_event_names,
 };
 pub(crate) use listeners::{Listened, Listeners, Sources as ListenerSources, matches_pattern};
+pub(crate) use packages::{Mapping, Packages, Transport};
 
 use bindings::Table;
-use members::{Binding, Forwarding, Member, Members, declared_return, install, key, object};
+use members::{Binding, Forwarding, Member, Members, install, key, object};
+pub(crate) use members::{declared_return, named_objects};
 use model::{ELOQUENT_BUILDER, MODEL, MODEL_TEMPLATE, Model};
+pub(crate) use providers::{APP_FACADE, RegisteredProviders};
+pub(crate) use registrations::{
+    Base as ConfigurationBase, Certainty, Chosen, Containers, Family,
+    Handling as ExceptionHandling, Inputs as RegistrationInputs, Loading, Phase, Reach, Reached,
+    Registrations, Selection, Stores, mixed_in, store,
+};
+pub(crate) use requests::{Action, array_rule_names, rule_spellings};
 
 pub(crate) type Forwards = BTreeMap<String, Vec<String>>;
 
 pub(crate) struct Facts {
     pub(crate) registry: PluginRegistry,
     pub(crate) forwards: Forwards,
+    pub(crate) containers: Containers,
     pub(crate) models: usize,
     pub(crate) facades: usize,
     pub(crate) untyped: Vec<Untyped>,
@@ -70,11 +100,18 @@ pub(crate) fn base_model() -> String {
     return String::from_utf8_lossy(MODEL).into_owned();
 }
 
-pub(crate) fn aliases_stub(root: &Path) -> Result<File, IndexError> {
-    return aliases::stub(root);
+pub(crate) fn aliases_stub(project: &Project) -> Result<File, IndexError> {
+    return aliases::stub(project);
 }
 
-fn descendants(metadata: &CodebaseMetadata, ancestor: &[u8]) -> Vec<Word> {
+pub(crate) fn registered_providers(
+    project: &Project,
+    application: Option<&Application>,
+) -> Result<RegisteredProviders, IndexError> {
+    return providers::registered(project, application);
+}
+
+pub(crate) fn descendants(metadata: &CodebaseMetadata, ancestor: &[u8]) -> Vec<Word> {
     let mut found: Vec<Word> = metadata
         .all_class_like_descendants
         .get(&key(ancestor))
@@ -119,23 +156,18 @@ fn inputs<'s>(
     sources: &[&'s File],
     project: &Project,
     bootstrap: Option<&'s File>,
+    registered: &'s RegisteredProviders,
 ) -> Result<Inputs<'s>, IndexError> {
     let mut statics = Table::default();
-    for (alias, abstract_) in aliases::core_container_aliases(project.root())? {
+    for (alias, abstract_) in aliases::core_container_aliases(project)? {
         statics.aliases.insert(alias, abstract_);
     }
     statics.attributed = container::attributed(metadata);
+    container::provider_pairs(metadata, registered, &mut statics);
     let source_ids: BTreeSet<FileId> = sources.iter().map(|file| return file.file_id()).collect();
     let in_sources = |class: Word| {
         return class_file_id(metadata, class).is_some_and(|id| return source_ids.contains(&id));
     };
-    let source_providers: Vec<String> = descendants(metadata, container::SERVICE_PROVIDER)
-        .into_iter()
-        .filter(|provider| return in_sources(*provider))
-        .map(|provider| return provider.to_string())
-        .filter(|provider| return !container::is_abstract_or_interface(metadata, provider))
-        .collect();
-    container::provider_pairs(metadata, &source_providers, &mut statics);
     let facades = descendants(metadata, container::FACADE);
     for facade in &facades {
         let name = facade.to_string();
@@ -145,30 +177,39 @@ fn inputs<'s>(
                 .insert(name.to_ascii_lowercase(), target.to_owned());
         }
     }
-    let wanted: BTreeSet<FileId> = facades
+    let source_names: BTreeMap<&[u8], &'s File> = sources
         .iter()
-        .chain(descendants(metadata, container::SERVICE_PROVIDER).iter())
+        .map(|file| return (file.name.as_ref(), *file))
+        .collect();
+    let facade_ids: BTreeSet<FileId> = facades
+        .iter()
         .filter_map(|class| return class_file_id(metadata, *class))
         .collect();
     let mut read: Vec<&'s File> = sources
         .iter()
-        .filter(|file| return wanted.contains(&file.file_id()))
+        .filter(|file| return facade_ids.contains(&file.file_id()))
         .copied()
         .collect();
+    let mut vendored: BTreeMap<Vec<u8>, File> = BTreeMap::new();
+    for file in registered.loaded() {
+        match source_names.get(file.name.as_ref()) {
+            Some(source) => read.push(*source),
+            None => read.push(file),
+        }
+    }
+    read.sort_by(|left, right| return left.name.cmp(&right.name));
+    read.dedup_by(|left, right| return left.name == right.name);
     read.extend(bootstrap);
-    let mut vendored: BTreeSet<PathBuf> = BTreeSet::new();
     for facade in facades
         .iter()
         .filter(|facade| return !in_sources(**facade) && !is_real_time(&facade.to_string()))
     {
         if let Some(path) = project.class_file(&facade.to_string()) {
-            vendored.insert(path);
+            let file = load(project, &path)?;
+            vendored.insert(file.name.to_vec(), file);
         }
     }
-    let vendored = vendored
-        .iter()
-        .map(|path| return load(project, path))
-        .collect::<Result<_, _>>()?;
+    let vendored = vendored.into_values().collect();
     return Ok(Inputs {
         statics,
         sources: read,
@@ -180,8 +221,11 @@ fn collected<'f>(
     context: &Context<'_>,
     files: impl Iterator<Item = &'f File>,
     statics: &Table,
+    registered: &RegisteredProviders,
     previous: &Table,
 ) -> (Table, Vec<container::Typed>, Vec<Untyped>) {
+    let files: Vec<&File> = files.collect();
+    let builders = container::builders(context, &files, previous, registered);
     let mut table = statics.clone();
     let mut pending = Vec::new();
     let mut untyped = Vec::new();
@@ -193,6 +237,8 @@ fn collected<'f>(
                     names,
                     codebase: context.metadata,
                     table: previous,
+                    registered,
+                    builders: &builders,
                 }
                 .walk_program(program, &mut found);
                 pending.extend(found.record(&mut table, context.metadata));
@@ -237,6 +283,7 @@ fn binding_table(
     metadata: &mut CodebaseMetadata,
     settings: &Settings,
     inputs: &Inputs<'_>,
+    registered: &RegisteredProviders,
 ) -> (Arc<Table>, Vec<Untyped>) {
     let mut table = inputs.statics.clone();
     table.seal(metadata);
@@ -250,8 +297,13 @@ fn binding_table(
             registry: &registry,
             settings,
         };
-        let (next, next_typed, untyped) =
-            collected(&context, inputs.files(), &inputs.statics, &table);
+        let (next, next_typed, untyped) = collected(
+            &context,
+            inputs.files(),
+            &inputs.statics,
+            registered,
+            &table,
+        );
         rounds = rounds.saturating_add(1);
         let bound = next
             .bindings
@@ -379,7 +431,8 @@ pub(crate) fn derives_facts_from_body(metadata: &CodebaseMetadata, class: &str) 
     return SENSITIVE.iter().any(|ancestor| {
         return class.as_bytes().eq_ignore_ascii_case(ancestor)
             || metadata.is_instance_of(class.as_bytes(), ancestor);
-    }) || injection::narrows(metadata, class);
+    }) || injection::narrows(metadata, class)
+        || model::evaluates_body(metadata, class);
 }
 
 pub(crate) fn reinstall_models(metadata: &mut CodebaseMetadata, classes: &[String]) -> Forwards {
@@ -408,9 +461,18 @@ pub(crate) fn apply(
     sources: &[&File],
     project: &Project,
     bootstrap: Option<&File>,
+    registered: &RegisteredProviders,
 ) -> Result<Facts, IndexError> {
-    let inputs = inputs(metadata, sources, project, bootstrap)?;
-    let (table, mut untyped) = binding_table(metadata, settings, &inputs);
+    let inputs = inputs(metadata, sources, project, bootstrap, registered)?;
+    let read: Vec<&File> = sources
+        .iter()
+        .copied()
+        .chain(registered.loaded())
+        .chain(inputs.vendored.iter())
+        .collect();
+    infer_static_literals(metadata, &read);
+    let (table, mut untyped) = binding_table(metadata, settings, &inputs, registered);
+    untyped.extend(registered.untyped().iter().cloned());
     let facades = facade_targets(metadata, &table);
     let resolved = {
         let registry = container_calls::registry(&table);
@@ -431,6 +493,16 @@ pub(crate) fn apply(
         .attributes(&table, &mut untyped)?
     };
     injection::narrow(metadata, &table, &resolved);
+    let bodies = {
+        let registry = container_calls::registry(&table);
+        let context = Context {
+            metadata,
+            registry: &registry,
+            settings,
+        };
+        model::evaluate_bodies(&context, sources, project)?
+    };
+    model::install_bodies(metadata, bodies);
     let shared: &CodebaseMetadata = metadata;
     let (models, mut planned): (Vec<Model>, Vec<(Word, Members)>) = descendants(shared, MODEL)
         .into_par_iter()
@@ -447,6 +519,11 @@ pub(crate) fn apply(
             targets.iter().map(ToString::to_string).collect(),
         );
     }));
+    for (alias, class) in aliases::class_aliases(project)? {
+        if let Some(targets) = forwards.get(&class.to_ascii_lowercase()).cloned() {
+            forwards.insert(alias.to_ascii_lowercase(), targets);
+        }
+    }
     for (facade, targets) in &facades {
         planned.push((*facade, facade_members(metadata, *facade, targets)));
     }
@@ -463,6 +540,7 @@ pub(crate) fn apply(
     return Ok(Facts {
         registry,
         forwards,
+        containers: Containers::of(table),
         models: models.len(),
         facades: facades.len(),
         untyped,

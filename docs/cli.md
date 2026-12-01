@@ -793,6 +793,24 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
 - **Aliases:** the root aliases in `config/app.php` (`Artisan`, `DB`, …)
   resolve to their classes.
 
+- **Service providers:** bindings, listeners and registrations are read from
+  the providers Laravel registers, computed as Laravel does: the framework's
+  base providers, the providers the application builder registers,
+  `config/app.php` `providers` (including `ServiceProvider::defaultProviders()`
+  with `merge()`/`replace()`/`except()`, or the framework's configuration when
+  the key is absent), `withProviders()`, `bootstrap/providers.php`, providers
+  discovered from installed packages (`extra.laravel.providers`, honouring
+  `dont-discover`), and providers registered from other providers' `register()`
+  and `boot()`, including an `AggregateServiceProvider`'s `$providers`. A
+  cached `bootstrap/cache/packages.php` or `bootstrap/cache/config.php` is read
+  as Laravel reads it. Deferred providers count as registered, and providers in
+  vendor bind like your own. A provider class nothing registers binds nothing,
+  and one registered in a branch binds conditionally. Package facade aliases
+  (`extra.laravel.aliases`) resolve like configured ones. A static property
+  only its default ever sets, such as a package's `static::$abstract`, names
+  its container key. A registration opcov cannot evaluate is listed under
+  `untyped`.
+
 ### Request
 
 ```json
