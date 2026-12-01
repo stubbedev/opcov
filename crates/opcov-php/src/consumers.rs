@@ -431,6 +431,10 @@ impl Index {
     }
 
     pub fn warm(&self) -> usize {
+        return crate::parallel::analysed(|| return self.warmed());
+    }
+
+    fn warmed(&self) -> usize {
         let all: Vec<&Source> = self.sources.iter().collect();
         self.ready_for(&all);
         self.sources.par_iter().for_each(|source| {
@@ -538,12 +542,17 @@ impl Index {
             .matches(&reference, Scope::stored(held.scope.as_ref()))
             .into_iter()
             .map(|found| return found.resolution)
+            .filter(|resolution| return resolution.unknown().is_none())
             .min()
             .map(|found| return found.max(held.floor));
     }
 
     #[must_use]
     pub fn uses(&self, request: &Request) -> Search {
+        return crate::parallel::analysed(|| return self.searched(request));
+    }
+
+    fn searched(&self, request: &Request) -> Search {
         let matcher = &self.matcher(request);
         let needles = matcher.needles();
         let wanted = self.wanted(request, &needles);

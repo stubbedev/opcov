@@ -24,6 +24,7 @@ use crate::analysis::Context;
 use crate::cache::{
     CacheError, Digest, Key, ScanCache, Stamp, decode_scanned, digest, encode_scanned,
 };
+use crate::closure_parameters::ClosureParameters;
 use crate::consumers::Untyped;
 use crate::facts::FileFacts;
 use crate::hierarchy::{TraitUsers, trait_users};
@@ -31,8 +32,8 @@ use crate::inferred::{self, Inferred};
 use crate::laravel;
 use crate::laravel::routing::{self, Loaded};
 use crate::laravel::{
-    ConfigurationBase, Hooks, ListenerSources, Listeners, RegisteredProviders, RegistrationInputs,
-    Registrations,
+    AuthUsers, ConfigurationBase, ExplicitModelClosures, Hooks, ListenerSources, Listeners,
+    ModelClosures, RegisteredProviders, RegistrationInputs, Registrations,
 };
 use crate::project::{
     Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Project, Provided,
@@ -127,6 +128,7 @@ pub struct Index {
     pub(crate) registrations: Registrations,
     pub(crate) packages: laravel::Packages,
     pub(crate) routes: RouteTable,
+    pub(crate) codebase: Codebase,
     root: PathBuf,
     stats: IndexStats,
 }
@@ -1056,8 +1058,146 @@ fn sourced(parts: Vec<Part>, metadata: &mut CodebaseMetadata) -> Vec<Source> {
         .collect();
 }
 
+#[derive(Clone)]
+pub(crate) struct Codebase {
+    metadata: CodebaseMetadata,
+    symbol_references: SymbolReferences,
+}
+
+impl Codebase {
+    pub(crate) fn replace(
+        &mut self,
+        keys: &CodebaseEntryKeys,
+        scanned: &CodebaseMetadata,
+    ) -> CodebaseEntryKeys {
+        self.metadata.remove_entries_by_keys(keys);
+        self.metadata.extend_ref(scanned);
+        return scanned.extract_owned_keys(&self.metadata);
+    }
+}
+
+pub(crate) struct Derivation<'d> {
+    pub(crate) project: &'d Project,
+    pub(crate) settings: &'d Settings,
+    pub(crate) sources: &'d [Source],
+    pub(crate) bootstrap: Option<&'d File>,
+    pub(crate) registered: &'d RegisteredProviders,
+    pub(crate) base: ConfigurationBase,
+}
+
+pub(crate) struct Derived {
+    pub(crate) metadata: CodebaseMetadata,
+    pub(crate) symbol_references: SymbolReferences,
+    pub(crate) registry: PluginRegistry,
+    pub(crate) forwards: laravel::Forwards,
+    pub(crate) hooks: Hooks,
+    pub(crate) listeners: Listeners,
+    pub(crate) trait_users: TraitUsers,
+    pub(crate) inferred: Inferred,
+    pub(crate) untyped: Vec<Untyped>,
+    pub(crate) registrations: Registrations,
+    pub(crate) packages: laravel::Packages,
+    pub(crate) models: usize,
+    pub(crate) facades: usize,
+}
+
+pub(crate) fn derive(
+    codebase: &Codebase,
+    derivation: Derivation<'_>,
+) -> Result<Derived, IndexError> {
+    let Derivation {
+        project,
+        settings,
+        sources,
+        bootstrap,
+        registered,
+        base,
+    } = derivation;
+    let Codebase {
+        mut metadata,
+        mut symbol_references,
+    } = codebase.clone();
+    let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
+    let mut inferred = inferred::infer_types(&mut metadata, &files);
+    populate_codebase(
+        &mut metadata,
+        &mut symbol_references,
+        mago_word::WordSet::default(),
+        HashSet::default(),
+    );
+    let hooks = merged_hooks(sources);
+    let facts = laravel::apply(
+        &mut metadata,
+        settings,
+        &files,
+        project,
+        bootstrap,
+        registered,
+        &sources
+            .iter()
+            .map(|source| return (&source.file, source.record.hooks.objects().built()))
+            .collect::<Vec<_>>(),
+    )?;
+    let mut registry = facts.registry;
+    let forwards = facts.forwards;
+    let trait_users = trait_users(&metadata);
+    registry.register_expression_hook(TraitScope::new(trait_users.clone()));
+    registry.register_expression_hook(ClosureParameters);
+    let explicit: ExplicitModelClosures = sources
+        .iter()
+        .flat_map(|source| {
+            let file = source.file.file_id();
+            return source
+                .record
+                .hooks
+                .event_closures()
+                .iter()
+                .map(move |(offset, registered)| return ((file, offset), registered.clone()));
+        })
+        .collect();
+    registry.register_expression_hook(ModelClosures::new(trait_users.clone(), explicit));
+    let registrations = Registrations::resolve(RegistrationInputs {
+        codebase: &metadata,
+        forwards: &forwards,
+        containers: facts.containers,
+        base,
+        registered,
+        sources,
+    });
+    let authenticated = registrations.authenticated(&metadata);
+    registry.register_method_provider(AuthUsers(authenticated.clone()));
+    registry.register_expression_hook(AuthUsers(authenticated));
+    inferred::infer_returns(&mut metadata, &registry, settings, &files, &mut inferred);
+    let context = Context {
+        metadata: &metadata,
+        registry: &registry,
+        settings,
+    };
+    let listeners = collect_listeners(&context, sources, bootstrap, registered);
+    let packages = laravel::Packages::collect(&context, sources, &registrations);
+    return Ok(Derived {
+        metadata,
+        symbol_references,
+        registry,
+        forwards,
+        hooks,
+        listeners,
+        trait_users,
+        inferred,
+        untyped: facts.untyped,
+        registrations,
+        packages,
+        models: facts.models,
+        facades: facts.facades,
+    });
+}
+
 impl Index {
     pub fn build(project: &Project) -> Result<Self, IndexError> {
+        return crate::parallel::analysed(|| return Self::built(project));
+    }
+
+    fn built(project: &Project) -> Result<Self, IndexError> {
         let settings = Settings::default();
         let bootstrap = bootstrap(project)?;
         let application = application(project)?;
@@ -1070,6 +1210,10 @@ impl Index {
     }
 
     pub fn build_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
+        return crate::parallel::analysed(|| return Self::built_cached(project, previous));
+    }
+
+    fn built_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
         let settings = Settings::default();
         let lock = lock_digest(project)?;
         let mut cache = previous.emptied(lock);
@@ -1121,91 +1265,99 @@ impl Index {
         let scanned = parts.len();
         let Prelude {
             mut metadata,
-            mut symbol_references,
+            symbol_references,
             ..
         } = Prelude::decode(PRELUDE)
             .map_err(|error| return IndexError::Prelude(error.to_string()))?;
         let sources = sourced(parts, &mut metadata);
-        let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
-        let inferred = inferred::infer_types(&mut metadata, &files);
-        populate_codebase(
-            &mut metadata,
-            &mut symbol_references,
-            mago_word::WordSet::default(),
-            HashSet::default(),
-        );
-        let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
-        let hooks = merged_hooks(&sources);
-        let facts = laravel::apply(
-            &mut metadata,
-            &settings,
-            &files,
-            project,
-            bootstrap.as_ref(),
-            &registered,
-            hooks.objects().built(),
-        )?;
-        let mut registry = facts.registry;
-        let forwards = facts.forwards;
-        let trait_users = trait_users(&metadata);
-        registry.register_expression_hook(TraitScope::new(trait_users.clone()));
-        let context = Context {
-            metadata: &metadata,
-            registry: &registry,
-            settings: &settings,
+        let codebase = Codebase {
+            metadata,
+            symbol_references,
         };
-        let views = views.with_listeners(&context, &sources);
-        let listeners = collect_listeners(&context, &sources, bootstrap.as_ref(), &registered);
-        let registrations = Registrations::resolve(RegistrationInputs {
-            codebase: &metadata,
-            forwards: &forwards,
-            containers: facts.containers,
-            base: ConfigurationBase::load(project, application(project)?.as_ref())?,
-            registered: &registered,
-            sources: &sources,
-        });
-        let packages = laravel::Packages::collect(
+        let derived = derive(
+            &codebase,
+            Derivation {
+                project,
+                settings: &settings,
+                sources: &sources,
+                bootstrap: bootstrap.as_ref(),
+                registered: &registered,
+                base: ConfigurationBase::load(project, application(project)?.as_ref())?,
+            },
+        )?;
+        let views = views.with_listeners(
             &Context {
-                metadata: &metadata,
-                registry: &registry,
+                metadata: &derived.metadata,
+                registry: &derived.registry,
                 settings: &settings,
             },
             &sources,
-            &registrations,
         );
         let positions = positions(&sources);
         let stats = IndexStats {
             scanned,
             sources: sources.len(),
-            models: facts.models,
-            facades: facts.facades,
+            models: derived.models,
+            facades: derived.facades,
         };
         let mut index = Self {
-            metadata,
-            registry,
+            metadata: derived.metadata,
+            registry: derived.registry,
             settings,
             sources,
-            forwards,
-            hooks,
-            listeners,
+            forwards: derived.forwards,
+            hooks: derived.hooks,
+            listeners: derived.listeners,
             bootstrap,
-            symbol_references,
-            trait_users,
-            inferred,
-            untyped: facts.untyped,
+            symbol_references: derived.symbol_references,
+            trait_users: derived.trait_users,
+            inferred: derived.inferred,
+            untyped: derived.untyped,
             views,
             implied: OnceLock::new(),
-            registrations,
-            packages,
+            registrations: derived.registrations,
+            packages: derived.packages,
             registered,
             followed,
             positions,
             routes: RouteTable::default(),
+            codebase,
             root,
             stats,
         };
         index.routes = routing::table(project, &index)?;
         return Ok(index);
+    }
+
+    pub(crate) fn install(&mut self, derived: Derived) {
+        let Derived {
+            metadata,
+            symbol_references,
+            registry,
+            forwards,
+            hooks,
+            listeners,
+            trait_users,
+            inferred,
+            untyped,
+            registrations,
+            packages,
+            models,
+            facades,
+        } = derived;
+        self.metadata = metadata;
+        self.symbol_references = symbol_references;
+        self.registry = registry;
+        self.forwards = forwards;
+        self.hooks = hooks;
+        self.listeners = listeners;
+        self.trait_users = trait_users;
+        self.inferred = inferred;
+        self.untyped = untyped;
+        self.registrations = registrations;
+        self.packages = packages;
+        self.stats.models = models;
+        self.stats.facades = facades;
     }
 
     #[must_use]

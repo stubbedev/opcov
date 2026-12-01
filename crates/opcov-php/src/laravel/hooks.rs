@@ -10,6 +10,7 @@ use mago_syntax::walker::Walker;
 
 mod queue;
 
+use super::event_closures::{self, EventClosures};
 use super::fired::{self, Fired};
 use super::gate::{self, Gate};
 use super::model_registrations::{self, ModelRegistrations};
@@ -151,6 +152,7 @@ pub(crate) struct Hooks {
     mcp: McpRegistrations,
     fired: Fired,
     objects: Objects,
+    event_closures: EventClosures,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +226,10 @@ impl Hooks {
         self.mcp.extend(other.mcp);
         self.fired.extend(other.fired);
         self.objects.extend(other.objects);
+    }
+
+    pub(crate) const fn event_closures(&self) -> &EventClosures {
+        return &self.event_closures;
     }
 
     pub(crate) const fn objects(&self) -> &Objects {
@@ -513,6 +519,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting.hooks.mcp = packages::collect(self.names, program);
         collecting.hooks.fired = fired::collect(self.names, program);
         collecting.hooks.objects = narrowing::collect(self.names, program);
+        collecting.hooks.event_closures = event_closures::collect(self.names, program);
     }
 
     fn walk_in_class(&self, class: &'ast Class<'arena>, collecting: &mut Collecting) {

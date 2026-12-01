@@ -32,7 +32,11 @@ use crate::syntax::{
     CLASS_CONSTANT, Slot, THIS, argument_value, class_constant, is_this, parameter_name,
     string_literal,
 };
-use crate::types::literal_strings;
+use crate::types::{literal_strings, union_of};
+
+mod returned;
+
+pub(crate) use returned::infer_returns;
 
 const CONSTRUCTOR: &str = "__construct";
 const EVERY_VARIABLE: &str = "*";
@@ -1082,7 +1086,7 @@ fn returned_type(
             )));
         })
         .collect();
-    return Some(TUnion::from_vec(atomics?));
+    return union_of(atomics?);
 }
 
 fn read(file: &File, by_reference: &ByReference) -> Collected {
@@ -1222,7 +1226,10 @@ fn inferred_type(
             seen = true;
         }
     }
-    return seen.then(|| return TUnion::from_vec(atomics));
+    if !seen {
+        return None;
+    }
+    return union_of(atomics);
 }
 
 #[derive(Debug, Default)]
@@ -1313,52 +1320,48 @@ pub(crate) fn infer_types(metadata: &mut CodebaseMetadata, files: &[&File]) -> I
 pub(crate) struct Fed {
     pub(crate) class: Word,
     pub(crate) property: Word,
-    pub(crate) parameter: String,
+    pub(crate) parameters: Vec<(Word, String)>,
 }
 
 fn fed_by(
     writes: &Writes,
+    owner: Word,
     scopes: &BTreeSet<Word>,
     property: &str,
     promoted: bool,
-) -> Option<String> {
-    let mut parameter: Option<String> = None;
+) -> Option<Vec<(Word, String)>> {
+    let mut parameters: BTreeSet<(Word, String)> = BTreeSet::new();
+    if promoted {
+        parameters.insert((owner, property.to_owned()));
+    }
     for scope in scopes {
-        let scope = scope.to_string();
-        if writes.dynamic.contains(&scope) {
+        let name = scope.to_string();
+        if writes.dynamic.contains(&name) {
             return None;
         }
         for write in writes
             .by_property
-            .get(&(scope.clone(), property.to_owned()))
+            .get(&(name.clone(), property.to_owned()))
             .into_iter()
             .flatten()
         {
             let Write::Assigned(Assigned::Parameter { method, variable }) = write else {
                 return None;
             };
-            let changed = |name: &str| {
-                return writes
-                    .written
-                    .contains(&(scope.clone(), method.clone(), name.to_owned()));
+            let changed = |variable: &str| {
+                return writes.written.contains(&(
+                    name.clone(),
+                    method.clone(),
+                    variable.to_owned(),
+                ));
             };
-            if promoted
-                || method != CONSTRUCTOR
-                || changed(variable)
-                || changed(EVERY_VARIABLE)
-                || parameter
-                    .replace(variable.clone())
-                    .is_some_and(|earlier| return earlier != *variable)
-            {
+            if method != CONSTRUCTOR || changed(variable) || changed(EVERY_VARIABLE) {
                 return None;
             }
+            parameters.insert((*scope, variable.clone()));
         }
     }
-    return if promoted {
-        Some(property.to_owned())
-    } else {
-        parameter
-    };
+    return (!parameters.is_empty()).then(|| return parameters.into_iter().collect());
 }
 
 pub(crate) fn fed_by_constructor(
@@ -1419,11 +1422,11 @@ pub(crate) fn fed_by_constructor(
         .into_iter()
         .filter_map(|(candidate, scopes, promoted)| {
             let property = variable_name(candidate.property.as_bytes());
-            let parameter = fed_by(&writes, &scopes, &property, promoted)?;
+            let parameters = fed_by(&writes, candidate.class, &scopes, &property, promoted)?;
             return Some(Fed {
                 class: candidate.class,
                 property: candidate.property,
-                parameter,
+                parameters,
             });
         })
         .collect();

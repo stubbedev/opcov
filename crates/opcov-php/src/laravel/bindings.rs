@@ -437,6 +437,25 @@ impl Table {
             .map(iterable_of);
     }
 
+    pub(super) fn binds(&self, name: &str) -> bool {
+        return self.canonical(name).is_some_and(|canonical| {
+            return canonical != name
+                || self.bindings.contains_key(&canonical)
+                || self
+                    .attributed
+                    .contains_key(&canonical.to_ascii_lowercase());
+        });
+    }
+
+    pub(super) fn binds_for(&self, consumer: &str, name: &str) -> bool {
+        return self
+            .canonical(consumer)
+            .zip(self.canonical(name))
+            .is_some_and(|key| {
+                return self.contextual.contains_key(&key);
+            });
+    }
+
     pub(super) fn received(
         &self,
         codebase: &CodebaseMetadata,

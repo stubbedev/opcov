@@ -1,11 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::atomic::object::TObject;
 use mago_names::ResolvedNames;
+use mago_span::HasSpan;
 use mago_syntax::cst::{
     AnonymousClass, Argument, ArgumentList, ArrayElement, Class, ClassLikeMemberSelector, Enum,
-    Expression, FunctionCall, Instantiation, MethodCall, NullSafeMethodCall, PartialArgument,
-    Program, StaticMethodCall, Trait,
+    Expression, FunctionCall, Instantiation, Method, MethodCall, NullSafeMethodCall,
+    PartialArgument, Program, StaticMethodCall, Trait, Variable,
 };
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,7 @@ enum Made {
     Class(String),
     Descendants(String),
     ParentOf(String),
+    Dynamic(u32, u32),
     Unknown,
 }
 
@@ -30,11 +34,121 @@ enum Construction {
     New {
         made: Made,
         arity: Option<usize>,
+        arguments: Arguments,
     },
     Make {
         made: Made,
         names: Option<BTreeSet<String>>,
+        via: Via,
     },
+    Parent {
+        child: String,
+        positional: Vec<Option<String>>,
+        named: BTreeMap<String, Option<String>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+enum Arguments {
+    Unread,
+    Spans(Vec<(u32, u32)>),
+    Typed(Vec<Option<Vec<String>>>),
+}
+
+impl Arguments {
+    fn typed(&self, typing: &Typing<'_>) -> Self {
+        let Self::Spans(spans) = self else {
+            return self.clone();
+        };
+        return Self::Typed(
+            spans
+                .iter()
+                .map(|(start, end)| return (typing.objects)(*start, *end))
+                .collect(),
+        );
+    }
+
+    fn fit(&self, codebase: &CodebaseMetadata, class: &str) -> bool {
+        let Self::Typed(types) = self else {
+            return true;
+        };
+        let Some(constructor) = codebase.get_declaring_method(class.as_bytes(), CONSTRUCTOR) else {
+            return true;
+        };
+        return types
+            .iter()
+            .zip(&constructor.parameters)
+            .all(|(argument, parameter)| {
+                let Some(argument) = argument else {
+                    return true;
+                };
+                let Some(declared) = parameter.get_type_declaration_metadata() else {
+                    return true;
+                };
+                let accepted: Option<Vec<String>> = declared
+                    .type_union
+                    .types
+                    .iter()
+                    .map(|atomic| {
+                        return match atomic {
+                            TAtomic::Object(TObject::Named(named)) => Some(named.name.to_string()),
+                            _ => None,
+                        };
+                    })
+                    .collect();
+                return accepted.is_none_or(|accepted| {
+                    return argument.iter().any(|given| {
+                        return accepted
+                            .iter()
+                            .any(|wanted| return may_be(codebase, given, wanted));
+                    });
+                });
+            });
+    }
+}
+
+fn may_be(codebase: &CodebaseMetadata, given: &str, wanted: &str) -> bool {
+    return is(codebase, given, wanted)
+        || is(codebase, wanted, given)
+        || codebase
+            .get_all_descendants(given.as_bytes())
+            .iter()
+            .any(|descendant| return is(codebase, &descendant.to_string(), wanted));
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+enum Via {
+    Function,
+    Receiver(u32, u32),
+    Class(String),
+}
+
+pub(crate) struct Typing<'t> {
+    pub(crate) class_names: &'t dyn Fn(u32, u32) -> Option<Vec<String>>,
+    pub(crate) objects: &'t dyn Fn(u32, u32) -> Option<Vec<String>>,
+    pub(crate) container: &'t dyn Fn(&str) -> bool,
+}
+
+impl Via {
+    fn contains(&self, typing: &Typing<'_>) -> bool {
+        return match self {
+            Self::Function => true,
+            Self::Receiver(start, end) => (typing.objects)(*start, *end).is_none_or(|classes| {
+                return classes.iter().any(|class| return (typing.container)(class));
+            }),
+            Self::Class(class) => (typing.container)(class),
+        };
+    }
+}
+
+pub(crate) enum Filled<'b> {
+    Explicitly,
+    ByContainer(Vec<Forwarded<'b>>),
+}
+
+pub(crate) struct Forwarded<'b> {
+    pub(crate) child: &'b str,
+    pub(crate) parameter: &'b str,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +157,7 @@ pub(crate) struct Built(BTreeSet<Construction>);
 pub(crate) struct Injected<'p> {
     pub(crate) class: &'p str,
     pub(crate) parameter: &'p str,
+    pub(crate) position: usize,
     pub(crate) required: usize,
 }
 
@@ -76,9 +191,35 @@ impl Made {
                 .is_some_and(|parent| {
                     return parent.as_bytes().eq_ignore_ascii_case(class.as_bytes());
                 }),
-            Self::Unknown => true,
+            Self::Dynamic(..) | Self::Unknown => true,
         };
     }
+
+    const fn unknown(&self) -> bool {
+        return matches!(self, Self::Dynamic(..) | Self::Unknown);
+    }
+
+    fn resolved(&self, typing: &Typing<'_>) -> Vec<Self> {
+        let Self::Dynamic(start, end) = self else {
+            return vec![self.clone()];
+        };
+        return (typing.class_names)(*start, *end).map_or_else(
+            || return vec![Self::Unknown],
+            |classes| return classes.into_iter().map(Self::Descendants).collect(),
+        );
+    }
+}
+
+fn forwarded_parent(codebase: &CodebaseMetadata, child: &str, class: &str) -> bool {
+    return codebase
+        .get_class_like(child.as_bytes())
+        .and_then(|child| return child.direct_parent_class)
+        .and_then(|parent| {
+            return codebase.get_declaring_method_class(parent.as_bytes(), CONSTRUCTOR);
+        })
+        .is_some_and(|declaring| {
+            return declaring.as_bytes().eq_ignore_ascii_case(class.as_bytes());
+        });
 }
 
 impl Built {
@@ -86,27 +227,137 @@ impl Built {
         self.0.extend(other.0);
     }
 
-    pub(crate) fn passes(&self, codebase: &CodebaseMetadata, injected: &Injected<'_>) -> bool {
+    pub(crate) fn needs_types(&self) -> bool {
         return self.0.iter().any(|construction| {
-            return match construction {
-                Construction::New { made, arity } => {
-                    made.builds(codebase, injected.class)
-                        && (!matches!(made, Made::Unknown)
-                            || arity.is_none_or(|arity| return arity >= injected.required))
+            return matches!(
+                construction,
+                Construction::New {
+                    made: Made::Dynamic(..),
+                    ..
+                } | Construction::Make {
+                    made: Made::Dynamic(..),
+                    ..
+                } | Construction::Make {
+                    via: Via::Receiver(..),
+                    ..
                 }
-                Construction::Make { made, names } => {
+            );
+        });
+    }
+
+    pub(crate) fn resolved(&self, typing: &Typing<'_>) -> Self {
+        let mut resolved = BTreeSet::new();
+        for construction in &self.0 {
+            match construction {
+                Construction::New {
+                    made,
+                    arity,
+                    arguments,
+                } => {
+                    resolved.extend(made.resolved(typing).into_iter().map(|made| {
+                        let arguments = if made.unknown() {
+                            arguments.typed(typing)
+                        } else {
+                            Arguments::Unread
+                        };
+                        return Construction::New {
+                            made,
+                            arity: *arity,
+                            arguments,
+                        };
+                    }));
+                }
+                Construction::Make { made, names, via } => {
+                    if !via.contains(typing) {
+                        continue;
+                    }
+                    resolved.extend(made.resolved(typing).into_iter().map(|made| {
+                        return Construction::Make {
+                            made,
+                            names: names.clone(),
+                            via: Via::Function,
+                        };
+                    }));
+                }
+                Construction::Parent { .. } => {
+                    resolved.insert(construction.clone());
+                }
+            }
+        }
+        return Self(resolved);
+    }
+
+    pub(crate) fn fills<'b>(
+        &'b self,
+        codebase: &CodebaseMetadata,
+        injected: &Injected<'_>,
+    ) -> Filled<'b> {
+        let mut forwarded = Vec::new();
+        for construction in &self.0 {
+            let explicit = match construction {
+                Construction::New {
+                    made,
+                    arity,
+                    arguments,
+                } => {
+                    made.builds(codebase, injected.class)
+                        && (!made.unknown()
+                            || arity.is_none_or(|arity| return arity >= injected.required)
+                                && arguments.fit(codebase, injected.class))
+                }
+                Construction::Make { made, names, .. } => {
                     made.builds(codebase, injected.class)
                         && names
                             .as_ref()
                             .is_none_or(|names| return names.contains(injected.parameter))
                 }
+                Construction::Parent {
+                    child,
+                    positional,
+                    named,
+                } => {
+                    if !forwarded_parent(codebase, child, injected.class) {
+                        continue;
+                    }
+                    let argument = positional
+                        .get(injected.position)
+                        .or_else(|| return named.get(injected.parameter));
+                    if let Some(Some(parameter)) = argument {
+                        forwarded.push(Forwarded { child, parameter });
+                        false
+                    } else {
+                        true
+                    }
+                }
             };
-        });
+            if explicit {
+                return Filled::Explicitly;
+            }
+        }
+        return Filled::ByContainer(forwarded);
     }
 }
 
 fn text(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).into_owned();
+}
+
+fn spans(arguments: Option<&ArgumentList<'_>>) -> Vec<(u32, u32)> {
+    let mut spans = Vec::new();
+    for argument in arguments
+        .into_iter()
+        .flat_map(|arguments| return arguments.arguments.iter())
+    {
+        let Argument::Positional(positional) = argument else {
+            break;
+        };
+        if positional.ellipsis.is_some() {
+            break;
+        }
+        let span = positional.value.span();
+        spans.push((span.start.offset, span.end.offset));
+    }
+    return spans;
 }
 
 fn arity(arguments: Option<&ArgumentList<'_>>) -> Option<usize> {
@@ -145,7 +396,45 @@ fn keys(expression: &Expression<'_>) -> Option<BTreeSet<String>> {
 #[derive(Default)]
 struct Collecting {
     classes: Vec<Option<String>>,
+    parameters: Vec<BTreeSet<Vec<u8>>>,
     built: Built,
+}
+
+fn forwarding(
+    child: String,
+    arguments: &ArgumentList<'_>,
+    collecting: &Collecting,
+) -> Construction {
+    let parameters = collecting.parameters.last();
+    let forwarded = |value: &Expression<'_>| {
+        return match value.unparenthesized() {
+            Expression::Variable(Variable::Direct(variable))
+                if parameters
+                    .is_some_and(|parameters| return parameters.contains(variable.name)) =>
+            {
+                Some(text(
+                    variable.name.strip_prefix(b"$").unwrap_or(variable.name),
+                ))
+            }
+            _ => None,
+        };
+    };
+    let mut positional = Vec::new();
+    let mut named = BTreeMap::new();
+    for argument in &arguments.arguments {
+        match argument {
+            Argument::Positional(argument) if argument.ellipsis.is_some() => break,
+            Argument::Positional(argument) => positional.push(forwarded(argument.value)),
+            Argument::Named(argument) => {
+                named.insert(text(argument.name.value), forwarded(argument.value));
+            }
+        }
+    }
+    return Construction::Parent {
+        child,
+        positional,
+        named,
+    };
 }
 
 impl Collecting {
@@ -177,7 +466,10 @@ impl Collector<'_, '_> {
             Expression::Static(_) => own.map_or(Made::Unknown, Made::Descendants),
             Expression::Parent(_) => own.map_or(Made::Unknown, Made::ParentOf),
             Expression::AnonymousClass(anonymous) => Self::extended(anonymous, self.names),
-            _ => Made::Unknown,
+            dynamic => {
+                let span = dynamic.span();
+                Made::Dynamic(span.start.offset, span.end.offset)
+            }
         };
     }
 
@@ -191,7 +483,12 @@ impl Collector<'_, '_> {
             });
     }
 
-    fn made_with_parameters(&self, arguments: &ArgumentList<'_>, collecting: &mut Collecting) {
+    fn made_with_parameters(
+        &self,
+        via: Via,
+        arguments: &ArgumentList<'_>,
+        collecting: &mut Collecting,
+    ) {
         let Some(first) = arguments.arguments.first() else {
             return;
         };
@@ -209,12 +506,20 @@ impl Collector<'_, '_> {
         let Some(parameters) = parameters else {
             return;
         };
-        let made = class_constant(self.names, argument_value(first))
-            .or_else(|| return string_literal(argument_value(first).unparenthesized()))
-            .map_or(Made::Unknown, Made::Class);
+        let value = argument_value(first);
+        let made = class_constant(self.names, value)
+            .or_else(|| return string_literal(value.unparenthesized()))
+            .map_or_else(
+                || {
+                    let span = value.span();
+                    return Made::Dynamic(span.start.offset, span.end.offset);
+                },
+                Made::Class,
+            );
         collecting.record(Construction::Make {
             made,
             names: keys(parameters),
+            via,
         });
     }
 }
@@ -244,6 +549,26 @@ fn short_name(name: &[u8]) -> &[u8] {
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
+    fn walk_in_method(&self, method: &'ast Method<'arena>, collecting: &mut Collecting) {
+        let constructor = method.name.value.eq_ignore_ascii_case(CONSTRUCTOR);
+        collecting.parameters.push(
+            method
+                .parameter_list
+                .parameters
+                .iter()
+                .filter(|_| return constructor)
+                .filter(|parameter| {
+                    return parameter.ampersand.is_none() && parameter.ellipsis.is_none();
+                })
+                .map(|parameter| return parameter.variable.name.to_vec())
+                .collect(),
+        );
+    }
+
+    fn walk_out_method(&self, _: &'ast Method<'arena>, collecting: &mut Collecting) {
+        collecting.parameters.pop();
+    }
+
     fn walk_in_class(&self, class: &'ast Class<'arena>, collecting: &mut Collecting) {
         self.enter(&class.name, collecting);
     }
@@ -292,7 +617,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
                     }
                     return Some(count);
                 });
-            collecting.record(Construction::New { made, arity });
+            collecting.record(Construction::New {
+                made,
+                arity,
+                arguments: Arguments::Unread,
+            });
         }
         collecting.classes.push(None);
     }
@@ -310,9 +639,15 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             return;
         }
         let made = self.made(new.class, collecting);
+        let arguments = if matches!(made, Made::Dynamic(..)) {
+            Arguments::Spans(spans(new.argument_list.as_ref()))
+        } else {
+            Arguments::Unread
+        };
         collecting.record(Construction::New {
             made,
             arity: arity(new.argument_list.as_ref()),
+            arguments,
         });
     }
 
@@ -324,24 +659,41 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         let constructs = literal_method(&call.method)
             .is_some_and(|method| return method.eq_ignore_ascii_case(CONSTRUCTOR));
         if constructs && matches!(call.class, Expression::Parent(_)) {
-            let made = collecting
-                .own()
-                .cloned()
-                .map_or(Made::Unknown, Made::ParentOf);
-            collecting.record(Construction::New {
-                made,
-                arity: arity(Some(&call.argument_list)),
-            });
+            let construction = collecting.own().cloned().map_or_else(
+                || {
+                    return Construction::New {
+                        made: Made::Unknown,
+                        arity: arity(Some(&call.argument_list)),
+                        arguments: Arguments::Unread,
+                    };
+                },
+                |child| return forwarding(child, &call.argument_list, collecting),
+            );
+            collecting.record(construction);
             return;
         }
         if makes(&call.method) {
-            self.made_with_parameters(&call.argument_list, collecting);
+            let class = match call.class {
+                Expression::Identifier(identifier) => Some(text(self.names.get(identifier))),
+                Expression::Self_(_) | Expression::Static(_) => collecting.own().cloned(),
+                _ => None,
+            };
+            let via = class.map_or_else(
+                || {
+                    let span = call.class.span();
+                    return Via::Receiver(span.start.offset, span.end.offset);
+                },
+                Via::Class,
+            );
+            self.made_with_parameters(via, &call.argument_list, collecting);
         }
     }
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
         if makes(&call.method) {
-            self.made_with_parameters(&call.argument_list, collecting);
+            let span = call.object.span();
+            let via = Via::Receiver(span.start.offset, span.end.offset);
+            self.made_with_parameters(via, &call.argument_list, collecting);
         }
     }
 
@@ -351,7 +703,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         if makes(&call.method) {
-            self.made_with_parameters(&call.argument_list, collecting);
+            let span = call.object.span();
+            let via = Via::Receiver(span.start.offset, span.end.offset);
+            self.made_with_parameters(via, &call.argument_list, collecting);
         }
     }
 
@@ -364,7 +718,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             .iter()
             .any(|resolver| return name.eq_ignore_ascii_case(resolver))
         {
-            self.made_with_parameters(&call.argument_list, collecting);
+            self.made_with_parameters(Via::Function, &call.argument_list, collecting);
         }
     }
 }

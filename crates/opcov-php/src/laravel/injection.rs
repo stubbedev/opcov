@@ -5,11 +5,12 @@ use mago_codex::metadata::attribute::AttributeMetadata;
 use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
 use mago_codex::metadata::ttype::TypeMetadata;
-use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::combine_union_types;
+use mago_codex::ttype::combiner::CombinerOptions;
 use mago_codex::ttype::union::TUnion;
-use mago_database::file::{File, FileId};
+use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
-use mago_span::{HasSpan, Span};
+use mago_span::{HasSpan, Position, Span};
 use mago_syntax::cst::{ArrowFunction, Class, Closure, Method, Return};
 use mago_syntax::walker::Walker;
 use mago_word::Word;
@@ -21,8 +22,10 @@ use crate::analysis::{Context, with_analysis};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::fed_by_constructor;
-use crate::narrowing::{Built, Injected};
+use crate::narrowing::{Built, Filled, Forwarded, Injected, Typing};
 use crate::project::Project;
+use crate::types::{Classes, Reading, classes_of};
+use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 pub(super) const CONTEXTUAL_ATTRIBUTE: &[u8] =
     b"Illuminate\\Contracts\\Container\\ContextualAttribute";
@@ -275,9 +278,34 @@ fn parameter_named(parameter: &FunctionLikeParameterMetadata) -> String {
         .to_owned();
 }
 
-fn received(
+fn forwarded_fits(container: &Container<'_>, forwarded: &Forwarded<'_>, union: &TUnion) -> bool {
+    let codebase = container.codebase;
+    let Some(constructor) = codebase.get_method(forwarded.child.as_bytes(), CONSTRUCTOR) else {
+        return false;
+    };
+    let Some((position, parameter)) = constructor
+        .parameters
+        .iter()
+        .enumerate()
+        .find(|(_, parameter)| return parameter_named(parameter) == forwarded.parameter)
+    else {
+        return false;
+    };
+    let consumer = Consumer {
+        class: forwarded.child,
+        constructor,
+    };
+    let received = narrowed(container, Some((&consumer, position)), parameter).or_else(|| {
+        return parameter
+            .get_type_metadata()
+            .map(|declared| return declared.type_union.clone());
+    });
+    return received.is_some_and(|received| return contained(codebase, &received, union));
+}
+
+fn narrowed(
     container: &Container<'_>,
-    consumer: Option<&Consumer<'_>>,
+    consumer: Option<(&Consumer<'_>, usize)>,
     parameter: &FunctionLikeParameterMetadata,
 ) -> Option<TUnion> {
     let Container {
@@ -286,8 +314,12 @@ fn received(
         resolved,
         built,
     } = *container;
+    let declared = &parameter.get_type_metadata()?.type_union;
+    let narrows = |union: &TUnion| {
+        return union != declared && contained(codebase, union, declared);
+    };
     if let Some((attribute, kind)) = contextual_attribute(codebase, parameter) {
-        return match kind {
+        let union = match kind {
             Contextual::Give => match attribute_strings(attribute, 0, b"class").as_slice() {
                 [class] => table.made(codebase, class),
                 _ => None,
@@ -300,28 +332,38 @@ fn received(
                 || return resolved.get(&name.to_ascii_lowercase()).cloned(),
                 |returns| return returned_union(codebase, returns),
             ),
-        };
+        }?;
+        return narrows(&union).then_some(union);
     }
-    let consumer = consumer?;
+    let (consumer, position) = consumer?;
     let named = parameter_named(parameter);
-    if built.passes(
-        codebase,
-        &Injected {
-            class: consumer.class,
-            parameter: &named,
-            required: consumer.required(),
-        },
-    ) {
+    let needs = parameter_class(parameter).unwrap_or_else(|| return format!("{PRIMITIVE}{named}"));
+    if !table.binds(&needs) && !table.binds_for(consumer.class, &needs) {
         return None;
     }
-    let needs = parameter_class(parameter).unwrap_or_else(|| return format!("{PRIMITIVE}{named}"));
-    return table
+    let union = table
         .received(codebase, consumer.class, &needs)
         .or_else(|| {
             return (!parameter.flags.is_variadic())
                 .then(|| return table.made(codebase, &needs))
                 .flatten();
-        });
+        })?;
+    if !narrows(&union) {
+        return None;
+    }
+    let injected = Injected {
+        class: consumer.class,
+        parameter: &named,
+        position,
+        required: consumer.required(),
+    };
+    return match built.fills(codebase, &injected) {
+        Filled::Explicitly => None,
+        Filled::ByContainer(forwarded) => forwarded
+            .iter()
+            .all(|forwarded| return forwarded_fits(container, forwarded, &union))
+            .then_some(union),
+    };
 }
 
 struct Narrowed {
@@ -351,15 +393,18 @@ fn narrowed_parameters(
         .iter()
         .enumerate()
         .filter_map(|(position, parameter)| {
-            let declared = &parameter.get_type_metadata()?.type_union;
-            let union = received(container, consumer.as_ref(), parameter)?;
-            return (union != *declared && contained(codebase, &union, declared)).then_some(
-                Narrowed {
-                    function,
-                    position,
-                    union,
-                },
-            );
+            let union = narrowed(
+                container,
+                consumer
+                    .as_ref()
+                    .map(|consumer| return (consumer, position)),
+                parameter,
+            )?;
+            return Some(Narrowed {
+                function,
+                position,
+                union,
+            });
         })
         .collect();
 }
@@ -403,7 +448,7 @@ fn inherited_parameters(container: &Container<'_>) -> Vec<Inherited> {
         let Some(constructor) = codebase.get_method(declaring.as_bytes(), CONSTRUCTOR) else {
             continue;
         };
-        for parameter in &constructor.parameters {
+        for (position, parameter) in constructor.parameters.iter().enumerate() {
             let property = parameter.name.0;
             let readonly = codebase
                 .get_property(declaring.as_bytes(), property.as_bytes())
@@ -416,13 +461,7 @@ fn inherited_parameters(container: &Container<'_>) -> Vec<Inherited> {
                 class: &class_name,
                 constructor,
             };
-            let (Some(declared), Some(union)) = (
-                parameter.get_type_metadata(),
-                received(&unresolved, Some(&consumer), parameter),
-            ) else {
-                continue;
-            };
-            if union != declared.type_union && contained(codebase, &union, &declared.type_union) {
+            if let Some(union) = narrowed(&unresolved, Some((&consumer, position)), parameter) {
                 planned.push(Inherited {
                     consumer: class.name,
                     declaring: key(declaring.as_bytes()),
@@ -434,6 +473,49 @@ fn inherited_parameters(container: &Container<'_>) -> Vec<Inherited> {
         }
     }
     return planned;
+}
+
+pub(super) fn constructions(
+    context: &Context<'_>,
+    table: &Table,
+    built: &[(&File, &Built)],
+) -> Built {
+    let codebase = context.metadata;
+    let container = |class: &str| return table.is_container(codebase, class);
+    let resolved: Vec<Built> = built
+        .par_iter()
+        .map(|(file, built)| {
+            if !built.needs_types() {
+                let typing = Typing {
+                    class_names: &|_, _| return None,
+                    objects: &|_, _| return None,
+                    container: &container,
+                };
+                return built.resolved(&typing);
+            }
+            return with_analysis(context, file, |_, _, analysed| {
+                let classes = |start: u32, end: u32, reading: Reading| {
+                    let artifacts = analysed.as_ref().ok()?;
+                    let span = Span::new(file.file_id(), Position::new(start), Position::new(end));
+                    return match classes_of(artifacts.get_expression_type(&span)?, None, reading) {
+                        Classes::Known(classes) => Some(classes),
+                        Classes::Open(_) => None,
+                    };
+                };
+                let typing = Typing {
+                    class_names: &|start, end| return classes(start, end, Reading::ClassNames),
+                    objects: &|start, end| return classes(start, end, Reading::Objects),
+                    container: &container,
+                };
+                return built.resolved(&typing);
+            });
+        })
+        .collect();
+    let mut merged = Built::default();
+    for built in resolved {
+        merged.extend(built);
+    }
+    return merged;
 }
 
 pub(super) fn narrow(
@@ -528,6 +610,25 @@ struct FedProperty {
     union: TUnion,
 }
 
+fn received_by(
+    codebase: &CodebaseMetadata,
+    constructed: &BTreeMap<(Word, String), &TUnion>,
+    scope: Word,
+    parameter: &str,
+) -> Option<TUnion> {
+    if let Some(union) = constructed.get(&(scope, parameter.to_owned())) {
+        return Some((*union).clone());
+    }
+    return codebase
+        .function_likes
+        .get(&(scope, key(CONSTRUCTOR)))?
+        .parameters
+        .iter()
+        .find(|candidate| return parameter_named(candidate) == parameter)?
+        .get_type_metadata()
+        .map(|declared| return declared.type_union.clone());
+}
+
 fn fed_properties(
     codebase: &CodebaseMetadata,
     sources: &[&File],
@@ -558,7 +659,22 @@ fn fed_properties(
     return fed_by_constructor(codebase, sources, &classes)
         .into_iter()
         .filter_map(|fed| {
-            let union = *constructed.get(&(fed.class, fed.parameter.clone()))?;
+            let mut union: Option<TUnion> = None;
+            for (scope, parameter) in &fed.parameters {
+                let received = received_by(codebase, &constructed, *scope, parameter)?;
+                union = Some(union.map_or_else(
+                    || return received.clone(),
+                    |union| {
+                        return combine_union_types(
+                            &union,
+                            &received,
+                            codebase,
+                            CombinerOptions::default(),
+                        );
+                    },
+                ));
+            }
+            let union = union?;
             let declared = codebase
                 .class_likes
                 .get(&fed.class)?
@@ -567,16 +683,9 @@ fn fed_properties(
                 .type_metadata
                 .as_ref()?;
             let union = if declared.type_union.is_nullable() {
-                TUnion::from_vec(
-                    union
-                        .types
-                        .iter()
-                        .cloned()
-                        .chain(std::iter::once(TAtomic::Null))
-                        .collect(),
-                )
+                union.as_nullable()
             } else {
-                union.clone()
+                union
             };
             return (union != declared.type_union
                 && contained(codebase, &union, &declared.type_union))
@@ -587,36 +696,4 @@ fn fed_properties(
             });
         })
         .collect();
-}
-
-pub(super) fn narrows(metadata: &CodebaseMetadata, class: &str) -> bool {
-    let owner = key(class.as_bytes());
-    let Some(declared) = metadata.class_likes.get(&owner) else {
-        return false;
-    };
-    let parameters = declared
-        .methods
-        .iter()
-        .filter_map(|method| return metadata.function_likes.get(&(owner, *method)))
-        .flat_map(|function| return function.parameters.iter())
-        .map(|parameter| {
-            return (
-                parameter.get_type_metadata(),
-                parameter.get_type_declaration_metadata(),
-            );
-        });
-    let properties = declared.properties.values().map(|property| {
-        return (
-            property.type_metadata.as_ref(),
-            property.type_declaration_metadata.as_ref(),
-        );
-    });
-    return parameters.chain(properties).any(|types| {
-        return match types {
-            (Some(effective), Some(declared)) => {
-                !effective.from_docblock && effective.type_union != declared.type_union
-            }
-            _ => false,
-        };
-    });
 }

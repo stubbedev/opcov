@@ -13,9 +13,7 @@ use mago_codex::ttype::union::TUnion;
 use mago_word::{Word, word};
 
 pub(crate) use attributes::{Attribute, attribute};
-pub(super) use evaluated::{
-    evaluate as evaluate_bodies, evaluates_body, install as install_bodies,
-};
+pub(super) use evaluated::{evaluate as evaluate_bodies, install as install_bodies};
 
 use super::members::{
     Binding, Forwarding, Member, Members, declared_return, key, named_objects, object,
@@ -24,7 +22,7 @@ use super::members::{
 use crate::eloquent::{self, Lookup, attribute_argument, class_attribute};
 use crate::facts::{Magic, serves};
 use crate::hierarchy::{Hierarchy, Scope};
-use crate::types::literal_strings;
+use crate::types::{literal_strings, union_of};
 
 pub(super) const MODEL: &[u8] = eloquent::MODEL.as_bytes();
 pub(super) const ELOQUENT_BUILDER: &[u8] = eloquent::BUILDER.as_bytes();
@@ -348,9 +346,7 @@ fn relation_property(
         };
         object_union(collection(metadata, class, get_int(), related))
     } else {
-        let mut types = related.types.to_vec();
-        types.push(TAtomic::Null);
-        TUnion::from_vec(types)
+        related.as_nullable()
     };
     return Some((
         word(format!("${}", function.original_name).as_bytes()),
@@ -479,14 +475,8 @@ fn factory_method(metadata: &CodebaseMetadata, model: Word) -> Option<Member> {
     {
         return None;
     }
-    let factories = chosen_factories(metadata, model);
-    if factories.is_empty() {
-        return None;
-    }
-    let source = metadata.get_declaring_method(model.as_bytes(), FACTORY_METHOD)?;
-    let mut function = source.clone();
-    let returned = TUnion::from_vec(
-        factories
+    let returned = union_of(
+        chosen_factories(metadata, model)
             .into_iter()
             .map(|factory| {
                 return TAtomic::Object(mago_codex::ttype::atomic::object::TObject::Named(object(
@@ -494,7 +484,9 @@ fn factory_method(metadata: &CodebaseMetadata, model: Word) -> Option<Member> {
                 )));
             })
             .collect(),
-    );
+    )?;
+    let source = metadata.get_declaring_method(model.as_bytes(), FACTORY_METHOD)?;
+    let mut function = source.clone();
     function.return_type_metadata = Some(TypeMetadata::new(returned, source.span));
     function.return_type_declaration_metadata = None;
     return Some(Member::Method {

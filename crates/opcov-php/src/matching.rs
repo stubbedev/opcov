@@ -12,7 +12,7 @@ use crate::facts::{
 use crate::hierarchy::{Audience, Hierarchy, Scope};
 use crate::laravel::testing::Tested;
 use crate::laravel::{Forwards, convention_words};
-use crate::target::{Kind, Request, Resolution, Target};
+use crate::target::{Kind, Request, Resolution, Target, Unknown};
 use crate::triggers::{Armed, Framework, Moment};
 use crate::types::{Classes, Dispatch};
 
@@ -345,7 +345,7 @@ impl<'c> Matcher<'c> {
             .flat_map(|(_, declared)| return declared.iter())
             .filter(|declared| return self.hierarchy.sees(scope, &declared.audience))
             .filter_map(|declared| {
-                receivers.matching(|receiver| {
+                let reached = receivers.matching(|receiver| {
                     return self.reaches(
                         dispatch,
                         kind,
@@ -356,7 +356,7 @@ impl<'c> Matcher<'c> {
                 })?;
                 return Some(Match {
                     target: declared.target.to_string(),
-                    resolution: Resolution::ByName,
+                    resolution: reached.max(Resolution::Unresolved(Unknown::Name)),
                 });
             })
             .collect();
@@ -395,7 +395,7 @@ impl<'c> Matcher<'c> {
                     resolution: if member.is_some() {
                         reached
                     } else {
-                        Resolution::ByName
+                        reached.max(Resolution::Unresolved(Unknown::Name))
                     },
                 });
             })

@@ -1103,6 +1103,15 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   parameter is that model: `static::created()` in a model or trait, and
   `Client::created()` anywhere.
 
+- **Constructor injection narrows through subclasses and dynamic
+  constructions:** a property fed only by constructor parameters (its
+  class's, or a subclass's) takes the union of what they receive, a subclass
+  passing its parameter to `parent::__construct()` keeps the parent narrowed
+  when its parameter fits, and `new $class(…)` counts only for the classes
+  the analyzer gives `$class`, or, when it gives none, for each class whose
+  constructor the arguments could satisfy. Only `make()` on the container
+  counts as a container construction.
+
 ### Request
 
 ```json

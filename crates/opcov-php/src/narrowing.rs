@@ -12,7 +12,7 @@ use mago_syntax::cst::Program;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use bodies::Bodies;
-pub(crate) use built::{Built, Injected};
+pub(crate) use built::{Built, Filled, Forwarded, Injected, Typing};
 pub(crate) use flow::narrow;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

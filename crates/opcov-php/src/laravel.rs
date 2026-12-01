@@ -25,12 +25,14 @@ use crate::narrowing::Built;
 use crate::project::{Application, Project};
 
 mod aliases;
+mod auth_users;
 mod bindings;
 mod builder_calls;
 mod container;
 mod container_calls;
 mod conventions;
 mod evaluate;
+mod event_closures;
 mod fired;
 mod gate;
 mod hooks;
@@ -38,6 +40,7 @@ mod injection;
 mod listeners;
 mod members;
 mod model;
+mod model_closures;
 mod model_registrations;
 mod packages;
 mod providers;
@@ -49,6 +52,7 @@ mod units;
 mod values;
 
 pub(crate) use aliases::real_time_facade;
+pub(crate) use auth_users::AuthUsers;
 pub(crate) use builder_calls::DynamicWheres;
 pub(crate) use conventions::{
     CALL, CONVENTIONS, ENUMERABLE, Encoding, HANDLE, Handling, INVOKE as INVOKABLE, Invokable,
@@ -79,6 +83,7 @@ use members::{Binding, Forwarding, Member, Members, install, key, object};
 pub(crate) use members::{declared_return, named_objects};
 pub(crate) use model::{Attribute, attribute as model_attribute};
 use model::{ELOQUENT_BUILDER, MODEL, MODEL_TEMPLATE, Model};
+pub(crate) use model_closures::{Explicit as ExplicitModelClosures, ModelClosures};
 pub(crate) use providers::{APP_FACADE, RegisteredProviders};
 pub(crate) use registrations::{
     Base as ConfigurationBase, Certainty, Chosen, Containers, Family,
@@ -437,41 +442,11 @@ fn model_forwards(model: &Model) -> (String, Vec<String>) {
     );
 }
 
-const SENSITIVE: [&[u8]; 6] = [
-    container::FACADE,
-    container::SERVICE_PROVIDER,
-    injection::CONTEXTUAL_ATTRIBUTE,
-    ELOQUENT_BUILDER,
-    model::QUERY_BUILDER,
-    model::RELATION,
-];
-
-pub(crate) fn derives_facts_from_body(metadata: &CodebaseMetadata, class: &str) -> bool {
-    return SENSITIVE.iter().any(|ancestor| {
-        return class.as_bytes().eq_ignore_ascii_case(ancestor)
-            || metadata.is_instance_of(class.as_bytes(), ancestor);
-    }) || injection::narrows(metadata, class)
-        || model::evaluates_body(metadata, class);
-}
-
-pub(crate) fn reinstall_models(metadata: &mut CodebaseMetadata, classes: &[String]) -> Forwards {
-    let models: Vec<Model> = classes
-        .iter()
-        .filter(|class| return metadata.is_instance_of(class.as_bytes(), MODEL))
-        .filter_map(|class| return metadata.class_likes.get(&key(class.as_bytes())))
-        .map(|class| return class.original_name)
-        .collect::<Vec<Word>>()
-        .into_iter()
-        .map(|name| return Model::of(metadata, name))
-        .collect();
-    let planned: Vec<(Word, Members)> = models
-        .iter()
-        .map(|model| return (model.name, model.members(metadata)))
-        .collect();
-    for (owner, members) in planned {
-        install(metadata, owner, members);
-    }
-    return models.iter().map(model_forwards).collect();
+pub(crate) fn is_service_provider(metadata: &CodebaseMetadata, class: &str) -> bool {
+    return class
+        .as_bytes()
+        .eq_ignore_ascii_case(container::SERVICE_PROVIDER)
+        || metadata.is_instance_of(class.as_bytes(), container::SERVICE_PROVIDER);
 }
 
 pub(crate) fn apply(
@@ -481,7 +456,7 @@ pub(crate) fn apply(
     project: &Project,
     bootstrap: Option<&File>,
     registered: &RegisteredProviders,
-    built: &Built,
+    built: &[(&File, &Built)],
 ) -> Result<Facts, IndexError> {
     let inputs = inputs(metadata, sources, project, bootstrap, registered)?;
     let read: Vec<&File> = sources
@@ -494,7 +469,7 @@ pub(crate) fn apply(
     let (table, mut untyped) = binding_table(metadata, settings, &inputs, registered);
     untyped.extend(registered.untyped().iter().cloned());
     let facades = facade_targets(metadata, &table);
-    let resolved = {
+    let (resolved, built) = {
         let registry = container_calls::registry(&table);
         let context = Context {
             metadata,
@@ -505,14 +480,15 @@ pub(crate) fn apply(
             .iter()
             .map(|file| return (file.file_id(), *file))
             .collect();
-        injection::Resolving {
+        let resolved = injection::Resolving {
             context: &context,
             project,
             sources: &by_id,
         }
-        .attributes(&table, &mut untyped)?
+        .attributes(&table, &mut untyped)?;
+        (resolved, injection::constructions(&context, &table, built))
     };
-    injection::narrow(metadata, &table, &resolved, built, sources);
+    injection::narrow(metadata, &table, &resolved, &built, sources);
     let bodies = {
         let registry = container_calls::registry(&table);
         let context = Context {

@@ -18,10 +18,12 @@ use crate::syntax::{
 };
 use crate::target::Resolution;
 
+mod authenticated;
 mod configuration;
 mod families;
 mod resolved;
 
+pub(crate) use authenticated::Authenticated;
 pub(crate) use configuration::Base;
 pub(crate) use families::Family;
 pub(crate) use resolved::{

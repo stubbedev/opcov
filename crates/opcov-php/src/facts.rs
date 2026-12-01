@@ -43,7 +43,8 @@ use crate::syntax::{Callback, Slot, callback, class_callback, parameter_name};
 use crate::target::{Kind, Resolution};
 use crate::triggers::{Invocation, Moment, Recipient, invocation, returned_rules, validation};
 use crate::types::{
-    Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings,
+    Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_in, classes_of, literal_strings,
+    union_of,
 };
 use crate::views::Renders;
 
@@ -1228,23 +1229,13 @@ impl Resolver<'_> {
         }
         strings.sort();
         strings.dedup();
-        let classes = |atomics: &[TAtomic]| {
-            if atomics.is_empty() {
-                return Classes::Known(Vec::new());
-            }
-            return classes_of(
-                &TUnion::from_vec(atomics.to_vec()),
-                self.this,
-                Reading::ClassNames,
-            );
-        };
         return Passed {
             strings,
             classes: classes_of(union, self.this, Reading::ClassNames),
-            first: classes(&first),
-            each: classes(&each),
+            first: classes_in(&first, self.this, Reading::ClassNames),
+            each: classes_in(&each, self.this, Reading::ClassNames),
             value: Some(union.clone()),
-            items: (!each.is_empty()).then(|| return TUnion::from_vec(each)),
+            items: union_of(each),
         };
     }
 
@@ -1647,13 +1638,10 @@ impl Resolver<'_> {
             .filter_map(callable_source)
             .filter_map(|source| return self.invoked_source(source))
             .collect();
-        if !values.is_empty() {
-            let values = TUnion::from_vec(values.into_iter().cloned().collect());
-            found.extend(Self::called(
-                INVOKE,
-                classes_of(&values, self.this, Reading::Objects),
-            ));
-        }
+        found.extend(Self::called(
+            INVOKE,
+            classes_in(values, self.this, Reading::Objects),
+        ));
         for atomic in union.types.iter() {
             if let Some(text) = literal_text(atomic) {
                 found.extend(self.text_callable(&text));
@@ -1932,6 +1920,7 @@ impl Resolver<'_> {
                                 function
                                     .return_type_metadata
                                     .as_ref()
+                                    .filter(|metadata| return !metadata.inferred)
                                     .map(|metadata| return &metadata.type_union),
                             );
                         });
@@ -1962,10 +1951,7 @@ impl Resolver<'_> {
         };
         let mut atomics = Vec::new();
         flattened_atomics(&union, &mut atomics);
-        if atomics.is_empty() {
-            return Flattened::Empty;
-        }
-        return Flattened::Values(TUnion::from_vec(atomics));
+        return union_of(atomics).map_or(Flattened::Empty, Flattened::Values);
     }
 
     fn flattened(&self, value: &Receiver) -> Classes {
@@ -2132,11 +2118,7 @@ impl Resolver<'_> {
             for union in held {
                 let mut atomics = Vec::new();
                 flattened_atomics(&union, &mut atomics);
-                if atomics.is_empty() {
-                    continue;
-                }
-                let classes =
-                    classes_of(&TUnion::from_vec(atomics), Some(&class), Reading::Objects);
+                let classes = classes_in(&atomics, Some(&class), Reading::Objects);
                 open |= classes.is_open();
                 for found in classes.known() {
                     if !reached

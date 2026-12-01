@@ -159,7 +159,6 @@ pub(crate) struct Registrations {
     mixed: BTreeMap<(String, String), Binding>,
     forwards: Forwards,
     base: Base,
-    containers: Containers,
     configuration: Configuration,
     untyped: Vec<Untyped>,
 }
@@ -1143,26 +1142,13 @@ impl Registrations {
             mixed,
             forwards: inputs.forwards.clone(),
             base: inputs.base,
-            containers: inputs.containers,
             configuration,
             untyped,
         };
     }
 
-    pub(crate) fn refreshed(
-        &self,
-        codebase: &CodebaseMetadata,
-        registered: &RegisteredProviders,
-        sources: &[Source],
-    ) -> Self {
-        return Self::resolve(Inputs {
-            codebase,
-            forwards: &self.forwards,
-            containers: self.containers.clone(),
-            base: self.base.clone(),
-            registered,
-            sources,
-        });
+    pub(crate) const fn base(&self) -> &Base {
+        return &self.base;
     }
 
     pub(crate) fn reaching(&self, class: &str, method: &str) -> &[Reached] {
@@ -1193,6 +1179,34 @@ impl Registrations {
 
     pub(crate) fn untyped(&self) -> &[Untyped] {
         return &self.untyped;
+    }
+
+    pub(super) fn extended(
+        &self,
+        family: &Family,
+        extensions: &[Extension],
+    ) -> Option<BTreeSet<String>> {
+        let mut names = BTreeSet::new();
+        for reached in self
+            .members
+            .values()
+            .chain(self.scripts.values())
+            .chain(self.functions.values())
+            .flatten()
+        {
+            let Reach::Driver {
+                extension,
+                driver,
+                selection,
+            } = &reached.reach
+            else {
+                continue;
+            };
+            if selection.family == family && extensions.contains(extension) {
+                names.insert(driver.clone()?);
+            }
+        }
+        return Some(names);
     }
 
     pub(crate) fn configured(&self, key: &str) -> Possible {
