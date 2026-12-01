@@ -126,8 +126,14 @@ The subject is a single enum when it is
   `$$name`, `extract()`, `include` or `eval`,
 - a variable whose `@var` tag names the enum, on the statement that assigns it,
   with no other assignment to it in the function,
-- or `$this->property`, where the class in the same file declares the property
-  with the enum as its type (including a promoted constructor parameter).
+- `$this->property`, where the class in the same file declares the property
+  with the enum as its type (including a promoted constructor parameter),
+- or the value of `Class::method(...)`, `self::`/`static::method(...)` or
+  `$this->method(...)` whose declaration returns exactly the enum, either as
+  the subject itself or in a variable assigned from that call once, before
+  the `match`, with no other assignment to it in the function. The method's
+  declaration is read from the changed files or, when the class is declared
+  in none of them, from the report's file named after the class.
 
 Each arm condition must be `Enum::CASE`, `self::CASE` or `static::CASE` of
 that enum. The gate reads the enum's cases from the changed files and, when

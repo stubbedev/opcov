@@ -14,6 +14,28 @@ pub struct EnumCases {
     cases: BTreeSet<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Returned {
+    class: ClassName,
+    method: String,
+}
+
+impl Returned {
+    pub(super) const fn new(class: ClassName, method: String) -> Self {
+        return Self { class, method };
+    }
+
+    #[must_use]
+    pub const fn class(&self) -> &ClassName {
+        return &self.class;
+    }
+
+    #[must_use]
+    pub fn method(&self) -> &str {
+        return &self.method;
+    }
+}
+
 impl EnumCases {
     pub(super) const fn new(name: ClassName, cases: BTreeSet<String>) -> Self {
         return Self { name, cases };
@@ -161,6 +183,7 @@ pub(super) enum Shape<S> {
         arms: Vec<S>,
         default: Option<usize>,
         covers: Option<EnumCases>,
+        returned: Option<(Returned, EnumCases)>,
     },
     Switch {
         subject: SwitchSubject,
@@ -194,10 +217,12 @@ impl<S> Shape<S> {
                 arms,
                 default,
                 covers,
+                returned,
             } => Shape::Match {
                 arms: arms.into_iter().map(f).collect::<Result<_, _>>()?,
                 default,
                 covers,
+                returned,
             },
             Self::Switch { subject, clauses } => Shape::Switch {
                 subject,
@@ -375,6 +400,17 @@ impl Construct {
     pub const fn covers(&self) -> Option<&EnumCases> {
         return match &self.shape {
             Shape::Match { covers, .. } => covers.as_ref(),
+            _ => None,
+        };
+    }
+
+    #[must_use]
+    pub const fn returned(&self) -> Option<(&Returned, &EnumCases)> {
+        return match &self.shape {
+            Shape::Match {
+                returned: Some((returned, arms)),
+                ..
+            } => Some((returned, arms)),
             _ => None,
         };
     }

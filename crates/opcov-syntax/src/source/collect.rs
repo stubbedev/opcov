@@ -26,7 +26,9 @@ use opcov_core::encoding;
 use opcov_core::kind::LoopKind;
 
 use super::bindings::Bindings;
-use super::construct::{BodyPos, BranchKind, Clause, Detail, EnumCases, Shape, SwitchSubject};
+use super::construct::{
+    BodyPos, BranchKind, Clause, Detail, EnumCases, Returned, Shape, SwitchSubject,
+};
 use super::doc;
 use super::marker::{RawMarker, markers};
 use super::matching::{ConstructId, Site, SiteClass};
@@ -96,6 +98,7 @@ enum Nesting {
 enum SubjectType {
     Class(ClassName),
     Property { class: ClassName, name: Box<[u8]> },
+    Returned(Returned),
 }
 
 #[derive(Debug)]
@@ -125,6 +128,7 @@ pub(super) struct Collected {
     pub(super) functions: Vec<RawFunction>,
     pub(super) anonymous_classes: Vec<ByteSpan>,
     pub(super) enums: Vec<EnumCases>,
+    pub(super) returns: Vec<(Returned, ClassName)>,
     pub(super) markers: Vec<RawMarker>,
 }
 
@@ -160,6 +164,7 @@ struct Scope {
     this: Option<ClassContext>,
     bindings: Bindings,
     enum_subjects: Vec<EnumSubject<Subject>>,
+    returns: Vec<(Vec<u8>, u32, Returned)>,
 }
 
 impl Scope {
@@ -179,6 +184,7 @@ impl Scope {
             this: None,
             bindings: Bindings::default(),
             enum_subjects: Vec::new(),
+            returns: Vec::new(),
         };
     }
 
@@ -187,6 +193,7 @@ impl Scope {
             mut function,
             bindings,
             enum_subjects,
+            returns,
             ..
         } = self;
         function.enum_subjects = enum_subjects
@@ -194,9 +201,10 @@ impl Scope {
             .filter_map(|pending| {
                 let subject = match pending.subject {
                     Subject::Typed(typed) => typed,
-                    Subject::Variable { name, at } => {
-                        SubjectType::Class(bindings.declared(&name, at)?.clone())
-                    }
+                    Subject::Variable { name, at } => bindings.declared(&name, at).map_or_else(
+                        || return returned_variable(&bindings, &returns, &name, at),
+                        |declared| return Some(SubjectType::Class(declared.clone())),
+                    )?,
                 };
                 return Some(EnumSubject {
                     construct: pending.construct,
@@ -209,6 +217,25 @@ impl Scope {
     }
 }
 
+fn returned_variable(
+    bindings: &Bindings,
+    returns: &[(Vec<u8>, u32, Returned)],
+    name: &[u8],
+    at: u32,
+) -> Option<SubjectType> {
+    let writes = bindings.writes_of(name);
+    let [written] = writes.as_slice() else {
+        return None;
+    };
+    if *written >= at {
+        return None;
+    }
+    return returns
+        .iter()
+        .find(|(assigned, offset, _)| return assigned == name && offset == written)
+        .map(|(_, _, returned)| return SubjectType::Returned(returned.clone()));
+}
+
 #[derive(Debug)]
 struct Collector<'t> {
     trivia: &'t [Trivia<'t>],
@@ -217,6 +244,7 @@ struct Collector<'t> {
     contexts: Vec<Option<ClassContext>>,
     properties: Vec<Vec<u8>>,
     property_types: BTreeMap<(ClassName, Box<[u8]>), Option<ClassName>>,
+    method_returns: BTreeMap<Returned, Option<ClassName>>,
     enums: Vec<EnumCases>,
     current: Scope,
     parents: Vec<Scope>,
@@ -234,6 +262,7 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
         contexts: Vec::new(),
         properties: Vec::new(),
         property_types: BTreeMap::new(),
+        method_returns: BTreeMap::new(),
         enums: Vec::new(),
         current: Scope::new(
             RawKey::Declaration(RawDeclaration::Main),
@@ -250,6 +279,7 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
     collector.walk_program(program, &mut ());
     let Collector {
         property_types,
+        method_returns,
         enums,
         current,
         mut finished,
@@ -259,20 +289,29 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
     finished.push(current.finish());
     for function in &mut finished {
         for pending in mem::take(&mut function.enum_subjects) {
+            let Some(RawConstruct {
+                shape: Shape::Match {
+                    covers, returned, ..
+                },
+                ..
+            }) = function.constructs.get_mut(pending.construct)
+            else {
+                continue;
+            };
             let class = match pending.subject {
                 SubjectType::Class(class) => Some(class),
                 SubjectType::Property { class, name } => {
                     property_types.get(&(class, name)).cloned().flatten()
                 }
+                SubjectType::Returned(method) => {
+                    let Some(declared) = method_returns.get(&method) else {
+                        *returned = Some((method, pending.arms));
+                        continue;
+                    };
+                    declared.clone()
+                }
             };
-            if class.as_ref() != Some(pending.arms.name()) {
-                continue;
-            }
-            if let Some(RawConstruct {
-                shape: Shape::Match { covers, .. },
-                ..
-            }) = function.constructs.get_mut(pending.construct)
-            {
+            if class.as_ref() == Some(pending.arms.name()) {
                 *covers = Some(pending.arms);
             }
         }
@@ -281,6 +320,10 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
         functions: finished,
         anonymous_classes,
         enums,
+        returns: method_returns
+            .into_iter()
+            .filter_map(|(method, class)| return Some((method, class?)))
+            .collect(),
         markers: markers(program.trivia.as_slice()),
     };
 }
@@ -565,6 +608,26 @@ impl Collector<'_> {
         return enumeration.map(|name| return EnumCases::new(name, cases));
     }
 
+    fn returned_call(&self, expression: &Expression<'_>) -> Option<Returned> {
+        let (class, method) = match expression {
+            Expression::Parenthesized(inner) => return self.returned_call(inner.expression),
+            Expression::Call(Call::StaticMethod(call)) => {
+                (self.callee_class(call.class)?, &call.method)
+            }
+            Expression::Call(Call::Method(call)) if is_this(call.object) => {
+                (self.member_class()?.clone(), &call.method)
+            }
+            _ => return None,
+        };
+        let ClassLikeMemberSelector::Identifier(method) = method else {
+            return None;
+        };
+        return Some(Returned::new(
+            class,
+            text(method.value).to_ascii_lowercase(),
+        ));
+    }
+
     fn callee_class(&self, class: &Expression<'_>) -> Option<ClassName> {
         return match class {
             Expression::Self_(_) | Expression::Static(_) => self.member_class().cloned(),
@@ -586,6 +649,9 @@ impl Collector<'_> {
                 name: variable_name(variable.name),
                 at: variable.span.start.offset,
             }),
+            Expression::Call(_) => self
+                .returned_call(expression)
+                .map(|returned| return Subject::Typed(SubjectType::Returned(returned))),
             Expression::Access(Access::Property(access)) if is_this(access.object) => {
                 let ClassLikeMemberSelector::Identifier(property) = &access.property else {
                     return None;
@@ -989,6 +1055,16 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         };
         self.enter_declaration(key, method.span(), Nesting::Root);
         self.current.this = self.contexts.last().cloned().flatten();
+        if let Some(class) = self.member_class().cloned() {
+            let declared = method
+                .return_type_hint
+                .as_ref()
+                .and_then(|hint| return self.hint_class(&hint.hint, Some(&class)));
+            self.method_returns.insert(
+                Returned::new(class, text(method.name.value).to_ascii_lowercase()),
+                declared,
+            );
+        }
     }
 
     fn walk_out_method(&mut self, _: &'ast Method<'arena>, (): &mut ()) {
@@ -1194,6 +1270,17 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
 
     fn walk_assignment(&mut self, assignment: &'ast Assignment<'arena>, context: &mut ()) {
         self.write(assignment.lhs);
+        if let (Expression::Variable(Variable::Direct(variable)), true, Some(returned)) = (
+            assignment.lhs,
+            assignment.operator.is_assign(),
+            self.returned_call(assignment.rhs),
+        ) {
+            self.current.returns.push((
+                variable_name(variable.name),
+                variable.span.start.offset,
+                returned,
+            ));
+        }
         if matches!(assignment.operator, AssignmentOperator::Coalesce(_)) {
             self.walk_expression(assignment.lhs, context);
             self.branch(
@@ -1299,6 +1386,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
                 .iter()
                 .position(|arm| return matches!(arm, MatchArm::Default(_))),
             covers: None,
+            returned: None,
         };
         let enum_subject = self
             .enum_arms(r#match)

@@ -23,7 +23,8 @@ mod position;
 
 use construct::find;
 pub use construct::{
-    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, Unmatched,
+    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, Returned,
+    Unmatched,
 };
 pub use marker::{MarkerProblem, StrayMarker};
 pub use matching::{MatchedOutcome, Matching, OutcomeRef, outcome_refs};
@@ -183,6 +184,7 @@ pub struct SourceFile {
     path: FilePath,
     functions: Vec<FunctionSource>,
     enums: Vec<EnumCases>,
+    returns: Vec<(Returned, ClassName)>,
     stray_markers: Vec<StrayMarker>,
 }
 
@@ -573,6 +575,7 @@ impl SourceFile {
                 path,
                 functions,
                 enums: collected.enums,
+                returns: collected.returns,
                 stray_markers,
             },
             extra,
@@ -592,6 +595,11 @@ impl SourceFile {
     #[must_use]
     pub fn enums(&self) -> &[EnumCases] {
         return &self.enums;
+    }
+
+    #[must_use]
+    pub fn returns(&self) -> &[(Returned, ClassName)] {
+        return &self.returns;
     }
 
     #[must_use]

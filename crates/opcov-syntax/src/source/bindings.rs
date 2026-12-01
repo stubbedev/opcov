@@ -33,6 +33,15 @@ impl Bindings {
         self.writes.push((name.into(), at));
     }
 
+    pub(super) fn writes_of(&self, name: &[u8]) -> Vec<u32> {
+        return self
+            .writes
+            .iter()
+            .filter(|(written, _)| return written.as_ref() == name)
+            .map(|&(_, offset)| return offset)
+            .collect();
+    }
+
     pub(super) const fn make_opaque(&mut self) {
         self.opaque = true;
     }

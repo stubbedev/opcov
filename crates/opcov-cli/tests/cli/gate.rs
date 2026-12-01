@@ -590,6 +590,123 @@ fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
     );
 }
 
+const HANDOFF: &str = "<?php
+
+namespace App;
+
+enum Handoff: string
+{
+    case Pending = 'pending';
+    case Authenticated = 'authenticated';
+    case Confirmed = 'confirmed';
+    case Failed = 'failed';
+}
+";
+
+const CLAIM: &str = "<?php
+
+namespace App;
+
+final class Claim
+{
+    public static function run(string $id): Handoff
+    {
+        return Handoff::from($id);
+    }
+}
+";
+
+const POLL: &str = "<?php
+
+namespace App;
+
+final class Poll
+{
+    public function status(string $id): array
+    {
+        $status = Claim::run($id);
+
+        return json_out(match ($status) {
+            Handoff::Pending, Handoff::Authenticated => ['status' => 'pending'],
+            Handoff::Failed => ['status' => 'failed'],
+            Handoff::Confirmed => ['status' => 'confirmed'],
+        });
+    }
+}
+";
+
+#[test]
+fn a_match_on_a_returned_enum_inside_an_argument_does_not_count_its_no_arm_outcome() {
+    let (directory, report) = sources_project(
+        "gate_enum_returned",
+        &[
+            ("app/Claim.php", CLAIM, ""),
+            ("app/Handoff.php", HANDOFF, ""),
+            (
+                "app/Poll.php",
+                POLL,
+                r#""App\\Poll::status":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":11,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":{"MatchArm":2},"line":11,"span":null,"hits":[0]},{"id":"o4","site":3,"kind":"MatchNoArm","line":11,"span":null,"hits":[]}],"loops":[]}"#,
+            ),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Poll.php", "--format", "json"],
+    );
+    let result = json(&output);
+    let status = function(&result, "App\\Poll::status");
+    assert_eq!(
+        status["unseen_outcomes"],
+        serde_json::json!([]),
+        "a match whose subject is the enum a static method declares and whose arms name every case, inside a call \
+         argument, cannot reach MatchNoArm: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        status["exhaustive_matches"][0]["enum"],
+        "App\\Handoff",
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_match_on_a_returned_value_that_may_not_be_the_enum_counts_its_no_arm_outcome() {
+    let mixed = CLAIM.replace("): Handoff", "): mixed");
+    let rewritten = POLL.replace(
+        "        $status = Claim::run($id);\n",
+        "        $status = Claim::run($id);\n        $status = $id;\n",
+    );
+    for (name, claim, poll) in [
+        ("gate_enum_returned_mixed", mixed.as_str(), POLL),
+        ("gate_enum_returned_twice", CLAIM, rewritten.as_str()),
+    ] {
+        let line = if poll == POLL { 11 } else { 12 };
+        let functions = format!(
+            r#""App\\Poll::status":{{"span":null,"outcomes":[{{"id":"o1","site":3,"kind":{{"MatchArm":0}},"line":{line},"span":null,"hits":[0]}},{{"id":"o2","site":3,"kind":{{"MatchArm":1}},"line":{line},"span":null,"hits":[1]}},{{"id":"o3","site":3,"kind":{{"MatchArm":2}},"line":{line},"span":null,"hits":[0]}},{{"id":"o4","site":3,"kind":"MatchNoArm","line":{line},"span":null,"hits":[]}}],"loops":[]}}"#
+        );
+        let (directory, report) = sources_project(
+            name,
+            &[
+                ("app/Claim.php", claim, ""),
+                ("app/Handoff.php", HANDOFF, ""),
+                ("app/Poll.php", poll, functions.as_str()),
+            ],
+        );
+        let output = gate(
+            &directory,
+            &report,
+            &["--files", "app/Poll.php", "--format", "json"],
+        );
+        assert_eq!(
+            function(&json(&output), "App\\Poll::status")["unseen_outcomes"],
+            serde_json::json!([{"id": "o4", "kind": "MatchNoArm", "line": line, "span": null}]),
+            "{name}: a subject that is not only the enum the method declares still counts"
+        );
+    }
+}
+
 #[test]
 fn a_typed_parameter_resolves_its_enum_from_a_file_the_change_does_not_touch() {
     let (directory, report) = enum_project("gate_enum_parameter");

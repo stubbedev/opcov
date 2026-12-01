@@ -19,7 +19,7 @@ use opcov_core::report::{
 };
 use opcov_php::{Check, Iteration, Unproven};
 use opcov_syntax::{
-    ClassName, Construct, ConstructKind, EnumCases, FunctionSource, Matching, OutcomeRef,
+    ClassName, Construct, ConstructKind, EnumCases, FunctionSource, Matching, OutcomeRef, Returned,
     SourceFile, Span, StrayMarker,
 };
 use serde::{Serialize, Serializer};
@@ -170,6 +170,17 @@ impl Enums {
         }
     }
 
+    fn exhaustive(&self, candidate: &EnumCandidate, returns: &Returns) -> bool {
+        let subject = candidate
+            .returned
+            .as_ref()
+            .is_none_or(|returned| return returns.0.get(returned) == Some(candidate.arms.name()));
+        return subject
+            && self
+                .only(candidate.arms.name())
+                .is_some_and(|declaration| return candidate.arms.covers(declaration));
+    }
+
     fn only(&self, name: &ClassName) -> Option<&EnumCases> {
         return match self.0.get(name).map(Vec::as_slice) {
             Some([only]) => Some(only),
@@ -178,10 +189,20 @@ impl Enums {
     }
 }
 
+#[derive(Debug, Default)]
+struct Returns(BTreeMap<Returned, ClassName>);
+
+impl Returns {
+    fn add(&mut self, declarations: impl IntoIterator<Item = (Returned, ClassName)>) {
+        self.0.extend(declarations);
+    }
+}
+
 #[derive(Debug)]
 struct EnumCandidate {
     finding: OutcomeFinding,
     arms: EnumCases,
+    returned: Option<Returned>,
 }
 
 #[derive(Debug)]
@@ -198,7 +219,12 @@ struct Evaluated<'r> {
 }
 
 impl<'r> Evaluated<'r> {
-    fn finish(self, enums: &Enums, typed: Option<&BTreeMap<u32, Iteration>>) -> FunctionResult<'r> {
+    fn finish(
+        self,
+        enums: &Enums,
+        returns: &Returns,
+        typed: Option<&BTreeMap<u32, Iteration>>,
+    ) -> FunctionResult<'r> {
         let Self {
             mut result,
             candidates,
@@ -243,10 +269,7 @@ impl<'r> Evaluated<'r> {
             .loops_non_empty
             .sort_by_key(|known| return known.looped.id);
         for candidate in candidates {
-            let exhaustive = enums
-                .only(candidate.arms.name())
-                .is_some_and(|declaration| return candidate.arms.covers(declaration));
-            if exhaustive {
+            if enums.exhaustive(&candidate, returns) {
                 result.exhaustive_matches.push(ExhaustiveMatch {
                     enumeration: candidate.arms.name().clone(),
                     outcome: candidate.finding,
@@ -267,16 +290,17 @@ struct EvaluatedFile<'r> {
     path: SourcePath,
     functions: Vec<Evaluated<'r>>,
     enums: Vec<EnumCases>,
+    returns: Vec<(Returned, ClassName)>,
 }
 
 impl<'r> EvaluatedFile<'r> {
-    fn finish(self, enums: &Enums, typed: &Typed) -> FileResult<'r> {
+    fn finish(self, enums: &Enums, returns: &Returns, typed: &Typed) -> FileResult<'r> {
         let iterations = typed.get(&self.path);
         return FileResult {
             functions: self
                 .functions
                 .into_iter()
-                .map(|function| return function.finish(enums, iterations))
+                .map(|function| return function.finish(enums, returns, iterations))
                 .collect(),
             path: self.path,
         };
@@ -291,13 +315,21 @@ impl<'r> EvaluatedFile<'r> {
             .collect();
     }
 
-    fn unresolved_enums(&self, enums: &Enums) -> impl Iterator<Item = Vec<u8>> {
+    fn unresolved(&self, enums: &Enums, returns: &Returns) -> impl Iterator<Item = Vec<u8>> {
         return self
             .functions
             .iter()
             .flat_map(|function| return function.candidates.iter())
-            .map(|candidate| return candidate.arms.name())
-            .filter(|name| return !enums.0.contains_key(*name))
+            .flat_map(|candidate| {
+                let enumeration =
+                    Some(candidate.arms.name()).filter(|name| return !enums.0.contains_key(*name));
+                let returned = candidate
+                    .returned
+                    .as_ref()
+                    .filter(|returned| return !returns.0.contains_key(*returned))
+                    .map(Returned::class);
+                return enumeration.into_iter().chain(returned);
+            })
             .map(|name| return name.short_key().to_vec());
     }
 }
@@ -497,16 +529,21 @@ fn enum_arms(
     function_source: &FunctionSource,
     matching: &Matching,
     outcome: &Outcome,
-) -> Option<EnumCases> {
+) -> Option<(EnumCases, Option<Returned>)> {
     let kind = outcome.kind().get();
     if kind != EdgeKind::MatchNoArm {
         return None;
     }
     let location = matching.location(outcome.site(), kind)?.ok()?;
-    return function_source
-        .construct(&location)
-        .and_then(Construct::covers)
-        .cloned();
+    let construct = function_source.construct(&location)?;
+    return construct
+        .covers()
+        .map(|arms| return (arms.clone(), None))
+        .or_else(|| {
+            return construct
+                .returned()
+                .map(|(returned, arms)| return (arms.clone(), Some(returned.clone())));
+        });
 }
 
 fn loop_construct<'s>(
@@ -571,7 +608,11 @@ fn measure(
             .as_ref()
             .and_then(|matching| return enum_arms(function_source, matching, outcome))
         {
-            Some(arms) => measured.candidates.push(EnumCandidate { finding, arms }),
+            Some((arms, returned)) => measured.candidates.push(EnumCandidate {
+                finding,
+                arms,
+                returned,
+            }),
             None => measured.unseen_outcomes.push(finding),
         }
     }
@@ -704,6 +745,7 @@ fn evaluate_file<'r>(
         path,
         functions: results,
         enums: source.enums().to_vec(),
+        returns: source.returns().to_vec(),
     });
 }
 
@@ -824,12 +866,14 @@ pub(crate) fn evaluate<'r>(
         },
     )?;
     let mut enums = Enums::default();
+    let mut returns = Returns::default();
     for file in &mut evaluated {
         enums.add(mem::take(&mut file.enums));
+        returns.add(mem::take(&mut file.returns));
     }
     let wanted: BTreeSet<Vec<u8>> = evaluated
         .iter()
-        .flat_map(|file| return file.unresolved_enums(&enums))
+        .flat_map(|file| return file.unresolved(&enums, &returns))
         .collect();
     if !wanted.is_empty() {
         stream::entries(
@@ -841,11 +885,13 @@ pub(crate) fn evaluate<'r>(
                     && stem_key(path).is_some_and(|stem| return wanted.contains(&stem));
             },
             &|_, path, file| {
-                return source::load(&header.paths, &path, &file)
-                    .map(|declared| return declared.enums().to_vec());
+                return source::load(&header.paths, &path, &file).map(|declared| {
+                    return (declared.enums().to_vec(), declared.returns().to_vec());
+                });
             },
-            &mut |declarations| {
-                enums.add(declarations);
+            &mut |(declared_enums, declared_returns)| {
+                enums.add(declared_enums);
+                returns.add(declared_returns);
                 return Ok(());
             },
         )?;
@@ -858,7 +904,7 @@ pub(crate) fn evaluate<'r>(
     let typed = iterables::resolve(&header.paths, base, analysed)?;
     let files: Vec<FileResult<'_>> = evaluated
         .into_iter()
-        .map(|file| return file.finish(&enums, &typed))
+        .map(|file| return file.finish(&enums, &returns, &typed))
         .collect();
     let measured: BTreeSet<&SourcePath> = files.iter().map(|file| return &file.path).collect();
     let missing = targets
