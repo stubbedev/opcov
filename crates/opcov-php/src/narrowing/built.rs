@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_names::ResolvedNames;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::syntax::{argument_value, class_constant, string_literal};
 
 const CONSTRUCTOR: &[u8] = b"__construct";
+const TO_STRING: &[u8] = b"__tostring";
 const MAKERS: [&[u8]; 2] = [b"make", b"makeWith"];
 const RESOLVERS: [&[u8]; 2] = [b"app", b"resolve"];
 const PARAMETERS: &[u8] = b"parameters";
@@ -72,39 +74,81 @@ impl Arguments {
         let Self::Typed(types) = self else {
             return true;
         };
-        let Some(constructor) = codebase.get_declaring_method(class.as_bytes(), CONSTRUCTOR) else {
-            return true;
-        };
-        return types
-            .iter()
-            .zip(&constructor.parameters)
-            .all(|(argument, parameter)| {
-                let Some(argument) = argument else {
-                    return true;
-                };
-                let Some(declared) = parameter.get_type_declaration_metadata() else {
-                    return true;
-                };
-                let accepted: Option<Vec<String>> = declared
+        return objects_fit(codebase, class, types);
+    }
+}
+
+pub(crate) fn required_parameters(function: &FunctionLikeMetadata) -> usize {
+    return function
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            return !parameter.flags.has_default() && !parameter.flags.is_variadic();
+        })
+        .count();
+}
+
+pub(crate) fn constructs(
+    codebase: &CodebaseMetadata,
+    class: &str,
+    arity: Option<usize>,
+    objects: &[Option<Vec<String>>],
+) -> bool {
+    let enough = codebase
+        .get_declaring_method(class.as_bytes(), CONSTRUCTOR)
+        .is_none_or(|constructor| {
+            return arity.is_none_or(|arity| return arity >= required_parameters(constructor));
+        });
+    return enough && objects_fit(codebase, class, objects);
+}
+
+fn objects_fit(codebase: &CodebaseMetadata, class: &str, types: &[Option<Vec<String>>]) -> bool {
+    let Some(constructor) = codebase.get_declaring_method(class.as_bytes(), CONSTRUCTOR) else {
+        return true;
+    };
+    return types
+        .iter()
+        .zip(&constructor.parameters)
+        .all(|(argument, parameter)| {
+            let Some(argument) = argument else {
+                return true;
+            };
+            let Some(declared) = parameter.get_type_declaration_metadata() else {
+                return true;
+            };
+            return argument.iter().any(|given| {
+                return declared
                     .type_union
                     .types
                     .iter()
-                    .map(|atomic| {
-                        return match atomic {
-                            TAtomic::Object(TObject::Named(named)) => Some(named.name.to_string()),
-                            _ => None,
-                        };
-                    })
-                    .collect();
-                return accepted.is_none_or(|accepted| {
-                    return argument.iter().any(|given| {
-                        return accepted
-                            .iter()
-                            .any(|wanted| return may_be(codebase, given, wanted));
-                    });
-                });
+                    .any(|atomic| return accepts_object(codebase, atomic, given));
             });
-    }
+        });
+}
+
+fn accepts_object(codebase: &CodebaseMetadata, atomic: &TAtomic, given: &str) -> bool {
+    return match atomic {
+        TAtomic::Object(TObject::Named(named)) => may_be(codebase, given, &named.name.to_string()),
+        TAtomic::Scalar(scalar) => {
+            !(scalar.is_bool() || scalar.is_int() || scalar.is_float())
+                && stringable(codebase, given)
+        }
+        TAtomic::Array(_)
+        | TAtomic::Null
+        | TAtomic::Resource(_)
+        | TAtomic::Never
+        | TAtomic::Void => false,
+        _ => true,
+    };
+}
+
+fn stringable(codebase: &CodebaseMetadata, class: &str) -> bool {
+    let declares = |class: &[u8]| return codebase.get_declaring_method(class, TO_STRING).is_some();
+    return declares(class.as_bytes())
+        || codebase
+            .get_all_descendants(class.as_bytes())
+            .iter()
+            .any(|descendant| return declares(descendant.as_bytes()));
 }
 
 fn may_be(codebase: &CodebaseMetadata, given: &str, wanted: &str) -> bool {
@@ -360,7 +404,7 @@ fn spans(arguments: Option<&ArgumentList<'_>>) -> Vec<(u32, u32)> {
     return spans;
 }
 
-fn arity(arguments: Option<&ArgumentList<'_>>) -> Option<usize> {
+pub(crate) fn arity(arguments: Option<&ArgumentList<'_>>) -> Option<usize> {
     let Some(arguments) = arguments else {
         return Some(0);
     };

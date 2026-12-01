@@ -161,4 +161,21 @@ mod unknown_receivers {
             "the unresolved uses carry where they are, who makes them, what they name and why"
         );
     }
+
+    #[test]
+    fn a_constructor_a_dynamic_new_cannot_call_is_no_use_of_it() {
+        assert_eq!(
+            uses(
+                &["method App\\Auth\\Keycloak::__construct"],
+                &["app/Uses/Dynamic.php"]
+            ),
+            [
+                "app/Uses/Dynamic.php:18 method App\\Auth\\Keycloak::__construct Unresolved(Receiver)",
+                "app/Uses/Dynamic.php:28 method App\\Auth\\Keycloak::__construct Unresolved(Receiver)",
+                "app/Uses/Dynamic.php:33 method App\\Auth\\Keycloak::__construct Unresolved(Receiver)",
+            ],
+            "one argument cannot fill three required parameters, and a PartyAgreement cannot fill string $serverUrl; four \
+             arguments, a Stringable Label for a string and a spread may construct it, so those stay unresolved uses"
+        );
+    }
 }

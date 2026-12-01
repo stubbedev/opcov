@@ -37,7 +37,7 @@ use crate::narrowing::{Dispatching, Narrowing, slot};
 use crate::sites::{
     Arity, By, Callable, Callee, Calling, ClassReference, Conversion, Enclosing, FirstArgument,
     Handed, Holder, Implicit, Invoked, Iteration, Link, Name, Origin, Passage, Position, Receiver,
-    Site, UNSERIALIZE as UNSERIALIZE_FUNCTION, Usage, Validating,
+    Site, Supplied, UNSERIALIZE as UNSERIALIZE_FUNCTION, Usage, Validating,
 };
 use crate::syntax::{Callback, Slot, callback, class_callback, parameter_name};
 use crate::target::{Kind, Resolution};
@@ -501,6 +501,12 @@ enum Members {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Supply {
+    pub(crate) arity: Option<usize>,
+    pub(crate) objects: Vec<Option<Vec<String>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reference {
     Function {
         candidates: Vec<String>,
@@ -527,6 +533,7 @@ pub(crate) enum Reference {
     New {
         classes: Classes,
         dispatch: Dispatch,
+        supply: Option<Supply>,
     },
     ClassConstant {
         member: String,
@@ -696,102 +703,41 @@ impl Reference {
     }
 
     pub(crate) fn for_copy(&self, user: &str, parent: Option<&str>) -> Self {
-        let copy = |classes: &Classes| return classes.for_copy(user, parent);
-        return match self {
-            Self::Function { .. } | Self::Constant { .. } | Self::Ruled { .. } => self.clone(),
+        let copy = |classes: &mut Classes| *classes = classes.for_copy(user, parent);
+        let mut copied = self.clone();
+        match &mut copied {
+            Self::Function { .. } | Self::Constant { .. } | Self::Ruled { .. } => {}
             Self::Method {
-                member,
-                receivers,
-                query,
-                names,
-                objects,
-            } => Self::Method {
-                member: member.clone(),
-                receivers: copy(receivers),
-                query: copy(query),
-                names: names.clone(),
-                objects: objects.clone(),
-            },
-            Self::Static {
-                member,
-                receivers,
-                dispatch,
-                names,
-                objects,
-            } => Self::Static {
-                member: member.clone(),
-                receivers: copy(receivers),
-                dispatch: *dispatch,
-                names: names.clone(),
-                objects: objects.clone(),
-            },
-            Self::New { classes, dispatch } => Self::New {
-                classes: copy(classes),
-                dispatch: *dispatch,
-            },
-            Self::ClassConstant {
-                member,
-                classes,
-                dispatch,
-            } => Self::ClassConstant {
-                member: member.clone(),
-                classes: copy(classes),
-                dispatch: *dispatch,
-            },
-            Self::Property {
-                member,
-                receivers,
-                dispatch,
-            } => Self::Property {
-                member: member.clone(),
-                receivers: copy(receivers),
-                dispatch: *dispatch,
-            },
-            Self::Any {
-                kind,
-                receivers,
-                dispatch,
-            } => Self::Any {
-                kind: *kind,
-                receivers: copy(receivers),
-                dispatch: *dispatch,
-            },
-            Self::Magic {
-                magic,
-                member,
-                receivers,
-                dispatch,
-            } => Self::Magic {
-                magic: *magic,
-                member: member.clone(),
-                receivers: copy(receivers),
-                dispatch: *dispatch,
-            },
+                receivers, query, ..
+            } => {
+                copy(receivers);
+                copy(query);
+            }
+            Self::Static { receivers, .. }
+            | Self::Property { receivers, .. }
+            | Self::Any { receivers, .. }
+            | Self::Magic { receivers, .. } => copy(receivers),
+            Self::New { classes, .. }
+            | Self::ClassConstant { classes, .. }
+            | Self::Handed { classes, .. } => copy(classes),
             Self::Passed {
-                member,
                 receivers,
                 arguments,
-                arity,
-                within,
                 origin,
-            } => Self::Passed {
-                member: member.clone(),
-                receivers: copy(receivers),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| return argument.for_copy(user, parent))
-                    .collect(),
-                arity: *arity,
-                within: within.clone(),
-                origin: origin.as_ref().map(copy),
-            },
-            Self::Handed { moment, classes } => Self::Handed {
-                moment: *moment,
-                classes: copy(classes),
-            },
-            Self::Eloquent(implied) => Self::Eloquent(implied.for_copy(user, parent)),
-            Self::Tested(tested) => Self::Tested(tested.for_copy(user, parent)),
-        };
+                ..
+            } => {
+                copy(receivers);
+                for argument in arguments.iter_mut() {
+                    *argument = argument.for_copy(user, parent);
+                }
+                if let Some(origin) = origin {
+                    copy(origin);
+                }
+            }
+            Self::Eloquent(implied) => *implied = implied.for_copy(user, parent),
+            Self::Tested(tested) => *tested = tested.for_copy(user, parent),
+        }
+        return copied;
     }
 }
 
@@ -2289,7 +2235,27 @@ impl Resolver<'_> {
             .map(|reference| return (reference, certainty));
     }
 
-    fn call_site(&self, callee: &Callee, first_argument: Option<&FirstArgument>) -> Vec<Reference> {
+    fn supply(&self, supplied: &Supplied) -> Supply {
+        return Supply {
+            arity: supplied.arity,
+            objects: supplied
+                .positional
+                .iter()
+                .map(|span| {
+                    let classes = classes_of(self.type_of(span)?, self.this, Reading::Objects);
+                    return (!classes.is_open() && !classes.known().is_empty())
+                        .then(|| return classes.known().to_vec());
+                })
+                .collect(),
+        };
+    }
+
+    fn call_site(
+        &self,
+        callee: &Callee,
+        first_argument: Option<&FirstArgument>,
+        supplied: Option<&Supplied>,
+    ) -> Vec<Reference> {
         return match callee {
             Callee::Function(candidates) => vec![Reference::Function {
                 candidates: candidates.clone(),
@@ -2320,6 +2286,7 @@ impl Resolver<'_> {
                 found.push(Reference::New {
                     classes,
                     dispatch: class.dispatch(),
+                    supply: supplied.map(|supplied| return self.supply(supplied)),
                 });
                 found
             }
@@ -2463,7 +2430,8 @@ impl Resolver<'_> {
             Site::Call {
                 callee,
                 first_argument,
-            } => typed(self.call_site(callee, first_argument.as_ref())),
+                supplied,
+            } => typed(self.call_site(callee, first_argument.as_ref(), supplied.as_ref())),
             Site::Constant { candidates } => typed(vec![Reference::Constant {
                 candidates: candidates.clone(),
             }]),

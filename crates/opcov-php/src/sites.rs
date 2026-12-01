@@ -29,6 +29,7 @@ use mago_word::Word;
 use crate::eloquent::reads_arguments;
 use crate::laravel::array_rule_names;
 use crate::laravel::{CALL, VIA, convention_function, convention_member, pipes};
+use crate::narrowing::arity;
 use crate::syntax::{
     CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
     is_this, string_literal,
@@ -150,6 +151,33 @@ pub(crate) enum Name {
 pub(crate) struct FirstArgument {
     pub(crate) span: Span,
     pub(crate) literal: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Supplied {
+    pub(crate) arity: Option<usize>,
+    pub(crate) positional: Vec<Span>,
+}
+
+impl Supplied {
+    fn of(arguments: Option<&ArgumentList<'_>>) -> Self {
+        let positional = arguments
+            .into_iter()
+            .flat_map(|arguments| return arguments.arguments.iter())
+            .map_while(|argument| {
+                return match argument {
+                    Argument::Positional(positional) if positional.ellipsis.is_none() => {
+                        Some(positional.value.span())
+                    }
+                    Argument::Positional(_) | Argument::Named(_) => None,
+                };
+            })
+            .collect();
+        return Self {
+            arity: arity(arguments),
+            positional,
+        };
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +325,7 @@ pub(crate) enum Site {
     Call {
         callee: Callee,
         first_argument: Option<FirstArgument>,
+        supplied: Option<Supplied>,
     },
     Constant {
         candidates: Vec<String>,
@@ -1172,6 +1201,7 @@ impl Collector<'_, '_> {
         let site = Site::Call {
             callee,
             first_argument: self.first_argument(first),
+            supplied: None,
         };
         Self::push(sites, site, span);
     }
@@ -1997,7 +2027,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             self.arguments(&callee, arguments, sites);
             Self::named_by_arguments(&callee, arguments, new.span(), sites);
         }
-        self.call(callee, None, new.span(), sites);
+        let site = Site::Call {
+            callee,
+            first_argument: None,
+            supplied: Some(Supplied::of(new.argument_list.as_ref())),
+        };
+        Self::push(sites, site, new.span());
     }
 
     fn walk_in_class_constant_access(

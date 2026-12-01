@@ -14,7 +14,9 @@ use mago_syntax::cst::Program;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use bodies::Bodies;
-pub(crate) use built::{Built, Filled, Forwarded, Injected, Typing};
+pub(crate) use built::{
+    Built, Filled, Forwarded, Injected, Typing, arity, constructs, required_parameters,
+};
 pub(crate) use flow::{keeps, narrow};
 pub(crate) use reads::{Holder, reads};
 

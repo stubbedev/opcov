@@ -22,7 +22,9 @@ use crate::analysis::{Context, with_analysis};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::fed_by_constructor;
-use crate::narrowing::{Built, Filled, Forwarded, Injected, Objects, Typing, Unshared};
+use crate::narrowing::{
+    Built, Filled, Forwarded, Injected, Objects, Typing, Unshared, required_parameters,
+};
 use crate::project::Project;
 use crate::types::{Classes, Reading, classes_of};
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
@@ -261,14 +263,7 @@ struct Consumer<'c> {
 
 impl Consumer<'_> {
     fn required(&self) -> usize {
-        return self
-            .constructor
-            .parameters
-            .iter()
-            .filter(|parameter| {
-                return !parameter.flags.has_default() && !parameter.flags.is_variadic();
-            })
-            .count();
+        return required_parameters(self.constructor);
     }
 }
 

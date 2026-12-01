@@ -12,6 +12,7 @@ use crate::facts::{
 use crate::hierarchy::{Audience, Hierarchy, Scope};
 use crate::laravel::testing::Tested;
 use crate::laravel::{Forwards, convention_words};
+use crate::narrowing::constructs;
 use crate::target::{Kind, Request, Resolution, Target, Unknown};
 use crate::triggers::{Armed, Framework, Moment};
 use crate::types::{Classes, Dispatch};
@@ -307,6 +308,19 @@ impl<'c> Matcher<'c> {
         dispatch: Dispatch,
         scope: Scope<'_>,
     ) -> Vec<Match> {
+        return self
+            .member_use_admitting(kind, member, receivers, dispatch, scope, |_| return true);
+    }
+
+    fn member_use_admitting(
+        &self,
+        kind: Kind,
+        member: &str,
+        receivers: &Classes,
+        dispatch: Dispatch,
+        scope: Scope<'_>,
+        admits: impl Fn(&str) -> bool,
+    ) -> Vec<Match> {
         let candidates = self
             .members
             .get(&(kind, kind.member_key(member)))
@@ -318,6 +332,9 @@ impl<'c> Matcher<'c> {
                 let resolution = receivers.resolving(|receiver| {
                     return self.resolution(dispatch, kind, receiver, &declared.class, member);
                 })?;
+                if matches!(resolution, Resolution::Unresolved(_)) && !admits(&declared.class) {
+                    return None;
+                }
                 return Some(Match {
                     target: declared.target.to_string(),
                     resolution,
@@ -460,10 +477,30 @@ impl<'c> Matcher<'c> {
                 ));
                 found
             }
-            Reference::New { classes, dispatch } => [CONSTRUCTOR, DESTRUCTOR]
+            Reference::New {
+                classes,
+                dispatch,
+                supply,
+            } => [CONSTRUCTOR, DESTRUCTOR]
                 .iter()
                 .flat_map(|member| {
-                    return self.member_use(Kind::Method, member, classes, *dispatch, scope);
+                    return self.member_use_admitting(
+                        Kind::Method,
+                        member,
+                        classes,
+                        *dispatch,
+                        scope,
+                        |class| {
+                            return supply.as_ref().is_none_or(|supply| {
+                                return constructs(
+                                    self.codebase,
+                                    class,
+                                    supply.arity,
+                                    &supply.objects,
+                                );
+                            });
+                        },
+                    );
                 })
                 .collect(),
             Reference::ClassConstant {
