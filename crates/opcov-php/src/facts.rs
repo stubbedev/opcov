@@ -5,10 +5,13 @@ use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_codex::assertion::Assertion;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::function_like::FunctionLikeMetadata;
+use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::array::TArray;
 use mago_codex::ttype::atomic::array::key::ArrayKey;
+use mago_codex::ttype::atomic::mixed::TMixed;
 use mago_codex::ttype::atomic::object::TObject;
+use mago_codex::ttype::atomic::object::r#enum::TEnum;
 use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::atomic::scalar::TScalar;
 use mago_codex::ttype::atomic::scalar::class_like_string::TClassLikeString;
@@ -19,15 +22,22 @@ use mago_codex::visibility::Visibility;
 use mago_span::Span;
 use mago_word::{Word, ascii_lowercase_word, word};
 
-use crate::eloquent::{BUILDER, MODEL, MODEL_TEMPLATE, RELATED_TEMPLATE, RELATION};
+use crate::eloquent::{BUILDER, Implied, MODEL, MODEL_TEMPLATE, RELATED_TEMPLATE, RELATION};
 use crate::hierarchy::{Access, Hierarchy};
-use crate::laravel::Forwards;
-use crate::sites::{
-    Callable, Callee, Calling, ClassReference, Conversion, Enclosing, FirstArgument, Holder, Link,
-    Name, Position, Receiver, Site, Usage,
+use crate::laravel::testing::Tested;
+use crate::laravel::{
+    Action, CONVENTIONS, ENUMERABLE, Encoding, Forwards, HANDLE, Handling, INVOKABLE, Invokable,
+    Owner, VALUE_TEMPLATE, item_encoding, possible_serialisers, serialisation_chain,
+    serialisation_entries,
 };
-use crate::syntax::{Callback, Slot, callback, parameter_name};
+use crate::sites::{
+    Arity, By, Callable, Callee, Calling, ClassReference, Conversion, Enclosing, FirstArgument,
+    Handed, Holder, Implicit, Invoked, Iteration, Link, Name, Origin, Passage, Position, Receiver,
+    Site, UNSERIALIZE as UNSERIALIZE_FUNCTION, Usage, Validating,
+};
+use crate::syntax::{Callback, Slot, callback, class_callback, parameter_name};
 use crate::target::{Kind, Resolution};
+use crate::triggers::{Invocation, Moment, Recipient, invocation, returned_rules, validation};
 use crate::types::{
     Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings,
 };
@@ -37,6 +47,7 @@ const CLOSURE: &str = "Closure";
 const INVOKE: &str = "__invoke";
 const TO_STRING: &str = "__toString";
 const JSON_SERIALIZE: &str = "jsonSerialize";
+const TRAVERSABLE: &str = "Traversable";
 pub(crate) const CONSTRUCTOR: &str = "__construct";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +96,53 @@ impl Magic {
     }
 }
 
+impl Magic {
+    const fn offset(self) -> Option<&'static str> {
+        return match self {
+            Self::Get => Some(OFFSET_GET),
+            Self::Set => Some(OFFSET_SET),
+            Self::Isset => Some(OFFSET_EXISTS),
+            Self::Unset => Some(OFFSET_UNSET),
+            Self::Call | Self::CallStatic => None,
+        };
+    }
+}
+
+const OFFSET_GET: &str = "offsetGet";
+const OFFSET_SET: &str = "offsetSet";
+const OFFSET_EXISTS: &str = "offsetExists";
+const OFFSET_UNSET: &str = "offsetUnset";
+const GET_ITERATOR: &str = "getIterator";
+const ITERATOR: &str = "Iterator";
+const ITERATOR_AGGREGATE: &str = "IteratorAggregate";
+const STEPS: [&str; 3] = ["rewind", "valid", "next"];
+const CURRENT: &str = "current";
+const KEY: &str = "key";
+const COUNT: &str = "count";
+const CLONE: &str = "__clone";
+pub(crate) const DESTRUCTOR: &str = "__destruct";
+const SERIALIZE: &str = "__serialize";
+const SLEEP: &str = "__sleep";
+const UNSERIALIZE: &str = "__unserialize";
+const WAKEUP: &str = "__wakeup";
+const SET_STATE: &str = "__set_state";
+const DEBUG_INFO: &str = "__debugInfo";
+const ALLOWED_CLASSES: &[u8] = b"allowed_classes";
+const USES: &[u8] = b"uses";
+
+impl Iteration {
+    fn methods(self) -> Vec<&'static str> {
+        let mut methods = STEPS.to_vec();
+        if matches!(self, Self::Values | Self::Entries) {
+            methods.push(CURRENT);
+        }
+        if self == Self::Entries {
+            methods.push(KEY);
+        }
+        return methods;
+    }
+}
+
 pub(crate) const IMPLIED: [&str; 9] = [
     INVOKE,
     TO_STRING,
@@ -96,6 +154,44 @@ pub(crate) const IMPLIED: [&str; 9] = [
     Magic::Call.method(),
     Magic::CallStatic.method(),
 ];
+
+pub(crate) fn implied_words(method: &str) -> Vec<&'static str> {
+    let named = |names: &[&str]| {
+        return names
+            .iter()
+            .any(|name| return name.eq_ignore_ascii_case(method));
+    };
+    if named(&[OFFSET_GET, OFFSET_SET, OFFSET_EXISTS, OFFSET_UNSET]) {
+        return Implicit::Offset(Usage::Read).words();
+    }
+    if named(&[GET_ITERATOR, STEPS[0], STEPS[1], STEPS[2], CURRENT, KEY]) {
+        return Implicit::Iterated(Iteration::Entries).words();
+    }
+    if named(&[COUNT]) {
+        return Implicit::Counted.words();
+    }
+    if named(&[CLONE]) {
+        return Implicit::Cloned.words();
+    }
+    if named(&[DESTRUCTOR]) {
+        let mut words = vec![NEW, UNSERIALIZE_FUNCTION];
+        words.extend(Implicit::Cloned.words());
+        return words;
+    }
+    if named(&[SERIALIZE, SLEEP]) {
+        return Implicit::Serialized.words();
+    }
+    if named(&[UNSERIALIZE, WAKEUP]) {
+        return vec![UNSERIALIZE_FUNCTION];
+    }
+    if named(&[SET_STATE]) {
+        return Implicit::Exported.words();
+    }
+    if named(&[DEBUG_INFO]) {
+        return Implicit::Dumped.words();
+    }
+    return Vec::new();
+}
 
 fn visible(
     hierarchy: Hierarchy<'_>,
@@ -135,6 +231,16 @@ pub(crate) fn real_method(
         .filter(|method| return !method.flags.is_magic_method())
         .and_then(|method| return method.method_metadata.as_ref())
         .map(|method| return (declaring.to_string(), method.visibility));
+}
+
+pub(crate) fn case_value(codebase: &CodebaseMetadata, class: &str, case: &str) -> Option<String> {
+    let value = codebase
+        .get_enum_case(class.as_bytes(), case.as_bytes())?
+        .value_type
+        .clone()?;
+    return literal_strings(&TUnion::from_atomic(value))
+        .into_iter()
+        .next();
 }
 
 pub(crate) fn serves(
@@ -265,8 +371,11 @@ fn may_be_text(atomic: &TAtomic) -> bool {
     };
 }
 
-fn accepts(function: &FunctionLikeMetadata, slot: &Slot) -> Option<Acceptance> {
-    let parameter = function
+fn parameter<'f>(
+    function: &'f FunctionLikeMetadata,
+    slot: &Slot,
+) -> Option<&'f FunctionLikeParameterMetadata> {
+    return function
         .parameters
         .iter()
         .enumerate()
@@ -277,7 +386,29 @@ fn accepts(function: &FunctionLikeMetadata, slot: &Slot) -> Option<Acceptance> {
                 parameter.flags.is_variadic(),
             );
         })
-        .map(|(_, parameter)| return parameter)?;
+        .map(|(_, parameter)| return parameter);
+}
+
+fn named_parameter<'f>(
+    function: &'f FunctionLikeMetadata,
+    name: &str,
+) -> Option<&'f FunctionLikeParameterMetadata> {
+    let wanted = parameter_name(name.as_bytes());
+    return function
+        .parameters
+        .iter()
+        .find(|parameter| return parameter_name(parameter.name.0.as_bytes()) == wanted);
+}
+
+fn takes_text(union: &TUnion) -> bool {
+    return union
+        .types
+        .iter()
+        .any(|atomic| return matches!(atomic, TAtomic::Scalar(TScalar::String(_))));
+}
+
+fn accepts(function: &FunctionLikeMetadata, slot: &Slot) -> Option<Acceptance> {
+    let parameter = parameter(function, slot)?;
     let asserted = function
         .if_true_assertions
         .get(&parameter.name.0)
@@ -297,29 +428,29 @@ fn accepts(function: &FunctionLikeMetadata, slot: &Slot) -> Option<Acceptance> {
     ));
 }
 
-fn json_atomics(union: &TUnion, found: &mut Vec<TAtomic>) {
+pub(crate) fn flattened_atomics(union: &TUnion, found: &mut Vec<TAtomic>) {
     for atomic in union.types.iter() {
         match atomic {
             TAtomic::Array(TArray::List(list)) => {
-                json_atomics(&list.element_type, found);
+                flattened_atomics(&list.element_type, found);
                 for (_, element) in list
                     .known_elements
                     .iter()
                     .flat_map(|known| return known.values())
                 {
-                    json_atomics(element, found);
+                    flattened_atomics(element, found);
                 }
             }
             TAtomic::Array(TArray::Keyed(keyed)) => {
                 if let Some((_, value)) = &keyed.parameters {
-                    json_atomics(value, found);
+                    flattened_atomics(value, found);
                 }
                 for (_, item) in keyed
                     .known_items
                     .iter()
                     .flat_map(|known| return known.values())
                 {
-                    json_atomics(item, found);
+                    flattened_atomics(item, found);
                 }
             }
             other => found.push(other.clone()),
@@ -378,6 +509,79 @@ pub(crate) enum Reference {
         receivers: Classes,
         dispatch: Dispatch,
     },
+    Passed {
+        member: String,
+        receivers: Classes,
+        arguments: Vec<Passed>,
+        arity: Arity,
+        within: Option<String>,
+        origin: Option<Classes>,
+    },
+    Handed {
+        moment: Moment,
+        classes: Classes,
+    },
+    Ruled {
+        names: Vec<String>,
+    },
+    Eloquent(Implied),
+    Tested(Tested),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Passed {
+    pub(crate) strings: Vec<String>,
+    pub(crate) classes: Classes,
+    pub(crate) first: Classes,
+    pub(crate) each: Classes,
+    pub(crate) value: Option<TUnion>,
+    pub(crate) items: Option<TUnion>,
+}
+
+impl Passed {
+    fn for_copy(&self, user: &str, parent: Option<&str>) -> Self {
+        return Self {
+            strings: self.strings.clone(),
+            classes: self.classes.for_copy(user, parent),
+            first: self.first.for_copy(user, parent),
+            each: self.each.for_copy(user, parent),
+            value: self.value.clone(),
+            items: self.items.clone(),
+        };
+    }
+}
+
+fn array_items(array: &TArray) -> (Option<&TUnion>, Vec<&TUnion>) {
+    return match array {
+        TArray::List(list) => {
+            let known = list.known_elements.as_ref();
+            let first = known
+                .and_then(|known| return known.get(&0))
+                .map(|(_, element)| return element)
+                .or(Some(&list.element_type));
+            let mut items: Vec<&TUnion> = known
+                .into_iter()
+                .flat_map(|known| return known.values())
+                .map(|(_, element)| return element)
+                .collect();
+            items.push(&list.element_type);
+            (first, items)
+        }
+        TArray::Keyed(keyed) => {
+            let known = keyed.known_items.as_ref();
+            let first = known
+                .and_then(|known| return known.get(&ArrayKey::Integer(0)))
+                .map(|(_, item)| return item)
+                .or_else(|| return keyed.parameters.as_ref().map(|(_, value)| return &**value));
+            let mut items: Vec<&TUnion> = known
+                .into_iter()
+                .flat_map(|known| return known.values())
+                .map(|(_, item)| return item)
+                .collect();
+            items.extend(keyed.parameters.as_ref().map(|(_, value)| return &**value));
+            (first, items)
+        }
+    };
 }
 
 pub(crate) fn short_name(name: &str) -> &str {
@@ -394,10 +598,34 @@ impl Reference {
             Self::Method { member, .. }
             | Self::Static { member, .. }
             | Self::ClassConstant { member, .. }
-            | Self::Property { member, .. } => vec![member.to_ascii_lowercase()],
+            | Self::Property { member, .. }
+            | Self::Passed { member, .. } => vec![member.to_ascii_lowercase()],
             Self::New { .. } => vec![NEW.to_owned()],
             Self::Magic { magic, .. } => vec![magic.method().to_ascii_lowercase()],
+            Self::Ruled { names } => names.clone(),
+            Self::Handed { moment, classes } => moment
+                .words()
+                .iter()
+                .map(|word| return word.to_ascii_lowercase())
+                .chain(
+                    classes
+                        .known()
+                        .iter()
+                        .map(|class| return short_name(class).to_ascii_lowercase()),
+                )
+                .collect(),
+            Self::Eloquent(implied) => implied.lookup_names(),
+            Self::Tested(tested) => vec![tested.lookup_name()],
             Self::Any { .. } => Vec::new(),
+        };
+    }
+
+    pub(crate) fn receivers_unknown(&self) -> bool {
+        return match self {
+            Self::Method { receivers, .. } => receivers.known().is_empty(),
+            Self::Handed { classes, .. } => classes.known().is_empty(),
+            Self::Eloquent(Implied::Serialized { models }) => models.known().is_empty(),
+            _ => false,
         };
     }
 
@@ -410,7 +638,7 @@ impl Reference {
     pub(crate) fn for_copy(&self, user: &str, parent: Option<&str>) -> Self {
         let copy = |classes: &Classes| return classes.for_copy(user, parent);
         return match self {
-            Self::Function { .. } | Self::Constant { .. } => self.clone(),
+            Self::Function { .. } | Self::Constant { .. } | Self::Ruled { .. } => self.clone(),
             Self::Method {
                 member,
                 receivers,
@@ -475,6 +703,30 @@ impl Reference {
                 receivers: copy(receivers),
                 dispatch: *dispatch,
             },
+            Self::Passed {
+                member,
+                receivers,
+                arguments,
+                arity,
+                within,
+                origin,
+            } => Self::Passed {
+                member: member.clone(),
+                receivers: copy(receivers),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| return argument.for_copy(user, parent))
+                    .collect(),
+                arity: *arity,
+                within: within.clone(),
+                origin: origin.as_ref().map(copy),
+            },
+            Self::Handed { moment, classes } => Self::Handed {
+                moment: *moment,
+                classes: copy(classes),
+            },
+            Self::Eloquent(implied) => Self::Eloquent(implied.for_copy(user, parent)),
+            Self::Tested(tested) => Self::Tested(tested.for_copy(user, parent)),
         };
     }
 }
@@ -492,6 +744,7 @@ pub(crate) struct Resolved {
     pub(crate) copies: Option<usize>,
     pub(crate) reference: Reference,
     pub(crate) certainty: Resolution,
+    pub(crate) routed: Option<Action>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -629,11 +882,11 @@ pub(crate) struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
-    fn type_of(&self, span: &Span) -> Option<&TUnion> {
+    pub(crate) fn type_of(&self, span: &Span) -> Option<&TUnion> {
         return self.artifacts?.get_expression_type(span);
     }
 
-    fn receiver_type(&self, receiver: &Receiver) -> Option<Cow<'_, TUnion>> {
+    pub(crate) fn receiver_type(&self, receiver: &Receiver) -> Option<Cow<'_, TUnion>> {
         if let Some(recorded) = self.type_of(&receiver.span) {
             return Some(Cow::Borrowed(recorded));
         }
@@ -657,7 +910,7 @@ impl Resolver<'_> {
         };
     }
 
-    fn objects(&self, receiver: &Receiver) -> Classes {
+    pub(crate) fn objects(&self, receiver: &Receiver) -> Classes {
         return self
             .receiver_type(receiver)
             .map_or(Classes::unknown(), |union| {
@@ -680,7 +933,7 @@ impl Resolver<'_> {
         });
     }
 
-    fn classes(&self, reference: &ClassReference) -> Classes {
+    pub(crate) fn classes(&self, reference: &ClassReference) -> Classes {
         return match reference {
             ClassReference::Named(name) => Classes::Known(vec![name.clone()]),
             ClassReference::Own | ClassReference::Late => {
@@ -702,7 +955,7 @@ impl Resolver<'_> {
         };
     }
 
-    fn names(&self, argument: Option<&FirstArgument>) -> Vec<String> {
+    pub(crate) fn names(&self, argument: Option<&FirstArgument>) -> Vec<String> {
         let Some(argument) = argument else {
             return Vec::new();
         };
@@ -715,7 +968,114 @@ impl Resolver<'_> {
         return names;
     }
 
-    fn template_argument(
+    fn passed(&self, span: &Span) -> Passed {
+        let Some(union) = self.type_of(span) else {
+            return Passed {
+                strings: Vec::new(),
+                classes: Classes::unknown(),
+                first: Classes::unknown(),
+                each: Classes::unknown(),
+                value: None,
+                items: None,
+            };
+        };
+        let mut strings = literal_strings(union);
+        let mut first: Vec<TAtomic> = Vec::new();
+        let mut each: Vec<TAtomic> = Vec::new();
+        for atomic in union.types.iter() {
+            match atomic {
+                TAtomic::Array(array) => {
+                    let (head, items) = array_items(array);
+                    first.extend(
+                        head.into_iter()
+                            .flat_map(|head| return head.types.iter().cloned()),
+                    );
+                    for item in items {
+                        strings.extend(literal_strings(item));
+                        each.extend(item.types.iter().cloned());
+                    }
+                }
+                TAtomic::Object(TObject::Enum(TEnum {
+                    name,
+                    case: Some(case),
+                })) => {
+                    strings.extend(case_value(
+                        self.hierarchy.codebase(),
+                        &name.to_string(),
+                        &case.to_string(),
+                    ));
+                    each.push(atomic.clone());
+                }
+                TAtomic::Object(TObject::Named(named))
+                    if self.hierarchy.is(&named.name.to_string(), TRAVERSABLE) =>
+                {
+                    match named.get_type_parameters().and_then(<[TUnion]>::last) {
+                        Some(element) => each.extend(element.types.iter().cloned()),
+                        None => each.push(TAtomic::Mixed(TMixed::new())),
+                    }
+                }
+                other => each.push(other.clone()),
+            }
+        }
+        strings.sort();
+        strings.dedup();
+        let classes = |atomics: &[TAtomic]| {
+            if atomics.is_empty() {
+                return Classes::Known(Vec::new());
+            }
+            return classes_of(
+                &TUnion::from_vec(atomics.to_vec()),
+                self.this,
+                Reading::ClassNames,
+            );
+        };
+        return Passed {
+            strings,
+            classes: classes_of(union, self.this, Reading::ClassNames),
+            first: classes(&first),
+            each: classes(&each),
+            value: Some(union.clone()),
+            items: (!each.is_empty()).then(|| return TUnion::from_vec(each)),
+        };
+    }
+
+    fn passing(&self, passage: &Passage) -> Vec<Reference> {
+        let (member, receivers) = match &passage.callee {
+            Callee::Method {
+                receiver,
+                member: Name::Literal(member),
+            } => (member.as_str(), self.objects(receiver)),
+            Callee::Static {
+                class,
+                member: Name::Literal(member),
+                ..
+            } => (member.as_str(), self.classes(class)),
+            Callee::New(class) => (CONSTRUCTOR, self.classes(class)),
+            Callee::Method { .. } | Callee::Static { .. } | Callee::Function(_) => {
+                return Vec::new();
+            }
+        };
+        let origin = passage.origin.as_ref().map(|origin| {
+            return match origin {
+                Origin::Argument(span) => self.passed(span).classes,
+                Origin::Class(class) => self.classes(class),
+            };
+        });
+        return vec![Reference::Passed {
+            member: member.to_owned(),
+            receivers,
+            origin,
+            arguments: passage
+                .arguments
+                .iter()
+                .map(|span| return self.passed(span))
+                .collect(),
+            arity: passage.arity,
+            within: passage.within.clone(),
+        }];
+    }
+
+    pub(crate) fn template_argument(
         &self,
         class: &str,
         parameters: Option<&[TUnion]>,
@@ -986,33 +1346,41 @@ impl Resolver<'_> {
                 },
             ));
         }
+        found.extend(self.implied_property(receiver, member, usage));
         return found;
     }
 
-    fn invoked(receivers: Classes) -> Option<Reference> {
+    fn called(member: &str, receivers: Classes) -> Option<Reference> {
         if receivers.known().is_empty() && !receivers.is_open() {
             return None;
         }
         return Some(Reference::Method {
-            member: INVOKE.to_owned(),
+            member: member.to_owned(),
             receivers,
             query: Classes::Known(Vec::new()),
             names: Vec::new(),
         });
     }
 
-    fn text_callable(text: &str) -> Vec<Reference> {
+    fn text_callable(&self, text: &str) -> Vec<Reference> {
         return match callback(text) {
             Callback::Function(function) => vec![Reference::Function {
                 candidates: vec![function.to_owned()],
                 names: Vec::new(),
             }],
-            Callback::Static { class, method } => vec![Reference::Static {
-                member: method.to_owned(),
-                receivers: Classes::Known(vec![class.to_owned()]),
-                dispatch: Dispatch::Exact,
-                names: Vec::new(),
-            }],
+            Callback::Static { class, method } => {
+                let class = match ClassReference::relative(class) {
+                    Some(ClassReference::Parent(_)) => ClassReference::UsersParent,
+                    Some(relative) => relative,
+                    None => ClassReference::Named(class.to_owned()),
+                };
+                vec![Reference::Static {
+                    member: method.to_owned(),
+                    receivers: self.classes(&class),
+                    dispatch: class.dispatch(),
+                    names: Vec::new(),
+                }]
+            }
             Callback::Instance { class, method } => vec![Reference::Method {
                 member: method.to_owned(),
                 receivers: Classes::Known(vec![class.to_owned()]),
@@ -1048,15 +1416,17 @@ impl Resolver<'_> {
 
     fn value_callable(&self, value: &Receiver) -> Vec<Reference> {
         let Some(union) = self.receiver_type(value) else {
-            return Self::invoked(Classes::unknown()).into_iter().collect();
+            return Self::called(INVOKE, Classes::unknown())
+                .into_iter()
+                .collect();
         };
         let mut found: Vec<Reference> =
-            Self::invoked(classes_of(&union, self.this, Reading::Objects))
+            Self::called(INVOKE, classes_of(&union, self.this, Reading::Objects))
                 .into_iter()
                 .collect();
         for atomic in union.types.iter() {
             if let Some(text) = literal_text(atomic) {
-                found.extend(Self::text_callable(&text));
+                found.extend(self.text_callable(&text));
             } else if let TAtomic::Array(array) = atomic
                 && let Some((holder, method)) = pair_elements(array)
             {
@@ -1068,7 +1438,7 @@ impl Resolver<'_> {
 
     fn callable(&self, callable: &Callable) -> Vec<Reference> {
         return match callable {
-            Callable::Text(text) => Self::text_callable(text),
+            Callable::Text(text) => self.text_callable(text),
             Callable::Value(value) => self.value_callable(value),
             Callable::Pair {
                 holder: Holder::Value(receiver),
@@ -1261,119 +1631,982 @@ impl Resolver<'_> {
                 certainty(std::iter::once(acceptance), false)
             }
             Position::Assigned { owner, member } => self.assigned(owner, member),
+            Position::Defaulted {
+                enclosing,
+                parameter,
+            } => {
+                let acceptance =
+                    self.enclosing(enclosing)
+                        .map_or(Acceptance::Unknown, |function| {
+                            return declared(
+                                named_parameter(function, parameter)
+                                    .and_then(|parameter| return parameter.type_metadata.as_ref())
+                                    .map(|metadata| return &metadata.type_union),
+                            );
+                        });
+                certainty(std::iter::once(acceptance), false)
+            }
         };
+    }
+
+    fn flattened_union(&self, value: &Receiver) -> Flattened {
+        let Some(union) = self.receiver_type(value) else {
+            return Flattened::Unknown;
+        };
+        let mut atomics = Vec::new();
+        flattened_atomics(&union, &mut atomics);
+        if atomics.is_empty() {
+            return Flattened::Empty;
+        }
+        return Flattened::Values(TUnion::from_vec(atomics));
+    }
+
+    fn flattened(&self, value: &Receiver) -> Classes {
+        return match self.flattened_union(value) {
+            Flattened::Unknown => Classes::unknown(),
+            Flattened::Empty => Classes::Known(Vec::new()),
+            Flattened::Values(union) => classes_of(&union, self.this, Reading::Objects),
+        };
+    }
+
+    fn conversions(&self, value: &Receiver, conversion: Conversion) -> Vec<Reference> {
+        let mut found: Vec<Reference> = self.converted(value, conversion).into_iter().collect();
+        found.extend(self.implied_conversion(value, conversion));
+        found.extend(match conversion {
+            Conversion::Text => self.collected(value, TO_STRING, false),
+            Conversion::Json => self.collected(value, JSON_SERIALIZE, true),
+        });
+        return found;
     }
 
     fn converted(&self, value: &Receiver, conversion: Conversion) -> Option<Reference> {
-        let (member, receivers) = match conversion {
-            Conversion::Text => (TO_STRING, self.objects(value)),
-            Conversion::Json => (
-                JSON_SERIALIZE,
-                self.receiver_type(value)
-                    .map_or(Classes::unknown(), |union| {
-                        let mut atomics = Vec::new();
-                        json_atomics(&union, &mut atomics);
-                        return classes_of(&TUnion::from_vec(atomics), self.this, Reading::Objects);
-                    }),
-            ),
+        return match conversion {
+            Conversion::Text => Self::called(TO_STRING, self.objects(value)),
+            Conversion::Json => Self::called(JSON_SERIALIZE, self.flattened(value)),
         };
-        if receivers.known().is_empty() && !receivers.is_open() {
-            return None;
+    }
+
+    fn lacking(&self, classes: &Classes, method: &str) -> Classes {
+        let codebase = self.hierarchy.codebase();
+        return classes.with(
+            classes
+                .known()
+                .iter()
+                .filter(|class| return !codebase.method_exists(class.as_bytes(), method.as_bytes()))
+                .cloned()
+                .collect(),
+        );
+    }
+
+    fn excluding(&self, classes: &Classes, family: &str) -> Classes {
+        return classes.with(
+            classes
+                .known()
+                .iter()
+                .filter(|class| return !self.hierarchy.is(class, family))
+                .cloned()
+                .collect(),
+        );
+    }
+
+    fn produced_iterators(&self, aggregates: &Classes) -> Vec<String> {
+        let mut produced = Vec::new();
+        for class in aggregates.known() {
+            let Some(returned) = self
+                .declared_method(class, GET_ITERATOR)
+                .and_then(|method| return method.return_type_metadata.as_ref())
+            else {
+                continue;
+            };
+            produced.extend(
+                classes_of(&returned.type_union, Some(class), Reading::Objects)
+                    .known()
+                    .iter()
+                    .cloned(),
+            );
         }
-        return Some(Reference::Method {
-            member: member.to_owned(),
-            receivers,
-            query: Classes::Known(Vec::new()),
-            names: Vec::new(),
+        return produced;
+    }
+
+    fn iterated(&self, value: &Receiver, iteration: Iteration) -> Vec<Reference> {
+        let receivers = self.objects(value);
+        let aggregates = self.excluding(&receivers, ITERATOR);
+        let mut iterators = self
+            .excluding(&receivers, ITERATOR_AGGREGATE)
+            .known()
+            .to_vec();
+        iterators.extend(self.produced_iterators(&aggregates));
+        iterators.sort();
+        iterators.dedup();
+        let iterators = receivers.with(iterators);
+        return std::iter::once(Self::called(GET_ITERATOR, aggregates))
+            .chain(
+                iteration
+                    .methods()
+                    .into_iter()
+                    .map(|member| return Self::called(member, iterators.clone())),
+            )
+            .flatten()
+            .collect();
+    }
+
+    fn implicit(&self, value: &Receiver, call: Implicit) -> Vec<Reference> {
+        let calls = |members: &[&str], receivers: &Classes| {
+            return members
+                .iter()
+                .filter_map(|member| return Self::called(member, receivers.clone()))
+                .collect::<Vec<Reference>>();
+        };
+        return match call {
+            Implicit::Converted(conversion) => {
+                self.converted(value, conversion).into_iter().collect()
+            }
+            Implicit::Offset(usage) => {
+                let offsets: Vec<&str> = Magic::of(usage)
+                    .iter()
+                    .filter_map(|magic| return magic.offset())
+                    .collect();
+                calls(&offsets, &self.objects(value))
+            }
+            Implicit::Iterated(iteration) => self.iterated(value, iteration),
+            Implicit::Counted => calls(&[COUNT], &self.objects(value)),
+            Implicit::Cloned => calls(&[CLONE, DESTRUCTOR], &self.objects(value)),
+            Implicit::Serialized => {
+                let receivers = self.flattened(value);
+                let mut found = calls(&[SERIALIZE], &receivers);
+                found.extend(calls(&[SLEEP], &self.lacking(&receivers, SERIALIZE)));
+                found
+            }
+            Implicit::Exported => calls(&[SET_STATE], &self.flattened(value)),
+            Implicit::Dumped => calls(&[DEBUG_INFO], &self.flattened(value)),
+        };
+    }
+
+    fn allowed_classes(&self, options: &Receiver) -> Classes {
+        let Some(union) = self.receiver_type(options) else {
+            return Classes::unknown();
+        };
+        let mut allowed = Vec::new();
+        for atomic in union.types.iter() {
+            let TAtomic::Array(TArray::Keyed(keyed)) = atomic else {
+                return Classes::unknown();
+            };
+            let Some((_, listed)) = keyed
+                .known_items
+                .as_ref()
+                .and_then(|known| return known.get(&ArrayKey::String(word(ALLOWED_CLASSES))))
+            else {
+                return Classes::unknown();
+            };
+            for entry in listed.types.iter() {
+                match entry {
+                    TAtomic::Scalar(TScalar::Bool(boolean)) if boolean.value == Some(false) => {}
+                    TAtomic::Array(array) => {
+                        let (_, items) = array_items(array);
+                        for item in items {
+                            let classes = classes_of(item, self.this, Reading::ClassNames);
+                            if classes.is_open() {
+                                return Classes::unknown();
+                            }
+                            allowed.extend(classes.known().iter().cloned());
+                        }
+                    }
+                    _ => return Classes::unknown(),
+                }
+            }
+        }
+        allowed.sort();
+        allowed.dedup();
+        return Classes::Known(allowed);
+    }
+
+    fn unserialized(&self, options: Option<&Receiver>) -> Vec<Reference> {
+        let created = options.map_or(Classes::unknown(), |options| {
+            return self.allowed_classes(options);
+        });
+        return [
+            Self::called(UNSERIALIZE, created.clone()),
+            Self::called(WAKEUP, self.lacking(&created, UNSERIALIZE)),
+            Self::called(DESTRUCTOR, created),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+
+    fn native_types(&self, position: &Position) -> (Vec<&TUnion>, bool) {
+        let codebase = self.hierarchy.codebase();
+        return match position {
+            Position::Argument { callee, slot } => {
+                let (functions, open) = self.callees(callee);
+                let natives = functions
+                    .into_iter()
+                    .filter_map(|function| return parameter(function, slot))
+                    .filter_map(|parameter| return parameter.type_declaration_metadata.as_ref())
+                    .map(|metadata| return &metadata.type_union)
+                    .collect();
+                (natives, open)
+            }
+            Position::Returned(enclosing) => self.enclosing(enclosing).map_or_else(
+                || return (Vec::new(), true),
+                |function| {
+                    return (
+                        function
+                            .return_type_declaration_metadata
+                            .iter()
+                            .map(|metadata| return &metadata.type_union)
+                            .collect(),
+                        false,
+                    );
+                },
+            ),
+            Position::Assigned { owner, member } => {
+                let classes = match owner {
+                    Holder::Class(class) => self.classes(class),
+                    Holder::Value(receiver) => self.objects(receiver),
+                };
+                let property = format!("${member}");
+                let natives = classes
+                    .known()
+                    .iter()
+                    .filter_map(|class| {
+                        return codebase
+                            .get_declaring_property(class.as_bytes(), property.as_bytes());
+                    })
+                    .filter_map(|declared| return declared.type_declaration_metadata.as_ref())
+                    .map(|metadata| return &metadata.type_union)
+                    .collect();
+                (natives, classes.is_open())
+            }
+            Position::Invoked | Position::Defaulted { .. } => (Vec::new(), false),
+        };
+    }
+
+    fn passes_as_object(&self, union: &TUnion, class: &str) -> bool {
+        let codebase = self.hierarchy.codebase();
+        return union.types.iter().any(|atomic| {
+            return match atomic {
+                TAtomic::Mixed(_) | TAtomic::Object(TObject::Any) => true,
+                TAtomic::Object(TObject::Named(named)) => {
+                    self.hierarchy.is(class, &named.name.to_string())
+                }
+                TAtomic::Callable(_) => codebase.method_exists(class.as_bytes(), INVOKE.as_bytes()),
+                TAtomic::Iterable(_) => self.hierarchy.is(class, TRAVERSABLE),
+                _ => false,
+            };
         });
     }
 
-    pub(crate) fn resolve(&self, site: &Site) -> Vec<(Reference, Resolution)> {
-        let typed = |references: Vec<Reference>| -> Vec<(Reference, Resolution)> {
-            return references
-                .into_iter()
-                .map(|reference| return (reference, Resolution::Typed))
-                .collect();
+    fn coerced(&self, position: &Position, value: &Receiver) -> Option<(Reference, Resolution)> {
+        let receivers = self.objects(value);
+        if receivers.known().is_empty() && !receivers.is_open() {
+            return None;
+        }
+        let (natives, open) = self.native_types(position);
+        let textual: Vec<&TUnion> = natives
+            .into_iter()
+            .filter(|union| return takes_text(union))
+            .collect();
+        if textual.is_empty() && !open {
+            return None;
+        }
+        let coerced = receivers
+            .known()
+            .iter()
+            .filter(|class| {
+                return open
+                    || textual
+                        .iter()
+                        .any(|union| return !self.passes_as_object(union, class));
+            })
+            .cloned()
+            .collect();
+        let certainty = if textual.is_empty() {
+            Resolution::ByName
+        } else {
+            Resolution::Typed
         };
-        return match site {
-            Site::Call {
-                callee: Callee::Function(candidates),
-                first_argument,
-            } => typed(vec![Reference::Function {
+        return Self::called(TO_STRING, receivers.with(coerced))
+            .map(|reference| return (reference, certainty));
+    }
+
+    fn call_site(&self, callee: &Callee, first_argument: Option<&FirstArgument>) -> Vec<Reference> {
+        return match callee {
+            Callee::Function(candidates) => vec![Reference::Function {
                 candidates: candidates.clone(),
-                names: self.names(first_argument.as_ref()),
-            }]),
-            Site::Call {
-                callee: Callee::Method { receiver, member },
-                first_argument,
-            } => typed(self.instance_calls(receiver, member, &self.names(first_argument.as_ref()))),
-            Site::Call {
-                callee:
-                    Callee::Static {
-                        class,
-                        member,
-                        calling,
-                    },
-                first_argument,
-            } => typed(self.static_calls(
+                names: self.names(first_argument),
+            }],
+            Callee::Method { receiver, member } => {
+                self.method_call(receiver, member, first_argument)
+            }
+            Callee::Static {
                 class,
                 member,
-                *calling,
-                &self.names(first_argument.as_ref()),
-            )),
-            Site::Call {
-                callee: Callee::New(class),
-                ..
-            } => typed(vec![Reference::New {
+                calling,
+            } => self.static_calls(class, member, *calling, &self.names(first_argument)),
+            Callee::New(class) => vec![Reference::New {
                 classes: self.classes(class),
                 dispatch: class.dispatch(),
-            }]),
+            }],
+        };
+    }
+
+    fn class_constant(&self, class: &ClassReference, member: &Name) -> Vec<Reference> {
+        let classes = self.classes(class);
+        let dispatch = class.dispatch();
+        return self.named_members(member, Kind::Constant, &classes, dispatch, |member| {
+            return Reference::ClassConstant {
+                member,
+                classes: classes.clone(),
+                dispatch,
+            };
+        });
+    }
+
+    fn static_property(&self, class: &ClassReference, member: &Name) -> Vec<Reference> {
+        let receivers = self.classes(class);
+        let dispatch = class.dispatch();
+        return self.named_members(member, Kind::Property, &receivers, dispatch, |member| {
+            return Reference::Property {
+                member,
+                receivers: receivers.clone(),
+                dispatch,
+            };
+        });
+    }
+
+    fn placed(&self, position: &Position, callable: &Callable) -> Vec<(Reference, Resolution)> {
+        let Some(certainty) = self.position(position) else {
+            return Vec::new();
+        };
+        return self
+            .callable(callable)
+            .into_iter()
+            .map(|reference| return (reference, certainty))
+            .collect();
+    }
+
+    fn met_site(&self, moment: Moment, handed: &Handed, by: &By) -> Vec<(Reference, Resolution)> {
+        let mut found = self.handed(moment, handed, by);
+        found.extend(self.responded(moment, handed, by));
+        return found;
+    }
+
+    pub(crate) fn resolve(&self, site: &Site) -> Vec<(Reference, Resolution)> {
+        return match site {
+            Site::Call {
+                callee,
+                first_argument,
+            } => typed(self.call_site(callee, first_argument.as_ref())),
             Site::Constant { candidates } => typed(vec![Reference::Constant {
                 candidates: candidates.clone(),
             }]),
-            Site::ClassConstant { class, member } => {
-                let classes = self.classes(class);
-                let dispatch = class.dispatch();
-                typed(
-                    self.named_members(member, Kind::Constant, &classes, dispatch, |member| {
-                        return Reference::ClassConstant {
-                            member,
-                            classes: classes.clone(),
-                            dispatch,
-                        };
-                    }),
-                )
-            }
+            Site::ClassConstant { class, member } => typed(self.class_constant(class, member)),
             Site::Property {
                 receiver,
                 member,
                 usage,
             } => typed(self.property(receiver, member, *usage)),
-            Site::StaticProperty { class, member } => {
-                let receivers = self.classes(class);
-                let dispatch = class.dispatch();
-                typed(
-                    self.named_members(member, Kind::Property, &receivers, dispatch, |member| {
-                        return Reference::Property {
-                            member,
-                            receivers: receivers.clone(),
-                            dispatch,
-                        };
-                    }),
-                )
+            Site::StaticProperty { class, member } => typed(self.static_property(class, member)),
+            Site::Callable { position, callable } => self.placed(position, callable),
+            Site::Converted { value, conversion } => typed(self.conversions(value, *conversion)),
+            Site::Implicit { value, call } => typed(self.implicit(value, *call)),
+            Site::Unserialized { options } => typed(self.unserialized(options.as_ref())),
+            Site::Coerced { position, value } => {
+                self.coerced(position, value).into_iter().collect()
             }
-            Site::Callable { position, callable } => {
-                let Some(certainty) = self.position(position) else {
-                    return Vec::new();
-                };
-                self.callable(callable)
-                    .into_iter()
-                    .map(|reference| return (reference, certainty))
-                    .collect()
-            }
-            Site::Converted { value, conversion } => {
-                typed(self.converted(value, *conversion).into_iter().collect())
-            }
+            Site::Arguments { callee, arguments } => typed(self.implied_call(callee, arguments)),
+            Site::Tested(probe) => typed(self.tested(probe)),
+            Site::Passed(passage) => typed(self.passing(passage)),
+            Site::Handed { moment, handed, by } => self.met_site(*moment, handed, by),
+            Site::Rules { names, validating } => self.ruled(names, validating),
+            Site::Conventional {
+                callee,
+                arguments,
+                via,
+            } => self.conventional(callee, arguments, via.as_ref()),
         };
     }
+
+    fn recipient(&self, callee: &Callee) -> Recipient {
+        let call = |classes: &Classes, member: &Name| {
+            return Recipient::Call {
+                classes: self.forwarded(classes),
+                members: match self.members(member) {
+                    Members::Named(members) => Some(members),
+                    Members::Any => None,
+                },
+            };
+        };
+        return match callee {
+            Callee::Function(candidates) => Recipient::Function {
+                candidates: candidates.clone(),
+                declared: candidates.iter().any(|candidate| {
+                    return self
+                        .hierarchy
+                        .codebase()
+                        .get_function(candidate.as_bytes())
+                        .is_some();
+                }),
+            },
+            Callee::Method { receiver, member } => call(&self.objects(receiver), member),
+            Callee::Static { class, member, .. } => call(&self.classes(class), member),
+            Callee::New(class) => Recipient::Call {
+                classes: self.classes(class),
+                members: Some(vec![CONSTRUCTOR.to_owned()]),
+            },
+        };
+    }
+
+    fn ruled(&self, names: &[String], validating: &Validating) -> Vec<(Reference, Resolution)> {
+        let certainty = match validating {
+            Validating::Returned(enclosing) => Some(returned_rules(self.hierarchy, enclosing)),
+            Validating::Call { callee, slot } => {
+                validation(self.hierarchy, &self.recipient(callee), slot)
+            }
+        };
+        return certainty.map_or_else(Vec::new, |certainty| {
+            return vec![(
+                Reference::Ruled {
+                    names: names.to_vec(),
+                },
+                certainty,
+            )];
+        });
+    }
+
+    fn elements(&self, value: &Receiver) -> Classes {
+        let Some(union) = self.receiver_type(value) else {
+            return Classes::unknown();
+        };
+        let mut open = false;
+        let mut found = Vec::new();
+        for atomic in union.types.iter() {
+            let TAtomic::Object(TObject::Named(named)) = atomic else {
+                continue;
+            };
+            let class = named.name.to_string();
+            let values = (self.hierarchy.exists(ENUMERABLE)
+                && self.hierarchy.is(&class, ENUMERABLE))
+            .then(|| {
+                return self.template_argument(
+                    &class,
+                    named.get_type_parameters(),
+                    ENUMERABLE,
+                    VALUE_TEMPLATE,
+                );
+            })
+            .flatten();
+            let Some(values) = values else {
+                open = true;
+                continue;
+            };
+            let elements = classes_of(&values, self.this, Reading::Objects);
+            open |= elements.is_open();
+            found.extend(elements.known().iter().cloned());
+        }
+        found.sort();
+        found.dedup();
+        return if open {
+            Classes::Open(found)
+        } else {
+            Classes::Known(found)
+        };
+    }
+
+    fn handed_classes(&self, moment: Moment, handed: &Handed) -> Classes {
+        let reading = match (moment, handed) {
+            (Moment::Collected, Handed::Value(value)) => return self.elements(value),
+            (Moment::Thrown | Moment::Reported, _) => Reading::ClassNames,
+            (Moment::Resolved | Moment::Responded | Moment::Collected, _) => Reading::Objects,
+        };
+        return match handed {
+            Handed::Declared(classes) => Classes::Known(classes.clone()),
+            Handed::Value(value) => self
+                .receiver_type(value)
+                .map_or(Classes::unknown(), |union| {
+                    return classes_of(&union, self.this, reading);
+                }),
+        };
+    }
+
+    fn handed(&self, moment: Moment, handed: &Handed, by: &By) -> Vec<(Reference, Resolution)> {
+        let classes = self.handed_classes(moment, handed);
+        if classes.known().is_empty() && !classes.is_open() {
+            return Vec::new();
+        }
+        let Some(certainty) = self.met(moment, by) else {
+            return Vec::new();
+        };
+        if certainty == Resolution::ByName && classes.known().is_empty() {
+            return Vec::new();
+        }
+        return vec![(Reference::Handed { moment, classes }, certainty)];
+    }
+
+    fn met(&self, moment: Moment, by: &By) -> Option<Resolution> {
+        return match by {
+            By::Code => Some(Resolution::Typed),
+            By::Invocation(invoked) => self
+                .invoked(moment, invoked)
+                .map(|invocation| return invocation.certainty()),
+        };
+    }
+
+    fn invoked(&self, moment: Moment, invoked: &Invoked) -> Option<Invocation> {
+        let recipient = invoked
+            .recipient
+            .as_ref()
+            .map(|callee| return self.recipient(callee));
+        return invocation(
+            self.hierarchy,
+            moment,
+            &invoked.enclosing,
+            recipient.as_ref(),
+        );
+    }
+
+    pub(crate) fn route_action(&self, site: &Site) -> Option<Action> {
+        let Site::Handed {
+            moment,
+            by: By::Invocation(invoked),
+            ..
+        } = site
+        else {
+            return None;
+        };
+        return match self.invoked(*moment, invoked)? {
+            Invocation::Routed(action) => Some(action),
+            Invocation::Proven | Invocation::Unproven => None,
+        };
+    }
+
+    fn responded(&self, moment: Moment, handed: &Handed, by: &By) -> Vec<(Reference, Resolution)> {
+        let (Moment::Responded, Handed::Value(value)) = (moment, handed) else {
+            return Vec::new();
+        };
+        let Some(certainty) = self.met(moment, by) else {
+            return Vec::new();
+        };
+        let proven = match by {
+            By::Code => true,
+            By::Invocation(invoked) => {
+                matches!(self.invoked(moment, invoked), Some(Invocation::Proven))
+            }
+        };
+        return self
+            .encoded(value, Encoding::Route)
+            .into_iter()
+            .filter(|reference| return proven || !reference.receivers_unknown())
+            .map(|reference| return (reference, certainty))
+            .collect();
+    }
+
+    fn bound<'s>(
+        &self,
+        callee: &Callee,
+        arguments: &'s [(Slot, Receiver)],
+        parameter: &str,
+    ) -> Option<&'s Receiver> {
+        let (functions, _) = self.callees(callee);
+        let position = functions.iter().find_map(|function| {
+            return function.parameters.iter().position(|declared| {
+                return parameter_name(declared.name.0.as_bytes()) == parameter;
+            });
+        });
+        return arguments
+            .iter()
+            .find(|(slot, _)| {
+                return position.map_or_else(
+                    || return matches!(slot, Slot::Named(name) if name == parameter),
+                    |position| return slot.binds(position, parameter, false),
+                );
+            })
+            .map(|(_, value)| return value);
+    }
+
+    fn convention_certainty(&self, owner: &Owner, callee: &Callee) -> Option<Resolution> {
+        let codebase = self.hierarchy.codebase();
+        let (classes, members, member, receivers) = match (owner, callee) {
+            (Owner::Function(name), Callee::Function(candidates)) => {
+                return candidates
+                    .iter()
+                    .find(|candidate| return codebase.get_function(candidate.as_bytes()).is_some())
+                    .filter(|function| return function.eq_ignore_ascii_case(name))
+                    .map(|_| return Resolution::Typed);
+            }
+            (Owner::Function(_), _) => return None,
+            (
+                Owner::Methods { classes, members },
+                Callee::Method {
+                    receiver,
+                    member: Name::Literal(member),
+                },
+            ) => (
+                classes,
+                members,
+                member.as_str(),
+                self.forwarded(&self.objects(receiver)),
+            ),
+            (
+                Owner::Methods { classes, members },
+                Callee::Static {
+                    class,
+                    member: Name::Literal(member),
+                    ..
+                },
+            ) => (
+                classes,
+                members,
+                member.as_str(),
+                self.forwarded(&self.classes(class)),
+            ),
+            (Owner::Methods { classes, members }, Callee::New(class)) => {
+                (classes, members, CONSTRUCTOR, self.classes(class))
+            }
+            (
+                Owner::Methods { .. },
+                Callee::Method { .. } | Callee::Static { .. } | Callee::Function(_),
+            ) => {
+                return None;
+            }
+        };
+        if !members
+            .iter()
+            .any(|listed| return listed.eq_ignore_ascii_case(member))
+        {
+            return None;
+        }
+        return receivers.matching(|receiver| {
+            return self.hierarchy.exists(receiver)
+                && classes.iter().any(|class| {
+                    return self.hierarchy.exists(class) && self.hierarchy.is(receiver, class);
+                });
+        });
+    }
+
+    fn conventional(
+        &self,
+        callee: &Callee,
+        arguments: &[(Slot, Receiver)],
+        via: Option<&Name>,
+    ) -> Vec<(Reference, Resolution)> {
+        let mut found = Vec::new();
+        for convention in &CONVENTIONS {
+            let Some(certainty) = self.convention_certainty(&convention.owner, callee) else {
+                continue;
+            };
+            let Some(value) = self.bound(callee, arguments, convention.parameter) else {
+                continue;
+            };
+            let references = match convention.handling {
+                Handling::Invokes(invokable) => {
+                    let members = self.invoked_members(invokable, callee, arguments, via);
+                    self.invokables(invokable, value, &members)
+                }
+                Handling::Encodes(encoding) => self.encoded(value, encoding),
+            };
+            found.extend(
+                references
+                    .into_iter()
+                    .map(|reference| return (reference, certainty)),
+            );
+        }
+        return found;
+    }
+
+    fn invoked_members(
+        &self,
+        invokable: Invokable,
+        callee: &Callee,
+        arguments: &[(Slot, Receiver)],
+        via: Option<&Name>,
+    ) -> Members {
+        return match invokable {
+            Invokable::Callback { default, method } => {
+                let Some(named) =
+                    method.and_then(|method| return self.bound(callee, arguments, method))
+                else {
+                    return Members::Named(vec![default.to_owned()]);
+                };
+                let named = self
+                    .receiver_type(named)
+                    .map_or_else(Vec::new, |union| return literal_strings(&union));
+                if named.is_empty() {
+                    Members::Any
+                } else {
+                    Members::Named(named)
+                }
+            }
+            Invokable::Action => Members::Named(vec![INVOKABLE.to_owned()]),
+            Invokable::Pipe => via.map_or_else(
+                || return Members::Named(vec![HANDLE.to_owned()]),
+                |via| return self.members(via),
+            ),
+            Invokable::Handler => Members::Named(vec![HANDLE.to_owned()]),
+        };
+    }
+
+    fn invokable_classes(&self, invokable: Invokable, union: &TUnion, found: &mut Handlers) {
+        for atomic in union.types.iter() {
+            if let Some(text) = literal_text(atomic) {
+                let (class, method) = match invokable {
+                    Invokable::Callback { .. } | Invokable::Action => {
+                        class_callback(&text).map_or((text.as_str(), None), |(class, method)| {
+                            return (class, Some(method));
+                        })
+                    }
+                    Invokable::Pipe => (text.split(':').next().unwrap_or_default(), None),
+                    Invokable::Handler => (text.as_str(), None),
+                };
+                let class = class.trim_start_matches('\\').to_owned();
+                match method {
+                    Some(method) => found.explicit.push((class, method.to_owned())),
+                    None => found.named.push(class),
+                }
+                continue;
+            }
+            match (invokable, atomic) {
+                (_, TAtomic::Scalar(TScalar::ClassLikeString(_))) => {
+                    let classes = classes_of(
+                        &TUnion::from_atomic(atomic.clone()),
+                        self.this,
+                        Reading::ClassNames,
+                    );
+                    found.open |= classes.is_open();
+                    found.named.extend(classes.known().iter().cloned());
+                }
+                (Invokable::Pipe, TAtomic::Object(_)) => {
+                    let classes = classes_of(
+                        &TUnion::from_atomic(atomic.clone()),
+                        self.this,
+                        Reading::Objects,
+                    );
+                    found.open |= classes.is_open();
+                    found.objects.extend(classes.known().iter().cloned());
+                }
+                (Invokable::Pipe | Invokable::Handler, TAtomic::Array(array)) => {
+                    for item in array_items(array).1 {
+                        self.invokable_classes(invokable, item, found);
+                    }
+                }
+                (Invokable::Action, TAtomic::Array(TArray::Keyed(keyed))) => {
+                    if let Some((_, uses)) = keyed
+                        .known_items
+                        .as_ref()
+                        .and_then(|known| return known.get(&ArrayKey::String(word(USES))))
+                    {
+                        self.invokable_classes(invokable, uses, found);
+                    }
+                }
+                (
+                    _,
+                    TAtomic::Scalar(TScalar::String(_) | TScalar::Generic | TScalar::ArrayKey)
+                    | TAtomic::Mixed(_),
+                ) => {
+                    found.open = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn invokables(
+        &self,
+        invokable: Invokable,
+        value: &Receiver,
+        members: &Members,
+    ) -> Vec<Reference> {
+        let mut invoked = Handlers::default();
+        match self.receiver_type(value) {
+            Some(union) => self.invokable_classes(invokable, &union, &mut invoked),
+            None => invoked.open = true,
+        }
+        let codebase = self.hierarchy.codebase();
+        let declares = |class: &str, member: &str| {
+            return codebase.method_exists(class.as_bytes(), member.as_bytes());
+        };
+        let falls_back = matches!(invokable, Invokable::Pipe | Invokable::Handler);
+        let mut found: Vec<Reference> = invoked
+            .explicit
+            .iter()
+            .filter_map(|(class, method)| {
+                return Self::called(method, Classes::Known(vec![class.clone()]));
+            })
+            .collect();
+        let calls = |class: &str, preferred: Option<&str>| -> Vec<Reference> {
+            let Members::Named(names) = members else {
+                return vec![Reference::Any {
+                    kind: Kind::Method,
+                    receivers: Classes::Known(vec![class.to_owned()]),
+                    dispatch: Dispatch::Late,
+                }];
+            };
+            return names
+                .iter()
+                .map(|name| {
+                    if let Some(preferred) = preferred {
+                        return preferred;
+                    }
+                    if falls_back && !declares(class, name) {
+                        return INVOKABLE;
+                    }
+                    return name.as_str();
+                })
+                .filter_map(|member| {
+                    return Self::called(member, Classes::Known(vec![class.to_owned()]));
+                })
+                .collect();
+        };
+        for class in &invoked.named {
+            found.extend(calls(class, None));
+        }
+        for class in &invoked.objects {
+            let preferred = declares(class, INVOKABLE).then_some(INVOKABLE);
+            found.extend(calls(class, preferred));
+        }
+        if invoked.open {
+            let mut names = match members {
+                Members::Named(names) => names.clone(),
+                Members::Any => Vec::new(),
+            };
+            if falls_back {
+                names.push(INVOKABLE.to_owned());
+            }
+            if matches!(members, Members::Any) {
+                found.push(Reference::Any {
+                    kind: Kind::Method,
+                    receivers: Classes::unknown(),
+                    dispatch: Dispatch::Late,
+                });
+            }
+            found.extend(
+                names
+                    .iter()
+                    .filter_map(|name| return Self::called(name, Classes::unknown())),
+            );
+        }
+        return found;
+    }
+
+    fn encoded(&self, value: &Receiver, encoding: Encoding) -> Vec<Reference> {
+        let mut found = self.receiver_type(value).map_or_else(
+            || {
+                return possible_serialisers(encoding)
+                    .iter()
+                    .filter_map(|member| return Self::called(member, Classes::unknown()))
+                    .collect();
+            },
+            |union| return self.serialised(&union, encoding),
+        );
+        if !matches!(self.flattened_union(value), Flattened::Empty) {
+            found.extend(self.implied_conversion(value, Conversion::Json));
+        }
+        return found;
+    }
+
+    fn serialised(&self, union: &TUnion, encoding: Encoding) -> Vec<Reference> {
+        let mut found = Vec::new();
+        for atomic in union.types.iter() {
+            if let TAtomic::Array(array) = atomic {
+                for item in array_items(array).1 {
+                    found.extend(self.serialised(item, Encoding::Encoded));
+                }
+                continue;
+            }
+            let classes = classes_of(
+                &TUnion::from_atomic(atomic.clone()),
+                self.this,
+                Reading::Objects,
+            );
+            for class in classes.known() {
+                let entries = serialisation_entries(self.hierarchy, class, encoding);
+                found.extend(entries.iter().filter_map(|member| {
+                    return Self::called(member, Classes::Known(vec![class.clone()]));
+                }));
+                found.extend(self.items(atomic, &entries));
+            }
+            if classes.is_open() {
+                found.extend(
+                    possible_serialisers(encoding)
+                        .iter()
+                        .filter_map(|member| return Self::called(member, Classes::unknown())),
+                );
+            }
+        }
+        return found;
+    }
+
+    fn items(&self, atomic: &TAtomic, members: &[&str]) -> Vec<Reference> {
+        let TAtomic::Object(TObject::Named(named)) = atomic else {
+            return Vec::new();
+        };
+        let class = named.name.to_string();
+        if !self.hierarchy.exists(ENUMERABLE) || !self.hierarchy.is(&class, ENUMERABLE) {
+            return Vec::new();
+        }
+        let reached = serialisation_chain(self.hierarchy, &class, members);
+        let Some(encoding) = item_encoding(&reached) else {
+            return Vec::new();
+        };
+        let Some(values) = self.template_argument(
+            &class,
+            named.get_type_parameters(),
+            ENUMERABLE,
+            VALUE_TEMPLATE,
+        ) else {
+            return Vec::new();
+        };
+        return self.serialised(&values, encoding);
+    }
+
+    fn method_call(
+        &self,
+        receiver: &Receiver,
+        member: &Name,
+        first_argument: Option<&FirstArgument>,
+    ) -> Vec<Reference> {
+        let mut found = self.instance_calls(receiver, member, &self.names(first_argument));
+        if let Name::Literal(member) = member {
+            found.extend(self.collected(receiver, member, false));
+        }
+        return found;
+    }
+
+    fn collected(&self, value: &Receiver, member: &str, flatten: bool) -> Vec<Reference> {
+        let Some(union) = self.receiver_type(value) else {
+            return Vec::new();
+        };
+        let mut atomics = Vec::new();
+        if flatten {
+            flattened_atomics(&union, &mut atomics);
+        } else {
+            atomics.extend(union.types.iter().cloned());
+        }
+        return atomics
+            .iter()
+            .flat_map(|atomic| return self.items(atomic, &[member]))
+            .collect();
+    }
+}
+
+fn typed(references: Vec<Reference>) -> Vec<(Reference, Resolution)> {
+    return references
+        .into_iter()
+        .map(|reference| return (reference, Resolution::Typed))
+        .collect();
+}
+
+enum Flattened {
+    Unknown,
+    Empty,
+    Values(TUnion),
+}
+
+#[derive(Default)]
+struct Handlers {
+    named: Vec<String>,
+    objects: Vec<String>,
+    explicit: Vec<(String, String)>,
+    open: bool,
 }

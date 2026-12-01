@@ -643,4 +643,79 @@ final class Paths
              array parameter; two closures name no method"
         );
     }
+
+    #[test]
+    fn an_untyped_value_given_where_the_parameter_is_mixed_is_no_callable() {
+        let index = index(
+            "callables-mixed",
+            &[
+                (
+                    "vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php",
+                    "<?php
+
+namespace Illuminate\\Auth\\Access;
+
+class Gate
+{
+    /**
+     * @param  iterable|\\UnitEnum|string  $ability
+     * @param  array|mixed  $arguments
+     * @return bool
+     */
+    public function allows($ability, $arguments = [])
+    {
+        return true;
+    }
+}
+",
+                ),
+                (
+                    "vendor/laravel/framework/src/Illuminate/Support/Facades/Gate.php",
+                    "<?php
+
+namespace Illuminate\\Support\\Facades;
+
+/**
+ * @method static bool allows(iterable|\\UnitEnum|string $ability, array|mixed $arguments = [])
+ *
+ * @see \\Illuminate\\Auth\\Access\\Gate
+ */
+class Gate extends Facade
+{
+}
+",
+                ),
+                (
+                    "app/Calls/Mixed.php",
+                    "<?php
+
+namespace App\\Calls;
+
+use Illuminate\\Auth\\Access\\Gate as Access;
+use Illuminate\\Support\\Facades\\Gate;
+
+final class Mixed
+{
+    public function run(Access $gate, $unknown, mixed $anything): void
+    {
+        Gate::allows('update', $unknown);
+        $gate->allows('update', $unknown);
+        $this->takes($anything);
+    }
+
+    private function takes(mixed $value): void
+    {
+    }
+}
+",
+                ),
+            ],
+        );
+        assert_eq!(
+            uses(&index, &["method App\\Calls\\Service::__invoke"]),
+            [],
+            "a parameter declared or documented mixed takes any value without calling it, so an untyped argument \
+             there is no invocation"
+        );
+    }
 }

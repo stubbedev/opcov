@@ -1,6 +1,6 @@
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
-    Access, Argument, ArrayElement, ClassLikeConstantSelector, Expression, Literal, Variable,
+    Access, Argument, ArrayElement, ClassLikeConstantSelector, Expression, Hint, Literal, Variable,
 };
 
 pub(crate) const CLASS_CONSTANT: &[u8] = b"class";
@@ -140,4 +140,29 @@ const fn may_be_text(expression: &Expression<'_>) -> bool {
             | Expression::LegacyArray(_)
             | Expression::List(_)
     );
+}
+
+pub(crate) fn hint_classes(
+    names: &ResolvedNames<'_>,
+    hint: &Hint<'_>,
+    own: Option<&str>,
+    found: &mut Vec<String>,
+) {
+    match hint {
+        Hint::Identifier(identifier) => {
+            found.push(String::from_utf8_lossy(names.get(identifier)).into_owned());
+        }
+        Hint::Nullable(nullable) => hint_classes(names, nullable.hint, own, found),
+        Hint::Parenthesized(parenthesized) => hint_classes(names, parenthesized.hint, own, found),
+        Hint::Union(union) => {
+            hint_classes(names, union.left, own, found);
+            hint_classes(names, union.right, own, found);
+        }
+        Hint::Intersection(intersection) => {
+            hint_classes(names, intersection.left, own, found);
+            hint_classes(names, intersection.right, own, found);
+        }
+        Hint::Self_(_) | Hint::Static(_) => found.extend(own.map(str::to_owned)),
+        _ => {}
+    }
 }

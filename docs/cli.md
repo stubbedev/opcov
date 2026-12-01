@@ -829,6 +829,27 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   watches each script's directory, the config directory and `bootstrap/`, and
   rebuilds on `composer.json` or `vendor/composer/installed.json` changes.
 
+- **Implicit PHP calls are uses:** `$x[k]` and `isset`/`unset`/`??` on it
+  reach the `ArrayAccess` methods; `foreach`, `yield from`, spread and
+  `iterator_*` reach `getIterator` or the `Iterator` methods; `count()` reaches
+  `Countable::count`; `clone`, `new`, `serialize`/`unserialize`, `var_export`
+  and `var_dump`/`print_r` reach `__clone`, `__destruct`,
+  `__serialize`/`__sleep`, `__unserialize`/`__wakeup`, `__set_state` and
+  `__debugInfo`; outside `strict_types=1` an object given to a `string`
+  parameter, return or property reaches `__toString`; `'self::m'` and
+  `'parent::m'` strings and callable parameter defaults are callables.
+- **Laravel's class-string handlers are uses:** a route action,
+  `Container::call`, `Schedule::call` and `Gate::define` reach `__invoke`;
+  validator extensions `validate`, replacers `replace`, view composers
+  `compose`, creators `create`, route binders `bind`; pipes and
+  `Bus::pipeThrough` the `via()` method (`handle`), falling back to
+  `__invoke`; `Bus::map` handlers `handle`.
+- **Responses serialize their data:** `response()->json`, `JsonResponse`,
+  `response()`/`Response` content and values returned from routes reach
+  `toJson`, `jsonSerialize`, `toArray`, `render` or `__toString` in Laravel's
+  order; a model's `toJson` reaches its `toArray`, and a collection serializes
+  its items.
+
 ### Request
 
 ```json

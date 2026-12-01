@@ -5,11 +5,15 @@ use std::collections::BTreeSet;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_word::{ascii_lowercase_word, word};
 
-use crate::facts::{CONSTRUCTOR, IMPLIED, Magic, NEW, Reference, serves, short_name};
+use crate::eloquent::reaching;
+use crate::facts::{
+    CONSTRUCTOR, DESTRUCTOR, IMPLIED, Magic, NEW, Reference, implied_words, serves, short_name,
+};
 use crate::hierarchy::{Access, Hierarchy};
-use crate::laravel::{Forwards, Hooks, Listeners};
+use crate::laravel::testing::Tested;
+use crate::laravel::{Forwards, convention_words};
 use crate::target::{Kind, Request, Resolution, Target};
-use crate::triggers::{Armed, Framework};
+use crate::triggers::{Armed, Framework, Moment};
 use crate::types::{Classes, Dispatch};
 
 const VIA: &str = " via ";
@@ -37,25 +41,23 @@ pub(crate) struct Matcher<'c> {
     members: BTreeMap<(Kind, String), Vec<Declared>>,
     globals: BTreeMap<(Kind, String), Target>,
     armed: Vec<Armed>,
+    gated: BTreeSet<String>,
+    gate: BTreeSet<String>,
 }
 
 impl<'c> Matcher<'c> {
-    pub(crate) fn new(
-        codebase: &'c CodebaseMetadata,
-        forwards: &'c Forwards,
-        hooks: &'c Hooks,
-        listeners: &'c Listeners,
-        request: &Request,
-    ) -> Self {
-        let framework = Framework::new(codebase, hooks, listeners);
+    pub(crate) fn new(framework: Framework<'c>, forwards: &'c Forwards, request: &Request) -> Self {
+        let hierarchy = framework.hierarchy();
         let mut matcher = Self {
             framework,
-            hierarchy: Hierarchy(codebase),
-            codebase,
+            hierarchy,
+            codebase: hierarchy.codebase(),
             forwards,
             members: BTreeMap::new(),
             globals: BTreeMap::new(),
             armed: Vec::new(),
+            gated: BTreeSet::new(),
+            gate: BTreeSet::new(),
         };
         for target in &request.targets {
             let key = (target.kind, target.kind.member_key(&target.member));
@@ -75,9 +77,18 @@ impl<'c> Matcher<'c> {
                 framework
                     .triggers(class, &target.member)
                     .into_iter()
-                    .map(|trigger| return Armed::new(target, class, trigger)),
+                    .map(|trigger| return Armed::new(target, trigger)),
             );
         }
+        let mut seeds = Vec::new();
+        for armed in &matcher.armed {
+            let (needles, seeded) = framework.gated(armed);
+            matcher
+                .gated
+                .extend(needles.iter().map(|needle| return lower(needle)));
+            seeds.extend(seeded);
+        }
+        matcher.gate = reaching(matcher.codebase, &seeds);
         return matcher;
     }
 
@@ -398,9 +409,12 @@ impl<'c> Matcher<'c> {
                 ));
                 found
             }
-            Reference::New { classes, dispatch } => {
-                self.member_use(Kind::Method, CONSTRUCTOR, classes, *dispatch, scope)
-            }
+            Reference::New { classes, dispatch } => [CONSTRUCTOR, DESTRUCTOR]
+                .iter()
+                .flat_map(|member| {
+                    return self.member_use(Kind::Method, member, classes, *dispatch, scope);
+                })
+                .collect(),
             Reference::ClassConstant {
                 member,
                 classes,
@@ -422,6 +436,23 @@ impl<'c> Matcher<'c> {
                 receivers,
                 dispatch,
             } => self.magic_use(*magic, member.as_deref(), receivers, *dispatch, scope),
+            Reference::Passed { .. }
+            | Reference::Handed { .. }
+            | Reference::Ruled { .. }
+            | Reference::Eloquent(_)
+            | Reference::Tested(Tested::Requested(_)) => Vec::new(),
+            Reference::Tested(Tested::Expected {
+                member,
+                receivers,
+                facade,
+            }) => {
+                let receivers = if *facade {
+                    Classes::Known(self.forwarded(receivers))
+                } else {
+                    receivers.clone()
+                };
+                self.member_use(Kind::Method, member, &receivers, Dispatch::Exact, scope)
+            }
         };
     }
 
@@ -432,10 +463,38 @@ impl<'c> Matcher<'c> {
     }
 
     pub(crate) fn implied(&self) -> bool {
-        return IMPLIED.iter().any(|method| {
-            return self
-                .members
-                .contains_key(&(Kind::Method, Kind::Method.member_key(method)));
+        let implied = |name: &str| {
+            return IMPLIED
+                .iter()
+                .any(|method| return method.eq_ignore_ascii_case(name));
+        };
+        return self
+            .members
+            .keys()
+            .any(|(kind, member)| return *kind == Kind::Method && implied(member))
+            || self
+                .armed
+                .iter()
+                .flat_map(|armed| return self.framework.needles(armed))
+                .any(|needle| return implied(&needle));
+    }
+
+    pub(crate) fn reached_through(&self, receivers: &BTreeSet<String>) -> bool {
+        if !self.armed.is_empty() {
+            return true;
+        }
+        let forwarded = self.forwarded(&Classes::Known(receivers.iter().cloned().collect()));
+        let related = |receiver: &str, class: &str| {
+            return !self.hierarchy.exists(receiver)
+                || self.hierarchy.is_trait(class)
+                || self.hierarchy.is(receiver, class)
+                || self.hierarchy.is(class, receiver);
+        };
+        return self.members.values().flatten().any(|declared| {
+            return receivers
+                .iter()
+                .chain(&forwarded)
+                .any(|receiver| return related(receiver, &declared.class));
         });
     }
 
@@ -443,7 +502,21 @@ impl<'c> Matcher<'c> {
         return !self.members.is_empty();
     }
 
+    pub(crate) fn gates(&self, references: &BTreeSet<String>) -> bool {
+        return !self.gate.is_empty()
+            && references
+                .iter()
+                .any(|reference| return self.gate.contains(&lower(reference)));
+    }
+
     pub(crate) fn needles(&self) -> BTreeSet<String> {
+        let mut needles = self.text_needles();
+        needles.extend(self.gated.iter().cloned());
+        needles.remove("");
+        return needles;
+    }
+
+    pub(crate) fn text_needles(&self) -> BTreeSet<String> {
         let constructs = self
             .members
             .contains_key(&(Kind::Method, CONSTRUCTOR.to_owned()));
@@ -453,6 +526,17 @@ impl<'c> Matcher<'c> {
             .chain(self.globals.keys())
             .map(|(_, member)| return short_name(member).to_owned())
             .chain(constructs.then(|| return NEW.to_owned()))
+            .chain(
+                self.members
+                    .keys()
+                    .filter(|(kind, _)| return *kind == Kind::Method)
+                    .flat_map(|(_, member)| {
+                        let mut words = implied_words(member);
+                        words.extend(convention_words(member, Moment::Responded.words()));
+                        return words;
+                    })
+                    .map(str::to_owned),
+            )
             .chain(
                 self.armed
                     .iter()

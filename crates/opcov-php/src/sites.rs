@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::{build_synthetic_name, get_anonymous_class_name};
@@ -6,25 +6,34 @@ use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    Access, AnonymousClass, ArgumentList, ArrowFunction, Assignment, AssignmentOperator, Binary,
-    BinaryOperator, Class, ClassConstantAccess, ClassLikeConstantSelector, ClassLikeMemberSelector,
-    Closure, CompositeString, ConstantAccess, Echo, EchoTag, EmptyConstruct, Enum, Expression,
-    Function, FunctionCall, FunctionPartialApplication, Identifier, Instantiation, IssetConstruct,
-    Literal, LocalIdentifier, Method, MethodCall, MethodPartialApplication, ModifierSequenceExt,
+    Access, AnonymousClass, Argument, ArgumentList, ArrowFunction, Assignment, AssignmentOperator,
+    Binary, BinaryOperator, Class, ClassConstantAccess, ClassLikeConstantSelector,
+    ClassLikeMemberSelector, Closure, CompositeString, ConstantAccess, Echo, EchoTag,
+    EmptyConstruct, Enum, Expression, Function, FunctionCall, FunctionLikeParameterList,
+    FunctionPartialApplication, Identifier, Instantiation, IssetConstruct, Literal,
+    LocalIdentifier, Method, MethodBody, MethodCall, MethodPartialApplication, ModifierSequenceExt,
     NullSafeMethodCall, NullSafePropertyAccess, PartialArgument, PartialArgumentList, Pipe,
     PrintConstruct, Program, PropertyAccess, PropertyConcreteItem, Return, StaticMethodCall,
-    StaticMethodPartialApplication, StaticPropertyAccess, StringPart, Trait, UnaryPostfix,
+    StaticMethodPartialApplication, StaticPropertyAccess, StringPart, Throw, Trait, UnaryPostfix,
     UnaryPrefix, UnaryPrefixOperator, Unset, Variable,
+};
+use mago_syntax::cst::{
+    ArrayAccess, ArrayAppend, Clone as Cloning, DeclareItem, Extends, Foreach, ForeachTarget,
+    FunctionLikeParameter, NamedArgument, PositionalArgument, VariadicArrayElement, YieldFrom,
 };
 use mago_syntax::walker::Walker;
 use mago_word::Word;
 
+use crate::eloquent::reads_arguments;
+use crate::laravel::array_rule_names;
+use crate::laravel::{CALL, VIA, convention_function, convention_member, pipes};
 use crate::syntax::{
-    CLASS_CONSTANT, Slot, argument_value, callable_pair, class_or_string, is_this, string_literal,
+    CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
+    is_this, string_literal,
 };
+use crate::triggers::{COLLECTS_RESOURCES, HANDINGS, Moment, RULES, VALIDATING, passes, returns};
 use crate::types::Dispatch;
 
-const JSON_ENCODE: &str = "json_encode";
 const INVOKE: &str = "__invoke";
 
 #[derive(Debug, Clone)]
@@ -50,6 +59,19 @@ impl ClassReference {
             self,
             Self::Own | Self::Late | Self::Parent(_) | Self::UsersParent
         );
+    }
+
+    pub(crate) const fn relative(class: &str) -> Option<Self> {
+        if class.eq_ignore_ascii_case("self") {
+            return Some(Self::Own);
+        }
+        if class.eq_ignore_ascii_case("static") {
+            return Some(Self::Late);
+        }
+        if class.eq_ignore_ascii_case("parent") {
+            return Some(Self::Parent(None));
+        }
+        return None;
     }
 }
 
@@ -152,10 +174,44 @@ pub(crate) enum Enclosing {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Position {
-    Argument { callee: Callee, slot: Slot },
+    Argument {
+        callee: Callee,
+        slot: Slot,
+    },
     Invoked,
     Returned(Enclosing),
-    Assigned { owner: Holder, member: String },
+    Assigned {
+        owner: Holder,
+        member: String,
+    },
+    Defaulted {
+        enclosing: Enclosing,
+        parameter: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Handed {
+    Value(Receiver),
+    Declared(Vec<String>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Invoked {
+    pub(crate) enclosing: Enclosing,
+    pub(crate) recipient: Option<Callee>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum By {
+    Code,
+    Invocation(Invoked),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Validating {
+    Call { callee: Callee, slot: Slot },
+    Returned(Enclosing),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,9 +226,49 @@ pub(crate) enum Usage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Iteration {
+    Advanced,
+    Values,
+    Entries,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Conversion {
     Text,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Implicit {
+    Converted(Conversion),
+    Offset(Usage),
+    Iterated(Iteration),
+    Counted,
+    Cloned,
+    Serialized,
+    Exported,
+    Dumped,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Passage {
+    pub(crate) callee: Callee,
+    pub(crate) arguments: Vec<Span>,
+    pub(crate) arity: Arity,
+    pub(crate) within: Option<String>,
+    pub(crate) origin: Option<Origin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Arity {
+    Exact,
+    AtLeast,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Origin {
+    Argument(Span),
+    Class(ClassReference),
 }
 
 #[derive(Debug, Clone)]
@@ -205,6 +301,37 @@ pub(crate) enum Site {
         value: Receiver,
         conversion: Conversion,
     },
+    Implicit {
+        value: Receiver,
+        call: Implicit,
+    },
+    Unserialized {
+        options: Option<Receiver>,
+    },
+    Coerced {
+        position: Position,
+        value: Receiver,
+    },
+    Conventional {
+        callee: Callee,
+        arguments: Vec<(Slot, Receiver)>,
+        via: Option<Name>,
+    },
+    Passed(Passage),
+    Handed {
+        moment: Moment,
+        handed: Handed,
+        by: By,
+    },
+    Rules {
+        names: Vec<String>,
+        validating: Validating,
+    },
+    Arguments {
+        callee: Callee,
+        arguments: Vec<(Slot, Span)>,
+    },
+    Tested(crate::laravel::testing::Probe),
 }
 
 #[derive(Debug, Clone)]
@@ -227,6 +354,7 @@ struct Frame {
 struct Body {
     enclosing: Enclosing,
     calling: Calling,
+    recipient: Option<Callee>,
 }
 
 #[derive(Default)]
@@ -234,6 +362,9 @@ pub(crate) struct Sites {
     frames: Vec<Frame>,
     bodies: Vec<Body>,
     usages: BTreeMap<(u32, u32), Usage>,
+    recipients: BTreeMap<u32, Callee>,
+    strict: bool,
+    vias: BTreeMap<(u32, u32), Name>,
     pub(crate) found: Vec<Located>,
 }
 
@@ -267,7 +398,21 @@ impl Sites {
                 self.usages
                     .insert((span.start.offset, span.end.offset), usage);
             }
+            Expression::ArrayAccess(access) => self.mark_offset(access.span(), access.array, usage),
+            Expression::ArrayAppend(append) => self.mark_offset(append.span(), append.array, usage),
             _ => {}
+        }
+    }
+
+    fn mark_offset(&mut self, span: Span, container: &Expression<'_>, usage: Usage) {
+        self.usages
+            .insert((span.start.offset, span.end.offset), usage);
+        let probed = matches!(usage, Usage::Check | Usage::Probe | Usage::Fill);
+        if probed
+            && let inner @ (Expression::ArrayAccess(_) | Expression::ArrayAppend(_)) =
+                container.unparenthesized()
+        {
+            self.mark(inner, Usage::Probe);
         }
     }
 
@@ -333,34 +478,86 @@ fn method_name(expression: &Expression<'_>) -> Name {
         .map_or_else(|| return Name::Dynamic(expression.span()), Name::Literal);
 }
 
-fn names_dynamically(expression: &Expression<'_>) -> bool {
+fn names_method_by_argument(
+    selector: &ClassLikeMemberSelector<'_>,
+    arguments: &ArgumentList<'_>,
+) -> bool {
+    let Some(Name::Literal(member)) = name(selector) else {
+        return false;
+    };
+    let named = if member.eq_ignore_ascii_case(VIA) {
+        argument_for(arguments, 0, "method")
+    } else if member.eq_ignore_ascii_case(CALL) {
+        argument_for(arguments, 2, "defaultmethod")
+    } else {
+        None
+    };
+    return named.is_some_and(|value| return string_literal(value.unparenthesized()).is_none());
+}
+
+enum Naming<'a, 'arena> {
+    Object(&'a Expression<'arena>),
+    Class(&'a Expression<'arena>),
+    Pair(&'a Expression<'arena>),
+    Unbounded,
+}
+
+fn naming<'a, 'arena>(expression: &'a Expression<'arena>) -> Option<Naming<'a, 'arena>> {
     let selected = |selector: &ClassLikeMemberSelector<'_>| {
         return matches!(name(selector), Some(Name::Dynamic(_)));
     };
+    let called = |object: &'a Expression<'arena>,
+                  method: &ClassLikeMemberSelector<'_>,
+                  arguments: &ArgumentList<'_>,
+                  on: fn(&'a Expression<'arena>) -> Naming<'a, 'arena>| {
+        if names_method_by_argument(method, arguments) {
+            return Some(Naming::Unbounded);
+        }
+        return selected(method).then(|| return on(object));
+    };
     return match expression {
-        Expression::Call(mago_syntax::cst::Call::Method(call)) => selected(&call.method),
-        Expression::Call(mago_syntax::cst::Call::NullSafeMethod(call)) => selected(&call.method),
-        Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) => selected(&call.method),
+        Expression::Call(mago_syntax::cst::Call::Method(call)) => called(
+            call.object,
+            &call.method,
+            &call.argument_list,
+            Naming::Object,
+        ),
+        Expression::Call(mago_syntax::cst::Call::NullSafeMethod(call)) => called(
+            call.object,
+            &call.method,
+            &call.argument_list,
+            Naming::Object,
+        ),
+        Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) => {
+            called(call.class, &call.method, &call.argument_list, Naming::Class)
+        }
         Expression::PartialApplication(mago_syntax::cst::PartialApplication::Method(call)) => {
-            selected(&call.method)
+            selected(&call.method).then(|| return Naming::Object(call.object))
         }
         Expression::PartialApplication(mago_syntax::cst::PartialApplication::StaticMethod(
             call,
-        )) => selected(&call.method),
-        Expression::Access(Access::Property(access)) => selected(&access.property),
-        Expression::Access(Access::NullSafeProperty(access)) => selected(&access.property),
+        )) => selected(&call.method).then(|| return Naming::Class(call.class)),
+        Expression::Access(Access::Property(access)) => {
+            selected(&access.property).then(|| return Naming::Object(access.object))
+        }
+        Expression::Access(Access::NullSafeProperty(access)) => {
+            selected(&access.property).then(|| return Naming::Object(access.object))
+        }
         Expression::Access(Access::ClassConstant(access)) => {
             matches!(constant_name(&access.constant), Some(Name::Dynamic(_)))
+                .then(|| return Naming::Class(access.class))
         }
         Expression::Access(Access::StaticProperty(access)) => {
-            !matches!(access.property, Variable::Direct(_))
+            (!matches!(access.property, Variable::Direct(_)))
+                .then(|| return Naming::Class(access.class))
         }
         other => callable_pair(other)
-            .is_some_and(|(_, method)| return matches!(method_name(method), Name::Dynamic(_))),
+            .filter(|(_, method)| return matches!(method_name(method), Name::Dynamic(_)))
+            .map(|(holder, _)| return Naming::Pair(holder)),
     };
 }
 
-const fn converts(expression: &Expression<'_>) -> bool {
+const fn may_hold_object(expression: &Expression<'_>) -> bool {
     return !matches!(
         expression,
         Expression::Literal(_)
@@ -371,6 +568,109 @@ const fn converts(expression: &Expression<'_>) -> bool {
                 ..
             })
     );
+}
+
+const fn may_be_object(expression: &Expression<'_>) -> bool {
+    return may_hold_object(expression)
+        && !matches!(
+            expression,
+            Expression::Array(_)
+                | Expression::LegacyArray(_)
+                | Expression::List(_)
+                | Expression::Closure(_)
+                | Expression::ArrowFunction(_)
+        );
+}
+
+impl Implicit {
+    const fn admits(self, expression: &Expression<'_>) -> bool {
+        return match self {
+            Self::Converted(Conversion::Json)
+            | Self::Serialized
+            | Self::Exported
+            | Self::Dumped => may_hold_object(expression),
+            Self::Converted(Conversion::Text)
+            | Self::Offset(_)
+            | Self::Iterated(_)
+            | Self::Counted
+            | Self::Cloned => may_be_object(expression),
+        };
+    }
+
+    const fn keywords(self) -> &'static [&'static str] {
+        return match self {
+            Self::Offset(_) => &["[", "list"],
+            Self::Iterated(_) => &["foreach", "yield", "...", ITERATOR_TO_ARRAY],
+            Self::Cloned => &["clone"],
+            Self::Converted(_)
+            | Self::Counted
+            | Self::Serialized
+            | Self::Exported
+            | Self::Dumped => &[],
+        };
+    }
+
+    pub(crate) fn words(self) -> Vec<&'static str> {
+        let kind = std::mem::discriminant(&self);
+        return FIRST_ARGUMENT
+            .iter()
+            .map(|(function, _, call)| return (*function, *call))
+            .chain(EVERY_ARGUMENT.iter().copied())
+            .filter(|(_, call)| return std::mem::discriminant(call) == kind)
+            .map(|(function, _)| return function)
+            .chain(self.keywords().iter().copied())
+            .collect();
+    }
+}
+
+const FIRST_ARGUMENT: [(&str, &str, Implicit); 9] = [
+    (
+        "json_encode",
+        "value",
+        Implicit::Converted(Conversion::Json),
+    ),
+    ("strval", "value", Implicit::Converted(Conversion::Text)),
+    ("count", "value", Implicit::Counted),
+    ("sizeof", "value", Implicit::Counted),
+    (
+        "iterator_count",
+        "iterator",
+        Implicit::Iterated(Iteration::Advanced),
+    ),
+    (
+        "iterator_apply",
+        "iterator",
+        Implicit::Iterated(Iteration::Advanced),
+    ),
+    ("serialize", "value", Implicit::Serialized),
+    ("var_export", "value", Implicit::Exported),
+    ("print_r", "value", Implicit::Dumped),
+];
+const EVERY_ARGUMENT: [(&str, Implicit); 2] = [
+    ("var_dump", Implicit::Dumped),
+    ("debug_zval_dump", Implicit::Dumped),
+];
+const ITERATOR_TO_ARRAY: &str = "iterator_to_array";
+pub(crate) const UNSERIALIZE: &str = "unserialize";
+const STRICT_TYPES: &[u8] = b"strict_types";
+
+fn argument_for<'a, 'arena>(
+    arguments: &'a ArgumentList<'arena>,
+    position: usize,
+    parameter: &str,
+) -> Option<&'a Expression<'arena>> {
+    return arguments
+        .arguments
+        .iter()
+        .enumerate()
+        .find(|(index, argument)| {
+            return Slot::of(*index, argument).binds(position, parameter, false);
+        })
+        .map(|(_, argument)| return argument_value(argument));
+}
+
+const fn is_spread(argument: &Argument<'_>) -> bool {
+    return matches!(argument, Argument::Positional(positional) if positional.ellipsis.is_some());
 }
 
 impl Collector<'_, '_> {
@@ -391,16 +691,37 @@ impl Collector<'_, '_> {
             Expression::Identifier(identifier) => ClassReference::Named(self.resolved(identifier)),
             Expression::Self_(_) => ClassReference::Own,
             Expression::Static(_) => ClassReference::Late,
-            Expression::Parent(_) => {
-                let frame = sites.frame();
-                if frame.in_trait {
-                    ClassReference::UsersParent
-                } else {
-                    ClassReference::Parent(frame.parent)
-                }
-            }
+            Expression::Parent(_) => Self::parent_reference(sites),
             other => ClassReference::Expression(other.span()),
         };
+    }
+
+    fn parent_reference(sites: &Sites) -> ClassReference {
+        let frame = sites.frame();
+        if frame.in_trait {
+            return ClassReference::UsersParent;
+        }
+        return ClassReference::Parent(frame.parent);
+    }
+
+    fn named_reference(class: &str, sites: &Sites) -> ClassReference {
+        return match ClassReference::relative(class) {
+            Some(ClassReference::Parent(_)) => Self::parent_reference(sites),
+            Some(relative) => relative,
+            None => ClassReference::Named(class.trim_start_matches('\\').to_owned()),
+        };
+    }
+
+    fn text_callable(text: String, sites: &Sites) -> Callable {
+        if let Callback::Static { class, method } = callback(&text)
+            && ClassReference::relative(class).is_some()
+        {
+            return Callable::Pair {
+                holder: Holder::Class(Self::named_reference(class, sites)),
+                method: Name::Literal(method.to_owned()),
+            };
+        }
+        return Callable::Text(text);
     }
 
     fn candidates(&self, identifier: &Identifier<'_>) -> Vec<String> {
@@ -452,9 +773,7 @@ impl Collector<'_, '_> {
             return Holder::Class(self.class_reference(access.class, sites));
         }
         if let Some(class) = string_literal(expression.unparenthesized()) {
-            return Holder::Class(ClassReference::Named(
-                class.trim_start_matches('\\').to_owned(),
-            ));
+            return Holder::Class(Self::named_reference(&class, sites));
         }
         return Holder::Value(Receiver::of(expression));
     }
@@ -467,9 +786,8 @@ impl Collector<'_, '_> {
             });
         }
         return match expression.unparenthesized() {
-            Expression::Literal(Literal::String(_)) => {
-                string_literal(expression.unparenthesized()).map(Callable::Text)
-            }
+            Expression::Literal(Literal::String(_)) => string_literal(expression.unparenthesized())
+                .map(|text| return Self::text_callable(text, sites)),
             Expression::Literal(_)
             | Expression::Array(_)
             | Expression::LegacyArray(_)
@@ -496,7 +814,280 @@ impl Collector<'_, '_> {
                 callee: callee.clone(),
                 slot: Slot::of(position, argument),
             };
+            Self::hand_to(argument_value(argument), callee, sites);
+            Self::rules(
+                argument_value(argument),
+                callee,
+                Slot::of(position, argument),
+                sites,
+            );
+            if is_spread(argument) {
+                Self::implicit(
+                    argument_value(argument),
+                    Implicit::Iterated(Iteration::Entries),
+                    sites,
+                );
+            } else {
+                Self::coerce(argument_value(argument), &position_of, sites);
+            }
             self.place(argument_value(argument), position_of, sites);
+        }
+    }
+
+    fn coerce(value: &Expression<'_>, position: &Position, sites: &mut Sites) {
+        let value = value.unparenthesized();
+        if sites.strict || !may_be_object(value) {
+            return;
+        }
+        let site = Site::Coerced {
+            position: position.clone(),
+            value: Receiver::of(value),
+        };
+        Self::push(sites, site, value.span());
+    }
+
+    fn conventional(
+        &self,
+        callee: &Callee,
+        arguments: &ArgumentList<'_>,
+        via: Option<Name>,
+        span: Span,
+        sites: &mut Sites,
+    ) {
+        let named = match callee {
+            Callee::Method {
+                member: Name::Literal(member),
+                ..
+            }
+            | Callee::Static {
+                member: Name::Literal(member),
+                ..
+            } => convention_member(member),
+            Callee::New(_) => !arguments.arguments.is_empty(),
+            Callee::Function(candidates) => self
+                .declared_function(candidates)
+                .is_some_and(|function| return convention_function(function)),
+            Callee::Method { .. } | Callee::Static { .. } => false,
+        };
+        if !named {
+            return;
+        }
+        let arguments = arguments
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(position, argument)| {
+                return (
+                    Slot::of(position, argument),
+                    Receiver::of(argument_value(argument)),
+                );
+            })
+            .collect();
+        let site = Site::Conventional {
+            callee: callee.clone(),
+            arguments,
+            via,
+        };
+        Self::push(sites, site, span);
+    }
+
+    fn chain_calls<'a, 'arena>(
+        object: &'a Expression<'arena>,
+    ) -> impl Iterator<
+        Item = (
+            Span,
+            &'a ClassLikeMemberSelector<'arena>,
+            &'a ArgumentList<'arena>,
+        ),
+    > {
+        let mut current = Some(object.unparenthesized());
+        return std::iter::from_fn(move || {
+            let (next, method, arguments) = match current? {
+                Expression::Call(mago_syntax::cst::Call::Method(call)) => {
+                    (call.object, &call.method, &call.argument_list)
+                }
+                Expression::Call(mago_syntax::cst::Call::NullSafeMethod(call)) => {
+                    (call.object, &call.method, &call.argument_list)
+                }
+                _ => return None,
+            };
+            let span = current?.span();
+            current = Some(next.unparenthesized());
+            return Some((span, method, arguments));
+        });
+    }
+
+    fn via_of(arguments: &ArgumentList<'_>) -> Option<Name> {
+        return argument_for(arguments, 0, "method").map(method_name);
+    }
+
+    fn is_via(method: &ClassLikeMemberSelector<'_>) -> bool {
+        return matches!(name(method), Some(Name::Literal(member)) if member.eq_ignore_ascii_case(VIA));
+    }
+
+    fn piped_via(
+        callee: &Callee,
+        object: &Expression<'_>,
+        span: Span,
+        sites: &Sites,
+    ) -> Option<Name> {
+        let Callee::Method {
+            member: Name::Literal(member),
+            ..
+        } = callee
+        else {
+            return None;
+        };
+        if !pipes(member) {
+            return None;
+        }
+        if let Some(via) = sites.vias.get(&(span.start.offset, span.end.offset)) {
+            return Some(via.clone());
+        }
+        return Self::chain_calls(object)
+            .find(|(_, method, _)| return Self::is_via(method))
+            .and_then(|(_, _, arguments)| return Self::via_of(arguments));
+    }
+
+    fn mark_via(
+        method: &ClassLikeMemberSelector<'_>,
+        object: &Expression<'_>,
+        arguments: &ArgumentList<'_>,
+        sites: &mut Sites,
+    ) {
+        if !Self::is_via(method) {
+            return;
+        }
+        let Some(via) = Self::via_of(arguments) else {
+            return;
+        };
+        for (span, _, _) in Self::chain_calls(object) {
+            sites
+                .vias
+                .insert((span.start.offset, span.end.offset), via.clone());
+        }
+    }
+
+    fn hand_to(value: &Expression<'_>, callee: &Callee, sites: &mut Sites) {
+        if let function @ (Expression::Closure(_) | Expression::ArrowFunction(_)) =
+            value.unparenthesized()
+        {
+            sites
+                .recipients
+                .insert(function.span().start.offset, callee.clone());
+        }
+    }
+
+    fn invoked(sites: &Sites) -> Option<Invoked> {
+        return sites.bodies.last().map(|body| {
+            return Invoked {
+                enclosing: body.enclosing.clone(),
+                recipient: body.recipient.clone(),
+            };
+        });
+    }
+
+    fn rules(value: &Expression<'_>, callee: &Callee, slot: Slot, sites: &mut Sites) {
+        let validates = |name: &str| {
+            return VALIDATING
+                .iter()
+                .any(|wanted| return wanted.eq_ignore_ascii_case(name));
+        };
+        let named = match callee {
+            Callee::Function(candidates) => candidates.iter().any(|candidate| {
+                return validates(candidate.rsplit('\\').next().unwrap_or(candidate));
+            }),
+            Callee::Method {
+                member: Name::Literal(member),
+                ..
+            }
+            | Callee::Static {
+                member: Name::Literal(member),
+                ..
+            } => validates(member),
+            Callee::Method { .. } | Callee::Static { .. } | Callee::New(_) => false,
+        };
+        if !named
+            || !matches!(
+                value.unparenthesized(),
+                Expression::Array(_) | Expression::LegacyArray(_)
+            )
+        {
+            return;
+        }
+        let validating = Validating::Call {
+            callee: callee.clone(),
+            slot,
+        };
+        Self::push_rules(value, validating, sites);
+    }
+
+    fn push_rules(value: &Expression<'_>, validating: Validating, sites: &mut Sites) {
+        let mut names = Vec::new();
+        array_rule_names(value, &mut names);
+        if names.is_empty() {
+            return;
+        }
+        names.sort();
+        names.dedup();
+        Self::push(sites, Site::Rules { names, validating }, value.span());
+    }
+
+    fn hand(sites: &mut Sites, moment: Moment, value: &Expression<'_>, by: By) {
+        let site = Site::Handed {
+            moment,
+            handed: Handed::Value(Receiver::of(value)),
+            by,
+        };
+        Self::push(sites, site, value.span());
+    }
+
+    fn parameters(&self, parameters: &FunctionLikeParameterList<'_>, sites: &mut Sites) {
+        let Some(invoked) = Self::invoked(sites) else {
+            return;
+        };
+        for parameter in &parameters.parameters {
+            let mut declared = Vec::new();
+            if let Some(hint) = &parameter.hint {
+                crate::syntax::hint_classes(self.names, hint, None, &mut declared);
+            }
+            if declared.is_empty() {
+                continue;
+            }
+            let site = Site::Handed {
+                moment: Moment::Resolved,
+                handed: Handed::Declared(declared),
+                by: By::Invocation(invoked.clone()),
+            };
+            Self::push(sites, site, parameter.span());
+        }
+    }
+
+    fn handed_arguments(
+        &self,
+        candidates: &[String],
+        arguments: &ArgumentList<'_>,
+        sites: &mut Sites,
+    ) {
+        for handing in &HANDINGS {
+            if !self.function_named(candidates, handing.function) {
+                continue;
+            }
+            let handed = arguments
+                .arguments
+                .iter()
+                .enumerate()
+                .find(|(position, argument)| {
+                    return Slot::of(*position, argument).binds(
+                        handing.position,
+                        handing.parameter,
+                        false,
+                    );
+                })
+                .map(|(_, argument)| return argument_value(argument));
+            if let Some(value) = handed {
+                Self::hand(sites, handing.moment, value, By::Code);
+            }
         }
     }
 
@@ -547,6 +1138,152 @@ impl Collector<'_, '_> {
         Self::push(sites, site, span);
     }
 
+    fn within(sites: &Sites) -> Option<String> {
+        return match sites.bodies.last().map(|body| return &body.enclosing) {
+            Some(Enclosing::Method { name, .. }) => Some(name.clone()),
+            Some(Enclosing::Function(_) | Enclosing::Closure(_)) | None => None,
+        };
+    }
+
+    fn origin(&self, object: &Expression<'_>, sites: &Sites) -> Option<Origin> {
+        return match object.unparenthesized() {
+            Expression::Call(mago_syntax::cst::Call::Function(call)) => {
+                match call.argument_list.arguments.first() {
+                    Some(Argument::Positional(positional)) if positional.ellipsis.is_none() => {
+                        Some(Origin::Argument(positional.value.span()))
+                    }
+                    Some(Argument::Positional(_) | Argument::Named(_)) | None => None,
+                }
+            }
+            Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) => {
+                Some(Origin::Class(self.class_reference(call.class, sites)))
+            }
+            _ => None,
+        };
+    }
+
+    fn passed(
+        &self,
+        callee: &Callee,
+        arguments: &ArgumentList<'_>,
+        object: Option<&Expression<'_>>,
+        span: Span,
+        sites: &mut Sites,
+    ) {
+        let name = match callee {
+            Callee::Method {
+                member: Name::Literal(member),
+                ..
+            }
+            | Callee::Static {
+                member: Name::Literal(member),
+                ..
+            }
+            | Callee::New(ClassReference::Named(member)) => member,
+            Callee::Method { .. }
+            | Callee::Static { .. }
+            | Callee::New(_)
+            | Callee::Function(_) => {
+                return;
+            }
+        };
+        if !passes(name) {
+            return;
+        }
+        let listed = arguments.arguments.len();
+        let arguments: Vec<Span> = arguments
+            .arguments
+            .iter()
+            .map_while(|argument| {
+                return match argument {
+                    Argument::Positional(positional) if positional.ellipsis.is_none() => {
+                        Some(positional.value.span())
+                    }
+                    Argument::Positional(_) | Argument::Named(_) => None,
+                };
+            })
+            .collect();
+        let arity = if arguments.len() == listed {
+            Arity::Exact
+        } else {
+            Arity::AtLeast
+        };
+        let site = Site::Passed(Passage {
+            callee: callee.clone(),
+            arguments,
+            arity,
+            within: Self::within(sites),
+            origin: object.and_then(|object| return self.origin(object, sites)),
+        });
+        Self::push(sites, site, span);
+    }
+
+    fn returned(value: &Expression<'_>, sites: &mut Sites) {
+        let Some(Body {
+            enclosing: Enclosing::Method { name, .. },
+            calling: Calling::Class,
+            ..
+        }) = sites.bodies.last()
+        else {
+            return;
+        };
+        if !returns(name) {
+            return;
+        }
+        let name = name.clone();
+        let site = Site::Passed(Passage {
+            callee: Callee::Static {
+                class: ClassReference::Own,
+                member: Name::Literal(name.clone()),
+                calling: Calling::Class,
+            },
+            arguments: vec![value.span()],
+            arity: Arity::Exact,
+            within: Some(name),
+            origin: None,
+        });
+        Self::push(sites, site, value.span());
+    }
+
+    fn named_by_arguments(
+        callee: &Callee,
+        arguments: &ArgumentList<'_>,
+        span: Span,
+        sites: &mut Sites,
+    ) {
+        let reads = match callee {
+            Callee::Method {
+                member: Name::Literal(member),
+                ..
+            }
+            | Callee::Static {
+                member: Name::Literal(member),
+                ..
+            } => reads_arguments(member),
+            Callee::New(_) => true,
+            Callee::Function(_) | Callee::Method { .. } | Callee::Static { .. } => false,
+        };
+        if !reads {
+            return;
+        }
+        let arguments = arguments
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(position, argument)| {
+                return (
+                    Slot::of(position, argument),
+                    argument_value(argument).span(),
+                );
+            })
+            .collect();
+        let site = Site::Arguments {
+            callee: callee.clone(),
+            arguments,
+        };
+        Self::push(sites, site, span);
+    }
+
     fn method_callee(
         object: &Expression<'_>,
         method: &ClassLikeMemberSelector<'_>,
@@ -570,27 +1307,92 @@ impl Collector<'_, '_> {
         });
     }
 
-    fn convert(expression: &Expression<'_>, conversion: Conversion, sites: &mut Sites) {
+    fn implicit(expression: &Expression<'_>, call: Implicit, sites: &mut Sites) {
         let value = expression.unparenthesized();
-        if !converts(value) {
+        if !call.admits(value) {
             return;
         }
-        let site = Site::Converted {
-            value: Receiver::of(value),
-            conversion,
+        let site = match call {
+            Implicit::Converted(conversion) => Site::Converted {
+                value: Receiver::of(value),
+                conversion,
+            },
+            other => Site::Implicit {
+                value: Receiver::of(value),
+                call: other,
+            },
         };
         Self::push(sites, site, value.span());
     }
 
-    fn function_named(&self, candidates: &[String], wanted: &str) -> bool {
+    fn convert(expression: &Expression<'_>, conversion: Conversion, sites: &mut Sites) {
+        Self::implicit(expression, Implicit::Converted(conversion), sites);
+    }
+
+    fn declared_function<'c>(&self, candidates: &'c [String]) -> Option<&'c String> {
         return candidates
             .iter()
-            .find(|candidate| return self.codebase.get_function(candidate.as_bytes()).is_some())
+            .find(|candidate| return self.codebase.get_function(candidate.as_bytes()).is_some());
+    }
+
+    fn function_named(&self, candidates: &[String], wanted: &str) -> bool {
+        return self
+            .declared_function(candidates)
             .is_some_and(|found| return found.eq_ignore_ascii_case(wanted));
     }
 
-    fn open(sites: &mut Sites, enclosing: Enclosing, calling: Calling) {
-        sites.bodies.push(Body { enclosing, calling });
+    fn implicit_call(
+        &self,
+        candidates: &[String],
+        arguments: &ArgumentList<'_>,
+        span: Span,
+        sites: &mut Sites,
+    ) {
+        let Some(function) = self.declared_function(candidates) else {
+            return;
+        };
+        let named = |name: &str| return function.eq_ignore_ascii_case(name);
+        if let Some((_, call)) = EVERY_ARGUMENT.iter().find(|(name, _)| return named(name)) {
+            for argument in &arguments.arguments {
+                Self::implicit(argument_value(argument), *call, sites);
+            }
+            return;
+        }
+        if named(UNSERIALIZE) {
+            let options = argument_for(arguments, 1, "options").map(Receiver::of);
+            Self::push(sites, Site::Unserialized { options }, span);
+            return;
+        }
+        if named(ITERATOR_TO_ARRAY) {
+            let iteration = match argument_for(arguments, 1, "preserve_keys")
+                .map(Expression::unparenthesized)
+            {
+                Some(Expression::Literal(Literal::False(_))) => Iteration::Values,
+                _ => Iteration::Entries,
+            };
+            if let Some(value) = argument_for(arguments, 0, "iterator") {
+                Self::implicit(value, Implicit::Iterated(iteration), sites);
+            }
+            return;
+        }
+        let Some((_, parameter, call)) = FIRST_ARGUMENT
+            .iter()
+            .find(|(name, _, _)| return named(name))
+        else {
+            return;
+        };
+        if let Some(value) = argument_for(arguments, 0, parameter) {
+            Self::implicit(value, *call, sites);
+        }
+    }
+
+    fn open(sites: &mut Sites, enclosing: Enclosing, calling: Calling, span: Span) {
+        let recipient = sites.recipients.remove(&span.start.offset);
+        sites.bodies.push(Body {
+            enclosing,
+            calling,
+            recipient,
+        });
     }
 
     fn closure_name(&self, span: Span) -> Word {
@@ -670,7 +1472,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             class,
             name: text(method.name.value),
         };
-        Self::open(sites, enclosing, calling);
+        Self::open(sites, enclosing, calling, method.span());
+        if let MethodBody::Concrete(_) = method.body {
+            self.parameters(&method.parameter_list, sites);
+        }
     }
 
     fn walk_out_method(&self, _: &'ast Method<'arena>, sites: &mut Sites) {
@@ -683,7 +1488,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
                 .resolve(&function.name)
                 .unwrap_or(function.name.value),
         );
-        Self::open(sites, Enclosing::Function(resolved), Calling::Class);
+        Self::open(
+            sites,
+            Enclosing::Function(resolved),
+            Calling::Class,
+            function.span(),
+        );
+        self.parameters(&function.parameter_list, sites);
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, sites: &mut Sites) {
@@ -700,7 +1511,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             sites,
             Enclosing::Closure(self.closure_name(closure.span())),
             calling,
+            closure.span(),
         );
+        self.parameters(&closure.parameter_list, sites);
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, sites: &mut Sites) {
@@ -714,12 +1527,19 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             sites.calling()
         };
         let enclosing = Enclosing::Closure(self.closure_name(arrow.span()));
-        self.place(
-            arrow.expression,
-            Position::Returned(enclosing.clone()),
-            sites,
-        );
-        Self::open(sites, enclosing, calling);
+        let returned = Position::Returned(enclosing.clone());
+        Self::coerce(arrow.expression, &returned, sites);
+        self.place(arrow.expression, returned, sites);
+        Self::open(sites, enclosing, calling, arrow.span());
+        self.parameters(&arrow.parameter_list, sites);
+        if let Some(invoked) = Self::invoked(sites) {
+            Self::hand(
+                sites,
+                Moment::Responded,
+                arrow.expression,
+                By::Invocation(invoked),
+            );
+        }
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, sites: &mut Sites) {
@@ -731,7 +1551,29 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             return;
         };
         let position = Position::Returned(body.enclosing.clone());
+        Self::returned(value, sites);
+        Self::coerce(value, &position, sites);
         self.place(value, position, sites);
+        if let Some(invoked) = Self::invoked(sites) {
+            if let Enclosing::Method { name, .. } = &invoked.enclosing
+                && name.eq_ignore_ascii_case(RULES)
+                && matches!(
+                    value.unparenthesized(),
+                    Expression::Array(_) | Expression::LegacyArray(_)
+                )
+            {
+                Self::push_rules(
+                    value,
+                    Validating::Returned(invoked.enclosing.clone()),
+                    sites,
+                );
+            }
+            Self::hand(sites, Moment::Responded, value, By::Invocation(invoked));
+        }
+    }
+
+    fn walk_in_throw(&self, thrown: &'ast Throw<'arena>, sites: &mut Sites) {
+        Self::hand(sites, Moment::Thrown, thrown.exception, By::Code);
     }
 
     fn walk_in_property_concrete_item(
@@ -772,7 +1614,16 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         if let (AssignmentOperator::Assign(_), Some((owner, Name::Literal(member)))) =
             (&assignment.operator, owner)
         {
-            self.place(assignment.rhs, Position::Assigned { owner, member }, sites);
+            let position = Position::Assigned { owner, member };
+            Self::coerce(assignment.rhs, &position, sites);
+            self.place(assignment.rhs, position, sites);
+        }
+        if let (
+            AssignmentOperator::Assign(_),
+            Expression::Array(_) | Expression::LegacyArray(_) | Expression::List(_),
+        ) = (&assignment.operator, assignment.lhs.unparenthesized())
+        {
+            Self::implicit(assignment.rhs, Implicit::Offset(Usage::Read), sites);
         }
     }
 
@@ -854,6 +1705,69 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         }
     }
 
+    fn walk_in_declare_item(&self, item: &'ast DeclareItem<'arena>, sites: &mut Sites) {
+        if item.name.value.eq_ignore_ascii_case(STRICT_TYPES)
+            && let Expression::Literal(Literal::Integer(integer)) = item.value.unparenthesized()
+        {
+            sites.strict = integer.value == Some(1);
+        }
+    }
+
+    fn walk_in_function_like_parameter(
+        &self,
+        parameter: &'ast FunctionLikeParameter<'arena>,
+        sites: &mut Sites,
+    ) {
+        let (Some(default), Some(body)) = (&parameter.default_value, sites.bodies.last()) else {
+            return;
+        };
+        let position = Position::Defaulted {
+            enclosing: body.enclosing.clone(),
+            parameter: text(parameter.variable.name)
+                .trim_start_matches('$')
+                .to_owned(),
+        };
+        self.place(default.value, position, sites);
+    }
+
+    fn walk_in_array_access(&self, access: &'ast ArrayAccess<'arena>, sites: &mut Sites) {
+        let usage = sites.usage(access.span());
+        Self::implicit(access.array, Implicit::Offset(usage), sites);
+    }
+
+    fn walk_in_array_append(&self, append: &'ast ArrayAppend<'arena>, sites: &mut Sites) {
+        let usage = sites.usage(append.span());
+        Self::implicit(append.array, Implicit::Offset(usage), sites);
+    }
+
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, sites: &mut Sites) {
+        let iteration = match foreach.target {
+            ForeachTarget::Value(_) => Iteration::Values,
+            ForeachTarget::KeyValue(_) => Iteration::Entries,
+        };
+        Self::implicit(foreach.expression, Implicit::Iterated(iteration), sites);
+    }
+
+    fn walk_in_yield_from(&self, yielded: &'ast YieldFrom<'arena>, sites: &mut Sites) {
+        Self::implicit(
+            yielded.iterator,
+            Implicit::Iterated(Iteration::Entries),
+            sites,
+        );
+    }
+
+    fn walk_in_variadic_array_element(
+        &self,
+        element: &'ast VariadicArrayElement<'arena>,
+        sites: &mut Sites,
+    ) {
+        Self::implicit(element.value, Implicit::Iterated(Iteration::Entries), sites);
+    }
+
+    fn walk_in_clone(&self, cloned: &'ast Cloning<'arena>, sites: &mut Sites) {
+        Self::implicit(cloned.object, Implicit::Cloned, sites);
+    }
+
     fn walk_in_pipe(&self, pipe: &'ast Pipe<'arena>, sites: &mut Sites) {
         self.place(pipe.callable, Position::Invoked, sites);
     }
@@ -870,12 +1784,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         };
         let candidates = self.candidates(identifier);
         let first = call.argument_list.arguments.first().map(argument_value);
-        if self.function_named(&candidates, JSON_ENCODE)
-            && let Some(value) = first
-        {
-            Self::convert(value, Conversion::Json, sites);
-        }
+        self.implicit_call(&candidates, &call.argument_list, call.span(), sites);
+        self.handed_arguments(&candidates, &call.argument_list, sites);
         let callee = Callee::Function(candidates);
+        self.conventional(&callee, &call.argument_list, None, call.span(), sites);
         self.arguments(&callee, &call.argument_list, sites);
         self.call(callee, first, call.span(), sites);
     }
@@ -906,8 +1818,24 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     }
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, sites: &mut Sites) {
+        if call.argument_list.arguments.is_empty()
+            && matches!(name(&call.method), Some(Name::Literal(member)) if member.eq_ignore_ascii_case(COLLECTS_RESOURCES))
+        {
+            Self::hand(sites, Moment::Collected, call.object, By::Code);
+        }
+        Self::mark_via(&call.method, call.object, &call.argument_list, sites);
         if let Some(callee) = Self::method_callee(call.object, &call.method) {
+            let via = Self::piped_via(&callee, call.object, call.span(), sites);
+            self.conventional(&callee, &call.argument_list, via, call.span(), sites);
             self.arguments(&callee, &call.argument_list, sites);
+            self.passed(
+                &callee,
+                &call.argument_list,
+                Some(call.object),
+                call.span(),
+                sites,
+            );
+            Self::named_by_arguments(&callee, &call.argument_list, call.span(), sites);
             let first = call.argument_list.arguments.first().map(argument_value);
             self.call(callee, first, call.span(), sites);
         }
@@ -918,8 +1846,19 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         call: &'ast NullSafeMethodCall<'arena>,
         sites: &mut Sites,
     ) {
+        Self::mark_via(&call.method, call.object, &call.argument_list, sites);
         if let Some(callee) = Self::method_callee(call.object, &call.method) {
+            let via = Self::piped_via(&callee, call.object, call.span(), sites);
+            self.conventional(&callee, &call.argument_list, via, call.span(), sites);
             self.arguments(&callee, &call.argument_list, sites);
+            self.passed(
+                &callee,
+                &call.argument_list,
+                Some(call.object),
+                call.span(),
+                sites,
+            );
+            Self::named_by_arguments(&callee, &call.argument_list, call.span(), sites);
             let first = call.argument_list.arguments.first().map(argument_value);
             self.call(callee, first, call.span(), sites);
         }
@@ -939,7 +1878,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
 
     fn walk_in_static_method_call(&self, call: &'ast StaticMethodCall<'arena>, sites: &mut Sites) {
         if let Some(callee) = self.static_callee(call.class, &call.method, sites) {
+            self.conventional(&callee, &call.argument_list, None, call.span(), sites);
             self.arguments(&callee, &call.argument_list, sites);
+            self.passed(&callee, &call.argument_list, None, call.span(), sites);
+            Self::named_by_arguments(&callee, &call.argument_list, call.span(), sites);
             let first = call.argument_list.arguments.first().map(argument_value);
             self.call(callee, first, call.span(), sites);
         }
@@ -960,7 +1902,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     fn walk_in_instantiation(&self, new: &'ast Instantiation<'arena>, sites: &mut Sites) {
         let callee = Callee::New(self.class_reference(new.class, sites));
         if let Some(arguments) = &new.argument_list {
+            self.conventional(&callee, arguments, None, new.span(), sites);
+            self.passed(&callee, arguments, None, new.span(), sites);
             self.arguments(&callee, arguments, sites);
+            Self::named_by_arguments(&callee, arguments, new.span(), sites);
         }
         self.call(callee, None, new.span(), sites);
     }
@@ -1018,16 +1963,264 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     }
 }
 
-struct Dynamic;
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Dynamism {
+    #[default]
+    Absent,
+    Receivers(BTreeSet<String>),
+    Open,
+}
 
-impl<'ast, 'arena> Walker<'ast, 'arena, bool> for Dynamic {
-    fn walk_in_expression(&self, expression: &'ast Expression<'arena>, found: &mut bool) {
-        *found = *found || names_dynamically(expression);
+impl Dynamism {
+    fn add(&mut self, receiver: Option<String>) {
+        let Some(class) = receiver else {
+            *self = Self::Open;
+            return;
+        };
+        match self {
+            Self::Absent => *self = Self::Receivers(BTreeSet::from([class])),
+            Self::Receivers(classes) => {
+                classes.insert(class);
+            }
+            Self::Open => {}
+        }
     }
 }
 
-pub(crate) fn names_members_dynamically(program: &Program<'_>) -> bool {
-    let mut found = false;
-    Dynamic.walk_program(program, &mut found);
-    return found;
+#[derive(Clone, Default)]
+struct Lineage {
+    class: Option<String>,
+    parent: Option<String>,
+}
+
+#[derive(Default)]
+struct Dynamics {
+    lineages: Vec<Lineage>,
+    placed: BTreeSet<(u32, u32)>,
+    destructured: BTreeSet<(u32, u32)>,
+    dynamism: Dynamism,
+}
+
+const fn bounds(span: Span) -> (u32, u32) {
+    return (span.start.offset, span.end.offset);
+}
+
+impl Dynamics {
+    fn lineage(&self) -> Lineage {
+        return self.lineages.last().cloned().unwrap_or_default();
+    }
+
+    fn place(&mut self, expression: &Expression<'_>) {
+        self.placed
+            .insert(bounds(expression.unparenthesized().span()));
+    }
+
+    fn destructure(&mut self, target: &Expression<'_>) {
+        let elements = match target.unparenthesized() {
+            Expression::Array(array) => array.elements.as_slice(),
+            Expression::LegacyArray(array) => array.elements.as_slice(),
+            Expression::List(list) => list.elements.as_slice(),
+            _ => return,
+        };
+        self.destructured
+            .insert(bounds(target.unparenthesized().span()));
+        for element in elements {
+            match element {
+                mago_syntax::cst::ArrayElement::KeyValue(pair) => self.destructure(pair.value),
+                mago_syntax::cst::ArrayElement::Value(value) => self.destructure(value.value),
+                mago_syntax::cst::ArrayElement::Variadic(_)
+                | mago_syntax::cst::ArrayElement::Missing(_) => {}
+            }
+        }
+    }
+}
+
+struct DynamicCollector<'n, 'arena> {
+    names: &'n ResolvedNames<'arena>,
+}
+
+impl DynamicCollector<'_, '_> {
+    fn enter(
+        &self,
+        name: &LocalIdentifier<'_>,
+        extends: Option<&Extends<'_>>,
+        dynamics: &mut Dynamics,
+    ) {
+        let class = text(self.names.resolve(name).unwrap_or(name.value));
+        let parent = extends
+            .and_then(|extends| return extends.types.first())
+            .map(|parent| return text(self.names.get(parent)));
+        dynamics.lineages.push(Lineage {
+            class: Some(class),
+            parent,
+        });
+    }
+
+    fn class_named(&self, class: &Expression<'_>, lineage: &Lineage) -> Option<String> {
+        return match class.unparenthesized() {
+            Expression::Identifier(identifier) => Some(text(self.names.get(identifier))),
+            Expression::Self_(_) | Expression::Static(_) => lineage.class.clone(),
+            Expression::Parent(_) => lineage.parent.clone(),
+            _ => None,
+        };
+    }
+
+    fn object_class(object: &Expression<'_>, lineage: &Lineage) -> Option<String> {
+        if is_this(object.unparenthesized()) {
+            return lineage.class.clone();
+        }
+        return None;
+    }
+
+    fn holder_class(&self, holder: &Expression<'_>, lineage: &Lineage) -> Option<String> {
+        let holder = holder.unparenthesized();
+        if let Expression::Access(Access::ClassConstant(access)) = holder
+            && let ClassLikeConstantSelector::Identifier(constant) = &access.constant
+            && constant.value.eq_ignore_ascii_case(CLASS_CONSTANT)
+        {
+            return self.class_named(access.class, lineage);
+        }
+        if let Some(class) = string_literal(holder) {
+            return match ClassReference::relative(&class) {
+                Some(ClassReference::Parent(_)) => lineage.parent.clone(),
+                Some(_) => lineage.class.clone(),
+                None => Some(class.trim_start_matches('\\').to_owned()),
+            };
+        }
+        return Self::object_class(holder, lineage);
+    }
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Dynamics> for DynamicCollector<'_, 'arena> {
+    fn walk_in_class(&self, class: &'ast Class<'arena>, dynamics: &mut Dynamics) {
+        self.enter(&class.name, class.extends.as_ref(), dynamics);
+    }
+
+    fn walk_out_class(&self, _: &'ast Class<'arena>, dynamics: &mut Dynamics) {
+        dynamics.lineages.pop();
+    }
+
+    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, dynamics: &mut Dynamics) {
+        self.enter(&enumeration.name, None, dynamics);
+    }
+
+    fn walk_out_enum(&self, _: &'ast Enum<'arena>, dynamics: &mut Dynamics) {
+        dynamics.lineages.pop();
+    }
+
+    fn walk_in_trait(&self, _: &'ast Trait<'arena>, dynamics: &mut Dynamics) {
+        dynamics.lineages.push(Lineage::default());
+    }
+
+    fn walk_out_trait(&self, _: &'ast Trait<'arena>, dynamics: &mut Dynamics) {
+        dynamics.lineages.pop();
+    }
+
+    fn walk_in_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, dynamics: &mut Dynamics) {
+        dynamics.lineages.push(Lineage::default());
+    }
+
+    fn walk_out_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, dynamics: &mut Dynamics) {
+        dynamics.lineages.pop();
+    }
+
+    fn walk_in_positional_argument(
+        &self,
+        argument: &'ast PositionalArgument<'arena>,
+        dynamics: &mut Dynamics,
+    ) {
+        dynamics.place(argument.value);
+    }
+
+    fn walk_in_named_argument(
+        &self,
+        argument: &'ast NamedArgument<'arena>,
+        dynamics: &mut Dynamics,
+    ) {
+        dynamics.place(argument.value);
+    }
+
+    fn walk_in_return(&self, statement: &'ast Return<'arena>, dynamics: &mut Dynamics) {
+        if let Some(value) = statement.value {
+            dynamics.place(value);
+        }
+    }
+
+    fn walk_in_arrow_function(&self, arrow: &'ast ArrowFunction<'arena>, dynamics: &mut Dynamics) {
+        dynamics.place(arrow.expression);
+    }
+
+    fn walk_in_pipe(&self, pipe: &'ast Pipe<'arena>, dynamics: &mut Dynamics) {
+        dynamics.place(pipe.callable);
+    }
+
+    fn walk_in_property_concrete_item(
+        &self,
+        item: &'ast PropertyConcreteItem<'arena>,
+        dynamics: &mut Dynamics,
+    ) {
+        dynamics.place(item.value);
+    }
+
+    fn walk_in_function_like_parameter(
+        &self,
+        parameter: &'ast FunctionLikeParameter<'arena>,
+        dynamics: &mut Dynamics,
+    ) {
+        if let Some(default) = &parameter.default_value {
+            dynamics.place(default.value);
+        }
+    }
+
+    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, dynamics: &mut Dynamics) {
+        if !matches!(assignment.operator, AssignmentOperator::Assign(_)) {
+            return;
+        }
+        match assignment.lhs.unparenthesized() {
+            Expression::Access(Access::Property(_) | Access::StaticProperty(_)) => {
+                dynamics.place(assignment.rhs);
+            }
+            target => dynamics.destructure(target),
+        }
+    }
+
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, dynamics: &mut Dynamics) {
+        match &foreach.target {
+            ForeachTarget::Value(target) => dynamics.destructure(target.value),
+            ForeachTarget::KeyValue(target) => {
+                dynamics.destructure(target.key);
+                dynamics.destructure(target.value);
+            }
+        }
+    }
+
+    fn walk_in_expression(&self, expression: &'ast Expression<'arena>, dynamics: &mut Dynamics) {
+        let Some(naming) = naming(expression) else {
+            return;
+        };
+        let lineage = dynamics.lineage();
+        let receiver = match naming {
+            Naming::Object(object) => Self::object_class(object, &lineage),
+            Naming::Class(class) => self.class_named(class, &lineage),
+            Naming::Pair(holder) => {
+                let span = bounds(expression.span());
+                if dynamics.destructured.contains(&span) {
+                    return;
+                }
+                if dynamics.placed.contains(&span) {
+                    self.holder_class(holder, &lineage)
+                } else {
+                    None
+                }
+            }
+            Naming::Unbounded => None,
+        };
+        dynamics.dynamism.add(receiver);
+    }
+}
+
+pub(crate) fn dynamism(program: &Program<'_>, names: &ResolvedNames<'_>) -> Dynamism {
+    let mut dynamics = Dynamics::default();
+    DynamicCollector { names }.walk_program(program, &mut dynamics);
+    return dynamics.dynamism;
 }
