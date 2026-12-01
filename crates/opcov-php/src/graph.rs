@@ -10,7 +10,7 @@ use crate::index::{Index, IndexStats};
 use crate::members::{Member, innermost_callable};
 use crate::routes::RouteTable;
 use crate::target::{Kind, Request, Resolution, Target};
-use crate::tree::{FileChange, Hunks, attributed, split_via};
+use crate::tree::{FileChange, Hunks, UnresolvedUse, attributed, split_via};
 use crate::unaffected::MemberChange;
 
 mod entries;
@@ -166,6 +166,7 @@ struct Side {
     touched: BTreeSet<NodeId>,
     edges: BTreeMap<EdgeKey, Calls>,
     untyped: BTreeSet<Untyped>,
+    unresolved_uses: BTreeSet<UnresolvedUse>,
     chains: Chains<NodeId>,
     labels: BTreeMap<(NodeId, String), EdgeKey>,
     resolved: BTreeMap<NodeId, Chained>,
@@ -182,6 +183,7 @@ impl Default for Side {
             touched: BTreeSet::new(),
             edges: BTreeMap::new(),
             untyped: BTreeSet::new(),
+            unresolved_uses: BTreeSet::new(),
             chains: Chains::new(BTreeSet::new()),
             labels: BTreeMap::new(),
             resolved: BTreeMap::new(),
@@ -274,6 +276,16 @@ impl Side {
             },
         );
         let owner = enclosing.map(|member| return attributed(member, via));
+        if let Some(reason) = found.resolution.unknown() {
+            self.unresolved_uses.insert(UnresolvedUse {
+                path: found.path,
+                line: found.line,
+                member: owner.map(|member| return member.target.to_string()),
+                target: found.target,
+                reason,
+            });
+            return Ok(());
+        }
         let from = owner.as_ref().map_or_else(
             || return NodeId::Script(found.path.clone()),
             |member| return NodeId::Member(member.target.clone()),
@@ -284,7 +296,11 @@ impl Side {
             to: to.clone(),
             via: via.map(str::to_owned),
         };
-        for context in found.contexts {
+        for context in found
+            .contexts
+            .into_iter()
+            .filter(|context| return context.resolution.unknown().is_none())
+        {
             self.chains.link(
                 from.clone(),
                 to.clone(),
@@ -350,6 +366,21 @@ impl Side {
                     .is_some_and(|reached| return reached.uses.contains(label));
             })
             .map(|(_, key)| return key.clone())
+            .collect();
+    }
+
+    fn unresolved_of(&self, frontier: &Frontier, ids: &BTreeSet<NodeId>) -> Vec<UnresolvedUse> {
+        return self
+            .unresolved_uses
+            .iter()
+            .filter(|unresolved| {
+                let (used, _) = split_via(&unresolved.target);
+                return frontier
+                    .searched
+                    .get(used)
+                    .is_some_and(|id| return ids.contains(id));
+            })
+            .cloned()
             .collect();
     }
 
@@ -422,6 +453,7 @@ pub struct Graph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     untyped: Sides<Vec<Untyped>>,
+    unresolved_uses: Sides<Vec<UnresolvedUse>>,
     unresolved: Sides<Vec<Untyped>>,
     index: Sides<IndexStats>,
 }
@@ -730,6 +762,18 @@ impl Graph {
         within: &[String],
         depth: u32,
     ) -> Result<Self, GraphError> {
+        return crate::parallel::analysed(|| {
+            return Self::walked(base, head, routes, within, depth);
+        });
+    }
+
+    fn walked(
+        base: Revision<'_>,
+        head: Revision<'_>,
+        routes: &RouteTable,
+        within: &[String],
+        depth: u32,
+    ) -> Result<Self, GraphError> {
         let mut frontier = Frontier::default();
         let mut sides = [Side::default(), Side::default()];
         let revisions = [base, head];
@@ -792,7 +836,12 @@ impl Graph {
         for (node, impact) in nodes.iter_mut().zip(impacts) {
             node.impact = impact;
         }
-        let risks = Risks::of(&nodes, &edges, routes.broken().to_vec());
+        let risks = Risks::of(
+            &nodes,
+            &edges,
+            merge.head.unresolved_of(&frontier, &roots),
+            routes.broken().to_vec(),
+        );
         return Ok(Self {
             version: VERSION,
             depth,
@@ -804,6 +853,14 @@ impl Graph {
                     .into_iter()
                     .collect(),
                 head: std::mem::take(&mut merge.head.untyped)
+                    .into_iter()
+                    .collect(),
+            },
+            unresolved_uses: Sides {
+                base: std::mem::take(&mut merge.base.unresolved_uses)
+                    .into_iter()
+                    .collect(),
+                head: std::mem::take(&mut merge.head.unresolved_uses)
                     .into_iter()
                     .collect(),
             },

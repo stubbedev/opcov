@@ -80,26 +80,30 @@ mod gate {
             expected(
                 CHECKS,
                 &update,
-                &[(20, "Typed"), (29, "ByName"), (30, "ByName")]
+                &[
+                    (20, "Typed"),
+                    (29, "Unresolved(Name)"),
+                    (30, "Unresolved(Receiver)")
+                ]
             ),
             "Gate::getPolicyFor guesses App\\Policies\\PostPolicy for App\\Models\\Post; a Draft, which only extends Post, has no policy of its own; an unknown ability or subject is checked by name"
         );
         let publish = method(POST_POLICY, "publishDraft");
         assert_eq!(
             in_file(uses("app/Uses", &publish), CHECKS),
-            expected(CHECKS, &publish, &[(21, "Typed"), (29, "ByName")]),
+            expected(CHECKS, &publish, &[(21, "Typed"), (29, "Unresolved(Name)")]),
             "formatAbilityToMethod camel-cases an ability with a dash, and Authorizable::can checks through the gate"
         );
         let create = method(POST_POLICY, "create");
         assert_eq!(
             in_file(uses("app/Uses", &create), CHECKS),
-            expected(CHECKS, &create, &[(29, "ByName"), (36, "Typed")]),
+            expected(CHECKS, &create, &[(29, "Unresolved(Name)"), (36, "Typed")]),
             "a class-string subject names the policy as an instance does"
         );
         let view = method(POST_POLICY, "view");
         assert_eq!(
             in_file(uses("app/Uses", &view), CHECKS),
-            expected(CHECKS, &view, &[(28, "Typed"), (29, "ByName")]),
+            expected(CHECKS, &view, &[(28, "Typed"), (29, "Unresolved(Name)")]),
             "Gate::any checks each listed ability"
         );
     }
@@ -109,7 +113,7 @@ mod gate {
         let cases = [
             (
                 "App\\Policies\\CommentRules::update",
-                vec![(22, "Typed"), (27, "Typed"), (30, "ByName")],
+                vec![(22, "Typed"), (27, "Typed"), (30, "Unresolved(Receiver)")],
             ),
             (
                 "App\\Policies\\Blog\\ArticlePolicy::view",
@@ -117,11 +121,11 @@ mod gate {
             ),
             (
                 "App\\Policies\\TagRules::update",
-                vec![(24, "Typed"), (30, "ByName")],
+                vec![(24, "Typed"), (30, "Unresolved(Receiver)")],
             ),
             (
                 "App\\Policies\\VideoRules::update",
-                vec![(25, "Typed"), (30, "ByName")],
+                vec![(25, "Typed"), (30, "Unresolved(Receiver)")],
             ),
             ("App\\Policies\\SongPolicy::export", vec![(32, "Typed")]),
         ];
@@ -137,12 +141,16 @@ mod gate {
     #[test]
     fn a_defined_ability_reaches_its_callback_unless_a_policy_takes_the_check() {
         let cases = [
-            ("export", vec![(29, "ByName"), (31, "Typed")]),
-            ("download", vec![(29, "ByName"), (33, "Typed")]),
-            ("view", vec![(29, "ByName"), (34, "Typed")]),
+            ("export", vec![(29, "Unresolved(Name)"), (31, "Typed")]),
+            ("download", vec![(29, "Unresolved(Name)"), (33, "Typed")]),
+            ("view", vec![(29, "Unresolved(Name)"), (34, "Typed")]),
             (
                 "__invoke",
-                vec![(29, "ByName"), (30, "ByName"), (35, "Typed")],
+                vec![
+                    (29, "Unresolved(Name)"),
+                    (30, "Unresolved(Receiver)"),
+                    (35, "Typed"),
+                ],
             ),
         ];
         for (name, lines) in cases {
@@ -167,8 +175,8 @@ mod gate {
                     (20, "Typed"),
                     (21, "Typed"),
                     (28, "Typed"),
-                    (29, "ByName"),
-                    (30, "ByName"),
+                    (29, "Unresolved(Name)"),
+                    (30, "Unresolved(Receiver)"),
                     (36, "Typed")
                 ]
             ),
@@ -181,7 +189,7 @@ mod gate {
                 CHECKS,
                 &report,
                 &[
-                    (29, "ByName"),
+                    (29, "Unresolved(Name)"),
                     (31, "Typed"),
                     (33, "Typed"),
                     (34, "Typed"),
@@ -214,7 +222,7 @@ mod gate {
         assert_eq!(
             in_file(found, ROUTES),
             [
-                "app/Uses/Routes.php:12 method App\\Policies\\PostPolicy::update ByName",
+                "app/Uses/Routes.php:12 method App\\Policies\\PostPolicy::update Unresolved(Receiver)",
                 "app/Uses/Routes.php:13 method App\\Policies\\PostPolicy::create Typed",
                 "app/Uses/Routes.php:14 method App\\Policies\\PostPolicy::viewAny Typed",
             ],
@@ -304,11 +312,11 @@ mod gate {
         assert_eq!(
             found,
             [
-                "app/Uses/Noise.php:13 method App\\Auth\\Audit::inspect ByName",
-                "app/Uses/Noise.php:13 method App\\Policies\\ReportPolicy::export ByName",
-                "app/Uses/Noise.php:14 method App\\Auth\\Audit::inspect ByName",
-                "app/Uses/Noise.php:14 method App\\Policies\\PostPolicy::update ByName",
-                "app/Uses/Noise.php:14 method App\\Policies\\ReportPolicy::export ByName",
+                "app/Uses/Noise.php:13 method App\\Auth\\Audit::inspect Unresolved(Receiver)",
+                "app/Uses/Noise.php:13 method App\\Policies\\ReportPolicy::export Unresolved(Receiver)",
+                "app/Uses/Noise.php:14 method App\\Auth\\Audit::inspect Unresolved(Receiver)",
+                "app/Uses/Noise.php:14 method App\\Policies\\PostPolicy::update Unresolved(Name)",
+                "app/Uses/Noise.php:14 method App\\Policies\\ReportPolicy::export Unresolved(Name)",
             ],
             "check and any on an unknown object with an unknown argument are no ability checks; a literal defined ability or a method only the gate has (allows) keeps the check by name"
         );

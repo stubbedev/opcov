@@ -51,7 +51,7 @@ mod protected_members {
             [
                 format!("app/Console/Commands/BaseCommand.php:11 {target} Typed"),
                 format!("app/Console/Commands/DetailedReport.php:11 {target} Typed"),
-                format!("app/Console/Commands/DetailedReport.php:16 {target} ByName"),
+                format!("app/Console/Commands/DetailedReport.php:16 {target} Unresolved(Receiver)"),
                 format!("routes/console.php:5 {target} Typed"),
                 format!("tests/Feature/ReportTest.php:11 {target} Typed"),
             ],

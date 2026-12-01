@@ -83,7 +83,7 @@ mod triggers {
                 "app/Uses/Scopes.php:18 method App\\Models\\Comment::scopeVisible Typed",
                 "app/Uses/Scopes.php:20 method App\\Models\\Publishable::scopeLive Typed",
                 "app/Uses/Scopes.php:21 method App\\Models\\Post::popular Typed",
-                "app/Uses/Scopes.php:25 method App\\Models\\Post::scopePublished ByName",
+                "app/Uses/Scopes.php:25 method App\\Models\\Post::scopePublished Unresolved(Receiver)",
                 "app/Uses/Scopes.php:26 method App\\Models\\Post::scopePublished Typed",
             ],
             "static, query, builder, instance and relation calls reach a scope, in a trait or marked #[Scope]; another model, a private scope and a class that is not a model do not, and an unknown receiver reaches it by name"
@@ -157,7 +157,7 @@ mod triggers {
                 "app/Uses/Scopes.php:14 method App\\Models\\Post::scopePublished ByName",
                 "app/Uses/Scopes.php:15 method App\\Models\\Post::scopePublished ByName",
                 "app/Uses/Scopes.php:16 method App\\Models\\Post::scopePublished ByName",
-                "app/Uses/Scopes.php:25 method App\\Models\\Post::scopePublished ByName",
+                "app/Uses/Scopes.php:25 method App\\Models\\Post::scopePublished Unresolved(Receiver)",
                 "app/Uses/Scopes.php:26 method App\\Models\\Post::scopePublished Typed",
             ],
             "Builder::__call runs macros before named scopes, so a macro of any name may take each call that reaches the builder; the direct call does not reach it"

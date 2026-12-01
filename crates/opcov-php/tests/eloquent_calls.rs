@@ -109,8 +109,8 @@ mod eloquent_calls {
                 "app/Uses/Relations.php:16 method App\\Models\\Author::posts Typed",
                 "app/Uses/Relations.php:16 method App\\Models\\Post::comments Typed",
                 "app/Uses/Relations.php:17 method App\\Models\\Post::author Typed",
-                "app/Uses/Relations.php:18 method App\\Models\\Post::author ByName",
-                "app/Uses/Relations.php:18 method App\\Models\\Post::comments ByName",
+                "app/Uses/Relations.php:18 method App\\Models\\Post::author Unresolved(Name)",
+                "app/Uses/Relations.php:18 method App\\Models\\Post::comments Unresolved(Name)",
                 "app/Uses/Relations.php:19 method App\\Models\\Post::comments Typed",
             ],
             "a property read, with(), a nested 'a.b' key with a closure, whereHas(), withCount() with an alias on a relation query, load() with columns and an unknown load() each reach the named relation of the model at that step"
@@ -275,8 +275,8 @@ mod eloquent_calls {
         assert_eq!(
             in_file(&found, "app/Uses/More.php"),
             [
-                "app/Uses/More.php:12 method App\\Models\\Post::setTitleAttribute ByName",
-                "app/Uses/More.php:12 method App\\Models\\Post::summary ByName",
+                "app/Uses/More.php:12 method App\\Models\\Post::setTitleAttribute Unresolved(Name)",
+                "app/Uses/More.php:12 method App\\Models\\Post::summary Unresolved(Name)",
                 "app/Uses/More.php:13 method App\\Models\\Post::summary Typed",
                 "app/Uses/More.php:13 method App\\Models\\Post::toArray Typed",
                 "app/Uses/More.php:14 method App\\Models\\Comment::post Typed",

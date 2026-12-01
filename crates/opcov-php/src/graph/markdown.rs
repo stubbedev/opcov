@@ -102,7 +102,9 @@ fn coverage(coverage: Option<&NodeCoverage>) -> (String, String) {
 fn possibly(resolution: Resolution, kind: &str) -> String {
     return match resolution {
         Resolution::Typed => kind.to_owned(),
-        Resolution::Dispatched | Resolution::ByName => format!("possible {kind}"),
+        Resolution::Dispatched | Resolution::ByName | Resolution::Unresolved(_) => {
+            format!("possible {kind}")
+        }
     };
 }
 
@@ -381,6 +383,7 @@ impl Graph {
             risks.starts_resolving.len(),
             risks.untouched_signature_callers.len(),
             risks.unproven_uses.len(),
+            risks.untyped_uses.len(),
             risks.broken_routes.len(),
             risks.untested.as_ref().map_or(0, Vec::len),
         ]
@@ -422,9 +425,28 @@ impl Graph {
             out,
             "####",
             "Uses matched by name only",
-            "The receiver's type is unknown, so these uses of changed members are not proven.",
+            "The source does not decide whether the framework makes these uses of changed members, so they are not proven.",
             &risks.unproven_uses,
             |found| return renderer.link(found),
+        )?;
+        list(
+            out,
+            "####",
+            "Uses opcov could not type",
+            "Their receiver's type or member's name is unknown, so these uses of a changed member's name are no consumers.",
+            &risks.untyped_uses,
+            |unresolved| {
+                return format!(
+                    "{} in {} uses {}: {}",
+                    code(format!("{}:{}", unresolved.path, unresolved.line)),
+                    unresolved
+                        .member
+                        .as_deref()
+                        .map_or_else(|| return "code outside any function".to_owned(), code),
+                    code(&unresolved.target),
+                    unresolved.reason.describe()
+                );
+            },
         )?;
         list(
             out,

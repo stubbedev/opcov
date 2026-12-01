@@ -9,7 +9,7 @@ use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
 use crate::syntax::{argument_value, class_or_string, is_this};
-use crate::target::Resolution;
+use crate::target::{Resolution, Unknown};
 
 const FIRE_MODEL_EVENT: &[u8] = b"fireModelEvent";
 const FIRE_CUSTOM_MODEL_EVENT: &[u8] = b"fireCustomModelEvent";
@@ -33,7 +33,7 @@ impl Named {
     fn names(&self, event: &str) -> Option<Resolution> {
         return match self {
             Self::Literal(named) => (named == event).then_some(Resolution::Typed),
-            Self::Unknown => Some(Resolution::ByName),
+            Self::Unknown => Some(Resolution::Unresolved(Unknown::Name)),
         };
     }
 }

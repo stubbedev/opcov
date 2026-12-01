@@ -37,7 +37,7 @@ mod views {
             .collect();
     }
 
-    fn by_name(target: &str) -> Vec<String> {
+    fn module_uses(target: &str) -> Vec<String> {
         let request = Request {
             targets: vec![target.parse().unwrap()],
             within: vec!["modules".to_owned()],
@@ -94,8 +94,8 @@ mod views {
             found,
             vec![
                 "legacy/views/page.blade.php:1 Typed".to_owned(),
-                "resources/views/vendor/legacy/page.blade.php:1 ByName".to_owned(),
-                "runtime/views/report.blade.php:1 ByName".to_owned(),
+                "resources/views/vendor/legacy/page.blade.php:1 Unresolved(Receiver)".to_owned(),
+                "runtime/views/report.blade.php:1 Unresolved(Receiver)".to_owned(),
             ],
             "app('view')->addNamespace names legacy::page without the published override loadViewsFrom adds, and View::getFinder()->addLocation adds a location"
         );
@@ -104,8 +104,8 @@ mod views {
     #[test]
     fn uses_in_templates_report_the_template_line() {
         assert_eq!(
-            by_name("method App\\Models\\Post::title"),
-            vec![format!("{CART}:2 ByName")],
+            module_uses("method App\\Models\\Post::title"),
+            vec![format!("{CART}:2 Unresolved(Receiver)")],
             "a namespaced view nobody renders with data keeps an untyped receiver"
         );
     }
@@ -355,9 +355,10 @@ mod views {
                 .map(|found| return format!("{}:{} {:?}", found.path, found.line, found.resolution))
                 .collect::<Vec<_>>();
         };
+        let mounted = all("method App\\Livewire\\Counter::mount");
         assert!(
-            all("method App\\Livewire\\Counter::mount").contains(&format!("{PROFILE}:10 ByName")),
-            "@livewire($widget) may mount any component"
+            mounted.contains(&format!("{PROFILE}:10 Unresolved(Receiver)")),
+            "@livewire($widget) may mount any component: {mounted:?}"
         );
         let composed = all("method App\\View\\Composers\\CartComposer::compose");
         for expected in [

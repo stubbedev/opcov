@@ -150,7 +150,7 @@ fn a_branch_is_described_from_both_sides_of_its_diff() {
             "added method App\\Services\\Calendar::today -> method App\\Services\\Report::summary |  | 9",
             "added method App\\Services\\Report::render -> method App\\Services\\Report::summary |  | 20",
             "kept method App\\Uses\\Receivers::run -> method App\\Services\\Report::__construct | 22 | 22",
-            "kept method App\\Uses\\Receivers::run -> method App\\Services\\Report::render | 15,16,17,19,21 | 15,16,17,19,21",
+            "kept method App\\Uses\\Receivers::run -> method App\\Services\\Report::render | 15,16,17,19 | 15,16,17,19",
             "added method App\\Uses\\Receivers::run -> method App\\Services\\Report::summary |  | 23",
             "removed method App\\Uses\\Receivers::run -> constant App\\Services\\Report::LIMIT | 23 | ",
             "kept method App\\Uses\\Receivers::run -> property App\\Services\\Report::title | 23 | 23",
@@ -357,7 +357,10 @@ fn the_markdown_format_summarises_the_graph_for_a_pull_request() {
         stdout(&output),
         "## Change review\n\n\
          8 changed members (2 added, 2 body changed, 2 formatting only, 2 removed); 0 unchanged members and scripts use them within depth 2.\n\n\
-         ### Risks\n\nNone found.\n\n\
+         ### Risks\n\n\
+         #### Uses opcov could not type (1)\n\n\
+         Their receiver's type or member's name is unknown, so these uses of a changed member's name are no consumers.\n\n\
+         - `app/Uses/Receivers.php:21` in `method App\\Uses\\Receivers::run` uses `method App\\Services\\Report::render`: the receiver's type is unknown\n\n\
          ### Changed members, by impact\n\n\
          | Member | Change | Callers (proven) | Entry points |\n\
          | --- | --- | --- | --- |\n\
@@ -482,7 +485,7 @@ fn revisions_are_read_from_git_without_a_checkout() {
 }
 
 #[test]
-fn a_consumer_matched_by_name_is_tagged_and_left_out_of_the_files_to_gate() {
+fn a_use_on_an_unknown_receiver_is_listed_apart_and_left_out_of_the_files_to_gate() {
     let root = php_project("consumers-by-name");
     fs::write(
         root.join("app/Uses/Loose.php"),
@@ -515,10 +518,16 @@ fn a_consumer_matched_by_name_is_tagged_and_left_out_of_the_files_to_gate() {
     assert_eq!(
         listed,
         [
-            "  app/Uses/Loose.php:7-10\tmethod App\\Uses\\Loose::show\t[depth 1, by name] uses method App\\Services\\Report::render",
             "  app/Uses/Receivers.php:13-24\tmethod App\\Uses\\Receivers::run\t[depth 1] uses method App\\Services\\Report::render",
+            "  app/Uses/Loose.php:9\tmethod App\\Uses\\Loose::show\tuses method App\\Services\\Report::render: the receiver's type is unknown",
+            "  app/Uses/Receivers.php:21\tmethod App\\Uses\\Receivers::run\tuses method App\\Services\\Report::render: the receiver's type is unknown",
         ],
-        "a mixed receiver reaches render by name only; Receivers::run has typed receivers too"
+        "Receivers::run has typed receivers, so it is a consumer; a call on a mixed receiver, in Loose::show or in Receivers::run, is listed apart as an untyped use"
+    );
+    assert!(
+        stdout(&text).contains("\nuses opcov could not type, so they are no consumers:\n"),
+        "{}",
+        stdout(&text)
     );
     let files = consumers("files");
     assert!(files.status.success(), "{}", stderr(&files));
@@ -526,8 +535,8 @@ fn a_consumer_matched_by_name_is_tagged_and_left_out_of_the_files_to_gate() {
         (stdout(&files), stderr(&files)),
         (
             "app/Uses/Receivers.php:13-24\n".to_owned(),
-            "consumers: left out 1 consumer(s) matched by name only: no chain of typed uses connects them to a changed member, so they are not gated (`opcov consumers` lists them as `by name`)\n".to_owned()
+            "consumers: left out 2 use(s) opcov could not type: their receiver's type or member's name is unknown, so they are no consumers (`opcov consumers` lists them under `uses opcov could not type`)\n".to_owned()
         ),
-        "only typed consumers are handed to the gate, and the one left out is counted"
+        "only typed consumers are handed to the gate, and the untyped uses left out are counted"
     );
 }

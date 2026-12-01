@@ -7,7 +7,7 @@ mod consumers {
     use std::path::Path;
     use std::sync::OnceLock;
 
-    use opcov_php::{Index, Project, Request, Resolution};
+    use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
     use crate::fixture::project_copy;
 
@@ -415,8 +415,8 @@ mod consumers {
                 "app/Made/Factory.php:39 method App\\Made\\Resolved::__construct Typed",
                 "app/Made/Factory.php:40 method App\\Made\\Resolved::__construct Typed",
                 "app/Made/Factory.php:40 method App\\Made\\Row::__construct Typed",
-                "app/Made/Factory.php:41 method App\\Made\\Resolved::__construct ByName",
-                "app/Made/Factory.php:41 method App\\Made\\Row::__construct ByName",
+                "app/Made/Factory.php:41 method App\\Made\\Resolved::__construct Unresolved(Receiver)",
+                "app/Made/Factory.php:41 method App\\Made\\Row::__construct Unresolved(Receiver)",
             ],
             "a match, a ternary or a variable of ::class constants gives their classes; an overridable method adds its overrides' classes; \
              a returned parameter leaves the class unknown"
@@ -467,7 +467,7 @@ mod consumers {
                 ),
                 (
                     "app/Pings/Caller.php:12 method App\\Pings\\Other::ping".to_owned(),
-                    Resolution::ByName
+                    Resolution::Unresolved(Unknown::Receiver)
                 ),
             ],
             "Account is proven by the type; the iterable may be any Traversable, so an Other too"
@@ -703,15 +703,15 @@ mod consumers {
         assert_eq!(
             found,
             [
-                "app/Inferred/Dynamic.php:16 method App\\Inferred\\OtherRepo::fetch ByName",
-                "app/Inferred/Dynamic.php:16 method App\\Inferred\\Repo::fetch ByName",
+                "app/Inferred/Dynamic.php:16 method App\\Inferred\\OtherRepo::fetch Unresolved(Receiver)",
+                "app/Inferred/Dynamic.php:16 method App\\Inferred\\Repo::fetch Unresolved(Receiver)",
                 "app/Inferred/Plain.php:16 method App\\Inferred\\Repo::fetch Typed",
-                "app/Inferred/Reassigned.php:17 method App\\Inferred\\OtherRepo::fetch ByName",
-                "app/Inferred/Reassigned.php:17 method App\\Inferred\\Repo::fetch ByName",
+                "app/Inferred/Reassigned.php:17 method App\\Inferred\\OtherRepo::fetch Unresolved(Receiver)",
+                "app/Inferred/Reassigned.php:17 method App\\Inferred\\Repo::fetch Unresolved(Receiver)",
                 "app/Inferred/Shared.php:16 method App\\Inferred\\OtherRepo::fetch Typed",
                 "app/Inferred/Shared.php:16 method App\\Inferred\\Repo::fetch Typed",
-                "app/Inferred/Swapped.php:16 method App\\Inferred\\OtherRepo::fetch ByName",
-                "app/Inferred/Swapped.php:16 method App\\Inferred\\Repo::fetch ByName",
+                "app/Inferred/Swapped.php:16 method App\\Inferred\\OtherRepo::fetch Unresolved(Receiver)",
+                "app/Inferred/Swapped.php:16 method App\\Inferred\\Repo::fetch Unresolved(Receiver)",
             ],
             "Plain's $repo is only ever a Repo; Shared's protected $repo is also an OtherRepo in its child; \
              an untyped write, a dynamic write or a reassigned parameter leaves the property untyped"
@@ -1003,7 +1003,7 @@ mod tree {
         return Index::build(&Project::open(&root).unwrap()).unwrap();
     }
 
-    fn resolved_consumers(index: &Index, target: &str, within: &str) -> Vec<String> {
+    fn resolved_tree(index: &Index, target: &str, within: &str) -> Tree {
         return index
             .answer(&Query {
                 changes: Vec::new(),
@@ -1013,7 +1013,11 @@ mod tree {
                 },
                 depth: 2,
             })
-            .tree
+            .tree;
+    }
+
+    fn resolved_consumers(index: &Index, target: &str, within: &str) -> Vec<String> {
+        return resolved_tree(index, target, within)
             .consumers
             .iter()
             .map(|consumer| {
@@ -1029,8 +1033,25 @@ mod tree {
             .collect();
     }
 
+    fn unresolved_uses(index: &Index, target: &str, within: &str) -> Vec<String> {
+        return resolved_tree(index, target, within)
+            .unresolved_uses
+            .iter()
+            .map(|unresolved| {
+                return format!(
+                    "{}:{} {} {} {:?}",
+                    unresolved.path,
+                    unresolved.line,
+                    unresolved.member.as_deref().unwrap_or("-"),
+                    unresolved.target,
+                    unresolved.reason
+                );
+            })
+            .collect();
+    }
+
     #[test]
-    fn a_call_on_an_unknown_receiver_is_a_consumer_by_name_whose_callers_are_not_searched() {
+    fn a_call_on_an_unknown_receiver_is_an_unresolved_use_not_a_consumer() {
         let index = written(
             "tree-by-name-call",
             "app/Chain",
@@ -1065,17 +1086,22 @@ mod tree {
             resolved_consumers(&index, "method App\\Chain\\Service::update", "app/Chain"),
             [
                 "1 method App\\Chain\\Typed::apply Typed uses method App\\Chain\\Service::update",
-                "1 method App\\Chain\\Unknown::store ByName uses method App\\Chain\\Service::update",
-                "1 method App\\Chain\\Untyped::save ByName uses method App\\Chain\\Service::update",
                 "2 method App\\Chain\\Caller::run Typed uses method App\\Chain\\Typed::apply",
             ],
-            "an @return object and an untyped parameter reach update by name only, so Caller is searched for apply but not for store or save"
+            "an @return object and an untyped parameter reach update by name only, so neither store nor save is a consumer and Caller is searched for apply alone"
+        );
+        assert_eq!(
+            unresolved_uses(&index, "method App\\Chain\\Service::update", "app/Chain"),
+            [
+                "app/Chain/Unknown.php:9 method App\\Chain\\Unknown::store method App\\Chain\\Service::update Receiver",
+                "app/Chain/Untyped.php:9 method App\\Chain\\Untyped::save method App\\Chain\\Service::update Receiver",
+            ],
+            "the calls on an unknown receiver are reported as unresolved uses instead"
         );
     }
 
     #[test]
-    fn a_property_read_on_an_unknown_receiver_is_a_consumer_by_name_whose_callers_are_not_searched()
-    {
+    fn a_property_read_on_an_unknown_receiver_is_an_unresolved_use_not_a_consumer() {
         let index = written(
             "tree-by-name-read",
             "app/Labels",
@@ -1102,10 +1128,16 @@ mod tree {
             resolved_consumers(&index, "property App\\Labels\\ByteUnit::name", "app/Labels"),
             [
                 "1 method App\\Labels\\Reader::fromData Typed uses property App\\Labels\\ByteUnit::name",
-                "1 method App\\Labels\\Reader::fromMixed ByName uses property App\\Labels\\ByteUnit::name",
                 "2 method App\\Labels\\Shows::data Typed uses method App\\Labels\\Reader::fromData",
             ],
-            "a read on a typed ByteUnit is typed, on a Row it is no use, and on mixed it is by name and not followed to its callers"
+            "a read on a typed ByteUnit is typed, on a Row it is no use, and on mixed it is no consumer and not followed to its callers"
+        );
+        assert_eq!(
+            unresolved_uses(&index, "property App\\Labels\\ByteUnit::name", "app/Labels"),
+            [
+                "app/Labels/Reader.php:19 method App\\Labels\\Reader::fromMixed property App\\Labels\\ByteUnit::name Receiver"
+            ],
+            "the read on mixed is reported as an unresolved use"
         );
     }
 }

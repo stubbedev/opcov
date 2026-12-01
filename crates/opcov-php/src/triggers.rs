@@ -236,7 +236,7 @@ impl Passing {
             At::Origin => passes.origin.unwrap_or(&unknown),
         };
         let reached = any_is(hierarchy, classes, &self.passed)?;
-        if called == Resolution::ByName && reached == Resolution::ByName {
+        if called.unknown().is_some() && reached.unknown().is_some() {
             return None;
         }
         return Some(reached.max(called));

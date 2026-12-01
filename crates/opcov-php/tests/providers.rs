@@ -3,7 +3,7 @@ mod providers {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    use opcov_php::{Index, Overlaid, Project, Request, Resolution, Untyped};
+    use opcov_php::{Index, Overlaid, Project, Request, Resolution, Unknown, Untyped};
 
     const USES: &str = "app/Uses/Resolutions.php";
 
@@ -51,8 +51,11 @@ mod providers {
         );
     }
 
-    fn by_name(line: u32, target: &str) -> (String, Resolution) {
-        return (format!("{USES}:{line} method {target}"), Resolution::ByName);
+    fn unknown_receiver(line: u32, target: &str) -> (String, Resolution) {
+        return (
+            format!("{USES}:{line} method {target}"),
+            Resolution::Unresolved(Unknown::Receiver),
+        );
     }
 
     const REGISTERED: [&str; 8] = [
@@ -97,9 +100,9 @@ mod providers {
         assert_eq!(
             uses(&index_of(&[]), &targets),
             [
-                by_name(15, targets[0]),
-                by_name(17, targets[1]),
-                by_name(18, targets[2]),
+                unknown_receiver(15, targets[0]),
+                unknown_receiver(17, targets[1]),
+                unknown_receiver(18, targets[2]),
             ],
             "a provider replace() swapped out, one except() removed and one nothing lists stay unregistered"
         );
@@ -168,7 +171,10 @@ mod providers {
         )]);
         assert_eq!(
             uses(&index, &[REGISTERED[0], REGISTERED[2]]),
-            [by_name(12, REGISTERED[0]), typed(14, REGISTERED[2])],
+            [
+                unknown_receiver(12, REGISTERED[0]),
+                typed(14, REGISTERED[2])
+            ],
             "without Application::configure() Laravel never merges bootstrap/providers.php, while config/app.php \
              still lists its providers"
         );
@@ -179,7 +185,11 @@ mod providers {
         let target = "App\\Services\\AliasedService::aliased";
         assert_eq!(
             uses(&index_of(&[]), &[target]),
-            [typed(32, target), by_name(33, target), typed(34, target)],
+            [
+                typed(32, target),
+                unknown_receiver(33, target),
+                typed(34, target)
+            ],
             "a public static property nothing assigns and a private one keep their default as the alias, \
              while one assigned elsewhere could hold anything"
         );
@@ -200,9 +210,9 @@ mod providers {
             uses(&index_of(&[]), &VENDORED),
             [
                 typed(26, VENDORED[0]),
-                by_name(27, VENDORED[1]),
+                unknown_receiver(27, VENDORED[1]),
                 typed(28, VENDORED[2]),
-                by_name(29, VENDORED[3]),
+                unknown_receiver(29, VENDORED[3]),
                 typed(30, VENDORED[4]),
                 typed(31, VENDORED[5]),
                 typed(35, VENDORED[0]),
@@ -227,11 +237,11 @@ mod providers {
         assert_eq!(
             uses(&index, &VENDORED[..4]),
             [
-                by_name(26, VENDORED[0]),
-                by_name(27, VENDORED[1]),
+                unknown_receiver(26, VENDORED[0]),
+                unknown_receiver(27, VENDORED[1]),
                 typed(28, VENDORED[2]),
                 typed(29, VENDORED[3]),
-                by_name(35, VENDORED[0]),
+                unknown_receiver(35, VENDORED[0]),
             ],
             "without config/app.php the framework's own configuration registers every default provider, and \
              dont-discover * discovers no package"
@@ -248,9 +258,9 @@ mod providers {
         assert_eq!(
             uses(&index, &VENDORED[..2]),
             [
-                by_name(26, VENDORED[0]),
+                unknown_receiver(26, VENDORED[0]),
                 typed(27, VENDORED[1]),
-                by_name(35, VENDORED[0])
+                unknown_receiver(35, VENDORED[0])
             ],
             "Laravel reads bootstrap/cache/packages.php instead of discovering packages, stale or not"
         );
@@ -266,7 +276,7 @@ mod providers {
         assert_eq!(
             uses(&index, &[REGISTERED[0], REGISTERED[2], VENDORED[0]]),
             [
-                by_name(12, REGISTERED[0]),
+                unknown_receiver(12, REGISTERED[0]),
                 typed(14, REGISTERED[2]),
                 typed(26, VENDORED[0]),
                 typed(35, VENDORED[0]),

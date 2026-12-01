@@ -205,10 +205,11 @@ fn summary(out: &mut dyn Write, answer: &Answer, ran: Option<&Ran>) -> io::Resul
     );
     return writeln!(
         out,
-        "check: {} changed member(s), {} consumer(s) to depth, {} by name; {tests}",
+        "check: {} changed member(s), {} consumer(s) to depth, {} by name, {} untyped use(s); {tests}",
         answer.tree.changed.len(),
         answer.tree.consumers.len(),
-        answer.tree.by_name()
+        answer.tree.by_name(),
+        answer.tree.unresolved_uses.len()
     );
 }
 

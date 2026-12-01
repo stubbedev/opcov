@@ -4,7 +4,7 @@ mod fixture;
 
 #[cfg(test)]
 mod callables {
-    use opcov_php::{Index, Project, Request, Resolution};
+    use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
     use crate::fixture::project_copy;
 
@@ -124,6 +124,14 @@ function helper(): void
 
     fn by_name(text: &str) -> (String, Resolution) {
         return (text.to_owned(), Resolution::ByName);
+    }
+
+    fn unknown_receiver(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Unresolved(Unknown::Receiver));
+    }
+
+    fn unknown_name(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Unresolved(Unknown::Name));
     }
 
     #[test]
@@ -365,13 +373,13 @@ final class Dynamic
                 ]
             ),
             [
-                by_name("app/Calls/Dynamic.php:9 method App\\Calls\\Service::check"),
-                by_name("app/Calls/Dynamic.php:9 method App\\Calls\\Service::run"),
-                by_name("app/Calls/Dynamic.php:10 method App\\Calls\\Service::check"),
-                by_name("app/Calls/Dynamic.php:10 method App\\Calls\\Service::run"),
+                unknown_name("app/Calls/Dynamic.php:9 method App\\Calls\\Service::check"),
+                unknown_name("app/Calls/Dynamic.php:9 method App\\Calls\\Service::run"),
+                unknown_name("app/Calls/Dynamic.php:10 method App\\Calls\\Service::check"),
+                unknown_name("app/Calls/Dynamic.php:10 method App\\Calls\\Service::run"),
                 typed("app/Calls/Dynamic.php:12 method App\\Calls\\Service::check"),
-                by_name("app/Calls/Dynamic.php:13 method App\\Calls\\Service::check"),
-                by_name("app/Calls/Dynamic.php:13 method App\\Calls\\Service::run"),
+                unknown_name("app/Calls/Dynamic.php:13 method App\\Calls\\Service::check"),
+                unknown_name("app/Calls/Dynamic.php:13 method App\\Calls\\Service::run"),
             ],
             "a string name may be any method of the typed receiver, a name narrowed to a literal is that method, \
              and an unknown receiver with an unknown name may be any method"
@@ -407,7 +415,7 @@ final class Invokes
             [
                 typed("app/Calls/Invokes.php:9 method App\\Calls\\Service::__invoke"),
                 typed("app/Calls/Invokes.php:10 method App\\Calls\\Service::__invoke"),
-                by_name("app/Calls/Invokes.php:11 method App\\Calls\\Service::__invoke"),
+                unknown_receiver("app/Calls/Invokes.php:11 method App\\Calls\\Service::__invoke"),
             ],
             "$object() and an object in a callable parameter call __invoke; an untyped value may be any invokable; \
              a string names a function, not __invoke"
@@ -474,7 +482,7 @@ final class Converts
                 typed("app/Calls/Converts.php:10 method App\\Calls\\Money::__toString"),
                 typed("app/Calls/Converts.php:11 method App\\Calls\\Money::__toString"),
                 typed("app/Calls/Converts.php:12 method App\\Calls\\Money::jsonSerialize"),
-                by_name("app/Calls/Converts.php:14 method App\\Calls\\Money::__toString"),
+                unknown_receiver("app/Calls/Converts.php:14 method App\\Calls\\Money::__toString"),
             ],
             "echo, a string cast, interpolation, concatenation and .= convert the object; json_encode serializes it \
              inside an array; an int converts through no method and an untyped value may be any stringable object"

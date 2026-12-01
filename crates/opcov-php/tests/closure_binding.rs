@@ -64,7 +64,7 @@ mod closure_binding {
             at(&[
                 (PROVIDER, 24, "Typed"),
                 (PROVIDER, 54, "Typed"),
-                (PROVIDER, 61, "ByName"),
+                (PROVIDER, 61, "Unresolved(Receiver)"),
                 ("app/Support/CollectionMixin.php", 10, "Typed"),
                 ("app/Support/helpers.php", 8, "Typed"),
             ]),
@@ -76,7 +76,7 @@ mod closure_binding {
             at(&[
                 (PROVIDER, 31, "Typed"),
                 (PROVIDER, 37, "Typed"),
-                (PROVIDER, 61, "ByName"),
+                (PROVIDER, 61, "Unresolved(Receiver)"),
             ]),
             "an unbound directive and a queue connector keep the provider as $this"
         );
@@ -123,10 +123,13 @@ mod closure_binding {
     }
 
     #[test]
-    fn a_temporary_url_callback_runs_as_the_adapter_and_by_name_when_the_disk_is_unknown() {
+    fn a_temporary_url_callback_runs_as_the_adapter_and_unresolved_when_the_disk_is_unknown() {
         assert_eq!(
             uses("method Illuminate\\Filesystem\\FilesystemAdapter::concatPathToUrl"),
-            at(&[(PROVIDER, 40, "ByName"), (PROVIDER, 47, "Typed")]),
+            at(&[
+                (PROVIDER, 40, "Unresolved(Receiver)"),
+                (PROVIDER, 47, "Typed")
+            ]),
         );
     }
 

@@ -206,12 +206,13 @@ mod graph {
                 "kept method App\\Uses\\Lookalike::run -> method App\\Services\\Report::renderer | 11 | 11",
                 "kept method App\\Uses\\Overriding::run -> method App\\Services\\OverridingReport::render | 11 | 11",
                 "no_longer_resolves method App\\Uses\\Overriding::run -> method App\\Services\\Report::render | 11 | ",
-                "kept method App\\Uses\\Receivers::run -> method App\\Services\\OverridingReport::render | 15,16,18,19,21 | 15,16,18,19,21",
-                "kept method App\\Uses\\Receivers::run -> method App\\Services\\Report::render | 15,16,17,18,19,21 | 15,16,17,19,21",
+                "kept method App\\Uses\\Receivers::run -> method App\\Services\\OverridingReport::render | 15,16,18,19 | 15,16,18,19",
+                "kept method App\\Uses\\Receivers::run -> method App\\Services\\Report::render | 15,16,17,18,19 | 15,16,17,19",
                 "removed script app/routes.php -> method App\\Services\\Report::renderer | 5 | ",
             ],
             "an override added at head takes the unchanged call in Overriding::run and line 18 of Receivers::run from Report::render; \
-             the removed renderer keeps its unchanged caller and loses the base-only script; the caller of a consumer is the next level"
+             the removed renderer keeps its unchanged caller and loses the base-only script; the caller of a consumer is the next level; \
+             the call on the mixed $unknown is no edge site"
         );
     }
 
@@ -553,6 +554,13 @@ mod graph {
                     "app/Proof/Untyped.php",
                     proof_class(
                         "Untyped",
+                        "    public function run(Pinger $pinger): string\n    {\n        return $this->later([$pinger, 'ping']);\n    }\n\n    private function later($callback): string\n    {\n        return '';\n    }\n",
+                    ),
+                ),
+                (
+                    "app/Proof/Mixed.php",
+                    proof_class(
+                        "Mixed",
                         "    public function run($pinger): string\n    {\n        return $pinger->ping();\n    }\n",
                     ),
                 ),
@@ -619,7 +627,19 @@ mod graph {
                     "by_name method App\\Proof\\Above::run".to_owned(),
                 ]
             ),
-            "Above's own call is typed, but it reaches ping only through Untyped's untyped call"
+            "Above's own call is typed, but it reaches ping only through the callable Untyped hands to an untyped parameter"
+        );
+        let mixed = serde_json::json!([{
+            "path": "app/Proof/Mixed.php",
+            "line": 9,
+            "member": "method App\\Proof\\Mixed::run",
+            "target": "method App\\Proof\\Pinger::ping",
+            "reason": "receiver",
+        }]);
+        assert_eq!(
+            graph["unresolved_uses"],
+            serde_json::json!({"base": mixed, "head": mixed}),
+            "a call on an untyped receiver is no edge and makes no node on either side: it is listed apart"
         );
     }
 
@@ -629,7 +649,18 @@ mod graph {
         assert_eq!(
             risks(&graph),
             ["unproven_uses method App\\Proof\\Untyped::run -> method App\\Proof\\Pinger::ping"],
-            "only the untyped call reaches the changed ping without a type to prove it"
+            "only the callable handed to an untyped parameter reaches the changed ping without a type to prove it"
+        );
+        assert_eq!(
+            graph["risks"]["untyped_uses"],
+            serde_json::json!([{
+                "path": "app/Proof/Mixed.php",
+                "line": 9,
+                "member": "method App\\Proof\\Mixed::run",
+                "target": "method App\\Proof\\Pinger::ping",
+                "reason": "receiver",
+            }]),
+            "a call of ping on an untyped receiver is a risk of its own, not a use"
         );
         let ping = graph["nodes"]
             .as_array()

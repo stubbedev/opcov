@@ -112,7 +112,7 @@ mod messaging {
         let mut expected = vec![
             "app/Uses/Sends.php:24 method App\\Models\\User::preferredLocale Typed".to_owned(),
         ];
-        for (line, resolution) in [(25, "Typed"), (26, "Typed"), (28, "ByName")] {
+        for (line, resolution) in [(25, "Typed"), (26, "Typed"), (28, "Unresolved(Receiver)")] {
             for hook in [
                 "preferredLocale",
                 "receivesBroadcastNotificationsOn",
@@ -129,7 +129,7 @@ mod messaging {
         );
         assert_eq!(
             found, expected,
-            "notify and Notification::send over a collection of users route through RoutesNotifications and the HasLocalePreference check, an untyped notifiable by name, and PendingMail::to asks a recipient for its locale; an array of customers that cannot be notified does not route"
+            "notify and Notification::send over a collection of users route through RoutesNotifications and the HasLocalePreference check, an untyped notifiable unresolved, and PendingMail::to asks a recipient for its locale; an array of customers that cannot be notified does not route"
         );
     }
 
@@ -195,8 +195,8 @@ mod messaging {
                 "app/Uses/Pending.php:12 method App\\Events\\ShipmentMoved::dontBroadcastToCurrentUser Typed",
                 "app/Uses/Pending.php:13 method App\\Events\\ShipmentMoved::broadcastVia Typed",
                 "app/Uses/Pending.php:14 method App\\Events\\ShipmentMoved::dontBroadcastToCurrentUser Typed",
-                "app/Uses/Pending.php:15 method App\\Events\\SeatTaken::dontBroadcastToCurrentUser ByName",
-                "app/Uses/Pending.php:15 method App\\Events\\ShipmentMoved::dontBroadcastToCurrentUser ByName",
+                "app/Uses/Pending.php:15 method App\\Events\\SeatTaken::dontBroadcastToCurrentUser Unresolved(Receiver)",
+                "app/Uses/Pending.php:15 method App\\Events\\ShipmentMoved::dontBroadcastToCurrentUser Unresolved(Receiver)",
             ],
             "PendingBroadcast::toOthers and via call the event broadcast() or Dispatchable::broadcast() was given; a pending broadcast kept in a variable holds an event opcov cannot name, and an unknown object's toOthers is no pending broadcast"
         );

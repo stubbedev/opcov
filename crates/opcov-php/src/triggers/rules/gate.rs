@@ -4,7 +4,7 @@ use crate::hierarchy::Hierarchy;
 use crate::laravel::{
     Abilities, AbilityName, Gate, ability_method, bound_by_actions, public_method, resolved_ability,
 };
-use crate::target::Resolution;
+use crate::target::{Resolution, Unknown};
 use crate::triggers::{Cause, Occasion, Passes, Trigger, any_is};
 use crate::types::Classes;
 
@@ -413,7 +413,11 @@ impl AbilityCheck {
             .filter(|subject| return hierarchy.exists(subject))
             .filter_map(|subject| return each(subject))
             .min()
-            .or_else(|| return subjects.is_open().then_some(Resolution::ByName));
+            .or_else(|| {
+                return subjects
+                    .is_open()
+                    .then_some(Resolution::Unresolved(Unknown::Receiver));
+            });
     }
 
     fn named_method(abilities: &Abilities, matches: impl Fn(&str) -> bool) -> Option<Resolution> {
@@ -424,7 +428,9 @@ impl AbilityCheck {
         {
             return Some(Resolution::Typed);
         }
-        return abilities.open.then_some(Resolution::ByName);
+        return abilities
+            .open
+            .then_some(Resolution::Unresolved(Unknown::Name));
     }
 
     fn defined(
@@ -439,7 +445,7 @@ impl AbilityCheck {
         let ability = if asked.abilities.names.contains(&name) {
             Resolution::Typed
         } else if asked.abilities.open {
-            Resolution::ByName
+            Resolution::Unresolved(Unknown::Name)
         } else {
             return None;
         };
@@ -449,7 +455,9 @@ impl AbilityCheck {
         let unshadowed = Self::subjects_reach(hierarchy, &asked.subjects, |subject| {
             return match self.gate.takes_over(hierarchy, subject, &name) {
                 Some(Resolution::Typed) => None,
-                Some(Resolution::Dispatched | Resolution::ByName) => Some(Resolution::ByName),
+                Some(Resolution::Dispatched | Resolution::ByName | Resolution::Unresolved(_)) => {
+                    Some(Resolution::ByName)
+                }
                 None => Some(Resolution::Typed),
             };
         })?;
@@ -512,7 +520,7 @@ impl AbilityCheck {
             .filter(|check| return listed(check.members, passes.member))
             .filter_map(|check| {
                 let called = any_is(hierarchy, passes.receivers, check.class)?;
-                let weak = called == Resolution::ByName && !listed(UNAMBIGUOUS, passes.member);
+                let weak = called.unknown().is_some() && !listed(UNAMBIGUOUS, passes.member);
                 return self
                     .asked(
                         hierarchy,

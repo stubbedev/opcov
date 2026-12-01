@@ -166,6 +166,28 @@ pub(crate) fn find(
     return Ok(Found::of(answer(&project, &index, query, routes)?, false));
 }
 
+fn render_unresolved(out: &mut dyn Write, tree: &Tree) -> io::Result<()> {
+    if tree.unresolved_uses.is_empty() {
+        return Ok(());
+    }
+    writeln!(out, "uses opcov could not type, so they are no consumers:")?;
+    for unresolved in &tree.unresolved_uses {
+        writeln!(
+            out,
+            "  {}:{}\t{}\tuses {}: {}",
+            unresolved.path,
+            unresolved.line,
+            unresolved
+                .member
+                .as_deref()
+                .unwrap_or("(outside any function)"),
+            unresolved.target,
+            unresolved.reason.describe()
+        )?;
+    }
+    return Ok(());
+}
+
 pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> {
     if !found.answer.tree.changed.is_empty() {
         writeln!(out, "changed members:")?;
@@ -189,6 +211,7 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
                 Resolution::Typed => "",
                 Resolution::Dispatched => ", possible",
                 Resolution::ByName => ", by name",
+                Resolution::Unresolved(_) => ", unresolved",
             };
             writeln!(
                 out,
@@ -201,6 +224,7 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
             )?;
         }
     }
+    render_unresolved(out, &found.answer.tree)?;
     if !found.routes.is_empty() {
         writeln!(out, "entered by routes:")?;
         for entered in &found.routes {
@@ -233,10 +257,11 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
     }
     return writeln!(
         out,
-        "consumers: {} changed member(s), {} consumer(s), {} by name; analysed {} of {} project file(s); {} file(s) indexed, {} model(s), {} facade(s){}",
+        "consumers: {} changed member(s), {} consumer(s), {} by name, {} untyped use(s); analysed {} of {} project file(s); {} file(s) indexed, {} model(s), {} facade(s){}",
         found.answer.tree.changed.len(),
         found.answer.tree.consumers.len(),
         found.answer.tree.by_name(),
+        found.answer.tree.unresolved_uses.len(),
         found.answer.tree.analysed,
         found.answer.index.sources,
         found.answer.index.scanned,
@@ -268,11 +293,18 @@ pub(crate) fn render_files(out: &mut dyn Write, found: &Found) -> io::Result<()>
 
 pub(crate) fn render_excluded(out: &mut dyn Write, command: &str, tree: &Tree) -> io::Result<()> {
     let excluded = tree.by_name();
-    if excluded == 0 {
-        return Ok(());
+    if excluded > 0 {
+        writeln!(
+            out,
+            "{command}: left out {excluded} consumer(s) matched by name only: no chain of typed uses connects them to a changed member, so they are not gated (`opcov consumers` lists them as `by name`)"
+        )?;
     }
-    return writeln!(
-        out,
-        "{command}: left out {excluded} consumer(s) matched by name only: no chain of typed uses connects them to a changed member, so they are not gated (`opcov consumers` lists them as `by name`)"
-    );
+    let untyped = tree.unresolved_uses.len();
+    if untyped > 0 {
+        writeln!(
+            out,
+            "{command}: left out {untyped} use(s) opcov could not type: their receiver's type or member's name is unknown, so they are no consumers (`opcov consumers` lists them under `uses opcov could not type`)"
+        )?;
+    }
+    return Ok(());
 }

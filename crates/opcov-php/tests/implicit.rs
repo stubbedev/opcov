@@ -8,7 +8,7 @@ mod conventions;
 
 #[cfg(test)]
 mod implicit {
-    use opcov_php::{Index, Project, Request, Resolution};
+    use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
     use crate::fixture::project_copy;
 
@@ -189,8 +189,8 @@ function helper(): void
         return (text.to_owned(), Resolution::Typed);
     }
 
-    fn by_name(text: &str) -> (String, Resolution) {
-        return (text.to_owned(), Resolution::ByName);
+    fn unknown_receiver(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Unresolved(Unknown::Receiver));
     }
 
     #[test]
@@ -248,7 +248,9 @@ final class Offsets
                 typed("app/Implicit/Uses/Offsets.php:18 method App\\Implicit\\Bag::offsetGet"),
                 typed("app/Implicit/Uses/Offsets.php:18 method App\\Implicit\\Bag::offsetSet"),
                 typed("app/Implicit/Uses/Offsets.php:19 method App\\Implicit\\Bag::offsetGet"),
-                by_name("app/Implicit/Uses/Offsets.php:21 method App\\Implicit\\Bag::offsetGet"),
+                unknown_receiver(
+                    "app/Implicit/Uses/Offsets.php:21 method App\\Implicit\\Bag::offsetGet"
+                ),
             ],
             "a read, a write, an append, isset, ??, empty, unset, a compound assignment and list() destructuring \
              reach the offset methods PHP calls for each; a plain array reaches none and an untyped value may be \
@@ -387,17 +389,17 @@ final class Lifecycle
                 typed(
                     "app/Implicit/Uses/Lifecycle.php:17 method App\\Implicit\\Resource::__serialize"
                 ),
-                by_name(
+                unknown_receiver(
                     "app/Implicit/Uses/Lifecycle.php:17 method App\\Implicit\\Resource::__sleep"
                 ),
                 typed("app/Implicit/Uses/Lifecycle.php:18 method App\\Implicit\\Legacy::__wakeup"),
-                by_name(
+                unknown_receiver(
                     "app/Implicit/Uses/Lifecycle.php:19 method App\\Implicit\\Legacy::__wakeup"
                 ),
-                by_name(
+                unknown_receiver(
                     "app/Implicit/Uses/Lifecycle.php:19 method App\\Implicit\\Resource::__destruct"
                 ),
-                by_name(
+                unknown_receiver(
                     "app/Implicit/Uses/Lifecycle.php:19 method App\\Implicit\\Resource::__unserialize"
                 ),
                 typed(
@@ -489,7 +491,9 @@ final class Strict
                 typed("app/Implicit/Uses/Coerces.php:13 method App\\Implicit\\Money::__toString"),
                 typed("app/Implicit/Uses/Coerces.php:14 method App\\Implicit\\Money::__toString"),
                 typed("app/Implicit/Uses/Coerces.php:16 method App\\Implicit\\Money::__toString"),
-                by_name("app/Implicit/Uses/Coerces.php:18 method App\\Implicit\\Money::__toString"),
+                unknown_receiver(
+                    "app/Implicit/Uses/Coerces.php:18 method App\\Implicit\\Money::__toString"
+                ),
                 typed("app/Implicit/Uses/Coerces.php:19 method App\\Implicit\\Money::__toString"),
             ],
             "a string parameter of a PHP or user function, a string property and a string return convert the \
@@ -926,7 +930,7 @@ mod gaps {
     use std::fs;
     use std::path::Path;
 
-    use opcov_php::{Index, Project, Request, Resolution};
+    use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
     use crate::conventions::overlay;
     use crate::fixture::project_copy;
@@ -1207,8 +1211,12 @@ final class Squad extends ResourceCollection
         return (text.to_owned(), Resolution::Typed);
     }
 
-    fn by_name(text: &str) -> (String, Resolution) {
-        return (text.to_owned(), Resolution::ByName);
+    fn unknown_receiver(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Unresolved(Unknown::Receiver));
+    }
+
+    fn unknown_name(text: &str) -> (String, Resolution) {
+        return (text.to_owned(), Resolution::Unresolved(Unknown::Name));
     }
 
     #[test]
@@ -1237,7 +1245,7 @@ final class Constants extends Base
         assert_eq!(
             uses(&index, "app/Gaps/Uses", &["constant App\\Gaps\\Base::KIND"]),
             [
-                by_name("app/Gaps/Uses/Constants.php:11 constant App\\Gaps\\Base::KIND"),
+                unknown_name("app/Gaps/Uses/Constants.php:11 constant App\\Gaps\\Base::KIND"),
                 typed("app/Gaps/Uses/Constants.php:12 constant App\\Gaps\\Base::KIND"),
             ],
             "self::{{$name}} and static::{{$name}} on a subclass may fetch the constant it inherits, as self::KIND does"
@@ -1383,8 +1391,12 @@ final class Listing
             [
                 typed("app/Gaps/Uses/Listing.php:15 method App\\Gaps\\UserResource::toArray"),
                 typed("app/Gaps/Uses/Listing.php:16 method App\\Gaps\\TeamResource::toArray"),
-                by_name("app/Gaps/Uses/Listing.php:17 method App\\Gaps\\TeamResource::toArray"),
-                by_name("app/Gaps/Uses/Listing.php:17 method App\\Gaps\\UserResource::toArray"),
+                unknown_receiver(
+                    "app/Gaps/Uses/Listing.php:17 method App\\Gaps\\TeamResource::toArray"
+                ),
+                unknown_receiver(
+                    "app/Gaps/Uses/Listing.php:17 method App\\Gaps\\UserResource::toArray"
+                ),
                 typed("app/Gaps/Uses/Listing.php:18 method App\\Gaps\\UserResource::toArray"),
                 typed("app/Gaps/Uses/Listing.php:24 method App\\Gaps\\UserResource::__construct"),
                 typed("app/Gaps/Uses/Listing.php:24 method App\\Gaps\\UserResource::toArray"),

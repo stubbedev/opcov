@@ -57,16 +57,42 @@ impl Kind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Unknown {
+    Receiver,
+    Name,
+}
+
+impl Unknown {
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        return match self {
+            Self::Receiver => "the receiver's type is unknown",
+            Self::Name => "the member's name is not in the source",
+        };
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Resolution {
     Typed,
     Dispatched,
     ByName,
+    Unresolved(Unknown),
 }
 
 impl Resolution {
     #[must_use]
     pub const fn is_by_name(self) -> bool {
         return matches!(self, Self::ByName);
+    }
+
+    #[must_use]
+    pub const fn unknown(self) -> Option<Unknown> {
+        return match self {
+            Self::Unresolved(unknown) => Some(unknown),
+            Self::Typed | Self::Dispatched | Self::ByName => None,
+        };
     }
 }
 

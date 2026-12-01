@@ -18,7 +18,7 @@ use crate::laravel::{
     model_event, model_event_names, models as models_of,
 };
 use crate::sites::Calling;
-use crate::target::Resolution;
+use crate::target::{Resolution, Unknown};
 use crate::triggers::{Cause, Event, Occasion, Side, Trigger};
 use crate::types::Classes;
 
@@ -57,7 +57,10 @@ impl Shadow {
     const fn of(holder: Option<&String>, sure: Resolution) -> Self {
         return match (holder, sure) {
             (Some(_), Resolution::Typed) => Self::Certain,
-            (None, _) | (Some(_), Resolution::Dispatched | Resolution::ByName) => Self::Possible,
+            (None, _)
+            | (Some(_), Resolution::Dispatched | Resolution::ByName | Resolution::Unresolved(_)) => {
+                Self::Possible
+            }
         };
     }
 
@@ -141,7 +144,11 @@ fn best(classes: &Classes, each: impl Fn(&str) -> Option<Resolution>) -> Option<
         .iter()
         .filter_map(|class| return each(class))
         .min()
-        .or_else(|| return classes.is_open().then_some(Resolution::ByName));
+        .or_else(|| {
+            return classes
+                .is_open()
+                .then_some(Resolution::Unresolved(Unknown::Receiver));
+        });
 }
 
 fn builder_of(hierarchy: Hierarchy<'_>, model: &str) -> String {

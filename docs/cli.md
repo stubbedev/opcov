@@ -1073,6 +1073,20 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   runtime `View::getFinder()`/`app('view')` registrations and a closure
   invoked from a variable are followed.
 
+- **Unknown receivers are no uses:** a call or read on a receiver whose type
+  is unknown (`mixed`, `object`, an untyped parameter, an element of a bare
+  `Collection`), or whose member name the source does not spell, matches no
+  member. It is listed apart under the uses opcov could not type, with the
+  reason (`receiver` or `name`), and is never a consumer, searched further or
+  gated. A receiver typed `stdClass` (query builder rows) or an `object{...}`
+  shape declares no members, so a read on it is no use. A closure parameter
+  hinted with a generic class without type arguments (`function (Collection
+  $rows)`) takes the type the callable it is passed to promises, such as the
+  rows a builder's `chunkById` passes. The text output lists these under
+  `uses opcov could not type, so they are no consumers:` and JSON under
+  `unresolved_uses` (`path`, `line`, `member`, `target`, `reason`); `graph`
+  lists them per side and as the `untyped_uses` risk.
+
 ### Request
 
 ```json

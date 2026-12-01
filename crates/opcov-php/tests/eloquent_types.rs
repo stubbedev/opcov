@@ -96,13 +96,13 @@ mod eloquent_types {
                 "40 method App\\Values\\Label::tone Typed",
                 "41 method App\\Values\\Money::cents Typed",
                 "42 method App\\Values\\Address::city Typed",
-                "46 method App\\Values\\Secret::hash ByName",
-                "48 method Carbon\\Carbon::format ByName",
-                "48 method Carbon\\CarbonImmutable::format ByName",
+                "46 method App\\Values\\Secret::hash Unresolved(Receiver)",
+                "48 method Carbon\\Carbon::format Unresolved(Receiver)",
+                "48 method Carbon\\CarbonImmutable::format Unresolved(Receiver)",
                 "49 method Carbon\\Carbon::format Typed",
                 "54 method Carbon\\CarbonImmutable::format Typed",
                 "55 method Carbon\\CarbonImmutable::format Typed",
-                "57 method App\\Values\\Status::label ByName",
+                "57 method App\\Values\\Status::label Unresolved(Receiver)",
             ],
             "datetime, immutable_datetime, date, the timestamps, an enum, AsCollection, AsEnumCollection with its enum, a cast class and a Castable type the read; an evaluated casts() method types its keys; an inbound cast and disabled timestamps stay untyped; a subclass's $casts replaces its parent's"
         );

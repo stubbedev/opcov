@@ -1,0 +1,164 @@
+#[cfg(test)]
+mod unknown_receivers {
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    use opcov_php::{Index, Project, Query, Request, Unknown, UnresolvedUse};
+
+    const MODEL_UPDATE: &str = "method Illuminate\\Database\\Eloquent\\Model::update";
+    const LEDGER_UPDATE: &str = "method App\\Services\\Ledger::update";
+    const CONTROLLER_UPDATE: &str = "method App\\Http\\Controllers\\TaskController::update";
+    const DTO_ACCOUNT: &str = "property App\\Data\\AccountData::account";
+    const JOB_FILE: &str = "property App\\Jobs\\ImportFile::fileId";
+    const OWNER_RELATION: &str = "method App\\Models\\Task::owner";
+    const ACCOUNT_RELATION: &str = "method App\\Models\\Owner::account";
+
+    const UNRELATED: [&str; 4] = [LEDGER_UPDATE, CONTROLLER_UPDATE, DTO_ACCOUNT, JOB_FILE];
+
+    fn index() -> &'static Index {
+        static INDEX: OnceLock<Index> = OnceLock::new();
+        return INDEX.get_or_init(|| {
+            let root =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unknown_receivers");
+            return Index::build(&Project::open(&root).unwrap()).unwrap();
+        });
+    }
+
+    fn request(targets: &[&str], within: &[&str]) -> Request {
+        return Request {
+            targets: targets
+                .iter()
+                .map(|target| return target.parse().unwrap())
+                .collect(),
+            within: within
+                .iter()
+                .map(|path| return (*path).to_owned())
+                .collect(),
+        };
+    }
+
+    fn uses(targets: &[&str], within: &[&str]) -> Vec<String> {
+        return index()
+            .uses(&request(targets, within))
+            .uses
+            .into_iter()
+            .map(|found| {
+                return format!(
+                    "{}:{} {} {:?}",
+                    found.path, found.line, found.target, found.resolution
+                );
+            })
+            .collect();
+    }
+
+    fn every_target() -> Vec<&'static str> {
+        let mut targets = vec![MODEL_UPDATE, OWNER_RELATION, ACCOUNT_RELATION];
+        targets.extend(UNRELATED);
+        return targets;
+    }
+
+    #[test]
+    fn collection_elements_keep_the_type_their_typed_source_gives_them() {
+        assert_eq!(
+            uses(&every_target(), &["app/Uses/Reorder.php"]),
+            [
+                format!("app/Uses/Reorder.php:13 {MODEL_UPDATE} Typed"),
+                format!("app/Uses/Reorder.php:20 {MODEL_UPDATE} Typed"),
+                format!("app/Uses/Reorder.php:28 {MODEL_UPDATE} Typed"),
+            ],
+            "Model::get(), a relation property and a relation query keep TValue through sortBy, values, filter and map, so update is the model's and no unrelated update matches"
+        );
+    }
+
+    #[test]
+    fn a_chunk_callback_parameter_hinted_with_a_bare_collection_takes_the_builder_rows() {
+        assert_eq!(
+            uses(&every_target(), &["app/Uses/Owners.php"]),
+            [
+                format!("app/Uses/Owners.php:15 {ACCOUNT_RELATION} Typed"),
+                format!("app/Uses/Owners.php:15 {OWNER_RELATION} Typed"),
+                format!("app/Uses/Owners.php:22 {MODEL_UPDATE} Typed"),
+                format!("app/Uses/Owners.php:29 {MODEL_UPDATE} Typed"),
+            ],
+            "`function (Collection $tasks)` and `fn (Collection $tasks)` given to a relation's chunk take Collection<int, Task>, so `$task->owner?->account` reads typed relations and no DTO property"
+        );
+    }
+
+    #[test]
+    fn query_builder_rows_and_object_shapes_match_no_declared_member() {
+        assert_eq!(
+            uses(&every_target(), &["app/Uses/Rows.php"]),
+            Vec::<String>::new(),
+            "first(), get() items and chunk rows of a query builder are stdClass, and an object{{...}} shape declares no class, so their property reads use no declared property"
+        );
+    }
+
+    #[test]
+    fn an_unknown_receiver_or_member_name_is_an_unresolved_use() {
+        assert_eq!(
+            uses(&every_target(), &["app/Uses/Unknown.php"]),
+            [
+                format!("app/Uses/Unknown.php:11 {CONTROLLER_UPDATE} Unresolved(Receiver)"),
+                format!("app/Uses/Unknown.php:11 {LEDGER_UPDATE} Unresolved(Receiver)"),
+                format!("app/Uses/Unknown.php:11 {MODEL_UPDATE} Unresolved(Receiver)"),
+                format!("app/Uses/Unknown.php:16 {JOB_FILE} Unresolved(Receiver)"),
+                format!("app/Uses/Unknown.php:21 {LEDGER_UPDATE} Unresolved(Name)"),
+            ],
+            "a mixed receiver matches by name only, and so does a dynamic method name on a typed receiver"
+        );
+    }
+
+    #[test]
+    fn unresolved_uses_are_reported_apart_from_the_consumers() {
+        let answer = index().answer(&Query {
+            changes: Vec::new(),
+            request: request(&every_target(), &["app/Uses"]),
+            depth: 2,
+        });
+        let consumers: Vec<(String, Option<String>)> = answer
+            .tree
+            .consumers
+            .iter()
+            .map(|consumer| {
+                return (
+                    format!("{}:{}-{}", consumer.path, consumer.first, consumer.last),
+                    consumer.member.clone(),
+                );
+            })
+            .collect();
+        assert!(
+            consumers
+                .iter()
+                .all(|(path, _)| return !path.starts_with("app/Uses/Unknown.php")),
+            "no use on an unknown receiver makes a consumer: {consumers:?}"
+        );
+        assert!(
+            answer
+                .tree
+                .consumers
+                .iter()
+                .all(|consumer| return !consumer.resolution.is_by_name()),
+            "every consumer left is typed: {consumers:?}"
+        );
+        let unresolved = |line: u32, member: &str, target: &str, reason: Unknown| {
+            return UnresolvedUse {
+                path: "app/Uses/Unknown.php".to_owned(),
+                line,
+                member: Some(format!("method App\\Uses\\Unknown::{member}")),
+                target: target.to_owned(),
+                reason,
+            };
+        };
+        assert_eq!(
+            answer.tree.unresolved_uses,
+            [
+                unresolved(11, "call", CONTROLLER_UPDATE, Unknown::Receiver),
+                unresolved(11, "call", LEDGER_UPDATE, Unknown::Receiver),
+                unresolved(11, "call", MODEL_UPDATE, Unknown::Receiver),
+                unresolved(16, "read", JOB_FILE, Unknown::Receiver),
+                unresolved(21, "named", LEDGER_UPDATE, Unknown::Name),
+            ],
+            "the unresolved uses carry where they are, who makes them, what they name and why"
+        );
+    }
+}

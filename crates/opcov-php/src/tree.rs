@@ -10,7 +10,7 @@ use crate::chains::{Chains, Reached};
 use crate::consumers::Untyped;
 use crate::index::{Index, IndexStats};
 use crate::members::{Collector, Lines, Member, Members, innermost_callable};
-use crate::target::{Request, Resolution, Target};
+use crate::target::{Request, Resolution, Target, Unknown};
 
 const VIA: &str = " via ";
 
@@ -136,10 +136,20 @@ impl Consumer {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct UnresolvedUse {
+    pub path: String,
+    pub line: u32,
+    pub member: Option<String>,
+    pub target: String,
+    pub reason: Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
     pub changed: Vec<Member>,
     pub consumers: Vec<Consumer>,
+    pub unresolved_uses: Vec<UnresolvedUse>,
     pub analysed: usize,
     pub untyped: Vec<Untyped>,
 }
@@ -224,9 +234,35 @@ fn consumer_at(path: &str, line: u32, owner: Option<Member>) -> (Consumer, Optio
     );
 }
 
+fn ranked(
+    consumers: BTreeMap<(String, String), (Consumer, Option<Member>)>,
+    reached: &BTreeMap<String, Reached>,
+) -> Vec<Consumer> {
+    let mut ranked: Vec<Consumer> = consumers
+        .into_iter()
+        .filter_map(|((_, key), (consumer, _))| {
+            let reached = reached.get(&key)?;
+            return Some(Consumer {
+                depth: reached.level,
+                uses: reached.uses.clone(),
+                resolution: reached.resolution,
+                ..consumer
+            });
+        })
+        .collect();
+    ranked.sort_by(|left, right| {
+        return (left.depth, &left.path, left.first).cmp(&(right.depth, &right.path, right.first));
+    });
+    return ranked;
+}
+
 impl Index {
     #[must_use]
     pub fn answer(&self, query: &Query) -> Answer {
+        return crate::parallel::analysed(|| return self.answer_query(query));
+    }
+
+    fn answer_query(&self, query: &Query) -> Answer {
         let changed = self.changed_members(&query.changes);
         return Answer {
             tree: self.consumers(
@@ -329,6 +365,7 @@ impl Index {
         let mut members: BTreeMap<String, Vec<Member>> = BTreeMap::new();
         let mut consumers: BTreeMap<(String, String), (Consumer, Option<Member>)> = BTreeMap::new();
         let mut untyped: BTreeSet<Untyped> = BTreeSet::new();
+        let mut unresolved: BTreeSet<UnresolvedUse> = BTreeSet::new();
         let mut reached: BTreeMap<String, Reached> = BTreeMap::new();
         for level in 1..=depth {
             if frontier.is_empty() {
@@ -356,7 +393,21 @@ impl Index {
                 }) {
                     continue;
                 }
-                for context in found.contexts {
+                if let Some(reason) = found.resolution.unknown() {
+                    unresolved.insert(UnresolvedUse {
+                        path: found.path,
+                        line: found.line,
+                        member: owner.map(|member| return member.target.to_string()),
+                        target: found.target,
+                        reason,
+                    });
+                    continue;
+                }
+                for context in found
+                    .contexts
+                    .into_iter()
+                    .filter(|context| return context.resolution.unknown().is_none())
+                {
                     chains.link(
                         key.clone(),
                         used.to_owned(),
@@ -387,28 +438,10 @@ impl Index {
                 .cloned()
                 .collect();
         }
-        let consumers = consumers
-            .into_iter()
-            .filter_map(|((_, key), (consumer, _))| {
-                let reached = reached.get(&key)?;
-                return Some(Consumer {
-                    depth: reached.level,
-                    uses: reached.uses.clone(),
-                    resolution: reached.resolution,
-                    ..consumer
-                });
-            });
-        let mut consumers: Vec<Consumer> = consumers.collect();
-        consumers.sort_by(|left, right| {
-            return (left.depth, &left.path, left.first).cmp(&(
-                right.depth,
-                &right.path,
-                right.first,
-            ));
-        });
         return Tree {
             changed,
-            consumers,
+            consumers: ranked(consumers, &reached),
+            unresolved_uses: unresolved.into_iter().collect(),
             analysed: self.analysed(),
             untyped: untyped.into_iter().collect(),
         };

@@ -5,6 +5,7 @@ use serde::Serialize;
 use super::{Edge, EdgeChange, Node, NodeChange, NodeId};
 use crate::routes::BrokenRoute;
 use crate::target::Resolution;
+use crate::tree::UnresolvedUse;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct Link {
@@ -29,17 +30,24 @@ pub(super) struct Risks {
     pub(super) starts_resolving: Vec<Link>,
     pub(super) untouched_signature_callers: Vec<Link>,
     pub(super) unproven_uses: Vec<Link>,
+    pub(super) untyped_uses: Vec<UnresolvedUse>,
     pub(super) broken_routes: Vec<BrokenRoute>,
     pub(super) untested: Option<Vec<NodeId>>,
 }
 
 impl Risks {
-    pub(super) fn of(nodes: &[Node], edges: &[Edge], broken_routes: Vec<BrokenRoute>) -> Self {
+    pub(super) fn of(
+        nodes: &[Node],
+        edges: &[Edge],
+        untyped_uses: Vec<UnresolvedUse>,
+        broken_routes: Vec<BrokenRoute>,
+    ) -> Self {
         let by_id: BTreeMap<&NodeId, &Node> =
             nodes.iter().map(|node| return (&node.id, node)).collect();
         let change = |id: &NodeId| return by_id.get(id).map(|node| return node.change);
         let changed = |id: &NodeId| return by_id.get(id).is_some_and(|node| return node.depth == 0);
         let mut risks = Self {
+            untyped_uses,
             broken_routes,
             ..Self::default()
         };

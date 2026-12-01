@@ -86,12 +86,13 @@ mod abstract_class_strings {
     }
 
     #[test]
-    fn an_abstract_method_with_one_implementation_not_returning_a_class_constant_stays_by_name() {
+    fn an_abstract_method_with_one_implementation_not_returning_a_class_constant_stays_unresolved()
+    {
         let expected: Vec<String> = MAILS
             .iter()
             .map(|mail| {
                 return format!(
-                    "app/Opaque/SendOpaque.php:12 method App\\Mail\\{mail}::__construct ByName"
+                    "app/Opaque/SendOpaque.php:12 method App\\Mail\\{mail}::__construct Unresolved(Receiver)"
                 );
             })
             .collect();

@@ -148,12 +148,12 @@ mod requests {
         ]);
         expected.extend(handled(19));
         expected.extend(handled(20));
-        expected.extend(thrown(25, "ByName"));
+        expected.extend(thrown(25, "Unresolved(Receiver)"));
         expected.extend(handled(25));
         expected.extend(handled(30));
         assert_eq!(
             found, expected,
-            "throw and throw_if reach the exception's report, context and render and the handler's; report() reaches only the reporting hooks; abort and any other throw reach the handler; an exception of unknown type reaches the exception's hooks by name; the handler's register is not reached"
+            "throw and throw_if reach the exception's report, context and render and the handler's; report() reaches only the reporting hooks; abort and any other throw reach the handler; an exception of unknown type reaches the exception's hooks unresolved; the handler's register is not reached"
         );
     }
 
@@ -168,7 +168,7 @@ mod requests {
                 "app/Routing/Routes.php:17 method App\\Http\\Responses\\Download::toResponse Typed",
                 "app/Services/Plain.php:12 method App\\Http\\Responses\\Download::toResponse ByName",
                 "app/Uses/Errors.php:20 method App\\Http\\Responses\\Download::toResponse Typed",
-                "app/Uses/Errors.php:25 method App\\Http\\Responses\\Download::toResponse ByName",
+                "app/Uses/Errors.php:25 method App\\Http\\Responses\\Download::toResponse Unresolved(Receiver)",
             ],
             "a controller action and a route closure or arrow function return it, abort() renders it and an unknown throwable may be it; a public method of an unproven class returns it by name; a private method, a Container::call closure and a closure handed to a collection do not"
         );

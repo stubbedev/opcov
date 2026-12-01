@@ -7,7 +7,7 @@ use crate::eloquent::{
 };
 use crate::hierarchy::Hierarchy;
 use crate::sites::Calling;
-use crate::target::Resolution;
+use crate::target::{Resolution, Unknown};
 use crate::triggers::{Occurrence, any_is};
 use crate::types::Classes;
 
@@ -28,7 +28,7 @@ pub(crate) enum AttributeName {
 impl AttributeName {
     fn names(&self, key: &Key) -> Option<Resolution> {
         let Key::Named(key) = key else {
-            return Some(Resolution::ByName);
+            return Some(Resolution::Unresolved(Unknown::Name));
         };
         let named = match self {
             Self::Studly(studly) => folded(key) == folded(studly),
@@ -155,7 +155,8 @@ fn path_reaches(
 ) -> Option<Resolution> {
     let Path::Named(steps) = path else {
         let next = related_classes(hierarchy.codebase(), models, "");
-        return step_reaches("", models, &next).map(|_| return Resolution::ByName);
+        return step_reaches("", models, &next)
+            .map(|_| return Resolution::Unresolved(Unknown::Name));
     };
     let mut current = models.clone();
     let mut reached: Option<Resolution> = None;
@@ -277,7 +278,7 @@ impl ModelUse {
                             Key::Named(key) => key
                                 .eq_ignore_ascii_case(name)
                                 .then_some(Resolution::Typed)?,
-                            Key::Unknown => Resolution::ByName,
+                            Key::Unknown => Resolution::Unresolved(Unknown::Name),
                         };
                         owned(hierarchy, models, owner, Some(name))
                             .map(|found| return found.max(named))
