@@ -473,6 +473,13 @@ struct ServeArgs {
         help = "Stop after this many seconds without a query [default: run until stopped]"
     )]
     idle_timeout: Option<u64>,
+    #[arg(
+        long,
+        value_name = "JSON",
+        conflicts_with = "stop",
+        help = "Laravel's route table, as `php artisan route:list --json -vv` writes it: the served index reads routes from it instead of from the route scripts (a query that passes another one rebuilds the index with that one)"
+    )]
+    routes: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -696,7 +703,11 @@ fn serve_command(args: &ServeArgs) -> Result<Verdict, Failure> {
         })?;
         return Ok(Verdict::Clean);
     }
-    serve::serve(&root, args.idle_timeout.map(std::time::Duration::from_secs))?;
+    serve::serve(
+        &root,
+        args.idle_timeout.map(std::time::Duration::from_secs),
+        absolute(args.routes.as_deref())?.as_deref(),
+    )?;
     return Ok(Verdict::Clean);
 }
 

@@ -15,6 +15,7 @@ use crate::index::{
     scan, signature,
 };
 use crate::laravel;
+use crate::laravel::routing;
 use crate::project::{Application, BOOTSTRAP, Loads, Project, Resolved, loads, may_include};
 use crate::references::Reach;
 use crate::unaffected::declares_in;
@@ -38,13 +39,16 @@ fn included(file: &File) -> Loads {
     return loads(file, program, &names);
 }
 
-fn mentions_glob(contents: &[u8]) -> bool {
-    return contents
-        .windows(GLOB.len())
-        .any(|window| return window.eq_ignore_ascii_case(GLOB));
+fn mentions_listing(contents: &[u8]) -> bool {
+    return LISTINGS.iter().any(|listing| {
+        return contents
+            .windows(listing.len())
+            .any(|window| return window.eq_ignore_ascii_case(listing));
+    });
 }
 
-const GLOB: &[u8] = b"glob";
+const COMPOSER_MANIFEST: &str = "composer.json";
+const LISTINGS: [&[u8]; 5] = [b"glob", b"scandir", b"files", b"finder", b"migrations"];
 
 impl Index {
     fn reads(&self, project: &Project, application: Option<&Application>, relative: &str) -> bool {
@@ -52,7 +56,8 @@ impl Index {
         let scripted = application.is_some_and(|application| {
             return absolute.starts_with(application.config())
                 || application.providers() == Some(absolute.as_path())
-                || self.globbed(project, application, &absolute);
+                || absolute.parent() == Some(application.migrations().as_path())
+                || self.listed(project, application, &absolute);
         });
         return scripted
             || project
@@ -65,19 +70,19 @@ impl Index {
             );
     }
 
-    fn globbed(&self, project: &Project, application: &Application, absolute: &Path) -> bool {
+    fn listed(&self, project: &Project, application: &Application, absolute: &Path) -> bool {
         return self.sources.par_iter().any(|source| {
-            if !mentions_glob(source.file.contents.as_ref()) {
+            if !mentions_listing(source.file.contents.as_ref()) {
                 return false;
             }
             let includer = project.root().join(&source.path);
             return included(&source.file)
                 .inclusions
                 .iter()
-                .filter(|inclusion| return inclusion.globs())
+                .filter(|inclusion| return inclusion.lists())
                 .any(|inclusion| {
                     return matches!(
-                        project.resolve(application, &includer, inclusion),
+                        project.resolve(application, &includer, inclusion, None),
                         Resolved::Files(files) if files.iter().any(|file| return file == absolute)
                     );
                 });
@@ -128,6 +133,16 @@ impl Index {
         if relative == BOOTSTRAP {
             return Ok(Err(format!(
                 "{relative} changed, which configures the application and the scripts it loads"
+            )));
+        }
+        if project.root().join(relative) == project.installed() || relative == COMPOSER_MANIFEST {
+            return Ok(Err(format!(
+                "{relative} changed, which lists the packages and the providers they register"
+            )));
+        }
+        if self.views.holds(&project.root().join(relative)) {
+            return Ok(Err(format!(
+                "{relative} is a Blade template, which compiles against every view registration"
             )));
         }
         let Some(position) = self.positions.get(relative).copied() else {
@@ -267,7 +282,18 @@ impl Index {
             updated.push(relative);
         }
         self.hooks = merged_hooks(&self.sources);
-        self.listeners = collect_listeners(&self.context(), &self.sources, self.bootstrap.as_ref());
+        self.routes = routing::table(project, self)?;
+        self.listeners = collect_listeners(
+            &self.context(),
+            &self.sources,
+            self.bootstrap.as_ref(),
+            &self.registered,
+        );
+        self.registrations =
+            self.registrations
+                .refreshed(&self.metadata, &self.registered, &self.sources);
+        self.packages =
+            laravel::Packages::collect(&self.context(), &self.sources, &self.registrations);
         updated.sort();
         return Ok(Refresh::Updated(updated));
     }

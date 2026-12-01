@@ -14,4 +14,12 @@ abstract class ServiceProvider
     {
         require $path;
     }
+
+    protected function loadViewsFrom($path, $namespace)
+    {
+    }
+
+    protected function loadMigrationsFrom($paths)
+    {
+    }
 }

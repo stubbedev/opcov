@@ -811,6 +811,24 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   its container key. A registration opcov cannot evaluate is listed under
   `untyped`.
 
+- **Scripts, continued:** scripts also include migrations
+  (`database/migrations/*_*.php`, every `loadMigrationsFrom` path and
+  `Migrator::path()` directories), files loaded through
+  `File::requireOnce`/`getRequire`, files a loop requires (`foreach` over an
+  array, `glob`, `scandir`, `File::files`/`allFiles`, a Symfony `Finder`;
+  `array_map`/`array_walk`/`collect()->each` callbacks), files passed to a
+  method that loads its parameter (followed from every static,
+  `self`/`static`/`parent` and `$this` call, through inherited methods), and
+  the files registered providers load, packages included. A registered
+  provider's loads include those in its parent classes, except a method the
+  provider overrides without calling `parent::`. A load opcov cannot evaluate,
+  including a call whose path argument it cannot evaluate, is listed under its
+  own `unresolved` heading and key (also per side in `graph`), not under
+  `untyped`. Without `basePath:`, the base path is `APP_BASE_PATH` from opcov's
+  environment, else the Composer root, as Laravel infers it. `opcov serve`
+  watches each script's directory, the config directory and `bootstrap/`, and
+  rebuilds on `composer.json` or `vendor/composer/installed.json` changes.
+
 ### Request
 
 ```json

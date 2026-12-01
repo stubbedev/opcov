@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use opcov_php::{
     Answer, Changed, FileChange, Index, Project, Query, Request, RouteEntry, RouteTable, Target,
-    Tree,
+    Tree, Untyped,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,12 +19,31 @@ pub(crate) struct Entered {
     routes: Vec<RouteEntry>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Answered {
+    pub(crate) answer: Answer,
+    pub(crate) routes: Vec<Entered>,
+    pub(crate) unresolved: Vec<Untyped>,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Found {
     #[serde(flatten)]
     pub(crate) answer: Answer,
     pub(crate) routes: Vec<Entered>,
+    pub(crate) unresolved: Vec<Untyped>,
     served: bool,
+}
+
+impl Found {
+    fn of(answered: Answered, served: bool) -> Self {
+        return Self {
+            answer: answered.answer,
+            routes: answered.routes,
+            unresolved: answered.unresolved,
+            served,
+        };
+    }
 }
 
 pub(crate) fn changes(set: &ChangeSet) -> Vec<FileChange> {
@@ -119,11 +138,15 @@ pub(crate) fn answer(
     index: &Index,
     query: &Query,
     routes: Option<&Path>,
-) -> Result<(Answer, Vec<Entered>), Failure> {
+) -> Result<Answered, Failure> {
     let answer = index.answer(query);
     let table = routes::table(routes, project, index)?;
     let entered = entered(&table, &answer.tree)?;
-    return Ok((answer, entered));
+    return Ok(Answered {
+        answer,
+        routes: entered,
+        unresolved: index.unresolved(),
+    });
 }
 
 pub(crate) fn find(
@@ -133,22 +156,15 @@ pub(crate) fn find(
     via: Via,
 ) -> Result<Found, Failure> {
     if via == Via::Serve
-        && let Some((answer, routes)) = serve::ask(root, query, routes)?
+        && let Some(answered) = serve::ask(root, query, routes)?
     {
-        return Ok(Found {
-            answer,
-            routes,
-            served: true,
-        });
+        return Ok(Found::of(answered, true));
     }
-    let project = Project::open(root).map_err(|error| return Failure::failed(error.to_string()))?;
+    let project = Project::open(root)
+        .map_err(|error| return Failure::failed(error.to_string()))?
+        .with_routes(routes.map(Path::to_path_buf));
     let index = index::build(&project)?;
-    let (answer, routes) = answer(&project, &index, query, routes)?;
-    return Ok(Found {
-        answer,
-        routes,
-        served: false,
-    });
+    return Ok(Found::of(answer(&project, &index, query, routes)?, false));
 }
 
 pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> {
@@ -201,6 +217,15 @@ pub(crate) fn render_text(out: &mut dyn Write, found: &Found) -> io::Result<()> 
         )?;
         for untyped in &found.answer.tree.untyped {
             writeln!(out, "  {}\t{}", untyped.path, untyped.error)?;
+        }
+    }
+    if !found.unresolved.is_empty() {
+        writeln!(
+            out,
+            "loads opcov cannot follow, so the files they load are not searched:"
+        )?;
+        for unresolved in &found.unresolved {
+            writeln!(out, "  {}\t{}", unresolved.path, unresolved.error)?;
         }
     }
     return writeln!(

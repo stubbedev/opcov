@@ -20,6 +20,7 @@ mod review;
 use entries::EntryPoint;
 pub use markdown::Links;
 use middleware::GlobalMiddleware;
+pub(crate) use middleware::{MiddlewareNames, middleware_names};
 use review::{Impact, Risks};
 pub use review::{NodeCoverage, Ratio};
 
@@ -366,6 +367,7 @@ pub struct Graph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     untyped: Sides<Vec<Untyped>>,
+    unresolved: Sides<Vec<Untyped>>,
     index: Sides<IndexStats>,
 }
 
@@ -411,11 +413,7 @@ fn node_entries(
             } else {
                 base.index
             };
-            if entries::is_pest_file(index, path) {
-                vec![EntryPoint::PestTest]
-            } else {
-                Vec::new()
-            }
+            entries::of_script(index, path)
         }
     };
 }
@@ -741,6 +739,10 @@ impl Graph {
                 head: std::mem::take(&mut merge.head.untyped)
                     .into_iter()
                     .collect(),
+            },
+            unresolved: Sides {
+                base: base.index.unresolved(),
+                head: head.index.unresolved(),
             },
             index: Sides {
                 base: base.index.stats(),

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use opcov_php::{Answer, Index, Project, Query, Refresh};
+use opcov_php::{Index, Project, Query, Refresh};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -68,20 +68,11 @@ enum Message {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "reply")]
 enum Reply {
-    Answer {
-        answer: Answer,
-        routes: Vec<consumers::Entered>,
-    },
-    Graph {
-        rendered: String,
-    },
-    Loops {
-        files: iterables::Answers,
-    },
+    Answer(consumers::Answered),
+    Graph { rendered: String },
+    Loops { files: iterables::Answers },
     Stopped,
-    Error {
-        error: String,
-    },
+    Error { error: String },
 }
 
 type Fingerprint = Option<[u8; 32]>;
@@ -90,6 +81,7 @@ struct Live {
     project: Project,
     index: Index,
     inputs: BTreeMap<PathBuf, Fingerprint>,
+    routes: Option<(PathBuf, Fingerprint)>,
 }
 
 type Shared = Arc<RwLock<Live>>;
@@ -172,15 +164,43 @@ fn inputs(root: &Path) -> Result<BTreeMap<PathBuf, Fingerprint>, Failure> {
     return Ok(found);
 }
 
-fn build(root: &Path) -> Result<Live, Failure> {
+fn build(root: &Path, routes: Option<&Path>) -> Result<Live, Failure> {
     let inputs = inputs(root)?;
-    let project = Project::open(root).map_err(|error| return Failure::failed(error.to_string()))?;
+    let routes = routes
+        .map(|routes| return Ok((routes.to_path_buf(), digest(routes)?)))
+        .transpose()?;
+    let project = Project::open(root)
+        .map_err(|error| return Failure::failed(error.to_string()))?
+        .with_routes(routes.as_ref().map(|(path, _)| return path.clone()));
     let index = index::build(&project)?;
     return Ok(Live {
         project,
         index,
         inputs,
+        routes,
     });
+}
+
+fn route(shared: &Shared, routes: Option<&Path>) -> Result<(), Failure> {
+    let Some(routes) = routes else {
+        return Ok(());
+    };
+    let wanted = (routes.to_path_buf(), digest(routes)?);
+    if read(shared).routes.as_ref() == Some(&wanted) {
+        return Ok(());
+    }
+    let started = Instant::now();
+    let mut live = write(shared);
+    let root = live.project.root().to_path_buf();
+    *live = build(&root, Some(routes))?;
+    log!(
+        "rebuilt the index in {:.1?} with the routes {}",
+        started.elapsed(),
+        routes.display()
+    );
+    drop(live);
+    warm(shared);
+    return Ok(());
 }
 
 fn changed_input(live: &Live, paths: &BTreeSet<PathBuf>) -> Result<Option<String>, Failure> {
@@ -244,7 +264,8 @@ fn sync(shared: &Shared, pending: &Pending, extra: Vec<PathBuf>) -> Result<(), F
             log!("updated {} in {:.1?}", files.join(", "), started.elapsed());
         }
         Refresh::Rebuild(reason) => {
-            *live = build(&root)?;
+            let routes = live.routes.as_ref().map(|(path, _)| return path.clone());
+            *live = build(&root, routes.as_deref())?;
             log!("rebuilt the index in {:.1?}: {reason}", started.elapsed());
             drop(live);
             warm(shared);
@@ -262,6 +283,7 @@ const fn changes_content(kind: EventKind) -> bool {
 
 fn watch(
     project: &Project,
+    index: &Index,
     pending: &Pending,
 ) -> Result<(RecommendedWatcher, Receiver<()>), Failure> {
     let (sender, receiver) = mpsc::channel();
@@ -290,9 +312,18 @@ fn watch(
         .map(|path| return (path.clone(), RecursiveMode::Recursive))
         .collect();
     targets.push((root.to_path_buf(), RecursiveMode::NonRecursive));
-    for directory in ["config", AUTOLOAD_DIRECTORY] {
-        targets.push((root.join(directory), RecursiveMode::NonRecursive));
-    }
+    targets.push((root.join(AUTOLOAD_DIRECTORY), RecursiveMode::NonRecursive));
+    let scripts = index
+        .script_directories(project)
+        .map_err(|error| return Failure::failed(error.to_string()))?;
+    targets.extend(scripts.into_iter().map(|(directory, recursive)| {
+        let mode = if recursive {
+            RecursiveMode::Recursive
+        } else {
+            RecursiveMode::NonRecursive
+        };
+        return (directory, mode);
+    }));
     for (path, mode) in targets.into_iter().filter(|(path, _)| return path.exists()) {
         watcher.watch(&path, mode).map_err(|error| {
             return Failure::failed(format!("cannot watch {}: {error}", path.display()));
@@ -325,6 +356,25 @@ fn respond(stream: &UnixStream, reply: &Reply) {
     }
 }
 
+fn received(stream: &UnixStream) -> Result<Message, String> {
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|error| return format!("cannot read the request: {error}"))?;
+    let message = serde_json::from_str::<Message>(&line)
+        .map_err(|error| return format!("invalid request: {error}"))?;
+    if let Message::Query { version, .. }
+    | Message::Graph { version, .. }
+    | Message::Loops { version, .. } = &message
+        && version != VERSION
+    {
+        return Err(format!(
+            "opcov serve {VERSION} cannot answer opcov {version}: restart opcov serve"
+        ));
+    }
+    return Ok(message);
+}
+
 fn handle(
     stream: &UnixStream,
     shared: &Shared,
@@ -332,43 +382,13 @@ fn handle(
     stopping: &AtomicBool,
     socket: &Path,
 ) {
-    let mut line = String::new();
-    if let Err(error) = BufReader::new(stream).read_line(&mut line) {
-        respond(
-            stream,
-            &Reply::Error {
-                error: format!("cannot read the request: {error}"),
-            },
-        );
-        return;
-    }
-    let message = match serde_json::from_str::<Message>(&line) {
+    let message = match received(stream) {
         Ok(message) => message,
         Err(error) => {
-            respond(
-                stream,
-                &Reply::Error {
-                    error: format!("invalid request: {error}"),
-                },
-            );
+            respond(stream, &Reply::Error { error });
             return;
         }
     };
-    if let Message::Query { version, .. }
-    | Message::Graph { version, .. }
-    | Message::Loops { version, .. } = &message
-        && version != VERSION
-    {
-        respond(
-            stream,
-            &Reply::Error {
-                error: format!(
-                    "opcov serve {VERSION} cannot answer opcov {version}: restart opcov serve"
-                ),
-            },
-        );
-        return;
-    }
     match message {
         Message::Stop { .. } => {
             stopping.store(true, Ordering::SeqCst);
@@ -382,20 +402,42 @@ fn handle(
                 .changes
                 .iter()
                 .map(|change| return change.path.clone());
-            let reply = synced(shared, pending, changed, |live| {
-                let (answer, routes) =
-                    consumers::answer(&live.project, &live.index, &query, routes.as_deref())?;
-                return Ok(Reply::Answer { answer, routes });
-            });
+            let reply = route(shared, routes.as_deref()).map_or_else(
+                |error| {
+                    return Reply::Error {
+                        error: error.to_string(),
+                    };
+                },
+                |()| {
+                    return synced(shared, pending, changed, |live| {
+                        let answered = consumers::answer(
+                            &live.project,
+                            &live.index,
+                            &query,
+                            routes.as_deref(),
+                        )?;
+                        return Ok(Reply::Answer(answered));
+                    });
+                },
+            );
             respond(stream, &reply);
         }
         Message::Graph { request, .. } => {
-            let reply = synced(shared, pending, request.changed_paths(), |live| {
-                let started = Instant::now();
-                let described = graph::build_on(&live.project, &live.index, &request);
-                log!("described a change in {:.1?}", started.elapsed());
-                return described.map(|rendered| return Reply::Graph { rendered });
-            });
+            let reply = route(shared, request.routes.as_deref()).map_or_else(
+                |error| {
+                    return Reply::Error {
+                        error: error.to_string(),
+                    };
+                },
+                |()| {
+                    return synced(shared, pending, request.changed_paths(), |live| {
+                        let started = Instant::now();
+                        let described = graph::build_on(&live.project, &live.index, &request);
+                        log!("described a change in {:.1?}", started.elapsed());
+                        return described.map(|rendered| return Reply::Graph { rendered });
+                    });
+                },
+            );
             respond(stream, &reply);
         }
         Message::Loops { files, .. } => {
@@ -472,13 +514,17 @@ fn watchdog(idle: Duration, last: &Arc<Mutex<Instant>>, stopping: &Arc<AtomicBoo
     });
 }
 
-pub(crate) fn serve(root: &Path, idle: Option<Duration>) -> Result<(), Failure> {
+pub(crate) fn serve(
+    root: &Path,
+    idle: Option<Duration>,
+    routes: Option<&Path>,
+) -> Result<(), Failure> {
     let root =
         fs::canonicalize(root).map_err(|error| return Failure::io("resolve", root, &error))?;
     let socket = socket_path(&root)?;
     let listener = bind(&socket)?;
     let started = Instant::now();
-    let live = build(&root)?;
+    let live = build(&root, routes)?;
     log!(
         "indexed {} file(s) in {:.1?}, listening on {}",
         live.index.stats().scanned,
@@ -486,7 +532,7 @@ pub(crate) fn serve(root: &Path, idle: Option<Duration>) -> Result<(), Failure> 
         socket.display()
     );
     let pending: Pending = Arc::new(Mutex::new(BTreeSet::new()));
-    let (_watcher, events) = watch(&live.project, &pending)?;
+    let (_watcher, events) = watch(&live.project, &live.index, &pending)?;
     let shared: Shared = Arc::new(RwLock::new(live));
     warm(&shared);
     refresher(Arc::clone(&shared), Arc::clone(&pending), events);
@@ -574,7 +620,7 @@ pub(crate) fn ask(
     root: &Path,
     query: &Query,
     routes: Option<&Path>,
-) -> Result<Option<(Answer, Vec<consumers::Entered>)>, Failure> {
+) -> Result<Option<consumers::Answered>, Failure> {
     let Ok(mut stream) = UnixStream::connect(socket_path(root)?) else {
         return Ok(None);
     };
@@ -584,7 +630,7 @@ pub(crate) fn ask(
         routes: routes.map(Path::to_path_buf),
     };
     return match exchange(&mut stream, &message)? {
-        Reply::Answer { answer, routes } => Ok(Some((answer, routes))),
+        Reply::Answer(answered) => Ok(Some(answered)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
         Reply::Graph { .. } | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve stopped instead of answering".to_owned(),
@@ -603,7 +649,7 @@ pub(crate) fn graph(root: &Path, request: &graph::Request) -> Result<Option<Stri
     return match exchange(&mut stream, &message)? {
         Reply::Graph { rendered } => Ok(Some(rendered)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer { .. } | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
+        Reply::Answer(_) | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve did not describe the change".to_owned(),
         )),
     };
@@ -623,7 +669,7 @@ pub(crate) fn iterations(
     return match exchange(&mut stream, &message)? {
         Reply::Loops { files } => Ok(Some(files)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer { .. } | Reply::Graph { .. } | Reply::Stopped => Err(Failure::failed(
+        Reply::Answer(_) | Reply::Graph { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve did not type the loops".to_owned(),
         )),
     };
@@ -641,7 +687,7 @@ pub(crate) fn stop(root: &Path) -> Result<bool, Failure> {
     )? {
         Reply::Stopped => Ok(true),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer { .. } | Reply::Graph { .. } | Reply::Loops { .. } => Err(Failure::failed(
+        Reply::Answer(_) | Reply::Graph { .. } | Reply::Loops { .. } => Err(Failure::failed(
             "opcov serve answered instead of stopping".to_owned(),
         )),
     };

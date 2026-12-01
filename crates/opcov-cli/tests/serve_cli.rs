@@ -17,6 +17,8 @@ mod serve_cli {
     const REQUEST: &str = "method App\\Services\\Report::render";
     const PROJECT: &str = "project";
     const ROUTED: &str = "routes";
+    const SCRIPTS: &str = "scripts";
+    const TESTING: &str = "testing_edges";
 
     struct Server(Child);
 
@@ -166,6 +168,73 @@ mod serve_cli {
             );
             std::thread::sleep(POLL);
         }
+    }
+
+    fn ledger(runtime: &Path, root: &Path, extra: &[&str]) -> Output {
+        let mut arguments = vec![
+            "consumers",
+            "--root",
+            root.to_str().unwrap(),
+            "--target",
+            "method App\\Services\\Ledger::record",
+        ];
+        arguments.extend_from_slice(extra);
+        let output = opcov(runtime, &arguments);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return output;
+    }
+
+    #[test]
+    fn unresolved_loads_have_their_own_section_and_the_server_watches_script_directories() {
+        let (root, runtime) = workspace("scripts", SCRIPTS);
+        let text = String::from_utf8(ledger(&runtime, &root, &["--no-serve"]).stdout).unwrap();
+        assert!(
+            text.contains(
+                "loads opcov cannot follow, so the files they load are not searched:\n  routes/api.php\tline 8 loads a file whose path opcov cannot evaluate"
+            ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("the analyzer could not type them"),
+            "unresolved loads are not analysis failures: {text}"
+        );
+        let in_process: serde_json::Value = serde_json::from_slice(
+            &ledger(&runtime, &root, &["--no-serve", "--format", "json"]).stdout,
+        )
+        .unwrap();
+        assert_eq!(
+            in_process["unresolved"][1]["path"], "routes/web.php",
+            "{in_process}"
+        );
+        let log = root.with_file_name("serve.log");
+        let mut running = start(
+            &runtime,
+            &root,
+            Stdio::from(fs::File::create(&log).unwrap()),
+        );
+        wait_for(&log, "analysed");
+        let served: serde_json::Value =
+            serde_json::from_slice(&ledger(&runtime, &root, &["--format", "json"]).stdout).unwrap();
+        assert_eq!(served["served"], true);
+        assert_eq!(without_origin(served), without_origin(in_process));
+        fs::write(
+            root.join("routes/modules/gamma.php"),
+            "<?php\n\nApp\\Services\\Ledger::record('gamma');\n",
+        )
+        .unwrap();
+        wait_for(&log, "rebuilt the index");
+        let after = String::from_utf8(ledger(&runtime, &root, &[]).stdout).unwrap();
+        assert!(after.contains("routes/modules/gamma.php:3-3"), "{after}");
+        opcov(
+            &runtime,
+            &["serve", "--root", root.to_str().unwrap(), "--stop"],
+        );
+        assert!(running.0.wait().unwrap().success());
+        fs::remove_dir_all(&runtime).unwrap();
     }
 
     #[test]
@@ -344,6 +413,101 @@ mod serve_cli {
             &["serve", "--root", root.to_str().unwrap(), "--stop"],
         );
         assert!(running.0.wait().unwrap().success());
+        fs::remove_dir_all(&runtime).unwrap();
+    }
+
+    fn routed_consumers(runtime: &Path, root: &Path, extra: &[&str]) -> serde_json::Value {
+        let mut arguments = vec![
+            "consumers",
+            "--root",
+            root.to_str().unwrap(),
+            "--target",
+            "method App\\Http\\Controllers\\OrderController::index",
+            "--format",
+            "json",
+        ];
+        arguments.extend_from_slice(extra);
+        let output = opcov(runtime, &arguments);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return serde_json::from_slice(&output.stdout).unwrap();
+    }
+
+    fn testing_workspace(name: &str) -> (PathBuf, PathBuf) {
+        let (root, runtime) = workspace(name, TESTING);
+        let manifest = root.join("composer.json");
+        let composer = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            composer.replace(
+                "\"App\\\\\": \"app/\"",
+                "\"App\\\\\": \"app/\",\n            \"Tests\\\\\": \"tests/\"",
+            ),
+        )
+        .unwrap();
+        return (root, runtime);
+    }
+
+    fn consumer_lines(answer: &serde_json::Value) -> Vec<String> {
+        return answer["consumers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|consumer| return consumer.to_string())
+            .collect();
+    }
+
+    #[test]
+    fn a_server_reads_the_route_table_a_query_or_its_start_names_like_a_search_in_process() {
+        let (root, runtime) = testing_workspace("testing-routes");
+        let routes = root.join("routes.json");
+        let routes = routes.to_str().unwrap();
+        let in_process = routed_consumers(&runtime, &root, &["--routes", routes, "--no-serve"]);
+        let scripted = routed_consumers(&runtime, &root, &["--no-serve"]);
+        assert_ne!(
+            consumer_lines(&in_process),
+            consumer_lines(&scripted),
+            "the listed routes name no route orders.index, so the test that requests it reaches the action only through the scripts"
+        );
+        let mut queried = start(&runtime, &root, Stdio::null());
+        let served = routed_consumers(&runtime, &root, &["--routes", routes]);
+        assert_eq!(served["served"], true, "the server answers");
+        assert_eq!(without_origin(served), without_origin(in_process.clone()));
+        opcov(
+            &runtime,
+            &["serve", "--root", root.to_str().unwrap(), "--stop"],
+        );
+        assert!(queried.0.wait().unwrap().success());
+
+        let mut started = Command::new(BINARY)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .args([
+                "serve",
+                "--root",
+                root.to_str().unwrap(),
+                "--routes",
+                routes,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let waiting = Instant::now();
+        while fs::read_dir(&runtime).unwrap().next().is_none() {
+            assert!(waiting.elapsed() < STARTUP, "opcov serve did not listen");
+            std::thread::sleep(POLL);
+        }
+        let served = routed_consumers(&runtime, &root, &[]);
+        assert_eq!(served["served"], true, "the server answers");
+        assert_eq!(consumer_lines(&served), consumer_lines(&in_process));
+        opcov(
+            &runtime,
+            &["serve", "--root", root.to_str().unwrap(), "--stop"],
+        );
+        assert!(started.wait().unwrap().success());
         fs::remove_dir_all(&runtime).unwrap();
     }
 

@@ -137,7 +137,9 @@ impl Request {
 }
 
 fn open(root: &Path, request: &Request) -> Result<Project, Failure> {
-    let opened = Project::open(root).map_err(|error| return failed(&error))?;
+    let opened = Project::open(root)
+        .map_err(|error| return failed(&error))?
+        .with_routes(request.routes.clone());
     if request.tests {
         return Ok(opened.with_development());
     }
@@ -204,7 +206,7 @@ pub(crate) fn build(
     let patch = request.patch()?;
     let project = open(root, request)?.overlaid(head.clone());
     let overlay = overlay(root, &patch, head)?;
-    let base_project = project.clone().overlaid(overlay.clone());
+    let base_project = project.clone().with_routes(None).overlaid(overlay.clone());
     let persisted = !request.tests && head.is_empty();
     let (head_index, base_index) = thread::scope(|scope| {
         let base = scope.spawn(|| return index::build_unpersisted(&base_project));

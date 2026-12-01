@@ -14,7 +14,8 @@ use mago_syntax::parser::parse_file;
 mod scripts;
 
 pub(crate) use scripts::{
-    Application, BOOTSTRAP, CallSite, Inclusion, Loading, Loads, Resolved, loads, may_include,
+    APP_BASE_PATH, Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Provided,
+    Registration, Resolved, ViewPath, calls, loads, may_include,
 };
 
 const COMPOSER_DIR: &str = "vendor/composer";
@@ -25,6 +26,7 @@ const VENDOR_DIR: &[u8] = b"$vendorDir";
 const BASE_DIR: &[u8] = b"$baseDir";
 const ROOT_MANIFEST: &str = "composer.json";
 const LOCK_FILE: &str = "composer.lock";
+const INSTALLED: &str = "composer/installed.json";
 const VENDOR: &str = "vendor";
 const AUTOLOAD: &str = "autoload";
 const AUTOLOAD_DEV: &str = "autoload-dev";
@@ -194,6 +196,8 @@ pub struct Project {
     always: Vec<PathBuf>,
     scope: Vec<PathBuf>,
     development: Vec<PathBuf>,
+    app_base_path: Option<String>,
+    routes: Option<PathBuf>,
 }
 
 fn lower(text: &str) -> String {
@@ -250,6 +254,8 @@ impl Project {
             always,
             scope,
             development,
+            app_base_path: std::env::var(APP_BASE_PATH).ok(),
+            routes: None,
         });
     }
 
@@ -305,6 +311,27 @@ impl Project {
     }
 
     #[must_use]
+    pub fn with_routes(mut self, routes: Option<PathBuf>) -> Self {
+        self.routes = routes;
+        return self;
+    }
+
+    #[must_use]
+    pub fn routes(&self) -> Option<&Path> {
+        return self.routes.as_deref();
+    }
+
+    #[must_use]
+    pub fn with_app_base_path(mut self, base: Option<String>) -> Self {
+        self.app_base_path = base;
+        return self;
+    }
+
+    pub(crate) fn installed(&self) -> PathBuf {
+        return self.vendor.join(INSTALLED);
+    }
+
+    #[must_use]
     pub fn with_development(mut self) -> Self {
         self.scope.extend(self.development.iter().cloned());
         self.scope.sort();
@@ -329,7 +356,7 @@ impl Project {
         };
     }
 
-    fn exists(&self, path: &Path) -> bool {
+    pub(crate) fn exists(&self, path: &Path) -> bool {
         return match self.overlay.get(path) {
             Some(Overlaid::Contents(_)) => true,
             Some(Overlaid::Absent) => false,

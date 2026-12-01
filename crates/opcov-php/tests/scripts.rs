@@ -49,6 +49,58 @@ mod scripts {
         return scripts;
     }
 
+    fn unresolved(path: &str, line: u32) -> Untyped {
+        return Untyped {
+            path: path.to_owned(),
+            error: format!(
+                "line {line} loads a file whose path opcov cannot evaluate, so the uses in that file are not searched"
+            ),
+        };
+    }
+
+    #[test]
+    fn the_application_base_path_follows_app_base_path_like_laravel_infers_it() {
+        let bootstrap = fixture(BOOTSTRAP).replace(
+            "configure(basePath: dirname(__DIR__))",
+            "configure(basePath: $_ENV['APP_BASE_PATH'] ?? dirname(__DIR__))",
+        );
+        let alternate = root().join("alternate");
+        let project = project(&[
+            (BOOTSTRAP, Some(&bootstrap)),
+            ("alternate/config/queue.php", Some("<?php\n\nreturn [];\n")),
+        ])
+        .with_app_base_path(Some(alternate.to_string_lossy().into_owned()));
+        let index = Index::build(&project).unwrap();
+        let found = scripts(&index, &project);
+        assert!(
+            found.contains(&"alternate/config/queue.php".to_owned())
+                && !found.contains(&"config/app.php".to_owned()),
+            "the config directory follows the environment's base path: {found:?}"
+        );
+        let defaulted =
+            Index::build(&self::project(&[(BOOTSTRAP, Some(&bootstrap))]).with_app_base_path(None))
+                .unwrap();
+        assert!(
+            defaulted
+                .unresolved()
+                .iter()
+                .all(|report| return report.path != BOOTSTRAP),
+            "without the variable, the fallback applies"
+        );
+    }
+
+    #[test]
+    fn view_directories_a_provider_loads_are_exposed() {
+        let index = Index::build(&project(&[])).unwrap();
+        assert_eq!(
+            index.views(),
+            vec![(
+                Some("admin".to_owned()),
+                root().join("resources/views/admin")
+            )]
+        );
+    }
+
     fn uses(index: &Index, target: &str, within: &[&str]) -> Vec<(String, Resolution)> {
         let request = Request {
             targets: vec![target.parse().unwrap()],
@@ -72,24 +124,38 @@ mod scripts {
             .collect();
     }
 
-    const LOADED: [&str; 17] = [
+    const LOADED: [&str; 31] = [
         "bootstrap/app.php",
         "bootstrap/providers.php",
         "config/app.php",
         "config/logging.php",
         "config/services/ledger.php",
+        "database/migrations/2024_01_01_000000_create_orders.php",
         "modules/billing/late.php",
+        "modules/billing/migrations/2024_02_01_000000_create_invoices.php",
+        "modules/billing/registered.php",
         "modules/billing/routes.php",
+        "modules/billing/schema/2024_03_01_000000_create_payments.php",
+        "modules/forwarding/booted.php",
+        "routes/all/deep/five.php",
         "routes/api.php",
         "routes/channels.php",
         "routes/console.php",
         "routes/extra.php",
+        "routes/found/four.php",
         "routes/helped.php",
+        "routes/inherited.php",
+        "routes/instance.php",
+        "routes/listed/one.php",
+        "routes/listed/two.php",
         "routes/modules/alpha.php",
         "routes/modules/beta.php",
+        "routes/required.php",
+        "routes/scanned/three.php",
         "routes/then.php",
         "routes/web.php",
         "routes/web/nested.php",
+        "vendor/acme/package/routes/acme.php",
     ];
 
     #[test]
@@ -105,12 +171,25 @@ mod scripts {
         assert_eq!(
             uses(&index, LEDGER_RECORD, &[]),
             typed(&[
+                "database/migrations/2024_01_01_000000_create_orders.php:9",
                 "modules/billing/late.php:5",
+                "modules/billing/migrations/2024_02_01_000000_create_invoices.php:9",
+                "modules/billing/registered.php:5",
                 "modules/billing/routes.php:5",
+                "modules/billing/schema/2024_03_01_000000_create_payments.php:9",
+                "modules/forwarding/booted.php:5",
+                "routes/all/deep/five.php:5",
                 "routes/extra.php:5",
+                "routes/found/four.php:5",
                 "routes/helped.php:5",
+                "routes/inherited.php:5",
+                "routes/instance.php:5",
+                "routes/listed/one.php:5",
+                "routes/listed/two.php:5",
                 "routes/modules/alpha.php:5",
                 "routes/modules/beta.php:5",
+                "routes/required.php:5",
+                "routes/scanned/three.php:5",
                 "routes/then.php:5",
                 "routes/web.php:9",
             ])
@@ -143,7 +222,11 @@ mod scripts {
                 "method App\\Http\\Controllers\\OrderController::index",
                 &[]
             ),
-            typed(&["routes/api.php:6", "routes/web.php:8"])
+            typed(&[
+                "routes/api.php:6",
+                "routes/web.php:8",
+                "vendor/acme/package/routes/acme.php:6",
+            ])
         );
         assert_eq!(
             uses(&index, "method App\\Console\\Reporter::send", &[]),
@@ -162,16 +245,17 @@ mod scripts {
     #[test]
     fn a_file_loaded_through_a_path_opcov_cannot_evaluate_is_reported() {
         let index = Index::build(&project(&[])).unwrap();
+        assert_eq!(
+            index.unresolved(),
+            vec![unresolved("routes/api.php", 8), unresolved(WEB, 19),]
+        );
         let request = Request {
             targets: vec![LEDGER_RECORD.parse().unwrap()],
             within: vec![WEB.to_owned()],
         };
-        assert_eq!(
-            index.uses(&request).untyped,
-            vec![Untyped {
-                path: WEB.to_owned(),
-                error: "line 19 loads a file whose path opcov cannot evaluate, so the uses in that file are not searched".to_owned(),
-            }]
+        assert!(
+            index.uses(&request).untyped.is_empty(),
+            "unresolved loads are not analysis failures"
         );
     }
 
@@ -187,16 +271,33 @@ mod scripts {
             !scripts(&index, &project).contains(&"routes/helped.php".to_owned()),
             "without the call, nothing loads the helped routes"
         );
-        let request = Request {
-            targets: vec![LEDGER_RECORD.parse().unwrap()],
-            within: vec!["app/Support".to_owned()],
-        };
         assert!(
-            index.uses(&request).untyped.contains(&Untyped {
-                path: "app/Support/Routes.php".to_owned(),
-                error: "line 11 loads a file whose path opcov cannot evaluate, so the uses in that file are not searched".to_owned(),
-            }),
-            "a parameter no recorded call fills is reported where it loads"
+            index
+                .unresolved()
+                .contains(&unresolved("routes/api.php", 8)),
+            "a call whose argument opcov cannot evaluate is reported where it calls"
+        );
+        let api =
+            fixture("routes/api.php").replace("\\App\\Support\\Routes::register($elsewhere);", "");
+        let web = fixture(WEB)
+            .replace(
+                "\\App\\Support\\Routes::register(__DIR__ . '/helped.php');",
+                "",
+            )
+            .replace(
+                "\\App\\Support\\AdminRoutes::register(__DIR__ . '/inherited.php');",
+                "",
+            );
+        let uncalled = Index::build(&self::project(&[
+            (WEB, Some(&web)),
+            ("routes/api.php", Some(&api)),
+        ]))
+        .unwrap();
+        assert!(
+            uncalled
+                .unresolved()
+                .contains(&unresolved("app/Support/Routes.php", 11)),
+            "a parameter no call fills is reported where it loads"
         );
     }
 
@@ -206,13 +307,11 @@ mod scripts {
             "configure(basePath: dirname(__DIR__))",
             "configure(basePath: $_ENV['APP_BASE_PATH'])",
         );
-        let index = Index::build(&project(&[(BOOTSTRAP, Some(&bootstrap))])).unwrap();
-        let request = Request {
-            targets: vec![LEDGER_RECORD.parse().unwrap()],
-            within: vec![BOOTSTRAP.to_owned()],
-        };
+        let index =
+            Index::build(&project(&[(BOOTSTRAP, Some(&bootstrap))]).with_app_base_path(None))
+                .unwrap();
         assert!(
-            index.uses(&request).untyped.contains(&Untyped {
+            index.unresolved().contains(&Untyped {
                 path: BOOTSTRAP.to_owned(),
                 error: "line 16 sets an application path opcov cannot evaluate, so the scripts are found from Laravel's default paths".to_owned(),
             }),

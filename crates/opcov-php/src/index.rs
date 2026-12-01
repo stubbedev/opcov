@@ -29,13 +29,20 @@ use crate::facts::FileFacts;
 use crate::hierarchy::{TraitUsers, trait_users};
 use crate::inferred::{self, Inferred};
 use crate::laravel;
-use crate::laravel::{Hooks, ListenerSources, Listeners};
+use crate::laravel::routing::{self, Loaded};
+use crate::laravel::{
+    ConfigurationBase, Hooks, ListenerSources, Listeners, RegisteredProviders, RegistrationInputs,
+    Registrations,
+};
 use crate::project::{
-    Application, BOOTSTRAP, CallSite, Inclusion, Loading, Loads, Project, Resolved, loads,
+    Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Project, Provided,
+    Registration, Resolved, ViewPath, calls, loads,
 };
 use crate::references::{Reach, referenced_classes};
-use crate::sites::names_members_dynamically;
+use crate::routes::{RouteTable, RoutesError};
+use crate::sites::{Dynamism, dynamism};
 use crate::trait_scope::TraitScope;
+use crate::views::{self, Catalog, ViewHooks};
 
 const PRELUDE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.bin"));
 
@@ -49,6 +56,10 @@ pub enum IndexError {
     Cache {
         name: String,
         error: CacheError,
+    },
+    Routes {
+        path: PathBuf,
+        error: Box<RoutesError>,
     },
 }
 
@@ -65,6 +76,13 @@ impl std::fmt::Display for IndexError {
             Self::Cache { name, error } => {
                 write!(formatter, "cannot cache the scan of {name}: {error}")
             }
+            Self::Routes { path, error } => {
+                write!(
+                    formatter,
+                    "cannot read the routes {}: {error}",
+                    path.display()
+                )
+            }
         };
     }
 }
@@ -74,7 +92,7 @@ impl std::error::Error for IndexError {}
 impl IndexError {
     fn path(&self) -> Option<&Path> {
         return match self {
-            Self::Read { path, .. } => Some(path),
+            Self::Read { path, .. } | Self::Routes { path, .. } => Some(path),
             Self::Prelude(_) | Self::Cache { .. } => None,
         };
     }
@@ -97,11 +115,17 @@ pub struct Index {
     pub(crate) hooks: Hooks,
     pub(crate) listeners: Listeners,
     pub(crate) bootstrap: Option<File>,
+    pub(crate) registered: RegisteredProviders,
+    pub(crate) followed: Followed,
     pub(crate) symbol_references: SymbolReferences,
     pub(crate) trait_users: TraitUsers,
     pub(crate) inferred: Inferred,
     pub(crate) positions: HashMap<String, usize>,
     pub(crate) untyped: Vec<Untyped>,
+    pub(crate) views: Catalog,
+    pub(crate) registrations: Registrations,
+    pub(crate) packages: laravel::Packages,
+    pub(crate) routes: RouteTable,
     root: PathBuf,
     stats: IndexStats,
 }
@@ -133,7 +157,14 @@ pub(crate) struct Record {
     pub(crate) signature: Signature,
     pub(crate) references: BTreeSet<String>,
     pub(crate) hooks: Hooks,
-    pub(crate) dynamic: bool,
+    pub(crate) dynamic: Dynamism,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Followed {
+    pub(crate) unresolved: Vec<Untyped>,
+    pub(crate) views: Vec<ViewPath>,
+    pub(crate) loaded: Vec<Loaded>,
 }
 
 pub(crate) struct Source {
@@ -153,6 +184,19 @@ impl Source {
             record,
         };
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deferral {
+    Provider,
+    Abstract,
+}
+
+#[derive(Clone)]
+struct Pending {
+    includer: PathBuf,
+    inclusion: Inclusion,
+    late: Option<String>,
 }
 
 impl std::fmt::Debug for Index {
@@ -191,7 +235,7 @@ pub(crate) struct Scanned {
     pub(crate) metadata: CodebaseMetadata,
     pub(crate) references: BTreeSet<String>,
     pub(crate) hooks: Hooks,
-    pub(crate) dynamic: bool,
+    pub(crate) dynamic: Dynamism,
     pub(crate) loads: Loads,
 }
 
@@ -282,6 +326,7 @@ enum Visit {
     Source(File),
     Loaded(File),
     Path(PathBuf),
+    Executed(PathBuf),
 }
 
 fn file_name(file: &File) -> String {
@@ -298,9 +343,9 @@ struct Walk<'a> {
     scanned: &'a Mutex<Vec<Part>>,
     failures: &'a Mutex<Vec<IndexError>>,
     application: Option<&'a Application>,
-    unresolved: &'a Mutex<Vec<Untyped>>,
-    called: &'a Mutex<Vec<(PathBuf, Inclusion)>>,
-    calls: &'a Mutex<Vec<(PathBuf, CallSite)>>,
+    followed: &'a Mutex<Followed>,
+    pending: &'a Mutex<Vec<Pending>>,
+    deferred: &'a Mutex<Vec<(PathBuf, Inclusion, Deferral)>>,
 }
 
 impl Walk<'_> {
@@ -323,8 +368,7 @@ impl Walk<'_> {
         return Obtained::encoded(key, scan(file, self.settings, reach));
     }
 
-    fn obtain_path(&self, path: &Path) -> Result<Obtained, IndexError> {
-        let reach = Reach::Declarations;
+    fn obtain_path(&self, path: &Path, reach: Reach) -> Result<Obtained, IndexError> {
         if let Some(caching) = self.caching
             && caching.vendor
             && self.project.is_vendored(path)
@@ -350,33 +394,67 @@ impl Walk<'_> {
             .push(error);
     }
 
+    fn report(&self, includer: &Path, line: u32) {
+        let report = unresolved(&logical_name(self.root, includer), line);
+        locked(self.followed).unresolved.push(report);
+    }
+
     fn include<'scope>(
         &'scope self,
         scope: &rayon::Scope<'scope>,
         application: &Application,
-        includer: &str,
-        loads: Loads,
+        includer: &Path,
+        inclusions: Vec<Inclusion>,
+        late: Option<&str>,
     ) {
-        let path = self.root.join(includer);
-        locked(self.calls).extend(
-            loads
-                .calls
-                .into_iter()
-                .map(|call| return (path.clone(), call)),
-        );
-        for inclusion in loads.inclusions {
+        for inclusion in inclusions {
+            if late.is_none() {
+                let provider = inclusion
+                    .enclosing_class()
+                    .is_some_and(|class| return self.project.is_provider(application, class));
+                if provider || inclusion.in_abstract_class() {
+                    let deferral = if provider {
+                        Deferral::Provider
+                    } else {
+                        Deferral::Abstract
+                    };
+                    locked(self.deferred).push((includer.to_path_buf(), inclusion, deferral));
+                    continue;
+                }
+            }
             if inclusion.takes_arguments() {
-                locked(self.called).push((path.clone(), inclusion));
+                locked(self.pending).push(Pending {
+                    includer: includer.to_path_buf(),
+                    inclusion,
+                    late: late.map(str::to_owned),
+                });
                 continue;
             }
-            match self.project.resolve(application, &path, &inclusion) {
+            if inclusion.views() {
+                match self
+                    .project
+                    .resolve_views(application, includer, &inclusion, late)
+                {
+                    Some(views) => locked(self.followed).views.extend(views),
+                    None if inclusion.loading == Loading::Certain => {
+                        self.report(includer, inclusion.line);
+                    }
+                    None => {}
+                }
+                continue;
+            }
+            match self
+                .project
+                .resolve(application, includer, &inclusion, late)
+            {
                 Resolved::Files(files) => {
+                    self.loaded(includer, inclusion.line, &files);
                     for file in self.claimed(files) {
                         scope.spawn(move |scope| self.visit_script(scope, &file));
                     }
                 }
                 Resolved::Unknown if inclusion.loading == Loading::Certain => {
-                    locked(self.unresolved).push(unresolved(includer, inclusion.line));
+                    self.report(includer, inclusion.line);
                 }
                 Resolved::Unknown => {}
             }
@@ -390,38 +468,187 @@ impl Walk<'_> {
             .collect();
     }
 
-    fn settle(&self, application: &Application) -> Vec<PathBuf> {
-        let calls = locked(self.calls).clone();
-        let called = locked(self.called).clone();
-        let mut fresh = Vec::new();
-        for (includer, inclusion) in &called {
-            let found = self
-                .project
-                .resolve_called(application, includer, inclusion, &calls);
-            fresh.extend(self.claimed(found.files));
-        }
-        return fresh;
+    fn call_sites(
+        &self,
+        methods: &BTreeSet<String>,
+    ) -> (Vec<(PathBuf, CallSite)>, BTreeMap<String, usize>) {
+        let mentions = crate::consumers::Mentions::new(methods).ok();
+        let (declarers, files) = {
+            let parts = locked(self.scanned);
+            let declarers = parts
+                .iter()
+                .flat_map(|part| return part.metadata.class_likes.values())
+                .flat_map(|class| return class.methods.iter())
+                .map(|method| return method.to_string().to_ascii_lowercase())
+                .filter(|method| return methods.contains(method))
+                .fold(
+                    BTreeMap::new(),
+                    |mut declarers: BTreeMap<String, usize>, method| {
+                        let count = declarers.entry(method).or_default();
+                        *count = count.saturating_add(1);
+                        return declarers;
+                    },
+                );
+            let files: Vec<File> = parts
+                .iter()
+                .filter_map(|part| {
+                    return match &part.origin {
+                        Origin::Source(file, ..) => Some(file),
+                        Origin::Declarations => None,
+                    };
+                })
+                .filter(|file| {
+                    return mentions
+                        .as_ref()
+                        .is_none_or(|mentions| return mentions.in_source(file.contents.as_ref()));
+                })
+                .map(|file| {
+                    return File::ephemeral(
+                        Cow::Owned(file.name.to_vec()),
+                        Cow::Owned(file.contents.to_vec()),
+                    );
+                })
+                .collect();
+            drop(parts);
+            (declarers, files)
+        };
+        let sites = files
+            .par_iter()
+            .flat_map_iter(|file| {
+                let arena = LocalArena::new();
+                let program = parse_file(&arena, file);
+                let names = NameResolver::new(&arena).resolve(program);
+                let path = self.root.join(file_name(file));
+                return calls(file, program, &names, methods)
+                    .into_iter()
+                    .map(move |site| return (path.clone(), site));
+            })
+            .collect();
+        return (sites, declarers);
     }
 
-    fn report_called(&self, application: &Application) {
-        let calls = locked(self.calls).clone();
-        let called = locked(self.called).clone();
-        let mut reports = Vec::new();
-        for (includer, inclusion) in &called {
-            let found = self
-                .project
-                .resolve_called(application, includer, inclusion, &calls);
-            if !found.matched && inclusion.loading == Loading::Certain {
-                reports.push(unresolved(
-                    &logical_name(self.root, includer),
-                    inclusion.line,
-                ));
-            }
-            reports.extend(found.unresolved.iter().map(|(caller, line)| {
-                return unresolved(&logical_name(self.root, caller), *line);
-            }));
+    fn resolve_pending(&self, application: &Application) -> Vec<(Pending, Called)> {
+        let pending = locked(self.pending).clone();
+        let methods: BTreeSet<String> = pending
+            .iter()
+            .filter_map(|pending| return pending.inclusion.method())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        if methods.is_empty() {
+            return pending
+                .into_iter()
+                .map(|pending| return (pending, Called::default()))
+                .collect();
         }
-        locked(self.unresolved).extend(reports);
+        let (sites, declarers) = self.call_sites(&methods);
+        return pending
+            .into_iter()
+            .map(|pending| {
+                let unique = pending.inclusion.method().is_some_and(|method| {
+                    return declarers
+                        .get(&method.to_ascii_lowercase())
+                        .is_none_or(|count| return *count <= 1);
+                });
+                let called = self.project.resolve_called(
+                    application,
+                    &pending.includer,
+                    &pending.inclusion,
+                    &sites,
+                    pending.late.as_deref(),
+                    unique,
+                );
+                return (pending, called);
+            })
+            .collect();
+    }
+
+    fn follow_calls(&self, application: &Application, provided: &[Provided]) {
+        loop {
+            let fresh = self.settle(application);
+            if fresh.is_empty() {
+                break;
+            }
+            rayon::scope(|scope| {
+                for path in &fresh {
+                    scope.spawn(|scope| self.visit_script(scope, path));
+                }
+            });
+        }
+        self.report_pending(application, provided);
+    }
+
+    fn settle(&self, application: &Application) -> Vec<PathBuf> {
+        return self
+            .resolve_pending(application)
+            .into_iter()
+            .flat_map(|(pending, called)| {
+                self.loaded(&pending.includer, pending.inclusion.line, &called.files);
+                return self.claimed(called.files);
+            })
+            .collect();
+    }
+
+    fn loaded(&self, includer: &Path, line: u32, files: &[PathBuf]) {
+        if files.is_empty() {
+            return;
+        }
+        locked(self.followed).loaded.push(Loaded {
+            includer: includer.to_path_buf(),
+            line,
+            files: files.to_vec(),
+        });
+    }
+
+    fn report_pending(&self, application: &Application, provided: &[Provided]) {
+        for (pending, called) in self.resolve_pending(application) {
+            if !called.matched && pending.inclusion.loading == Loading::Certain {
+                self.report(&pending.includer, pending.inclusion.line);
+            }
+            for (caller, line) in called.unresolved {
+                self.report(&caller, line);
+            }
+        }
+        let deferred = locked(self.deferred).clone();
+        for (includer, inclusion, deferral) in deferred {
+            let covered = provided
+                .iter()
+                .any(|provided| return provided.file == includer);
+            if !covered && deferral == Deferral::Abstract && inclusion.loading == Loading::Certain {
+                self.report(&includer, inclusion.line);
+            }
+        }
+    }
+
+    fn templates(&self, registered: &RegisteredProviders) -> Catalog {
+        let Some(application) = self.application else {
+            return Catalog::default();
+        };
+        let parts = std::mem::take(&mut *locked(self.scanned));
+        let paths = locked(self.followed).views.clone();
+        let compiled = templates(
+            self.project,
+            self.settings,
+            application,
+            registered,
+            &parts,
+            &paths,
+        );
+        locked(self.scanned).extend(parts);
+        return match compiled {
+            Ok(compilation) => {
+                rayon::scope(|scope| {
+                    for file in compilation.files {
+                        scope.spawn(|scope| self.visit(scope, Visit::Source(file)));
+                    }
+                });
+                locked(self.followed).unresolved.extend(compilation.untyped);
+                compilation.catalog
+            }
+            Err(error) => {
+                self.fail(error);
+                Catalog::default()
+            }
+        };
     }
 
     fn visit_script<'scope>(&'scope self, scope: &rayon::Scope<'scope>, path: &Path) {
@@ -435,7 +662,8 @@ impl Walk<'_> {
         let obtained = match &visit {
             Visit::Source(file) => self.obtain_file(file, Reach::Everything),
             Visit::Loaded(file) => self.obtain_file(file, Reach::Declarations),
-            Visit::Path(path) => self.obtain_path(path),
+            Visit::Path(path) => self.obtain_path(path, Reach::Declarations),
+            Visit::Executed(path) => self.obtain_path(path, Reach::Everything),
         };
         let Obtained {
             scanned:
@@ -453,7 +681,8 @@ impl Walk<'_> {
             Err(error) => return self.fail(error),
         };
         if let (Visit::Source(file), Some(application)) = (&visit, self.application) {
-            self.include(scope, application, &file_name(file), loads);
+            let includer = self.root.join(file_name(file));
+            self.include(scope, application, &includer, loads.inclusions, None);
         }
         let unseen: Vec<String> = references
             .iter()
@@ -466,7 +695,7 @@ impl Walk<'_> {
                 Origin::Source(file, references, dynamic),
             ),
             Visit::Loaded(file) => (file.name.to_vec(), Origin::Declarations),
-            Visit::Path(path) => (
+            Visit::Path(path) | Visit::Executed(path) => (
                 logical_name(self.root, &path).into_bytes(),
                 Origin::Declarations,
             ),
@@ -509,7 +738,10 @@ pub(crate) fn scan(file: &File, settings: &Settings, reach: Reach) -> Scanned {
     let names = NameResolver::new(&arena).resolve(program);
     let references = referenced_classes(file.contents.as_ref(), program, &names, reach);
     let mut collecting = laravel::HookCollecting::default();
-    let dynamic = reach == Reach::Everything && names_members_dynamically(program);
+    let dynamic = match reach {
+        Reach::Everything => dynamism(program, &names),
+        Reach::Declarations => Dynamism::Absent,
+    };
     if reach == Reach::Everything {
         laravel::HookCollector { names: &names }.walk_program(program, &mut collecting);
     }
@@ -550,7 +782,7 @@ fn unresolved(includer: &str, line: u32) -> Untyped {
 }
 
 enum Origin {
-    Source(File, BTreeSet<String>, bool),
+    Source(File, BTreeSet<String>, Dynamism),
     Declarations,
 }
 
@@ -563,12 +795,35 @@ struct Part {
     entry: Option<(Key, Vec<u8>)>,
 }
 
+fn settled(application: Option<&Application>) -> Followed {
+    return Followed {
+        unresolved: application
+            .map_or(&[][..], Application::unresolved)
+            .iter()
+            .map(|line| return unsettled(*line))
+            .collect(),
+        views: Vec::new(),
+        loaded: Vec::new(),
+    };
+}
+
+fn provided(
+    project: &Project,
+    application: Option<&Application>,
+    registered: &RegisteredProviders,
+) -> Vec<Provided> {
+    return application.map_or_else(Vec::new, |application| {
+        return project.provided(application, registered.classes());
+    });
+}
+
 fn scan_reachable(
     project: &Project,
     settings: &Settings,
     caching: Option<&Caching>,
     application: Option<&Application>,
-) -> Result<(Vec<Part>, Vec<Untyped>), IndexError> {
+    registered: &RegisteredProviders,
+) -> Result<(Vec<Part>, Followed, Catalog), IndexError> {
     let root = project.root();
     let sources: Vec<File> = project
         .source_files()
@@ -590,15 +845,10 @@ fn scan_reachable(
         .collect();
     let failures: Mutex<Vec<IndexError>> = Mutex::new(Vec::new());
     let scanned: Mutex<Vec<Part>> = Mutex::new(Vec::new());
-    let called: Mutex<Vec<(PathBuf, Inclusion)>> = Mutex::new(Vec::new());
-    let calls: Mutex<Vec<(PathBuf, CallSite)>> = Mutex::new(Vec::new());
-    let unresolved: Mutex<Vec<Untyped>> = Mutex::new(
-        application
-            .map_or(&[][..], Application::unresolved)
-            .iter()
-            .map(|line| return unsettled(*line))
-            .collect(),
-    );
+    let pending: Mutex<Vec<Pending>> = Mutex::new(Vec::new());
+    let deferred: Mutex<Vec<(PathBuf, Inclusion, Deferral)>> = Mutex::new(Vec::new());
+    let followed: Mutex<Followed> = Mutex::new(settled(application));
+    let provided = provided(project, application, registered);
     let walk = Walk {
         project,
         root,
@@ -609,11 +859,17 @@ fn scan_reachable(
         scanned: &scanned,
         failures: &failures,
         application,
-        unresolved: &unresolved,
-        called: &called,
-        calls: &calls,
+        followed: &followed,
+        pending: &pending,
+        deferred: &deferred,
     };
-    let aliases = laravel::aliases_stub(root)?;
+    let executed: Vec<PathBuf> = registered
+        .files()
+        .iter()
+        .filter(|path| return claim(&seen, (*path).clone()))
+        .cloned()
+        .collect();
+    let aliases = laravel::aliases_stub(project)?;
     rayon::scope(|scope| {
         for file in sources {
             scope.spawn(|scope| walk.visit(scope, Visit::Source(file)));
@@ -624,22 +880,26 @@ fn scan_reachable(
         for path in &scripts {
             scope.spawn(|scope| walk.visit_script(scope, path));
         }
+        for path in executed {
+            scope.spawn(|scope| walk.visit(scope, Visit::Executed(path)));
+        }
+        if let Some(application) = application {
+            for loader in &provided {
+                walk.include(
+                    scope,
+                    application,
+                    &loader.file,
+                    loader.inclusions.clone(),
+                    Some(&loader.late),
+                );
+            }
+        }
         scope.spawn(|scope| walk.visit(scope, Visit::Loaded(aliases)));
     });
     if let Some(application) = application {
-        loop {
-            let fresh = walk.settle(application);
-            if fresh.is_empty() {
-                break;
-            }
-            rayon::scope(|scope| {
-                for path in &fresh {
-                    scope.spawn(|scope| walk.visit_script(scope, path));
-                }
-            });
-        }
-        walk.report_called(application);
+        walk.follow_calls(application, &provided);
     }
+    let catalog = walk.templates(registered);
     if let Some(failure) = failures
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -652,12 +912,49 @@ fn scan_reachable(
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     parts.sort_by(|left, right| return left.name.cmp(&right.name));
-    let mut unresolved = unresolved
+    let mut followed = followed
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    unresolved.sort();
-    unresolved.dedup();
-    return Ok((parts, unresolved));
+    followed.unresolved.sort();
+    followed.unresolved.dedup();
+    followed.views.sort();
+    followed.views.dedup();
+    followed.loaded.sort();
+    followed.loaded.dedup();
+    return Ok((parts, followed, catalog));
+}
+
+fn templates(
+    project: &Project,
+    settings: &Settings,
+    application: &Application,
+    registered: &RegisteredProviders,
+    parts: &[Part],
+    paths: &[ViewPath],
+) -> Result<views::Compilation, IndexError> {
+    let mut hooks = ViewHooks::default();
+    for part in parts {
+        hooks.extend(part.hooks.views().clone());
+    }
+    let metadata: Vec<&CodebaseMetadata> = parts.iter().map(|part| return &part.metadata).collect();
+    let providers: Vec<String> = registered.classes().map(str::to_owned).collect();
+    return views::compile(
+        project,
+        application,
+        settings,
+        &hooks,
+        paths,
+        &providers,
+        &metadata,
+    );
+}
+
+fn positions(sources: &[Source]) -> HashMap<String, usize> {
+    return sources
+        .iter()
+        .enumerate()
+        .map(|(position, source)| return (source.path.clone(), position))
+        .collect();
 }
 
 pub(crate) fn merged_hooks(sources: &[Source]) -> Hooks {
@@ -691,6 +988,7 @@ pub(crate) fn collect_listeners(
     context: &Context<'_>,
     sources: &[Source],
     bootstrap: Option<&File>,
+    registered: &RegisteredProviders,
 ) -> Listeners {
     let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
     let marked: Vec<&File> = sources
@@ -707,6 +1005,7 @@ pub(crate) fn collect_listeners(
             files: &files,
             marked: &marked,
             bootstrap,
+            registered,
         },
     );
 }
@@ -720,13 +1019,43 @@ fn lock_digest(project: &Project) -> Result<Option<Digest>, IndexError> {
     };
 }
 
+fn sourced(parts: Vec<Part>, metadata: &mut CodebaseMetadata) -> Vec<Source> {
+    let mut owned: Vec<(File, CodebaseMetadata, BTreeSet<String>, Hooks, Dynamism)> = Vec::new();
+    for part in parts {
+        match part.origin {
+            Origin::Source(file, references, dynamic) => {
+                metadata.extend_ref(&part.metadata);
+                owned.push((file, part.metadata, references, part.hooks, dynamic));
+            }
+            Origin::Declarations => metadata.extend(part.metadata),
+        }
+    }
+    return owned
+        .into_iter()
+        .map(|(file, part, references, hooks, dynamic)| {
+            let record = Record {
+                keys: part.extract_owned_keys(metadata),
+                signature: signature(&part),
+                references,
+                hooks,
+                dynamic,
+            };
+            return Source::new(file, record);
+        })
+        .collect();
+}
+
 impl Index {
     pub fn build(project: &Project) -> Result<Self, IndexError> {
         let settings = Settings::default();
         let bootstrap = bootstrap(project)?;
         let application = application(project)?;
-        let (parts, unresolved) = scan_reachable(project, &settings, None, application.as_ref())?;
-        return Ok(Self::assemble(project, settings, parts, bootstrap)?.unresolved(unresolved));
+        let registered = laravel::registered_providers(project, application.as_ref())?;
+        let (parts, followed, catalog) =
+            scan_reachable(project, &settings, None, application.as_ref(), &registered)?;
+        return Self::assemble(
+            project, settings, parts, bootstrap, registered, followed, catalog,
+        );
     }
 
     pub fn build_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
@@ -737,8 +1066,14 @@ impl Index {
         let caching = Caching::new(previous, lock);
         let bootstrap = bootstrap(project)?;
         let application = application(project)?;
-        let (mut parts, unresolved) =
-            scan_reachable(project, &settings, Some(&caching), application.as_ref())?;
+        let registered = laravel::registered_providers(project, application.as_ref())?;
+        let (mut parts, followed, catalog) = scan_reachable(
+            project,
+            &settings,
+            Some(&caching),
+            application.as_ref(),
+            &registered,
+        )?;
         let mut parsed = 0_usize;
         for part in &mut parts {
             if part.fresh == Fresh::Parsed {
@@ -748,7 +1083,9 @@ impl Index {
                 cache.entries.insert(key, bytes);
             }
         }
-        let index = Self::assemble(project, settings, parts, bootstrap)?.unresolved(unresolved);
+        let index = Self::assemble(
+            project, settings, parts, bootstrap, registered, followed, catalog,
+        )?;
         let changed = parsed > 0
             || cache.entries.len() != previous_entries
             || cache.vendor != previous_vendor;
@@ -765,6 +1102,9 @@ impl Index {
         settings: Settings,
         parts: Vec<Part>,
         bootstrap: Option<File>,
+        registered: RegisteredProviders,
+        followed: Followed,
+        views: Catalog,
     ) -> Result<Self, IndexError> {
         let root = project.root().to_path_buf();
         let scanned = parts.len();
@@ -774,29 +1114,7 @@ impl Index {
             ..
         } = Prelude::decode(PRELUDE)
             .map_err(|error| return IndexError::Prelude(error.to_string()))?;
-        let mut owned: Vec<(File, CodebaseMetadata, BTreeSet<String>, Hooks, bool)> = Vec::new();
-        for part in parts {
-            match part.origin {
-                Origin::Source(file, references, dynamic) => {
-                    metadata.extend_ref(&part.metadata);
-                    owned.push((file, part.metadata, references, part.hooks, dynamic));
-                }
-                Origin::Declarations => metadata.extend(part.metadata),
-            }
-        }
-        let sources: Vec<Source> = owned
-            .into_iter()
-            .map(|(file, part, references, hooks, dynamic)| {
-                let record = Record {
-                    keys: part.extract_owned_keys(&metadata),
-                    signature: signature(&part),
-                    references,
-                    hooks,
-                    dynamic,
-                };
-                return Source::new(file, record);
-            })
-            .collect();
+        let sources = sourced(parts, &mut metadata);
         let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
         let inferred = inferred::infer_types(&mut metadata, &files);
         populate_codebase(
@@ -812,6 +1130,7 @@ impl Index {
             &files,
             project,
             bootstrap.as_ref(),
+            &registered,
         )?;
         let mut registry = facts.registry;
         let forwards = facts.forwards;
@@ -826,19 +1145,33 @@ impl Index {
             },
             &sources,
             bootstrap.as_ref(),
+            &registered,
         );
-        let positions = sources
-            .iter()
-            .enumerate()
-            .map(|(position, source)| return (source.path.clone(), position))
-            .collect();
+        let registrations = Registrations::resolve(RegistrationInputs {
+            codebase: &metadata,
+            forwards: &forwards,
+            containers: facts.containers,
+            base: ConfigurationBase::load(project, application(project)?.as_ref())?,
+            registered: &registered,
+            sources: &sources,
+        });
+        let packages = laravel::Packages::collect(
+            &Context {
+                metadata: &metadata,
+                registry: &registry,
+                settings: &settings,
+            },
+            &sources,
+            &registrations,
+        );
+        let positions = positions(&sources);
         let stats = IndexStats {
             scanned,
             sources: sources.len(),
             models: facts.models,
             facades: facts.facades,
         };
-        return Ok(Self {
+        let mut index = Self {
             metadata,
             registry,
             settings,
@@ -851,17 +1184,63 @@ impl Index {
             trait_users,
             inferred,
             untyped: facts.untyped,
+            views,
+            registrations,
+            packages,
+            registered,
+            followed,
             positions,
+            routes: RouteTable::default(),
             root,
             stats,
-        });
+        };
+        index.routes = routing::table(project, &index)?;
+        return Ok(index);
     }
 
-    fn unresolved(mut self, unresolved: Vec<Untyped>) -> Self {
-        self.untyped.extend(unresolved);
-        self.untyped.sort();
-        self.untyped.dedup();
-        return self;
+    #[must_use]
+    pub fn unresolved(&self) -> Vec<Untyped> {
+        return self.followed.unresolved.clone();
+    }
+
+    #[must_use]
+    pub fn views(&self) -> Vec<(Option<String>, PathBuf)> {
+        return self
+            .followed
+            .views
+            .iter()
+            .filter(|view| return view.registration == Registration::Views)
+            .map(|view| return (view.namespace.clone(), view.directory.clone()))
+            .collect();
+    }
+
+    pub fn script_directories(
+        &self,
+        project: &Project,
+    ) -> Result<Vec<(PathBuf, bool)>, IndexError> {
+        let mut directories: Vec<(PathBuf, bool)> = self
+            .scripts(project)
+            .iter()
+            .filter_map(|script| {
+                return script
+                    .parent()
+                    .map(|parent| return (parent.to_path_buf(), false));
+            })
+            .collect();
+        if let Some(application) = application(project)? {
+            directories.push((application.config().to_path_buf(), true));
+            directories.push((application.bootstrap().to_path_buf(), false));
+            directories.push((application.migrations(), false));
+        }
+        directories.extend(
+            self.views
+                .directories()
+                .iter()
+                .map(|directory| return (directory.clone(), true)),
+        );
+        directories.sort();
+        directories.dedup();
+        return Ok(directories);
     }
 
     #[must_use]
@@ -869,6 +1248,7 @@ impl Index {
         return self
             .sources
             .iter()
+            .filter(|source| return self.views.template(&source.path).is_none())
             .map(|source| return self.root.join(&source.path))
             .filter(|path| {
                 return !project
@@ -877,6 +1257,11 @@ impl Index {
                     .any(|directory| return path.starts_with(directory));
             })
             .collect();
+    }
+
+    #[must_use]
+    pub fn templates(&self) -> usize {
+        return self.views.templates();
     }
 
     pub const fn stats(&self) -> IndexStats {
