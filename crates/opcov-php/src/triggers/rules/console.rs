@@ -1,14 +1,32 @@
-use super::{Callee, Caller, Feature, Framework, Member, listed};
+use super::{Base, Callee, Caller, Feature, Framework, Hooked, Member};
 use crate::hierarchy::Access;
 use crate::target::Resolution;
 use crate::triggers::{Cause, Channel, Event, Occasion, Trigger};
 
-const COMMAND: &str = "Illuminate\\Console\\Command";
-const COMMAND_MEMBERS: [&str; 1] = ["handle"];
+pub(super) const COMMAND: &str = "Illuminate\\Console\\Command";
+const ISOLATABLE: &str = "Illuminate\\Contracts\\Console\\Isolatable";
+const PROMPTS_FOR_MISSING_INPUT: &str = "Illuminate\\Contracts\\Console\\PromptsForMissingInput";
+
+const COMMAND_HOOKS: [Hooked; 3] = [
+    Hooked {
+        requires: &[],
+        members: &["handle", "isHidden", "initialize", "interact"],
+    },
+    Hooked {
+        requires: &[Base::Implements(ISOLATABLE)],
+        members: &["isolatableId", "isolationLockExpiresAt"],
+    },
+    Hooked {
+        requires: &[Base::Implements(PROMPTS_FOR_MISSING_INPUT)],
+        members: &[
+            "promptForMissingArgumentsUsing",
+            "afterPromptingForMissingArguments",
+        ],
+    },
+];
 
 pub(super) static FEATURE: Feature = Feature {
     rules: &[commands],
-    created: &[],
     creators: &[],
     callers: &[
         Caller {
@@ -31,13 +49,21 @@ pub(super) static FEATURE: Feature = Feature {
             channel: Channel::Command,
             callee: Callee::Method("Illuminate\\Console\\Scheduling\\Schedule", &["command"]),
         },
+        Caller {
+            channel: Channel::Command,
+            callee: Callee::Method(
+                "Illuminate\\Foundation\\Testing\\Concerns\\InteractsWithConsole",
+                &["artisan"],
+            ),
+        },
     ],
 };
 
 fn commands(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
+    let hook = framework.entry_method(member.class, member.method);
     if member.access != Access::Shared
-        || !listed(&COMMAND_MEMBERS, member.method)
         || !framework.hierarchy.is(member.class, COMMAND)
+        || !framework.hooked(&COMMAND_HOOKS, member.class, hook)
     {
         return Vec::new();
     }

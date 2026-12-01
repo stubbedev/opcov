@@ -859,6 +859,25 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   (`when()->needs()->give()`) are followed when the builder is passed to or
   returned from another method.
 
+- **Queued jobs:** `new Job`, `Job::dispatch()` and `Schedule::job(Job::class)`
+  reach `handle` (or `__invoke` without one), `failed`, `middleware()` and the
+  `handle` of each middleware it returns or `through()` passes, `displayName`,
+  `tries`, `backoff`, `retryUntil`, `queue`, `messageGroup`,
+  `deduplicationId`, `debounceId`, `debounceVia`; `uniqueId`/`uniqueFor`/
+  `uniqueVia` on `ShouldBeUnique` jobs; `prepareForDispatch` on
+  `PreparesForDispatch` jobs; `tags` when Telescope is installed. Only classes
+  the Bus dispatches are jobs: queued mailables, notifications, broadcasts and
+  listeners run through their own wrappers.
+- **Queued listeners** (`ShouldQueue`): the events they hear reach
+  `shouldQueue`, `viaConnection`, `viaQueue`, `withDelay`, `backoff`,
+  `retryUntil`, `tries`, `messageGroup`, `deduplicator`, `deduplicationId`,
+  `middleware`, `debounceId`, `debounceVia`, `failed`, and the unique-lock
+  hooks on `ShouldBeUnique` listeners.
+- **Commands:** a command's name or class (`Artisan::call`,
+  `Schedule::command`, `$this->call`, `$this->artisan()` in tests) reaches
+  `handle` (or `__invoke`), `isHidden`, `initialize`, `interact`, the
+  `Isolatable` hooks and the `PromptsForMissingInput` hooks.
+
 ### Request
 
 ```json

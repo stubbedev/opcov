@@ -9,7 +9,6 @@ const DISPATCHES: &[&str] = &["dispatch", "until"];
 
 pub(super) static FEATURE: Feature = Feature {
     rules: &[listeners],
-    created: &[],
     creators: &[Creator {
         used: EVENT_DISPATCHABLE,
         names: Some(Channel::Event),
@@ -31,8 +30,11 @@ pub(super) static FEATURE: Feature = Feature {
 };
 
 fn listeners(_: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
-    return member
-        .listens
+    return heard(&member.listens);
+}
+
+pub(super) fn heard(listens: &[(Event, Resolution)]) -> Vec<Trigger> {
+    return listens
         .iter()
         .map(|(event, resolution)| {
             let naming = Occasion::Naming {

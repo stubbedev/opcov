@@ -3,15 +3,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
     ArgumentList, Array, ArrayElement, AttributeList, Class, ClassLikeMemberSelector, Enum,
-    Expression, LegacyArray, Method, MethodCall, NullSafeMethodCall, PartialArgument, Property,
-    PropertyItem, Sequence, StaticMethodCall, Trait,
+    Expression, LegacyArray, Method, MethodCall, NullSafeMethodCall, PartialArgument, Program,
+    Property, PropertyItem, Sequence, StaticMethodCall, Trait,
 };
 use mago_syntax::walker::Walker;
 
+mod queue;
+
+use super::gate::{self, Gate};
+use super::model_registrations::{self, ModelRegistrations};
+use super::packages::{self, McpRegistrations};
+use super::registrations;
+use super::requests::{self, Requests};
+use super::routing::{self, RouteScript};
+use super::testing::{self, PestBindings};
 use super::units::registering;
+use crate::eloquent;
 use crate::hierarchy::Access;
 use crate::syntax::{argument_value, class_constant, string_literal};
 use crate::target::Resolution;
+use crate::views::{self, ViewHooks};
+use queue::Queued;
+pub(crate) use queue::{Listed, Made};
 
 const OBSERVE: &[u8] = b"observe";
 const OBSERVED_BY: &str = "Illuminate\\Database\\Eloquent\\Attributes\\ObservedBy";
@@ -19,8 +32,6 @@ const AS_COMMAND: &str = "Symfony\\Component\\Console\\Attribute\\AsCommand";
 const DISPATCHES_EVENTS: &[u8] = b"$dispatchesEvents";
 const SIGNATURE: &[u8] = b"$signature";
 const NAME: &[u8] = b"$name";
-const MACRO: &[u8] = b"macro";
-const MIXIN: &[u8] = b"mixin";
 const RESOLVE_RELATION: &[u8] = b"resolveRelationUsing";
 
 const CREATING: Calls = Calls {
@@ -65,7 +76,12 @@ const REPLICATING: Calls = Calls {
     instance: &["replicate"],
     query: &[],
 };
-const MODEL_EVENTS: [(&str, &[Calls]); 14] = [
+const RETRIEVED: Calls = Calls {
+    instance: &["refresh"],
+    query: &eloquent::RETRIEVING,
+};
+const MODEL_EVENTS: [(&str, &[Calls]); 15] = [
+    ("retrieved", &[RETRIEVED]),
     ("creating", &[CREATING]),
     ("created", &[CREATING]),
     ("updating", &[UPDATING]),
@@ -109,18 +125,6 @@ enum Name {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
-enum Registers {
-    Macro(Name),
-    Mixin(Option<String>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
-struct Registration {
-    holder: Option<String>,
-    registers: Registers,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 struct RelationResolver {
     model: Option<String>,
     name: Name,
@@ -133,8 +137,16 @@ pub(crate) struct Hooks {
     dispatched: BTreeSet<(String, String, String)>,
     commands: BTreeMap<String, String>,
     listening: Listening,
-    macros: BTreeSet<Registration>,
+    registrations: registrations::Collected,
     relation_resolvers: BTreeSet<RelationResolver>,
+    queue: Queued,
+    gate: Gate,
+    models: ModelRegistrations,
+    views: ViewHooks,
+    requests: Requests,
+    routes: RouteScript,
+    pest: PestBindings,
+    mcp: McpRegistrations,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,29 +208,52 @@ impl Hooks {
         if other.listening == Listening::Registers {
             self.listening = Listening::Registers;
         }
-        self.macros.extend(other.macros);
+        self.registrations.extend(other.registrations);
         self.relation_resolvers.extend(other.relation_resolvers);
+        self.queue.extend(other.queue);
+        self.gate.extend(other.gate);
+        self.models.extend(other.models);
+        self.routes.extend(other.routes);
+        self.pest.extend(other.pest);
+        self.views.extend(other.views);
+        self.requests.extend(other.requests);
+        self.mcp.extend(other.mcp);
     }
 
-    pub(crate) fn macros_naming(
-        &self,
-        name: &str,
-        mixes: impl Fn(&str) -> bool,
-    ) -> Vec<(Option<String>, Resolution)> {
-        return self
-            .macros
-            .iter()
-            .filter_map(|registration| {
-                let sure = match &registration.registers {
-                    Registers::Macro(Name::Literal(named)) => {
-                        (named == name).then_some(Resolution::Typed)?
-                    }
-                    Registers::Mixin(Some(mixin)) => mixes(mixin).then_some(Resolution::Typed)?,
-                    Registers::Macro(Name::Unknown) | Registers::Mixin(None) => Resolution::ByName,
-                };
-                return Some((registration.holder.clone(), sure));
-            })
-            .collect();
+    pub(crate) const fn mcp(&self) -> &McpRegistrations {
+        return &self.mcp;
+    }
+
+    pub(crate) const fn requests(&self) -> &Requests {
+        return &self.requests;
+    }
+
+    pub(crate) const fn views(&self) -> &ViewHooks {
+        return &self.views;
+    }
+
+    pub(crate) const fn models(&self) -> &ModelRegistrations {
+        return &self.models;
+    }
+
+    pub(crate) const fn pest(&self) -> &PestBindings {
+        return &self.pest;
+    }
+
+    pub(crate) const fn routes(&self) -> &RouteScript {
+        return &self.routes;
+    }
+
+    pub(crate) const fn gate(&self) -> &Gate {
+        return &self.gate;
+    }
+
+    pub(crate) const fn queue(&self) -> &Queued {
+        return &self.queue;
+    }
+
+    pub(crate) const fn registrations(&self) -> &registrations::Collected {
+        return &self.registrations;
     }
 
     pub(crate) fn relations_naming(&self, name: &str) -> Vec<(Option<String>, Resolution)> {
@@ -394,19 +429,8 @@ impl Collector<'_, '_> {
             .map_or(Name::Unknown, Name::Literal);
     }
 
-    fn mixin_of(&self, arguments: &ArgumentList<'_>) -> Option<String> {
-        let Expression::Instantiation(instantiation) = Self::first_argument(arguments)? else {
-            return None;
-        };
-        let Expression::Identifier(class) = instantiation.class else {
-            return None;
-        };
-        return Some(text(self.names.get(class)));
-    }
-
-    fn macro_registration(
-        &self,
-        holder: Option<String>,
+    fn relation_resolver(
+        model: Option<String>,
         selector: &ClassLikeMemberSelector<'_>,
         arguments: &ArgumentList<'_>,
         collecting: &mut Collecting,
@@ -414,23 +438,12 @@ impl Collector<'_, '_> {
         let ClassLikeMemberSelector::Identifier(selector) = selector else {
             return;
         };
-        let method = selector.value;
-        if method.eq_ignore_ascii_case(MACRO) {
-            collecting.hooks.macros.insert(Registration {
-                holder,
-                registers: Registers::Macro(Self::name_of(arguments)),
-            });
-        } else if method.eq_ignore_ascii_case(MIXIN) {
-            collecting.hooks.macros.insert(Registration {
-                holder,
-                registers: Registers::Mixin(self.mixin_of(arguments)),
-            });
-        } else if method.eq_ignore_ascii_case(RESOLVE_RELATION) {
+        if selector.value.eq_ignore_ascii_case(RESOLVE_RELATION) {
             collecting
                 .hooks
                 .relation_resolvers
                 .insert(RelationResolver {
-                    model: holder,
+                    model,
                     name: Self::name_of(arguments),
                 });
         }
@@ -456,6 +469,17 @@ impl Collector<'_, '_> {
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
+    fn walk_in_program(&self, program: &'ast Program<'arena>, collecting: &mut Collecting) {
+        collecting.hooks.gate = gate::collect(self.names, program);
+        collecting.hooks.models = model_registrations::collect(self.names, program);
+        collecting.hooks.routes = routing::collect(self.names, program);
+        collecting.hooks.pest = testing::collect_pest(self.names, program);
+        collecting.hooks.registrations = registrations::collect(self.names, program);
+        collecting.hooks.views = views::collect(self.names, program);
+        collecting.hooks.requests = requests::collect(self.names, program);
+        collecting.hooks.mcp = packages::collect(self.names, program);
+    }
+
     fn walk_in_class(&self, class: &'ast Class<'arena>, collecting: &mut Collecting) {
         let name = self.enter(&class.name, collecting);
         self.attributes(&class.attribute_lists, &name, collecting);
@@ -499,6 +523,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
 
     fn walk_in_method(&self, method: &'ast Method<'arena>, collecting: &mut Collecting) {
         collecting.method = Some(text(method.name.value));
+        if let Some(Some(class)) = collecting.classes.last() {
+            collecting.hooks.queue.collect(self.names, class, method);
+        }
     }
 
     fn walk_out_method(&self, _: &'ast Method<'arena>, collecting: &mut Collecting) {
@@ -555,7 +582,8 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
         Self::registering(&call.method, collecting);
-        self.macro_registration(None, &call.method, &call.argument_list, collecting);
+        collecting.hooks.queue.method_call(self.names, call);
+        Self::relation_resolver(None, &call.method, &call.argument_list, collecting);
     }
 
     fn walk_in_null_safe_method_call(
@@ -564,7 +592,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         Self::registering(&call.method, collecting);
-        self.macro_registration(None, &call.method, &call.argument_list, collecting);
+        Self::relation_resolver(None, &call.method, &call.argument_list, collecting);
     }
 
     fn walk_in_static_method_call(
@@ -573,6 +601,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         Self::registering(&call.method, collecting);
+        collecting
+            .hooks
+            .queue
+            .schedule(self.names, &call.method, &call.argument_list);
         let ClassLikeMemberSelector::Identifier(selector) = &call.method else {
             return;
         };
@@ -583,7 +615,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             Expression::Self_(_) | Expression::Static(_) => current.clone(),
             _ => None,
         };
-        self.macro_registration(model.clone(), &call.method, &call.argument_list, collecting);
+        Self::relation_resolver(model.clone(), &call.method, &call.argument_list, collecting);
         let Some(model) = model else {
             return;
         };
