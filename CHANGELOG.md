@@ -11,6 +11,26 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-01
+
+### Fixed
+
+- `opcov consumers` no longer reaches every changed constructor from
+  `new $class(...)` on an undetermined class: only constructors the call's
+  arguments can call (enough arguments for the required parameters, object
+  arguments PHP accepts for the declared types) are reached (#118).
+- `opcov gate` lists `MatchNoArm` as cannot-be-taken when the `match` subject
+  is the value of `Class::method()`, `self::`/`static::method()` or
+  `$this->method()` declared to return exactly the enum whose every case the
+  arms name, directly or through a variable assigned once from that call
+  (#120).
+- `parent::collection()` (and `parent::make()`) in a resource's own static
+  method collects that resource, not every `JsonResource` (#121).
+- An untyped parameter of a literally named macro closure is narrowed to the
+  object classes the macro's call sites pass, so a response macro that
+  renders `$data instanceof JsonResource` no longer consumes every
+  resource's `toArray` (#121).
+
 ## [0.6.2] - 2026-12-01
 
 ### Added
@@ -458,7 +478,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.2...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.3...main
+[0.6.3]: https://github.com/stubbedev/opcov/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/stubbedev/opcov/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/stubbedev/opcov/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/stubbedev/opcov/compare/v0.5.0...v0.6.0
