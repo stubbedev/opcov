@@ -1087,6 +1087,22 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   `unresolved_uses` (`path`, `line`, `member`, `target`, `reason`); `graph`
   lists them per side and as the `untyped_uses` risk.
 
+- **The authenticated user:** `Auth::user()`, `auth()->user()`,
+  `$request->user()` and a guard's `user()` return the model of the guard's
+  Eloquent user provider in `config/auth.php`, or null; a guard named
+  literally is that guard's model, and the default guard is any configured
+  guard, since the `auth` middleware switches it. A guard whose driver
+  Laravel does not build itself, a provider registered with `Auth::provider`,
+  or a config value that is not a literal leaves the user untyped.
+- **Inferred returns:** a method without a return type, or declared with a
+  generic class without type arguments (`: Builder`), returns what its
+  `return` statements return (null when it can end without one) when that
+  fits; an overridable method returns what any override returns.
+- **Model event closures:** a closure given to `created()`, `saving()` and
+  the other model event registrars receives the model, so an untyped first
+  parameter is that model: `static::created()` in a model or trait, and
+  `Client::created()` anywhere.
+
 ### Request
 
 ```json
