@@ -12,6 +12,8 @@ mod unknown_receivers {
     const JOB_FILE: &str = "property App\\Jobs\\ImportFile::fileId";
     const OWNER_RELATION: &str = "method App\\Models\\Task::owner";
     const ACCOUNT_RELATION: &str = "method App\\Models\\Owner::account";
+    const FOLDER_TO_ARRAY: &str = "method App\\Models\\SavedDownloadSourceFolder::toArray";
+    const GUIDE_TO_ARRAY: &str = "method App\\Resources\\GuideResource::toArray";
 
     const UNRELATED: [&str; 4] = [LEDGER_UPDATE, CONTROLLER_UPDATE, DTO_ACCOUNT, JOB_FILE];
 
@@ -81,6 +83,44 @@ mod unknown_receivers {
                 format!("app/Uses/Owners.php:29 {MODEL_UPDATE} Typed"),
             ],
             "`function (Collection $tasks)` and `fn (Collection $tasks)` given to a relation's chunk take Collection<int, Task>, so `$task->owner?->account` reads typed relations and no DTO property"
+        );
+    }
+
+    #[test]
+    fn an_arrow_parameter_hint_wins_over_the_collection_element_type() {
+        assert_eq!(
+            uses(
+                &[FOLDER_TO_ARRAY, GUIDE_TO_ARRAY],
+                &["app/Uses/DownloadTemplates.php"]
+            ),
+            [
+                format!("app/Uses/DownloadTemplates.php:17 {FOLDER_TO_ARRAY} Typed"),
+                format!("app/Uses/DownloadTemplates.php:18 {FOLDER_TO_ARRAY} Typed"),
+            ],
+            "a receiver whose hint declares SavedDownloadSourceFolder, with or without an unknown remainder, is the folder's toArray and never the resource's unrelated toArray"
+        );
+        let answer = index().answer(&Query {
+            changes: Vec::new(),
+            request: request(
+                &[FOLDER_TO_ARRAY, GUIDE_TO_ARRAY],
+                &["app/Uses/DownloadTemplates.php"],
+            ),
+            depth: 2,
+        });
+        assert_eq!(
+            answer
+                .tree
+                .consumers
+                .iter()
+                .map(|consumer| return (consumer.first, consumer.uses.clone()))
+                .collect::<Vec<_>>(),
+            [(15, [FOLDER_TO_ARRAY.to_owned()].into())],
+            "only the folder's toArray reaches the consumer, so the resource's toArray is no consumer"
+        );
+        assert!(
+            answer.tree.unresolved_uses.is_empty(),
+            "{:?}",
+            answer.tree.unresolved_uses
         );
     }
 

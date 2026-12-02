@@ -9,10 +9,10 @@ use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment,
     AssignmentOperator, Binary, BinaryOperator, Block, Class, ClassLikeMemberSelector, Closure,
     Conditional, DirectVariable, DoWhile, EmptyConstruct, Enum, Expression, For, Foreach,
-    ForeachTarget, Function, FunctionCall, FunctionLikeParameter, Goto, IfColonDelimitedBody,
-    IfColonDelimitedBodyElseClause, IfColonDelimitedBodyElseIfClause, IfStatementBody,
-    IfStatementBodyElseClause, IfStatementBodyElseIfClause, IndirectVariable, IssetConstruct,
-    Label, MatchDefaultArm, MatchExpressionArm, Method, MethodCall, NestedVariable,
+    ForeachTarget, Function, FunctionCall, FunctionLikeParameter, FunctionLikeParameterList, Goto,
+    Hint, IfColonDelimitedBody, IfColonDelimitedBodyElseClause, IfColonDelimitedBodyElseIfClause,
+    IfStatementBody, IfStatementBodyElseClause, IfStatementBodyElseIfClause, IndirectVariable,
+    IssetConstruct, Label, MatchDefaultArm, MatchExpressionArm, Method, MethodCall, NestedVariable,
     NullSafeMethodCall, NullSafePropertyAccess, Program, PropertyAccess, Return, Statement,
     StaticMethodCall, SwitchDefaultCase, SwitchExpressionCase, Trait, Try, TryCatchClause,
     TryFinallyClause, UnaryPrefix, UnaryPrefixOperator, Variable, While,
@@ -58,6 +58,7 @@ struct Frame {
 struct Scope {
     this: Option<String>,
     arrow: Option<BTreeSet<Name>>,
+    declared: BTreeMap<Name, Vec<String>>,
     vars: BTreeMap<Name, Var>,
     frames: Vec<Frame>,
 }
@@ -101,6 +102,7 @@ impl Scope {
 
     fn assign(&mut self, name: &[u8]) {
         self.clear(name);
+        self.declared.remove(name);
         let var = self.vars.entry(name.to_vec()).or_default();
         if var.poisoned {
             var.poisoned = false;
@@ -303,10 +305,16 @@ impl<'f> Flow<'f> {
         }
     }
 
-    fn enter_function(&mut self, this: Option<String>, arrow: Option<BTreeSet<Name>>) {
+    fn enter_function(
+        &mut self,
+        this: Option<String>,
+        arrow: Option<BTreeSet<Name>>,
+        declared: BTreeMap<Name, Vec<String>>,
+    ) {
         self.scopes.push(Scope {
             this,
             arrow,
+            declared,
             ..Scope::default()
         });
     }
@@ -383,6 +391,73 @@ impl Narrower<'_, '_> {
         }
         let classes = Self::classes(flow, object.span(), scope.this.as_deref())?;
         return (!classes.is_empty()).then_some(classes);
+    }
+
+    fn declared(&self, parameters: &FunctionLikeParameterList<'_>) -> BTreeMap<Name, Vec<String>> {
+        return parameters
+            .parameters
+            .iter()
+            .filter_map(|parameter| {
+                let classes = self.hinted(parameter.hint.as_ref()?);
+                return (!classes.is_empty())
+                    .then(|| return (parameter.variable.name.to_vec(), classes));
+            })
+            .collect();
+    }
+
+    fn hinted(&self, hint: &Hint<'_>) -> Vec<String> {
+        let mut classes = Vec::new();
+        self.collect_classes(hint, &mut classes);
+        classes.sort();
+        classes.dedup();
+        return classes;
+    }
+
+    fn collect_classes(&self, hint: &Hint<'_>, classes: &mut Vec<String>) {
+        match hint {
+            Hint::Identifier(identifier) => {
+                let name = String::from_utf8_lossy(
+                    self.names
+                        .resolve(identifier)
+                        .unwrap_or_else(|| return identifier.value()),
+                )
+                .into_owned();
+                let abstract_generic = self
+                    .codebase
+                    .get_class_like(name.as_bytes())
+                    .is_some_and(|class| return !class.template_types.is_empty());
+                if !abstract_generic {
+                    classes.push(name);
+                }
+            }
+            Hint::Parenthesized(parenthesized) => self.collect_classes(parenthesized.hint, classes),
+            Hint::Nullable(nullable) => self.collect_classes(nullable.hint, classes),
+            Hint::Union(union) => {
+                self.collect_classes(union.left, classes);
+                self.collect_classes(union.right, classes);
+            }
+            Hint::Intersection(intersection) => {
+                self.collect_classes(intersection.left, classes);
+                self.collect_classes(intersection.right, classes);
+            }
+            Hint::Null(_)
+            | Hint::True(_)
+            | Hint::False(_)
+            | Hint::Array(_)
+            | Hint::Callable(_)
+            | Hint::Static(_)
+            | Hint::Self_(_)
+            | Hint::Parent(_)
+            | Hint::Void(_)
+            | Hint::Never(_)
+            | Hint::Float(_)
+            | Hint::Bool(_)
+            | Hint::Integer(_)
+            | Hint::String(_)
+            | Hint::Object(_)
+            | Hint::Mixed(_)
+            | Hint::Iterable(_) => {}
+        }
     }
 
     fn implementations(&self, class: &str, method: &str) -> Option<Vec<String>> {
@@ -949,7 +1024,7 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
             .map_or(&[][..], |class| {
                 return self.held.seeds(self.codebase, class);
             });
-        flow.enter_function(this, None);
+        flow.enter_function(this, None, BTreeMap::new());
         if let Some(scope) = flow.scope() {
             for (property, narrowed) in seeds {
                 let mut name = HELD.to_vec();
@@ -991,7 +1066,7 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
     }
 
     fn walk_in_function(&self, _: &'ast Function<'arena>, flow: &mut Flow<'f>) {
-        flow.enter_function(None, None);
+        flow.enter_function(None, None, BTreeMap::new());
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, flow: &mut Flow<'f>) {
@@ -1009,7 +1084,7 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
         {
             flow.escape(variable.variable.name);
         }
-        flow.enter_function(None, None);
+        flow.enter_function(None, None, self.declared(&closure.parameter_list));
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, flow: &mut Flow<'f>) {
@@ -1026,7 +1101,7 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
             .iter()
             .map(|parameter| return parameter.variable.name.to_vec())
             .collect();
-        flow.enter_function(None, Some(parameters));
+        flow.enter_function(None, Some(parameters), self.declared(&arrow.parameter_list));
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, flow: &mut Flow<'f>) {
@@ -1496,6 +1571,13 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
             flow.escape(variable.name);
             return;
         }
+        let declared = flow
+            .scopes
+            .last()
+            .and_then(|scope| return scope.declared.get(variable.name).cloned());
+        if let Some(classes) = declared {
+            flow.narrowing.receivers.insert(key(variable.span), classes);
+        }
         if flow.allowed.contains(&key(variable.span)) {
             return;
         }
@@ -1514,7 +1596,7 @@ pub(crate) fn narrow(
     held: &Held,
 ) -> Narrowing {
     let mut flow = Flow::new(artifacts);
-    flow.enter_function(None, None);
+    flow.enter_function(None, None, BTreeMap::new());
     Narrower {
         names,
         codebase,
