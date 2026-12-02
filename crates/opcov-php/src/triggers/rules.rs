@@ -170,6 +170,7 @@ pub(crate) struct Framework<'c> {
     registrations: &'c Registrations,
     routes: &'c RouteTable,
     packages: &'c Packages,
+    changed: Option<&'c [(u32, u32)]>,
 }
 
 impl<'c> Framework<'c> {
@@ -190,6 +191,7 @@ impl<'c> Framework<'c> {
             registrations,
             routes,
             packages,
+            changed: None,
         };
     }
 
@@ -238,19 +240,36 @@ impl<'c> Framework<'c> {
     }
 
     pub(crate) fn target_triggers(self, target: &Target) -> Vec<Trigger> {
+        return self.target_triggers_changed(target, None);
+    }
+
+    pub(crate) fn target_triggers_changed(
+        self,
+        target: &Target,
+        changed: Option<&'c [(u32, u32)]>,
+    ) -> Vec<Trigger> {
+        let framework = self.changed(changed);
         return match (target.kind, target.class.as_deref()) {
-            (Kind::Method, Some(class)) => self.triggers(class, &target.member),
+            (Kind::Method, Some(class)) => framework.triggers_changed(class, &target.member),
             (Kind::Function, None) => FUNCTION_RULES
                 .iter()
-                .flat_map(|rule| return rule(self, &target.member))
+                .flat_map(|rule| return rule(framework, &target.member))
                 .collect(),
-            (Kind::View, None) => views::rendered(self, &target.member),
-            (Kind::Property, Some(class)) => console::configured(self, class, &target.member),
+            (Kind::View, None) => views::rendered(framework, &target.member),
+            (Kind::Property, Some(class)) => console::configured(framework, class, &target.member),
             _ => Vec::new(),
         };
     }
 
+    pub(crate) const fn changed(self, changed: Option<&'c [(u32, u32)]>) -> Self {
+        return Self { changed, ..self };
+    }
+
     pub(crate) fn triggers(self, class: &str, method: &str) -> Vec<Trigger> {
+        return self.changed(None).triggers_changed(class, method);
+    }
+
+    fn triggers_changed(self, class: &str, method: &str) -> Vec<Trigger> {
         let access = self.hierarchy.access(Kind::Method, class, method);
         let listens = self.listens(class, method, &access);
         let member = Member {

@@ -284,6 +284,12 @@ impl Framework<'_> {
     }
 
     fn occasions(self, reached: &Reached) -> Vec<Trigger> {
+        if let Some(changed) = self.changed
+            && let Some(callable) = reached.callable
+            && !callable.touches(changed)
+        {
+            return Vec::new();
+        }
         let trigger = |occasions: Vec<Occasion>| {
             return Trigger {
                 cause: Cause::Implicit,

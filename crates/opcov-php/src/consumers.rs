@@ -21,7 +21,7 @@ use crate::hierarchy::{Hierarchy, Scope, Scoped};
 use crate::index::{Index, Source};
 use crate::laravel::Action;
 use crate::laravel::testing;
-use crate::matching::Matcher;
+use crate::matching::{ChangedLines, Matcher};
 use crate::members::Lines;
 use crate::narrowing::{Dispatching, Narrowing, narrow};
 use crate::sites::{Collector, Dynamism, Sites};
@@ -472,12 +472,21 @@ impl Index {
         );
     }
 
-    fn matcher<'s>(&'s self, request: &'s Request) -> Matcher<'s> {
-        return Matcher::new(self.framework(), &self.forwards, request);
+    fn matcher<'s>(
+        &'s self,
+        request: &'s Request,
+        changed: Option<&'s ChangedLines>,
+    ) -> Matcher<'s> {
+        return Matcher::new(self.framework(), &self.forwards, request, changed);
     }
 
-    fn wanted<'s>(&'s self, request: &Request, needles: &BTreeSet<String>) -> Vec<&'s Source> {
-        let matcher = self.matcher(request);
+    fn wanted<'s>(
+        &'s self,
+        request: &'s Request,
+        needles: &BTreeSet<String>,
+        changed: Option<&'s ChangedLines>,
+    ) -> Vec<&'s Source> {
+        let matcher = self.matcher(request, changed);
         let text = matcher.text_needles();
         let mentions = Mentions::new(&text);
         let everywhere = matcher.implied();
@@ -521,8 +530,8 @@ impl Index {
         let mut claimed: HashSet<*const OnceLock<FileFacts>> = HashSet::new();
         let mut pending: Vec<(&Self, &Source)> = Vec::new();
         for index in indexes {
-            let needles = index.matcher(request).needles();
-            let wanted = index.wanted(request, &needles);
+            let needles = index.matcher(request, None).needles();
+            let wanted = index.wanted(request, &needles, None);
             index.ready_for(&wanted);
             for source in wanted {
                 if source.facts.get().is_none() && claimed.insert(Arc::as_ptr(&source.facts)) {
@@ -547,7 +556,7 @@ impl Index {
             within: Vec::new(),
         };
         return self
-            .matcher(&request)
+            .matcher(&request, None)
             .matches(&reference, Scope::stored(held.scope.as_ref()))
             .into_iter()
             .map(|found| return found.resolution)
@@ -558,13 +567,17 @@ impl Index {
 
     #[must_use]
     pub fn uses(&self, request: &Request) -> Search {
-        return crate::parallel::analysed(|| return self.searched(request));
+        return crate::parallel::analysed(|| return self.searched(request, None));
     }
 
-    fn searched(&self, request: &Request) -> Search {
-        let matcher = &self.matcher(request);
+    pub(crate) fn changed_uses(&self, request: &Request, changed: &ChangedLines) -> Search {
+        return crate::parallel::analysed(|| return self.searched(request, Some(changed)));
+    }
+
+    fn searched(&self, request: &Request, changed: Option<&ChangedLines>) -> Search {
+        let matcher = &self.matcher(request, changed);
         let needles = matcher.needles();
-        let wanted = self.wanted(request, &needles);
+        let wanted = self.wanted(request, &needles, changed);
         self.ready_for(&wanted);
         let analysed: Vec<(&Source, &FileFacts)> = wanted
             .into_par_iter()

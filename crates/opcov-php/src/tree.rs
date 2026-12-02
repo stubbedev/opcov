@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::chains::{Chains, Reached};
 use crate::consumers::Untyped;
 use crate::index::{Index, IndexStats};
+use crate::matching::ChangedLines;
 use crate::members::{Collector, Lines, Member, Members, innermost_callable};
 use crate::target::{Request, Resolution, Target, Unknown};
 
@@ -264,9 +265,11 @@ impl Index {
 
     fn answer_query(&self, query: &Query) -> Answer {
         let changed = self.changed_members(&query.changes);
+        let lines = Self::changed_lines(&changed, &query.changes);
         return Answer {
             tree: self.consumers(
                 changed,
+                &lines,
                 &query.request.targets,
                 &query.request.within,
                 query.depth,
@@ -342,9 +345,31 @@ impl Index {
         return touched;
     }
 
+    fn changed_lines(changed: &[Member], files: &[FileChange]) -> ChangedLines {
+        let mut lines: ChangedLines = BTreeMap::new();
+        for member in changed {
+            let scope = lines.entry(member.target.to_string()).or_default();
+            for change in files
+                .iter()
+                .filter(|change| return change.path == member.path)
+            {
+                let hunks = change.within(member);
+                scope.extend(hunks.ranges);
+                scope.extend(
+                    hunks
+                        .removed_before
+                        .into_iter()
+                        .map(|line| return (line, line)),
+                );
+            }
+        }
+        return lines;
+    }
+
     pub(crate) fn consumers(
         &self,
         changed: Vec<Member>,
+        lines: &ChangedLines,
         extra: &[Target],
         within: &[String],
         depth: u32,
@@ -371,10 +396,13 @@ impl Index {
             if frontier.is_empty() {
                 break;
             }
-            let search = self.uses(&Request {
-                targets: std::mem::take(&mut frontier),
-                within: within.to_vec(),
-            });
+            let search = self.changed_uses(
+                &Request {
+                    targets: std::mem::take(&mut frontier),
+                    within: within.to_vec(),
+                },
+                lines,
+            );
             untyped.extend(search.untyped);
             for found in search.uses {
                 let in_file = members

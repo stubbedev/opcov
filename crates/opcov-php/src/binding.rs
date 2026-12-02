@@ -48,6 +48,10 @@ impl Closed {
         return Span::new(file, Position::new(self.start), Position::new(self.end));
     }
 
+    pub(crate) const fn offsets(self) -> (u32, u32) {
+        return (self.start, self.end);
+    }
+
     const fn encloses(self, offset: u32) -> bool {
         return self.start < offset && offset < self.end;
     }

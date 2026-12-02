@@ -8,8 +8,8 @@ use mago_word::ascii_lowercase_word;
 use super::configuration::{Base, Configuration, entries, field};
 use super::families::{AUTH, Family, Instances, Keyed, LOG};
 use super::{
-    Collected, DefaultDriver, Extension, Handled, Handling, Name, Origin, Receiver, Registers,
-    Runs, Through,
+    Callable, Collected, DefaultDriver, Extension, Handled, Handling, Name, Origin, Receiver,
+    Registers, Runs, Through,
 };
 use crate::binding::{Binding, Closed};
 use crate::consumers::Untyped;
@@ -20,6 +20,7 @@ use crate::laravel::bindings::{Condition, Table};
 use crate::laravel::container::FACADE;
 use crate::laravel::providers::RegisteredProviders;
 use crate::laravel::values::{Key, Possible, Value, of_type};
+use crate::members::Lines;
 use crate::target::Resolution;
 use crate::types::{Classes, Reading, classes_of};
 
@@ -135,6 +136,7 @@ pub(crate) enum Reach {
 pub(crate) struct Reached {
     pub(crate) reach: Reach,
     pub(crate) resolution: Resolution,
+    pub(crate) callable: Option<Callable>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -267,6 +269,8 @@ pub(crate) fn mixed_in(hierarchy: Hierarchy<'_>, class: &str) -> Vec<String> {
 
 struct Resolving<'r> {
     hierarchy: Hierarchy<'r>,
+    sources: &'r [Source],
+    lines: BTreeMap<String, Lines>,
     forwards: &'r Forwards,
     containers: &'r Containers,
     configuration: Configuration,
@@ -315,22 +319,42 @@ impl Resolving<'_> {
         }
     }
 
-    fn reach(&mut self, path: &str, origin: &Origin, runs: &Runs, reached: Reached) {
+    fn lines(&mut self, path: &str) -> Option<&Lines> {
+        if !self.lines.contains_key(path) {
+            let source = self
+                .sources
+                .iter()
+                .find(|source| return source.path == path)?;
+            self.lines
+                .insert(path.to_owned(), Lines::of(source.file.contents.as_ref()));
+        }
+        return self.lines.get(path);
+    }
+
+    fn reach(&mut self, path: &str, origin: &Origin, runs: &Runs, mut reached: Reached) {
         let list = match (runs, origin) {
             (Runs::Method { class, method }, _) => {
                 self.reach_member(class, method, reached);
                 return;
             }
             (Runs::Unknown, _) => return,
-            (Runs::Closure(_), Origin::Member(owner)) => self
-                .members
-                .entry(key(&owner.class, &owner.method))
-                .or_default(),
-            (Runs::Closure(_), Origin::Function(function)) => self
-                .functions
-                .entry(function.trim_start_matches('\\').to_ascii_lowercase())
-                .or_default(),
-            (Runs::Closure(_), Origin::Script) => self.scripts.entry(path.to_owned()).or_default(),
+            (Runs::Closure(closed), origin) => {
+                let (first, last) = closed.offsets();
+                reached.callable = self
+                    .lines(path)
+                    .map(|lines| return Callable::new(lines.line(first), lines.line(last)));
+                match origin {
+                    Origin::Member(owner) => self
+                        .members
+                        .entry(key(&owner.class, &owner.method))
+                        .or_default(),
+                    Origin::Function(function) => self
+                        .functions
+                        .entry(function.trim_start_matches('\\').to_ascii_lowercase())
+                        .or_default(),
+                    Origin::Script => self.scripts.entry(path.to_owned()).or_default(),
+                }
+            }
         };
         if !list.contains(&reached) {
             list.push(reached);
@@ -641,6 +665,7 @@ impl Resolving<'_> {
                         },
                     },
                     resolution,
+                    callable: None,
                 },
             );
         }
@@ -772,6 +797,7 @@ impl Resolving<'_> {
                         name: Some(method.clone()),
                     },
                     resolution,
+                    callable: None,
                 },
             );
             if let Some(holder) = &holder {
@@ -784,6 +810,7 @@ impl Resolving<'_> {
                             mixin: mixin.clone(),
                         },
                         resolution: Resolution::Typed,
+                        callable: None,
                     },
                 );
             }
@@ -849,6 +876,7 @@ impl Resolving<'_> {
             Reached {
                 reach: Reach::Exception { handling, handled },
                 resolution,
+                callable: None,
             },
         );
     }
@@ -886,6 +914,7 @@ impl Resolving<'_> {
                     Reached {
                         reach: Reach::Macro { stores, name },
                         resolution,
+                        callable: None,
                     },
                 );
             }
@@ -995,6 +1024,7 @@ impl Resolving<'_> {
                             selection: selection.clone(),
                         },
                         resolution: Resolution::Typed,
+                        callable: None,
                     },
                 );
             }
@@ -1029,6 +1059,7 @@ impl Resolving<'_> {
                             event,
                         },
                         resolution: Resolution::Typed,
+                        callable: None,
                     },
                 );
             }
@@ -1084,6 +1115,7 @@ impl Resolving<'_> {
                             loading: loading.clone(),
                         },
                         resolution: Resolution::Typed,
+                        callable: None,
                     },
                 );
             }
@@ -1105,6 +1137,8 @@ impl Registrations {
         );
         let mut resolving = Resolving {
             hierarchy: Hierarchy(inputs.codebase),
+            sources: inputs.sources,
+            lines: BTreeMap::new(),
             forwards: inputs.forwards,
             containers: &inputs.containers,
             configuration,

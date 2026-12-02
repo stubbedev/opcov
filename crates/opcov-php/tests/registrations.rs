@@ -4,11 +4,12 @@ mod registrations {
     use std::sync::OnceLock;
 
     use opcov_php::{
-        Changed, FileChange, Graph, Index, Project, Request, Resolution, Revision, RouteTable,
-        Routes,
+        Changed, FileChange, Graph, Index, Project, Query, Request, Resolution, Revision,
+        RouteTable, Routes, Tree,
     };
 
     const CALLS: &str = "app/Uses/Calls.php";
+    const PROVIDER: &str = "app/Providers/AppServiceProvider.php";
     const BOOT: &str = "App\\Providers\\AppServiceProvider::boot";
 
     fn root() -> PathBuf {
@@ -233,6 +234,72 @@ mod registrations {
                 "app/Providers/AppServiceProvider.php {BOOT} registers a driver on a receiver opcov cannot type, so the code it registers has no consumers"
             )],
             "the container's own extend() is no driver, the private manager() helper returns mixed"
+        );
+    }
+
+    fn changed(ranges: Vec<(u32, u32)>) -> Tree {
+        return index()
+            .answer(&Query {
+                changes: vec![FileChange {
+                    path: PROVIDER.to_owned(),
+                    changed: Changed::Parts {
+                        ranges,
+                        deletions: Vec::new(),
+                    },
+                }],
+                request: Request {
+                    targets: Vec::new(),
+                    within: vec![CALLS.to_owned()],
+                },
+                depth: 2,
+            })
+            .tree;
+    }
+
+    fn consumers(tree: &Tree) -> Vec<String> {
+        return tree
+            .consumers
+            .iter()
+            .map(|consumer| {
+                let uses: Vec<&str> = consumer.uses.iter().map(String::as_str).collect();
+                return format!(
+                    "{} {}:{}-{} {} uses {}",
+                    consumer.depth,
+                    consumer.path,
+                    consumer.first,
+                    consumer.last,
+                    consumer.member.as_deref().unwrap_or("-"),
+                    uses.join(", ")
+                );
+            })
+            .collect();
+    }
+
+    #[test]
+    fn a_change_outside_boot_s_closures_has_no_consumers() {
+        let tree = changed(vec![(39, 39)]);
+        let named: Vec<String> = tree
+            .changed
+            .iter()
+            .map(|member| return member.target.to_string())
+            .collect();
+        assert_eq!(named, [format!("method {BOOT}")]);
+        assert_eq!(
+            consumers(&tree),
+            Vec::<String>::new(),
+            "Str::mixin(new StrMixin()) is a plain statement in boot(), outside every registered closure"
+        );
+    }
+
+    #[test]
+    fn a_change_inside_a_registered_closure_consumes_that_macro_only() {
+        let tree = changed(vec![(32, 32)]);
+        assert_eq!(
+            consumers(&tree),
+            [format!(
+                "1 {CALLS}:17-24 method App\\Uses\\Calls::macros uses method {BOOT}"
+            )],
+            "the changed line is inside the closure Str::macro('handleize', ...) registers, so only its use runs"
         );
     }
 

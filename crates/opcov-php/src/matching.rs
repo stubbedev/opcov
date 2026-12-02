@@ -19,6 +19,8 @@ use crate::types::{Classes, Dispatch};
 
 const VIA: &str = " via ";
 
+pub(crate) type ChangedLines = BTreeMap<String, Vec<(u32, u32)>>;
+
 pub(crate) struct Match {
     pub(crate) target: String,
     pub(crate) resolution: Resolution,
@@ -47,7 +49,12 @@ pub(crate) struct Matcher<'c> {
 }
 
 impl<'c> Matcher<'c> {
-    pub(crate) fn new(framework: Framework<'c>, forwards: &'c Forwards, request: &Request) -> Self {
+    pub(crate) fn new(
+        framework: Framework<'c>,
+        forwards: &'c Forwards,
+        request: &Request,
+        changed: Option<&'c ChangedLines>,
+    ) -> Self {
         let hierarchy = framework.hierarchy();
         let mut matcher = Self {
             framework,
@@ -61,9 +68,10 @@ impl<'c> Matcher<'c> {
             gate: BTreeSet::new(),
         };
         for target in &request.targets {
+            let lines = changed.and_then(|changed| return changed.get(&target.to_string()));
             matcher.armed.extend(
                 framework
-                    .target_triggers(target)
+                    .target_triggers_changed(target, lines.map(Vec::as_slice))
                     .into_iter()
                     .map(|trigger| return Armed::new(target, trigger)),
             );

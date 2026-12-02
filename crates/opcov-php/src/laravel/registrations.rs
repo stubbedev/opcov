@@ -110,6 +110,24 @@ pub(crate) enum Name {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Callable {
+    first: u32,
+    last: u32,
+}
+
+impl Callable {
+    pub(crate) const fn new(first: u32, last: u32) -> Self {
+        return Self { first, last };
+    }
+
+    pub(crate) fn touches(self, changed: &[(u32, u32)]) -> bool {
+        return changed
+            .iter()
+            .any(|(first, last)| return *first <= self.last && self.first <= *last);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Runs {
     Closure(Closed),
