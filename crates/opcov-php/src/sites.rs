@@ -34,7 +34,7 @@ use crate::syntax::{
     CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
     is_this, string_literal,
 };
-use crate::triggers::{COLLECTS_RESOURCES, HANDINGS, Moment, RULES, VALIDATING, passes, returns};
+use crate::triggers::{HANDINGS, Moment, RULES, VALIDATING, passes, returns};
 use crate::types::Dispatch;
 
 const INVOKE: &str = "__invoke";
@@ -1948,11 +1948,6 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     }
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, sites: &mut Sites) {
-        if call.argument_list.arguments.is_empty()
-            && matches!(name(&call.method), Some(Name::Literal(member)) if member.eq_ignore_ascii_case(COLLECTS_RESOURCES))
-        {
-            Self::hand(sites, Moment::Collected, call.object, By::Code);
-        }
         Self::mark_via(&call.method, call.object, &call.argument_list, sites);
         if let Some(callee) = Self::method_callee(call.object, &call.method) {
             let via = Self::piped_via(&callee, call.object, call.span(), sites);

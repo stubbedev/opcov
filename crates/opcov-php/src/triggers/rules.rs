@@ -39,7 +39,7 @@ pub(crate) use laravel_data::DataUse;
 pub(crate) use models::ModelUse;
 pub(crate) use registrations::Registered;
 pub(crate) use requests::{
-    COLLECTS_RESOURCES, HANDINGS, Invocation, RULES, Recipient, VALIDATING, invocation,
+    COLLECTS_RESOURCES, HANDINGS, Invocation, RULES, Recipient, VALIDATING, invocation, responds,
     returned_rules, routed, validation,
 };
 pub(crate) use testing::RouteUse;
@@ -478,6 +478,7 @@ impl<'c> Framework<'c> {
             | Reference::Any { .. }
             | Reference::Magic { .. }
             | Reference::Handed { .. }
+            | Reference::Responded(_)
             | Reference::Ruled { .. } => Vec::new(),
             Reference::Eloquent(implied) => vec![Occurrence::Implied(implied)],
             Reference::Tested(tested) => testing::occurrences(self, tested),

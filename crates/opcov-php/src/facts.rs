@@ -41,7 +41,10 @@ use crate::sites::{
 };
 use crate::syntax::{Callback, Slot, callback, class_callback, parameter_name};
 use crate::target::{Kind, Resolution};
-use crate::triggers::{Invocation, Moment, Recipient, invocation, returned_rules, validation};
+use crate::triggers::{
+    COLLECTS_RESOURCES, Invocation, Moment, Recipient, invocation, responds, returned_rules,
+    validation,
+};
 use crate::types::{
     Classes, Dispatch, Reading, USING_CLASS, USING_PARENT, classes_in, classes_of, literal_strings,
     union_of,
@@ -569,6 +572,7 @@ pub(crate) enum Reference {
         moment: Moment,
         classes: Classes,
     },
+    Responded(Box<Self>),
     Ruled {
         names: Vec<String>,
     },
@@ -662,6 +666,12 @@ impl Reference {
                         .map(|class| return short_name(class).to_ascii_lowercase()),
                 )
                 .collect(),
+            Self::Responded(reference) => Moment::Responded
+                .words()
+                .iter()
+                .map(|word| return word.to_ascii_lowercase())
+                .chain(reference.lookup_names())
+                .collect(),
             Self::Eloquent(implied) => implied.lookup_names(),
             Self::Tested(tested) => vec![tested.lookup_name()],
             Self::Any { .. } => Vec::new(),
@@ -740,6 +750,7 @@ impl Reference {
                     copy(origin);
                 }
             }
+            Self::Responded(reference) => **reference = reference.for_copy(user, parent),
             Self::Eloquent(implied) => *implied = implied.for_copy(user, parent),
             Self::Tested(tested) => *tested = tested.for_copy(user, parent),
         }
@@ -2290,7 +2301,19 @@ impl Resolver<'_> {
                 objects: self.dispatched(first_argument),
             }],
             Callee::Method { receiver, member } => {
-                self.method_call(receiver, member, first_argument)
+                let mut found = self.method_call(receiver, member, first_argument);
+                if responded {
+                    let collected = (first_argument.is_none()
+                        && matches!(member, Name::Literal(member) if member.eq_ignore_ascii_case(COLLECTS_RESOURCES)))
+                    .then(|| {
+                        return Reference::Handed {
+                            moment: Moment::Collected,
+                            classes: self.elements(receiver),
+                        };
+                    });
+                    found.extend(Self::responding(&found, collected));
+                }
+                found
             }
             Callee::Static {
                 class,
@@ -2306,17 +2329,7 @@ impl Resolver<'_> {
                 );
                 if responded {
                     found.extend(self.resource_factory(class, member));
-                    let receivers = self.classes(class);
-                    if matches!(member, Name::Literal(member) if member.eq_ignore_ascii_case("make"))
-                        && receivers.known().iter().any(|receiver| {
-                            return self.hierarchy.is(receiver, JSON_RESOURCE);
-                        })
-                    {
-                        found.push(Reference::Handed {
-                            moment: Moment::Responded,
-                            classes: receivers,
-                        });
-                    }
+                    found.extend(Self::responding(&found, None));
                 }
                 found
             }
@@ -2335,6 +2348,21 @@ impl Resolver<'_> {
                 found
             }
         };
+    }
+
+    fn responding(found: &[Reference], collected: Option<Reference>) -> Vec<Reference> {
+        return found
+            .iter()
+            .filter(|reference| {
+                return matches!(
+                    reference,
+                    Reference::Method { member, .. } | Reference::Static { member, .. } if responds(member)
+                );
+            })
+            .cloned()
+            .chain(collected)
+            .map(|reference| return Reference::Responded(Box::new(reference)))
+            .collect();
     }
 
     fn resource_factory(&self, class: &ClassReference, member: &Name) -> Vec<Reference> {
@@ -2604,10 +2632,9 @@ impl Resolver<'_> {
     }
 
     fn handed_classes(&self, moment: Moment, handed: &Handed) -> Classes {
-        let reading = match (moment, handed) {
-            (Moment::Collected, Handed::Value(value)) => return self.elements(value),
-            (Moment::Thrown | Moment::Reported, _) => Reading::ClassNames,
-            (Moment::Resolved | Moment::Responded | Moment::Collected, _) => Reading::Objects,
+        let reading = match moment {
+            Moment::Thrown | Moment::Reported => Reading::ClassNames,
+            Moment::Resolved | Moment::Responded | Moment::Collected => Reading::Objects,
         };
         return match handed {
             Handed::Declared(classes) => Classes::Known(classes.clone()),

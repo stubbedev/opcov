@@ -220,9 +220,70 @@ mod requests {
         expected.extend(table(37, &["toArray", "with"]));
         expected.extend(table(42, &["toArray"]));
         expected.extend(table(47, &["toArray"]));
+        expected.extend(table(52, &["toArray", "with"]));
+        expected.extend(table(60, &["toArray"]));
+        expected.push(
+            "app/Http/Controllers/Tables/TableController.php:68 method App\\Http\\Resources\\ProfileResource::toArray Typed"
+                .to_owned(),
+        );
+        expected.extend(table(73, &["toArray"]));
         assert_eq!(
             found, expected,
-            "a resource returned from a route action reaches its hooks; a collection returned from a route action or serialised by the response it returns reaches its collected items' hooks; the same calls in a method that returns nothing reach nothing"
+            "a resource returned from a route action, made or transformed with toResource, reaches its hooks; a collection returned from a route action, built or transformed with toResourceCollection, or serialised by the response it returns reaches its collected items' hooks; the same calls in a method that returns nothing reach nothing"
+        );
+    }
+
+    const TABLE_CONTROLLER: &str = "app/Http/Controllers/Tables/TableController.php:";
+
+    fn table_controller_uses(lines: &[u32]) -> Vec<String> {
+        return uses(&[
+            "method App\\Http\\Resources\\UserResource::toArray",
+            "method App\\Http\\Resources\\UserResource::with",
+            "method App\\Http\\Resources\\ProfileResource::toArray",
+        ])
+        .into_iter()
+        .filter(|found| {
+            return found
+                .strip_prefix(TABLE_CONTROLLER)
+                .and_then(|rest| return rest.split_once(' '))
+                .and_then(|(line, _)| return line.parse::<u32>().ok())
+                .is_some_and(|line| return lines.contains(&line));
+        })
+        .collect();
+    }
+
+    #[test]
+    fn returning_a_model_transformed_to_its_resource_reaches_the_guessed_resource_hooks() {
+        assert_eq!(
+            table_controller_uses(&[52]),
+            [
+                "app/Http/Controllers/Tables/TableController.php:52 method App\\Http\\Resources\\UserResource::toArray Typed",
+                "app/Http/Controllers/Tables/TableController.php:52 method App\\Http\\Resources\\UserResource::with Typed",
+            ],
+            "a route action returning $user->toResource() renders the guessed resource, like returning UserResource::make($user)"
+        );
+    }
+
+    #[test]
+    fn returning_models_transformed_to_their_resource_collection_reaches_the_collected_items_hooks()
+    {
+        assert_eq!(
+            table_controller_uses(&[60, 68, 73]),
+            [
+                "app/Http/Controllers/Tables/TableController.php:60 method App\\Http\\Resources\\UserResource::toArray Typed",
+                "app/Http/Controllers/Tables/TableController.php:68 method App\\Http\\Resources\\ProfileResource::toArray Typed",
+                "app/Http/Controllers/Tables/TableController.php:73 method App\\Http\\Resources\\UserResource::toArray Typed",
+            ],
+            "a route action returning toResourceCollection() renders the guessed collection's items, the #[UseResource] resource's items or the named resource's items, and none of the item resource's own response hooks"
+        );
+    }
+
+    #[test]
+    fn transforming_a_model_to_its_resource_without_returning_it_reaches_nothing() {
+        assert_eq!(
+            table_controller_uses(&[78, 80]),
+            Vec::<String>::new(),
+            "a route action that calls $user->toResource() but returns something else renders no resource"
         );
     }
 

@@ -337,21 +337,37 @@ static HANDS: [Hand; 10] = [
         yields: When::Met(Moment::Thrown),
     },
     Hand {
-        callee: Callee::Method(JSON_RESOURCE, &["make", "collection"]),
+        callee: Callee::Method(JSON_RESOURCE, &["make"]),
         handed: Handed::Receivers,
-        yields: When::Created,
+        yields: When::Met(Moment::Responded),
     },
     Hand {
         callee: Callee::Method(TRANSFORMS_TO_RESOURCE, &["toResource"]),
         handed: Handed::Resource,
-        yields: When::Created,
+        yields: When::Met(Moment::Responded),
     },
     Hand {
         callee: Callee::Method(TRANSFORMS_TO_RESOURCE_COLLECTION, &["toResourceCollection"]),
         handed: Handed::Names,
-        yields: When::Created,
+        yields: When::Met(Moment::Collected),
     },
 ];
+
+impl Hand {
+    const fn responds(&self) -> bool {
+        return matches!(
+            self.yields,
+            When::Met(Moment::Responded | Moment::Collected)
+        );
+    }
+}
+
+pub(crate) fn responds(member: &str) -> bool {
+    return HANDS.iter().any(|hand| {
+        return hand.responds()
+            && matches!(hand.callee, Callee::Method(_, methods) if listed(methods, member));
+    });
+}
 
 pub(crate) struct Handing {
     pub(crate) function: &'static str,
@@ -512,6 +528,26 @@ fn replace_last(subject: &str, search: &str, replacement: &str) -> String {
     );
 }
 
+fn sorted(mut classes: Vec<String>) -> Vec<String> {
+    classes.sort();
+    classes.dedup();
+    return classes;
+}
+
+fn met(
+    moment: Moment,
+    classes: Vec<String>,
+    resolution: Resolution,
+) -> Option<Occurrence<'static>> {
+    return (!classes.is_empty()).then(|| {
+        return Occurrence::Met {
+            moment,
+            classes: Cow::Owned(Classes::Known(sorted(classes))),
+            resolution,
+        };
+    });
+}
+
 impl Framework<'_> {
     fn existing(self, candidates: impl IntoIterator<Item = String>) -> Option<String> {
         return candidates.into_iter().find_map(|candidate| {
@@ -639,23 +675,7 @@ impl Framework<'_> {
 
     pub(super) fn handed(self, reference: &Reference) -> Vec<Occurrence<'static>> {
         match reference {
-            Reference::Handed {
-                moment: Moment::Collected,
-                classes,
-            } => {
-                let mut created: Vec<String> = classes
-                    .known()
-                    .iter()
-                    .filter_map(|model| return self.guessed_collection(model))
-                    .collect();
-                created.sort();
-                created.dedup();
-                return if created.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Occurrence::Created(Cow::Owned(created))]
-                };
-            }
+            Reference::Responded(responded) => return self.responded(responded),
             Reference::Handed { moment, classes } => {
                 return vec![Occurrence::Met {
                     moment: *moment,
@@ -672,24 +692,42 @@ impl Framework<'_> {
             }
             _ => {}
         }
+        return self.hands(reference, false);
+    }
+
+    fn responded(self, reference: &Reference) -> Vec<Occurrence<'static>> {
+        let Reference::Handed {
+            moment: Moment::Collected,
+            classes,
+        } = reference
+        else {
+            return self.hands(reference, true);
+        };
+        let (collections, resources): (Vec<String>, Vec<String>) = classes
+            .known()
+            .iter()
+            .filter_map(|model| return self.guessed_collection(model))
+            .partition(|guessed| return self.hierarchy.is(guessed, RESOURCE_COLLECTION));
+        return [
+            (Moment::Responded, collections),
+            (Moment::Collected, resources),
+        ]
+        .into_iter()
+        .filter_map(|(moment, classes)| return met(moment, classes, Resolution::Typed))
+        .collect();
+    }
+
+    fn hands(self, reference: &Reference, responded: bool) -> Vec<Occurrence<'static>> {
         return HANDS
             .iter()
+            .filter(|hand| return hand.responds() == responded)
             .filter_map(|hand| {
                 let reached = self.hand_reached(hand, reference)?;
-                let mut classes = self.hand_classes(hand, reference);
-                if classes.is_empty() {
-                    return None;
-                }
-                classes.sort();
-                classes.dedup();
+                let classes = self.hand_classes(hand, reference);
                 return match hand.yields {
-                    When::Created => (reached == Resolution::Typed)
-                        .then(|| return Occurrence::Created(Cow::Owned(classes))),
-                    When::Met(moment) => Some(Occurrence::Met {
-                        moment,
-                        classes: Cow::Owned(Classes::Known(classes)),
-                        resolution: reached,
-                    }),
+                    When::Created => (reached == Resolution::Typed && !classes.is_empty())
+                        .then(|| return Occurrence::Created(Cow::Owned(sorted(classes)))),
+                    When::Met(moment) => met(moment, classes, reached),
                 };
             })
             .collect();
@@ -770,6 +808,10 @@ fn collected(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
         return Vec::new();
     }
     let runs = runs(member);
+    let anonymous = Occasion::Meets {
+        moment: Moment::Collected,
+        whose: Whose::Instance(runs.clone()),
+    };
     let occasions: Vec<Occasion> = framework
         .named_descendants(RESOURCE_COLLECTION)
         .into_iter()
@@ -784,10 +826,8 @@ fn collected(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
                 whose: Whose::Instance(Creation::Heard(Event::Class(collection))),
             };
         })
+        .chain(std::iter::once(anonymous))
         .collect();
-    if occasions.is_empty() {
-        return Vec::new();
-    }
     return vec![lifecycle(occasions)];
 }
 

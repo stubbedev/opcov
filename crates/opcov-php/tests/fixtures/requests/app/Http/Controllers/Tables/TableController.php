@@ -46,4 +46,37 @@ class TableController
     {
         return new \App\Http\Resources\UserCollection($users);
     }
+
+    public function transformed(\App\Models\User $user)
+    {
+        return $user->toResource();
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, \App\Models\User> $users
+     */
+    public function transformedCollection(\Illuminate\Support\Collection $users)
+    {
+        return $users->toResourceCollection();
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, \App\Models\Profile> $profiles
+     */
+    public function transformedProfiles(\Illuminate\Support\Collection $profiles)
+    {
+        return $profiles->toResourceCollection();
+    }
+
+    public function transformedAs(\Illuminate\Support\Collection $users)
+    {
+        return $users->toResourceCollection(UserResource::class);
+    }
+
+    public function transformedOnly(\App\Models\User $user)
+    {
+        $user->toResource();
+
+        return null;
+    }
 }

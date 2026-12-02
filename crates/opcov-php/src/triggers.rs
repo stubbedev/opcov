@@ -15,7 +15,7 @@ use crate::types::Classes;
 use rules::{AbilityCheck, DataUse, ModelUse, Registered, RouteUse, ScopeCall, ViewUse};
 pub(crate) use rules::{
     COLLECTS_RESOURCES, Framework, HANDINGS, Invocation, RULES, Recipient, VALIDATING, invocation,
-    passes, returned_rules, returns, routed, validation,
+    passes, responds, returned_rules, returns, routed, validation,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

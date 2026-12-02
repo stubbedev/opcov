@@ -534,6 +534,7 @@ impl<'c> Matcher<'c> {
             } => self.magic_use(*magic, member.as_deref(), receivers, *dispatch, scope),
             Reference::Passed { .. }
             | Reference::Handed { .. }
+            | Reference::Responded(_)
             | Reference::Ruled { .. }
             | Reference::Eloquent(_)
             | Reference::Tested(Tested::Requested(_)) => Vec::new(),
