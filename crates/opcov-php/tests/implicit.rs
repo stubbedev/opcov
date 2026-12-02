@@ -1526,22 +1526,9 @@ final class Collections
                     "method App\\Gaps\\TeamResource::__construct",
                 ]
             ),
-            [
-                typed(
-                    "app/Gaps/Uses/Collections.php:13 method App\\Gaps\\UserResource::__construct"
-                ),
-                typed("app/Gaps/Uses/Collections.php:13 method App\\Gaps\\UserResource::toArray"),
-                typed(
-                    "app/Gaps/Uses/Collections.php:14 method App\\Gaps\\UserResource::__construct"
-                ),
-                typed("app/Gaps/Uses/Collections.php:14 method App\\Gaps\\UserResource::toArray"),
-                typed(
-                    "app/Gaps/Uses/Collections.php:15 method App\\Gaps\\TeamResource::__construct"
-                ),
-                typed("app/Gaps/Uses/Collections.php:15 method App\\Gaps\\TeamResource::toArray"),
-            ],
+            [],
             "Resource::collection() and a collection named after its resource or marked #[Collects] map every item \
-             into the resource, constructing it, and resolves only its array hooks, toArray among them"
+             into the resource only when the collection is returned, so a collection that is only constructed reaches nothing"
         );
     }
 

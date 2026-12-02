@@ -2281,6 +2281,7 @@ impl Resolver<'_> {
         callee: &Callee,
         first_argument: Option<&FirstArgument>,
         supplied: Option<&Supplied>,
+        responded: bool,
     ) -> Vec<Reference> {
         return match callee {
             Callee::Function(candidates) => vec![Reference::Function {
@@ -2303,12 +2304,29 @@ impl Resolver<'_> {
                     &self.names(first_argument),
                     &self.dispatched(first_argument),
                 );
-                found.extend(self.resource_factory(class, member));
+                if responded {
+                    found.extend(self.resource_factory(class, member));
+                    let receivers = self.classes(class);
+                    if matches!(member, Name::Literal(member) if member.eq_ignore_ascii_case("make"))
+                        && receivers.known().iter().any(|receiver| {
+                            return self.hierarchy.is(receiver, JSON_RESOURCE);
+                        })
+                    {
+                        found.push(Reference::Handed {
+                            moment: Moment::Responded,
+                            classes: receivers,
+                        });
+                    }
+                }
                 found
             }
             Callee::New(class) => {
                 let classes = self.classes(class);
-                let mut found = self.collected_resources(&classes);
+                let mut found = if responded {
+                    self.collected_resources(&classes)
+                } else {
+                    Vec::new()
+                };
                 found.push(Reference::New {
                     classes,
                     dispatch: class.dispatch(),
@@ -2458,7 +2476,13 @@ impl Resolver<'_> {
                 callee,
                 first_argument,
                 supplied,
-            } => typed(self.call_site(callee, first_argument.as_ref(), supplied.as_ref())),
+                responded,
+            } => typed(self.call_site(
+                callee,
+                first_argument.as_ref(),
+                supplied.as_ref(),
+                *responded,
+            )),
             Site::Constant { candidates } => typed(vec![Reference::Constant {
                 candidates: candidates.clone(),
             }]),

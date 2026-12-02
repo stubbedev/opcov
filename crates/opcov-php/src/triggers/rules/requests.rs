@@ -155,7 +155,7 @@ const ON_THROW_OR_REPORT: &[When] = &[When::Met(Moment::Thrown), When::Met(Momen
 const ON_THROW: &[When] = &[When::Met(Moment::Thrown)];
 const ON_RESPONSE: &[When] = &[When::Met(Moment::Responded), When::Met(Moment::Thrown)];
 const ON_CREATION: &[When] = &[When::Created];
-const ON_CREATION_OR_RESPONSE: &[When] = &[When::Created, When::Met(Moment::Responded)];
+const ON_RESPONDED: &[When] = &[When::Met(Moment::Responded)];
 
 #[derive(Clone, Copy)]
 enum When {
@@ -258,7 +258,7 @@ static HOOKS: [Hook; 16] = [
     hook(
         &[Base::Extends(JSON_RESOURCE)],
         RESOURCE_HOOKS,
-        ON_CREATION_OR_RESPONSE,
+        ON_RESPONDED,
         Subject::Instance,
     ),
     hook(
@@ -778,7 +778,12 @@ fn collected(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
                 .collects(collection)
                 .is_some_and(|collected| return runs.creates(hierarchy, &collected));
         })
-        .map(|collection| return Occasion::Creation(Creation::Heard(Event::Class(collection))))
+        .map(|collection| {
+            return Occasion::Meets {
+                moment: Moment::Responded,
+                whose: Whose::Instance(Creation::Heard(Event::Class(collection))),
+            };
+        })
         .collect();
     if occasions.is_empty() {
         return Vec::new();

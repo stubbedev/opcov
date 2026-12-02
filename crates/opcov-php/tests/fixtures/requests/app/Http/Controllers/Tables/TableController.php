@@ -31,4 +31,19 @@ class TableController
     {
         return $this->responses->tableUnwrapped(UserResource::collection($users), 200);
     }
+
+    public function made(UserResource $user)
+    {
+        return UserResource::make($user);
+    }
+
+    public function collection(array $users)
+    {
+        return UserResource::collection($users);
+    }
+
+    public function named(array $users)
+    {
+        return new \App\Http\Resources\UserCollection($users);
+    }
 }

@@ -326,6 +326,7 @@ pub(crate) enum Site {
         callee: Callee,
         first_argument: Option<FirstArgument>,
         supplied: Option<Supplied>,
+        responded: bool,
     },
     Constant {
         candidates: Vec<String>,
@@ -428,6 +429,7 @@ pub(crate) struct Sites {
     strict: bool,
     vias: BTreeMap<(u32, u32), Name>,
     contained: BTreeSet<Word>,
+    responding: usize,
     pub(crate) found: Vec<Located>,
 }
 
@@ -1202,6 +1204,7 @@ impl Collector<'_, '_> {
             callee,
             first_argument: self.first_argument(first),
             supplied: None,
+            responded: sites.responding > 0,
         };
         Self::push(sites, site, span);
     }
@@ -1628,6 +1631,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         } else {
             sites.calling()
         };
+        sites.responding = sites.responding.saturating_add(1);
         let name = self.closure_name(arrow.span());
         let enclosing = Enclosing::Closure(name);
         let returned = Position::Returned(enclosing.clone());
@@ -1648,10 +1652,16 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, sites: &mut Sites) {
+        sites.responding = sites.responding.saturating_sub(1);
         sites.bodies.pop();
     }
 
+    fn walk_out_return(&self, _: &'ast Return<'arena>, sites: &mut Sites) {
+        sites.responding = sites.responding.saturating_sub(1);
+    }
+
     fn walk_in_return(&self, statement: &'ast Return<'arena>, sites: &mut Sites) {
+        sites.responding = sites.responding.saturating_add(1);
         let (Some(value), Some(body)) = (statement.value, sites.bodies.last()) else {
             return;
         };
@@ -2031,6 +2041,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             callee,
             first_argument: None,
             supplied: Some(Supplied::of(new.argument_list.as_ref())),
+            responded: sites.responding > 0,
         };
         Self::push(sites, site, new.span());
     }

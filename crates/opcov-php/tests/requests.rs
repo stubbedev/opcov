@@ -177,7 +177,25 @@ mod requests {
     }
 
     #[test]
-    fn creating_a_resource_reaches_the_hooks_that_render_it_and_its_collected_items() {
+    fn constructing_a_resource_without_returning_it_reaches_nothing() {
+        let found = uses(&[
+            "method App\\Http\\Resources\\UserResource::toArray",
+            "method App\\Http\\Resources\\UserResource::with",
+            "method App\\Http\\Resources\\ProfileResource::toArray",
+            "method App\\Http\\Resources\\TagResource::toArray",
+        ])
+        .into_iter()
+        .filter(|found| return found.starts_with("app/Uses/Resources.php:"))
+        .collect::<Vec<String>>();
+        assert_eq!(
+            found,
+            Vec::<String>::new(),
+            "constructing, making, collecting or transforming a resource without returning it reaches none of its render hooks or its collected items' hooks"
+        );
+    }
+
+    #[test]
+    fn returning_a_resource_reaches_the_hooks_that_render_it_and_its_collected_items() {
         let found = uses(&[
             "method App\\Http\\Resources\\UserResource::toArray",
             "method App\\Http\\Resources\\UserResource::with",
@@ -187,44 +205,24 @@ mod requests {
         .into_iter()
         .filter(|found| return !found.starts_with(TABLES))
         .collect::<Vec<String>>();
-        let user = |line: u32| {
-            return ["toArray", "with"].map(|hook| {
-                return format!(
-                    "app/Uses/Resources.php:{line} method App\\Http\\Resources\\UserResource::{hook} Typed"
-                );
-            });
-        };
-        let mut expected: Vec<String> = [17, 32]
-            .into_iter()
-            .flat_map(|line| {
-                return ["toArray", "with"].map(|hook| {
+        let table = |line: u32, hooks: &[&str]| -> Vec<String> {
+            return hooks
+                .iter()
+                .map(|hook| {
                     return format!(
                         "app/Http/Controllers/Tables/TableController.php:{line} method App\\Http\\Resources\\UserResource::{hook} Typed"
                     );
-                });
-            })
-            .collect();
-        for line in 20..=23 {
-            expected.extend(user(line));
-        }
-        expected.push(
-            "app/Uses/Resources.php:24 method App\\Http\\Resources\\ProfileResource::toArray Typed"
-                .to_owned(),
-        );
-        expected.extend(user(25));
-        expected.extend([
-            "app/Uses/Resources.php:26 method App\\Http\\Resources\\UserResource::toArray Typed"
-                .to_owned(),
-            "app/Uses/Resources.php:27 method App\\Http\\Resources\\TagResource::toArray Typed"
-                .to_owned(),
-            "app/Uses/Resources.php:28 method App\\Http\\Resources\\ProfileResource::toArray Typed"
-                .to_owned(),
-            "app/Uses/Resources.php:29 method App\\Http\\Resources\\UserResource::toArray Typed"
-                .to_owned(),
-        ]);
+                })
+                .collect();
+        };
+        let mut expected: Vec<String> = table(17, &["toArray"]);
+        expected.extend(table(32, &["toArray"]));
+        expected.extend(table(37, &["toArray", "with"]));
+        expected.extend(table(42, &["toArray"]));
+        expected.extend(table(47, &["toArray"]));
         assert_eq!(
             found, expected,
-            "new, make, collection, toResource with the guessed or #[UseResource] class and toResourceCollection, with a class or guessed from the collection's element type, create the resource; a collection collects its items by name, $collects or #[Collects], which reaches only the item hooks"
+            "a resource returned from a route action reaches its hooks; a collection returned from a route action or serialised by the response it returns reaches its collected items' hooks; the same calls in a method that returns nothing reach nothing"
         );
     }
 
