@@ -460,6 +460,94 @@ final class Label
     }
 
     #[test]
+    fn a_property_fetch_on_a_typed_variable_names_its_object_property_enum() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+final readonly class Section
+{
+    public function __construct(public Kind $topic) {}
+}
+
+function describe(Section $section): string
+{
+    return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+}
+
+final class Reader
+{
+    public function parameter(Section $section): string
+    {
+        return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function annotated(): string
+    {
+        /** @var Section $section */
+        $section = $this->pick();
+        return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function reassigned(Section $section): string
+    {
+        $section = $this->pick();
+        return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function passed(Section $section): string
+    {
+        $this->inspect($section);
+        return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function untyped($section): string
+    {
+        return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function elsewhere(Elsewhere $section): string
+    {
+        return match ($section->topic) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    private function pick(): Section
+    {
+        return $this->pick();
+    }
+
+    private function inspect(Section $section): void {}
+}
+";
+        let file = SourceFile::parse("section.php".parse().unwrap(), source).unwrap();
+        let both = serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts", "Spades"]});
+        for key in [
+            "App\\Cards\\describe",
+            "App\\Cards\\Reader::parameter",
+            "App\\Cards\\Reader::annotated",
+        ] {
+            assert_eq!(
+                match_covers(&file, key),
+                both.clone(),
+                "{key}: the object's declared class types the property as the enum"
+            );
+        }
+        for key in [
+            "App\\Cards\\Reader::reassigned",
+            "App\\Cards\\Reader::passed",
+            "App\\Cards\\Reader::untyped",
+            "App\\Cards\\Reader::elsewhere",
+        ] {
+            assert_eq!(
+                match_covers(&file, key),
+                serde_json::Value::Null,
+                "{key}: the object's class is not proven"
+            );
+        }
+    }
+
+    #[test]
     fn a_parameter_referenced_anywhere_in_its_function_names_no_enum() {
         let source = br"<?php
 namespace App\Cards;

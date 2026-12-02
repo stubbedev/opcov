@@ -104,7 +104,15 @@ enum SubjectType {
 #[derive(Debug)]
 enum Subject {
     Typed(SubjectType),
-    Variable { name: Vec<u8>, at: u32 },
+    Variable {
+        name: Vec<u8>,
+        at: u32,
+    },
+    Property {
+        object: Vec<u8>,
+        at: u32,
+        name: Box<[u8]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +213,10 @@ impl Scope {
                         || return returned_variable(&bindings, &returns, &name, at),
                         |declared| return Some(SubjectType::Class(declared.clone())),
                     )?,
+                    Subject::Property { object, at, name } => {
+                        let class = bindings.declared(&object, at)?.clone();
+                        SubjectType::Property { class, name }
+                    }
                 };
                 return Some(EnumSubject {
                     construct: pending.construct,
@@ -652,16 +664,26 @@ impl Collector<'_> {
             Expression::Call(_) => self
                 .returned_call(expression)
                 .map(|returned| return Subject::Typed(SubjectType::Returned(returned))),
-            Expression::Access(Access::Property(access)) if is_this(access.object) => {
+            Expression::Access(Access::Property(access)) => {
                 let ClassLikeMemberSelector::Identifier(property) = &access.property else {
                     return None;
                 };
-                self.member_class().map(|class| {
-                    return Subject::Typed(SubjectType::Property {
-                        class: class.clone(),
-                        name: property.value.into(),
+                if is_this(access.object) {
+                    return self.member_class().map(|class| {
+                        return Subject::Typed(SubjectType::Property {
+                            class: class.clone(),
+                            name: property.value.into(),
+                        });
                     });
-                })
+                }
+                let Expression::Variable(Variable::Direct(variable)) = access.object else {
+                    return None;
+                };
+                return Some(Subject::Property {
+                    object: variable_name(variable.name),
+                    at: variable.span.start.offset,
+                    name: property.value.into(),
+                });
             }
             _ => None,
         };

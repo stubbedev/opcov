@@ -724,6 +724,64 @@ fn a_typed_parameter_resolves_its_enum_from_a_file_the_change_does_not_touch() {
     );
 }
 
+const BOARD: &str = "<?php
+
+namespace App;
+
+final readonly class Board
+{
+    public function __construct(public Suit $suit) {}
+
+    public function hue(Board $board): string
+    {
+        return match ($board->suit) {
+            Suit::Hearts => 'red',
+            Suit::Spades => 'black',
+        };
+    }
+}
+";
+
+#[test]
+fn a_property_fetch_on_a_typed_variable_does_not_count_its_no_arm_outcome() {
+    let (directory, report) = sources_project(
+        "gate_enum_property",
+        &[
+            (
+                "app/Board.php",
+                BOARD,
+                r#""App\\Board::hue":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":11,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":"MatchNoArm","line":11,"span":null,"hits":[]}],"loops":[]}"#,
+            ),
+            ("app/Suit.php", SUIT, ""),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Board.php", "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let result = json(&output);
+    let hue = function(&result, "App\\Board::hue");
+    assert_eq!(
+        hue["unseen_outcomes"],
+        serde_json::json!([]),
+        "`match ($board->suit)` over every case cannot reach MatchNoArm"
+    );
+    assert_eq!(
+        hue["exhaustive_matches"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 11, "span": null, "enum": "App\\Suit"}]),
+        "the outcome stays visible"
+    );
+    assert_eq!(result["findings"], 0, "nothing is counted");
+}
+
 #[test]
 fn an_enum_that_gains_a_case_makes_the_no_arm_outcome_count_again() {
     let grown = SUIT.replace(

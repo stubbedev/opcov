@@ -128,6 +128,13 @@ The subject is a single enum when it is
   with no other assignment to it in the function,
 - `$this->property`, where the class in the same file declares the property
   with the enum as its type (including a promoted constructor parameter),
+- `$object->property`, where `$object` is a parameter declared with a class
+  declared in the same file, or a variable whose `@var` tag names such a
+  class on the statement that assigns it, and that class declares the
+  property with the enum as its type (including a promoted constructor
+  parameter). The variable that holds the object must not be assigned,
+  unset, captured by reference, passed as a call argument, or reached
+  through `$$name`, `extract()`, `include` or `eval`,
 - or the value of `Class::method(...)`, `self::`/`static::method(...)` or
   `$this->method(...)` whose declaration returns exactly the enum, either as
   the subject itself or in a variable assigned from that call once, before
