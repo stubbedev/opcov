@@ -11,6 +11,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-02
+
+### Fixed
+
+- CI and release builds no longer fail when the binary cache cannot serve or
+  accept a store path: Nix builds the missing path instead, and a failed cache
+  push no longer fails a job whose checks passed. 0.6.4 could not publish its
+  artefacts for that reason, so the binaries for the 0.6.4 fixes ship here.
+
 ## [0.6.4] - 2026-12-02
 
 ### Fixed
@@ -497,7 +506,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.4...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.5...main
+[0.6.5]: https://github.com/stubbedev/opcov/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/stubbedev/opcov/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/stubbedev/opcov/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/stubbedev/opcov/compare/v0.6.1...v0.6.2
