@@ -11,6 +11,25 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-02
+
+### Fixed
+
+- `opcov gate` no longer counts `MatchNoArm` on an exhaustive `match` whose
+  subject is `$object->property`, where the object's class is declared in the
+  same file and the property is typed as the enum (#126).
+- `opcov consumers` resolves a method call on a closure or arrow parameter by
+  the parameter's declared class instead of by bare method name, so
+  `fn (SavedDownloadSourceFolder $folder) => $folder->toArray()` no longer
+  counts as an unrelated `BrandGuideResource::toArray` (#128).
+- A changed statement in a provider's `boot()` no longer reports every call
+  that reaches something the provider registers: a registration's consumers
+  are found only for a change that touches the registered closure or method
+  (#129).
+- A `JsonResource` that is constructed, made or collected but never returned
+  no longer reaches its render hooks (`toArray`, `with`, ...); a resource
+  returned from a route action still does (#130).
+
 ## [0.6.3] - 2026-12-01
 
 ### Fixed
@@ -478,7 +497,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.3...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.4...main
+[0.6.4]: https://github.com/stubbedev/opcov/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/stubbedev/opcov/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/stubbedev/opcov/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/stubbedev/opcov/compare/v0.6.0...v0.6.1
