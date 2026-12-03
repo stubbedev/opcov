@@ -318,11 +318,13 @@ impl<'ast, 'arena> Chunking<'ast, 'arena> {
         }
         let chunk = prover.chunk(self.call.object, exact.unwrap_or_default());
         return match prover.callback(self.closure, parameter.variable.name, rows, chunk, target) {
-            Reached::NonEmpty => Iteration::Chunked { method },
-            Reached::MaybeEmpty(None) => unproven(Some(Unproven::ChunkKept {
-                method,
-                parameter: variable,
-            })),
+            Reached::NonEmpty(_) => Iteration::Chunked { method },
+            Reached::Entered(Some(_) | None) | Reached::MaybeEmpty(None) => {
+                unproven(Some(Unproven::ChunkKept {
+                    method,
+                    parameter: variable,
+                }))
+            }
             Reached::MaybeEmpty(Some(Why::Ungrouped(Ungrouped::Rows { key }))) => {
                 unproven(Some(Unproven::ChunkRows { method, key }))
             }

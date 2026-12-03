@@ -52,6 +52,28 @@ mod returned_iterables {
             .collect();
     }
 
+    fn loop_at(path: &str, marker: &str) -> Iteration {
+        return loop_at_after(path, marker, 0);
+    }
+
+    fn loop_at_after(path: &str, marker: &str, after: usize) -> Iteration {
+        let source = std::fs::read_to_string(root().join(path)).unwrap();
+        let start = after
+            .checked_add(source.get(after..).unwrap().find(marker).unwrap())
+            .unwrap();
+        let offset = u32::try_from(start).unwrap();
+        let Iterations::Analysed { loops } =
+            index().iterations(path, &BTreeSet::from([offset])).unwrap()
+        else {
+            panic!("{path} is indexed");
+        };
+        return loops
+            .into_iter()
+            .find(|typed| return typed.offset == offset)
+            .map(|typed| return typed.iteration)
+            .unwrap();
+    }
+
     fn returned(methods: &[&str]) -> Iteration {
         return Iteration::Returned {
             methods: methods
@@ -210,6 +232,42 @@ mod returned_iterables {
             !matches!(found["$mappedGuardRow"], Iteration::MaybeEmpty { .. }),
             "empty($ids) where $ids = array_map(cb, $rows) proves $rows non-empty, since array_map keeps the count: {:?}",
             found["$mappedGuardRow"]
+        );
+    }
+
+    #[test]
+    fn a_guard_that_keeps_the_bound_positive_proves_a_for_loop_entered() {
+        let found = loop_at(EXPORTER, "for ($step = 0; $step < $toCreate; $step++)");
+        assert!(
+            matches!(found, Iteration::Guarded { .. }),
+            "the guard proves $current < $minCount, so $toCreate is at least 1 and the loop is entered: {found:?}"
+        );
+    }
+
+    #[test]
+    fn a_bound_no_guard_keeps_positive_still_counts() {
+        let source = std::fs::read_to_string(root().join(EXPORTER)).unwrap();
+        let guarded = source.find("guardedBound").unwrap();
+        let loose = source.find("looseBound").unwrap();
+        assert!(guarded < loose);
+        let found = loop_at_after(
+            EXPORTER,
+            "for ($step = 0; $step < $toCreate; $step++)",
+            loose,
+        );
+        assert!(
+            matches!(found, Iteration::MaybeSkipped),
+            "without the guard $toCreate may be zero or negative, so the loop is held: {found:?}"
+        );
+    }
+
+    #[test]
+    fn a_loop_over_a_variable_assigned_from_a_proven_method_is_non_empty() {
+        let found = iterations(EXPORTER, &["$pass"]);
+        assert_eq!(
+            found["$pass"],
+            returned(&["App\\Sheets\\Exporter::templateFolderPasses"]),
+            "the only return is an array literal of three elements, so the assignment keeps the loop non-empty"
         );
     }
 

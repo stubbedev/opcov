@@ -11,6 +11,17 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `opcov gate` proves a loop over a variable assigned from a method whose
+  every return is non-empty, so `$passes = $this->passes(); foreach ($passes
+  ...)` is listed as non-empty like a loop over the call itself (#139).
+- `opcov gate` no longer holds a `for` loop to a zero-iteration run when an
+  earlier guard keeps its bound positive, such as `$toCreate = $minCount -
+  $current` after `if ($current >= $minCount) { return; }` (#140).
+- `opcov gate` treats a `match` on a model attribute cast to an enum as over
+  that enum, so its `MatchNoArm` outcome is listed as exhaustive (#141).
+
 ## [0.6.7] - 2026-12-03
 
 ### Fixed

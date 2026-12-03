@@ -47,6 +47,11 @@ impl EnumCases {
     }
 
     #[must_use]
+    pub const fn cases(&self) -> &BTreeSet<String> {
+        return &self.cases;
+    }
+
+    #[must_use]
     pub fn covers(&self, declaration: &Self) -> bool {
         return self.name == declaration.name && declaration.cases.is_subset(&self.cases);
     }
@@ -173,6 +178,13 @@ pub(super) struct Clause<S> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingEnum {
+    pub(super) arms: EnumCases,
+    pub(super) class: ClassName,
+    pub(super) property: Box<[u8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Shape<S> {
     Branch(BranchKind),
     Loop {
@@ -183,6 +195,7 @@ pub(super) enum Shape<S> {
         arms: Vec<S>,
         default: Option<usize>,
         covers: Option<EnumCases>,
+        pending: Option<Box<PendingEnum>>,
         returned: Option<(Returned, EnumCases)>,
     },
     Switch {
@@ -217,11 +230,13 @@ impl<S> Shape<S> {
                 arms,
                 default,
                 covers,
+                pending,
                 returned,
             } => Shape::Match {
                 arms: arms.into_iter().map(f).collect::<Result<_, _>>()?,
                 default,
                 covers,
+                pending,
                 returned,
             },
             Self::Switch { subject, clauses } => Shape::Switch {
@@ -400,6 +415,17 @@ impl Construct {
     pub const fn covers(&self) -> Option<&EnumCases> {
         return match &self.shape {
             Shape::Match { covers, .. } => covers.as_ref(),
+            _ => None,
+        };
+    }
+
+    #[must_use]
+    pub const fn pending_enum(&self) -> Option<(&EnumCases, &ClassName, &[u8])> {
+        return match &self.shape {
+            Shape::Match {
+                pending: Some(pending),
+                ..
+            } => Some((&pending.arms, &pending.class, &pending.property)),
             _ => None,
         };
     }

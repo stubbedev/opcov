@@ -30,6 +30,20 @@ mod eloquent_types {
     }
 
     #[test]
+    fn a_model_attribute_cast_to_an_enum_names_its_enum_and_cases() {
+        assert_eq!(
+            index().property_enum("App\\Models\\Post", "status"),
+            Some(("App\\Values\\Status".to_owned(), vec!["draft".to_owned()])),
+            "the cast on `status` types the attribute as App\\Values\\Status"
+        );
+        assert_eq!(
+            index().property_enum("App\\Models\\Post", "missing"),
+            None,
+            "an attribute no cast types is no enum"
+        );
+    }
+
+    #[test]
     fn every_way_laravel_picks_a_builder_types_the_models_queries() {
         let found = uses(&[
             "method App\\Models\\PostBuilder::published",

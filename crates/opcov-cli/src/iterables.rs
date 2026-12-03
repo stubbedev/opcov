@@ -9,7 +9,31 @@ use crate::{gate, index, serve};
 
 pub(crate) type Files = BTreeMap<String, BTreeSet<u32>>;
 pub(crate) type Answers = BTreeMap<String, Iterations>;
-pub(crate) type Typed = BTreeMap<SourcePath, BTreeMap<u32, Iteration>>;
+pub(crate) type EnumAnswers = BTreeMap<String, EnumAnswer>;
+pub(crate) type EnumAnswer = BTreeMap<u32, Option<(String, Vec<String>)>>;
+pub(crate) type EnumQuestions = BTreeMap<u32, (String, String)>;
+
+#[derive(Default)]
+pub(crate) struct Wanted {
+    pub(crate) loops: BTreeMap<SourcePath, BTreeSet<u32>>,
+    pub(crate) enums: BTreeMap<SourcePath, EnumQuestions>,
+}
+
+#[derive(Default)]
+pub(crate) struct Typed {
+    loops: BTreeMap<SourcePath, BTreeMap<u32, Iteration>>,
+    enums: BTreeMap<SourcePath, EnumAnswer>,
+}
+
+impl Typed {
+    pub(crate) fn loops(&self, path: &SourcePath) -> Option<&BTreeMap<u32, Iteration>> {
+        return self.loops.get(path);
+    }
+
+    pub(crate) fn enums(&self, path: &SourcePath) -> Option<&EnumAnswer> {
+        return self.enums.get(path);
+    }
+}
 
 pub(crate) fn answer(index: &Index, files: &Files) -> Result<Answers, Failure> {
     return files
@@ -19,6 +43,21 @@ pub(crate) fn answer(index: &Index, files: &Files) -> Result<Answers, Failure> {
                 .iterations(path, offsets)
                 .map(|iterations| return (path.clone(), iterations))
                 .map_err(|error| return Failure::failed(error.to_string()));
+        })
+        .collect();
+}
+
+fn enums(index: &Index, wanted: &BTreeMap<String, EnumQuestions>) -> EnumAnswers {
+    return wanted
+        .iter()
+        .map(|(path, questions)| {
+            let answers = questions
+                .iter()
+                .map(|(offset, (class, property))| {
+                    return (*offset, index.property_enum(class, property));
+                })
+                .collect();
+            return (path.clone(), answers);
         })
         .collect();
 }
@@ -35,62 +74,82 @@ fn project_root(paths: &PathBase, base: &Path) -> Result<PathBuf, Failure> {
     };
 }
 
-fn local(root: &Path, files: &Files) -> Result<Option<Answers>, Failure> {
-    let project = match Project::open(root) {
-        Ok(project) => project,
-        Err(ProjectError::NotComposer { .. }) => return Ok(None),
-        Err(error) => {
-            return Err(Failure::failed(format!(
-                "cannot type the changed loops in {}: {error}",
-                root.display()
-            )));
-        }
+fn open(root: &Path) -> Result<Option<Project>, Failure> {
+    return match Project::open(root) {
+        Ok(project) => Ok(Some(project)),
+        Err(ProjectError::NotComposer { .. }) => Ok(None),
+        Err(error) => Err(Failure::failed(format!(
+            "cannot type the changed loops in {}: {error}",
+            root.display()
+        ))),
     };
-    let index = index::build(&project)?;
-    return answer(&index, files).map(Some);
 }
 
-pub(crate) fn resolve(
-    paths: &PathBase,
-    base: &Path,
-    wanted: BTreeMap<SourcePath, BTreeSet<u32>>,
-) -> Result<Typed, Failure> {
-    if wanted.is_empty() {
-        return Ok(Typed::new());
+fn relative(paths: &PathBase, root: &Path, path: &SourcePath) -> Option<String> {
+    let disk = paths.disk_path(path);
+    let relative = disk.strip_prefix(root).ok()?;
+    return Some(relative.to_string_lossy().into_owned());
+}
+
+pub(crate) fn resolve(paths: &PathBase, base: &Path, wanted: Wanted) -> Result<Typed, Failure> {
+    if wanted.loops.is_empty() && wanted.enums.is_empty() {
+        return Ok(Typed::default());
     }
     let root = project_root(paths, base)?;
     let mut named: BTreeMap<String, SourcePath> = BTreeMap::new();
     let mut files = Files::new();
-    for (path, offsets) in wanted {
-        let disk = paths.disk_path(&path);
-        let Ok(relative) = disk.strip_prefix(&root) else {
+    for (path, offsets) in wanted.loops {
+        let Some(relative) = relative(paths, &root, &path) else {
             continue;
         };
-        let relative = relative.to_string_lossy().into_owned();
         files.insert(relative.clone(), offsets);
         named.insert(relative, path);
     }
-    if files.is_empty() {
-        return Ok(Typed::new());
+    let mut questions: BTreeMap<String, EnumQuestions> = BTreeMap::new();
+    for (path, offsets) in wanted.enums {
+        let Some(relative) = relative(paths, &root, &path) else {
+            continue;
+        };
+        questions.insert(relative.clone(), offsets);
+        named.entry(relative).or_insert(path);
     }
-    let answers = match serve::iterations(&root, &files)? {
-        Some(answers) => answers,
-        None => match local(&root, &files)? {
-            Some(answers) => answers,
-            None => return Ok(Typed::new()),
-        },
-    };
-    return Ok(answers
-        .into_iter()
-        .filter_map(|(relative, iterations)| {
-            let Iterations::Analysed { loops } = iterations else {
-                return None;
-            };
-            let loops = loops
-                .into_iter()
-                .map(|typed| return (typed.offset, typed.iteration))
-                .collect();
-            return named.remove(&relative).map(|path| return (path, loops));
-        })
-        .collect());
+    if named.is_empty() {
+        return Ok(Typed::default());
+    }
+    let mut loops = Answers::new();
+    let mut resolved = EnumAnswers::new();
+    if questions.is_empty()
+        && let Some(answers) = serve::iterations(&root, &files)?
+    {
+        loops = answers;
+    }
+    if loops.is_empty() || !questions.is_empty() {
+        let Some(project) = open(&root)? else {
+            return Ok(Typed::default());
+        };
+        let index = index::build(&project)?;
+        loops = answer(&index, &files)?;
+        resolved = enums(&index, &questions);
+    }
+    let mut typed = Typed::default();
+    for (relative, iterations) in loops {
+        let Iterations::Analysed { loops } = iterations else {
+            continue;
+        };
+        let Some(path) = named.remove(&relative) else {
+            continue;
+        };
+        let answers = loops
+            .into_iter()
+            .map(|typed| return (typed.offset, typed.iteration))
+            .collect();
+        typed.loops.insert(path, answers);
+    }
+    for (relative, answers) in resolved {
+        let Some(path) = named.remove(&relative) else {
+            continue;
+        };
+        typed.enums.insert(path, answers);
+    }
+    return Ok(typed);
 }

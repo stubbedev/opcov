@@ -515,7 +515,9 @@ fn sources_project(name: &str, sources: &[(&str, &str, &str)]) -> (PathBuf, Path
     let directory = workspace(name);
     let mut entries = Vec::with_capacity(sources.len());
     for &(path, source, functions) in sources {
-        fs::write(directory.join(path), source).unwrap();
+        let target = directory.join(path);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, source).unwrap();
         entries.push(source_entry(path, source, functions));
     }
     let report = directory.join("report.json");
@@ -780,6 +782,98 @@ fn a_property_fetch_on_a_typed_variable_does_not_count_its_no_arm_outcome() {
         "the outcome stays visible"
     );
     assert_eq!(result["findings"], 0, "nothing is counted");
+}
+
+const CAST_METRIC: &str = r"<?php
+
+namespace App;
+
+use App\Enums\Kind;
+use App\Models\Metric;
+
+final class Report
+{
+    public function hue(Metric $metric): string
+    {
+        return match ($metric->type) {
+            Kind::One => 'red',
+        };
+    }
+}
+";
+
+const CAST_KIND: &str = r"<?php
+
+namespace App\Enums;
+
+enum Kind: string
+{
+    case One = 'one';
+}
+";
+
+const CAST_MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use App\Enums\Kind;
+use Illuminate\Database\Eloquent\Model;
+
+final class Metric extends Model
+{
+    protected $casts = [
+        'type' => Kind::class,
+    ];
+}
+";
+
+#[test]
+fn a_model_attribute_cast_to_an_enum_does_not_count_its_no_arm_outcome() {
+    let outcomes = r#""App\\Report::hue":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"MatchNoArm","line":12,"span":null,"hits":[]}],"loops":[]}"#;
+    let (directory, report) = sources_project(
+        "gate_enum_cast",
+        &[
+            ("app/Enums/Kind.php", CAST_KIND, ""),
+            ("app/Models/Metric.php", CAST_MODEL, ""),
+            ("app/Report.php", CAST_METRIC, outcomes),
+        ],
+    );
+    composer_mapping(&directory, LARAVEL_MAPPING);
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(LARAVEL_STUBS),
+        &directory.join("vendor/laravel"),
+    );
+    let bootstrap = directory.join("bootstrap");
+    fs::create_dir_all(&bootstrap).unwrap();
+    fs::write(
+        bootstrap.join("app.php"),
+        "<?php\n\nuse Illuminate\\Foundation\\Application;\n\nreturn Application::configure(basePath: dirname(__DIR__))->create();\n",
+    )
+    .unwrap();
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Report.php", "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let result = json(&output);
+    let hue = function(&result, "App\\Report::hue");
+    assert_eq!(
+        hue["unseen_outcomes"],
+        serde_json::json!([]),
+        "`$metric->type` is typed through its cast, so the only case covers the match"
+    );
+    assert_eq!(
+        hue["exhaustive_matches"],
+        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null, "enum": "App\\Enums\\Kind"}]),
+        "the outcome stays visible"
+    );
 }
 
 #[test]

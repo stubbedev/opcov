@@ -134,7 +134,10 @@ The subject is a single enum when it is
   property with the enum as its type (including a promoted constructor
   parameter). The variable that holds the object must not be assigned,
   unset, captured by reference, passed as a call argument, or reached
-  through `$$name`, `extract()`, `include` or `eval`,
+  through `$$name`, `extract()`, `include` or `eval`. The class may be
+  declared anywhere in the project: an Eloquent model whose `$casts` names
+  the enum types the attribute as that enum, so a `match` over a cast
+  attribute names every case just like a declared property,
 - or the value of `Class::method(...)`, `self::`/`static::method(...)` or
   `$this->method(...)` whose declaration returns exactly the enum, either as
   the subject itself or in a variable assigned from that call once, before
@@ -187,6 +190,23 @@ with the reason in `because`) instead of counting it, when
   (`"by": "bounds"` with `first` in JSON). A start that fails the check, a
   variable or `static::` bound, a constant a subclass may override, or more
   than one condition still counts.
+
+A value a method returns is proven through the same rules wherever it flows:
+a variable assigned once from a `$this->m()`, `self::m()`, `static::m()` or
+`Class::m()` call whose every return is non-empty (a non-empty type or array
+literal, or a value a guard proved) keeps a `foreach` over that variable
+non-empty, the same as a `foreach` over the call itself.
+
+An earlier guard may also prove a `for` loop entered: when the first check
+compares the counter with a value the guard narrowed, and the check holds for
+every value the guard allows, the loop cannot run zero times. The guards are
+the comparisons the analyzer can evaluate on an integer (`<`, `<=`, `>`, `>=`,
+`===`, `!==`), and a subtraction of two such variables keeps the direction the
+guard proved, so `$toCreate = $minCount - $current` after
+`if ($current >= $minCount) { return; }` is at least 1 and
+`for ($i = 0; $i < $toCreate; $i++)` is listed as entered. A write to either
+value between the guard and the loop, or a comparison on a value that is not
+an integer, still counts.
 
 `non-empty-string` does not count: `foreach` over a string runs zero times.
 Anything else, including `mixed`, an untyped value, a nullable list, an

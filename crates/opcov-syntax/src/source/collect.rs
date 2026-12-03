@@ -27,7 +27,7 @@ use opcov_core::kind::LoopKind;
 
 use super::bindings::Bindings;
 use super::construct::{
-    BodyPos, BranchKind, Clause, Detail, EnumCases, Returned, Shape, SwitchSubject,
+    BodyPos, BranchKind, Clause, Detail, EnumCases, PendingEnum, Returned, Shape, SwitchSubject,
 };
 use super::doc;
 use super::marker::{RawMarker, markers};
@@ -302,22 +302,32 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
     for function in &mut finished {
         for pending in mem::take(&mut function.enum_subjects) {
             let Some(RawConstruct {
-                shape: Shape::Match {
-                    covers, returned, ..
-                },
+                shape:
+                    Shape::Match {
+                        covers,
+                        pending: pending_enum,
+                        returned,
+                        ..
+                    },
                 ..
             }) = function.constructs.get_mut(pending.construct)
             else {
                 continue;
             };
-            let class = match pending.subject {
-                SubjectType::Class(class) => Some(class),
+            let subject = pending.subject;
+            let mut receiver = None;
+            let class = match &subject {
+                SubjectType::Class(class) => Some(class.clone()),
                 SubjectType::Property { class, name } => {
-                    property_types.get(&(class, name)).cloned().flatten()
+                    receiver = Some((class.clone(), name.clone()));
+                    property_types
+                        .get(&(class.clone(), name.clone()))
+                        .cloned()
+                        .flatten()
                 }
                 SubjectType::Returned(method) => {
-                    let Some(declared) = method_returns.get(&method) else {
-                        *returned = Some((method, pending.arms));
+                    let Some(declared) = method_returns.get(method) else {
+                        *returned = Some((method.clone(), pending.arms));
                         continue;
                     };
                     declared.clone()
@@ -325,6 +335,12 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
             };
             if class.as_ref() == Some(pending.arms.name()) {
                 *covers = Some(pending.arms);
+            } else if let Some((class, property)) = receiver {
+                *pending_enum = Some(Box::new(PendingEnum {
+                    arms: pending.arms,
+                    class,
+                    property,
+                }));
             }
         }
     }
@@ -1408,6 +1424,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
                 .iter()
                 .position(|arm| return matches!(arm, MatchArm::Default(_))),
             covers: None,
+            pending: None,
             returned: None,
         };
         let enum_subject = self

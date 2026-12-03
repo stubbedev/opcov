@@ -232,4 +232,50 @@ final class Exporter
     {
         return false;
     }
+
+    private function guardedBound(int $minCount, int $current): int
+    {
+        if ($current >= $minCount) {
+            return 0;
+        }
+
+        $toCreate = $minCount - $current;
+        $created = 0;
+        for ($step = 0; $step < $toCreate; $step++) {
+            $created++;
+        }
+
+        return $created;
+    }
+
+    private function looseBound(int $minCount, int $current, int $slack): int
+    {
+        $toCreate = $minCount - $current + $slack;
+        $created = 0;
+        for ($step = 0; $step < $toCreate; $step++) {
+            $created++;
+        }
+
+        return $created;
+    }
+
+    private function templateFolderPasses(): array
+    {
+        $regularFolders = [];
+        $albums = [];
+        $mirrorFolders = [];
+
+        return [$regularFolders, $albums, $mirrorFolders];
+    }
+
+    private function passes(): array
+    {
+        $passes = $this->templateFolderPasses();
+        $warnings = [];
+        foreach ($passes as $pass) {
+            $warnings[] = $pass;
+        }
+
+        return $warnings;
+    }
 }

@@ -6,13 +6,14 @@ use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
+use mago_codex::ttype::atomic::scalar::TScalar;
 use mago_codex::ttype::union::TUnion;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, Assignment, Call,
     ClassLikeMemberSelector, Closure, ClosureUseClauseVariable, Construct, Echo, EvalConstruct,
-    Expression, ForBody, Foreach, ForeachBody, ForeachTarget, Function, FunctionCall,
+    Expression, For, ForBody, Foreach, ForeachBody, ForeachTarget, Function, FunctionCall,
     FunctionLikeParameter, Global, IfBody, IncludeConstruct, IncludeOnceConstruct,
     IndirectVariable, Label, Literal, MatchArm, Method, MethodBody, MethodCall, NestedVariable,
     RequireConstruct, RequireOnceConstruct, Return, Statement, StaticAbstractItem,
@@ -24,7 +25,7 @@ use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word};
 
 use super::keys::{Evaluate, Here, Keys, Kind, Value};
-use super::{Comparison, KeyGap, bare, is_reference, non_empty, variable};
+use super::{Check, Comparison, FunctionId, KeyGap, Side, bare, is_reference, non_empty, variable};
 use crate::laravel::{Attribute, model_attribute};
 use crate::syntax::{argument_value, string_literal};
 
@@ -73,12 +74,158 @@ struct Fact {
     holder: Holder,
     rows: Option<TUnion>,
     value: Option<Value>,
+    through: Option<Vec<FunctionId>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Bound {
+    min: i64,
+    max: i64,
+}
+
+impl Bound {
+    const fn single(value: i64) -> Self {
+        return Self {
+            min: value,
+            max: value,
+        };
+    }
+
+    const fn at_least(min: i64) -> Self {
+        return Self { min, max: i64::MAX };
+    }
+
+    const fn at_most(max: i64) -> Self {
+        return Self { min: i64::MIN, max };
+    }
+
+    fn between(self, other: Self) -> Option<Self> {
+        let (min, max) = (self.min.max(other.min), self.max.min(other.max));
+        return (min <= max).then_some(Self { min, max });
+    }
+
+    fn hull(self, other: Self) -> Self {
+        return Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        };
+    }
+
+    const fn subtract(self, other: Self) -> Self {
+        return Self {
+            min: self.min.saturating_sub(other.max),
+            max: self.max.saturating_sub(other.min),
+        };
+    }
+
+    const fn add(self, other: Self) -> Self {
+        return Self {
+            min: self.min.saturating_add(other.min),
+            max: self.max.saturating_add(other.max),
+        };
+    }
+
+    fn multiply(self, other: Self) -> Option<Self> {
+        let products = [
+            self.min.saturating_mul(other.min),
+            self.min.saturating_mul(other.max),
+            self.max.saturating_mul(other.min),
+            self.max.saturating_mul(other.max),
+        ];
+        return Some(Self {
+            min: *products.iter().min()?,
+            max: *products.iter().max()?,
+        });
+    }
+
+    fn holds(self, comparison: Comparison, other: Self) -> Option<bool> {
+        return match comparison {
+            Comparison::Less => {
+                if self.max < other.min {
+                    Some(true)
+                } else if self.min >= other.max {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Comparison::AtMost => {
+                if self.max <= other.min {
+                    Some(true)
+                } else if self.min > other.max {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Comparison::Greater => other.holds(Comparison::Less, self),
+            Comparison::AtLeast => other.holds(Comparison::AtMost, self),
+            Comparison::Equal | Comparison::Identical => {
+                if self == other {
+                    Some(true)
+                } else if self.max < other.min || other.max < self.min {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Comparison::NotEqual | Comparison::NotIdentical => {
+                return self
+                    .holds(Comparison::Equal, other)
+                    .map(|equal| return !equal);
+            }
+        };
+    }
+
+    const fn exact(self) -> Option<i64> {
+        return if self.min == self.max {
+            Some(self.min)
+        } else {
+            None
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Term {
+    Variable(Vec<u8>),
+    Integer(i64),
+}
+
+impl Term {
+    fn variable(&self) -> Option<&[u8]> {
+        return match self {
+            Self::Variable(name) => Some(name),
+            Self::Integer(_) => None,
+        };
+    }
+
+    fn mentions(&self, variables: &BTreeSet<Vec<u8>>) -> bool {
+        return self
+            .variable()
+            .is_some_and(|name| return variables.contains(name));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Relation {
+    less: Term,
+    more: Term,
+    strict: bool,
+}
+
+impl Relation {
+    fn mentions(&self, variables: &BTreeSet<Vec<u8>>) -> bool {
+        return self.less.mentions(variables) || self.more.mentions(variables);
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Facts {
     non_empty: BTreeMap<Vec<u8>, Fact>,
     counted: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
+    integers: BTreeMap<Vec<u8>, Bound>,
+    relations: BTreeSet<Relation>,
 }
 
 impl Facts {
@@ -87,6 +234,13 @@ impl Facts {
         for (name, sources) in other.counted {
             self.counted.entry(name).or_default().extend(sources);
         }
+        for (name, bound) in other.integers {
+            self.integers
+                .entry(name)
+                .and_modify(|held| return *held = held.between(bound).unwrap_or(*held))
+                .or_insert(bound);
+        }
+        self.relations.extend(other.relations);
         return self;
     }
 
@@ -100,6 +254,15 @@ impl Facts {
             sources.retain(|source| return theirs.contains(source));
             return !sources.is_empty();
         });
+        self.integers = std::mem::take(&mut self.integers)
+            .into_iter()
+            .filter_map(|(name, bound)| {
+                let theirs = other.integers.get(&name)?;
+                return Some((name, bound.hull(*theirs)));
+            })
+            .collect();
+        self.relations
+            .retain(|relation| return other.relations.contains(relation));
         return self;
     }
 
@@ -118,6 +281,10 @@ impl Facts {
             sources.retain(|source| return !touched.variables.contains(source));
             return !sources.is_empty();
         });
+        self.integers
+            .retain(|name, _| return !touched.variables.contains(name));
+        self.relations
+            .retain(|relation| return !relation.mentions(&touched.variables));
         return self;
     }
 
@@ -597,7 +764,8 @@ impl<'ast, 'arena> Enclosing<'ast, 'arena> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Reached {
-    NonEmpty,
+    NonEmpty(Option<Vec<FunctionId>>),
+    Entered(Option<Check>),
     MaybeEmpty(Option<Why>),
     Unfollowed,
 }
@@ -654,6 +822,146 @@ fn empty_array(expression: &Expression<'_>) -> bool {
     };
 }
 
+fn number(expression: &Expression<'_>, facts: &Facts) -> Option<Bound> {
+    return match bare(expression) {
+        Expression::Literal(Literal::Integer(literal)) => literal
+            .value
+            .and_then(|value| return i64::try_from(value).ok())
+            .map(Bound::single),
+        Expression::Variable(Variable::Direct(direct)) => facts.integers.get(direct.name).copied(),
+        Expression::UnaryPrefix(unary) => match unary.operator {
+            UnaryPrefixOperator::Negation(_) => number(unary.operand, facts).map(|bound| {
+                return Bound {
+                    min: bound.max.saturating_neg(),
+                    max: bound.min.saturating_neg(),
+                };
+            }),
+            UnaryPrefixOperator::Plus(_) => number(unary.operand, facts),
+            _ => None,
+        },
+        Expression::Binary(binary) => {
+            let left = number(binary.lhs, facts);
+            let right = number(binary.rhs, facts);
+            if let (Some(left), Some(right)) = (left, right) {
+                return match binary.operator {
+                    BinaryOperator::Subtraction(_) => Some(left.subtract(right)),
+                    BinaryOperator::Addition(_) => Some(left.add(right)),
+                    BinaryOperator::Multiplication(_) => left.multiply(right),
+                    _ => None,
+                };
+            }
+            if !matches!(binary.operator, BinaryOperator::Subtraction(_)) {
+                return None;
+            }
+            let (Some(minuend), Some(subtrahend)) = (variable(binary.lhs), variable(binary.rhs))
+            else {
+                return None;
+            };
+            let (subtrahend, minuend) = (
+                Term::Variable(subtrahend.to_vec()),
+                Term::Variable(minuend.to_vec()),
+            );
+            return facts
+                .relations
+                .iter()
+                .find(|relation| {
+                    return relation.less == subtrahend && relation.more == minuend;
+                })
+                .map(|relation| {
+                    return if relation.strict {
+                        Bound::at_least(1)
+                    } else {
+                        Bound::at_least(0)
+                    };
+                });
+        }
+        _ => None,
+    };
+}
+
+fn initializer(r#for: &For<'_>, name: &[u8], facts: &Facts) -> Option<Bound> {
+    for initialization in r#for.initializations.iter().rev() {
+        let Expression::Assignment(assignment) = bare(initialization) else {
+            return None;
+        };
+        if !assignment.operator.is_assign() {
+            return None;
+        }
+        match variable(assignment.lhs) {
+            Some(assigned) if assigned == name => return number(assignment.rhs, facts),
+            Some(_) => {}
+            None => return None,
+        }
+    }
+    return None;
+}
+
+fn entered_by(r#for: &For<'_>, facts: &Facts) -> Option<Entered> {
+    let [condition] = r#for.conditions.as_slice() else {
+        return None;
+    };
+    let Expression::Binary(binary) = bare(condition) else {
+        return None;
+    };
+    let comparison = Comparison::of(&binary.operator)?;
+    let (side, counter) = match (variable(binary.lhs), variable(binary.rhs)) {
+        (Some(left), Some(right)) => {
+            if initializer(r#for, left, facts).is_some() {
+                (Side::Left, left)
+            } else if initializer(r#for, right, facts).is_some() {
+                (Side::Right, right)
+            } else {
+                return None;
+            }
+        }
+        (Some(left), None) => (Side::Left, left),
+        (None, Some(right)) => (Side::Right, right),
+        (None, None) => return None,
+    };
+    let start = number(
+        match side {
+            Side::Left => binary.lhs,
+            Side::Right => binary.rhs,
+        },
+        facts,
+    )
+    .or_else(|| return initializer(r#for, counter, facts))?;
+    let (left, right) = match side {
+        Side::Left => (start, number(binary.rhs, facts)?),
+        Side::Right => (number(binary.lhs, facts)?, start),
+    };
+    return entered(left, comparison, right);
+}
+
+fn entered(left: Bound, comparison: Comparison, right: Bound) -> Option<Entered> {
+    if left.holds(comparison, right) != Some(true) {
+        return None;
+    }
+    return Some(match (left.exact(), right.exact()) {
+        (Some(left), Some(right)) => Entered::Constant(Check {
+            left,
+            comparison,
+            right,
+        }),
+        _ => Entered::Derived,
+    });
+}
+
+const fn against(comparison: Comparison, value: i64, side: Side) -> Option<Bound> {
+    let comparison = match side {
+        Side::Left => comparison,
+        Side::Right => comparison.flip(),
+    };
+    return match comparison {
+        Comparison::Less => Some(Bound::at_most(value.saturating_sub(1))),
+        Comparison::AtMost => Some(Bound::at_most(value)),
+        Comparison::Greater => Some(Bound::at_least(value.saturating_add(1))),
+        Comparison::AtLeast => Some(Bound::at_least(value)),
+        Comparison::Equal | Comparison::Identical => Some(Bound::single(value)),
+        Comparison::NotEqual | Comparison::NotIdentical => None,
+    };
+}
+
 fn has_element<'a, 'arena: 'a>(
     mut elements: impl Iterator<Item = &'a ArrayElement<'arena>>,
 ) -> bool {
@@ -682,6 +990,22 @@ pub(super) fn one_of(name: &[u8], names: &[&[u8]]) -> bool {
         .any(|wanted| return name.eq_ignore_ascii_case(wanted));
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Entered {
+    #[default]
+    Unproven,
+    Constant(Check),
+    Derived,
+}
+
+#[derive(Default)]
+enum Source {
+    #[default]
+    Unknown,
+    Direct,
+    Through(Vec<FunctionId>),
+}
+
 pub(super) struct Prover<'p, 'arena> {
     pub(super) metadata: &'p CodebaseMetadata,
     pub(super) names: &'p ResolvedNames<'arena>,
@@ -689,10 +1013,19 @@ pub(super) struct Prover<'p, 'arena> {
     aliased: BTreeSet<Vec<u8>>,
     goal: Goal,
     reached: Cell<Option<bool>>,
+    sourced: RefCell<Source>,
+    entered: Cell<Entered>,
     ungrouped: RefCell<Option<Ungrouped>>,
     keyed: RefCell<Option<KeyGap>>,
     unread: RefCell<BTreeMap<Vec<u8>, KeyGap>>,
     keys: Option<(&'p dyn Evaluate, Option<Word>)>,
+    composes: Option<&'p dyn Composes<'arena>>,
+}
+
+pub(super) trait Composes<'arena> {
+    fn callees(&self, expression: &Expression<'arena>) -> Option<Vec<FunctionId>>;
+    fn needed(&self, ids: &[FunctionId]);
+    fn proven(&self, id: FunctionId) -> bool;
 }
 
 impl<'p, 'arena> Prover<'p, 'arena> {
@@ -708,16 +1041,44 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             aliased: BTreeSet::new(),
             goal: Goal::Returns,
             reached: Cell::new(None),
+            sourced: RefCell::new(Source::Unknown),
+            entered: Cell::new(Entered::Unproven),
             ungrouped: RefCell::new(None),
             keyed: RefCell::new(None),
             unread: RefCell::new(BTreeMap::new()),
             keys: None,
+            composes: None,
         };
     }
 
     pub(super) fn with_keys(mut self, keys: &'p dyn Evaluate, class: Option<Word>) -> Self {
         self.keys = Some((keys, class));
         return self;
+    }
+
+    pub(super) fn with_composes(mut self, composes: &'p dyn Composes<'arena>) -> Self {
+        self.composes = Some(composes);
+        return self;
+    }
+
+    fn invoked(&self, expression: &Expression<'arena>) -> Option<Vec<FunctionId>> {
+        let composes = self.composes?;
+        let callees = composes.callees(expression)?;
+        if callees.is_empty() {
+            return None;
+        }
+        composes.needed(&callees);
+        return Some(callees);
+    }
+
+    fn invoked_all(&self, expression: &Expression<'arena>) -> bool {
+        let Some(callees) = self.invoked(expression) else {
+            return false;
+        };
+        let Some(composes) = self.composes else {
+            return false;
+        };
+        return callees.iter().all(|id| return composes.proven(*id));
     }
 
     pub(super) fn chunk(&self, receiver: &Expression<'arena>, classes: Vec<Word>) -> Option<Value> {
@@ -830,8 +1191,20 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 },
             )
             .is_ok();
+        if walked {
+            match self.entered.get() {
+                Entered::Constant(check) => return Reached::Entered(Some(check)),
+                Entered::Derived => return Reached::Entered(None),
+                Entered::Unproven => {}
+            }
+        }
         return match self.reached.get() {
-            Some(true) if walked => Reached::NonEmpty,
+            Some(true) if walked => {
+                Reached::NonEmpty(match std::mem::take(&mut *self.sourced.borrow_mut()) {
+                    Source::Through(ids) => Some(ids),
+                    Source::Direct | Source::Unknown => None,
+                })
+            }
             Some(_) => Reached::MaybeEmpty(None),
             None => Reached::Unfollowed,
         };
@@ -858,8 +1231,20 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 },
             )
             .is_ok();
+        if walked {
+            match self.entered.get() {
+                Entered::Constant(check) => return Reached::Entered(Some(check)),
+                Entered::Derived => return Reached::Entered(None),
+                Entered::Unproven => {}
+            }
+        }
         return match self.reached.get() {
-            Some(true) if walked => Reached::NonEmpty,
+            Some(true) if walked => {
+                Reached::NonEmpty(match std::mem::take(&mut *self.sourced.borrow_mut()) {
+                    Source::Through(ids) => Some(ids),
+                    Source::Direct | Source::Unknown => None,
+                })
+            }
             Some(_) => Reached::MaybeEmpty(
                 self.keyed
                     .take()
@@ -886,9 +1271,21 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         {
             self.ungrouped.take();
             self.keyed.take();
-            self.reached.set(Some(
-                reachable && self.non_empty(foreach.expression, &facts),
-            ));
+            let non_empty = reachable && self.non_empty(foreach.expression, &facts);
+            self.reached.set(Some(non_empty));
+            if non_empty {
+                let through = variable(foreach.expression)
+                    .and_then(|name| return facts.non_empty.get(name))
+                    .and_then(|fact| return fact.through.clone());
+                *self.sourced.borrow_mut() = through.map_or(Source::Direct, Source::Through);
+            }
+        }
+        if let (Goal::Loop(target), Statement::For(r#for)) = (self.goal, statement)
+            && r#for.span().start.offset == target
+            && reachable
+            && let Some(entered) = entered_by(r#for, &facts)
+        {
+            self.entered.set(entered);
         }
         if let Goal::Loop(target) = self.goal
             && reachable
@@ -1097,6 +1494,11 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         let valued = evaluated.filter(|value| return value.kind().is_some());
         let proven = assignment.operator.is_assign()
             && (valued.is_some() || self.non_empty(assignment.rhs, &facts));
+        let number = assignment
+            .operator
+            .is_assign()
+            .then(|| return number(assignment.rhs, &facts))
+            .flatten();
         let mut after = self.after(expression, facts);
         if let (true, Some(name), Some(source)) = (
             assignment.operator.is_assign(),
@@ -1104,6 +1506,13 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             self.preserving(assignment.rhs),
         ) {
             after = after.counted(name, &source);
+        }
+        if let (true, Some(name), Some(bound)) = (
+            assignment.operator.is_assign(),
+            variable(assignment.lhs),
+            number,
+        ) {
+            after.integers.insert(name.to_vec(), bound);
         }
         let holder = match valued.as_ref().and_then(Value::kind) {
             Some(Kind::Array) => Some(Holder::Array),
@@ -1113,7 +1522,14 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         let (true, Some(name), Some(holder)) = (proven, variable(assignment.lhs), holder) else {
             return after;
         };
-        return after.with(self.seeded(name, holder, None, valued));
+        let through = self.invoked(assignment.rhs);
+        let mut seeded = self.seeded(name, holder, None, valued);
+        if let Some(through) = through {
+            for fact in seeded.non_empty.values_mut() {
+                fact.through = Some(through.clone());
+            }
+        }
+        return after.with(seeded);
     }
 
     fn preserving(&self, expression: &Expression<'arena>) -> Option<Vec<u8>> {
@@ -1459,9 +1875,10 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                     holder,
                     rows,
                     value,
+                    through: None,
                 },
             )]),
-            counted: BTreeMap::new(),
+            ..Facts::default()
         };
     }
 
@@ -1511,6 +1928,105 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         return self.fact(name, holder, facts);
     }
 
+    fn term(&self, expression: &Expression<'arena>) -> Option<Term> {
+        return match bare(expression) {
+            Expression::Literal(Literal::Integer(literal)) => literal
+                .value
+                .and_then(|value| return i64::try_from(value).ok())
+                .map(Term::Integer),
+            Expression::Variable(Variable::Direct(direct)) if self.is_int(expression) => {
+                Some(Term::Variable(direct.name.to_vec()))
+            }
+            _ => None,
+        };
+    }
+
+    fn is_int(&self, expression: &Expression<'arena>) -> bool {
+        return self
+            .artifacts
+            .get_expression_type(expression)
+            .is_some_and(|union| {
+                return !union.types.is_empty()
+                    && union.types.iter().all(|atomic| {
+                        return matches!(atomic, TAtomic::Scalar(TScalar::Integer(_)));
+                    });
+            });
+    }
+
+    fn numeric(
+        &self,
+        lhs: &Expression<'arena>,
+        comparison: Comparison,
+        rhs: &Expression<'arena>,
+        truth: bool,
+    ) -> Facts {
+        let (Some(left), Some(right)) = (self.term(lhs), self.term(rhs)) else {
+            return Facts::default();
+        };
+        let comparison = if truth {
+            comparison
+        } else {
+            comparison.negate()
+        };
+        let mut facts = Facts::default();
+        if let Term::Variable(name) = &left
+            && let Term::Integer(value) = right
+            && let Some(bound) = against(comparison, value, Side::Left)
+        {
+            facts.integers.insert(name.clone(), bound);
+        }
+        if let Term::Integer(value) = left
+            && let Term::Variable(name) = &right
+            && let Some(bound) = against(comparison, value, Side::Right)
+        {
+            facts.integers.insert(name.clone(), bound);
+        }
+        match comparison {
+            Comparison::Less => {
+                facts.relations.insert(Relation {
+                    less: left,
+                    more: right,
+                    strict: true,
+                });
+            }
+            Comparison::AtMost => {
+                facts.relations.insert(Relation {
+                    less: left,
+                    more: right,
+                    strict: false,
+                });
+            }
+            Comparison::Greater => {
+                facts.relations.insert(Relation {
+                    less: right,
+                    more: left,
+                    strict: true,
+                });
+            }
+            Comparison::AtLeast => {
+                facts.relations.insert(Relation {
+                    less: right,
+                    more: left,
+                    strict: false,
+                });
+            }
+            Comparison::Equal | Comparison::Identical => {
+                facts.relations.insert(Relation {
+                    less: left.clone(),
+                    more: right.clone(),
+                    strict: false,
+                });
+                facts.relations.insert(Relation {
+                    less: right,
+                    more: left,
+                    strict: false,
+                });
+            }
+            Comparison::NotEqual | Comparison::NotIdentical => {}
+        }
+        return facts;
+    }
+
     fn when(&self, condition: &Expression<'arena>, truth: bool, facts: &Facts) -> Facts {
         return match bare(condition) {
             Expression::UnaryPrefix(unary)
@@ -1528,7 +2044,9 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 }
                 (operator, _) => {
                     Comparison::of(operator).map_or_else(Facts::default, |comparison| {
-                        return self.compared(binary.lhs, comparison, binary.rhs, truth, facts);
+                        return self
+                            .compared(binary.lhs, comparison, binary.rhs, truth, facts)
+                            .with(self.numeric(binary.lhs, comparison, binary.rhs, truth));
                     })
                 }
             },
@@ -1561,6 +2079,13 @@ impl<'p, 'arena> Prover<'p, 'arena> {
 
     fn non_empty(&self, expression: &Expression<'arena>, facts: &Facts) -> bool {
         if self.typed_non_empty(expression) || self.valued(expression, facts).is_some() {
+            return true;
+        }
+        if matches!(
+            expression,
+            Expression::Call(Call::Method(_) | Call::StaticMethod(_))
+        ) && self.invoked_all(expression)
+        {
             return true;
         }
         return match expression {

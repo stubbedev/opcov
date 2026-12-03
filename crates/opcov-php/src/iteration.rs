@@ -2,14 +2,17 @@ mod callbacks;
 mod keys;
 mod returns;
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_analyzer::settings::Settings;
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::symbol::SymbolKind;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::union::TUnion;
 use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
@@ -20,17 +23,18 @@ use mago_syntax::cst::{
     PropertyHook, Trait, UnaryPrefix, Variable,
 };
 use mago_syntax::walker::Walker;
-use mago_word::{Word, ascii_lowercase_word};
+use mago_word::{Word, ascii_lowercase_word, word};
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{Analyses, with_analysis};
 use crate::index::{Index, Source};
-use crate::inferred::{FunctionId, callees, subtypes};
+use crate::inferred::{FunctionId, Subtypes, callees, subtypes};
+use crate::laravel::{Attribute, model_attribute};
 use crate::syntax::is_this;
 use callbacks::{CHUNKING, Chunking, RELATION};
 use keys::Keys;
 use mago_allocator::LocalArena;
-use returns::{Enclosing, Ending, Gap, Prover, Reached};
+use returns::{Composes, Enclosing, Ending, Gap, Prover, Reached};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Comparison {
@@ -88,6 +92,32 @@ impl Comparison {
             Self::NotEqual => "!=",
             Self::Identical => "===",
             Self::NotIdentical => "!==",
+        };
+    }
+
+    const fn flip(self) -> Self {
+        return match self {
+            Self::Less => Self::Greater,
+            Self::AtMost => Self::AtLeast,
+            Self::Greater => Self::Less,
+            Self::AtLeast => Self::AtMost,
+            Self::Equal => Self::Equal,
+            Self::NotEqual => Self::NotEqual,
+            Self::Identical => Self::Identical,
+            Self::NotIdentical => Self::NotIdentical,
+        };
+    }
+
+    const fn negate(self) -> Self {
+        return match self {
+            Self::Less => Self::AtLeast,
+            Self::AtMost => Self::Greater,
+            Self::Greater => Self::AtMost,
+            Self::AtLeast => Self::Less,
+            Self::Equal => Self::NotEqual,
+            Self::NotEqual => Self::Equal,
+            Self::Identical => Self::NotIdentical,
+            Self::NotIdentical => Self::Identical,
         };
     }
 }
@@ -451,6 +481,7 @@ struct Iterated<'ast, 'arena> {
     callback: Option<Chunking<'ast, 'arena>>,
     body: Option<Enclosing<'ast, 'arena>>,
     variable: Option<&'ast [u8]>,
+    scope: Option<Word>,
 }
 
 enum Answer {
@@ -459,6 +490,52 @@ enum Answer {
         called: Called,
         r#type: Option<String>,
     },
+}
+
+struct Composing<'a> {
+    metadata: &'a CodebaseMetadata,
+    subtypes: &'a Subtypes,
+    proofs: Option<&'a Proofs>,
+    scope: Cell<Option<Word>>,
+    needed: RefCell<BTreeSet<FunctionId>>,
+}
+
+impl Composing<'_> {
+    fn at(&self, scope: Option<Word>) {
+        self.scope.set(scope);
+    }
+
+    fn record(&self, ids: impl IntoIterator<Item = FunctionId>) {
+        self.needed.borrow_mut().extend(ids);
+    }
+
+    fn take(&self) -> BTreeSet<FunctionId> {
+        return std::mem::take(&mut self.needed.borrow_mut());
+    }
+}
+
+impl<'arena> Composes<'arena> for Composing<'_> {
+    fn callees(&self, expression: &Expression<'arena>) -> Option<Vec<FunctionId>> {
+        let name = called_name(expression)?;
+        let scope = self.scope.get()?;
+        return callees(
+            self.metadata,
+            self.subtypes,
+            scope,
+            ascii_lowercase_word(name),
+        )
+        .map(|ids| return ids.into_iter().collect());
+    }
+
+    fn needed(&self, ids: &[FunctionId]) {
+        self.record(ids.iter().copied());
+    }
+
+    fn proven(&self, id: FunctionId) -> bool {
+        return self
+            .proofs
+            .is_some_and(|proofs| return proofs.get(&id).is_some_and(Result::is_ok));
+    }
 }
 
 fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
@@ -483,10 +560,11 @@ fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
 fn guarded<'arena>(
     iterated: &Iterated<'_, 'arena>,
     target: u32,
-    metadata: &CodebaseMetadata,
+    index: &Index,
     names: &ResolvedNames<'arena>,
     artifacts: &AnalysisArtifacts,
     r#type: Option<&str>,
+    composes: Option<&dyn Composes<'arena>>,
 ) -> Answer {
     let maybe_empty = || {
         return Answer::Known(Iteration::MaybeEmpty {
@@ -500,15 +578,66 @@ fn guarded<'arena>(
     if iterated.aliasing == Aliasing::Referenced {
         return maybe_empty();
     }
-    return match Prover::new(metadata, names, artifacts).body(body, target) {
-        Reached::NonEmpty => Answer::Known(Iteration::Guarded {
-            reason: format!(
-                "a guard before it proves ${} non-empty",
-                String::from_utf8_lossy(variable)
-            ),
-        }),
+    let prover = composes.map_or_else(
+        || return Prover::new(&index.metadata, names, artifacts),
+        |composes| return Prover::new(&index.metadata, names, artifacts).with_composes(composes),
+    );
+    return match prover.body(body, target) {
+        Reached::NonEmpty(through) => Answer::Known(through.map_or_else(
+            || {
+                return Iteration::Guarded {
+                    reason: format!(
+                        "a guard before it proves ${} non-empty",
+                        String::from_utf8_lossy(variable)
+                    ),
+                };
+            },
+            |methods| {
+                return Iteration::Returned {
+                    methods: methods
+                        .iter()
+                        .map(|id| return index.method_name(*id))
+                        .collect(),
+                };
+            },
+        )),
+        Reached::Entered(first) => Answer::Known(entered(first)),
         Reached::MaybeEmpty(_) | Reached::Unfollowed => maybe_empty(),
     };
+}
+
+fn probed<'arena>(
+    body: Option<Enclosing<'_, 'arena>>,
+    target: u32,
+    index: &Index,
+    names: &ResolvedNames<'arena>,
+    artifacts: &AnalysisArtifacts,
+    composes: Option<&dyn Composes<'arena>>,
+) -> Iteration {
+    let Some(body) = body else {
+        return Iteration::MaybeSkipped;
+    };
+    let prover = composes.map_or_else(
+        || return Prover::new(&index.metadata, names, artifacts),
+        |composes| return Prover::new(&index.metadata, names, artifacts).with_composes(composes),
+    );
+    return match prover.body(body, target) {
+        Reached::Entered(first) => entered(first),
+        Reached::NonEmpty(_) | Reached::MaybeEmpty(_) | Reached::Unfollowed => {
+            Iteration::MaybeSkipped
+        }
+    };
+}
+
+fn entered(first: Option<Check>) -> Iteration {
+    return first.map_or_else(
+        || {
+            return Iteration::Guarded {
+                reason: "a guard before it proves the loop entered".to_owned(),
+            };
+        },
+        |first| return Iteration::Entered { first },
+    );
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -528,7 +657,11 @@ struct FirstCheck {
 #[derive(Debug, Clone, Copy)]
 enum Found<'ast, 'arena> {
     Foreach(Iterated<'ast, 'arena>),
-    For(Option<FirstCheck>),
+    For(
+        Option<FirstCheck>,
+        Option<Enclosing<'ast, 'arena>>,
+        Option<Word>,
+    ),
 }
 
 fn single_int(artifacts: &AnalysisArtifacts, span: &Span) -> Option<i64> {
@@ -570,6 +703,7 @@ struct Pending<'ast, 'arena> {
     called: Option<Called>,
     callback: Option<Chunking<'ast, 'arena>>,
     body: Option<Enclosing<'ast, 'arena>>,
+    scope: Option<Word>,
 }
 
 #[derive(Default)]
@@ -624,6 +758,7 @@ impl<'ast, 'arena> Loops<'ast, 'arena> {
                     callback: pending.callback,
                     body: pending.body,
                     variable: pending.variable,
+                    scope: pending.scope,
                 }),
             );
         }
@@ -774,9 +909,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
     fn walk_in_for(&self, r#for: &'ast For<'arena>, loops: &mut Loops<'ast, 'arena>) {
         let offset = r#for.span().start.offset;
         if self.offsets.contains(&offset) {
-            loops
-                .found
-                .insert(offset, Found::For(first_check(r#for, self.settings)));
+            loops.found.insert(
+                offset,
+                Found::For(
+                    first_check(r#for, self.settings),
+                    loops.scopes.last().and_then(|scope| return scope.body),
+                    loops.classes.last().copied().flatten(),
+                ),
+            );
         }
     }
 
@@ -797,6 +937,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
                     name: ascii_lowercase_word(name),
                 };
             });
+        let class = loops.classes.last().copied().flatten();
         if let Some(scope) = loops.scopes.last_mut() {
             scope.loops.push(Pending {
                 offset,
@@ -805,6 +946,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
                 called,
                 callback: scope.callback,
                 body: scope.body,
+                scope: class,
             });
         }
     }
@@ -909,6 +1051,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
 }
 
 type Proofs = BTreeMap<FunctionId, Result<(), Unproven>>;
+type Answers = (Vec<(u32, Answer)>, BTreeSet<FunctionId>);
 
 struct Bodies<'w> {
     wanted: &'w BTreeSet<u32>,
@@ -934,6 +1077,51 @@ struct Body {
 }
 
 impl Index {
+    pub fn property_enum(&self, class: &str, property: &str) -> Option<(String, Vec<String>)> {
+        let union = self.property_union(class, property)?;
+        let mut named = Vec::new();
+        for atomic in union.types.iter() {
+            match atomic {
+                TAtomic::Object(TObject::Named(found)) => {
+                    named.push(found);
+                }
+                TAtomic::Null => {}
+                _ => return None,
+            }
+        }
+        let [named] = named.as_slice() else {
+            return None;
+        };
+        let class_like = self.metadata.get_class_like(named.name.as_bytes())?;
+        if class_like.kind != SymbolKind::Enum {
+            return None;
+        }
+        let mut cases: Vec<String> = class_like
+            .enum_cases
+            .values()
+            .map(|case| return case.name.to_string().to_ascii_lowercase())
+            .collect();
+        cases.sort();
+        return Some((named.name.to_string(), cases));
+    }
+
+    fn property_union(&self, class: &str, property: &str) -> Option<TUnion> {
+        let name = format!("${property}");
+        if let Some(declared) = self
+            .metadata
+            .get_declaring_property(class.as_bytes(), name.as_bytes())
+        {
+            return declared
+                .type_metadata
+                .as_ref()
+                .map(|metadata| return metadata.type_union.clone());
+        }
+        return match model_attribute(&self.metadata, word(class.as_bytes()), property) {
+            Attribute::Typed(union) => Some(union),
+            Attribute::Raw | Attribute::Unknown => None,
+        };
+    }
+
     fn method_name(&self, (class, name): FunctionId) -> String {
         let method = self
             .metadata
@@ -1040,50 +1228,39 @@ impl Index {
         return Ok(proofs);
     }
 
-    fn answered(&self, answers: Vec<(u32, Answer)>) -> Result<Vec<TypedLoop>, IterationError> {
-        let wanted: BTreeSet<Called> = answers
-            .iter()
-            .filter_map(|(_, answer)| {
-                return match answer {
-                    Answer::Called { called, .. } => Some(*called),
-                    Answer::Known(_) => None,
-                };
-            })
-            .collect();
-        let mut dispatched: BTreeMap<Called, Option<BTreeSet<FunctionId>>> = BTreeMap::new();
-        if !wanted.is_empty() {
-            let subtypes = subtypes(&self.metadata);
-            for called in wanted {
-                dispatched.insert(
-                    called,
-                    callees(&self.metadata, &subtypes, called.scope, called.name),
-                );
-            }
-        }
-        let ids: BTreeSet<FunctionId> = dispatched.values().flatten().flatten().copied().collect();
-        let proofs = self.proofs(&ids)?;
-        return Ok(answers
+    fn answered(&self, answers: Vec<(u32, Answer)>, proofs: Option<&Proofs>) -> Vec<TypedLoop> {
+        let subtypes = subtypes(&self.metadata);
+        return answers
             .into_iter()
             .map(|(offset, answer)| {
                 let iteration = match answer {
                     Answer::Known(iteration) => iteration,
                     Answer::Called { called, r#type } => {
-                        self.through_returns(called, r#type, dispatched.get(&called), &proofs)
+                        let ids = callees(&self.metadata, &subtypes, called.scope, called.name);
+                        match proofs {
+                            Some(proofs) => {
+                                self.through_returns(called, r#type, ids.as_ref(), proofs)
+                            }
+                            None => Iteration::MaybeEmpty {
+                                r#type,
+                                unproven: None,
+                            },
+                        }
                     }
                 };
                 return TypedLoop { offset, iteration };
             })
-            .collect());
+            .collect();
     }
 
     fn through_returns(
         &self,
         called: Called,
         r#type: Option<String>,
-        dispatched: Option<&Option<BTreeSet<FunctionId>>>,
+        ids: Option<&BTreeSet<FunctionId>>,
         proofs: &Proofs,
     ) -> Iteration {
-        let Some(Some(ids)) = dispatched else {
+        let Some(ids) = ids else {
             return Iteration::MaybeEmpty {
                 r#type,
                 unproven: Some(Unproven::Dispatch {
@@ -1111,49 +1288,76 @@ impl Index {
         };
     }
 
-    fn shadowed_on_relations(&self) -> BTreeSet<Vec<u8>> {
-        return CHUNKING
-            .iter()
-            .filter(|method| {
-                let name = String::from_utf8_lossy(method);
-                return self
-                    .hooks
-                    .registrations()
-                    .macros_naming(&name, |mixin| {
-                        return self
-                            .metadata
-                            .get_declaring_method(mixin.as_bytes(), method)
-                            .is_some();
-                    })
-                    .iter()
-                    .any(|(holder, _)| {
-                        return holder.as_deref().is_none_or(|holder| {
-                            return self.metadata.is_instance_of(holder.as_bytes(), RELATION)
-                                || self.metadata.is_instance_of(RELATION, holder.as_bytes());
-                        });
-                    });
-            })
-            .map(|method| return method.to_ascii_lowercase())
-            .collect();
-    }
-
     pub fn iterations(
         &self,
         path: &str,
         offsets: &BTreeSet<u32>,
     ) -> Result<Iterations, IterationError> {
-        return crate::parallel::analysed(|| return self.iterated(path, offsets));
+        return crate::parallel::analysed(|| return self.proven(path, offsets));
     }
 
-    fn iterated(&self, path: &str, offsets: &BTreeSet<u32>) -> Result<Iterations, IterationError> {
+    fn proven(&self, path: &str, offsets: &BTreeSet<u32>) -> Result<Iterations, IterationError> {
+        if self
+            .positions
+            .get(path)
+            .and_then(|position| return self.sources.get(*position))
+            .is_none()
+        {
+            return Ok(Iterations::NotIndexed);
+        }
+        let (answers, needed) = self.answers(path, offsets, None)?;
+        if needed.is_empty() {
+            return self.finish(path, offsets, answers, None);
+        }
+        let proofs = self.proofs(&needed)?;
+        let (answers, _) = self.answers(path, offsets, Some(&proofs))?;
+        return self.finish(path, offsets, answers, Some(&proofs));
+    }
+
+    fn finish(
+        &self,
+        path: &str,
+        offsets: &BTreeSet<u32>,
+        answers: Vec<(u32, Answer)>,
+        proofs: Option<&Proofs>,
+    ) -> Result<Iterations, IterationError> {
+        let loops = self.answered(answers, proofs);
+        let typed: BTreeSet<u32> = loops.iter().map(|typed| return typed.offset).collect();
+        if let Some(&offset) = offsets.difference(&typed).next() {
+            return Err(IterationError::NoLoop {
+                path: path.to_owned(),
+                offset,
+            });
+        }
+        return Ok(Iterations::Analysed { loops });
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk answers every loop question the file holds"
+    )]
+    fn answers(
+        &self,
+        path: &str,
+        offsets: &BTreeSet<u32>,
+        proofs: Option<&Proofs>,
+    ) -> Result<Answers, IterationError> {
         let Some(source) = self
             .positions
             .get(path)
             .and_then(|position| return self.sources.get(*position))
         else {
-            return Ok(Iterations::NotIndexed);
+            return Ok((Vec::new(), BTreeSet::new()));
         };
         let shadowed = self.shadowed_on_relations();
+        let subtypes = subtypes(&self.metadata);
+        let composing = Composing {
+            metadata: &self.metadata,
+            subtypes: &subtypes,
+            proofs,
+            scope: Cell::new(None),
+            needed: RefCell::new(BTreeSet::new()),
+        };
         let context = self.context();
         let arena = LocalArena::new();
         let analyses = Analyses::new(
@@ -1199,7 +1403,8 @@ impl Index {
                                 ) => Answer::Known(
                                     chunking.iteration(
                                         Prover::new(&self.metadata, names, artifacts)
-                                            .with_keys(&keys, chunking.class()),
+                                            .with_keys(&keys, chunking.class())
+                                            .with_composes(&composing),
                                         &shadowed,
                                         offset,
                                         r#type.as_deref(),
@@ -1211,31 +1416,73 @@ impl Index {
                                         unproven: None,
                                     }),
                                     None,
-                                ) => guarded(
-                                    &iterated,
-                                    offset,
-                                    &self.metadata,
-                                    names,
-                                    artifacts,
-                                    r#type.as_deref(),
-                                ),
+                                ) => {
+                                    composing.at(iterated.scope);
+                                    guarded(
+                                        &iterated,
+                                        offset,
+                                        self,
+                                        names,
+                                        artifacts,
+                                        r#type.as_deref(),
+                                        Some(&composing),
+                                    )
+                                }
                                 (answer, _) => answer,
                             }
                         }
-                        Found::For(first) => Answer::Known(entry(first, artifacts)),
+                        Found::For(first, body, scope) => Answer::Known(first.map_or_else(
+                            || {
+                                composing.at(scope);
+                                return probed(
+                                    body,
+                                    offset,
+                                    self,
+                                    names,
+                                    artifacts,
+                                    Some(&composing),
+                                );
+                            },
+                            |first| return entry(Some(first), artifacts),
+                        )),
                     };
                     return (offset, answer);
                 })
                 .collect::<Vec<(u32, Answer)>>());
         })?;
-        let loops = self.answered(answers)?;
-        let typed: BTreeSet<u32> = loops.iter().map(|typed| return typed.offset).collect();
-        if let Some(&offset) = offsets.difference(&typed).next() {
-            return Err(IterationError::NoLoop {
-                path: path.to_owned(),
-                offset,
-            });
+        for (_, answer) in &answers {
+            if let Answer::Called { called, .. } = answer
+                && let Some(ids) = callees(&self.metadata, &subtypes, called.scope, called.name)
+            {
+                composing.record(ids);
+            }
         }
-        return Ok(Iterations::Analysed { loops });
+        return Ok((answers, composing.take()));
+    }
+
+    fn shadowed_on_relations(&self) -> BTreeSet<Vec<u8>> {
+        return CHUNKING
+            .iter()
+            .filter(|method| {
+                let name = String::from_utf8_lossy(method);
+                return self
+                    .hooks
+                    .registrations()
+                    .macros_naming(&name, |mixin| {
+                        return self
+                            .metadata
+                            .get_declaring_method(mixin.as_bytes(), method)
+                            .is_some();
+                    })
+                    .iter()
+                    .any(|(holder, _)| {
+                        return holder.as_deref().is_none_or(|holder| {
+                            return self.metadata.is_instance_of(holder.as_bytes(), RELATION)
+                                || self.metadata.is_instance_of(RELATION, holder.as_bytes());
+                        });
+                    });
+            })
+            .map(|method| return method.to_ascii_lowercase())
+            .collect();
     }
 }

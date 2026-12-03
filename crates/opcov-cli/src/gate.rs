@@ -159,6 +159,14 @@ pub(crate) struct FileResult<'r> {
     functions: Vec<FunctionResult<'r>>,
 }
 
+type AnsweredEnums = BTreeMap<u32, Option<(String, Vec<String>)>>;
+type MatchAnswer = (
+    u32,
+    EnumCases,
+    Option<(ClassName, Box<[u8]>)>,
+    Option<Returned>,
+);
+
 #[derive(Debug, Default)]
 struct Enums(BTreeMap<ClassName, Vec<EnumCases>>);
 
@@ -172,15 +180,48 @@ impl Enums {
         }
     }
 
-    fn exhaustive(&self, candidate: &EnumCandidate, returns: &Returns) -> bool {
+    fn exhaustive(
+        &self,
+        candidate: &EnumCandidate,
+        returns: &Returns,
+        answered: Option<&AnsweredEnums>,
+    ) -> bool {
         let subject = candidate
             .returned
             .as_ref()
             .is_none_or(|returned| return returns.0.get(returned) == Some(candidate.arms.name()));
-        return subject
-            && self
-                .only(candidate.arms.name())
-                .is_some_and(|declaration| return candidate.arms.covers(declaration));
+        if !subject {
+            return false;
+        }
+        if self
+            .only(candidate.arms.name())
+            .is_some_and(|declaration| return candidate.arms.covers(declaration))
+        {
+            return true;
+        }
+        if candidate.pending.is_none() {
+            return false;
+        }
+        let Some(Some((declared, cases))) =
+            answered.and_then(|answered| return answered.get(&candidate.offset))
+        else {
+            return false;
+        };
+        if !candidate
+            .arms
+            .name()
+            .to_string()
+            .eq_ignore_ascii_case(declared)
+        {
+            return false;
+        }
+        return cases.iter().all(|declared| {
+            return candidate
+                .arms
+                .cases()
+                .iter()
+                .any(|covered| return covered.eq_ignore_ascii_case(declared));
+        });
     }
 
     fn only(&self, name: &ClassName) -> Option<&EnumCases> {
@@ -203,7 +244,9 @@ impl Returns {
 #[derive(Debug)]
 struct EnumCandidate {
     finding: OutcomeFinding,
+    offset: u32,
     arms: EnumCases,
+    pending: Option<(ClassName, Box<[u8]>)>,
     returned: Option<Returned>,
 }
 
@@ -226,6 +269,7 @@ impl<'r> Evaluated<'r> {
         enums: &Enums,
         returns: &Returns,
         typed: Option<&BTreeMap<u32, Iteration>>,
+        answered: Option<&AnsweredEnums>,
     ) -> FunctionResult<'r> {
         let Self {
             mut result,
@@ -274,7 +318,7 @@ impl<'r> Evaluated<'r> {
             .loops_non_empty
             .sort_by_key(|known| return known.looped.id);
         for candidate in candidates {
-            if enums.exhaustive(&candidate, returns) {
+            if enums.exhaustive(&candidate, returns, answered) {
                 result.exhaustive_matches.push(ExhaustiveMatch {
                     enumeration: candidate.arms.name().clone(),
                     outcome: candidate.finding,
@@ -296,16 +340,18 @@ struct EvaluatedFile<'r> {
     functions: Vec<Evaluated<'r>>,
     enums: Vec<EnumCases>,
     returns: Vec<(Returned, ClassName)>,
+    pending: BTreeMap<u32, (String, String)>,
 }
 
 impl<'r> EvaluatedFile<'r> {
     fn finish(self, enums: &Enums, returns: &Returns, typed: &Typed) -> FileResult<'r> {
-        let iterations = typed.get(&self.path);
+        let iterations = typed.loops(&self.path);
+        let answered = typed.enums(&self.path);
         return FileResult {
             functions: self
                 .functions
                 .into_iter()
-                .map(|function| return function.finish(enums, returns, iterations))
+                .map(|function| return function.finish(enums, returns, iterations, answered))
                 .collect(),
             path: self.path,
         };
@@ -534,21 +580,27 @@ fn enum_arms(
     function_source: &FunctionSource,
     matching: &Matching,
     outcome: &Outcome,
-) -> Option<(EnumCases, Option<Returned>)> {
+) -> Option<MatchAnswer> {
     let kind = outcome.kind().get();
     if kind != EdgeKind::MatchNoArm {
         return None;
     }
     let location = matching.location(outcome.site(), kind)?.ok()?;
     let construct = function_source.construct(&location)?;
-    return construct
-        .covers()
-        .map(|arms| return (arms.clone(), None))
-        .or_else(|| {
-            return construct
-                .returned()
-                .map(|(returned, arms)| return (arms.clone(), Some(returned.clone())));
-        });
+    let offset = construct.offset();
+    if let Some(arms) = construct.covers() {
+        return Some((offset, arms.clone(), None, None));
+    }
+    if let Some((returned, arms)) = construct.returned() {
+        return Some((offset, arms.clone(), None, Some(returned.clone())));
+    }
+    let (arms, class, property) = construct.pending_enum()?;
+    return Some((
+        offset,
+        arms.clone(),
+        Some((class.clone(), property.into())),
+        None,
+    ));
 }
 
 fn loop_construct<'s>(
@@ -613,9 +665,11 @@ fn measure(
             .as_ref()
             .and_then(|matching| return enum_arms(function_source, matching, outcome))
         {
-            Some((arms, returned)) => measured.candidates.push(EnumCandidate {
+            Some((offset, arms, pending, returned)) => measured.candidates.push(EnumCandidate {
                 finding,
+                offset,
                 arms,
+                pending,
                 returned,
             }),
             None => measured.unseen_outcomes.push(finding),
@@ -746,11 +800,22 @@ fn evaluate_file<'r>(
             return evaluate_function(&header.tests, file, &source, index, found);
         })
         .collect();
+    let pending = source
+        .functions()
+        .iter()
+        .flat_map(|function| return function.constructs().iter())
+        .filter_map(|construct| {
+            let (arms, _, property) = construct.pending_enum()?;
+            let property = String::from_utf8_lossy(property).into_owned();
+            return Some((construct.offset(), (arms.name().to_string(), property)));
+        })
+        .collect();
     return Ok(EvaluatedFile {
         path,
         functions: results,
         enums: source.enums().to_vec(),
         returns: source.returns().to_vec(),
+        pending,
     });
 }
 
@@ -901,12 +966,17 @@ pub(crate) fn evaluate<'r>(
             },
         )?;
     }
-    let analysed = evaluated
-        .iter()
-        .map(|file| return (file.path.clone(), file.analysed_offsets()))
-        .filter(|(_, offsets)| return !offsets.is_empty())
-        .collect();
-    let typed = iterables::resolve(&header.paths, base, analysed)?;
+    let mut wanted = iterables::Wanted::default();
+    for file in &evaluated {
+        let offsets = file.analysed_offsets();
+        if !offsets.is_empty() {
+            wanted.loops.insert(file.path.clone(), offsets);
+        }
+        if !file.pending.is_empty() {
+            wanted.enums.insert(file.path.clone(), file.pending.clone());
+        }
+    }
+    let typed = iterables::resolve(&header.paths, base, wanted)?;
     let files: Vec<FileResult<'_>> = evaluated
         .into_iter()
         .map(|file| return file.finish(&enums, &returns, &typed))
