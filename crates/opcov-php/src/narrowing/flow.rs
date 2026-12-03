@@ -785,16 +785,28 @@ impl Narrower<'_, '_> {
         span: Span,
         flow: &mut Flow<'_>,
     ) {
-        let (Some(variable), Some(property)) = (direct(object), literal(property)) else {
+        let Some(property) = literal(property) else {
             return;
         };
         if flow.dry {
             return;
         }
+        let name: Name = match direct(object) {
+            Some(variable) if !is_this(object.unparenthesized()) => variable.name.to_vec(),
+            Some(_) => {
+                let mut name = HELD.to_vec();
+                name.extend_from_slice(property.as_bytes());
+                name
+            }
+            None => return,
+        };
         let Some(scope) = flow.scopes.last() else {
             return;
         };
-        let Some(narrowed) = scope.narrowed(variable.name) else {
+        let Some(narrowed) = scope
+            .narrowed(&name)
+            .or_else(|| return scope.narrowed(THIS))
+        else {
             return;
         };
         let Some(receivers) = Self::receivers(flow, object) else {

@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::syntax::{THIS, argument_value, is_this};
 
+pub(super) const CONSTRUCTOR: &str = "__construct";
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Own {
     This(String),
@@ -45,6 +47,7 @@ pub(crate) struct Holding {
     pub(crate) configured: BTreeSet<String>,
     pub(crate) calls: BTreeMap<String, BTreeSet<String>>,
     pub(crate) escapes: BTreeSet<String>,
+    pub(crate) written: BTreeSet<String>,
     pub(crate) dynamic: bool,
     pub(crate) delegates: bool,
 }
@@ -56,6 +59,7 @@ impl Holding {
             self.calls.entry(property).or_default().extend(calls);
         }
         self.escapes.extend(other.escapes);
+        self.written.extend(other.written);
         self.dynamic |= other.dynamic;
         self.delegates |= other.delegates;
     }
@@ -104,6 +108,22 @@ impl Bodies {
                 .configured
                 .iter()
                 .map(move |property| return (class.as_str(), property.as_str()));
+        });
+    }
+
+    pub(crate) fn assigned(&self) -> impl Iterator<Item = (&str, &str, usize)> {
+        return self.methods.iter().filter_map(|((class, method), body)| {
+            let Body::Sets {
+                property,
+                parameter,
+            } = body
+            else {
+                return None;
+            };
+            if !method.eq_ignore_ascii_case(CONSTRUCTOR) {
+                return None;
+            }
+            return Some((class.as_str(), property.as_str(), *parameter));
         });
     }
 
@@ -249,32 +269,7 @@ impl Effects {
     }
 
     fn write(&mut self, expression: &Expression<'_>) {
-        match expression.unparenthesized() {
-            Expression::ArrayAccess(access) => self.write(access.array),
-            Expression::ArrayAppend(append) => self.write(append.array),
-            Expression::Array(array) => self.write_elements(array.elements.iter()),
-            Expression::LegacyArray(array) => self.write_elements(array.elements.iter()),
-            Expression::List(list) => self.write_elements(list.elements.iter()),
-            other => {
-                if let Some(property) = this_property(other) {
-                    self.written.insert(property);
-                }
-            }
-        }
-    }
-
-    fn write_elements<'a, 'arena: 'a>(
-        &mut self,
-        elements: impl Iterator<Item = &'a ArrayElement<'arena>>,
-    ) {
-        for element in elements {
-            match element {
-                ArrayElement::KeyValue(pair) => self.write(pair.value),
-                ArrayElement::Value(value) => self.write(value.value),
-                ArrayElement::Variadic(variadic) => self.write(variadic.value),
-                ArrayElement::Missing(_) => {}
-            }
-        }
+        written_into(expression, &mut self.written);
     }
 
     fn call_on_this(&mut self, object: &Expression<'_>, selector: &ClassLikeMemberSelector<'_>) {
@@ -475,6 +470,35 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effects> for EffectWalker {
     }
 }
 
+fn written_into(expression: &Expression<'_>, written: &mut BTreeSet<String>) {
+    match expression.unparenthesized() {
+        Expression::ArrayAccess(access) => written_into(access.array, written),
+        Expression::ArrayAppend(append) => written_into(append.array, written),
+        Expression::Array(array) => written_elements(array.elements.iter(), written),
+        Expression::LegacyArray(array) => written_elements(array.elements.iter(), written),
+        Expression::List(list) => written_elements(list.elements.iter(), written),
+        other => {
+            if let Some(property) = this_property(other) {
+                written.insert(property);
+            }
+        }
+    }
+}
+
+fn written_elements<'a, 'arena: 'a>(
+    elements: impl Iterator<Item = &'a ArrayElement<'arena>>,
+    written: &mut BTreeSet<String>,
+) {
+    for element in elements {
+        match element {
+            ArrayElement::KeyValue(pair) => written_into(pair.value, written),
+            ArrayElement::Value(value) => written_into(value.value, written),
+            ArrayElement::Variadic(variadic) => written_into(variadic.value, written),
+            ArrayElement::Missing(_) => {}
+        }
+    }
+}
+
 fn effects(body: &mago_syntax::cst::Block<'_>) -> Body {
     let mut effects = Effects::default();
     for statement in &body.statements {
@@ -582,7 +606,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         let key = (class.clone(), text(method.name.value).to_ascii_lowercase());
         collecting.bodies.insert(key, body);
         if let MethodBody::Concrete(block) = &method.body {
-            let constructor = method.name.value.eq_ignore_ascii_case(b"__construct");
+            let constructor = method
+                .name
+                .value
+                .eq_ignore_ascii_case(CONSTRUCTOR.as_bytes());
             let delegates = constructor
                 && block.statements.iter().any(|statement| {
                     let Statement::Expression(statement) = statement else {
@@ -626,6 +653,12 @@ struct Held {
 struct HeldWalker;
 
 impl HeldWalker {
+    fn written(expression: &Expression<'_>, held: &mut Held) {
+        if !held.constructor {
+            written_into(expression, &mut held.holding.written);
+        }
+    }
+
     fn receiver(object: &Expression<'_>, selector: &ClassLikeMemberSelector<'_>, held: &mut Held) {
         let Some(property) = this_property(object) else {
             return;
@@ -670,6 +703,41 @@ impl HeldWalker {
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Held> for HeldWalker {
+    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, held: &mut Held) {
+        Self::written(assignment.lhs, held);
+    }
+
+    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, held: &mut Held) {
+        if matches!(
+            unary.operator,
+            UnaryPrefixOperator::Reference(_)
+                | UnaryPrefixOperator::PreIncrement(_)
+                | UnaryPrefixOperator::PreDecrement(_)
+        ) {
+            Self::written(unary.operand, held);
+        }
+    }
+
+    fn walk_in_unary_postfix(&self, unary: &'ast UnaryPostfix<'arena>, held: &mut Held) {
+        Self::written(unary.operand, held);
+    }
+
+    fn walk_in_unset(&self, unset: &'ast Unset<'arena>, held: &mut Held) {
+        for value in &unset.values {
+            Self::written(value, held);
+        }
+    }
+
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, held: &mut Held) {
+        match &foreach.target {
+            ForeachTarget::Value(target) => Self::written(target.value, held),
+            ForeachTarget::KeyValue(target) => {
+                Self::written(target.key, held);
+                Self::written(target.value, held);
+            }
+        }
+    }
+
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, held: &mut Held) {
         Self::receiver(call.object, &call.method, held);
     }

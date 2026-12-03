@@ -19,7 +19,7 @@ pub(crate) use built::{
     Built, Filled, Forwarded, Injected, Typing, arity, constructs, required_parameters,
 };
 pub(crate) use flow::{keeps, narrow};
-pub(crate) use reads::{Holder, reads};
+pub(crate) use reads::{Holder, Read, reads};
 pub(crate) use supplied::{Spans, Supplied, within};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,10 +95,18 @@ pub(crate) struct Held(BTreeMap<String, Vec<(String, Narrowed)>>);
 
 impl Held {
     pub(crate) fn hold(&mut self, constructed: Constructed) {
-        self.0
+        let held = self
+            .0
             .entry(constructed.class.to_ascii_lowercase())
-            .or_default()
-            .push((constructed.property, constructed.narrowed));
+            .or_default();
+        if let Some((_, narrowed)) = held
+            .iter_mut()
+            .find(|(property, _)| return property == &constructed.property)
+        {
+            narrowed.extend(constructed.narrowed);
+            return;
+        }
+        held.push((constructed.property, constructed.narrowed));
     }
 
     pub(crate) fn seeds(&self, codebase: &CodebaseMetadata, class: &str) -> &[(String, Narrowed)] {

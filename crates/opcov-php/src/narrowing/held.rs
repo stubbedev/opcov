@@ -1,13 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::{FileId, HasFileId};
 
-use super::{Bodies, Constructed, Held, Holder, keeps, narrow, reads};
+use super::bodies::CONSTRUCTOR;
+use super::{Bodies, Constructed, Held, Holder, Read, Slot, keeps, narrow, reads, slot};
 use crate::analysis::with_analysis;
 use crate::index::{Index, Source};
+use crate::types::{Reading, classes_of};
 
-const CONSTRUCTOR: &[u8] = b"__construct";
 const TRAVERSABLE: &str = "Traversable";
 
 fn is(codebase: &CodebaseMetadata, child: &str, parent: &str) -> bool {
@@ -15,9 +16,22 @@ fn is(codebase: &CodebaseMetadata, child: &str, parent: &str) -> bool {
         || codebase.is_instance_of(child.as_bytes(), parent.as_bytes());
 }
 
+fn can_hold(codebase: &CodebaseMetadata, receiver: &str, slot: &Slot) -> bool {
+    return is(codebase, receiver, &slot.class) || is(codebase, &slot.class, receiver);
+}
+
 struct Holders {
     classes: Vec<String>,
     delegating: Vec<String>,
+}
+
+fn traits_of(codebase: &CodebaseMetadata, classes: &[String]) -> Vec<String> {
+    return classes
+        .iter()
+        .filter_map(|holder| return codebase.get_class_like(holder.as_bytes()))
+        .flat_map(|holder| return holder.used_traits.iter())
+        .map(ToString::to_string)
+        .collect();
 }
 
 fn holders(
@@ -40,7 +54,7 @@ fn holders(
     let mut delegating = Vec::new();
     for descendant in &descendants {
         let declaring = codebase
-            .get_declaring_method_class(descendant.as_bytes(), CONSTRUCTOR)?
+            .get_declaring_method_class(descendant.as_bytes(), CONSTRUCTOR.as_bytes())?
             .to_string()
             .to_ascii_lowercase();
         if running.contains(&declaring) {
@@ -53,7 +67,7 @@ fn holders(
             .get_class_like(descendant.as_bytes())?
             .direct_parent_class?;
         let inherited = codebase
-            .get_declaring_method_class(parent.as_bytes(), CONSTRUCTOR)?
+            .get_declaring_method_class(parent.as_bytes(), CONSTRUCTOR.as_bytes())?
             .to_string()
             .to_ascii_lowercase();
         let transparent = bodies.holding(descendant).is_some_and(|holding| {
@@ -67,12 +81,7 @@ fn holders(
     }
     let mut classes = descendants;
     classes.push(class.to_owned());
-    let traits: Vec<String> = classes
-        .iter()
-        .filter_map(|holder| return codebase.get_class_like(holder.as_bytes()))
-        .flat_map(|holder| return holder.used_traits.iter())
-        .map(ToString::to_string)
-        .collect();
+    let traits = traits_of(codebase, &classes);
     classes.extend(traits);
     classes.sort();
     classes.dedup();
@@ -82,18 +91,37 @@ fn holders(
     });
 }
 
+fn lineage(codebase: &CodebaseMetadata, class: &str) -> Vec<String> {
+    let mut classes: Vec<String> = std::iter::once(class.to_owned())
+        .chain(
+            codebase
+                .get_class_like(class.as_bytes())
+                .into_iter()
+                .flat_map(|metadata| return metadata.all_parent_classes.iter())
+                .map(ToString::to_string),
+        )
+        .chain(
+            codebase
+                .get_all_descendants(class.as_bytes())
+                .iter()
+                .map(ToString::to_string),
+        )
+        .collect();
+    let traits = traits_of(codebase, &classes);
+    classes.extend(traits);
+    classes.sort();
+    classes.dedup();
+    return classes;
+}
+
 fn held_by(codebase: &CodebaseMetadata, class: &str, property: &str) -> Vec<String> {
     return codebase
-        .get_property(class.as_bytes(), format!("${property}").as_bytes())
+        .get_declaring_property(class.as_bytes(), format!("${property}").as_bytes())
         .and_then(|declared| return declared.type_declaration_metadata.as_ref())
         .map_or_else(Vec::new, |declared| {
-            return crate::types::classes_of(
-                &declared.type_union,
-                None,
-                crate::types::Reading::Objects,
-            )
-            .known()
-            .to_vec();
+            return classes_of(&declared.type_union, None, Reading::Objects)
+                .known()
+                .to_vec();
         });
 }
 
@@ -120,12 +148,89 @@ fn kept_inside(
                 .flatten()
                 .all(|method| {
                     return constructed.narrowed.keys().all(|slot| {
-                        return receivers.iter().all(|receiver| {
-                            return keeps(codebase, bodies, receiver, method, slot);
-                        });
+                        return !receivers
+                            .iter()
+                            .any(|receiver| return can_hold(codebase, receiver, slot))
+                            || receivers.iter().all(|receiver| {
+                                return keeps(codebase, bodies, receiver, method, slot);
+                            });
                     });
                 });
     });
+}
+
+fn disturbed(
+    codebase: &CodebaseMetadata,
+    bodies: &Bodies,
+    constructed: &Constructed,
+    outside: &[Read],
+) -> bool {
+    let receivers = held_by(codebase, &constructed.class, &constructed.property);
+    return outside.iter().any(|read| {
+        let related = match &read.holder {
+            Holder::Unknown => true,
+            Holder::Objects(classes) => classes.iter().any(|class| {
+                return is(codebase, class, &constructed.class)
+                    || is(codebase, &constructed.class, class);
+            }),
+        };
+        let iterated_plainly = read.iterated
+            && receivers
+                .iter()
+                .all(|receiver| return !is(codebase, receiver, TRAVERSABLE));
+        let harmless = iterated_plainly
+            || read.called.as_ref().is_some_and(|method| {
+                return !receivers.is_empty()
+                    && constructed.narrowed.keys().all(|slot| {
+                        return !receivers
+                            .iter()
+                            .any(|receiver| return can_hold(codebase, receiver, slot))
+                            || receivers.iter().all(|receiver| {
+                                return keeps(codebase, bodies, receiver, method, slot);
+                            });
+                    });
+            });
+        return related && !harmless;
+    });
+}
+
+fn unwritten(codebase: &CodebaseMetadata, bodies: &Bodies, class: &str, property: &str) -> bool {
+    return lineage(codebase, class).iter().all(|holder| {
+        return bodies
+            .holding(holder)
+            .is_none_or(|holding| return !holding.written.contains(property));
+    });
+}
+
+fn assigned_from(
+    codebase: &CodebaseMetadata,
+    class: &str,
+    property: &str,
+    position: usize,
+) -> Option<Vec<String>> {
+    let parameter = codebase
+        .get_method(class.as_bytes(), CONSTRUCTOR.as_bytes())?
+        .parameters
+        .get(position)?;
+    let typed = parameter.get_type_metadata()?;
+    let hinted = classes_of(&typed.type_union, None, Reading::Objects)
+        .known()
+        .to_vec();
+    let receivers = held_by(codebase, class, property);
+    let subtyped = hinted.iter().all(|given| {
+        return receivers
+            .iter()
+            .any(|receiver| return is(codebase, given, receiver));
+    });
+    let narrower = !hinted.iter().all(|given| {
+        return receivers
+            .iter()
+            .any(|receiver| return is(codebase, receiver, given));
+    });
+    if hinted.is_empty() || !subtyped || !narrower {
+        return None;
+    }
+    return Some(hinted);
 }
 
 impl Index {
@@ -141,68 +246,72 @@ impl Index {
             .collect();
     }
 
-    fn read_outside(&self, constructed: &Constructed) -> bool {
-        let needle = format!("->{}", constructed.property);
-        let reading: Vec<&Source> = self
-            .sources
-            .iter()
-            .filter(|source| {
-                return source
-                    .file
-                    .contents
-                    .windows(needle.len())
-                    .any(|window| return window == needle.as_bytes());
-            })
-            .collect();
+    fn outside(&self, properties: &BTreeSet<String>) -> BTreeMap<String, Vec<Read>> {
         let context = self.context();
-        return reading.iter().any(|source| {
-            return with_analysis(&context, &source.file, |program, _, analysed| {
-                let Ok(artifacts) = analysed else {
-                    return true;
-                };
-                let bodies = self.hooks.objects().bodies();
-                let receivers = held_by(&self.metadata, &constructed.class, &constructed.property);
-                return reads(program, artifacts, &constructed.property)
-                    .iter()
-                    .any(|read| {
-                        let related = match &read.holder {
-                            Holder::Unknown => true,
-                            Holder::Objects(classes) => classes.iter().any(|class| {
-                                return is(&self.metadata, class, &constructed.class)
-                                    || is(&self.metadata, &constructed.class, class);
-                            }),
-                        };
-                        let iterated_plainly = read.iterated
-                            && receivers.iter().all(|receiver| {
-                                return !is(&self.metadata, receiver, TRAVERSABLE);
-                            });
-                        let harmless = iterated_plainly
-                            || read.called.as_ref().is_some_and(|method| {
-                                return !receivers.is_empty()
-                                    && constructed.narrowed.keys().all(|slot| {
-                                        return receivers.iter().all(|receiver| {
-                                            return keeps(
-                                                &self.metadata,
-                                                bodies,
-                                                receiver,
-                                                method,
-                                                slot,
-                                            );
-                                        });
-                                    });
-                            });
-                        return related && !harmless;
-                    });
+        let needles: Vec<(&str, String)> = properties
+            .iter()
+            .map(|property| return (property.as_str(), format!("->{property}")))
+            .collect();
+        let mut found: BTreeMap<String, Vec<Read>> = BTreeMap::new();
+        for source in &self.sources {
+            let mentioned: Vec<&(&str, String)> = needles
+                .iter()
+                .filter(|(_, needle)| {
+                    let needle = needle.as_bytes();
+                    return source
+                        .file
+                        .contents
+                        .windows(needle.len())
+                        .any(|window| return window == needle);
+                })
+                .collect();
+            if mentioned.is_empty() {
+                continue;
+            }
+            with_analysis(&context, &source.file, |program, _, analysed| {
+                for (property, _) in mentioned {
+                    let reads = analysed.as_ref().map_or_else(
+                        |_| {
+                            return vec![Read {
+                                holder: Holder::Unknown,
+                                called: None,
+                                iterated: false,
+                            }];
+                        },
+                        |artifacts| return reads(program, artifacts, property),
+                    );
+                    found
+                        .entry((*property).to_owned())
+                        .or_default()
+                        .extend(reads);
+                }
             });
-        });
+        }
+        return found;
     }
 
-    fn holding(&self) -> Held {
-        let mut held = Held::default();
+    fn anchored(&self, bodies: &Bodies) -> Vec<Constructed> {
+        return bodies
+            .assigned()
+            .filter(|(class, property, _)| {
+                return unwritten(&self.metadata, bodies, class, property);
+            })
+            .filter_map(|(class, property, position)| {
+                let classes = assigned_from(&self.metadata, class, property, position)?;
+                let root = slot(&self.metadata, class, property)?;
+                return Some(Constructed {
+                    class: class.to_owned(),
+                    property: property.to_owned(),
+                    narrowed: BTreeMap::from([(root, classes)]),
+                });
+            })
+            .collect();
+    }
+
+    fn constructed(&self, bodies: &Bodies) -> Vec<Constructed> {
         if self.fresh.is_empty() {
-            return held;
+            return Vec::new();
         }
-        let bodies = self.hooks.objects().bodies();
         let files: BTreeSet<FileId> = self
             .fresh
             .iter()
@@ -233,11 +342,26 @@ impl Index {
                 });
             })
             .collect();
-        for constructed in constructed {
-            let key = (
-                constructed.class.to_ascii_lowercase(),
-                constructed.property.clone(),
-            );
+        return constructed
+            .into_iter()
+            .filter(|constructed| {
+                return self.fresh.contains(&(
+                    constructed.class.to_ascii_lowercase(),
+                    constructed.property.clone(),
+                ));
+            })
+            .collect();
+    }
+
+    fn holding(&self) -> Held {
+        let bodies = self.hooks.objects().bodies();
+        let mut held = Held::default();
+        let mut kept: Vec<(Constructed, Holders)> = Vec::new();
+        for constructed in self
+            .anchored(bodies)
+            .into_iter()
+            .chain(self.constructed(bodies))
+        {
             let Some(holders) = holders(
                 &self.metadata,
                 bodies,
@@ -246,18 +370,29 @@ impl Index {
             ) else {
                 continue;
             };
-            if self.fresh.contains(&key)
-                && kept_inside(&self.metadata, bodies, &constructed, &holders.classes)
-                && !self.read_outside(&constructed)
-            {
-                for delegating in holders.delegating {
-                    held.hold(Constructed {
-                        class: delegating,
-                        ..constructed.clone()
-                    });
-                }
-                held.hold(constructed);
+            if kept_inside(&self.metadata, bodies, &constructed, &holders.classes) {
+                kept.push((constructed, holders));
             }
+        }
+        let properties: BTreeSet<String> = kept
+            .iter()
+            .map(|(constructed, _)| return constructed.property.clone())
+            .collect();
+        let outside = self.outside(&properties);
+        for (constructed, holders) in kept {
+            let reads = outside
+                .get(&constructed.property)
+                .map_or(&[][..], Vec::as_slice);
+            if disturbed(&self.metadata, bodies, &constructed, reads) {
+                continue;
+            }
+            for delegating in holders.delegating {
+                held.hold(Constructed {
+                    class: delegating,
+                    ..constructed.clone()
+                });
+            }
+            held.hold(constructed);
         }
         return held;
     }

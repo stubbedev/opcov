@@ -14,6 +14,8 @@ mod unknown_receivers {
     const ACCOUNT_RELATION: &str = "method App\\Models\\Owner::account";
     const FOLDER_TO_ARRAY: &str = "method App\\Models\\SavedDownloadSourceFolder::toArray";
     const GUIDE_TO_ARRAY: &str = "method App\\Resources\\GuideResource::toArray";
+    const ENTRA_LOGIN: &str = "method App\\Logins\\EntraIDLoginService::handleLogin";
+    const GOOGLE_LOGIN: &str = "method App\\Logins\\GoogleLoginService::handleLogin";
 
     const UNRELATED: [&str; 4] = [LEDGER_UPDATE, CONTROLLER_UPDATE, DTO_ACCOUNT, JOB_FILE];
 
@@ -246,6 +248,61 @@ mod unknown_receivers {
             typed,
             Vec::<String>::new(),
             "no use is matched by type or by name"
+        );
+    }
+
+    #[test]
+    fn a_constructor_stored_login_service_narrows_the_subclass_that_stores_it() {
+        assert_eq!(
+            uses(&[GOOGLE_LOGIN], &["app/Logins/EntraIDController.php"]),
+            Vec::<String>::new(),
+            "a protected base property typed as the abstract service and assigned from a parameter \
+             in each final subclass's constructor, written nowhere else, is that parameter's class in \
+             the subclass, so the EntraID controller's call cannot reach the Google service"
+        );
+        assert_eq!(
+            uses(&[ENTRA_LOGIN], &["app/Logins/GoogleController.php"]),
+            Vec::<String>::new(),
+            "and the Google controller's call cannot reach the EntraID service"
+        );
+    }
+
+    #[test]
+    fn a_base_property_each_subclass_constructor_fills_makes_no_sibling_a_consumer() {
+        let consumers = |target: &str| -> Vec<(String, Option<String>)> {
+            let answer = index().answer(&Query {
+                changes: Vec::new(),
+                request: request(&[target], &["app/Logins"]),
+                depth: 2,
+            });
+            return answer
+                .tree
+                .consumers
+                .iter()
+                .map(|consumer| {
+                    return (
+                        format!("{}-{}", consumer.path, consumer.first),
+                        consumer.member.clone(),
+                    );
+                })
+                .collect();
+        };
+        assert_eq!(
+            consumers(ENTRA_LOGIN),
+            [(
+                "app/Logins/EntraIDController.php-12".to_owned(),
+                Some("method App\\Logins\\EntraIDController::validateProviderLogin".to_owned()),
+            ),],
+            "the change is consumed by the controller that stores the EntraID service in the base \
+             property, and no longer by the Google controller whose constructor stores its own"
+        );
+        assert_eq!(
+            consumers(GOOGLE_LOGIN),
+            [(
+                "app/Logins/GoogleController.php-12".to_owned(),
+                Some("method App\\Logins\\GoogleController::validateProviderLogin".to_owned()),
+            ),],
+            "and the other way round"
         );
     }
 }
