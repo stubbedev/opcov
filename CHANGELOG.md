@@ -11,6 +11,29 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-03
+
+### Fixed
+
+- A `JsonResource` returned through `toResource()` or `toResourceCollection()`
+  reaches the resource's render hooks, like `UserResource::make()` does (#131).
+- A resource that is built inside a closure or arrow function but not returned
+  by it no longer counts as responded, so it reaches no render hooks; the
+  value a closure returns and the outermost call an arrow function returns
+  still do (#132).
+- `toResourceCollection()` whose resource is guessed reaches the resource's
+  constructor as well as its item hooks, like `UserResource::collection()`
+  does (#133).
+- A base property that every subclass constructor assigns from a
+  concrete-typed parameter now narrows to that class inside the subclass, so a
+  changed implementation no longer reports every sibling's callers as its
+  consumers (#134).
+- A method inherited from a base class that calls an overridable method on
+  `$this` no longer fans out to every subclass's override: a caller in a final
+  subclass whose own override answers is not a consumer of a sibling's
+  override (#135).
+- `pin-project-lite` is off the yanked 0.2.18.
+
 ## [0.6.5] - 2026-12-02
 
 ### Fixed
@@ -506,7 +529,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.5...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.6...main
+[0.6.6]: https://github.com/stubbedev/opcov/compare/v0.6.5...v0.6.6
 [0.6.5]: https://github.com/stubbedev/opcov/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/stubbedev/opcov/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/stubbedev/opcov/compare/v0.6.2...v0.6.3
