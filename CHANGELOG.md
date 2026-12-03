@@ -11,6 +11,8 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-03
+
 ### Fixed
 
 - `opcov gate` no longer holds a loop to a zero-iteration run when an earlier
@@ -539,7 +541,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.6...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.7...main
+[0.6.7]: https://github.com/stubbedev/opcov/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/stubbedev/opcov/compare/v0.6.5...v0.6.6
 [0.6.5]: https://github.com/stubbedev/opcov/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/stubbedev/opcov/compare/v0.6.3...v0.6.4
