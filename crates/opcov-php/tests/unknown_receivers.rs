@@ -19,6 +19,11 @@ mod unknown_receivers {
 
     const UNRELATED: [&str; 4] = [LEDGER_UPDATE, CONTROLLER_UPDATE, DTO_ACCOUNT, JOB_FILE];
 
+    const TASK_META: &str = "method App\\Uses\\TaskMeta::__construct";
+    const BARE_META: &str = "method App\\Uses\\BareMeta::__construct";
+    const DEEP_META: &str = "method App\\Uses\\DeepMeta::__construct";
+    const RECEIPT_META: &str = "method App\\Receipts\\TaskMeta::__construct";
+
     fn index() -> &'static Index {
         static INDEX: OnceLock<Index> = OnceLock::new();
         return INDEX.get_or_init(|| {
@@ -132,6 +137,50 @@ mod unknown_receivers {
             uses(&every_target(), &["app/Uses/Rows.php"]),
             Vec::<String>::new(),
             "first(), get() items and chunk rows of a query builder are stdClass, and an object{{...}} shape declares no class, so their property reads use no declared property"
+        );
+    }
+
+    #[test]
+    fn a_class_name_built_from_the_namespace_constructs_only_classes_in_that_namespace() {
+        assert_eq!(
+            uses(&[TASK_META, RECEIPT_META], &["app/Uses/Dynamic.php"]),
+            [
+                format!("app/Uses/Dynamic.php:18 {RECEIPT_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:18 {TASK_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:23 {RECEIPT_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:23 {TASK_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:28 {RECEIPT_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:28 {TASK_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:33 {RECEIPT_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:33 {TASK_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:39 {TASK_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:51 {TASK_META} Unresolved(Receiver)"),
+            ],
+            "a class name an sprintf of __NAMESPACE__ or a concatenation of __NAMESPACE__ builds starts with \
+             App\\Uses\\, so App\\Receipts\\TaskMeta is no use of the new at line 39 or 51 while the App\\Uses \
+             constructor is: a class name that is a plain parameter derives no prefix, so there both stay possible"
+        );
+    }
+
+    #[test]
+    fn a_namespace_prefix_leaves_the_constructor_arity_admission_as_it_was() {
+        assert_eq!(
+            uses(&[BARE_META, DEEP_META], &["app/Uses/Dynamic.php"]),
+            [
+                format!("app/Uses/Dynamic.php:18 {BARE_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:18 {DEEP_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:23 {BARE_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:23 {DEEP_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:28 {BARE_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:28 {DEEP_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:33 {BARE_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:33 {DEEP_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:39 {BARE_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:45 {BARE_META} Unresolved(Receiver)"),
+                format!("app/Uses/Dynamic.php:51 {BARE_META} Unresolved(Receiver)"),
+            ],
+            "a namespaced class name still cannot fill two required parameters with no argument or with one, \
+             so App\\Uses\\DeepMeta is no use at line 39, 45 or 51 while the constructor that takes none is"
         );
     }
 

@@ -539,6 +539,7 @@ pub(crate) enum Reference {
         classes: Classes,
         dispatch: Dispatch,
         supply: Option<Supply>,
+        prefix: Option<String>,
     },
     ClassConstant {
         member: String,
@@ -1099,7 +1100,7 @@ impl Resolver<'_> {
                 || return self.classes(reference),
                 |class| return Classes::Known(vec![class.to_owned()]),
             ),
-            ClassReference::Named(_) | ClassReference::Expression(_) => self.classes(reference),
+            ClassReference::Named(_) | ClassReference::Expression { .. } => self.classes(reference),
         };
     }
 
@@ -1134,7 +1135,7 @@ impl Resolver<'_> {
                 })
             }
             ClassReference::UsersParent => self.users_parent(),
-            ClassReference::Expression(span) => {
+            ClassReference::Expression { span, .. } => {
                 self.type_of(span).map_or(Classes::unknown(), |union| {
                     return classes_of(union, self.this, Reading::ClassNames);
                 })
@@ -2357,6 +2358,7 @@ impl Resolver<'_> {
                     classes,
                     dispatch: class.dispatch(),
                     supply: supplied.map(|supplied| return self.supply(supplied)),
+                    prefix: class.prefix().map(str::to_owned),
                 });
                 found
             }

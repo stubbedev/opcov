@@ -32,4 +32,27 @@ final class Dynamic
     {
         return new $class(...$arguments);
     }
+
+    public function named(string $meta): object
+    {
+        $class = self::metaClass($meta);
+        return new $class($this);
+    }
+
+    public function bare(string $meta): object
+    {
+        $class = self::metaClass($meta);
+        return new $class();
+    }
+
+    public function joined(string $meta): object
+    {
+        $class = __NAMESPACE__ . '\\' . $meta . 'Meta';
+        return new $class($this);
+    }
+
+    private static function metaClass(string $meta): string
+    {
+        return sprintf('%s\%s', __NAMESPACE__, ucfirst($meta) . 'Meta');
+    }
 }

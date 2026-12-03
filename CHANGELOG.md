@@ -16,6 +16,10 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov gate` no longer holds a loop to a zero-iteration run when an earlier
   guard on a copy that keeps the count proves the iterated value non-empty,
   as `empty($ids)` with `$ids = array_map(…, $rows)` does (#136).
+- `consumers` pins a `new $class(…)` whose class name is built from a
+  namespace (`sprintf('%s\%s', __NAMESPACE__, …)` or a concatenation of it)
+  to classes in that namespace, so a constructor elsewhere is no use of it
+  (#138).
 
 ## [0.6.6] - 2026-12-03
 

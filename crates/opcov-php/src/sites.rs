@@ -20,8 +20,10 @@ use mago_syntax::cst::{
     UnaryPrefix, UnaryPrefixOperator, Unset, Variable,
 };
 use mago_syntax::cst::{
-    ArrayAccess, ArrayAppend, Clone as Cloning, DeclareItem, Extends, Foreach, ForeachTarget,
-    FunctionLikeParameter, NamedArgument, PositionalArgument, VariadicArrayElement, YieldFrom,
+    ArrayAccess, ArrayAppend, Clone as Cloning, ClosureUseClauseVariable, DeclareItem, Extends,
+    Foreach, ForeachKeyValueTarget, ForeachTarget, ForeachValueTarget, FunctionLikeParameter,
+    Global, MagicConstant, NamedArgument, Namespace, PositionalArgument, Static, TryCatchClause,
+    VariadicArrayElement, YieldFrom,
 };
 use mago_syntax::walker::Walker;
 use mago_word::Word;
@@ -46,14 +48,21 @@ pub(crate) enum ClassReference {
     Late,
     Parent(Option<String>),
     UsersParent,
-    Expression(Span),
+    Expression { span: Span, prefix: Option<String> },
 }
 
 impl ClassReference {
     pub(crate) const fn dispatch(&self) -> Dispatch {
         return match self {
             Self::Named(_) | Self::Own | Self::Parent(_) | Self::UsersParent => Dispatch::Exact,
-            Self::Late | Self::Expression(_) => Dispatch::Late,
+            Self::Late | Self::Expression { .. } => Dispatch::Late,
+        };
+    }
+
+    pub(crate) fn prefix(&self) -> Option<&str> {
+        return match self {
+            Self::Expression { prefix, .. } => prefix.as_deref(),
+            Self::Named(_) | Self::Own | Self::Late | Self::Parent(_) | Self::UsersParent => None,
         };
     }
 
@@ -437,6 +446,7 @@ pub(crate) struct Sites {
     strict: bool,
     vias: BTreeMap<(u32, u32), Name>,
     contained: BTreeSet<Word>,
+    prefixes: BTreeMap<u32, String>,
     pub(crate) found: Vec<Located>,
 }
 
@@ -514,6 +524,10 @@ const ROUTE_VIEW: &str = "view";
 
 fn text(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).into_owned();
+}
+
+fn variable_name(name: &[u8]) -> String {
+    return text(name).trim_start_matches('$').to_owned();
 }
 
 pub(crate) fn name(selector: &ClassLikeMemberSelector<'_>) -> Option<Name> {
@@ -768,7 +782,10 @@ impl Collector<'_, '_> {
             Expression::Self_(_) => ClassReference::Own,
             Expression::Static(_) => ClassReference::Late,
             Expression::Parent(_) => Self::parent_reference(sites),
-            other => ClassReference::Expression(other.span()),
+            other => ClassReference::Expression {
+                span: other.span(),
+                prefix: sites.prefixes.get(&other.span().start.offset).cloned(),
+            },
         };
     }
 
@@ -1553,6 +1570,7 @@ impl Collector<'_, '_> {
 impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     fn walk_in_program(&self, program: &'ast Program<'arena>, sites: &mut Sites) {
         sites.contained = contained::contained(self.file, program);
+        sites.prefixes = class_prefixes(self.names, program);
     }
 
     fn walk_in_class(&self, class: &'ast Class<'arena>, sites: &mut Sites) {
@@ -1734,7 +1752,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     ) {
         let position = Position::Assigned {
             owner: Holder::Class(ClassReference::Own),
-            member: text(item.variable.name).trim_start_matches('$').to_owned(),
+            member: variable_name(item.variable.name),
         };
         self.place(item.value, position, sites);
     }
@@ -1756,7 +1774,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             Expression::Access(Access::StaticProperty(access)) => match &access.property {
                 Variable::Direct(direct) => Some((
                     Holder::Class(self.class_reference(access.class, sites)),
-                    Name::Literal(text(direct.name).trim_start_matches('$').to_owned()),
+                    Name::Literal(variable_name(direct.name)),
                 )),
                 Variable::Indirect(_) | Variable::Nested(_) => None,
             },
@@ -1874,9 +1892,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         };
         let position = Position::Defaulted {
             enclosing: body.enclosing.clone(),
-            parameter: text(parameter.variable.name)
-                .trim_start_matches('$')
-                .to_owned(),
+            parameter: variable_name(parameter.variable.name),
         };
         self.place(default.value, position, sites);
     }
@@ -2112,9 +2128,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         sites: &mut Sites,
     ) {
         let member = match &access.property {
-            Variable::Direct(direct) => {
-                Name::Literal(text(direct.name).trim_start_matches('$').to_owned())
-            }
+            Variable::Direct(direct) => Name::Literal(variable_name(direct.name)),
             Variable::Indirect(indirect) => Name::Dynamic(indirect.span()),
             Variable::Nested(nested) => Name::Dynamic(nested.span()),
         };
@@ -2124,6 +2138,655 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         };
         Self::push(sites, site, access.span());
     }
+}
+
+const SPRINTF: &[u8] = b"sprintf";
+
+#[derive(Clone, Default)]
+struct Where {
+    namespace: String,
+    class: Option<String>,
+    body: Option<u32>,
+    offset: u32,
+}
+
+#[derive(Clone)]
+struct Spelled<'arena> {
+    expression: &'arena Expression<'arena>,
+    at: Where,
+}
+
+#[derive(Clone)]
+enum Issuer {
+    Method { class: String, member: String },
+    Function(String),
+}
+
+#[derive(Default)]
+struct Writes<'arena> {
+    values: BTreeMap<String, Vec<(u32, Option<&'arena Expression<'arena>>)>>,
+    bound: BTreeSet<String>,
+}
+
+#[derive(Default)]
+struct Prefixes<'arena> {
+    methods: BTreeMap<(String, String), Vec<Spelled<'arena>>>,
+    functions: BTreeMap<String, Vec<Spelled<'arena>>>,
+    bodies: BTreeMap<u32, Writes<'arena>>,
+    spells: Vec<Spelled<'arena>>,
+    namespaces: Vec<String>,
+    classes: Vec<Option<String>>,
+    opened: Vec<u32>,
+    owners: Vec<Option<Issuer>>,
+}
+
+impl<'arena> Prefixes<'arena> {
+    fn at(&self, offset: u32) -> Where {
+        return Where {
+            namespace: self.namespaces.last().cloned().unwrap_or_default(),
+            class: self.classes.last().cloned().flatten(),
+            body: self.opened.last().copied(),
+            offset,
+        };
+    }
+
+    fn open(&mut self, span: Span, issuer: Option<Issuer>) {
+        self.opened.push(span.start.offset);
+        self.owners.push(issuer);
+    }
+
+    fn close(&mut self) {
+        self.opened.pop();
+        self.owners.pop();
+    }
+
+    fn writing(&mut self) -> Option<&mut Writes<'arena>> {
+        let body = *self.opened.last()?;
+        return Some(self.bodies.entry(body).or_default());
+    }
+
+    fn bind(&mut self, name: &str) {
+        if let Some(writes) = self.writing() {
+            writes.bound.insert(name.to_owned());
+        }
+    }
+
+    fn bind_all(&mut self, expression: &Expression<'_>) {
+        let mut names = Vec::new();
+        bound_names(expression, &mut names);
+        for name in names {
+            self.bind(&name);
+        }
+    }
+
+    fn write(&mut self, name: &str, value: Option<&'arena Expression<'arena>>, offset: u32) {
+        if let Some(writes) = self.writing() {
+            writes
+                .values
+                .entry(name.to_owned())
+                .or_default()
+                .push((offset, value));
+        }
+    }
+
+    fn spell(&mut self, expression: &'arena Expression<'arena>) {
+        let at = self.at(expression.span().start.offset);
+        let spelled = Spelled { expression, at };
+        match self.owners.last().cloned().flatten() {
+            Some(Issuer::Method { class, member }) => {
+                self.methods
+                    .entry((class, member))
+                    .or_default()
+                    .push(spelled);
+            }
+            Some(Issuer::Function(name)) => {
+                self.functions.entry(name).or_default().push(spelled);
+            }
+            None => {}
+        }
+    }
+
+    fn settled(self) -> (Index<'arena>, Vec<Spelled<'arena>>) {
+        let Self {
+            methods,
+            functions,
+            bodies,
+            spells,
+            ..
+        } = self;
+        return (
+            Index {
+                methods,
+                functions,
+                bodies,
+            },
+            spells,
+        );
+    }
+}
+
+struct Index<'arena> {
+    methods: BTreeMap<(String, String), Vec<Spelled<'arena>>>,
+    functions: BTreeMap<String, Vec<Spelled<'arena>>>,
+    bodies: BTreeMap<u32, Writes<'arena>>,
+}
+
+struct Prefixer<'n, 'i, 'arena> {
+    names: &'n ResolvedNames<'arena>,
+    index: &'i Index<'arena>,
+    seen: BTreeSet<(u32, u32)>,
+}
+
+#[derive(Clone)]
+enum Spelt {
+    Whole(String),
+    Head(String),
+}
+
+impl Spelt {
+    fn text(&self) -> &str {
+        return match self {
+            Self::Whole(text) | Self::Head(text) => text,
+        };
+    }
+
+    fn into_text(self) -> String {
+        return match self {
+            Self::Whole(text) | Self::Head(text) => text,
+        };
+    }
+
+    fn whole(text: String) -> Option<Self> {
+        return (!text.is_empty()).then_some(Self::Whole(text));
+    }
+
+    fn head(text: String) -> Option<Self> {
+        return (!text.is_empty()).then_some(Self::Head(text));
+    }
+}
+
+fn direct(expression: &Expression<'_>) -> Option<String> {
+    let Expression::Variable(Variable::Direct(variable)) = expression.unparenthesized() else {
+        return None;
+    };
+    return Some(variable_name(variable.name));
+}
+
+fn bound_names(expression: &Expression<'_>, names: &mut Vec<String>) {
+    match expression.unparenthesized() {
+        Expression::Variable(Variable::Direct(variable)) => {
+            names.push(variable_name(variable.name));
+        }
+        Expression::Array(array) => bound_elements(array.elements.iter(), names),
+        Expression::LegacyArray(array) => bound_elements(array.elements.iter(), names),
+        Expression::List(list) => bound_elements(list.elements.iter(), names),
+        _ => {}
+    }
+}
+
+fn bound_elements<'e, 'arena: 'e>(
+    elements: impl Iterator<Item = &'e mago_syntax::cst::ArrayElement<'arena>>,
+    names: &mut Vec<String>,
+) {
+    for element in elements {
+        match element {
+            mago_syntax::cst::ArrayElement::KeyValue(pair) => bound_names(pair.value, names),
+            mago_syntax::cst::ArrayElement::Value(value) => bound_names(value.value, names),
+            mago_syntax::cst::ArrayElement::Variadic(_)
+            | mago_syntax::cst::ArrayElement::Missing(_) => {}
+        }
+    }
+}
+
+fn common(left: &str, right: &str) -> String {
+    return left
+        .chars()
+        .zip(right.chars())
+        .take_while(|(left, right)| return left == right)
+        .map(|(left, _)| return left)
+        .collect();
+}
+
+impl<'arena> Prefixer<'_, '_, 'arena> {
+    fn of(&mut self, expression: &'arena Expression<'arena>, at: &Where) -> Option<Spelt> {
+        let bounds = bounds(expression.span());
+        if !self.seen.insert(bounds) {
+            return None;
+        }
+        let found = self.spelled(expression.unparenthesized(), at);
+        self.seen.remove(&bounds);
+        return found;
+    }
+
+    fn spelled(&mut self, expression: &'arena Expression<'arena>, at: &Where) -> Option<Spelt> {
+        return match expression {
+            Expression::Literal(Literal::String(_)) => {
+                return string_literal(expression).and_then(Spelt::whole);
+            }
+            Expression::MagicConstant(MagicConstant::Namespace(_)) => {
+                return Spelt::whole(at.namespace.clone());
+            }
+            Expression::Binary(Binary {
+                lhs,
+                operator: BinaryOperator::StringConcat(_),
+                rhs,
+            }) => {
+                let left = self.of(lhs, at)?;
+                let Spelt::Whole(mut text) = left else {
+                    return Some(left);
+                };
+                let Some(right) = self.of(rhs, at) else {
+                    return Spelt::head(text);
+                };
+                text.push_str(right.text());
+                return Some(match right {
+                    Spelt::Whole(_) => Spelt::Whole(text),
+                    Spelt::Head(_) => Spelt::Head(text),
+                });
+            }
+            Expression::Variable(Variable::Direct(variable)) => {
+                return self.assigned(&variable_name(variable.name), at);
+            }
+            Expression::Call(mago_syntax::cst::Call::Function(call)) => {
+                return self.function(call, at);
+            }
+            Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) => {
+                return self.static_method(call, at);
+            }
+            _ => None,
+        };
+    }
+
+    fn assigned(&mut self, name: &str, at: &Where) -> Option<Spelt> {
+        let index = self.index;
+        let writes = index.bodies.get(&at.body?)?;
+        if writes.bound.contains(name) {
+            return None;
+        }
+        let [(offset, value)] = writes.values.get(name)?.as_slice() else {
+            return None;
+        };
+        if *offset >= at.offset {
+            return None;
+        }
+        return self.of(
+            (*value)?,
+            &Where {
+                offset: *offset,
+                ..at.clone()
+            },
+        );
+    }
+
+    fn every(&mut self, returns: &[Spelled<'arena>]) -> Option<Spelt> {
+        let mut texts = Vec::new();
+        let mut whole = true;
+        for spelled in returns {
+            let next = self.of(spelled.expression, &spelled.at)?;
+            whole &= matches!(next, Spelt::Whole(_));
+            texts.push(next.into_text());
+        }
+        let mut shared: Option<String> = None;
+        for text in &texts {
+            shared = Some(shared.map_or_else(
+                || return text.clone(),
+                |current| return common(&current, text),
+            ));
+        }
+        let shared = shared?;
+        return if whole && texts.iter().all(|text| return *text == shared) {
+            Spelt::whole(shared)
+        } else {
+            Spelt::head(shared)
+        };
+    }
+
+    fn function(&mut self, call: &'arena FunctionCall<'arena>, at: &Where) -> Option<Spelt> {
+        let Expression::Identifier(identifier) = call.function.unparenthesized() else {
+            return None;
+        };
+        if identifier.last_segment().eq_ignore_ascii_case(SPRINTF) {
+            return self.formatted(&call.argument_list, at);
+        }
+        let name = text(self.names.get(identifier)).to_ascii_lowercase();
+        let index = self.index;
+        return self.every(index.functions.get(&name)?);
+    }
+
+    fn formatted(&mut self, arguments: &'arena ArgumentList<'arena>, at: &Where) -> Option<Spelt> {
+        let positional = arguments
+            .arguments
+            .iter()
+            .all(|argument| return matches!(argument, Argument::Positional(_)));
+        if !positional {
+            return None;
+        }
+        let format =
+            string_literal(argument_value(arguments.arguments.first()?).unparenthesized())?;
+        let mut values = arguments.arguments.iter().skip(1);
+        let mut prefix = String::new();
+        let mut whole = true;
+        let mut characters = format.chars();
+        while let Some(character) = characters.next() {
+            if character != '%' {
+                prefix.push(character);
+                continue;
+            }
+            match characters.next() {
+                Some('%') => prefix.push('%'),
+                Some('s') => {
+                    let Some(value) = values.next().and_then(|argument| {
+                        return self.of(argument_value(argument), at);
+                    }) else {
+                        whole = false;
+                        break;
+                    };
+                    match value {
+                        Spelt::Whole(text) => prefix.push_str(&text),
+                        Spelt::Head(text) => {
+                            prefix.push_str(&text);
+                            whole = false;
+                            break;
+                        }
+                    }
+                }
+                Some(_) | None => {
+                    whole = false;
+                    break;
+                }
+            }
+        }
+        return if whole {
+            Spelt::whole(prefix)
+        } else {
+            Spelt::head(prefix)
+        };
+    }
+
+    fn static_method(
+        &mut self,
+        call: &'arena StaticMethodCall<'arena>,
+        at: &Where,
+    ) -> Option<Spelt> {
+        let ClassLikeMemberSelector::Identifier(member) = &call.method else {
+            return None;
+        };
+        let class = match call.class.unparenthesized() {
+            Expression::Self_(_) | Expression::Static(_) => at.class.clone()?,
+            Expression::Identifier(identifier) => text(self.names.get(identifier)),
+            _ => return None,
+        };
+        let key = (
+            class.to_ascii_lowercase(),
+            text(member.value).to_ascii_lowercase(),
+        );
+        let index = self.index;
+        return self.every(index.methods.get(&key)?);
+    }
+}
+
+fn prefix<'arena>(
+    expression: &'arena Expression<'arena>,
+    at: &Where,
+    names: &ResolvedNames<'arena>,
+    index: &Index<'arena>,
+) -> Option<String> {
+    return Prefixer {
+        names,
+        index,
+        seen: BTreeSet::new(),
+    }
+    .of(expression, at)
+    .map(|spelt| return spelt.into_text());
+}
+
+struct PrefixCollector<'n, 'arena> {
+    names: &'n ResolvedNames<'arena>,
+}
+
+impl PrefixCollector<'_, '_> {
+    fn resolved(&self, name: &LocalIdentifier<'_>) -> String {
+        return text(self.names.resolve(name).unwrap_or(name.value));
+    }
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, Prefixes<'arena>> for PrefixCollector<'_, 'arena> {
+    fn walk_in_namespace(
+        &self,
+        namespace: &'ast Namespace<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.namespaces.push(
+            namespace
+                .name
+                .map_or_else(String::new, |name| return text(name.value())),
+        );
+    }
+
+    fn walk_out_namespace(&self, _: &'ast Namespace<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.namespaces.pop();
+    }
+
+    fn walk_in_class(&self, class: &'ast Class<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.classes.push(Some(self.resolved(&class.name)));
+    }
+
+    fn walk_out_class(&self, _: &'ast Class<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.classes.pop();
+    }
+
+    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes
+            .classes
+            .push(Some(self.resolved(&enumeration.name)));
+    }
+
+    fn walk_out_enum(&self, _: &'ast Enum<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.classes.pop();
+    }
+
+    fn walk_in_trait(&self, used: &'ast Trait<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.classes.push(Some(self.resolved(&used.name)));
+    }
+
+    fn walk_out_trait(&self, _: &'ast Trait<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.classes.pop();
+    }
+
+    fn walk_in_anonymous_class(
+        &self,
+        _: &'ast AnonymousClass<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.classes.push(None);
+    }
+
+    fn walk_out_anonymous_class(
+        &self,
+        _: &'ast AnonymousClass<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.classes.pop();
+    }
+
+    fn walk_in_method(&self, method: &'ast Method<'arena>, prefixes: &mut Prefixes<'arena>) {
+        let issuer = prefixes.classes.last().cloned().flatten().map(|class| {
+            return Issuer::Method {
+                class: class.to_ascii_lowercase(),
+                member: text(method.name.value).to_ascii_lowercase(),
+            };
+        });
+        prefixes.open(method.span(), issuer);
+    }
+
+    fn walk_out_method(&self, _: &'ast Method<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.close();
+    }
+
+    fn walk_in_function(&self, function: &'ast Function<'arena>, prefixes: &mut Prefixes<'arena>) {
+        let name = self.resolved(&function.name).to_ascii_lowercase();
+        prefixes.open(function.span(), Some(Issuer::Function(name)));
+    }
+
+    fn walk_out_function(&self, _: &'ast Function<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.close();
+    }
+
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.open(closure.span(), None);
+    }
+
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, prefixes: &mut Prefixes<'arena>) {
+        prefixes.close();
+    }
+
+    fn walk_in_arrow_function(
+        &self,
+        arrow: &'ast ArrowFunction<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.open(arrow.span(), None);
+    }
+
+    fn walk_out_arrow_function(
+        &self,
+        _: &'ast ArrowFunction<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.close();
+    }
+
+    fn walk_in_return(&self, statement: &'ast Return<'arena>, prefixes: &mut Prefixes<'arena>) {
+        if let Some(value) = statement.value {
+            prefixes.spell(value);
+        }
+    }
+
+    fn walk_in_function_like_parameter(
+        &self,
+        parameter: &'ast FunctionLikeParameter<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.bind(&variable_name(parameter.variable.name));
+    }
+
+    fn walk_in_assignment(
+        &self,
+        assignment: &'ast Assignment<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        let Some(name) = direct(assignment.lhs) else {
+            prefixes.bind_all(assignment.lhs);
+            return;
+        };
+        match assignment.operator {
+            AssignmentOperator::Assign(_) => {
+                prefixes.write(&name, Some(assignment.rhs), assignment.span().start.offset);
+            }
+            _ => prefixes.write(&name, None, assignment.span().start.offset),
+        }
+    }
+
+    fn walk_in_unary_prefix(
+        &self,
+        unary: &'ast UnaryPrefix<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        if matches!(
+            unary.operator,
+            UnaryPrefixOperator::PreIncrement(_) | UnaryPrefixOperator::PreDecrement(_)
+        ) && let Some(name) = direct(unary.operand)
+        {
+            prefixes.write(&name, None, unary.span().start.offset);
+        }
+    }
+
+    fn walk_in_unary_postfix(
+        &self,
+        unary: &'ast UnaryPostfix<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        if let Some(name) = direct(unary.operand) {
+            prefixes.write(&name, None, unary.span().start.offset);
+        }
+    }
+
+    fn walk_in_foreach_value_target(
+        &self,
+        target: &'ast ForeachValueTarget<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.bind_all(target.value);
+    }
+
+    fn walk_in_foreach_key_value_target(
+        &self,
+        target: &'ast ForeachKeyValueTarget<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.bind_all(target.key);
+        prefixes.bind_all(target.value);
+    }
+
+    fn walk_in_try_catch_clause(
+        &self,
+        clause: &'ast TryCatchClause<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        if let Some(variable) = &clause.variable {
+            prefixes.bind(&variable_name(variable.name));
+        }
+    }
+
+    fn walk_in_global(&self, global: &'ast Global<'arena>, prefixes: &mut Prefixes<'arena>) {
+        for variable in &global.variables {
+            if let Variable::Direct(direct) = variable {
+                prefixes.bind(&variable_name(direct.name));
+            }
+        }
+    }
+
+    fn walk_in_static(&self, r#static: &'ast Static<'arena>, prefixes: &mut Prefixes<'arena>) {
+        for item in &r#static.items {
+            prefixes.bind(&variable_name(item.variable().name));
+        }
+    }
+
+    fn walk_in_closure_use_clause_variable(
+        &self,
+        variable: &'ast ClosureUseClauseVariable<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        prefixes.bind(&variable_name(variable.variable.name));
+    }
+
+    fn walk_in_instantiation(
+        &self,
+        new: &'ast Instantiation<'arena>,
+        prefixes: &mut Prefixes<'arena>,
+    ) {
+        let at = prefixes.at(new.class.span().start.offset);
+        prefixes.spells.push(Spelled {
+            expression: new.class,
+            at,
+        });
+    }
+}
+
+fn class_prefixes<'arena>(
+    names: &ResolvedNames<'arena>,
+    program: &Program<'arena>,
+) -> BTreeMap<u32, String> {
+    let mut prefixes = Prefixes::default();
+    PrefixCollector { names }.walk_program(program, &mut prefixes);
+    let (index, spells) = prefixes.settled();
+    let mut found = BTreeMap::new();
+    for spelled in spells {
+        if let Some(prefix) = prefix(spelled.expression, &spelled.at, names, &index) {
+            found.insert(spelled.expression.span().start.offset, prefix);
+        }
+    }
+    return found;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

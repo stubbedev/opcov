@@ -436,7 +436,10 @@ impl Prober<'_, '_> {
             ),
             Expression::Self_(_) => ClassReference::Own,
             Expression::Static(_) => ClassReference::Late,
-            other => ClassReference::Expression(other.span()),
+            other => ClassReference::Expression {
+                span: other.span(),
+                prefix: None,
+            },
         };
     }
 

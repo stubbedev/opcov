@@ -30,6 +30,16 @@ fn lower(text: &str) -> String {
     return text.to_ascii_lowercase();
 }
 
+fn prefixed(class: &str, prefix: Option<&str>) -> bool {
+    let Some(prefix) = prefix else {
+        return true;
+    };
+    return class
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| return head.eq_ignore_ascii_case(prefix.as_bytes()));
+}
+
 struct Declared {
     target: Target,
     class: String,
@@ -489,6 +499,7 @@ impl<'c> Matcher<'c> {
                 classes,
                 dispatch,
                 supply,
+                prefix,
             } => [CONSTRUCTOR, DESTRUCTOR]
                 .iter()
                 .flat_map(|member| {
@@ -499,14 +510,15 @@ impl<'c> Matcher<'c> {
                         *dispatch,
                         scope,
                         |class| {
-                            return supply.as_ref().is_none_or(|supply| {
-                                return constructs(
-                                    self.codebase,
-                                    class,
-                                    supply.arity,
-                                    &supply.objects,
-                                );
-                            });
+                            return prefixed(class, prefix.as_deref())
+                                && supply.as_ref().is_none_or(|supply| {
+                                    return constructs(
+                                        self.codebase,
+                                        class,
+                                        supply.arity,
+                                        &supply.objects,
+                                    );
+                                });
                         },
                     );
                 })
