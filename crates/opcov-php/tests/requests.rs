@@ -226,6 +226,7 @@ mod requests {
         expected.extend(table(73, &["toArray"]));
         expected.push(profile_to_array(91));
         expected.push(profile_to_array(100));
+        expected.push(profile_to_array(105));
         assert_eq!(
             found, expected,
             "a resource returned from a route action, made or transformed with toResource, reaches its hooks; a collection returned from a route action, built or transformed with toResourceCollection, or serialised by the response it returns reaches its collected items' hooks; the same calls in a method that returns nothing reach nothing"
@@ -247,6 +248,12 @@ mod requests {
         );
     }
 
+    fn profile_constructor(line: u32) -> String {
+        return format!(
+            "{TABLE_CONTROLLER}{line} method App\\Http\\Resources\\ProfileResource::__construct Typed"
+        );
+    }
+
     fn table_controller_at(targets: &[&str], lines: &[u32]) -> Vec<String> {
         return uses(targets)
             .into_iter()
@@ -264,6 +271,13 @@ mod requests {
                 "method App\\Http\\Resources\\UserResource::with",
                 "method App\\Http\\Resources\\ProfileResource::toArray",
             ],
+            lines,
+        );
+    }
+
+    fn table_controller_constructors(lines: &[u32]) -> Vec<String> {
+        return table_controller_at(
+            &["method App\\Http\\Resources\\ProfileResource::__construct"],
             lines,
         );
     }
@@ -309,6 +323,39 @@ mod requests {
                 "app/Http/Controllers/Tables/TableController.php:73 method App\\Http\\Resources\\UserResource::toArray Typed",
             ],
             "a route action returning toResourceCollection() renders the guessed collection's items, the #[UseResource] resource's items or the named resource's items, and none of the item resource's own response hooks"
+        );
+    }
+
+    #[test]
+    fn a_guessed_resource_collection_reaches_the_constructor_of_its_items() {
+        assert_eq!(
+            table_controller_constructors(&[68, 105]),
+            [profile_constructor(68), profile_constructor(105)],
+            "a returned toResourceCollection() whose resource is guessed constructs that resource for every item, like ProfileResource::collection()"
+        );
+    }
+
+    #[test]
+    fn a_guessed_resource_collection_reaches_the_item_hooks_an_explicit_collection_does() {
+        let hooks = |line: u32| -> Vec<String> {
+            return table_controller_at(
+                &[
+                    "method App\\Http\\Resources\\ProfileResource::__construct",
+                    "method App\\Http\\Resources\\ProfileResource::toArray",
+                ],
+                &[line],
+            )
+            .into_iter()
+            .filter_map(|found| {
+                let (_, hook) = found.split_once(' ')?;
+                return Some(hook.to_owned());
+            })
+            .collect();
+        };
+        assert_eq!(
+            hooks(68),
+            hooks(105),
+            "a returned toResourceCollection() whose resource is guessed reaches the same item hooks as ProfileResource::collection()"
         );
     }
 

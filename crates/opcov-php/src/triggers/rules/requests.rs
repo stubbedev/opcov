@@ -148,7 +148,13 @@ const RESOURCE_HOOKS: &[&str] = &[
     "toResponse",
     "jsonSerialize",
 ];
-const COLLECTED_HOOKS: &[&str] = &["toArray", "toAttributes", "resolveResourceData", "resolve"];
+const COLLECTED_HOOKS: &[&str] = &[
+    CONSTRUCTOR,
+    "toArray",
+    "toAttributes",
+    "resolveResourceData",
+    "resolve",
+];
 
 const ON_RESOLVE: &[When] = &[When::Met(Moment::Resolved)];
 const ON_THROW_OR_REPORT: &[When] = &[When::Met(Moment::Thrown), When::Met(Moment::Reported)];

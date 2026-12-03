@@ -99,4 +99,9 @@ class TableController
     {
         return $users->map(fn (\App\Models\User $user) => \App\Http\Resources\ProfileResource::make(UserResource::make($user)));
     }
+
+    public function profiles(array $profiles)
+    {
+        return \App\Http\Resources\ProfileResource::collection($profiles);
+    }
 }
