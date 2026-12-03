@@ -11,6 +11,8 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-03
+
 ### Fixed
 
 - `opcov gate` reads an enum's cases from the project index when neither the
@@ -563,7 +565,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.8...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.9...main
+[0.6.9]: https://github.com/stubbedev/opcov/compare/v0.6.8...v0.6.9
 [0.6.8]: https://github.com/stubbedev/opcov/compare/v0.6.7...v0.6.8
 [0.6.7]: https://github.com/stubbedev/opcov/compare/v0.6.6...v0.6.7
 [0.6.6]: https://github.com/stubbedev/opcov/compare/v0.6.5...v0.6.6

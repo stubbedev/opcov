@@ -1455,7 +1455,7 @@ jobs:
       - run: composer install --no-interaction --no-progress
       - name: Install opcov
         run: |
-          version=0.6.8
+          version=0.6.9
           base="https://github.com/stubbedev/opcov/releases/download/v${version}"
           asset="opcov-cli-v${version}-x86_64-linux-musl"
           curl -fsSLO "${base}/${asset}"
