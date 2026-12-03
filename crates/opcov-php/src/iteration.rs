@@ -1077,6 +1077,20 @@ struct Body {
 }
 
 impl Index {
+    pub fn enum_cases(&self, class: &str) -> Option<Vec<String>> {
+        let class_like = self.metadata.get_class_like(class.as_bytes())?;
+        if class_like.kind != SymbolKind::Enum {
+            return None;
+        }
+        let mut cases: Vec<String> = class_like
+            .enum_cases
+            .values()
+            .map(|case| return case.name.to_string().to_ascii_lowercase())
+            .collect();
+        cases.sort();
+        return Some(cases);
+    }
+
     pub fn property_enum(&self, class: &str, property: &str) -> Option<(String, Vec<String>)> {
         let union = self.property_union(class, property)?;
         let mut named = Vec::new();
@@ -1092,17 +1106,9 @@ impl Index {
         let [named] = named.as_slice() else {
             return None;
         };
-        let class_like = self.metadata.get_class_like(named.name.as_bytes())?;
-        if class_like.kind != SymbolKind::Enum {
-            return None;
-        }
-        let mut cases: Vec<String> = class_like
-            .enum_cases
-            .values()
-            .map(|case| return case.name.to_string().to_ascii_lowercase())
-            .collect();
-        cases.sort();
-        return Some((named.name.to_string(), cases));
+        return self
+            .enum_cases(&named.name.to_string())
+            .map(|cases| return (named.name.to_string(), cases));
     }
 
     fn property_union(&self, class: &str, property: &str) -> Option<TUnion> {

@@ -146,10 +146,17 @@ The subject is a single enum when it is
   in none of them, from the report's file named after the class.
 
 Each arm condition must be `Enum::CASE`, `self::CASE` or `static::CASE` of
-that enum. The gate reads the enum's cases from the changed files and, when
-the enum is declared in none of them, from the report's files named after the
-enum (`Suit.php` for `App\Suit`). An enum declared in no such file, or declared
-more than once, is not resolved, and the outcome counts.
+that enum. The gate reads the enum's cases from the changed files, then from
+the report's files named after the enum (`Suit.php` for `App\Suit`), and
+otherwise from the project index, whose analyzer knows every enum the
+Composer project declares. An enum the project does not declare, or declares
+more than once in the changed files, is not resolved, and the outcome counts.
+
+An arm that lists several conditions, on one line or across several, is one
+arm: it counts as taken when any of its condition lines ran, and an untaken
+one is listed once, on its first line, instead of once per line. The report
+carries one `MatchArm` outcome per condition line, so the gate groups them by
+arm before deciding.
 
 ### Loops that cannot run zero times
 

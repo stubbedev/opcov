@@ -17,12 +17,14 @@ pub(crate) type EnumQuestions = BTreeMap<u32, (String, String)>;
 pub(crate) struct Wanted {
     pub(crate) loops: BTreeMap<SourcePath, BTreeSet<u32>>,
     pub(crate) enums: BTreeMap<SourcePath, EnumQuestions>,
+    pub(crate) cases: BTreeSet<String>,
 }
 
 #[derive(Default)]
 pub(crate) struct Typed {
     loops: BTreeMap<SourcePath, BTreeMap<u32, Iteration>>,
     enums: BTreeMap<SourcePath, EnumAnswer>,
+    cases: BTreeMap<String, Vec<String>>,
 }
 
 impl Typed {
@@ -32,6 +34,10 @@ impl Typed {
 
     pub(crate) fn enums(&self, path: &SourcePath) -> Option<&EnumAnswer> {
         return self.enums.get(path);
+    }
+
+    pub(crate) const fn cases(&self) -> &BTreeMap<String, Vec<String>> {
+        return &self.cases;
     }
 }
 
@@ -92,7 +98,7 @@ fn relative(paths: &PathBase, root: &Path, path: &SourcePath) -> Option<String> 
 }
 
 pub(crate) fn resolve(paths: &PathBase, base: &Path, wanted: Wanted) -> Result<Typed, Failure> {
-    if wanted.loops.is_empty() && wanted.enums.is_empty() {
+    if wanted.loops.is_empty() && wanted.enums.is_empty() && wanted.cases.is_empty() {
         return Ok(Typed::default());
     }
     let root = project_root(paths, base)?;
@@ -113,12 +119,14 @@ pub(crate) fn resolve(paths: &PathBase, base: &Path, wanted: Wanted) -> Result<T
         questions.insert(relative.clone(), offsets);
         named.entry(relative).or_insert(path);
     }
-    if named.is_empty() {
+    if named.is_empty() && wanted.cases.is_empty() {
         return Ok(Typed::default());
     }
     let mut loops = Answers::new();
     let mut resolved = EnumAnswers::new();
+    let mut cases = BTreeMap::new();
     if questions.is_empty()
+        && wanted.cases.is_empty()
         && let Some(answers) = serve::iterations(&root, &files)?
     {
         loops = answers;
@@ -130,6 +138,11 @@ pub(crate) fn resolve(paths: &PathBase, base: &Path, wanted: Wanted) -> Result<T
         let index = index::build(&project)?;
         loops = answer(&index, &files)?;
         resolved = enums(&index, &questions);
+        for name in &wanted.cases {
+            if let Some(found) = index.enum_cases(name) {
+                cases.insert(name.to_ascii_lowercase(), found);
+            }
+        }
     }
     let mut typed = Typed::default();
     for (relative, iterations) in loops {
@@ -151,5 +164,6 @@ pub(crate) fn resolve(paths: &PathBase, base: &Path, wanted: Wanted) -> Result<T
         };
         typed.enums.insert(path, answers);
     }
+    typed.cases = cases;
     return Ok(typed);
 }

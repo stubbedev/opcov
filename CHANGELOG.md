@@ -11,6 +11,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `opcov gate` reads an enum's cases from the project index when neither the
+  changed files nor the report declare it, so a `match` over an enum-typed
+  parameter is exhaustive without the enum's file in the change (#142).
+- `opcov gate` treats a `match` arm with several conditions as taken when any
+  of its lines ran, and lists an untaken one once instead of once per line
+  (#143).
+
 ## [0.6.8] - 2026-12-03
 
 ### Fixed

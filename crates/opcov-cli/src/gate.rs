@@ -185,6 +185,7 @@ impl Enums {
         candidate: &EnumCandidate,
         returns: &Returns,
         answered: Option<&AnsweredEnums>,
+        cases: &BTreeMap<String, Vec<String>>,
     ) -> bool {
         let subject = candidate
             .returned
@@ -193,35 +194,24 @@ impl Enums {
         if !subject {
             return false;
         }
-        if self
-            .only(candidate.arms.name())
-            .is_some_and(|declaration| return candidate.arms.covers(declaration))
-        {
-            return true;
+        if let Some(declaration) = self.only(candidate.arms.name()) {
+            return candidate.arms.covers(declaration);
         }
-        if candidate.pending.is_none() {
-            return false;
-        }
-        let Some(Some((declared, cases))) =
-            answered.and_then(|answered| return answered.get(&candidate.offset))
-        else {
-            return false;
-        };
-        if !candidate
-            .arms
-            .name()
-            .to_string()
-            .eq_ignore_ascii_case(declared)
-        {
-            return false;
-        }
-        return cases.iter().all(|declared| {
-            return candidate
+        if candidate.pending.is_some()
+            && let Some(Some((declared, declared_cases))) =
+                answered.and_then(|answered| return answered.get(&candidate.offset))
+            && candidate
                 .arms
-                .cases()
-                .iter()
-                .any(|covered| return covered.eq_ignore_ascii_case(declared));
-        });
+                .name()
+                .to_string()
+                .eq_ignore_ascii_case(declared)
+        {
+            return covered(&candidate.arms, declared_cases);
+        }
+        let name = candidate.arms.name().to_string().to_ascii_lowercase();
+        return cases
+            .get(&name)
+            .is_some_and(|declared| return covered(&candidate.arms, declared));
     }
 
     fn only(&self, name: &ClassName) -> Option<&EnumCases> {
@@ -270,6 +260,7 @@ impl<'r> Evaluated<'r> {
         returns: &Returns,
         typed: Option<&BTreeMap<u32, Iteration>>,
         answered: Option<&AnsweredEnums>,
+        cases: &BTreeMap<String, Vec<String>>,
     ) -> FunctionResult<'r> {
         let Self {
             mut result,
@@ -318,7 +309,7 @@ impl<'r> Evaluated<'r> {
             .loops_non_empty
             .sort_by_key(|known| return known.looped.id);
         for candidate in candidates {
-            if enums.exhaustive(&candidate, returns, answered) {
+            if enums.exhaustive(&candidate, returns, answered, cases) {
                 result.exhaustive_matches.push(ExhaustiveMatch {
                     enumeration: candidate.arms.name().clone(),
                     outcome: candidate.finding,
@@ -341,17 +332,19 @@ struct EvaluatedFile<'r> {
     enums: Vec<EnumCases>,
     returns: Vec<(Returned, ClassName)>,
     pending: BTreeMap<u32, (String, String)>,
+    cases: BTreeSet<String>,
 }
 
 impl<'r> EvaluatedFile<'r> {
     fn finish(self, enums: &Enums, returns: &Returns, typed: &Typed) -> FileResult<'r> {
         let iterations = typed.loops(&self.path);
         let answered = typed.enums(&self.path);
+        let cases = typed.cases();
         return FileResult {
             functions: self
                 .functions
                 .into_iter()
-                .map(|function| return function.finish(enums, returns, iterations, answered))
+                .map(|function| return function.finish(enums, returns, iterations, answered, cases))
                 .collect(),
             path: self.path,
         };
@@ -576,6 +569,15 @@ pub(crate) fn test_names<'r>(tests: &'r TestTable, hits: &HitSet) -> Vec<&'r str
         .collect();
 }
 
+fn covered(arms: &EnumCases, declared: &[String]) -> bool {
+    return declared.iter().all(|declared| {
+        return arms
+            .cases()
+            .iter()
+            .any(|covered| return covered.eq_ignore_ascii_case(declared));
+    });
+}
+
 fn enum_arms(
     function_source: &FunctionSource,
     matching: &Matching,
@@ -626,17 +628,39 @@ fn never_zero(looped: &Loop) -> bool {
     return looped.zero().is_some_and(HitSet::is_empty);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass measures every outcome and loop the function holds"
+)]
 fn measure(
     function_source: &FunctionSource,
     function: &Function,
     within: impl Fn(Line) -> bool,
 ) -> Measured {
     let mut measured = Measured::default();
+    let taken: BTreeSet<u32> = function
+        .outcomes
+        .as_slice()
+        .iter()
+        .filter(|outcome| return !outcome.hits().is_empty())
+        .filter_map(|outcome| {
+            return match outcome.kind().get() {
+                EdgeKind::MatchArm(arm) => Some(arm),
+                _ => None,
+            };
+        })
+        .collect();
+    let mut reported = BTreeSet::new();
     let unseen: Vec<&Outcome> = function
         .outcomes
         .as_slice()
         .iter()
         .filter(|outcome| {
+            if let EdgeKind::MatchArm(arm) = outcome.kind().get()
+                && (taken.contains(&arm) || !reported.insert(arm))
+            {
+                return false;
+            }
             return outcome.hits().is_empty()
                 && outcome.kind().get().counts_toward_verdict()
                 && within(outcome.line());
@@ -810,12 +834,25 @@ fn evaluate_file<'r>(
             return Some((construct.offset(), (arms.name().to_string(), property)));
         })
         .collect();
+    let cases = source
+        .functions()
+        .iter()
+        .flat_map(|function| return function.constructs().iter())
+        .filter_map(|construct| {
+            let arms = construct
+                .covers()
+                .or_else(|| return construct.returned().map(|(_, arms)| return arms))
+                .or_else(|| return construct.pending_enum().map(|(arms, _, _)| return arms))?;
+            return Some(arms.name().to_string());
+        })
+        .collect();
     return Ok(EvaluatedFile {
         path,
         functions: results,
         enums: source.enums().to_vec(),
         returns: source.returns().to_vec(),
         pending,
+        cases,
     });
 }
 
@@ -975,6 +1012,7 @@ pub(crate) fn evaluate<'r>(
         if !file.pending.is_empty() {
             wanted.enums.insert(file.path.clone(), file.pending.clone());
         }
+        wanted.cases.extend(file.cases.iter().cloned());
     }
     let typed = iterables::resolve(&header.paths, base, wanted)?;
     let files: Vec<FileResult<'_>> = evaluated

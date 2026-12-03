@@ -37,6 +37,11 @@ mod eloquent_types {
             "the cast on `status` types the attribute as App\\Values\\Status"
         );
         assert_eq!(
+            index().enum_cases("App\\Values\\Status"),
+            Some(vec!["draft".to_owned()]),
+            "the enum names its cases"
+        );
+        assert_eq!(
             index().property_enum("App\\Models\\Post", "missing"),
             None,
             "an attribute no cast types is no enum"

@@ -876,6 +876,150 @@ fn a_model_attribute_cast_to_an_enum_does_not_count_its_no_arm_outcome() {
     );
 }
 
+const ENUM_PARAM: &str = r"<?php
+
+namespace App;
+
+use App\Enums\Target;
+
+final class Report
+{
+    public function isOn(Target $target): bool
+    {
+        return match ($target) {
+            Target::FILE => true,
+            Target::FOLDER => false,
+        };
+    }
+}
+";
+
+const PARAM_TARGET: &str = r"<?php
+
+namespace App\Enums;
+
+enum Target: string
+{
+    case FILE = 'file';
+    case FOLDER = 'folder';
+}
+";
+
+#[test]
+fn an_enum_parameter_resolves_its_cases_from_a_file_outside_the_report() {
+    let outcomes = r#""App\\Report::isOn":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":11,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":"MatchNoArm","line":11,"span":null,"hits":[]}],"loops":[]}"#;
+    let (directory, report) = sources_project(
+        "gate_enum_parameter_cases",
+        &[("app/Report.php", ENUM_PARAM, outcomes)],
+    );
+    composer_mapping(&directory, LARAVEL_MAPPING);
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(LARAVEL_STUBS),
+        &directory.join("vendor/laravel"),
+    );
+    let enums = directory.join("app/Enums");
+    fs::create_dir_all(&enums).unwrap();
+    fs::write(enums.join("Target.php"), PARAM_TARGET).unwrap();
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Report.php", "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    assert_eq!(
+        function(&json(&output), "App\\Report::isOn")["exhaustive_matches"][0]["enum"],
+        "App\\Enums\\Target",
+        "the parameter's enum names its cases from app/Enums/Target.php"
+    );
+}
+
+const MULTI_CONDITION: &str = r"<?php
+
+namespace App;
+
+final class Offers
+{
+    public function hasPicksFor(int $type): bool
+    {
+        return match ($type) {
+            1,
+            2,
+            3,
+            4 => true,
+            default => false,
+        };
+    }
+}
+";
+
+fn multi_condition_outcomes(taken: bool) -> &'static str {
+    let lines = if taken {
+        r#"[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":10,"span":null,"hits":[]},{"id":"o2","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[]},{"id":"o3","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o4","site":3,"kind":{"MatchArm":0},"line":13,"span":null,"hits":[]},{"id":"o5","site":3,"kind":{"MatchArm":1},"line":14,"span":null,"hits":[0]}]"#
+    } else {
+        r#"[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":10,"span":null,"hits":[]},{"id":"o2","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[]},{"id":"o3","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[]},{"id":"o4","site":3,"kind":{"MatchArm":0},"line":13,"span":null,"hits":[]},{"id":"o5","site":3,"kind":{"MatchArm":1},"line":14,"span":null,"hits":[0]}]"#
+    };
+    let _ = lines;
+    return lines;
+}
+
+#[test]
+fn an_arm_whose_conditions_span_lines_is_taken_when_any_line_ran() {
+    let functions = format!(
+        r#""App\\Offers::hasPicksFor":{{"span":null,"outcomes":{},"loops":[]}}"#,
+        multi_condition_outcomes(true)
+    );
+    let (directory, report) = sources_project(
+        "gate_match_multiline_taken",
+        &[("app/Offers.php", MULTI_CONDITION, functions.as_str())],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Offers.php", "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    assert_eq!(
+        function(&json(&output), "App\\Offers::hasPicksFor")["unseen_outcomes"],
+        serde_json::json!([]),
+        "one of the arm's lines ran, so the arm is taken"
+    );
+}
+
+#[test]
+fn an_arm_whose_conditions_span_lines_is_reported_once_when_untaken() {
+    let functions = format!(
+        r#""App\\Offers::hasPicksFor":{{"span":null,"outcomes":{},"loops":[]}}"#,
+        multi_condition_outcomes(false)
+    );
+    let (directory, report) = sources_project(
+        "gate_match_multiline_untaken",
+        &[("app/Offers.php", MULTI_CONDITION, functions.as_str())],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Offers.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        function(&json(&output), "App\\Offers::hasPicksFor")["unseen_outcomes"],
+        serde_json::json!([{"id": "o1", "kind": {"MatchArm": 0}, "line": 10, "span": null}]),
+        "the untaken arm is listed once, on its first line"
+    );
+}
+
 #[test]
 fn an_enum_that_gains_a_case_makes_the_no_arm_outcome_count_again() {
     let grown = SUIT.replace(
