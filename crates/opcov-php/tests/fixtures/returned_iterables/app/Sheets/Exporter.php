@@ -278,4 +278,47 @@ final class Exporter
 
         return $warnings;
     }
+
+    /** @param list<int> $targets */
+    private static function buildTargets(array $targets): array
+    {
+        $byTarget = [];
+        foreach ($targets as $target) {
+            $byTarget[] = $target;
+        }
+
+        return $byTarget;
+    }
+
+    /** @param list<int> $targets */
+    private static function rawTargets(array $targets): array
+    {
+        $raw = [];
+        foreach ($targets as $rawTarget) {
+            $raw[] = $rawTarget;
+        }
+
+        return $raw;
+    }
+
+    /** @param list<int> $all */
+    public function unguarded(array $all): array
+    {
+        return self::rawTargets($all);
+    }
+
+    /** @param list<int> $all */
+    public function available(array $all): array
+    {
+        $available = [];
+        foreach ($all as $action) {
+            $targets = array_values(array_filter($all, static fn (int $t): bool => $t === $action));
+            if (empty($targets)) {
+                continue;
+            }
+            $available[] = self::buildTargets($targets);
+        }
+
+        return $available;
+    }
 }

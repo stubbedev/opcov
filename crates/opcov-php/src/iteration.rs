@@ -20,7 +20,7 @@ use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     AnonymousClass, ArrowFunction, Assignment, BinaryOperator, Call, Class,
     ClassLikeMemberSelector, Closure, Enum, Expression, For, Foreach, Function, Method, MethodCall,
-    PropertyHook, Trait, UnaryPrefix, Variable,
+    Program, PropertyHook, Trait, UnaryPrefix, Variable,
 };
 use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word, word};
@@ -30,11 +30,12 @@ use crate::analysis::{Analyses, with_analysis};
 use crate::index::{Index, Source};
 use crate::inferred::{FunctionId, Subtypes, callees, subtypes};
 use crate::laravel::{Attribute, model_attribute};
+use crate::sites::{Callee, ClassReference, Collector, Link, Name, Site, Sites};
 use crate::syntax::is_this;
 use callbacks::{CHUNKING, Chunking, RELATION};
 use keys::Keys;
 use mago_allocator::LocalArena;
-use returns::{Composes, Enclosing, Ending, Gap, Prover, Reached};
+use returns::{Composes, Enclosing, Ending, Gap, Prover, Reached, inside};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Comparison {
@@ -557,6 +558,10 @@ fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
     };
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop question carries its file's analysis and the seeds behind it"
+)]
 fn guarded<'arena>(
     iterated: &Iterated<'_, 'arena>,
     target: u32,
@@ -565,6 +570,7 @@ fn guarded<'arena>(
     artifacts: &AnalysisArtifacts,
     r#type: Option<&str>,
     composes: Option<&dyn Composes<'arena>>,
+    asked: &Asked<'_>,
 ) -> Answer {
     let maybe_empty = || {
         return Answer::Known(Iteration::MaybeEmpty {
@@ -578,16 +584,51 @@ fn guarded<'arena>(
     if iterated.aliasing == Aliasing::Referenced {
         return maybe_empty();
     }
+    let method = match body {
+        Enclosing::Method(method) => Some(method),
+        Enclosing::Function(_) | Enclosing::Closure(_) => None,
+    };
+    let parameter = method.and_then(|method| {
+        return method
+            .parameter_list
+            .parameters
+            .iter()
+            .position(|parameter| return parameter.variable.name == variable);
+    });
     let prover = composes.map_or_else(
         || return Prover::new(&index.metadata, names, artifacts),
         |composes| return Prover::new(&index.metadata, names, artifacts).with_composes(composes),
     );
-    return match prover.body(body, target) {
+    let reached = prover.body(body, target);
+    if matches!(reached, Reached::MaybeEmpty(_) | Reached::Unfollowed)
+        && let (Some(method), Some(parameter)) = (method, parameter)
+    {
+        let key = (
+            String::from_utf8_lossy(method.name.value).into_owned(),
+            parameter,
+        );
+        if asked.seeds.get(&key) == Some(&true) {
+            let seeded = Prover::new(&index.metadata, names, artifacts)
+                .with_seed(variable)
+                .body(body, target);
+            if matches!(seeded, Reached::NonEmpty(_)) {
+                return Answer::Known(Iteration::Guarded {
+                    reason: format!(
+                        "every call passes {} non-empty",
+                        String::from_utf8_lossy(variable)
+                    ),
+                });
+            }
+        } else if !asked.seeds.contains_key(&key) {
+            asked.wanted.borrow_mut().insert(key);
+        }
+    }
+    return match reached {
         Reached::NonEmpty(through) => Answer::Known(through.map_or_else(
             || {
                 return Iteration::Guarded {
                     reason: format!(
-                        "a guard before it proves ${} non-empty",
+                        "a guard before it proves {} non-empty",
                         String::from_utf8_lossy(variable)
                     ),
                 };
@@ -1052,6 +1093,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
 
 type Proofs = BTreeMap<FunctionId, Result<(), Unproven>>;
 type Answers = (Vec<(u32, Answer)>, BTreeSet<FunctionId>);
+type Seeds = BTreeMap<(String, usize), bool>;
+
+struct Asked<'a> {
+    seeds: &'a Seeds,
+    wanted: &'a RefCell<BTreeSet<(String, usize)>>,
+}
 
 struct Bodies<'w> {
     wanted: &'w BTreeSet<u32>,
@@ -1076,7 +1123,103 @@ struct Body {
     ending: Ending,
 }
 
+struct EnclosingAt<'ast, 'arena> {
+    offset: u32,
+    found: Option<Enclosing<'ast, 'arena>>,
+}
+
+struct Encloses;
+
+impl<'ast, 'arena> Walker<'ast, 'arena, EnclosingAt<'ast, 'arena>> for Encloses {
+    fn walk_in_method(&self, method: &'ast Method<'arena>, state: &mut EnclosingAt<'ast, 'arena>) {
+        if inside(method.span(), state.offset) {
+            state.found = Some(Enclosing::Method(method));
+        }
+    }
+
+    fn walk_in_function(
+        &self,
+        function: &'ast Function<'arena>,
+        state: &mut EnclosingAt<'ast, 'arena>,
+    ) {
+        if inside(function.span(), state.offset) {
+            state.found = Some(Enclosing::Function(function));
+        }
+    }
+
+    fn walk_in_closure(
+        &self,
+        closure: &'ast Closure<'arena>,
+        state: &mut EnclosingAt<'ast, 'arena>,
+    ) {
+        if inside(closure.span(), state.offset) {
+            state.found = Some(Enclosing::Closure(closure));
+        }
+    }
+}
+
+fn enclosing<'ast, 'arena>(
+    program: &'ast Program<'arena>,
+    offset: u32,
+) -> Option<Enclosing<'ast, 'arena>> {
+    let mut at = EnclosingAt {
+        offset,
+        found: None,
+    };
+    Encloses.walk_program(program, &mut at);
+    return at.found;
+}
+
+fn calls(callee: &Callee, method: &str) -> bool {
+    let member = match callee {
+        Callee::Method { receiver, member } if matches!(receiver.link, Link::This) => member,
+        Callee::Static {
+            class: ClassReference::Own | ClassReference::Late,
+            member,
+            ..
+        } => member,
+        _ => return false,
+    };
+    return matches!(member, Name::Literal(name) if name.eq_ignore_ascii_case(method));
+}
+
 impl Index {
+    pub fn arguments_non_empty(&self, path: &str, method: &str, parameter: usize) -> Option<bool> {
+        let source = self
+            .positions
+            .get(path)
+            .and_then(|position| return self.sources.get(*position))?;
+        return with_analysis(&self.context(), &source.file, |program, names, analysed| {
+            let artifacts = analysed.ok()?;
+            let mut sites = Sites::default();
+            Collector {
+                names,
+                codebase: &self.metadata,
+                file: &source.file,
+            }
+            .walk_program(program, &mut sites);
+            let mut proven = false;
+            for located in &sites.found {
+                let Site::Call { callee, .. } = &located.site else {
+                    continue;
+                };
+                if !calls(callee, method) {
+                    continue;
+                }
+                let body = enclosing(program, located.offset)?;
+                if !Prover::new(&self.metadata, names, artifacts).argument(
+                    body,
+                    located.offset,
+                    parameter,
+                ) {
+                    return Some(false);
+                }
+                proven = true;
+            }
+            return Some(proven);
+        });
+    }
+
     pub fn enum_cases(&self, class: &str) -> Option<Vec<String>> {
         let class_like = self.metadata.get_class_like(class.as_bytes())?;
         if class_like.kind != SymbolKind::Enum {
@@ -1311,13 +1454,31 @@ impl Index {
         {
             return Ok(Iterations::NotIndexed);
         }
-        let (answers, needed) = self.answers(path, offsets, None)?;
-        if needed.is_empty() {
+        let wanted = RefCell::new(BTreeSet::new());
+        let empty = Seeds::new();
+        let (answers, needed) = self.answers(path, offsets, None, &empty, &wanted)?;
+        let mut seeds = Seeds::new();
+        for (method, parameter) in wanted.borrow().iter() {
+            if self.arguments_non_empty(path, method, *parameter) == Some(true) {
+                seeds.insert((method.clone(), *parameter), true);
+            }
+        }
+        if needed.is_empty() && seeds.is_empty() {
             return self.finish(path, offsets, answers, None);
         }
-        let proofs = self.proofs(&needed)?;
-        let (answers, _) = self.answers(path, offsets, Some(&proofs))?;
-        return self.finish(path, offsets, answers, Some(&proofs));
+        let proofs = if needed.is_empty() {
+            None
+        } else {
+            Some(self.proofs(&needed)?)
+        };
+        let (answers, _) = self.answers(
+            path,
+            offsets,
+            proofs.as_ref(),
+            &seeds,
+            &RefCell::new(BTreeSet::new()),
+        )?;
+        return self.finish(path, offsets, answers, proofs.as_ref());
     }
 
     fn finish(
@@ -1347,6 +1508,8 @@ impl Index {
         path: &str,
         offsets: &BTreeSet<u32>,
         proofs: Option<&Proofs>,
+        seeds: &Seeds,
+        wanted: &RefCell<BTreeSet<(String, usize)>>,
     ) -> Result<Answers, IterationError> {
         let Some(source) = self
             .positions
@@ -1432,6 +1595,7 @@ impl Index {
                                         artifacts,
                                         r#type.as_deref(),
                                         Some(&composing),
+                                        &Asked { seeds, wanted },
                                     )
                                 }
                                 (answer, _) => answer,

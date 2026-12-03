@@ -272,6 +272,28 @@ mod returned_iterables {
     }
 
     #[test]
+    fn a_loop_over_a_parameter_every_call_proves_non_empty_is_not_held() {
+        let found = iterations(EXPORTER, &["$target"]);
+        assert_eq!(
+            found["$target"],
+            Iteration::Guarded {
+                reason: "every call passes $targets non-empty".to_owned()
+            },
+            "the only call to buildTargets passes $targets after `empty($targets)` continued"
+        );
+    }
+
+    #[test]
+    fn a_loop_over_a_parameter_one_call_leaves_unproven_still_counts() {
+        let found = iterations(EXPORTER, &["$rawTarget"]);
+        assert!(
+            matches!(found["$rawTarget"], Iteration::MaybeEmpty { .. }),
+            "unguarded() passes a bare parameter, so the loop may run zero times: {:?}",
+            found["$rawTarget"]
+        );
+    }
+
+    #[test]
     fn the_reason_reads_as_a_sentence() {
         assert_eq!(
             at("Exporter::filtered", 101).to_string(),

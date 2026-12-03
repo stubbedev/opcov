@@ -215,6 +215,13 @@ guard proved, so `$toCreate = $minCount - $current` after
 value between the guard and the loop, or a comparison on a value that is not
 an integer, still counts.
 
+A loop over a parameter is proven when every call site opcov can see passes it
+a non-empty value: a call to the declaring private method through `$this->`,
+`self::` or `static::` in the same file, with the argument proven by these
+same rules in the caller's own flow (a guard, a proven call, an array
+literal). A call through a computed name, a public method called from
+elsewhere, or one argument the caller does not prove still counts.
+
 `non-empty-string` does not count: `foreach` over a string runs zero times.
 Anything else, including `mixed`, an untyped value, a nullable list, an
 iterable or an object, still needs a test that runs the loop with no element.

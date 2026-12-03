@@ -654,6 +654,38 @@ fn returns_in<'ast, 'arena>(statement: &'ast Statement<'arena>) -> Vec<&'ast Ret
     return nested.returns;
 }
 
+pub(super) const fn inside(span: Span, offset: u32) -> bool {
+    return span.start.offset <= offset && offset < span.end.offset;
+}
+
+struct Calls;
+
+struct ArgumentAt<'f, 'arena> {
+    offset: u32,
+    wanted: usize,
+    evaluate: &'f dyn Fn(&Expression<'arena>) -> bool,
+    found: Option<bool>,
+}
+
+impl<'ast, 'arena> Walker<'ast, 'arena, ArgumentAt<'_, 'arena>> for Calls {
+    fn walk_in_call(&self, call: &'ast Call<'arena>, state: &mut ArgumentAt<'_, 'arena>) {
+        if state.found.is_some() || call.span().start.offset != state.offset {
+            return;
+        }
+        let arguments = match call {
+            Call::Function(call) => &call.argument_list,
+            Call::Method(call) => &call.argument_list,
+            Call::NullSafeMethod(call) => &call.argument_list,
+            Call::StaticMethod(call) => &call.argument_list,
+        };
+        state.found = positional(arguments).and_then(|arguments| {
+            return arguments
+                .get(state.wanted)
+                .map(|value| return (state.evaluate)(value));
+        });
+    }
+}
+
 struct Aliases;
 
 impl<'ast, 'arena> Walker<'ast, 'arena, BTreeSet<Vec<u8>>> for Aliases {
@@ -740,6 +772,7 @@ pub(super) enum Ending {
 enum Goal {
     Returns,
     Loop(u32),
+    Argument { offset: u32, argument: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1020,6 +1053,7 @@ pub(super) struct Prover<'p, 'arena> {
     unread: RefCell<BTreeMap<Vec<u8>, KeyGap>>,
     keys: Option<(&'p dyn Evaluate, Option<Word>)>,
     composes: Option<&'p dyn Composes<'arena>>,
+    seed: Option<Vec<u8>>,
 }
 
 pub(super) trait Composes<'arena> {
@@ -1048,6 +1082,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             unread: RefCell::new(BTreeMap::new()),
             keys: None,
             composes: None,
+            seed: None,
         };
     }
 
@@ -1059,6 +1094,40 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     pub(super) fn with_composes(mut self, composes: &'p dyn Composes<'arena>) -> Self {
         self.composes = Some(composes);
         return self;
+    }
+
+    pub(super) fn with_seed(mut self, seed: &[u8]) -> Self {
+        self.seed = Some(seed.to_vec());
+        return self;
+    }
+
+    pub(super) fn argument<'ast>(
+        mut self,
+        body: Enclosing<'ast, 'arena>,
+        offset: u32,
+        argument: usize,
+    ) -> bool {
+        let Some(statements) = body.statements() else {
+            return false;
+        };
+        let mut aliased = BTreeSet::new();
+        match body {
+            Enclosing::Method(method) => Aliases.walk_method(method, &mut aliased),
+            Enclosing::Function(function) => Aliases.walk_function(function, &mut aliased),
+            Enclosing::Closure(closure) => Aliases.walk_closure(closure, &mut aliased),
+        }
+        self.aliased = aliased;
+        self.goal = Goal::Argument { offset, argument };
+        let walked = self
+            .statements(
+                statements,
+                Flow {
+                    reachable: true,
+                    facts: Facts::default(),
+                },
+            )
+            .is_ok();
+        return walked && self.reached.get() == Some(true);
     }
 
     fn invoked(&self, expression: &Expression<'arena>) -> Option<Vec<FunctionId>> {
@@ -1182,12 +1251,15 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         }
         self.aliased = aliased;
         self.goal = Goal::Loop(target);
+        let facts = self.seed.as_deref().map_or_else(Facts::default, |seed| {
+            return self.seeded(seed, Holder::Array, None, None);
+        });
         let walked = self
             .statements(
                 statements,
                 Flow {
                     reachable: true,
-                    facts: Facts::default(),
+                    facts,
                 },
             )
             .is_ok();
@@ -1287,11 +1359,30 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         {
             self.entered.set(entered);
         }
-        if let Goal::Loop(target) = self.goal
+        if let Goal::Argument { offset, argument } = self.goal
             && reachable
-            && statement.span().start.offset < target
-            && target < statement.span().end.offset
+            && inside(statement.span(), offset)
         {
+            let evaluate = |value: &Expression<'arena>| return self.non_empty(value, &facts);
+            let mut at = ArgumentAt {
+                offset,
+                wanted: argument,
+                evaluate: &evaluate,
+                found: None,
+            };
+            Calls.walk_statement(statement, &mut at);
+            if let Some(found) = at.found {
+                self.reached.set(Some(found));
+            }
+        }
+        let contains = match self.goal {
+            Goal::Loop(target) => {
+                statement.span().start.offset < target && target < statement.span().end.offset
+            }
+            Goal::Argument { offset, .. } => inside(statement.span(), offset),
+            Goal::Returns => false,
+        };
+        if reachable && contains {
             self.descend(statement, &facts)?;
         }
         return match statement {
@@ -1314,7 +1405,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 reachable: true,
                 facts: Facts::default(),
             }),
-            Statement::Goto(_) => Ok(Flow {
+            Statement::Goto(_) | Statement::Continue(_) | Statement::Break(_) => Ok(Flow {
                 reachable: false,
                 facts,
             }),
@@ -1454,7 +1545,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn returned(&self, returned: &Return<'arena>, facts: &Facts) -> Result<(), Gap> {
-        if let Goal::Loop(_) = self.goal {
+        if matches!(self.goal, Goal::Loop(_) | Goal::Argument { .. }) {
             return Ok(());
         }
         if returned
