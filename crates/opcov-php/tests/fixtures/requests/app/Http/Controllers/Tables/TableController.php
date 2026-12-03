@@ -79,4 +79,24 @@ class TableController
 
         return null;
     }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, \App\Models\User> $users
+     */
+    public function collectingClosures(\Illuminate\Support\Collection $users)
+    {
+        return $users->map(function (\App\Models\User $user) {
+            UserResource::make($user);
+
+            return \App\Http\Resources\ProfileResource::make($user);
+        });
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, \App\Models\User> $users
+     */
+    public function collectingArrows(\Illuminate\Support\Collection $users)
+    {
+        return $users->map(fn (\App\Models\User $user) => \App\Http\Resources\ProfileResource::make(UserResource::make($user)));
+    }
 }

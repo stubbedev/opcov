@@ -418,6 +418,14 @@ struct Body {
     enclosing: Enclosing,
     calling: Calling,
     recipient: Option<Callee>,
+    returning: usize,
+    answering: Option<Span>,
+}
+
+impl Body {
+    fn responds_to(&self, span: Span) -> bool {
+        return self.returning > 0 || self.answering == Some(span);
+    }
 }
 
 #[derive(Default)]
@@ -429,7 +437,6 @@ pub(crate) struct Sites {
     strict: bool,
     vias: BTreeMap<(u32, u32), Name>,
     contained: BTreeSet<Word>,
-    responding: usize,
     pub(crate) found: Vec<Located>,
 }
 
@@ -1204,7 +1211,7 @@ impl Collector<'_, '_> {
             callee,
             first_argument: self.first_argument(first),
             supplied: None,
-            responded: sites.responding > 0,
+            responded: Self::responded(sites, span),
         };
         Self::push(sites, site, span);
     }
@@ -1493,7 +1500,33 @@ impl Collector<'_, '_> {
             enclosing,
             calling,
             recipient,
+            returning: 0,
+            answering: None,
         });
+    }
+
+    fn responded(sites: &Sites, span: Span) -> bool {
+        return sites.bodies.last().is_some_and(|body| {
+            return body.responds_to(span);
+        });
+    }
+
+    fn entered_return(sites: &mut Sites) {
+        if let Some(body) = sites.bodies.last_mut() {
+            body.returning = body.returning.saturating_add(1);
+        }
+    }
+
+    fn left_return(sites: &mut Sites) {
+        if let Some(body) = sites.bodies.last_mut() {
+            body.returning = body.returning.saturating_sub(1);
+        }
+    }
+
+    fn answering(sites: &mut Sites, expression: &Expression<'_>) {
+        if let Some(body) = sites.bodies.last_mut() {
+            body.answering = Some(expression.unparenthesized().span());
+        }
     }
 
     fn closure_name(&self, span: Span) -> Word {
@@ -1631,7 +1664,6 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         } else {
             sites.calling()
         };
-        sites.responding = sites.responding.saturating_add(1);
         let name = self.closure_name(arrow.span());
         let enclosing = Enclosing::Closure(name);
         let returned = Position::Returned(enclosing.clone());
@@ -1640,6 +1672,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             self.place(arrow.expression, returned, sites);
         }
         Self::open(sites, enclosing, calling, arrow.span());
+        Self::answering(sites, arrow.expression);
         self.parameters(&arrow.parameter_list, sites);
         if let Some(invoked) = Self::invoked(sites) {
             Self::hand(
@@ -1652,16 +1685,15 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, sites: &mut Sites) {
-        sites.responding = sites.responding.saturating_sub(1);
         sites.bodies.pop();
     }
 
     fn walk_out_return(&self, _: &'ast Return<'arena>, sites: &mut Sites) {
-        sites.responding = sites.responding.saturating_sub(1);
+        Self::left_return(sites);
     }
 
     fn walk_in_return(&self, statement: &'ast Return<'arena>, sites: &mut Sites) {
-        sites.responding = sites.responding.saturating_add(1);
+        Self::entered_return(sites);
         let (Some(value), Some(body)) = (statement.value, sites.bodies.last()) else {
             return;
         };
@@ -2036,7 +2068,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
             callee,
             first_argument: None,
             supplied: Some(Supplied::of(new.argument_list.as_ref())),
-            responded: sites.responding > 0,
+            responded: Self::responded(sites, new.span()),
         };
         Self::push(sites, site, new.span());
     }

@@ -222,11 +222,10 @@ mod requests {
         expected.extend(table(47, &["toArray"]));
         expected.extend(table(52, &["toArray", "with"]));
         expected.extend(table(60, &["toArray"]));
-        expected.push(
-            "app/Http/Controllers/Tables/TableController.php:68 method App\\Http\\Resources\\ProfileResource::toArray Typed"
-                .to_owned(),
-        );
+        expected.push(profile_to_array(68));
         expected.extend(table(73, &["toArray"]));
+        expected.push(profile_to_array(91));
+        expected.push(profile_to_array(100));
         assert_eq!(
             found, expected,
             "a resource returned from a route action, made or transformed with toResource, reaches its hooks; a collection returned from a route action, built or transformed with toResourceCollection, or serialised by the response it returns reaches its collected items' hooks; the same calls in a method that returns nothing reach nothing"
@@ -235,21 +234,56 @@ mod requests {
 
     const TABLE_CONTROLLER: &str = "app/Http/Controllers/Tables/TableController.php:";
 
+    fn at_line(found: &str, prefix: &str) -> Option<u32> {
+        return found
+            .strip_prefix(prefix)
+            .and_then(|rest| return rest.split_once(' '))
+            .and_then(|(line, _)| return line.parse::<u32>().ok());
+    }
+
+    fn profile_to_array(line: u32) -> String {
+        return format!(
+            "{TABLE_CONTROLLER}{line} method App\\Http\\Resources\\ProfileResource::toArray Typed"
+        );
+    }
+
+    fn table_controller_at(targets: &[&str], lines: &[u32]) -> Vec<String> {
+        return uses(targets)
+            .into_iter()
+            .filter(|found| {
+                return at_line(found, TABLE_CONTROLLER)
+                    .is_some_and(|line| return lines.contains(&line));
+            })
+            .collect();
+    }
+
     fn table_controller_uses(lines: &[u32]) -> Vec<String> {
-        return uses(&[
-            "method App\\Http\\Resources\\UserResource::toArray",
-            "method App\\Http\\Resources\\UserResource::with",
-            "method App\\Http\\Resources\\ProfileResource::toArray",
-        ])
-        .into_iter()
-        .filter(|found| {
-            return found
-                .strip_prefix(TABLE_CONTROLLER)
-                .and_then(|rest| return rest.split_once(' '))
-                .and_then(|(line, _)| return line.parse::<u32>().ok())
-                .is_some_and(|line| return lines.contains(&line));
-        })
-        .collect();
+        return table_controller_at(
+            &[
+                "method App\\Http\\Resources\\UserResource::toArray",
+                "method App\\Http\\Resources\\UserResource::with",
+                "method App\\Http\\Resources\\ProfileResource::toArray",
+            ],
+            lines,
+        );
+    }
+
+    #[test]
+    fn a_call_the_closure_or_arrow_does_not_return_is_not_a_response() {
+        assert_eq!(
+            table_controller_uses(&[89, 100]),
+            [profile_to_array(100)],
+            "a resource made inside a closure a returned call carries is not the closure's return, and a resource made in the argument of an arrow function's returned call is not the arrow's response"
+        );
+    }
+
+    #[test]
+    fn a_closures_return_and_an_arrows_expression_are_responses() {
+        assert_eq!(
+            table_controller_uses(&[91, 100]),
+            [profile_to_array(91), profile_to_array(100)],
+            "the value a closure returns and the outermost call an arrow function returns are responses"
+        );
     }
 
     #[test]
@@ -315,11 +349,7 @@ mod requests {
         ])
         .into_iter()
         .filter(|found| {
-            return found
-                .strip_prefix(TABLES)
-                .and_then(|rest| return rest.split_once(' '))
-                .and_then(|(line, _)| return line.parse::<u32>().ok())
-                .is_some_and(|line| return lines.contains(&line));
+            return at_line(found, TABLES).is_some_and(|line| return lines.contains(&line));
         })
         .collect();
     }
