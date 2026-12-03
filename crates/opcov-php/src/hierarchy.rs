@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::visibility::Visibility;
@@ -89,6 +89,85 @@ pub(crate) enum Audience {
     Everyone,
     Family(Vec<String>),
     Own(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reaching {
+    Any,
+    Classes(BTreeSet<String>),
+}
+
+impl Reaching {
+    pub(crate) const fn any() -> Self {
+        return Self::Any;
+    }
+
+    pub(crate) const fn nothing() -> Self {
+        return Self::Classes(BTreeSet::new());
+    }
+
+    pub(crate) fn whole(class: Option<&str>, hierarchy: Hierarchy<'_>) -> Self {
+        let Some(class) = class.filter(|class| {
+            return hierarchy.exists(class) && !hierarchy.is_trait(class);
+        }) else {
+            return Self::Any;
+        };
+        return Self::Classes(BTreeSet::from([class.to_owned()]));
+    }
+
+    pub(crate) fn new(classes: &[String], hierarchy: Hierarchy<'_>) -> Self {
+        if classes.is_empty()
+            || classes.iter().any(|class| {
+                return !hierarchy.exists(class) || hierarchy.is_trait(class);
+            })
+        {
+            return Self::Any;
+        }
+        return Self::Classes(classes.iter().map(Clone::clone).collect());
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        return matches!(self, Self::Classes(classes) if classes.is_empty());
+    }
+
+    pub(crate) fn meet(&self, other: &Self, hierarchy: Hierarchy<'_>) -> Self {
+        let (left, right) = match (self, other) {
+            (Self::Any, other) => return other.clone(),
+            (this, Self::Any) => return this.clone(),
+            (Self::Classes(left), Self::Classes(right)) => (left, right),
+        };
+        let mut met = BTreeSet::new();
+        for left in left {
+            for right in right {
+                if hierarchy.is(left, right) {
+                    met.insert(left.clone());
+                } else if hierarchy.is(right, left) {
+                    met.insert(right.clone());
+                }
+            }
+        }
+        return Self::Classes(met);
+    }
+
+    pub(crate) fn join(&mut self, other: &Self, hierarchy: Hierarchy<'_>) {
+        let Self::Classes(kept) = self else {
+            return;
+        };
+        let Self::Classes(other) = other else {
+            *self = Self::Any;
+            return;
+        };
+        for class in other {
+            if kept
+                .iter()
+                .any(|existing| return hierarchy.is(class, existing))
+            {
+                continue;
+            }
+            kept.retain(|existing| return !hierarchy.is(existing, class));
+            kept.insert(class.clone());
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

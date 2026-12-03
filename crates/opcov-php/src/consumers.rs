@@ -17,7 +17,7 @@ use crate::analysis::with_analysis;
 use crate::binding::{self, Binding, Bindings, Deciding, Rebinding, Scoping};
 use crate::chains::{Context, Held};
 use crate::facts::{FileFacts, Reference, Resolved, Resolver, Sited, TraitCopy};
-use crate::hierarchy::{Hierarchy, Scope, Scoped};
+use crate::hierarchy::{Hierarchy, Reaching, Scope, Scoped};
 use crate::index::{Index, Source};
 use crate::laravel::Action;
 use crate::laravel::testing;
@@ -39,6 +39,10 @@ pub struct Use {
     pub resolution: Resolution,
     #[serde(skip)]
     pub(crate) contexts: Vec<Context>,
+    #[serde(skip)]
+    pub(crate) runtime: Reaching,
+    #[serde(skip)]
+    pub(crate) through_this: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -134,6 +138,21 @@ fn implied_by(
             };
         })
         .collect();
+}
+
+fn dispatched(reference: &Reference, hierarchy: Hierarchy<'_>) -> (Reaching, bool) {
+    let Reference::Method {
+        receivers,
+        through_this,
+        ..
+    } = reference
+    else {
+        return (Reaching::any(), false);
+    };
+    if receivers.is_open() {
+        return (Reaching::any(), false);
+    }
+    return (Reaching::new(receivers.known(), hierarchy), *through_this);
 }
 
 fn held_by(
@@ -575,6 +594,7 @@ impl Index {
     }
 
     fn searched(&self, request: &Request, changed: Option<&ChangedLines>) -> Search {
+        let hierarchy = Hierarchy(&self.metadata);
         let matcher = &self.matcher(request, changed);
         let needles = matcher.needles();
         let wanted = self.wanted(request, &needles, changed);
@@ -607,6 +627,7 @@ impl Index {
                             },
                         );
                     return copies.into_iter().flat_map(move |(using, reference)| {
+                        let (runtime, through_this) = dispatched(&reference, hierarchy);
                         let scope =
                             using.map_or_else(|| return facts.scope_of(entry), Scope::Class);
                         let entered = self.entered(entry, using);
@@ -623,6 +644,8 @@ impl Index {
                                     path: source.path.clone(),
                                     line: entry.line,
                                     resolution,
+                                    runtime: runtime.clone(),
+                                    through_this,
                                     contexts: vec![Context {
                                         resolution,
                                         held: held_by(facts, entry, &reference, floor),

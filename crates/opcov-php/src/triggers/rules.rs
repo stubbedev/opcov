@@ -432,6 +432,7 @@ impl<'c> Framework<'c> {
                 query,
                 names,
                 objects,
+                ..
             } => std::iter::once(Occurrence::Called {
                 member,
                 calling: Calling::Object,

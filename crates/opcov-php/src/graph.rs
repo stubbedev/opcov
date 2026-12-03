@@ -4,8 +4,9 @@ use std::fmt;
 
 use serde::{Serialize, Serializer};
 
-use crate::chains::{Chains, Reached as Chained};
+use crate::chains::{Call, Chains, Reached as Chained};
 use crate::consumers::{Search, Untyped, Use};
+use crate::hierarchy::Hierarchy;
 use crate::index::{Index, IndexStats};
 use crate::members::{Member, innermost_callable};
 use crate::routes::RouteTable;
@@ -291,6 +292,7 @@ impl Side {
             |member| return NodeId::Member(member.target.clone()),
         );
         let resolution = found.resolution;
+        let call = Call::new(found.runtime.clone(), found.through_this);
         let key = EdgeKey {
             from: from.clone(),
             to: to.clone(),
@@ -307,6 +309,7 @@ impl Side {
                 found.target.clone(),
                 depth,
                 context,
+                call.clone(),
             );
         }
         self.labels
@@ -347,12 +350,21 @@ impl Side {
     }
 
     fn resolve(&mut self, index: &Index) {
-        self.resolved = self.chains.resolve(|held, classes, used| {
-            return match used {
-                NodeId::Member(target) => index.rematch(held, classes, target),
-                NodeId::Script(_) => None,
-            };
-        });
+        self.resolved = self.chains.resolve(
+            |held, classes, used| {
+                return match used {
+                    NodeId::Member(target) => index.rematch(held, classes, target),
+                    NodeId::Script(_) => None,
+                };
+            },
+            |used| {
+                return match used {
+                    NodeId::Member(target) => target.class.clone(),
+                    NodeId::Script(_) => None,
+                };
+            },
+            Hierarchy(&index.metadata),
+        );
     }
 
     fn admitted(&self) -> BTreeSet<EdgeKey> {

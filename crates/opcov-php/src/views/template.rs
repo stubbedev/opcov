@@ -123,6 +123,7 @@ fn method(member: &str, class: &str) -> Reference {
         member: member.to_owned(),
         receivers: known(class),
         query: known(class),
+        through_this: false,
         names: Vec::new(),
         objects: Vec::new(),
     };
@@ -133,6 +134,7 @@ fn named(member: &str, class: &str, names: Vec<String>) -> Reference {
         member: member.to_owned(),
         receivers: known(class),
         query: known(class),
+        through_this: false,
         names,
         objects: Vec::new(),
     };

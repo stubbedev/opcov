@@ -1051,6 +1051,49 @@ mod tree {
     }
 
     #[test]
+    fn a_this_call_in_an_inherited_method_confines_its_overrides_to_the_callers_class() {
+        let consumers = resolved_consumers(
+            index(),
+            "method App\\Identities\\OneLoginIdentity::logoutUrl",
+            "app/Identities",
+        );
+        assert_eq!(
+            consumers.first().map(String::as_str),
+            Some(
+                "1 method App\\Identities\\IdentityProvider::validateLogin Dispatched uses method App\\Identities\\OneLoginIdentity::logoutUrl"
+            ),
+            "the inherited method is the depth-1 consumer of the override it may dispatch to"
+        );
+        assert!(
+            consumers
+                .iter()
+                .all(|consumer| return !consumer.contains("GoogleIdentity::login")),
+            "GoogleIdentity::login runs the inherited validateLogin as a GoogleIdentity, whose own logoutUrl \
+             answers, so it is no further consumer: {consumers:?}"
+        );
+    }
+
+    #[test]
+    fn a_base_or_shared_caller_still_reaches_the_override_of_what_it_runs() {
+        let consumers = resolved_consumers(
+            index(),
+            "method App\\Identities\\OneLoginIdentity::logoutUrl",
+            "app/Identities",
+        );
+        let further: Vec<&str> = consumers.iter().skip(1).map(String::as_str).collect();
+        assert_eq!(
+            further,
+            [
+                "2 method App\\Identities\\IdentityProvider::recheck Dispatched uses method App\\Identities\\IdentityProvider::validateLogin",
+                "2 method App\\Identities\\OneLoginIdentity::relogin Dispatched uses method App\\Identities\\IdentityProvider::validateLogin",
+                "2 method App\\Identities\\SharedLogin::authenticate Dispatched uses method App\\Identities\\IdentityProvider::validateLogin",
+            ],
+            "a non-final caller of the inherited method, the changed subclass itself and a caller holding \
+             the abstract base may all run validateLogin as a OneLoginIdentity"
+        );
+    }
+
+    #[test]
     fn a_call_on_an_unknown_receiver_is_an_unresolved_use_not_a_consumer() {
         let index = written(
             "tree-by-name-call",

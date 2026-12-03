@@ -523,6 +523,7 @@ pub(crate) enum Reference {
         member: String,
         receivers: Classes,
         query: Classes,
+        through_this: bool,
         names: Vec<String>,
         objects: Vec<String>,
     },
@@ -697,6 +698,7 @@ impl Reference {
         let Self::Method {
             member,
             query,
+            through_this,
             names,
             objects,
             ..
@@ -708,6 +710,7 @@ impl Reference {
             member: member.clone(),
             receivers: Classes::Known(classes.to_vec()),
             query: query.clone(),
+            through_this: *through_this,
             names: names.clone(),
             objects: objects.clone(),
         });
@@ -906,6 +909,10 @@ fn read_property(
     };
     let declared = declared.unwrap_or_else(get_mixed);
     *read = Some(add_optional_union_type(declared, read.as_ref(), codebase));
+}
+
+const fn late_bound(receiver: &Receiver) -> bool {
+    return matches!(receiver.link, Link::This);
 }
 
 fn rooted_at_this(receiver: &Receiver) -> bool {
@@ -1424,6 +1431,7 @@ impl Resolver<'_> {
                 member,
                 receivers: receivers.clone(),
                 query: query.clone(),
+                through_this: late_bound(receiver),
                 names: names.to_vec(),
                 objects: objects.to_vec(),
             });
@@ -1544,6 +1552,7 @@ impl Resolver<'_> {
             member: member.to_owned(),
             receivers,
             query: Classes::Known(Vec::new()),
+            through_this: false,
             names: Vec::new(),
             objects: Vec::new(),
         });
@@ -1575,6 +1584,7 @@ impl Resolver<'_> {
                 member: method.to_owned(),
                 receivers: Classes::Known(vec![class.to_owned()]),
                 query: Classes::Known(Vec::new()),
+                through_this: false,
                 names: Vec::new(),
                 objects: Vec::new(),
             }],
@@ -1599,6 +1609,7 @@ impl Resolver<'_> {
                     member,
                     receivers: receivers.clone(),
                     query: Classes::Known(Vec::new()),
+                    through_this: false,
                     names: Vec::new(),
                     objects: Vec::new(),
                 };
@@ -1684,6 +1695,7 @@ impl Resolver<'_> {
             member: RENDERED_BY.to_owned(),
             receivers: Classes::Known(vec![VIEW_FACTORY.to_owned()]),
             query: Classes::Known(Vec::new()),
+            through_this: false,
             names,
             objects: Vec::new(),
         }];
@@ -1736,6 +1748,7 @@ impl Resolver<'_> {
                                 member,
                                 receivers: receivers.clone(),
                                 query: self.query_models(receiver),
+                                through_this: late_bound(receiver),
                                 names: Vec::new(),
                                 objects: Vec::new(),
                             });

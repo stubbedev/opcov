@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::facts::Reference;
-use crate::hierarchy::Scoped;
+use crate::hierarchy::{Hierarchy, Reaching, Scoped};
 use crate::narrowing::{Narrowed, Slot};
 use crate::target::Resolution;
 
@@ -26,6 +26,22 @@ struct Link<K> {
     label: String,
     level: u32,
     context: Context,
+    call: Call,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Call {
+    runtime: Reaching,
+    through_this: bool,
+}
+
+impl Call {
+    pub(crate) const fn new(runtime: Reaching, through_this: bool) -> Self {
+        return Self {
+            runtime,
+            through_this,
+        };
+    }
 }
 
 pub(crate) struct Reached {
@@ -43,6 +59,8 @@ type Rematched<K> = BTreeMap<(usize, Vec<String>, K), Option<Resolution>>;
 
 struct Resolving<'c, K, F> {
     chains: &'c Chains<K>,
+    guards: &'c BTreeMap<K, Reaching>,
+    hierarchy: Hierarchy<'c>,
     resolved: BTreeMap<K, Resolution>,
     rematch: F,
     rematched: Rematched<K>,
@@ -97,7 +115,17 @@ impl<K: Ord + Clone, F: FnMut(&Held, &[String], &K) -> Option<Resolution>> Resol
         return best;
     }
 
+    fn admits(&self, link: &Link<K>) -> bool {
+        let Some(guard) = self.guards.get(&link.used) else {
+            return true;
+        };
+        return !link.call.runtime.meet(guard, self.hierarchy).is_empty();
+    }
+
     fn effective(&mut self, link: &Link<K>) -> Option<Resolution> {
+        if !self.admits(link) {
+            return None;
+        }
         let state = link.context.state.clone();
         return self
             .through(&link.used, state.as_deref())
@@ -117,21 +145,78 @@ impl<K: Ord + Clone> Chains<K> {
         self.roots.insert(root);
     }
 
-    pub(crate) fn link(&mut self, owner: K, used: K, label: String, level: u32, context: Context) {
+    pub(crate) fn link(
+        &mut self,
+        owner: K,
+        used: K,
+        label: String,
+        level: u32,
+        context: Context,
+        call: Call,
+    ) {
         self.links.entry(owner).or_default().push(Link {
             used,
             label,
             level,
             context,
+            call,
         });
+    }
+
+    fn guards(
+        &self,
+        class_of: &impl Fn(&K) -> Option<String>,
+        hierarchy: Hierarchy<'_>,
+    ) -> BTreeMap<K, Reaching> {
+        let mut guards: BTreeMap<K, Reaching> = self
+            .links
+            .keys()
+            .chain(self.links.values().flatten().map(|link| return &link.used))
+            .map(|node| {
+                let whole = Reaching::whole(class_of(node).as_deref(), hierarchy);
+                return (node.clone(), whole);
+            })
+            .collect();
+        loop {
+            let seen = guards.clone();
+            let mut changed = false;
+            for (owner, links) in &self.links {
+                let whole = Reaching::whole(class_of(owner).as_deref(), hierarchy);
+                let mut guard = Reaching::nothing();
+                for link in links {
+                    let reached = if link.call.through_this {
+                        seen.get(&link.used).map_or_else(
+                            || return Reaching::any(),
+                            |guard| return link.call.runtime.meet(guard, hierarchy),
+                        )
+                    } else {
+                        whole.clone()
+                    };
+                    guard.join(&reached, hierarchy);
+                }
+                if guards.get(owner) != Some(&guard) {
+                    guards.insert(owner.clone(), guard);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        return guards;
     }
 
     pub(crate) fn resolve(
         &self,
         rematch: impl FnMut(&Held, &[String], &K) -> Option<Resolution>,
+        class_of: impl Fn(&K) -> Option<String>,
+        hierarchy: Hierarchy<'_>,
     ) -> BTreeMap<K, Reached> {
+        let guards = self.guards(&class_of, hierarchy);
         let mut resolving = Resolving {
             chains: self,
+            guards: &guards,
+            hierarchy,
             resolved: BTreeMap::new(),
             rematch,
             rematched: BTreeMap::new(),

@@ -6,8 +6,9 @@ use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
-use crate::chains::{Chains, Reached};
-use crate::consumers::Untyped;
+use crate::chains::{Call, Chains, Reached};
+use crate::consumers::{Untyped, Use};
+use crate::hierarchy::Hierarchy;
 use crate::index::{Index, IndexStats};
 use crate::matching::ChangedLines;
 use crate::members::{Collector, Lines, Member, Members, innermost_callable};
@@ -210,11 +211,38 @@ impl Index {
         chains: &Chains<String>,
         searched: &BTreeMap<String, Target>,
     ) -> BTreeMap<String, Reached> {
-        return chains.resolve(|held, classes, used| {
-            return searched
-                .get(used)
-                .and_then(|target| return self.rematch(held, classes, target));
-        });
+        return chains.resolve(
+            |held, classes, used| {
+                return searched
+                    .get(used)
+                    .and_then(|target| return self.rematch(held, classes, target));
+            },
+            |used| {
+                return searched
+                    .get(used)
+                    .and_then(|target| return target.class.clone());
+            },
+            Hierarchy(&self.metadata),
+        );
+    }
+}
+
+fn linked(chains: &mut Chains<String>, found: &Use, key: &str, level: u32) {
+    let (used, _) = split_via(&found.target);
+    let call = Call::new(found.runtime.clone(), found.through_this);
+    let contexts = found
+        .contexts
+        .iter()
+        .filter(|context| return context.resolution.unknown().is_none());
+    for context in contexts {
+        chains.link(
+            key.to_owned(),
+            used.to_owned(),
+            found.target.clone(),
+            level,
+            context.clone(),
+            call.clone(),
+        );
     }
 }
 
@@ -408,7 +436,7 @@ impl Index {
                 let in_file = members
                     .entry(found.path.clone())
                     .or_insert_with(|| return self.members_of(&found.path));
-                let (used, via) = split_via(&found.target);
+                let via = split_via(&found.target).1;
                 let owner = innermost_callable(in_file, found.line)
                     .map(|member| return attributed(member, via));
                 let key = owner.as_ref().map_or_else(
@@ -431,19 +459,7 @@ impl Index {
                     });
                     continue;
                 }
-                for context in found
-                    .contexts
-                    .into_iter()
-                    .filter(|context| return context.resolution.unknown().is_none())
-                {
-                    chains.link(
-                        key.clone(),
-                        used.to_owned(),
-                        found.target.clone(),
-                        level,
-                        context,
-                    );
-                }
+                linked(&mut chains, &found, &key, level);
                 consumers
                     .entry((found.path.clone(), key))
                     .or_insert_with(|| return consumer_at(&found.path, found.line, owner));
