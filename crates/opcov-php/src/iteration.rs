@@ -30,7 +30,7 @@ use crate::syntax::is_this;
 use callbacks::{CHUNKING, Chunking, RELATION};
 use keys::Keys;
 use mago_allocator::LocalArena;
-use returns::{Ending, Gap, Prover};
+use returns::{Enclosing, Ending, Gap, Prover, Reached};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Comparison {
@@ -130,6 +130,9 @@ pub enum Iteration {
     },
     Entered {
         first: Check,
+    },
+    Guarded {
+        reason: String,
     },
     MaybeSkipped,
 }
@@ -446,6 +449,8 @@ struct Iterated<'ast, 'arena> {
     aliasing: Aliasing,
     called: Option<Called>,
     callback: Option<Chunking<'ast, 'arena>>,
+    body: Option<Enclosing<'ast, 'arena>>,
+    variable: Option<&'ast [u8]>,
 }
 
 enum Answer {
@@ -472,6 +477,37 @@ fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
             r#type,
             unproven: None,
         }),
+    };
+}
+
+fn guarded<'arena>(
+    iterated: &Iterated<'_, 'arena>,
+    target: u32,
+    metadata: &CodebaseMetadata,
+    names: &ResolvedNames<'arena>,
+    artifacts: &AnalysisArtifacts,
+    r#type: Option<&str>,
+) -> Answer {
+    let maybe_empty = || {
+        return Answer::Known(Iteration::MaybeEmpty {
+            r#type: r#type.map(str::to_owned),
+            unproven: None,
+        });
+    };
+    let (Some(body), Some(variable)) = (iterated.body, iterated.variable) else {
+        return maybe_empty();
+    };
+    if iterated.aliasing == Aliasing::Referenced {
+        return maybe_empty();
+    }
+    return match Prover::new(metadata, names, artifacts).body(body, target) {
+        Reached::NonEmpty => Answer::Known(Iteration::Guarded {
+            reason: format!(
+                "a guard before it proves ${} non-empty",
+                String::from_utf8_lossy(variable)
+            ),
+        }),
+        Reached::MaybeEmpty(_) | Reached::Unfollowed => maybe_empty(),
     };
 }
 
@@ -530,9 +566,10 @@ fn entry(first: Option<FirstCheck>, artifacts: &AnalysisArtifacts) -> Iteration 
 struct Pending<'ast, 'arena> {
     offset: u32,
     span: Span,
-    variable: Option<Vec<u8>>,
+    variable: Option<&'ast [u8]>,
     called: Option<Called>,
     callback: Option<Chunking<'ast, 'arena>>,
+    body: Option<Enclosing<'ast, 'arena>>,
 }
 
 #[derive(Default)]
@@ -540,6 +577,7 @@ struct Scope<'ast, 'arena> {
     referenced: BTreeSet<Vec<u8>>,
     loops: Vec<Pending<'ast, 'arena>>,
     callback: Option<Chunking<'ast, 'arena>>,
+    body: Option<Enclosing<'ast, 'arena>>,
 }
 
 #[derive(Default)]
@@ -551,9 +589,14 @@ struct Loops<'ast, 'arena> {
 }
 
 impl<'ast, 'arena> Loops<'ast, 'arena> {
-    fn enter(&mut self, callback: Option<Chunking<'ast, 'arena>>) {
+    fn enter(
+        &mut self,
+        callback: Option<Chunking<'ast, 'arena>>,
+        body: Option<Enclosing<'ast, 'arena>>,
+    ) {
         self.scopes.push(Scope {
             callback,
+            body,
             ..Scope::default()
         });
     }
@@ -566,7 +609,7 @@ impl<'ast, 'arena> Loops<'ast, 'arena> {
             let referenced = pending
                 .variable
                 .as_ref()
-                .is_some_and(|variable| return scope.referenced.contains(variable));
+                .is_some_and(|variable| return scope.referenced.contains(*variable));
             let aliasing = if referenced {
                 Aliasing::Referenced
             } else {
@@ -579,6 +622,8 @@ impl<'ast, 'arena> Loops<'ast, 'arena> {
                     aliasing,
                     called: pending.called,
                     callback: pending.callback,
+                    body: pending.body,
+                    variable: pending.variable,
                 }),
             );
         }
@@ -756,9 +801,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
             scope.loops.push(Pending {
                 offset,
                 span: foreach.expression.span(),
-                variable: variable(foreach.expression).map(<[u8]>::to_vec),
+                variable: variable(foreach.expression),
                 called,
                 callback: scope.callback,
+                body: scope.body,
             });
         }
     }
@@ -791,16 +837,16 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
         }
     }
 
-    fn walk_in_function(&self, _: &'ast Function<'arena>, loops: &mut Loops<'ast, 'arena>) {
-        loops.enter(None);
+    fn walk_in_function(&self, function: &'ast Function<'arena>, loops: &mut Loops<'ast, 'arena>) {
+        loops.enter(None, Some(Enclosing::Function(function)));
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, loops: &mut Loops<'ast, 'arena>) {
         loops.leave();
     }
 
-    fn walk_in_method(&self, _: &'ast Method<'arena>, loops: &mut Loops<'ast, 'arena>) {
-        loops.enter(None);
+    fn walk_in_method(&self, method: &'ast Method<'arena>, loops: &mut Loops<'ast, 'arena>) {
+        loops.enter(None, Some(Enclosing::Method(method)));
     }
 
     fn walk_out_method(&self, _: &'ast Method<'arena>, loops: &mut Loops<'ast, 'arena>) {
@@ -812,7 +858,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
         _: &'ast PropertyHook<'arena>,
         loops: &mut Loops<'ast, 'arena>,
     ) {
-        loops.enter(None);
+        loops.enter(None, None);
     }
 
     fn walk_out_property_hook(
@@ -828,7 +874,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
         _: &'ast ArrowFunction<'arena>,
         loops: &mut Loops<'ast, 'arena>,
     ) {
-        loops.enter(None);
+        loops.enter(None, None);
     }
 
     fn walk_out_arrow_function(
@@ -851,7 +897,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
             loops.reference(name);
         }
         let callback = loops.callbacks.get(&closure.span().start.offset).copied();
-        loops.enter(callback);
+        loops.enter(callback, Some(Enclosing::Closure(closure)));
         for name in &captured {
             loops.reference(name);
         }
@@ -1124,7 +1170,7 @@ impl Index {
                 };
             })?;
             let mut found = Loops::default();
-            found.enter(None);
+            found.enter(None, None);
             Wanted {
                 offsets,
                 settings: &self.settings,
@@ -1158,6 +1204,20 @@ impl Index {
                                         offset,
                                         r#type.as_deref(),
                                     ),
+                                ),
+                                (
+                                    Answer::Known(Iteration::MaybeEmpty {
+                                        r#type,
+                                        unproven: None,
+                                    }),
+                                    None,
+                                ) => guarded(
+                                    &iterated,
+                                    offset,
+                                    &self.metadata,
+                                    names,
+                                    artifacts,
+                                    r#type.as_deref(),
                                 ),
                                 (answer, _) => answer,
                             }

@@ -204,6 +204,16 @@ mod returned_iterables {
     }
 
     #[test]
+    fn a_guard_on_an_array_mapped_from_the_iterable_proves_the_loop_non_empty() {
+        let found = iterations(EXPORTER, &["$mappedGuardRow"]);
+        assert!(
+            !matches!(found["$mappedGuardRow"], Iteration::MaybeEmpty { .. }),
+            "empty($ids) where $ids = array_map(cb, $rows) proves $rows non-empty, since array_map keeps the count: {:?}",
+            found["$mappedGuardRow"]
+        );
+    }
+
+    #[test]
     fn the_reason_reads_as_a_sentence() {
         assert_eq!(
             at("Exporter::filtered", 101).to_string(),

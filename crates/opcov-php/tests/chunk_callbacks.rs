@@ -90,6 +90,7 @@ mod chunk_callbacks {
             | Iteration::Returned { .. }
             | Iteration::Chunked { .. }
             | Iteration::Entered { .. }
+            | Iteration::Guarded { .. }
             | Iteration::MaybeSkipped => panic!("{iteration:?} is proven"),
         };
     }

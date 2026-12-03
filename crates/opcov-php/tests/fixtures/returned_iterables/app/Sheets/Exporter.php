@@ -210,4 +210,26 @@ final class Exporter
         foreach ($this->generated() as $generated) {
         }
     }
+
+    /** @param list<int> $rows */
+    private function mappedGuard(array $rows): array
+    {
+        $ids = array_map(static fn (int $row): int => $row, $rows);
+
+        if (empty($ids) || $this->disabled()) {
+            return array_fill_keys($ids, []);
+        }
+
+        $warnings = [];
+        foreach ($rows as $mappedGuardRow) {
+            $warnings[$mappedGuardRow] = [];
+        }
+
+        return $warnings;
+    }
+
+    private function disabled(): bool
+    {
+        return false;
+    }
 }

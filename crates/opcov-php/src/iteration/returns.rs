@@ -76,17 +76,30 @@ struct Fact {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Facts(BTreeMap<Vec<u8>, Fact>);
+struct Facts {
+    non_empty: BTreeMap<Vec<u8>, Fact>,
+    counted: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
+}
 
 impl Facts {
     fn with(mut self, other: Self) -> Self {
-        self.0.extend(other.0);
+        self.non_empty.extend(other.non_empty);
+        for (name, sources) in other.counted {
+            self.counted.entry(name).or_default().extend(sources);
+        }
         return self;
     }
 
     fn meet(mut self, other: &Self) -> Self {
-        self.0
-            .retain(|name, fact| return other.0.get(name) == Some(fact));
+        self.non_empty
+            .retain(|name, fact| return other.non_empty.get(name) == Some(fact));
+        self.counted.retain(|name, sources| {
+            let Some(theirs) = other.counted.get(name) else {
+                return false;
+            };
+            sources.retain(|source| return theirs.contains(source));
+            return !sources.is_empty();
+        });
         return self;
     }
 
@@ -94,11 +107,49 @@ impl Facts {
         if touched.everything {
             return Self::default();
         }
-        self.0.retain(|name, fact| {
+        self.non_empty.retain(|name, fact| {
             return !(touched.variables.contains(name)
                 || effectful && fact.holder == Holder::Collection);
         });
+        self.counted.retain(|name, sources| {
+            if touched.variables.contains(name) {
+                return false;
+            }
+            sources.retain(|source| return !touched.variables.contains(source));
+            return !sources.is_empty();
+        });
         return self;
+    }
+
+    fn counted(mut self, name: &[u8], source: &[u8]) -> Self {
+        for sources in self.counted.values_mut() {
+            sources.remove(name);
+        }
+        self.counted.remove(name);
+        self.counted
+            .entry(name.to_vec())
+            .or_default()
+            .insert(source.to_vec());
+        self.counted
+            .entry(source.to_vec())
+            .or_default()
+            .insert(name.to_vec());
+        return self;
+    }
+
+    fn equivalents(&self, name: &[u8]) -> BTreeSet<Vec<u8>> {
+        let mut found = BTreeSet::new();
+        let mut frontier = vec![name.to_vec()];
+        while let Some(current) = frontier.pop() {
+            if !found.insert(current.clone()) {
+                continue;
+            }
+            if let Some(sources) = self.counted.get(&current) {
+                frontier.extend(sources.iter().cloned());
+            }
+        }
+        found.remove(name);
+        return found;
     }
 }
 
@@ -364,6 +415,18 @@ fn touched_by_expression(expression: &Expression<'_>) -> Touched {
     return touched;
 }
 
+fn written_by_expression(expression: &Expression<'_>) -> Touched {
+    let mut written = Touched::default();
+    Writes.walk_expression(expression, &mut written);
+    return written;
+}
+
+fn guarding(condition: &Expression<'_>, facts: &Facts) -> Facts {
+    return facts
+        .clone()
+        .disturbed(&written_by_expression(condition), false);
+}
+
 fn touched_by_statement(statement: &Statement<'_>) -> Touched {
     let mut touched = Touched::default();
     Toucher.walk_statement(statement, &mut touched);
@@ -512,6 +575,26 @@ enum Goal {
     Loop(u32),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Enclosing<'ast, 'arena> {
+    Method(&'ast Method<'arena>),
+    Function(&'ast Function<'arena>),
+    Closure(&'ast Closure<'arena>),
+}
+
+impl<'ast, 'arena> Enclosing<'ast, 'arena> {
+    fn statements(self) -> Option<&'ast [Statement<'arena>]> {
+        return match self {
+            Self::Method(method) => match &method.body {
+                MethodBody::Concrete(block) => Some(block.statements.as_slice()),
+                MethodBody::Abstract(_) => None,
+            },
+            Self::Function(function) => Some(function.body.statements.as_slice()),
+            Self::Closure(closure) => Some(closure.body.statements.as_slice()),
+        };
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Reached {
     NonEmpty,
@@ -653,7 +736,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
 
     fn bound(&self, facts: &Facts, name: &[u8]) -> Option<Value> {
         return facts
-            .0
+            .non_empty
             .get(name)
             .and_then(|fact| return fact.value.clone())
             .or_else(|| {
@@ -724,6 +807,34 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             return Err(Gap::FallsThrough);
         }
         return Ok(());
+    }
+
+    pub(super) fn body<'ast>(mut self, body: Enclosing<'ast, 'arena>, target: u32) -> Reached {
+        let Some(statements) = body.statements() else {
+            return Reached::Unfollowed;
+        };
+        let mut aliased = BTreeSet::new();
+        match body {
+            Enclosing::Method(method) => Aliases.walk_method(method, &mut aliased),
+            Enclosing::Function(function) => Aliases.walk_function(function, &mut aliased),
+            Enclosing::Closure(closure) => Aliases.walk_closure(closure, &mut aliased),
+        }
+        self.aliased = aliased;
+        self.goal = Goal::Loop(target);
+        let walked = self
+            .statements(
+                statements,
+                Flow {
+                    reachable: true,
+                    facts: Facts::default(),
+                },
+            )
+            .is_ok();
+        return match self.reached.get() {
+            Some(true) if walked => Reached::NonEmpty,
+            Some(_) => Reached::MaybeEmpty(None),
+            None => Reached::Unfollowed,
+        };
     }
 
     pub(super) fn callback(
@@ -912,17 +1023,19 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         let mut rest = flow;
         let mut exits = Vec::with_capacity(clauses.len().saturating_add(2));
         for (condition, body) in std::iter::once((conditional.condition, first)).chain(clauses) {
-            let facts = self.after(condition, rest.facts);
+            let before = rest.facts;
+            let facts = self.after(condition, before.clone());
+            let guarding = guarding(condition, &before);
             exits.push(self.statements(
                 body,
                 Flow {
                     reachable: rest.reachable,
-                    facts: facts.clone().with(self.when(condition, true)),
+                    facts: facts.clone().with(self.when(condition, true, &guarding)),
                 },
             )?);
             rest = Flow {
                 reachable: rest.reachable,
-                facts: facts.with(self.when(condition, false)),
+                facts: facts.with(self.when(condition, false, &guarding)),
             };
         }
         exits.push(match otherwise {
@@ -984,7 +1097,14 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         let valued = evaluated.filter(|value| return value.kind().is_some());
         let proven = assignment.operator.is_assign()
             && (valued.is_some() || self.non_empty(assignment.rhs, &facts));
-        let after = self.after(expression, facts);
+        let mut after = self.after(expression, facts);
+        if let (true, Some(name), Some(source)) = (
+            assignment.operator.is_assign(),
+            variable(assignment.lhs),
+            self.preserving(assignment.rhs),
+        ) {
+            after = after.counted(name, &source);
+        }
         let holder = match valued.as_ref().and_then(Value::kind) {
             Some(Kind::Array) => Some(Holder::Array),
             Some(Kind::Collection) => Some(Holder::Collection),
@@ -994,6 +1114,21 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             return after;
         };
         return after.with(self.seeded(name, holder, None, valued));
+    }
+
+    fn preserving(&self, expression: &Expression<'arena>) -> Option<Vec<u8>> {
+        let Expression::Call(Call::Function(call)) = bare(expression) else {
+            return None;
+        };
+        let name = self.called(call)?;
+        let arguments = positional(&call.argument_list)?;
+        return match (name.as_slice(), arguments.as_slice()) {
+            (b"array_values" | b"array_keys", [array]) => variable(array).map(<[u8]>::to_vec),
+            (b"array_map", [callback, array]) if self.effect_free(callback) => {
+                variable(array).map(<[u8]>::to_vec)
+            }
+            _ => None,
+        };
     }
 
     fn holder(&self, expression: &Expression<'arena>) -> Option<Holder> {
@@ -1164,7 +1299,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             return false;
         };
         let rows = variable(call.object)
-            .and_then(|name| return facts.0.get(name))
+            .and_then(|name| return facts.non_empty.get(name))
             .and_then(|fact| return fact.rows.as_ref());
         let grouped = rows.map_or_else(
             || {
@@ -1300,8 +1435,11 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         });
     }
 
-    fn fact(&self, name: &[u8], holder: Holder) -> Facts {
-        return self.seeded(name, holder, None, None);
+    fn fact(&self, name: &[u8], holder: Holder, facts: &Facts) -> Facts {
+        let proven = std::iter::once(name.to_vec()).chain(facts.equivalents(name));
+        return proven.fold(Facts::default(), |proven, equivalent| {
+            return proven.with(self.seeded(&equivalent, holder, None, None));
+        });
     }
 
     fn seeded(
@@ -1314,14 +1452,17 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         if self.aliased.contains(name) {
             return Facts::default();
         }
-        return Facts(BTreeMap::from([(
-            name.to_vec(),
-            Fact {
-                holder,
-                rows,
-                value,
-            },
-        )]));
+        return Facts {
+            non_empty: BTreeMap::from([(
+                name.to_vec(),
+                Fact {
+                    holder,
+                    rows,
+                    value,
+                },
+            )]),
+            counted: BTreeMap::new(),
+        };
     }
 
     fn counted(&self, expression: &Expression<'arena>) -> Option<(&'arena [u8], Holder)> {
@@ -1337,6 +1478,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         comparison: Comparison,
         rhs: &Expression<'arena>,
         truth: bool,
+        facts: &Facts,
     ) -> Facts {
         let equality = matches!(
             comparison,
@@ -1366,30 +1508,33 @@ impl<'p, 'arena> Prover<'p, 'arena> {
         if comparison.holds(left, right) == truth {
             return Facts::default();
         }
-        return self.fact(name, holder);
+        return self.fact(name, holder, facts);
     }
 
-    fn when(&self, condition: &Expression<'arena>, truth: bool) -> Facts {
+    fn when(&self, condition: &Expression<'arena>, truth: bool, facts: &Facts) -> Facts {
         return match bare(condition) {
             Expression::UnaryPrefix(unary)
                 if matches!(unary.operator, UnaryPrefixOperator::Not(_)) =>
             {
-                self.when(unary.operand, !truth)
+                self.when(unary.operand, !truth, facts)
             }
             Expression::Binary(binary) => match (&binary.operator, truth) {
                 (BinaryOperator::And(_) | BinaryOperator::LowAnd(_), true)
-                | (BinaryOperator::Or(_) | BinaryOperator::LowOr(_), false) => self
-                    .after(binary.rhs, self.when(binary.lhs, truth))
-                    .with(self.when(binary.rhs, truth)),
+                | (BinaryOperator::Or(_) | BinaryOperator::LowOr(_), false) => {
+                    let lhs = self.when(binary.lhs, truth, facts);
+                    return self
+                        .after(binary.rhs, facts.clone().with(lhs))
+                        .with(self.when(binary.rhs, truth, facts));
+                }
                 (operator, _) => {
                     Comparison::of(operator).map_or_else(Facts::default, |comparison| {
-                        return self.compared(binary.lhs, comparison, binary.rhs, truth);
+                        return self.compared(binary.lhs, comparison, binary.rhs, truth, facts);
                     })
                 }
             },
             Expression::Variable(Variable::Direct(direct)) if truth => {
                 if self.holder(bare(condition)) == Some(Holder::Array) {
-                    self.fact(direct.name, Holder::Array)
+                    self.fact(direct.name, Holder::Array, facts)
                 } else {
                     Facts::default()
                 }
@@ -1397,7 +1542,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             tested => match (self.tested(tested), truth) {
                 (Some(Test::Empty(name, holder)), false)
                 | (Some(Test::NotEmpty(name, holder) | Test::Count(name, holder)), true) => {
-                    self.fact(name, holder)
+                    self.fact(name, holder, facts)
                 }
                 _ => Facts::default(),
             },
@@ -1422,23 +1567,24 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             Expression::Parenthesized(inner) => self.non_empty(inner.expression, facts),
             Expression::Array(array) => has_element(array.elements.iter()),
             Expression::LegacyArray(array) => has_element(array.elements.iter()),
-            Expression::Variable(Variable::Direct(direct)) => facts.0.contains_key(direct.name),
+            Expression::Variable(Variable::Direct(direct)) => {
+                facts.non_empty.contains_key(direct.name)
+            }
             Expression::Conditional(conditional) => {
                 let entered = self.after(conditional.condition, facts.clone());
+                let guarding = guarding(conditional.condition, facts);
                 let otherwise = self.non_empty(
                     conditional.r#else,
                     &entered
                         .clone()
-                        .with(self.when(conditional.condition, false)),
+                        .with(self.when(conditional.condition, false, &guarding)),
                 );
                 otherwise
                     && conditional.then.map_or_else(
                         || return self.holder(conditional.condition) == Some(Holder::Array),
                         |then| {
-                            return self.non_empty(
-                                then,
-                                &entered.with(self.when(conditional.condition, true)),
-                            );
+                            let guarded = self.when(conditional.condition, true, &guarding);
+                            return self.non_empty(then, &entered.with(guarded));
                         },
                     )
             }

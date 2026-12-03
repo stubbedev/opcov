@@ -82,6 +82,7 @@ pub(crate) enum NonEmpty {
     Returns { methods: Vec<String> },
     Chunk { method: String },
     Bounds { first: Check },
+    Guarded { reason: String },
 }
 
 impl fmt::Display for NonEmpty {
@@ -99,6 +100,7 @@ impl fmt::Display for NonEmpty {
                 "{method} calls its callback only with a non-empty chunk"
             ),
             Self::Bounds { first } => write!(formatter, "its bounds are constant: {first}"),
+            Self::Guarded { reason } => write!(formatter, "{reason}"),
         };
     }
 }
@@ -242,6 +244,9 @@ impl<'r> Evaluated<'r> {
                     method: method.clone(),
                 },
                 Some(Iteration::Entered { first }) => NonEmpty::Bounds { first: *first },
+                Some(Iteration::Guarded { reason }) => NonEmpty::Guarded {
+                    reason: reason.clone(),
+                },
                 Some(Iteration::MaybeEmpty { unproven, .. }) => {
                     result.loops_never_zero.push(NeverZero {
                         looped: candidate.finding,

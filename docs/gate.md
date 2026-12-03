@@ -170,6 +170,14 @@ with the reason in `because`) instead of counting it, when
   over a variable the function takes a reference to (`&$items`, also in a
   closure's `use`) still counts, since a write through the reference can
   empty it unseen.
+- or an earlier guard in the same function proves the iterated value
+  non-empty: a branch that returns, throws or exits when `empty($x)`,
+  `count($x) === 0` or `$c->isEmpty()` holds, where `$x` is the iterated
+  variable or a copy that keeps its count (`array_map`, `array_values`,
+  `array_keys`). The loop is listed with `because` naming what the guard
+  proves (`"by": "guarded"` with `reason` in JSON). A write to either value
+  between the guard and the loop, a by-reference binding, or a value a call
+  may change still counts.
 - or a `for` loop's first check holds on constant bounds: its single
   condition compares the counter with a constant expression (a literal, a
   `self::` or `Foo::` constant, a global constant, or arithmetic on them)

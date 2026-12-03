@@ -11,6 +11,12 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `opcov gate` no longer holds a loop to a zero-iteration run when an earlier
+  guard on a copy that keeps the count proves the iterated value non-empty,
+  as `empty($ids)` with `$ids = array_map(…, $rows)` does (#136).
+
 ## [0.6.6] - 2026-12-03
 
 ### Fixed
