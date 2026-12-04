@@ -1,5 +1,5 @@
 use super::{Feature, Framework, Member, listed, same};
-use crate::facts::Passed;
+use crate::facts::{CONSTRUCTOR as CONSTRUCTOR_NAME, Passed};
 use crate::hierarchy::Hierarchy;
 use crate::laravel::{
     Abilities, AbilityName, Gate, ability_method, bound_by_actions, public_method, resolved_ability,
@@ -44,7 +44,7 @@ const ROUTE_CAN: &[&str] = &["can"];
 const MIDDLEWARE: &[&str] = &["middleware"];
 const CONTROLLER_MIDDLEWARE: &str = "Illuminate\\Routing\\Controllers\\Middleware";
 const HAS_MIDDLEWARE: &str = "Illuminate\\Routing\\Controllers\\HasMiddleware";
-const CONSTRUCTOR: &[&str] = &["__construct"];
+const CONSTRUCTOR: &[&str] = &[CONSTRUCTOR_NAME];
 const UNAMBIGUOUS: &[&str] = &[
     "allows",
     "denies",
@@ -64,7 +64,7 @@ pub(super) static PASSED: &[&[&str]] = &[
     AUTHORIZE_RESOURCE,
     ROUTE_CAN,
     MIDDLEWARE,
-    &[CONTROLLER_MIDDLEWARE],
+    CONSTRUCTOR,
 ];
 
 pub(super) static RETURNED: &[&str] = MIDDLEWARE;

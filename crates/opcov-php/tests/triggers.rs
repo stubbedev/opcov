@@ -23,18 +23,22 @@ mod triggers {
         });
     }
 
-    fn request(targets: &[&str]) -> Request {
+    fn request(within: &str, targets: &[&str]) -> Request {
         return Request {
             targets: targets
                 .iter()
                 .map(|target| return target.parse().unwrap())
                 .collect(),
-            within: vec!["app/Uses".to_owned()],
+            within: vec![within.to_owned()],
         };
     }
 
     fn search(targets: &[&str]) -> Search {
-        return index().uses(&request(targets));
+        return index().uses(&request("app/Uses", targets));
+    }
+
+    fn in_file_uses(path: &str, targets: &[&str]) -> Vec<String> {
+        return listed(index().uses(&request(path, targets)));
     }
 
     fn listed(search: Search) -> Vec<String> {
@@ -149,7 +153,10 @@ mod triggers {
                 ),
             )]));
         let index = Index::build(&project).unwrap();
-        let found = listed(index.uses(&request(&["method App\\Models\\Post::scopePublished"])));
+        let found = listed(index.uses(&request(
+            "app/Uses",
+            &["method App\\Models\\Post::scopePublished"],
+        )));
         assert_eq!(
             in_file(&found, "app/Uses/Scopes.php:"),
             [
@@ -295,6 +302,19 @@ final class Fires
                 "app/Uses/Abilities.php:17 method App\\Policies\\LedgerPolicy::update Unresolved(Receiver)",
             ],
             "Gate::allows is the facade's class-side entry, so an instance call on a Gate facade is no check; the contract and an unknown receiver still are, on either side"
+        );
+    }
+
+    #[test]
+    fn a_middleware_built_in_a_controller_authorizes_the_action_its_bound_model_names() {
+        let update = "method App\\Policies\\LedgerPolicy::update";
+        assert_eq!(
+            in_file_uses("app/Http/Controllers/LedgerController.php", &[update]),
+            [
+                "app/Http/Controllers/LedgerController.php:14 method App\\Policies\\LedgerPolicy::update Typed",
+                "app/Http/Controllers/LedgerController.php:15 method App\\Policies\\LedgerPolicy::update Typed",
+            ],
+            "a Middleware built in a controller's constructor passes its can: string to the middleware's __construct, and so does one built from a class that extends it, authorizing the action whose Ledger $ledger parameter binds the ledger route parameter; the Report built beside them is no middleware"
         );
     }
 

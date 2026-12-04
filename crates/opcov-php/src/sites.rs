@@ -29,6 +29,7 @@ use mago_syntax::walker::Walker;
 use mago_word::Word;
 
 use crate::eloquent::reads_arguments;
+use crate::facts::CONSTRUCTOR;
 use crate::laravel::array_rule_names;
 use crate::laravel::{CALL, VIA, convention_function, convention_member, pipes};
 use crate::members::literal_key;
@@ -1275,7 +1276,7 @@ impl Collector<'_, '_> {
         span: Span,
         sites: &mut Sites,
     ) {
-        let name = match callee {
+        let member = match callee {
             Callee::Method {
                 member: Name::Literal(member),
                 ..
@@ -1283,16 +1284,13 @@ impl Collector<'_, '_> {
             | Callee::Static {
                 member: Name::Literal(member),
                 ..
-            }
-            | Callee::New(ClassReference::Named(member)) => member,
-            Callee::Method { .. }
-            | Callee::Static { .. }
-            | Callee::New(_)
-            | Callee::Function(_) => {
+            } => member.as_str(),
+            Callee::New(_) => CONSTRUCTOR,
+            Callee::Method { .. } | Callee::Static { .. } | Callee::Function(_) => {
                 return;
             }
         };
-        if !passes(name) {
+        if !passes(member) {
             return;
         }
         let listed = arguments.arguments.len();

@@ -40,6 +40,11 @@ as the release notes, and refuses to release a version that has no section here.
   reaches every accessor and everything that loads the model (#147). A read of
   the whole array, a read with a dynamic key, a non-array property, a
   deletion and a hunk outside the entries all still count.
+- `opcov consumers` resolves a middleware a controller's constructor builds with
+  `new Middleware('can:...')` to the middleware's `__construct`, the name every
+  other member is keyed by, so a `can:` ability bound to a route model
+  authorizes the action; it covers a subclass of
+  `Illuminate\Routing\Controllers\Middleware` too (#156).
 - `opcov consumers` resolves a gate check, an MCP registrar, a mail,
   notification or broadcast entry, and a queued job's `through()` only for the
   call form it models, so `$facade->to(...)` on an unknown receiver no longer
