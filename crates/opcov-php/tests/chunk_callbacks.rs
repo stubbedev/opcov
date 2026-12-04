@@ -268,6 +268,30 @@ mod chunk_callbacks {
     }
 
     #[test]
+    fn a_statement_that_neither_writes_nor_calls_keeps_a_collection_fact() {
+        let found = iterations(&["$pastAnUnsetRow"]);
+        assert_eq!(
+            found["$pastAnUnsetRow"],
+            Iteration::Guarded {
+                reason: "a guard before it proves $pastAnUnset non-empty".to_owned(),
+            },
+            "unset($other) writes $other and calls nothing, so the fact the guard proved about $pastAnUnset stands"
+        );
+    }
+
+    #[test]
+    fn a_write_a_call_or_a_by_reference_binding_still_forgets_a_collection_fact() {
+        let found = iterations(&["$pastAWriteRow", "$pastACallRow", "$pastAReferenceRow"]);
+        for target in ["$pastAWriteRow", "$pastACallRow", "$pastAReferenceRow"] {
+            assert!(
+                matches!(found[target], Iteration::MaybeEmpty { .. }),
+                "{target}: a write, a call and a by-reference binding each invalidate what the guard proved: {:?}",
+                found[target]
+            );
+        }
+    }
+
+    #[test]
     fn a_collection_guard_holds_when_no_subclass_overrides_what_it_relies_on() {
         let found = iterations(&["$heading"]);
         assert_eq!(

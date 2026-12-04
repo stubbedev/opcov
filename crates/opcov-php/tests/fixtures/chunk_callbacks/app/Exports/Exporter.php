@@ -284,4 +284,45 @@ final class Exporter
     private function send(mixed $value): void
     {
     }
+
+    public function pastAnUnset(Collection $pastAnUnset, int $other): void
+    {
+        if ($pastAnUnset->isEmpty()) {
+            return;
+        }
+        unset($other);
+        foreach ($pastAnUnset as $pastAnUnsetRow) {
+        }
+    }
+
+    public function pastAWrite(Collection $pastAWrite): void
+    {
+        if ($pastAWrite->isEmpty()) {
+            return;
+        }
+        $pastAWrite = new Collection();
+        foreach ($pastAWrite as $pastAWriteRow) {
+        }
+    }
+
+    public function pastACall(Collection $pastACall): void
+    {
+        if ($pastACall->isEmpty()) {
+            return;
+        }
+        $this->send(1);
+        foreach ($pastACall as $pastACallRow) {
+        }
+    }
+
+    public function pastAReference(Collection $pastAReference): void
+    {
+        if ($pastAReference->isEmpty()) {
+            return;
+        }
+        $alias = &$pastAReference;
+        unset($alias);
+        foreach ($pastAReference as $pastAReferenceRow) {
+        }
+    }
 }

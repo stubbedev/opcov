@@ -13,6 +13,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov gate` no longer drops a non-empty collection fact for a statement
+  that neither writes the looped variable nor calls anything, so a loop after
+  such a statement is listed as proven instead of held to zero runs (#150).
 - A `@var` or `@method` tag whose type is a builtin word (`mixed`, `int`, `array`,
   `self`, ...) no longer records a class named after it in the report (#153).
 
