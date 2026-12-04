@@ -321,4 +321,35 @@ final class Exporter
 
         return $available;
     }
+
+    public function twicePasses(): array
+    {
+        $passes = $this->templateFolderPasses();
+        $copied = [];
+        foreach ($passes as $copiedPass) {
+            $copied[] = $copiedPass;
+        }
+        unset($copied);
+        foreach ($passes as $thumbnailedPass) {
+        }
+
+        return $passes;
+    }
+
+    public function writtenPasses(): array
+    {
+        $passes = $this->templateFolderPasses();
+        foreach ($passes as $writtenPass) {
+        }
+        $this->forget($passes);
+        foreach ($passes as $afterWrite) {
+        }
+
+        return $passes;
+    }
+
+    private function forget(array &$passes): void
+    {
+        $passes = [];
+    }
 }

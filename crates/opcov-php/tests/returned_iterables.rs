@@ -272,6 +272,37 @@ mod returned_iterables {
     }
 
     #[test]
+    fn a_second_loop_over_the_same_variable_is_still_non_empty() {
+        let found = iterations(EXPORTER, &["$copiedPass", "$thumbnailedPass"]);
+        let expected = returned(&["App\\Sheets\\Exporter::templateFolderPasses"]);
+        assert_eq!(
+            found["$copiedPass"], expected,
+            "the assignment from the call keeps the first loop non-empty: {:?}",
+            found["$copiedPass"]
+        );
+        assert_eq!(
+            found["$thumbnailedPass"], expected,
+            "looping over $passes, writing $copied and unsetting it between the loops read $passes without writing it: {:?}",
+            found["$thumbnailedPass"]
+        );
+    }
+
+    #[test]
+    fn a_write_between_the_loops_still_forgets_the_non_empty_fact() {
+        let found = iterations(EXPORTER, &["$writtenPass", "$afterWrite"]);
+        assert_eq!(
+            found["$writtenPass"],
+            returned(&["App\\Sheets\\Exporter::templateFolderPasses"]),
+            "the first loop sees the non-empty return"
+        );
+        assert!(
+            matches!(found["$afterWrite"], Iteration::MaybeEmpty { .. }),
+            "$this->forget($passes) writes $passes through a by-reference argument, so the second loop may run zero times: {:?}",
+            found["$afterWrite"]
+        );
+    }
+
+    #[test]
     fn a_loop_over_a_parameter_every_call_proves_non_empty_is_not_held() {
         let found = iterations(EXPORTER, &["$target"]);
         assert_eq!(

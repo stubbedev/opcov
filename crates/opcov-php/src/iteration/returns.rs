@@ -594,12 +594,6 @@ fn guarding(condition: &Expression<'_>, facts: &Facts) -> Facts {
         .disturbed(&written_by_expression(condition), false);
 }
 
-fn touched_by_statement(statement: &Statement<'_>) -> Touched {
-    let mut touched = Touched::default();
-    Toucher.walk_statement(statement, &mut touched);
-    return touched;
-}
-
 #[derive(Default)]
 struct Nested<'ast, 'arena> {
     depth: usize,
@@ -1410,17 +1404,17 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 facts,
             }),
             _ => {
-                let touched = touched_by_statement(statement);
-                let facts = if touched.labels {
+                let written = written_by_statement(statement);
+                let facts = if written.labels {
                     Facts::default()
                 } else {
-                    facts.disturbed(&touched, true)
+                    facts.disturbed(&written, true)
                 };
                 for returned in returns_in(statement) {
                     self.returned(returned, &facts)?;
                 }
                 Ok(Flow {
-                    reachable: reachable || touched.labels,
+                    reachable: reachable || written.labels,
                     facts,
                 })
             }

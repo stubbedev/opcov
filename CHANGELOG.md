@@ -11,6 +11,12 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `opcov gate` keeps a loop's non-empty fact across a statement that only
+  reads the looped variable, so a second `foreach` over it is listed as
+  non-empty as well (#145).
+
 ## [0.6.10] - 2026-12-03
 
 ### Fixed
