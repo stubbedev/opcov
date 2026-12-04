@@ -220,6 +220,40 @@ mod messaging {
     }
 
     #[test]
+    fn an_instance_call_on_the_mail_facade_is_no_mailable() {
+        assert_eq!(
+            uses(&["method App\\Models\\Subscriber::preferredLocale"]),
+            [
+                "app/Uses/Calls.php:13 method App\\Models\\Subscriber::preferredLocale Typed",
+                "app/Uses/Calls.php:14 method App\\Models\\Subscriber::preferredLocale Typed",
+                "app/Uses/Calls.php:15 method App\\Models\\Subscriber::preferredLocale Unresolved(Receiver)",
+                "app/Uses/Calls.php:16 method App\\Models\\Subscriber::preferredLocale Unresolved(Receiver)",
+            ],
+            "Mail::to is the facade's class-side entry, so an instance call on a Mail facade is no mail and neither is a class-side call on an unknown class; the Mailer contract and an unknown object still reach the notifiable's locale"
+        );
+    }
+
+    #[test]
+    fn a_class_side_to_and_a_mailer_to_still_reach_the_notifiable() {
+        let found = uses(&["method App\\Models\\Subscriber::preferredLocale"]);
+        assert_eq!(
+            found
+                .iter()
+                .filter(|found| {
+                    return found.starts_with("app/Uses/Calls.php:13")
+                        || found.starts_with("app/Uses/Calls.php:14");
+                })
+                .cloned()
+                .collect::<Vec<String>>(),
+            [
+                "app/Uses/Calls.php:13 method App\\Models\\Subscriber::preferredLocale Typed",
+                "app/Uses/Calls.php:14 method App\\Models\\Subscriber::preferredLocale Typed",
+            ],
+            "a known receiver on either side of the facade still resolves: Mail::to class-side and the Mailer contract object-side"
+        );
+    }
+
+    #[test]
     fn registering_a_channel_class_reaches_its_join_method() {
         let found = uses_within(
             &["app/Uses", "routes"],

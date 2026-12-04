@@ -5,7 +5,7 @@ use crate::laravel::{
     Abilities, AbilityName, Gate, ability_method, bound_by_actions, public_method, resolved_ability,
 };
 use crate::target::{Resolution, Unknown};
-use crate::triggers::{Cause, Occasion, Passes, Trigger, any_is};
+use crate::triggers::{Cause, Edge, Occasion, Passes, Trigger, any_is};
 use crate::types::Classes;
 
 const GATE_FACADE: &str = "Illuminate\\Support\\Facades\\Gate";
@@ -92,6 +92,7 @@ enum Bound {
 
 struct Check {
     class: &'static str,
+    edge: Edge,
     members: &'static [&'static str],
     form: Form,
 }
@@ -104,26 +105,31 @@ const DIRECT: Form = Form::Direct {
 const CHECKS: [Check; 17] = [
     Check {
         class: GATE_FACADE,
+        edge: Edge::Class,
         members: GATE_CHECKS,
         form: DIRECT,
     },
     Check {
         class: GATE_CONTRACT,
+        edge: Edge::Object,
         members: GATE_CHECKS,
         form: DIRECT,
     },
     Check {
         class: AUTHORIZABLE_CONTRACT,
+        edge: Edge::Object,
         members: CONTRACT_CHECKS,
         form: DIRECT,
     },
     Check {
         class: AUTHORIZABLE,
+        edge: Edge::Object,
         members: USER_CHECKS,
         form: DIRECT,
     },
     Check {
         class: AUTHORIZES_REQUESTS,
+        edge: Edge::Object,
         members: AUTHORIZE_CHECKS,
         form: Form::Guessed {
             ability: 0,
@@ -132,6 +138,7 @@ const CHECKS: [Check; 17] = [
     },
     Check {
         class: AUTHORIZES_REQUESTS,
+        edge: Edge::Object,
         members: AUTHORIZE_FOR_USER,
         form: Form::Guessed {
             ability: 1,
@@ -140,56 +147,67 @@ const CHECKS: [Check; 17] = [
     },
     Check {
         class: AUTHORIZES_REQUESTS,
+        edge: Edge::Object,
         members: AUTHORIZE_RESOURCE,
         form: Form::Resource,
     },
     Check {
         class: ROUTE,
+        edge: Edge::Object,
         members: ROUTE_CAN,
         form: Form::RouteCan,
     },
     Check {
         class: ROUTE_REGISTRAR,
+        edge: Edge::Object,
         members: ROUTE_CAN,
         form: Form::RouteCan,
     },
     Check {
         class: ROUTE_FACADE,
+        edge: Edge::Class,
         members: ROUTE_CAN,
         form: Form::RouteCan,
     },
     Check {
         class: ROUTE,
+        edge: Edge::Object,
         members: MIDDLEWARE,
         form: Form::Middleware(Bound::Route),
     },
     Check {
         class: ROUTE_REGISTRAR,
+        edge: Edge::Object,
         members: MIDDLEWARE,
         form: Form::Middleware(Bound::Route),
     },
     Check {
         class: ROUTE_FACADE,
+        edge: Edge::Class,
         members: MIDDLEWARE,
         form: Form::Middleware(Bound::Route),
     },
     Check {
         class: ROUTER,
+        edge: Edge::Object,
         members: MIDDLEWARE,
         form: Form::Middleware(Bound::Route),
     },
     Check {
         class: CONTROLLER,
+        edge: Edge::Object,
         members: MIDDLEWARE,
         form: Form::Middleware(Bound::Controller),
     },
     Check {
         class: HAS_MIDDLEWARE,
+        edge: Edge::Class,
         members: MIDDLEWARE,
         form: Form::Middleware(Bound::Controller),
     },
     Check {
         class: CONTROLLER_MIDDLEWARE,
+        edge: Edge::Class,
         members: CONSTRUCTOR,
         form: Form::Middleware(Bound::Controller),
     },
@@ -517,6 +535,7 @@ impl AbilityCheck {
     ) -> Option<Resolution> {
         return CHECKS
             .iter()
+            .filter(|check| return check.edge.opens(Some(passes.calling)))
             .filter(|check| return listed(check.members, passes.member))
             .filter_map(|check| {
                 let called = any_is(hierarchy, passes.receivers, check.class)?;

@@ -13,23 +13,20 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov gate` keeps a loop's non-empty fact across a statement that only
+  reads the looped variable, so a second `foreach` over it is listed as
+  non-empty as well (#145).
 - `opcov gate` keeps a loop's non-empty fact across an expression that only
   reads the looped variable, so a second condition that mentions it no longer
   holds the loop below it to zero runs (#149).
 - `opcov gate` no longer drops a non-empty collection fact for a statement
   that neither writes the looped variable nor calls anything, so a loop after
   such a statement is listed as proven instead of held to zero runs (#150).
-- A `@var` or `@method` tag whose type is a builtin word (`mixed`, `int`, `array`,
-  `self`, ...) no longer records a class named after it in the report (#153).
-
-### Fixed
-
-- `opcov gate` keeps a loop's non-empty fact across a statement that only
-  reads the looped variable, so a second `foreach` over it is listed as
-  non-empty as well (#145).
 - `opcov gate` reads a class's `@method` tags, so a `match` whose subject is
   `Foo::run(...)` is exhaustive over the enum such a tag names, and its
   `MatchNoArm` outcome is not listed (#148).
+- A `@var` or `@method` tag whose type is a builtin word (`mixed`, `int`, `array`,
+  `self`, ...) no longer records a class named after it in the report (#153).
 - `opcov consumers` no longer treats `->from(...)` on an untyped receiver as
   spatie/laravel-data's static `Data::from()`, so a query builder's
   `->from('table')` or a mailer's `$message->from('...')` no longer matches
@@ -40,6 +37,10 @@ as the release notes, and refuses to release a version that has no section here.
   reaches every accessor and everything that loads the model (#147). A read of
   the whole array, a read with a dynamic key, a non-array property, a
   deletion and a hunk outside the entries all still count.
+- `opcov consumers` resolves a gate check, an MCP registrar, a mail,
+  notification or broadcast entry, and a queued job's `through()` only for the
+  call form it models, so `$facade->to(...)` on an unknown receiver no longer
+  reaches the class-side entry of the same name (#151).
 
 ## [0.6.10] - 2026-12-03
 

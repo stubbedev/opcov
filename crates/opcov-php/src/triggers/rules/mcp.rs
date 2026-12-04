@@ -3,13 +3,13 @@ use super::{Feature, Framework, Member, listed};
 use crate::facts::CONSTRUCTOR;
 use crate::hierarchy::Access;
 use crate::target::{Kind, Resolution};
-use crate::triggers::{At, Cause, Items, Occasion, Passing, Trigger};
+use crate::triggers::{At, Cause, Edge, Items, Occasion, Passing, Trigger};
 
 const SERVER: &str = "Laravel\\Mcp\\Server";
 const PRIMITIVE: &str = "Laravel\\Mcp\\Server\\Primitive";
-const REGISTRARS: [&str; 2] = [
-    "Laravel\\Mcp\\Facades\\Mcp",
-    "Laravel\\Mcp\\Server\\Registrar",
+const REGISTRARS: [(&str, Edge); 2] = [
+    ("Laravel\\Mcp\\Facades\\Mcp", Edge::Class),
+    ("Laravel\\Mcp\\Server\\Registrar", Edge::Object),
 ];
 const REGISTERS: [&str; 2] = ["web", "local"];
 const SERVER_CLASS: usize = 1;
@@ -99,9 +99,10 @@ fn registered(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
                 .iter()
                 .filter(|(_, served)| return *served == resolution)
                 .flat_map(|(server, _)| {
-                    return REGISTRARS.iter().map(move |registrar| {
+                    return REGISTRARS.iter().map(move |(registrar, edge)| {
                         return Occasion::Passed(Passing {
                             class: (*registrar).to_owned(),
+                            edge: *edge,
                             members: REGISTERS
                                 .iter()
                                 .map(|register| return (*register).to_owned())

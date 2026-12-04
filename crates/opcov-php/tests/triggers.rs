@@ -280,4 +280,44 @@ final class Fires
             "a listener of events opcov cannot read hears the event() call but not the job's Bus dispatch"
         );
     }
+
+    #[test]
+    fn an_instance_call_on_the_gate_facade_is_no_gate_check() {
+        assert_eq!(
+            in_file(
+                &uses(&["method App\\Policies\\LedgerPolicy::update"]),
+                "app/Uses/Abilities.php:",
+            ),
+            [
+                "app/Uses/Abilities.php:13 method App\\Policies\\LedgerPolicy::update Typed",
+                "app/Uses/Abilities.php:14 method App\\Policies\\LedgerPolicy::update Typed",
+                "app/Uses/Abilities.php:15 method App\\Policies\\LedgerPolicy::update Unresolved(Receiver)",
+                "app/Uses/Abilities.php:17 method App\\Policies\\LedgerPolicy::update Unresolved(Receiver)",
+            ],
+            "Gate::allows is the facade's class-side entry, so an instance call on a Gate facade is no check; the contract and an unknown receiver still are, on either side"
+        );
+    }
+
+    #[test]
+    fn a_class_side_gate_check_and_a_contract_check_still_resolve() {
+        let found = in_file(
+            &uses(&["method App\\Policies\\LedgerPolicy::update"]),
+            "app/Uses/Abilities.php:",
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|found| {
+                    return found.starts_with("app/Uses/Abilities.php:13")
+                        || found.starts_with("app/Uses/Abilities.php:14");
+                })
+                .cloned()
+                .collect::<Vec<String>>(),
+            [
+                "app/Uses/Abilities.php:13 method App\\Policies\\LedgerPolicy::update Typed",
+                "app/Uses/Abilities.php:14 method App\\Policies\\LedgerPolicy::update Typed",
+            ],
+            "Gate::allows class-side and the Gate contract object-side both reach the policy's update"
+        );
+    }
 }

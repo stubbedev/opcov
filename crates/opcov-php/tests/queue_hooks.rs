@@ -247,6 +247,30 @@ mod queue_hooks {
     }
 
     #[test]
+    fn through_on_a_class_is_no_middleware() {
+        assert_eq!(
+            found(&["method App\\Queue\\Held::handle".to_owned()]),
+            [
+                "app/Uses/HeldThrough.php:12 method App\\Queue\\Held::handle Typed",
+                "app/Uses/HeldThrough.php:13 method App\\Queue\\Held::handle Unresolved(Receiver)",
+            ],
+            "through() is the pending dispatch's and the queueable job's, both object-side, so a class-side through() on an unknown class passes no middleware while an unknown object still does"
+        );
+    }
+
+    #[test]
+    fn a_through_on_a_pending_dispatch_still_runs_the_middleware() {
+        assert_eq!(
+            found(&["method App\\Queue\\Held::handle".to_owned()])
+                .into_iter()
+                .filter(|found| return found.starts_with("app/Uses/HeldThrough.php:12"))
+                .collect::<Vec<String>>(),
+            ["app/Uses/HeldThrough.php:12 method App\\Queue\\Held::handle Typed"],
+            "a pending dispatch's through() still passes the middleware it is given"
+        );
+    }
+
+    #[test]
     fn schedule_job_dispatches_any_class_it_is_given() {
         assert_eq!(
             found(&[

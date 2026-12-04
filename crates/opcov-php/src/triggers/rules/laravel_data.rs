@@ -21,7 +21,7 @@ use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{Mapping, descendants};
 use crate::sites::{Arity, Calling};
 use crate::target::{Resolution, Unknown};
-use crate::triggers::{Cause, Moment, Occasion, Occurrence, Passes, Trigger};
+use crate::triggers::{Cause, Edge, Moment, Occasion, Occurrence, Passes, Trigger};
 use crate::types::{Classes, literal_strings, union_of};
 
 const BASE_DATA: &str = "Spatie\\LaravelData\\Contracts\\BaseData";
@@ -193,18 +193,15 @@ enum Entry<'e> {
 }
 
 impl Entry<'_> {
-    const fn class_side(&self) -> bool {
-        return matches!(
-            self,
-            Self::Creating { .. } | Self::Collecting { .. } | Self::Validating
-        );
+    const fn edge(&self) -> Edge {
+        return match self {
+            Self::Creating { .. } | Self::Collecting { .. } | Self::Validating => Edge::Class,
+            Self::Transforming { .. } => Edge::Both,
+        };
     }
 
     const fn opens_to(&self, call: Option<Calling>) -> bool {
-        return match call {
-            Some(Calling::Object) => !self.class_side(),
-            Some(Calling::Class) | None => true,
-        };
+        return self.edge().opens(call);
     }
 }
 

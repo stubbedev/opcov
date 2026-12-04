@@ -191,9 +191,29 @@ pub(crate) enum Items {
     Each,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Class,
+    Object,
+    Both,
+}
+
+impl Edge {
+    pub(crate) const fn opens(self, call: Option<Calling>) -> bool {
+        return match (self, call) {
+            (Self::Class, Some(Calling::Object)) | (Self::Object, Some(Calling::Class)) => false,
+            (
+                Self::Class | Self::Object | Self::Both,
+                Some(Calling::Class | Calling::Object) | None,
+            ) => true,
+        };
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Passing {
     pub(crate) class: String,
+    pub(crate) edge: Edge,
     pub(crate) members: Vec<String>,
     pub(crate) at: At,
     pub(crate) passed: String,
@@ -217,10 +237,11 @@ pub(crate) struct Passes<'r> {
 
 impl Passing {
     fn reached(&self, hierarchy: Hierarchy<'_>, passes: &Passes<'_>) -> Option<Resolution> {
-        if !self
-            .members
-            .iter()
-            .any(|name| return name.eq_ignore_ascii_case(passes.member))
+        if !self.edge.opens(Some(passes.calling))
+            || !self
+                .members
+                .iter()
+                .any(|name| return name.eq_ignore_ascii_case(passes.member))
         {
             return None;
         }

@@ -6,7 +6,9 @@ use super::{
 use crate::hierarchy::Access;
 use crate::laravel::{Listed, Made, declared_return, named_objects};
 use crate::target::Resolution;
-use crate::triggers::{At, Cause, Channel, Creation, Event, Items, Occasion, Passing, Trigger};
+use crate::triggers::{
+    At, Cause, Channel, Creation, Edge, Event, Items, Occasion, Passing, Trigger,
+};
 
 pub(super) const SHOULD_QUEUE: &str = "Illuminate\\Contracts\\Queue\\ShouldQueue";
 const SHOULD_BE_UNIQUE: &str = "Illuminate\\Contracts\\Queue\\ShouldBeUnique";
@@ -270,6 +272,7 @@ fn passed_through(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger>
             return [Items::Each, Items::Value].map(|items| {
                 return Occasion::Passed(Passing {
                     class: class.to_owned(),
+                    edge: Edge::Object,
                     members: vec![THROUGH.to_owned()],
                     at: At::Argument(0, items),
                     passed: member.class.to_owned(),

@@ -11,8 +11,8 @@ use crate::laravel::{
 use crate::sites::Arity;
 use crate::target::Resolution;
 use crate::triggers::{
-    At, Cause, Channel, Creation, Event, Items, Moment, Occasion, Occurrence, Passes, Passing,
-    Trigger, Whose, any_is,
+    At, Cause, Channel, Creation, Edge, Event, Items, Moment, Occasion, Occurrence, Passes,
+    Passing, Trigger, Whose, any_is,
 };
 use crate::types::{Classes, literal_strings};
 
@@ -339,6 +339,7 @@ impl Framework<'_> {
             }
             Reach::Mixed { holder, mixin } => vec![trigger(vec![Occasion::Passed(Passing {
                 class: holder.clone(),
+                edge: Edge::Class,
                 members: vec![MIXIN.to_owned()],
                 at: At::Argument(0, Items::Value),
                 passed: mixin.clone(),

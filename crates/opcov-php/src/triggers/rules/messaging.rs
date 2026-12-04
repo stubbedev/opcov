@@ -6,7 +6,7 @@ use crate::eloquent::MODEL;
 use crate::facts::real_method;
 use crate::laravel::model_event;
 use crate::target::Resolution;
-use crate::triggers::{At, Cause, Creation, Items, Occasion, Passing, Side, Trigger};
+use crate::triggers::{At, Cause, Creation, Edge, Items, Occasion, Passing, Side, Trigger};
 
 const MAILABLE: &str = "Illuminate\\Mail\\Mailable";
 const NOTIFICATION: &str = "Illuminate\\Notifications\\Notification";
@@ -264,9 +264,10 @@ fn model_broadcasts(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigge
     }];
 }
 
-fn passed(class: &str, members: &[&str], at: At, passed: &str) -> Occasion {
+fn passed(class: &str, edge: Edge, members: &[&str], at: At, passed: &str) -> Occasion {
     return Occasion::Passed(Passing {
         class: class.to_owned(),
+        edge,
         members: members
             .iter()
             .map(|member| return (*member).to_owned())
@@ -305,20 +306,39 @@ fn notifiables(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
                 .collect(),
         });
         occasions.extend(
-            [NOTIFICATION_FACADE, NOTIFICATION_DISPATCHER]
-                .into_iter()
-                .map(|sender| {
-                    return passed(sender, SEND, At::Argument(0, Items::Each), member.class);
-                }),
+            [
+                (NOTIFICATION_FACADE, Edge::Class),
+                (NOTIFICATION_DISPATCHER, Edge::Object),
+            ]
+            .into_iter()
+            .map(|(sender, edge)| {
+                return passed(
+                    sender,
+                    edge,
+                    SEND,
+                    At::Argument(0, Items::Each),
+                    member.class,
+                );
+            }),
         );
     }
     if locale {
         occasions.extend(
-            [MAIL_FACADE, MAILER, PENDING_MAIL]
-                .into_iter()
-                .map(|mailer| {
-                    return passed(mailer, TO, At::Argument(0, Items::Value), member.class);
-                }),
+            [
+                (MAIL_FACADE, Edge::Class),
+                (MAILER, Edge::Object),
+                (PENDING_MAIL, Edge::Object),
+            ]
+            .into_iter()
+            .map(|(mailer, edge)| {
+                return passed(
+                    mailer,
+                    edge,
+                    TO,
+                    At::Argument(0, Items::Value),
+                    member.class,
+                );
+            }),
         );
     }
     return vec![Trigger {
@@ -336,17 +356,22 @@ fn channels(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trigger> {
     }
     return vec![Trigger {
         cause: Cause::Message,
-        occasions: [BROADCAST_FACADE, BROADCASTER, BROADCAST_MANAGER]
-            .into_iter()
-            .map(|broadcaster| {
-                return passed(
-                    broadcaster,
-                    CHANNEL,
-                    At::Argument(1, Items::Value),
-                    member.class,
-                );
-            })
-            .collect(),
+        occasions: [
+            (BROADCAST_FACADE, Edge::Class),
+            (BROADCASTER, Edge::Object),
+            (BROADCAST_MANAGER, Edge::Object),
+        ]
+        .into_iter()
+        .map(|(broadcaster, edge)| {
+            return passed(
+                broadcaster,
+                edge,
+                CHANNEL,
+                At::Argument(1, Items::Value),
+                member.class,
+            );
+        })
+        .collect(),
         resolution: Resolution::Typed,
     }];
 }
@@ -361,7 +386,13 @@ fn pending_broadcasts(framework: Framework<'_>, member: &Member<'_>) -> Vec<Trig
         .map(|(_, calls)| {
             return Trigger {
                 cause: Cause::Message,
-                occasions: vec![passed(PENDING_BROADCAST, calls, At::Origin, member.class)],
+                occasions: vec![passed(
+                    PENDING_BROADCAST,
+                    Edge::Object,
+                    calls,
+                    At::Origin,
+                    member.class,
+                )],
                 resolution: Resolution::Typed,
             };
         })
