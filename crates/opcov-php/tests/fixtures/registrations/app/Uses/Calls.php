@@ -91,4 +91,10 @@ class Calls
         \App\Jobs\SendInvoice::dispatch()->onConnection('fifo');
         new \App\Events\CachesWarmed();
     }
+
+    public function reroutes(\App\Jobs\ShipOrder $job): void
+    {
+        \App\Jobs\ShipOrder::onConnection('fifo');
+        $job->onConnection('fifo');
+    }
 }

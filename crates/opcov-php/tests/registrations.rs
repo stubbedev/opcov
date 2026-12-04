@@ -11,6 +11,7 @@ mod registrations {
     const CALLS: &str = "app/Uses/Calls.php";
     const PROVIDER: &str = "app/Providers/AppServiceProvider.php";
     const BOOT: &str = "App\\Providers\\AppServiceProvider::boot";
+    const REROUTES: u32 = 95;
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registrations");
@@ -45,6 +46,27 @@ mod registrations {
 
     fn typed(line: u32, target: &str) -> (String, Resolution) {
         return (format!("{CALLS}:{line} method {target}"), Resolution::Typed);
+    }
+
+    fn lines(target: &str, from: u32) -> Vec<u32> {
+        let request = Request {
+            targets: vec![format!("method {target}").parse().unwrap()],
+            within: vec![CALLS.to_owned()],
+        };
+        return index()
+            .uses(&request)
+            .uses
+            .into_iter()
+            .filter(|found| return found.line >= from)
+            .map(|found| return found.line)
+            .collect();
+    }
+
+    fn among(target: &str, wanted: &[u32]) -> Vec<u32> {
+        return lines(target, 0)
+            .into_iter()
+            .filter(|line| return wanted.contains(line))
+            .collect();
     }
 
     fn by_name(line: u32, target: &str) -> (String, Resolution) {
@@ -137,9 +159,37 @@ mod registrations {
         let boot = "App\\Providers\\QueueProvider::boot";
         assert_eq!(
             uses(&[boot]),
-            [typed(89, boot), typed(91, boot)],
+            [typed(89, boot), typed(91, boot), typed(98, boot)],
             "ShipOrder's $connection is fifo, whose driver is sqs-fifo; SendInvoice goes to the default redis \
-             connection unless onConnection('fifo') reroutes it"
+             connection unless onConnection('fifo') reroutes it, and the same instance call on a ShipOrder \
+             reroutes it too"
+        );
+    }
+
+    #[test]
+    fn a_class_side_on_connection_reroutes_nothing() {
+        let boot = "App\\Providers\\QueueProvider::boot";
+        assert_eq!(
+            lines(boot, REROUTES),
+            [98],
+            "onConnection is Queueable's and PendingDispatch's instance method, so the class-side call on line \
+             97 reroutes nothing while the instance call that names fifo does"
+        );
+    }
+
+    #[test]
+    fn a_manager_selector_answers_the_facade_and_the_manager_object() {
+        assert_eq!(
+            among(BOOT, &[28, 29]),
+            [28],
+            "Storage::disk('backups') is the facade's class-side selector and names the disk whose driver boot \
+             registers, while the local disk's driver is no dropbox"
+        );
+        assert_eq!(
+            among("App\\Providers\\PoolProvider::boot", &[85, 86]),
+            [85],
+            "$pool->instance('primary') is the manager's object-side selector and names the instance whose \
+             driver boot registers, while backup's driver is sync"
         );
     }
 

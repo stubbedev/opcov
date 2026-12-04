@@ -17,6 +17,7 @@ use crate::triggers::{
 use crate::types::{Classes, literal_strings};
 
 const MIXIN: &str = "mixin";
+const REROUTING: Edge = Edge::Object;
 const MAGIC: [&str; 2] = ["__call", "__callStatic"];
 const REPORTED: &[Moment] = &[Moment::Thrown, Moment::Reported];
 const RENDERED: &[Moment] = &[Moment::Thrown];
@@ -50,6 +51,7 @@ pub(crate) enum Registered {
     Selected {
         selection: Selection,
         aliases: Aliases,
+        edge: Edge,
     },
 }
 
@@ -106,9 +108,11 @@ impl Registered {
         aliases: &Aliases,
         hierarchy: Hierarchy<'_>,
         passes: &Passes<'_>,
+        edge: Edge,
     ) -> Option<Resolution> {
         let family = selection.family;
-        if !family.selects(passes.member)
+        if !edge.opens(Some(passes.calling))
+            || !family.selects(passes.member)
             || !known(passes.receivers, |class| {
                 return Self::manages(hierarchy, selection, aliases, class);
             })
@@ -158,10 +162,11 @@ impl Registered {
         passes: &Passes<'_>,
     ) -> Option<Resolution> {
         let jobs = selection.family.jobs?;
-        if !jobs
-            .choosers
-            .iter()
-            .any(|chooser| return same(chooser, passes.member))
+        if !REROUTING.opens(Some(passes.calling))
+            || !jobs
+                .choosers
+                .iter()
+                .any(|chooser| return same(chooser, passes.member))
         {
             return None;
         }
@@ -216,22 +221,35 @@ impl Registered {
                     })
                     .map(|reached| return reached.max(named))
             }
-            (Self::Selected { selection, aliases }, Occurrence::Passed(passes)) => {
-                Self::passed(selection, aliases, hierarchy, passes)
-                    .or_else(|| return Self::rerouted(selection, hierarchy, passes))
-            }
+            (
+                Self::Selected {
+                    selection,
+                    aliases,
+                    edge,
+                },
+                Occurrence::Passed(passes),
+            ) => Self::passed(selection, aliases, hierarchy, passes, *edge)
+                .or_else(|| return Self::rerouted(selection, hierarchy, passes)),
             (Self::Selected { selection, .. }, Occurrence::Created(created)) => {
                 Self::connected(selection, hierarchy, created)
             }
             (
-                Self::Selected { selection, aliases },
-                Occurrence::Called {
-                    member, receivers, ..
+                Self::Selected {
+                    selection,
+                    aliases,
+                    edge,
                 },
-            ) if selection
-                .fixed
-                .iter()
-                .any(|(fixed, _)| return same(fixed, member)) =>
+                Occurrence::Called {
+                    member,
+                    calling,
+                    receivers,
+                    ..
+                },
+            ) if edge.opens(Some(*calling))
+                && selection
+                    .fixed
+                    .iter()
+                    .any(|(fixed, _)| return same(fixed, member)) =>
             {
                 known(receivers, |class| {
                     return Self::manages(hierarchy, selection, aliases, class);
@@ -247,15 +265,24 @@ impl Registered {
                 .flatten()
             }
             (
-                Self::Selected { selection, aliases },
-                Occurrence::Called {
-                    member, receivers, ..
+                Self::Selected {
+                    selection,
+                    aliases,
+                    edge,
                 },
-            ) if selection.family.forwards(member) => {
+                Occurrence::Called {
+                    member,
+                    calling,
+                    receivers,
+                    ..
+                },
+            ) if edge.opens(Some(*calling)) && selection.family.forwards(member) => {
                 Self::defaulted(selection, aliases, hierarchy, receivers)
             }
             (
-                Self::Selected { selection, aliases },
+                Self::Selected {
+                    selection, aliases, ..
+                },
                 Occurrence::Forwarded { member, receivers },
             ) if !selection.family.selects(member) => {
                 Self::defaulted(selection, aliases, hierarchy, receivers)
@@ -280,6 +307,7 @@ impl Framework<'_> {
                         return hierarchy.exists(manager) && hierarchy.is(class, manager);
                     });
             }),
+            edge: Edge::Both,
         });
     }
 

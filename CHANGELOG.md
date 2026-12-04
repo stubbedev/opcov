@@ -46,9 +46,10 @@ as the release notes, and refuses to release a version that has no section here.
   authorizes the action; it covers a subclass of
   `Illuminate\Routing\Controllers\Middleware` too (#156).
 - `opcov consumers` resolves a gate check, an MCP registrar, a mail,
-  notification or broadcast entry, and a queued job's `through()` only for the
-  call form it models, so `$facade->to(...)` on an unknown receiver no longer
-  reaches the class-side entry of the same name (#151).
+  notification or broadcast entry, a queued job's `through()` and the
+  registrations it reaches only for the call form they model, so
+  `$facade->to(...)` or a class-side `onConnection(...)` on an unknown receiver
+  no longer reaches the entry of the same name (#151, #155).
 
 ## [0.6.10] - 2026-12-03
 
