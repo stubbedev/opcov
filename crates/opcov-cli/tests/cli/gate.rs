@@ -1076,6 +1076,114 @@ fn an_enum_parameter_resolves_its_cases_from_a_file_outside_the_report() {
     );
 }
 
+const NAMESAKE: &str = r"<?php
+
+namespace App;
+
+enum Collection: string
+{
+    case One = 'one';
+    case Two = 'two';
+}
+";
+
+const CAST_COLLECTION: &str = r"<?php
+
+namespace App\Casts;
+
+enum Collection: string
+{
+    case One = 'one';
+}
+";
+
+const PALETTE: &str = r"<?php
+
+namespace App;
+
+use App\Casts\Collection;
+
+final class Palette
+{
+    public function hue(Collection $collection): string
+    {
+        return match ($collection) {
+            Collection::One => 'red',
+        };
+    }
+}
+";
+
+const PALETTE_HUE: &str = r#""App\\Palette::hue":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"MatchNoArm","line":12,"span":null,"hits":[]}],"loops":[]}"#;
+
+#[test]
+fn a_same_basename_in_another_namespace_does_not_answer_for_the_class() {
+    let (directory, report) = sources_project(
+        "gate_enum_basename",
+        &[
+            ("app/Casts/Collection.php", CAST_COLLECTION, ""),
+            ("app/Collection.php", NAMESAKE, ""),
+            ("app/Palette.php", PALETTE, PALETTE_HUE),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Palette.php", "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let result = json(&output);
+    let hue = function(&result, "App\\Palette::hue");
+    assert_eq!(
+        hue["exhaustive_matches"],
+        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null, "enum": "App\\Casts\\Collection"}]),
+        "the arms name every case of App\\Casts\\Collection, whose cases come from app/Casts/Collection.php: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        hue["unseen_outcomes"],
+        serde_json::json!([]),
+        "App\\Collection has a case more, and it does not answer for App\\Casts\\Collection"
+    );
+}
+
+#[test]
+fn a_report_file_naming_a_class_it_does_not_declare_leaves_the_class_unresolved() {
+    let namesake = NAMESAKE.replace("    case Two = 'two';\n", "");
+    let (directory, report) = sources_project(
+        "gate_enum_basename_missing",
+        &[
+            ("app/Collection.php", namesake.as_str(), ""),
+            ("app/Palette.php", PALETTE, PALETTE_HUE),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Palette.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let result = json(&output);
+    let hue = function(&result, "App\\Palette::hue");
+    assert_eq!(
+        hue["unseen_outcomes"],
+        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null}]),
+        "app/Collection.php declares App\\Collection, not App\\Casts\\Collection: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        hue["exhaustive_matches"],
+        serde_json::json!([]),
+        "a file the class is not declared in does not prove the match exhaustive"
+    );
+}
+
 const MULTI_CONDITION: &str = r"<?php
 
 namespace App;
