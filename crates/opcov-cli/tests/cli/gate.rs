@@ -1184,6 +1184,119 @@ fn a_report_file_naming_a_class_it_does_not_declare_leaves_the_class_unresolved(
     );
 }
 
+const KINDS_SUIT: &str = r"<?php
+
+namespace App\Kinds;
+
+enum Suit: string
+{
+    case Hearts = 'h';
+    case Spades = 's';
+}
+";
+
+const CARDS_DECK_RETURNS_SUIT: &str = r"<?php
+
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+/**
+ * @method static Kind pick()
+ */
+final class Deck
+{
+}
+";
+
+const CARDS_STALE_DECK_RETURNS_PILE: &str = r"<?php
+
+namespace App\Cards;
+
+use App\Decks\Pile as Kind;
+
+/**
+ * @method static Kind pick()
+ */
+final class Deck
+{
+}
+";
+
+const CARDS_TABLE: &str = r"<?php
+
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+final class Table
+{
+    public function dealt(): string
+    {
+        return match (Deck::pick()) {
+            Kind::Hearts => 'h',
+            Kind::Spades => 's',
+        };
+    }
+}
+";
+
+const CARDS_TABLE_DEALT: &str = r#""App\\Cards\\Table::dealt":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":11,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":"MatchNoArm","line":11,"span":null,"hits":[]}],"loops":[]}"#;
+
+#[test]
+fn a_class_two_report_files_declare_leaves_its_returned_enum_unresolved() {
+    let variants = [
+        (
+            "gate_ambiguous_returns_first",
+            [
+                ("app/Alpha/Deck.php", CARDS_STALE_DECK_RETURNS_PILE, ""),
+                ("app/Cards/Deck.php", CARDS_DECK_RETURNS_SUIT, ""),
+                ("app/Cards/Table.php", CARDS_TABLE, CARDS_TABLE_DEALT),
+                ("app/Kinds/Suit.php", KINDS_SUIT, ""),
+            ],
+        ),
+        (
+            "gate_ambiguous_returns_last",
+            [
+                ("app/Cards/Deck.php", CARDS_DECK_RETURNS_SUIT, ""),
+                ("app/Cards/Table.php", CARDS_TABLE, CARDS_TABLE_DEALT),
+                ("app/Kinds/Suit.php", KINDS_SUIT, ""),
+                ("app/Zeta/Deck.php", CARDS_STALE_DECK_RETURNS_PILE, ""),
+            ],
+        ),
+    ];
+    let mut verdicts = Vec::new();
+    for (name, sources) in variants {
+        let (directory, report) = sources_project(name, &sources);
+        let output = gate(
+            &directory,
+            &report,
+            &["--files", "app/Cards/Table.php", "--format", "json"],
+        );
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stdout(&output));
+        let result = json(&output);
+        assert_eq!(result["findings"], 1, "{name}: {}", stdout(&output));
+        let dealt = function(&result, "App\\Cards\\Table::dealt");
+        assert_eq!(
+            dealt["unseen_outcomes"],
+            serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 11, "span": null}]),
+            "{name}: the report declares App\\Cards\\Deck::pick twice, with different return types: {}",
+            stdout(&output)
+        );
+        assert_eq!(
+            dealt["exhaustive_matches"],
+            serde_json::json!([]),
+            "{name}: neither declaration answers which enum the call returns"
+        );
+        verdicts.push(result["verdict"].clone());
+    }
+    assert_eq!(
+        verdicts,
+        [serde_json::json!("findings"), serde_json::json!("findings")],
+        "which of the two declarations the report reads last does not decide the verdict"
+    );
+}
+
 const MULTI_CONDITION: &str = r"<?php
 
 namespace App;

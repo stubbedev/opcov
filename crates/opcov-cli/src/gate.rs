@@ -167,6 +167,13 @@ type MatchAnswer = (
     Option<Returned>,
 );
 
+const fn only_declaration<T>(declarations: Option<&[T]>) -> Option<&T> {
+    return match declarations {
+        Some([only]) => Some(only),
+        _ => None,
+    };
+}
+
 #[derive(Debug, Default)]
 struct Enums(BTreeMap<ClassName, Vec<EnumCases>>);
 
@@ -190,7 +197,7 @@ impl Enums {
         let subject = candidate
             .returned
             .as_ref()
-            .is_none_or(|returned| return returns.0.get(returned) == Some(candidate.arms.name()));
+            .is_none_or(|returned| return returns.only(returned) == Some(candidate.arms.name()));
         if !subject {
             return false;
         }
@@ -215,19 +222,22 @@ impl Enums {
     }
 
     fn only(&self, name: &ClassName) -> Option<&EnumCases> {
-        return match self.0.get(name).map(Vec::as_slice) {
-            Some([only]) => Some(only),
-            _ => None,
-        };
+        return only_declaration(self.0.get(name).map(Vec::as_slice));
     }
 }
 
 #[derive(Debug, Default)]
-struct Returns(BTreeMap<Returned, ClassName>);
+struct Returns(BTreeMap<Returned, Vec<ClassName>>);
 
 impl Returns {
     fn add(&mut self, declarations: impl IntoIterator<Item = (Returned, ClassName)>) {
-        self.0.extend(declarations);
+        for (returned, class) in declarations {
+            self.0.entry(returned).or_default().push(class);
+        }
+    }
+
+    fn only(&self, returned: &Returned) -> Option<&ClassName> {
+        return only_declaration(self.0.get(returned).map(Vec::as_slice));
     }
 }
 

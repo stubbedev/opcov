@@ -25,6 +25,9 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov gate` reads a class's `@method` tags, so a `match` whose subject is
   `Foo::run(...)` is exhaustive over the enum such a tag names, and its
   `MatchNoArm` outcome is not listed (#148).
+- `opcov gate` resolves a return type only when exactly one report file
+  declares it, so a class two report files declare no longer depends on the
+  order the report lists them in (#154).
 - A `@var` or `@method` tag whose type is a builtin word (`mixed`, `int`, `array`,
   `self`, ...) no longer records a class named after it in the report (#153).
 - `opcov consumers` no longer treats `->from(...)` on an untyped receiver as
