@@ -1,5 +1,25 @@
 const PREFIXES: [&[u8]; 2] = [b"phpstan-", b"psalm-"];
 
+const BUILTIN: [&[u8]; 17] = [
+    b"array",
+    b"bool",
+    b"callable",
+    b"false",
+    b"float",
+    b"int",
+    b"iterable",
+    b"mixed",
+    b"never",
+    b"null",
+    b"object",
+    b"parent",
+    b"self",
+    b"static",
+    b"string",
+    b"true",
+    b"void",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Typed<'d> {
     pub(super) kind: &'d [u8],
@@ -14,6 +34,16 @@ pub(super) struct Method<'d> {
 
 const fn is_name_byte(byte: u8) -> bool {
     return byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
+}
+
+fn is_builtin(name: &[u8]) -> bool {
+    return BUILTIN
+        .iter()
+        .any(|word| return word.eq_ignore_ascii_case(name));
+}
+
+pub(super) const fn is_relative(name: &[u8]) -> bool {
+    return name.eq_ignore_ascii_case(b"self") || name.eq_ignore_ascii_case(b"static");
 }
 
 fn lines(doc: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -140,11 +170,50 @@ pub(super) fn methods(doc: &[u8]) -> Vec<Method<'_>> {
 pub(super) fn class_type(kind: &[u8]) -> Option<&[u8]> {
     let name = kind.strip_prefix(b"\\").unwrap_or(kind);
     let first = name.first()?;
-    if first.is_ascii_digit() {
+    if first.is_ascii_digit() || is_builtin(name) {
         return None;
     }
     return name
         .iter()
         .all(|&byte| return is_name_byte(byte) || byte == b'\\')
         .then_some(kind);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_builtin_type_word_names_no_class() {
+        for word in BUILTIN {
+            let upper = word.to_ascii_uppercase();
+            assert_eq!(class_type(word), None, "{}", String::from_utf8_lossy(word));
+            assert_eq!(
+                class_type(&upper),
+                None,
+                "{}",
+                String::from_utf8_lossy(&upper)
+            );
+        }
+        assert_eq!(
+            class_type(b"MiXeD"),
+            None,
+            "PHP type keywords are case-insensitive"
+        );
+        assert_eq!(
+            class_type(b"Suit"),
+            Some(b"Suit".as_slice()),
+            "a real class name"
+        );
+        assert_eq!(
+            class_type(b"\\App\\Kinds\\Suit"),
+            Some(b"\\App\\Kinds\\Suit".as_slice()),
+            "a rooted class name"
+        );
+        assert_eq!(
+            class_type(b"Shapes\\Circle"),
+            Some(b"Shapes\\Circle".as_slice()),
+            "a namespace-prefixed class name"
+        );
+    }
 }

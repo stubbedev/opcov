@@ -600,6 +600,174 @@ final class Vague
     }
 
     #[test]
+    fn a_builtin_type_word_in_a_tag_names_no_class() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+/**
+ * @method static mixed size()
+ * @method static Mixed other()
+ * @method static int count()
+ * @method static Kind pick()
+ */
+final class Vague
+{
+    public function sized(): string
+    {
+        return match (self::size()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function othered(): string
+    {
+        return match (self::other()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function counted(): string
+    {
+        return match (self::count()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function picked(): string
+    {
+        return match (self::pick()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function annotated(): string
+    {
+        /** @var mixed $local */
+        $local = $this->input();
+        return match ($local) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    private function input()
+    {
+        return null;
+    }
+}
+";
+        let file = SourceFile::parse("builtins.php".parse().unwrap(), source).unwrap();
+        let returned: Vec<String> = file
+            .returns()
+            .iter()
+            .map(|(method, class)| return format!("{class}::{}", method.method()))
+            .collect();
+        assert_eq!(
+            returned,
+            vec![String::from("App\\Kinds\\Suit::pick")],
+            "only the tag naming a real class records a return"
+        );
+        for method in ["sized", "othered", "counted", "annotated"] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Vague::{method}")),
+                serde_json::Value::Null,
+                "{method}: a builtin type word proves no enum"
+            );
+        }
+        assert_eq!(
+            match_covers(&file, "App\\Cards\\Vague::picked"),
+            serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts", "Spades"]}),
+            "a real class name still resolves"
+        );
+    }
+
+    #[test]
+    fn a_tag_naming_a_class_resolves_it_and_a_pseudo_type_does_not() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+/**
+ * @method static Kind imported()
+ * @method static \App\Kinds\Suit rooted()
+ * @method static Shapes\Circle prefixed()
+ * @method static self selfish()
+ * @method static static staticky()
+ * @method static parent parental()
+ */
+final class Deck
+{
+    public Kind $suit;
+
+    public function imports(): string
+    {
+        return match (self::imported()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function throughSelf(): string
+    {
+        /** @var self $other */
+        $other = $this->peer();
+
+        return match ($other->suit) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    private function peer()
+    {
+        return $this;
+    }
+
+    public function roots(): string
+    {
+        return match (self::rooted()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function prefixes(): string
+    {
+        return match (self::prefixed()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function selves(): string
+    {
+        return match (self::selfish()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function statics(): string
+    {
+        return match (self::staticky()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function parents(): string
+    {
+        return match (self::parental()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+}
+";
+        let file = SourceFile::parse("boundary.php".parse().unwrap(), source).unwrap();
+        let returned: Vec<String> = file
+            .returns()
+            .iter()
+            .map(|(method, class)| return format!("{class}::{}", method.method()))
+            .collect();
+        assert_eq!(
+            returned,
+            vec![
+                String::from("App\\Kinds\\Suit::imported"),
+                String::from("App\\Cards\\Shapes\\Circle::prefixed"),
+                String::from("App\\Kinds\\Suit::rooted"),
+            ],
+            "an imported, a rooted and a namespace-prefixed name resolve; a pseudo-type records nothing"
+        );
+        let suit = serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts", "Spades"]});
+        for method in ["imports", "roots", "throughSelf"] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Deck::{method}")),
+                suit.clone(),
+                "{method}: the tag names the enum"
+            );
+        }
+        for method in ["prefixes", "selves", "statics", "parents"] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Deck::{method}")),
+                serde_json::Value::Null,
+                "{method}: no class proves the enum"
+            );
+        }
+    }
+
+    #[test]
     fn a_property_fetch_on_a_typed_variable_names_its_object_property_enum() {
         let source = br"<?php
 namespace App\Cards;

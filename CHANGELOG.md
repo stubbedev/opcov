@@ -13,6 +13,11 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- A `@var` or `@method` tag whose type is a builtin word (`mixed`, `int`, `array`,
+  `self`, ...) no longer records a class named after it in the report (#153).
+
+### Fixed
+
 - `opcov gate` keeps a loop's non-empty fact across a statement that only
   reads the looped variable, so a second `foreach` over it is listed as
   non-empty as well (#145).

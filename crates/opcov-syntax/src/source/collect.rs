@@ -546,15 +546,11 @@ impl Collector<'_> {
         };
     }
 
-    fn written_class(&self, name: &[u8]) -> Option<ClassName> {
-        if name.eq_ignore_ascii_case(b"self") || name.eq_ignore_ascii_case(b"static") {
+    fn declared(&self, kind: &[u8]) -> Option<ClassName> {
+        if doc::is_relative(kind) {
             return self.member_class().cloned();
         }
-        return Some(self.names.written_class(name));
-    }
-
-    fn declared(&self, kind: &[u8]) -> Option<ClassName> {
-        return doc::class_type(kind).and_then(|name| return self.written_class(name));
+        return doc::class_type(kind).map(|name| return self.names.written_class(name));
     }
 
     fn annotate(&mut self, statement: &Statement<'_>) {
@@ -586,6 +582,9 @@ impl Collector<'_> {
             return;
         };
         for method in doc::methods(docblock.value) {
+            if doc::is_relative(method.returns) {
+                continue;
+            }
             if let Some(declared) = self.declared(method.returns) {
                 self.method_returns.insert(
                     Returned::new(class.clone(), text(method.name).to_ascii_lowercase()),
