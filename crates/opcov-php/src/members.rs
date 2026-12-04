@@ -1,14 +1,17 @@
+use std::collections::BTreeMap;
+
 use mago_codex::get_anonymous_class_name;
 use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    AnonymousClass, Class, ClassLikeMember, Constant, Enum, EnumCaseItem, Function, Interface,
-    LocalIdentifier, Property, PropertyItem, Trait,
+    AnonymousClass, ArrayElement, Class, ClassLikeMember, Constant, Enum, EnumCaseItem, Expression,
+    Function, Interface, Literal, LocalIdentifier, Property, PropertyItem, Trait,
 };
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
+use crate::syntax::string_literal;
 use crate::target::{Kind, Target};
 
 const CONSTRUCTOR: &[u8] = b"__construct";
@@ -66,6 +69,61 @@ pub(crate) struct Collector<'n, 'arena> {
 pub(crate) struct Members {
     classes: Vec<Option<String>>,
     pub(crate) found: Vec<Member>,
+    pub(crate) entries: BTreeMap<Target, Entries>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entries(Vec<(String, u32, u32)>);
+
+impl Entries {
+    fn of(value: &Expression<'_>, lines: &Lines) -> Option<Self> {
+        let elements = match value.unparenthesized() {
+            Expression::Array(array) => array.elements.as_slice(),
+            Expression::LegacyArray(array) => array.elements.as_slice(),
+            _ => return None,
+        };
+        let mut entries = Vec::new();
+        for element in elements {
+            let ArrayElement::KeyValue(pair) = element else {
+                continue;
+            };
+            let Some(key) = literal_key(pair.key) else {
+                continue;
+            };
+            entries.push((
+                key,
+                lines.line(pair.span().start.offset),
+                lines.line(pair.span().end.offset),
+            ));
+        }
+        return Some(Self(entries));
+    }
+
+    pub(crate) fn covering(&self, first: u32, last: u32) -> Vec<&str> {
+        return self
+            .0
+            .iter()
+            .filter(|(_, entry_first, entry_last)| {
+                return *entry_first <= last && first <= *entry_last;
+            })
+            .map(|(key, _, _)| return key.as_str())
+            .collect();
+    }
+
+    pub(crate) fn covers(&self, line: u32) -> bool {
+        return self
+            .0
+            .iter()
+            .any(|(_, first, last)| return *first <= line && line <= *last);
+    }
+}
+
+pub(crate) fn literal_key(expression: &Expression<'_>) -> Option<String> {
+    let expression = expression.unparenthesized();
+    if let Expression::Literal(Literal::Integer(integer)) = expression {
+        return integer.value.map(|value| return value.to_string());
+    }
+    return string_literal(expression);
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -168,17 +226,34 @@ impl Collector<'_, '_> {
                 }
                 ClassLikeMember::Property(property) => {
                     for item in Self::property_items(property) {
-                        let variable = match item {
-                            PropertyItem::Abstract(abstract_item) => abstract_item.variable.name,
-                            PropertyItem::Concrete(concrete) => concrete.variable.name,
+                        let (variable, value) = match item {
+                            PropertyItem::Abstract(abstract_item) => {
+                                (abstract_item.variable.name, None)
+                            }
+                            PropertyItem::Concrete(concrete) => {
+                                (concrete.variable.name, Some(concrete.value))
+                            }
                         };
                         let name = text(variable).trim_start_matches('$').to_owned();
                         self.push(
                             members,
                             Kind::Property,
                             Some(class.to_owned()),
-                            name,
+                            name.clone(),
                             property.span(),
+                        );
+                        let Some(entries) =
+                            value.and_then(|value| return Entries::of(value, self.lines))
+                        else {
+                            continue;
+                        };
+                        members.entries.insert(
+                            Target {
+                                kind: Kind::Property,
+                                class: Some(class.to_owned()),
+                                member: name,
+                            },
+                            entries,
                         );
                     }
                 }

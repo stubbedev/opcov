@@ -23,6 +23,12 @@ as the release notes, and refuses to release a version that has no section here.
   spatie/laravel-data's static `Data::from()`, so a query builder's
   `->from('table')` or a mailer's `$message->from('...')` no longer matches
   every Data constructor a nested Data class reaches (#146).
+- `opcov consumers` matches a read of one key of a changed array property,
+  such as `$this->attributes['show_brand_section']`, only when that key's
+  entry changed, so adding keys to a model's default `$attributes` no longer
+  reaches every accessor and everything that loads the model (#147). A read of
+  the whole array, a read with a dynamic key, a non-array property, a
+  deletion and a hunk outside the entries all still count.
 
 ## [0.6.10] - 2026-12-03
 

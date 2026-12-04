@@ -8,10 +8,10 @@ use crate::chains::{Call, Chains, Reached as Chained};
 use crate::consumers::{Search, Untyped, Use};
 use crate::hierarchy::Hierarchy;
 use crate::index::{Index, IndexStats};
-use crate::members::{Member, innermost_callable};
+use crate::members::{Member, Members, innermost_callable};
 use crate::routes::RouteTable;
 use crate::target::{Kind, Request, Resolution, Target};
-use crate::tree::{FileChange, Hunks, UnresolvedUse, attributed, split_via};
+use crate::tree::{FileChange, Hunks, Keys, UnresolvedUse, attributed, split_via};
 use crate::unaffected::MemberChange;
 
 mod entries;
@@ -160,8 +160,9 @@ impl Frontier {
 
 struct Side {
     hunks: BTreeMap<NodeId, Hunks>,
+    keys: BTreeMap<NodeId, Keys>,
     paths: BTreeSet<String>,
-    files: BTreeMap<String, Vec<Member>>,
+    files: BTreeMap<String, Members>,
     declared: BTreeMap<NodeId, Location>,
     reached: BTreeMap<NodeId, Reached>,
     touched: BTreeSet<NodeId>,
@@ -177,6 +178,7 @@ impl Default for Side {
     fn default() -> Self {
         return Self {
             hunks: BTreeMap::new(),
+            keys: BTreeMap::new(),
             paths: BTreeSet::new(),
             files: BTreeMap::new(),
             declared: BTreeMap::new(),
@@ -196,14 +198,18 @@ impl Side {
     fn seed(&mut self, index: &Index, change: &FileChange, frontier: &mut Frontier) {
         self.paths.insert(change.path.clone());
         let members = index.members_of(&change.path);
-        for member in &members {
+        for member in &members.found {
             let id = NodeId::Member(member.target.clone());
             self.declared.insert(id.clone(), Location::from(member));
             if !change.touches(member) {
                 continue;
             }
             self.touched.insert(id.clone());
-            self.hunks.insert(id.clone(), change.within(member));
+            let hunks = change.within(member);
+            if let Some(entries) = members.entries.get(&member.target) {
+                self.keys.insert(id.clone(), hunks.keys(member, entries));
+            }
+            self.hunks.insert(id.clone(), hunks);
             self.reached.entry(id.clone()).or_insert_with(|| {
                 return Reached {
                     location: Location::from(member),
@@ -214,6 +220,7 @@ impl Side {
         }
         if let Some(lines) = index.line_count(&change.path) {
             let callables: Vec<&Member> = members
+                .found
                 .iter()
                 .filter(|member| return member.is_callable())
                 .collect();
@@ -263,11 +270,18 @@ impl Side {
                 used: found.target.clone(),
             };
         })?;
+        if !self
+            .keys
+            .get(&to)
+            .is_none_or(|keys| return keys.admits(found.key.as_deref()))
+        {
+            return Ok(());
+        }
         let in_file = self
             .files
             .entry(found.path.clone())
             .or_insert_with(|| return index.members_of(&found.path));
-        let enclosing = innermost_callable(in_file, found.line);
+        let enclosing = innermost_callable(&in_file.found, found.line);
         let in_changed_code = enclosing.map_or_else(
             || return self.paths.contains(&found.path),
             |member| {

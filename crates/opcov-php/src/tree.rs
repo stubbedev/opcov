@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mago_allocator::LocalArena;
@@ -11,7 +12,7 @@ use crate::consumers::{Untyped, Use};
 use crate::hierarchy::Hierarchy;
 use crate::index::{Index, IndexStats};
 use crate::matching::ChangedLines;
-use crate::members::{Collector, Lines, Member, Members, innermost_callable};
+use crate::members::{Collector, Entries, Lines, Member, Members, innermost_callable};
 use crate::target::{Request, Resolution, Target, Unknown};
 
 const VIA: &str = " via ";
@@ -32,7 +33,36 @@ pub struct FileChange {
     pub changed: Changed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Touched {
+    members: Vec<Member>,
+    lines: ChangedLines,
+    keys: BTreeMap<String, Keys>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Keys {
+    Any,
+    Literal(BTreeSet<String>),
+}
+
+impl Keys {
+    pub(crate) fn admits(&self, key: Option<&str>) -> bool {
+        return match (self, key) {
+            (Self::Any, _) | (Self::Literal(_), None) => true,
+            (Self::Literal(keys), Some(key)) => keys.contains(key),
+        };
+    }
+
+    fn absorb(&mut self, other: Self) {
+        return match (self, other) {
+            (Self::Any, _) => {}
+            (slot, Self::Any) => *slot = Self::Any,
+            (Self::Literal(keys), Self::Literal(theirs)) => keys.extend(theirs),
+        };
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Hunks {
     ranges: Vec<(u32, u32)>,
     removed_before: Vec<u32>,
@@ -41,6 +71,41 @@ pub(crate) struct Hunks {
 impl Hunks {
     pub(crate) const fn is_empty(&self) -> bool {
         return self.ranges.is_empty() && self.removed_before.is_empty();
+    }
+
+    fn union(&mut self, other: Self) {
+        self.ranges.extend(other.ranges);
+        self.removed_before.extend(other.removed_before);
+    }
+
+    fn lines(&self) -> Vec<(u32, u32)> {
+        return self
+            .ranges
+            .iter()
+            .copied()
+            .chain(self.removed_before.iter().map(|line| return (*line, *line)))
+            .collect();
+    }
+
+    pub(crate) fn keys(&self, member: &Member, entries: &Entries) -> Keys {
+        if !self.removed_before.is_empty() {
+            return Keys::Any;
+        }
+        let mut changed: BTreeSet<String> = BTreeSet::new();
+        for (first, last) in &self.ranges {
+            let (first, last) = ((*first).max(member.first), (*last).min(member.last));
+            if first == member.first
+                || last == member.last
+                || (first..=last).any(|line| return !entries.covers(line))
+            {
+                return Keys::Any;
+            }
+            changed.extend(entries.covering(first, last).into_iter().map(str::to_owned));
+        }
+        if changed.is_empty() {
+            return Keys::Any;
+        }
+        return Keys::Literal(changed);
     }
 }
 
@@ -292,12 +357,9 @@ impl Index {
     }
 
     fn answer_query(&self, query: &Query) -> Answer {
-        let changed = self.changed_members(&query.changes);
-        let lines = Self::changed_lines(&changed, &query.changes);
         return Answer {
             tree: self.consumers(
-                changed,
-                &lines,
+                self.changed(&query.changes),
                 &query.request.targets,
                 &query.request.within,
                 query.depth,
@@ -323,7 +385,7 @@ impl Index {
         return u32::try_from(newlines.saturating_add(unterminated)).ok();
     }
 
-    pub(crate) fn members_of(&self, path: &str) -> Vec<Member> {
+    pub(crate) fn members_of(&self, path: &str) -> Members {
         let view = self.views.member(path);
         let Some(file) = self
             .positions
@@ -331,7 +393,7 @@ impl Index {
             .and_then(|position| return self.sources.get(*position))
             .map(|source| return &source.file)
         else {
-            return Vec::new();
+            return Members::default();
         };
         let arena = LocalArena::new();
         let program = parse_file(&arena, file);
@@ -346,68 +408,75 @@ impl Index {
         }
         .walk_program(program, &mut members);
         let Some(view) = view else {
-            return members.found;
+            return members;
         };
         let class_lines = self.views.class_lines(path).unwrap_or(0);
-        let mut found: Vec<Member> = members
+        members
             .found
-            .into_iter()
-            .filter(|member| return member.last <= class_lines)
-            .collect();
-        found.push(view);
-        return found;
+            .retain(|member| return member.last <= class_lines);
+        members.found.push(view);
+        return members;
     }
 
-    pub(crate) fn changed_members(&self, changes: &[FileChange]) -> Vec<Member> {
-        let mut touched: Vec<Member> = changes
-            .iter()
-            .flat_map(|change| {
-                return self
-                    .members_of(&change.path)
-                    .into_iter()
-                    .filter(move |member| return change.touches(member));
-            })
-            .collect();
-        touched.sort();
-        touched.dedup();
-        return touched;
-    }
-
-    fn changed_lines(changed: &[Member], files: &[FileChange]) -> ChangedLines {
-        let mut lines: ChangedLines = BTreeMap::new();
-        for member in changed {
-            let scope = lines.entry(member.target.to_string()).or_default();
-            for change in files
+    fn changed(&self, files: &[FileChange]) -> Touched {
+        let mut members: Vec<Member> = Vec::new();
+        let mut hunks: BTreeMap<String, Hunks> = BTreeMap::new();
+        let mut keys: BTreeMap<String, Keys> = BTreeMap::new();
+        for change in files {
+            let declarations = self.members_of(&change.path);
+            for member in declarations
+                .found
                 .iter()
-                .filter(|change| return change.path == member.path)
+                .filter(|member| return change.touches(member))
             {
-                let hunks = change.within(member);
-                scope.extend(hunks.ranges);
-                scope.extend(
-                    hunks
-                        .removed_before
-                        .into_iter()
-                        .map(|line| return (line, line)),
-                );
+                let target = member.target.to_string();
+                let touched = change.within(member);
+                if let Some(entries) = declarations.entries.get(&member.target) {
+                    let judged = touched.keys(member, entries);
+                    match keys.entry(target.clone()) {
+                        Entry::Vacant(slot) => {
+                            slot.insert(judged);
+                        }
+                        Entry::Occupied(mut slot) => slot.get_mut().absorb(judged),
+                    }
+                }
+                members.push(member.clone());
+                hunks.entry(target).or_default().union(touched);
             }
         }
-        return lines;
+        members.sort();
+        members.dedup();
+        let lines: ChangedLines = members
+            .iter()
+            .filter_map(|member| {
+                let target = member.target.to_string();
+                return hunks
+                    .get(&target)
+                    .map(|hunks| return (target, hunks.lines()));
+            })
+            .collect();
+        return Touched {
+            members,
+            lines,
+            keys,
+        };
     }
 
     pub(crate) fn consumers(
         &self,
-        changed: Vec<Member>,
-        lines: &ChangedLines,
+        changed: Touched,
         extra: &[Target],
         within: &[String],
         depth: u32,
     ) -> Tree {
         let targets: BTreeSet<String> = changed
+            .members
             .iter()
             .map(|member| return member.target.to_string())
             .chain(extra.iter().map(ToString::to_string))
             .collect();
         let mut searched: BTreeMap<String, Target> = changed
+            .members
             .iter()
             .map(|member| return &member.target)
             .chain(extra)
@@ -415,7 +484,7 @@ impl Index {
             .collect();
         let mut frontier: Vec<Target> = searched.values().cloned().collect();
         let mut chains: Chains<String> = Chains::new(targets.clone());
-        let mut members: BTreeMap<String, Vec<Member>> = BTreeMap::new();
+        let mut members: BTreeMap<String, Members> = BTreeMap::new();
         let mut consumers: BTreeMap<(String, String), (Consumer, Option<Member>)> = BTreeMap::new();
         let mut untyped: BTreeSet<Untyped> = BTreeSet::new();
         let mut unresolved: BTreeSet<UnresolvedUse> = BTreeSet::new();
@@ -429,15 +498,22 @@ impl Index {
                     targets: std::mem::take(&mut frontier),
                     within: within.to_vec(),
                 },
-                lines,
+                &changed.lines,
             );
             untyped.extend(search.untyped);
             for found in search.uses {
+                let admitted = changed
+                    .keys
+                    .get(split_via(&found.target).0)
+                    .is_none_or(|keys| return keys.admits(found.key.as_deref()));
+                if !admitted {
+                    continue;
+                }
                 let in_file = members
                     .entry(found.path.clone())
                     .or_insert_with(|| return self.members_of(&found.path));
                 let via = split_via(&found.target).1;
-                let owner = innermost_callable(in_file, found.line)
+                let owner = innermost_callable(&in_file.found, found.line)
                     .map(|member| return attributed(member, via));
                 let key = owner.as_ref().map_or_else(
                     || return format!("{}:{}", found.path, found.line),
@@ -483,7 +559,7 @@ impl Index {
                 .collect();
         }
         return Tree {
-            changed,
+            changed: changed.members,
             consumers: ranked(consumers, &reached),
             unresolved_uses: unresolved.into_iter().collect(),
             analysed: self.analysed(),

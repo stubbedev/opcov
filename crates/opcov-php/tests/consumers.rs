@@ -1183,4 +1183,91 @@ mod tree {
             "the read on mixed is reported as an unresolved use"
         );
     }
+
+    const ATTRIBUTES: &str = "<?php\n\nnamespace App\\Models;\n\nclass Usergroup\n{\n    protected $attributes = [\n        'show_brand_section' => false,\n        'direct_login_token' => null,\n        'allow_ai_assistant' => false,\n    ];\n\n    protected string $connection = 'mysql';\n\n    public function getShowBrandSectionAttribute(): bool\n    {\n        return $this->attributes['show_brand_section'] ?? false;\n    }\n\n    public function getDirectLoginTokenAttribute(): ?string\n    {\n        return $this->attributes['direct_login_token'] ?? null;\n    }\n\n    public function getAllowAiAssistantAttribute(): bool\n    {\n        return $this->attributes['allow_ai_assistant'] ?? false;\n    }\n\n    public function getAllAttributes(): array\n    {\n        return $this->attributes;\n    }\n\n    public function getByKeyAttribute(string $key): mixed\n    {\n        return $this->attributes[$key] ?? null;\n    }\n\n    public function getConnectionAttribute(): string\n    {\n        return $this->connection;\n    }\n}\n";
+
+    fn line_of(source: &str, needle: &str) -> u32 {
+        let offset = source.find(needle).unwrap();
+        let before = source.get(..offset).unwrap();
+        return u32::try_from(before.matches('\n').count().checked_add(1).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_literal_key_read_follows_only_a_change_to_that_key() {
+        let index = written(
+            "tree-array-keys",
+            "app/Models",
+            &[("Usergroup.php", ATTRIBUTES)],
+        );
+        let consumers = |ranges: Vec<(u32, u32)>, deletions: Vec<u32>| -> Vec<String> {
+            return index
+                .answer(&Query {
+                    changes: vec![FileChange {
+                        path: "app/Models/Usergroup.php".to_owned(),
+                        changed: Changed::Parts { ranges, deletions },
+                    }],
+                    request: Request::default(),
+                    depth: 1,
+                })
+                .tree
+                .consumers
+                .iter()
+                .filter_map(|consumer| return consumer.member.clone())
+                .collect();
+        };
+        let key = |needle: &str| return line_of(ATTRIBUTES, needle);
+        let named = |name: &str| return format!("method App\\Models\\Usergroup::{name}");
+        let allowed = key("'allow_ai_assistant' => false,");
+        assert_eq!(
+            consumers(vec![(allowed, allowed)], vec![]),
+            [
+                named("getAllowAiAssistantAttribute"),
+                named("getAllAttributes"),
+                named("getByKeyAttribute"),
+            ],
+            "changing one entry reaches the accessor reading that key and the whole-array and dynamic-key reads, no other key's accessor"
+        );
+        let brand = key("'show_brand_section' => false,");
+        assert_eq!(
+            consumers(vec![(brand, allowed)], vec![]),
+            [
+                named("getShowBrandSectionAttribute"),
+                named("getDirectLoginTokenAttribute"),
+                named("getAllowAiAssistantAttribute"),
+                named("getAllAttributes"),
+                named("getByKeyAttribute"),
+            ],
+            "a hunk covering several entries names each of them"
+        );
+        let open = key("protected $attributes = [");
+        let close = key("];");
+        assert_eq!(
+            consumers(vec![(open, close)], vec![]),
+            [
+                named("getShowBrandSectionAttribute"),
+                named("getDirectLoginTokenAttribute"),
+                named("getAllowAiAssistantAttribute"),
+                named("getAllAttributes"),
+                named("getByKeyAttribute"),
+            ],
+            "a hunk leaving the entries reaches every read"
+        );
+        assert_eq!(
+            consumers(vec![], vec![allowed]),
+            [
+                named("getShowBrandSectionAttribute"),
+                named("getDirectLoginTokenAttribute"),
+                named("getAllowAiAssistantAttribute"),
+                named("getAllAttributes"),
+                named("getByKeyAttribute"),
+            ],
+            "a deletion inside the declaration names no key, so every read stays a consumer"
+        );
+        let connection = key("protected string $connection = 'mysql';");
+        assert_eq!(
+            consumers(vec![(connection, connection)], vec![]),
+            [named("getConnectionAttribute")],
+            "a property whose default is no array literal keeps every one of its reads"
+        );
+    }
 }

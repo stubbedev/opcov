@@ -38,6 +38,8 @@ pub struct Use {
     pub target: String,
     pub resolution: Resolution,
     #[serde(skip)]
+    pub(crate) key: Option<String>,
+    #[serde(skip)]
     pub(crate) contexts: Vec<Context>,
     #[serde(skip)]
     pub(crate) runtime: Reaching,
@@ -118,6 +120,34 @@ impl Mentions {
     }
 }
 
+fn rebound<'b>(
+    binding: Option<&'b Binding>,
+    lexical: Option<&'b str>,
+) -> (Option<&'b str>, Scope<'b>, Rebinding<'b>) {
+    return match binding {
+        None => (lexical, Scope::of(lexical), Rebinding::Lexical),
+        Some(Binding::Bound { this, scope }) => {
+            let scope = match scope {
+                Scoping::Lexical => Scope::of(lexical),
+                Scoping::Class(class) => Scope::Class(class),
+                Scoping::Derived(base) => Scope::Derived(base),
+            };
+            (
+                this.as_deref().or_else(|| return scope.class()),
+                scope,
+                Rebinding::Rebound { scope },
+            )
+        }
+        Some(Binding::Unknown) => (
+            None,
+            Scope::Unbound,
+            Rebinding::Rebound {
+                scope: Scope::Unbound,
+            },
+        ),
+    };
+}
+
 fn implied_by(
     template: &Prepared<'_>,
     program: &Program<'_>,
@@ -135,6 +165,7 @@ fn implied_by(
                 certainty: Resolution::Typed,
                 routed: None,
                 dispatching: Dispatching::default(),
+                key: None,
             };
         })
         .collect();
@@ -261,28 +292,7 @@ impl Index {
                 .as_deref()
                 .or_else(|| return template.and_then(Prepared::this));
             let binding = bindings.innermost(located.offset);
-            let (class, seen, rebinding) = match binding {
-                None => (lexical, Scope::of(lexical), Rebinding::Lexical),
-                Some(Binding::Bound { this, scope }) => {
-                    let scope = match scope {
-                        Scoping::Lexical => Scope::of(lexical),
-                        Scoping::Class(class) => Scope::Class(class),
-                        Scoping::Derived(base) => Scope::Derived(base),
-                    };
-                    (
-                        this.as_deref().or_else(|| return scope.class()),
-                        scope,
-                        Rebinding::Rebound { scope },
-                    )
-                }
-                Some(Binding::Unknown) => (
-                    None,
-                    Scope::Unbound,
-                    Rebinding::Rebound {
-                        scope: Scope::Unbound,
-                    },
-                ),
-            };
+            let (class, seen, rebinding) = rebound(binding, lexical);
             let scope = seen.persisted().map(|stored| {
                 return *scopes.entry(stored.clone()).or_insert_with(|| {
                     collected.scopes.push(stored);
@@ -321,6 +331,7 @@ impl Index {
                 Some(Binding::Bound { .. }) | None => Resolution::Typed,
             };
             let routed = context.route_action(&located.site);
+            let key = located.site.element_key().map(str::to_owned);
             for (reference, certainty) in context.resolve(&located.site) {
                 collected.resolved.push(Resolved {
                     line,
@@ -330,6 +341,7 @@ impl Index {
                     certainty: certainty.max(floor),
                     routed: routed.clone(),
                     dispatching: context.dispatching(&located.site),
+                    key: key.clone(),
                 });
             }
         }
@@ -644,6 +656,7 @@ impl Index {
                                     path: source.path.clone(),
                                     line: entry.line,
                                     resolution,
+                                    key: entry.key.clone(),
                                     runtime: runtime.clone(),
                                     through_this,
                                     contexts: vec![Context {

@@ -778,6 +778,7 @@ pub(crate) struct Resolved {
     pub(crate) certainty: Resolution,
     pub(crate) routed: Option<Action>,
     pub(crate) dispatching: Dispatching,
+    pub(crate) key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -2536,6 +2537,7 @@ impl Resolver<'_> {
                 receiver,
                 member,
                 usage,
+                ..
             } => typed(self.property(receiver, member, *usage)),
             Site::StaticProperty { class, member } => typed(self.static_property(class, member)),
             Site::Callable { position, callable } => self.placed(position, callable),

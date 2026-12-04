@@ -1085,4 +1085,95 @@ The unchanged members and scripts that use the change, per namespace, with how m
             "helper's lines 7 to 10 belong to the function, the rest of the file to the script"
         );
     }
+
+    const ATTRIBUTES_MODEL: &str = "app/Models/Usergroup.php";
+
+    fn attributes_model(extra: &str) -> String {
+        return format!(
+            "<?php\n\nnamespace App\\Models;\n\nclass Usergroup\n{{\n    protected $attributes = [\n        'show_brand_section' => false,\n{extra}    ];\n\n    public function getShowBrandSectionAttribute(): bool\n    {{\n        return $this->attributes['show_brand_section'] ?? false;\n    }}\n\n    public function getAllowAiAssistantAttribute(): bool\n    {{\n        return $this->attributes['allow_ai_assistant'] ?? false;\n    }}\n}}\n"
+        );
+    }
+
+    fn attribute_edges(graph: &serde_json::Value) -> Vec<String> {
+        return graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| return edge["to"] == "property App\\Models\\Usergroup::attributes")
+            .map(|edge| {
+                return format!(
+                    "{} {} | {} | {}",
+                    edge["change"].as_str().unwrap(),
+                    edge["from"].as_str().unwrap(),
+                    lines(&edge["base"]),
+                    lines(&edge["head"]),
+                );
+            })
+            .collect();
+    }
+
+    #[test]
+    fn a_key_added_to_a_default_array_keeps_only_the_reads_of_that_key() {
+        let base = attributes_model("");
+        let head = attributes_model("        'allow_ai_assistant' => false,\n");
+        let (allowed, _) = span(&head, "        'allow_ai_assistant' => false,");
+        let (inserted, _) = span(&base, "    ];");
+        let base_changes = [parts(ATTRIBUTES_MODEL, vec![], vec![inserted])];
+        let head_changes = [parts(ATTRIBUTES_MODEL, vec![(allowed, allowed)], vec![])];
+        let (_, _, graph) = shared_and_independent(&Sides {
+            name: "graph-array-keys-added",
+            head: &[(ATTRIBUTES_MODEL, head.clone())],
+            base: &[(ATTRIBUTES_MODEL, Some(base.clone()))],
+            base_changes: &base_changes,
+            head_changes: &head_changes,
+        });
+        let base_show = line_of(&base, "return $this->attributes['show_brand_section']");
+        let base_allow = line_of(&base, "return $this->attributes['allow_ai_assistant']");
+        let head_allow = line_of(&head, "return $this->attributes['allow_ai_assistant']");
+        assert_eq!(
+            attribute_edges(&graph),
+            [
+                format!(
+                    "kept method App\\Models\\Usergroup::getAllowAiAssistantAttribute | {base_allow} | {head_allow}"
+                ),
+                format!(
+                    "no_longer_resolves method App\\Models\\Usergroup::getShowBrandSectionAttribute | {base_show} | "
+                ),
+            ],
+            "the key the head adds takes its own reader; the read of the unchanged key leaves the head's graph, \
+             while the base's insertion point names no key and keeps every read"
+        );
+    }
+
+    #[test]
+    fn a_key_removed_from_a_default_array_keeps_every_read_at_the_head() {
+        let base = attributes_model("        'allow_ai_assistant' => false,\n");
+        let head = attributes_model("");
+        let (allowed, _) = span(&base, "        'allow_ai_assistant' => false,");
+        let (removed, _) = span(&head, "    ];");
+        let base_changes = [parts(ATTRIBUTES_MODEL, vec![(allowed, allowed)], vec![])];
+        let head_changes = [parts(ATTRIBUTES_MODEL, vec![], vec![removed])];
+        let (_, _, graph) = shared_and_independent(&Sides {
+            name: "graph-array-keys-removed",
+            head: &[(ATTRIBUTES_MODEL, head.clone())],
+            base: &[(ATTRIBUTES_MODEL, Some(base.clone()))],
+            base_changes: &base_changes,
+            head_changes: &head_changes,
+        });
+        let base_allow = line_of(&base, "return $this->attributes['allow_ai_assistant']");
+        let head_show = line_of(&head, "return $this->attributes['show_brand_section']");
+        let head_allow = line_of(&head, "return $this->attributes['allow_ai_assistant']");
+        assert_eq!(
+            attribute_edges(&graph),
+            [
+                format!(
+                    "kept method App\\Models\\Usergroup::getAllowAiAssistantAttribute | {base_allow} | {head_allow}"
+                ),
+                format!(
+                    "now_resolves method App\\Models\\Usergroup::getShowBrandSectionAttribute |  | {head_show}"
+                ),
+            ],
+            "the base names the entry it changed; the head's deletion names none, so every read of it stays a consumer"
+        );
+    }
 }

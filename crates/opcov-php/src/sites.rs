@@ -31,6 +31,7 @@ use mago_word::Word;
 use crate::eloquent::reads_arguments;
 use crate::laravel::array_rule_names;
 use crate::laravel::{CALL, VIA, convention_function, convention_member, pipes};
+use crate::members::literal_key;
 use crate::narrowing::arity;
 use crate::syntax::{
     CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
@@ -348,6 +349,7 @@ pub(crate) enum Site {
         receiver: Receiver,
         member: Name,
         usage: Usage,
+        key: Option<String>,
     },
     StaticProperty {
         class: ClassReference,
@@ -404,6 +406,13 @@ impl Site {
             _ => None,
         };
     }
+
+    pub(crate) fn element_key(&self) -> Option<&str> {
+        return match self {
+            Self::Property { key, .. } => key.as_deref(),
+            _ => None,
+        };
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -443,6 +452,7 @@ pub(crate) struct Sites {
     bodies: Vec<Body>,
     usages: BTreeMap<(u32, u32), Usage>,
     recipients: BTreeMap<u32, Callee>,
+    offsets: BTreeMap<u32, String>,
     strict: bool,
     vias: BTreeMap<(u32, u32), Name>,
     contained: BTreeSet<Word>,
@@ -1550,6 +1560,20 @@ impl Collector<'_, '_> {
         return build_synthetic_name("closure", self.file, span);
     }
 
+    fn element_key(access: &ArrayAccess<'_>, sites: &mut Sites) {
+        let receiver = access.array.unparenthesized();
+        if !matches!(
+            receiver,
+            Expression::Access(Access::Property(_) | Access::NullSafeProperty(_))
+        ) {
+            return;
+        }
+        let Some(key) = literal_key(access.index) else {
+            return;
+        };
+        sites.offsets.insert(receiver.span().start.offset, key);
+    }
+
     fn property(
         object: &Expression<'_>,
         selector: &ClassLikeMemberSelector<'_>,
@@ -1561,6 +1585,7 @@ impl Collector<'_, '_> {
                 receiver: Receiver::of(object),
                 member,
                 usage: sites.usage(span),
+                key: sites.offsets.remove(&span.start.offset),
             };
             Self::push(sites, site, span);
         }
@@ -1899,6 +1924,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
 
     fn walk_in_array_access(&self, access: &'ast ArrayAccess<'arena>, sites: &mut Sites) {
         let usage = sites.usage(access.span());
+        Self::element_key(access, sites);
         Self::implicit(access.array, Implicit::Offset(usage), sites);
     }
 
