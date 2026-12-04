@@ -268,6 +268,16 @@ mod chunk_callbacks {
     }
 
     #[test]
+    fn a_read_between_the_guard_and_the_loop_keeps_the_fact() {
+        let found = iterations(&["$rereadGuardedRow"]);
+        assert!(
+            !matches!(found["$rereadGuardedRow"], Iteration::MaybeEmpty { .. }),
+            "reading $rereadGuarded in a second condition writes nothing, so the guard's fact stands: {:?}",
+            found["$rereadGuardedRow"]
+        );
+    }
+
+    #[test]
     fn a_statement_that_neither_writes_nor_calls_keeps_a_collection_fact() {
         let found = iterations(&["$pastAnUnsetRow"]);
         assert_eq!(

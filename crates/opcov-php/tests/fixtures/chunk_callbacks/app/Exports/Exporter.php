@@ -325,4 +325,15 @@ final class Exporter
         foreach ($pastAReference as $pastAReferenceRow) {
         }
     }
+
+    public function rereadGuarded(Collection $rereadGuarded): void
+    {
+        if ($rereadGuarded->isEmpty()) {
+            return;
+        }
+        if ($rereadGuarded) {
+        }
+        foreach ($rereadGuarded as $rereadGuardedRow) {
+        }
+    }
 }

@@ -383,10 +383,6 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effected> for Effects {
         effected.effectful = true;
     }
 
-    fn walk_in_unset(&self, _: &'ast Unset<'arena>, effected: &mut Effected) {
-        effected.effectful = true;
-    }
-
     fn walk_in_echo(&self, _: &'ast Echo<'arena>, effected: &mut Effected) {
         effected.effectful = true;
     }
@@ -1408,7 +1404,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 let facts = if written.labels {
                     Facts::default()
                 } else {
-                    facts.disturbed(&written, true)
+                    facts.disturbed(&written, self.effectful(statement))
                 };
                 for returned in returns_in(statement) {
                     self.returned(returned, &facts)?;
@@ -1553,7 +1549,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
 
     fn after(&self, expression: &Expression<'arena>, facts: Facts) -> Facts {
         return facts.disturbed(
-            &touched_by_expression(expression),
+            &written_by_expression(expression),
             !self.effect_free(expression),
         );
     }

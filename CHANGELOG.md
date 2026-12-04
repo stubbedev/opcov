@@ -13,6 +13,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov gate` keeps a loop's non-empty fact across an expression that only
+  reads the looped variable, so a second condition that mentions it no longer
+  holds the loop below it to zero runs (#149).
 - `opcov gate` no longer drops a non-empty collection fact for a statement
   that neither writes the looped variable nor calls anything, so a loop after
   such a statement is listed as proven instead of held to zero runs (#150).
