@@ -206,6 +206,34 @@ mod registrations {
     }
 
     #[test]
+    fn a_macro_answers_the_class_it_registers_on_from_either_side() {
+        let request = Request {
+            targets: vec![format!("method {BOOT}").parse().unwrap()],
+            within: vec!["app/Uses/Forwards.php".to_owned()],
+        };
+        let found: Vec<(String, Resolution)> = index()
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| return (format!("{}:{}", found.path, found.line), found.resolution))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("app/Uses/Forwards.php:11".to_owned(), Resolution::Typed),
+                ("app/Uses/Forwards.php:12".to_owned(), Resolution::Typed),
+            ],
+            "Str::macro installs handleize in Str's macro table, which __callStatic serves to Str::handleize() \
+             and __call serves to $str->handleize(), so one entry answers the class side and the instance side"
+        );
+        assert_eq!(
+            among(BOOT, &[22]),
+            Vec::<u32>::new(),
+            "handleize is a macro of Str alone, so the Stringable instance keeps its own macros"
+        );
+    }
+
+    #[test]
     fn registering_a_mixin_runs_each_of_its_methods() {
         let request = Request {
             targets: vec!["method App\\Support\\StrMixin::slugish".parse().unwrap()],

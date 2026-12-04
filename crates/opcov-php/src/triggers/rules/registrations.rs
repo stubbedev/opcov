@@ -18,6 +18,7 @@ use crate::types::{Classes, literal_strings};
 
 const MIXIN: &str = "mixin";
 const REROUTING: Edge = Edge::Object;
+const MACRO: Edge = Edge::Both;
 const MAGIC: [&str; 2] = ["__call", "__callStatic"];
 const REPORTED: &[Moment] = &[Moment::Thrown, Moment::Reported];
 const RENDERED: &[Moment] = &[Moment::Thrown];
@@ -204,23 +205,19 @@ impl Registered {
                     stores,
                     aliases,
                 },
-                Occurrence::Forwarded { member, receivers },
-            ) => {
-                let named = match name {
-                    Some(name) if name == member => Resolution::Typed,
-                    Some(_) => return None,
-                    None => Resolution::ByName,
-                };
-                receivers
-                    .matching(|class| {
-                        return aliases.contains(class)
-                            || stored(hierarchy, stores, class)
-                            || mixed_in(hierarchy, class)
-                                .iter()
-                                .any(|mixin| return stored(hierarchy, stores, mixin));
-                    })
-                    .map(|reached| return reached.max(named))
-            }
+                Occurrence::Forwarded {
+                    member,
+                    receivers,
+                    calling,
+                },
+            ) if MACRO.opens(Some(*calling)) => forwarded(
+                hierarchy,
+                name.as_deref(),
+                stores,
+                aliases,
+                member,
+                receivers,
+            ),
             (
                 Self::Selected {
                     selection,
@@ -281,15 +278,45 @@ impl Registered {
             }
             (
                 Self::Selected {
-                    selection, aliases, ..
+                    selection,
+                    aliases,
+                    edge,
                 },
-                Occurrence::Forwarded { member, receivers },
-            ) if !selection.family.selects(member) => {
+                Occurrence::Forwarded {
+                    member,
+                    receivers,
+                    calling,
+                },
+            ) if edge.opens(Some(*calling)) && !selection.family.selects(member) => {
                 Self::defaulted(selection, aliases, hierarchy, receivers)
             }
             (Self::Macro { .. } | Self::Selected { .. }, _) => None,
         };
     }
+}
+
+fn forwarded(
+    hierarchy: Hierarchy<'_>,
+    name: Option<&str>,
+    stores: &Stores,
+    aliases: &Aliases,
+    member: &str,
+    receivers: &Classes,
+) -> Option<Resolution> {
+    let named = match name {
+        Some(name) if name == member => Resolution::Typed,
+        Some(_) => return None,
+        None => Resolution::ByName,
+    };
+    return receivers
+        .matching(|class| {
+            return aliases.contains(class)
+                || stored(hierarchy, stores, class)
+                || mixed_in(hierarchy, class)
+                    .iter()
+                    .any(|mixin| return stored(hierarchy, stores, mixin));
+        })
+        .map(|reached| return reached.max(named));
 }
 
 impl Framework<'_> {

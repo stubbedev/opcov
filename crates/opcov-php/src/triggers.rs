@@ -341,6 +341,7 @@ pub(crate) enum Occurrence<'r> {
     Forwarded {
         member: &'r str,
         receivers: &'r Classes,
+        calling: Calling,
     },
     Requested(BTreeMap<Route, Resolution>),
 }

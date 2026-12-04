@@ -50,6 +50,9 @@ as the release notes, and refuses to release a version that has no section here.
   registrations it reaches only for the call form they model, so
   `$facade->to(...)` or a class-side `onConnection(...)` on an unknown receiver
   no longer reaches the entry of the same name (#151, #155).
+- A macro call's `__call` and `__callStatic` are told apart in the facts the
+  registration rule sees, the same way a `->` call and a `::` call are, so a
+  registration entry can state which of the two it answers (#157).
 
 ## [0.6.10] - 2026-12-03
 

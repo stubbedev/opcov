@@ -161,6 +161,14 @@ fn callers() -> impl Iterator<Item = &'static Caller> {
         .flat_map(|feature| return feature.callers.iter());
 }
 
+fn forwarded<'r>(member: &'r str, receivers: &'r Classes, calling: Calling) -> Vec<Occurrence<'r>> {
+    return vec![Occurrence::Forwarded {
+        member,
+        receivers,
+        calling,
+    }];
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Framework<'c> {
     hierarchy: Hierarchy<'c>,
@@ -469,11 +477,17 @@ impl<'c> Framework<'c> {
                 ..
             } => vec![Occurrence::Read { member, receivers }],
             Reference::Magic {
-                magic: Magic::Call | Magic::CallStatic,
+                magic: Magic::Call,
                 member: Some(member),
                 receivers,
                 ..
-            } => vec![Occurrence::Forwarded { member, receivers }],
+            } => forwarded(member, receivers, Calling::Object),
+            Reference::Magic {
+                magic: Magic::CallStatic,
+                member: Some(member),
+                receivers,
+                ..
+            } => forwarded(member, receivers, Calling::Class),
             Reference::Constant { .. }
             | Reference::ClassConstant { .. }
             | Reference::Any { .. }
