@@ -208,6 +208,7 @@ pub(crate) enum At {
 pub(crate) struct Passes<'r> {
     pub(crate) member: &'r str,
     pub(crate) receivers: &'r Classes,
+    pub(crate) calling: Calling,
     pub(crate) arguments: &'r [Passed],
     pub(crate) arity: Arity,
     pub(crate) within: Option<&'r str>,

@@ -192,6 +192,22 @@ enum Entry<'e> {
     },
 }
 
+impl Entry<'_> {
+    const fn class_side(&self) -> bool {
+        return matches!(
+            self,
+            Self::Creating { .. } | Self::Collecting { .. } | Self::Validating
+        );
+    }
+
+    const fn opens_to(&self, call: Option<Calling>) -> bool {
+        return match call {
+            Some(Calling::Object) => !self.class_side(),
+            Some(Calling::Class) | None => true,
+        };
+    }
+}
+
 fn both(left: Option<Resolution>, right: Option<Resolution>) -> Option<Resolution> {
     return Some(left?.max(right?));
 }
@@ -514,6 +530,7 @@ impl DataUse {
         hierarchy: Hierarchy<'_>,
         subjects: &Classes,
         entry: &Entry<'_>,
+        call: Option<Calling>,
     ) -> Option<Resolution> {
         let reached = subjects
             .known()
@@ -521,7 +538,7 @@ impl DataUse {
             .filter(|class| return self.subject(hierarchy, class))
             .filter_map(|class| return self.entered(hierarchy, class, entry))
             .min();
-        if reached.is_some() || !subjects.is_open() {
+        if reached.is_some() || !subjects.is_open() || !entry.opens_to(call) {
             return reached;
         }
         return self
@@ -559,7 +576,7 @@ impl DataUse {
             } else {
                 return None;
             };
-        return self.over(hierarchy, passes.receivers, &entry);
+        return self.over(hierarchy, passes.receivers, &entry, Some(passes.calling));
     }
 
     fn called(
@@ -578,10 +595,11 @@ impl DataUse {
                         payloads: Payloads::unknown(),
                         validation: Validation::OnRequest,
                     },
+                    Some(calling),
                 )
                 .map(|_| return Resolution::ByName),
             Calling::Class if listed(&VALIDATES, member) => {
-                self.over(hierarchy, receivers, &Entry::Validating)
+                self.over(hierarchy, receivers, &Entry::Validating, Some(calling))
             }
             Calling::Object if listed(&TRANSFORMS, member) => self.over(
                 hierarchy,
@@ -589,6 +607,7 @@ impl DataUse {
                 &Entry::Transforming {
                     responds: same(member, TO_RESPONSE),
                 },
+                Some(calling),
             ),
             Calling::Class | Calling::Object => None,
         };
@@ -612,7 +631,7 @@ impl DataUse {
             Moment::Responded => Entry::Transforming { responds: true },
             Moment::Thrown | Moment::Reported | Moment::Collected => return None,
         };
-        return self.over(hierarchy, classes, &entry);
+        return self.over(hierarchy, classes, &entry, None);
     }
 
     pub(crate) fn reached(
@@ -650,6 +669,7 @@ impl DataUse {
         }?;
         return Some(match self.depth {
             Depth::Direct => reached,
+            Depth::Nested if reached.unknown().is_some() => reached,
             Depth::Nested => Resolution::ByName,
         });
     }

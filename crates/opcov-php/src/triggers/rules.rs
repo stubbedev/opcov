@@ -486,6 +486,7 @@ impl<'c> Framework<'c> {
             Reference::Passed {
                 member,
                 receivers,
+                calling,
                 arguments,
                 arity,
                 within,
@@ -493,6 +494,7 @@ impl<'c> Framework<'c> {
             } => vec![Occurrence::Passed(Passes {
                 member,
                 receivers,
+                calling: *calling,
                 arguments,
                 arity: *arity,
                 within: within.as_deref(),

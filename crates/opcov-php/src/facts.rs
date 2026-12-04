@@ -565,6 +565,7 @@ pub(crate) enum Reference {
     Passed {
         member: String,
         receivers: Classes,
+        calling: Calling,
         arguments: Vec<Passed>,
         arity: Arity,
         within: Option<String>,
@@ -1228,17 +1229,17 @@ impl Resolver<'_> {
     }
 
     fn passing(&self, passage: &Passage) -> Vec<Reference> {
-        let (member, receivers) = match &passage.callee {
+        let (member, receivers, calling) = match &passage.callee {
             Callee::Method {
                 receiver,
                 member: Name::Literal(member),
-            } => (member.as_str(), self.objects(receiver)),
+            } => (member.as_str(), self.objects(receiver), Calling::Object),
             Callee::Static {
                 class,
                 member: Name::Literal(member),
                 ..
-            } => (member.as_str(), self.classes(class)),
-            Callee::New(class) => (CONSTRUCTOR, self.classes(class)),
+            } => (member.as_str(), self.classes(class), Calling::Class),
+            Callee::New(class) => (CONSTRUCTOR, self.classes(class), Calling::Class),
             Callee::Method { .. } | Callee::Static { .. } | Callee::Function(_) => {
                 return Vec::new();
             }
@@ -1252,6 +1253,7 @@ impl Resolver<'_> {
         return vec![Reference::Passed {
             member: member.to_owned(),
             receivers,
+            calling,
             origin,
             arguments: passage
                 .arguments

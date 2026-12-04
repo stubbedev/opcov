@@ -4,7 +4,7 @@ mod packages {
     use std::sync::OnceLock;
 
     use opcov_php::{
-        Changed, FileChange, Graph, Index, Project, Request, Revision, RouteTable, Routes,
+        Changed, FileChange, Graph, Index, Project, Query, Request, Revision, RouteTable, Routes,
     };
 
     fn root() -> PathBuf {
@@ -195,6 +195,49 @@ mod packages {
                 "app/Uses/Data.php:28 method App\\Data\\AddressData::rules ByName",
                 "app/Uses/Data.php:38 method App\\Data\\AddressData::rules ByName",
             ]
+        );
+    }
+
+    #[test]
+    fn an_instance_call_to_from_on_an_unknown_receiver_is_no_data_creation() {
+        let address = uses(&["method App\\Data\\AddressData::__construct"]);
+        assert_eq!(
+            within(&address, &[USES]),
+            [
+                "app/Uses/Data.php:18 method App\\Data\\AddressData::__construct ByName",
+                "app/Uses/Data.php:28 method App\\Data\\AddressData::__construct ByName",
+                "app/Uses/Data.php:33 method App\\Data\\AddressData::__construct ByName",
+                "app/Uses/Data.php:66 method App\\Data\\AddressData::__construct ByName",
+                "app/Uses/Data.php:71 method App\\Data\\AddressData::__construct ByName",
+            ],
+            "the nested creation a class-side from() runs is still reached, and a closure's untyped $message calling from() on line 87 is not"
+        );
+        let tree = index()
+            .answer(&Query {
+                changes: Vec::new(),
+                request: Request {
+                    targets: vec![
+                        "method App\\Data\\AddressData::__construct"
+                            .parse()
+                            .unwrap(),
+                    ],
+                    within: vec!["app".to_owned()],
+                },
+                depth: 2,
+            })
+            .tree;
+        assert!(
+            tree.consumers.iter().all(|consumer| {
+                return consumer.member.as_deref() != Some("App\\Uses\\Data::mailed");
+            }),
+            "the closure that only mails is no consumer: {:?}",
+            tree.consumers
+        );
+        let users = uses(&["method App\\Data\\UserData::__construct"]);
+        assert_eq!(
+            within(&users, &["app/Uses/Data.php:33", "app/Uses/Data.php:87"]),
+            ["app/Uses/Data.php:33 method App\\Data\\UserData::__construct ByName"],
+            "a class-side from() on an unknown payload still reaches the constructor by name; the instance call on line 87 does not"
         );
     }
 

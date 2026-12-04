@@ -19,6 +19,10 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov gate` reads a class's `@method` tags, so a `match` whose subject is
   `Foo::run(...)` is exhaustive over the enum such a tag names, and its
   `MatchNoArm` outcome is not listed (#148).
+- `opcov consumers` no longer treats `->from(...)` on an untyped receiver as
+  spatie/laravel-data's static `Data::from()`, so a query builder's
+  `->from('table')` or a mailer's `$message->from('...')` no longer matches
+  every Data constructor a nested Data class reaches (#146).
 
 ## [0.6.10] - 2026-12-03
 

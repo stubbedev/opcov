@@ -80,4 +80,11 @@ class Data
     {
         return 'value';
     }
+
+    public function mailed(): callable
+    {
+        return function ($message): void {
+            $message->from('noreply@example.com');
+        };
+    }
 }
