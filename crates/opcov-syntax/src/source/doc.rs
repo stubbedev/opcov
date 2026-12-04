@@ -6,6 +6,12 @@ pub(super) struct Typed<'d> {
     pub(super) variable: Option<&'d [u8]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Method<'d> {
+    pub(super) name: &'d [u8],
+    pub(super) returns: &'d [u8],
+}
+
 const fn is_name_byte(byte: u8) -> bool {
     return byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
 }
@@ -36,14 +42,36 @@ fn type_length(text: &[u8]) -> usize {
     return text.len();
 }
 
-fn parse_tag(line: &[u8]) -> Option<(&[u8], Typed<'_>)> {
+fn parse_tag(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let rest = line.strip_prefix(b"@")?;
     let name_end = rest
         .iter()
         .position(u8::is_ascii_whitespace)
         .unwrap_or(rest.len());
     let (name, rest) = rest.split_at(name_end);
-    let rest = rest.trim_ascii_start();
+    return Some((name, rest.trim_ascii_start()));
+}
+
+fn tagged_lines<'d>(doc: &'d [u8], tag_name: &[u8]) -> (Vec<&'d [u8]>, Vec<&'d [u8]>) {
+    let mut plain = Vec::new();
+    let mut prefixed = Vec::new();
+    for line in lines(doc) {
+        let Some((name, rest)) = parse_tag(line) else {
+            continue;
+        };
+        if name == tag_name {
+            plain.push(rest);
+        } else if PREFIXES
+            .iter()
+            .any(|prefix| return name.strip_prefix(*prefix) == Some(tag_name))
+        {
+            prefixed.push(rest);
+        }
+    }
+    return (plain, prefixed);
+}
+
+fn parse_typed(rest: &[u8]) -> Option<Typed<'_>> {
     let (kind, rest) = rest.split_at(type_length(rest));
     if kind.is_empty() {
         return None;
@@ -55,27 +83,56 @@ fn parse_tag(line: &[u8]) -> Option<(&[u8], Typed<'_>)> {
             .unwrap_or(after.len());
         return after.split_at(end).0;
     });
-    return Some((name, Typed { kind, variable }));
+    return Some(Typed { kind, variable });
 }
 
-pub(super) fn tagged<'d>(doc: &'d [u8], tag: &[u8]) -> Vec<Typed<'d>> {
-    let mut plain = Vec::new();
-    let mut prefixed = Vec::new();
-    for (name, typed) in lines(doc).filter_map(parse_tag) {
-        if name == tag {
-            plain.push(typed);
-        } else if PREFIXES
-            .iter()
-            .any(|prefix| return name.strip_prefix(*prefix) == Some(tag))
-        {
-            prefixed.push(typed);
-        }
+fn parse_method(rest: &[u8]) -> Option<Method<'_>> {
+    let rest = rest
+        .strip_prefix(b"static")
+        .filter(|after| return after.first().is_some_and(u8::is_ascii_whitespace))
+        .map_or(rest, |after| return after.trim_ascii_start());
+    let (returns, rest) = rest.split_at(type_length(rest));
+    let returns = class_type(returns)?;
+    let rest = rest.trim_ascii_start();
+    let end = rest
+        .iter()
+        .position(|&byte| return !is_name_byte(byte))
+        .unwrap_or(rest.len());
+    let (name, _) = rest.split_at(end);
+    if name.is_empty() {
+        return None;
     }
-    plain.retain(|typed| {
-        return !prefixed
-            .iter()
-            .any(|other: &Typed<'_>| return other.variable == typed.variable);
-    });
+    return Some(Method { name, returns });
+}
+
+pub(super) fn tagged<'d>(doc: &'d [u8], tag_name: &[u8]) -> Vec<Typed<'d>> {
+    let (plain, prefixed) = tagged_lines(doc, tag_name);
+    let mut prefixed: Vec<Typed<'d>> = prefixed.into_iter().filter_map(parse_typed).collect();
+    let plain: Vec<Typed<'d>> = plain
+        .into_iter()
+        .filter_map(parse_typed)
+        .filter(|typed| {
+            return !prefixed
+                .iter()
+                .any(|other: &Typed<'_>| return other.variable == typed.variable);
+        })
+        .collect();
+    prefixed.extend(plain);
+    return prefixed;
+}
+
+pub(super) fn methods(doc: &[u8]) -> Vec<Method<'_>> {
+    let (plain, prefixed) = tagged_lines(doc, b"method");
+    let mut prefixed: Vec<Method<'_>> = prefixed.into_iter().filter_map(parse_method).collect();
+    let plain: Vec<Method<'_>> = plain
+        .into_iter()
+        .filter_map(parse_method)
+        .filter(|method| {
+            return !prefixed
+                .iter()
+                .any(|other| return other.name.eq_ignore_ascii_case(method.name));
+        })
+        .collect();
     prefixed.extend(plain);
     return prefixed;
 }

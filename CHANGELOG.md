@@ -16,6 +16,9 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov gate` keeps a loop's non-empty fact across a statement that only
   reads the looped variable, so a second `foreach` over it is listed as
   non-empty as well (#145).
+- `opcov gate` reads a class's `@method` tags, so a `match` whose subject is
+  `Foo::run(...)` is exhaustive over the enum such a tag names, and its
+  `MatchNoArm` outcome is not listed (#148).
 
 ## [0.6.10] - 2026-12-03
 

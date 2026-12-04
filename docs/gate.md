@@ -143,7 +143,10 @@ The subject is a single enum when it is
   the subject itself or in a variable assigned from that call once, before
   the `match`, with no other assignment to it in the function. The method's
   declaration is read from the changed files or, when the class is declared
-  in none of them, from the report's file named after the class.
+  in none of them, from the report's file named after the class. A method
+  the class declares only in an `@method`/`@phpstan-method`/`@psalm-method`
+  tag types the call as the tag's return type, and a real declaration of the
+  same method wins over the tag.
 
 Each arm condition must be `Enum::CASE`, `self::CASE` or `static::CASE` of
 that enum. The gate reads the enum's cases from the changed files, then from

@@ -578,6 +578,23 @@ impl Collector<'_> {
         }
     }
 
+    fn tagged_methods(&mut self, at: u32) {
+        let Some(docblock) = get_docblock_before_position(self.trivia, at) else {
+            return;
+        };
+        let Some(class) = self.lexical_class().cloned() else {
+            return;
+        };
+        for method in doc::methods(docblock.value) {
+            if let Some(declared) = self.declared(method.returns) {
+                self.method_returns.insert(
+                    Returned::new(class.clone(), text(method.name).to_ascii_lowercase()),
+                    Some(declared),
+                );
+            }
+        }
+    }
+
     fn write(&mut self, expression: &Expression<'_>) {
         let mut found = Variables::default();
         found.walk_expression(expression, &mut ());
@@ -994,6 +1011,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
 
     fn walk_in_class(&mut self, class: &'ast Class<'arena>, (): &mut ()) {
         self.enter_class(class.name.value, ClassKind::Other);
+        self.tagged_methods(class.span().start.offset);
     }
 
     fn walk_out_class(&mut self, _: &'ast Class<'arena>, (): &mut ()) {
@@ -1010,6 +1028,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
 
     fn walk_in_trait(&mut self, r#trait: &'ast Trait<'arena>, (): &mut ()) {
         self.enter_class(r#trait.name.value, ClassKind::Other);
+        self.tagged_methods(r#trait.span().start.offset);
     }
 
     fn walk_out_trait(&mut self, _: &'ast Trait<'arena>, (): &mut ()) {
@@ -1018,6 +1037,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
 
     fn walk_in_enum(&mut self, r#enum: &'ast Enum<'arena>, (): &mut ()) {
         self.enter_class(r#enum.name.value, ClassKind::Enum);
+        self.tagged_methods(r#enum.span().start.offset);
         let cases = r#enum
             .members
             .iter()

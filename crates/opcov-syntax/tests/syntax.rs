@@ -460,6 +460,146 @@ final class Label
     }
 
     #[test]
+    fn a_static_call_typed_by_a_method_tag_names_its_enum() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+/**
+ * @method static Kind pick()
+ * @method Kind draw()
+ * @method static int peek()
+ * @phpstan-method static Kind peek()
+ */
+final class Deck
+{
+    use Draws;
+
+    public function picked(): string
+    {
+        return match (Deck::pick()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function drawn(): string
+    {
+        return match (self::draw()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function peeked(): string
+    {
+        return match (self::peek()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+}
+
+/**
+ * @method static Kind deal()
+ */
+trait Draws
+{
+    public function dealt(): string
+    {
+        return match (self::deal()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+}
+
+/**
+ * @method static Card dealt()
+ */
+enum Card: string
+{
+    case Hearts = 'hearts';
+    case Spades = 'spades';
+}
+
+function dealt(): string
+{
+    return match (Card::dealt()) { Card::Hearts => 'h', Card::Spades => 's' };
+}
+";
+        let file = SourceFile::parse("deck.php".parse().unwrap(), source).unwrap();
+        let suit = serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts", "Spades"]});
+        for key in [
+            "App\\Cards\\Deck::picked",
+            "App\\Cards\\Deck::drawn",
+            "App\\Cards\\Deck::peeked",
+            "App\\Cards\\Draws::dealt",
+        ] {
+            assert_eq!(
+                match_covers(&file, key),
+                suit.clone(),
+                "{key}: the tag declares the enum and the arms name its cases"
+            );
+        }
+        assert_eq!(
+            match_covers(&file, "App\\Cards\\dealt"),
+            serde_json::json!({"name": "App\\Cards\\Card", "cases": ["Hearts", "Spades"]}),
+            "an enum's tag names the enum itself"
+        );
+    }
+
+    #[test]
+    fn a_method_tag_states_no_enum_it_cannot_prove() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+/**
+ * @method static Kind pick()
+ */
+final class Overridden
+{
+    public static function pick(): array
+    {
+        return [];
+    }
+
+    public function picked(): string
+    {
+        return match (self::pick()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+}
+
+/**
+ * @method static mixed size()
+ * @method static Kind|null maybe()
+ * @method static Kind[] all()
+ */
+final class Vague
+{
+    public function sized(): string
+    {
+        return match (self::size()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function maybe(): string
+    {
+        return match (self::maybe()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+
+    public function all(): string
+    {
+        return match (self::all()) { Kind::Hearts => 'h', Kind::Spades => 's' };
+    }
+}
+";
+        let file = SourceFile::parse("vague.php".parse().unwrap(), source).unwrap();
+        assert_eq!(
+            match_covers(&file, "App\\Cards\\Overridden::picked"),
+            serde_json::Value::Null,
+            "the declared method wins over the tag"
+        );
+        for method in ["sized", "maybe", "all"] {
+            assert_eq!(
+                match_covers(&file, &format!("App\\Cards\\Vague::{method}")),
+                serde_json::Value::Null,
+                "{method}: a vague tag proves no enum"
+            );
+        }
+    }
+
+    #[test]
     fn a_property_fetch_on_a_typed_variable_names_its_object_property_enum() {
         let source = br"<?php
 namespace App\Cards;

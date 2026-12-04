@@ -709,6 +709,143 @@ fn a_match_on_a_returned_value_that_may_not_be_the_enum_counts_its_no_arm_outcom
     }
 }
 
+const SSO_STATUS: &str = "<?php
+
+namespace App;
+
+enum SsoHandoffStatus: string
+{
+    case Pending = 'pending';
+    case Authenticated = 'authenticated';
+    case Confirmed = 'confirmed';
+    case Failed = 'failed';
+}
+";
+
+const CLAIM_SSO_HANDOFF: &str = "<?php
+
+namespace App;
+
+/**
+ * @method static SsoHandoffStatus run(SsoHandoff $handoff)
+ */
+final class ClaimSsoHandoff
+{
+    use Actionable;
+}
+";
+
+const CLAIM_SSO_HANDOFF_DECLARED: &str = "<?php
+
+namespace App;
+
+enum OtherStatus: string
+{
+    case Done = 'done';
+}
+
+/**
+ * @method static SsoHandoffStatus run(SsoHandoff $handoff)
+ */
+final class ClaimSsoHandoff
+{
+    use Actionable;
+
+    public static function run(SsoHandoff $handoff): OtherStatus
+    {
+        return OtherStatus::Done;
+    }
+}
+";
+
+const RESPONDS_WITH_CLAIM: &str = "<?php
+
+namespace App;
+
+final class Responder
+{
+    public function claimResponse(array $handoff): array
+    {
+        return json_out(match (ClaimSsoHandoff::run($handoff)) {
+            SsoHandoffStatus::Pending, SsoHandoffStatus::Authenticated => ['status' => 'pending'],
+            SsoHandoffStatus::Failed => ['status' => 'failed'],
+            SsoHandoffStatus::Confirmed => ['status' => 'confirmed'],
+        });
+    }
+}
+";
+
+const RESPONDS_FUNCTIONS: &str = r#""App\\Responder::claimResponse":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":9,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":9,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":{"MatchArm":2},"line":9,"span":null,"hits":[0]},{"id":"o4","site":3,"kind":"MatchNoArm","line":9,"span":null,"hits":[]}],"loops":[]}"#;
+
+#[test]
+fn a_match_on_a_static_call_typed_by_a_method_tag_does_not_count_its_no_arm_outcome() {
+    let (directory, report) = sources_project(
+        "gate_enum_method_tag",
+        &[
+            ("app/ClaimSsoHandoff.php", CLAIM_SSO_HANDOFF, ""),
+            ("app/Responder.php", RESPONDS_WITH_CLAIM, RESPONDS_FUNCTIONS),
+            ("app/SsoHandoffStatus.php", SSO_STATUS, ""),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Responder.php", "--format", "json"],
+    );
+    let result = json(&output);
+    let claim = function(&result, "App\\Responder::claimResponse");
+    assert_eq!(
+        claim["unseen_outcomes"],
+        serde_json::json!([]),
+        "the @method tag declares the enum and the arms name every case: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        claim["exhaustive_matches"],
+        serde_json::json!([{
+            "id": "o4",
+            "kind": "MatchNoArm",
+            "line": 9,
+            "span": null,
+            "enum": "App\\SsoHandoffStatus"
+        }]),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_match_on_a_static_call_whose_method_tag_is_vague_counts_its_no_arm_outcome() {
+    let mixed = CLAIM_SSO_HANDOFF.replace(
+        "@method static SsoHandoffStatus run",
+        "@method static mixed run",
+    );
+    let variants = [
+        ("gate_enum_method_tag_mixed", mixed.as_str()),
+        ("gate_enum_method_tag_declared", CLAIM_SSO_HANDOFF_DECLARED),
+    ];
+    for (name, claim) in variants {
+        let (directory, report) = sources_project(
+            name,
+            &[
+                ("app/ClaimSsoHandoff.php", claim, ""),
+                ("app/Responder.php", RESPONDS_WITH_CLAIM, RESPONDS_FUNCTIONS),
+                ("app/SsoHandoffStatus.php", SSO_STATUS, ""),
+            ],
+        );
+        let output = gate(
+            &directory,
+            &report,
+            &["--files", "app/Responder.php", "--format", "json"],
+        );
+        assert_eq!(
+            function(&json(&output), "App\\Responder::claimResponse")["unseen_outcomes"],
+            serde_json::json!([{"id": "o4", "kind": "MatchNoArm", "line": 9, "span": null}]),
+            "{name}: a tag that does not prove the enum still counts"
+        );
+    }
+}
+
 #[test]
 fn a_typed_parameter_resolves_its_enum_from_a_file_the_change_does_not_touch() {
     let (directory, report) = enum_project("gate_enum_parameter");
