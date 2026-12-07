@@ -17,6 +17,11 @@ as the release notes, and refuses to release a version that has no section here.
   a literal positive length keeps every non-empty source's first chunk, both
   when the chunked array is looped directly and when it is assigned first
   (#162).
+
+- `opcov gate` keeps a loop's non-empty fact across an `unset()` of an element
+  of another variable, and across a read of a public, unhooked property, so a
+  second loop over the looped array is listed as non-empty instead of held to
+  zero runs (#163).
 - `opcov gate` no longer selects a function because a changed line lies only in
   its attribute list, so editing a swagger-php `#[...]` attribute no longer
   holds an empty method's closing brace to zero runs; a change to the signature,

@@ -290,6 +290,36 @@ mod chunk_callbacks {
     }
 
     #[test]
+    fn an_unset_of_an_array_element_keeps_a_collection_fact() {
+        let found = iterations(&["$beforeArrayUnset", "$pastAnArrayUnsetRow"]);
+        assert!(
+            !matches!(found["$beforeArrayUnset"], Iteration::MaybeEmpty { .. }),
+            "the first loop over $passes is proven non-empty: {:?}",
+            found["$beforeArrayUnset"]
+        );
+        assert_eq!(
+            found["$pastAnArrayUnsetRow"],
+            Iteration::Guarded {
+                reason: "a guard before it proves $passes non-empty".to_owned(),
+            },
+            "unset() of an array element on a plain array writes only that array and runs no code, so $passes stays non-empty"
+        );
+    }
+
+    #[test]
+    fn an_unset_of_an_array_access_element_still_forgets_a_collection_fact() {
+        let found = iterations(&["$pastAnArrayAccessUnsetRow"]);
+        assert!(
+            matches!(
+                found["$pastAnArrayAccessUnsetRow"],
+                Iteration::MaybeEmpty { .. }
+            ),
+            "unset() of a Collection element runs offsetUnset, so the fact the guard proved about $kept is forgotten: {:?}",
+            found["$pastAnArrayAccessUnsetRow"]
+        );
+    }
+
+    #[test]
     fn a_write_a_call_or_a_by_reference_binding_still_forgets_a_collection_fact() {
         let found = iterations(&["$pastAWriteRow", "$pastACallRow", "$pastAReferenceRow"]);
         for target in ["$pastAWriteRow", "$pastACallRow", "$pastAReferenceRow"] {

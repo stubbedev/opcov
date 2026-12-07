@@ -336,4 +336,32 @@ final class Exporter
         foreach ($rereadGuarded as $rereadGuardedRow) {
         }
     }
+
+    public function unsetArrayElement(
+        Collection $passes,
+        TemplateRoot $templateRoot,
+        array $targetFoldersBySourceId,
+    ): void {
+        if ($passes->isEmpty()) {
+            return;
+        }
+        foreach ($passes as $beforeArrayUnset) {
+        }
+        unset($targetFoldersBySourceId[$templateRoot->id]);
+        foreach ($passes as $pastAnArrayUnsetRow) {
+        }
+    }
+
+    public function unsetArrayAccessElement(
+        Collection $kept,
+        Collection $entries,
+        int $id,
+    ): void {
+        if ($kept->isEmpty()) {
+            return;
+        }
+        unset($entries[$id]);
+        foreach ($kept as $pastAnArrayAccessUnsetRow) {
+        }
+    }
 }

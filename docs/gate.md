@@ -195,7 +195,9 @@ with the reason in `because`) instead of counting it, when
   `array_keys`). The loop is listed with `because` naming what the guard
   proves (`"by": "guarded"` with `reason` in JSON). A write to either value
   between the guard and the loop, a by-reference binding, or a value a call
-  may change still counts.
+  may change still counts; an `unset()` of an element of another variable, and
+  reading a public, unhooked property, are neither a write to the value nor a
+  call that can reach it.
 - or a `for` loop's first check holds on constant bounds: its single
   condition compares the counter with a constant expression (a literal, a
   `self::` or `Foo::` constant, a global constant, or arithmetic on them)

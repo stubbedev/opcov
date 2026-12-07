@@ -16,7 +16,7 @@ use mago_syntax::cst::{
     Expression, For, ForBody, Foreach, ForeachBody, ForeachTarget, Function, FunctionCall,
     FunctionLikeParameter, Global, IfBody, IncludeConstruct, IncludeOnceConstruct,
     IndirectVariable, Label, Literal, MatchArm, Method, MethodBody, MethodCall, NestedVariable,
-    RequireConstruct, RequireOnceConstruct, Return, Statement, StaticAbstractItem,
+    PropertyAccess, RequireConstruct, RequireOnceConstruct, Return, Statement, StaticAbstractItem,
     StaticConcreteItem, StaticItem, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset,
     Variable, VariadicArrayElement, WhileBody,
 };
@@ -327,15 +327,26 @@ pub(super) enum Ungrouped {
 }
 
 #[derive(Default)]
-struct Effected {
+struct Effected<'p> {
     effectful: bool,
     iterated: Vec<Span>,
+    metadata: Option<&'p CodebaseMetadata>,
+    artifacts: Option<&'p AnalysisArtifacts>,
+    free: Vec<Span>,
 }
 
 struct Effects;
 
-impl<'ast, 'arena> Walker<'ast, 'arena, Effected> for Effects {
-    fn walk_in_expression(&self, expression: &'ast Expression<'arena>, effected: &mut Effected) {
+impl<'ast, 'arena, 'p> Walker<'ast, 'arena, Effected<'p>> for Effects {
+    fn walk_in_expression(
+        &self,
+        expression: &'ast Expression<'arena>,
+        effected: &mut Effected<'p>,
+    ) {
+        if effected.free.contains(&expression.span()) {
+            return;
+        }
+        let (metadata, artifacts) = (effected.metadata, effected.artifacts);
         let free = match expression {
             Expression::Literal(_)
             | Expression::MagicConstant(_)
@@ -353,6 +364,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effected> for Effects {
             | Expression::Access(Access::ClassConstant(_))
             | Expression::Conditional(_)
             | Expression::Construct(Construct::Isset(_) | Construct::Empty(_)) => true,
+            Expression::Access(Access::Property(property)) => matches!(
+                (metadata, artifacts),
+                (Some(metadata), Some(artifacts)) if plain_property(metadata, artifacts, property)
+            ),
             Expression::Binary(binary) => {
                 !matches!(binary.operator, BinaryOperator::StringConcat(_))
             }
@@ -378,16 +393,34 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effected> for Effects {
     fn walk_in_variadic_array_element(
         &self,
         _: &'ast VariadicArrayElement<'arena>,
-        effected: &mut Effected,
+        effected: &mut Effected<'p>,
     ) {
         effected.effectful = true;
     }
 
-    fn walk_in_echo(&self, _: &'ast Echo<'arena>, effected: &mut Effected) {
+    fn walk_in_echo(&self, _: &'ast Echo<'arena>, effected: &mut Effected<'p>) {
         effected.effectful = true;
     }
 
-    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, effected: &mut Effected) {
+    fn walk_in_unset(&self, unset: &'ast Unset<'arena>, effected: &mut Effected<'p>) {
+        let Some(artifacts) = effected.artifacts else {
+            return;
+        };
+        for value in &unset.values {
+            let Expression::ArrayAccess(access) = *value else {
+                continue;
+            };
+            if matches!(access.array, Expression::Variable(Variable::Direct(_)))
+                && artifacts
+                    .get_expression_type(access.array)
+                    .is_some_and(array)
+            {
+                effected.free.push(value.span());
+            }
+        }
+    }
+
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, effected: &mut Effected<'p>) {
         effected.iterated.push(foreach.expression.span());
     }
 }
@@ -854,6 +887,42 @@ pub(super) fn integer(expression: &Expression<'_>) -> Option<i64> {
         },
         _ => None,
     };
+}
+
+fn array(union: &TUnion) -> bool {
+    return !union.types.is_empty()
+        && union
+            .types
+            .iter()
+            .all(|atomic| return matches!(atomic, TAtomic::Array(_)));
+}
+
+fn plain_property(
+    metadata: &CodebaseMetadata,
+    artifacts: &AnalysisArtifacts,
+    property: &PropertyAccess<'_>,
+) -> bool {
+    let Some(name) = member(&property.property) else {
+        return false;
+    };
+    let Some(object) = artifacts.get_expression_type(property.object) else {
+        return false;
+    };
+    if object.types.is_empty() {
+        return false;
+    }
+    let mut name = name.to_vec();
+    name.insert(0, b'$');
+    return object.types.iter().all(|atomic| {
+        let TAtomic::Object(TObject::Named(named)) = atomic else {
+            return false;
+        };
+        return metadata
+            .get_declaring_property(named.name.as_bytes(), &name)
+            .is_some_and(|property| {
+                return property.read_visibility.is_public() && property.hooks.is_empty();
+            });
+    });
 }
 
 fn empty_array(expression: &Expression<'_>) -> bool {
@@ -1437,7 +1506,11 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn effectful(&self, statement: &Statement<'arena>) -> bool {
-        let mut effected = Effected::default();
+        let mut effected = Effected {
+            metadata: Some(self.metadata),
+            artifacts: Some(self.artifacts),
+            ..Effected::default()
+        };
         Effects.walk_statement(statement, &mut effected);
         return effected.effectful
             || effected.iterated.iter().any(|iterated| {
@@ -1652,14 +1725,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn holder_of(&self, union: &TUnion) -> Option<Holder> {
-        if union.types.is_empty() {
-            return None;
-        }
-        if union
-            .types
-            .iter()
-            .all(|atomic| return matches!(atomic, TAtomic::Array(_)))
-        {
+        if array(union) {
             return Some(Holder::Array);
         }
         return self.trusted(union).then_some(Holder::Collection);
@@ -1887,6 +1953,9 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             | Expression::Parent(_)
             | Expression::Variable(Variable::Direct(_)) => true,
             Expression::Access(Access::ClassConstant(access)) => self.effect_free(access.class),
+            Expression::Access(Access::Property(property)) => {
+                plain_property(self.metadata, self.artifacts, property)
+            }
             Expression::Parenthesized(inner) => self.effect_free(inner.expression),
             Expression::Array(array) => self.elements_effect_free(array.elements.iter()),
             Expression::LegacyArray(array) => self.elements_effect_free(array.elements.iter()),
