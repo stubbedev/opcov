@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class Handshake
 {
-    public const string PACKAGE_VERSION = '0.6.12';
+    public const string PACKAGE_VERSION = '0.6.13';
 
     public const string REPORT_SCHEMA = 'opcov-report/1';
 
