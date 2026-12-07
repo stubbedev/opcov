@@ -1571,7 +1571,7 @@ fn a_foreach_over_a_method_a_parent_class_in_another_file_declares_non_empty_is_
                 {"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "type", "type": "non-empty-list<string>"}},
                 {"id": "l2", "kind": "Foreach", "line": 19, "because": {"by": "marker", "reason": "rows come from a fixed table"}}
             ],
-            "loops_never_zero": [{"id": "l3", "kind": "Foreach", "line": 22}],
+            "loops_never_zero": [{"id": "l3", "kind": "Foreach", "line": 22, "unproven": {"why": "data"}}],
             "stray_markers": [{"line": 25, "problem": "no loop starts on this line"}],
             "findings": 2,
         }),
@@ -1585,7 +1585,7 @@ fn a_foreach_over_a_method_a_parent_class_in_another_file_declares_non_empty_is_
     for line in [
         "    loop l1 (Foreach, line 16) cannot run zero times: it iterates non-empty-list<string>\n",
         "    loop l2 (Foreach, line 19) cannot run zero times: marked non-empty: rows come from a fixed table\n",
-        "    loop l3 (Foreach, line 22) never ran zero times\n",
+        "    loop l3 (Foreach, line 22) never ran zero times; not proven non-empty: whether it holds an element depends on the data it iterates\n",
         "    opcov marker on line 25: no loop starts on this line\n",
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
@@ -1760,9 +1760,9 @@ fn a_foreach_over_a_method_with_a_return_that_may_be_empty_says_which() {
         build_loops(&output)["loops_never_zero"],
         serde_json::json!([
             {"id": "l1", "kind": "Foreach", "line": 16, "unproven": {"why": "return", "method": "App\\Sheets::sheetsFor", "line": 9}},
-            {"id": "l3", "kind": "Foreach", "line": 22}
+            {"id": "l3", "kind": "Foreach", "line": 22, "unproven": {"why": "data"}}
         ]),
-        "the ternary can return []; a parameter is no method call, so it carries no reason"
+        "the ternary can return []; a parameter is no method call, so its emptiness depends on the data"
     );
     let text = stdout(&gate(
         &directory,
@@ -1770,6 +1770,58 @@ fn a_foreach_over_a_method_with_a_return_that_may_be_empty_says_which() {
         &["--files", "app/Builder.php:15"],
     ));
     let line = "    loop l1 (Foreach, line 16) never ran zero times; not proven non-empty: the return on line 9 of App\\Sheets::sheetsFor may be empty\n";
+    assert!(text.contains(line), "{line:?} in {text}");
+}
+
+const SLICER: &str = "<?php
+
+namespace App;
+
+final class Slicer
+{
+    /** @return non-empty-list<int> */
+    private function ids(): array
+    {
+        return [1];
+    }
+
+    public function run(): void
+    {
+        foreach (array_slice($this->ids(), 0, -1) as $id) {
+            echo $id;
+        }
+    }
+}
+";
+
+const SLICED: &str = r#""App\\Slicer::run":{"span":[13,5,18,6],"outcomes":[{"id":"o1","site":3,"kind":"LoopBack","line":15,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"LoopExit","line":15,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":3,"kind":"Foreach","line":15,"zero":[],"second":[0]}]}"#;
+
+#[test]
+fn a_foreach_over_a_slice_whose_emptiness_depends_on_the_data_says_so() {
+    let (directory, report) =
+        sources_project("gate_sliced_data", &[("app/Slicer.php", SLICER, SLICED)]);
+    composer(&directory);
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Slicer.php:15", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let result = json(&output);
+    assert_eq!(
+        function(&result, "App\\Slicer::run")["loops_never_zero"],
+        serde_json::json!([
+            {"id": "l1", "kind": "Foreach", "line": 15, "unproven": {"why": "data"}}
+        ]),
+        "array_slice of a non-empty list can drop its only element"
+    );
+    assert_eq!(result["findings"], 1);
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Slicer.php:15"],
+    ));
+    let line = "    loop l1 (Foreach, line 15) never ran zero times; not proven non-empty: whether it holds an element depends on the data it iterates\n";
     assert!(text.contains(line), "{line:?} in {text}");
 }
 

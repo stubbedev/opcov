@@ -6,6 +6,7 @@ mod iteration {
 
     use opcov_php::{
         Check, Comparison, Index, Iteration, IterationError, Iterations, Overlaid, Project,
+        Unproven,
     };
 
     const ROW: &str = "<?php
@@ -100,6 +101,14 @@ final class Builder extends Sheets
         /** @var non-empty-array<string, int> $annotated */
         $annotated = $this->load();
         foreach ($annotated as $annotation) {
+        }
+        /** @var non-empty-list<int> $annotatedList */
+        $annotatedList = $this->load();
+        foreach ($annotatedList as $annotationList) {
+        }
+        foreach (array_slice([1, 2], 0, -1) as $sliced) {
+        }
+        foreach (array_slice(self::listed(), 0, -1) as $slicedList) {
         }
     }
 
@@ -322,6 +331,40 @@ function helper(): array
                 matches!(iteration, Iteration::MaybeEmpty { .. }),
                 "{target}: {iteration:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_foreach_over_a_variable_annotated_non_empty_list_is_non_empty() {
+        let found = iterations(&["annotationList"]);
+        assert_eq!(
+            found["annotationList"],
+            non_empty("non-empty-list<int>"),
+            "a `@var non-empty-list` on the iterated variable is honoured"
+        );
+    }
+
+    #[test]
+    fn a_slice_of_a_literal_that_keeps_an_element_is_non_empty() {
+        let found = iterations(&["sliced"]);
+        assert!(
+            matches!(&found["sliced"], Iteration::NonEmpty { .. }),
+            "array_slice([1, 2], 0, -1) keeps the first of two known elements: {:?}",
+            found["sliced"]
+        );
+    }
+
+    #[test]
+    fn a_slice_of_a_non_empty_list_that_may_drop_every_element_is_held_as_data_dependent() {
+        let found = iterations(&["slicedList"]);
+        match &found["slicedList"] {
+            Iteration::MaybeEmpty {
+                unproven: Some(Unproven::Data),
+                ..
+            } => {}
+            other => panic!(
+                "array_slice(non-empty-list, 0, -1) may drop the only element, so the loop is held with a data-dependent reason: {other:?}"
+            ),
         }
     }
 

@@ -316,11 +316,17 @@ mod chunk_callbacks {
     #[test]
     fn a_callback_that_is_not_passed_a_chunk_proves_nothing() {
         let found = iterations(&["$stored", "$line", "$lazyRow"]);
-        for (target, iteration) in &found {
-            assert_eq!(
-                unproven(iteration),
-                None,
-                "{target}: a closure passed through a variable, each's single row and lazy's rows give no chunk"
+        for target in ["$stored", "$line", "$lazyRow"] {
+            assert!(
+                matches!(
+                    found[target],
+                    Iteration::MaybeEmpty {
+                        unproven: Some(Unproven::Data),
+                        ..
+                    }
+                ),
+                "{target}: a closure passed through a variable, each's single row and lazy's rows give no chunk, so the loop explains itself as data-dependent: {:?}",
+                found[target]
             );
         }
     }

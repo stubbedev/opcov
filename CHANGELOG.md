@@ -17,6 +17,10 @@ as the release notes, and refuses to release a version that has no section here.
   its attribute list, so editing a swagger-php `#[...]` attribute no longer
   holds an empty method's closing brace to zero runs; a change to the signature,
   body or closing brace still selects it (#159).
+- `opcov gate` proves `array_slice($source, $offset, $length)` non-empty only
+  when a literal, non-negative offset and length keep a known element, and a
+  loop whose emptiness depends on the data it iterates now says so instead of
+  reading like a missing test (#158).
 
 ## [0.6.11] - 2026-12-04
 

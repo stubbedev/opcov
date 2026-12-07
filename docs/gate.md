@@ -231,7 +231,21 @@ literal). A call through a computed name, a public method called from
 elsewhere, or one argument the caller does not prove still counts.
 
 `non-empty-string` does not count: `foreach` over a string runs zero times.
-Anything else, including `mixed`, an untyped value, a nullable list, an
+A `foreach` over `array_slice($source, $offset, $length)` counts when the
+analyzer proves the slice cannot be empty: with a literal, non-negative
+`$offset` and a literal, non-zero `$length`, the slice keeps an element when
+the source's known element count is more than `$offset`, plus `|$length|` when
+`$length` is negative. The known count comes from a shape's required keys or a
+list's literal elements, so a `non-empty-list` alone does not prove it: that
+promises one element, which a `-1` length drops. `array_values`, `array_keys`
+and `array_map` keep a count a guard proved, which is what makes a guard over
+them prove the loop.
+
+A loop whose emptiness depends on the data it iterates is still a finding, but
+its reason says so (`"unproven": {"why": "data"}` in JSON) instead of reading
+like a missing test: `foreach` over an array parameter, a property, or the
+result of `array_slice` of a `non-empty-list` with `-1` each may run zero
+times. Anything else, including `mixed`, an untyped value, a nullable list, an
 iterable or an object, still needs a test that runs the loop with no element.
 
 Typing a loop needs the project's index, so the gate builds it only when a

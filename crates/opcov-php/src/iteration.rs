@@ -12,6 +12,7 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::symbol::SymbolKind;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::atomic::array::TArray;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::union::TUnion;
 use mago_database::file::{File, FileId, HasFileId};
@@ -19,8 +20,8 @@ use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     AnonymousClass, ArrowFunction, Assignment, BinaryOperator, Call, Class,
-    ClassLikeMemberSelector, Closure, Enum, Expression, For, Foreach, Function, Method, MethodCall,
-    Program, PropertyHook, Trait, UnaryPrefix, Variable,
+    ClassLikeMemberSelector, Closure, Enum, Expression, For, Foreach, Function, FunctionCall,
+    Method, MethodCall, Program, PropertyHook, Trait, UnaryPrefix, Variable,
 };
 use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word, word};
@@ -217,6 +218,7 @@ pub enum Unproven {
         method: String,
         gap: KeyGap,
     },
+    Data,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -415,6 +417,10 @@ impl fmt::Display for Unproven {
                 formatter,
                 "the loop is inside a statement opcov does not follow from the start of the callback of {method}"
             ),
+            Self::Data => write!(
+                formatter,
+                "whether it holds an element depends on the data it iterates"
+            ),
         };
     }
 }
@@ -462,6 +468,80 @@ fn non_empty(union: &TUnion) -> bool {
         });
 }
 
+fn known_count(union: &TUnion) -> Option<usize> {
+    let mut count: Option<usize> = None;
+    for atomic in union.types.iter() {
+        let TAtomic::Array(array) = atomic else {
+            return None;
+        };
+        let known = match array {
+            TArray::List(list) => list.get_known_elements().map(|elements| {
+                return elements
+                    .values()
+                    .filter(|(optional, _)| return !*optional)
+                    .count();
+            }),
+            TArray::Keyed(keyed) => keyed.get_known_items().map(|items| {
+                return items
+                    .values()
+                    .filter(|(optional, _)| return !*optional)
+                    .count();
+            }),
+        }?;
+        count = Some(count.map_or(known, |current| return current.min(known)));
+    }
+    return count;
+}
+
+fn slice_non_empty(source: &TUnion, offset: i64, length: i64) -> bool {
+    if offset < 0 || length == 0 {
+        return false;
+    }
+    let Ok(offset) = usize::try_from(offset) else {
+        return false;
+    };
+    let dropped = if length < 0 { length.unsigned_abs() } else { 0 };
+    let Ok(dropped) = usize::try_from(dropped) else {
+        return false;
+    };
+    let Some(count) = known_count(source) else {
+        return false;
+    };
+    return offset
+        .checked_add(dropped)
+        .is_some_and(|bound| return count > bound);
+}
+
+fn sliced_expression(
+    expression: &Expression<'_>,
+    names: &ResolvedNames<'_>,
+    metadata: &CodebaseMetadata,
+    artifacts: &AnalysisArtifacts,
+) -> bool {
+    let Expression::Call(Call::Function(call)) = bare(expression) else {
+        return false;
+    };
+    let sliced =
+        returns::builtin(call, names, metadata).is_some_and(|name| return name == b"array_slice");
+    return sliced && slice_keeps_an_element(call, artifacts);
+}
+
+fn slice_keeps_an_element(call: &FunctionCall<'_>, artifacts: &AnalysisArtifacts) -> bool {
+    let Some(arguments) = returns::positional(&call.argument_list) else {
+        return false;
+    };
+    let [source, offset, length] = arguments.as_slice() else {
+        return false;
+    };
+    let (Some(offset), Some(length)) = (returns::integer(offset), returns::integer(length)) else {
+        return false;
+    };
+    let Some(source_type) = artifacts.get_expression_type(source) else {
+        return false;
+    };
+    return slice_non_empty(source_type, offset, length);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Aliasing {
     Unaliased,
@@ -477,6 +557,7 @@ struct Called {
 #[derive(Debug, Clone, Copy)]
 struct Iterated<'ast, 'arena> {
     span: Span,
+    expression: &'arena Expression<'arena>,
     aliasing: Aliasing,
     called: Option<Called>,
     callback: Option<Chunking<'ast, 'arena>>,
@@ -539,11 +620,11 @@ impl<'arena> Composes<'arena> for Composing<'_> {
     }
 }
 
-fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
+fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>, sliced: bool) -> Answer {
     let r#type = iterated.map(|union| return union.get_id().to_string());
     if let (Some(union), Some(r#type)) = (iterated, &r#type)
         && found.aliasing == Aliasing::Unaliased
-        && non_empty(union)
+        && (non_empty(union) || sliced)
     {
         return Answer::Known(Iteration::NonEmpty {
             r#type: r#type.clone(),
@@ -553,7 +634,7 @@ fn iteration(iterated: Option<&TUnion>, found: &Iterated<'_, '_>) -> Answer {
         Some(called) => Answer::Called { called, r#type },
         None => Answer::Known(Iteration::MaybeEmpty {
             r#type,
-            unproven: None,
+            unproven: Some(Unproven::Data),
         }),
     };
 }
@@ -575,7 +656,7 @@ fn guarded<'arena>(
     let maybe_empty = || {
         return Answer::Known(Iteration::MaybeEmpty {
             r#type: r#type.map(str::to_owned),
-            unproven: None,
+            unproven: Some(Unproven::Data),
         });
     };
     let (Some(body), Some(variable)) = (iterated.body, iterated.variable) else {
@@ -740,6 +821,7 @@ fn entry(first: Option<FirstCheck>, artifacts: &AnalysisArtifacts) -> Iteration 
 struct Pending<'ast, 'arena> {
     offset: u32,
     span: Span,
+    expression: &'arena Expression<'arena>,
     variable: Option<&'ast [u8]>,
     called: Option<Called>,
     callback: Option<Chunking<'ast, 'arena>>,
@@ -794,6 +876,7 @@ impl<'ast, 'arena> Loops<'ast, 'arena> {
                 pending.offset,
                 Found::Foreach(Iterated {
                     span: pending.span,
+                    expression: pending.expression,
                     aliasing,
                     called: pending.called,
                     callback: pending.callback,
@@ -983,6 +1066,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'ast, 'arena>> for Wanted<'_, 'are
             scope.loops.push(Pending {
                 offset,
                 span: foreach.expression.span(),
+                expression: foreach.expression,
                 variable: variable(foreach.expression),
                 called,
                 callback: scope.callback,
@@ -1559,15 +1643,22 @@ impl Index {
                 .map(|(offset, found)| {
                     let answer = match found {
                         Found::Foreach(iterated) => {
+                            let non_empty_slice = sliced_expression(
+                                iterated.expression,
+                                names,
+                                &self.metadata,
+                                artifacts,
+                            );
                             match (
-                                iteration(artifacts.get_expression_type(&iterated.span), &iterated),
+                                iteration(
+                                    artifacts.get_expression_type(&iterated.span),
+                                    &iterated,
+                                    non_empty_slice,
+                                ),
                                 iterated.callback,
                             ) {
                                 (
-                                    Answer::Known(Iteration::MaybeEmpty {
-                                        r#type,
-                                        unproven: None,
-                                    }),
+                                    Answer::Known(Iteration::MaybeEmpty { r#type, .. }),
                                     Some(chunking),
                                 ) => Answer::Known(
                                     chunking.iteration(
@@ -1579,13 +1670,7 @@ impl Index {
                                         r#type.as_deref(),
                                     ),
                                 ),
-                                (
-                                    Answer::Known(Iteration::MaybeEmpty {
-                                        r#type,
-                                        unproven: None,
-                                    }),
-                                    None,
-                                ) => {
+                                (Answer::Known(Iteration::MaybeEmpty { r#type, .. }), None) => {
                                     composing.at(iterated.scope);
                                     guarded(
                                         &iterated,

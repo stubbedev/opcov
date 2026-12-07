@@ -811,7 +811,21 @@ enum Test<'a> {
     NotEmpty(&'a [u8], Holder),
 }
 
-fn positional<'e, 'arena>(
+pub(super) fn builtin(
+    call: &FunctionCall<'_>,
+    names: &ResolvedNames<'_>,
+    metadata: &CodebaseMetadata,
+) -> Option<Vec<u8>> {
+    let Expression::Identifier(identifier) = call.function else {
+        return None;
+    };
+    return [names.get(identifier), identifier.value()]
+        .into_iter()
+        .find(|candidate| return metadata.get_function(candidate).is_some())
+        .map(<[u8]>::to_ascii_lowercase);
+}
+
+pub(super) fn positional<'e, 'arena>(
     arguments: &'e ArgumentList<'arena>,
 ) -> Option<Vec<&'e Expression<'arena>>> {
     return arguments
@@ -828,11 +842,16 @@ fn positional<'e, 'arena>(
         .collect();
 }
 
-fn integer(expression: &Expression<'_>) -> Option<i64> {
+pub(super) fn integer(expression: &Expression<'_>) -> Option<i64> {
     return match bare(expression) {
         Expression::Literal(Literal::Integer(literal)) => literal
             .value
             .and_then(|value| return i64::try_from(value).ok()),
+        Expression::UnaryPrefix(unary) => match unary.operator {
+            UnaryPrefixOperator::Negation(_) => integer(unary.operand)?.checked_neg(),
+            UnaryPrefixOperator::Plus(_) => integer(unary.operand),
+            _ => None,
+        },
         _ => None,
     };
 }
@@ -1814,13 +1833,7 @@ impl<'p, 'arena> Prover<'p, 'arena> {
     }
 
     fn called(&self, call: &FunctionCall<'arena>) -> Option<Vec<u8>> {
-        let Expression::Identifier(identifier) = call.function else {
-            return None;
-        };
-        return [self.names.get(identifier), identifier.value()]
-            .into_iter()
-            .find(|candidate| return self.metadata.get_function(candidate).is_some())
-            .map(<[u8]>::to_ascii_lowercase);
+        return builtin(call, self.names, self.metadata);
     }
 
     fn tested(&self, expression: &Expression<'arena>) -> Option<Test<'arena>> {
@@ -2230,6 +2243,15 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             (b"array_values" | b"array_keys", [array]) => self.non_empty(array, facts),
             (b"array_map", [callback, array]) => {
                 self.non_empty(array, &self.after(callback, facts.clone()))
+            }
+            (b"array_slice", [source, offset, length]) => {
+                let (Some(offset), Some(length)) = (integer(offset), integer(length)) else {
+                    return false;
+                };
+                let Some(source_type) = self.artifacts.get_expression_type(source) else {
+                    return false;
+                };
+                return super::slice_non_empty(source_type, offset, length);
             }
             _ => false,
         };
