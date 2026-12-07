@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use mago_allocator::LocalArena;
@@ -24,6 +24,7 @@ use crate::laravel::testing;
 use crate::matching::{ChangedLines, Matcher};
 use crate::members::Lines;
 use crate::narrowing::{Dispatching, Narrowing, narrow};
+use crate::parallel::Memo;
 use crate::sites::{Collector, Dynamism, Sites};
 use crate::target::{Request, Resolution, Target};
 use crate::triggers::Framework;
@@ -443,7 +444,7 @@ impl Index {
     }
 
     fn implied(&self) -> &HashMap<String, FileFacts> {
-        return self.implied.get_or_init(|| {
+        return self.implied.get_or_compute(|| {
             let unrendered = ViewData::default();
             return self
                 .sources
@@ -467,7 +468,7 @@ impl Index {
     }
 
     fn facts_of<'s>(&self, source: &'s Source) -> &'s FileFacts {
-        return source.facts.get_or_init(|| return self.analyse(source));
+        return source.facts.get_or_compute(|| return self.analyse(source));
     }
 
     pub fn warm(&self) -> usize {
@@ -558,7 +559,7 @@ impl Index {
     }
 
     pub(crate) fn analyse_wanted(indexes: &[&Self], request: &Request) {
-        let mut claimed: HashSet<*const OnceLock<FileFacts>> = HashSet::new();
+        let mut claimed: HashSet<*const Memo<FileFacts>> = HashSet::new();
         let mut pending: Vec<(&Self, &Source)> = Vec::new();
         for index in indexes {
             let needles = index.matcher(request, None).needles();

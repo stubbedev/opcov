@@ -22,6 +22,14 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- Searches running at the same time on one index no longer deadlock the
+  analysis threads. A file's facts, the view data and the facts templates imply
+  were computed under a lock whose computation fanned out onto the shared
+  analysis pool; a thread waiting for that fan-out could pick up another
+  search's work that waited on the same lock, and every analysis thread parked
+  forever. Concurrent searches now each compute a missing value and keep the
+  first one published, so no thread ever waits on work suspended beneath it
+  (#166).
 - `opcov gate` reads a `self::`, `parent::` or `Foo::` class constant the
   analyzer resolves to one integer as a known length or offset, so a loop over
   `array_chunk($source, self::CHUNK_SIZE)` or `array_slice($source,

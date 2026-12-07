@@ -36,6 +36,7 @@ use crate::laravel::{
     ModelClosures, RegisteredProviders, RegistrationInputs, Registrations,
 };
 use crate::narrowing::{Held, Supplied, Unshared};
+use crate::parallel::Memo;
 use crate::project::{
     Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Project, Provided,
     Registration, Resolved, ViewPath, calls, loads,
@@ -125,7 +126,7 @@ pub struct Index {
     pub(crate) positions: HashMap<String, usize>,
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) views: Catalog,
-    pub(crate) implied: OnceLock<HashMap<String, FileFacts>>,
+    pub(crate) implied: Memo<HashMap<String, FileFacts>>,
     pub(crate) schema: OnceLock<crate::schema::Schema>,
     pub(crate) registrations: Registrations,
     pub(crate) packages: laravel::Packages,
@@ -178,7 +179,7 @@ pub(crate) struct Followed {
 pub(crate) struct Source {
     pub(crate) file: File,
     pub(crate) path: String,
-    pub(crate) facts: Arc<OnceLock<FileFacts>>,
+    pub(crate) facts: Arc<Memo<FileFacts>>,
     pub(crate) record: Record,
 }
 
@@ -188,7 +189,7 @@ impl Source {
         return Self {
             file,
             path,
-            facts: Arc::new(OnceLock::new()),
+            facts: Arc::new(Memo::new()),
             record,
         };
     }
@@ -1324,7 +1325,7 @@ impl Index {
             inferred: derived.inferred,
             untyped: derived.untyped,
             views,
-            implied: OnceLock::new(),
+            implied: Memo::new(),
             schema: OnceLock::new(),
             registrations: derived.registrations,
             packages: derived.packages,

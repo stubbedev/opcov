@@ -1,7 +1,8 @@
 #[cfg(test)]
 mod views {
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
+    use std::sync::{Barrier, OnceLock};
+    use std::thread;
 
     use opcov_php::{Changed, FileChange, Index, Project, Query, Refresh, Request, Untyped};
 
@@ -24,11 +25,15 @@ mod views {
     }
 
     fn typed(target: &str) -> Vec<String> {
+        return typed_in(index(), target);
+    }
+
+    fn typed_in(index: &Index, target: &str) -> Vec<String> {
         let request = Request {
             targets: vec![target.parse().unwrap()],
             within: Vec::new(),
         };
-        return index()
+        return index
             .uses(&request)
             .uses
             .into_iter()
@@ -99,6 +104,49 @@ mod views {
             ],
             "app('view')->addNamespace names legacy::page without the published override loadViewsFrom adds, and View::getFinder()->addLocation adds a location"
         );
+    }
+
+    #[test]
+    fn concurrent_searches_on_a_cold_index_agree_with_a_warm_one() {
+        const ROUNDS: usize = 2;
+        const TARGETS: [&str; 4] = [
+            "method App\\Models\\Post::title",
+            "method App\\Models\\Post::excerpt",
+            "method App\\View\\Components\\Alert::isUrgent",
+            "method App\\View\\Components\\Alert::render",
+        ];
+        let expected: Vec<Vec<String>> =
+            TARGETS.iter().map(|target| return typed(target)).collect();
+        let searchers = thread::available_parallelism()
+            .unwrap()
+            .get()
+            .saturating_mul(2);
+        for _ in 0..ROUNDS {
+            let cold = Index::build(&Project::open(&root()).unwrap()).unwrap();
+            let barrier = Barrier::new(searchers);
+            let found: Vec<Vec<String>> = thread::scope(|scope| {
+                let handles: Vec<_> = (0..searchers)
+                    .map(|searcher| {
+                        let (cold, barrier) = (&cold, &barrier);
+                        return scope.spawn(move || {
+                            barrier.wait();
+                            return typed_in(cold, TARGETS[searcher % TARGETS.len()]);
+                        });
+                    })
+                    .collect();
+                return handles
+                    .into_iter()
+                    .map(|handle| return handle.join().unwrap())
+                    .collect();
+            });
+            for (searcher, uses) in found.iter().enumerate() {
+                assert_eq!(
+                    uses,
+                    &expected[searcher % TARGETS.len()],
+                    "searches racing to analyse a cold index on the shared pool finish with the answer of a warm one"
+                );
+            }
+        }
     }
 
     #[test]

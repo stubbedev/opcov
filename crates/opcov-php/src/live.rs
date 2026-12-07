@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
@@ -18,6 +18,7 @@ use crate::index::{
 };
 use crate::laravel;
 use crate::laravel::routing;
+use crate::parallel::Memo;
 use crate::project::{Application, BOOTSTRAP, Loads, Project, Resolved, loads, may_include};
 use crate::references::Reach;
 use crate::unaffected::declares_in;
@@ -302,13 +303,13 @@ impl Index {
         self.install(derived);
         if stale {
             for source in &mut self.sources {
-                source.facts = Arc::new(OnceLock::new());
+                source.facts = Arc::new(Memo::new());
             }
         }
         let mut views = std::mem::take(&mut self.views);
         views.forget_data();
         self.views = views.with_listeners(&self.context(), &self.sources);
-        self.implied = OnceLock::new();
+        self.implied = Memo::new();
         self.routes = routing::table(project, self)?;
         updated.sort();
         updated.dedup();

@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use mago_allocator::LocalArena;
 use mago_analyzer::settings::Settings as Analysis;
@@ -30,6 +29,7 @@ use crate::index::{IndexError, Source, load};
 use crate::laravel::matches_pattern;
 use crate::laravel::returned_entries;
 use crate::members::Member;
+use crate::parallel::Memo;
 use crate::project::{Application, Project, ViewPath};
 use crate::target::{Kind, Target};
 
@@ -48,7 +48,7 @@ pub(crate) struct Catalog {
     flows: Vec<Flow>,
     renderers: BTreeMap<String, BTreeSet<String>>,
     listeners: BTreeMap<String, Listening>,
-    data: OnceLock<ViewData>,
+    data: Memo<ViewData>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,11 +70,11 @@ impl Catalog {
     }
 
     pub(crate) fn data(&self, collect: impl FnOnce() -> ViewData) -> &ViewData {
-        return self.data.get_or_init(collect);
+        return self.data.get_or_compute(collect);
     }
 
     pub(crate) fn forget_data(&mut self) {
-        self.data = OnceLock::new();
+        self.data = Memo::new();
     }
 
     pub(crate) fn with_listeners(mut self, context: &Context<'_>, sources: &[Source]) -> Self {
