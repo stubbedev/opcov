@@ -12,13 +12,13 @@ use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, Assignment, Call,
-    ClassLikeMemberSelector, Closure, ClosureUseClauseVariable, Construct, Echo, EvalConstruct,
-    Expression, For, ForBody, Foreach, ForeachBody, ForeachTarget, Function, FunctionCall,
-    FunctionLikeParameter, Global, IfBody, IncludeConstruct, IncludeOnceConstruct,
-    IndirectVariable, Label, Literal, MatchArm, Method, MethodBody, MethodCall, NestedVariable,
-    PropertyAccess, RequireConstruct, RequireOnceConstruct, Return, Statement, StaticAbstractItem,
-    StaticConcreteItem, StaticItem, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset,
-    Variable, VariadicArrayElement, WhileBody,
+    ClassConstantAccess, ClassLikeConstantSelector, ClassLikeMemberSelector, Closure,
+    ClosureUseClauseVariable, Construct, Echo, EvalConstruct, Expression, For, ForBody, Foreach,
+    ForeachBody, ForeachTarget, Function, FunctionCall, FunctionLikeParameter, Global, IfBody,
+    IncludeConstruct, IncludeOnceConstruct, IndirectVariable, Label, Literal, MatchArm, Method,
+    MethodBody, MethodCall, NestedVariable, PropertyAccess, RequireConstruct, RequireOnceConstruct,
+    Return, Statement, StaticAbstractItem, StaticConcreteItem, StaticItem, UnaryPostfix,
+    UnaryPrefix, UnaryPrefixOperator, Unset, Variable, VariadicArrayElement, WhileBody,
 };
 use mago_syntax::cst::{BinaryOperator, DirectVariable, If};
 use mago_syntax::walker::Walker;
@@ -875,18 +875,29 @@ pub(super) fn positional<'e, 'arena>(
         .collect();
 }
 
-pub(super) fn integer(expression: &Expression<'_>) -> Option<i64> {
+pub(super) fn integer(expression: &Expression<'_>, artifacts: &AnalysisArtifacts) -> Option<i64> {
     return match bare(expression) {
         Expression::Literal(Literal::Integer(literal)) => literal
             .value
             .and_then(|value| return i64::try_from(value).ok()),
         Expression::UnaryPrefix(unary) => match unary.operator {
-            UnaryPrefixOperator::Negation(_) => integer(unary.operand)?.checked_neg(),
-            UnaryPrefixOperator::Plus(_) => integer(unary.operand),
+            UnaryPrefixOperator::Negation(_) => integer(unary.operand, artifacts)?.checked_neg(),
+            UnaryPrefixOperator::Plus(_) => integer(unary.operand, artifacts),
             _ => None,
         },
+        Expression::Access(Access::ClassConstant(access)) if early_bound(access) => artifacts
+            .get_expression_type(access)
+            .and_then(TUnion::get_single_literal_int_value),
         _ => None,
     };
+}
+
+const fn early_bound(access: &ClassConstantAccess<'_>) -> bool {
+    return matches!(access.constant, ClassLikeConstantSelector::Identifier(_))
+        && matches!(
+            access.class,
+            Expression::Self_(_) | Expression::Parent(_) | Expression::Identifier(_)
+        );
 }
 
 fn array(union: &TUnion) -> bool {
@@ -2067,9 +2078,13 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 | Comparison::Identical
                 | Comparison::NotIdentical
         );
-        let sides = if let (Some(counted), Some(bound)) = (self.counted(lhs), integer(rhs)) {
+        let sides = if let (Some(counted), Some(bound)) =
+            (self.counted(lhs), integer(rhs, self.artifacts))
+        {
             Some((counted, 0, bound))
-        } else if let (Some(bound), Some(counted)) = (integer(lhs), self.counted(rhs)) {
+        } else if let (Some(bound), Some(counted)) =
+            (integer(lhs, self.artifacts), self.counted(rhs))
+        {
             Some((counted, bound, 0))
         } else if let (true, Some(name), true) = (equality, variable(lhs), empty_array(rhs)) {
             self.holder(lhs)
@@ -2314,11 +2329,14 @@ impl<'p, 'arena> Prover<'p, 'arena> {
                 self.non_empty(array, &self.after(callback, facts.clone()))
             }
             (b"array_chunk", [source, size] | [source, size, _]) => {
-                return integer(size).is_some_and(|size| return 0 < size)
+                return integer(size, self.artifacts).is_some_and(|size| return 0 < size)
                     && self.non_empty(source, facts);
             }
             (b"array_slice", [source, offset, length]) => {
-                let (Some(offset), Some(length)) = (integer(offset), integer(length)) else {
+                let (Some(offset), Some(length)) = (
+                    integer(offset, self.artifacts),
+                    integer(length, self.artifacts),
+                ) else {
                     return false;
                 };
                 let Some(source_type) = self.artifacts.get_expression_type(source) else {

@@ -241,18 +241,20 @@ elsewhere, or one argument the caller does not prove still counts.
 
 `non-empty-string` does not count: `foreach` over a string runs zero times.
 A `foreach` over `array_slice($source, $offset, $length)` counts when the
-analyzer proves the slice cannot be empty: with a literal, non-negative
-`$offset` and a literal, non-zero `$length`, the slice keeps an element when
-the source's known element count is more than `$offset`, plus `|$length|` when
-`$length` is negative. The known count comes from a shape's required keys or a
+analyzer proves the slice cannot be empty. An integer argument is known when
+it is a literal, or a `self::`, `parent::` or `Foo::` class constant the
+analyzer resolves to one integer, optionally negated; a `static::`
+constant a subclass may override, a variable, a global constant or arithmetic
+is not. With a known, non-negative `$offset` and a known, non-zero `$length`,
+the slice keeps an element when the source's known element count is more than
+`$offset`, plus `|$length|` when `$length` is negative. The known count comes from a shape's required keys or a
 list's literal elements, so a `non-empty-list` alone does not prove it: that
 promises one element, which a `-1` length drops. `array_values`, `array_keys`
 and `array_map` keep a count a guard proved, which is what makes a guard over
 them prove the loop. `array_chunk($source, $length)` counts when `$length` is a
-literal positive integer: a non-empty source then fills at least one chunk,
-whether the chunks are looped directly or assigned first. A class constant such
-as `self::CHUNK_SIZE` is not resolved, so a loop over `array_chunk($source,
-self::CHUNK_SIZE)` is not proven from its length.
+known positive integer, such as `3` or `self::CHUNK_SIZE`: a non-empty source
+then fills at least one chunk, whether the chunks are looped directly or
+assigned first.
 
 A loop whose emptiness depends on the data it iterates is still a finding, but
 its reason says so (`"unproven": {"why": "data"}` in JSON) instead of reading

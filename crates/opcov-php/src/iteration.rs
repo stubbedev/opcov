@@ -533,7 +533,10 @@ fn slice_keeps_an_element(call: &FunctionCall<'_>, artifacts: &AnalysisArtifacts
     let [source, offset, length] = arguments.as_slice() else {
         return false;
     };
-    let (Some(offset), Some(length)) = (returns::integer(offset), returns::integer(length)) else {
+    let (Some(offset), Some(length)) = (
+        returns::integer(offset, artifacts),
+        returns::integer(length, artifacts),
+    ) else {
         return false;
     };
     let Some(source_type) = artifacts.get_expression_type(source) else {
@@ -563,7 +566,7 @@ fn chunk_keeps_an_element(call: &FunctionCall<'_>, artifacts: &AnalysisArtifacts
     let ([source, length] | [source, length, _]) = arguments.as_slice() else {
         return false;
     };
-    let Some(length) = returns::integer(length) else {
+    let Some(length) = returns::integer(length, artifacts) else {
         return false;
     };
     if length < 1 {

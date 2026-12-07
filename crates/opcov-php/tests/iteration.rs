@@ -64,6 +64,8 @@ final class Builder extends Sheets
     private const START = 5;
     private const string CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     private const int CODE_HALF_LENGTH = 4;
+    private const int NONE = 0;
+    private const int ONE = 1;
 
     /**
      * @param non-empty-list<int>|non-empty-array<string, int> $union
@@ -110,6 +112,8 @@ final class Builder extends Sheets
         }
         foreach (array_slice(self::listed(), 0, -1) as $slicedList) {
         }
+        foreach (array_slice([1, 2], self::NONE, -self::ONE) as $slicedConstant) {
+        }
     }
 
     /** @param non-empty-list<int> $items */
@@ -148,6 +152,25 @@ final class Builder extends Sheets
         }
     }
 
+    public function chunkedGuardedConstant(array $copiedFileIds): void
+    {
+        if (empty($copiedFileIds)) {
+            return;
+        }
+        foreach (array_chunk($copiedFileIds, self::MAX_SWEEPS) as $chunkedGuardedConstant) {
+        }
+    }
+
+    public function chunkedAssignedConstant(array $copiedFileIds): void
+    {
+        if (empty($copiedFileIds)) {
+            return;
+        }
+        $chunkedConstantChunks = array_chunk($copiedFileIds, self::MAX_SWEEPS);
+        foreach ($chunkedConstantChunks as $chunkedAssignedConstant) {
+        }
+    }
+
     public function chunkedUnguarded(array $copiedFileIds): void
     {
         $chunkedUnguardedChunks = array_chunk($copiedFileIds, 3);
@@ -175,6 +198,10 @@ final class Builder extends Sheets
         foreach (array_chunk($copiedFileIds, 0) as $chunkedZero) {
         }
         foreach (array_chunk($copiedFileIds, self::MAX_SWEEPS) as $chunkedConstant) {
+        }
+        foreach (array_chunk($copiedFileIds, Builder::MAX_SWEEPS) as $chunkedNamedConstant) {
+        }
+        foreach (array_chunk($copiedFileIds, self::NONE) as $chunkedZeroConstant) {
         }
     }
 
@@ -401,6 +428,16 @@ function helper(): array
     }
 
     #[test]
+    fn a_slice_bounded_by_class_constants_is_proven_like_literal_bounds() {
+        let found = iterations(&["slicedConstant"]);
+        assert!(
+            matches!(&found["slicedConstant"], Iteration::NonEmpty { .. }),
+            "array_slice([1, 2], self::NONE, -self::ONE) keeps the first of two known elements: {:?}",
+            found["slicedConstant"]
+        );
+    }
+
+    #[test]
     fn a_slice_of_a_non_empty_list_that_may_drop_every_element_is_held_as_data_dependent() {
         let found = iterations(&["slicedList"]);
         match &found["slicedList"] {
@@ -451,12 +488,38 @@ function helper(): array
     }
 
     #[test]
-    fn a_direct_chunk_that_may_be_empty_or_whose_length_is_not_a_positive_literal_stays_unproven() {
-        let found = iterations(&["chunkedZero", "chunkedConstant", "chunkedMaybeEmpty"]);
-        for target in ["chunkedZero", "chunkedConstant", "chunkedMaybeEmpty"] {
+    fn a_chunk_whose_length_is_a_positive_class_constant_is_proven_like_a_literal_length() {
+        let targets = [
+            "chunkedConstant",
+            "chunkedNamedConstant",
+            "chunkedGuardedConstant",
+        ];
+        let found = iterations(&targets);
+        for target in targets {
+            assert!(
+                matches!(found[target], Iteration::NonEmpty { .. }),
+                "{target}: array_chunk of a non-empty source with a positive class constant length always has a chunk: {:?}",
+                found[target]
+            );
+        }
+        let found = iterations(&["chunkedAssignedConstant"]);
+        assert_eq!(
+            found["chunkedAssignedConstant"],
+            Iteration::Guarded {
+                reason: "a guard before it proves $chunkedConstantChunks non-empty".to_owned(),
+            },
+            "a chunk length read from a class constant proves the assigned chunks like a literal"
+        );
+    }
+
+    #[test]
+    fn a_direct_chunk_that_may_be_empty_or_whose_length_is_not_positive_stays_unproven() {
+        let targets = ["chunkedZero", "chunkedZeroConstant", "chunkedMaybeEmpty"];
+        let found = iterations(&targets);
+        for target in targets {
             assert!(
                 matches!(found[target], Iteration::MaybeEmpty { .. }),
-                "{target}: array_chunk is only proven for a positive literal length and a non-empty source: {:?}",
+                "{target}: array_chunk is only proven for a positive length and a non-empty source: {:?}",
                 found[target]
             );
         }

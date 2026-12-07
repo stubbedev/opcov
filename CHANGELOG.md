@@ -20,6 +20,14 @@ as the release notes, and refuses to release a version that has no section here.
   `.phpt` suite only on x86_64 Linux, and on `tests/phpt/smoke` elsewhere, so
   cutting a release no longer reruns every suite on every platform.
 
+### Fixed
+
+- `opcov gate` reads a `self::`, `parent::` or `Foo::` class constant the
+  analyzer resolves to one integer as a known length or offset, so a loop over
+  `array_chunk($source, self::CHUNK_SIZE)` or `array_slice($source,
+  self::OFFSET, self::LENGTH)` is proven by the same rule as a literal one
+  (#164).
+
 ## [0.6.12] - 2026-12-07
 
 ### Fixed
