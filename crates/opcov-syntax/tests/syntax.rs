@@ -460,6 +460,77 @@ final class Label
     }
 
     #[test]
+    fn a_native_from_call_names_its_enum() {
+        let source = br"<?php
+namespace App\Cards;
+
+use App\Kinds\Suit as Kind;
+
+enum Suit: string
+{
+    case Hearts = 'hearts';
+    case Spades = 'spades';
+
+    public function copied(): string
+    {
+        return match (self::from($this->value)) { Suit::Hearts => 'h', Suit::Spades => 's' };
+    }
+}
+
+final class Deck
+{
+    public function picked(string $value): string
+    {
+        return match (Suit::FROM($value)) { Suit::Hearts => 'h', Suit::Spades => 's' };
+    }
+
+    public function partial(string $value): string
+    {
+        return match ((Kind::from($value))) { Kind::Hearts => 'h' };
+    }
+}
+";
+        let file = SourceFile::parse("suit.php".parse().unwrap(), source).unwrap();
+        let both = serde_json::json!({"name": "App\\Cards\\Suit", "cases": ["Hearts", "Spades"]});
+        for key in ["App\\Cards\\Suit::copied", "App\\Cards\\Deck::picked"] {
+            assert_eq!(
+                match_covers(&file, key),
+                both.clone(),
+                "{key}: `from()` returns `static` and the arms name its cases"
+            );
+        }
+        assert_eq!(
+            match_covers(&file, "App\\Cards\\Deck::partial"),
+            serde_json::json!({"name": "App\\Kinds\\Suit", "cases": ["Hearts"]}),
+            "a missing case is kept for the gate to compare with the declaration"
+        );
+    }
+
+    #[test]
+    fn a_try_from_call_states_no_enum_on_its_own() {
+        let source = br"<?php
+namespace App\Cards;
+
+enum Suit: string
+{
+    case Hearts = 'hearts';
+    case Spades = 'spades';
+}
+
+function tried(string $value): string
+{
+    return match (Suit::tryFrom($value)) { Suit::Hearts => 'h', Suit::Spades => 's' };
+}
+";
+        let file = SourceFile::parse("try.php".parse().unwrap(), source).unwrap();
+        assert_eq!(
+            match_covers(&file, "App\\Cards\\tried"),
+            serde_json::Value::Null,
+            "`tryFrom()` returns `?static`, so the no-arm outcome is still taken"
+        );
+    }
+
+    #[test]
     fn a_static_call_typed_by_a_method_tag_names_its_enum() {
         let source = br"<?php
 namespace App\Cards;

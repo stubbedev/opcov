@@ -736,6 +736,102 @@ fn a_match_on_a_returned_enum_inside_an_argument_does_not_count_its_no_arm_outco
 }
 
 #[test]
+fn a_match_on_a_native_from_call_does_not_count_its_no_arm_outcome() {
+    let (directory, report) = sources_project(
+        "gate_enum_from",
+        &[
+            ("app/DocumentType.php", DOCUMENT_TYPE, ""),
+            (
+                "app/Resource.php",
+                RESOURCE,
+                r#""App\\Resource::make":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":9,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":9,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":"MatchNoArm","line":9,"span":null,"hits":[]}],"loops":[]}"#,
+            ),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Resource.php", "--format", "json"],
+    );
+    let result = json(&output);
+    let make = function(&result, "App\\Resource::make");
+    assert_eq!(
+        make["unseen_outcomes"],
+        serde_json::json!([]),
+        "`from()` returns the enum or throws, so no value can reach MatchNoArm: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        make["exhaustive_matches"][0]["enum"],
+        "App\\DocumentType",
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_match_on_a_try_from_call_counts_its_no_arm_outcome() {
+    let tried = RESOURCE.replace("DocumentType::from", "DocumentType::tryFrom");
+    let (directory, report) = sources_project(
+        "gate_enum_try_from",
+        &[
+            ("app/DocumentType.php", DOCUMENT_TYPE, ""),
+            (
+                "app/Resource.php",
+                tried.as_str(),
+                r#""App\\Resource::make":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":9,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":9,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":"MatchNoArm","line":9,"span":null,"hits":[]}],"loops":[]}"#,
+            ),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Resource.php", "--format", "json"],
+    );
+    let result = json(&output);
+    let make = function(&result, "App\\Resource::make");
+    assert_eq!(
+        make["unseen_outcomes"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 9, "span": null}]),
+        "`tryFrom()` returns `?DocumentType`, so the null arm is still taken: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        make["exhaustive_matches"],
+        serde_json::json!([]),
+        "{}",
+        stdout(&output)
+    );
+}
+
+const DOCUMENT_TYPE: &str = "<?php
+
+namespace App;
+
+enum DocumentType: string
+{
+    case Folder = 'folder';
+    case File = 'file';
+}
+";
+
+const RESOURCE: &str = "<?php
+
+namespace App;
+
+final class Resource
+{
+    public static function make(string $kind, string $id): ?string
+    {
+        return match (DocumentType::from($kind)) {
+            DocumentType::Folder => $id,
+            DocumentType::File => null,
+        };
+    }
+}
+";
+
+#[test]
 fn a_match_on_a_returned_value_that_may_not_be_the_enum_counts_its_no_arm_outcome() {
     let mixed = CLAIM.replace("): Handoff", "): mixed");
     let rewritten = POLL.replace(

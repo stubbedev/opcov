@@ -22,6 +22,10 @@ as the release notes, and refuses to release a version that has no section here.
   of another variable, and across a read of a public, unhooked property, so a
   second loop over the looped array is listed as non-empty instead of held to
   zero runs (#163).
+
+- `opcov gate` no longer demands `MatchNoArm` on a `match` whose subject is
+  `Enum::from(...)`, which returns the enum or throws, so every case arm is
+  exhaustive (#160).
 - `opcov gate` no longer selects a function because a changed line lies only in
   its attribute list, so editing a swagger-php `#[...]` attribute no longer
   holds an empty method's closing brace to zero runs; a change to the signature,

@@ -681,6 +681,19 @@ impl Collector<'_> {
         ));
     }
 
+    fn enum_from_call(&self, expression: &Expression<'_>) -> Option<ClassName> {
+        let Expression::Call(Call::StaticMethod(call)) = expression else {
+            return None;
+        };
+        let ClassLikeMemberSelector::Identifier(method) = &call.method else {
+            return None;
+        };
+        if !method.value.eq_ignore_ascii_case(b"from") {
+            return None;
+        }
+        return self.callee_class(call.class);
+    }
+
     fn callee_class(&self, class: &Expression<'_>) -> Option<ClassName> {
         return match class {
             Expression::Self_(_) | Expression::Static(_) => self.member_class().cloned(),
@@ -703,8 +716,13 @@ impl Collector<'_> {
                 at: variable.span.start.offset,
             }),
             Expression::Call(_) => self
-                .returned_call(expression)
-                .map(|returned| return Subject::Typed(SubjectType::Returned(returned))),
+                .enum_from_call(expression)
+                .map(|class| return Subject::Typed(SubjectType::Class(class)))
+                .or_else(|| {
+                    return self
+                        .returned_call(expression)
+                        .map(|returned| return Subject::Typed(SubjectType::Returned(returned)));
+                }),
             Expression::Access(Access::Property(access)) => {
                 let ClassLikeMemberSelector::Identifier(property) = &access.property else {
                     return None;

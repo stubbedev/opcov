@@ -151,7 +151,11 @@ The subject is a single enum when it is
   in none of them, from the report's file named after the class. A method
   the class declares only in an `@method`/`@phpstan-method`/`@psalm-method`
   tag types the call as the tag's return type, and a real declaration of the
-  same method wins over the tag.
+  same method wins over the tag,
+- or `Enum::from($value)` (also `self::from(...)` and `static::from(...)`),
+  which returns the enum or throws, so a `match` over it that names every case
+  is exhaustive. `Enum::tryFrom($value)` returns a nullable enum and does not
+  count on its own.
 
 Each arm condition must be `Enum::CASE`, `self::CASE` or `static::CASE` of
 that enum. The gate reads the enum's cases from the changed files, then from
