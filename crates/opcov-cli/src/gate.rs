@@ -414,7 +414,7 @@ impl ChangedLines {
             for part in parts {
                 match *part {
                     Change::Lines(range) => lines.extend(range.lines()),
-                    Change::Deletion { before } => {
+                    Change::Deletion { before, .. } => {
                         removed_before.insert(before);
                     }
                 }
@@ -535,9 +535,15 @@ fn selected_line(functions: &[FunctionSource], line: Line) -> Option<usize> {
     return (!attribute_only(functions, index, line)).then_some(index);
 }
 
-fn selected_gap(functions: &[FunctionSource], before: Line) -> Option<usize> {
+fn selected_gap(
+    functions: &[FunctionSource],
+    before: Line,
+    removed_attribute: bool,
+) -> Option<usize> {
     let index = owner_of_gap(functions, before)?;
-    return (!attribute_only(functions, index, before)).then_some(index);
+    let declaration = functions.get(index)?.declaration();
+    let inside_attributes = removed_attribute && before <= declaration;
+    return (!inside_attributes && !attribute_only(functions, index, before)).then_some(index);
 }
 
 pub(crate) fn changed_functions(
@@ -557,7 +563,10 @@ pub(crate) fn changed_functions(
                         .filter_map(|line| return selected_line(functions, line)),
                 );
             }
-            Change::Deletion { before } => direct.extend(selected_gap(functions, before)),
+            Change::Deletion {
+                before,
+                attribute_only,
+            } => direct.extend(selected_gap(functions, before, attribute_only)),
         }
     }
     let mut selected = direct;

@@ -13,7 +13,7 @@ mod lines;
 mod list;
 mod revert;
 
-pub(crate) use diff::{Content, FilePatch, Hunk, LineKind, Patch, parse_diff};
+pub(crate) use diff::{Content, FilePatch, Hunk, HunkLine, LineKind, Patch, parse_diff};
 pub(crate) use lines::hunks;
 pub(crate) use list::parse_list;
 pub(crate) use revert::original;
@@ -52,7 +52,7 @@ impl LineRange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
     Lines(LineRange),
-    Deletion { before: Line },
+    Deletion { before: Line, attribute_only: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,36 +133,79 @@ enum Block {
     Added,
 }
 
+fn bracket_depth(depth: usize, text: &[u8]) -> usize {
+    return text.iter().fold(depth, |depth, byte| {
+        return match *byte {
+            b'[' | b'(' | b'{' => depth.saturating_add(1),
+            b']' | b')' | b'}' => depth.saturating_sub(1),
+            _ => depth,
+        };
+    });
+}
+
+fn attribute_only<'l>(lines: impl IntoIterator<Item = &'l HunkLine>) -> bool {
+    let mut depth = 0_usize;
+    let mut seen = false;
+    for line in lines {
+        let text = line.text.trim_ascii();
+        if depth == 0 && !text.starts_with(b"#[") {
+            return false;
+        }
+        seen = true;
+        depth = bracket_depth(depth, text);
+    }
+    return seen && depth == 0;
+}
+
+fn close_block(block: Block, removed: &mut Vec<&HunkLine>, changes: &mut Vec<Change>) {
+    if let Block::Removed { before } = block {
+        changes.push(Change::Deletion {
+            before,
+            attribute_only: attribute_only(removed.iter().copied()),
+        });
+    }
+    removed.clear();
+}
+
 fn hunk_changes(hunk: &Hunk) -> Vec<Change> {
     let mut changes = Vec::new();
     let mut next = hunk.new_first;
     let mut block = Block::Unchanged;
-    let close = |block: Block, changes: &mut Vec<Change>| {
-        if let Block::Removed { before } = block {
-            changes.push(Change::Deletion { before });
-        }
-    };
+    let mut removed: Vec<&HunkLine> = Vec::new();
     for line in &hunk.lines {
         match line.kind {
             LineKind::Added => {
                 changes.push(Change::Lines(LineRange::single(next)));
                 block = Block::Added;
+                removed.clear();
                 next = Line::new(next.get().saturating_add(1)).unwrap_or(next);
             }
             LineKind::Removed => {
+                removed.push(line);
                 if matches!(block, Block::Unchanged) {
                     block = Block::Removed { before: next };
                 }
             }
             LineKind::Context => {
-                close(block, &mut changes);
+                close_block(block, &mut removed, &mut changes);
                 block = Block::Unchanged;
                 next = Line::new(next.get().saturating_add(1)).unwrap_or(next);
             }
         }
     }
-    close(block, &mut changes);
+    close_block(block, &mut removed, &mut changes);
     return changes;
+}
+
+fn flush_added(added: &mut Vec<&HunkLine>, old: Line, changes: &mut BTreeSet<Change>) {
+    if added.is_empty() {
+        return;
+    }
+    changes.insert(Change::Deletion {
+        before: old,
+        attribute_only: attribute_only(added.iter().copied()),
+    });
+    added.clear();
 }
 
 pub(crate) fn base_change(hunks: &[Hunk]) -> FileChange {
@@ -170,24 +213,28 @@ pub(crate) fn base_change(hunks: &[Hunk]) -> FileChange {
     for hunk in hunks {
         let mut old = hunk.old_first;
         let mut replacing = false;
+        let mut added: Vec<&HunkLine> = Vec::new();
         for line in &hunk.lines {
             match line.kind {
                 LineKind::Removed => {
+                    flush_added(&mut added, old, &mut changes);
                     changes.insert(Change::Lines(LineRange::single(old)));
                     replacing = true;
                     old = Line::new(old.get().saturating_add(1)).unwrap_or(old);
                 }
                 LineKind::Added => {
                     if !replacing {
-                        changes.insert(Change::Deletion { before: old });
+                        added.push(line);
                     }
                 }
                 LineKind::Context => {
+                    flush_added(&mut added, old, &mut changes);
                     replacing = false;
                     old = Line::new(old.get().saturating_add(1)).unwrap_or(old);
                 }
             }
         }
+        flush_added(&mut added, old, &mut changes);
     }
     return FileChange::Parts(changes);
 }
@@ -244,4 +291,122 @@ pub(crate) fn resolve(paths: &PathBase, base: &Path, changed: &Path) -> Option<S
         PathBase::Relative(root) => absolute.strip_prefix(root.to_path_buf()).ok()?,
     };
     return SourcePath::from_bytes(relative.as_os_str().as_bytes()).ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use opcov_core::cfg::Line;
+
+    use super::{Change, FileChange, base_change, hunk_changes};
+    use crate::changes::diff::{Hunk, HunkLine, LineKind};
+
+    fn line(kind: LineKind, text: &str) -> HunkLine {
+        return HunkLine {
+            kind,
+            text: text.as_bytes().to_vec(),
+            terminated: true,
+        };
+    }
+
+    fn hunk(old_first: u32, new_first: u32, lines: Vec<HunkLine>) -> Hunk {
+        return Hunk {
+            old_first: Line::new(old_first).unwrap(),
+            new_first: Line::new(new_first).unwrap(),
+            lines,
+        };
+    }
+
+    fn deletion(before: u32, attribute_only: bool) -> Change {
+        return Change::Deletion {
+            before: Line::new(before).unwrap(),
+            attribute_only,
+        };
+    }
+
+    #[test]
+    fn a_removed_attribute_line_is_attribute_only() {
+        let removed = hunk(8, 8, vec![line(LineKind::Removed, "    #[Response]")]);
+        assert_eq!(
+            hunk_changes(&removed),
+            [deletion(8, true)],
+            "a removed attribute line is attribute-only"
+        );
+    }
+
+    #[test]
+    fn a_removed_multi_line_attribute_is_attribute_only() {
+        let removed = hunk(
+            8,
+            8,
+            vec![
+                line(LineKind::Removed, "    #[Route("),
+                line(LineKind::Removed, "        path: '/a',"),
+                line(LineKind::Removed, "    )]"),
+            ],
+        );
+        assert_eq!(
+            hunk_changes(&removed),
+            [deletion(8, true)],
+            "a removed multi-line attribute is attribute-only"
+        );
+    }
+
+    #[test]
+    fn a_removed_run_with_a_code_line_is_not_attribute_only() {
+        let removed = hunk(
+            8,
+            8,
+            vec![line(LineKind::Removed, "    private function m(): void")],
+        );
+        assert_eq!(
+            hunk_changes(&removed),
+            [deletion(8, false)],
+            "removed code is not attribute-only"
+        );
+        let mixed = hunk(
+            8,
+            8,
+            vec![
+                line(LineKind::Removed, "    #[Response]"),
+                line(LineKind::Removed, "    private int $count = 0;"),
+            ],
+        );
+        assert_eq!(
+            hunk_changes(&mixed),
+            [deletion(8, false)],
+            "an attribute followed by removed code is not attribute-only"
+        );
+    }
+
+    #[test]
+    fn a_removed_continuation_line_alone_is_not_attribute_only() {
+        let removed = hunk(8, 8, vec![line(LineKind::Removed, "        path: '/a',")]);
+        assert_eq!(
+            hunk_changes(&removed),
+            [deletion(8, false)],
+            "a continuation line seen alone is not attribute-only"
+        );
+    }
+
+    #[test]
+    fn the_base_of_an_added_attribute_run_is_attribute_only() {
+        let hunks = [hunk(8, 8, vec![line(LineKind::Added, "    #[Response]")])];
+        assert_eq!(
+            base_change(&hunks),
+            FileChange::Parts(BTreeSet::from([deletion(8, true)])),
+            "the added attribute lines are attribute-only"
+        );
+        let code = [hunk(
+            8,
+            8,
+            vec![line(LineKind::Added, "    private function m(): void")],
+        )];
+        assert_eq!(
+            base_change(&code),
+            FileChange::Parts(BTreeSet::from([deletion(8, false)])),
+            "added code is not attribute-only"
+        );
+    }
 }

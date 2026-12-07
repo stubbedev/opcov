@@ -111,7 +111,10 @@ changed line selects a function when it lies in its signature, body or closing
 brace; a line that lies only in the function's attribute list (the `#[...]`
 lines before `function`) does not, since those carry no executable code. When an
 attribute and the declaration share a line, the line still selects the
-function, because a diff line carries no column.
+function, because a diff line carries no column. A run of deleted lines
+immediately above the declaration is attribute-only when every removed line
+lies inside a `#[...]` attribute, so deleting the last attribute selects
+nothing; a removed run that also carries the signature still selects it.
 
 ### Matches over every case of an enum
 

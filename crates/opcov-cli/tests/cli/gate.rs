@@ -609,6 +609,111 @@ fn a_change_inside_only_a_method_s_attribute_list_does_not_select_it() {
     }
 }
 
+const ANNOTATED_WITHOUT_LAST_ATTRIBUTE: &str = "<?php
+
+namespace App;
+
+final class Annotated
+{
+    #[Route('/a')]
+    private function listFolders(): void
+    {
+    }
+}
+";
+
+const ANNOTATED_WITH_CHANGED_SIGNATURE: &str = "<?php
+
+namespace App;
+
+final class Annotated
+{
+    #[Route('/a')]
+    private function listFolders(int $count): void
+    {
+    }
+}
+";
+
+fn annotated_project(name: &str, source: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let directory = workspace(name);
+    fs::write(directory.join("app/Annotated.php"), source).unwrap();
+    let entry = source_entry_with_lines(
+        "app/Annotated.php",
+        source,
+        r#""10":[]"#,
+        r#""App\\Annotated::listFolders":{"span":[7,5,10,6],"outcomes":[],"loops":[]}"#,
+    );
+    let report = directory.join("report.json");
+    fs::write(&report, report_of(directory.to_str().unwrap(), &entry)).unwrap();
+    let patch = directory.join("change.diff");
+    return (directory, report, patch);
+}
+
+#[test]
+fn deleting_the_last_attribute_line_above_a_method_does_not_select_it() {
+    let (directory, report, patch) =
+        annotated_project("gate_attribute_deleted", ANNOTATED_WITHOUT_LAST_ATTRIBUTE);
+    fs::write(
+        &patch,
+        "--- a/app/Annotated.php\n+++ b/app/Annotated.php\n@@ -6,6 +6,5 @@\n {\n     #[Route('/a')]\n-    #[Response]\n     private function listFolders(): void\n     {\n     }\n",
+    )
+    .unwrap();
+    let output = gate(
+        &directory,
+        &report,
+        &["--diff", patch.to_str().unwrap(), "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let result = json(&output);
+    assert_eq!(
+        result["verdict"],
+        "pass",
+        "the deleted attribute line selects nothing: {}",
+        stdout(&output)
+    );
+    assert!(
+        function_keys(&result).is_empty(),
+        "the method is not selected: {:?}",
+        function_keys(&result)
+    );
+}
+
+#[test]
+fn deleting_an_attribute_and_the_signature_above_a_method_still_selects_it() {
+    let (directory, report, patch) =
+        annotated_project("gate_signature_changed", ANNOTATED_WITH_CHANGED_SIGNATURE);
+    fs::write(
+        &patch,
+        "--- a/app/Annotated.php\n+++ b/app/Annotated.php\n@@ -6,6 +6,5 @@\n {\n     #[Route('/a')]\n-    #[Response]\n-    private function listFolders(): void\n+    private function listFolders(int $count): void\n     {\n     }\n",
+    )
+    .unwrap();
+    let output = gate(
+        &directory,
+        &report,
+        &["--diff", patch.to_str().unwrap(), "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let result = json(&output);
+    assert_eq!(
+        function_keys(&result),
+        ["App\\Annotated::listFolders"],
+        "a removed run that carries the signature line selects the method: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        function(&result, "App\\Annotated::listFolders")["uncovered_lines"],
+        serde_json::json!([10]),
+        "the method is selected and its closing brace counts"
+    );
+}
+
 #[test]
 fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
     let (directory, report) = enum_project("gate_enum_match");

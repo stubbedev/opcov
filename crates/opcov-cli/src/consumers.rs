@@ -60,7 +60,7 @@ pub(crate) fn changes(set: &ChangeSet) -> Vec<FileChange> {
                             Change::Lines(range) => {
                                 ranges.push((range.first().get(), range.last().get()));
                             }
-                            Change::Deletion { before } => deletions.push(before.get()),
+                            Change::Deletion { before, .. } => deletions.push(before.get()),
                         }
                     }
                     Changed::Parts { ranges, deletions }
