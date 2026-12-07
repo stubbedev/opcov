@@ -2244,6 +2244,10 @@ impl<'p, 'arena> Prover<'p, 'arena> {
             (b"array_map", [callback, array]) => {
                 self.non_empty(array, &self.after(callback, facts.clone()))
             }
+            (b"array_chunk", [source, size] | [source, size, _]) => {
+                return integer(size).is_some_and(|size| return 0 < size)
+                    && self.non_empty(source, facts);
+            }
             (b"array_slice", [source, offset, length]) => {
                 let (Some(offset), Some(length)) = (integer(offset), integer(length)) else {
                     return false;

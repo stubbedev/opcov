@@ -239,7 +239,11 @@ the source's known element count is more than `$offset`, plus `|$length|` when
 list's literal elements, so a `non-empty-list` alone does not prove it: that
 promises one element, which a `-1` length drops. `array_values`, `array_keys`
 and `array_map` keep a count a guard proved, which is what makes a guard over
-them prove the loop.
+them prove the loop. `array_chunk($source, $length)` counts when `$length` is a
+literal positive integer: a non-empty source then fills at least one chunk,
+whether the chunks are looped directly or assigned first. A class constant such
+as `self::CHUNK_SIZE` is not resolved, so a loop over `array_chunk($source,
+self::CHUNK_SIZE)` is not proven from its length.
 
 A loop whose emptiness depends on the data it iterates is still a finding, but
 its reason says so (`"unproven": {"why": "data"}` in JSON) instead of reading

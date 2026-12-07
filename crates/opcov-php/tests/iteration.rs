@@ -138,6 +138,52 @@ final class Builder extends Sheets
         }
     }
 
+    public function chunkedGuarded(array $copiedFileIds): void
+    {
+        if (empty($copiedFileIds)) {
+            return;
+        }
+        $chunkedGuardedChunks = array_chunk($copiedFileIds, 3);
+        foreach ($chunkedGuardedChunks as $chunkedGuarded) {
+        }
+    }
+
+    public function chunkedUnguarded(array $copiedFileIds): void
+    {
+        $chunkedUnguardedChunks = array_chunk($copiedFileIds, 3);
+        foreach ($chunkedUnguardedChunks as $chunkedUnguarded) {
+        }
+    }
+
+    public function chunkedByZero(array $copiedFileIds): void
+    {
+        if (empty($copiedFileIds)) {
+            return;
+        }
+        $chunkedByZeroChunks = array_chunk($copiedFileIds, 0);
+        foreach ($chunkedByZeroChunks as $chunkedByZero) {
+        }
+    }
+
+    /** @param non-empty-list<int> $copiedFileIds */
+    public function chunked(array $copiedFileIds): void
+    {
+        foreach (array_chunk($copiedFileIds, 3) as $chunked) {
+        }
+        foreach (array_chunk($copiedFileIds, 3, true) as $chunkedKeys) {
+        }
+        foreach (array_chunk($copiedFileIds, 0) as $chunkedZero) {
+        }
+        foreach (array_chunk($copiedFileIds, self::MAX_SWEEPS) as $chunkedConstant) {
+        }
+    }
+
+    public function chunkedMaybeEmpty(array $maybeEmpty): void
+    {
+        foreach (array_chunk($maybeEmpty, 3) as $chunkedMaybeEmpty) {
+        }
+    }
+
     /** @param non-empty-list<int> $items */
     public function shared(array $items): void
     {
@@ -365,6 +411,54 @@ function helper(): array
             other => panic!(
                 "array_slice(non-empty-list, 0, -1) may drop the only element, so the loop is held with a data-dependent reason: {other:?}"
             ),
+        }
+    }
+
+    #[test]
+    fn a_chunk_of_a_non_empty_array_is_non_empty() {
+        let found = iterations(&["chunkedGuarded"]);
+        assert_eq!(
+            found["chunkedGuarded"],
+            Iteration::Guarded {
+                reason: "a guard before it proves $chunkedGuardedChunks non-empty".to_owned(),
+            },
+            "array_chunk of an array an empty() guard proved non-empty with a positive size always has a chunk"
+        );
+    }
+
+    #[test]
+    fn a_chunk_of_an_array_that_may_be_empty_or_of_a_size_that_is_not_positive_stays_unproven() {
+        let found = iterations(&["chunkedUnguarded", "chunkedByZero"]);
+        for target in ["chunkedUnguarded", "chunkedByZero"] {
+            assert!(
+                matches!(found[target], Iteration::MaybeEmpty { .. }),
+                "{target}: array_chunk may be empty unless the source is non-empty and the size is a positive literal: {:?}",
+                found[target]
+            );
+        }
+    }
+
+    #[test]
+    fn a_chunk_iterated_directly_over_a_non_empty_list_is_non_empty() {
+        let found = iterations(&["chunked", "chunkedKeys"]);
+        for target in ["chunked", "chunkedKeys"] {
+            assert!(
+                matches!(found[target], Iteration::NonEmpty { .. }),
+                "{target}: array_chunk of a non-empty list with a positive literal length always has a chunk: {:?}",
+                found[target]
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_chunk_that_may_be_empty_or_whose_length_is_not_a_positive_literal_stays_unproven() {
+        let found = iterations(&["chunkedZero", "chunkedConstant", "chunkedMaybeEmpty"]);
+        for target in ["chunkedZero", "chunkedConstant", "chunkedMaybeEmpty"] {
+            assert!(
+                matches!(found[target], Iteration::MaybeEmpty { .. }),
+                "{target}: array_chunk is only proven for a positive literal length and a non-empty source: {:?}",
+                found[target]
+            );
         }
     }
 

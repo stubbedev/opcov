@@ -13,6 +13,10 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov gate` proves a loop over `array_chunk($source, $length)` non-empty when
+  a literal positive length keeps every non-empty source's first chunk, both
+  when the chunked array is looped directly and when it is assigned first
+  (#162).
 - `opcov gate` no longer selects a function because a changed line lies only in
   its attribute list, so editing a swagger-php `#[...]` attribute no longer
   holds an empty method's closing brace to zero runs; a change to the signature,
