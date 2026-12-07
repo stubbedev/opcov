@@ -11,6 +11,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs one job per Nix check instead of one serial `nix flake check` per
+  platform, and every platform but x86_64 Linux runs a representative slice:
+  aarch64 Linux the static checks with the 8.5 NTS and 8.6 ZTS suites, arm64
+  macOS `phpt-php85` and `cli-dist`. A release archive is gated on the whole
+  `.phpt` suite only on x86_64 Linux, and on `tests/phpt/smoke` elsewhere, so
+  cutting a release no longer reruns every suite on every platform.
+
 ## [0.6.12] - 2026-12-07
 
 ### Fixed

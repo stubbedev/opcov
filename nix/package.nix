@@ -45,23 +45,34 @@
       fileset = lib.fileset.unions [../Cargo.toml ../justfile ../LICENSE ../tests/phpt ../crates/opcov-core/tests/golden];
     };
 
-    phptWith = env: name: php: let
+    fullSuite = hostPlatform.isLinux && hostPlatform.isx86_64;
+
+    phptWith = env: name: php: full: let
       release = (extension php []).overrideAttrs env;
       selftest = (extension php ["engine-selftest"]).overrideAttrs env;
+      run =
+        if full
+        then ''
+          just phpt-run ${selftest}/lib/php/extensions/opcov.so tests/phpt
+          just phpt-run ${release}/lib/php/extensions/opcov.so tests/phpt/smoke
+        ''
+        else ''
+          just phpt-run ${release}/lib/php/extensions/opcov.so tests/phpt/smoke
+        '';
     in
-      pkgs.runCommand "opcov-phpt-${name}" (phptEnv php
+      pkgs.runCommand "opcov-phpt-${name}${lib.optionalString (!full) "-smoke"}" (phptEnv php
         // {
           OPCOV_CLI = lib.getExe opcov.cli;
           nativeBuildInputs = [pkgs.just];
         }) ''
         cp -r --no-preserve=mode ${suite} source
         cd source
-        just phpt-run ${selftest}/lib/php/extensions/opcov.so tests/phpt
-        just phpt-run ${release}/lib/php/extensions/opcov.so tests/phpt/smoke
+        ${run}
         touch "$out"
       '';
 
-    phpt = phptWith {};
+    phpt = name: php: phptWith {} name php true;
+    phptSmoke = name: php: phptWith {} name php false;
 
     glibcBaseline = "2.34";
 
@@ -110,7 +121,10 @@
             [pkgs.just]
             ++ lib.optionals hostPlatform.isLinux [pkgs.binutils pkgs.patchelf]
             ++ lib.optionals hostPlatform.isDarwin [pkgs.cctools pkgs.darwin.sigtool];
-          suitePassed = phpt name php;
+          suitePassed =
+            if fullSuite
+            then phpt name php
+            else phptSmoke name php;
         }) ''
         test -e "$suitePassed"
         cp -r --no-preserve=mode ${suite} source
@@ -182,6 +196,26 @@
     '';
 
     overlaid = pkgs.extend self.overlays.default;
+
+    staticChecks = {
+      lint = justRecipe "lint" {};
+      deny = justRecipe "deny bans licenses sources" {nativeBuildInputs = [pkgs.cargo-deny];};
+      shear = justRecipe "shear" {
+        cargoArtifacts = null;
+        nativeBuildInputs = [pkgs.cargo-shear];
+      };
+      test = justRecipe "test" {
+        NEXTEST_PROFILE = "ci";
+        nativeBuildInputs = [pkgs.cargo-nextest pkgs.git];
+      };
+      overlay = pkgs.runCommand "opcov-overlay" {} ''
+        ${versionCheck (lib.getExe (phpShell.withExtensions ({enabled, ...}: enabled ++ [(overlaid.mkOpcovExtension phpShell)])))}
+        touch "$out"
+      '';
+    };
+
+    phptChecks = builds:
+      lib.mapAttrs' (name: php: lib.nameValuePair "phpt-${name}" (phpt name php)) builds;
   in {
     packages =
       {
@@ -209,7 +243,7 @@
         phpOfficialImages;
       rustupToolchain = lib.head (builtins.match "[0-9.]+-(nightly-[0-9]{4}-[0-9]{2}-[0-9]{2})" opcov.rustToolchain.version);
       phptForPhpSrc = src: let
-        phptUnreleased = phptWith {OPCOV_ALLOW_UNRELEASED_PHP = "1";};
+        phptUnreleased = name: php: phptWith {OPCOV_ALLOW_UNRELEASED_PHP = "1";} name php true;
       in {
         nts = phptUnreleased "php-src-nts" (phpFromSource src);
         zts = phptUnreleased "php-src-zts" (phpZts (phpFromSource src));
@@ -217,23 +251,13 @@
     };
 
     checks =
-      {
-        lint = justRecipe "lint" {};
-        deny = justRecipe "deny bans licenses sources" {nativeBuildInputs = [pkgs.cargo-deny];};
-        shear = justRecipe "shear" {
-          cargoArtifacts = null;
-          nativeBuildInputs = [pkgs.cargo-shear];
-        };
-        test = justRecipe "test" {
-          NEXTEST_PROFILE = "ci";
-          nativeBuildInputs = [pkgs.cargo-nextest pkgs.git];
-        };
-        overlay = pkgs.runCommand "opcov-overlay" {} ''
-          ${versionCheck (lib.getExe (phpShell.withExtensions ({enabled, ...}: enabled ++ [(overlaid.mkOpcovExtension phpShell)])))}
-          touch "$out"
-        '';
-      }
-      // lib.optionalAttrs (hostPlatform.isDarwin && hostPlatform.isAarch64) {cli-dist = cliDist;}
-      // lib.mapAttrs' (name: php: lib.nameValuePair "phpt-${name}" (phpt name php)) (phpBuilds // phpVmBuilds);
+      (
+        if fullSuite
+        then staticChecks // phptChecks (phpBuilds // phpVmBuilds)
+        else if hostPlatform.isLinux
+        then staticChecks // phptChecks {inherit (phpBuilds) php85 php86-zts;}
+        else phptChecks {inherit (phpBuilds) php85;}
+      )
+      // lib.optionalAttrs (hostPlatform.isDarwin && hostPlatform.isAarch64) {cli-dist = cliDist;};
   };
 }

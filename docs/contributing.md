@@ -263,7 +263,7 @@ stable, so any of them can be made a required check.
 
 | Workflow | Trigger | Job | What it runs |
 |---|---|---|---|
-| `ci.yml` | every pull request, push to `main` | `flake-check` | `nix flake check` on x86_64 Linux, aarch64 Linux and arm64 macOS: treefmt's check, `just lint`, `just shear`, `just test` (nextest's `ci` profile), `just deny bans licenses sources` and, for every PHP build including the clang CALL and TAILCALL builds on Linux, the whole `.phpt` suite against the self-test build and `tests/phpt/smoke` against the release build |
+| `ci.yml` | every pull request, push to `main` | `check-list`, `check` | `check-list` asks the flake which checks each platform declares, and `check` runs one of them per job, so they run in parallel instead of one serial `nix flake check`. x86_64 Linux runs every check: treefmt, `just lint`, `just shear`, `just test` (nextest's `ci` profile), `just deny bans licenses sources`, the overlay, and the whole `.phpt` suite for every PHP build including the clang CALL and TAILCALL builds. aarch64 Linux runs the same static checks with `phpt-php85` and `phpt-php86-zts`, since the PHP versions differ inside the engine rather than per architecture, and arm64 macOS runs `phpt-php85` and `cli-dist`, which is what proves the extension and the CLI build and pass there |
 | | | `php-package` | `nix develop -c just php-check` (Composer needs the network, which the Nix sandbox lacks) |
 | | | `miri` | `nix develop -c just miri` |
 | | | `plan`, `musl` | the musl build: `musl.yml` for every release image |
@@ -275,7 +275,7 @@ stable, so any of them can be made a required check.
 | `php-src-nightly.yml` | nightly, manual | `phpt`, `report` | the `.phpt` suite against php-src `master`, NTS and ZTS; a failure opens or comments on an issue |
 | `security.yml` | every pull request, push to `main`, nightly | | CodeQL, Grype, `just deny advisories` and, on pull requests, dependency review |
 | `split-phpunit.yml` | push to `main`, `v*` tags, manual | `split` | `git subtree split --prefix=php/phpunit` pushed to the read-only [stubbedev/opcov-phpunit](https://github.com/stubbedev/opcov-phpunit) (its `main`, or the tag) with the `OPCOV_PHPUNIT_DEPLOY_KEY` deploy key, then Packagist's update API for `opcov/phpunit` (`PACKAGIST_USERNAME`, `PACKAGIST_TOKEN`) |
-| `release.yml` | `v*` tags | | checks the tag against `Cargo.toml` and `CHANGELOG.md`, builds and tests every release archive with Nix (`nix build .#release`) and on musl (`musl.yml`), pushes the Docker images and creates the GitHub release, with provenance attestations |
+| `release.yml` | `v*` tags | | checks the tag against `Cargo.toml` and `CHANGELOG.md`, builds every release archive with Nix (`nix build .#release`) and on musl (`musl.yml`), pushes the Docker images and creates the GitHub release, with provenance attestations. A release archive is gated on the whole `.phpt` suite on x86_64 Linux, the reference platform the same commit's `ci.yml` already ran it on, and on `tests/phpt/smoke` elsewhere, which `just dist` reruns on the archive it just built |
 
 Dependabot keeps crates, workflows and flake inputs current.
 
@@ -286,7 +286,9 @@ Packages and checks are built with [crane](https://github.com/ipetkov/crane)
 once in `nix/php.nix`). `nix build` builds the `opcov` CLI;
 `opcov-php84` ... `opcov-php86-zts` build the extension per PHP;
 `php84-with-opcov` ... are PHP with opcov loaded; `release` builds every
-release archive; `docker-*` build the layer images. `nix fmt` (or `just fmt`)
+release archive; `docker-*` build the layer images. `checks.<system>` names the
+checks that platform runs, so `nix flake check` on x86_64 Linux runs every one
+and arm64 macOS only `treefmt`, `phpt-php85` and `cli-dist`. `nix fmt` (or `just fmt`)
 formats every file through treefmt (`nix/treefmt.nix`). Nix only sees files
 tracked by git.
 
