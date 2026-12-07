@@ -106,7 +106,12 @@ a PCRE only PHP evaluates; such files are listed with that reason
 
 The gate checks the functions the diff touches. A change to a method can break
 its callers, which the diff does not touch; opcov builds no call graph, so pass
-the callers you want checked as extra `--files path:start-end` entries.
+the callers you want checked as extra `--files path:start-end` entries. A
+changed line selects a function when it lies in its signature, body or closing
+brace; a line that lies only in the function's attribute list (the `#[...]`
+lines before `function`) does not, since those carry no executable code. When an
+attribute and the declaration share a line, the line still selects the
+function, because a diff line carries no column.
 
 ### Matches over every case of an enum
 

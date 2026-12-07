@@ -505,8 +505,12 @@ final class Label
 ";
 
 fn source_entry(path: &str, source: &str, functions: &str) -> String {
+    return source_entry_with_lines(path, source, "", functions);
+}
+
+fn source_entry_with_lines(path: &str, source: &str, lines: &str, functions: &str) -> String {
     return format!(
-        r#""{path}":{{"sha256":"{}","lines":{{}},"functions":{{{functions}}}}}"#,
+        r#""{path}":{{"sha256":"{}","lines":{{{lines}}},"functions":{{{functions}}}}}"#,
         sha256(source.as_bytes())
     );
 }
@@ -545,6 +549,64 @@ fn enum_project(name: &str) -> (PathBuf, PathBuf) {
             ),
         ],
     );
+}
+
+const ANNOTATED: &str = "<?php
+
+namespace App;
+
+final class Annotated
+{
+    #[Route('/a')]
+    #[Response]
+    private function listFolders(): void
+    {
+    }
+}
+";
+
+#[test]
+fn a_change_inside_only_a_method_s_attribute_list_does_not_select_it() {
+    let directory = workspace("gate_attributes");
+    fs::write(directory.join("app/Annotated.php"), ANNOTATED).unwrap();
+    let entry = source_entry_with_lines(
+        "app/Annotated.php",
+        ANNOTATED,
+        r#""11":[]"#,
+        r#""App\\Annotated::listFolders":{"span":[7,5,11,6],"outcomes":[],"loops":[]}"#,
+    );
+    let report = directory.join("report.json");
+    fs::write(&report, report_of(directory.to_str().unwrap(), &entry)).unwrap();
+    let attribute = gate(
+        &directory,
+        &report,
+        &["--files", "app/Annotated.php:7", "--format", "json"],
+    );
+    assert_eq!(attribute.status.code(), Some(0), "{}", stdout(&attribute));
+    assert_eq!(
+        json(&attribute)["verdict"],
+        "pass",
+        "an attribute-only change selects nothing"
+    );
+    for line in ["9", "11"] {
+        let output = gate(
+            &directory,
+            &report,
+            &[
+                "--files",
+                &format!("app/Annotated.php:{line}"),
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+        let found = json(&output);
+        assert_eq!(
+            function(&found, "App\\Annotated::listFolders")["uncovered_lines"],
+            serde_json::json!([11]),
+            "a change on line {line} still selects the method and its closing brace counts"
+        );
+    }
 }
 
 #[test]

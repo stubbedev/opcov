@@ -524,6 +524,22 @@ fn encloses(outer: Span, inner: Span) -> bool {
     return outer.start() <= inner.start() && inner.end() <= outer.end();
 }
 
+fn attribute_only(functions: &[FunctionSource], index: usize, line: Line) -> bool {
+    return functions
+        .get(index)
+        .is_some_and(|function| return line < function.declaration());
+}
+
+fn selected_line(functions: &[FunctionSource], line: Line) -> Option<usize> {
+    let index = owner_of_line(functions, line)?;
+    return (!attribute_only(functions, index, line)).then_some(index);
+}
+
+fn selected_gap(functions: &[FunctionSource], before: Line) -> Option<usize> {
+    let index = owner_of_gap(functions, before)?;
+    return (!attribute_only(functions, index, before)).then_some(index);
+}
+
 pub(crate) fn changed_functions(
     functions: &[FunctionSource],
     change: &FileChange,
@@ -538,10 +554,10 @@ pub(crate) fn changed_functions(
                 direct.extend(
                     range
                         .lines()
-                        .filter_map(|line| return owner_of_line(functions, line)),
+                        .filter_map(|line| return selected_line(functions, line)),
                 );
             }
-            Change::Deletion { before } => direct.extend(owner_of_gap(functions, before)),
+            Change::Deletion { before } => direct.extend(selected_gap(functions, before)),
         }
     }
     let mut selected = direct;

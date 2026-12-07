@@ -137,6 +137,7 @@ impl std::error::Error for LookupError {}
 pub struct FunctionSource {
     key: FunctionKey,
     span: Span,
+    declaration: Line,
     bytes: ByteSpan,
     constructs: Vec<Construct>,
     sites: Vec<Site<Span, LineRange>>,
@@ -151,6 +152,11 @@ impl FunctionSource {
     #[must_use]
     pub const fn span(&self) -> Span {
         return self.span;
+    }
+
+    #[must_use]
+    pub const fn declaration(&self) -> Line {
+        return self.declaration;
     }
 
     #[must_use]
@@ -419,6 +425,7 @@ impl Builder<'_> {
         return Ok(FunctionSource {
             key: keyed.key,
             span: self.span(keyed.raw.span)?,
+            declaration: self.line(keyed.raw.declaration)?,
             bytes: keyed.raw.span,
             constructs,
             sites,

@@ -1527,4 +1527,64 @@ function f(array $rows, array $other): void
             assert_eq!(loops, expected_loops(&name), "{name}: loop kinds");
         }
     }
+
+    #[test]
+    fn a_declaration_line_is_the_first_line_after_any_attributes() {
+        let source = br"<?php
+#[Route('/a')]
+#[IsGranted('ROLE_A')]
+function helper(): void {}
+
+final class Handler
+{
+    #[Get('/b')]
+    #[Response]
+    private function list(): void {}
+
+    public function closure(): callable
+    {
+        return #[Pure]
+            #[Count] function (): void {};
+    }
+}
+";
+        let file = SourceFile::parse("attributes.php".parse().unwrap(), source).unwrap();
+        let span = |key: &str| return function(&file, key).span();
+        let declaration = |key: &str| return function(&file, key).declaration();
+        assert_eq!(
+            span("helper").start().line(),
+            line(2),
+            "the span starts at the first attribute"
+        );
+        assert_eq!(
+            declaration("helper"),
+            line(4),
+            "the declaration starts at `function`"
+        );
+        assert_eq!(
+            span("Handler::list").start().line(),
+            line(8),
+            "the method's span starts at the first attribute"
+        );
+        assert_eq!(
+            declaration("Handler::list"),
+            line(10),
+            "the method's declaration starts at its modifier"
+        );
+        let closure = file
+            .functions()
+            .iter()
+            .find(|function| return matches!(function.key(), FunctionKey::Closure { .. }))
+            .unwrap();
+        assert_eq!(
+            closure.declaration(),
+            line(15),
+            "the closure's declaration starts at `function`, not its attribute"
+        );
+        assert_eq!(
+            closure.span().start().line(),
+            line(14),
+            "the closure's span still carries its attribute"
+        );
+    }
 }

@@ -11,6 +11,13 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `opcov gate` no longer selects a function because a changed line lies only in
+  its attribute list, so editing a swagger-php `#[...]` attribute no longer
+  holds an empty method's closing brace to zero runs; a change to the signature,
+  body or closing brace still selects it (#159).
+
 ## [0.6.11] - 2026-12-04
 
 ### Fixed

@@ -126,6 +126,7 @@ struct EnumSubject<T> {
 pub(super) struct RawFunction {
     pub(super) key: RawKey,
     pub(super) span: ByteSpan,
+    pub(super) declaration: u32,
     pub(super) constructs: Vec<RawConstruct>,
     pub(super) sites: Vec<Site<ByteSpan, ByteSpan>>,
     enum_subjects: Vec<EnumSubject<SubjectType>>,
@@ -176,11 +177,18 @@ struct Scope {
 }
 
 impl Scope {
-    fn new(key: RawKey, span: ByteSpan, root: RawDeclaration, deferred: bool) -> Self {
+    fn new(
+        key: RawKey,
+        span: ByteSpan,
+        declaration: u32,
+        root: RawDeclaration,
+        deferred: bool,
+    ) -> Self {
         return Self {
             function: RawFunction {
                 key,
                 span,
+                declaration,
                 constructs: Vec::new(),
                 sites: Vec::new(),
                 enum_subjects: Vec::new(),
@@ -279,6 +287,7 @@ pub(super) fn collect(program: &Program<'_>, length: u32) -> Collected {
         current: Scope::new(
             RawKey::Declaration(RawDeclaration::Main),
             ByteSpan::new(0, length),
+            0,
             RawDeclaration::Main,
             false,
         ),
@@ -730,6 +739,7 @@ impl Collector<'_> {
         &mut self,
         declaration: RawDeclaration,
         span: mago_span::Span,
+        declared_at: u32,
         nesting: Nesting,
     ) {
         let root = match nesting {
@@ -740,12 +750,13 @@ impl Collector<'_> {
         self.push(Scope::new(
             RawKey::Declaration(declaration),
             ByteSpan::of(span),
+            declared_at,
             root,
             deferred,
         ));
     }
 
-    fn enter_closure(&mut self, closure: RawClosure, span: mago_span::Span) {
+    fn enter_closure(&mut self, closure: RawClosure, span: mago_span::Span, declared_at: u32) {
         self.closures = self.closures.saturating_add(1);
         let placement = Placement {
             order: self.closures,
@@ -757,6 +768,7 @@ impl Collector<'_> {
         self.push(Scope::new(
             RawKey::Closure { closure, placement },
             ByteSpan::of(span),
+            declared_at,
             root,
             deferred,
         ));
@@ -1097,7 +1109,12 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         } else {
             Nesting::Nested
         };
-        self.enter_declaration(RawDeclaration::Function { name }, function.span(), nesting);
+        self.enter_declaration(
+            RawDeclaration::Function { name },
+            function.span(),
+            function.function.span.start.offset,
+            nesting,
+        );
     }
 
     fn walk_out_function(&mut self, _: &'ast Function<'arena>, (): &mut ()) {
@@ -1110,7 +1127,14 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
             method: method.name.value.to_vec(),
             at: method.name.span.start.offset,
         };
-        self.enter_declaration(key, method.span(), Nesting::Root);
+        let declared_at =
+            method
+                .modifiers
+                .first()
+                .map_or(method.function.span.start.offset, |modifier| {
+                    return modifier.span().start.offset;
+                });
+        self.enter_declaration(key, method.span(), declared_at, Nesting::Root);
         self.current.this = self.contexts.last().cloned().flatten();
         if let Some(class) = self.member_class().cloned() {
             let declared = method
@@ -1141,7 +1165,14 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
         {
             self.write_variable(&captured.variable);
         }
-        self.enter_closure(key, closure.span());
+        let declared_at =
+            closure
+                .r#static
+                .as_ref()
+                .map_or(closure.function.span.start.offset, |r#static| {
+                    return r#static.span.start.offset;
+                });
+        self.enter_closure(key, closure.span(), declared_at);
     }
 
     fn walk_out_closure(&mut self, _: &'ast Closure<'arena>, (): &mut ()) {
@@ -1153,7 +1184,14 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
             start: arrow.r#fn.span.start.offset,
             body_end: arrow.expression.span().end.offset,
         };
-        self.enter_closure(key, arrow.span());
+        let declared_at =
+            arrow
+                .r#static
+                .as_ref()
+                .map_or(arrow.r#fn.span.start.offset, |r#static| {
+                    return r#static.span.start.offset;
+                });
+        self.enter_closure(key, arrow.span(), declared_at);
     }
 
     fn walk_out_arrow_function(&mut self, _: &'ast ArrowFunction<'arena>, (): &mut ()) {
@@ -1215,7 +1253,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector<'_> {
             hook: hook.name.value.to_vec(),
             at: hook.name.span.start.offset,
         };
-        self.enter_declaration(key, hook.span(), Nesting::Root);
+        self.enter_declaration(key, hook.span(), hook.span().start.offset, Nesting::Root);
         self.current.this = self.contexts.last().cloned().flatten();
     }
 
