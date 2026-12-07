@@ -242,6 +242,45 @@ mod packages {
     }
 
     #[test]
+    fn an_instance_call_to_from_never_reaches_a_constructor_through_the_static_factory() {
+        const QUERIES: &str = "app/Queries/FileQueryBuilder.php";
+        let targets = [
+            "method App\\Data\\AddressData::__construct",
+            "method App\\Data\\UserData::__construct",
+        ];
+        let found = uses(&targets);
+        assert_eq!(
+            within(&found, &[QUERIES]),
+            Vec::<String>::new(),
+            "neither a query builder's ->from() on an untyped closure parameter nor ->from() on a Data-typed property runs Data::from()'s creation"
+        );
+        let tree = index()
+            .answer(&Query {
+                changes: Vec::new(),
+                request: Request {
+                    targets: targets
+                        .iter()
+                        .map(|target| return target.parse().unwrap())
+                        .collect(),
+                    within: vec!["app".to_owned()],
+                },
+                depth: 2,
+            })
+            .tree;
+        let consumers: Vec<&str> = tree
+            .consumers
+            .iter()
+            .filter_map(|consumer| return consumer.member.as_deref())
+            .filter(|member| return member.starts_with("App\\Queries\\"))
+            .collect();
+        assert_eq!(
+            consumers,
+            Vec::<&str>::new(),
+            "no method of the query builder consumes a Data constructor"
+        );
+    }
+
+    #[test]
     fn a_lazy_closure_reaches_the_method_it_wraps() {
         assert_eq!(
             uses(&["method App\\Uses\\Data::expensive"]),

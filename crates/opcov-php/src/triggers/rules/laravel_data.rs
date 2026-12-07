@@ -529,13 +529,16 @@ impl DataUse {
         entry: &Entry<'_>,
         call: Option<Calling>,
     ) -> Option<Resolution> {
+        if !entry.opens_to(call) {
+            return None;
+        }
         let reached = subjects
             .known()
             .iter()
             .filter(|class| return self.subject(hierarchy, class))
             .filter_map(|class| return self.entered(hierarchy, class, entry))
             .min();
-        if reached.is_some() || !subjects.is_open() || !entry.opens_to(call) {
+        if reached.is_some() || !subjects.is_open() {
             return reached;
         }
         return self

@@ -27,6 +27,11 @@ as the release notes, and refuses to release a version that has no section here.
   `array_chunk($source, self::CHUNK_SIZE)` or `array_slice($source,
   self::OFFSET, self::LENGTH)` is proven by the same rule as a literal one
   (#164).
+- `opcov consumers` no longer treats an instance call `->from(...)`,
+  `->optional(...)`, `->validateAndCreate(...)` or `->collect(...)` as
+  spatie/laravel-data's static factory even when the receiver is typed as a
+  Data class, so such a call no longer reaches that class's constructor,
+  pipeline or validation hooks; an untyped receiver already did not (#165).
 
 ## [0.6.12] - 2026-12-07
 

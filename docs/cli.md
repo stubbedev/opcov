@@ -1014,7 +1014,9 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   and container injection of a Data class reach the magic `from*`/`collect*`
   creator the payload's type selects, and `pipeline`, `normalizers`,
   `prepareForPipeline`, the constructor and `#[WithCast]` and `config/data.php`
-  casts when no creator surely takes the payload. Validation hooks are certain
+  casts when no creator surely takes the payload. These creators are static:
+  an instance call such as `$query->from('table')` reaches none of them,
+  whatever the receiver's type. Validation hooks are certain
   for requests, `validate` and `validateAndCreate`, and by name otherwise.
   Transforming or returning Data reaches `with`, the `include`/`exclude` hooks
   and transformers. `Mcp::web` and `Mcp::local` reach the server's
