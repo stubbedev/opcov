@@ -1,6 +1,5 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
@@ -24,6 +23,7 @@ use mago_word::Word;
 use super::models::foreign_key_of;
 use super::{Column, Existence, Lost, Schema, Table, sql};
 use crate::index::Source;
+use crate::project::Project;
 use crate::syntax::{Slot, argument_value, is_this, string_literal};
 
 const MIGRATION: &[u8] = b"Illuminate\\Database\\Migrations\\Migration";
@@ -401,7 +401,7 @@ struct Migrator<'m, 'arena> {
     names: &'m ResolvedNames<'arena>,
     file: &'m File,
     path: &'m str,
-    root: &'m Path,
+    project: &'m Project,
     members: &'m [ClassLikeMember<'arena>],
     class: Option<Word>,
     sources: &'m [Source],
@@ -1060,9 +1060,9 @@ impl<'arena> Migrator<'_, 'arena> {
                 let relative = self.text(argument(&helper.argument_list, 0, "path")?)?;
                 let relative = relative.trim_start_matches('/');
                 if helper_name.value().eq_ignore_ascii_case(b"base_path") {
-                    self.root.join(relative)
+                    self.project.root().join(relative)
                 } else if helper_name.value().eq_ignore_ascii_case(b"database_path") {
-                    self.root.join(DATABASE_DIRECTORY).join(relative)
+                    self.project.root().join(DATABASE_DIRECTORY).join(relative)
                 } else {
                     return None;
                 }
@@ -1076,14 +1076,15 @@ impl<'arena> Migrator<'_, 'arena> {
                     return None;
                 };
                 let relative = self.text(binary.rhs)?;
-                self.root
+                self.project
+                    .root()
                     .join(self.path)
                     .parent()?
                     .join(relative.trim_start_matches('/'))
             }
             _ => return None,
         };
-        return std::fs::read_to_string(file).ok();
+        return String::from_utf8(self.project.read(&file).ok()?).ok();
     }
 
     fn connection(&self, expression: &Expression<'arena>) -> bool {
@@ -1729,14 +1730,15 @@ fn migration_name(path: &str) -> Option<&str> {
         .filter(|name| return name.contains('_'));
 }
 
-fn dump(root: &Path, schema: &mut Schema) -> BTreeSet<String> {
-    let directory = root.join(DUMP_DIRECTORY);
-    let Ok(entries) = std::fs::read_dir(&directory) else {
+fn dump(project: &Project, schema: &mut Schema) -> BTreeSet<String> {
+    let directory = project.root().join(DUMP_DIRECTORY);
+    let Ok(entries) = project.read_dir(&directory) else {
         return BTreeSet::new();
     };
     let mut dumps: Vec<String> = entries
-        .filter_map(Result::ok)
-        .map(|entry| return entry.file_name().to_string_lossy().into_owned())
+        .iter()
+        .filter_map(|entry| return entry.file_name())
+        .map(|name| return name.to_string_lossy().into_owned())
         .filter(|name| return name.ends_with(DUMP_SUFFIX))
         .collect();
     dumps.sort();
@@ -1752,16 +1754,20 @@ fn dump(root: &Path, schema: &mut Schema) -> BTreeSet<String> {
         }
         return BTreeSet::new();
     };
-    let Ok(text) = std::fs::read_to_string(directory.join(only)) else {
+    let Some(text) = project
+        .read(&directory.join(only))
+        .ok()
+        .and_then(|bytes| return String::from_utf8(bytes).ok())
+    else {
         schema.lose_all(at(only));
         return BTreeSet::new();
     };
     return sql::apply(schema, &text, &at(only)).into_iter().collect();
 }
 
-pub(crate) fn built(root: &Path, metadata: &CodebaseMetadata, sources: &[Source]) -> Schema {
+pub(crate) fn built(project: &Project, metadata: &CodebaseMetadata, sources: &[Source]) -> Schema {
     let mut schema = Schema::default();
-    let ran = dump(root, &mut schema);
+    let ran = dump(project, &mut schema);
     let mut migrations: Vec<(&str, &Source)> = sources
         .iter()
         .filter_map(|source| {
@@ -1794,7 +1800,7 @@ pub(crate) fn built(root: &Path, metadata: &CodebaseMetadata, sources: &[Source]
             names: &names,
             file: &source.file,
             path: &source.path,
-            root,
+            project,
             members,
             class: *class,
             sources,

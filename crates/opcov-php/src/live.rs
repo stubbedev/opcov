@@ -282,6 +282,7 @@ impl Index {
                 bootstrap: self.bootstrap.as_ref(),
                 registered: &self.registered,
                 base: self.registrations.base().clone(),
+                remembered: None,
             },
         ) {
             Ok(derived) => derived,

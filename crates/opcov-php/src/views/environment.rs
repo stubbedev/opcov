@@ -136,7 +136,7 @@ impl Lookup for Shapes<'_> {
         if self.project.exists(path) {
             return Some(Entry::File);
         }
-        return path.is_dir().then_some(Entry::Directory);
+        return self.project.is_directory(path).then_some(Entry::Directory);
     }
 
     fn contents(&self, path: &Path) -> Option<String> {
@@ -314,7 +314,7 @@ fn livewire(
         });
     for location in locations {
         finder.add_location(Some(location.clone()), None);
-        if location.is_dir() {
+        if inputs.project.is_directory(&location) {
             components.anonymous_component_path(views, &location, None);
             views.add_location(location);
         }
@@ -328,7 +328,7 @@ fn livewire(
         };
         for location in locations {
             finder.add_namespace(&namespace, Some(location.clone()), None);
-            if location.is_dir() {
+            if inputs.project.is_directory(&location) {
                 components.anonymous_component_path(views, &location, Some(&namespace));
                 views.add_namespace(&namespace, location);
             }
@@ -397,7 +397,7 @@ pub(super) fn wire(inputs: &Inputs<'_>) -> Result<Wired, IndexError> {
             (Registration::Views, Some(namespace)) => {
                 for base in &paths {
                     let published = base.join(VENDOR_VIEWS).join(namespace);
-                    if published.is_dir() {
+                    if inputs.project.is_directory(&published) {
                         views.add_namespace(namespace, published);
                     }
                 }

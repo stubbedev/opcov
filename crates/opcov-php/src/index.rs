@@ -21,14 +21,15 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::analysis::Context;
 use crate::cache::{
-    CacheError, Digest, Key, ScanCache, Stamp, decode_scanned, digest, encode_scanned,
+    CacheError, Digest, Key, Remembered, ScanCache, Stamp, decode_compressed, digest,
+    encode_compressed,
 };
 use crate::closure_parameters::ClosureParameters;
 use crate::consumers::Untyped;
 use crate::declared::scan_declared;
 use crate::facts::FileFacts;
 use crate::hierarchy::{TraitUsers, trait_users};
-use crate::inferred::{self, Inferred};
+use crate::inferred::{self, Inferred, Returned};
 use crate::kept::KeptElements;
 use crate::laravel;
 use crate::laravel::routing::{self, Loaded};
@@ -62,6 +63,7 @@ pub enum IndexError {
         name: String,
         error: CacheError,
     },
+    Returns(CacheError),
     Routes {
         path: PathBuf,
         error: Box<RoutesError>,
@@ -81,6 +83,9 @@ impl std::fmt::Display for IndexError {
             Self::Cache { name, error } => {
                 write!(formatter, "cannot cache the scan of {name}: {error}")
             }
+            Self::Returns(error) => {
+                write!(formatter, "cannot cache the inferred return types: {error}")
+            }
             Self::Routes { path, error } => {
                 write!(
                     formatter,
@@ -98,7 +103,7 @@ impl IndexError {
     fn path(&self) -> Option<&Path> {
         return match self {
             Self::Read { path, .. } | Self::Routes { path, .. } => Some(path),
-            Self::Prelude(_) | Self::Cache { .. } => None,
+            Self::Prelude(_) | Self::Cache { .. } | Self::Returns(_) => None,
         };
     }
 }
@@ -228,8 +233,12 @@ fn logical_name(root: &Path, path: &Path) -> String {
         .into_owned();
 }
 
-pub(crate) fn load(project: &Project, path: &Path) -> Result<File, IndexError> {
-    let content = project.read(path).map_err(|error| {
+fn loaded_file(
+    project: &Project,
+    path: &Path,
+    content: std::io::Result<Vec<u8>>,
+) -> Result<File, IndexError> {
+    let content = content.map_err(|error| {
         return IndexError::Read {
             path: path.to_path_buf(),
             error,
@@ -239,6 +248,10 @@ pub(crate) fn load(project: &Project, path: &Path) -> Result<File, IndexError> {
         Cow::Owned(logical_name(project.root(), path).into_bytes()),
         Cow::Owned(content),
     ));
+}
+
+pub(crate) fn load(project: &Project, path: &Path) -> Result<File, IndexError> {
+    return loaded_file(project, path, project.read(path));
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -263,11 +276,31 @@ fn claim<T: Eq + std::hash::Hash>(seen: &Mutex<HashSet<T>>, item: T) -> bool {
         .insert(item);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReturnTypes {
+    Inferred,
+    Recalled,
+}
+
+struct Scan {
+    parts: Vec<Part>,
+    bootstrap: Option<File>,
+    registered: RegisteredProviders,
+    followed: Followed,
+    views: Catalog,
+}
+
+pub(crate) struct Remembrance {
+    remembered: Remembered,
+    return_types: ReturnTypes,
+}
+
 #[derive(Debug)]
 pub struct Build {
     pub index: Index,
     pub cache: ScanCache,
     pub parsed: usize,
+    pub returns: ReturnTypes,
     pub changed: bool,
 }
 
@@ -296,7 +329,7 @@ impl Caching {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(key)?;
-        let scanned = decode_scanned(&bytes)?;
+        let scanned = decode_compressed(&bytes)?;
         return Some(Obtained {
             scanned,
             fresh: Fresh::Reused,
@@ -319,7 +352,7 @@ struct Obtained {
 
 impl Obtained {
     fn encoded(key: Key, scanned: Scanned) -> Result<Self, IndexError> {
-        let bytes = encode_scanned(&scanned).map_err(|error| {
+        let bytes = encode_compressed(&scanned).map_err(|error| {
             return IndexError::Cache {
                 name: key.name.clone(),
                 error,
@@ -389,10 +422,11 @@ impl Walk<'_> {
                 reach,
                 stamp: Stamp::Vendor,
             };
+            let locked = self.project.locked(path);
             if let Some(obtained) = caching.reuse(&key) {
                 return Ok(obtained);
             }
-            let file = load(self.project, path)?;
+            let file = loaded_file(self.project, path, locked.read())?;
             return Obtained::encoded(key, scan(&file, self.settings, reach));
         }
         return self.obtain_file(&load(self.project, path)?, reach);
@@ -1033,7 +1067,7 @@ pub(crate) fn collect_listeners(
 
 fn lock_digest(project: &Project) -> Result<Option<Digest>, IndexError> {
     let path = project.lock_file();
-    return match std::fs::read(&path) {
+    return match project.read(&path) {
         Ok(bytes) => Ok(Some(digest(&bytes))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(IndexError::Read { path, error }),
@@ -1091,6 +1125,7 @@ pub(crate) struct Derivation<'d> {
     pub(crate) bootstrap: Option<&'d File>,
     pub(crate) registered: &'d RegisteredProviders,
     pub(crate) base: ConfigurationBase,
+    pub(crate) remembered: Option<&'d Remembered>,
 }
 
 pub(crate) struct Derived {
@@ -1110,6 +1145,7 @@ pub(crate) struct Derived {
     pub(crate) fresh: Unshared,
     pub(crate) exact: Exact,
     pub(crate) supplied: Supplied,
+    pub(crate) remembrance: Option<Remembrance>,
 }
 
 fn relation_macro(
@@ -1142,6 +1178,21 @@ fn distrust_relation_macros(metadata: &mut CodebaseMetadata, registrations: &lar
     });
 }
 
+fn explicit_model_closures(sources: &[Source]) -> ExplicitModelClosures {
+    return sources
+        .iter()
+        .flat_map(|source| {
+            let file = source.file.file_id();
+            return source
+                .record
+                .hooks
+                .event_closures()
+                .iter()
+                .map(move |(offset, registered)| return ((file, offset), registered.clone()));
+        })
+        .collect();
+}
+
 pub(crate) fn derive(
     codebase: &Codebase,
     derivation: Derivation<'_>,
@@ -1153,6 +1204,7 @@ pub(crate) fn derive(
         bootstrap,
         registered,
         base,
+        remembered,
     } = derivation;
     let Codebase {
         mut metadata,
@@ -1187,26 +1239,17 @@ pub(crate) fn derive(
     let mut registry = facts.registry;
     registry.register_method_assertion_provider(guards);
     registry.register_method_provider(roots);
-    let schema = crate::schema::built(project.root(), &metadata, sources);
+    let schema = crate::schema::built(project, &metadata, sources);
     registry.register_expression_hook(laravel::Plucked::new(schema));
     let forwards = facts.forwards;
     let trait_users = trait_users(&metadata);
     registry.register_expression_hook(TraitScope::new(trait_users.clone()));
     registry.register_expression_hook(ClosureParameters);
     registry.register_function_call_hook(KeptElements);
-    let explicit: ExplicitModelClosures = sources
-        .iter()
-        .flat_map(|source| {
-            let file = source.file.file_id();
-            return source
-                .record
-                .hooks
-                .event_closures()
-                .iter()
-                .map(move |(offset, registered)| return ((file, offset), registered.clone()));
-        })
-        .collect();
-    registry.register_expression_hook(ModelClosures::new(trait_users.clone(), explicit));
+    registry.register_expression_hook(ModelClosures::new(
+        trait_users.clone(),
+        explicit_model_closures(sources),
+    ));
     let registrations = Registrations::resolve(RegistrationInputs {
         codebase: &metadata,
         forwards: &forwards,
@@ -1218,7 +1261,15 @@ pub(crate) fn derive(
     let authenticated = registrations.authenticated(&metadata);
     registry.register_method_provider(AuthUsers(authenticated.clone()));
     registry.register_expression_hook(AuthUsers(authenticated));
-    inferred::infer_returns(&mut metadata, &registry, settings, &files, &mut inferred);
+    let remembrance = return_types(
+        project,
+        remembered,
+        &mut metadata,
+        &mut inferred,
+        |metadata| {
+            return inferred::infer_returns(metadata, &registry, settings, &files);
+        },
+    )?;
     let context = Context {
         metadata: &metadata,
         registry: &registry,
@@ -1244,7 +1295,54 @@ pub(crate) fn derive(
         fresh: facts.fresh,
         exact: facts.exact,
         supplied,
+        remembrance,
     });
+}
+
+fn assign_returns(
+    metadata: &mut CodebaseMetadata,
+    returned: &Returned,
+    inferred: &mut Inferred,
+) -> Result<(), IndexError> {
+    return inferred::assign_returns(metadata, returned, inferred).map_err(|(scope, name)| {
+        return IndexError::Returns(CacheError::Corrupt(format!(
+            "they type {}::{}, which the index does not declare",
+            String::from_utf8_lossy(scope.as_bytes()),
+            String::from_utf8_lossy(name.as_bytes())
+        )));
+    });
+}
+
+fn return_types(
+    project: &Project,
+    remembered: Option<&Remembered>,
+    metadata: &mut CodebaseMetadata,
+    inferred: &mut Inferred,
+    infer: impl FnOnce(&mut CodebaseMetadata) -> Returned,
+) -> Result<Option<Remembrance>, IndexError> {
+    let Some(inputs) = project.observed() else {
+        let returned = infer(metadata);
+        assign_returns(metadata, &returned, inferred)?;
+        return Ok(None);
+    };
+    if let Some(previous) = remembered.filter(|previous| return previous.inputs == inputs)
+        && let Some(returned) = decode_compressed::<Returned>(&previous.returns)
+    {
+        assign_returns(metadata, &returned, inferred)?;
+        return Ok(Some(Remembrance {
+            remembered: previous.clone(),
+            return_types: ReturnTypes::Recalled,
+        }));
+    }
+    let returned = infer(metadata);
+    assign_returns(metadata, &returned, inferred)?;
+    return Ok(Some(Remembrance {
+        remembered: Remembered {
+            inputs,
+            returns: encode_compressed(&returned).map_err(IndexError::Returns)?,
+        },
+        return_types: ReturnTypes::Inferred,
+    }));
 }
 
 impl Index {
@@ -1259,20 +1357,32 @@ impl Index {
         let registered = laravel::registered_providers(project, application.as_ref())?;
         let (parts, followed, catalog) =
             scan_reachable(project, &settings, None, application.as_ref(), &registered)?;
-        return Self::assemble(
-            project, settings, parts, bootstrap, registered, followed, catalog,
-        );
+        let (index, _) = Self::assemble(
+            project,
+            settings,
+            Scan {
+                parts,
+                bootstrap,
+                registered,
+                followed,
+                views: catalog,
+            },
+            None,
+        )?;
+        return Ok(index);
     }
 
     pub fn build_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
         return crate::parallel::analysed(|| return Self::built_cached(project, previous));
     }
 
-    fn built_cached(project: &Project, previous: ScanCache) -> Result<Build, IndexError> {
+    fn built_cached(project: &Project, mut previous: ScanCache) -> Result<Build, IndexError> {
+        let project = &project.journaled();
         let settings = Settings::default();
         let lock = lock_digest(project)?;
         let mut cache = previous.emptied(lock);
         let (previous_entries, previous_vendor) = (previous.entries.len(), previous.vendor);
+        let remembered = previous.returns.take();
         let caching = Caching::new(previous, lock);
         let bootstrap = bootstrap(project)?;
         let application = application(project)?;
@@ -1293,16 +1403,33 @@ impl Index {
                 cache.entries.insert(key, bytes);
             }
         }
-        let index = Self::assemble(
-            project, settings, parts, bootstrap, registered, followed, catalog,
+        let (index, remembrance) = Self::assemble(
+            project,
+            settings,
+            Scan {
+                parts,
+                bootstrap,
+                registered,
+                followed,
+                views: catalog,
+            },
+            remembered.as_ref(),
         )?;
+        let returns = remembrance
+            .as_ref()
+            .map_or(ReturnTypes::Inferred, |remembrance| {
+                return remembrance.return_types;
+            });
+        cache.returns = remembrance.map(|remembrance| return remembrance.remembered);
         let changed = parsed > 0
             || cache.entries.len() != previous_entries
-            || cache.vendor != previous_vendor;
+            || cache.vendor != previous_vendor
+            || cache.returns != remembered;
         return Ok(Build {
             index,
             cache,
             parsed,
+            returns,
             changed,
         });
     }
@@ -1310,12 +1437,16 @@ impl Index {
     fn assemble(
         project: &Project,
         settings: Settings,
-        parts: Vec<Part>,
-        bootstrap: Option<File>,
-        registered: RegisteredProviders,
-        followed: Followed,
-        views: Catalog,
-    ) -> Result<Self, IndexError> {
+        scan: Scan,
+        remembered: Option<&Remembered>,
+    ) -> Result<(Self, Option<Remembrance>), IndexError> {
+        let Scan {
+            parts,
+            bootstrap,
+            registered,
+            followed,
+            views,
+        } = scan;
         let root = project.root().to_path_buf();
         let scanned = parts.len();
         let Prelude {
@@ -1339,6 +1470,7 @@ impl Index {
                 bootstrap: bootstrap.as_ref(),
                 registered: &registered,
                 base: ConfigurationBase::load(project, application(project)?.as_ref())?,
+                remembered,
             },
         )?;
         let views = views.with_listeners(
@@ -1386,7 +1518,7 @@ impl Index {
             stats,
         };
         index.routes = routing::table(project, &index)?;
-        return Ok(index);
+        return Ok((index, derived.remembrance));
     }
 
     pub(crate) fn install(&mut self, derived: Derived) {
@@ -1407,6 +1539,7 @@ impl Index {
             fresh,
             exact,
             supplied,
+            remembrance: _,
         } = derived;
         self.fresh = fresh;
         self.exact = Arc::new(exact);

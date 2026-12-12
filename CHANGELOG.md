@@ -124,6 +124,15 @@ as the release notes, and refuses to release a version that has no section here.
   and `"guarded"`, and `loops_never_zero` entries carry the iterated type as
   `iterates` instead of an `unproven` reason; a `for` loop's reason reads
   "its first check always holds" (#186).
+- The index cache also keeps the return types opcov infers for functions and
+  methods declared without one, so a gate or search over an unchanged project
+  no longer infers them again. They are reused only while everything the
+  index read before inferring them is unchanged: every file's content, every
+  directory listing and existence check, the autoload maps, `composer.lock`
+  for vendor files and the opcov build. On a 10,000-class project a warm
+  `opcov gate` takes 1.0 to 1.3 s instead of 2.1 to 2.6 s, and 1.9 instead of
+  15 CPU seconds. The scan cache format changed; the first run rebuilds the
+  cache (#217).
 
 ### Removed
 

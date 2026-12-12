@@ -36,7 +36,7 @@ use crate::types::{literal_strings, union_of};
 
 mod returned;
 
-pub(crate) use returned::infer_returns;
+pub(crate) use returned::{Returned, assign_returns, infer_returns};
 
 const CONSTRUCTOR: &str = "__construct";
 const EVERY_VARIABLE: &str = "*";

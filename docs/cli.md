@@ -637,7 +637,13 @@ keys are calls is not modelled.
 A search in process keeps what it learned from each file in
 `<root>/.opcov/index.cache`, and the next search parses only the files that
 changed: a project file is reused while its content is the same, a vendor
-file while `composer.lock` is the same. A cache written by another opcov
+file while `composer.lock` is the same. It also keeps the return types opcov
+inferred for functions and methods declared without one. Those depend on the
+whole project, so they are reused only while everything the index read
+before inferring them is unchanged: the content of every file it read, every
+directory listing and every check that a file or directory exists, the
+autoload maps, `composer.lock` for vendor files, and the opcov build. Any
+such change infers them all again. A cache written by another opcov
 build is ignored, and a corrupt one is rebuilt with a note on standard
 error; either way the results are the same as without a cache. The cache is
 written to a temporary file and renamed into place, so concurrent searches

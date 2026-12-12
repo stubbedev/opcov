@@ -52,7 +52,7 @@ mod views;
 pub use cache::{CacheError, ScanCache};
 pub use consumers::{Search, Untyped, Use};
 pub use graph::{CoverageTarget, Graph, GraphError, Links, NodeCoverage, Ratio, Revision};
-pub use index::{Build, Index, IndexError, IndexStats};
+pub use index::{Build, Index, IndexError, IndexStats, ReturnTypes};
 pub use iteration::{Check, Comparison, Iteration, IterationError, Iterations, TypedLoop};
 pub use live::Refresh;
 pub use members::Member;

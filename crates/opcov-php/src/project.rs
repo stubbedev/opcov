@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use mago_allocator::LocalArena;
 use mago_database::file::File;
@@ -11,7 +12,12 @@ use mago_syntax::cst::{
 };
 use mago_syntax::parser::parse_file;
 
+mod journal;
 mod scripts;
+
+use journal::{Journal, Observed, update_bytes, update_optional, update_path, update_paths};
+
+use crate::cache::{Digest, digest};
 
 pub(crate) use scripts::{
     APP_BASE_PATH, Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Provided,
@@ -198,6 +204,19 @@ pub struct Project {
     development: Vec<PathBuf>,
     app_base_path: Option<String>,
     routes: Option<PathBuf>,
+    journal: Option<Arc<Journal>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Locked<'p> {
+    project: &'p Project,
+    path: &'p Path,
+}
+
+impl Locked<'_> {
+    pub(crate) fn read(&self) -> io::Result<Vec<u8>> {
+        return self.project.contents(self.path);
+    }
 }
 
 fn lower(text: &str) -> String {
@@ -260,6 +279,7 @@ impl Project {
             development,
             app_base_path: std::env::var(APP_BASE_PATH).ok(),
             routes: None,
+            journal: None,
         });
     }
 
@@ -352,7 +372,63 @@ impl Project {
         return self;
     }
 
-    pub(crate) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+    #[must_use]
+    pub(crate) fn journaled(&self) -> Self {
+        let mut journaled = self.clone();
+        journaled.journal = Some(Arc::new(Journal::default()));
+        return journaled;
+    }
+
+    pub(crate) fn observed(&self) -> Option<Digest> {
+        let journal = self.journal.as_ref()?;
+        let mut hasher = blake3::Hasher::new();
+        self.update_configuration(&mut hasher);
+        journal.update(&mut hasher);
+        return Some(*hasher.finalize().as_bytes());
+    }
+
+    fn update_configuration(&self, hasher: &mut blake3::Hasher) {
+        update_path(hasher, &self.root);
+        update_path(hasher, &self.vendor);
+        let namespaces: BTreeMap<&String, &Vec<PathBuf>> = self.namespaces.iter().collect();
+        hasher.update(&namespaces.len().to_le_bytes());
+        for (prefix, directories) in namespaces {
+            update_bytes(hasher, prefix.as_bytes());
+            update_paths(hasher, directories);
+        }
+        let classes: BTreeMap<&String, &PathBuf> = self.classes.iter().collect();
+        hasher.update(&classes.len().to_le_bytes());
+        for (class, path) in classes {
+            update_bytes(hasher, class.as_bytes());
+            update_path(hasher, path);
+        }
+        update_paths(hasher, &self.always);
+        update_paths(hasher, &self.scope);
+        update_paths(hasher, &self.development);
+        update_optional(hasher, self.app_base_path.as_deref().map(str::as_bytes));
+        update_optional(
+            hasher,
+            self.routes
+                .as_deref()
+                .map(|routes| return routes.as_os_str().as_encoded_bytes()),
+        );
+        hasher.update(&self.overlay.len().to_le_bytes());
+        for (path, overlaid) in &self.overlay {
+            update_path(hasher, path);
+            match overlaid {
+                Overlaid::Absent => update_optional(hasher, None),
+                Overlaid::Contents(contents) => update_optional(hasher, Some(&digest(contents))),
+            }
+        }
+    }
+
+    fn note(&self, path: &Path, observed: &Observed<'_>) {
+        if let Some(journal) = &self.journal {
+            journal.note(path, observed);
+        }
+    }
+
+    fn contents(&self, path: &Path) -> io::Result<Vec<u8>> {
         return match self.overlay.get(path) {
             Some(Overlaid::Contents(contents)) => Ok(contents.clone()),
             Some(Overlaid::Absent) => Err(io::Error::from(io::ErrorKind::NotFound)),
@@ -360,12 +436,52 @@ impl Project {
         };
     }
 
+    pub(crate) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let read = self.contents(path);
+        self.note(
+            path,
+            &Observed::Read(read.as_deref().map_err(io::Error::kind)),
+        );
+        return read;
+    }
+
+    pub(crate) fn locked<'p>(&'p self, path: &'p Path) -> Locked<'p> {
+        self.note(path, &Observed::Locked);
+        return Locked {
+            project: self,
+            path,
+        };
+    }
+
     pub(crate) fn exists(&self, path: &Path) -> bool {
-        return match self.overlay.get(path) {
+        let exists = match self.overlay.get(path) {
             Some(Overlaid::Contents(_)) => true,
             Some(Overlaid::Absent) => false,
             None => path.is_file(),
         };
+        self.note(path, &Observed::File(exists));
+        return exists;
+    }
+
+    pub(crate) fn is_directory(&self, path: &Path) -> bool {
+        let exists = path.is_dir();
+        self.note(path, &Observed::Directory(exists));
+        return exists;
+    }
+
+    pub(crate) fn read_dir(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        let listed = std::fs::read_dir(path).and_then(|entries| {
+            let mut paths = entries
+                .map(|entry| return entry.map(|entry| return entry.path()))
+                .collect::<io::Result<Vec<PathBuf>>>()?;
+            paths.sort();
+            return Ok(paths);
+        });
+        self.note(
+            path,
+            &Observed::Listing(listed.as_deref().map_err(io::Error::kind)),
+        );
+        return listed;
     }
 
     #[must_use]
@@ -461,7 +577,7 @@ impl Project {
     fn files_under(&self, entries: &[PathBuf]) -> Vec<PathBuf> {
         let mut files = Vec::new();
         for entry in entries {
-            collect_sources(entry, &mut files);
+            self.collect_sources(entry, &mut files);
         }
         if !self.overlay.is_empty() {
             files.retain(|file| return self.overlay.get(file) != Some(&Overlaid::Absent));
@@ -488,21 +604,19 @@ fn is_source(path: &Path) -> bool {
         .is_some_and(|extension| return extension == SOURCE_EXTENSION);
 }
 
-fn collect_sources(path: &Path, files: &mut Vec<PathBuf>) {
-    if path.is_file() {
-        if is_source(path) {
-            files.push(path.to_path_buf());
+impl Project {
+    fn collect_sources(&self, path: &Path, files: &mut Vec<PathBuf>) {
+        if self.exists(path) {
+            if is_source(path) {
+                files.push(path.to_path_buf());
+            }
+            return;
         }
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(path) else {
-        return;
-    };
-    let mut children: Vec<PathBuf> = entries
-        .filter_map(|entry| return entry.ok().map(|entry| return entry.path()))
-        .collect();
-    children.sort();
-    for child in children {
-        collect_sources(&child, files);
+        let Ok(children) = self.read_dir(path) else {
+            return;
+        };
+        for child in children {
+            self.collect_sources(&child, files);
+        }
     }
 }

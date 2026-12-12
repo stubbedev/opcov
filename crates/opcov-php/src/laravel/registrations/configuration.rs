@@ -175,7 +175,7 @@ impl Base {
                 .and_then(Path::parent)
                 .map(Path::to_path_buf)
         {
-            let listed = match std::fs::read_dir(&directory) {
+            let listed = match project.read_dir(&directory) {
                 Ok(listed) => listed,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     return Ok(Self {
@@ -191,14 +191,7 @@ impl Base {
                     });
                 }
             };
-            for entry in listed {
-                let entry = entry.map_err(|error| {
-                    return IndexError::Read {
-                        path: directory.clone(),
-                        error,
-                    };
-                })?;
-                let path = entry.path();
+            for path in listed {
                 let Some(stem) = path
                     .file_name()
                     .and_then(|name| return name.to_str())

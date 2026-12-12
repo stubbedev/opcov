@@ -253,7 +253,7 @@ fn templates_under(
             .is_some_and(|name| return name.ends_with(EXTENSION));
         if is_template && project.exists(&child) {
             found.insert(child);
-        } else if child.is_dir() {
+        } else if project.is_directory(&child) {
             templates_under(project, &child, depth.saturating_add(1), found);
         }
     }

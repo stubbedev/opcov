@@ -473,11 +473,8 @@ impl Project {
     }
 
     pub(crate) fn children(&self, directory: &Path) -> Vec<PathBuf> {
-        let mut children: BTreeSet<PathBuf> = std::fs::read_dir(directory)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| return entry.ok().map(|entry| return entry.path()))
-            .collect();
+        let mut children: BTreeSet<PathBuf> =
+            self.read_dir(directory).into_iter().flatten().collect();
         for (path, overlaid) in &self.overlay {
             let Ok(rest) = path.strip_prefix(directory) else {
                 continue;
@@ -490,7 +487,7 @@ impl Project {
     }
 
     fn directory_exists(&self, directory: &Path) -> bool {
-        return directory.is_dir()
+        return self.is_directory(directory)
             || self.overlay.iter().any(|(path, overlaid)| {
                 return matches!(overlaid, Overlaid::Contents(_)) && path.starts_with(directory);
             });

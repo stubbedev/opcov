@@ -3,14 +3,14 @@ use std::fmt;
 
 use bincode::config::standard;
 use mago_database::file::FileId;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::canonical;
-use crate::index::Scanned;
 use crate::references::Reach;
 
 const MAGIC: &[u8] = b"opcov scan cache 1\n";
-const FORMAT: &[u8] = b"opcov scan cache format 17";
+const FORMAT: &[u8] = b"opcov scan cache format 18";
 const DIGEST_BYTES: usize = 32;
 const FILE_ID_PROBE: &[u8] = b"opcov";
 
@@ -52,16 +52,24 @@ pub(crate) struct Key {
     pub(crate) stamp: Stamp,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Remembered {
+    pub(crate) inputs: Digest,
+    pub(crate) returns: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Header {
     vendor: Option<Digest>,
     entries: Vec<(Key, u64)>,
+    returns: Option<Remembered>,
 }
 
 pub struct ScanCache {
     identity: Digest,
     pub(crate) vendor: Option<Digest>,
     pub(crate) entries: BTreeMap<Key, Vec<u8>>,
+    pub(crate) returns: Option<Remembered>,
 }
 
 impl fmt::Debug for ScanCache {
@@ -70,6 +78,7 @@ impl fmt::Debug for ScanCache {
             .debug_struct("ScanCache")
             .field("vendor", &self.vendor.is_some())
             .field("entries", &self.entries.len())
+            .field("returns", &self.returns.is_some())
             .finish_non_exhaustive();
     }
 }
@@ -99,6 +108,7 @@ impl ScanCache {
             identity: identity(build),
             vendor: None,
             entries: BTreeMap::new(),
+            returns: None,
         };
     }
 
@@ -107,6 +117,7 @@ impl ScanCache {
             identity: self.identity,
             vendor,
             entries: BTreeMap::new(),
+            returns: None,
         };
     }
 
@@ -141,6 +152,7 @@ impl ScanCache {
             identity,
             vendor: header.vendor,
             entries,
+            returns: header.returns,
         });
     }
 
@@ -156,6 +168,7 @@ impl ScanCache {
                     return Ok((key.clone(), length));
                 })
                 .collect::<Result<_, CacheError>>()?,
+            returns: self.returns.clone(),
         };
         let mut body = bincode::serde::encode_to_vec(&header, standard())
             .map_err(|error| return CacheError::Encode(error.to_string()))?;
@@ -177,21 +190,21 @@ impl ScanCache {
     }
 }
 
-pub(crate) fn encode_scanned(scanned: &Scanned) -> Result<Vec<u8>, CacheError> {
+pub(crate) fn encode_compressed<T: Serialize>(value: &T) -> Result<Vec<u8>, CacheError> {
     let encoded =
-        canonical::encode(scanned).map_err(|error| return CacheError::Encode(error.to_string()))?;
+        canonical::encode(value).map_err(|error| return CacheError::Encode(error.to_string()))?;
     return Ok(lz4_flex::block::compress_prepend_size(&encoded));
 }
 
-pub(crate) fn decode_scanned(compressed: &[u8]) -> Option<Scanned> {
+pub(crate) fn decode_compressed<T: DeserializeOwned>(compressed: &[u8]) -> Option<T> {
     let bytes = lz4_flex::block::decompress_size_prepended(compressed).ok()?;
     let bytes = bytes.as_slice();
     let (words, read): (Vec<mago_word::Word>, usize) =
         bincode::serde::decode_from_slice(bytes, standard()).ok()?;
     let rest = bytes.get(read..)?;
-    let (scanned, used): (Scanned, usize) = mago_word::table::decode(&words, || {
+    let (value, used): (T, usize) = mago_word::table::decode(&words, || {
         return bincode::serde::decode_from_slice(rest, standard());
     })
     .ok()?;
-    return (used == rest.len()).then_some(scanned);
+    return (used == rest.len()).then_some(value);
 }

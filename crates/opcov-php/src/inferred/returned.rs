@@ -397,13 +397,36 @@ fn mentions(file: &File, names: &BTreeSet<Word>) -> bool {
     });
 }
 
+pub(crate) type Returned = BTreeMap<FunctionId, TUnion>;
+
+fn assign(
+    metadata: &mut CodebaseMetadata,
+    id: FunctionId,
+    typed: TUnion,
+) -> Result<(), FunctionId> {
+    let function = metadata.function_likes.get_mut(&id).ok_or(id)?;
+    function.return_type_metadata = Some(inferred_metadata(typed, function.span));
+    return Ok(());
+}
+
+pub(crate) fn assign_returns(
+    metadata: &mut CodebaseMetadata,
+    returned: &Returned,
+    inferred: &mut Inferred,
+) -> Result<(), FunctionId> {
+    for (id, typed) in returned {
+        assign(metadata, *id, typed.clone())?;
+        inferred.returns.insert(*id);
+    }
+    return Ok(());
+}
+
 pub(crate) fn infer_returns(
     metadata: &mut CodebaseMetadata,
     registry: &PluginRegistry,
     settings: &Settings,
     files: &[&File],
-    inferred: &mut Inferred,
-) {
+) -> Returned {
     let by_id: BTreeMap<FileId, &File> = files
         .iter()
         .map(|file| return (file.file_id(), *file))
@@ -433,7 +456,7 @@ pub(crate) fn infer_returns(
         }
     }
     let mut bodies: BTreeMap<FunctionId, Option<TUnion>> = BTreeMap::new();
-    let mut assigned: BTreeMap<FunctionId, TUnion> = BTreeMap::new();
+    let mut assigned = Returned::new();
     let mut reading: Vec<FileId> = wanted.keys().copied().collect();
     for _ in 0..ROUNDS {
         if reading.is_empty() {
@@ -463,13 +486,10 @@ pub(crate) fn infer_returns(
         }
         let mut named: BTreeSet<Word> = BTreeSet::new();
         for (id, typed) in typed {
-            let Some(function) = metadata.function_likes.get_mut(&id) else {
-                continue;
-            };
-            function.return_type_metadata = Some(inferred_metadata(typed.clone(), function.span));
-            named.insert(id.1);
-            inferred.returns.insert(id);
-            assigned.insert(id, typed);
+            if assign(metadata, id, typed.clone()).is_ok() {
+                named.insert(id.1);
+                assigned.insert(id, typed);
+            }
         }
         reading = wanted
             .keys()
@@ -481,4 +501,5 @@ pub(crate) fn infer_returns(
             .copied()
             .collect();
     }
+    return assigned;
 }
