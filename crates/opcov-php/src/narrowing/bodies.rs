@@ -38,6 +38,7 @@ const ALLOWED_CLASSES: &[u8] = b"allowed_classes";
 const UNSERIALIZED_DATA: &str = "data";
 const STATIC_CALLBACK: &[u8] = b"::";
 const CLONED_OBJECT: &str = "object";
+const UOPZ: &[u8] = b"uopz_";
 const TRAILING_CALLABLES: [(&str, usize); 10] = [
     ("array_diff_uassoc", 1),
     ("array_diff_ukey", 1),
@@ -1239,7 +1240,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             return;
         }
         let function = short_name(&text(self.names.get(identifier))).to_ascii_lowercase();
-        if trailing_callables_named(&function, &call.argument_list, collecting.scopes.last()) {
+        if uopz(function.as_bytes())
+            || trailing_callables_named(&function, &call.argument_list, collecting.scopes.last())
+        {
             collecting.bodies.rewritten = Rewritten::Any;
             return;
         }
@@ -1323,9 +1326,16 @@ fn names_clone(function: &Expression<'_>) -> bool {
 
 fn rewriting_function(name: &[u8]) -> bool {
     return name.eq_ignore_ascii_case(CLONE)
+        || uopz(name)
         || UNSERIALIZERS
             .iter()
             .any(|unserializer| return name.eq_ignore_ascii_case(unserializer));
+}
+
+fn uopz(name: &[u8]) -> bool {
+    return name
+        .get(..UOPZ.len())
+        .is_some_and(|prefix| return prefix.eq_ignore_ascii_case(UOPZ));
 }
 
 fn cloned_with(properties: &Expression<'_>, rewritten: &mut Rewritten) {

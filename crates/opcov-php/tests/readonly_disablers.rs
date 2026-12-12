@@ -48,6 +48,20 @@ mod readonly_disablers {
         return relabelled_reached(&root);
     }
 
+    fn uopz_functions() -> Vec<String> {
+        let prelude = Prelude::decode(PRELUDE).unwrap();
+        let mut functions: Vec<String> = prelude
+            .metadata
+            .function_likes
+            .values()
+            .filter(|function| return function.kind.is_function())
+            .map(|function| return function.original_name.to_string())
+            .filter(|function| return function.starts_with(UOPZ))
+            .collect();
+        functions.sort();
+        return functions;
+    }
+
     fn untyped_variadic_functions() -> Vec<String> {
         let prelude = Prelude::decode(PRELUDE).unwrap();
         let mut functions: Vec<String> = prelude
@@ -278,6 +292,51 @@ mod readonly_disablers {
             assert!(
                 reaches_relabelled_with(&class, &source),
                 "{function}() calls the callable passed last, which $name may name as clone()"
+            );
+        }
+    }
+
+    #[test]
+    fn every_uopz_call_may_write_the_property() {
+        let functions = uopz_functions();
+        assert!(
+            functions
+                .iter()
+                .any(|function| return function == "uopz_set_property"),
+            "the pinned stubs declare uopz_set_property(), found only {functions:?}"
+        );
+        for function in functions {
+            let class = format!("Uopz{}", function.replace('_', ""));
+            let source = format!(
+                "<?php\n\nnamespace App\\Disablers;\n\nfinal class {class}\n{{\n    public function run(mixed $value): void\n    {{\n        {function}(\\App\\Clones\\RelabelledWrite::class, 'disk', $value);\n    }}\n}}\n"
+            );
+            assert!(
+                reaches_relabelled_with(&class, &source),
+                "{function}() may rewrite any class, uopz_set_property() a readonly property directly"
+            );
+        }
+    }
+
+    #[test]
+    fn a_uopz_call_through_an_alias_a_string_or_a_first_class_callable_may_write_the_property() {
+        for (class, call) in [
+            (
+                "UopzAliased",
+                "use function uopz_set_property as overwrite;\n\nfinal class UopzAliased\n{\n    public function run(mixed $value): void\n    {\n        overwrite(\\App\\Clones\\RelabelledWrite::class, 'disk', $value);\n    }\n}\n",
+            ),
+            (
+                "UopzString",
+                "final class UopzString\n{\n    public function run(mixed $value): void\n    {\n        call_user_func('uopz_set_property', \\App\\Clones\\RelabelledWrite::class, 'disk', $value);\n    }\n}\n",
+            ),
+            (
+                "UopzCallable",
+                "final class UopzCallable\n{\n    public function run(mixed $value): void\n    {\n        $overwrite = uopz_set_property(...);\n        $overwrite(\\App\\Clones\\RelabelledWrite::class, 'disk', $value);\n    }\n}\n",
+            ),
+        ] {
+            let source = format!("<?php\n\nnamespace App\\Disablers;\n\n{call}");
+            assert!(
+                reaches_relabelled_with(class, &source),
+                "{class}: uopz_set_property() may write the disk however its name is written"
             );
         }
     }

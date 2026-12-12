@@ -151,6 +151,12 @@ as the release notes, and refuses to release a version that has no section here.
   `$object->{'setValue'}()`, as the written-out `$object->setValue()`: it
   ends a readonly promoted property's exactness only when the receiver may
   be a class opcov does not read, instead of for every receiver (#224).
+- `opcov consumers` no longer keeps a readonly promoted property exact when a
+  `uopz_*()` function is called, written out, through a `use function`
+  alias, as a string or as a first-class callable: `uopz_set_property()`
+  writes a readonly property directly and the others replace any function or
+  method, while the stubs' untyped `...$arguments` hid them from the
+  callable parameters (#225).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call
