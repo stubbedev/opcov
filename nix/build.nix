@@ -56,6 +56,7 @@
     ../schema
     ../.config
     ../tests/phpt/keys/fixtures
+    ../docs/cli.md
     ../docs/troubleshooting.md
   ];
 
