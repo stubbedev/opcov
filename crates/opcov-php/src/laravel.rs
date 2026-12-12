@@ -44,6 +44,8 @@ mod model_attributes;
 mod model_closures;
 mod model_registrations;
 mod packages;
+mod plucked;
+mod promises;
 mod providers;
 mod registrations;
 mod requests;
@@ -78,6 +80,7 @@ pub(crate) use listeners::{
     Listened, Listeners, Observed, Sources as ListenerSources, matches_pattern,
 };
 pub(crate) use packages::{Mapping, Packages, Transport};
+pub(crate) use plucked::Plucked;
 
 use bindings::Table;
 use members::{Binding, Forwarding, Member, Members, install, key, object};
@@ -538,8 +541,10 @@ pub(crate) fn apply(
         .map(|model| return (key(model.name.as_bytes()), model.builder.clone()))
         .collect();
     let mut registry = container_calls::registry(&table);
+    registry.register_method_provider(promises::Promises);
     registry.register_method_provider(DynamicWheres { builders });
     registry.register_expression_hook(model_attributes::ModelAttributes);
+    registry.register_expression_hook(promises::Promises);
     return Ok(Facts {
         registry,
         forwards,

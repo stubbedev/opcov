@@ -25,7 +25,7 @@ use super::models::{foreign_key_of, key_of, table_of};
 use super::{
     Column, Existence, Foreign, Lost, Reference, Schema, Table, foreign_name, plural, sql,
 };
-use crate::index::Index;
+use crate::index::Source;
 use crate::syntax::{Slot, argument_value, is_this, string_literal};
 
 const MIGRATION: &[u8] = b"Illuminate\\Database\\Migrations\\Migration";
@@ -410,7 +410,7 @@ struct Migrator<'m, 'arena> {
     root: &'m Path,
     members: &'m [ClassLikeMember<'arena>],
     class: Option<Word>,
-    index: &'m Index,
+    sources: &'m [Source],
     depth: Cell<usize>,
     exits: RefCell<Vec<Vec<Schema>>>,
     others: RefCell<BTreeSet<Vec<u8>>>,
@@ -806,7 +806,6 @@ impl<'arena> Migrator<'_, 'arena> {
             .metadata
             .get_declaring_method(class.as_bytes(), helper)?;
         let source = self
-            .index
             .sources
             .iter()
             .find(|source| return source.file.file_id() == function.span.file_id)?;
@@ -1876,12 +1875,10 @@ fn dump(root: &Path, schema: &mut Schema) -> BTreeSet<String> {
     return sql::apply(schema, &text, &at(only)).into_iter().collect();
 }
 
-pub(crate) fn built(index: &Index) -> Schema {
+pub(crate) fn built(root: &Path, metadata: &CodebaseMetadata, sources: &[Source]) -> Schema {
     let mut schema = Schema::default();
-    let root = index.root();
     let ran = dump(root, &mut schema);
-    let mut migrations: Vec<(&str, &crate::index::Source)> = index
-        .sources
+    let mut migrations: Vec<(&str, &Source)> = sources
         .iter()
         .filter_map(|source| {
             return migration_name(&source.path).map(|name| return (name, source));
@@ -1898,10 +1895,7 @@ pub(crate) fn built(index: &Index) -> Schema {
             file: &source.file,
             ups: Vec::new(),
         };
-        Ups {
-            metadata: &index.metadata,
-        }
-        .walk_program(program, &mut found);
+        Ups { metadata }.walk_program(program, &mut found);
         let [(up, members, class)] = found.ups.as_slice() else {
             if found.ups.len() > 1 {
                 schema.lose_all(Lost {
@@ -1912,14 +1906,14 @@ pub(crate) fn built(index: &Index) -> Schema {
             continue;
         };
         let migrator = Migrator {
-            metadata: &index.metadata,
+            metadata,
             names: &names,
             file: &source.file,
             path: &source.path,
             root,
             members,
             class: *class,
-            index,
+            sources,
             depth: Cell::new(0),
             exits: RefCell::new(Vec::new()),
             others: RefCell::new(BTreeSet::new()),

@@ -37,6 +37,7 @@ mod references;
 mod routes;
 mod schema;
 mod sites;
+mod stubs;
 mod syntax;
 mod target;
 mod trait_scope;

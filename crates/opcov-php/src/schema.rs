@@ -72,6 +72,12 @@ pub(crate) enum Key {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Nullability {
+    NotNull,
+    Nullable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Existence {
     Present,
     Absent,
@@ -308,6 +314,27 @@ impl Schema {
             }
         }
         self.unnamed |= elsewhere.unnamed;
+    }
+
+    pub(crate) fn integer_column(&self, table: &str, column: &str) -> Option<Nullability> {
+        if self.lost.is_some() {
+            return None;
+        }
+        let Some(State::Known(known)) = self.tables.get(table) else {
+            return None;
+        };
+        if known.uncertain.contains_key(column) {
+            return None;
+        }
+        let found = known
+            .columns
+            .get(column)
+            .filter(|found| return found.integer)?;
+        return Some(if found.nullable {
+            Nullability::Nullable
+        } else {
+            Nullability::NotNull
+        });
     }
 
     pub(crate) fn integer(&self, table: &str, column: &str) -> bool {

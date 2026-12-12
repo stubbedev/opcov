@@ -542,39 +542,6 @@ fn slice_keeps_an_element(call: &FunctionCall<'_>, artifacts: &AnalysisArtifacts
     return slice_non_empty(source_type, offset, length);
 }
 
-fn chunked_expression(
-    expression: &Expression<'_>,
-    names: &ResolvedNames<'_>,
-    metadata: &CodebaseMetadata,
-    artifacts: &AnalysisArtifacts,
-) -> bool {
-    let Expression::Call(Call::Function(call)) = bare(expression) else {
-        return false;
-    };
-    let chunked =
-        returns::builtin(call, names, metadata).is_some_and(|name| return name == b"array_chunk");
-    return chunked && chunk_keeps_an_element(call, artifacts);
-}
-
-fn chunk_keeps_an_element(call: &FunctionCall<'_>, artifacts: &AnalysisArtifacts) -> bool {
-    let Some(arguments) = returns::positional(&call.argument_list) else {
-        return false;
-    };
-    let ([source, length] | [source, length, _]) = arguments.as_slice() else {
-        return false;
-    };
-    let Some(length) = returns::integer(length, artifacts) else {
-        return false;
-    };
-    if length < 1 {
-        return false;
-    }
-    let Some(source_type) = artifacts.get_expression_type(source) else {
-        return false;
-    };
-    return non_empty(source_type);
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Aliasing {
     Unaliased,
@@ -1625,19 +1592,12 @@ impl Index {
                 .map(|(offset, found)| {
                     let answer = match found {
                         Found::Foreach(iterated) => {
-                            let non_empty_slice = sliced_expression(
+                            let proven = sliced_expression(
                                 iterated.expression,
                                 names,
                                 &self.metadata,
                                 artifacts,
                             );
-                            let proven = non_empty_slice
-                                || chunked_expression(
-                                    iterated.expression,
-                                    names,
-                                    &self.metadata,
-                                    artifacts,
-                                );
                             match (
                                 iteration(
                                     artifacts.get_expression_type(&iterated.span),

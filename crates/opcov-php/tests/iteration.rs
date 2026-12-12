@@ -456,10 +456,10 @@ function helper(): array
         let found = iterations(&["chunkedGuarded"]);
         assert_eq!(
             found["chunkedGuarded"],
-            Iteration::Guarded {
-                reason: "a guard before it proves $chunkedGuardedChunks non-empty".to_owned(),
+            Iteration::NonEmpty {
+                r#type: "non-empty-list<non-empty-list<mixed>>".to_owned(),
             },
-            "array_chunk of an array an empty() guard proved non-empty with a positive size always has a chunk"
+            "array_chunk of an array an empty() guard proved non-empty with a positive size is typed non-empty by opcov's array_chunk stub"
         );
     }
 
@@ -505,10 +505,10 @@ function helper(): array
         let found = iterations(&["chunkedAssignedConstant"]);
         assert_eq!(
             found["chunkedAssignedConstant"],
-            Iteration::Guarded {
-                reason: "a guard before it proves $chunkedConstantChunks non-empty".to_owned(),
+            Iteration::NonEmpty {
+                r#type: "non-empty-list<non-empty-list<mixed>>".to_owned(),
             },
-            "a chunk length read from a class constant proves the assigned chunks like a literal"
+            "a chunk length read from a class constant types the assigned chunks non-empty like a literal"
         );
     }
 

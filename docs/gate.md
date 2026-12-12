@@ -165,6 +165,28 @@ be indexed, for example because `vendor/composer` is missing, the gate fails
 with exit code 2 instead of guessing, and the error names the outcome that
 needed typing and why the analyzer could not be run.
 
+What the analyzer knows about Laravel and the PHP standard library beyond
+their own declarations comes from stubs opcov ships in
+`crates/opcov-php/stubs`, one file per class, and adding a fact means adding a
+stub line and a fixture, not a gate rule:
+
+| Fact | Type |
+|---|---|
+| `Collection::isEmpty()` returned false, or `isNotEmpty()` true | the collection is a `NonEmptyCollection` (a `LazyCollection` a `NonEmptyLazyCollection`) until `forget`, `pop`, `pull`, `shift` or `splice` is called on it |
+| the collection `chunk`, `chunkById`, `chunkByIdDesc` and `orderedChunkById` of a query builder pass their callback | a `NonEmptyCollection`, also for a parameter declared `Collection` or Eloquent's `Collection` |
+| `LazyCollection::chunk()` | yields `NonEmptyLazyCollection` chunks |
+| on a non-empty collection | `isEmpty()` is `false`, `isNotEmpty()` `true`, `count()` positive, `first()` and `last()` without arguments its value type, `all()` a non-empty array, `keys()` and `chunk()` with a positive size non-empty collections |
+| `array_chunk()` of a non-empty array with a positive length | a non-empty list (`array_keys()`, `array_values()` and `array_map()` keep non-emptiness in the analyzer's own stubs) |
+| `Builder::pluck('column')` of an Eloquent model | the column's cast or accessor type, or `int` for an integer column the migrations declare `NOT NULL` (`int\|null` when nullable); a column of another table is not typed |
+
+Any other method called on a non-empty collection, such as `filter()`, returns
+a collection that may be empty. When a class in the project overrides
+`isEmpty()` or `isNotEmpty()` of a collection class, no guard on that class is
+trusted, since the override may answer differently. A stub that does not fit
+the installed Laravel version, for example because a method's parameters
+changed, is left out and listed with the reason among the uses opcov could not
+type.
+
 An arm that lists several conditions, on one line or across several, is one
 arm: it counts as taken when any of its condition lines ran, and an untaken
 one is listed once, on its first line, instead of once per line. The report

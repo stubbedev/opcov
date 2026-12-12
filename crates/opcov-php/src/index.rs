@@ -44,6 +44,7 @@ use crate::project::{
 use crate::references::{Reach, referenced_classes};
 use crate::routes::{RouteTable, RoutesError};
 use crate::sites::{Dynamism, dynamism};
+use crate::stubs;
 use crate::trait_scope::TraitScope;
 use crate::views::{self, Catalog, ViewHooks};
 
@@ -127,7 +128,7 @@ pub struct Index {
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) views: Catalog,
     pub(crate) implied: Memo<HashMap<String, FileFacts>>,
-    pub(crate) schema: OnceLock<crate::schema::Schema>,
+    pub(crate) schema: Arc<crate::schema::Schema>,
     pub(crate) registrations: Registrations,
     pub(crate) packages: laravel::Packages,
     pub(crate) routes: RouteTable,
@@ -1107,6 +1108,7 @@ pub(crate) struct Derived {
     pub(crate) facades: usize,
     pub(crate) fresh: Unshared,
     pub(crate) supplied: Supplied,
+    pub(crate) schema: Arc<crate::schema::Schema>,
 }
 
 pub(crate) fn derive(
@@ -1125,6 +1127,7 @@ pub(crate) fn derive(
         mut metadata,
         mut symbol_references,
     } = codebase.clone();
+    let unpatched = stubs::apply(&mut metadata);
     let files: Vec<&File> = sources.iter().map(|source| return &source.file).collect();
     let mut inferred = inferred::infer_types(&mut metadata, &files);
     populate_codebase(
@@ -1133,6 +1136,7 @@ pub(crate) fn derive(
         mago_word::WordSet::default(),
         HashSet::default(),
     );
+    stubs::distrust_overridden(&mut metadata);
     let hooks = merged_hooks(sources);
     let facts = laravel::apply(
         &mut metadata,
@@ -1147,6 +1151,8 @@ pub(crate) fn derive(
             .collect::<Vec<_>>(),
     )?;
     let mut registry = facts.registry;
+    let schema = Arc::new(crate::schema::built(project.root(), &metadata, sources));
+    registry.register_method_provider(laravel::Plucked::new(Arc::clone(&schema)));
     let forwards = facts.forwards;
     let trait_users = trait_users(&metadata);
     registry.register_expression_hook(TraitScope::new(trait_users.clone()));
@@ -1193,13 +1199,14 @@ pub(crate) fn derive(
         listeners,
         trait_users,
         inferred,
-        untyped: facts.untyped,
+        untyped: facts.untyped.into_iter().chain(unpatched).collect(),
         registrations,
         packages,
         models: facts.models,
         facades: facts.facades,
         fresh: facts.fresh,
         supplied,
+        schema,
     });
 }
 
@@ -1280,6 +1287,7 @@ impl Index {
             ..
         } = Prelude::decode(PRELUDE)
             .map_err(|error| return IndexError::Prelude(error.to_string()))?;
+        stubs::declare(&mut metadata, &settings);
         let sources = sourced(parts, &mut metadata);
         let codebase = Codebase {
             metadata,
@@ -1326,7 +1334,7 @@ impl Index {
             untyped: derived.untyped,
             views,
             implied: Memo::new(),
-            schema: OnceLock::new(),
+            schema: derived.schema,
             registrations: derived.registrations,
             packages: derived.packages,
             registered,
@@ -1361,7 +1369,9 @@ impl Index {
             facades,
             fresh,
             supplied,
+            schema,
         } = derived;
+        self.schema = schema;
         self.fresh = fresh;
         self.supplied = supplied;
         self.held = OnceLock::new();
@@ -1451,9 +1461,7 @@ impl Index {
     }
 
     pub(crate) fn schema(&self) -> &crate::schema::Schema {
-        return self
-            .schema
-            .get_or_init(|| return crate::schema::built(self));
+        return &self.schema;
     }
 
     pub fn root(&self) -> &Path {

@@ -8,8 +8,10 @@ use mago_analyzer::plugin::provider::{Provider, ProviderMeta};
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::function_like::{FunctionLikeKind, FunctionLikeMetadata};
 use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
+use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::object::TObject;
+use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::comparator::ComparisonResult;
 use mago_codex::ttype::comparator::union_comparator::is_contained_by;
 use mago_codex::ttype::union::TUnion;
@@ -17,10 +19,13 @@ use mago_span::Span;
 use mago_syntax::cst::Expression;
 use mago_word::Word;
 
+use crate::stubs::promises;
+use crate::types::union_of;
+
 static META: ProviderMeta = ProviderMeta::new(
     "opcov-closure-parameters",
-    "Type arguments of closure parameters hinted with a bare generic class",
-    "A closure parameter hinted with a generic class and no type arguments takes the narrower type the callable it is passed as promises, such as the Collection<int, TValue> a builder's chunk passes its callback",
+    "Type arguments and promises of closure parameters hinted with a class",
+    "A closure parameter hinted with a generic class and no type arguments takes the narrower type the callable it is passed as promises, such as the Collection<int, TValue> a builder's chunk passes its callback; a parameter hinted with any class also takes the opcov stub interfaces that type carries, such as NonEmptyCollection",
 );
 
 type Promised = Vec<(Word, TUnion)>;
@@ -62,14 +67,72 @@ pub(crate) fn lacks_type_arguments(codebase: &CodebaseMetadata, declared: &TUnio
     });
 }
 
-fn refinable(codebase: &CodebaseMetadata, function: &FunctionLikeMetadata) -> bool {
+fn declares_object(parameter: &FunctionLikeParameterMetadata) -> bool {
+    return parameter.get_type_metadata().is_some_and(|declared| {
+        return declared
+            .type_union
+            .types
+            .iter()
+            .any(|atomic| return matches!(atomic, TAtomic::Object(TObject::Named(_))));
+    });
+}
+
+fn refinable(function: &FunctionLikeMetadata) -> bool {
     return matches!(
         function.kind,
         FunctionLikeKind::Closure | FunctionLikeKind::ArrowFunction
-    ) && function
-        .parameters
+    ) && function.parameters.iter().any(declares_object);
+}
+
+fn with_promises(
+    codebase: &CodebaseMetadata,
+    declared: &TUnion,
+    narrower: &TUnion,
+) -> Option<TUnion> {
+    let promised: Vec<&TNamedObject> = narrower
+        .types
         .iter()
-        .any(|parameter| return bare_generic(codebase, parameter));
+        .filter_map(|atomic| {
+            return match atomic {
+                TAtomic::Object(TObject::Named(named)) => Some(named),
+                _ => None,
+            };
+        })
+        .flat_map(|named| return promises(codebase, named))
+        .collect();
+    if promised.is_empty() {
+        return None;
+    }
+    let mut changed = false;
+    let types: Vec<TAtomic> = declared
+        .types
+        .iter()
+        .map(|atomic| {
+            let TAtomic::Object(TObject::Named(named)) = atomic else {
+                return atomic.clone();
+            };
+            if !codebase.is_inheritable(named.name.as_bytes()) {
+                return atomic.clone();
+            }
+            let mut joined = atomic.clone();
+            for promise in &promised {
+                let already = named.get_intersection_types().is_some_and(|present| {
+                    return present.iter().any(|present| {
+                        return matches!(present, TAtomic::Object(TObject::Named(present)) if present.name == promise.name);
+                    });
+                });
+                if !already {
+                    joined.add_intersection_type(TAtomic::Object(TObject::Named((*promise).clone())));
+                    changed = true;
+                }
+            }
+            return joined;
+        })
+        .collect();
+    if !changed {
+        return None;
+    }
+    return union_of(types);
 }
 
 fn promised<S: BuildHasher>(
@@ -82,15 +145,21 @@ fn promised<S: BuildHasher>(
         .iter()
         .enumerate()
         .filter(|(_, parameter)| {
-            return !parameter.flags.is_by_reference() && bare_generic(codebase, parameter);
+            return !parameter.flags.is_by_reference() && declares_object(parameter);
         })
         .filter_map(|(position, parameter)| {
             let narrower = inferred.get(&position)?;
             let declared = &parameter.get_type_metadata()?.type_union;
-            let contained = !narrower.is_mixed()
-                && !narrower.is_nullable()
-                && fits(codebase, narrower, declared);
-            return contained.then(|| return (parameter.get_name().0, narrower.clone()));
+            if narrower.is_mixed() || narrower.is_nullable() {
+                return None;
+            }
+            let refined = if bare_generic(codebase, parameter) && fits(codebase, narrower, declared)
+            {
+                narrower.clone()
+            } else {
+                with_promises(codebase, declared, narrower)?
+            };
+            return Some((parameter.get_name().0, refined));
         })
         .collect();
 }
@@ -119,7 +188,7 @@ impl ExpressionHook for ClosureParameters {
     ) -> HookResult<ExpressionHookResult> {
         let codebase = context.codebase();
         if let Some(function) = context.get_closure_metadata(expression) {
-            if !refinable(codebase, function) {
+            if !refinable(function) {
                 return Ok(ExpressionHookResult::Continue);
             }
             let Some(inferred) = context.artifacts().inferred_parameter_types.as_ref() else {
@@ -134,7 +203,7 @@ impl ExpressionHook for ClosureParameters {
         let Some(function) = context.scope().get_function_like() else {
             return Ok(ExpressionHookResult::Continue);
         };
-        if !refinable(codebase, function) {
+        if !refinable(function) {
             return Ok(ExpressionHookResult::Continue);
         }
         let Some(promised) = take(function.span) else {
@@ -158,7 +227,7 @@ impl ExpressionHook for ClosureParameters {
         context: &mut HookContext<'_, '_>,
     ) -> HookResult<()> {
         if let Some(function) = context.get_closure_metadata(expression)
-            && refinable(context.codebase(), function)
+            && refinable(function)
         {
             take(function.span);
         }

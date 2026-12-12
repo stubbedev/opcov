@@ -26,9 +26,29 @@ as the release notes, and refuses to release a version that has no section here.
   `unreachable_lines` (#184, #173).
 - When the Composer project cannot be indexed, the gate's exit-2 error names
   the outcome that needed the analyzer's types (#184).
+- What opcov knows about Laravel collections, chunk callbacks, `array_chunk`
+  and plucked columns ships as analyzer stubs and providers instead of gate
+  rules, so it holds at every outcome site, not only for loops: an `isEmpty()`
+  guard or a chunk callback types the collection non-empty, `first()` and
+  `last()` of it are never null, and `pluck()` of an integer `NOT NULL` column
+  is an `int` (#185).
+- A loop over `array_chunk()` of an array a guard proved non-empty is proven by
+  its type instead of by the guard.
 
 ### Fixed
 
+- A null check on `first()` or `last()` of the collection a `chunk` or
+  `chunkById` callback is passed is no longer held to its true side, also when
+  the parameter is declared as Eloquent's collection (#170).
+- `is_numeric()` of a value plucked from an integer `NOT NULL` column is no
+  longer held to its false side (#171).
+- A check that a collection an `isEmpty()` guard returned on is empty, or a
+  null check on its `first()` or `last()`, is no longer held to its true side
+  after unrelated statements (#179), nor for a `chunk()` of it (#169).
+- A loop over the keys of a `LazyCollection::chunk()` element is no longer held
+  to zero runs (#181).
+- The migrations' schema is rebuilt when a live index re-derives, instead of
+  keeping the schema of the first build.
 - A `match` over a nullable `bool` or nullable enum with an arm for `null` and
   every other value no longer demands `MatchNoArm` (#167).
 - A `match` over an Eloquent attribute cast to an enum demands `MatchNoArm`
