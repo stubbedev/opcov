@@ -19,8 +19,10 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-pub(crate) fn project_copy(name: &str) -> PathBuf {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
+pub(crate) fn fixture_copy(fixture: &str, name: &str) -> PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(fixture);
     let root =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     if root.exists() {

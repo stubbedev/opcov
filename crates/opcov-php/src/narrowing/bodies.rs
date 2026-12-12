@@ -5,7 +5,7 @@ use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArrayElement, ArrowFunction, Assignment, Class,
     ClassLikeMember, ClassLikeMemberSelector, Closure, Enum, Expression, Foreach, ForeachTarget,
-    FunctionCall, Identifier, Literal, LiteralString, Method, MethodBody, MethodCall,
+    FunctionCall, Identifier, Interface, Literal, LiteralString, Method, MethodBody, MethodCall,
     NullSafeMethodCall, NullSafePropertyAccess, PartialApplication, Program, PropertyAccess,
     Return, Statement, StaticMethodCall, Trait, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator,
     Unset, Variable,
@@ -17,6 +17,16 @@ use crate::syntax::{Slot, THIS, argument_value, is_this};
 
 pub(super) const CONSTRUCTOR: &str = "__construct";
 const CLONE: &[u8] = b"clone";
+const REFLECTIVE_WRITES: [&str; 8] = [
+    "newinstancewithoutconstructor",
+    "newlazyghost",
+    "newlazyproxy",
+    "resetaslazyghost",
+    "resetaslazyproxy",
+    "setrawvalue",
+    "setrawvaluewithoutlazyinitialization",
+    "setvalue",
+];
 const CLONED_OBJECT: &str = "object";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -119,6 +129,7 @@ pub(crate) struct Bodies {
     methods: BTreeMap<(String, String), Body>,
     holdings: BTreeMap<String, Holding>,
     rewritten: Rewritten,
+    declared: BTreeSet<String>,
     #[serde(skip)]
     setters: BTreeSet<String>,
 }
@@ -127,7 +138,8 @@ impl PartialEq for Bodies {
     fn eq(&self, other: &Self) -> bool {
         return self.methods == other.methods
             && self.holdings == other.holdings
-            && self.rewritten == other.rewritten;
+            && self.rewritten == other.rewritten
+            && self.declared == other.declared;
     }
 }
 
@@ -149,10 +161,15 @@ impl Bodies {
             self.holdings.entry(class).or_default().extend(holding);
         }
         self.rewritten.extend(other.rewritten);
+        self.declared.extend(other.declared);
     }
 
     pub(crate) fn holding(&self, class: &str) -> Option<&Holding> {
         return self.holdings.get(&class.to_ascii_lowercase());
+    }
+
+    pub(crate) fn declares(&self, class: &str) -> bool {
+        return self.declared.contains(&class.to_ascii_lowercase());
     }
 
     pub(crate) const fn rewritten(&self) -> &Rewritten {
@@ -633,15 +650,74 @@ struct Collector<'n, 'arena> {
 
 impl Collector<'_, '_> {
     fn enter(&self, name: &mago_syntax::cst::LocalIdentifier<'_>, collecting: &mut Collecting) {
-        collecting.classes.push(Some(
-            text(self.names.resolve(name).unwrap_or(name.value)).to_ascii_lowercase(),
-        ));
+        let class = text(self.names.resolve(name).unwrap_or(name.value)).to_ascii_lowercase();
+        collecting.bodies.declared.insert(class.clone());
+        collecting.classes.push(Some(class));
     }
+}
+
+fn reflective(method: &ClassLikeMemberSelector<'_>) -> bool {
+    return literal_member(method)
+        .is_some_and(|name| return REFLECTIVE_WRITES.contains(&name.as_str()));
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     fn walk_in_class(&self, class: &'ast Class<'arena>, collecting: &mut Collecting) {
         self.enter(&class.name, collecting);
+    }
+
+    fn walk_in_interface(&self, interface: &'ast Interface<'arena>, collecting: &mut Collecting) {
+        collecting.bodies.declared.insert(
+            text(
+                self.names
+                    .resolve(&interface.name)
+                    .unwrap_or(interface.name.value),
+            )
+            .to_ascii_lowercase(),
+        );
+    }
+
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, collecting: &mut Collecting) {
+        collecting
+            .bodies
+            .rewritten
+            .holding(writes(|held| HeldWalker.walk_block(&closure.body, held)));
+    }
+
+    fn walk_in_arrow_function(
+        &self,
+        arrow: &'ast ArrowFunction<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        collecting.bodies.rewritten.holding(writes(|held| {
+            HeldWalker.walk_expression(arrow.expression, held);
+        }));
+    }
+
+    fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
+        if reflective(&call.method) {
+            collecting.bodies.rewritten = Rewritten::Any;
+        }
+    }
+
+    fn walk_in_null_safe_method_call(
+        &self,
+        call: &'ast NullSafeMethodCall<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        if reflective(&call.method) {
+            collecting.bodies.rewritten = Rewritten::Any;
+        }
+    }
+
+    fn walk_in_static_method_call(
+        &self,
+        call: &'ast StaticMethodCall<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        if reflective(&call.method) {
+            collecting.bodies.rewritten = Rewritten::Any;
+        }
     }
 
     fn walk_out_class(&self, _: &'ast Class<'arena>, collecting: &mut Collecting) {
@@ -745,9 +821,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         partial: &'ast PartialApplication<'arena>,
         collecting: &mut Collecting,
     ) {
-        if let PartialApplication::Function(partial) = partial
-            && names_clone(partial.function)
-        {
+        let rewrites = match partial {
+            PartialApplication::Function(partial) => names_clone(partial.function),
+            PartialApplication::Method(partial) => reflective(&partial.method),
+            PartialApplication::StaticMethod(partial) => reflective(&partial.method),
+        };
+        if rewrites {
             collecting.bodies.rewritten = Rewritten::Any;
         }
     }
@@ -758,10 +837,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         if string.value.is_some_and(|value| {
-            return value
-                .strip_prefix(b"\\")
-                .unwrap_or(value)
-                .eq_ignore_ascii_case(CLONE);
+            let named = value.strip_prefix(b"\\").unwrap_or(value);
+            return named.eq_ignore_ascii_case(CLONE)
+                || REFLECTIVE_WRITES
+                    .iter()
+                    .any(|write| return named.eq_ignore_ascii_case(write.as_bytes()));
         }) {
             collecting.bodies.rewritten = Rewritten::Any;
         }
@@ -819,6 +899,16 @@ fn held(block: &mago_syntax::cst::Block<'_>, constructor: bool, delegates: bool)
     for statement in &block.statements {
         HeldWalker.walk_statement(statement, &mut held);
     }
+    return held.holding;
+}
+
+fn writes(walk: impl FnOnce(&mut Held)) -> Holding {
+    let mut held = Held {
+        constructor: false,
+        holding: Holding::default(),
+        receivers: BTreeSet::new(),
+    };
+    walk(&mut held);
     return held.holding;
 }
 

@@ -148,12 +148,16 @@ mod interface_dispatch {
                 consumer("Clones\\AliasedWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\ClonedWithWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\DeepCopiedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\InheritedWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\PublicSetWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\ReinitialisedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\TraitedWrite::handle", 1, Resolution::Typed),
             ],
             "since PHP 8.3 __clone() may reinitialise a readonly property, also through an alias of $this or a dynamic name, and since \
              PHP 8.5 clone() with properties may set it, from anywhere when it is public(set), so the clone's property may \
-             hold the subclass; a clone that writes only another property leaves RelabelledWrite's disk exactly a Disk"
+             hold the subclass; opcov reads no vendor code, so a vendor parent class may reinitialise a protected one and \
+             a vendor trait any; a clone that writes only another property leaves RelabelledWrite's disk exactly a \
+             Disk, and a vendor parent cannot reach PrivatelyInheritedWrite's private one"
         );
         assert_eq!(
             consumers("App\\Clones\\Disk::write"),
@@ -161,9 +165,16 @@ mod interface_dispatch {
                 consumer("Clones\\AliasedWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\ClonedWithWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\DeepCopiedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\InheritedWrite::handle", 1, Resolution::Typed),
+                consumer(
+                    "Clones\\PrivatelyInheritedWrite::handle",
+                    1,
+                    Resolution::Typed
+                ),
                 consumer("Clones\\PublicSetWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\ReinitialisedWrite::handle", 1, Resolution::Typed),
                 consumer("Clones\\RelabelledWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\TraitedWrite::handle", 1, Resolution::Typed),
             ],
             "the declared class's own method stays a call target of every holder"
         );

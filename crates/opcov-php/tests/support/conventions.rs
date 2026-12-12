@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::fixture::project_copy;
+use crate::fixture::fixture_copy;
 
 pub(crate) fn overlay(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
@@ -22,7 +22,7 @@ pub(crate) fn overlay(from: &Path, to: &Path) {
 }
 
 pub(crate) fn conventions_copy(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = project_copy(name);
+    let root = fixture_copy("project", name);
     overlay(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/conventions"),
         &root,

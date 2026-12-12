@@ -207,6 +207,12 @@ pub(crate) fn reassigned<'b>(
         return true;
     }
     let holders = lineage(codebase, class);
+    if holders.iter().any(|holder| {
+        return !bodies.clone().any(|bodies| return bodies.declares(holder))
+            && !outside_private_reach(codebase, holder, class, property);
+    }) {
+        return true;
+    }
     return bodies.any(|bodies| {
         return holders.iter().any(|holder| {
             return bodies.holding(holder).is_some_and(|holding| {
@@ -214,6 +220,23 @@ pub(crate) fn reassigned<'b>(
             });
         });
     });
+}
+
+fn outside_private_reach(
+    codebase: &CodebaseMetadata,
+    holder: &str,
+    class: &str,
+    property: &str,
+) -> bool {
+    let private = codebase
+        .get_property(class.as_bytes(), format!("${property}").as_bytes())
+        .is_some_and(|declared| {
+            return declared.read_visibility.is_private() || declared.write_visibility.is_private();
+        });
+    return private
+        && codebase
+            .get_class_like(holder.as_bytes())
+            .is_some_and(|metadata| return metadata.kind.is_class());
 }
 
 fn assigned_from(
