@@ -339,6 +339,7 @@ unsafe extern "C" fn reset(execute_data: *mut zend_execute_data, _return_value: 
             if engine.collecting {
                 return true;
             }
+            engine.attribute_strays(Bucket::BetweenTests);
             engine.rearm_all();
             return false;
         });

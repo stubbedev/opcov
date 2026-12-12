@@ -177,10 +177,10 @@ provider fills before the first test runs its builder once, and no test can
 run it again without resetting private state. What runs outside every
 collection and every other bucket (code between two classes, a destructor run
 by the garbage collector between tests or after the last one) is recorded in
-the `between_tests` bucket by the next `start()` or by `write_report()`, and
-listed as `between tests`. A class whose `setUpBeforeClass()` skips the class
-(`markTestSkipped()`) gets no class-setup bucket, as its tests get no
-attribution.
+the `between_tests` bucket by the next `reset()` or `start()` or by
+`write_report()`, and listed as `between tests`. A class whose
+`setUpBeforeClass()` skips the class (`markTestSkipped()`) gets no class-setup
+bucket, as its tests get no attribution.
 
 Process-isolated tests (`#[RunInSeparateProcess]`, `processIsolation="true"`)
 and PHPT tests run in a child process that does not bootstrap PHPUnit
@@ -371,6 +371,9 @@ How the data goes in:
 - the report's executable lines are appended once as not executed; then, for
   each test, the lines it hit are appended under its id with status unknown,
   through `CodeCoverage::append()`, the path a driver's data takes in PHPUnit.
+  A [bucket](#what-a-test-is-attributed) is no test: php-code-coverage would
+  count it as one, so buckets get no test id and no per-test data, and a line
+  or branch only buckets ran shows as not covered, as in `opcov convert`.
   php-code-coverage therefore applies its own processing as it would to PCOV's
   data: only lines its static analysis considers executable are kept, and
   `@codeCoverageIgnore` annotations are honoured;
