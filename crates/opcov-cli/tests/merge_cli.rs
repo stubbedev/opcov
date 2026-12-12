@@ -8,7 +8,7 @@ mod merge_command {
 
     fn report(test: &str, line_hits: &str, version: &str) -> String {
         return [
-            r#"{"schema":"opcov-report/1","#,
+            r#"{"schema":"opcov-report/2","#,
             r#""generator":{"opcov":""#,
             version,
             r#"","php":"8.5.12","zts":true,"vm":"HYBRID"},"#,

@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use opcov_core::cfg::{FilePath, Line, OpIndex};
 use opcov_core::report::{
     FileCoverage, Function, Generator, Header, HitSet, IdSorted, Outcome, OutcomeId, OutcomeKind,
-    PathBase, ReportWriter, Root, Settings, Sha256, SourcePath, Span, TestIndex, TestTable, VmKind,
+    PathBase, ReportWriter, Root, Settings, Sha256, SourcePath, Span, Subject, TestIndex,
+    TestTable, VmKind,
 };
 use opcov_syntax::{FunctionSource, SourceFile};
 
@@ -192,8 +193,8 @@ fn generate(root: &Path, output: &Path, shape: &Shape) -> Result<(), Failure> {
     let root = fs::canonicalize(root)?;
     let root_text = root.to_str().ok_or("non-UTF-8 root")?.to_owned();
     let paths = sources(&root)?;
-    let names: Vec<String> = (0..shape.tests)
-        .map(|test| return format!("Tests\\Scale\\T{test:06}::test"))
+    let names: Vec<Subject> = (0..shape.tests)
+        .map(|test| return Subject::Test(format!("Tests\\Scale\\T{test:06}::test")))
         .collect();
     let header = Header {
         generator: Generator {

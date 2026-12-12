@@ -2,7 +2,9 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
-use super::model::{LoopId, OutcomeId, PathMode, Root, SourcePath, Span, TestIndex, schema_id};
+use super::model::{
+    BucketKind, LoopId, OutcomeId, PathMode, Root, SourcePath, Span, TestIndex, schema_id,
+};
 use super::scan::Found;
 use crate::cfg::{FunctionKey, KeyError, Line};
 use crate::encoding::NotCanonical;
@@ -100,6 +102,14 @@ pub enum ModelError {
     },
     UnstructuredLoop,
     EmptyTestName,
+    EmptyBucketClass,
+    UnknownBucket {
+        kind: String,
+    },
+    BucketClass {
+        bucket: &'static str,
+        expected: bool,
+    },
     FunctionKey(KeyError),
     TooManyTests {
         count: usize,
@@ -179,6 +189,20 @@ impl fmt::Display for ModelError {
                 "an unstructured loop has no zero or second iteration to report; loops are Foreach, PreTest or PostTest",
             ),
             Self::EmptyTestName => formatter.write_str("test names must not be empty"),
+            Self::EmptyBucketClass => formatter.write_str("bucket classes must not be empty"),
+            Self::UnknownBucket { kind } => write!(
+                formatter,
+                "unknown bucket {kind:?}; buckets are {}",
+                BucketKind::ALL.map(BucketKind::name).join(", ")
+            ),
+            Self::BucketClass {
+                bucket,
+                expected: true,
+            } => write!(formatter, "the bucket {bucket} requires a class"),
+            Self::BucketClass {
+                bucket,
+                expected: false,
+            } => write!(formatter, "the bucket {bucket} takes no class"),
             Self::FunctionKey(error) => write!(formatter, "invalid function key: {error}"),
             Self::TooManyTests { count } => write!(
                 formatter,

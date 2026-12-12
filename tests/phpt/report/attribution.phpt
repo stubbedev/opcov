@@ -34,7 +34,7 @@ bool(true)
 bool(true)
 bool(true)
 {
-    "schema": "opcov-report/1",
+    "schema": "opcov-report/2",
     "generator": {
         "opcov": "string",
         "php": "string",

@@ -10,7 +10,7 @@ final class Handshake
 {
     public const string PACKAGE_VERSION = '0.6.13';
 
-    public const string REPORT_SCHEMA = 'opcov-report/1';
+    public const string REPORT_SCHEMA = 'opcov-report/2';
 
     public static function verifyLoadedExtension(): Version
     {

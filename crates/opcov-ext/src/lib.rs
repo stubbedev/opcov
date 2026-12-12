@@ -61,12 +61,13 @@ const VERSION_FUNCTION: zend_function_entry =
     function_entry(c"opcov\\version", version, &VERSION_ARGINFO);
 
 #[cfg(not(feature = "engine-selftest"))]
-static FUNCTIONS: FunctionTable<9> = FunctionTable::new([
+static FUNCTIONS: FunctionTable<10> = FunctionTable::new([
     VERSION_FUNCTION,
     api::ENSURE_CAN_COLLECT,
     api::START,
     api::STOP,
     api::RESET,
+    api::ATTRIBUTE_OUTSIDE,
     api::EXECUTABLE,
     api::GET_STATUS,
     api::GET_DEBUG_INFO,
@@ -74,12 +75,13 @@ static FUNCTIONS: FunctionTable<9> = FunctionTable::new([
 ]);
 
 #[cfg(feature = "engine-selftest")]
-static FUNCTIONS: FunctionTable<15> = FunctionTable::new([
+static FUNCTIONS: FunctionTable<16> = FunctionTable::new([
     VERSION_FUNCTION,
     api::ENSURE_CAN_COLLECT,
     api::START,
     api::STOP,
     api::RESET,
+    api::ATTRIBUTE_OUTSIDE,
     api::EXECUTABLE,
     api::GET_STATUS,
     api::GET_DEBUG_INFO,

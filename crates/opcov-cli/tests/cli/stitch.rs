@@ -12,7 +12,7 @@ const TESTS: [&str; 3] = ["T\\A::one", "T\\B::two", "T\\C::three"];
 
 fn document(root: &Path, tests: &[&str], files: &Value) -> String {
     return json!({
-        "schema": "opcov-report/1",
+        "schema": "opcov-report/2",
         "generator": {"opcov": "1.0.0", "php": "8.5.12", "zts": false, "vm": "HYBRID"},
         "settings": {"collect_paths": ["app"], "exclude_paths": [], "exclude_pattern": null},
         "paths": {"mode": "relative", "root": root.to_str().unwrap()},

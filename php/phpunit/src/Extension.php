@@ -25,6 +25,7 @@ final class Extension implements PHPUnitExtension
         }
 
         $run = new Run($settings, new Lifecycle());
+        Bucket::bootstrap()->attributeWhatRan();
 
         $facade->registerSubscribers(
             new Subscriber\TestPreparationStartedSubscriber($run),
@@ -37,6 +38,9 @@ final class Extension implements PHPUnitExtension
             new Subscriber\TestFailedSubscriber($run),
             new Subscriber\TestErroredSubscriber($run),
             new Subscriber\TestFinishedSubscriber($run),
+            new Subscriber\DataProviderMethodFinishedSubscriber(),
+            new Subscriber\BeforeFirstTestMethodFinishedSubscriber(),
+            new Subscriber\AfterLastTestMethodFinishedSubscriber(),
             new Subscriber\ApplicationFinishedSubscriber($run),
         );
     }

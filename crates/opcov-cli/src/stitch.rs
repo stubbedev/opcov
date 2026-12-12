@@ -45,15 +45,11 @@ fn bounded(result: &ImpactResult<'_>) -> Result<(), Failure> {
 }
 
 fn rerun_all(result: &ImpactResult<'_>, partial: &Path, header: &Header) -> Result<(), Failure> {
-    let ran = header.tests.names();
+    let ran: Vec<&str> = header.tests.tests().collect();
     let missing: Vec<String> = result
         .tests()
         .iter()
-        .filter(|test| {
-            return ran
-                .binary_search_by(|name| return name.as_str().cmp(test))
-                .is_err();
-        })
+        .filter(|test| return ran.binary_search(test).is_err())
         .map(|test| return (*test).to_owned())
         .collect();
     if missing.is_empty() {
@@ -133,7 +129,7 @@ pub(crate) fn run(inputs: &Inputs<'_>, patch: &Patch) -> Result<Verdict, Failure
         return stitch_streams(
             open(inputs.baseline)?,
             open(inputs.partial)?,
-            |test| return result.selects(test),
+            |subject| return result.selects(subject),
             |path| return changed(&touched, path),
             out,
         )

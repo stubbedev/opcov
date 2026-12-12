@@ -8,7 +8,6 @@ use std::{
     hash::BuildHasher,
     ops::Range,
     panic::{self, AssertUnwindSafe},
-    rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -17,7 +16,7 @@ use foldhash::fast::FixedState;
 use opcov_core::{
     cfg::{Analysis, FilePath, FunctionKey, Line, Plan},
     filter::{Selection, SkipReason, eval_source},
-    report::{Settings, Sha256},
+    report::{Bucket, Settings, Sha256, Subject},
 };
 use opcov_sys::{ZTS, zend_op, zend_op_array, zend_string};
 
@@ -306,6 +305,19 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
+    pub(crate) fn covered(&self, hit: Hit) -> Option<Covered> {
+        return match hit {
+            Hit::Line(probe) => usize::try_from(probe)
+                .ok()
+                .and_then(|probe| return self.probes.get(probe))
+                .and_then(|probe| return probe.line)
+                .map(|line| return Covered::Line(self.file, line)),
+            Hit::Outcome(number) => Some(Covered::Outcome(self.function, number)),
+            Hit::Zero(number) => Some(Covered::Zero(self.function, number)),
+            Hit::Second(number) => Some(Covered::Second(self.function, number)),
+        };
+    }
+
     pub(crate) fn probe_at(&mut self, op: usize) -> Option<usize> {
         let op = u32::try_from(op).ok()?;
         let next = usize::try_from(self.cursor).ok()?.saturating_add(1);
@@ -762,42 +774,41 @@ impl Covered {
 }
 
 #[derive(Debug)]
-struct AttributedTest {
-    name: Rc<str>,
+struct AttributedSubject {
+    subject: Subject,
     covered: Range<usize>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Attribution {
-    tests: Vec<AttributedTest>,
-    by_name: Map<Rc<str>, usize>,
+    subjects: Vec<AttributedSubject>,
+    by_subject: Map<Subject, usize>,
     covered: Vec<Covered>,
 }
 
 impl Attribution {
-    pub(crate) fn attribute(&mut self, name: &str, covered: &[Covered]) {
-        let position = if let Some(&position) = self.by_name.get(name) {
+    pub(crate) fn attribute(&mut self, subject: Subject, covered: &[Covered]) {
+        let position = if let Some(&position) = self.by_subject.get(&subject) {
             position
         } else {
-            let name: Rc<str> = Rc::from(name);
-            self.tests.push(AttributedTest {
-                name: Rc::clone(&name),
+            let position = self.subjects.len();
+            self.subjects.push(AttributedSubject {
+                subject: subject.clone(),
                 covered: 0..0,
             });
-            let position = self.tests.len().saturating_sub(1);
-            self.by_name.insert(name, position);
+            self.by_subject.insert(subject, position);
             position
         };
-        let Some(test) = self.tests.get_mut(position) else {
+        let Some(attributed) = self.subjects.get_mut(position) else {
             return;
         };
         let start = self.covered.len();
-        if test.covered.is_empty() {
+        if attributed.covered.is_empty() {
             self.covered.extend_from_slice(covered);
         } else {
             let mut merged = self
                 .covered
-                .get(test.covered.clone())
+                .get(attributed.covered.clone())
                 .unwrap_or_default()
                 .to_vec();
             merged.extend_from_slice(covered);
@@ -805,14 +816,16 @@ impl Attribution {
             merged.dedup();
             self.covered.append(&mut merged);
         }
-        test.covered = start..self.covered.len();
+        attributed.covered = start..self.covered.len();
     }
 
-    pub(crate) fn tests(&self) -> impl Iterator<Item = (&str, &[Covered])> {
-        return self.tests.iter().map(|test| {
+    pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, &[Covered])> {
+        return self.subjects.iter().map(|attributed| {
             return (
-                &*test.name,
-                self.covered.get(test.covered.clone()).unwrap_or_default(),
+                &attributed.subject,
+                self.covered
+                    .get(attributed.covered.clone())
+                    .unwrap_or_default(),
             );
         });
     }
@@ -919,22 +932,34 @@ impl Engine {
             self.fired.strays.push(fired);
             return;
         }
-        let covered = match fired.hit {
-            Hit::Line(probe) => usize::try_from(probe)
-                .ok()
-                .and_then(|probe| return unit.probes.get(probe))
-                .and_then(|probe| return probe.line)
-                .map(|line| return Covered::Line(unit.file, line)),
-            Hit::Outcome(number) => Some(Covered::Outcome(unit.function, number)),
-            Hit::Zero(number) => Some(Covered::Zero(unit.function, number)),
-            Hit::Second(number) => Some(Covered::Second(unit.function, number)),
-        };
-        if let Some(covered) = covered
+        if let Some(covered) = unit.covered(fired.hit)
             && let Some(list) = self.fired.covered.get_mut(covered.list())
         {
             list.push(covered.order());
         }
         self.fired.hits.push(fired);
+    }
+
+    pub(crate) fn attribute_strays(&mut self, bucket: Bucket) {
+        let Self {
+            units,
+            fired,
+            scratch,
+            attribution,
+            ..
+        } = self;
+        scratch.covered.clear();
+        scratch
+            .covered
+            .extend(fired.strays.iter().filter_map(|fired| {
+                return units.get(fired.unit)?.covered(fired.hit);
+            }));
+        scratch.covered.sort_unstable();
+        scratch.covered.dedup();
+        if !scratch.covered.is_empty() {
+            attribution.attribute(Subject::Bucket(bucket), &scratch.covered);
+        }
+        self.rearm(FiredList::Strays);
     }
 
     pub(crate) fn rearm(&mut self, list: FiredList) {

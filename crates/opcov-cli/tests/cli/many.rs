@@ -42,7 +42,7 @@ fn many(name: &str, broken: Option<usize>) -> (PathBuf, PathBuf) {
     }
     let report = format!(
         concat!(
-            r#"{{"schema":"opcov-report/1","generator":{{"opcov":"1.0.0","php":"8.5.12","zts":false,"vm":"HYBRID"}},"#,
+            r#"{{"schema":"opcov-report/2","generator":{{"opcov":"1.0.0","php":"8.5.12","zts":false,"vm":"HYBRID"}},"#,
             r#""settings":{{"collect_paths":["app"],"exclude_paths":[],"exclude_pattern":null}},"#,
             r#""paths":{{"mode":"relative","root":"{root}"}},"tests":["T::one"],"files":{{{files}}}}}"#,
             "\n"

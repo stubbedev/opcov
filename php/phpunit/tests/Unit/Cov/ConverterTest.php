@@ -140,10 +140,10 @@ final class ConverterTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains(
-            'the report has schema "opcov-report/2"; this converter reads opcov-report/1',
+            'the report has schema "opcov-report/1"; this converter reads opcov-report/2',
         );
 
-        Report::fromJson('{"schema":"opcov-report/2"}');
+        Report::fromJson('{"schema":"opcov-report/1"}');
     }
 
     public function testATestIndexOutsideTheTableIsRefused(): void
@@ -152,7 +152,7 @@ final class ConverterTest extends TestCase
         $this->expectExceptionMessageIsOrContains('files./a.php.lines.3 refers to a test index outside the test table');
 
         Report::fromJson(
-            '{"schema":"opcov-report/1","generator":{"opcov":"0.1.0"},"paths":{"mode":"absolute"},"tests":["T::a"],'
+            '{"schema":"opcov-report/2","generator":{"opcov":"0.1.0"},"paths":{"mode":"absolute"},"tests":["T::a"],'
             . '"files":{"/a.php":{"sha256":"'
             . str_repeat('a', times: 64)
             . '","lines":{"3":[1]}}}}',
@@ -179,7 +179,7 @@ final class ConverterTest extends TestCase
         self::assertIsString($sha256);
 
         return json_encode([
-            'schema' => 'opcov-report/1',
+            'schema' => 'opcov-report/2',
             'generator' => ['opcov' => '0.1.0', 'php' => PHP_VERSION, 'zts' => false, 'vm' => 'HYBRID'],
             'settings' => [
                 'collect_paths' => ['src'],

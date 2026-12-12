@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpCov\PHPUnit\Tests\Integration;
 
 use Closure;
+use OpCov\PHPUnit\Bucket;
 use OpCov\PHPUnit\Json;
 use RuntimeException;
 
@@ -34,7 +35,9 @@ final readonly class Report
     public function tests(): array
     {
         return array_map(
-            static fn(mixed $test): string => Json::string($test, 'test'),
+            static fn(mixed $test): string => is_array($test)
+                ? Bucket::fromJson($test, 'bucket')->label()
+                : Json::string($test, 'test'),
             Json::list($this->document['tests'] ?? null, 'tests'),
         );
     }

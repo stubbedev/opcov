@@ -13,18 +13,18 @@ mod schema {
 
     const SCHEMA: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../schema/opcov-report.v1.json"
+        "/../../schema/opcov-report.v2.json"
     ));
 
     const EXAMPLE: &str = concat!(
-        r#"{"schema":"opcov-report/1","#,
+        r#"{"schema":"opcov-report/2","#,
         r#""generator":{"opcov":"1.0.0","php":"8.5.12","zts":true,"vm":"HYBRID"},"#,
         r#""settings":{"collect_paths":["app"],"exclude_paths":[],"exclude_pattern":null},"#,
         r#""paths":{"mode":"relative","root":"/srv/app"},"#,
-        r#""tests":["Tests\\Unit\\FooTest::test_bar","Tests\\Unit\\FooTest::test_baz"],"#,
+        r#""tests":["Tests\\Unit\\FooTest::test_bar","Tests\\Unit\\FooTest::test_baz",{"bucket":"providers","class":"Tests\\Unit\\FooTest"}],"#,
         r#""files":{"app/Foo.php":{"#,
         r#""sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","#,
-        r#""lines":{"12":[0,1],"14":[]},"#,
+        r#""lines":{"12":[0,1],"14":[2]},"#,
         r#""functions":{"App\\Foo::bar":{"span":[10,1,30,5],"outcomes":["#,
         r#"{"id":"o7","site":21,"kind":"CoalesceFallback","line":14,"span":[14,20,14,31],"hits":[0]},"#,
         r#"{"id":"o8","site":25,"kind":{"MatchArm":2},"line":15,"span":null,"hits":[]}],"#,
@@ -105,7 +105,16 @@ mod schema {
             EXAMPLE,
             "round trip is byte-identical"
         );
-        assert_eq!(report.header().tests.len(), 2, "both tests are read");
+        assert_eq!(
+            report.header().tests.tests().count(),
+            2,
+            "both tests are read"
+        );
+        assert_eq!(
+            report.header().tests.len(),
+            3,
+            "the bucket is read after the tests"
+        );
     }
 
     #[test]
@@ -217,9 +226,46 @@ mod schema {
                 "short escape in the root",
                 mutate(r#""/srv/app""#, r#""/srv/a%A""#),
             ),
+        ];
+        for (name, document) in cases {
+            assert!(!schema_accepts(&document), "the schema rejects: {name}");
+            assert_parser_rejects(name, &document);
+        }
+    }
+
+    #[test]
+    fn malformed_buckets_and_other_versions_are_rejected_by_schema_and_parser() {
+        let cases = [
             (
-                "schema version 2",
-                mutate("opcov-report/1", "opcov-report/2"),
+                "schema version 1",
+                mutate("opcov-report/2", "opcov-report/1"),
+            ),
+            (
+                "schema version 3",
+                mutate("opcov-report/2", "opcov-report/3"),
+            ),
+            (
+                "unknown bucket",
+                mutate(r#""bucket":"providers""#, r#""bucket":"teardown""#),
+            ),
+            (
+                "bucket without class",
+                mutate(r#","class":"Tests\\Unit\\FooTest""#, ""),
+            ),
+            (
+                "bootstrap with a class",
+                mutate(r#""bucket":"providers""#, r#""bucket":"bootstrap""#),
+            ),
+            (
+                "empty bucket class",
+                mutate(r#""class":"Tests\\Unit\\FooTest""#, r#""class":"""#),
+            ),
+            (
+                "bucket with an unknown member",
+                mutate(
+                    r#""class":"Tests\\Unit\\FooTest""#,
+                    r#""class":"Tests\\Unit\\FooTest","test":"x""#,
+                ),
             ),
         ];
         for (name, document) in cases {
@@ -231,10 +277,17 @@ mod schema {
     #[test]
     fn rejected_by_parser_beyond_the_schema() {
         let cases = [
-            ("test index out of range", mutate("[0,1]", "[0,2]")),
+            ("test index out of range", mutate("[0,1]", "[0,3]")),
+            (
+                "a bucket before a test",
+                mutate(
+                    r#""Tests\\Unit\\FooTest::test_baz",{"bucket":"providers","class":"Tests\\Unit\\FooTest"}"#,
+                    r#"{"bucket":"providers","class":"Tests\\Unit\\FooTest"},"Tests\\Unit\\FooTest::test_baz""#,
+                ),
+            ),
             ("hits not ascending", mutate("[0,1]", "[1,0]")),
             ("tests not ascending", mutate("test_baz", "test_aaa")),
-            ("lines not ascending", mutate(r#""14":[]"#, r#""11":[]"#)),
+            ("lines not ascending", mutate(r#""14":[2]"#, r#""11":[2]"#)),
             (
                 "outcomes not ascending",
                 mutate(r#""id":"o8""#, r#""id":"o6""#),
@@ -293,8 +346,8 @@ mod schema {
             (
                 "members out of order",
                 mutate(
-                    r#"{"schema":"opcov-report/1","#,
-                    r#"{"tests":[],"schema":"opcov-report/1","#,
+                    r#"{"schema":"opcov-report/2","#,
+                    r#"{"tests":[],"schema":"opcov-report/2","#,
                 ),
             ),
             (
@@ -358,15 +411,15 @@ mod schema {
 
     #[test]
     fn unknown_major_versions_are_rejected_before_anything_else() {
-        let future = r#"{"schema":"opcov-report/2","entirely":"different"}"#;
+        let future = r#"{"schema":"opcov-report/3","entirely":"different"}"#;
         let error = Report::read(future.as_bytes()).unwrap_err();
         let ReadError::Schema(SchemaError::Unsupported { found }) = &error else {
             panic!("expected an unsupported version, got {error}");
         };
-        assert_eq!(found, "opcov-report/2", "the error names the version found");
+        assert_eq!(found, "opcov-report/3", "the error names the version found");
         let message = error.to_string();
         assert!(
-            message.contains("opcov-report/2"),
+            message.contains("opcov-report/3"),
             "{message} names the version found"
         );
         assert!(

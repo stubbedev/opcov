@@ -174,6 +174,22 @@ bool opcov_parse_optional_string(zend_execute_data *execute_data, const char **s
 	return true;
 }
 
+bool opcov_parse_string_and_optional_string(zend_execute_data *execute_data, const char **first, size_t *first_len, const char **second, size_t *second_len)
+{
+	char *required;
+	char *optional = NULL;
+	size_t optional_length = 0;
+	ZEND_PARSE_PARAMETERS_START(1, 2)
+		Z_PARAM_STRING(required, *first_len)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_STRING_OR_NULL(optional, optional_length)
+	ZEND_PARSE_PARAMETERS_END_EX(return false);
+	*first = required;
+	*second = optional;
+	*second_len = optional_length;
+	return true;
+}
+
 bool opcov_parse_path_and_array(zend_execute_data *execute_data, const char **path, size_t *len, const HashTable **array)
 {
 	char *value;

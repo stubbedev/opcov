@@ -182,6 +182,39 @@ pub(crate) struct LineTests<'r> {
     line: Line,
     #[serde(borrow)]
     tests: Vec<Cow<'r, str>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outside: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct OutcomeOutside {
+    #[serde(flatten)]
+    outcome: OutcomeFinding,
+    outside: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Ran {
+    Zero,
+    Twice,
+}
+
+impl fmt::Display for Ran {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return formatter.write_str(match self {
+            Self::Zero => "ran zero times",
+            Self::Twice => "ran two or more times",
+        });
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct LoopOutside {
+    #[serde(flatten)]
+    looped: LoopFinding,
+    ran: Ran,
+    outside: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -205,7 +238,7 @@ impl MarkerFinding {
         };
     }
 
-    fn stale(line: Line, happened: impl fmt::Display, tests: &[&str]) -> Self {
+    fn stale(line: Line, happened: impl fmt::Display, tests: &[String]) -> Self {
         return Self {
             line,
             problem: format!("the marker is stale: {happened} in {}", tests.join(", ")),
@@ -232,6 +265,10 @@ pub(crate) struct FunctionResult<'r> {
     loops_non_empty: Vec<NonEmptyLoop>,
     loops_never_twice: Vec<LoopFinding>,
     stray_markers: Vec<MarkerFinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outcomes_outside_tests: Vec<OutcomeOutside>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loops_outside_tests: Vec<LoopOutside>,
     #[serde(borrow)]
     lines: Vec<LineTests<'r>>,
 }
@@ -749,8 +786,33 @@ pub(crate) fn test_names<'r>(tests: &'r TestTable, hits: &HitSet) -> Vec<&'r str
     return hits
         .as_slice()
         .iter()
-        .filter_map(|index| return tests.name(*index))
+        .filter_map(|index| return tests.test(*index))
         .collect();
+}
+
+fn bucket_labels(tests: &TestTable, hits: &HitSet) -> Vec<String> {
+    return hits
+        .as_slice()
+        .iter()
+        .filter_map(|index| return tests.subject(*index)?.bucket())
+        .map(ToString::to_string)
+        .collect();
+}
+
+fn subject_labels(tests: &TestTable, hits: &HitSet) -> Vec<String> {
+    return hits
+        .as_slice()
+        .iter()
+        .filter_map(|index| return tests.subject(*index))
+        .map(ToString::to_string)
+        .collect();
+}
+
+fn outside_only(tests: &TestTable, hits: &HitSet) -> Option<Vec<String>> {
+    if hits.is_empty() || !test_names(tests, hits).is_empty() {
+        return None;
+    }
+    return Some(bucket_labels(tests, hits));
 }
 
 const fn is_typed(kind: EdgeKind) -> bool {
@@ -833,6 +895,63 @@ struct Measured {
     stale_markers: Vec<MarkerFinding>,
 }
 
+fn outcomes_outside_tests(
+    tests: &TestTable,
+    function: &Function,
+    within: &impl Fn(Line) -> bool,
+) -> Vec<OutcomeOutside> {
+    return function
+        .outcomes
+        .as_slice()
+        .iter()
+        .filter(|outcome| {
+            return outcome.kind().get().counts_toward_verdict() && within(outcome.line());
+        })
+        .filter_map(|outcome| {
+            let outside = outside_only(tests, outcome.hits())?;
+            return Some(OutcomeOutside {
+                outcome: OutcomeFinding::of(outcome),
+                outside,
+            });
+        })
+        .collect();
+}
+
+fn loops_outside_tests(
+    tests: &TestTable,
+    function: &Function,
+    within: &impl Fn(Line) -> bool,
+) -> Vec<LoopOutside> {
+    let finding = |looped: &Loop| {
+        return LoopFinding {
+            id: looped.id(),
+            kind: looped.kind().get(),
+            line: looped.line(),
+        };
+    };
+    return function
+        .loops
+        .as_slice()
+        .iter()
+        .filter(|looped| return within(looped.line()))
+        .flat_map(|looped| {
+            let zero = looped
+                .zero()
+                .and_then(|zero| return outside_only(tests, zero))
+                .map(|outside| return (Ran::Zero, outside));
+            let twice =
+                outside_only(tests, looped.second()).map(|outside| return (Ran::Twice, outside));
+            return zero.into_iter().chain(twice).map(|(ran, outside)| {
+                return LoopOutside {
+                    looped: finding(looped),
+                    ran,
+                    outside,
+                };
+            });
+        })
+        .collect();
+}
+
 fn never_zero(looped: &Loop) -> bool {
     return looped.zero().is_some_and(HitSet::is_empty);
 }
@@ -891,7 +1010,7 @@ fn stale_outcome_markers(
             return MarkerFinding::stale(
                 marked.line,
                 format_args!("outcome {} {kind:?} was taken", outcome.id()),
-                &test_names(tests, outcome.hits()),
+                &subject_labels(tests, outcome.hits()),
             );
         });
     }
@@ -914,7 +1033,7 @@ fn stale_markers(
         return Some(MarkerFinding::stale(
             marked.line,
             format_args!("loop {} ran zero times", looped.id()),
-            &test_names(tests, zero),
+            &subject_labels(tests, zero),
         ));
     });
     return outcomes.into_iter().chain(loops).collect();
@@ -926,7 +1045,6 @@ fn measure(
     function: &Function,
     within: impl Fn(Line) -> bool,
 ) -> Measured {
-    let mut measured = Measured::default();
     let unseen = unseen_outcomes(function, &within);
     let loops: Vec<&Loop> = function
         .loops
@@ -934,6 +1052,7 @@ fn measure(
         .iter()
         .filter(|looped| return within(looped.line()))
         .collect();
+    let mut measured = Measured::default();
     let marks = function_source
         .constructs()
         .iter()
@@ -1052,6 +1171,7 @@ fn evaluate_function<'r>(
                 .into_iter()
                 .map(Cow::Borrowed)
                 .collect(),
+            outside: bucket_labels(tests, hits),
         });
     }
     let end = uncovered_lines
@@ -1081,6 +1201,13 @@ fn evaluate_function<'r>(
     } = measured.map_or_else(Measured::default, |function| {
         return measure(tests, function_source, function, within);
     });
+    let (outcomes_outside_tests, loops_outside_tests) =
+        measured.map_or_else(Default::default, |function| {
+            return (
+                outcomes_outside_tests(tests, function, &within),
+                loops_outside_tests(tests, function, &within),
+            );
+        });
     let stale_closing = function_source
         .closing_marker()
         .and_then(|_| return file.lines.get(&last))
@@ -1089,7 +1216,7 @@ fn evaluate_function<'r>(
             return MarkerFinding::stale(
                 last,
                 format_args!("line {last} ran"),
-                &test_names(tests, hits),
+                &subject_labels(tests, hits),
             );
         });
     return Some(Evaluated {
@@ -1112,6 +1239,8 @@ fn evaluate_function<'r>(
                 .chain(stale_markers)
                 .chain(stale_closing)
                 .collect(),
+            outcomes_outside_tests,
+            loops_outside_tests,
             lines,
         },
         outcomes,
@@ -1418,12 +1547,42 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
             marker.line, marker.problem
         )?;
     }
-    for line in function
-        .lines
-        .iter()
-        .filter(|line| return !line.tests.is_empty())
-    {
-        writeln!(out, "    line {}: {}", line.line, line.tests.join(", "))?;
+    return render_outside(out, function);
+}
+
+fn render_outside(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Result<()> {
+    for outside in &function.outcomes_outside_tests {
+        writeln!(
+            out,
+            "    outcome {} {:?} at {} was taken only outside tests: {}",
+            outside.outcome.id,
+            outside.outcome.kind,
+            outside.outcome.location(),
+            outside.outside.join(", ")
+        )?;
+    }
+    for outside in &function.loops_outside_tests {
+        writeln!(
+            out,
+            "    loop {} ({:?}, line {}) {} only outside tests: {}",
+            outside.looped.id,
+            outside.looped.kind,
+            outside.looped.line,
+            outside.ran,
+            outside.outside.join(", ")
+        )?;
+    }
+    for line in &function.lines {
+        let mut ran = Vec::with_capacity(2);
+        if !line.tests.is_empty() {
+            ran.push(line.tests.join(", "));
+        }
+        if !line.outside.is_empty() {
+            ran.push(format!("outside tests: {}", line.outside.join(", ")));
+        }
+        if !ran.is_empty() {
+            writeln!(out, "    line {}: {}", line.line, ran.join("; "))?;
+        }
     }
     return Ok(());
 }

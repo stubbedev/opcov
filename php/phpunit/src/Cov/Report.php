@@ -6,6 +6,7 @@ namespace OpCov\PHPUnit\Cov;
 
 use InvalidArgumentException;
 use JsonException;
+use OpCov\PHPUnit\Bucket;
 use OpCov\PHPUnit\Handshake;
 use OpCov\PHPUnit\Json;
 use OpCov\PHPUnit\Version;
@@ -70,9 +71,21 @@ final readonly class Report
     private static function tests(mixed $value): array
     {
         return array_map(
-            static fn(int $index, mixed $test): string => Json::nonEmptyString($test, sprintf('tests[%d]', $index)),
+            static fn(int $index, mixed $subject): string => self::subject($subject, sprintf('tests[%d]', $index)),
             array_keys($list = Json::list($value, 'tests')),
             $list,
         );
+    }
+
+    /**
+     * @return non-empty-string
+     */
+    private static function subject(mixed $subject, string $what): string
+    {
+        if (!is_array($subject)) {
+            return Json::nonEmptyString($subject, $what);
+        }
+
+        return Bucket::fromJson($subject, $what)->label();
     }
 }

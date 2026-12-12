@@ -137,12 +137,15 @@ The extension subscribes to PHPUnit's events (verified in PHPUnit 12.5 and
 
 | Event | Action |
 |---|---|
+| (extension bootstrap) | `\opcov\attribute_outside('bootstrap')`: what the bootstrap script ran before PHPUnit bootstrapped the extension. |
+| `Test\DataProviderMethodFinished` | `\opcov\attribute_outside('providers', $testClass)`: what the data providers of the test method ran, in the bucket of its class. |
+| `Test\BeforeFirstTestMethodFinished`, `Test\AfterLastTestMethodFinished` | `\opcov\attribute_outside('class_setup', $testClass)`: what `setUpBeforeClass()`, `tearDownAfterClass()`, `#[BeforeClass]` and `#[AfterClass]` ran, also when one of them failed or errored. |
 | `Test\PreparationStarted` | `\opcov\start()`, before `setUp()` and the `#[Before]` methods, so fixture code counts for the test as it does in PHPUnit's own coverage. |
 | `Test\Prepared` | Notes that the test body will run. |
 | `Test\Skipped`, `Test\MarkedIncomplete`, `Test\ConsideredRisky` | The test's hits will be discarded. |
 | `Test\Finished` | `\opcov\stop($testId)` (or `\opcov\stop()` for a discarded test), then `\opcov\reset()`. |
 | `Test\PreparationErrored`, `Test\PreparationFailed`, `Test\Failed`, `Test\Errored` before `Test\Prepared` | Ends the collection at once and attributes it, because PHPUnit emits no `Test\Finished` for a test that was never prepared. |
-| `Application\Finished` | `\opcov\ensure_can_collect()`, `\opcov\write_report()`, then a check that the file starts with `{"schema":"opcov-report/1"`. |
+| `Application\Finished` | `\opcov\ensure_can_collect()`, `\opcov\write_report()`, then a check that the file starts with `{"schema":"opcov-report/2"`. |
 
 Every started collection is stopped exactly once: a test that starts while
 another is still collected, an event of a different test during a collection,
@@ -163,9 +166,20 @@ for data providers (`#0` for unnamed sets). Pest's ids are the generated class
 and method, for example
 `P\Tests\ShippingTest::__pest_evaluable_cost_depends_on_weight#dataset "heavy"`.
 
-Code that runs while no test is collected (bootstrap, data providers,
-`setUpBeforeClass()`) is attributed to no test; opcov re-arms those probes at
-the next `start()`, so a test that runs the same lines still sees them.
+Code that runs while no test is collected is recorded in a **bucket** next to
+the tests ([report-schema.md](report-schema.md#tests)): `bootstrap`, the data
+providers of a test class, or its class setup. Each `attribute_outside()` call
+takes what ran since the previous collection or call and re-arms those probes,
+so the next bucket or test that runs the same lines sees them again. The gate
+counts what a bucket ran as covered and names the bucket, for example `line 25:
+outside tests: data providers of Tests\SchemaTest`: a static cache that a data
+provider fills before the first test runs its builder once, and no test can
+run it again without resetting private state. What runs outside every
+collection and every bucket (code between two classes, a destructor run by the
+garbage collector between tests) is attributed to nothing and re-armed at the
+next `start()`. A class whose `setUpBeforeClass()` skips the class
+(`markTestSkipped()`) gets no class-setup bucket, as its tests get no
+attribution.
 
 Process-isolated tests (`#[RunInSeparateProcess]`, `processIsolation="true"`)
 and PHPT tests run in a child process that does not bootstrap PHPUnit

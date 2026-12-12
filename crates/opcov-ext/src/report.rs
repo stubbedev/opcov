@@ -17,8 +17,8 @@ use opcov_core::{
     output::{AtomicWriteError, WriteFailure},
     report::{
         FileCoverage, Function, Generator, Header, HitSet, IdSorted, Loop, LoopId, MeasuredShape,
-        ModelError, Outcome, OutcomeKind, PathBase, ReportWriter, Sha256, SourcePath, TestIndex,
-        TestTable, VmKind, WriteError, line_hits,
+        ModelError, Outcome, OutcomeKind, PathBase, ReportWriter, Sha256, SourcePath, Subject,
+        TestIndex, TestTable, VmKind, WriteError, line_hits,
     },
 };
 use opcov_sys::{ZTS, opcov_php_version, zend_vm_kind};
@@ -345,7 +345,7 @@ impl Attributed<'_> {
     }
 
     fn runs(&self, mut visit: impl FnMut(usize, &[Covered], TestIndex)) {
-        for ((_, covered), &index) in self.tests.tests().zip(&self.indexes) {
+        for ((_, covered), &index) in self.tests.subjects().zip(&self.indexes) {
             for run in covered.chunk_by(|left, right| return owner(*left) == owner(*right)) {
                 let Some(&first) = run.first() else {
                     continue;
@@ -486,12 +486,12 @@ impl Engine {
             .and_then(|request| return request.settings.clone())
             .ok_or(ReportError::NotConfigured)?;
         let tests = &self.attribution;
-        let names: Vec<String> = tests
-            .tests()
-            .map(|(name, _)| return name.to_owned())
+        let subjects: Vec<Subject> = tests
+            .subjects()
+            .map(|(subject, _)| return subject.clone())
             .collect();
-        let (table, indexes) = TestTable::from_unordered(&names)?;
-        drop(names);
+        let (table, indexes) = TestTable::from_unordered(&subjects)?;
+        drop(subjects);
         let attributed = Attributed {
             files: &self.files,
             ids: self.files.iter().map(|(id, _)| return id).collect(),

@@ -20,7 +20,7 @@ mod stream {
     fn document(files: &str) -> String {
         return format!(
             concat!(
-                r#"{{"schema":"opcov-report/1","#,
+                r#"{{"schema":"opcov-report/2","#,
                 r#""generator":{{"opcov":"1.0.0","php":"8.5.12","zts":false,"vm":"HYBRID"}},"#,
                 r#""settings":{{"collect_paths":["app"],"exclude_paths":[],"exclude_pattern":null}},"#,
                 r#""paths":{{"mode":"relative","root":"/srv/app"}},"#,

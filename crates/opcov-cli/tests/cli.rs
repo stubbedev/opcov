@@ -37,3 +37,7 @@ mod stitch;
 #[cfg(test)]
 #[path = "cli/graph.rs"]
 mod graph;
+
+#[cfg(test)]
+#[path = "cli/buckets.rs"]
+mod buckets;

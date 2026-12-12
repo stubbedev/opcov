@@ -20,9 +20,10 @@ pub use decode::{RawEntry, ReportReader};
 pub use encode::{ReportWriter, WriteError};
 pub use error::{Collection, EntryError, HitSite, ModelError, ReadError, SchemaError};
 pub use model::{
-    Column, FileCoverage, Function, Generator, Header, HitSet, Id, IdSorted, Identified, Loop,
-    LoopId, MeasuredShape, Outcome, OutcomeId, OutcomeKind, PathBase, PathMode, Report, Root,
-    Settings, Sha256, SourcePath, Span, TestIndex, TestTable, VmKind, line_hits, schema_id,
+    Bucket, Column, FileCoverage, Function, Generator, Header, HitSet, Id, IdSorted, Identified,
+    Loop, LoopId, MeasuredShape, Outcome, OutcomeId, OutcomeKind, PathBase, PathMode, Report, Root,
+    Settings, Sha256, SourcePath, Span, Subject, TestIndex, TestTable, VmKind, line_hits,
+    schema_id,
 };
 pub use scan::Found;
 pub use stitch::stitch_streams;

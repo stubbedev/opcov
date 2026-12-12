@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use opcov_core::cfg::{FunctionKey, Line, LoopShape, OpIndex};
 use opcov_core::kind::EdgeKind;
 use opcov_core::report::{
-    FileCoverage, Function, Generator, Header, HitSet, IdSorted, Loop, LoopId, MeasuredShape,
-    Outcome, OutcomeId, OutcomeKind, PathBase, Report, Root, Settings, Sha256, SourcePath, Span,
-    TestIndex, TestTable, VmKind,
+    Bucket, FileCoverage, Function, Generator, Header, HitSet, IdSorted, Loop, LoopId,
+    MeasuredShape, Outcome, OutcomeId, OutcomeKind, PathBase, Report, Root, Settings, Sha256,
+    SourcePath, Span, Subject, TestIndex, TestTable, VmKind,
 };
 use proptest::prelude::*;
 
@@ -56,7 +56,7 @@ struct FileModel {
 
 #[derive(Debug, Clone)]
 pub(super) struct Universe {
-    tests: Vec<String>,
+    tests: Vec<Subject>,
     files: BTreeMap<String, FileModel>,
 }
 
@@ -139,11 +139,24 @@ fn file_model() -> impl Strategy<Value = FileModel> {
         });
 }
 
+fn subject(number: u8) -> Subject {
+    let class = |number: u8| return format!("Tests\\Case{number:02}Test");
+    return match number {
+        12 => Subject::Bucket(Bucket::Bootstrap),
+        13 => Subject::Bucket(Bucket::Providers { class: class(0) }),
+        14 => Subject::Bucket(Bucket::ClassSetup { class: class(1) }),
+        15 => Subject::Bucket(Bucket::Providers { class: class(2) }),
+        _ => Subject::Test(format!("{}::test_it", class(number))),
+    };
+}
+
 pub(super) fn universe() -> impl Strategy<Value = Universe> {
     let tests = prop::collection::btree_set(0_u8..16, 0..=8).prop_map(|numbers| {
         return numbers
             .into_iter()
-            .map(|number| return format!("Tests\\Case{number:02}Test::test_it"))
+            .map(subject)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>();
     });
     let files = prop::collection::btree_map(
@@ -202,7 +215,7 @@ impl Hits<'_> {
     }
 }
 
-pub(super) fn header(tests: Vec<String>) -> Header {
+pub(super) fn header(tests: Vec<Subject>) -> Header {
     return Header {
         generator: Generator {
             opcov: "1.0.0".to_owned(),

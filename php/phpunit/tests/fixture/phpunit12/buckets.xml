@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="buckets-bootstrap.php">
+    <testsuites>
+        <testsuite name="buckets">
+            <directory>../buckets</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>../src/Buckets</directory>
+        </include>
+    </source>
+    <extensions>
+        <bootstrap class="OpCov\PHPUnit\Extension">
+            <parameter name="output" value="build/buckets.json"/>
+            <parameter name="root" value=".."/>
+        </bootstrap>
+    </extensions>
+</phpunit>

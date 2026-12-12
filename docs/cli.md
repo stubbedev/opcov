@@ -101,7 +101,9 @@ require are written as `0`, because the report records none.
 These rules apply to every format.
 
 - **Counts are numbers of tests.** The report records which tests hit a line,
-  not how often, so a line's count is the length of its hit list.
+  not how often, so a line's count is the length of its hit list; a bucket of
+  what ran outside every test ([report-schema.md](report-schema.md#tests))
+  counts as one.
 - **Branches.** Every outcome is one branch, except the outcomes that do not
   count toward verdicts (`EdgeKind::counts_toward_verdict`: `Engine`, and the
   `LoopEnter`/`LoopSkip` of `foreach`), which are left out. Every loop adds
@@ -272,11 +274,20 @@ Exactly one of `--diff` and `--files` is required.
 
 | Finding | Meaning |
 |---|---|
-| uncovered lines | executable lines the function owns that no test ran |
-| unseen outcomes | outcomes no test took, except those that do not count toward verdicts (`Engine`, and the `LoopEnter`/`LoopSkip` of `foreach`) |
-| loops never zero | loops no test ran zero times (never a loop whose `zero` is `null`) |
-| loops never twice | loops no test ran two or more times |
+| uncovered lines | executable lines the function owns that no test or bucket ran |
+| unseen outcomes | outcomes no test or bucket took, except those that do not count toward verdicts (`Engine`, and the `LoopEnter`/`LoopSkip` of `foreach`) |
+| loops never zero | loops no test or bucket ran zero times (never a loop whose `zero` is `null`) |
+| loops never twice | loops no test or bucket ran two or more times |
 | stray markers | `opcov:` markers that acknowledge no single outcome, that the analyzer's types make redundant, or that a test contradicts ([gate.md](gate.md#markers-for-facts-about-the-data)) |
+
+A bucket is what ran outside every test: the bootstrap, the data providers of
+a test class or its class setup ([phpunit.md](phpunit.md#what-a-test-is-attributed)).
+It counts like a test, since that code runs on every run and a test cannot run
+it again without resetting private static state, but it is never silent: an
+outcome or loop finding only buckets took is listed as taken only outside
+tests (`outcomes_outside_tests`, `loops_outside_tests` in JSON, each with the
+`outside` buckets), and each line lists the buckets that ran it apart from the
+tests (`outside`, left out when empty).
 
 The output also lists, for every executable line of the function, the tests
 that ran it, so a mutation step can rerun only those. A function that the
@@ -449,6 +460,8 @@ was built from.
 | Only comments and whitespace outside function bodies | nothing |
 | Any other change outside function bodies of a measured file: constants, properties, attributes, imports, doc comments, an added, removed or renamed method, top-level code | unbounded: coverage cannot tell which tests read a constant or reach a new override |
 | A deleted or renamed measured file | every test that hit the file |
+| A changed function or a deleted or renamed file that a data provider or class setup ran ([buckets](report-schema.md#tests)) | the test classes of those buckets, whole (`classes`): their tests depend on what the provider or setup computed |
+| A changed function or a deleted or renamed file that the bootstrap ran | unbounded: every test may depend on what the bootstrap set up |
 | A file whose every class is the class of a baseline test, with no other functions | those test classes, whole (`classes`) |
 | A new file | its classes, whole, so new test classes run; unchanged code cannot reach a file that did not exist |
 | A changed `.php` file below the collect paths that no baseline test loaded | nothing: no test reached it |
@@ -471,8 +484,12 @@ last line is the verdict: `impact: run N test(s) and M test class(es)`, or
 `classes` (test classes to run whole) and `changes`, one entry per changed
 file with `old`, `new` and an `effect` (`functions`, `whole_file`,
 `test_classes`, `new_file`, `never_loaded`, `ignored`, `unbounded`) with its
-details. With `--whole-files`, a change whose file is in the baseline also has
-`file_tests`, the tests that ran the file, and they are part of `tests`.
+details. A changed function lists the buckets that ran it as `outside`
+(`{"bucket":"providers","class":...}` or `{"bucket":"class_setup","class":...}`),
+left out when empty; their classes are part of `classes`. With
+`--whole-files`, a change whose file is in the baseline also has `file_tests`,
+the tests that ran the file, and they are part of `tests`; the classes of the
+buckets that ran it (`file_outside`) are part of `classes`.
 
 `--format filter` prints a regular expression for PHPUnit's and Pest's
 `--filter`, one alternative per class: the selected methods with every data
@@ -516,6 +533,11 @@ The stitched report holds:
 - **The test table:** the baseline's tests that were not rerun, and the partial
   run's tests. Rerun tests and the tests of selected classes leave the
   baseline, so a test the branch removed is gone.
+- **The buckets:** the partial run's, and the baseline's data-provider and
+  class-setup buckets of classes none of whose tests reran. Such a bucket ran
+  no changed function and no changed file, or `impact` would have selected its
+  class, so it runs on the branch as on the base. The partial run always runs
+  the bootstrap, so its `bootstrap` bucket replaces the baseline's.
 - **Changed and new files:** the partial run's entry. A changed file that no
   rerun test loaded has no entry.
 - **Unchanged files:** the baseline's entry without the rerun tests' hits,

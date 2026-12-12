@@ -44,6 +44,7 @@ bool opcov_parse_parameters_none(zend_execute_data *execute_data);
 bool opcov_parse_path(zend_execute_data *execute_data, const char **path, size_t *len);
 const HashTable *opcov_parse_array(zend_execute_data *execute_data);
 bool opcov_parse_optional_string(zend_execute_data *execute_data, const char **str, size_t *len);
+bool opcov_parse_string_and_optional_string(zend_execute_data *execute_data, const char **first, size_t *first_len, const char **second, size_t *second_len);
 bool opcov_parse_path_and_array(zend_execute_data *execute_data, const char **path, size_t *len, const HashTable **array);
 bool opcov_array_entry_at(const HashTable *array, uint32_t index, zend_string **key, zend_ulong *number, const zval **value);
 bool opcov_read_bool(const zval *value, bool *flag);

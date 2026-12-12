@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use opcov_core::cfg::{ClassRef, FunctionKey, Line};
 use opcov_core::filter::Selection;
-use opcov_core::report::{FileCoverage, Header, HitSet, Sha256, SourcePath, TestIndex};
+use opcov_core::report::{
+    Bucket, FileCoverage, Header, HitSet, Sha256, SourcePath, Subject, TestIndex,
+};
 use opcov_syntax::{FunctionSource, Outline, SourceFile};
 use serde::{Serialize, Serializer};
 
@@ -52,10 +54,46 @@ pub(crate) struct FunctionImpact<'r> {
     pub(crate) lines: Coverage,
     pub(crate) outcomes: Coverage,
     pub(crate) tests: Vec<&'r str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    outside: Vec<&'r Bucket>,
+}
+
+#[derive(Debug, Default)]
+struct Reached<'r> {
+    tests: Vec<&'r str>,
+    outside: Vec<&'r Bucket>,
+}
+
+impl<'r> Reached<'r> {
+    fn of(header: &'r Header, indexes: &BTreeSet<TestIndex>) -> Self {
+        let mut reached = Self::default();
+        for subject in indexes
+            .iter()
+            .filter_map(|index| return header.tests.subject(*index))
+        {
+            match subject {
+                Subject::Test(name) => reached.tests.push(name),
+                Subject::Bucket(bucket) => reached.outside.push(bucket),
+            }
+        }
+        return reached;
+    }
+
+    fn bootstrap(&self) -> bool {
+        return self.outside.contains(&&Bucket::Bootstrap);
+    }
+
+    fn classes(&self) -> impl Iterator<Item = &'r str> + '_ {
+        return self
+            .outside
+            .iter()
+            .filter_map(|bucket| return bucket.class());
+    }
 }
 
 #[derive(Debug)]
 enum Unbounded {
+    Bootstrap { function: Option<String> },
     Declarations { line: Option<Line> },
     Binary,
     NotPhp,
@@ -66,6 +104,15 @@ enum Unbounded {
 impl fmt::Display for Unbounded {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         return match self {
+            Self::Bootstrap {
+                function: Some(function),
+            } => write!(
+                formatter,
+                "{function} ran while the test runner bootstrapped, so every test may depend on it"
+            ),
+            Self::Bootstrap { function: None } => formatter.write_str(
+                "the file ran while the test runner bootstrapped, so every test may depend on it",
+            ),
             Self::Declarations { line: Some(line) } => write!(
                 formatter,
                 "line {line} changes declarations outside function bodies, whose readers coverage cannot tell"
@@ -93,13 +140,25 @@ impl Serialize for Unbounded {
 #[derive(Debug, Serialize)]
 #[serde(tag = "effect", rename_all = "snake_case")]
 enum Effect<'r> {
-    Functions { functions: Vec<FunctionImpact<'r>> },
-    WholeFile { tests: Vec<&'r str> },
-    TestClasses { classes: Vec<String> },
-    NewFile { classes: Vec<String> },
+    Functions {
+        functions: Vec<FunctionImpact<'r>>,
+    },
+    WholeFile {
+        tests: Vec<&'r str>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<&'r Bucket>,
+    },
+    TestClasses {
+        classes: Vec<String>,
+    },
+    NewFile {
+        classes: Vec<String>,
+    },
     NeverLoaded,
     Ignored,
-    Unbounded { reason: Unbounded },
+    Unbounded {
+        reason: Unbounded,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -110,6 +169,8 @@ pub(crate) struct ChangeImpact<'r> {
     effect: Effect<'r>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_tests: Option<Vec<&'r str>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    file_outside: Vec<&'r Bucket>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,14 +208,29 @@ impl<'r> ImpactResult<'r> {
         return &self.tests;
     }
 
-    pub(crate) fn selects(&self, test: &str) -> bool {
-        return self.tests.binary_search(&test).is_ok()
-            || test_class(test).is_some_and(|class| {
-                return self
-                    .classes
-                    .iter()
-                    .any(|selected| return selected.eq_ignore_ascii_case(&class));
-            });
+    pub(crate) fn selects(&self, subject: &Subject) -> bool {
+        return match subject {
+            Subject::Test(test) => {
+                self.tests.binary_search(&test.as_str()).is_ok()
+                    || test_class(test).is_some_and(|class| return self.selects_class(&class))
+            }
+            Subject::Bucket(Bucket::Bootstrap) => true,
+            Subject::Bucket(bucket) => bucket.class().is_some_and(|class| {
+                let class = class.to_ascii_lowercase();
+                return self.selects_class(&class)
+                    || self
+                        .tests
+                        .iter()
+                        .any(|test| return test_class(test).as_ref() == Some(&class));
+            }),
+        };
+    }
+
+    fn selects_class(&self, lowered: &str) -> bool {
+        return self
+            .classes
+            .iter()
+            .any(|selected| return selected.eq_ignore_ascii_case(lowered));
     }
 
     pub(crate) const fn touched(&self) -> &BTreeSet<SourcePath> {
@@ -395,13 +471,6 @@ fn file_tests(file: &FileCoverage) -> BTreeSet<TestIndex> {
         .collect();
 }
 
-fn names<'r>(header: &'r Header, tests: &BTreeSet<TestIndex>) -> Vec<&'r str> {
-    return tests
-        .iter()
-        .filter_map(|index| return header.tests.name(*index))
-        .collect();
-}
-
 pub(crate) fn function_coverage<'r>(
     header: &'r Header,
     file: &FileCoverage,
@@ -439,13 +508,15 @@ pub(crate) fn function_coverage<'r>(
             }
         }
     }
+    let Reached { tests, outside } = Reached::of(header, &tests);
     return Some(FunctionImpact {
         key: source.key().to_string(),
         first,
         last,
         lines: Coverage::of(owned.into_iter()),
         outcomes: Coverage::of(outcomes.into_iter()),
-        tests: names(header, &tests),
+        tests,
+        outside,
     });
 }
 
@@ -474,8 +545,15 @@ fn measured_effect<'r>(
 ) -> Effect<'r> {
     let renamed = measured.patch.old != measured.patch.new;
     let Some(current) = measured.current.as_ref().filter(|_| return !renamed) else {
+        let reached = Reached::of(header, &file_tests(file));
+        if reached.bootstrap() {
+            return Effect::Unbounded {
+                reason: Unbounded::Bootstrap { function: None },
+            };
+        }
         return Effect::WholeFile {
-            tests: names(header, &file_tests(file)),
+            tests: reached.tests,
+            outside: reached.outside,
         };
     };
     if let Some(divergence) = measured.base.outline.diverges_from(&current.outline) {
@@ -490,16 +568,25 @@ fn measured_effect<'r>(
             reason: Unbounded::Binary,
         };
     };
-    return Effect::Functions {
-        functions: function_impacts(header, file, &measured.base.file, &base_change(hunks)),
-    };
+    let functions = function_impacts(header, file, &measured.base.file, &base_change(hunks));
+    if let Some(function) = functions
+        .iter()
+        .find(|function| return function.outside.contains(&&Bucket::Bootstrap))
+    {
+        return Effect::Unbounded {
+            reason: Unbounded::Bootstrap {
+                function: Some(function.key.clone()),
+            },
+        };
+    }
+    return Effect::Functions { functions };
 }
 
 enum Checked<'r> {
     Changed {
         index: usize,
         effect: Option<Effect<'r>>,
-        file_tests: Option<Vec<&'r str>>,
+        file_tests: Option<Reached<'r>>,
     },
     Fresh,
     Stale(String),
@@ -512,7 +599,7 @@ fn check_entry<'r>(
     file: &FileCoverage,
 ) -> Result<Checked<'r>, Failure> {
     let file_tests = || {
-        return (plan.scope == Scope::Files).then(|| return names(header, &file_tests(file)));
+        return (plan.scope == Scope::Files).then(|| return Reached::of(header, &file_tests(file)));
     };
     if let Some(measured) = plan.measured.get(path) {
         if measured.base_sha != file.sha256 {
@@ -582,12 +669,7 @@ pub(crate) fn evaluate<'r>(
     let mut context = Context {
         header,
         base,
-        test_classes: header
-            .tests
-            .names()
-            .iter()
-            .filter_map(|name| return test_class(name))
-            .collect(),
+        test_classes: header.tests.tests().filter_map(test_class).collect(),
         selection: None,
     };
     let files = patch.files();
@@ -616,7 +698,7 @@ pub(crate) fn evaluate<'r>(
     }
     let mut stale = Vec::new();
     let mut found = BTreeSet::new();
-    let mut whole: Vec<Option<Vec<&'r str>>> = files.iter().map(|_| return None).collect();
+    let mut whole: Vec<Option<Reached<'r>>> = files.iter().map(|_| return None).collect();
     stream::entries(
         report,
         header,
@@ -638,8 +720,10 @@ pub(crate) fn evaluate<'r>(
                             *slot = Some(effect);
                         }
                     }
-                    if let (Some(tests), Some(slot)) = (file_tests, whole.get_mut(index)) {
-                        slot.get_or_insert_with(Vec::new).extend(tests);
+                    if let (Some(reached), Some(slot)) = (file_tests, whole.get_mut(index)) {
+                        let slot = slot.get_or_insert_with(Reached::default);
+                        slot.tests.extend(reached.tests);
+                        slot.outside.extend(reached.outside);
                     }
                 }
                 Checked::Fresh => {}
@@ -668,7 +752,7 @@ pub(crate) fn evaluate<'r>(
 fn aggregate<'r>(
     files: &[FilePatch],
     effects: Vec<Option<Effect<'r>>>,
-    whole: Vec<Option<Vec<&'r str>>>,
+    whole: Vec<Option<Reached<'r>>>,
 ) -> Result<ImpactResult<'r>, Failure> {
     let mut changes = Vec::with_capacity(effects.len());
     let mut tests = BTreeSet::new();
@@ -686,19 +770,46 @@ fn aggregate<'r>(
             Effect::Functions { functions } => {
                 for function in functions {
                     tests.extend(function.tests.iter().copied());
+                    classes.extend(
+                        function
+                            .outside
+                            .iter()
+                            .filter_map(|bucket| return bucket.class())
+                            .map(str::to_owned),
+                    );
                 }
             }
-            Effect::WholeFile { tests: whole } => tests.extend(whole.iter().copied()),
+            Effect::WholeFile {
+                tests: whole,
+                outside,
+            } => {
+                tests.extend(whole.iter().copied());
+                classes.extend(
+                    outside
+                        .iter()
+                        .filter_map(|bucket| return bucket.class())
+                        .map(str::to_owned),
+                );
+            }
             Effect::TestClasses { classes: named } | Effect::NewFile { classes: named } => {
                 classes.extend(named.iter().cloned());
             }
             Effect::NeverLoaded | Effect::Ignored => {}
             Effect::Unbounded { .. } => verdict = VerdictName::Unbounded,
         }
-        let file_tests = file_tests.map(|mut named| {
+        let mut file_outside = Vec::new();
+        let file_tests = file_tests.map(|reached| {
+            classes.extend(reached.classes().map(str::to_owned));
+            let Reached {
+                tests: mut named,
+                outside,
+            } = reached;
             named.sort_unstable();
             named.dedup();
             tests.extend(named.iter().copied());
+            file_outside = outside;
+            file_outside.sort_unstable();
+            file_outside.dedup();
             return named;
         });
         changes.push(ChangeImpact {
@@ -706,6 +817,7 @@ fn aggregate<'r>(
             new,
             effect,
             file_tests,
+            file_outside,
         });
     }
     let lowered: BTreeSet<String> = classes
@@ -734,6 +846,9 @@ fn render_change(out: &mut dyn Write, change: &ChangeImpact<'_>) -> io::Result<(
             tests.len()
         )?;
     }
+    for bucket in &change.file_outside {
+        writeln!(out, "  whole file: ran outside tests in {bucket}")?;
+    }
     return Ok(());
 }
 
@@ -759,14 +874,23 @@ fn render_effect(out: &mut dyn Write, effect: &Effect<'_>) -> io::Result<()> {
                 for test in &function.tests {
                     writeln!(out, "    {test}")?;
                 }
+                for bucket in &function.outside {
+                    writeln!(out, "    outside tests: {bucket}")?;
+                }
             }
             Ok(())
         }
-        Effect::WholeFile { tests } => writeln!(
-            out,
-            "  deleted or renamed: every test that ran it, {} test(s)",
-            tests.len()
-        ),
+        Effect::WholeFile { tests, outside } => {
+            writeln!(
+                out,
+                "  deleted or renamed: every test that ran it, {} test(s)",
+                tests.len()
+            )?;
+            for bucket in outside {
+                writeln!(out, "    outside tests: {bucket}")?;
+            }
+            Ok(())
+        }
         Effect::TestClasses { classes } => {
             writeln!(out, "  test classes: {}", classes.join(", "))
         }

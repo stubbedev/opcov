@@ -8,7 +8,7 @@ mod refusals {
     };
 
     const BASE: &str = concat!(
-        r#"{"schema":"opcov-report/1","#,
+        r#"{"schema":"opcov-report/2","#,
         r#""generator":{"opcov":"1.0.0","php":"8.5.12","zts":true,"vm":"HYBRID"},"#,
         r#""settings":{"collect_paths":["app"],"exclude_paths":[],"exclude_pattern":null},"#,
         r#""paths":{"mode":"relative","root":"/srv/app"},"#,
@@ -183,7 +183,7 @@ mod refusals {
 
     #[test]
     fn streaming_refuses_an_unknown_schema_version_naming_the_input() {
-        let future = r#"{"schema":"opcov-report/2"}"#.to_owned();
+        let future = r#"{"schema":"opcov-report/3"}"#.to_owned();
         let error = stream(&[BASE.to_owned(), future]).unwrap_err();
         assert!(
             error.is_refusal(),
@@ -192,7 +192,7 @@ mod refusals {
         let message = error.describe(&["a.json", "b.json"]).to_string();
         assert!(message.starts_with("b.json: "), "{message} names the input");
         assert!(
-            message.contains("opcov-report/2"),
+            message.contains("opcov-report/3"),
             "{message} names the version"
         );
     }

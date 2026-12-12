@@ -7,7 +7,7 @@ mod stitch {
     use std::collections::BTreeSet;
 
     use opcov_core::report::{
-        HeaderField, MergeError, Report, Sha256, SourcePath, StreamMergeError, merge,
+        HeaderField, MergeError, Report, Sha256, SourcePath, StreamMergeError, Subject, merge,
         stitch_streams,
     };
     use proptest::prelude::*;
@@ -20,8 +20,8 @@ mod stitch {
         replaced: u8,
         changed: &BTreeSet<SourcePath>,
     ) -> Result<Vec<u8>, StreamMergeError> {
-        let names = baseline.header().tests.names().to_vec();
-        let replaced = move |name: &str| {
+        let names = baseline.header().tests.subjects().to_vec();
+        let replaced = move |name: &Subject| {
             return names
                 .iter()
                 .position(|known| return known == name)
@@ -129,7 +129,7 @@ mod stitch {
     }
 
     const HEADER: &str = concat!(
-        r#"{"schema":"opcov-report/1","#,
+        r#"{"schema":"opcov-report/2","#,
         r#""generator":{"opcov":"1.0.0","php":"8.5.12","zts":true,"vm":"HYBRID"},"#,
         r#""settings":{"collect_paths":["app"],"exclude_paths":[],"exclude_pattern":null},"#,
         r#""paths":{"mode":"relative","root":"/srv/app"},"#

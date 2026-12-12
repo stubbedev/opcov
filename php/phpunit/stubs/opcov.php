@@ -38,6 +38,13 @@ function reset(): void
 }
 
 /**
+ * @param 'bootstrap'|'providers'|'class_setup' $bucket
+ */
+function attribute_outside(string $bucket, ?string $class = null): void
+{
+}
+
+/**
  * @param array{root?: string, absolute_paths?: bool} $options
  */
 function write_report(string $path, array $options = []): void

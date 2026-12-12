@@ -1,23 +1,28 @@
-# opcov report schema, version 1
+# opcov report schema, version 2
 
 An opcov report is one JSON document that holds line, branch-outcome and loop
-coverage for a test run, with every hit attributed to the tests that caused it.
-The schema id is `opcov-report/1`. The JSON Schema (draft 2020-12) is
-[`schema/opcov-report.v1.json`](../schema/opcov-report.v1.json).
+coverage for a test run, with every hit attributed to the tests that caused it,
+or to the bucket of what ran outside every test (bootstrap, data providers,
+class setup). The schema id is `opcov-report/2`. The JSON Schema (draft
+2020-12) is [`schema/opcov-report.v2.json`](../schema/opcov-report.v2.json).
+
+Version 2 added buckets to the test table; a version 1 report holds only test
+names there ([`schema/opcov-report.v1.json`](../schema/opcov-report.v1.json)).
+opcov reads version 2 only: write the report again with the current extension.
 
 ## Example
 
 ```json
 {
-  "schema": "opcov-report/1",
+  "schema": "opcov-report/2",
   "generator": {"opcov": "1.0.0", "php": "8.5.12", "zts": true, "vm": "HYBRID"},
   "settings": {"collect_paths": ["app"], "exclude_paths": [], "exclude_pattern": null},
   "paths": {"mode": "relative", "root": "/srv/app"},
-  "tests": ["Tests\\Unit\\FooTest::test_bar", "Tests\\Unit\\FooTest::test_baz"],
+  "tests": ["Tests\\Unit\\FooTest::test_bar", "Tests\\Unit\\FooTest::test_baz", {"bucket": "providers", "class": "Tests\\Unit\\FooTest"}],
   "files": {
     "app/Foo.php": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "lines": {"12": [0, 1], "14": []},
+      "lines": {"12": [0, 1], "14": [2]},
       "functions": {
         "App\\Foo::bar": {
           "span": [10, 1, 30, 5],
@@ -45,11 +50,11 @@ newline.
 
 | Member | Type | Meaning |
 |---|---|---|
-| `schema` | string | Always `"opcov-report/1"` for this version. |
+| `schema` | string | Always `"opcov-report/2"` for this version. |
 | `generator` | object | The opcov build and PHP runtime that produced the report. |
 | `settings` | object | The collection settings in force for the run. |
 | `paths` | object | How the keys of `files` are resolved. |
-| `tests` | array of strings | The test table. Every hit list refers to tests by their index in this array. |
+| `tests` | array of test names and buckets | The test table. Every hit list refers to its entries by their index in this array. |
 | `files` | object | Coverage per measured file, keyed by path. |
 
 ### `generator`
@@ -96,10 +101,29 @@ not valid UTF-8, or contains `%`, is still represented exactly.
 
 ### `tests`
 
-The names of the tests that ran, for example the PHPUnit test id
-`Tests\Unit\FooTest::test_bar`. Names are non-empty, unique and sorted
-ascending by their UTF-8 bytes. A test index is a zero-based position in this
-array and fits in an unsigned 32-bit integer.
+The tests that ran, then the buckets of what ran outside every test.
+
+- A test is its name, a non-empty string, for example the PHPUnit test id
+  `Tests\Unit\FooTest::test_bar`.
+- A bucket is an object: `{"bucket": "bootstrap"}` for what ran before the
+  first test was collected (the test runner's bootstrap),
+  `{"bucket": "providers", "class": "<test class>"}` for what the data
+  providers of a test class ran, and
+  `{"bucket": "class_setup", "class": "<test class>"}` for what its
+  `setUpBeforeClass()`, `tearDownAfterClass()`, `#[BeforeClass]` and
+  `#[AfterClass]` methods ran. The class is non-empty; no other member is
+  allowed. A bucket is listed only when it hit something.
+
+Tests come first, sorted ascending by their UTF-8 bytes; buckets follow,
+sorted by kind (`bootstrap`, `providers`, `class_setup`) and then by class.
+Every entry is unique. An index (a "test index") is a zero-based position in
+this array and fits in an unsigned 32-bit integer.
+
+A line, outcome or loop finding is covered when any entry hit it, a test or a
+bucket: code that a static cache, a data provider or a class setup runs once
+per run cannot run again inside a test, and it still runs on every run. Test
+selection ([`opcov impact`](cli.md#opcov-impact)) maps a bucket to the tests
+that depend on it instead of naming it as a test.
 
 ### `files.<path>`
 
@@ -328,8 +352,8 @@ readers check and producers must emit:
 
 - top-level members in the order `schema`, `generator`, `settings`, `paths`,
   `tests`, `files`;
-- `tests`, `collect_paths`, `exclude_paths` and every hit list strictly
-  ascending;
+- `tests` (tests first, then buckets), `collect_paths`, `exclude_paths` and
+  every hit list strictly ascending;
 - the keys of `files` strictly ascending by UTF-8 bytes, and the keys of
   `lines` strictly ascending by number;
 - the keys of `functions` unique (any order is accepted; opcov writes them in
@@ -355,7 +379,7 @@ file.
 ## Version policy
 
 - The schema id is `opcov-report/<major>`; only the major version is recorded.
-- An additive change keeps `/1`: a new optional member, a new outcome kind, a
+- An additive change keeps the major version: a new optional member, a new outcome kind, a
   new VM kind or another new enum value. Every other change (removing or
   renaming a member, changing a type or a meaning, tightening a rule) bumps the
   major version, and `schema/opcov-report.v<major>.json` is added next to the
@@ -366,19 +390,19 @@ file.
 - opcov's own reader is strict: it rejects members and values it does not know,
   because it rewrites reports (merge) and must never drop data silently. Read a
   report with an opcov at least as new as the one that produced it. Read-only
-  third-party consumers may ignore unknown members and enum values of a `/1`
-  report.
+  third-party consumers may ignore unknown members and enum values of a report
+  of a major version they know.
 - The schema version is independent of the opcov version.
 
 ## Consuming a report
 
-1. Read `schema` and refuse anything but `opcov-report/1`.
+1. Read `schema` and refuse anything but `opcov-report/2`.
 2. Resolve each `files` key against `paths.root` (relative mode), decode the
    result to bytes ([Bytes that are not UTF-8](#bytes-that-are-not-utf-8)) to
    get the file name on disk, and compare the file's current SHA-256 with
    `sha256`; on a mismatch the coverage of that file is stale.
 3. For each line, outcome and loop, map the indexes of its hit lists through
-   `tests` to get the tests that hit it. An empty list means uncovered; for
+   `tests` to get the tests and buckets that hit it. An empty list means uncovered; for
    loops, an empty `zero` means "never ran zero times" (`null`: it cannot) and
    an empty `second` means "never ran two or more times".
 4. Validate reports from outside opcov against the JSON Schema. The Rust model
@@ -391,7 +415,9 @@ file.
 for example one `<out>.<TEST_TOKEN>.json` per paratest worker:
 
 - The test tables are united, deduplicated and sorted, and every hit list is
-  re-indexed into the merged table.
+  re-indexed into the merged table. A bucket of the same kind and class in
+  several inputs (every paratest worker runs the bootstrap) is one entry
+  holding the union of their hits.
 - Files, lines, functions, outcomes, loops and hit lists are united.
 - The output is canonical, so it is byte-for-byte the same for any order of the
   inputs; merging is commutative, associative and idempotent.

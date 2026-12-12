@@ -14,7 +14,7 @@ use crate::encoding;
 use crate::kind::EdgeKind;
 
 const SCHEMA_FAMILY: &str = "opcov-report";
-const SCHEMA_MAJOR: u32 = 1;
+const SCHEMA_MAJOR: u32 = 2;
 
 pub(super) const SCHEMA: &str = "schema";
 pub(super) const GENERATOR: &str = "generator";
@@ -338,49 +338,250 @@ impl fmt::Display for TestIndex {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Vec<String>")]
-pub struct TestTable(pub(super) Vec<String>);
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "RawBucket", into = "RawBucket")]
+pub enum Bucket {
+    Bootstrap,
+    Providers { class: String },
+    ClassSetup { class: String },
+}
 
-impl TestTable {
-    pub fn new(names: Vec<String>) -> Result<Self, ModelError> {
-        if names.iter().any(String::is_empty) {
-            return Err(ModelError::EmptyTestName);
-        }
-        if u32::try_from(names.len()).is_err() {
-            return Err(ModelError::TooManyTests { count: names.len() });
-        }
-        ensure_ascending(
-            &names,
-            Collection::Tests,
-            |previous, next| return previous < next,
-            |name| return format!("{name:?}"),
-        )?;
-        return Ok(Self(names));
+#[derive(Debug, Clone, Copy)]
+pub(super) enum BucketKind {
+    Bootstrap,
+    Providers,
+    ClassSetup,
+}
+
+impl BucketKind {
+    pub(super) const ALL: [Self; 3] = [Self::Bootstrap, Self::Providers, Self::ClassSetup];
+
+    pub(super) const fn name(self) -> &'static str {
+        return match self {
+            Self::Bootstrap => "bootstrap",
+            Self::Providers => "providers",
+            Self::ClassSetup => "class_setup",
+        };
     }
 
-    pub fn from_unordered(names: &[String]) -> Result<(Self, Vec<TestIndex>), ModelError> {
-        let mut order: Vec<usize> = (0..names.len()).collect();
-        order.sort_unstable_by(|left, right| return names.get(*left).cmp(&names.get(*right)));
-        let mut indexes = vec![TestIndex(0); names.len()];
-        let mut sorted = Vec::with_capacity(names.len());
+    fn parse(name: &str) -> Option<Self> {
+        return Self::ALL
+            .into_iter()
+            .find(|kind| return kind.name() == name);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBucket {
+    bucket: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    class: Option<String>,
+}
+
+impl Bucket {
+    pub fn new(kind: &str, class: Option<String>) -> Result<Self, ModelError> {
+        let parsed = BucketKind::parse(kind).ok_or_else(|| {
+            return ModelError::UnknownBucket {
+                kind: kind.to_owned(),
+            };
+        })?;
+        if class.as_deref().is_some_and(str::is_empty) {
+            return Err(ModelError::EmptyBucketClass);
+        }
+        return match (parsed, class) {
+            (BucketKind::Bootstrap, None) => Ok(Self::Bootstrap),
+            (BucketKind::Providers, Some(class)) => Ok(Self::Providers { class }),
+            (BucketKind::ClassSetup, Some(class)) => Ok(Self::ClassSetup { class }),
+            (BucketKind::Bootstrap, Some(_)) => Err(ModelError::BucketClass {
+                bucket: parsed.name(),
+                expected: false,
+            }),
+            (BucketKind::Providers | BucketKind::ClassSetup, None) => {
+                Err(ModelError::BucketClass {
+                    bucket: parsed.name(),
+                    expected: true,
+                })
+            }
+        };
+    }
+
+    const fn kind(&self) -> BucketKind {
+        return match self {
+            Self::Bootstrap => BucketKind::Bootstrap,
+            Self::Providers { .. } => BucketKind::Providers,
+            Self::ClassSetup { .. } => BucketKind::ClassSetup,
+        };
+    }
+
+    #[must_use]
+    pub fn class(&self) -> Option<&str> {
+        return match self {
+            Self::Bootstrap => None,
+            Self::Providers { class } | Self::ClassSetup { class } => Some(class),
+        };
+    }
+}
+
+impl TryFrom<RawBucket> for Bucket {
+    type Error = ModelError;
+
+    fn try_from(raw: RawBucket) -> Result<Self, ModelError> {
+        return Self::new(&raw.bucket, raw.class);
+    }
+}
+
+impl From<Bucket> for RawBucket {
+    fn from(bucket: Bucket) -> Self {
+        return Self {
+            bucket: bucket.kind().name().to_owned(),
+            class: bucket.class().map(str::to_owned),
+        };
+    }
+}
+
+impl fmt::Display for Bucket {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Bootstrap => formatter.write_str("bootstrap"),
+            Self::Providers { class } => write!(formatter, "data providers of {class}"),
+            Self::ClassSetup { class } => write!(formatter, "class setup of {class}"),
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Subject {
+    Test(String),
+    Bucket(Bucket),
+}
+
+impl Subject {
+    #[must_use]
+    pub fn test(&self) -> Option<&str> {
+        return match self {
+            Self::Test(name) => Some(name),
+            Self::Bucket(_) => None,
+        };
+    }
+
+    #[must_use]
+    pub const fn bucket(&self) -> Option<&Bucket> {
+        return match self {
+            Self::Test(_) => None,
+            Self::Bucket(bucket) => Some(bucket),
+        };
+    }
+
+    fn check(&self) -> Result<(), ModelError> {
+        return match self {
+            Self::Test(name) if name.is_empty() => Err(ModelError::EmptyTestName),
+            Self::Bucket(bucket) if bucket.class().is_some_and(str::is_empty) => {
+                Err(ModelError::EmptyBucketClass)
+            }
+            Self::Test(_) | Self::Bucket(_) => Ok(()),
+        };
+    }
+}
+
+impl fmt::Display for Subject {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Test(name) => formatter.write_str(name),
+            Self::Bucket(bucket) => write!(formatter, "{bucket}"),
+        };
+    }
+}
+
+impl Serialize for Subject {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        return match self {
+            Self::Test(name) => serializer.serialize_str(name),
+            Self::Bucket(bucket) => bucket.serialize(serializer),
+        };
+    }
+}
+
+struct SubjectVisitor;
+
+impl<'de> Visitor<'de> for SubjectVisitor {
+    type Value = Subject;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return formatter.write_str("a test name or a bucket object");
+    }
+
+    fn visit_str<E: de::Error>(self, name: &str) -> Result<Subject, E> {
+        return Ok(Subject::Test(name.to_owned()));
+    }
+
+    fn visit_string<E: de::Error>(self, name: String) -> Result<Subject, E> {
+        return Ok(Subject::Test(name));
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Subject, A::Error> {
+        return Bucket::deserialize(de::value::MapAccessDeserializer::new(map))
+            .map(Subject::Bucket);
+    }
+}
+
+impl<'de> Deserialize<'de> for Subject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        return deserializer.deserialize_any(SubjectVisitor);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Subject>")]
+pub struct TestTable(pub(super) Vec<Subject>);
+
+impl TestTable {
+    pub fn new(subjects: Vec<Subject>) -> Result<Self, ModelError> {
+        subjects.iter().try_for_each(Subject::check)?;
+        if u32::try_from(subjects.len()).is_err() {
+            return Err(ModelError::TooManyTests {
+                count: subjects.len(),
+            });
+        }
+        ensure_ascending(
+            &subjects,
+            Collection::Tests,
+            |previous, next| return previous < next,
+            |subject| return format!("{subject:?}"),
+        )?;
+        return Ok(Self(subjects));
+    }
+
+    pub fn from_unordered(subjects: &[Subject]) -> Result<(Self, Vec<TestIndex>), ModelError> {
+        let mut order: Vec<usize> = (0..subjects.len()).collect();
+        order.sort_unstable_by(|left, right| {
+            return subjects.get(*left).cmp(&subjects.get(*right));
+        });
+        let mut indexes = vec![TestIndex(0); subjects.len()];
+        let mut sorted = Vec::with_capacity(subjects.len());
         for position in order {
-            let (Some(name), Some(slot), Ok(index)) = (
-                names.get(position),
+            let (Some(subject), Some(slot), Ok(index)) = (
+                subjects.get(position),
                 indexes.get_mut(position),
                 u32::try_from(sorted.len()),
             ) else {
-                return Err(ModelError::TooManyTests { count: names.len() });
+                return Err(ModelError::TooManyTests {
+                    count: subjects.len(),
+                });
             };
             *slot = TestIndex(index);
-            sorted.push(name.clone());
+            sorted.push(subject.clone());
         }
         return Ok((Self::new(sorted)?, indexes));
     }
 
     #[must_use]
-    pub fn names(&self) -> &[String] {
+    pub fn subjects(&self) -> &[Subject] {
         return &self.0;
+    }
+
+    pub fn tests(&self) -> impl Iterator<Item = &str> {
+        return self.0.iter().map_while(Subject::test);
     }
 
     #[must_use]
@@ -394,16 +595,21 @@ impl TestTable {
     }
 
     #[must_use]
-    pub fn name(&self, index: TestIndex) -> Option<&str> {
-        return self.0.get(index.position()?).map(String::as_str);
+    pub fn subject(&self, index: TestIndex) -> Option<&Subject> {
+        return self.0.get(index.position()?);
+    }
+
+    #[must_use]
+    pub fn test(&self, index: TestIndex) -> Option<&str> {
+        return self.subject(index).and_then(Subject::test);
     }
 }
 
-impl TryFrom<Vec<String>> for TestTable {
+impl TryFrom<Vec<Subject>> for TestTable {
     type Error = ModelError;
 
-    fn try_from(names: Vec<String>) -> Result<Self, ModelError> {
-        return Self::new(names);
+    fn try_from(subjects: Vec<Subject>) -> Result<Self, ModelError> {
+        return Self::new(subjects);
     }
 }
 

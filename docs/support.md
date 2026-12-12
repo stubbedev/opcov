@@ -24,7 +24,7 @@ follow the extension's version. `docs/report-schema.md` holds the details.
 The PHP package checks the loaded extension at startup and refuses to run
 unless both are on the same compatibility line: the same major version, or
 the same minor version before 1.0.0. After writing a report it also checks
-that the file declares `opcov-report/1`.
+that the file declares `opcov-report/2`.
 
 ## Supported PHP versions
 

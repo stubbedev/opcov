@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::error::ModelError;
 use super::model::{
     FileCoverage, Function, Generator, Header, HitSet, IdSorted, Identified, Loop, LoopId, Outcome,
-    OutcomeId, Report, Resolved, Settings, SourcePath, TestIndex, TestRefs, TestTable,
+    OutcomeId, Report, Resolved, Settings, SourcePath, Subject, TestIndex, TestRefs, TestTable,
 };
 use crate::cfg::FunctionKey;
 
@@ -350,13 +350,13 @@ pub(super) fn plan(headers: &[&Header]) -> Result<MergePlan, MergeError> {
     }
     let mut cursors: Vec<_> = headers
         .iter()
-        .map(|header| return header.tests.names().iter().peekable())
+        .map(|header| return header.tests.subjects().iter().peekable())
         .collect();
     let mut remaps: Vec<Vec<Option<TestIndex>>> = headers
         .iter()
         .map(|header| return Vec::with_capacity(header.tests.len()))
         .collect();
-    let mut names: Vec<String> = Vec::new();
+    let mut names: Vec<Subject> = Vec::new();
     while let Some(next) = cursors
         .iter_mut()
         .filter_map(|cursor| return cursor.peek().copied())

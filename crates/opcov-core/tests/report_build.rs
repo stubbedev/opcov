@@ -2,7 +2,8 @@
 mod build {
     use opcov_core::cfg::Line;
     use opcov_core::report::{
-        HitSet, ModelError, PathBase, Root, Sha256, TestIndex, TestTable, line_hits,
+        Bucket, HitSet, ModelError, PathBase, Root, Sha256, Subject, TestIndex, TestTable,
+        line_hits,
     };
 
     fn line(number: u32) -> Line {
@@ -68,15 +69,45 @@ mod build {
 
     #[test]
     fn unordered_test_names_are_sorted_and_mapped() {
-        let names = ["b", "c", "a"].map(str::to_owned);
+        let test = |name: &str| return Subject::Test(name.to_owned());
+        let bootstrap = Subject::Bucket(Bucket::Bootstrap);
+        let providers = |class: &str| {
+            return Subject::Bucket(Bucket::Providers {
+                class: class.to_owned(),
+            });
+        };
+        let names = [
+            providers("B"),
+            test("b"),
+            bootstrap.clone(),
+            test("c"),
+            providers("A"),
+            test("a"),
+        ];
         let (table, indexes) = TestTable::from_unordered(&names).unwrap();
-        assert_eq!(table.names(), ["a", "b", "c"], "sorted table");
+        assert_eq!(
+            table.subjects(),
+            [
+                test("a"),
+                test("b"),
+                test("c"),
+                bootstrap,
+                providers("A"),
+                providers("B")
+            ],
+            "tests first, then buckets, each sorted"
+        );
+        assert_eq!(
+            table.tests().collect::<Vec<_>>(),
+            ["a", "b", "c"],
+            "the tests are the table's prefix"
+        );
         assert_eq!(
             indexes,
-            [1, 2, 0].map(TestIndex::new),
+            [5, 1, 3, 2, 4, 0].map(TestIndex::new),
             "each input position maps to its sorted index"
         );
-        let duplicate = ["a", "a"].map(str::to_owned);
+        let duplicate = [test("a"), test("a")];
         assert!(
             TestTable::from_unordered(&duplicate).is_err(),
             "duplicates are refused"

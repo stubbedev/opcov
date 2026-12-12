@@ -12,14 +12,14 @@ use opcov_core::{
     encoding,
     filter::SkipReason,
     output::write_atomically,
-    report::{LoopId, OutcomeId, PathBase, Root},
+    report::{Bucket, LoopId, OutcomeId, PathBase, Root, Subject},
 };
 use opcov_sys::{
     ArgInfo, HashTable, MAXPATHLEN, MAY_BE_ARRAY, MAY_BE_NULL, MAY_BE_STRING, MAY_BE_VOID, ZTS,
     argument, function_entry, opcov_array_entry_at, opcov_array_value_at, opcov_getcwd,
     opcov_parse_array, opcov_parse_optional_string, opcov_parse_path, opcov_parse_path_and_array,
-    opcov_read_bool, opcov_read_string, opcov_type_name, optional_argument, zend_execute_data,
-    zend_function_entry, zend_string, zend_ulong, zval,
+    opcov_parse_string_and_optional_string, opcov_read_bool, opcov_read_string, opcov_type_name,
+    optional_argument, zend_execute_data, zend_function_entry, zend_string, zend_ulong, zval,
 };
 use serde_json::{Map, Value, json};
 
@@ -64,11 +64,22 @@ static REPORT: ArgInfo<2> = ArgInfo::new(
     ],
 );
 
+static OUTSIDE: ArgInfo<2> = ArgInfo::new(
+    1,
+    MAY_BE_VOID,
+    [
+        argument(c"bucket", MAY_BE_STRING),
+        optional_argument(c"class", MAY_BE_STRING | MAY_BE_NULL, c"null"),
+    ],
+);
+
 pub(crate) const ENSURE_CAN_COLLECT: zend_function_entry =
     function_entry(c"opcov\\ensure_can_collect", ensure_can_collect, &VOID);
 pub(crate) const START: zend_function_entry = function_entry(c"opcov\\start", start, &VOID);
 pub(crate) const STOP: zend_function_entry = function_entry(c"opcov\\stop", stop, &TEST);
 pub(crate) const RESET: zend_function_entry = function_entry(c"opcov\\reset", reset, &VOID);
+pub(crate) const ATTRIBUTE_OUTSIDE: zend_function_entry =
+    function_entry(c"opcov\\attribute_outside", attribute_outside, &OUTSIDE);
 pub(crate) const EXECUTABLE: zend_function_entry =
     function_entry(c"opcov\\executable", executable, &FILES);
 pub(crate) const GET_STATUS: zend_function_entry =
@@ -289,7 +300,9 @@ unsafe extern "C" fn stop(execute_data: *mut zend_execute_data, return_value: *m
             engine.drop_pending();
             engine.collect_hits();
             if let Some(test) = test {
-                engine.attribution.attribute(test, &engine.scratch.covered);
+                engine
+                    .attribution
+                    .attribute(Subject::Test(test.to_owned()), &engine.scratch.covered);
             }
             let Engine {
                 hits,
@@ -333,6 +346,81 @@ unsafe extern "C" fn reset(execute_data: *mut zend_execute_data, _return_value: 
             php::throw(
                 Exception::Logic,
                 "opcov\\reset() was called while collecting; call opcov\\stop() first",
+            );
+        }
+    });
+}
+
+unsafe fn bucket_argument(execute_data: *mut zend_execute_data) -> Option<Result<Bucket, String>> {
+    let (mut kind, mut kind_length) = (core::ptr::null::<c_char>(), 0_usize);
+    let (mut class, mut class_length) = (core::ptr::null::<c_char>(), 0_usize);
+    // SAFETY: the caller passes the frame of this call.
+    let parsed = unsafe {
+        opcov_parse_string_and_optional_string(
+            execute_data,
+            &raw mut kind,
+            &raw mut kind_length,
+            &raw mut class,
+            &raw mut class_length,
+        )
+    };
+    if !parsed {
+        return None;
+    }
+    let text = |raw: *const c_char, length: usize, name: &str| {
+        // SAFETY: a PHP string argument's bytes stay alive during this call.
+        let bytes = unsafe { core::slice::from_raw_parts(raw.cast::<u8>(), length) };
+        return str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_invalid| return format!("Argument {name} must be valid UTF-8"));
+    };
+    let kind = match text(kind, kind_length, "#1 ($bucket)") {
+        Ok(kind) => kind,
+        Err(error) => return Some(Err(error)),
+    };
+    let class = if class.is_null() {
+        None
+    } else {
+        match text(class, class_length, "#2 ($class)") {
+            Ok(class) => Some(class),
+            Err(error) => return Some(Err(error)),
+        }
+    };
+    return Some(Bucket::new(&kind, class).map_err(|error| return error.to_string()));
+}
+
+unsafe extern "C" fn attribute_outside(
+    execute_data: *mut zend_execute_data,
+    _return_value: *mut zval,
+) {
+    guard(EntryPoint::AttributeOutside, (), || {
+        // SAFETY: the engine calls this handler with the frame of this call.
+        let bucket = match unsafe { bucket_argument(execute_data) } {
+            None => return,
+            Some(Err(error)) => {
+                php::throw(
+                    Exception::Value,
+                    &format!("opcov\\attribute_outside(): {error}"),
+                );
+                return;
+            }
+            Some(Ok(bucket)) => bucket,
+        };
+        if let Some(reason) = off_reason() {
+            refuse(&reason);
+            return;
+        }
+        let collecting = with_engine(|engine| {
+            if engine.collecting {
+                return true;
+            }
+            engine.attribute_strays(bucket);
+            return false;
+        });
+        if collecting == Some(true) {
+            php::throw(
+                Exception::Logic,
+                "opcov\\attribute_outside() was called while collecting; call opcov\\stop() first",
             );
         }
     });

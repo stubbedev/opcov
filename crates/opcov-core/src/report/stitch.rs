@@ -9,7 +9,7 @@ use super::combine::{
 use super::decode::ReportReader;
 use super::encode::{ReportWriter, WriteError};
 use super::error::ModelError;
-use super::model::{FileCoverage, Header, SourcePath, TestIndex, TestTable};
+use super::model::{FileCoverage, Header, SourcePath, Subject, TestIndex, TestTable};
 use super::streaming::{StreamMergeError, StreamSource};
 
 const BASELINE: InputId = InputId::new(0);
@@ -21,7 +21,7 @@ struct StitchPlan {
     partial: Remap,
 }
 
-fn next_index(names: &[String]) -> Result<TestIndex, MergeError> {
+fn next_index(names: &[Subject]) -> Result<TestIndex, MergeError> {
     return u32::try_from(names.len())
         .map(TestIndex::new)
         .map_err(|_overflow| {
@@ -34,7 +34,7 @@ fn next_index(names: &[String]) -> Result<TestIndex, MergeError> {
 fn plan(
     baseline: &Header,
     partial: &Header,
-    replaced: &impl Fn(&str) -> bool,
+    replaced: &impl Fn(&Subject) -> bool,
 ) -> Result<StitchPlan, MergeError> {
     if let Some((field, left, right)) = first_difference(baseline, partial) {
         return Err(MergeError::Header(Box::new(HeaderMismatch {
@@ -45,8 +45,8 @@ fn plan(
             right,
         })));
     }
-    let (old, new) = (baseline.tests.names(), partial.tests.names());
-    let mut names: Vec<String> = Vec::with_capacity(old.len().saturating_add(new.len()));
+    let (old, new) = (baseline.tests.subjects(), partial.tests.subjects());
+    let mut names: Vec<Subject> = Vec::with_capacity(old.len().saturating_add(new.len()));
     let mut kept = Vec::with_capacity(old.len());
     let mut rerun = Vec::with_capacity(new.len());
     let mut old = old.iter().peekable();
@@ -110,7 +110,9 @@ fn stitch_entry(
     if let Some(index) = stale {
         return Err(MergeError::Stale(Box::new(StaleEntry {
             path: path.clone(),
-            test: tests.name(index).unwrap_or_default().to_owned(),
+            test: tests
+                .subject(index)
+                .map_or_else(String::new, ToString::to_string),
         })));
     }
     return Ok(new);
@@ -129,7 +131,7 @@ fn take_at(
 pub fn stitch_streams<R, W>(
     baseline: R,
     partial: R,
-    replaced: impl Fn(&str) -> bool,
+    replaced: impl Fn(&Subject) -> bool,
     changed: impl Fn(&SourcePath) -> bool,
     out: W,
 ) -> Result<W, StreamMergeError>
