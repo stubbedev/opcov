@@ -12,7 +12,7 @@ mod prefilter {
 
     use crate::conventions::conventions_copy;
 
-    const FILES: [(&str, &str); 12] = [
+    const FILES: [(&str, &str); 13] = [
         (
             "app/Pre/Subjects.php",
             "<?php
@@ -211,6 +211,23 @@ final class UsesTraitDynamic extends \\App\\Pre\\Target
 ",
         ),
         (
+            "app/Pre/Uses/OpenLiteral.php",
+            "<?php
+
+namespace App\\Pre\\Uses;
+
+final class OpenLiteral
+{
+    public function go(object $receiver): void
+    {
+        $receiver->{'other'}();
+        $receiver->{('other')}();
+        $receiver->{('other')};
+    }
+}
+",
+        ),
+        (
             "app/Pre/Uses/Plain.php",
             "<?php
 
@@ -396,8 +413,9 @@ final class Elsewhere
         let search = index.uses(&request("method App\\Pre\\Target::run"));
         assert_eq!(
             search.analysed, 3,
-            "of the eleven files only the one naming members on a related receiver, the one naming them on an \
-             unknown receiver and the trait are analysed"
+            "of the twelve files only the one naming members on a related receiver, the one naming them on an \
+             unknown receiver and the trait are analysed: a literal name in braces, parenthesised or not, names \
+             no other member"
         );
         assert_eq!(
             search

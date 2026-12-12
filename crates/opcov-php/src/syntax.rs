@@ -3,7 +3,8 @@ use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_span::Span;
 use mago_syntax::cst::{
-    Access, Argument, ArrayElement, ClassLikeConstantSelector, Expression, Hint, Literal, Variable,
+    Access, Argument, ArrayElement, ClassLikeConstantSelector, ClassLikeMemberSelector, Expression,
+    Hint, Literal, Variable,
 };
 use mago_word::Word;
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,21 @@ pub(crate) fn function_name<'arena>(function: &Expression<'arena>) -> Option<&'a
         .value()
         .rsplit(|byte| return char::from(*byte) == NAMESPACE_SEPARATOR)
         .next();
+}
+
+pub(crate) const fn member_name<'arena>(
+    selector: &ClassLikeMemberSelector<'arena>,
+) -> Option<&'arena [u8]> {
+    return match selector {
+        ClassLikeMemberSelector::Identifier(identifier) => Some(identifier.value),
+        ClassLikeMemberSelector::Expression(selector) => {
+            match selector.expression.unparenthesized() {
+                Expression::Literal(Literal::String(string)) => string.value,
+                _ => None,
+            }
+        }
+        ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => None,
+    };
 }
 
 pub(crate) fn is_this(expression: &Expression<'_>) -> bool {
@@ -250,7 +266,7 @@ fn is_application(names: &ResolvedNames<'_>, expression: &Expression<'_>) -> boo
         Expression::Variable(Variable::Direct(variable)) => variable.name == APPLICATION_VARIABLE,
         Expression::Access(Access::Property(access)) => {
             is_this(access.object)
-                && matches!(&access.property, mago_syntax::cst::ClassLikeMemberSelector::Identifier(property) if property.value == APPLICATION_PROPERTY)
+                && matches!(&access.property, ClassLikeMemberSelector::Identifier(property) if property.value == APPLICATION_PROPERTY)
         }
         Expression::Call(mago_syntax::cst::Call::Function(call)) => {
             matches!(call.function, Expression::Identifier(function) if RESOLVERS.iter().any(|resolver| return names_function(names, function, resolver)))

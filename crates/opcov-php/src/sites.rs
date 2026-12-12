@@ -36,7 +36,7 @@ use crate::members::literal_key;
 use crate::narrowing::arity;
 use crate::syntax::{
     CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
-    closure_name, is_this, short_name, string_literal,
+    closure_name, is_this, member_name, short_name, string_literal,
 };
 use crate::triggers::{HANDINGS, Moment, RULES, VALIDATING, passes, returns};
 use crate::types::Dispatch;
@@ -547,12 +547,10 @@ pub(crate) fn name(selector: &ClassLikeMemberSelector<'_>) -> Option<Name> {
             Some(Name::Literal(text(identifier.value)))
         }
         ClassLikeMemberSelector::Variable(variable) => Some(Name::Dynamic(variable.span())),
-        ClassLikeMemberSelector::Expression(expression) => {
-            Some(string_literal(expression.expression).map_or_else(
-                || return Name::Dynamic(expression.expression.span()),
-                Name::Literal,
-            ))
-        }
+        ClassLikeMemberSelector::Expression(expression) => Some(member_name(selector).map_or_else(
+            || return Name::Dynamic(expression.expression.span()),
+            |member| return Name::Literal(text(member)),
+        )),
         ClassLikeMemberSelector::Missing(_) => None,
     };
 }

@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::scope::{Inherited, Scope, Scoped, scope};
 use crate::syntax::{
-    CALLBACK, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string, is_this, short_name,
+    CALLBACK, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string, is_this, member_name,
+    short_name,
 };
 
 pub(super) const CONSTRUCTOR: &str = "__construct";
@@ -312,19 +313,6 @@ fn parameter_position(parameters: &[Parameter<'_>], expression: &Expression<'_>)
     return parameters
         .iter()
         .position(|parameter| return parameter.name == variable.name && parameter.plain);
-}
-
-const fn member_name<'arena>(selector: &ClassLikeMemberSelector<'arena>) -> Option<&'arena [u8]> {
-    return match selector {
-        ClassLikeMemberSelector::Identifier(identifier) => Some(identifier.value),
-        ClassLikeMemberSelector::Expression(selector) => {
-            match selector.expression.unparenthesized() {
-                Expression::Literal(Literal::String(string)) => string.value,
-                _ => None,
-            }
-        }
-        ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => None,
-    };
 }
 
 fn literal_member(selector: &ClassLikeMemberSelector<'_>) -> Option<String> {

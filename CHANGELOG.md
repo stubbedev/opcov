@@ -161,6 +161,11 @@ as the release notes, and refuses to release a version that has no section here.
   `clone()` imported under another name (`use function unserialize as
   restore;`), called or taken as a first-class callable, and no longer keeps
   a readonly promoted property exact through them (#226).
+- `opcov consumers` treats a parenthesised literal member name,
+  `$object->{('name')}`, as the written-out `$object->name`, as it already
+  did for `$object->{'name'}`, instead of as a name built at run time: a file
+  naming a member of an unknown receiver only that way is no longer analysed
+  for every target method (#227).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call
