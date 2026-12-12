@@ -3,6 +3,7 @@ use mago_codex::ttype::union::TUnion;
 
 use super::inflector::plural_studly;
 use crate::eloquent::{self, Lookup, attribute_argument, class_attribute, property_default, snake};
+use crate::syntax::short_name;
 
 const TABLE_ATTRIBUTE: &str = "Illuminate\\Database\\Eloquent\\Attributes\\Table";
 const TABLE_PROPERTY: &str = "$table";
@@ -16,7 +17,6 @@ const GET_FOREIGN_KEY: &[u8] = b"getForeignKey";
 const NAME_ARGUMENT: &[u8] = b"name";
 const KEY_ARGUMENT: &[u8] = b"key";
 const DEFAULT_KEY: &str = "id";
-const NAMESPACE_SEPARATOR: char = '\\';
 
 enum Literal {
     Null,
@@ -98,11 +98,7 @@ pub(crate) fn table_of(metadata: &CodebaseMetadata, model: &str) -> Option<Strin
         Literal::Other => None,
         Literal::Null => {
             let original = class.original_name.to_string();
-            let basename = original
-                .rsplit(NAMESPACE_SEPARATOR)
-                .next()
-                .unwrap_or(&original);
-            plural_studly(basename).map(|plural| return snake(&plural))
+            plural_studly(short_name(&original)).map(|plural| return snake(&plural))
         }
     };
 }
@@ -139,9 +135,9 @@ pub(crate) fn foreign_key_of(metadata: &CodebaseMetadata, model: &str) -> Option
     }
     let class = metadata.get_class_like(model.as_bytes())?;
     let original = class.original_name.to_string();
-    let basename = original
-        .rsplit(NAMESPACE_SEPARATOR)
-        .next()
-        .unwrap_or(&original);
-    return Some(format!("{}_{}", snake(basename), key_of(metadata, model)?));
+    return Some(format!(
+        "{}_{}",
+        snake(short_name(&original)),
+        key_of(metadata, model)?
+    ));
 }

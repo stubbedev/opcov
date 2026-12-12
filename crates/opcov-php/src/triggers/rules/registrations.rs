@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 
 use super::events::heard;
 use super::{Feature, Framework, Member, same};
-use crate::facts::{NEW, short_name};
+use crate::facts::NEW;
 use crate::hierarchy::Hierarchy;
 use crate::laravel::{
     Chosen, ExceptionHandling as Handling, Family, Loading, Reach, Reached, Selection, Stores,
     mixed_in, store,
 };
 use crate::sites::Arity;
+use crate::syntax::short_name;
 use crate::target::Resolution;
 use crate::triggers::{
     At, Cause, Channel, Creation, Edge, Event, Items, Moment, Occasion, Occurrence, Passes,

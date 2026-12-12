@@ -1,36 +1,30 @@
+use mago_codex::build_synthetic_name;
+use mago_database::file::File;
 use mago_names::ResolvedNames;
+use mago_span::Span;
 use mago_syntax::cst::{
     Access, Argument, ArrayElement, ClassLikeConstantSelector, Expression, Hint, Literal, Variable,
 };
+use mago_word::Word;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const CLASS_CONSTANT: &[u8] = b"class";
 pub(crate) const THIS: &[u8] = b"$this";
 pub(crate) const CALLBACK: &str = "callback";
-pub(crate) const CALLING_FUNCTIONS: [(&[u8], usize); 18] = [
-    (b"array_all", 1),
-    (b"array_any", 1),
-    (b"array_filter", 1),
-    (b"array_find", 1),
-    (b"array_find_key", 1),
-    (b"array_map", 0),
-    (b"array_reduce", 1),
-    (b"array_walk", 1),
-    (b"array_walk_recursive", 1),
-    (b"call_user_func", 0),
-    (b"call_user_func_array", 0),
-    (b"forward_static_call", 0),
-    (b"forward_static_call_array", 0),
-    (b"iterator_apply", 1),
-    (b"preg_replace_callback", 1),
-    (b"uasort", 1),
-    (b"uksort", 1),
-    (b"usort", 1),
-];
+pub(crate) const CLOSURE: &str = "Closure";
 pub(crate) const UNSERIALIZERS: [&[u8]; 2] = [b"unserialize", b"igbinary_unserialize"];
 const LARAVEL_CALLBACK: char = '@';
 const STATIC_CALLBACK: &str = "::";
 const NAMESPACE_SEPARATOR: char = '\\';
+const SYNTHETIC_CLOSURE: &str = "closure";
+
+pub(crate) fn short_name(name: &str) -> &str {
+    return name.rsplit(NAMESPACE_SEPARATOR).next().unwrap_or(name);
+}
+
+pub(crate) fn closure_name(file: &File, span: Span) -> Word {
+    return build_synthetic_name(SYNTHETIC_CLOSURE, file, span);
+}
 
 pub(crate) fn function_name<'arena>(function: &Expression<'arena>) -> Option<&'arena [u8]> {
     let Expression::Identifier(identifier) = function else {

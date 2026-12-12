@@ -16,10 +16,11 @@ use mago_word::word;
 
 use super::models::declares;
 use super::{Feature, Framework, Member, listed, same};
-use crate::facts::{CONSTRUCTOR, flattened_atomics, short_name};
+use crate::facts::{CONSTRUCTOR, flattened_atomics};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{Mapping, descendants};
 use crate::sites::{Arity, Calling};
+use crate::syntax::short_name;
 use crate::target::{Resolution, Unknown};
 use crate::triggers::{Cause, Edge, Moment, Occasion, Occurrence, Passes, Trigger};
 use crate::types::{Classes, literal_strings, union_of};

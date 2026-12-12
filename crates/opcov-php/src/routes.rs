@@ -8,9 +8,9 @@ use crate::hierarchy::Hierarchy;
 use crate::index::Index;
 use crate::laravel::bound_parameter;
 use crate::project::Project;
+use crate::syntax::CLOSURE;
 use crate::target::{Kind, Target};
 
-const CLOSURE: &str = "Closure";
 const INVOKE: &str = "__invoke";
 const HANDLE: &str = "handle";
 const CONSTRUCT: &str = "__construct";

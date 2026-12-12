@@ -21,8 +21,8 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 
 use crate::consumers::Mentions;
 use crate::declaration::normalized;
-use crate::facts::short_name;
 use crate::index::Index;
+use crate::syntax::short_name;
 use crate::target::{Kind, Target};
 
 const CONSTRUCTOR: &str = "__construct";

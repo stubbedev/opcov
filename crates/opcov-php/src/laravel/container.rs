@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
-use mago_codex::build_synthetic_name;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::attribute::AttributeMetadata;
 use mago_codex::ttype::combiner::CombinerOptions;
@@ -24,7 +23,7 @@ use super::evaluate::{Evaluator, Found as Evaluated};
 use super::providers::RegisteredProviders;
 use super::values::{Contextual, Key, Possible, Value, of_type};
 use crate::analysis::Analyses;
-use crate::syntax::{Slot, argument_value, class_or_string, hint_classes};
+use crate::syntax::{Slot, argument_value, class_or_string, closure_name, hint_classes};
 use crate::types::{Classes, Reading, classes_of, literal_strings};
 
 pub(super) const FACADE: &[u8] = b"Illuminate\\Support\\Facades\\Facade";
@@ -34,7 +33,6 @@ const BIND_ATTRIBUTE: &[u8] = b"Illuminate\\Container\\Attributes\\Bind";
 const BIND_WHEN_ATTRIBUTE: &[u8] = b"Illuminate\\Container\\Attributes\\BindWhen";
 const ACCESSOR: &[u8] = b"getFacadeAccessor";
 const WILDCARD: &str = "*";
-const CLOSURE: &str = "closure";
 const APPLICATION_KEY: &str = "app";
 const PRIMITIVE: char = '$';
 const BINDINGS_PROPERTY: &[u8] = b"$bindings";
@@ -453,7 +451,7 @@ impl<'a> Found<'a> {
             .iter()
             .map(|typing| {
                 return Pending {
-                    closure: build_synthetic_name(CLOSURE, self.file, typing.closure),
+                    closure: closure_name(self.file, typing.closure),
                     span: typing.closure,
                     roles: typing.roles.clone(),
                 };

@@ -30,7 +30,7 @@ use mago_syntax::cst::{
 use mago_syntax::walker::Walker;
 use mago_word::{Word, word};
 
-use crate::syntax::{CALLING_FUNCTIONS, UNSERIALIZERS, function_name};
+use crate::syntax::{CLOSURE, UNSERIALIZERS, function_name};
 
 const EXTRACT: &[u8] = b"extract";
 const COMPACT: &[u8] = b"compact";
@@ -40,8 +40,27 @@ const CONSTRUCTOR: &[u8] = b"__construct";
 const SET: &[u8] = b"set";
 const VALUE: &[u8] = b"$value";
 const THIS: &[u8] = b"$this";
-const CLOSURE: &[u8] = b"Closure";
 
+const INVOKING_FUNCTIONS: [&[u8]; 18] = [
+    b"array_all",
+    b"array_any",
+    b"array_filter",
+    b"array_find",
+    b"array_find_key",
+    b"array_map",
+    b"array_reduce",
+    b"array_walk",
+    b"array_walk_recursive",
+    b"call_user_func",
+    b"call_user_func_array",
+    b"forward_static_call",
+    b"forward_static_call_array",
+    b"iterator_apply",
+    b"preg_replace_callback",
+    b"uasort",
+    b"uksort",
+    b"usort",
+];
 const INVOKING_CLASSES: [&[u8]; 6] = [
     b"Illuminate\\Database\\Concerns\\BuildsQueries",
     b"Illuminate\\Database\\Eloquent\\Collection",
@@ -141,9 +160,10 @@ fn invokable(parameter: &FunctionLikeParameterMetadata) -> bool {
             && types.iter().all(|atomic| {
                 return match atomic {
                     TAtomic::Callable(_) | TAtomic::Null => true,
-                    TAtomic::Object(TObject::Named(named)) => {
-                        named.name.as_bytes().eq_ignore_ascii_case(CLOSURE)
-                    }
+                    TAtomic::Object(TObject::Named(named)) => named
+                        .name
+                        .as_bytes()
+                        .eq_ignore_ascii_case(CLOSURE.as_bytes()),
                     _ => false,
                 };
             });
@@ -2272,7 +2292,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             return !callees.is_empty()
                 && callees.iter().all(|callee| {
                     return calls_back(callee)
-                        && CALLING_FUNCTIONS.iter().any(|(name, _)| {
+                        && INVOKING_FUNCTIONS.iter().any(|name| {
                             return callee.name.as_bytes().eq_ignore_ascii_case(name);
                         });
                 });

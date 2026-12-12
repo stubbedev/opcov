@@ -254,7 +254,7 @@ fn trait_basenames(codebase: &CodebaseMetadata, class: &str) -> Vec<String> {
     }
     return found
         .iter()
-        .map(|used| return crate::facts::short_name(used).to_owned())
+        .map(|used| return crate::syntax::short_name(used).to_owned())
         .collect();
 }
 

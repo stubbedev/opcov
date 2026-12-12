@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::facts::{case_value, real_method};
 use crate::hierarchy::Hierarchy;
-use crate::syntax::{argument_value, class_constant, function_name, is_this, string_literal};
+use crate::syntax::{
+    argument_value, class_constant, function_name, is_this, short_name, string_literal,
+};
 use crate::target::Resolution;
 
 const FACADE: &str = "Illuminate\\Support\\Facades\\Gate";
@@ -316,19 +318,12 @@ impl Gate {
         {
             return true;
         }
-        let Some(base) = class
-            .rsplit(SEPARATOR)
-            .next()
-            .and_then(|short| return short.strip_suffix(POLICY_SUFFIX))
-        else {
+        let Some(base) = short_name(class).strip_suffix(POLICY_SUFFIX) else {
             return false;
         };
         return hierarchy.codebase().class_likes.values().any(|metadata| {
             let name = metadata.original_name.to_string();
-            return name
-                .rsplit(SEPARATOR)
-                .next()
-                .is_some_and(|short| return same(short, base))
+            return same(short_name(&name), base)
                 && guessed_policies(&name)
                     .iter()
                     .any(|candidate| return same(candidate, class));

@@ -139,6 +139,18 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov consumers` no longer keeps a readonly promoted property exact when a
+  callable that is not a closure, a first-class callable or a literal name is
+  handed to a native or vendor function taking a callable that opcov did not
+  list, such as `set_error_handler($name)`, `register_shutdown_function()`,
+  `spl_autoload_register()`, `ob_start()` or the last argument of
+  `array_udiff()` and the other `u` diff and intersect functions: the
+  callable parameters now come from the functions' signatures in the PHP
+  stubs and the vendor code instead of a hand-kept list (#223).
+- `opcov consumers` treats a method name written as a literal string,
+  `$object->{'setValue'}()`, as the written-out `$object->setValue()`: it
+  ends a readonly promoted property's exactness only when the receiver may
+  be a class opcov does not read, instead of for every receiver (#224).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

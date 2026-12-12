@@ -2,8 +2,8 @@ mod contained;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mago_codex::get_anonymous_class_name;
 use mago_codex::metadata::CodebaseMetadata;
-use mago_codex::{build_synthetic_name, get_anonymous_class_name};
 use mago_database::file::File;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
@@ -36,7 +36,7 @@ use crate::members::literal_key;
 use crate::narrowing::arity;
 use crate::syntax::{
     CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
-    is_this, string_literal,
+    closure_name, is_this, short_name, string_literal,
 };
 use crate::triggers::{HANDINGS, Moment, RULES, VALIDATING, passes, returns};
 use crate::types::Dispatch;
@@ -1099,7 +1099,7 @@ impl Collector<'_, '_> {
         };
         let named = match callee {
             Callee::Function(candidates) => candidates.iter().any(|candidate| {
-                return validates(candidate.rsplit('\\').next().unwrap_or(candidate));
+                return validates(short_name(candidate));
             }),
             Callee::Method {
                 member: Name::Literal(member),
@@ -1554,10 +1554,6 @@ impl Collector<'_, '_> {
         }
     }
 
-    fn closure_name(&self, span: Span) -> Word {
-        return build_synthetic_name("closure", self.file, span);
-    }
-
     fn element_key(access: &ArrayAccess<'_>, sites: &mut Sites) {
         let receiver = access.array.unparenthesized();
         if !matches!(
@@ -1688,7 +1684,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         };
         Self::open(
             sites,
-            Enclosing::Closure(self.closure_name(closure.span())),
+            Enclosing::Closure(closure_name(self.file, closure.span())),
             calling,
             closure.span(),
         );
@@ -1705,7 +1701,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sites> for Collector<'_, 'arena> {
         } else {
             sites.calling()
         };
-        let name = self.closure_name(arrow.span());
+        let name = closure_name(self.file, arrow.span());
         let enclosing = Enclosing::Closure(name);
         let returned = Position::Returned(enclosing.clone());
         Self::coerce(arrow.expression, &returned, sites);

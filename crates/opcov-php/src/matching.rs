@@ -7,12 +7,13 @@ use mago_word::{ascii_lowercase_word, word};
 
 use crate::eloquent::reaching;
 use crate::facts::{
-    CONSTRUCTOR, DESTRUCTOR, IMPLIED, Magic, NEW, Reference, implied_words, serves, short_name,
+    CONSTRUCTOR, DESTRUCTOR, IMPLIED, Magic, NEW, Reference, implied_words, serves,
 };
 use crate::hierarchy::{Audience, Hierarchy, Scope};
 use crate::laravel::testing::Tested;
 use crate::laravel::{Forwards, convention_words};
 use crate::narrowing::constructs;
+use crate::syntax::short_name;
 use crate::target::{Kind, Request, Resolution, Target, Unknown};
 use crate::triggers::{Armed, Framework, Moment};
 use crate::types::{Classes, Dispatch};

@@ -7,6 +7,7 @@ use crate::eloquent::{
 };
 use crate::hierarchy::Hierarchy;
 use crate::sites::Calling;
+use crate::syntax::short_name;
 use crate::target::{Resolution, Unknown};
 use crate::triggers::{Occurrence, any_is};
 use crate::types::Classes;
@@ -199,12 +200,7 @@ fn instantiates(
                     .flat_map(|lineage| return lineage.used_traits.iter())
                     .filter_map(|used| return hierarchy.codebase().get_class_like(used.as_bytes()))
                     .any(|used| {
-                        return used
-                            .original_name
-                            .to_string()
-                            .rsplit('\\')
-                            .next()
-                            .is_some_and(|name| return name == basename);
+                        return short_name(&used.original_name.to_string()) == basename;
                     });
             }),
     };

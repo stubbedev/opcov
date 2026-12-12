@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use mago_codex::build_synthetic_name;
 use mago_database::file::File;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
@@ -9,6 +8,8 @@ use mago_syntax::cst::{
 };
 use mago_syntax::walker::Walker;
 use mago_word::Word;
+
+use crate::syntax::closure_name;
 
 const EXPOSING: [&[u8]; 4] = [
     b"get_defined_vars",
@@ -271,6 +272,6 @@ pub(super) fn contained(file: &File, program: &Program<'_>) -> BTreeSet<Word> {
     return collecting
         .found
         .into_iter()
-        .map(|span| return build_synthetic_name("closure", file, span))
+        .map(|span| return closure_name(file, span))
         .collect();
 }

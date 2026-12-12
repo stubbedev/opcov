@@ -1233,11 +1233,18 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   for a reflection write or hydrator called by its own name. A callable that
   is not a closure, a first-class callable, a literal name or a variable
   holding only closures ends exactness for every class when it is handed to
-  `call_user_func()`, `array_map()`, `Closure::fromCallable()` or another
-  native function that calls it, and when it is handed to a vendor method
-  parameter typed `callable` natively or by a docblock naming only callables
-  and closures (`$collection->each($name)`); a receiver opcov cannot type is
-  matched against every vendor method of that name the index loads. A
+  `Closure::fromCallable()` or to a parameter of a native or vendor function
+  typed `callable` natively or by a docblock naming only callables and
+  closures (`call_user_func()`, `array_map()`, `set_error_handler()`,
+  `spl_autoload_register()`, `ob_start()` and every other such function the
+  PHP stubs declare), as the last argument of `array_udiff()`,
+  `array_diff_ukey()` and the other `u` diff and intersect functions (the last
+  two of `array_udiff_uassoc()` and `array_uintersect_uassoc()`), whose stubs
+  leave the callable untyped, and when it is handed to a vendor method
+  parameter typed the same way (`$collection->each($name)`); a receiver opcov
+  cannot type is matched against every vendor method of that name the index
+  loads. A method name written as a literal string (`$object->{'setValue'}()`)
+  is the written-out name. A
   `Closure` parameter the function never writes, and a variable assigned only
   closures and only called, are not names. Eloquent's `hydrate()`, on a model
   or an Eloquent builder, is not such a hydrator: it builds each model through

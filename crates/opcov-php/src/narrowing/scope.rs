@@ -10,9 +10,8 @@ use mago_syntax::cst::{
 };
 use mago_syntax::walker::Walker;
 
-use crate::syntax::function_name;
+use crate::syntax::{CLOSURE, function_name};
 
-pub(super) const CLOSURE: &[u8] = b"Closure";
 const VARIABLE_WRITERS: [&[u8]; 2] = [b"extract", b"parse_str"];
 
 #[derive(Debug, Clone, Default)]
@@ -93,7 +92,9 @@ fn closure_hinted(names: &ResolvedNames<'_>, parameter: &FunctionLikeParameter<'
 
 fn closure_typed(names: &ResolvedNames<'_>, hint: &Hint<'_>) -> bool {
     return match hint {
-        Hint::Identifier(identifier) => names.get(identifier).eq_ignore_ascii_case(CLOSURE),
+        Hint::Identifier(identifier) => names
+            .get(identifier)
+            .eq_ignore_ascii_case(CLOSURE.as_bytes()),
         Hint::Nullable(nullable) => closure_typed(names, nullable.hint),
         Hint::Parenthesized(parenthesized) => closure_typed(names, parenthesized.hint),
         Hint::Union(union) => {

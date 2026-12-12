@@ -7,11 +7,15 @@ mod readonly_disablers {
     use std::fs;
     use std::path::{Path, PathBuf};
 
+    use mago_prelude::Prelude;
     use opcov_php::{Index, Project, Query, Request};
 
     use crate::fixture::{copy, fixture_copy};
 
     const RELABELLED: &str = "method App\\Clones\\RelabelledWrite::handle";
+    const PRELUDE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.bin"));
+    const UNTYPED_NON_CALLABLES: [&str; 2] = ["dio_fcntl", "imagefilter"];
+    const UOPZ: &str = "uopz_";
 
     fn disablers() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/readonly_disablers");
@@ -34,6 +38,38 @@ mod readonly_disablers {
             install(&root, disabler);
         }
         return relabelled_reached(&root);
+    }
+
+    fn reaches_relabelled_with(name: &str, source: &str) -> bool {
+        let root = fixture_copy("interface_dispatch", &format!("readonly-disablers-{name}"));
+        let target = root.join("app/Disablers");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join(format!("{name}.php")), source).unwrap();
+        return relabelled_reached(&root);
+    }
+
+    fn untyped_variadic_functions() -> Vec<String> {
+        let prelude = Prelude::decode(PRELUDE).unwrap();
+        let mut functions: Vec<String> = prelude
+            .metadata
+            .function_likes
+            .values()
+            .filter(|function| {
+                return function.kind.is_function()
+                    && function.parameters.iter().any(|parameter| {
+                        return parameter.flags.is_variadic()
+                            && parameter.type_declaration_metadata.is_none()
+                            && parameter.type_metadata.is_none();
+                    });
+            })
+            .map(|function| return function.original_name.to_string())
+            .filter(|function| {
+                return !UNTYPED_NON_CALLABLES.contains(&function.as_str())
+                    && !function.starts_with(UOPZ);
+            })
+            .collect();
+        functions.sort();
+        return functions;
     }
 
     fn reaches_relabelled_over_vendor(disabler: &str) -> bool {
@@ -213,6 +249,77 @@ mod readonly_disablers {
         assert!(
             reaches_relabelled(Some("RuntimeCallable")),
             "call_user_func() may call the clone() a concatenation names"
+        );
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_handed_to_a_native_callable_parameter_may_be_clone() {
+        assert!(
+            reaches_relabelled(Some("RuntimeErrorHandler")),
+            "set_error_handler() takes a callable, which $handler may name as clone()"
+        );
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_last_in_a_native_function_whose_stub_leaves_its_callable_untyped_may_be_clone()
+     {
+        let functions = untyped_variadic_functions();
+        assert!(
+            functions
+                .iter()
+                .any(|function| return function == "array_udiff"),
+            "the pinned stubs leave array_udiff()'s callable untyped, found only {functions:?}"
+        );
+        for function in functions {
+            let class = format!("Trailing{}", function.replace('_', ""));
+            let source = format!(
+                "<?php\n\nnamespace App\\Disablers;\n\nfinal class {class}\n{{\n    public function run(string $name): void\n    {{\n        {function}([], [], $name);\n    }}\n}}\n"
+            );
+            assert!(
+                reaches_relabelled_with(&class, &source),
+                "{function}() calls the callable passed last, which $name may name as clone()"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_handed_to_a_vendor_function_callable_parameter_may_be_clone() {
+        assert!(
+            reaches_relabelled_over_vendor("RuntimeVendorFunction"),
+            "Acme\\Kit\\retry() calls its callable, which 'clo' . $suffix may name as clone()"
+        );
+    }
+
+    #[test]
+    fn spelled_callables_and_other_parameters_of_native_functions_leave_the_property_exact() {
+        assert!(
+            !reaches_relabelled(Some("SpelledHandlers")),
+            "a first-class callable, a closure, a literal name and null name nothing that may write the \
+             disk, and usort() takes its array as an array, not as a callable"
+        );
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_handed_to_a_project_function_calls_only_code_opcov_reads() {
+        assert!(
+            !reaches_relabelled(Some("OwnCallableFunction")),
+            "remember() is a project function, so whatever it does with the callable is code opcov reads"
+        );
+    }
+
+    #[test]
+    fn a_literal_braced_method_name_on_a_project_class_calls_only_code_opcov_reads() {
+        assert!(
+            !reaches_relabelled(Some("LiteralMemberOnProject")),
+            "$disk->{{'setValue'}}() is $disk->setValue(), and RemoteDisk and its hierarchy are project classes"
+        );
+    }
+
+    #[test]
+    fn a_literal_braced_method_name_on_a_vendor_class_may_be_a_rewriter() {
+        assert!(
+            reaches_relabelled(Some("LiteralMemberOnVendor")),
+            "$copy->{{'setValue'}}() is $copy->setValue(), and DeepCopy is vendor code opcov does not read"
         );
     }
 

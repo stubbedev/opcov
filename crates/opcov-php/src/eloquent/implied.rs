@@ -13,7 +13,7 @@ use super::{
 use crate::facts::{Magic, Reference, Resolver, flattened_atomics, real_method, serves};
 use crate::hierarchy::Scope;
 use crate::sites::{Callee, Conversion, Name, Receiver, Usage};
-use crate::syntax::Slot;
+use crate::syntax::{CLOSURE, Slot, short_name};
 use crate::types::{
     Classes, Reading, USING_CLASS, USING_PARENT, classes_of, literal_strings, union_of,
 };
@@ -181,9 +181,10 @@ fn relation_path(written: &str) -> Path {
 fn closure(atomic: &TAtomic) -> bool {
     return match atomic {
         TAtomic::Callable(_) | TAtomic::Null => true,
-        TAtomic::Object(TObject::Named(named)) => {
-            named.name.as_bytes().eq_ignore_ascii_case(b"Closure")
-        }
+        TAtomic::Object(TObject::Named(named)) => named
+            .name
+            .as_bytes()
+            .eq_ignore_ascii_case(CLOSURE.as_bytes()),
         _ => false,
     };
 }
@@ -568,7 +569,7 @@ impl Resolver<'_> {
                     .known()
                     .iter()
                     .map(|class| {
-                        return Key::Named(camel(class.rsplit('\\').next().unwrap_or(class)));
+                        return Key::Named(camel(short_name(class)));
                     })
                     .collect();
                 if related.is_open() {

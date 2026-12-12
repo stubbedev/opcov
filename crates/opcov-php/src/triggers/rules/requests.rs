@@ -6,12 +6,12 @@ use mago_word::ascii_lowercase_word;
 use super::console::COMMAND;
 use super::queue::{BUS_DISPATCHABLE, SHOULD_QUEUE};
 use super::{Base, Callee, Feature, Framework, HANDLE, Hooked, INVOKE, Member, listed, same};
-use crate::facts::{CONSTRUCTOR, Reference, short_name};
+use crate::facts::{CONSTRUCTOR, Reference};
 use crate::hierarchy::{Access, Hierarchy};
 use crate::laravel::{Action, CONTAINER, rule_spellings};
 use crate::routes::{RouteTable, Runs};
 use crate::sites::Enclosing;
-use crate::syntax::Slot;
+use crate::syntax::{Slot, short_name};
 use crate::target::{Kind, Resolution, Target};
 use crate::triggers::{
     Cause, Channel, Creation, Event, Moment, Occasion, Occurrence, Trigger, Whose, any_is,

@@ -13,7 +13,9 @@ use mago_syntax::walker::Walker;
 
 use super::{ALTERNATIVES, Called, Mocked, Named, Probe, Sender, Uri, pest, verb_of};
 use crate::sites::{ClassReference, FirstArgument, Link, Located, Receiver, Site};
-use crate::syntax::{argument_value, callable_pair, class_or_string, is_this, string_literal};
+use crate::syntax::{
+    argument_value, callable_pair, class_or_string, is_this, short_name, string_literal,
+};
 
 const MOCKERY: &[u8] = b"Mockery";
 const URL_FACADE: &[u8] = b"Illuminate\\Support\\Facades\\URL";
@@ -860,7 +862,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Sending<'ast, 'arena>> for Prober<'_, 'a
         if !pest::from_plugin(&resolved) {
             return;
         }
-        let member = resolved.rsplit('\\').next().unwrap_or_default();
+        let member = short_name(&resolved);
         if let Some((_, uri)) = sent(member, &values(&call.argument_list)) {
             sending.uris.push(uri);
         }
@@ -1036,7 +1038,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Probing> for Prober<'_, 'arena> {
         if !pest::from_plugin(&resolved) {
             return;
         }
-        let member = resolved.rsplit('\\').next().unwrap_or_default().to_owned();
+        let member = short_name(&resolved).to_owned();
         let sender = Sender::Pest {
             function: resolved,
             case: self.case.to_owned(),

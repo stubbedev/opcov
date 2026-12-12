@@ -15,10 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::hierarchy::{Hierarchy, Scope};
 use crate::laravel::testing::declared_by_pest;
 use crate::laravel::{Forwards, Registrations};
-use crate::syntax::{argument_value, class_constant, string_literal};
+use crate::syntax::{CLOSURE, argument_value, class_constant, short_name, string_literal};
 use crate::types::{Classes, Reading, classes_of};
 
-const CLOSURE: &str = "Closure";
 const BIND: &[u8] = b"bind";
 const BIND_TO: &[u8] = b"bindTo";
 const CALL: &[u8] = b"call";
@@ -563,7 +562,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for Collector<'_, 'arena> {
             return;
         };
         let written = text(identifier.value());
-        let function = written.rsplit('\\').next().unwrap_or_default();
+        let function = short_name(&written);
         let Some((name, at, hook)) = PEST_HOOKS
             .iter()
             .find(|(name, _, _)| return name.eq_ignore_ascii_case(function))

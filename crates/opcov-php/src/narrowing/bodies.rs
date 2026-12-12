@@ -10,13 +10,13 @@ use mago_syntax::cst::{
     Program, PropertyAccess, PropertyHook, Return, Statement, StaticMethodCall, Trait,
     UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Variable,
 };
-use mago_syntax::walker::Walker;
+use mago_syntax::walker::{Walker, walk_class_like_member_selector};
 use serde::{Deserialize, Serialize};
 
 use super::scope::{Inherited, Scope, Scoped, scope};
 use crate::syntax::{
-    CALLBACK, CALLING_FUNCTIONS, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string,
-    function_name, is_this,
+    CALLBACK, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string, function_name, is_this,
+    short_name,
 };
 
 pub(super) const CONSTRUCTOR: &str = "__construct";
@@ -38,6 +38,18 @@ const ALLOWED_CLASSES: &[u8] = b"allowed_classes";
 const UNSERIALIZED_DATA: &str = "data";
 const STATIC_CALLBACK: &[u8] = b"::";
 const CLONED_OBJECT: &str = "object";
+const TRAILING_CALLABLES: [(&str, usize); 10] = [
+    ("array_diff_uassoc", 1),
+    ("array_diff_ukey", 1),
+    ("array_intersect_uassoc", 1),
+    ("array_intersect_ukey", 1),
+    ("array_udiff", 1),
+    ("array_udiff_assoc", 1),
+    ("array_udiff_uassoc", 2),
+    ("array_uintersect", 1),
+    ("array_uintersect_assoc", 1),
+    ("array_uintersect_uassoc", 2),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Own {
@@ -147,9 +159,17 @@ pub(crate) enum Passed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Callee {
+    Function(String),
+    Method {
+        class: Option<String>,
+        method: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Handed {
-    pub(crate) class: Option<String>,
-    pub(crate) method: String,
+    pub(crate) callee: Callee,
     pub(crate) passed: Passed,
 }
 
@@ -159,6 +179,7 @@ pub(crate) struct Bodies {
     holdings: BTreeMap<String, Holding>,
     rewritten: Rewritten,
     declared: BTreeSet<String>,
+    functions: BTreeSet<String>,
     hydrated: BTreeSet<String>,
     reached: BTreeSet<Reached>,
     handed: BTreeSet<Handed>,
@@ -172,6 +193,7 @@ impl PartialEq for Bodies {
             && self.holdings == other.holdings
             && self.rewritten == other.rewritten
             && self.declared == other.declared
+            && self.functions == other.functions
             && self.hydrated == other.hydrated
             && self.reached == other.reached
             && self.handed == other.handed;
@@ -197,6 +219,7 @@ impl Bodies {
         }
         self.rewritten.extend(other.rewritten);
         self.declared.extend(other.declared);
+        self.functions.extend(other.functions);
         self.hydrated.extend(other.hydrated);
         self.reached.extend(other.reached);
         self.handed.extend(other.handed);
@@ -208,6 +231,10 @@ impl Bodies {
 
     pub(crate) fn declares(&self, class: &str) -> bool {
         return self.declared.contains(&class.to_ascii_lowercase());
+    }
+
+    pub(crate) fn declares_function(&self, function: &str) -> bool {
+        return self.functions.contains(&function.to_ascii_lowercase());
     }
 
     pub(crate) fn hydrates(&self, class: &str) -> bool {
@@ -287,15 +314,21 @@ fn parameter_position(parameters: &[Parameter<'_>], expression: &Expression<'_>)
         .position(|parameter| return parameter.name == variable.name && parameter.plain);
 }
 
-fn literal_member(selector: &ClassLikeMemberSelector<'_>) -> Option<String> {
+const fn member_name<'arena>(selector: &ClassLikeMemberSelector<'arena>) -> Option<&'arena [u8]> {
     return match selector {
-        ClassLikeMemberSelector::Identifier(identifier) => {
-            Some(text(identifier.value).to_ascii_lowercase())
+        ClassLikeMemberSelector::Identifier(identifier) => Some(identifier.value),
+        ClassLikeMemberSelector::Expression(selector) => {
+            match selector.expression.unparenthesized() {
+                Expression::Literal(Literal::String(string)) => string.value,
+                _ => None,
+            }
         }
-        ClassLikeMemberSelector::Variable(_)
-        | ClassLikeMemberSelector::Expression(_)
-        | ClassLikeMemberSelector::Missing(_) => None,
+        ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => None,
     };
+}
+
+fn literal_member(selector: &ClassLikeMemberSelector<'_>) -> Option<String> {
+    return member_name(selector).map(|name| return text(name).to_ascii_lowercase());
 }
 
 struct Parameter<'arena> {
@@ -858,21 +891,14 @@ fn reach(receiver: Option<String>, method: &ClassLikeMemberSelector<'_>, bodies:
 }
 
 fn rewriting_member(method: &ClassLikeMemberSelector<'_>) -> bool {
-    return match method {
-        ClassLikeMemberSelector::Identifier(identifier) => rewriting_name(identifier.value),
-        ClassLikeMemberSelector::Expression(selector) => !matches!(
-            selector.expression.unparenthesized(),
-            Expression::Literal(Literal::String(_))
-        ),
-        ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => true,
-    };
+    return member_name(method).is_none_or(rewriting_name);
 }
 
 fn class_key(class: &str) -> String {
     return class.trim_start_matches('\\').to_ascii_lowercase();
 }
 
-fn hand(
+fn hand_method(
     receiver: Option<&str>,
     method: &ClassLikeMemberSelector<'_>,
     arguments: &ArgumentList<'_>,
@@ -881,7 +907,14 @@ fn hand(
     let Some(method) = literal_member(method) else {
         return;
     };
-    let class = receiver.map(class_key);
+    let callee = Callee::Method {
+        class: receiver.map(class_key),
+        method,
+    };
+    hand(&callee, arguments, collecting);
+}
+
+fn hand(callee: &Callee, arguments: &ArgumentList<'_>, collecting: &mut Collecting) {
     for (position, argument) in arguments.arguments.iter().enumerate() {
         let passed = if spread(argument) {
             Passed::Spread
@@ -895,8 +928,7 @@ fn hand(
             Passed::Slot(Slot::of(position, argument))
         };
         collecting.bodies.handed.insert(Handed {
-            class: class.clone(),
-            method: method.clone(),
+            callee: callee.clone(),
             passed,
         });
     }
@@ -931,6 +963,26 @@ fn spelled_pair(elements: &mago_syntax::cst::TokenSeparatedSequence<'_, ArrayEle
     );
 }
 
+fn trailing_callables_named(
+    function: &str,
+    arguments: &ArgumentList<'_>,
+    scope: Option<&Scope>,
+) -> bool {
+    let Some(&(_, count)) = TRAILING_CALLABLES
+        .iter()
+        .find(|(trailing, _)| return *trailing == function)
+    else {
+        return false;
+    };
+    return arguments.arguments.iter().any(spread)
+        || arguments
+            .arguments
+            .iter()
+            .rev()
+            .take(count)
+            .any(|argument| return !spelled(argument_value(argument), scope));
+}
+
 fn callback<'ast, 'arena>(
     arguments: &'ast ArgumentList<'arena>,
     position: usize,
@@ -960,6 +1012,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_function(&self, function: &'ast Function<'arena>, collecting: &mut Collecting) {
+        collecting.bodies.functions.insert(
+            text(
+                self.names
+                    .resolve(&function.name)
+                    .unwrap_or(function.name.value),
+            )
+            .to_ascii_lowercase(),
+        );
         self.enter_scope(
             Some(&function.parameter_list),
             Inherited::Nothing,
@@ -1017,7 +1077,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
         let receiver = self.receiver(call.object, collecting);
-        hand(
+        hand_method(
             receiver.as_deref(),
             &call.method,
             &call.argument_list,
@@ -1032,7 +1092,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         let receiver = self.receiver(call.object, collecting);
-        hand(
+        hand_method(
             receiver.as_deref(),
             &call.method,
             &call.argument_list,
@@ -1053,7 +1113,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             collecting.bodies.rewritten = Rewritten::Any;
         }
         let receiver = self.class_receiver(call.class, collecting);
-        hand(
+        hand_method(
             receiver.as_deref(),
             &call.method,
             &call.argument_list,
@@ -1163,7 +1223,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, collecting: &mut Collecting) {
-        let Some(name) = function_name(call.function) else {
+        let (Expression::Identifier(identifier), Some(name)) =
+            (call.function, function_name(call.function))
+        else {
             if !spelled(call.function, collecting.scopes.last()) {
                 collecting.bodies.rewritten = Rewritten::Any;
             }
@@ -1176,15 +1238,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             self.unserialized(&call.argument_list, &mut collecting.bodies);
             return;
         }
-        let calls_by_name = CALLING_FUNCTIONS.iter().any(|&(function, position)| {
-            return name.eq_ignore_ascii_case(function)
-                && callback(&call.argument_list, position)
-                    .is_some_and(|callable| return !spelled(callable, collecting.scopes.last()));
-        });
-        if calls_by_name {
+        let function = short_name(&text(self.names.get(identifier))).to_ascii_lowercase();
+        if trailing_callables_named(&function, &call.argument_list, collecting.scopes.last()) {
             collecting.bodies.rewritten = Rewritten::Any;
             return;
         }
+        hand(&Callee::Function(function), &call.argument_list, collecting);
         if !names_clone(call.function) {
             return;
         }
@@ -1224,6 +1283,16 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         };
         if rewrites {
             collecting.bodies.rewritten = Rewritten::Any;
+        }
+    }
+
+    fn walk_class_like_member_selector(
+        &self,
+        selector: &'ast ClassLikeMemberSelector<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        if member_name(selector).is_none() {
+            walk_class_like_member_selector(self, selector, collecting);
         }
     }
 
@@ -1438,12 +1507,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Held> for HeldWalker {
 }
 
 fn literal_member_text(selector: &ClassLikeMemberSelector<'_>) -> Option<String> {
-    return match selector {
-        ClassLikeMemberSelector::Identifier(identifier) => Some(text(identifier.value)),
-        ClassLikeMemberSelector::Variable(_)
-        | ClassLikeMemberSelector::Expression(_)
-        | ClassLikeMemberSelector::Missing(_) => None,
-    };
+    return member_name(selector).map(text);
 }
 
 pub(super) fn collect(names: &ResolvedNames<'_>, program: &Program<'_>) -> Bodies {

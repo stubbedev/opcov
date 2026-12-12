@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::{FileId, HasFileId};
 
-use super::bodies::{CONSTRUCTOR, Handed, Reached};
+use super::bodies::{CONSTRUCTOR, Callee, Handed, Reached};
 use super::takers::Takers;
 use super::{Bodies, Constructed, Held, Holder, Read, Slot, keeps, narrow, reads, slot};
 use crate::analysis::with_analysis;
@@ -222,6 +222,11 @@ pub(crate) fn reassigned<'b>(
         return true;
     }
     let declared = |class: &str| return bodies.clone().any(|bodies| return bodies.declares(class));
+    let declared_function = |function: &str| {
+        return bodies
+            .clone()
+            .any(|bodies| return bodies.declares_function(function));
+    };
     let opened = bodies.clone().flat_map(Bodies::reached).any(|reached| {
         return !hydrates_through_constructor(codebase, &declared, reached)
             && lineage(codebase, &reached.class)
@@ -229,10 +234,9 @@ pub(crate) fn reassigned<'b>(
                 .any(|class| return !declared(class));
     });
     if opened
-        || bodies
-            .clone()
-            .flat_map(Bodies::handed)
-            .any(|handed| return handed_to_vendor(codebase, takers, &declared, handed))
+        || bodies.clone().flat_map(Bodies::handed).any(|handed| {
+            return handed_to_vendor(codebase, takers, &declared, &declared_function, handed);
+        })
     {
         return true;
     }
@@ -292,18 +296,26 @@ fn handed_to_vendor(
     codebase: &CodebaseMetadata,
     takers: &Takers,
     declared: &impl Fn(&str) -> bool,
+    declared_function: &impl Fn(&str) -> bool,
     handed: &Handed,
 ) -> bool {
-    let dispatched = handed
-        .class
+    let (class, method) = match &handed.callee {
+        Callee::Function(function) => {
+            return takers
+                .taking_function(function, &handed.passed)
+                .any(|taker| return !declared_function(taker));
+        }
+        Callee::Method { class, method } => (class, method),
+    };
+    let dispatched = class
         .as_deref()
         .filter(|class| {
             return codebase
-                .get_declaring_method_class(class.as_bytes(), handed.method.as_bytes())
+                .get_declaring_method_class(class.as_bytes(), method.as_bytes())
                 .is_some();
         })
         .map(|class| return lineage(codebase, class));
-    return takers.taking(handed).any(|taker| {
+    return takers.taking_method(method, &handed.passed).any(|taker| {
         return !declared(taker)
             && dispatched.as_ref().is_none_or(|classes| {
                 return classes

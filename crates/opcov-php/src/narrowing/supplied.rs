@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mago_allocator::LocalArena;
 use mago_analyzer::artifacts::AnalysisArtifacts;
-use mago_codex::build_synthetic_name;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::HasFileId;
 use mago_names::ResolvedNames;
@@ -28,11 +27,10 @@ use crate::consumers::Mentions;
 use crate::hierarchy::Hierarchy;
 use crate::index::Source;
 use crate::inferred::{ByReference, Parameter as Referenced};
-use crate::syntax::{Slot, argument_value};
+use crate::syntax::{Slot, argument_value, closure_name, short_name};
 use crate::types::{Classes, Reading, classes_of};
 
 const MACRO: &[u8] = b"macro";
-const CLOSURE: &str = "closure";
 const CONSTRUCTOR: &str = "__construct";
 
 pub(crate) type Spans = BTreeMap<(u32, u32), Vec<String>>;
@@ -461,7 +459,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Reads> for ReadReader<'_, 'arena> {
                 };
                 let resolved = String::from_utf8_lossy(self.names.get(identifier)).into_owned();
                 let local = String::from_utf8_lossy(identifier.value()).into_owned();
-                let short = local.rsplit('\\').next().unwrap_or(&local);
+                let short = short_name(&local);
                 if DYNAMIC_SCOPE
                     .iter()
                     .any(|dynamic| return short.as_bytes().eq_ignore_ascii_case(dynamic))
@@ -507,7 +505,7 @@ fn untyped<'s>(metadata: &CodebaseMetadata, sources: &'s [Source]) -> Vec<Untype
                 .filter_map(move |(name, closure)| {
                     let function = (
                         empty_word(),
-                        build_synthetic_name(CLOSURE, file, closure.span(file.file_id())),
+                        closure_name(file, closure.span(file.file_id())),
                     );
                     let parameters: Vec<(usize, Vec<u8>)> = metadata
                         .function_likes

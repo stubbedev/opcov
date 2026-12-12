@@ -39,7 +39,9 @@ use crate::sites::{
     Handed, Holder, Implicit, Invoked, Iteration, Link, Name, Origin, Passage, Position, Receiver,
     Site, Supplied, UNSERIALIZE as UNSERIALIZE_FUNCTION, Usage, Validating,
 };
-use crate::syntax::{Callback, Slot, callback, class_callback, parameter_name};
+use crate::syntax::{
+    CLOSURE, Callback, Slot, callback, class_callback, parameter_name, short_name,
+};
 use crate::target::{Kind, Resolution};
 use crate::triggers::{
     COLLECTS_RESOURCES, Invocation, Moment, Recipient, invocation, responds, returned_rules,
@@ -65,7 +67,6 @@ const CONTENT_VIEWS: [(&str, usize, &str); 4] = [
 ];
 const ROUTE_VIEW: &str = "view";
 const ROUTE_VIEWS: [(&str, usize, &str); 2] = [(ROUTER, 1, "view"), (ROUTE_FACADE, 1, "view")];
-const CLOSURE: &str = "Closure";
 const INVOKE: &str = "__invoke";
 const TO_STRING: &str = "__toString";
 const JSON_SERIALIZE: &str = "jsonSerialize";
@@ -638,10 +639,6 @@ fn array_items(array: &TArray) -> (Option<&TUnion>, Vec<&TUnion>) {
             (first, items)
         }
     };
-}
-
-pub(crate) fn short_name(name: &str) -> &str {
-    return name.rsplit('\\').next().unwrap_or(name);
 }
 
 impl Reference {

@@ -8,6 +8,8 @@ use mago_syntax::cst::{
 };
 use mago_syntax::walker::Walker;
 
+use crate::syntax::short_name;
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -70,10 +72,6 @@ fn text(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).into_owned();
 }
 
-fn last_segment(name: &str) -> &str {
-    return name.rsplit('\\').next().unwrap_or(name);
-}
-
 fn namespace(program: &Program<'_>) -> Option<String> {
     return program.statements.iter().find_map(|statement| {
         return match statement {
@@ -120,7 +118,7 @@ pub(crate) fn referenced_classes(
                     ..usize::try_from(end).unwrap_or(usize::MAX),
             )
             .map_or_else(String::new, text);
-        let alias = last_segment(written.trim_start_matches('\\')).to_ascii_lowercase();
+        let alias = short_name(written.trim_start_matches('\\')).to_ascii_lowercase();
         if !alias.is_empty() {
             aliases.entry(alias).or_default().insert(resolved.clone());
         }

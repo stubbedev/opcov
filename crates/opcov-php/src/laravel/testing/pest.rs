@@ -10,7 +10,7 @@ use mago_syntax::cst::{
 use serde::{Deserialize, Serialize};
 
 use crate::index::Index;
-use crate::syntax::{argument_value, class_constant, string_literal};
+use crate::syntax::{argument_value, class_constant, short_name, string_literal};
 
 const PEST_FUNCTIONS: &str = "vendor/pestphp/pest/src/Functions.php";
 const PEST_PLUGIN: &str = "Pest\\Laravel\\";
@@ -57,7 +57,7 @@ fn function_name(call: &FunctionCall<'_>) -> Option<String> {
         return None;
     };
     let written = String::from_utf8_lossy(identifier.value()).into_owned();
-    return Some(written.rsplit('\\').next().unwrap_or_default().to_owned());
+    return Some(short_name(&written).to_owned());
 }
 
 fn directory(expression: &Expression<'_>) -> Option<String> {
