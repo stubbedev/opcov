@@ -620,8 +620,14 @@ pub(super) fn written_targets<'arena>(
     target: &mut impl FnMut(&Expression<'arena>),
 ) {
     match expression.unparenthesized() {
-        Expression::ArrayAccess(access) => written_targets(access.array, target),
-        Expression::ArrayAppend(append) => written_targets(append.array, target),
+        written @ Expression::ArrayAccess(access) => {
+            target(written);
+            written_targets(access.array, target);
+        }
+        written @ Expression::ArrayAppend(append) => {
+            target(written);
+            written_targets(append.array, target);
+        }
         Expression::Array(array) => written_elements(array.elements.iter(), target),
         Expression::LegacyArray(array) => written_elements(array.elements.iter(), target),
         Expression::List(list) => written_elements(list.elements.iter(), target),

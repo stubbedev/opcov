@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mago_allocator::LocalArena;
@@ -8,7 +9,7 @@ use mago_syntax::parser::parse_file;
 
 use super::bodies::{CONSTRUCTOR, Callee, Handed, Reached};
 use super::takers::Takers;
-use super::walks::{Storages, walks};
+use super::walks::{Storages, Through, Walked, Walks, walks};
 use super::{Bodies, Constructed, Held, Holder, Read, Slot, keeps, narrow, reads, slot};
 use crate::analysis::with_analysis;
 use crate::eloquent::{BUILDER, MODEL};
@@ -36,6 +37,13 @@ fn is(codebase: &CodebaseMetadata, child: &str, parent: &str) -> bool {
 
 fn can_hold(codebase: &CodebaseMetadata, receiver: &str, slot: &Slot) -> bool {
     return is(codebase, receiver, &slot.class) || is(codebase, &slot.class, receiver);
+}
+
+#[derive(Default)]
+struct Walking<'s> {
+    walked: Walked,
+    through: Through,
+    candidates: Vec<(&'s Source, Walks)>,
 }
 
 struct Holders {
@@ -468,26 +476,52 @@ impl Index {
         return found;
     }
 
-    fn walked(&self) -> Vec<Holder> {
+    fn walked<'s>(&'s self, storages: &Storages<'_>) -> Walking<'s> {
         let context = self.context();
-        let storages = Storages::of(&self.metadata);
-        let mut holders = Vec::new();
+        let mut walking = Walking::default();
         for source in &self.sources {
             let found = {
                 let arena = LocalArena::new();
                 let program = parse_file(&arena, &source.file);
                 let names = NameResolver::new(&arena).resolve(program);
-                walks(&storages, &names, program)
+                walks(storages, &names, program)
             };
             if found.is_empty() {
+                if found.may_write_through() {
+                    walking.candidates.push((source, found));
+                }
                 continue;
             }
-            with_analysis(&context, &source.file, |_, _, analysed| match analysed {
-                Ok(artifacts) => holders.extend(found.holders(artifacts, &storages)),
-                Err(_) => holders.push(Holder::Unknown),
+            with_analysis(&context, &source.file, |_, _, analysed| {
+                let Ok(artifacts) = analysed else {
+                    walking.walked.holders.push(Holder::Unknown);
+                    walking.through = Through::total();
+                    return;
+                };
+                let walked = found.holders(artifacts, storages);
+                walking.walked.holders.extend(walked.holders);
+                walking.walked.untyped.extend(walked.untyped);
+                walking.through.extend(found.through(artifacts, storages));
             });
         }
-        return holders;
+        return walking;
+    }
+
+    fn written_through(&self, storages: &Storages<'_>, walking: &Walking<'_>) -> Through {
+        let context = self.context();
+        let mut through = walking.through.clone();
+        for (source, found) in &walking.candidates {
+            if through.is_total() {
+                break;
+            }
+            through.extend(with_analysis(&context, &source.file, |_, _, analysed| {
+                return analysed.map_or_else(
+                    |_| return Through::total(),
+                    |artifacts| return found.through(artifacts, storages),
+                );
+            }));
+        }
+        return through;
     }
 
     fn anchored(&self, takers: &Takers, bodies: &Bodies) -> Vec<Constructed> {
@@ -586,20 +620,26 @@ impl Index {
             .map(|(constructed, _)| return constructed.property.clone())
             .collect();
         let outside = self.outside(&properties);
-        let walked = if kept
+        let storages = Storages::of(&self.metadata);
+        let walking = if kept
             .iter()
             .any(|(constructed, _)| return writable(&self.metadata, constructed))
         {
-            self.walked()
+            self.walked(&storages)
         } else {
-            Vec::new()
+            Walking::default()
         };
+        let written_through = OnceCell::new();
         for (constructed, holders) in kept {
             let reads = outside
                 .get(&constructed.property)
                 .map_or(&[][..], Vec::as_slice);
             if disturbed(&self.metadata, bodies, &constructed, reads)
-                || walked_into(&self.metadata, &constructed, &walked)
+                || walked_into(&self.metadata, &constructed, &walking.walked.holders)
+                || walked_into(&self.metadata, &constructed, &walking.walked.untyped)
+                    && written_through
+                        .get_or_init(|| return self.written_through(&storages, &walking))
+                        .covers(&constructed.property)
             {
                 continue;
             }

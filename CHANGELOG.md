@@ -189,6 +189,16 @@ as the release notes, and refuses to release a version that has no section here.
   value whose type opcov cannot tell, or one named as a string or taken as a
   first-class callable, ends the narrowing too. A readonly property keeps it,
   since none of these can write it (#229).
+- `opcov consumers` follows the whole-object writers into constructions it
+  could not follow before: a spread argument to `new ArrayObject(...)` or to
+  `new $class(...)` counts as each value its array or iterable type may hold
+  instead of as any value, and `ReflectionClass::newInstance()` and
+  `newInstanceArgs()` count like `new $class(...)` for the class the
+  analyzer gives the reflection. The arguments of a construction whose
+  class the analyzer cannot tell at all, spread ones included, now end a
+  writable property's narrowing only when something opcov reads may write
+  through an `ArrayObject` or `ArrayIterator` at that property, so an
+  untyped `new $class(...$arguments)` no longer ends it everywhere (#230).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

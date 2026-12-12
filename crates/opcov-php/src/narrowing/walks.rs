@@ -2,25 +2,37 @@ use std::collections::BTreeSet;
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::atomic::object::TObject;
+use mago_codex::ttype::get_iterable_value_parameter;
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
 use mago_syntax::cst::{
-    AnonymousClass, Argument, ArgumentList, Class, ClassLikeMemberSelector, Enum, Expression,
-    Foreach, ForeachTarget, FunctionCall, Identifier, Instantiation, LiteralString,
-    LocalIdentifier, MethodCall, NullSafeMethodCall, PartialApplication, PartialArgument,
-    PartialArgumentList, Program, StaticMethodCall, Trait, UnaryPrefix, UnaryPrefixOperator,
+    Access, AnonymousClass, Argument, ArgumentList, ArrowFunction, Assignment, Class,
+    ClassLikeMemberSelector, Closure, Enum, Expression, Foreach, ForeachTarget, Function,
+    FunctionCall, Identifier, Instantiation, LiteralString, LocalIdentifier, Method, MethodCall,
+    NamedArgument, NullSafeMethodCall, PartialApplication, PartialArgument, PartialArgumentList,
+    PositionalArgument, Program, PropertyHook, PropertyHookBody, PropertyHookConcreteBody, Return,
+    StaticMethodCall, Trait, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, YieldPair,
+    YieldValue,
 };
 use mago_syntax::walker::Walker;
 
 use super::bodies::{CONSTRUCTOR, written_targets};
 use super::reads::{Holder, holder};
 use crate::syntax::{Slot, argument_value, function_name, member_name};
-use crate::types::{Classes, Reading, classes_of};
+use crate::types::{Classes, Reading, classes_of, literal_strings};
 
 const ARRAY_WALKERS: [&[u8]; 2] = [b"array_walk", b"array_walk_recursive"];
 const ARRAY_STORAGES: [&str; 2] = ["ArrayObject", "ArrayIterator"];
 const EXCHANGE_ARRAY: &[u8] = b"exchangeArray";
+const OFFSET_SET: &[u8] = b"offsetSet";
+const NEW_INSTANCE: &[u8] = b"newInstance";
+const NEW_INSTANCE_ARGS: &[u8] = b"newInstanceArgs";
+const REFLECTION_CLASS: &str = "ReflectionClass";
 const WALKED: &str = "array";
+const INSTANCE_ARGUMENTS: &str = "args";
+const OFFSET_KEY: &str = "key";
 
 pub(crate) struct Storages<'c> {
     codebase: &'c CodebaseMetadata,
@@ -87,6 +99,12 @@ impl<'c> Storages<'c> {
         return traits;
     }
 
+    fn may_be(&self, class: &str) -> bool {
+        return self.codebase.get_class_like(class.as_bytes()).is_none()
+            || self.below(class)
+            || self.using(class);
+    }
+
     fn using(&self, used: &str) -> bool {
         let used = used.to_ascii_lowercase();
         return self
@@ -108,43 +126,39 @@ enum Stored {
     Dynamic,
 }
 
+#[derive(Default)]
 struct Passed {
     subjects: Vec<Span>,
-    spread: bool,
+    spreads: Vec<Span>,
+    opaque: bool,
 }
 
 impl Passed {
     fn of(arguments: &ArgumentList<'_>) -> Self {
-        let mut passed = Self {
-            subjects: Vec::new(),
-            spread: false,
-        };
+        let mut passed = Self::default();
         for argument in &arguments.arguments {
+            let value = argument_value(argument).span();
             match argument {
                 Argument::Positional(positional) if positional.ellipsis.is_some() => {
-                    passed.spread = true;
+                    passed.spreads.push(value);
                 }
-                Argument::Positional(_) | Argument::Named(_) => {
-                    passed.subjects.push(argument_value(argument).span());
-                }
+                Argument::Positional(_) | Argument::Named(_) => passed.subjects.push(value),
             }
         }
         return passed;
     }
 
-    fn walked(arguments: &ArgumentList<'_>) -> Self {
-        let mut passed = Self {
-            subjects: Vec::new(),
-            spread: false,
-        };
+    fn bound(arguments: &ArgumentList<'_>, name: &str) -> Self {
+        let mut passed = Self::default();
         for (position, argument) in arguments.arguments.iter().enumerate() {
+            let value = argument_value(argument).span();
             match argument {
                 Argument::Positional(positional) if positional.ellipsis.is_some() => {
-                    passed.spread = true;
+                    passed.spreads.push(value);
                 }
                 Argument::Positional(_) | Argument::Named(_) => {
-                    if Slot::of(position, argument).binds(0, WALKED, false) {
-                        passed.subjects.push(argument_value(argument).span());
+                    if Slot::of(position, argument).binds(0, name, false) {
+                        passed.subjects.push(value);
                     }
                 }
             }
@@ -152,15 +166,21 @@ impl Passed {
         return passed;
     }
 
-    fn partial(arguments: &PartialArgumentList<'_>) -> Self {
-        let mut passed = Self {
+    fn arrayed(arguments: &ArgumentList<'_>) -> Self {
+        let bound = Self::bound(arguments, INSTANCE_ARGUMENTS);
+        return Self {
             subjects: Vec::new(),
-            spread: false,
+            spreads: bound.subjects,
+            opaque: !bound.spreads.is_empty(),
         };
+    }
+
+    fn partial(arguments: &PartialArgumentList<'_>) -> Self {
+        let mut passed = Self::default();
         for argument in &arguments.arguments {
             match argument {
                 PartialArgument::Positional(positional) if positional.ellipsis.is_some() => {
-                    passed.spread = true;
+                    passed.spreads.push(positional.value.span());
                 }
                 PartialArgument::Positional(positional) => {
                     passed.subjects.push(positional.value.span());
@@ -173,74 +193,370 @@ impl Passed {
         }
         return passed;
     }
+
+    const fn opaque() -> Self {
+        return Self {
+            subjects: Vec::new(),
+            spreads: Vec::new(),
+            opaque: true,
+        };
+    }
+
+    const fn is_empty(&self) -> bool {
+        return self.subjects.is_empty() && self.spreads.is_empty() && !self.opaque;
+    }
+
+    fn extend(&mut self, passed: Self) {
+        self.subjects.extend(passed.subjects);
+        self.spreads.extend(passed.spreads);
+        self.opaque |= passed.opaque;
+    }
+
+    fn holders(
+        &self,
+        artifacts: &AnalysisArtifacts,
+        codebase: &CodebaseMetadata,
+    ) -> impl Iterator<Item = Holder> {
+        return self
+            .subjects
+            .iter()
+            .map(|span| return holder(artifacts, *span))
+            .chain(
+                self.spreads
+                    .iter()
+                    .map(|span| return elements(artifacts, codebase, *span)),
+            )
+            .chain(self.opaque.then_some(Holder::Unknown));
+    }
+}
+
+fn elements(artifacts: &AnalysisArtifacts, codebase: &CodebaseMetadata, span: Span) -> Holder {
+    let Some(union) = artifacts.get_expression_type(&span) else {
+        return Holder::Unknown;
+    };
+    let mut classes = Vec::new();
+    for atomic in union.types.iter() {
+        let Some(value) = get_iterable_value_parameter(atomic, codebase) else {
+            return Holder::Unknown;
+        };
+        match classes_of(&value, None, Reading::Objects) {
+            Classes::Known(known) => classes.extend(known),
+            Classes::Open(_) => return Holder::Unknown,
+        }
+    }
+    return Holder::Objects(classes);
+}
+
+fn reflection(codebase: &CodebaseMetadata, class: &str) -> bool {
+    return class.eq_ignore_ascii_case(REFLECTION_CLASS)
+        || codebase.get_class_like(class.as_bytes()).is_none()
+        || codebase.is_instance_of(class.as_bytes(), REFLECTION_CLASS.as_bytes())
+        || codebase.is_instance_of(REFLECTION_CLASS.as_bytes(), class.as_bytes());
+}
+
+fn reflected(
+    artifacts: &AnalysisArtifacts,
+    codebase: &CodebaseMetadata,
+    receiver: Span,
+) -> Option<Classes> {
+    let Some(union) = artifacts.get_expression_type(&receiver) else {
+        return Some(Classes::Open(Vec::new()));
+    };
+    let mut constructed = Vec::new();
+    let mut open = false;
+    let mut reflecting = false;
+    for atomic in union.types.iter() {
+        match atomic {
+            TAtomic::Object(TObject::Named(named)) => {
+                let name = named.name.to_string();
+                let intersected = named
+                    .intersection_types
+                    .iter()
+                    .flat_map(|types| return types.iter())
+                    .any(|extra| {
+                        return !matches!(extra, TAtomic::Object(TObject::Named(other))
+                            if !reflection(codebase, &other.name.to_string()));
+                    });
+                if !reflection(codebase, &name) && !intersected {
+                    continue;
+                }
+                reflecting = true;
+                let parameter = named
+                    .get_type_parameters()
+                    .and_then(<[_]>::first)
+                    .filter(|_| return name.eq_ignore_ascii_case(REFLECTION_CLASS) && !intersected);
+                let Some(parameter) = parameter else {
+                    open = true;
+                    continue;
+                };
+                match classes_of(parameter, None, Reading::Objects) {
+                    Classes::Known(classes) => constructed.extend(classes),
+                    Classes::Open(classes) => {
+                        constructed.extend(classes);
+                        open = true;
+                    }
+                }
+            }
+            TAtomic::Object(TObject::Enum(_))
+            | TAtomic::Null
+            | TAtomic::Void
+            | TAtomic::Never
+            | TAtomic::Scalar(_)
+            | TAtomic::Array(_)
+            | TAtomic::Resource(_) => {}
+            _ => {
+                reflecting = true;
+                open = true;
+            }
+        }
+    }
+    if !reflecting {
+        return None;
+    }
+    return Some(if open {
+        Classes::Open(constructed)
+    } else {
+        Classes::Known(constructed)
+    });
+}
+
+enum Constructor {
+    Named(Span),
+    Reflected(Span),
+    Unknown,
+}
+
+impl Constructor {
+    fn classes(
+        &self,
+        artifacts: &AnalysisArtifacts,
+        codebase: &CodebaseMetadata,
+    ) -> Option<Classes> {
+        return match self {
+            Self::Named(class) => Some(artifacts.get_expression_type(class).map_or_else(
+                || return Classes::Open(Vec::new()),
+                |union| return classes_of(union, None, Reading::ClassNames),
+            )),
+            Self::Reflected(receiver) => reflected(artifacts, codebase, *receiver),
+            Self::Unknown => Some(Classes::Open(Vec::new())),
+        };
+    }
 }
 
 struct Built {
-    class: Span,
+    constructor: Constructor,
     passed: Passed,
 }
 
 #[derive(Default)]
+pub(crate) struct Walked {
+    pub(crate) holders: Vec<Holder>,
+    pub(crate) untyped: Vec<Holder>,
+}
+
+enum Key {
+    Named(String),
+    Typed(Span),
+    Unknown,
+}
+
+impl Key {
+    fn of_member(selector: &ClassLikeMemberSelector<'_>) -> Self {
+        return match (member_name(selector), selector) {
+            (Some(name), _) => Self::Named(String::from_utf8_lossy(name).into_owned()),
+            (None, ClassLikeMemberSelector::Variable(variable)) => Self::Typed(variable.span()),
+            (None, ClassLikeMemberSelector::Expression(selector)) => {
+                Self::Typed(selector.expression.span())
+            }
+            (
+                None,
+                ClassLikeMemberSelector::Identifier(_) | ClassLikeMemberSelector::Missing(_),
+            ) => Self::Unknown,
+        };
+    }
+
+    fn of_offset(arguments: &ArgumentList<'_>) -> Self {
+        return Passed::bound(arguments, OFFSET_KEY)
+            .subjects
+            .first()
+            .map_or(Self::Unknown, |key| return Self::Typed(*key));
+    }
+}
+
+struct Receiver {
+    object: Span,
+    key: Key,
+}
+
+fn unmangled(key: &str) -> String {
+    return key.rsplit('\0').next().unwrap_or(key).to_owned();
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct Through {
+    total: bool,
+    names: BTreeSet<String>,
+}
+
+impl Through {
+    pub(crate) const fn total() -> Self {
+        return Self {
+            total: true,
+            names: BTreeSet::new(),
+        };
+    }
+
+    pub(crate) const fn is_total(&self) -> bool {
+        return self.total;
+    }
+
+    pub(crate) fn covers(&self, property: &str) -> bool {
+        return self.total || self.names.contains(property);
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.total |= other.total;
+        self.names.extend(other.names);
+    }
+
+    fn key(&mut self, artifacts: &AnalysisArtifacts, key: &Key) {
+        match key {
+            Key::Named(name) => {
+                self.names.insert(name.clone());
+            }
+            Key::Typed(span) => {
+                let names = artifacts
+                    .get_expression_type(span)
+                    .map(|union| return (literal_strings(union), union.types.len()));
+                match names {
+                    Some((names, atomics)) if names.len() == atomics => {
+                        self.names
+                            .extend(names.iter().map(|name| return unmangled(name)));
+                    }
+                    _ => self.total = true,
+                }
+            }
+            Key::Unknown => self.total = true,
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Walks {
-    subjects: Vec<Span>,
+    passed: Passed,
     built: Vec<Built>,
-    opaque: bool,
+    receivers: Vec<Receiver>,
+    written_through: bool,
 }
 
 impl Walks {
     pub(crate) const fn is_empty(&self) -> bool {
-        return self.subjects.is_empty() && self.built.is_empty() && !self.opaque;
+        return self.passed.is_empty() && self.built.is_empty();
+    }
+
+    pub(crate) const fn may_write_through(&self) -> bool {
+        return self.written_through || !self.receivers.is_empty();
     }
 
     fn pass(&mut self, passed: Passed) {
-        self.subjects.extend(passed.subjects);
-        self.opaque |= passed.spread;
+        self.passed.extend(passed);
     }
 
-    pub(crate) fn holders(
+    fn build(&mut self, constructor: Constructor, passed: Passed) {
+        self.built.push(Built {
+            constructor,
+            passed,
+        });
+    }
+
+    fn receive(&mut self, object: &Expression<'_>, key: Key) {
+        self.receivers.push(Receiver {
+            object: object.unparenthesized().span(),
+            key,
+        });
+    }
+
+    fn write(&mut self, target: &Expression<'_>) {
+        written_targets(target, &mut |written| {
+            let (object, key) = match written {
+                Expression::ArrayAccess(access) => (access.array, Key::Typed(access.index.span())),
+                Expression::ArrayAppend(append) => (append.array, Key::Unknown),
+                Expression::Access(Access::Property(access)) => {
+                    (access.object, Key::of_member(&access.property))
+                }
+                Expression::Access(Access::NullSafeProperty(access)) => {
+                    (access.object, Key::of_member(&access.property))
+                }
+                _ => return,
+            };
+            self.receive(object, key);
+        });
+    }
+
+    pub(crate) fn through(
         &self,
         artifacts: &AnalysisArtifacts,
         storages: &Storages<'_>,
-    ) -> Vec<Holder> {
-        let mut holders: Vec<Holder> = self
-            .subjects
-            .iter()
-            .map(|span| return holder(artifacts, *span))
-            .collect();
-        if self.opaque {
-            holders.push(Holder::Unknown);
+    ) -> Through {
+        let mut through = Through {
+            total: self.written_through,
+            names: BTreeSet::new(),
+        };
+        for receiver in &self.receivers {
+            let stored = artifacts
+                .get_expression_type(&receiver.object)
+                .is_none_or(|union| {
+                    return match classes_of(union, None, Reading::Objects) {
+                        Classes::Open(_) => true,
+                        Classes::Known(classes) => {
+                            classes.iter().any(|class| return storages.may_be(class))
+                        }
+                    };
+                });
+            if stored {
+                through.key(artifacts, &receiver.key);
+            }
         }
+        return through;
+    }
+
+    pub(crate) fn holders(&self, artifacts: &AnalysisArtifacts, storages: &Storages<'_>) -> Walked {
+        let codebase = storages.codebase;
+        let mut walked = Walked {
+            holders: self.passed.holders(artifacts, codebase).collect(),
+            untyped: Vec::new(),
+        };
         for built in &self.built {
-            let classes = artifacts.get_expression_type(&built.class).map_or_else(
-                || return Classes::Open(Vec::new()),
-                |union| return classes_of(union, None, Reading::ClassNames),
-            );
+            let Some(classes) = built.constructor.classes(artifacts, codebase) else {
+                continue;
+            };
             let (named, open) = match &classes {
                 Classes::Known(named) => (named, false),
                 Classes::Open(named) => (named, true),
             };
-            let stored = named.iter().any(|class| return storages.below(class));
-            if !stored && !open {
+            let holders = if named.iter().any(|class| return storages.below(class)) {
+                &mut walked.holders
+            } else if open {
+                &mut walked.untyped
+            } else {
                 continue;
-            }
-            holders.extend(
-                built
-                    .passed
-                    .subjects
-                    .iter()
-                    .map(|span| return holder(artifacts, *span)),
-            );
-            if stored && built.passed.spread {
-                holders.push(Holder::Unknown);
-            }
+            };
+            holders.extend(built.passed.holders(artifacts, codebase));
         }
-        return holders;
+        return walked;
     }
 }
 
 struct Walking {
     enclosing: Vec<Enclosing>,
+    references: Vec<bool>,
     walks: Walks,
+}
+
+impl Walking {
+    fn returns_reference(&self) -> bool {
+        return self.references.last().copied().unwrap_or(false);
+    }
 }
 
 struct WalkFinder<'s, 'c, 'n, 'arena> {
@@ -273,6 +589,17 @@ fn writing_member(selector: &ClassLikeMemberSelector<'_>) -> bool {
     return member_name(selector).is_none_or(|name| {
         return named(name, &[EXCHANGE_ARRAY, CONSTRUCTOR.as_bytes()]);
     });
+}
+
+fn offset_writing(selector: &ClassLikeMemberSelector<'_>) -> bool {
+    return member_name(selector).is_none_or(|name| return named(name, &[OFFSET_SET]));
+}
+
+fn instancing(selector: &ClassLikeMemberSelector<'_>) -> Option<&'static [u8]> {
+    let name = member_name(selector)?;
+    return [NEW_INSTANCE, NEW_INSTANCE_ARGS]
+        .into_iter()
+        .find(|instancing| return named(name, &[instancing]));
 }
 
 impl WalkFinder<'_, '_, '_, '_> {
@@ -315,11 +642,49 @@ impl WalkFinder<'_, '_, '_, '_> {
         match self.stores(class, walking) {
             Stored::Yes => walking.walks.pass(passed),
             Stored::No => {}
-            Stored::Dynamic => walking.walks.built.push(Built {
-                class: class.span(),
-                passed,
-            }),
+            Stored::Dynamic => walking
+                .walks
+                .build(Constructor::Named(class.span()), passed),
         }
+    }
+
+    fn call(
+        object: &Expression<'_>,
+        method: &ClassLikeMemberSelector<'_>,
+        arguments: &ArgumentList<'_>,
+        walking: &mut Walking,
+    ) {
+        if writing_member(method) {
+            walking.walks.pass(Passed::of(arguments));
+        }
+        if offset_writing(method) {
+            let key = if member_name(method).is_some() {
+                Key::of_offset(arguments)
+            } else {
+                Key::Unknown
+            };
+            walking.walks.receive(object, key);
+        }
+        let passed = match instancing(method) {
+            Some(NEW_INSTANCE) => Passed::of(arguments),
+            Some(_) => Passed::arrayed(arguments),
+            None => return,
+        };
+        walking.walks.build(
+            Constructor::Reflected(object.unparenthesized().span()),
+            passed,
+        );
+    }
+
+    fn static_call(
+        &self,
+        class: &Expression<'_>,
+        method: &ClassLikeMemberSelector<'_>,
+        walking: &mut Walking,
+    ) -> bool {
+        let stored = !matches!(self.stores(class, walking), Stored::No);
+        walking.walks.written_through |= stored && offset_writing(method);
+        return stored && writing_member(method);
     }
 }
 
@@ -371,19 +736,149 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         walking.enclosing.pop();
     }
 
+    fn walk_in_function(&self, function: &'ast Function<'arena>, walking: &mut Walking) {
+        walking.references.push(function.ampersand.is_some());
+    }
+
+    fn walk_out_function(&self, _: &'ast Function<'arena>, walking: &mut Walking) {
+        walking.references.pop();
+    }
+
+    fn walk_in_method(&self, method: &'ast Method<'arena>, walking: &mut Walking) {
+        walking.references.push(method.ampersand.is_some());
+    }
+
+    fn walk_out_method(&self, _: &'ast Method<'arena>, walking: &mut Walking) {
+        walking.references.pop();
+    }
+
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, walking: &mut Walking) {
+        walking.references.push(closure.ampersand.is_some());
+    }
+
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, walking: &mut Walking) {
+        walking.references.pop();
+    }
+
+    fn walk_in_arrow_function(&self, arrow: &'ast ArrowFunction<'arena>, walking: &mut Walking) {
+        let reference = arrow.ampersand.is_some();
+        if reference {
+            walking.walks.write(arrow.expression);
+        }
+        walking.references.push(reference);
+    }
+
+    fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, walking: &mut Walking) {
+        walking.references.pop();
+    }
+
+    fn walk_in_property_hook(&self, hook: &'ast PropertyHook<'arena>, walking: &mut Walking) {
+        let reference = hook.ampersand.is_some();
+        if reference
+            && let PropertyHookBody::Concrete(PropertyHookConcreteBody::Expression(body)) =
+                &hook.body
+        {
+            walking.walks.write(body.expression);
+        }
+        walking.references.push(reference);
+    }
+
+    fn walk_out_property_hook(&self, _: &'ast PropertyHook<'arena>, walking: &mut Walking) {
+        walking.references.pop();
+    }
+
+    fn walk_in_return(&self, statement: &'ast Return<'arena>, walking: &mut Walking) {
+        if walking.returns_reference()
+            && let Some(value) = statement.value
+        {
+            walking.walks.write(value);
+        }
+    }
+
+    fn walk_in_yield_value(&self, yielded: &'ast YieldValue<'arena>, walking: &mut Walking) {
+        if walking.returns_reference()
+            && let Some(value) = yielded.value
+        {
+            walking.walks.write(value);
+        }
+    }
+
+    fn walk_in_yield_pair(&self, yielded: &'ast YieldPair<'arena>, walking: &mut Walking) {
+        if walking.returns_reference() {
+            walking.walks.write(yielded.value);
+        }
+    }
+
+    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, walking: &mut Walking) {
+        walking.walks.write(assignment.lhs);
+    }
+
+    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, walking: &mut Walking) {
+        if matches!(
+            unary.operator,
+            UnaryPrefixOperator::Reference(_)
+                | UnaryPrefixOperator::PreIncrement(_)
+                | UnaryPrefixOperator::PreDecrement(_)
+        ) {
+            walking.walks.write(unary.operand);
+        }
+    }
+
+    fn walk_in_unary_postfix(&self, unary: &'ast UnaryPostfix<'arena>, walking: &mut Walking) {
+        walking.walks.write(unary.operand);
+    }
+
+    fn walk_in_unset(&self, unset: &'ast Unset<'arena>, walking: &mut Walking) {
+        for value in &unset.values {
+            walking.walks.write(value);
+        }
+    }
+
+    fn walk_in_positional_argument(
+        &self,
+        argument: &'ast PositionalArgument<'arena>,
+        walking: &mut Walking,
+    ) {
+        walking.walks.write(argument.value);
+    }
+
+    fn walk_in_named_argument(&self, argument: &'ast NamedArgument<'arena>, walking: &mut Walking) {
+        walking.walks.write(argument.value);
+    }
+
     fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, walking: &mut Walking) {
         let value = match &foreach.target {
             ForeachTarget::Value(target) => target.value,
-            ForeachTarget::KeyValue(target) => target.value,
+            ForeachTarget::KeyValue(target) => {
+                walking.walks.write(target.key);
+                target.value
+            }
         };
+        walking.walks.write(value);
         if by_reference(value) {
-            walking.walks.subjects.push(foreach.expression.span());
+            walking
+                .walks
+                .passed
+                .subjects
+                .push(foreach.expression.span());
+            walking.walks.receive(foreach.expression, Key::Unknown);
         }
     }
 
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, walking: &mut Walking) {
         if function_name(call.function).is_some_and(|name| return named(name, &ARRAY_WALKERS)) {
-            walking.walks.pass(Passed::walked(&call.argument_list));
+            let walked = Passed::bound(&call.argument_list, WALKED);
+            walking
+                .walks
+                .receivers
+                .extend(walked.subjects.iter().map(|subject| {
+                    return Receiver {
+                        object: *subject,
+                        key: Key::Unknown,
+                    };
+                }));
+            walking.walks.written_through |= !walked.spreads.is_empty();
+            walking.walks.pass(walked);
         }
     }
 
@@ -398,9 +893,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
     }
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, walking: &mut Walking) {
-        if writing_member(&call.method) {
-            walking.walks.pass(Passed::of(&call.argument_list));
-        }
+        Self::call(call.object, &call.method, &call.argument_list, walking);
     }
 
     fn walk_in_null_safe_method_call(
@@ -408,9 +901,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         call: &'ast NullSafeMethodCall<'arena>,
         walking: &mut Walking,
     ) {
-        if writing_member(&call.method) {
-            walking.walks.pass(Passed::of(&call.argument_list));
-        }
+        Self::call(call.object, &call.method, &call.argument_list, walking);
     }
 
     fn walk_in_static_method_call(
@@ -418,7 +909,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         call: &'ast StaticMethodCall<'arena>,
         walking: &mut Walking,
     ) {
-        if writing_member(&call.method) {
+        if self.static_call(call.class, &call.method, walking) {
             self.construct(call.class, Passed::of(&call.argument_list), walking);
         }
     }
@@ -431,23 +922,39 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         let writes = match partial {
             PartialApplication::Function(partial) => function_name(partial.function)
                 .is_none_or(|name| return named(name, &ARRAY_WALKERS)),
-            PartialApplication::Method(partial) => writing_member(&partial.method),
-            PartialApplication::StaticMethod(partial) => {
+            PartialApplication::Method(partial) => {
+                if offset_writing(&partial.method) {
+                    walking.walks.receive(partial.object, Key::Unknown);
+                }
+                if instancing(&partial.method).is_some() {
+                    walking.walks.build(
+                        Constructor::Reflected(partial.object.unparenthesized().span()),
+                        Passed::opaque(),
+                    );
+                }
                 writing_member(&partial.method)
-                    && !matches!(self.stores(partial.class, walking), Stored::No)
+            }
+            PartialApplication::StaticMethod(partial) => {
+                self.static_call(partial.class, &partial.method, walking)
             }
         };
-        walking.walks.opaque |= writes;
+        walking.walks.passed.opaque |= writes;
     }
 
     fn walk_in_literal_string(&self, string: &'ast LiteralString<'arena>, walking: &mut Walking) {
-        walking.walks.opaque |= string.value.is_some_and(|value| {
-            let member = value
-                .rsplit(|byte| return *byte == b':' || *byte == b'\\')
-                .next()
-                .unwrap_or(value);
-            return named(member, &ARRAY_WALKERS) || named(member, &[EXCHANGE_ARRAY]);
-        });
+        let Some(value) = string.value else {
+            return;
+        };
+        let member = value
+            .rsplit(|byte| return *byte == b':' || *byte == b'\\')
+            .next()
+            .unwrap_or(value);
+        walking.walks.passed.opaque |=
+            named(member, &ARRAY_WALKERS) || named(member, &[EXCHANGE_ARRAY]);
+        walking.walks.written_through |= named(member, &[OFFSET_SET]);
+        if named(member, &[NEW_INSTANCE, NEW_INSTANCE_ARGS]) {
+            walking.walks.build(Constructor::Unknown, Passed::opaque());
+        }
     }
 }
 
@@ -458,6 +965,7 @@ pub(crate) fn walks(
 ) -> Walks {
     let mut walking = Walking {
         enclosing: Vec::new(),
+        references: Vec::new(),
         walks: Walks::default(),
     };
     WalkFinder { storages, names }.walk_program(program, &mut walking);

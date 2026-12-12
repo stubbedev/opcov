@@ -1272,10 +1272,17 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   or not at all; a by-reference walk named as a string or taken as a
   first-class callable ends it for every writable property. `new static`,
   `new self` and `new parent` count when the class they name (in a trait,
-  any class using it) may be such a storage, and `new $class(…)` when the
-  analyzer cannot tell `$class` or names such a storage; spread arguments
-  then count as any value, except for a `$class` the analyzer cannot name
-  at all, whose spread arguments are not followed.
+  any class using it) may be such a storage, and `new $class(…)`,
+  `ReflectionClass::newInstance()` and `newInstanceArgs()` when the analyzer
+  names such a storage; a spread argument, and each element of the
+  `newInstanceArgs()` array, counts as every value its array or iterable
+  type may hold. When the analyzer cannot tell the class at all, its
+  arguments count only for a property something opcov reads may write
+  through such a storage: an offset write, reference, `unset()` or
+  `offsetSet()` at that property's name or a key the analyzer cannot tell,
+  a write to that property on a value that may be a storage, or a
+  by-reference `foreach` or `array_walk()` over such a value or
+  `offsetSet` named as a string, which count for every property.
 
 ### Request
 

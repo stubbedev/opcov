@@ -241,4 +241,109 @@ mod held_writers {
             "        \\Symfony\\Component\\VarExporter\\Hydrator::hydrate($controller, ['loginService' => new GoogleLoginService()]);\n",
         ));
     }
+
+    fn reached_through_dynamic(name: &str, body: &str) -> bool {
+        let source = format!(
+            "<?php\n\nnamespace App\\Logins;\n\nfinal class {name}\n{{\n    public function run(EntraIDController $controller, string $class, array $arguments): void\n    {{\n{body}    }}\n}}\n"
+        );
+        return reaches_google(
+            name,
+            "",
+            &[(&format!("app/Logins/{name}.php"), &source)],
+            false,
+        );
+    }
+
+    #[test]
+    fn a_spread_construction_of_an_unknown_class_written_through_writes_the_property() {
+        assert!(reached_through_dynamic(
+            "SpreadWritten",
+            "        $storage = new $class(...$arguments);\n        $storage['loginService'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn a_spread_construction_of_an_unknown_class_written_at_another_key_leaves_the_property_narrowed()
+     {
+        assert!(!reached_through_dynamic(
+            "SpreadElsewhere",
+            "        $storage = new $class(...$arguments);\n        $storage['other'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn an_offset_set_through_an_unknown_value_writes_the_property_of_a_spread_construction() {
+        assert!(reached_through_dynamic(
+            "SpreadOffsetSet",
+            "        $storage = new $class(...$arguments);\n        $storage->offsetSet('loginService', new GoogleLoginService());\n",
+        ));
+    }
+
+    #[test]
+    fn a_reflected_array_object_over_a_holder_writes_the_property() {
+        assert!(reached_through_dynamic(
+            "ReflectedInstance",
+            "        $storage = (new \\ReflectionClass(\\ArrayObject::class))->newInstance($controller);\n        $storage['loginService'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn a_reflected_array_object_built_from_an_argument_array_writes_the_property() {
+        assert!(reached_through_dynamic(
+            "ReflectedArguments",
+            "        $storage = (new \\ReflectionClass(\\ArrayObject::class))->newInstanceArgs([$controller]);\n        $storage['loginService'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn a_reflected_unknown_class_built_from_untyped_arguments_and_written_through_writes_the_property()
+     {
+        assert!(reached_through_dynamic(
+            "ReflectedUnknown",
+            "        $storage = (new \\ReflectionClass($class))->newInstanceArgs($arguments);\n        $storage['loginService'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn a_reflected_class_that_is_no_storage_leaves_the_property_narrowed() {
+        assert!(!reached_through_dynamic(
+            "ReflectedPlain",
+            "        $built = (new \\ReflectionClass(GoogleLoginService::class))->newInstanceArgs([$controller]);\n        $built['loginService'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn a_reference_into_a_spread_construction_of_an_unknown_class_writes_the_property() {
+        assert!(reached_through_dynamic(
+            "SpreadReferenced",
+            "        $storage = new $class(...$arguments);\n        $slot = &$storage['loginService'];\n        $slot = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn a_write_through_an_untyped_object_in_another_file_counts_for_a_spread_construction() {
+        assert!(reaches_google(
+            "spread-written-elsewhere",
+            "",
+            &[
+                (
+                    "app/Logins/Maker.php",
+                    "<?php\n\nnamespace App\\Logins;\n\nfinal class Maker\n{\n    public function make(string $class, array $arguments): object\n    {\n        return new $class(...$arguments);\n    }\n}\n",
+                ),
+                (
+                    "app/Logins/Writer.php",
+                    "<?php\n\nnamespace App\\Logins;\n\nfinal class Writer\n{\n    public function write(object $storage): void\n    {\n        $storage['loginService'] = new GoogleLoginService();\n    }\n}\n",
+                ),
+            ],
+            false,
+        ));
+    }
+
+    #[test]
+    fn a_mangled_key_into_a_spread_construction_of_an_unknown_class_writes_the_property() {
+        assert!(reached_through_dynamic(
+            "SpreadMangled",
+            "        $storage = new $class(...$arguments);\n        $storage[\"\\0*\\0loginService\"] = new GoogleLoginService();\n",
+        ));
+    }
 }
