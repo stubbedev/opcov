@@ -212,6 +212,12 @@ as the release notes, and refuses to release a version that has no section here.
   naming `__construct` such as `call_user_func([$storage, '__construct'],
   $object)`, or `'__construct'`, `'invoke'`, `'invokeArgs'` or
   `'getClosure'` as a string now count like `exchangeArray()` (#232).
+- `opcov consumers` no longer resolves `self`, `static` and `parent` inside a
+  closure or arrow function to the enclosing class when it looks for an
+  `ArrayObject` or `ArrayIterator` built over a holder: `Closure::bind()`,
+  `bindTo()` or `call()`, in the project or in vendor code it cannot read,
+  may move the closure into a storage's scope, so `new static($object)`
+  there now ends the narrowing of a writable property of `$object` (#233).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

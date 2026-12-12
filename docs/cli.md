@@ -1279,7 +1279,9 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   value as the class, a class in its hierarchy, a trait or not at all; a by-reference walk named as a string or taken as a
   first-class callable ends it for every writable property. `new static`,
   `new self` and `new parent` count when the class they name (in a trait,
-  any class using it) may be such a storage, and `new $class(…)`,
+  any class using it, and in a closure or arrow function, which
+  `Closure::bind()`, `bindTo()` or `call()` may move into any class's
+  scope, any class at all) may be such a storage, and `new $class(…)`,
   `ReflectionClass::newInstance()` and `newInstanceArgs()` when the analyzer
   names such a storage; a spread argument, and each element of the
   `newInstanceArgs()` array, counts as every value its array or iterable

@@ -197,6 +197,51 @@ mod held_writers {
         ));
     }
 
+    fn rebound(name: &str, closure: &str) -> bool {
+        return reaches_google(
+            name,
+            "",
+            &[
+                (
+                    "app/Logins/Bag.php",
+                    "<?php\n\nnamespace App\\Logins;\n\nfinal class Bag extends \\ArrayObject\n{\n}\n",
+                ),
+                (
+                    "app/Logins/Maker.php",
+                    &format!(
+                        "<?php\n\nnamespace App\\Logins;\n\nfinal class Maker\n{{\n    public function make(EntraIDController $controller): \\Closure\n    {{\n        return \\Closure::bind({closure}, null, Bag::class);\n    }}\n}}\n"
+                    ),
+                ),
+            ],
+            Declared::Protected,
+        );
+    }
+
+    #[test]
+    fn a_late_static_construction_in_a_closure_bound_into_a_storage_writes_the_property() {
+        assert!(rebound(
+            "rebound-closure",
+            "static function () use ($controller): \\ArrayObject {\n            return new static($controller);\n        }",
+        ));
+    }
+
+    #[test]
+    fn a_self_construction_in_an_arrow_function_bound_into_a_storage_writes_the_property() {
+        assert!(rebound(
+            "rebound-arrow",
+            "static fn (): \\ArrayObject => new self($controller)",
+        ));
+    }
+
+    #[test]
+    fn a_construction_of_a_class_that_is_no_storage_in_a_bound_closure_leaves_the_property_narrowed()
+     {
+        assert!(!rebound(
+            "rebound-unrelated",
+            "static fn (): GoogleLoginService => new GoogleLoginService($controller)",
+        ));
+    }
+
     #[test]
     fn a_spread_late_static_construction_in_an_unrelated_trait_leaves_the_property_narrowed() {
         assert!(!reaches_google(

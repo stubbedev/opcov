@@ -874,11 +874,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
 
     fn walk_in_closure(&self, closure: &'ast Closure<'arena>, walking: &mut Walking) {
         walking.scopes.push(Reach::Blind);
+        walking.enclosing.push(Enclosing::Unknown);
         walking.references.push(closure.ampersand.is_some());
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, walking: &mut Walking) {
         walking.scopes.pop();
+        walking.enclosing.pop();
         walking.references.pop();
     }
 
@@ -888,11 +890,13 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
             walking.walks.write(arrow.expression);
         }
         walking.scopes.push(Reach::Blind);
+        walking.enclosing.push(Enclosing::Unknown);
         walking.references.push(reference);
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, walking: &mut Walking) {
         walking.scopes.pop();
+        walking.enclosing.pop();
         walking.references.pop();
     }
 
