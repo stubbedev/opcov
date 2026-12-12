@@ -471,12 +471,15 @@ impl<'c> Matcher<'c> {
             Reference::Function { candidates, .. } => self.global_use(Kind::Function, candidates),
             Reference::Constant { candidates } => self.global_use(Kind::GlobalConstant, candidates),
             Reference::Method {
-                member, receivers, ..
+                member,
+                receivers,
+                dispatch,
+                ..
             } => self.member_use(
                 Kind::Method,
                 member,
                 &self.with_forwards(receivers),
-                Dispatch::Late,
+                *dispatch,
                 scope,
             ),
             Reference::Static {

@@ -21,7 +21,7 @@ use crate::analysis::{Analyses, Context};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::infer_static_literals;
-use crate::narrowing::{Objects, Unshared};
+use crate::narrowing::{Exact, Objects, Unshared};
 use crate::project::{Application, Project};
 
 mod aliases;
@@ -105,6 +105,7 @@ pub(crate) struct Facts {
     pub(crate) facades: usize,
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) fresh: Unshared,
+    pub(crate) exact: Exact,
 }
 
 pub(crate) fn models(metadata: &CodebaseMetadata) -> Vec<String> {
@@ -489,6 +490,7 @@ pub(crate) fn apply(
     };
     injection::narrow(metadata, &table, &resolved, &built, sources);
     let fresh = injection::fresh(metadata, &table, &built, objects);
+    let exact = injection::exact(metadata, &table, &built);
     let bodies = {
         let registry = container_calls::registry(&table);
         let context = Context {
@@ -547,5 +549,6 @@ pub(crate) fn apply(
         facades: facades.len(),
         untyped,
         fresh,
+        exact,
     });
 }

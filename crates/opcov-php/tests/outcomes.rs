@@ -15,6 +15,7 @@ mod outcomes {
     const TAGGED: &str = "app/Tagged.php";
     const LEAKS: &str = "app/Leaks.php";
     const REFILLS: &str = "app/Refills.php";
+    const DEFERRED: &str = "app/Deferred.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -575,6 +576,24 @@ mod outcomes {
             ]),
             "PHP checks a by-reference parameter's type only on entry, so fill() hands back a lookup that missed while \
              reset() is seen to write a case; a by-value argument stays as it was, and a callable may take its argument by reference"
+        );
+    }
+
+    #[test]
+    fn a_callback_a_constructor_stores_may_later_receive_a_lookup_that_missed() {
+        assert_eq!(
+            facts(decided(
+                DEFERRED,
+                &[(
+                    "constructed",
+                    "$type?->value",
+                    "$type?->value",
+                    Test::Nullsafe
+                )]
+            )),
+            named(&[("constructed: $type?->value", None)]),
+            "apply() calls the stored callback with $map[$key], which is null when the key is missing, \
+             although the docblock types the callback's parameter CleanType"
         );
     }
 

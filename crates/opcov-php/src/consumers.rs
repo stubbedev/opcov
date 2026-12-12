@@ -371,7 +371,7 @@ impl Index {
             .is_none()
             .then(|| return self.supplied.of(path))
             .flatten();
-        return narrowing.supplied_by(supplied);
+        return narrowing.supplied_by(supplied).exactly(&self.exact);
     }
 
     fn entered(&self, entry: &Resolved, using: Option<&str>) -> Resolution {

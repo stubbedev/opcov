@@ -447,6 +447,12 @@ impl Table {
         });
     }
 
+    pub(super) fn extends(&self, name: &str) -> bool {
+        return self
+            .canonical(name)
+            .is_none_or(|canonical| return self.extenders.contains_key(&canonical));
+    }
+
     pub(super) fn binds_for(&self, consumer: &str, name: &str) -> bool {
         return self
             .canonical(consumer)

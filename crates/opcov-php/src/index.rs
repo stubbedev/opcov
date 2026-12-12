@@ -36,7 +36,7 @@ use crate::laravel::{
     AuthUsers, ConfigurationBase, ExplicitModelClosures, Hooks, ListenerSources, Listeners,
     ModelClosures, RegisteredProviders, RegistrationInputs, Registrations,
 };
-use crate::narrowing::{Held, Supplied, Unshared};
+use crate::narrowing::{Exact, Held, Supplied, Unshared};
 use crate::parallel::Memo;
 use crate::project::{
     Application, BOOTSTRAP, CallSite, Called, Inclusion, Loading, Loads, Project, Provided,
@@ -134,6 +134,7 @@ pub struct Index {
     pub(crate) routes: RouteTable,
     pub(crate) codebase: Codebase,
     pub(crate) fresh: Unshared,
+    pub(crate) exact: Arc<Exact>,
     pub(crate) supplied: Supplied,
     pub(crate) held: OnceLock<Held>,
     root: PathBuf,
@@ -1107,6 +1108,7 @@ pub(crate) struct Derived {
     pub(crate) models: usize,
     pub(crate) facades: usize,
     pub(crate) fresh: Unshared,
+    pub(crate) exact: Exact,
     pub(crate) supplied: Supplied,
 }
 
@@ -1240,6 +1242,7 @@ pub(crate) fn derive(
         models: facts.models,
         facades: facts.facades,
         fresh: facts.fresh,
+        exact: facts.exact,
         supplied,
     });
 }
@@ -1376,6 +1379,7 @@ impl Index {
             routes: RouteTable::default(),
             codebase,
             fresh: derived.fresh,
+            exact: Arc::new(derived.exact),
             supplied: derived.supplied,
             held: OnceLock::new(),
             root,
@@ -1401,9 +1405,11 @@ impl Index {
             models,
             facades,
             fresh,
+            exact,
             supplied,
         } = derived;
         self.fresh = fresh;
+        self.exact = Arc::new(exact);
         self.supplied = supplied;
         self.held = OnceLock::new();
         self.metadata = metadata;

@@ -126,6 +126,7 @@ fn method(member: &str, class: &str) -> Reference {
         through_this: false,
         names: Vec::new(),
         objects: Vec::new(),
+        dispatch: Dispatch::Late,
     };
 }
 
@@ -137,6 +138,7 @@ fn named(member: &str, class: &str, names: Vec<String>) -> Reference {
         through_this: false,
         names,
         objects: Vec::new(),
+        dispatch: Dispatch::Late,
     };
 }
 

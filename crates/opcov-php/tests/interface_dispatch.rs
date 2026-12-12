@@ -141,6 +141,55 @@ mod interface_dispatch {
     }
 
     #[test]
+    fn an_unbound_class_the_container_injects_is_not_one_of_its_subclasses() {
+        assert_eq!(
+            consumers("App\\Files\\WebDavFilesystemService::createFile"),
+            [
+                consumer("Files\\AnonymousCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ExplicitCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ForwardedCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ParentCreate::handle", 1, Resolution::Typed),
+                consumer(
+                    "Files\\WebDavFilesystemService::mounted",
+                    1,
+                    Resolution::Typed
+                ),
+                consumer("Files\\WritableCreate::handle", 1, Resolution::Typed),
+            ],
+            "CreateFile is only built by the container, which builds the unbound FilesystemService itself into its readonly \
+             property, so the override is no call target there; a class built with `new` (also as an anonymous subclass), one whose subclass constructor \
+             writes the property itself or forwards a parameter typed by the subclass, and a writable property still may \
+             hold the subclass"
+        );
+        assert_eq!(
+            consumers("App\\Files\\FilesystemService::createFile"),
+            [
+                consumer("Files\\AnonymousCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\CreateFile::createNewFile", 1, Resolution::Typed),
+                consumer("Files\\ExplicitCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ExtendedCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ForwardedCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ParentCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\WritableCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\CreateFile::run", 2, Resolution::Typed),
+            ],
+            "the injected class's own method stays a call target"
+        );
+        assert_eq!(
+            consumers("App\\Files\\ExtendedDavService::createFile"),
+            [
+                consumer("Files\\AnonymousCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ExplicitCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ExtendedCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ForwardedCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\ParentCreate::handle", 1, Resolution::Typed),
+                consumer("Files\\WritableCreate::handle", 1, Resolution::Typed),
+            ],
+            "an extend() closure may hand out a subclass, so ExtendedCreate stays; CreateFile holds exactly a FilesystemService"
+        );
+    }
+
+    #[test]
     fn a_dispatched_consumer_is_written_as_dispatched() {
         assert_eq!(
             serde_json::to_value(Resolution::Dispatched).unwrap(),

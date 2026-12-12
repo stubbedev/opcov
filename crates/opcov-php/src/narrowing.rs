@@ -79,6 +79,7 @@ pub(crate) struct Narrowing {
     states: HashMap<(u32, u32), Arc<Narrowed>>,
     constructed: Vec<Constructed>,
     supplied: Spans,
+    exact: Arc<Exact>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +90,8 @@ pub(crate) struct Constructed {
 }
 
 pub(crate) type Unshared = BTreeSet<(String, String)>;
+
+pub(crate) type Exact = BTreeMap<Slot, String>;
 
 #[derive(Debug, Default)]
 pub(crate) struct Held(BTreeMap<String, Vec<(String, Narrowed)>>);
@@ -142,6 +145,15 @@ impl Narrowing {
             self.supplied.clone_from(supplied);
         }
         return self;
+    }
+
+    pub(crate) fn exactly(mut self, exact: &Arc<Exact>) -> Self {
+        self.exact = Arc::clone(exact);
+        return self;
+    }
+
+    pub(crate) fn exact(&self, slot: &Slot) -> Option<&str> {
+        return self.exact.get(slot).map(String::as_str);
     }
 
     pub(crate) fn state(&self, span: Span) -> Option<&Arc<Narrowed>> {

@@ -23,7 +23,7 @@ use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::fed_by_constructor;
 use crate::narrowing::{
-    Built, Filled, Forwarded, Injected, Objects, Typing, Unshared, required_parameters,
+    Built, Exact, Filled, Forwarded, Injected, Objects, Typing, Unshared, required_parameters, slot,
 };
 use crate::project::Project;
 use crate::types::{Classes, Reading, classes_of};
@@ -531,6 +531,44 @@ fn shared(codebase: &CodebaseMetadata, class: &str) -> bool {
         });
 }
 
+struct ConstructorParameter<'c> {
+    class: String,
+    constructor: &'c FunctionLikeMetadata,
+    position: usize,
+    parameter: &'c FunctionLikeParameterMetadata,
+}
+
+impl ConstructorParameter<'_> {
+    fn injected<'i>(&'i self, property: &'i str) -> Injected<'i> {
+        return Injected {
+            class: &self.class,
+            parameter: property,
+            position: self.position,
+            required: required_parameters(self.constructor),
+        };
+    }
+}
+
+fn constructor_parameter<'c>(
+    codebase: &'c CodebaseMetadata,
+    class: &str,
+    property: &str,
+) -> Option<ConstructorParameter<'c>> {
+    let constructor = codebase.get_method(class.as_bytes(), CONSTRUCTOR)?;
+    let (position, parameter) = constructor
+        .parameters
+        .iter()
+        .enumerate()
+        .find(|(_, parameter)| return parameter_named(parameter) == property)?;
+    let original = codebase.get_class_like(class.as_bytes())?;
+    return Some(ConstructorParameter {
+        class: original.original_name.to_string(),
+        constructor,
+        position,
+        parameter,
+    });
+}
+
 fn fresh_parameter(
     codebase: &CodebaseMetadata,
     table: &Table,
@@ -538,47 +576,122 @@ fn fresh_parameter(
     class: &str,
     property: &str,
 ) -> bool {
-    let Some(constructor) = codebase.get_method(class.as_bytes(), CONSTRUCTOR) else {
+    let Some(found) = constructor_parameter(codebase, class, property) else {
         return false;
     };
-    let Some((position, parameter)) = constructor
-        .parameters
-        .iter()
-        .enumerate()
-        .find(|(_, parameter)| return parameter_named(parameter) == property)
-    else {
+    let Some(needs) = parameter_class(found.parameter) else {
         return false;
     };
-    let Some(needs) = parameter_class(parameter) else {
-        return false;
-    };
-    let Some(original) = codebase.get_class_like(class.as_bytes()) else {
-        return false;
-    };
-    let name = original.original_name.to_string();
-    let consumer = Consumer {
-        class: &name,
-        constructor,
-    };
-    let injected = Injected {
-        class: consumer.class,
-        parameter: property,
-        position,
-        required: consumer.required(),
-    };
-    if contextual_attribute(codebase, parameter).is_some()
+    if contextual_attribute(codebase, found.parameter).is_some()
         || table.binds(&needs)
-        || table.binds_for(consumer.class, &needs)
+        || table.binds_for(&found.class, &needs)
         || shared(codebase, &needs)
     {
         return false;
     }
-    return match built.fills(codebase, &injected) {
+    return match built.fills(codebase, &found.injected(property)) {
         Filled::Explicitly => false,
         Filled::ByContainer(forwarded) => forwarded.iter().all(|forwarded| {
             return fresh_parameter(codebase, table, built, forwarded.child, forwarded.parameter);
         }),
     };
+}
+
+fn feeding_constructors(
+    codebase: &CodebaseMetadata,
+    built: &Built,
+    class: &str,
+    property: &str,
+    needs: &str,
+    feeding: &mut BTreeSet<String>,
+) -> bool {
+    if !feeding.insert(class.to_ascii_lowercase()) {
+        return true;
+    }
+    let Some(found) = constructor_parameter(codebase, class, property) else {
+        return false;
+    };
+    if !parameter_class(found.parameter)
+        .is_some_and(|class| return class.eq_ignore_ascii_case(needs))
+    {
+        return false;
+    }
+    return match built.fills(codebase, &found.injected(property)) {
+        Filled::Explicitly => false,
+        Filled::ByContainer(forwarded) => forwarded.iter().all(|forwarded| {
+            return feeding_constructors(
+                codebase,
+                built,
+                forwarded.child,
+                forwarded.parameter,
+                needs,
+                feeding,
+            );
+        }),
+    };
+}
+
+fn exact_class(
+    codebase: &CodebaseMetadata,
+    table: &Table,
+    built: &Built,
+    class: &str,
+    property: &str,
+) -> Option<String> {
+    let found = constructor_parameter(codebase, class, property)?;
+    let needs = parameter_class(found.parameter)?;
+    let made = codebase.get_class_like(needs.as_bytes())?;
+    let overridable = made.kind.is_class()
+        && !made.flags.is_abstract()
+        && !codebase.get_all_descendants(needs.as_bytes()).is_empty();
+    if !overridable
+        || table.extends(&needs)
+        || !fresh_property(codebase, table, built, class, property)
+    {
+        return None;
+    }
+    let mut feeding = BTreeSet::new();
+    if !feeding_constructors(codebase, built, class, property, &needs, &mut feeding) {
+        return None;
+    }
+    let constructed_through_feeding =
+        codebase
+            .get_all_descendants(class.as_bytes())
+            .iter()
+            .all(|descendant| {
+                return codebase
+                    .get_declaring_method_class(descendant.as_bytes(), CONSTRUCTOR)
+                    .is_some_and(|declaring| {
+                        return feeding.contains(&declaring.to_string().to_ascii_lowercase());
+                    });
+            });
+    return constructed_through_feeding.then(|| return made.original_name.to_string());
+}
+
+pub(super) fn exact(codebase: &CodebaseMetadata, table: &Table, built: &Built) -> Exact {
+    return codebase
+        .class_likes
+        .values()
+        .filter(|class| return class.kind.is_class())
+        .filter_map(|class| {
+            let constructor = codebase
+                .function_likes
+                .get(&(class.name, key(CONSTRUCTOR)))?;
+            return Some((class, constructor));
+        })
+        .flat_map(|(class, constructor)| {
+            return constructor
+                .parameters
+                .iter()
+                .filter(|parameter| return parameter.flags.is_promoted_property())
+                .filter_map(move |parameter| {
+                    let consumer = class.original_name.to_string();
+                    let property = parameter_named(parameter);
+                    let made = exact_class(codebase, table, built, &consumer, &property)?;
+                    return Some((slot(codebase, &consumer, &property)?, made));
+                });
+        })
+        .collect();
 }
 
 fn fresh_property(

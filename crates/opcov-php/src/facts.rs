@@ -33,7 +33,7 @@ use crate::laravel::{
     Owner, VALUE_TEMPLATE, item_encoding, possible_serialisers, serialisation_chain,
     serialisation_entries,
 };
-use crate::narrowing::{Dispatching, Narrowing, slot, within};
+use crate::narrowing::{self, Dispatching, Narrowing, slot, within};
 use crate::sites::{
     Arity, By, Callable, Callee, Calling, ClassReference, Conversion, Enclosing, FirstArgument,
     Handed, Holder, Implicit, Invoked, Iteration, Link, Name, Origin, Passage, Position, Receiver,
@@ -526,6 +526,7 @@ pub(crate) enum Reference {
         through_this: bool,
         names: Vec<String>,
         objects: Vec<String>,
+        dispatch: Dispatch,
     },
     Static {
         member: String,
@@ -703,6 +704,7 @@ impl Reference {
             through_this,
             names,
             objects,
+            dispatch,
             ..
         } = self
         else {
@@ -715,6 +717,7 @@ impl Reference {
             through_this: *through_this,
             names: names.clone(),
             objects: objects.clone(),
+            dispatch: *dispatch,
         });
     }
 
@@ -1031,22 +1034,35 @@ impl Resolver<'_> {
         };
     }
 
+    fn held_slot(&self, receiver: &Receiver) -> Option<narrowing::Slot> {
+        let lexical = self
+            .this
+            .filter(|_| return self.users.is_empty() && self.rebinding == Rebinding::Lexical)?;
+        return slot(
+            self.hierarchy.codebase(),
+            lexical,
+            receiver.held_property()?,
+        );
+    }
+
     pub(crate) fn dispatching(&self, site: &Site) -> Dispatching {
         let Some(receiver) = site.method_receiver() else {
             return Dispatching::default();
         };
-        let lexical = self
-            .this
-            .filter(|_| return self.users.is_empty() && self.rebinding == Rebinding::Lexical);
         return Dispatching {
-            held: receiver
-                .held_property()
-                .zip(lexical)
-                .and_then(|(property, class)| {
-                    return slot(self.hierarchy.codebase(), class, property);
-                }),
+            held: self.held_slot(receiver),
             state: self.narrowing.state(receiver.span).cloned(),
         };
+    }
+
+    fn method_receivers(&self, receiver: &Receiver) -> (Classes, Dispatch) {
+        return self
+            .held_slot(receiver)
+            .and_then(|held| return self.narrowing.exact(&held))
+            .map_or_else(
+                || return (self.objects(receiver), Dispatch::Late),
+                |class| return (Classes::Known(vec![class.to_owned()]), Dispatch::Exact),
+            );
     }
 
     pub(crate) fn objects(&self, receiver: &Receiver) -> Classes {
@@ -1428,16 +1444,18 @@ impl Resolver<'_> {
             .collect();
         };
         let query = self.query_models(receiver);
+        let (called, dispatch) = self.method_receivers(receiver);
         let mut found = Vec::with_capacity(members.len().saturating_mul(2));
         for member in members {
             found.extend(self.magic(Magic::Call, Some(&member), &receivers, Dispatch::Late));
             found.push(Reference::Method {
                 member,
-                receivers: receivers.clone(),
+                receivers: called.clone(),
                 query: query.clone(),
                 through_this: late_bound(receiver),
                 names: names.to_vec(),
                 objects: objects.to_vec(),
+                dispatch,
             });
         }
         return found;
@@ -1559,6 +1577,7 @@ impl Resolver<'_> {
             through_this: false,
             names: Vec::new(),
             objects: Vec::new(),
+            dispatch: Dispatch::Late,
         });
     }
 
@@ -1591,6 +1610,7 @@ impl Resolver<'_> {
                 through_this: false,
                 names: Vec::new(),
                 objects: Vec::new(),
+                dispatch: Dispatch::Late,
             }],
         };
     }
@@ -1616,6 +1636,7 @@ impl Resolver<'_> {
                     through_this: false,
                     names: Vec::new(),
                     objects: Vec::new(),
+                    dispatch: Dispatch::Late,
                 };
             })
             .collect();
@@ -1702,6 +1723,7 @@ impl Resolver<'_> {
             through_this: false,
             names,
             objects: Vec::new(),
+            dispatch: Dispatch::Late,
         }];
     }
 
@@ -1755,6 +1777,7 @@ impl Resolver<'_> {
                                 through_this: late_bound(receiver),
                                 names: Vec::new(),
                                 objects: Vec::new(),
+                                dispatch: Dispatch::Late,
                             });
                         }
                     }
