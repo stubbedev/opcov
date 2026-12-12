@@ -14,7 +14,7 @@ use OpCov\PHPUnit\Version;
 final readonly class Report
 {
     /**
-     * @param list<non-empty-string> $tests
+     * @param array<int<0, max>, non-empty-string> $tests
      * @param array<non-empty-string, ReportFile> $files
      */
     private function __construct(
@@ -40,15 +40,15 @@ final readonly class Report
         }
 
         $generator = Json::object($document['generator'] ?? null, 'generator');
-        $tests = self::tests($document['tests'] ?? null);
+        $subjects = Json::list($document['tests'] ?? null, 'tests');
 
         return new self(
             Version::parse(Json::string($generator['opcov'] ?? null, 'generator.opcov')),
-            $tests,
+            self::tests($subjects),
             ReportFile::all(
                 Json::object($document['files'] ?? null, 'files'),
                 self::root(Json::object($document['paths'] ?? null, 'paths')),
-                count($tests),
+                count($subjects),
             ),
         );
     }
@@ -66,26 +66,33 @@ final readonly class Report
     }
 
     /**
-     * @return list<non-empty-string>
+     * @param list<mixed> $subjects
+     *
+     * @return array<int<0, max>, non-empty-string>
      */
-    private static function tests(mixed $value): array
+    private static function tests(array $subjects): array
     {
-        return array_map(
-            static fn(int $index, mixed $subject): string => self::subject($subject, sprintf('tests[%d]', $index)),
-            array_keys($list = Json::list($value, 'tests')),
-            $list,
+        return array_filter(
+            array_map(
+                static fn(int $index, mixed $subject): ?string => self::test($subject, sprintf('tests[%d]', $index)),
+                array_keys($subjects),
+                $subjects,
+            ),
+            static fn(?string $test): bool => $test !== null,
         );
     }
 
     /**
-     * @return non-empty-string
+     * @return ?non-empty-string
      */
-    private static function subject(mixed $subject, string $what): string
+    private static function test(mixed $subject, string $what): ?string
     {
         if (!is_array($subject)) {
             return Json::nonEmptyString($subject, $what);
         }
 
-        return Bucket::fromJson($subject, $what)->label();
+        Bucket::fromJson($subject, $what);
+
+        return null;
     }
 }

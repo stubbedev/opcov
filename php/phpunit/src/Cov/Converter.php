@@ -42,14 +42,16 @@ final class Converter
         }
 
         $coverage->append($executable->build(), self::EXECUTABLE, false);
-        $tests = array_keys($linesByTest + $takenByTest);
-        sort($tests);
 
-        foreach ($tests as $test) {
-            $executed = new RawCoverage(branches: true);
-
+        foreach ($report->tests as $test => $name) {
             $lines = $linesByTest[$test] ?? [];
             $taken = $takenByTest[$test] ?? [];
+
+            if ($lines === [] && $taken === []) {
+                continue;
+            }
+
+            $executed = new RawCoverage(branches: true);
 
             foreach (array_keys($lines + $taken) as $path) {
                 $executed->executed(
@@ -62,13 +64,7 @@ final class Converter
                 );
             }
 
-            $coverage->append(
-                $executed->build(),
-                $report->tests[$test] ?? throw new RuntimeException(sprintf(
-                    'test index %d is outside the test table',
-                    $test,
-                )),
-            );
+            $coverage->append($executed->build(), $name);
         }
 
         return $coverage;

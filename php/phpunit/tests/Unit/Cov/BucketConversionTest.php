@@ -23,6 +23,11 @@ final class BucketConversionTest extends TestCase
             return 1;
         }
 
+        function warm(): int
+        {
+            return 2;
+        }
+
         PHP;
 
     private TemporaryDirectory $directory;
@@ -39,7 +44,7 @@ final class BucketConversionTest extends TestCase
         $this->directory->remove();
     }
 
-    public function testABucketIsAppendedUnderItsLabel(): void
+    public function testABucketIsNoTestOfTheCodeCoverageData(): void
     {
         $source = $this->directory->write('src/seed.php', self::SOURCE);
         $report = $this->directory->write(
@@ -49,12 +54,15 @@ final class BucketConversionTest extends TestCase
                 'generator' => ['opcov' => '0.1.0', 'php' => PHP_VERSION, 'zts' => false, 'vm' => 'HYBRID'],
                 'settings' => ['collect_paths' => ['src'], 'exclude_paths' => [], 'exclude_pattern' => null],
                 'paths' => ['mode' => 'relative', 'root' => $this->directory->path],
-                'tests' => ['T::a', ['bucket' => 'providers', 'class' => 'T']],
+                'tests' => [['bucket' => 'bootstrap'], 'T::a', ['bucket' => 'providers', 'class' => 'T']],
                 'files' => [
                     'src/seed.php' => [
                         'sha256' => hash_file('sha256', $source),
-                        'lines' => ['5' => [1]],
-                        'functions' => ['seed' => ['span' => null, 'outcomes' => [], 'loops' => []]],
+                        'lines' => ['5' => [0, 1, 2], '10' => [0, 2]],
+                        'functions' => [
+                            'seed' => ['span' => null, 'outcomes' => [], 'loops' => []],
+                            'warm' => ['span' => null, 'outcomes' => [], 'loops' => []],
+                        ],
                     ],
                 ],
             ]),
@@ -65,15 +73,24 @@ final class BucketConversionTest extends TestCase
             self::fail($message);
         }));
 
-        $data = new Unserializer()->unserialize($cov)['codeCoverage'];
+        $serialized = new Unserializer()->unserialize($cov);
+        $data = $serialized['codeCoverage'];
         self::assertInstanceOf(ProcessedCodeCoverageData::class, $data);
         $names = $data->testIds();
-        $lines = array_values($data->lineCoverage())[0] ?? [];
+        $tested = [];
 
-        self::assertSame(
-            ['data providers of T'],
-            array_map(static fn(int $index): string => $names[$index] ?? '?', array_keys($lines[5] ?? [])),
-        );
+        foreach (array_values($data->lineCoverage())[0] ?? [] as $line => $tests) {
+            $tested[$line] = array_map(
+                static fn(int $index): string => $names[$index] ?? '?',
+                array_keys($tests ?? []),
+            );
+        }
+
+        self::assertSame(['T::a'], array_keys($serialized['testResults']));
+        self::assertNotContains('bootstrap', $names);
+        self::assertNotContains('data providers of T', $names);
+        self::assertSame(['T::a'], $tested[5] ?? null);
+        self::assertSame([], $tested[10] ?? null);
     }
 
     public function testAMalformedBucketIsRefused(): void
