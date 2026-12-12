@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_codex::metadata::CodebaseMetadata;
@@ -6,7 +7,6 @@ use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
 use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::misc::GenericParent;
-use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::array::TArray;
 use mago_codex::ttype::atomic::array::key::ArrayKey;
@@ -14,6 +14,7 @@ use mago_codex::ttype::atomic::callable::TCallable;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::object::named::TNamedObject;
 use mago_codex::ttype::union::TUnion;
+use mago_codex::ttype::{TType, TypeRef};
 use mago_database::file::{File, FileId};
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
@@ -186,6 +187,28 @@ fn keeps_results(parameter: &FunctionLikeParameterMetadata) -> bool {
         });
 }
 
+fn passes_holder(parameter: &FunctionLikeParameterMetadata, index: usize) -> bool {
+    return parameter.type_metadata.as_ref().is_some_and(|declared| {
+        let mut callables = declared
+            .type_union
+            .types
+            .iter()
+            .filter(|atomic| return !atomic.is_null())
+            .peekable();
+        return callables.peek().is_some()
+            && callables.all(|atomic| {
+                let TAtomic::Callable(TCallable::Signature(signature)) = atomic else {
+                    return false;
+                };
+                return signature
+                    .get_parameters()
+                    .get(index)
+                    .and_then(|passed| return passed.get_type_signature())
+                    .is_some_and(|passed| return passed.types.iter().all(holder));
+            });
+    });
+}
+
 fn verified_non_null(native: Option<&TypeMetadata>) -> bool {
     return native.is_some_and(|native| return !native.type_union.accepts_null());
 }
@@ -208,8 +231,34 @@ fn array_values(array: &TArray) -> Vec<&TUnion> {
     };
 }
 
-fn traversable(metadata: &CodebaseMetadata, class: &[u8]) -> bool {
-    return metadata.is_instance_of(class, TRAVERSABLE);
+fn class_template(union: &TUnion) -> bool {
+    return union.any_child_node(|node| {
+        return matches!(
+            node,
+            TypeRef::Atomic(TAtomic::GenericParameter(parameter))
+                if matches!(parameter.defining_entity, GenericParent::ClassLike(_))
+        );
+    });
+}
+
+fn container(metadata: &CodebaseMetadata, class: &[u8]) -> bool {
+    if metadata.is_instance_of(class, TRAVERSABLE) {
+        return true;
+    }
+    return metadata.get_class_like(class).is_some_and(|found| {
+        return found.declaring_method_ids.values().any(|method| {
+            return metadata.get_method_by_id(method).is_some_and(|method| {
+                return method
+                    .method_metadata
+                    .as_ref()
+                    .is_some_and(|method| return !method.is_static)
+                    && method
+                        .return_type_metadata
+                        .as_ref()
+                        .is_some_and(|returned| return class_template(&returned.type_union));
+            });
+        });
+    });
 }
 
 fn inert(metadata: &CodebaseMetadata, union: &TUnion) -> bool {
@@ -247,42 +296,6 @@ fn type_arguments(named: &TNamedObject) -> Option<&[TUnion]> {
                 };
                 return type_arguments(intersected);
             });
-    });
-}
-
-fn collection_depth(metadata: &CodebaseMetadata, union: &TUnion) -> Option<u8> {
-    return union
-        .types
-        .iter()
-        .filter_map(|atomic| {
-            return match atomic {
-                TAtomic::Object(TObject::Named(named))
-                    if type_arguments(named).is_some()
-                        && traversable(metadata, named.name.as_bytes()) =>
-                {
-                    Some(1)
-                }
-                TAtomic::Array(array) => array_values(array)
-                    .into_iter()
-                    .filter_map(|value| return collection_depth(metadata, value))
-                    .min()
-                    .map(|depth| return depth.saturating_add(1)),
-                _ => None,
-            };
-        })
-        .min();
-}
-
-fn self_typed(metadata: &CodebaseMetadata, union: &TUnion) -> bool {
-    return union.types.iter().any(|atomic| {
-        return matches!(
-            atomic,
-            TAtomic::Object(TObject::Named(named))
-                if traversable(metadata, named.name.as_bytes())
-                    && type_arguments(named).is_none_or(|arguments| {
-                        return arguments.iter().any(TUnion::has_template_types);
-                    })
-        );
     });
 }
 
@@ -1601,6 +1614,7 @@ pub(crate) struct Lookups<'a, 'arena> {
     names: &'a ResolvedNames<'arena>,
     owners: Vec<(Span, Word)>,
     scopes: Vec<(Span, Roots<'arena>)>,
+    containers: RefCell<HashMap<Word, bool>>,
 }
 
 impl<'a, 'arena> Lookups<'a, 'arena> {
@@ -1634,6 +1648,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             names,
             owners: collected.owners,
             scopes: Vec::with_capacity(collected.scopes.len()),
+            containers: RefCell::new(HashMap::new()),
         };
         let settled = collected
             .scopes
@@ -1676,6 +1691,14 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                 }
             }
         }
+        let holders: Vec<Vec<bool>> = invoked
+            .iter()
+            .map(|bound| {
+                return (0..bound.parameters.len())
+                    .map(|index| return self.hands_holder(bound.call, bound.slot, index))
+                    .collect();
+            })
+            .collect();
         let mut sharing = self.sharing(scope, &invoked);
         loop {
             let mut changed = false;
@@ -1698,7 +1721,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                     };
                 }
             }
-            for bound in &invoked {
+            for (bound, holders) in invoked.iter().zip(&holders) {
                 let fed = bound
                     .inputs
                     .iter()
@@ -1708,11 +1731,11 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                 if fed == Taint::CLEAN {
                     continue;
                 }
-                for &(root, hint) in &bound.parameters {
-                    let taint = if hint == Hint::NonNull {
-                        fed.read().non_null()
-                    } else {
-                        fed.read()
+                for (&(root, hint), &holder) in bound.parameters.iter().zip(holders) {
+                    let taint = match hint {
+                        Hint::NonNull => fed.read().non_null(),
+                        Hint::Untyped | Hint::Declared if holder => fed.non_null(),
+                        Hint::Untyped | Hint::Declared => fed.read(),
                     };
                     changed |= roots.raise(root, taint);
                 }
@@ -1752,7 +1775,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             if let Some(depth) = self
                 .artifacts
                 .get_expression_type(&span)
-                .and_then(|typed| return collection_depth(self.metadata, typed))
+                .and_then(|typed| return self.collection_depth(typed))
             {
                 let floor = floors.entry(root).or_insert(depth);
                 *floor = (*floor).min(depth);
@@ -1935,6 +1958,17 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
         };
     }
 
+    fn hands_holder(&self, call: Call<'_, 'arena>, slot: Slot<'arena>, index: usize) -> bool {
+        return self.targets(call).is_some_and(|callees| {
+            return !callees.is_empty()
+                && callees.iter().all(|callee| {
+                    return slot
+                        .parameter(callee)
+                        .is_some_and(|parameter| return passes_holder(parameter, index));
+                });
+        });
+    }
+
     fn hands_callable(call: Call<'_, 'arena>, callees: &[&FunctionLikeMetadata]) -> bool {
         return call.arguments().is_some_and(|list| {
             return slotted(list).any(|(slot, value)| {
@@ -2017,12 +2051,53 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
         return self.taint(Node::Expression(expression), roots);
     }
 
+    fn container(&self, class: Word) -> bool {
+        if let Some(&known) = self.containers.borrow().get(&class) {
+            return known;
+        }
+        let found = container(self.metadata, class.as_bytes());
+        self.containers.borrow_mut().insert(class, found);
+        return found;
+    }
+
+    fn collection_depth(&self, union: &TUnion) -> Option<u8> {
+        return union
+            .types
+            .iter()
+            .filter_map(|atomic| {
+                return match atomic {
+                    TAtomic::Object(TObject::Named(named))
+                        if type_arguments(named).is_some() && self.container(named.name) =>
+                    {
+                        Some(1)
+                    }
+                    TAtomic::Array(array) => array_values(array)
+                        .into_iter()
+                        .filter_map(|value| return self.collection_depth(value))
+                        .min()
+                        .map(|depth| return depth.saturating_add(1)),
+                    _ => None,
+                };
+            })
+            .min();
+    }
+
     fn self_typed(&self, expression: &Expression<'arena>) -> Taint {
-        if self
+        let fixed = self
             .artifacts
             .get_expression_type(expression)
-            .is_some_and(|typed| return self_typed(self.metadata, typed))
-        {
+            .is_some_and(|typed| {
+                return typed.types.iter().any(|atomic| {
+                    return matches!(
+                        atomic,
+                        TAtomic::Object(TObject::Named(named))
+                            if type_arguments(named).is_none_or(|arguments| {
+                                return arguments.iter().any(TUnion::has_template_types);
+                            }) && self.container(named.name)
+                    );
+                });
+            });
+        if fixed {
             return Taint::INSIDE;
         }
         return Taint::CLEAN;
@@ -2473,7 +2548,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             return found
                 .type_metadata
                 .as_ref()
-                .and_then(|typed| return collection_depth(self.metadata, &typed.type_union))
+                .and_then(|typed| return self.collection_depth(&typed.type_union))
                 .map_or(Taint::CLEAN, Taint::at);
         }
         return declared(

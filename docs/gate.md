@@ -198,6 +198,10 @@ parameter of Laravel's `Collection`, `LazyCollection`, `Enumerable` and the
 query builder's chunk methods, as long as no subclass overrides the method.
 Any other callee may store the closure and call it later with a value that may
 be null, so such a parameter proves nothing.
+A parameter the callable's stub types as generic over the class's templates,
+such as the `Collection<int, TValue>` a query builder's `chunk()` passes, holds
+what it is given inside: it is not null itself, but what is read out of it
+proves nothing when the call is given something that may be null.
 
 A method may store what it is given in its receiver, so a call given a value
 that may be null leaves the receiver's elements possibly null:
@@ -231,6 +235,13 @@ also makes a closure it does not hand to a calling callee, or named by
 variable assigned the collection, an array holding it, a `foreach` variable or
 a callback parameter it is handed to is the same object, so what is pushed
 through one reaches the elements read through the other.
+
+A generic container that is not `Traversable` counts as a collection: any
+class one of whose instance methods returns one of its templates, such as a
+`Box` whose `get()` returns `TValue` or a `Registry` that extends `Repo<Type>`.
+What such a method returns follows the rules above, so `$registry->find($id)`
+proves nothing, while a `Box` a function makes keeps its value until it
+escapes.
 
 PHP checks a by-reference parameter's type only when the call starts, so a
 variable passed to one holds whatever the callee wrote. A project function, or

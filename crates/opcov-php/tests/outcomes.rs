@@ -21,6 +21,8 @@ mod outcomes {
     const PILE: &str = "app/Pile.php";
     const SHARED: &str = "app/Shared.php";
     const ALIASED: &str = "app/Aliased.php";
+    const BOXED: &str = "app/Boxed.php";
+    const REGISTRY: &str = "app/Registry.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -764,6 +766,38 @@ mod outcomes {
             ]),
             "an assignment copies the handle of an object, not the object, so a lookup pushed through the copy \
              reaches the elements read through the original"
+        );
+    }
+
+    #[test]
+    fn a_generic_container_that_is_not_traversable_holds_what_any_holder_stored() {
+        assert_eq!(
+            facts(decided(
+                BOXED,
+                &[
+                    nullsafe("registered", "$registry->find($id)?->value"),
+                    nullsafe("filledByCallee", "$box->get()?->value"),
+                    nullsafe("set", "$box->get()?->value"),
+                    nullsafe("aliased", "$box->get()?->value"),
+                    nullsafe("kept", "$box->get()?->value"),
+                ]
+            ))
+            .into_iter()
+            .chain(facts(decided(
+                REGISTRY,
+                &[nullsafe("found", "$this->find($id)?->value")]
+            )))
+            .collect::<Vec<_>>(),
+            named(&[
+                ("registered: $registry->find($id)?->value", None),
+                ("filledByCallee: $box->get()?->value", None),
+                ("set: $box->get()?->value", None),
+                ("aliased: $box->get()?->value", None),
+                ("kept: $box->get()?->value", Some(Always::NonNull)),
+                ("found: $this->find($id)?->value", None),
+            ]),
+            "only @extends Repo<CleanType> types what Registry::find() returns, and a Box a function makes keeps \
+             its value only until it reaches fill() or a lookup that may miss is set through any of its holders"
         );
     }
 
