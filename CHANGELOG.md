@@ -199,6 +199,12 @@ as the release notes, and refuses to release a version that has no section here.
   writable property's narrowing only when something opcov reads may write
   through an `ArrayObject` or `ArrayIterator` at that property, so an
   untyped `new $class(...$arguments)` no longer ends it everywhere (#230).
+- `opcov consumers` keeps a writable protected or private property narrowed
+  through a `foreach` by reference over the object from code that cannot
+  see it: a class outside the hierarchy that declares it, or a function,
+  iterates only public properties. A closure, a trait or a file's top-level
+  code may run in the class's scope, and `array_walk()` and `ArrayObject`
+  ignore visibility, so those still end it (#231).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

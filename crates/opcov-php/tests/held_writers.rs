@@ -23,7 +23,20 @@ mod held_writers {
         fs::write(&file, source.replacen(from, to, 1)).unwrap();
     }
 
-    fn reaches_google(name: &str, methods: &str, files: &[(&str, &str)], readonly: bool) -> bool {
+    #[derive(Clone, Copy)]
+    enum Declared {
+        Protected,
+        ProtectedReadonly,
+        Public,
+        Private,
+    }
+
+    fn reaches_google(
+        name: &str,
+        methods: &str,
+        files: &[(&str, &str)],
+        declared: Declared,
+    ) -> bool {
         let root = fixture_copy("unknown_receivers", &format!("held-writers-{name}"));
         amend(
             &root,
@@ -31,13 +44,29 @@ mod held_writers {
             "        $this->loginService->handleLogin();\n    }\n",
             &format!("        $this->loginService->handleLogin();\n    }}\n{methods}"),
         );
-        if readonly {
-            amend(
+        match declared {
+            Declared::Protected => {}
+            Declared::ProtectedReadonly => amend(
                 &root,
                 BASE,
                 "protected LoginService",
                 "protected readonly LoginService",
-            );
+            ),
+            Declared::Public => amend(&root, BASE, "protected LoginService", "public LoginService"),
+            Declared::Private => {
+                amend(
+                    &root,
+                    BASE,
+                    "    protected LoginService $loginService;\n",
+                    "",
+                );
+                amend(
+                    &root,
+                    ENTRA,
+                    "{\n    public function __construct",
+                    "{\n    private LoginService $loginService; public function __construct",
+                );
+            }
         }
         for (path, source) in files {
             fs::write(root.join(path), source).unwrap();
@@ -73,12 +102,12 @@ mod held_writers {
 
     fn reached_from_outside(name: &str, body: &str) -> bool {
         let (path, source) = outside(name, body);
-        return reaches_google(name, "", &[(&path, &source)], false);
+        return reaches_google(name, "", &[(&path, &source)], Declared::Protected);
     }
 
     #[test]
     fn nothing_writing_the_property_keeps_it_narrowed() {
-        assert!(!reaches_google("none", "", &[], false));
+        assert!(!reaches_google("none", "", &[], Declared::Protected));
     }
 
     #[test]
@@ -87,7 +116,7 @@ mod held_writers {
             "foreach-this",
             "\n    public function swap(GoogleLoginService $google): void\n    {\n        foreach ($this as &$service) {\n            $service = $google;\n        }\n    }\n",
             &[],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -97,7 +126,7 @@ mod held_writers {
             "foreach-this-readonly",
             "\n    public function swap(GoogleLoginService $google): void\n    {\n        foreach ($this as &$service) {\n            $service = $google;\n        }\n    }\n",
             &[],
-            true,
+            Declared::ProtectedReadonly,
         ));
     }
 
@@ -107,7 +136,7 @@ mod held_writers {
             "array-walk-this",
             "\n    public function swap(GoogleLoginService $google): void\n    {\n        array_walk($this, function (&$service) use ($google): void {\n            $service = $google;\n        });\n    }\n",
             &[],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -117,7 +146,7 @@ mod held_writers {
             "array-object-this",
             "\n    public function swap(GoogleLoginService $google): void\n    {\n        $properties = new \\ArrayObject($this);\n        $properties['loginService'] = $google;\n    }\n",
             &[],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -127,7 +156,7 @@ mod held_writers {
             "array-iterator-this",
             "\n    public function swap(GoogleLoginService $google): void\n    {\n        (new \\ArrayIterator($this))->offsetSet('loginService', $google);\n    }\n",
             &[],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -164,7 +193,7 @@ mod held_writers {
                 "app/Logins/Bag.php",
                 "<?php\n\nnamespace App\\Logins;\n\nfinal class Bag extends \\ArrayObject\n{\n}\n",
             )],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -183,7 +212,7 @@ mod held_writers {
                     "<?php\n\nnamespace App\\Logins;\n\nfinal class Job\n{\n    use Makes;\n}\n",
                 ),
             ],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -193,7 +222,12 @@ mod held_writers {
             "app/Logins/Blind.php",
             "<?php\n\nnamespace App\\Logins;\n\nfinal class Blind\n{\n    public function run($anything): void\n    {\n        array_walk($anything, function (&$service): void {\n            $service = new GoogleLoginService();\n        });\n    }\n}\n",
         );
-        assert!(reaches_google("blind", "", &[(path, source)], false));
+        assert!(reaches_google(
+            "blind",
+            "",
+            &[(path, source)],
+            Declared::Protected
+        ));
     }
 
     #[test]
@@ -214,7 +248,7 @@ mod held_writers {
             "by-reference-return",
             "\n    public function &service(): LoginService\n    {\n        return $this->loginService;\n    }\n",
             &[(&path, &source)],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -250,7 +284,7 @@ mod held_writers {
             name,
             "",
             &[(&format!("app/Logins/{name}.php"), &source)],
-            false,
+            Declared::Protected,
         );
     }
 
@@ -335,7 +369,7 @@ mod held_writers {
                     "<?php\n\nnamespace App\\Logins;\n\nfinal class Writer\n{\n    public function write(object $storage): void\n    {\n        $storage['loginService'] = new GoogleLoginService();\n    }\n}\n",
                 ),
             ],
-            false,
+            Declared::Protected,
         ));
     }
 
@@ -344,6 +378,123 @@ mod held_writers {
         assert!(reached_through_dynamic(
             "SpreadMangled",
             "        $storage = new $class(...$arguments);\n        $storage[\"\\0*\\0loginService\"] = new GoogleLoginService();\n",
+        ));
+    }
+
+    const SWAPPED: &str = "        foreach ($controller as &$service) {\n            $service = new GoogleLoginService();\n        }\n";
+
+    fn reached_by(name: &str, header: &str, body: &str, declared: Declared) -> bool {
+        let source = format!(
+            "<?php\n\nnamespace App\\Logins;\n\n{header}\n{{\n    public function run(EntraIDController $controller): void\n    {{\n{body}    }}\n}}\n"
+        );
+        return reaches_google(
+            name,
+            "",
+            &[(&format!("app/Logins/{name}.php"), &source)],
+            declared,
+        );
+    }
+
+    #[test]
+    fn a_by_reference_foreach_from_outside_the_hierarchy_cannot_reach_a_protected_property() {
+        assert!(!reached_by(
+            "OutsideProtected",
+            "final class OutsideProtected",
+            SWAPPED,
+            Declared::Protected,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_from_outside_the_hierarchy_cannot_reach_a_private_property() {
+        assert!(!reached_by(
+            "OutsidePrivate",
+            "final class OutsidePrivate",
+            SWAPPED,
+            Declared::Private,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_from_outside_the_hierarchy_writes_a_public_property() {
+        assert!(reached_by(
+            "OutsidePublic",
+            "final class OutsidePublic",
+            SWAPPED,
+            Declared::Public,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_in_a_function_writes_only_a_public_property() {
+        let source = format!(
+            "<?php\n\nnamespace App\\Logins;\n\nfunction swap(EntraIDController $controller): void\n{{\n{SWAPPED}}}\n"
+        );
+        let files = [("app/Logins/swap.php", source.as_str())];
+        assert!(!reaches_google(
+            "function-protected",
+            "",
+            &files,
+            Declared::Protected
+        ));
+        assert!(reaches_google(
+            "function-public",
+            "",
+            &files,
+            Declared::Public
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_inside_the_class_writes_a_private_property() {
+        assert!(reaches_google(
+            "foreach-this-private",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        foreach ($this as &$service) {\n            $service = $google;\n        }\n    }\n",
+            &[],
+            Declared::Private,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_from_a_sibling_class_writes_a_protected_property() {
+        assert!(reached_by(
+            "SiblingController",
+            "abstract class SiblingController extends ProviderController",
+            SWAPPED,
+            Declared::Protected,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_in_a_closure_may_write_a_private_property() {
+        assert!(reached_by(
+            "Rebound",
+            "final class Rebound",
+            "        \\Closure::bind(function () use ($controller): void {\n            foreach ($controller as &$service) {\n                $service = new GoogleLoginService();\n            }\n        }, null, EntraIDController::class)();\n",
+            Declared::Private,
+        ));
+    }
+
+    #[test]
+    fn array_walk_from_outside_the_hierarchy_writes_a_private_property() {
+        assert!(reached_by(
+            "WalkerPrivate",
+            "final class WalkerPrivate",
+            "        array_walk($controller, function (&$service): void {\n            $service = new GoogleLoginService();\n        });\n",
+            Declared::Private,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_in_top_level_code_may_write_a_private_property() {
+        let source = format!(
+            "<?php\n\nnamespace App\\Logins;\n\n$controller = new EntraIDController(new EntraIDLoginService());\n{SWAPPED}"
+        );
+        assert!(reaches_google(
+            "top-level-private",
+            "",
+            &[("app/Logins/included.php", source.as_str())],
+            Declared::Private,
         ));
     }
 }

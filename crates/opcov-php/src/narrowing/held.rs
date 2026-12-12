@@ -3,13 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
+use mago_codex::visibility::Visibility;
 use mago_database::file::{FileId, HasFileId};
 use mago_names::resolver::NameResolver;
 use mago_syntax::parser::parse_file;
 
 use super::bodies::{CONSTRUCTOR, Callee, Handed, Reached};
 use super::takers::Takers;
-use super::walks::{Storages, Through, Walked, Walks, walks};
+use super::walks::{Reach, Storages, Through, Walk, Walked, Walks, walks};
 use super::{Bodies, Constructed, Held, Holder, Read, Slot, keeps, narrow, reads, slot};
 use crate::analysis::with_analysis;
 use crate::eloquent::{BUILDER, MODEL};
@@ -207,11 +208,62 @@ fn writable(codebase: &CodebaseMetadata, constructed: &Constructed) -> bool {
         .is_none_or(|declared| return !declared.flags.is_readonly());
 }
 
-fn walked_into(codebase: &CodebaseMetadata, constructed: &Constructed, walked: &[Holder]) -> bool {
+fn reaches(codebase: &CodebaseMetadata, reach: &Reach, constructed: &Constructed) -> bool {
+    let scope = match reach {
+        Reach::Blind => return true,
+        Reach::Global => None,
+        Reach::Class(class) => Some(class.as_str()),
+    };
+    let runtime = family(codebase, &constructed.class);
+    if runtime
+        .iter()
+        .any(|class| return is(codebase, class, TRAVERSABLE))
+    {
+        return true;
+    }
+    let property = format!("${}", constructed.property);
+    let declaring: Vec<String> = lineage(codebase, &constructed.class)
+        .into_iter()
+        .filter(|class| {
+            return codebase
+                .get_property(class.as_bytes(), property.as_bytes())
+                .is_some();
+        })
+        .collect();
+    return runtime.iter().any(|class| {
+        let Some(declared) =
+            codebase.get_declaring_property_class(class.as_bytes(), property.as_bytes())
+        else {
+            return true;
+        };
+        let declared = declared.to_string();
+        let Some(declaration) = codebase
+            .get_class_like(declared.as_bytes())
+            .filter(|metadata| return !metadata.kind.is_trait())
+            .and_then(|_| return codebase.get_property(declared.as_bytes(), property.as_bytes()))
+        else {
+            return true;
+        };
+        return match declaration.read_visibility {
+            Visibility::Public => true,
+            Visibility::Protected => scope.is_some_and(|scope| {
+                return declaring.iter().any(|declaring| {
+                    return is(codebase, scope, declaring) || is(codebase, declaring, scope);
+                });
+            }),
+            Visibility::Private => {
+                scope.is_some_and(|scope| return scope.eq_ignore_ascii_case(&declared))
+            }
+        };
+    });
+}
+
+fn walked_into(codebase: &CodebaseMetadata, constructed: &Constructed, walked: &[Walk]) -> bool {
     return writable(codebase, constructed)
-        && walked
-            .iter()
-            .any(|holder| return related(codebase, holder, &constructed.class));
+        && walked.iter().any(|walk| {
+            return related(codebase, &walk.holder, &constructed.class)
+                && reaches(codebase, &walk.reach, constructed);
+        });
 }
 
 fn disturbed(
@@ -494,7 +546,10 @@ impl Index {
             }
             with_analysis(&context, &source.file, |_, _, analysed| {
                 let Ok(artifacts) = analysed else {
-                    walking.walked.holders.push(Holder::Unknown);
+                    walking.walked.holders.push(Walk {
+                        holder: Holder::Unknown,
+                        reach: Reach::Blind,
+                    });
                     walking.through = Through::total();
                     return;
                 };

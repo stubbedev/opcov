@@ -348,10 +348,31 @@ struct Built {
     passed: Passed,
 }
 
+#[derive(Clone)]
+pub(crate) enum Reach {
+    Blind,
+    Global,
+    Class(String),
+}
+
+pub(crate) struct Walk {
+    pub(crate) holder: Holder,
+    pub(crate) reach: Reach,
+}
+
+impl Walk {
+    const fn blind(holder: Holder) -> Self {
+        return Self {
+            holder,
+            reach: Reach::Blind,
+        };
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Walked {
-    pub(crate) holders: Vec<Holder>,
-    pub(crate) untyped: Vec<Holder>,
+    pub(crate) holders: Vec<Walk>,
+    pub(crate) untyped: Vec<Walk>,
 }
 
 enum Key {
@@ -444,6 +465,7 @@ impl Through {
 #[derive(Default)]
 pub(crate) struct Walks {
     passed: Passed,
+    iterated: Vec<(Span, Reach)>,
     built: Vec<Built>,
     receivers: Vec<Receiver>,
     written_through: bool,
@@ -451,7 +473,7 @@ pub(crate) struct Walks {
 
 impl Walks {
     pub(crate) const fn is_empty(&self) -> bool {
-        return self.passed.is_empty() && self.built.is_empty();
+        return self.passed.is_empty() && self.iterated.is_empty() && self.built.is_empty();
     }
 
     pub(crate) const fn may_write_through(&self) -> bool {
@@ -523,7 +545,17 @@ impl Walks {
     pub(crate) fn holders(&self, artifacts: &AnalysisArtifacts, storages: &Storages<'_>) -> Walked {
         let codebase = storages.codebase;
         let mut walked = Walked {
-            holders: self.passed.holders(artifacts, codebase).collect(),
+            holders: self
+                .passed
+                .holders(artifacts, codebase)
+                .map(Walk::blind)
+                .chain(self.iterated.iter().map(|(span, reach)| {
+                    return Walk {
+                        holder: holder(artifacts, *span),
+                        reach: reach.clone(),
+                    };
+                }))
+                .collect(),
             untyped: Vec::new(),
         };
         for built in &self.built {
@@ -541,7 +573,7 @@ impl Walks {
             } else {
                 continue;
             };
-            holders.extend(built.passed.holders(artifacts, codebase));
+            holders.extend(built.passed.holders(artifacts, codebase).map(Walk::blind));
         }
         return walked;
     }
@@ -549,11 +581,16 @@ impl Walks {
 
 struct Walking {
     enclosing: Vec<Enclosing>,
+    scopes: Vec<Reach>,
     references: Vec<bool>,
     walks: Walks,
 }
 
 impl Walking {
+    fn reach(&self) -> Reach {
+        return self.scopes.last().cloned().unwrap_or(Reach::Blind);
+    }
+
     fn returns_reference(&self) -> bool {
         return self.references.last().copied().unwrap_or(false);
     }
@@ -690,32 +727,36 @@ impl WalkFinder<'_, '_, '_, '_> {
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'arena> {
     fn walk_in_class(&self, class: &'ast Class<'arena>, walking: &mut Walking) {
-        walking
-            .enclosing
-            .push(Enclosing::Class(self.declared(&class.name)));
+        let declared = self.declared(&class.name);
+        walking.scopes.push(Reach::Class(declared.clone()));
+        walking.enclosing.push(Enclosing::Class(declared));
     }
 
     fn walk_out_class(&self, _: &'ast Class<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.enclosing.pop();
     }
 
     fn walk_in_trait(&self, used: &'ast Trait<'arena>, walking: &mut Walking) {
+        walking.scopes.push(Reach::Blind);
         walking
             .enclosing
             .push(Enclosing::Trait(self.declared(&used.name)));
     }
 
     fn walk_out_trait(&self, _: &'ast Trait<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.enclosing.pop();
     }
 
     fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, walking: &mut Walking) {
-        walking
-            .enclosing
-            .push(Enclosing::Class(self.declared(&enumeration.name)));
+        let declared = self.declared(&enumeration.name);
+        walking.scopes.push(Reach::Class(declared.clone()));
+        walking.enclosing.push(Enclosing::Class(declared));
     }
 
     fn walk_out_enum(&self, _: &'ast Enum<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.enclosing.pop();
     }
 
@@ -729,18 +770,22 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         if stored && let Some(arguments) = &class.argument_list {
             walking.walks.pass(Passed::partial(arguments));
         }
+        walking.scopes.push(Reach::Blind);
         walking.enclosing.push(Enclosing::Unknown);
     }
 
     fn walk_out_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.enclosing.pop();
     }
 
     fn walk_in_function(&self, function: &'ast Function<'arena>, walking: &mut Walking) {
+        walking.scopes.push(Reach::Global);
         walking.references.push(function.ampersand.is_some());
     }
 
     fn walk_out_function(&self, _: &'ast Function<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.references.pop();
     }
 
@@ -753,10 +798,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
     }
 
     fn walk_in_closure(&self, closure: &'ast Closure<'arena>, walking: &mut Walking) {
+        walking.scopes.push(Reach::Blind);
         walking.references.push(closure.ampersand.is_some());
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.references.pop();
     }
 
@@ -765,10 +812,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         if reference {
             walking.walks.write(arrow.expression);
         }
+        walking.scopes.push(Reach::Blind);
         walking.references.push(reference);
     }
 
     fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, walking: &mut Walking) {
+        walking.scopes.pop();
         walking.references.pop();
     }
 
@@ -856,11 +905,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
         };
         walking.walks.write(value);
         if by_reference(value) {
+            let reach = walking.reach();
             walking
                 .walks
-                .passed
-                .subjects
-                .push(foreach.expression.span());
+                .iterated
+                .push((foreach.expression.span(), reach));
             walking.walks.receive(foreach.expression, Key::Unknown);
         }
     }
@@ -965,6 +1014,7 @@ pub(crate) fn walks(
 ) -> Walks {
     let mut walking = Walking {
         enclosing: Vec::new(),
+        scopes: Vec::new(),
         references: Vec::new(),
         walks: Walks::default(),
     };

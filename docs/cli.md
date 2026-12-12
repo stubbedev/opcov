@@ -1265,7 +1265,11 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   not, under the same conditions that end the exact class above. A writable
   property also loses it when something may write it through the object
   without naming it: a `foreach` by reference over the object
-  (`foreach ($this as &$value)`), `array_walk()` or `array_walk_recursive()`
+  (`foreach ($this as &$value)`) where it can see the property (a public one
+  anywhere, a protected one in a class sharing the hierarchy that declares
+  it, a private one in its declaring class, any in a closure, a trait or a
+  file's top-level code, which may run in the class's scope, and any of a
+  `Traversable`, whose iterator the class writes), `array_walk()` or `array_walk_recursive()`
   over it, or an `ArrayObject` or `ArrayIterator` (or a subclass) built over
   it or handed it through `exchangeArray()`, anywhere opcov reads, when the
   analyzer types that value as the class, a class in its hierarchy, a trait
