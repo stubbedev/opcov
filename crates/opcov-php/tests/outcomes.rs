@@ -16,6 +16,8 @@ mod outcomes {
     const LEAKS: &str = "app/Leaks.php";
     const REFILLS: &str = "app/Refills.php";
     const DEFERRED: &str = "app/Deferred.php";
+    const STORED: &str = "app/Stored.php";
+    const KINDS: &str = "app/Kinds.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -617,6 +619,54 @@ mod outcomes {
             ]),
             "array_map and usort call the callback with elements of the array they are given, before they return; \
              call_user_func passes its further arguments to the callable it calls, which may store them"
+        );
+    }
+
+    #[test]
+    fn a_method_call_stores_its_arguments_in_its_receiver_unless_it_is_mutation_free() {
+        assert_eq!(
+            facts(decided(
+                STORED,
+                &[
+                    nullsafe("pushed", "$type?->value"),
+                    nullsafe("put", "$type?->value"),
+                    nullsafe("offsetSet", "$type?->value"),
+                    nullsafe("appended", "$type?->value"),
+                    nullsafe("added", "$type?->value"),
+                    nullsafe("pushedCase", "$type?->value"),
+                    nullsafe("held", "$type?->value"),
+                ]
+            )),
+            named(&[
+                ("pushed: $type?->value", None),
+                ("put: $type?->value", None),
+                ("offsetSet: $type?->value", None),
+                ("appended: $type?->value", None),
+                ("added: $type?->value", None),
+                ("pushedCase: $type?->value", Some(Always::NonNull)),
+                ("held: $type?->value", Some(Always::NonNull)),
+            ]),
+            "push(), put(), offsetSet(), [] and add() store a lookup that may miss among the elements each() and \
+             foreach hand out; a case stored there is never null, and a method declared mutation-free keeps its \
+             argument out of its receiver"
+        );
+    }
+
+    #[test]
+    fn a_call_on_this_or_parent_stores_its_arguments_in_this() {
+        assert_eq!(
+            facts(decided(
+                KINDS,
+                &[
+                    nullsafe("pushed", "$type?->value"),
+                    nullsafe("pushedToParent", "$type?->value"),
+                ]
+            )),
+            named(&[
+                ("pushed: $type?->value", None),
+                ("pushedToParent: $type?->value", None),
+            ]),
+            "$this->push() and parent::push() store a lookup that may miss among the elements each() hands out"
         );
     }
 

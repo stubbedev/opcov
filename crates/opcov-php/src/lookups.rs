@@ -236,6 +236,7 @@ enum Source<'ast, 'arena> {
     Read(&'ast Expression<'arena>),
     Element(&'ast Expression<'arena>),
     Written(Call<'ast, 'arena>, Slot<'arena>),
+    Stored(Call<'ast, 'arena>),
 }
 
 struct Assigned<'ast, 'arena> {
@@ -523,6 +524,29 @@ impl<'arena> Collector<'_, 'arena> {
         }
     }
 
+    fn store_into<'ast>(
+        call: Call<'ast, 'arena>,
+        receiver: Option<&'ast Expression<'arena>>,
+        list: &'ast ArgumentList<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        if list.arguments.is_empty() {
+            return;
+        }
+        if receiver.is_some_and(indirect) {
+            collected.overwrite_everything();
+            return;
+        }
+        let target = receiver.map_or(Some((Root::Variable(THIS), 0)), root);
+        if let Some((target, levels)) = target {
+            collected.assign(Assigned {
+                roots: vec![target],
+                levels,
+                source: Source::Stored(call),
+            });
+        }
+    }
+
     fn hook_value(&self, class: Option<Word>, property: Option<&[u8]>) -> Taint {
         return class
             .zip(property)
@@ -798,6 +822,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
             collected,
         );
         Self::write_through(Call::Method(call), &call.argument_list, collected);
+        Self::store_into(
+            Call::Method(call),
+            Some(call.object),
+            &call.argument_list,
+            collected,
+        );
     }
 
     fn walk_in_null_safe_method_call(
@@ -812,6 +842,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
             collected,
         );
         Self::write_through(Call::NullSafe(call), &call.argument_list, collected);
+        Self::store_into(
+            Call::NullSafe(call),
+            Some(call.object),
+            &call.argument_list,
+            collected,
+        );
     }
 
     fn walk_in_static_method_call(
@@ -821,6 +857,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
     ) {
         self.bind_callbacks(Call::Static(call), None, &call.argument_list, collected);
         Self::write_through(Call::Static(call), &call.argument_list, collected);
+        if matches!(
+            call.class,
+            Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_)
+        ) {
+            Self::store_into(Call::Static(call), None, &call.argument_list, collected);
+        }
     }
 
     fn walk_in_instantiation(
@@ -1079,6 +1121,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                     Source::Read(source) => self.taint(Node::Expression(source), &roots),
                     Source::Element(source) => self.taint(Node::Expression(source), &roots).read(),
                     Source::Written(call, slot) => self.written(call, slot, &roots, all, within),
+                    Source::Stored(call) => self.stored(call, &roots),
                 }
                 .deeper(assignment.levels);
                 for &root in &assignment.roots {
@@ -1408,6 +1451,38 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             })
             .max()
             .unwrap_or_default();
+    }
+
+    fn keeps_arguments_out(&self, call: Call<'_, 'arena>) -> bool {
+        let Some((classes, method)) = self.receivers(call) else {
+            return false;
+        };
+        return !classes.is_empty()
+            && classes.iter().all(|class| {
+                return std::iter::once(word(class))
+                    .chain(self.metadata.get_all_descendants(class))
+                    .all(|receiver| {
+                        return self
+                            .metadata
+                            .get_declaring_method(receiver.as_bytes(), method)
+                            .is_some_and(|callee| {
+                                return callee.flags.is_pure() || callee.flags.is_mutation_free();
+                            });
+                    });
+            });
+    }
+
+    fn stored(&self, call: Call<'_, 'arena>, roots: &Roots<'arena>) -> Taint {
+        let list = match call {
+            Call::Method(call) => &call.argument_list,
+            Call::NullSafe(call) => &call.argument_list,
+            Call::Static(call) => &call.argument_list,
+            Call::Function(_) | Call::New(_) => return Taint::CLEAN,
+        };
+        if self.keeps_arguments_out(call) {
+            return Taint::CLEAN;
+        }
+        return self.inputs(None, list, roots).contained();
     }
 
     fn dispatched_exactly(&self, callee: &FunctionLikeMetadata) -> bool {
