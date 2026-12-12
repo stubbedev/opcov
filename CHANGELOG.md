@@ -139,6 +139,14 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- The gate no longer proves a `?->` or `??` on an untyped parameter of a
+  closure passed to a method that stores it, such as a setter whose stored
+  callback is later called with a lookup that missed. An untyped callback
+  parameter now takes the type of the call's arguments only when the callee
+  calls it with them: `array_map`, `array_filter`, `usort` and the other
+  native callback functions, and the callable parameters of Laravel's
+  collections and query builder chunking, unless a subclass overrides the
+  method (#206).
 - `opcov consumers` no longer lists calls on a readonly promoted property as
   consumers of a subclass override when the property's class is concrete and
   unbound and only the container builds its owner: the container injects that
@@ -148,6 +156,15 @@ as the release notes, and refuses to release a version that has no section here.
   test on each line, branch and function it ran; they now leave buckets out.
   HTML names the buckets beside a line, marks a line only buckets ran, and
   counts neither (#204).
+- `opcov-cov` counts only tests as tests. It appended every bucket to the
+  `.cov` as one more php-code-coverage test id, with the lines and branches it
+  ran; buckets now get no test id and no per-test data, so a line only buckets
+  ran is not covered there, as in `opcov convert` (#207).
+- `\opcov\reset()` attributes what fired after `stop()` outside every test,
+  such as a destructor the garbage collector runs before the runner resets, to
+  the `between_tests` bucket, as `start()` and `write_report()` do. It re-armed
+  those probes and dropped their hits, so the gate demanded lines that ran
+  (#208).
 - A `foreach` over a generator that yields nothing is recorded as running
   zero times also when the generator's body throws and catches an exception
   before it ends, as code resolved through a container may: an exception now

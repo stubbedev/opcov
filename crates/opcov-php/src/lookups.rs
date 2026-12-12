@@ -30,6 +30,35 @@ const CONSTRUCTOR: &[u8] = b"__construct";
 const SET: &[u8] = b"set";
 const VALUE: &[u8] = b"$value";
 const THIS: &[u8] = b"$this";
+const CLOSURE: &[u8] = b"Closure";
+
+const INVOKING_FUNCTIONS: [&[u8]; 16] = [
+    b"array_all",
+    b"array_any",
+    b"array_filter",
+    b"array_find",
+    b"array_find_key",
+    b"array_map",
+    b"array_reduce",
+    b"array_walk",
+    b"array_walk_recursive",
+    b"call_user_func",
+    b"call_user_func_array",
+    b"iterator_apply",
+    b"preg_replace_callback",
+    b"uasort",
+    b"uksort",
+    b"usort",
+];
+
+const INVOKING_CLASSES: [&[u8]; 6] = [
+    b"Illuminate\\Database\\Concerns\\BuildsQueries",
+    b"Illuminate\\Database\\Eloquent\\Collection",
+    b"Illuminate\\Support\\Collection",
+    b"Illuminate\\Support\\Enumerable",
+    b"Illuminate\\Support\\LazyCollection",
+    b"Illuminate\\Support\\Traits\\EnumeratesValues",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Taint {
@@ -104,6 +133,22 @@ fn declared(
         return Taint::INSIDE;
     }
     return Taint::VALUE;
+}
+
+fn invokable(parameter: &FunctionLikeParameterMetadata) -> bool {
+    return parameter.type_metadata.as_ref().is_some_and(|declared| {
+        let types = &declared.type_union.types;
+        return types.iter().any(|atomic| return !atomic.is_null())
+            && types.iter().all(|atomic| {
+                return match atomic {
+                    TAtomic::Callable(_) | TAtomic::Null => true,
+                    TAtomic::Object(TObject::Named(named)) => {
+                        named.name.as_bytes().eq_ignore_ascii_case(CLOSURE)
+                    }
+                    _ => false,
+                };
+            });
+    });
 }
 
 fn verified_non_null(native: Option<&TypeMetadata>) -> bool {
@@ -199,8 +244,17 @@ struct Assigned<'ast, 'arena> {
     source: Source<'ast, 'arena>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hint {
+    NonNull,
+    Untyped,
+    Declared,
+}
+
 struct Bound<'ast, 'arena> {
-    parameters: Vec<(Root<'arena>, bool)>,
+    call: Call<'ast, 'arena>,
+    slot: Slot<'arena>,
+    parameters: Vec<(Root<'arena>, Hint)>,
     inputs: Vec<&'ast Expression<'arena>>,
 }
 
@@ -341,15 +395,25 @@ const fn referenced<'ast, 'arena>(
     };
 }
 
+fn slotted<'ast, 'arena>(
+    list: &'ast ArgumentList<'arena>,
+) -> impl Iterator<Item = (Slot<'arena>, &'ast Expression<'arena>)> {
+    return list
+        .arguments
+        .iter()
+        .enumerate()
+        .map(|(position, argument)| {
+            return match argument {
+                Argument::Positional(positional) => (Slot::Position(position), positional.value),
+                Argument::Named(named) => (Slot::Named(named.name.value), named.value),
+            };
+        });
+}
+
 fn arguments<'ast, 'arena>(
     list: &'ast ArgumentList<'arena>,
 ) -> impl Iterator<Item = &'ast Expression<'arena>> {
-    return list.arguments.iter().map(|argument| {
-        return match argument {
-            Argument::Positional(positional) => positional.value,
-            Argument::Named(named) => named.value,
-        };
-    });
+    return slotted(list).map(|(_, value)| return value);
 }
 
 fn declare_parameters<'arena>(
@@ -385,12 +449,13 @@ impl<'arena> Collector<'_, 'arena> {
 
     fn bind_callbacks<'ast>(
         &self,
+        call: Call<'ast, 'arena>,
         object: Option<&'ast Expression<'arena>>,
         list: &'ast ArgumentList<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
         let values: Vec<&'ast Expression<'arena>> = arguments(list).collect();
-        for (position, value) in values.iter().enumerate() {
+        for (position, (slot, value)) in slotted(list).enumerate() {
             let (span, parameters) = match value.unparenthesized() {
                 Expression::Closure(closure) => (closure.span(), &closure.parameter_list),
                 Expression::ArrowFunction(arrow) => (arrow.span(), &arrow.parameter_list),
@@ -403,15 +468,20 @@ impl<'arena> Collector<'_, 'arena> {
                 .iter()
                 .enumerate()
                 .map(|(index, parameter)| {
-                    let native = metadata
-                        .and_then(|metadata| return metadata.parameters.get(index))
-                        .and_then(|declared_parameter| {
-                            return declared_parameter.type_declaration_metadata.as_ref();
-                        });
-                    return (
-                        Root::Variable(parameter.variable.name),
-                        verified_non_null(native),
-                    );
+                    let declared_parameter =
+                        metadata.and_then(|metadata| return metadata.parameters.get(index));
+                    let hint = if verified_non_null(declared_parameter.and_then(|declared| {
+                        return declared.type_declaration_metadata.as_ref();
+                    })) {
+                        Hint::NonNull
+                    } else if declared_parameter
+                        .is_some_and(|declared| return declared.type_metadata.is_none())
+                    {
+                        Hint::Untyped
+                    } else {
+                        Hint::Declared
+                    };
+                    return (Root::Variable(parameter.variable.name), hint);
                 })
                 .collect();
             let inputs = object
@@ -424,7 +494,12 @@ impl<'arena> Collector<'_, 'arena> {
                         .map(|(_, input)| return *input),
                 )
                 .collect();
-            collected.bind(Bound { parameters, inputs });
+            collected.bind(Bound {
+                call,
+                slot,
+                parameters,
+                inputs,
+            });
         }
     }
 
@@ -433,11 +508,7 @@ impl<'arena> Collector<'_, 'arena> {
         list: &'ast ArgumentList<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        for (position, argument) in list.arguments.iter().enumerate() {
-            let (slot, value) = match argument {
-                Argument::Positional(positional) => (Slot::Position(position), positional.value),
-                Argument::Named(named) => (Slot::Named(named.name.value), named.value),
-            };
+        for (slot, value) in slotted(list) {
             if indirect(value) {
                 collected.overwrite_everything();
                 continue;
@@ -711,7 +782,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         {
             collected.overwrite_everything();
         }
-        self.bind_callbacks(None, &call.argument_list, collected);
+        self.bind_callbacks(Call::Function(call), None, &call.argument_list, collected);
         Self::write_through(Call::Function(call), &call.argument_list, collected);
     }
 
@@ -720,7 +791,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         call: &'ast MethodCall<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        self.bind_callbacks(Some(call.object), &call.argument_list, collected);
+        self.bind_callbacks(
+            Call::Method(call),
+            Some(call.object),
+            &call.argument_list,
+            collected,
+        );
         Self::write_through(Call::Method(call), &call.argument_list, collected);
     }
 
@@ -729,7 +805,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         call: &'ast NullSafeMethodCall<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        self.bind_callbacks(Some(call.object), &call.argument_list, collected);
+        self.bind_callbacks(
+            Call::NullSafe(call),
+            Some(call.object),
+            &call.argument_list,
+            collected,
+        );
         Self::write_through(Call::NullSafe(call), &call.argument_list, collected);
     }
 
@@ -738,7 +819,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         call: &'ast StaticMethodCall<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        self.bind_callbacks(None, &call.argument_list, collected);
+        self.bind_callbacks(Call::Static(call), None, &call.argument_list, collected);
         Self::write_through(Call::Static(call), &call.argument_list, collected);
     }
 
@@ -979,6 +1060,17 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             roots.raise(root, taint.max(fed));
         }
         roots.raise(Root::Variable(THIS), fed);
+        let (invoked, stored): (Vec<&Bound<'ast, 'arena>>, Vec<&Bound<'ast, 'arena>>) = scope
+            .bound
+            .iter()
+            .partition(|bound| return self.invokes_with_inputs(bound.call, bound.slot));
+        for bound in stored {
+            for &(root, hint) in &bound.parameters {
+                if hint == Hint::Untyped {
+                    roots.raise(root, Taint::VALUE);
+                }
+            }
+        }
         loop {
             let mut changed = false;
             for assignment in &scope.assigned {
@@ -993,7 +1085,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                     changed |= roots.raise(root, taint);
                 }
             }
-            for bound in &scope.bound {
+            for bound in &invoked {
                 let fed = bound
                     .inputs
                     .iter()
@@ -1003,8 +1095,8 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                 if fed == Taint::CLEAN {
                     continue;
                 }
-                for &(root, verified) in &bound.parameters {
-                    let taint = if verified {
+                for &(root, hint) in &bound.parameters {
+                    let taint = if hint == Hint::NonNull {
                         fed.read().non_null()
                     } else {
                         fed.read()
@@ -1214,6 +1306,58 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                     .collect(),
             ),
         };
+    }
+
+    fn receivers(&self, call: Call<'_, 'arena>) -> Option<(Vec<&[u8]>, &'arena [u8])> {
+        let (classes, method) = match call {
+            Call::Method(call) => (self.objects(call.object), &call.method),
+            Call::NullSafe(call) => (self.objects(call.object), &call.method),
+            Call::Static(call) => (self.classes_of(call.class), &call.method),
+            Call::Function(_) | Call::New(_) => return None,
+        };
+        let ClassLikeMemberSelector::Identifier(method) = method else {
+            return None;
+        };
+        return classes.map(|classes| return (classes, method.value));
+    }
+
+    fn invokes_with_inputs(&self, call: Call<'_, 'arena>, slot: Slot<'arena>) -> bool {
+        let calls_back = |callee: &FunctionLikeMetadata| {
+            return !self.ours(callee.span) && slot.parameter(callee).is_some_and(invokable);
+        };
+        if let Call::Function(function) = call {
+            let callees = self.named_function(function.function);
+            return !callees.is_empty()
+                && callees.iter().all(|callee| {
+                    return calls_back(callee)
+                        && INVOKING_FUNCTIONS
+                            .iter()
+                            .any(|name| return callee.name.as_bytes().eq_ignore_ascii_case(name));
+                });
+        }
+        let Some((classes, method)) = self.receivers(call) else {
+            return false;
+        };
+        return !classes.is_empty()
+            && classes.iter().all(|class| {
+                return std::iter::once(word(class))
+                    .chain(self.metadata.get_all_descendants(class))
+                    .all(|receiver| {
+                        let receiver = receiver.as_bytes();
+                        return self
+                            .metadata
+                            .get_declaring_method_class(receiver, method)
+                            .is_some_and(|declaring| {
+                                return INVOKING_CLASSES.iter().any(|invoking| {
+                                    return declaring.as_bytes().eq_ignore_ascii_case(invoking);
+                                });
+                            })
+                            && self
+                                .metadata
+                                .get_declaring_method(receiver, method)
+                                .is_some_and(calls_back);
+                    });
+            });
     }
 
     fn applied(&self, partial: &PartialApplication<'arena>) -> Vec<&FunctionLikeMetadata> {

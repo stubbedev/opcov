@@ -580,20 +580,43 @@ mod outcomes {
     }
 
     #[test]
-    fn a_callback_a_constructor_stores_may_later_receive_a_lookup_that_missed() {
+    fn a_callback_a_constructor_or_a_setter_stores_may_later_receive_a_lookup_that_missed() {
         assert_eq!(
             facts(decided(
                 DEFERRED,
-                &[(
-                    "constructed",
-                    "$type?->value",
-                    "$type?->value",
-                    Test::Nullsafe
-                )]
+                &[
+                    nullsafe("constructed", "$type?->value"),
+                    nullsafe("registered", "$type?->value"),
+                ]
             )),
-            named(&[("constructed: $type?->value", None)]),
+            named(&[
+                ("constructed: $type?->value", None),
+                ("registered: $type?->value", None),
+            ]),
             "apply() calls the stored callback with $map[$key], which is null when the key is missing, \
-             although the docblock types the callback's parameter CleanType"
+             although the docblock types the callback's parameter CleanType; using() is a call, but it \
+             stores the callback instead of calling it with its own arguments"
+        );
+    }
+
+    #[test]
+    fn a_callback_a_native_function_invokes_with_its_own_arguments_keeps_their_type() {
+        assert_eq!(
+            facts(decided(
+                DEFERRED,
+                &[
+                    nullsafe("mapped", "$type?->value"),
+                    nullsafe("sorted", "$left?->value"),
+                    nullsafe("forwarded", "$type?->value"),
+                ]
+            )),
+            named(&[
+                ("mapped: $type?->value", Some(Always::NonNull)),
+                ("sorted: $left?->value", Some(Always::NonNull)),
+                ("forwarded: $type?->value", None),
+            ]),
+            "array_map and usort call the callback with elements of the array they are given, before they return; \
+             call_user_func passes its further arguments to the callable it calls, which may store them"
         );
     }
 

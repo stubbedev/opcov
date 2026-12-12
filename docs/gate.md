@@ -183,6 +183,15 @@ or one generic over the stub's templates (`static<TKey, TMapValue>`,
 `$items->map(fn ($k) => $map[$k])` is a collection whose items prove nothing,
 and a `reduce()` over it that a docblock types `string` proves nothing either.
 
+An untyped parameter of a closure passed to a call takes what the call is given
+only when the callee is known to call the closure with it: the callback of
+`array_map`, `array_filter`, `array_reduce`, `array_walk`, `usort` and the
+other native functions that call back with their arguments, and a callable
+parameter of Laravel's `Collection`, `LazyCollection`, `Enumerable` and the
+query builder's chunk methods, as long as no subclass overrides the method.
+Any other callee may store the closure and call it later with a value that may
+be null, so such a parameter proves nothing.
+
 PHP checks a by-reference parameter's type only when the call starts, so a
 variable passed to one holds whatever the callee wrote. A project function, or
 a private or final method or one of a final class, declared in the same file is
