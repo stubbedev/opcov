@@ -3,16 +3,15 @@
 namespace App\Facts;
 
 use App\Models\File;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 final class Guards
 {
     private bool $flag = false;
 
-    /** @param Collection<int, File> $clients */
-    public function handle(Collection $clients): int
+    public function handle(): int
     {
+        $clients = File::query()->get();
         if ($clients->isEmpty()) {
             return 1;
         }
@@ -41,9 +40,9 @@ final class Guards
         return 0;
     }
 
-    /** @param Collection<int, File> $clients */
-    public function counted(Collection $clients): int
+    public function counted(): int
     {
+        $clients = File::query()->get();
         if ($clients->isEmpty()) {
             return 1;
         }
@@ -54,9 +53,9 @@ final class Guards
         return $total;
     }
 
-    /** @param EloquentCollection<int, File> $files */
-    public function notEmpty(EloquentCollection $files): void
+    public function notEmpty(): void
     {
+        $files = File::query()->get();
         if (!$files->isNotEmpty()) {
             return;
         }

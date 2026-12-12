@@ -8,9 +8,9 @@ use Illuminate\Support\Collection;
 
 final class PassThroughs
 {
-    /** @param Collection<int, File> $files */
-    public function kept(Collection $files): void
+    public function kept(): void
     {
+        $files = File::query()->get();
         if ($files->isEmpty()) {
             return;
         }

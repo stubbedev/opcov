@@ -23,7 +23,6 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use super::{FunctionId, Inferred, Subtypes, implementations, inferred_metadata, subtypes};
 use crate::analysis::{Context, with_analysis};
 use crate::closure_parameters::{fits, lacks_type_arguments};
-use crate::lookups::Lookups;
 
 const ROUNDS: usize = 4;
 const RETURN: &[u8] = b"return";
@@ -74,17 +73,16 @@ struct Body {
     values: Vec<(u32, u32)>,
     bare: bool,
     aliased: bool,
-    missing: bool,
 }
 
-struct Bodies<'l, 'arena> {
+#[derive(Default)]
+struct Bodies {
     scopes: Vec<Option<Word>>,
     frames: Vec<Option<usize>>,
     found: Vec<Body>,
-    lookups: Option<&'l Lookups<'l, 'arena>>,
 }
 
-impl Bodies<'_, '_> {
+impl Bodies {
     fn enter(&mut self, function: Option<FunctionId>, block: Option<&Block<'_>>) {
         let Some(function) = function else {
             self.frames.push(None);
@@ -101,7 +99,6 @@ impl Bodies<'_, '_> {
             values: Vec::new(),
             bare: falls_off,
             aliased: false,
-            missing: false,
         });
         self.frames.push(Some(self.found.len().saturating_sub(1)));
     }
@@ -129,60 +126,48 @@ impl Reader<'_, '_> {
     }
 }
 
-impl<'ast, 'arena> Walker<'ast, 'arena, Bodies<'_, 'arena>> for Reader<'_, 'arena> {
-    fn walk_in_class(&self, class: &'ast Class<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+impl<'ast, 'arena> Walker<'ast, 'arena, Bodies> for Reader<'_, 'arena> {
+    fn walk_in_class(&self, class: &'ast Class<'arena>, bodies: &mut Bodies) {
         bodies.scopes.push(Some(self.scoped(&class.name)));
     }
 
-    fn walk_out_class(&self, _: &'ast Class<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_class(&self, _: &'ast Class<'arena>, bodies: &mut Bodies) {
         bodies.scopes.pop();
     }
 
-    fn walk_in_interface(
-        &self,
-        interface: &'ast Interface<'arena>,
-        bodies: &mut Bodies<'_, 'arena>,
-    ) {
+    fn walk_in_interface(&self, interface: &'ast Interface<'arena>, bodies: &mut Bodies) {
         bodies.scopes.push(Some(self.scoped(&interface.name)));
     }
 
-    fn walk_out_interface(&self, _: &'ast Interface<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_interface(&self, _: &'ast Interface<'arena>, bodies: &mut Bodies) {
         bodies.scopes.pop();
     }
 
-    fn walk_in_trait(&self, used: &'ast Trait<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_in_trait(&self, used: &'ast Trait<'arena>, bodies: &mut Bodies) {
         bodies.scopes.push(Some(self.scoped(&used.name)));
     }
 
-    fn walk_out_trait(&self, _: &'ast Trait<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_trait(&self, _: &'ast Trait<'arena>, bodies: &mut Bodies) {
         bodies.scopes.pop();
     }
 
-    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_in_enum(&self, enumeration: &'ast Enum<'arena>, bodies: &mut Bodies) {
         bodies.scopes.push(Some(self.scoped(&enumeration.name)));
     }
 
-    fn walk_out_enum(&self, _: &'ast Enum<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_enum(&self, _: &'ast Enum<'arena>, bodies: &mut Bodies) {
         bodies.scopes.pop();
     }
 
-    fn walk_in_anonymous_class(
-        &self,
-        _: &'ast AnonymousClass<'arena>,
-        bodies: &mut Bodies<'_, 'arena>,
-    ) {
+    fn walk_in_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, bodies: &mut Bodies) {
         bodies.scopes.push(None);
     }
 
-    fn walk_out_anonymous_class(
-        &self,
-        _: &'ast AnonymousClass<'arena>,
-        bodies: &mut Bodies<'_, 'arena>,
-    ) {
+    fn walk_out_anonymous_class(&self, _: &'ast AnonymousClass<'arena>, bodies: &mut Bodies) {
         bodies.scopes.pop();
     }
 
-    fn walk_in_method(&self, method: &'ast Method<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_in_method(&self, method: &'ast Method<'arena>, bodies: &mut Bodies) {
         let block = match &method.body {
             MethodBody::Concrete(block) => Some(block),
             MethodBody::Abstract(_) => None,
@@ -194,22 +179,22 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Bodies<'_, 'arena>> for Reader<'_, 'aren
         bodies.enter(function, block);
     }
 
-    fn walk_out_method(&self, _: &'ast Method<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_method(&self, _: &'ast Method<'arena>, bodies: &mut Bodies) {
         bodies.frames.pop();
     }
 
-    fn walk_in_function(&self, function: &'ast Function<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_in_function(&self, function: &'ast Function<'arena>, bodies: &mut Bodies) {
         let name = ascii_lowercase_word(self.names.get(&function.name));
         bodies.enter(Some((empty_word(), name)), Some(&function.body));
         bodies.scopes.push(None);
     }
 
-    fn walk_out_function(&self, _: &'ast Function<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_function(&self, _: &'ast Function<'arena>, bodies: &mut Bodies) {
         bodies.scopes.pop();
         bodies.frames.pop();
     }
 
-    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, bodies: &mut Bodies) {
         let captures_by_reference = closure
             .use_clause
             .iter()
@@ -221,41 +206,28 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Bodies<'_, 'arena>> for Reader<'_, 'aren
         bodies.enter(None, None);
     }
 
-    fn walk_in_unary_prefix(
-        &self,
-        unary: &'ast UnaryPrefix<'arena>,
-        bodies: &mut Bodies<'_, 'arena>,
-    ) {
+    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, bodies: &mut Bodies) {
         if unary.operator.is_reference() {
             bodies.alias();
         }
     }
 
-    fn walk_out_closure(&self, _: &'ast Closure<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, bodies: &mut Bodies) {
         bodies.frames.pop();
     }
 
-    fn walk_in_arrow_function(
-        &self,
-        _: &'ast ArrowFunction<'arena>,
-        bodies: &mut Bodies<'_, 'arena>,
-    ) {
+    fn walk_in_arrow_function(&self, _: &'ast ArrowFunction<'arena>, bodies: &mut Bodies) {
         bodies.enter(None, None);
     }
 
-    fn walk_out_arrow_function(
-        &self,
-        _: &'ast ArrowFunction<'arena>,
-        bodies: &mut Bodies<'_, 'arena>,
-    ) {
+    fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, bodies: &mut Bodies) {
         bodies.frames.pop();
     }
 
-    fn walk_in_return(&self, statement: &'ast Return<'arena>, bodies: &mut Bodies<'_, 'arena>) {
+    fn walk_in_return(&self, statement: &'ast Return<'arena>, bodies: &mut Bodies) {
         let Some(Some(position)) = bodies.frames.last().copied() else {
             return;
         };
-        let lookups = bodies.lookups;
         let Some(body) = bodies.found.get_mut(position) else {
             return;
         };
@@ -263,8 +235,6 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Bodies<'_, 'arena>> for Reader<'_, 'aren
             Some(value) => {
                 let span = mago_span::HasSpan::span(value);
                 body.values.push((span.start.offset, span.end.offset));
-                body.missing =
-                    body.missing || lookups.is_some_and(|lookups| return lookups.may_miss(value));
             }
             None => body.bare = true,
         }
@@ -283,7 +253,7 @@ fn body_type(
     artifacts: &AnalysisArtifacts,
     body: &Body,
 ) -> Option<TUnion> {
-    if body.values.is_empty() || body.aliased || body.missing {
+    if body.values.is_empty() || body.aliased {
         return None;
     }
     let mut types = Vec::with_capacity(body.values.len().saturating_add(1));
@@ -309,13 +279,7 @@ fn analysed(
 ) -> Vec<(FunctionId, Option<TUnion>)> {
     return with_analysis(context, file, |program: &Program<'_>, names, artifacts| {
         let artifacts = artifacts.ok();
-        let lookups = artifacts.map(|artifacts| return Lookups::of(program, artifacts));
-        let mut bodies = Bodies {
-            scopes: Vec::new(),
-            frames: Vec::new(),
-            found: Vec::new(),
-            lookups: lookups.as_ref(),
-        };
+        let mut bodies = Bodies::default();
         Reader { names }.walk_program(program, &mut bodies);
         return bodies
             .found

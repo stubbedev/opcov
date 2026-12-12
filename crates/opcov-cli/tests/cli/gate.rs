@@ -1047,51 +1047,13 @@ final class Responder
 const RESPONDS_FUNCTIONS: &str = r#""App\\Responder::claimResponse":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":9,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":9,"span":null,"hits":[1]},{"id":"o3","site":3,"kind":{"MatchArm":2},"line":9,"span":null,"hits":[0]},{"id":"o4","site":3,"kind":"MatchNoArm","line":9,"span":null,"hits":[]}],"loops":[]}"#;
 
 #[test]
-fn a_match_on_a_static_call_typed_by_a_method_tag_does_not_count_its_no_arm_outcome() {
-    let (directory, report) = typed_project(
-        "gate_enum_method_tag",
-        &[
-            ("app/ClaimSsoHandoff.php", CLAIM_SSO_HANDOFF, ""),
-            ("app/Responder.php", RESPONDS_WITH_CLAIM, RESPONDS_FUNCTIONS),
-            ("app/SsoHandoffStatus.php", SSO_STATUS, ""),
-        ],
-    );
-    let output = gate(
-        &directory,
-        &report,
-        &["--files", "app/Responder.php", "--format", "json"],
-    );
-    let result = json(&output);
-    let claim = function(&result, "App\\Responder::claimResponse");
-    assert_eq!(
-        claim["unseen_outcomes"],
-        serde_json::json!([]),
-        "the @method tag declares the enum and the arms name every case: {}",
-        stdout(&output)
-    );
-    assert_eq!(
-        claim["impossible_outcomes"],
-        serde_json::json!([{
-            "id": "o4",
-            "kind": "MatchNoArm",
-            "line": 9,
-            "span": null,
-            "by": "type",
-            "type": "enum(App\\SsoHandoffStatus)",
-            "is": "exhaustive"
-        }]),
-        "{}",
-        stdout(&output)
-    );
-}
-
-#[test]
-fn a_match_on_a_static_call_whose_method_tag_is_vague_counts_its_no_arm_outcome() {
+fn a_match_on_a_static_call_typed_only_by_a_method_tag_counts_its_no_arm_outcome() {
     let mixed = CLAIM_SSO_HANDOFF.replace(
         "@method static SsoHandoffStatus run",
         "@method static mixed run",
     );
     let variants = [
+        ("gate_enum_method_tag", CLAIM_SSO_HANDOFF),
         ("gate_enum_method_tag_mixed", mixed.as_str()),
         ("gate_enum_method_tag_declared", CLAIM_SSO_HANDOFF_DECLARED),
     ];
@@ -1112,7 +1074,7 @@ fn a_match_on_a_static_call_whose_method_tag_is_vague_counts_its_no_arm_outcome(
         assert_eq!(
             function(&json(&output), "App\\Responder::claimResponse")["unseen_outcomes"],
             serde_json::json!([{"id": "o4", "kind": "MatchNoArm", "line": 9, "span": null}]),
-            "{name}: a tag that does not prove the enum still counts"
+            "{name}: PHP does not check what __callStatic returns against a tag, and a vague tag or a declared run() of another type does not name the enum"
         );
     }
 }
@@ -1733,11 +1695,12 @@ namespace App\Cards;
 
 use App\Kinds\Suit as Kind;
 
-/**
- * @method static Kind pick()
- */
 final class Deck
 {
+    public static function pick(): Kind
+    {
+        throw new \LogicException('no card');
+    }
 }
 ";
 
@@ -1747,11 +1710,12 @@ namespace App\Cards;
 
 use App\Decks\Pile as Kind;
 
-/**
- * @method static Kind pick()
- */
 final class Deck
 {
+    public static function pick(): Kind
+    {
+        throw new \LogicException('no card');
+    }
 }
 ";
 
@@ -2110,8 +2074,8 @@ fn a_function_whose_loops_ran_zero_times_needs_no_project() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
         build_loops(&output)["findings"],
-        1,
-        "only the stray marker; the broken project is never opened"
+        2,
+        "only the stray marker and the marker on l2, which ran zero times; the broken project is never opened"
     );
 }
 
@@ -2767,6 +2731,108 @@ fn a_marker_on_a_closing_line_says_it_cannot_run() {
     assert!(
         text.contains("    line 10 cannot run: marked impossible: fail() always throws\n"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_marker_on_an_outcome_a_test_took_is_stale() {
+    let taken = MARKED_FUNCTIONS
+        .replace(
+            r#""kind":"IfFalse","line":9,"span":null,"hits":[]"#,
+            r#""kind":"IfFalse","line":9,"span":null,"hits":[1]"#,
+        )
+        .replace(
+            r#""kind":{"MatchArm":1},"line":18,"span":null,"hits":[]"#,
+            r#""kind":{"MatchArm":1},"line":18,"span":null,"hits":[0,1]"#,
+        );
+    let (directory, report) = sources_project(
+        "gate_stale_outcome_markers",
+        &[
+            ("app/CleanType.php", CLEAN_TYPE, ""),
+            ("app/Marked.php", MARKED, &taken),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Marked.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let result = json(&output);
+    let pick = function(&result, "App\\Marked::pick");
+    assert_eq!(
+        pick["stray_markers"],
+        serde_json::json!([{"line": 9, "problem": "the marker is stale: outcome o2 IfFalse was taken in T\\B::two"}]),
+        "a test took the side the marker rules out"
+    );
+    assert_eq!(
+        pick["impossible_outcomes"],
+        serde_json::json!([
+            {"id": "o4", "kind": "CoalesceFallback", "line": 10, "span": null, "by": "marker", "reason": "the type is never null"},
+            {"id": "o6", "kind": "CoalesceFallback", "line": 13, "span": null, "by": "marker", "reason": "maybe is set whenever this runs"}
+        ]),
+        "the markers on outcomes no test took still hold"
+    );
+    assert_eq!(
+        function(&result, "App\\Marked::arm")["stray_markers"],
+        serde_json::json!([{"line": 18, "problem": "the marker is stale: outcome o2 MatchArm(1) was taken in T\\A::one, T\\B::two"}])
+    );
+    assert_eq!(result["findings"], 2);
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Marked.php"]));
+    assert!(
+        text.contains("    opcov marker on line 9: the marker is stale: outcome o2 IfFalse was taken in T\\B::two\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_loop_marker_on_a_loop_that_ran_zero_times_and_a_closing_marker_on_a_line_that_ran_are_stale() {
+    let (directory, report) = sources_project(
+        "gate_stale_loop_marker",
+        &[(
+            "app/Builder.php",
+            BUILDER,
+            &BUILD.replace(
+                r#""line":19,"zero":[],"second":[0]"#,
+                r#""line":19,"zero":[1],"second":[0]"#,
+            ),
+        )],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    let loops = build_loops(&output);
+    assert_eq!(
+        loops["stray_markers"],
+        serde_json::json!([
+            {"line": 19, "problem": "the marker is stale: loop l2 ran zero times in T\\B::two"},
+            {"line": 25, "problem": "no loop starts on this line"}
+        ]),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(loops["loops_non_empty"], serde_json::json!([]));
+
+    let directory = workspace("gate_stale_closing_marker");
+    fs::write(directory.join("app/Ended.php"), ENDED).unwrap();
+    let entry = source_entry_with_lines(
+        "app/Ended.php",
+        ENDED,
+        r#""9":[0],"10":[0]"#,
+        r#""App\\Ended::abort":{"span":[7,5,10,6],"outcomes":[],"loops":[]}"#,
+    );
+    let report = directory.join("report.json");
+    fs::write(&report, report_of(directory.to_str().unwrap(), &entry)).unwrap();
+    let result = json(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Ended.php:9", "--format", "json"],
+    ));
+    assert_eq!(
+        function(&result, "App\\Ended::abort")["stray_markers"],
+        serde_json::json!([{"line": 10, "problem": "the marker is stale: line 10 ran in T\\A::one"}])
     );
 }
 

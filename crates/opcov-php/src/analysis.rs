@@ -1,5 +1,5 @@
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mago_allocator::LocalArena;
 use mago_analyzer::Analyzer;
@@ -31,6 +31,14 @@ impl Index {
             registry: &self.registry,
             settings: &self.settings,
         };
+    }
+
+    pub(crate) fn project_files(&self) -> HashSet<FileId> {
+        return self
+            .sources
+            .iter()
+            .map(|source| return source.file.file_id())
+            .collect();
     }
 }
 

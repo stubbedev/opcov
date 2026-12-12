@@ -518,14 +518,22 @@ impl Index {
         else {
             return Ok(Iterations::NotIndexed);
         };
-        let loops = with_analysis(&self.context(), &source.file, |program, _, analysed| {
+        let project = self.project_files();
+        let loops = with_analysis(&self.context(), &source.file, |program, names, analysed| {
             let artifacts = analysed.map_err(|error| {
                 return IterationError::Analysis {
                     path: path.to_owned(),
                     error: error.to_string(),
                 };
             })?;
-            let lookups = Lookups::of(program, artifacts);
+            let lookups = Lookups::of(
+                program,
+                names,
+                artifacts,
+                &self.metadata,
+                &source.file,
+                &project,
+            );
             let mut loops = Loops {
                 scopes: Vec::new(),
                 found: BTreeMap::new(),

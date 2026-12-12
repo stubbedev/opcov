@@ -278,6 +278,21 @@ final class Builder extends Sheets
         }
     }
 
+    /** @param array<string, int> $map */
+    public function mapped(array $map, array $keys): void
+    {
+        if ($keys === []) {
+            return;
+        }
+        foreach (array_map(fn ($key) => $map[$key], $keys) as $mappedValue) {
+        }
+        $mappedValues = array_map(fn ($key) => $map[$key], $keys);
+        foreach ($mappedValues as $assignedMappedValue) {
+        }
+        foreach ([$map['a'], $map['b']] as $literalOfLookups) {
+        }
+    }
+
     /** @phpstan-return non-empty-list<int> */
     public static function listed(): array
     {
@@ -424,6 +439,29 @@ function helper(): array
                 "{target}: {iteration:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_list_built_from_lookups_that_may_miss_is_non_empty_though_its_elements_may_be_null() {
+        let found = iterations(&["mappedValue", "assignedMappedValue", "literalOfLookups"]);
+        let proven: BTreeMap<&str, bool> = found
+            .iter()
+            .map(|(target, iteration)| {
+                return (
+                    target.as_str(),
+                    matches!(iteration, Iteration::NonEmpty { .. }),
+                );
+            })
+            .collect();
+        assert_eq!(
+            proven,
+            BTreeMap::from([
+                ("assignedMappedValue", true),
+                ("literalOfLookups", true),
+                ("mappedValue", true),
+            ]),
+            "array_map over a non-empty array and a literal keep one element per input, null or not: {found:?}"
+        );
     }
 
     #[test]

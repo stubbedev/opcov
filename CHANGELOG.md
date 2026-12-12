@@ -26,8 +26,25 @@ as the release notes, and refuses to release a version that has no section here.
 - A marker on an outcome or loop the analyzer's types already rule out is a
   finding ("the marker is redundant"), so markers do not outlive their fact; a
   marked loop or outcome is therefore typed like an unmarked one (#187).
+- A marker the coverage contradicts is a finding ("the marker is stale"),
+  naming the tests: one took the outcome it rules out, ran its loop zero times
+  or ran its closing line.
 
 ### Changed
+
+- A value whose type only a docblock gives no longer proves it is not null: a
+  `@param`, `@var`, `@property`, `@return` or `@method` tag of project code, a
+  property type opcov inferred from writes in other methods, and a variable a
+  function may overwrite through `global`, `extract()` or a variable variable.
+  PHP enforces only native types, so a lookup that missed can reach such a
+  value from another method. A native non-nullable type still proves the value
+  non-null, but not what is read out of it, such as the items of a
+  `Collection<int, File>` parameter.
+- The missing-key taint tracks how deep the `null` may be: a list built from
+  lookups that may miss, such as `array_map(fn ($r) => $map[$r], $rows)` over
+  a non-empty `$rows`, is still proven non-empty, while its elements and a
+  direct lookup prove nothing. An element of such a list, read by `foreach`, is
+  no longer taken as non-null.
 
 - `opcov gate` proves an outcome impossible from the analyzer's narrowed type
   at its site instead of from a list of subject shapes: an `if`, `elseif` or
@@ -77,6 +94,11 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- A `foreach` over a generator that yields nothing is recorded as running
+  zero times also when the generator's body throws and catches an exception
+  before it ends, as code resolved through a container may: an exception now
+  ends only the pending decisions of the frame that throws it, not the
+  `foreach` waiting for the generator in a frame further up (#177).
 - The gate no longer proves an outcome from a lookup `$map[$key]` whose key
   may be missing, which reads `null` although the analyzer types it as the
   map's value type: an `if`, ternary, `??`, `?->`, `match` or loop over such a

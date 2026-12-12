@@ -276,7 +276,7 @@ Exactly one of `--diff` and `--files` is required.
 | unseen outcomes | outcomes no test took, except those that do not count toward verdicts (`Engine`, and the `LoopEnter`/`LoopSkip` of `foreach`) |
 | loops never zero | loops no test ran zero times (never a loop whose `zero` is `null`) |
 | loops never twice | loops no test ran two or more times |
-| stray markers | `opcov:` markers that acknowledge no single outcome, or that the analyzer's types make redundant ([gate.md](gate.md#markers-for-facts-about-the-data)) |
+| stray markers | `opcov:` markers that acknowledge no single outcome, that the analyzer's types make redundant, or that a test contradicts ([gate.md](gate.md#markers-for-facts-about-the-data)) |
 
 The output also lists, for every executable line of the function, the tests
 that ran it, so a mutation step can rerun only those. A function that the
@@ -366,8 +366,11 @@ a closing line an `opcov: impossible` marker rules out, with
 empty, and `{"by":"bounds","first":{"left":...,"comparison":...,"right":...}}`
 for a `for` loop whose first check always holds) are listed but are not
 findings. Every `stray_markers` entry is one: a marker that acknowledges no
-single outcome, or one on an outcome the types already rule out, whose
-`problem` starts with "the marker is redundant" and gives the proof.
+single outcome, one on an outcome the types already rule out, whose
+`problem` starts with "the marker is redundant" and gives the proof, or one
+the coverage contradicts, whose `problem` starts with "the marker is stale"
+and names the tests that took the outcome, ran the loop zero times or ran the
+closing line.
 [gate.md](gate.md) says when each applies. A `loops_never_zero` entry carries the iterated type as `iterates`
 when the analyzer typed the loop's expression, and no `iterates` when it did
 not (a `for`, `while` or `do` loop, no Composer project, or an expression it

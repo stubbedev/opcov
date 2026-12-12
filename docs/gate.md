@@ -151,14 +151,31 @@ an operand that reads an offset unless the key is a required key of a shape or
 a list element the type lists as present, and the same holds for a variable
 assigned from such a read in the same function (also by destructuring
 `[$a, $b] = ...` or `foreach (... as [$a, $b])`, or through a property or
-element written from it). A method that returns such a read is not typed by
-its returns.
+element written from it), or for a call of a method that returns such a read
+(see below).
 
-The narrowed type is the analyzer's: a `@param`, `@var` or `@return` tag
-narrows it like a native type. A method the class declares natively is typed
-by its declaration, even when an `@method` tag of the class names the same
-method with another type; the tag types only a method the class does not
-declare.
+What may be null is tracked by depth: an array, a closure or an object built
+from such a read is not null itself, only what is read out of it. So
+`array_map(fn ($row) => $map[$row], $rows)` over a non-empty `$rows`, or the
+literal `[$map['a'], $map['b']]`, is a non-empty list a loop over it is proven
+by, while an element of it, like `$map[$key]` itself, proves nothing.
+
+A missing key also leaves the function, so a type only a docblock gives is not
+trusted for it: PHP rejects a `null` for a native type, not for a `@param`,
+`@var` or `@return` tag. A parameter, a property of a project class (also an
+`@property` tag or a type opcov inferred from its writes) or the return of a
+project function or method (also an `@method` tag, or a type opcov inferred
+from its returns) typed by anything but its native type proves nothing about
+being null; when its native type is not nullable, the value is
+proven non-null but what is read out of it, like the items of a
+`Collection<int, File>`, is not. A vendor API is trusted as its stubs type it.
+`global`, `extract()` and a variable variable (`$$name = ...`) may overwrite a
+variable, so a variable of a function that uses them proves nothing either.
+
+The narrowed type is otherwise the analyzer's: a tag narrows it like a native
+type, for example `non-empty-list` on a native `array`. A method the class
+declares natively is typed by its declaration, even when an `@method` tag of
+the class names the same method with another type.
 
 The outcome stays in the report and in the output with the type that proves
 it (`impossible_outcomes` in `--format json`, each with `"by": "type"`, the
@@ -308,8 +325,10 @@ its line has the named outcome or a loop (it was removed or moved), several
 do, or it names no outcome on a line that is not a function's closing line. A
 marker on an outcome the analyzer's types already rule out is a finding too,
 "the marker is redundant", with the proof, so markers do not outlive the fact
-they stand for. Without a Composer project nothing is typed, and a marker is
-taken as written.
+they stand for. So is a marker the coverage contradicts, "the marker is stale",
+naming the tests: a test took the outcome it rules out, ran its loop zero
+times or ran its closing line. Without a Composer project nothing is typed,
+and a marker is taken as written unless a test contradicts it.
 
 ### Running only the tests the change can reach
 

@@ -204,6 +204,13 @@ impl MarkerFinding {
             problem: format!("the marker is redundant: {proven}"),
         };
     }
+
+    fn stale(line: Line, happened: impl fmt::Display, tests: &[&str]) -> Self {
+        return Self {
+            line,
+            problem: format!("the marker is stale: {happened} in {}", tests.join(", ")),
+        };
+    }
 }
 
 #[derive(Debug)]
@@ -823,6 +830,7 @@ struct Measured {
     loops_non_empty: Vec<NonEmptyLoop>,
     analysed: Vec<AnalysedCandidate>,
     loops_never_twice: Vec<LoopFinding>,
+    stale_markers: Vec<MarkerFinding>,
 }
 
 fn never_zero(looped: &Loop) -> bool {
@@ -860,7 +868,60 @@ fn unseen_outcomes<'f>(function: &'f Function, within: &impl Fn(Line) -> bool) -
         .collect();
 }
 
+fn stale_outcome_markers(
+    tests: &TestTable,
+    function_source: &FunctionSource,
+    function: &Function,
+    matching: &Matching,
+    within: &impl Fn(Line) -> bool,
+) -> Vec<MarkerFinding> {
+    let mut stale = BTreeMap::new();
+    for outcome in function.outcomes.as_slice() {
+        if outcome.hits().is_empty() || !within(outcome.line()) {
+            continue;
+        }
+        let kind = outcome.kind().get();
+        let Some(construct) = outcome_construct(function_source, matching, outcome) else {
+            continue;
+        };
+        let Some(marked) = marked(construct, Claim::Impossible(kind)) else {
+            continue;
+        };
+        stale.entry(construct.offset()).or_insert_with(|| {
+            return MarkerFinding::stale(
+                marked.line,
+                format_args!("outcome {} {kind:?} was taken", outcome.id()),
+                &test_names(tests, outcome.hits()),
+            );
+        });
+    }
+    return stale.into_values().collect();
+}
+
+fn stale_markers(
+    tests: &TestTable,
+    function_source: &FunctionSource,
+    function: &Function,
+    matching: &Matching,
+    within: &impl Fn(Line) -> bool,
+    loops: &[&Loop],
+) -> Vec<MarkerFinding> {
+    let outcomes = stale_outcome_markers(tests, function_source, function, matching, within);
+    let loops = loops.iter().filter_map(|looped| {
+        let zero = looped.zero().filter(|zero| return !zero.is_empty())?;
+        let construct = loop_construct(function_source, matching, looped.site())?;
+        let marked = marked(construct, Claim::NonEmpty)?;
+        return Some(MarkerFinding::stale(
+            marked.line,
+            format_args!("loop {} ran zero times", looped.id()),
+            &test_names(tests, zero),
+        ));
+    });
+    return outcomes.into_iter().chain(loops).collect();
+}
+
 fn measure(
+    tests: &TestTable,
     function_source: &FunctionSource,
     function: &Function,
     within: impl Fn(Line) -> bool,
@@ -873,12 +934,11 @@ fn measure(
         .iter()
         .filter(|looped| return within(looped.line()))
         .collect();
-    let marks_outcomes = function_source.constructs().iter().any(|construct| {
-        return construct
-            .marker()
-            .is_some_and(|marker| return matches!(marker.claim, Claim::Impossible(_)));
-    });
-    let needs_matching = marks_outcomes
+    let marks = function_source
+        .constructs()
+        .iter()
+        .any(|construct| return construct.marker().is_some());
+    let needs_matching = marks
         || unseen
             .iter()
             .any(|outcome| return is_typed(outcome.kind().get()))
@@ -890,6 +950,10 @@ fn measure(
             .collect();
         return function_source.match_outcomes(&probes);
     });
+    if marks && let Some(matching) = &matching {
+        measured.stale_markers =
+            stale_markers(tests, function_source, function, matching, &within, &loops);
+    }
     for outcome in unseen {
         let finding = OutcomeFinding::of(outcome);
         let kind = outcome.kind().get();
@@ -1013,9 +1077,21 @@ fn evaluate_function<'r>(
         loops_non_empty,
         analysed,
         loops_never_twice,
+        stale_markers,
     } = measured.map_or_else(Measured::default, |function| {
-        return measure(function_source, function, within);
+        return measure(tests, function_source, function, within);
     });
+    let stale_closing = function_source
+        .closing_marker()
+        .and_then(|_| return file.lines.get(&last))
+        .filter(|hits| return !hits.is_empty())
+        .map(|hits| {
+            return MarkerFinding::stale(
+                last,
+                format_args!("line {last} ran"),
+                &test_names(tests, hits),
+            );
+        });
     return Some(Evaluated {
         result: FunctionResult {
             key: function_source.key().to_string(),
@@ -1033,6 +1109,8 @@ fn evaluate_function<'r>(
                 .iter()
                 .filter(|marker| return owner_of_line(functions, marker.line) == Some(index))
                 .map(MarkerFinding::stray)
+                .chain(stale_markers)
+                .chain(stale_closing)
                 .collect(),
             lines,
         },

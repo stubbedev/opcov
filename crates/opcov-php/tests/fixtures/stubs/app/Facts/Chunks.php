@@ -7,9 +7,9 @@ use Illuminate\Support\Collection;
 
 final class Chunks
 {
-    /** @param Collection<int, File> $files */
-    public function chunked(Collection $files): void
+    public function chunked(): void
     {
+        $files = File::query()->get();
         if ($files->isEmpty()) {
             return;
         }

@@ -120,11 +120,9 @@ final class Branches
         };
     }
 
-    /**
-     * @param array{key: CleanType} $shape
-     */
-    public function shapedIf(array $shape): string
+    public function shapedIf(CleanType $type): string
     {
+        $shape = ['key' => $type];
         if ($shape['key']) {
             return 'found';
         }
@@ -132,10 +130,17 @@ final class Branches
         return 'missing';
     }
 
+    public function shapedCoalesce(CleanType $type): CleanType
+    {
+        $shape = ['key' => $type];
+
+        return $shape['key'] ?? CleanType::ADMIN;
+    }
+
     /**
      * @param array{key: CleanType} $shape
      */
-    public function shapedCoalesce(array $shape): CleanType
+    public function documentedShape(array $shape): CleanType
     {
         return $shape['key'] ?? CleanType::ADMIN;
     }

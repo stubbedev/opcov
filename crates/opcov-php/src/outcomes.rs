@@ -524,15 +524,24 @@ impl Index {
             }
         };
         let proven = if sites.typed() {
+            let project = self.project_files();
             crate::parallel::analysed(|| {
-                return with_analysis(&self.context(), &source.file, |program, _, analysed| {
+                return with_analysis(&self.context(), &source.file, |program, names, analysed| {
                     let artifacts = analysed.map_err(|error| {
                         return OutcomeError::Analysis {
                             path: path.to_owned(),
                             error: error.to_string(),
                         };
                     })?;
-                    return self.impossible(path, sites, program, artifacts);
+                    let lookups = Lookups::of(
+                        program,
+                        names,
+                        artifacts,
+                        &self.metadata,
+                        &source.file,
+                        &project,
+                    );
+                    return self.impossible(path, sites, program, artifacts, &lookups);
                 });
             })?
         } else {
@@ -546,12 +555,13 @@ impl Index {
         });
     }
 
-    fn impossible(
+    fn impossible<'arena>(
         &self,
         path: &str,
         sites: &Sites,
-        program: &Program<'_>,
+        program: &Program<'arena>,
         artifacts: &AnalysisArtifacts,
+        lookups: &Lookups<'_, 'arena>,
     ) -> Result<Proven, OutcomeError> {
         let mut found = Found::default();
         Asked { sites }.walk_program(program, &mut found);
@@ -575,7 +585,6 @@ impl Index {
                 branch,
             });
         }
-        let lookups = Lookups::of(program, artifacts);
         let unset = Unset {
             statics: &found.statics,
             artifacts,
@@ -585,14 +594,14 @@ impl Index {
             .branches
             .iter()
             .filter_map(|(&branch, operand)| {
-                return decided(branch, operand, &unset, &lookups);
+                return decided(branch, operand, &unset, lookups);
             })
             .collect();
         let matches = found
             .matches
             .into_iter()
             .filter_map(|(offset, r#match)| {
-                return exhaustive(r#match, &lookups, artifacts, &self.metadata)
+                return exhaustive(r#match, lookups, artifacts, &self.metadata)
                     .map(|r#type| return Impossible { offset, r#type });
             })
             .collect();
@@ -600,7 +609,7 @@ impl Index {
             .ends
             .into_iter()
             .filter_map(|(offset, block)| {
-                return never_ending(block, &lookups, artifacts)
+                return never_ending(block, lookups, artifacts)
                     .map(|r#type| return Impossible { offset, r#type });
             })
             .collect();

@@ -13,6 +13,7 @@ mod outcomes {
     const HOLDER: &str = "app/Holder.php";
     const CLAIMS: &str = "app/Claims.php";
     const TAGGED: &str = "app/Tagged.php";
+    const LEAKS: &str = "app/Leaks.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -476,7 +477,77 @@ mod outcomes {
                     Some(Always::NonNull)
                 ),
             ]),
-            "a required shape key is always present"
+            "a required shape key of an array the function builds is always present"
+        );
+        assert_eq!(
+            facts(decided(
+                BRANCHES,
+                &[(
+                    "documentedShape",
+                    "return $shape['key'] ?? CleanType::ADMIN",
+                    "$shape['key'] ?? CleanType::ADMIN",
+                    Test::Coalesce
+                )]
+            )),
+            named(&[("documentedShape: $shape['key'] ?? CleanType::ADMIN", None)]),
+            "only a docblock says the parameter's key holds a CleanType, and a caller may pass a lookup that missed"
+        );
+    }
+
+    fn nullsafe<'a>(function: &'a str, operand: &'a str) -> Asked<'a> {
+        return (function, operand, operand, Test::Nullsafe);
+    }
+
+    #[test]
+    fn a_value_typed_only_by_a_docblock_or_overwritten_behind_the_analyzer_s_back_decides_no_outcome()
+     {
+        assert_eq!(
+            facts(decided(
+                LEAKS,
+                &[
+                    nullsafe("documentedProperty", "$this->kind?->value"),
+                    nullsafe("nativeProperty", "$this->native?->value"),
+                    nullsafe("documentedParameter", "$type?->value"),
+                    nullsafe("nullableParameter", "$type?->value"),
+                    nullsafe("nativeParameter", "$type?->value"),
+                    nullsafe("extracted", "$type?->value"),
+                    nullsafe("renamed", "$type?->value"),
+                    nullsafe("returnedLookup", "$this->find($map, $key)?->value"),
+                ]
+            )),
+            named(&[
+                ("documentedProperty: $this->kind?->value", None),
+                (
+                    "nativeProperty: $this->native?->value",
+                    Some(Always::NonNull)
+                ),
+                ("documentedParameter: $type?->value", None),
+                ("nullableParameter: $type?->value", None),
+                ("nativeParameter: $type?->value", Some(Always::NonNull)),
+                ("extracted: $type?->value", None),
+                ("renamed: $type?->value", None),
+                ("returnedLookup: $this->find($map, $key)?->value", None),
+            ]),
+            "remember() writes a lookup that may miss into both properties: PHP rejects the null only for the \
+             native type, and the same holds for parameters and returns; extract() and a variable variable may \
+             overwrite any variable"
+        );
+    }
+
+    #[test]
+    fn an_element_built_from_lookups_may_be_null_though_the_list_holding_it_is_not() {
+        assert_eq!(
+            facts(decided(
+                LEAKS,
+                &[(
+                    "mappedLookups",
+                    "return $element ?? CleanType::ADMIN",
+                    "$element ?? CleanType::ADMIN",
+                    Test::Coalesce
+                )]
+            )),
+            named(&[("mappedLookups: $element ?? CleanType::ADMIN", None)]),
+            "array_map of a lookup that may miss yields null elements whatever the map's value type"
         );
     }
 
@@ -527,8 +598,8 @@ mod outcomes {
         );
         assert_eq!(
             exhaustive(TAGGED, &["status"]),
-            expected(&[("status", Some("enum(App\\CleanType)"))]),
-            "without a declared run() the tag types the magic call"
+            expected(&[("status", None)]),
+            "without a declared run() only the tag types the magic call, and PHP does not check what __callStatic returns against it"
         );
     }
 
