@@ -157,6 +157,10 @@ as the release notes, and refuses to release a version that has no section here.
   writes a readonly property directly and the others replace any function or
   method, while the stubs' untyped `...$arguments` hid them from the
   callable parameters (#225).
+- `opcov consumers` recognises `unserialize()`, `igbinary_unserialize()` and
+  `clone()` imported under another name (`use function unserialize as
+  restore;`), called or taken as a first-class callable, and no longer keeps
+  a readonly promoted property exact through them (#226).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

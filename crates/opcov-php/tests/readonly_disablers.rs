@@ -159,6 +159,22 @@ mod readonly_disablers {
     }
 
     #[test]
+    fn a_clone_through_a_function_alias_with_properties_built_at_run_time_names_no_property() {
+        assert!(
+            reaches_relabelled(Some("CloneAliased")),
+            "copy() is clone() imported under another name, called with properties built at run time"
+        );
+    }
+
+    #[test]
+    fn a_clone_first_class_callable_through_a_function_alias_names_no_property() {
+        assert!(
+            reaches_relabelled(Some("CloneAliasedCallable")),
+            "copy(...) is clone(...), which may be called with any properties"
+        );
+    }
+
+    #[test]
     fn a_closure_bound_into_the_class_may_write_the_property() {
         assert!(
             reaches_relabelled(Some("ClosureBind")),
@@ -195,6 +211,22 @@ mod readonly_disablers {
         assert!(
             !reaches_relabelled(Some("UnserializedElsewhere")),
             "allowed_classes names only RemoteDisk or no class, so no RelabelledWrite is built from the data"
+        );
+    }
+
+    #[test]
+    fn unserialize_through_a_function_alias_may_make_any_class_without_its_constructor() {
+        assert!(
+            reaches_relabelled(Some("UnserializedAliased")),
+            "restore() is unserialize() imported under another name, without allowed_classes"
+        );
+    }
+
+    #[test]
+    fn an_aliased_unserialize_allowing_only_other_classes_leaves_the_property_exact() {
+        assert!(
+            !reaches_relabelled(Some("UnserializedAliasedElsewhere")),
+            "restore() is unserialize(), and allowed_classes names only RemoteDisk"
         );
     }
 

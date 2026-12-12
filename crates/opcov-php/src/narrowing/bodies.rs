@@ -5,18 +5,17 @@ use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment, Class,
     ClassLikeMember, ClassLikeMemberSelector, Closure, Enum, Expression, Foreach, ForeachTarget,
-    Function, FunctionCall, FunctionLikeParameterList, Interface, Literal, LiteralString, Method,
-    MethodBody, MethodCall, NullSafeMethodCall, NullSafePropertyAccess, PartialApplication,
-    Program, PropertyAccess, PropertyHook, Return, Statement, StaticMethodCall, Trait,
-    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Variable,
+    Function, FunctionCall, FunctionLikeParameterList, Identifier, Interface, Literal,
+    LiteralString, Method, MethodBody, MethodCall, NullSafeMethodCall, NullSafePropertyAccess,
+    PartialApplication, Program, PropertyAccess, PropertyHook, Return, Statement, StaticMethodCall,
+    Trait, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Variable,
 };
 use mago_syntax::walker::{Walker, walk_class_like_member_selector};
 use serde::{Deserialize, Serialize};
 
 use super::scope::{Inherited, Scope, Scoped, scope};
 use crate::syntax::{
-    CALLBACK, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string, function_name, is_this,
-    short_name,
+    CALLBACK, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string, is_this, short_name,
 };
 
 pub(super) const CONSTRUCTOR: &str = "__construct";
@@ -783,6 +782,10 @@ impl<'arena> Collector<'_, 'arena> {
         };
     }
 
+    fn function(&self, identifier: &Identifier<'_>) -> String {
+        return short_name(&text(self.names.get(identifier))).to_ascii_lowercase();
+    }
+
     fn unserialized(&self, arguments: &ArgumentList<'_>, bodies: &mut Bodies) {
         let mut options = None;
         for (position, argument) in arguments.arguments.iter().enumerate() {
@@ -1224,22 +1227,18 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, collecting: &mut Collecting) {
-        let (Expression::Identifier(identifier), Some(name)) =
-            (call.function, function_name(call.function))
-        else {
+        let Expression::Identifier(identifier) = call.function else {
             if !spelled(call.function, collecting.scopes.last()) {
                 collecting.bodies.rewritten = Rewritten::Any;
             }
             return;
         };
-        if UNSERIALIZERS
-            .iter()
-            .any(|unserializer| return name.eq_ignore_ascii_case(unserializer))
-        {
+        let function = self.function(identifier);
+        if unserializer(function.as_bytes()) {
             self.unserialized(&call.argument_list, &mut collecting.bodies);
             return;
         }
-        let function = short_name(&text(self.names.get(identifier))).to_ascii_lowercase();
+        let cloning = function.as_bytes().eq_ignore_ascii_case(CLONE);
         if uopz(function.as_bytes())
             || trailing_callables_named(&function, &call.argument_list, collecting.scopes.last())
         {
@@ -1247,7 +1246,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             return;
         }
         hand(&Callee::Function(function), &call.argument_list, collecting);
-        if !names_clone(call.function) {
+        if !cloning {
             return;
         }
         for (position, argument) in call.argument_list.arguments.iter().enumerate() {
@@ -1269,10 +1268,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         let rewrites = match partial {
-            PartialApplication::Function(partial) => function_name(partial.function).map_or_else(
-                || return !spelled(partial.function, collecting.scopes.last()),
-                rewriting_function,
-            ),
+            PartialApplication::Function(partial) => match partial.function {
+                Expression::Identifier(identifier) => {
+                    rewriting_function(self.function(identifier).as_bytes())
+                }
+                _ => !spelled(partial.function, collecting.scopes.last()),
+            },
             PartialApplication::Method(partial) => {
                 let receiver = self.receiver(partial.object, collecting);
                 reach(receiver, &partial.method, &mut collecting.bodies);
@@ -1320,16 +1321,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 }
 
-fn names_clone(function: &Expression<'_>) -> bool {
-    return function_name(function).is_some_and(|name| return name.eq_ignore_ascii_case(CLONE));
+fn rewriting_function(name: &[u8]) -> bool {
+    return name.eq_ignore_ascii_case(CLONE) || uopz(name) || unserializer(name);
 }
 
-fn rewriting_function(name: &[u8]) -> bool {
-    return name.eq_ignore_ascii_case(CLONE)
-        || uopz(name)
-        || UNSERIALIZERS
-            .iter()
-            .any(|unserializer| return name.eq_ignore_ascii_case(unserializer));
+fn unserializer(name: &[u8]) -> bool {
+    return UNSERIALIZERS
+        .iter()
+        .any(|unserializer| return name.eq_ignore_ascii_case(unserializer));
 }
 
 fn uopz(name: &[u8]) -> bool {
