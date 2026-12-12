@@ -615,7 +615,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effects> for EffectWalker {
     }
 }
 
-fn written_targets<'arena>(
+pub(super) fn written_targets<'arena>(
     expression: &Expression<'arena>,
     target: &mut impl FnMut(&Expression<'arena>),
 ) {

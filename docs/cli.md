@@ -1252,6 +1252,24 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   keeps exactness unless a vendor class or trait replaces one of the methods
   on that path. A property a subclass constructor writes itself may still
   hold a subclass.
+- **A property a constructor assigns holds the parameter's class:** a
+  property whose class's own constructor is the single assignment
+  `$this->property = $parameter;` from a parameter typed by a strict subtype
+  of the property's declared type holds that parameter's class, readonly or
+  not, under the same conditions that end the exact class above. A writable
+  property also loses it when something may write it through the object
+  without naming it: a `foreach` by reference over the object
+  (`foreach ($this as &$value)`), `array_walk()` or `array_walk_recursive()`
+  over it, or an `ArrayObject` or `ArrayIterator` (or a subclass) built over
+  it or handed it through `exchangeArray()`, anywhere opcov reads, when the
+  analyzer types that value as the class, a class in its hierarchy, a trait
+  or not at all; a by-reference walk named as a string or taken as a
+  first-class callable ends it for every writable property. `new static`,
+  `new self` and `new parent` count when the class they name (in a trait,
+  any class using it) may be such a storage, and `new $class(…)` when the
+  analyzer cannot tell `$class` or names such a storage; spread arguments
+  then count as any value, except for a `$class` the analyzer cannot name
+  at all, whose spread arguments are not followed.
 
 ### Request
 

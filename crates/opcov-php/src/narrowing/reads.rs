@@ -67,16 +67,7 @@ impl Reads<'_> {
         if !named {
             return;
         }
-        let holder =
-            found
-                .artifacts
-                .get_expression_type(&object.span())
-                .map_or(Holder::Unknown, |union| {
-                    return match classes_of(union, None, Reading::Objects) {
-                        Classes::Known(classes) => Holder::Objects(classes),
-                        Classes::Open(_) => Holder::Unknown,
-                    };
-                });
+        let holder = holder(found.artifacts, object.span());
         let key = (span.start.offset, span.end.offset);
         let called = found.calls.get(&key).cloned();
         let iterated = found.iterated.contains(&key);
@@ -86,6 +77,17 @@ impl Reads<'_> {
             iterated,
         });
     }
+}
+
+pub(super) fn holder(artifacts: &AnalysisArtifacts, span: Span) -> Holder {
+    return artifacts
+        .get_expression_type(&span)
+        .map_or(Holder::Unknown, |union| {
+            return match classes_of(union, None, Reading::Objects) {
+                Classes::Known(classes) => Holder::Objects(classes),
+                Classes::Open(_) => Holder::Unknown,
+            };
+        });
 }
 
 fn called(object: &Expression<'_>, selector: &ClassLikeMemberSelector<'_>, found: &mut Found<'_>) {

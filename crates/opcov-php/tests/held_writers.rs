@@ -1,0 +1,244 @@
+#[cfg(test)]
+#[path = "support/fixture.rs"]
+mod fixture;
+
+#[cfg(test)]
+mod held_writers {
+    use std::fs;
+    use std::path::Path;
+
+    use opcov_php::{Index, Project, Request};
+
+    use crate::fixture::fixture_copy;
+
+    const GOOGLE_LOGIN: &str = "method App\\Logins\\GoogleLoginService::handleLogin";
+    const ENTRA: &str = "app/Logins/EntraIDController.php";
+    const BASE: &str = "app/Logins/ProviderController.php";
+    const REACHED: &str = "app/Logins/EntraIDController.php:14 method App\\Logins\\GoogleLoginService::handleLogin Dispatched";
+
+    fn amend(root: &Path, path: &str, from: &str, to: &str) {
+        let file = root.join(path);
+        let source = fs::read_to_string(&file).unwrap();
+        assert!(source.contains(from), "{path} holds {from:?}");
+        fs::write(&file, source.replacen(from, to, 1)).unwrap();
+    }
+
+    fn reaches_google(name: &str, methods: &str, files: &[(&str, &str)], readonly: bool) -> bool {
+        let root = fixture_copy("unknown_receivers", &format!("held-writers-{name}"));
+        amend(
+            &root,
+            ENTRA,
+            "        $this->loginService->handleLogin();\n    }\n",
+            &format!("        $this->loginService->handleLogin();\n    }}\n{methods}"),
+        );
+        if readonly {
+            amend(
+                &root,
+                BASE,
+                "protected LoginService",
+                "protected readonly LoginService",
+            );
+        }
+        for (path, source) in files {
+            fs::write(root.join(path), source).unwrap();
+        }
+        let index = Index::build(&Project::open(&root).unwrap()).unwrap();
+        let request: Request = serde_json::from_str(&format!(
+            r#"{{"targets": ["{}"], "within": ["{ENTRA}"]}}"#,
+            GOOGLE_LOGIN.replace('\\', "\\\\")
+        ))
+        .unwrap();
+        let found: Vec<String> = index
+            .uses(&request)
+            .uses
+            .into_iter()
+            .map(|found| {
+                return format!(
+                    "{}:{} {} {:?}",
+                    found.path, found.line, found.target, found.resolution
+                );
+            })
+            .collect();
+        return found == [REACHED];
+    }
+
+    fn outside(name: &str, body: &str) -> (String, String) {
+        return (
+            format!("app/Logins/{name}.php"),
+            format!(
+                "<?php\n\nnamespace App\\Logins;\n\nfinal class {name}\n{{\n    public function run(EntraIDController $controller): void\n    {{\n{body}    }}\n}}\n"
+            ),
+        );
+    }
+
+    fn reached_from_outside(name: &str, body: &str) -> bool {
+        let (path, source) = outside(name, body);
+        return reaches_google(name, "", &[(&path, &source)], false);
+    }
+
+    #[test]
+    fn nothing_writing_the_property_keeps_it_narrowed() {
+        assert!(!reaches_google("none", "", &[], false));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_over_this_writes_the_property() {
+        assert!(reaches_google(
+            "foreach-this",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        foreach ($this as &$service) {\n            $service = $google;\n        }\n    }\n",
+            &[],
+            false,
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_foreach_over_this_cannot_write_a_readonly_property() {
+        assert!(!reaches_google(
+            "foreach-this-readonly",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        foreach ($this as &$service) {\n            $service = $google;\n        }\n    }\n",
+            &[],
+            true,
+        ));
+    }
+
+    #[test]
+    fn array_walk_over_this_writes_the_property() {
+        assert!(reaches_google(
+            "array-walk-this",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        array_walk($this, function (&$service) use ($google): void {\n            $service = $google;\n        });\n    }\n",
+            &[],
+            false,
+        ));
+    }
+
+    #[test]
+    fn an_array_object_over_this_writes_the_property() {
+        assert!(reaches_google(
+            "array-object-this",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        $properties = new \\ArrayObject($this);\n        $properties['loginService'] = $google;\n    }\n",
+            &[],
+            false,
+        ));
+    }
+
+    #[test]
+    fn an_array_iterator_over_this_writes_the_property() {
+        assert!(reaches_google(
+            "array-iterator-this",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        (new \\ArrayIterator($this))->offsetSet('loginService', $google);\n    }\n",
+            &[],
+            false,
+        ));
+    }
+
+    #[test]
+    fn array_walk_over_a_holder_from_outside_writes_the_property() {
+        assert!(reached_from_outside(
+            "Walker",
+            "        array_walk($controller, function (&$service): void {\n            $service = new GoogleLoginService();\n        });\n",
+        ));
+    }
+
+    #[test]
+    fn exchanging_an_array_object_for_a_holder_writes_the_property() {
+        assert!(reached_from_outside(
+            "Exchanged",
+            "        $properties = new \\ArrayObject([]);\n        $properties->exchangeArray($controller);\n        $properties['loginService'] = new GoogleLoginService();\n",
+        ));
+    }
+
+    #[test]
+    fn array_walk_named_as_a_string_may_write_the_property() {
+        assert!(reached_from_outside(
+            "Named",
+            "        call_user_func_array('array_walk', [$controller, function (&$service): void {\n            $service = new GoogleLoginService();\n        }]);\n",
+        ));
+    }
+
+    #[test]
+    fn an_array_object_subclass_over_this_writes_the_property() {
+        assert!(reaches_google(
+            "array-object-subclass-this",
+            "\n    public function swap(GoogleLoginService $google): void\n    {\n        $properties = new Bag($this);\n        $properties['loginService'] = $google;\n    }\n",
+            &[(
+                "app/Logins/Bag.php",
+                "<?php\n\nnamespace App\\Logins;\n\nfinal class Bag extends \\ArrayObject\n{\n}\n",
+            )],
+            false,
+        ));
+    }
+
+    #[test]
+    fn a_spread_late_static_construction_in_an_unrelated_trait_leaves_the_property_narrowed() {
+        assert!(!reaches_google(
+            "spread-static-trait",
+            "",
+            &[
+                (
+                    "app/Logins/Makes.php",
+                    "<?php\n\nnamespace App\\Logins;\n\ntrait Makes\n{\n    public static function make(...$arguments): static\n    {\n        return new static(...$arguments);\n    }\n}\n",
+                ),
+                (
+                    "app/Logins/Job.php",
+                    "<?php\n\nnamespace App\\Logins;\n\nfinal class Job\n{\n    use Makes;\n}\n",
+                ),
+            ],
+            false,
+        ));
+    }
+
+    #[test]
+    fn array_walk_over_an_unknown_value_may_write_the_property() {
+        let (path, source) = (
+            "app/Logins/Blind.php",
+            "<?php\n\nnamespace App\\Logins;\n\nfinal class Blind\n{\n    public function run($anything): void\n    {\n        array_walk($anything, function (&$service): void {\n            $service = new GoogleLoginService();\n        });\n    }\n}\n",
+        );
+        assert!(reaches_google("blind", "", &[(path, source)], false));
+    }
+
+    #[test]
+    fn array_walk_over_an_array_leaves_the_property_narrowed() {
+        assert!(!reached_from_outside(
+            "Lister",
+            "        $names = ['a', 'b'];\n        array_walk($names, function (&$name): void {\n            $name = strtoupper($name);\n        });\n        foreach ($names as &$name) {\n            $name = trim($name);\n        }\n",
+        ));
+    }
+
+    #[test]
+    fn a_by_reference_return_of_the_property_lets_a_caller_write_it() {
+        let (path, source) = outside(
+            "Rebinder",
+            "        $service = &$controller->service();\n        $service = new GoogleLoginService();\n",
+        );
+        assert!(reaches_google(
+            "by-reference-return",
+            "\n    public function &service(): LoginService\n    {\n        return $this->loginService;\n    }\n",
+            &[(&path, &source)],
+            false,
+        ));
+    }
+
+    #[test]
+    fn a_reflection_write_on_an_existing_holder_writes_the_property() {
+        assert!(reached_from_outside(
+            "Reflected",
+            "        (new \\ReflectionProperty(ProviderController::class, 'loginService'))->setValue($controller, new GoogleLoginService());\n",
+        ));
+    }
+
+    #[test]
+    fn a_bound_closure_writes_the_property() {
+        assert!(reached_from_outside(
+            "Bound",
+            "        \\Closure::bind(function (): void {\n            $this->loginService = new GoogleLoginService();\n        }, $controller, ProviderController::class)();\n",
+        ));
+    }
+
+    #[test]
+    fn a_vendor_hydrator_on_an_existing_holder_writes_the_property() {
+        assert!(reached_from_outside(
+            "Hydrated",
+            "        \\Symfony\\Component\\VarExporter\\Hydrator::hydrate($controller, ['loginService' => new GoogleLoginService()]);\n",
+        ));
+    }
+}

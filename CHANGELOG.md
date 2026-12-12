@@ -171,6 +171,15 @@ as the release notes, and refuses to release a version that has no section here.
   `Foo::{'NAME'}`, instead of as a name built at run time: a file naming a
   constant of an unknown class only that way is no longer analysed for every
   target member (#228).
+- `opcov consumers` no longer narrows a writable property a constructor
+  assigns to the constructor parameter's class when something may write it
+  through the object without naming it: a `foreach` by reference over the
+  object (`foreach ($this as &$value)`), `array_walk()` or
+  `array_walk_recursive()` over it, or an `ArrayObject` or `ArrayIterator`
+  built over it or given it through `exchangeArray()`. Any such walk over a
+  value whose type opcov cannot tell, or one named as a string or taken as a
+  first-class callable, ends the narrowing too. A readonly property keeps it,
+  since none of these can write it (#229).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

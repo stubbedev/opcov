@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use mago_allocator::LocalArena;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::{FileId, HasFileId};
+use mago_names::resolver::NameResolver;
+use mago_syntax::parser::parse_file;
 
 use super::bodies::{CONSTRUCTOR, Callee, Handed, Reached};
 use super::takers::Takers;
+use super::walks::{Storages, walks};
 use super::{Bodies, Constructed, Held, Holder, Read, Slot, keeps, narrow, reads, slot};
 use crate::analysis::with_analysis;
 use crate::eloquent::{BUILDER, MODEL};
@@ -173,6 +177,35 @@ fn kept_inside(
     });
 }
 
+fn related(codebase: &CodebaseMetadata, holder: &Holder, class: &str) -> bool {
+    return match holder {
+        Holder::Unknown => true,
+        Holder::Objects(classes) => classes.iter().any(|held| {
+            return is(codebase, held, class)
+                || is(codebase, class, held)
+                || codebase
+                    .get_class_like(held.as_bytes())
+                    .is_some_and(|metadata| return metadata.kind.is_trait());
+        }),
+    };
+}
+
+fn writable(codebase: &CodebaseMetadata, constructed: &Constructed) -> bool {
+    return codebase
+        .get_declaring_property(
+            constructed.class.as_bytes(),
+            format!("${}", constructed.property).as_bytes(),
+        )
+        .is_none_or(|declared| return !declared.flags.is_readonly());
+}
+
+fn walked_into(codebase: &CodebaseMetadata, constructed: &Constructed, walked: &[Holder]) -> bool {
+    return writable(codebase, constructed)
+        && walked
+            .iter()
+            .any(|holder| return related(codebase, holder, &constructed.class));
+}
+
 fn disturbed(
     codebase: &CodebaseMetadata,
     bodies: &Bodies,
@@ -181,13 +214,7 @@ fn disturbed(
 ) -> bool {
     let receivers = held_by(codebase, &constructed.class, &constructed.property);
     return outside.iter().any(|read| {
-        let related = match &read.holder {
-            Holder::Unknown => true,
-            Holder::Objects(classes) => classes.iter().any(|class| {
-                return is(codebase, class, &constructed.class)
-                    || is(codebase, &constructed.class, class);
-            }),
-        };
+        let related = related(codebase, &read.holder, &constructed.class);
         let iterated_plainly = read.iterated
             && receivers
                 .iter()
@@ -441,6 +468,28 @@ impl Index {
         return found;
     }
 
+    fn walked(&self) -> Vec<Holder> {
+        let context = self.context();
+        let storages = Storages::of(&self.metadata);
+        let mut holders = Vec::new();
+        for source in &self.sources {
+            let found = {
+                let arena = LocalArena::new();
+                let program = parse_file(&arena, &source.file);
+                let names = NameResolver::new(&arena).resolve(program);
+                walks(&storages, &names, program)
+            };
+            if found.is_empty() {
+                continue;
+            }
+            with_analysis(&context, &source.file, |_, _, analysed| match analysed {
+                Ok(artifacts) => holders.extend(found.holders(artifacts, &storages)),
+                Err(_) => holders.push(Holder::Unknown),
+            });
+        }
+        return holders;
+    }
+
     fn anchored(&self, takers: &Takers, bodies: &Bodies) -> Vec<Constructed> {
         return bodies
             .assigned()
@@ -537,11 +586,21 @@ impl Index {
             .map(|(constructed, _)| return constructed.property.clone())
             .collect();
         let outside = self.outside(&properties);
+        let walked = if kept
+            .iter()
+            .any(|(constructed, _)| return writable(&self.metadata, constructed))
+        {
+            self.walked()
+        } else {
+            Vec::new()
+        };
         for (constructed, holders) in kept {
             let reads = outside
                 .get(&constructed.property)
                 .map_or(&[][..], Vec::as_slice);
-            if disturbed(&self.metadata, bodies, &constructed, reads) {
+            if disturbed(&self.metadata, bodies, &constructed, reads)
+                || walked_into(&self.metadata, &constructed, &walked)
+            {
                 continue;
             }
             for delegating in holders.delegating {

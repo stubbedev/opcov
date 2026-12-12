@@ -6,6 +6,7 @@ mod reads;
 mod scope;
 mod supplied;
 mod takers;
+mod walks;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
