@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::analysis::with_analysis;
 use crate::index::Index;
 use crate::iteration::{IterationError, Iterations, TypedLoop};
+use crate::lookups::Lookups;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -252,11 +253,15 @@ fn singleton(union: &TUnion) -> Option<Value> {
     };
 }
 
-fn exhaustive(
-    r#match: &Match<'_>,
+fn exhaustive<'arena>(
+    r#match: &Match<'arena>,
+    lookups: &Lookups<'_, 'arena>,
     artifacts: &AnalysisArtifacts,
     metadata: &CodebaseMetadata,
 ) -> Option<String> {
+    if lookups.may_miss(r#match.expression) {
+        return None;
+    }
     let subject = artifacts.get_expression_type(r#match.expression)?;
     let values = values(subject, metadata)?;
     let mut handled = BTreeSet::new();
@@ -265,6 +270,9 @@ fn exhaustive(
             continue;
         };
         handled.extend(arm.conditions.iter().filter_map(|condition| {
+            if lookups.may_miss(condition) {
+                return None;
+            }
             return artifacts
                 .get_expression_type(*condition)
                 .and_then(singleton);
@@ -275,10 +283,17 @@ fn exhaustive(
         .then(|| return subject.get_id().to_string());
 }
 
-fn never_ending(block: &Block<'_>, artifacts: &AnalysisArtifacts) -> Option<String> {
+fn never_ending<'arena>(
+    block: &Block<'arena>,
+    lookups: &Lookups<'_, 'arena>,
+    artifacts: &AnalysisArtifacts,
+) -> Option<String> {
     let Some(Statement::Expression(last)) = block.statements.last() else {
         return None;
     };
+    if lookups.may_miss(last.expression) {
+        return None;
+    }
     let ended = artifacts.get_expression_type(last.expression)?;
     return ended.is_never().then(|| return ended.get_id().to_string());
 }
@@ -330,7 +345,15 @@ impl Unset<'_, '_> {
     }
 }
 
-fn decided(branch: Branch, operand: &Expression<'_>, unset: &Unset<'_, '_>) -> Option<Decided> {
+fn decided<'arena>(
+    branch: Branch,
+    operand: &Expression<'arena>,
+    unset: &Unset<'_, '_>,
+    lookups: &Lookups<'_, 'arena>,
+) -> Option<Decided> {
+    if lookups.may_miss(operand) {
+        return None;
+    }
     let typed = unset.artifacts.get_expression_type(operand)?;
     return branch
         .test
@@ -552,6 +575,7 @@ impl Index {
                 branch,
             });
         }
+        let lookups = Lookups::of(program, artifacts);
         let unset = Unset {
             statics: &found.statics,
             artifacts,
@@ -561,14 +585,14 @@ impl Index {
             .branches
             .iter()
             .filter_map(|(&branch, operand)| {
-                return decided(branch, operand, &unset);
+                return decided(branch, operand, &unset, &lookups);
             })
             .collect();
         let matches = found
             .matches
             .into_iter()
             .filter_map(|(offset, r#match)| {
-                return exhaustive(r#match, artifacts, &self.metadata)
+                return exhaustive(r#match, &lookups, artifacts, &self.metadata)
                     .map(|r#type| return Impossible { offset, r#type });
             })
             .collect();
@@ -576,7 +600,7 @@ impl Index {
             .ends
             .into_iter()
             .filter_map(|(offset, block)| {
-                return never_ending(block, artifacts)
+                return never_ending(block, &lookups, artifacts)
                     .map(|r#type| return Impossible { offset, r#type });
             })
             .collect();

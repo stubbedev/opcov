@@ -413,6 +413,74 @@ mod outcomes {
     }
 
     #[test]
+    fn a_lookup_of_a_key_that_may_be_missing_decides_no_outcome() {
+        assert_eq!(
+            facts(decided(
+                BRANCHES,
+                &[
+                    ("lookedUp", "if ($map[$key])", "$map[$key]", Test::If),
+                    (
+                        "coalescedLookup",
+                        "return $map[$key] ?? CleanType::ADMIN",
+                        "$map[$key] ?? CleanType::ADMIN",
+                        Test::Coalesce
+                    ),
+                    (
+                        "copiedLookup",
+                        "return $found ?? CleanType::ADMIN",
+                        "$found ?? CleanType::ADMIN",
+                        Test::Coalesce
+                    ),
+                    (
+                        "optionalCoalesce",
+                        "return $shape['key'] ?? CleanType::ADMIN",
+                        "$shape['key'] ?? CleanType::ADMIN",
+                        Test::Coalesce
+                    ),
+                ]
+            )),
+            named(&[
+                ("lookedUp: $map[$key]", None),
+                ("coalescedLookup: $map[$key] ?? CleanType::ADMIN", None),
+                ("copiedLookup: $found ?? CleanType::ADMIN", None),
+                ("optionalCoalesce: $shape['key'] ?? CleanType::ADMIN", None),
+            ]),
+            "a missing key reads null, also through a variable assigned from the lookup, whatever value type the map declares"
+        );
+        assert_eq!(
+            exhaustive(BRANCHES, &["matchedLookup"]),
+            expected(&[("matchedLookup", None)]),
+            "a missing key matches no arm"
+        );
+    }
+
+    #[test]
+    fn a_lookup_of_a_required_shape_key_is_decided_by_its_type() {
+        assert_eq!(
+            facts(decided(
+                BRANCHES,
+                &[
+                    ("shapedIf", "if ($shape['key'])", "$shape['key']", Test::If),
+                    (
+                        "shapedCoalesce",
+                        "return $shape['key'] ?? CleanType::ADMIN",
+                        "$shape['key'] ?? CleanType::ADMIN",
+                        Test::Coalesce
+                    ),
+                ]
+            )),
+            named(&[
+                ("shapedIf: $shape['key']", Some(Always::Truthy)),
+                (
+                    "shapedCoalesce: $shape['key'] ?? CleanType::ADMIN",
+                    Some(Always::NonNull)
+                ),
+            ]),
+            "a required shape key is always present"
+        );
+    }
+
+    #[test]
     fn a_coalesce_on_a_typed_property_that_may_be_uninitialized_may_fall_back() {
         assert_eq!(
             facts(decided(

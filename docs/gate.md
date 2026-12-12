@@ -145,6 +145,15 @@ offset that may be missing, a `static` local, a static property, or a typed
 property without a default value or a promoted constructor parameter, since
 reading an uninitialized property under `??` takes the fallback.
 
+A lookup `$map[$key]` reads `null` when the key is missing, but the analyzer
+types it as the map's value type. So no outcome, loop included, is proven from
+an operand that reads an offset unless the key is a required key of a shape or
+a list element the type lists as present, and the same holds for a variable
+assigned from such a read in the same function (also by destructuring
+`[$a, $b] = ...` or `foreach (... as [$a, $b])`, or through a property or
+element written from it). A method that returns such a read is not typed by
+its returns.
+
 The narrowed type is the analyzer's: a `@param`, `@var` or `@return` tag
 narrows it like a native type. A method the class declares natively is typed
 by its declaration, even when an `@method` tag of the class names the same
@@ -225,7 +234,7 @@ with the reason in `because`) instead of counting it, when
   reference. A `foreach` over a variable the function takes a reference to
   (`&$items`, also in a closure's `use`) still counts, and so does a lookup
   `$map[$key]` unless `$key` is a required key of a shape, since a missing key
-  reads `null`;
+  reads `null` (see the lookup rule above);
 - or a `for` loop's first check always holds (`"by": "bounds"`): its single
   condition compares the counter, whose last initialiser assigns it a constant
   integer, with a bound whose integer type makes the check hold for every

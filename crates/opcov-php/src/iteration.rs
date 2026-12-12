@@ -6,8 +6,6 @@ use mago_analyzer::settings::Settings;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
-use mago_codex::ttype::atomic::array::TArray;
-use mago_codex::ttype::atomic::array::key::ArrayKey;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::scalar::TScalar;
 use mago_codex::ttype::union::TUnion;
@@ -21,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::analysis::with_analysis;
 use crate::index::Index;
+use crate::lookups::Lookups;
 use crate::stubs::promises_items;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,33 +159,6 @@ fn non_empty(metadata: &CodebaseMetadata, union: &TUnion) -> bool {
         });
 }
 
-fn required_key(artifacts: &AnalysisArtifacts, array: Span, index: Span) -> bool {
-    let (Some(array), Some(index)) = (
-        artifacts.get_expression_type(&array),
-        artifacts.get_expression_type(&index),
-    ) else {
-        return false;
-    };
-    let key = if let Some(key) = index.get_single_literal_int_value() {
-        ArrayKey::Integer(key)
-    } else if let Some(key) = index.get_single_literal_string_value() {
-        ArrayKey::String(key.into())
-    } else {
-        return false;
-    };
-    return !array.types.is_empty()
-        && array.types.iter().all(|atomic| {
-            let TAtomic::Array(TArray::Keyed(keyed)) = atomic else {
-                return false;
-            };
-            return keyed
-                .known_items
-                .as_deref()
-                .and_then(|items| return items.get(&key))
-                .is_some_and(|(optional, _)| return !optional);
-        });
-}
-
 fn bounds(union: &TUnion) -> Option<(Option<i64>, Option<i64>)> {
     let mut found: Option<(Option<i64>, Option<i64>)> = None;
     for atomic in union.types.iter() {
@@ -270,7 +242,7 @@ enum Found {
     Foreach {
         span: Span,
         aliased: bool,
-        looked_up: Option<(Span, Span)>,
+        missing: bool,
     },
     For(Option<FirstCheck>),
 }
@@ -279,7 +251,7 @@ struct Pending {
     offset: u32,
     span: Span,
     variable: Option<Vec<u8>>,
-    looked_up: Option<(Span, Span)>,
+    missing: bool,
 }
 
 #[derive(Default)]
@@ -288,13 +260,13 @@ struct Scope {
     loops: Vec<Pending>,
 }
 
-#[derive(Default)]
-struct Loops {
+struct Loops<'l, 'arena> {
     scopes: Vec<Scope>,
     found: BTreeMap<u32, Found>,
+    lookups: &'l Lookups<'l, 'arena>,
 }
 
-impl Loops {
+impl Loops<'_, '_> {
     fn enter(&mut self) {
         self.scopes.push(Scope::default());
     }
@@ -313,7 +285,7 @@ impl Loops {
                 Found::Foreach {
                     span: pending.span,
                     aliased,
-                    looked_up: pending.looked_up,
+                    missing: pending.missing,
                 },
             );
         }
@@ -358,7 +330,11 @@ fn initial(initializations: &[&Expression<'_>], name: &[u8], settings: &Settings
     return None;
 }
 
-fn first_check(r#for: &For<'_>, settings: &Settings) -> Option<FirstCheck> {
+fn first_check<'arena>(
+    r#for: &For<'arena>,
+    settings: &Settings,
+    lookups: &Lookups<'_, 'arena>,
+) -> Option<FirstCheck> {
     let [condition] = r#for.conditions.as_slice() else {
         return None;
     };
@@ -371,6 +347,9 @@ fn first_check(r#for: &For<'_>, settings: &Settings) -> Option<FirstCheck> {
         (None, Some(name)) => (name, Side::Right, binary.lhs),
         (Some(_), Some(_)) | (None, None) => return None,
     };
+    if lookups.may_miss(bound) {
+        return None;
+    }
     return Some(FirstCheck {
         start: initial(r#for.initializations.as_slice(), name, settings)?,
         comparison,
@@ -384,36 +363,37 @@ struct Wanted<'w> {
     settings: &'w Settings,
 }
 
-impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
-    fn walk_in_for(&self, r#for: &'ast For<'arena>, loops: &mut Loops) {
+impl<'ast, 'arena> Walker<'ast, 'arena, Loops<'_, 'arena>> for Wanted<'_> {
+    fn walk_in_for(&self, r#for: &'ast For<'arena>, loops: &mut Loops<'_, 'arena>) {
         let offset = r#for.span().start.offset;
         if self.offsets.contains(&offset) {
-            loops
-                .found
-                .insert(offset, Found::For(first_check(r#for, self.settings)));
+            loops.found.insert(
+                offset,
+                Found::For(first_check(r#for, self.settings, loops.lookups)),
+            );
         }
     }
 
-    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, loops: &mut Loops) {
+    fn walk_in_foreach(&self, foreach: &'ast Foreach<'arena>, loops: &mut Loops<'_, 'arena>) {
         let offset = foreach.span().start.offset;
         if !self.offsets.contains(&offset) {
             return;
         }
         if let Some(scope) = loops.scopes.last_mut() {
-            let looked_up = match foreach.expression.unparenthesized() {
-                Expression::ArrayAccess(access) => Some((access.array.span(), access.index.span())),
-                _ => None,
-            };
             scope.loops.push(Pending {
                 offset,
                 span: foreach.expression.span(),
                 variable: variable(foreach.expression).map(<[u8]>::to_vec),
-                looked_up,
+                missing: loops.lookups.may_miss(foreach.expression),
             });
         }
     }
 
-    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, loops: &mut Loops) {
+    fn walk_in_unary_prefix(
+        &self,
+        unary: &'ast UnaryPrefix<'arena>,
+        loops: &mut Loops<'_, 'arena>,
+    ) {
         if unary.operator.is_reference()
             && let Some(name) = variable(unary.operand)
         {
@@ -421,7 +401,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
         }
     }
 
-    fn walk_in_assignment(&self, assignment: &'ast Assignment<'arena>, loops: &mut Loops) {
+    fn walk_in_assignment(
+        &self,
+        assignment: &'ast Assignment<'arena>,
+        loops: &mut Loops<'_, 'arena>,
+    ) {
         if is_reference(assignment.rhs)
             && let Some(name) = variable(assignment.lhs)
         {
@@ -429,39 +413,47 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
         }
     }
 
-    fn walk_in_function(&self, _: &'ast Function<'arena>, loops: &mut Loops) {
+    fn walk_in_function(&self, _: &'ast Function<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.enter();
     }
 
-    fn walk_out_function(&self, _: &'ast Function<'arena>, loops: &mut Loops) {
+    fn walk_out_function(&self, _: &'ast Function<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.leave();
     }
 
-    fn walk_in_method(&self, _: &'ast Method<'arena>, loops: &mut Loops) {
+    fn walk_in_method(&self, _: &'ast Method<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.enter();
     }
 
-    fn walk_out_method(&self, _: &'ast Method<'arena>, loops: &mut Loops) {
+    fn walk_out_method(&self, _: &'ast Method<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.leave();
     }
 
-    fn walk_in_property_hook(&self, _: &'ast PropertyHook<'arena>, loops: &mut Loops) {
+    fn walk_in_property_hook(&self, _: &'ast PropertyHook<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.enter();
     }
 
-    fn walk_out_property_hook(&self, _: &'ast PropertyHook<'arena>, loops: &mut Loops) {
+    fn walk_out_property_hook(&self, _: &'ast PropertyHook<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.leave();
     }
 
-    fn walk_in_arrow_function(&self, _: &'ast ArrowFunction<'arena>, loops: &mut Loops) {
+    fn walk_in_arrow_function(
+        &self,
+        _: &'ast ArrowFunction<'arena>,
+        loops: &mut Loops<'_, 'arena>,
+    ) {
         loops.enter();
     }
 
-    fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, loops: &mut Loops) {
+    fn walk_out_arrow_function(
+        &self,
+        _: &'ast ArrowFunction<'arena>,
+        loops: &mut Loops<'_, 'arena>,
+    ) {
         loops.leave();
     }
 
-    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, loops: &mut Loops) {
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, loops: &mut Loops<'_, 'arena>) {
         let captured: Vec<&[u8]> = closure
             .use_clause
             .iter()
@@ -478,7 +470,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Loops> for Wanted<'_> {
         }
     }
 
-    fn walk_out_closure(&self, _: &'ast Closure<'arena>, loops: &mut Loops) {
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, loops: &mut Loops<'_, 'arena>) {
         loops.leave();
     }
 }
@@ -492,16 +484,13 @@ fn iteration(
         Found::Foreach {
             span,
             aliased,
-            looked_up,
+            missing,
         } => {
             let typed = artifacts.get_expression_type(span);
             let r#type = typed.map(|union| return union.get_id().to_string());
-            let present = looked_up.is_none_or(|(array, index)| {
-                return required_key(artifacts, array, index);
-            });
             match (typed, r#type) {
                 (Some(union), Some(r#type))
-                    if !aliased && present && non_empty(metadata, union) =>
+                    if !aliased && !missing && non_empty(metadata, union) =>
                 {
                     Iteration::NonEmpty { r#type }
                 }
@@ -536,7 +525,12 @@ impl Index {
                     error: error.to_string(),
                 };
             })?;
-            let mut loops = Loops::default();
+            let lookups = Lookups::of(program, artifacts);
+            let mut loops = Loops {
+                scopes: Vec::new(),
+                found: BTreeMap::new(),
+                lookups: &lookups,
+            };
             loops.enter();
             Wanted {
                 offsets,

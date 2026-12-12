@@ -28,6 +28,7 @@ mod iteration;
 mod kept;
 mod laravel;
 mod live;
+mod lookups;
 mod matching;
 mod members;
 mod narrowing;

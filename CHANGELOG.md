@@ -57,6 +57,11 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- The gate no longer proves an outcome from a lookup `$map[$key]` whose key
+  may be missing, which reads `null` although the analyzer types it as the
+  map's value type: an `if`, ternary, `??`, `?->`, `match` or loop over such a
+  read, over a variable assigned or destructured from one, or over a method
+  returning one, now counts unless the key is a required shape key (#192).
 - A null check on `first()` or `last()` of the collection a `chunk` or
   `chunkById` callback is passed is no longer held to its true side, also when
   the parameter is declared as Eloquent's collection (#170).

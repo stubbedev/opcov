@@ -55,6 +55,26 @@ final class MetadataValues
         return $count;
     }
 
+    /** @param array<int, non-empty-list<int>> $map */
+    public function copiedMissing(array $map, int $key): int
+    {
+        $count = 0;
+        $copied = $map[$key];
+        foreach ($copied as $copiedValue) {
+            $count++;
+        }
+        foreach ($this->lookup($map, $key) as $returnedValue) {
+            $count++;
+        }
+        return $count;
+    }
+
+    /** @param array<int, non-empty-list<int>> $map */
+    private function lookup(array $map, int $key)
+    {
+        return $map[$key];
+    }
+
     private function convert(int $element, string $mapping): ?string
     {
         return $element > 0 ? $mapping : null;

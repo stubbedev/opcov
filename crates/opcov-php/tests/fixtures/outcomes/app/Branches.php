@@ -77,4 +77,74 @@ final class Branches
     {
         return $type?->value . $maybe?->value;
     }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function lookedUp(array $map, string $key): string
+    {
+        if ($map[$key]) {
+            return 'found';
+        }
+
+        return 'missing';
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function coalescedLookup(array $map, string $key): CleanType
+    {
+        return $map[$key] ?? CleanType::ADMIN;
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function copiedLookup(array $map, string $key): CleanType
+    {
+        $found = $map[$key];
+
+        return $found ?? CleanType::ADMIN;
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function matchedLookup(array $map, string $key): int
+    {
+        return match ($map[$key]) {
+            CleanType::ADMIN => 1,
+            CleanType::NORMAL => 2,
+            CleanType::SHARED => 3,
+        };
+    }
+
+    /**
+     * @param array{key: CleanType} $shape
+     */
+    public function shapedIf(array $shape): string
+    {
+        if ($shape['key']) {
+            return 'found';
+        }
+
+        return 'missing';
+    }
+
+    /**
+     * @param array{key: CleanType} $shape
+     */
+    public function shapedCoalesce(array $shape): CleanType
+    {
+        return $shape['key'] ?? CleanType::ADMIN;
+    }
+
+    /**
+     * @param array{key?: CleanType} $shape
+     */
+    public function optionalCoalesce(array $shape): CleanType
+    {
+        return $shape['key'] ?? CleanType::ADMIN;
+    }
 }

@@ -390,9 +390,12 @@ mod stubs {
                 ("mappingIndex => [$mapping, $element]", false),
                 ("writtenIndex => $writtenValues", false),
                 ("missingValue", false),
+                ("copiedValue", false),
+                ("returnedValue", false),
             ],
             "a group created by writing an entry into it is non-empty; a parameter typed list may be empty, and a \
-             lookup by a key the map may lack yields null whatever the type of the map's values",
+             lookup by a key the map may lack yields null whatever the type of the map's values, also through a \
+             variable or a return",
         );
     }
 }
