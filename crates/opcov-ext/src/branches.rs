@@ -901,8 +901,8 @@ impl Engine {
         }
     }
 
-    pub(crate) fn exception_thrown(&mut self) {
-        self.drop_pending();
+    pub(crate) fn exception_thrown(&mut self, frame: usize) {
+        self.discard_frame(frame);
     }
 
     pub(crate) fn forget_unit(&mut self, id: UnitId) {
@@ -1115,11 +1115,11 @@ impl Engine {
         return true;
     }
 
-    fn discard_frame(&mut self, frame: Frame) {
+    fn discard_frame(&mut self, frame: usize) {
         while let Some(position) = self
             .pending
             .iter()
-            .position(|entry| return entry.frame == frame.key())
+            .position(|entry| return entry.frame == frame)
         {
             let pending = self.pending.swap_remove(position);
             self.counters.discarded(1);
@@ -1206,7 +1206,7 @@ impl Engine {
         };
         let watched = armed.contains(Role::Watch) && self.resolve_watch(recording, id, frame, op);
         if !watched {
-            self.discard_frame(frame);
+            self.discard_frame(frame.key());
         }
         if armed.contains(Role::Line)
             && let Some(unit) = self.units.get_mut(id)
@@ -1297,6 +1297,8 @@ impl Engine {
 
 pub(crate) fn on_exception() {
     if crate::engine::idle() {
-        crate::engine::with_engine(Engine::exception_thrown);
+        // SAFETY: the executor globals of the request thread, read while the engine throws.
+        let thrower = unsafe { (*crate::zend::executor_globals()).current_execute_data };
+        crate::engine::with_engine(|engine| return engine.exception_thrown(thrower.addr()));
     }
 }
