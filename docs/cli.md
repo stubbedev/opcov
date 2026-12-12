@@ -1271,9 +1271,12 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   file's top-level code, which may run in the class's scope, and any of a
   `Traversable`, whose iterator the class writes), `array_walk()` or `array_walk_recursive()`
   over it, or an `ArrayObject` or `ArrayIterator` (or a subclass) built over
-  it or handed it through `exchangeArray()`, anywhere opcov reads, when the
-  analyzer types that value as the class, a class in its hierarchy, a trait
-  or not at all; a by-reference walk named as a string or taken as a
+  it, handed it through `exchangeArray()` or given it by its constructor run
+  again (`$storage->__construct($object)`, `ReflectionMethod::invoke()`,
+  `invokeArgs()` or `getClosure()` on a value that may be a
+  `ReflectionMethod`, or any of those methods or `__construct` named in a
+  callable or a string), anywhere opcov reads, when the analyzer types that
+  value as the class, a class in its hierarchy, a trait or not at all; a by-reference walk named as a string or taken as a
   first-class callable ends it for every writable property. `new static`,
   `new self` and `new parent` count when the class they name (in a trait,
   any class using it) may be such a storage, and `new $class(…)`,

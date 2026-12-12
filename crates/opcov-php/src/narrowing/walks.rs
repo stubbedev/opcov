@@ -29,9 +29,14 @@ const EXCHANGE_ARRAY: &[u8] = b"exchangeArray";
 const OFFSET_SET: &[u8] = b"offsetSet";
 const NEW_INSTANCE: &[u8] = b"newInstance";
 const NEW_INSTANCE_ARGS: &[u8] = b"newInstanceArgs";
+const INVOKE: &[u8] = b"invoke";
+const INVOKE_ARGS: &[u8] = b"invokeArgs";
+const GET_CLOSURE: &[u8] = b"getClosure";
 const REFLECTION_CLASS: &str = "ReflectionClass";
+const REFLECTION_METHOD: &str = "ReflectionMethod";
 const WALKED: &str = "array";
 const INSTANCE_ARGUMENTS: &str = "args";
+const INVOKED_OBJECT: &str = "object";
 const OFFSET_KEY: &str = "key";
 
 pub(crate) struct Storages<'c> {
@@ -148,7 +153,7 @@ impl Passed {
         return passed;
     }
 
-    fn bound(arguments: &ArgumentList<'_>, name: &str) -> Self {
+    fn selected(arguments: &ArgumentList<'_>, selects: impl Fn(&Slot) -> bool) -> Self {
         let mut passed = Self::default();
         for (position, argument) in arguments.arguments.iter().enumerate() {
             let value = argument_value(argument).span();
@@ -157,7 +162,7 @@ impl Passed {
                     passed.spreads.push(value);
                 }
                 Argument::Positional(_) | Argument::Named(_) => {
-                    if Slot::of(position, argument).binds(0, name, false) {
+                    if selects(&Slot::of(position, argument)) {
                         passed.subjects.push(value);
                     }
                 }
@@ -166,8 +171,12 @@ impl Passed {
         return passed;
     }
 
-    fn arrayed(arguments: &ArgumentList<'_>) -> Self {
-        let bound = Self::bound(arguments, INSTANCE_ARGUMENTS);
+    fn bound(arguments: &ArgumentList<'_>, position: usize, name: &str) -> Self {
+        return Self::selected(arguments, |slot| return slot.binds(position, name, false));
+    }
+
+    fn arrayed(arguments: &ArgumentList<'_>, position: usize) -> Self {
+        let bound = Self::bound(arguments, position, INSTANCE_ARGUMENTS);
         return Self {
             subjects: Vec::new(),
             spreads: bound.subjects,
@@ -247,11 +256,28 @@ fn elements(artifacts: &AnalysisArtifacts, codebase: &CodebaseMetadata, span: Sp
     return Holder::Objects(classes);
 }
 
-fn reflection(codebase: &CodebaseMetadata, class: &str) -> bool {
-    return class.eq_ignore_ascii_case(REFLECTION_CLASS)
+fn reflection(codebase: &CodebaseMetadata, class: &str, reflector: &str) -> bool {
+    return class.eq_ignore_ascii_case(reflector)
         || codebase.get_class_like(class.as_bytes()).is_none()
-        || codebase.is_instance_of(class.as_bytes(), REFLECTION_CLASS.as_bytes())
-        || codebase.is_instance_of(REFLECTION_CLASS.as_bytes(), class.as_bytes());
+        || codebase.is_instance_of(class.as_bytes(), reflector.as_bytes())
+        || codebase.is_instance_of(reflector.as_bytes(), class.as_bytes());
+}
+
+fn method_reflection(
+    artifacts: &AnalysisArtifacts,
+    codebase: &CodebaseMetadata,
+    receiver: Span,
+) -> bool {
+    return artifacts
+        .get_expression_type(&receiver)
+        .is_none_or(|union| {
+            return match classes_of(union, None, Reading::Objects) {
+                Classes::Open(_) => true,
+                Classes::Known(classes) => classes
+                    .iter()
+                    .any(|class| return reflection(codebase, class, REFLECTION_METHOD)),
+            };
+        });
 }
 
 fn reflected(
@@ -275,9 +301,9 @@ fn reflected(
                     .flat_map(|types| return types.iter())
                     .any(|extra| {
                         return !matches!(extra, TAtomic::Object(TObject::Named(other))
-                            if !reflection(codebase, &other.name.to_string()));
+                            if !reflection(codebase, &other.name.to_string(), REFLECTION_CLASS));
                     });
-                if !reflection(codebase, &name) && !intersected {
+                if !reflection(codebase, &name, REFLECTION_CLASS) && !intersected {
                     continue;
                 }
                 reflecting = true;
@@ -348,6 +374,11 @@ struct Built {
     passed: Passed,
 }
 
+struct Invoked {
+    receiver: Option<Span>,
+    passed: Passed,
+}
+
 #[derive(Clone)]
 pub(crate) enum Reach {
     Blind,
@@ -397,7 +428,7 @@ impl Key {
     }
 
     fn of_offset(arguments: &ArgumentList<'_>) -> Self {
-        return Passed::bound(arguments, OFFSET_KEY)
+        return Passed::bound(arguments, 0, OFFSET_KEY)
             .subjects
             .first()
             .map_or(Self::Unknown, |key| return Self::Typed(*key));
@@ -467,13 +498,17 @@ pub(crate) struct Walks {
     passed: Passed,
     iterated: Vec<(Span, Reach)>,
     built: Vec<Built>,
+    invoked: Vec<Invoked>,
     receivers: Vec<Receiver>,
     written_through: bool,
 }
 
 impl Walks {
     pub(crate) const fn is_empty(&self) -> bool {
-        return self.passed.is_empty() && self.iterated.is_empty() && self.built.is_empty();
+        return self.passed.is_empty()
+            && self.iterated.is_empty()
+            && self.built.is_empty()
+            && self.invoked.is_empty();
     }
 
     pub(crate) const fn may_write_through(&self) -> bool {
@@ -487,6 +522,13 @@ impl Walks {
     fn build(&mut self, constructor: Constructor, passed: Passed) {
         self.built.push(Built {
             constructor,
+            passed,
+        });
+    }
+
+    fn invoke(&mut self, receiver: Option<&Expression<'_>>, passed: Passed) {
+        self.invoked.push(Invoked {
+            receiver: receiver.map(|receiver| return receiver.unparenthesized().span()),
             passed,
         });
     }
@@ -558,6 +600,16 @@ impl Walks {
                 .collect(),
             untyped: Vec::new(),
         };
+        for invoked in &self.invoked {
+            if invoked
+                .receiver
+                .is_none_or(|receiver| return method_reflection(artifacts, codebase, receiver))
+            {
+                walked
+                    .holders
+                    .extend(invoked.passed.holders(artifacts, codebase).map(Walk::blind));
+            }
+        }
         for built in &self.built {
             let Some(classes) = built.constructor.classes(artifacts, codebase) else {
                 continue;
@@ -632,6 +684,26 @@ fn offset_writing(selector: &ClassLikeMemberSelector<'_>) -> bool {
     return member_name(selector).is_none_or(|name| return named(name, &[OFFSET_SET]));
 }
 
+fn invoking(
+    selector: &ClassLikeMemberSelector<'_>,
+    arguments: &ArgumentList<'_>,
+) -> Option<Passed> {
+    let Some(name) = member_name(selector) else {
+        let mut passed = Passed::of(arguments);
+        passed.extend(Passed::arrayed(arguments, 1));
+        return Some(passed);
+    };
+    if named(name, &[INVOKE]) {
+        return Some(Passed::selected(arguments, |slot| {
+            return !slot.binds(0, INVOKED_OBJECT, false);
+        }));
+    }
+    if named(name, &[INVOKE_ARGS]) {
+        return Some(Passed::arrayed(arguments, 1));
+    }
+    return named(name, &[GET_CLOSURE]).then(Passed::opaque);
+}
+
 fn instancing(selector: &ClassLikeMemberSelector<'_>) -> Option<&'static [u8]> {
     let name = member_name(selector)?;
     return [NEW_INSTANCE, NEW_INSTANCE_ARGS]
@@ -702,9 +774,12 @@ impl WalkFinder<'_, '_, '_, '_> {
             };
             walking.walks.receive(object, key);
         }
+        if let Some(passed) = invoking(method, arguments) {
+            walking.walks.invoke(Some(object), passed);
+        }
         let passed = match instancing(method) {
             Some(NEW_INSTANCE) => Passed::of(arguments),
-            Some(_) => Passed::arrayed(arguments),
+            Some(_) => Passed::arrayed(arguments, 0),
             None => return,
         };
         walking.walks.build(
@@ -916,7 +991,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
 
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, walking: &mut Walking) {
         if function_name(call.function).is_some_and(|name| return named(name, &ARRAY_WALKERS)) {
-            let walked = Passed::bound(&call.argument_list, WALKED);
+            let walked = Passed::bound(&call.argument_list, 0, WALKED);
             walking
                 .walks
                 .receivers
@@ -975,6 +1050,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
                 if offset_writing(&partial.method) {
                     walking.walks.receive(partial.object, Key::Unknown);
                 }
+                if member_name(&partial.method)
+                    .is_none_or(|name| return named(name, &[INVOKE, INVOKE_ARGS, GET_CLOSURE]))
+                {
+                    walking.walks.invoke(Some(partial.object), Passed::opaque());
+                }
                 if instancing(&partial.method).is_some() {
                     walking.walks.build(
                         Constructor::Reflected(partial.object.unparenthesized().span()),
@@ -998,11 +1078,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Walking> for WalkFinder<'_, '_, '_, 'are
             .rsplit(|byte| return *byte == b':' || *byte == b'\\')
             .next()
             .unwrap_or(value);
-        walking.walks.passed.opaque |=
-            named(member, &ARRAY_WALKERS) || named(member, &[EXCHANGE_ARRAY]);
+        walking.walks.passed.opaque |= named(member, &ARRAY_WALKERS)
+            || named(member, &[EXCHANGE_ARRAY, CONSTRUCTOR.as_bytes()]);
         walking.walks.written_through |= named(member, &[OFFSET_SET]);
         if named(member, &[NEW_INSTANCE, NEW_INSTANCE_ARGS]) {
             walking.walks.build(Constructor::Unknown, Passed::opaque());
+        }
+        if named(member, &[INVOKE, INVOKE_ARGS, GET_CLOSURE]) {
+            walking.walks.invoke(None, Passed::opaque());
         }
     }
 }

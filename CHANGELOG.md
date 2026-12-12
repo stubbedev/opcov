@@ -205,6 +205,13 @@ as the release notes, and refuses to release a version that has no section here.
   iterates only public properties. A closure, a trait or a file's top-level
   code may run in the class's scope, and `array_walk()` and `ArrayObject`
   ignore visibility, so those still end it (#231).
+- `opcov consumers` ends a writable property's narrowing when the
+  constructor of an existing `ArrayObject` or `ArrayIterator` may run again
+  over its holder: `ReflectionMethod::invoke()` or `invokeArgs()`, or a
+  `getClosure()`, on a value that may be a `ReflectionMethod`, a callable
+  naming `__construct` such as `call_user_func([$storage, '__construct'],
+  $object)`, or `'__construct'`, `'invoke'`, `'invokeArgs'` or
+  `'getClosure'` as a string now count like `exchangeArray()` (#232).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

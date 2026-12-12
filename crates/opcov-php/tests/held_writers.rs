@@ -346,6 +346,70 @@ mod held_writers {
         ));
     }
 
+    const BARE_STORAGE: &str = "        $storage = new \\ArrayObject();\n";
+    fn reconstructed(name: &str, constructing: &str) -> bool {
+        return reached_through_dynamic(name, &format!("{BARE_STORAGE}{constructing}"));
+    }
+
+    #[test]
+    fn a_storage_constructor_invoked_through_reflection_over_a_holder_writes_the_property() {
+        assert!(reconstructed(
+            "ReflectedConstructor",
+            "        (new \\ReflectionMethod(\\ArrayObject::class, '__construct'))->invoke($storage, $controller);\n",
+        ));
+    }
+
+    #[test]
+    fn a_reflected_constructor_invoked_with_an_argument_array_over_a_holder_writes_the_property() {
+        assert!(reconstructed(
+            "ReflectedConstructorArguments",
+            "        (new \\ReflectionClass(\\ArrayObject::class))->getConstructor()?->invokeArgs($storage, [$controller]);\n",
+        ));
+    }
+
+    #[test]
+    fn a_reflected_constructor_taken_as_a_closure_over_a_holder_writes_the_property() {
+        assert!(reconstructed(
+            "ReflectedConstructorClosure",
+            "        $construct = (new \\ReflectionClass(\\ArrayObject::class))->getConstructor()?->getClosure($storage);\n        $construct->__invoke($controller);\n",
+        ));
+    }
+
+    #[test]
+    fn a_storage_constructor_called_as_a_callable_over_a_holder_writes_the_property() {
+        assert!(reconstructed(
+            "CalledConstructor",
+            "        call_user_func([$storage, '__construct'], $controller);\n",
+        ));
+    }
+
+    #[test]
+    fn a_storage_constructor_called_through_an_array_callable_over_a_holder_writes_the_property() {
+        assert!(reconstructed(
+            "ArrayCalledConstructor",
+            "        [$storage, '__construct']($controller);\n",
+        ));
+    }
+
+    #[test]
+    fn an_invoke_on_an_object_that_is_no_reflection_leaves_the_property_narrowed() {
+        assert!(!reaches_google(
+            "plain-invoke",
+            "",
+            &[
+                (
+                    "app/Logins/Invoker.php",
+                    "<?php\n\nnamespace App\\Logins;\n\nfinal class Invoker\n{\n    public function invoke(object $target, mixed ...$arguments): void\n    {\n    }\n\n    public function invokeArgs(object $target, array $arguments): void\n    {\n    }\n}\n",
+                ),
+                (
+                    "app/Logins/Runner.php",
+                    "<?php\n\nnamespace App\\Logins;\n\nfinal class Runner\n{\n    public function run(EntraIDController $controller, Invoker $invoker): void\n    {\n        $storage = new \\ArrayObject();\n        $invoker->invoke($storage, $controller);\n        $invoker->invokeArgs($storage, [$controller]);\n    }\n}\n",
+                ),
+            ],
+            Declared::Protected,
+        ));
+    }
+
     #[test]
     fn a_reference_into_a_spread_construction_of_an_unknown_class_writes_the_property() {
         assert!(reached_through_dynamic(
