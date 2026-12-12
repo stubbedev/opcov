@@ -38,7 +38,7 @@ function reset(): void
 }
 
 /**
- * @param 'bootstrap'|'providers'|'class_setup' $bucket
+ * @param 'bootstrap'|'providers'|'class_setup'|'between_tests' $bucket
  */
 function attribute_outside(string $bucket, ?string $class = null): void
 {

@@ -1,5 +1,5 @@
 --TEST--
-write_report() writes every attributed test and every measured file: a line hit by two tests lists both, unhit lines have empty lists, paths are relative to the root; outcomes list the tests that took them, and the RETURN of a declarations-only file is not executable
+write_report() writes every attributed test and every measured file: a line hit by two tests lists both, lines that ran before the first start() list the between_tests bucket, paths are relative to the root; outcomes list the tests that took them, and the RETURN of a declarations-only file is not executable
 --INI--
 opcov.enabled=1
 opcov.collect_paths={PWD}/fixtures/app:{PWD}/fixtures/outside
@@ -55,7 +55,10 @@ bool(true)
     },
     "tests": [
         "Tests\\CalcTest::test_add",
-        "Tests\\CalcTest::test_sign"
+        "Tests\\CalcTest::test_sign",
+        {
+            "bucket": "between_tests"
+        }
     ],
     "files": {
         "calc.php": {
@@ -74,8 +77,12 @@ bool(true)
                 "12": [
                     0
                 ],
-                "15": [],
-                "16": []
+                "15": [
+                    2
+                ],
+                "16": [
+                    2
+                ]
             },
             "functions": {
                 "{main}@calc.php": {

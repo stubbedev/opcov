@@ -16,5 +16,5 @@ abort('exit');
 --EXPECTF--
 exiting
 collecting at shutdown: true
-tests: ["Interrupted::test"]
+tests: ["Interrupted::test",{"bucket":"between_tests"}]
 lines: 4,5,6

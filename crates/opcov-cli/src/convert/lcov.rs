@@ -40,7 +40,7 @@ fn record(out: &mut impl Write, file: &FileView<'_>) -> io::Result<()> {
     writeln!(out, "BRF:{}", totals.branches.total)?;
     writeln!(out, "BRH:{}", totals.branches.covered)?;
     for line in file.lines.iter().filter(|line| return line.executable()) {
-        writeln!(out, "DA:{},{}", line.line, line.tests())?;
+        writeln!(out, "DA:{},{}", line.line, line.tests)?;
     }
     writeln!(out, "LF:{}", totals.lines.total)?;
     writeln!(out, "LH:{}", totals.lines.covered)?;

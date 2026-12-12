@@ -13,7 +13,7 @@ const COMPLEXITY: &str = "0";
 
 fn line_element<W: Write>(xml: &mut XmlWriter<W>, line: &LineView<'_>) -> Result<(), XmlError> {
     let number = line.line;
-    let hits = line.tests();
+    let hits = line.tests;
     if line.branches.total == 0 {
         return xml.empty(
             "line",

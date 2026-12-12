@@ -146,12 +146,13 @@ fn subject(number: u8) -> Subject {
         13 => Subject::Bucket(Bucket::Providers { class: class(0) }),
         14 => Subject::Bucket(Bucket::ClassSetup { class: class(1) }),
         15 => Subject::Bucket(Bucket::Providers { class: class(2) }),
+        16 => Subject::Bucket(Bucket::BetweenTests),
         _ => Subject::Test(format!("{}::test_it", class(number))),
     };
 }
 
 pub(super) fn universe() -> impl Strategy<Value = Universe> {
-    let tests = prop::collection::btree_set(0_u8..16, 0..=8).prop_map(|numbers| {
+    let tests = prop::collection::btree_set(0_u8..17, 0..=8).prop_map(|numbers| {
         return numbers
             .into_iter()
             .map(subject)

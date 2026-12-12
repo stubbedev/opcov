@@ -4,7 +4,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use opcov_core::cfg::{ClassRef, FunctionKey, Line, LineSpan};
-use opcov_core::report::{FileCoverage, Function, HitSet, Identified, PathBase, SourcePath};
+use opcov_core::report::{
+    Bucket, FileCoverage, Function, HitSet, Identified, PathBase, SourcePath, TestTable,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Taken {
@@ -135,22 +137,36 @@ impl FunctionView<'_> {
 pub(crate) struct LineView<'r> {
     pub(crate) line: Line,
     pub(crate) hits: Option<&'r HitSet>,
+    pub(crate) tests: usize,
+    pub(crate) outside: Vec<&'r Bucket>,
     pub(crate) owner: Option<usize>,
     pub(crate) branches: Tally,
 }
 
 impl LineView<'_> {
-    pub(crate) fn tests(&self) -> usize {
-        return self.hits.map_or(0, |hits| return hits.as_slice().len());
-    }
-
     pub(crate) const fn executable(&self) -> bool {
         return self.hits.is_some();
     }
 
-    pub(crate) fn covered(&self) -> bool {
-        return self.tests() > 0;
+    pub(crate) const fn covered(&self) -> bool {
+        return self.tests > 0;
     }
+}
+
+fn test_count(tests: &TestTable, hits: &HitSet) -> usize {
+    return hits
+        .as_slice()
+        .iter()
+        .filter(|index| return tests.test(**index).is_some())
+        .count();
+}
+
+fn buckets<'r>(tests: &'r TestTable, hits: &HitSet) -> Vec<&'r Bucket> {
+    return hits
+        .as_slice()
+        .iter()
+        .filter_map(|index| return tests.subject(*index)?.bucket())
+        .collect();
 }
 
 #[derive(Debug)]
@@ -286,17 +302,23 @@ fn units<'r>(keys: &[(&'r FunctionKey, Option<LineSpan>)]) -> Vec<Unit<'r>> {
         .collect();
 }
 
-fn taken(lines: &BTreeMap<Line, HitSet>, line: Line, hits: &HitSet) -> Taken {
+fn taken(tests: &TestTable, lines: &BTreeMap<Line, HitSet>, line: Line, hits: &HitSet) -> Taken {
+    let count = test_count(tests, hits);
     let reached = lines
         .get(&line)
-        .is_some_and(|tests| return !tests.is_empty());
-    if !reached && hits.is_empty() {
+        .is_some_and(|line_hits| return test_count(tests, line_hits) > 0);
+    if !reached && count == 0 {
         return Taken::Unreached;
     }
-    return Taken::Tests(hits.as_slice().len());
+    return Taken::Tests(count);
 }
 
-fn branches(lines: &BTreeMap<Line, HitSet>, ordinal: u64, function: &Function) -> Vec<Branch> {
+fn branches(
+    tests: &TestTable,
+    lines: &BTreeMap<Line, HitSet>,
+    ordinal: u64,
+    function: &Function,
+) -> Vec<Branch> {
     let outcome_block = ordinal.saturating_mul(2);
     let loop_block = outcome_block.saturating_add(1);
     let outcomes = function
@@ -309,7 +331,7 @@ fn branches(lines: &BTreeMap<Line, HitSet>, ordinal: u64, function: &Function) -
                 line: outcome.line(),
                 block: outcome_block,
                 number: u64::from(outcome.id().get()),
-                taken: taken(lines, outcome.line(), outcome.hits()),
+                taken: taken(tests, lines, outcome.line(), outcome.hits()),
             };
         });
     let loops = function.loops.as_slice().iter().flat_map(|looped| {
@@ -324,7 +346,7 @@ fn branches(lines: &BTreeMap<Line, HitSet>, ordinal: u64, function: &Function) -
                     line: looped.line(),
                     block: loop_block,
                     number,
-                    taken: taken(lines, looped.line(), hits),
+                    taken: taken(tests, lines, looped.line(), hits),
                 };
             });
     });
@@ -345,6 +367,7 @@ fn range_has(range: LineSpan, line: Line) -> bool {
 
 pub(crate) fn file_view<'r>(
     paths: &PathBase,
+    tests: &'r TestTable,
     path: &'r SourcePath,
     file: &'r FileCoverage,
 ) -> FileView<'r> {
@@ -362,7 +385,7 @@ pub(crate) fn file_view<'r>(
         .zip(&ranges)
         .zip(units.into_iter().zip(0_u64..))
     {
-        let branches = branches(&file.lines, ordinal, function);
+        let branches = branches(tests, &file.lines, ordinal, function);
         for branch in &branches {
             branch_lines
                 .entry(branch.line)
@@ -387,8 +410,13 @@ pub(crate) fn file_view<'r>(
             let hits = file.lines.get(&line);
             let owner = owner(&ranges, line);
             if let (Some(owner), Some(hits)) = (owner, hits) {
-                if let Some(tests) = function_tests.get_mut(owner) {
-                    tests.extend(hits.as_slice().iter().copied());
+                if let Some(owned) = function_tests.get_mut(owner) {
+                    owned.extend(
+                        hits.as_slice()
+                            .iter()
+                            .copied()
+                            .filter(|index| return tests.test(*index).is_some()),
+                    );
                 }
                 if let Some(function) = functions.get_mut(owner) {
                     function.first_line.get_or_insert(line);
@@ -397,6 +425,8 @@ pub(crate) fn file_view<'r>(
             return LineView {
                 line,
                 hits,
+                tests: hits.map_or(0, |hits| return test_count(tests, hits)),
+                outside: hits.map_or_else(Vec::new, |hits| return buckets(tests, hits)),
                 owner,
                 branches: branch_lines.get(&line).copied().unwrap_or_default(),
             };

@@ -133,7 +133,7 @@ fn line_element<W: Write>(
             &[
                 ("num", Value::Display(&line)),
                 ("type", Value::Text("cond")),
-                ("count", Value::Display(&view.tests())),
+                ("count", Value::Display(&view.tests)),
                 ("truecount", Value::Display(&view.branches.covered)),
                 ("falsecount", Value::Display(&view.branches.uncovered())),
             ],
@@ -143,7 +143,7 @@ fn line_element<W: Write>(
             &[
                 ("num", Value::Display(&line)),
                 ("type", Value::Text("stmt")),
-                ("count", Value::Display(&view.tests())),
+                ("count", Value::Display(&view.tests)),
             ],
         ),
     };

@@ -28,8 +28,8 @@ use crate::{
     code::{Code, Explained},
     conflicts::{Conflict, Conflicts, Environment},
     engine::{
-        Covered, Engine, FileId, FileRecord, FiredList, OffReason, Probe, Role, Roles, Unit,
-        Verdict, with_engine,
+        Covered, Engine, FileId, FileRecord, OffReason, Probe, Role, Roles, Unit, Verdict,
+        with_engine,
     },
     guard::{COLLECTION, Caught, EntryPoint, guard},
     info, ini,
@@ -207,7 +207,7 @@ unsafe extern "C" fn start(execute_data: *mut zend_execute_data, _return_value: 
             if engine.collecting {
                 return false;
             }
-            engine.rearm(FiredList::Strays);
+            engine.attribute_strays(Bucket::BetweenTests);
             engine.collecting = true;
             return true;
         });
@@ -1120,6 +1120,7 @@ unsafe extern "C" fn write_report(execute_data: *mut zend_execute_data, _return_
                     "called while collecting; call opcov\\stop() first",
                 ));
             }
+            engine.attribute_strays(Bucket::BetweenTests);
             return write_atomically(&target, |out| return engine.write_report(paths, out))
                 .map_err(|error| {
                     return Refusal::new(

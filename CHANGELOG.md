@@ -24,6 +24,12 @@ as the release notes, and refuses to release a version that has no section here.
   provider or class setup that ran a changed function, and treats a change the
   bootstrap ran as unbounded; `merge` unites buckets and `stitch` keeps those
   of classes that did not rerun (#188, #180, #176).
+- What runs outside every test and every other bucket, such as a destructor
+  the garbage collector runs between two tests or after the last one, is
+  recorded in a `between_tests` bucket by the next `\opcov\start()` or by
+  `\opcov\write_report()` instead of being dropped. The gate counts it and
+  lists it as `between tests`; `opcov impact` treats a change it ran as
+  unbounded, since the test it depends on is unknown (#202).
 - `\opcov\attribute_outside(string $bucket, ?string $class = null)` attributes
   what ran while no test was collected to a bucket and re-arms those probes;
   opcov/phpunit calls it when the bootstrap, a data provider or a class setup
@@ -133,6 +139,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov consumers` no longer lists calls on a readonly promoted property as
+  consumers of a subclass override when the property's class is concrete and
+  unbound and only the container builds its owner: the container injects that
+  class itself, never a subclass (#172).
+- `opcov convert` counts only tests as tests. lcov, Clover and Cobertura
+  counted every bucket (bootstrap, data providers, class setup) as one more
+  test on each line, branch and function it ran; they now leave buckets out.
+  HTML names the buckets beside a line, marks a line only buckets ran, and
+  counts neither (#204).
 - A `foreach` over a generator that yields nothing is recorded as running
   zero times also when the generator's body throws and catches an exception
   before it ends, as code resolved through a container may: an exception now

@@ -16,5 +16,5 @@ abort('fatal');
 --EXPECTF--
 Fatal error: Cannot redeclare %s in %sabort.php on line 10
 collecting at shutdown: true
-tests: ["Interrupted::test"]
+tests: ["Interrupted::test",{"bucket":"between_tests"}]
 lines: 4,8,9

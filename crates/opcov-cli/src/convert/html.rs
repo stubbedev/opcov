@@ -13,11 +13,14 @@ table{border-collapse:collapse}\
 .source{width:100%;font-family:ui-monospace,monospace;font-size:13px}\
 .source td{padding:0 .5rem;white-space:pre;vertical-align:top}\
 .source td.n,.source td.t,.source td.b{text-align:right;color:#57606a}\
+.source td.o{color:#57606a}\
 tr.covered td.s{background:#dafbe1}\
 tr.uncovered td.s{background:#ffebe9}\
 tr.partial td.s{background:#fff8c5}\
+tr.outside td.s{background:#ddf4ff}\
 @media (prefers-color-scheme:dark){body{color:#e6edf3;background:#0d1117}\
-tr.covered td.s{background:#12361f}tr.uncovered td.s{background:#4b1d1d}tr.partial td.s{background:#3d3410}}";
+tr.covered td.s{background:#12361f}tr.uncovered td.s{background:#4b1d1d}tr.partial td.s{background:#3d3410}\
+tr.outside td.s{background:#0c2d6b}}";
 
 struct Escaped<'t>(&'t str);
 
@@ -50,12 +53,15 @@ impl fmt::Display for Share {
     }
 }
 
-fn row_class(line: Option<&LineView<'_>>) -> &'static str {
+const fn row_class(line: Option<&LineView<'_>>) -> &'static str {
     let Some(line) = line else {
         return "plain";
     };
     if !line.executable() && line.branches.total == 0 {
         return "plain";
+    }
+    if !line.covered() && !line.outside.is_empty() {
+        return "outside";
     }
     if !line.covered() {
         return "uncovered";
@@ -98,16 +104,25 @@ fn source_section(
         let line = views.next_if(|view| return view.line.get() == number);
         let tests = line
             .filter(|view| return view.executable())
-            .map_or_else(String::new, |view| return view.tests().to_string());
+            .map_or_else(String::new, |view| return view.tests.to_string());
         let branches = line
             .filter(|view| return view.branches.total > 0)
             .map_or_else(String::new, |view| {
                 return format!("{}/{}", view.branches.covered, view.branches.total);
             });
+        let outside = line.map_or_else(String::new, |view| {
+            return view
+                .outside
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+        });
         writeln!(
             out,
-            "<tr class=\"{}\"><td class=\"n\">{number}</td><td class=\"t\">{tests}</td><td class=\"b\">{branches}</td><td class=\"s\">{}</td></tr>",
+            "<tr class=\"{}\"><td class=\"n\">{number}</td><td class=\"t\">{tests}</td><td class=\"b\">{branches}</td><td class=\"o\">{}</td><td class=\"s\">{}</td></tr>",
             row_class(line),
+            Escaped(&outside),
             Escaped(source)
         )?;
     }
@@ -131,7 +146,7 @@ pub(super) fn write<W: Write>(context: &Context<'_>, mut out: W) -> Result<W, Co
     )?;
     writeln!(
         out,
-        "<h1>opcov coverage</h1><p>Lines {}, branches {}, functions {}. Counts are numbers of tests.</p>",
+        "<h1>opcov coverage</h1><p>Lines {}, branches {}, functions {}. Counts are numbers of tests; what ran outside every test (the bootstrap, data providers, class setup, between tests) is named beside its line and is not counted.</p>",
         Share(all.lines),
         Share(all.branches),
         Share(all.functions)

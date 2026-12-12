@@ -257,6 +257,10 @@ mod schema {
                 mutate(r#""bucket":"providers""#, r#""bucket":"bootstrap""#),
             ),
             (
+                "between tests with a class",
+                mutate(r#""bucket":"providers""#, r#""bucket":"between_tests""#),
+            ),
+            (
                 "empty bucket class",
                 mutate(r#""class":"Tests\\Unit\\FooTest""#, r#""class":"""#),
             ),
@@ -373,6 +377,10 @@ mod schema {
         let cases = [
             mutate(r#""vm":"HYBRID""#, r#""vm":"TAILCALL""#),
             mutate(r#""vm":"HYBRID""#, r#""vm":"CALL""#),
+            mutate(
+                r#"{"bucket":"providers","class":"Tests\\Unit\\FooTest"}"#,
+                r#"{"bucket":"between_tests"}"#,
+            ),
             mutate(r#""App\\Foo::bar""#, r#""{closure}@app/Foo.php:3-4#1""#),
             mutate(r#""App\\Foo::bar""#, r#""{main}@app/Foo.php""#),
             mutate(

@@ -9,7 +9,7 @@ use InvalidArgumentException;
 final readonly class Bucket
 {
     /**
-     * @param 'bootstrap'|'providers'|'class_setup' $kind
+     * @param 'bootstrap'|'providers'|'class_setup'|'between_tests' $kind
      * @param ?non-empty-string $class
      */
     private function __construct(
@@ -67,6 +67,10 @@ final readonly class Bucket
             return self::bootstrap();
         }
 
+        if ($class === null && $kind === 'between_tests') {
+            return new self('between_tests', null);
+        }
+
         if ($class !== null && $kind === 'providers') {
             return self::providers($class);
         }
@@ -76,7 +80,7 @@ final readonly class Bucket
         }
 
         throw new InvalidArgumentException(sprintf(
-            '%s is not a bucket: bootstrap without a class, or providers or class_setup with one',
+            '%s is not a bucket: bootstrap or between_tests without a class, or providers or class_setup with one',
             $what,
         ));
     }
@@ -90,6 +94,7 @@ final readonly class Bucket
             'bootstrap' => 'bootstrap',
             'providers' => sprintf('data providers of %s', $this->class ?? ''),
             'class_setup' => sprintf('class setup of %s', $this->class ?? ''),
+            'between_tests' => 'between tests',
         };
     }
 

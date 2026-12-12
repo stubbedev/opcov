@@ -79,8 +79,8 @@ impl<'r> Reached<'r> {
         return reached;
     }
 
-    fn bootstrap(&self) -> bool {
-        return self.outside.contains(&&Bucket::Bootstrap);
+    fn unattributable(&self) -> Option<Unattributable> {
+        return Unattributable::among(&self.outside);
     }
 
     fn classes(&self) -> impl Iterator<Item = &'r str> + '_ {
@@ -91,10 +91,42 @@ impl<'r> Reached<'r> {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Unattributable {
+    Bootstrap,
+    BetweenTests,
+}
+
+impl Unattributable {
+    fn among(outside: &[&Bucket]) -> Option<Self> {
+        return outside.iter().find_map(|bucket| {
+            return match bucket {
+                Bucket::Bootstrap => Some(Self::Bootstrap),
+                Bucket::BetweenTests => Some(Self::BetweenTests),
+                Bucket::Providers { .. } | Bucket::ClassSetup { .. } => None,
+            };
+        });
+    }
+
+    const fn when(self) -> &'static str {
+        return match self {
+            Self::Bootstrap => "while the test runner bootstrapped, so every test may depend on it",
+            Self::BetweenTests => {
+                "between tests, outside every test and bucket, so the test it depends on is unknown"
+            }
+        };
+    }
+}
+
 #[derive(Debug)]
 enum Unbounded {
-    Bootstrap { function: Option<String> },
-    Declarations { line: Option<Line> },
+    Outside {
+        outside: Unattributable,
+        function: Option<String>,
+    },
+    Declarations {
+        line: Option<Line>,
+    },
     Binary,
     NotPhp,
     OutsideRoot,
@@ -104,15 +136,14 @@ enum Unbounded {
 impl fmt::Display for Unbounded {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         return match self {
-            Self::Bootstrap {
+            Self::Outside {
+                outside,
                 function: Some(function),
-            } => write!(
-                formatter,
-                "{function} ran while the test runner bootstrapped, so every test may depend on it"
-            ),
-            Self::Bootstrap { function: None } => formatter.write_str(
-                "the file ran while the test runner bootstrapped, so every test may depend on it",
-            ),
+            } => write!(formatter, "{function} ran {}", outside.when()),
+            Self::Outside {
+                outside,
+                function: None,
+            } => write!(formatter, "the file ran {}", outside.when()),
             Self::Declarations { line: Some(line) } => write!(
                 formatter,
                 "line {line} changes declarations outside function bodies, whose readers coverage cannot tell"
@@ -214,7 +245,7 @@ impl<'r> ImpactResult<'r> {
                 self.tests.binary_search(&test.as_str()).is_ok()
                     || test_class(test).is_some_and(|class| return self.selects_class(&class))
             }
-            Subject::Bucket(Bucket::Bootstrap) => true,
+            Subject::Bucket(Bucket::Bootstrap | Bucket::BetweenTests) => true,
             Subject::Bucket(bucket) => bucket.class().is_some_and(|class| {
                 let class = class.to_ascii_lowercase();
                 return self.selects_class(&class)
@@ -546,9 +577,12 @@ fn measured_effect<'r>(
     let renamed = measured.patch.old != measured.patch.new;
     let Some(current) = measured.current.as_ref().filter(|_| return !renamed) else {
         let reached = Reached::of(header, &file_tests(file));
-        if reached.bootstrap() {
+        if let Some(outside) = reached.unattributable() {
             return Effect::Unbounded {
-                reason: Unbounded::Bootstrap { function: None },
+                reason: Unbounded::Outside {
+                    outside,
+                    function: None,
+                },
             };
         }
         return Effect::WholeFile {
@@ -569,12 +603,12 @@ fn measured_effect<'r>(
         };
     };
     let functions = function_impacts(header, file, &measured.base.file, &base_change(hunks));
-    if let Some(function) = functions
-        .iter()
-        .find(|function| return function.outside.contains(&&Bucket::Bootstrap))
-    {
+    if let Some((function, outside)) = functions.iter().find_map(|function| {
+        return Unattributable::among(&function.outside).map(|outside| return (function, outside));
+    }) {
         return Effect::Unbounded {
-            reason: Unbounded::Bootstrap {
+            reason: Unbounded::Outside {
+                outside,
                 function: Some(function.key.clone()),
             },
         };

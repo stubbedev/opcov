@@ -111,11 +111,16 @@ The tests that ran, then the buckets of what ran outside every test.
   providers of a test class ran, and
   `{"bucket": "class_setup", "class": "<test class>"}` for what its
   `setUpBeforeClass()`, `tearDownAfterClass()`, `#[BeforeClass]` and
-  `#[AfterClass]` methods ran. The class is non-empty; no other member is
-  allowed. A bucket is listed only when it hit something.
+  `#[AfterClass]` methods ran, and `{"bucket": "between_tests"}` for what ran
+  outside every test and every other bucket (code between two test classes, a
+  destructor the garbage collector runs between tests or after the last one).
+  `bootstrap` and `between_tests` have no class; the class of the others is
+  non-empty; no other member is allowed. A bucket is listed only when it hit
+  something.
 
 Tests come first, sorted ascending by their UTF-8 bytes; buckets follow,
-sorted by kind (`bootstrap`, `providers`, `class_setup`) and then by class.
+sorted by kind (`bootstrap`, `providers`, `class_setup`, `between_tests`) and
+then by class.
 Every entry is unique. An index (a "test index") is a zero-based position in
 this array and fits in an unsigned 32-bit integer.
 

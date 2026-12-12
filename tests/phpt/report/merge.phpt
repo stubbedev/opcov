@@ -36,4 +36,4 @@ opcov_remove_dir($dir);
 --EXPECT--
 int(0)
 bool(true)
-[["Tests\\CalcTest::test_add","Tests\\CalcTest::test_sign"],{"4":[0],"9":[0,1],"10":[1],"12":[0],"15":[],"16":[]}]
+[["Tests\\CalcTest::test_add","Tests\\CalcTest::test_sign",{"bucket":"between_tests"}],{"4":[0],"9":[0,1],"10":[1],"12":[0],"15":[2],"16":[2]}]

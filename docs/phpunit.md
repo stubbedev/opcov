@@ -175,9 +175,10 @@ counts what a bucket ran as covered and names the bucket, for example `line 25:
 outside tests: data providers of Tests\SchemaTest`: a static cache that a data
 provider fills before the first test runs its builder once, and no test can
 run it again without resetting private state. What runs outside every
-collection and every bucket (code between two classes, a destructor run by the
-garbage collector between tests) is attributed to nothing and re-armed at the
-next `start()`. A class whose `setUpBeforeClass()` skips the class
+collection and every other bucket (code between two classes, a destructor run
+by the garbage collector between tests or after the last one) is recorded in
+the `between_tests` bucket by the next `start()` or by `write_report()`, and
+listed as `between tests`. A class whose `setUpBeforeClass()` skips the class
 (`markTestSkipped()`) gets no class-setup bucket, as its tests get no
 attribution.
 
@@ -208,6 +209,29 @@ the run, so a serial and a parallel run need separate configurations. The
 paratest parent process bootstraps the extension too but runs no test and
 writes no report. `opcov merge` is described in [cli.md](cli.md).
 
+## Laravel's cached routes and configuration
+
+opcov does not change how an application boots: neither the extension nor
+the launcher reads or writes `bootstrap/cache`, runs `artisan`, or sets an
+environment variable other than `PHP_INI_SCAN_DIR`. A test that sees
+`app()->routesAreCached()` or `app()->configurationIsCached()` as `true` sees
+it under plain PHPUnit in the same process too. Two causes are common:
+
+- `bootstrap/cache/config.php` or `bootstrap/cache/routes-v7.php` (or the
+  files `APP_CONFIG_CACHE` and `APP_ROUTES_CACHE` name) exist where the tests
+  run. `php artisan optimize:clear` removes them.
+- The base test case uses Laravel's `WithCachedConfig` and `WithCachedRoutes`.
+  They keep the configuration and the compiled routes of the first test that
+  boots the application in a static (`Illuminate\Foundation\Testing\CachedState`)
+  and mark every later application in the same process as cached. A route or
+  config value that depends on an environment variable a test sets before
+  `parent::setUp()` is then only there when that test is the first in its
+  process: `artisan test --parallel --filter=...` gives it a worker of its
+  own, a coverage run that runs several test files in one process does not.
+  Such a test resets `CachedState::$cachedConfig` and
+  `CachedState::$cachedRoutes` to `null` before `parent::setUp()`, and again
+  after `parent::tearDown()` so the next test does not inherit its routes.
+
 ## PHPUnit 13.3+: the opcov driver
 
 PHPUnit 13.3 added custom code coverage drivers
@@ -227,7 +251,13 @@ vendor/bin/opcov-phpunit vendor/bin/phpunit --coverage-html build/html
 ```
 
 PHPUnit then uses opcov for every coverage report it writes, and decides
-attribution itself. Do not register `OpCov\PHPUnit\Extension` in the same
+attribution itself: as with Xdebug or PCOV, only what runs while a test is
+collected is reported, and what data providers, class setup or the bootstrap
+run is left out. The driver records no [buckets](#what-a-test-is-attributed):
+php-code-coverage knows only tests, so a bucket handed to it would be counted
+as one more test in every report PHPUnit writes, and no opcov report, which is
+what `opcov gate` reads, is written on this path. Use `OpCov\PHPUnit\Extension`
+when the gate should count what runs outside tests. Do not register `OpCov\PHPUnit\Extension` in the same
 configuration: both would call `\opcov\start()` for the same test, and the
 second call fails. PHPUnit 12 and Pest 4 (which runs on PHPUnit 12) have no
 driver setting; use the extension and `opcov-cov` there. PHPT tests always use

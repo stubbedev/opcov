@@ -305,7 +305,7 @@ found through the op array's reserved slot.
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Collecting: start() re-arms strays
+    Idle --> Collecting: start() attributes strays to between_tests and re-arms them
     Collecting --> Stopped: stop(test) returns and attributes hits
     Stopped --> Idle: reset() re-arms fired probes
     Idle --> Idle: probes that fire become strays
@@ -322,9 +322,10 @@ re-arms exactly those probes. Its cost is proportional to the probes that
 fired, not to the probes installed (`tests/phpt/units/reset-cost.phpt`:
 100,000 lines installed, a handful fired). `attribute_outside()` reads the
 covered items of the strays from their units, attributes them to a bucket
-(bootstrap, data providers, class setup) and re-arms them; `start()` re-arms
-the strays no bucket took, so code that ran during bootstrap is seen again
-inside a test. Request shutdown
+(bootstrap, data providers, class setup) and re-arms them; `start()` and
+`write_report()` attribute the strays no bucket took to the `between_tests`
+bucket and re-arm them, so code that ran during bootstrap is seen again inside
+a test. Request shutdown
 re-arms everything. Per-test attribution for `write_report()` accumulates as a
 sorted list of covered items per test id and per bucket.
 

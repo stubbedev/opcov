@@ -457,3 +457,64 @@ fn convert_reports_unreadable_input_and_unknown_formats_with_exit_code_two() {
         "an unknown format is a usage error"
     );
 }
+
+fn with_buckets(report: &str) -> String {
+    let rewritten = report
+        .replacen(
+            r#""tests":["T\\A::one","T\\B::two"]"#,
+            r#""tests":["T\\A::one","T\\B::two",{"bucket":"providers","class":"T\\A"},{"bucket":"between_tests"}]"#,
+            1,
+        )
+        .replacen(r#""9":[0,1]"#, r#""9":[0,1,2,3]"#, 1)
+        .replacen(r#""21":[]"#, r#""21":[2,3]"#, 1)
+        .replacen(
+            r#""kind":"LoopExit","line":13,"span":null,"hits":[]"#,
+            r#""kind":"LoopExit","line":13,"span":null,"hits":[3]"#,
+            1,
+        );
+    assert_ne!(rewritten, report, "the fixture holds the rewritten parts");
+    return rewritten;
+}
+
+#[test]
+fn buckets_are_not_counted_as_tests_in_lcov_clover_or_cobertura() {
+    let directory = workspace("convert_buckets");
+    let path = directory.join("report.json");
+    fs::write(&path, with_buckets(&report(ROOT, SHA, Extras::default()))).unwrap();
+    for (format, golden_name) in [
+        ("lcov", "report.lcov"),
+        ("clover", "report.clover.xml"),
+        ("cobertura", "report.cobertura.xml"),
+    ] {
+        assert_eq!(
+            convert_report(&directory, &path, format),
+            golden(golden_name),
+            "{format}: what only buckets ran counts toward no test and no coverage"
+        );
+    }
+}
+
+#[test]
+fn html_names_the_buckets_beside_a_line_and_counts_only_tests() {
+    let (directory, report_path) = project("html_buckets", Extras::default());
+    fs::write(
+        &report_path,
+        with_buckets(&fs::read_to_string(&report_path).unwrap()),
+    )
+    .unwrap();
+    let html = convert_report(&directory, &report_path, "html");
+    assert!(
+        html.contains(
+            "<tr class=\"outside\"><td class=\"n\">21</td><td class=\"t\">0</td><td class=\"b\"></td><td class=\"o\">data providers of T\\A, between tests</td>"
+        ),
+        "a line only buckets ran is marked and names them: {html}"
+    );
+    assert!(
+        html.contains("<td class=\"n\">9</td><td class=\"t\">2</td>"),
+        "line 9 counts its two tests, not its buckets"
+    );
+    assert!(
+        html.contains("Lines 8/9 (88%)"),
+        "the totals count only what tests ran"
+    );
+}

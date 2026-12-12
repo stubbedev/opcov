@@ -94,12 +94,13 @@ impl Context<'_> {
         emit: &mut dyn FnMut(T) -> Result<(), ConvertError>,
     ) -> Result<(), ConvertError> {
         let paths = &self.header.paths;
+        let tests = &self.header.tests;
         return stream::entries(
             self.source,
             self.header,
             &stream::source_files,
             &|sequence, path, file| {
-                let view = file_view(paths, &path, &file);
+                let view = file_view(paths, tests, &path, &file);
                 return work(sequence, &view, &file).map_err(|error| return self.fail(error));
             },
             &mut |value| return emit(value).map_err(|error| return self.fail(error)),

@@ -35,7 +35,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["bucket"],
-          "properties": { "bucket": { "const": "bootstrap" } }
+          "properties": { "bucket": { "enum": ["bootstrap", "between_tests"] } }
         },
         {
           "type": "object",

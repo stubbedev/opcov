@@ -101,9 +101,12 @@ require are written as `0`, because the report records none.
 These rules apply to every format.
 
 - **Counts are numbers of tests.** The report records which tests hit a line,
-  not how often, so a line's count is the length of its hit list; a bucket of
-  what ran outside every test ([report-schema.md](report-schema.md#tests))
-  counts as one.
+  not how often, so a line's count is the number of tests in its hit list. A
+  bucket of what ran outside every test ([report-schema.md](report-schema.md#tests))
+  is no test: lcov, Clover and Cobertura leave buckets out, so a line, branch
+  or function only buckets ran shows as not covered there, and HTML names the
+  buckets beside the line without counting them. The gate, which reads the
+  report itself, counts buckets as covering.
 - **Branches.** Every outcome is one branch, except the outcomes that do not
   count toward verdicts (`EdgeKind::counts_toward_verdict`: `Engine`, and the
   `LoopEnter`/`LoopSkip` of `foreach`), which are left out. Every loop adds
@@ -224,8 +227,9 @@ Cobertura 04 DTD structure, laid out like php-code-coverage's Cobertura report:
 ### HTML
 
 A single self-contained page: a summary table (lines, branches and functions
-per file) and every source file with each line's number of tests and covered
-branches, coloured covered, uncovered or partially covered. It reads every
+per file) and every source file with each line's number of tests, covered
+branches and the buckets that ran it, coloured covered, uncovered, partially
+covered or run only outside tests. It reads every
 source file (hash-checked), so it needs the sources at `paths.root`. Bytes that
 are not UTF-8 render as U+FFFD.
 
@@ -281,7 +285,8 @@ Exactly one of `--diff` and `--files` is required.
 | stray markers | `opcov:` markers that acknowledge no single outcome, that the analyzer's types make redundant, or that a test contradicts ([gate.md](gate.md#markers-for-facts-about-the-data)) |
 
 A bucket is what ran outside every test: the bootstrap, the data providers of
-a test class or its class setup ([phpunit.md](phpunit.md#what-a-test-is-attributed)).
+a test class, its class setup, or between tests (a destructor the garbage
+collector ran between two tests) ([phpunit.md](phpunit.md#what-a-test-is-attributed)).
 It counts like a test, since that code runs on every run and a test cannot run
 it again without resetting private static state, but it is never silent: an
 outcome or loop finding only buckets took is listed as taken only outside
@@ -462,6 +467,7 @@ was built from.
 | A deleted or renamed measured file | every test that hit the file |
 | A changed function or a deleted or renamed file that a data provider or class setup ran ([buckets](report-schema.md#tests)) | the test classes of those buckets, whole (`classes`): their tests depend on what the provider or setup computed |
 | A changed function or a deleted or renamed file that the bootstrap ran | unbounded: every test may depend on what the bootstrap set up |
+| A changed function or a deleted or renamed file that ran between tests (the `between_tests` bucket) | unbounded: the test that left it to run, for example by creating the object a destructor belongs to, is unknown |
 | A file whose every class is the class of a baseline test, with no other functions | those test classes, whole (`classes`) |
 | A new file | its classes, whole, so new test classes run; unchanged code cannot reach a file that did not exist |
 | A changed `.php` file below the collect paths that no baseline test loaded | nothing: no test reached it |
@@ -537,7 +543,10 @@ The stitched report holds:
   class-setup buckets of classes none of whose tests reran. Such a bucket ran
   no changed function and no changed file, or `impact` would have selected its
   class, so it runs on the branch as on the base. The partial run always runs
-  the bootstrap, so its `bootstrap` bucket replaces the baseline's.
+  the bootstrap, so its `bootstrap` bucket replaces the baseline's. The
+  baseline's `between_tests` bucket is dropped as well: no changed function
+  ran between tests, or `impact` would have been unbounded, and what ran
+  between the rerun tests is in the partial run's.
 - **Changed and new files:** the partial run's entry. A changed file that no
   rerun test loaded has no entry.
 - **Unchanged files:** the baseline's entry without the rerun tests' hits,
@@ -1186,6 +1195,15 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   the analyzer gives `$class`, or, when it gives none, for each class whose
   constructor the arguments could satisfy. Only `make()` on the container
   counts as a container construction.
+- **An unbound class the container injects is exactly that class:** a
+  readonly promoted constructor property typed by a concrete class that
+  nothing binds, extends or binds contextually, of a class only the container
+  builds (no `new`, no `make()` with that parameter, and every subclass
+  constructs through a constructor that forwards its own parameter of that
+  same class), holds an instance of
+  that class itself, so a call on `$this->property` does not reach an
+  override in one of its subclasses. A writable property, or one a subclass
+  constructor writes itself, may still hold a subclass.
 
 ### Request
 

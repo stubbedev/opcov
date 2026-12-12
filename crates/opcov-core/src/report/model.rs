@@ -344,6 +344,7 @@ pub enum Bucket {
     Bootstrap,
     Providers { class: String },
     ClassSetup { class: String },
+    BetweenTests,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -351,16 +352,23 @@ pub(super) enum BucketKind {
     Bootstrap,
     Providers,
     ClassSetup,
+    BetweenTests,
 }
 
 impl BucketKind {
-    pub(super) const ALL: [Self; 3] = [Self::Bootstrap, Self::Providers, Self::ClassSetup];
+    pub(super) const ALL: [Self; 4] = [
+        Self::Bootstrap,
+        Self::Providers,
+        Self::ClassSetup,
+        Self::BetweenTests,
+    ];
 
     pub(super) const fn name(self) -> &'static str {
         return match self {
             Self::Bootstrap => "bootstrap",
             Self::Providers => "providers",
             Self::ClassSetup => "class_setup",
+            Self::BetweenTests => "between_tests",
         };
     }
 
@@ -391,12 +399,15 @@ impl Bucket {
         }
         return match (parsed, class) {
             (BucketKind::Bootstrap, None) => Ok(Self::Bootstrap),
+            (BucketKind::BetweenTests, None) => Ok(Self::BetweenTests),
             (BucketKind::Providers, Some(class)) => Ok(Self::Providers { class }),
             (BucketKind::ClassSetup, Some(class)) => Ok(Self::ClassSetup { class }),
-            (BucketKind::Bootstrap, Some(_)) => Err(ModelError::BucketClass {
-                bucket: parsed.name(),
-                expected: false,
-            }),
+            (BucketKind::Bootstrap | BucketKind::BetweenTests, Some(_)) => {
+                Err(ModelError::BucketClass {
+                    bucket: parsed.name(),
+                    expected: false,
+                })
+            }
             (BucketKind::Providers | BucketKind::ClassSetup, None) => {
                 Err(ModelError::BucketClass {
                     bucket: parsed.name(),
@@ -411,13 +422,14 @@ impl Bucket {
             Self::Bootstrap => BucketKind::Bootstrap,
             Self::Providers { .. } => BucketKind::Providers,
             Self::ClassSetup { .. } => BucketKind::ClassSetup,
+            Self::BetweenTests => BucketKind::BetweenTests,
         };
     }
 
     #[must_use]
     pub fn class(&self) -> Option<&str> {
         return match self {
-            Self::Bootstrap => None,
+            Self::Bootstrap | Self::BetweenTests => None,
             Self::Providers { class } | Self::ClassSetup { class } => Some(class),
         };
     }
@@ -446,6 +458,7 @@ impl fmt::Display for Bucket {
             Self::Bootstrap => formatter.write_str("bootstrap"),
             Self::Providers { class } => write!(formatter, "data providers of {class}"),
             Self::ClassSetup { class } => write!(formatter, "class setup of {class}"),
+            Self::BetweenTests => formatter.write_str("between tests"),
         };
     }
 }

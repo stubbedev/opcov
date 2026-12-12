@@ -1,5 +1,5 @@
 --TEST--
-attribute_outside() records the hits taken since the last start(), stop() or attribute_outside() as a bucket after the tests, and re-arms them so the next bucket or test sees them again; hits no bucket claims before start() are dropped, and a bucket without hits is left out
+attribute_outside() records the hits taken since the last start(), stop() or attribute_outside() as a bucket after the tests, and re-arms them so the next bucket or test sees them again; hits no bucket claims before start() go to the between_tests bucket, and a bucket without hits is left out
 --INI--
 opcov.enabled=1
 opcov.collect_paths={PWD}/fixtures/app
@@ -31,8 +31,8 @@ foreach ($report['files']['calc.php']['functions']['sign']['outcomes'] as $outco
     echo $outcome['kind'], ': ', implode(', ', $outcome['hits']), "\n";
 }
 --EXPECT--
-["Tests\\CalcTest::test_sign",{"bucket":"bootstrap"},{"bucket":"providers","class":"Tests\\CalcTest"},{"bucket":"class_setup","class":"Tests\\CalcTest"}]
-4: -
+["Tests\\CalcTest::test_sign",{"bucket":"bootstrap"},{"bucket":"providers","class":"Tests\\CalcTest"},{"bucket":"class_setup","class":"Tests\\CalcTest"},{"bucket":"between_tests"}]
+4: 4
 9: 0, 2, 3
 10: 2, 3
 12: 0

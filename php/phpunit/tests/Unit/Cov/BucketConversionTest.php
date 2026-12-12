@@ -80,7 +80,7 @@ final class BucketConversionTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains(
-            'tests[1] is not a bucket: bootstrap without a class, or providers or class_setup with one',
+            'tests[1] is not a bucket: bootstrap or between_tests without a class, or providers or class_setup with one',
         );
 
         Report::fromJson(

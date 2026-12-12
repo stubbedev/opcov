@@ -245,6 +245,26 @@ fn a_function_the_bootstrap_ran_cannot_be_bounded() {
 }
 
 #[test]
+fn a_function_that_ran_only_between_tests_cannot_be_bounded() {
+    let tests = json!(["T\\A::one", {"bucket": "between_tests"}]);
+    let project = project(
+        "buckets_impact_between_tests",
+        &tests,
+        &json!({"9": [0], "21": [1]}),
+        &json!({}),
+    );
+    let output = project.impact(&[]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains(
+            "  run every test: App\\Foo::baz ran between tests, outside every test and bucket, so the test it depends on is unknown\n"
+        ),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
 fn stitching_keeps_the_buckets_of_classes_that_did_not_rerun() {
     let tests = json!([
         "T\\A::one",

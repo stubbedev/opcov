@@ -27,7 +27,7 @@ foreach ([
     }
 }
 --EXPECT--
-unknown bucket: ValueError: opcov\attribute_outside(): unknown bucket "teardown"; buckets are bootstrap, providers, class_setup
+unknown bucket: ValueError: opcov\attribute_outside(): unknown bucket "teardown"; buckets are bootstrap, providers, class_setup, between_tests
 providers without a class: ValueError: opcov\attribute_outside(): the bucket providers requires a class
 class setup with an empty class: ValueError: opcov\attribute_outside(): bucket classes must not be empty
 bootstrap with a class: ValueError: opcov\attribute_outside(): the bucket bootstrap takes no class
