@@ -166,6 +166,11 @@ as the release notes, and refuses to release a version that has no section here.
   did for `$object->{'name'}`, instead of as a name built at run time: a file
   naming a member of an unknown receiver only that way is no longer analysed
   for every target method (#227).
+- `opcov consumers` treats a parenthesised literal class constant name,
+  `Foo::{('NAME')}`, as the written-out `Foo::NAME`, as it already did for
+  `Foo::{'NAME'}`, instead of as a name built at run time: a file naming a
+  constant of an unknown class only that way is no longer analysed for every
+  target member (#228).
 - The gate no longer proves a `?->` or `??` on an element of an object a
   method call stored a lookup in, such as `$c->push($map[$k])` followed by
   `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call

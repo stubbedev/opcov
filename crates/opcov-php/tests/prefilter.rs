@@ -218,11 +218,13 @@ namespace App\\Pre\\Uses;
 
 final class OpenLiteral
 {
-    public function go(object $receiver): void
+    public function go(object $receiver, string $class): void
     {
         $receiver->{'other'}();
         $receiver->{('other')}();
         $receiver->{('other')};
+        $class::{'OTHER'};
+        $class::{('OTHER')};
     }
 }
 ",
@@ -414,8 +416,8 @@ final class Elsewhere
         assert_eq!(
             search.analysed, 3,
             "of the twelve files only the one naming members on a related receiver, the one naming them on an \
-             unknown receiver and the trait are analysed: a literal name in braces, parenthesised or not, names \
-             no other member"
+             unknown receiver and the trait are analysed: a literal member or constant name in braces, \
+             parenthesised or not, names no other member"
         );
         assert_eq!(
             search

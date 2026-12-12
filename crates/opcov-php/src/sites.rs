@@ -36,7 +36,7 @@ use crate::members::literal_key;
 use crate::narrowing::arity;
 use crate::syntax::{
     CLASS_CONSTANT, Callback, Slot, argument_value, callable_pair, callback, class_or_string,
-    closure_name, is_this, member_name, short_name, string_literal,
+    closure_name, is_this, member_name, selector_literal, short_name, string_literal,
 };
 use crate::triggers::{HANDINGS, Moment, RULES, VALIDATING, passes, returns};
 use crate::types::Dispatch;
@@ -561,9 +561,9 @@ fn constant_name(selector: &ClassLikeConstantSelector<'_>) -> Option<Name> {
             Some(Name::Literal(text(identifier.value)))
         }
         ClassLikeConstantSelector::Expression(expression) => {
-            Some(string_literal(expression.expression).map_or_else(
+            Some(selector_literal(expression.expression).map_or_else(
                 || return Name::Dynamic(expression.expression.span()),
-                Name::Literal,
+                |constant| return Name::Literal(text(constant)),
             ))
         }
         ClassLikeConstantSelector::Missing(_) => None,

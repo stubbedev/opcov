@@ -42,13 +42,17 @@ pub(crate) const fn member_name<'arena>(
 ) -> Option<&'arena [u8]> {
     return match selector {
         ClassLikeMemberSelector::Identifier(identifier) => Some(identifier.value),
-        ClassLikeMemberSelector::Expression(selector) => {
-            match selector.expression.unparenthesized() {
-                Expression::Literal(Literal::String(string)) => string.value,
-                _ => None,
-            }
-        }
+        ClassLikeMemberSelector::Expression(selector) => selector_literal(selector.expression),
         ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => None,
+    };
+}
+
+pub(crate) const fn selector_literal<'arena>(
+    selector: &Expression<'arena>,
+) -> Option<&'arena [u8]> {
+    return match selector.unparenthesized() {
+        Expression::Literal(Literal::String(string)) => string.value,
+        _ => None,
     };
 }
 
