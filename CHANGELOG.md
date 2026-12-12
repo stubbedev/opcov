@@ -11,6 +11,8 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 ### Added
 
 - What runs outside every test counts toward the gate. The report records it
@@ -1036,7 +1038,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.6.13...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.7.0...main
+[0.7.0]: https://github.com/stubbedev/opcov/compare/v0.6.13...v0.7.0
 [0.6.13]: https://github.com/stubbedev/opcov/compare/v0.6.12...v0.6.13
 [0.6.12]: https://github.com/stubbedev/opcov/compare/v0.6.11...v0.6.12
 [0.6.11]: https://github.com/stubbedev/opcov/compare/v0.6.10...v0.6.11
