@@ -23,6 +23,7 @@ mod outcomes {
     const ALIASED: &str = "app/Aliased.php";
     const BOXED: &str = "app/Boxed.php";
     const REGISTRY: &str = "app/Registry.php";
+    const UNSERIALIZED: &str = "app/Unserialized.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -798,6 +799,24 @@ mod outcomes {
             ]),
             "only @extends Repo<CleanType> types what Registry::find() returns, and a Box a function makes keeps \
              its value only until it reaches fill() or a lookup that may miss is set through any of its holders"
+        );
+    }
+
+    #[test]
+    fn an_unserialized_value_proves_nothing_whatever_its_docblock_says() {
+        assert_eq!(
+            facts(decided(
+                UNSERIALIZED,
+                &[
+                    nullsafe("restored", "$type?->value"),
+                    nullsafe("restoredEach", "$type?->value"),
+                ]
+            )),
+            named(&[
+                ("restored: $type?->value", None),
+                ("restoredEach: $type?->value", None),
+            ]),
+            "unserialize() returns whatever the data encodes, null included, and the @var tag is not checked"
         );
     }
 

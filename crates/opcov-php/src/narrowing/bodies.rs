@@ -3,17 +3,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use mago_names::ResolvedNames;
 use mago_span::HasSpan;
 use mago_syntax::cst::{
-    Access, AnonymousClass, Argument, ArrayElement, ArrowFunction, Assignment, Class,
+    Access, AnonymousClass, Argument, ArgumentList, ArrayElement, ArrowFunction, Assignment, Class,
     ClassLikeMember, ClassLikeMemberSelector, Closure, Enum, Expression, Foreach, ForeachTarget,
-    FunctionCall, Identifier, Interface, Literal, LiteralString, Method, MethodBody, MethodCall,
-    NullSafeMethodCall, NullSafePropertyAccess, PartialApplication, Program, PropertyAccess,
-    Return, Statement, StaticMethodCall, Trait, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator,
-    Unset, Variable,
+    Function, FunctionCall, FunctionLikeParameterList, Interface, Literal, LiteralString, Method,
+    MethodBody, MethodCall, NullSafeMethodCall, NullSafePropertyAccess, PartialApplication,
+    Program, PropertyAccess, PropertyHook, Return, Statement, StaticMethodCall, Trait,
+    UnaryPostfix, UnaryPrefix, UnaryPrefixOperator, Unset, Variable,
 };
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
-use crate::syntax::{Slot, THIS, argument_value, is_this};
+use super::scope::{Inherited, Scope, Scoped, scope};
+use crate::syntax::{
+    CALLBACK, CALLING_FUNCTIONS, Slot, THIS, UNSERIALIZERS, argument_value, class_or_string,
+    function_name, is_this,
+};
 
 pub(super) const CONSTRUCTOR: &str = "__construct";
 const CLONE: &[u8] = b"clone";
@@ -27,6 +31,12 @@ const REFLECTIVE_WRITES: [&str; 8] = [
     "setrawvaluewithoutlazyinitialization",
     "setvalue",
 ];
+const HYDRATORS: [&str; 4] = ["denormalize", "deserialize", "hydrate", "instantiate"];
+const FROM_CALLABLE: &str = "fromcallable";
+const OPTIONS: &str = "options";
+const ALLOWED_CLASSES: &[u8] = b"allowed_classes";
+const UNSERIALIZED_DATA: &str = "data";
+const STATIC_CALLBACK: &[u8] = b"::";
 const CLONED_OBJECT: &str = "object";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -130,6 +140,8 @@ pub(crate) struct Bodies {
     holdings: BTreeMap<String, Holding>,
     rewritten: Rewritten,
     declared: BTreeSet<String>,
+    hydrated: BTreeSet<String>,
+    reached: BTreeSet<String>,
     #[serde(skip)]
     setters: BTreeSet<String>,
 }
@@ -139,7 +151,9 @@ impl PartialEq for Bodies {
         return self.methods == other.methods
             && self.holdings == other.holdings
             && self.rewritten == other.rewritten
-            && self.declared == other.declared;
+            && self.declared == other.declared
+            && self.hydrated == other.hydrated
+            && self.reached == other.reached;
     }
 }
 
@@ -162,6 +176,8 @@ impl Bodies {
         }
         self.rewritten.extend(other.rewritten);
         self.declared.extend(other.declared);
+        self.hydrated.extend(other.hydrated);
+        self.reached.extend(other.reached);
     }
 
     pub(crate) fn holding(&self, class: &str) -> Option<&Holding> {
@@ -170,6 +186,14 @@ impl Bodies {
 
     pub(crate) fn declares(&self, class: &str) -> bool {
         return self.declared.contains(&class.to_ascii_lowercase());
+    }
+
+    pub(crate) fn hydrates(&self, class: &str) -> bool {
+        return self.hydrated.contains(&class.to_ascii_lowercase());
+    }
+
+    pub(crate) fn reached(&self) -> impl Iterator<Item = &str> {
+        return self.reached.iter().map(String::as_str);
     }
 
     pub(crate) const fn rewritten(&self) -> &Rewritten {
@@ -641,6 +665,8 @@ fn summarize(method: &Method<'_>) -> Option<Body> {
 #[derive(Default)]
 struct Collecting {
     classes: Vec<Option<String>>,
+    scopes: Vec<Scope>,
+    closures: usize,
     bodies: Bodies,
 }
 
@@ -648,17 +674,214 @@ struct Collector<'n, 'arena> {
     names: &'n ResolvedNames<'arena>,
 }
 
-impl Collector<'_, '_> {
+impl<'arena> Collector<'_, 'arena> {
     fn enter(&self, name: &mago_syntax::cst::LocalIdentifier<'_>, collecting: &mut Collecting) {
         let class = text(self.names.resolve(name).unwrap_or(name.value)).to_ascii_lowercase();
         collecting.bodies.declared.insert(class.clone());
         collecting.classes.push(Some(class));
     }
+
+    fn enter_scope<'ast>(
+        &self,
+        parameters: Option<&'ast FunctionLikeParameterList<'arena>>,
+        inherited: Inherited<'_, 'ast, 'arena>,
+        scoped: Scoped<'ast, 'arena>,
+        collecting: &mut Collecting,
+    ) {
+        let found = scope(self.names, parameters, inherited, scoped);
+        collecting.scopes.push(found);
+    }
+
+    fn receiver(&self, object: &Expression<'_>, collecting: &Collecting) -> Option<String> {
+        return match object.unparenthesized() {
+            Expression::Variable(Variable::Direct(variable)) if variable.name == THIS => {
+                if collecting.closures > 0 {
+                    return None;
+                }
+                collecting.classes.last().cloned().flatten()
+            }
+            Expression::Variable(Variable::Direct(variable)) => collecting
+                .scopes
+                .last()?
+                .receiver(variable.name)
+                .map(str::to_owned),
+            Expression::Instantiation(instantiation) => match instantiation.class {
+                Expression::Identifier(class) => Some(text(self.names.get(class))),
+                _ => None,
+            },
+            _ => None,
+        };
+    }
+
+    fn class_receiver(&self, class: &Expression<'_>, collecting: &Collecting) -> Option<String> {
+        return match class {
+            Expression::Identifier(class) => Some(text(self.names.get(class))),
+            Expression::Self_(_) | Expression::Static(_) | Expression::Parent(_) => {
+                collecting.classes.last().cloned().flatten()
+            }
+            _ => None,
+        };
+    }
+
+    fn unserialized(&self, arguments: &ArgumentList<'_>, bodies: &mut Bodies) {
+        let mut options = None;
+        for (position, argument) in arguments.arguments.iter().enumerate() {
+            if spread(argument) {
+                bodies.rewritten = Rewritten::Any;
+                return;
+            }
+            let slot = Slot::of(position, argument);
+            if slot.binds(1, OPTIONS, false) {
+                options = Some(argument_value(argument));
+            } else if !slot.binds(0, UNSERIALIZED_DATA, false) {
+                bodies.rewritten = Rewritten::Any;
+                return;
+            }
+        }
+        match options.and_then(allowed_classes) {
+            Some(Allowed::None) => {}
+            Some(Allowed::Listed(classes)) => {
+                for class in classes {
+                    let Some(class) = class_or_string(self.names, class) else {
+                        bodies.rewritten = Rewritten::Any;
+                        return;
+                    };
+                    bodies
+                        .hydrated
+                        .insert(class.trim_start_matches('\\').to_ascii_lowercase());
+                }
+            }
+            None => bodies.rewritten = Rewritten::Any,
+        }
+    }
 }
 
-fn reflective(method: &ClassLikeMemberSelector<'_>) -> bool {
-    return literal_member(method)
-        .is_some_and(|name| return REFLECTIVE_WRITES.contains(&name.as_str()));
+enum Allowed<'ast, 'arena> {
+    None,
+    Listed(Vec<&'ast Expression<'arena>>),
+}
+
+fn allowed_classes<'ast, 'arena>(
+    options: &'ast Expression<'arena>,
+) -> Option<Allowed<'ast, 'arena>> {
+    let elements = match options.unparenthesized() {
+        Expression::Array(array) => &array.elements,
+        Expression::LegacyArray(array) => &array.elements,
+        _ => return None,
+    };
+    let mut allowed = None;
+    for element in elements {
+        let ArrayElement::KeyValue(pair) = element else {
+            return None;
+        };
+        let Expression::Literal(Literal::String(LiteralString {
+            value: Some(key), ..
+        })) = pair.key.unparenthesized()
+        else {
+            return None;
+        };
+        if !key.eq_ignore_ascii_case(ALLOWED_CLASSES) {
+            continue;
+        }
+        allowed = Some(match pair.value.unparenthesized() {
+            Expression::Literal(Literal::False(_)) => Allowed::None,
+            Expression::Array(array) => Allowed::Listed(listed(&array.elements)?),
+            Expression::LegacyArray(array) => Allowed::Listed(listed(&array.elements)?),
+            _ => return None,
+        });
+    }
+    return allowed;
+}
+
+fn listed<'ast, 'arena>(
+    elements: &'ast mago_syntax::cst::TokenSeparatedSequence<'arena, ArrayElement<'arena>>,
+) -> Option<Vec<&'ast Expression<'arena>>> {
+    return elements
+        .iter()
+        .map(|element| {
+            return match element {
+                ArrayElement::Value(value) => Some(value.value),
+                _ => None,
+            };
+        })
+        .collect();
+}
+
+const fn spread(argument: &Argument<'_>) -> bool {
+    return matches!(argument, Argument::Positional(positional) if positional.ellipsis.is_some());
+}
+
+fn rewriting_name(name: &[u8]) -> bool {
+    return REFLECTIVE_WRITES
+        .iter()
+        .chain(HYDRATORS.iter())
+        .any(|rewriter| return name.eq_ignore_ascii_case(rewriter.as_bytes()));
+}
+
+fn reach(receiver: Option<String>, method: &ClassLikeMemberSelector<'_>, bodies: &mut Bodies) {
+    if !rewriting_member(method) {
+        return;
+    }
+    match receiver {
+        Some(class) => {
+            bodies
+                .reached
+                .insert(class.trim_start_matches('\\').to_ascii_lowercase());
+        }
+        None => bodies.rewritten = Rewritten::Any,
+    }
+}
+
+fn rewriting_member(method: &ClassLikeMemberSelector<'_>) -> bool {
+    return match method {
+        ClassLikeMemberSelector::Identifier(identifier) => rewriting_name(identifier.value),
+        ClassLikeMemberSelector::Expression(selector) => !matches!(
+            selector.expression.unparenthesized(),
+            Expression::Literal(Literal::String(_))
+        ),
+        ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => true,
+    };
+}
+
+fn spelled(callable: &Expression<'_>, scope: Option<&Scope>) -> bool {
+    return match callable.unparenthesized() {
+        Expression::Closure(_)
+        | Expression::ArrowFunction(_)
+        | Expression::PartialApplication(_)
+        | Expression::Instantiation(_)
+        | Expression::Literal(Literal::String(_)) => true,
+        Expression::Variable(Variable::Direct(variable)) => {
+            variable.name == THIS
+                || scope.is_some_and(|scope| return scope.calls_closure(variable.name))
+        }
+        Expression::Array(array) => spelled_pair(&array.elements),
+        Expression::LegacyArray(array) => spelled_pair(&array.elements),
+        _ => false,
+    };
+}
+
+fn spelled_pair(elements: &mago_syntax::cst::TokenSeparatedSequence<'_, ArrayElement<'_>>) -> bool {
+    let mut values = elements.iter();
+    return matches!(
+        (values.next(), values.next(), values.next()),
+        (
+            Some(ArrayElement::Value(_)),
+            Some(ArrayElement::Value(method)),
+            None,
+        ) if matches!(method.value.unparenthesized(), Expression::Literal(Literal::String(_)))
+    );
+}
+
+fn callback<'ast, 'arena>(
+    arguments: &'ast ArgumentList<'arena>,
+    position: usize,
+) -> Option<&'ast Expression<'arena>> {
+    return arguments
+        .arguments
+        .iter()
+        .enumerate()
+        .find(|(at, argument)| return Slot::of(*at, argument).binds(position, CALLBACK, false))
+        .map(|(_, argument)| return argument_value(argument));
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
@@ -677,11 +900,37 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         );
     }
 
+    fn walk_in_function(&self, function: &'ast Function<'arena>, collecting: &mut Collecting) {
+        self.enter_scope(
+            Some(&function.parameter_list),
+            Inherited::Nothing,
+            Scoped::Block(&function.body),
+            collecting,
+        );
+    }
+
+    fn walk_out_function(&self, _: &'ast Function<'arena>, collecting: &mut Collecting) {
+        collecting.scopes.pop();
+    }
+
     fn walk_in_closure(&self, closure: &'ast Closure<'arena>, collecting: &mut Collecting) {
         collecting
             .bodies
             .rewritten
             .holding(writes(|held| HeldWalker.walk_block(&closure.body, held)));
+        let outer = collecting.scopes.last().cloned().unwrap_or_default();
+        collecting.closures = collecting.closures.saturating_add(1);
+        self.enter_scope(
+            Some(&closure.parameter_list),
+            Inherited::Used(&outer, closure.use_clause.as_ref()),
+            Scoped::Block(&closure.body),
+            collecting,
+        );
+    }
+
+    fn walk_out_closure(&self, _: &'ast Closure<'arena>, collecting: &mut Collecting) {
+        collecting.scopes.pop();
+        collecting.closures = collecting.closures.saturating_sub(1);
     }
 
     fn walk_in_arrow_function(
@@ -692,12 +941,24 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting.bodies.rewritten.holding(writes(|held| {
             HeldWalker.walk_expression(arrow.expression, held);
         }));
+        let outer = collecting.scopes.last().cloned().unwrap_or_default();
+        collecting.closures = collecting.closures.saturating_add(1);
+        self.enter_scope(
+            Some(&arrow.parameter_list),
+            Inherited::Captured(&outer),
+            Scoped::Expression(arrow.expression),
+            collecting,
+        );
+    }
+
+    fn walk_out_arrow_function(&self, _: &'ast ArrowFunction<'arena>, collecting: &mut Collecting) {
+        collecting.scopes.pop();
+        collecting.closures = collecting.closures.saturating_sub(1);
     }
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
-        if reflective(&call.method) {
-            collecting.bodies.rewritten = Rewritten::Any;
-        }
+        let receiver = self.receiver(call.object, collecting);
+        reach(receiver, &call.method, &mut collecting.bodies);
     }
 
     fn walk_in_null_safe_method_call(
@@ -705,9 +966,8 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         call: &'ast NullSafeMethodCall<'arena>,
         collecting: &mut Collecting,
     ) {
-        if reflective(&call.method) {
-            collecting.bodies.rewritten = Rewritten::Any;
-        }
+        let receiver = self.receiver(call.object, collecting);
+        reach(receiver, &call.method, &mut collecting.bodies);
     }
 
     fn walk_in_static_method_call(
@@ -715,9 +975,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         call: &'ast StaticMethodCall<'arena>,
         collecting: &mut Collecting,
     ) {
-        if reflective(&call.method) {
+        let from_callable = literal_member(&call.method).as_deref() == Some(FROM_CALLABLE)
+            && callback(&call.argument_list, 0)
+                .is_some_and(|callable| return !spelled(callable, collecting.scopes.last()));
+        if from_callable {
             collecting.bodies.rewritten = Rewritten::Any;
         }
+        let receiver = self.class_receiver(call.class, collecting);
+        reach(receiver, &call.method, &mut collecting.bodies);
     }
 
     fn walk_out_class(&self, _: &'ast Class<'arena>, collecting: &mut Collecting) {
@@ -757,6 +1022,15 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_method(&self, method: &'ast Method<'arena>, collecting: &mut Collecting) {
+        match &method.body {
+            MethodBody::Concrete(block) => self.enter_scope(
+                Some(&method.parameter_list),
+                Inherited::Nothing,
+                Scoped::Block(block),
+                collecting,
+            ),
+            MethodBody::Abstract(_) => collecting.scopes.push(Scope::default()),
+        }
         let Some(scope) = collecting.classes.last() else {
             return;
         };
@@ -799,7 +1073,41 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             .extend(held(block, constructor, delegates));
     }
 
+    fn walk_out_method(&self, _: &'ast Method<'arena>, collecting: &mut Collecting) {
+        collecting.scopes.pop();
+    }
+
+    fn walk_in_property_hook(&self, _: &'ast PropertyHook<'arena>, collecting: &mut Collecting) {
+        collecting.scopes.push(Scope::default());
+    }
+
+    fn walk_out_property_hook(&self, _: &'ast PropertyHook<'arena>, collecting: &mut Collecting) {
+        collecting.scopes.pop();
+    }
+
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, collecting: &mut Collecting) {
+        let Some(name) = function_name(call.function) else {
+            if !spelled(call.function, collecting.scopes.last()) {
+                collecting.bodies.rewritten = Rewritten::Any;
+            }
+            return;
+        };
+        if UNSERIALIZERS
+            .iter()
+            .any(|unserializer| return name.eq_ignore_ascii_case(unserializer))
+        {
+            self.unserialized(&call.argument_list, &mut collecting.bodies);
+            return;
+        }
+        let calls_by_name = CALLING_FUNCTIONS.iter().any(|&(function, position)| {
+            return name.eq_ignore_ascii_case(function)
+                && callback(&call.argument_list, position)
+                    .is_some_and(|callable| return !spelled(callable, collecting.scopes.last()));
+        });
+        if calls_by_name {
+            collecting.bodies.rewritten = Rewritten::Any;
+            return;
+        }
         if !names_clone(call.function) {
             return;
         }
@@ -822,9 +1130,20 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         let rewrites = match partial {
-            PartialApplication::Function(partial) => names_clone(partial.function),
-            PartialApplication::Method(partial) => reflective(&partial.method),
-            PartialApplication::StaticMethod(partial) => reflective(&partial.method),
+            PartialApplication::Function(partial) => function_name(partial.function).map_or_else(
+                || return !spelled(partial.function, collecting.scopes.last()),
+                rewriting_function,
+            ),
+            PartialApplication::Method(partial) => {
+                let receiver = self.receiver(partial.object, collecting);
+                reach(receiver, &partial.method, &mut collecting.bodies);
+                false
+            }
+            PartialApplication::StaticMethod(partial) => {
+                let receiver = self.class_receiver(partial.class, collecting);
+                reach(receiver, &partial.method, &mut collecting.bodies);
+                false
+            }
         };
         if rewrites {
             collecting.bodies.rewritten = Rewritten::Any;
@@ -838,10 +1157,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     ) {
         if string.value.is_some_and(|value| {
             let named = value.strip_prefix(b"\\").unwrap_or(value);
-            return named.eq_ignore_ascii_case(CLONE)
-                || REFLECTIVE_WRITES
-                    .iter()
-                    .any(|write| return named.eq_ignore_ascii_case(write.as_bytes()));
+            let member = named
+                .windows(STATIC_CALLBACK.len())
+                .rposition(|window| return window == STATIC_CALLBACK)
+                .and_then(|at| return named.get(at.saturating_add(STATIC_CALLBACK.len())..));
+            return [Some(named), member]
+                .into_iter()
+                .flatten()
+                .any(|name| return rewriting_function(name) || rewriting_name(name));
         }) {
             collecting.bodies.rewritten = Rewritten::Any;
         }
@@ -849,18 +1172,14 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
 }
 
 fn names_clone(function: &Expression<'_>) -> bool {
-    let Expression::Identifier(identifier) = function else {
-        return false;
-    };
-    let name: &[u8] = match identifier {
-        Identifier::Local(local) => local.value,
-        Identifier::Qualified(qualified) => qualified.value,
-        Identifier::FullyQualified(qualified) => qualified.value,
-    };
-    return name
-        .rsplit(|byte| return *byte == b'\\')
-        .next()
-        .is_some_and(|last| return last.eq_ignore_ascii_case(CLONE));
+    return function_name(function).is_some_and(|name| return name.eq_ignore_ascii_case(CLONE));
+}
+
+fn rewriting_function(name: &[u8]) -> bool {
+    return name.eq_ignore_ascii_case(CLONE)
+        || UNSERIALIZERS
+            .iter()
+            .any(|unserializer| return name.eq_ignore_ascii_case(unserializer));
 }
 
 fn cloned_with(properties: &Expression<'_>, rewritten: &mut Rewritten) {
@@ -1052,6 +1371,13 @@ fn literal_member_text(selector: &ClassLikeMemberSelector<'_>) -> Option<String>
 
 pub(super) fn collect(names: &ResolvedNames<'_>, program: &Program<'_>) -> Bodies {
     let mut collecting = Collecting::default();
-    Collector { names }.walk_program(program, &mut collecting);
+    let collector = Collector { names };
+    collector.enter_scope(
+        None,
+        Inherited::Nothing,
+        Scoped::Program(program),
+        &mut collecting,
+    );
+    collector.walk_program(program, &mut collecting);
     return collecting.bodies;
 }

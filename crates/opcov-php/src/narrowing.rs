@@ -3,6 +3,7 @@ mod built;
 mod flow;
 mod held;
 mod reads;
+mod scope;
 mod supplied;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

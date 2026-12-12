@@ -100,4 +100,93 @@ mod readonly_disablers {
             "ReflectionProperty::setValue() may initialise the disk of an object made without its constructor"
         );
     }
+
+    #[test]
+    fn unserialize_may_make_any_class_without_its_constructor() {
+        assert!(
+            reaches_relabelled(Some("Unserialized")),
+            "unserialize() without allowed_classes may build a RelabelledWrite with any disk"
+        );
+    }
+
+    #[test]
+    fn unserialize_allowing_the_class_may_make_it_without_its_constructor() {
+        assert!(
+            reaches_relabelled(Some("UnserializedClass")),
+            "allowed_classes names RelabelledWrite, so unserialize() may build one with any disk"
+        );
+    }
+
+    #[test]
+    fn unserialize_allowing_only_other_classes_leaves_the_property_exact() {
+        assert!(
+            !reaches_relabelled(Some("UnserializedElsewhere")),
+            "allowed_classes names only RemoteDisk or no class, so no RelabelledWrite is built from the data"
+        );
+    }
+
+    #[test]
+    fn a_vendor_hydrator_may_make_any_class_without_its_constructor() {
+        assert!(
+            reaches_relabelled(Some("Hydrated")),
+            "a deserializer builds whatever its type and the types of its properties name, beyond what opcov can read"
+        );
+    }
+
+    #[test]
+    fn a_clone_name_built_at_run_time_names_no_property() {
+        assert!(
+            reaches_relabelled(Some("RuntimeClone")),
+            "'clo' . 'ne' may be called as clone() with any properties"
+        );
+    }
+
+    #[test]
+    fn a_callable_name_built_at_run_time_may_be_clone() {
+        assert!(
+            reaches_relabelled(Some("RuntimeCallable")),
+            "call_user_func() may call the clone() a concatenation names"
+        );
+    }
+
+    #[test]
+    fn a_method_name_built_at_run_time_may_be_a_reflection_write() {
+        assert!(
+            reaches_relabelled(Some("RuntimeReflection")),
+            "'set' . $suffix may name ReflectionProperty::setValue()"
+        );
+    }
+
+    #[test]
+    fn a_method_name_built_at_run_time_on_a_project_class_calls_only_code_opcov_reads() {
+        assert!(
+            !reaches_relabelled(Some("DynamicOnProject")),
+            "RemoteDisk and its hierarchy are project classes, so any method a name picks is one opcov reads"
+        );
+    }
+
+    #[test]
+    fn a_method_name_built_at_run_time_on_a_vendor_class_may_be_a_rewriter() {
+        assert!(
+            reaches_relabelled(Some("DynamicOnVendor")),
+            "DeepCopy is vendor code opcov does not read, so the name may pick a method that rewrites the disk"
+        );
+    }
+
+    #[test]
+    fn a_parameter_that_may_be_a_name_may_name_clone() {
+        assert!(
+            reaches_relabelled(Some("ClosureOrName")),
+            "a Closure|string parameter may hold 'clone'"
+        );
+    }
+
+    #[test]
+    fn calls_of_closures_and_spelled_names_leave_the_property_exact() {
+        assert!(
+            !reaches_relabelled(Some("SpelledCalls")),
+            "a Closure parameter, variables holding only closures, a first-class callable and a literal method \
+             name call nothing that may write the disk"
+        );
+    }
 }

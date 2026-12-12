@@ -178,6 +178,8 @@ the parameters of a container binding, extender or resolving closure
 promoted property it narrows to what a binding or contextual binding gives,
 proves nothing beyond its native type, as a docblock would; an event listener
 or pipeline stage registered with vendor code keeps only its own native types.
+What `unserialize()` or `igbinary_unserialize()` returns proves nothing at
+any depth, whatever a `@var` tag says.
 
 A vendor API is trusted as its stubs type it only while nothing that may be
 null reaches it. A vendor call given such a value, or a callback that may

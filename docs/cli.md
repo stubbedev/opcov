@@ -1216,8 +1216,28 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   no code calls `clone` as a string or `clone(...)`; and nothing calls a
   reflection write that may set it (`setValue()`, `setRawValue()`,
   `newInstanceWithoutConstructor()`, the lazy-object initialisers), also
-  through a callable or a string naming it. A property a subclass
-  constructor writes itself may still hold a subclass.
+  through a callable or a string naming it (`'ReflectionProperty::setValue'`
+  included). Nor may anything build the object without its constructor:
+  `unserialize()` or `igbinary_unserialize()` ends exactness for every class
+  unless its `allowed_classes` option lists the classes literally (then for
+  those classes and their hierarchy) or is `false`, and a vendor hydrator
+  (`deserialize()`, `denormalize()`, `hydrate()`, `instantiate()`) ends it
+  for every class, since it may build whatever the types of the properties it
+  fills name. A name built at run time may be any of these, so a call whose
+  function or method name is not written out (`$name(...)`,
+  `$object->$method(...)`, `$object->{'set' . $suffix}(...)`) ends exactness
+  for every class, unless the method's receiver is a class whose whole
+  hierarchy is project code (`$this` outside a closure, `new Foo`, `Foo::`,
+  `self::`, or a parameter natively typed `Foo` that is only ever a receiver),
+  since then every method the name may pick is one opcov reads; the same holds
+  for a reflection write or hydrator called by its own name. A callable that
+  is not a closure, a first-class callable, a literal name or a variable
+  holding only closures ends exactness for every class when it is handed to
+  `call_user_func()`, `array_map()`, `Closure::fromCallable()` or another
+  native function that calls it. A `Closure` parameter the function never
+  writes, and a variable assigned only closures and only called, are not
+  names. A property a subclass constructor writes itself may still hold a
+  subclass.
 
 ### Request
 

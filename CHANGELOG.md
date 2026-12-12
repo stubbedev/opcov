@@ -163,13 +163,6 @@ as the release notes, and refuses to release a version that has no section here.
   `foreach` over an array holding it or a callback it is handed to, a lookup
   pushed through the other name reaches the elements read through
   `$types` (#212).
-- The gate no longer proves a `?->` or `??` on what the container hands
-  project code beyond its native type. The parameters of a binding, extender
-  or resolving closure (`function ($app)`, `function ($service)`), and a
-  constructor parameter or promoted property narrowed to what a binding or a
-  contextual binding gives, now count as typed by a docblock: they prove
-  nothing about null that their native type does not, and the elements of a
-  collection among them prove nothing either (#215).
 - The gate treats a generic container that is not `Traversable` as it treats a
   collection: any class one of whose instance methods returns one of its
   templates, such as a `Box` whose `get()` returns `TValue`. What such a
@@ -187,6 +180,9 @@ as the release notes, and refuses to release a version that has no section here.
   contextual binding gives, now count as typed by a docblock: they prove
   nothing about null that their native type does not, and the elements of a
   collection among them prove nothing either (#215).
+- The gate no longer proves a `?->` or `??` on what `unserialize()` or
+  `igbinary_unserialize()` returns, even under a `@var` tag: the data may
+  encode `null` anywhere (#216).
 - The gate no longer proves a `?->` or `??` on an untyped parameter of a
   closure passed to a method that stores it, such as a setter whose stored
   callback is later called with a lookup that missed. An untyped callback
@@ -208,7 +204,17 @@ as the release notes, and refuses to release a version that has no section here.
   anywhere in the project writes a property of that name, since
   `Closure::bind()` may run it in the class, or when a reflection write such
   as `ReflectionProperty::setValue()` or `newInstanceWithoutConstructor()`
-  is called (#213).
+  is called (#213). Nor when `unserialize()` may build the class without its
+  constructor (any class unless `allowed_classes` lists classes literally or
+  is `false`), when a vendor hydrator such as `deserialize()`,
+  `denormalize()`, `hydrate()` or `instantiate()` is called, or when a call
+  names its function or method at run time (`$name(...)`,
+  `$object->$method(...)`, a callable other than a closure, a first-class
+  callable or a literal name handed to `call_user_func()` or `array_map()`),
+  since such a name may be `clone` or a reflection write. A method call on a
+  receiver whose whole hierarchy is project code (`$this`, `new Foo`, `Foo::`
+  or a parameter natively typed `Foo` used only as a receiver) reaches only
+  code opcov reads, so its name, written out or not, changes nothing (#216).
 - `opcov consumers` no longer keeps a property's constructor-given class or
   strategy when a method of its class's hierarchy writes it through an object
   other than `$this` or through a dynamic name, or when a `clone()` with

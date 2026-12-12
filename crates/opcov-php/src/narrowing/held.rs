@@ -206,10 +206,19 @@ pub(crate) fn reassigned<'b>(
     {
         return true;
     }
+    let opened = bodies.clone().flat_map(Bodies::reached).any(|receiver| {
+        return lineage(codebase, receiver)
+            .iter()
+            .any(|reached| return !bodies.clone().any(|bodies| return bodies.declares(reached)));
+    });
+    if opened {
+        return true;
+    }
     let holders = lineage(codebase, class);
     if holders.iter().any(|holder| {
-        return !bodies.clone().any(|bodies| return bodies.declares(holder))
-            && !outside_private_reach(codebase, holder, class, property);
+        return bodies.clone().any(|bodies| return bodies.hydrates(holder))
+            || (!bodies.clone().any(|bodies| return bodies.declares(holder))
+                && !outside_private_reach(codebase, holder, class, property));
     }) {
         return true;
     }

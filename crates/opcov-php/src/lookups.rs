@@ -30,6 +30,8 @@ use mago_syntax::cst::{
 use mago_syntax::walker::Walker;
 use mago_word::{Word, word};
 
+use crate::syntax::{CALLING_FUNCTIONS, UNSERIALIZERS, function_name};
+
 const EXTRACT: &[u8] = b"extract";
 const COMPACT: &[u8] = b"compact";
 const GET_DEFINED_VARS: &[u8] = b"get_defined_vars";
@@ -39,25 +41,6 @@ const SET: &[u8] = b"set";
 const VALUE: &[u8] = b"$value";
 const THIS: &[u8] = b"$this";
 const CLOSURE: &[u8] = b"Closure";
-
-const INVOKING_FUNCTIONS: [&[u8]; 16] = [
-    b"array_all",
-    b"array_any",
-    b"array_filter",
-    b"array_find",
-    b"array_find_key",
-    b"array_map",
-    b"array_reduce",
-    b"array_walk",
-    b"array_walk_recursive",
-    b"call_user_func",
-    b"call_user_func_array",
-    b"iterator_apply",
-    b"preg_replace_callback",
-    b"uasort",
-    b"uksort",
-    b"usort",
-];
 
 const INVOKING_CLASSES: [&[u8]; 6] = [
     b"Illuminate\\Database\\Concerns\\BuildsQueries",
@@ -316,6 +299,12 @@ fn holder(atomic: &TAtomic) -> bool {
         }
         _ => false,
     };
+}
+
+fn unserializes(callee: &FunctionLikeMetadata) -> bool {
+    return UNSERIALIZERS
+        .iter()
+        .any(|name| return callee.name.as_bytes().eq_ignore_ascii_case(name));
 }
 
 const fn mutation_free(callee: &FunctionLikeMetadata) -> bool {
@@ -703,13 +692,7 @@ fn named<'arena>(node: Node<'_, 'arena>, found: &mut Vec<Root<'arena>>, indirect
 }
 
 fn calls_native(call: &FunctionCall<'_>, name: &[u8]) -> bool {
-    let Expression::Identifier(identifier) = call.function else {
-        return false;
-    };
-    return identifier
-        .value()
-        .rsplit(|byte| return *byte == b'\\')
-        .next()
+    return function_name(call.function)
         .is_some_and(|local| return local.eq_ignore_ascii_case(name));
 }
 
@@ -2289,9 +2272,9 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             return !callees.is_empty()
                 && callees.iter().all(|callee| {
                     return calls_back(callee)
-                        && INVOKING_FUNCTIONS
-                            .iter()
-                            .any(|name| return callee.name.as_bytes().eq_ignore_ascii_case(name));
+                        && CALLING_FUNCTIONS.iter().any(|(name, _)| {
+                            return callee.name.as_bytes().eq_ignore_ascii_case(name);
+                        });
                 });
         }
         let Some((classes, method)) = self.receivers(call) else {
@@ -2333,6 +2316,11 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
 
     fn call(&self, call: Call<'_, 'arena>, roots: &Roots<'arena>) -> Taint {
         let (inputs, callees) = self.invoked(call, roots);
+        if matches!(call, Call::Function(_))
+            && callees.iter().any(|callee| return unserializes(callee))
+        {
+            return Taint::VALUE;
+        }
         return self.called(inputs, &callees);
     }
 
