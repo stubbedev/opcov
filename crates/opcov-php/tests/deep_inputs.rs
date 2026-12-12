@@ -10,7 +10,7 @@ mod deep_inputs {
 
     use opcov_php::{Index, Project, Request};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const TERMS: usize = 4000;
     const CALLS: usize = 200;
@@ -123,7 +123,7 @@ class Deep
 
     #[test]
     fn deep_expressions_statements_and_docblock_unions_are_searched_without_exhausting_the_stack() {
-        let root = project_copy("deep-inputs");
+        let root = fixture_copy("project", "deep-inputs");
         write(&root, "app/Deep/Deep.php", &source());
         let index = Index::build(&Project::open(&root).unwrap()).unwrap();
         let request: Request = serde_json::from_str(

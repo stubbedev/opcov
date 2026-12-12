@@ -8,7 +8,7 @@ mod empty_unions {
 
     use opcov_php::{Index, Project, Request};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const SOURCE: &str = "<?php
 
@@ -30,7 +30,7 @@ class Encoded
 
     #[test]
     fn a_value_whose_elements_flatten_to_nothing_is_converted_without_a_type() {
-        let root = project_copy("empty-unions");
+        let root = fixture_copy("project", "empty-unions");
         let path = root.join("app/Empty/Encoded.php");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, SOURCE).unwrap();

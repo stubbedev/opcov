@@ -39,6 +39,14 @@ final class Shelf implements IteratorAggregate
     }
 
     /**
+     * @param callable(TValue): TValue $callback
+     */
+    public function transform(callable $callback): void
+    {
+        $this->items = array_map($callback, $this->items);
+    }
+
+    /**
      * @return Traversable<int, TValue>
      */
     public function getIterator(): Traversable

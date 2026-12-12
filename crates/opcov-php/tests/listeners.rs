@@ -6,7 +6,7 @@ mod fixture;
 mod listeners {
     use opcov_php::{Index, Project, Request, Resolution};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const EVENTS: (&str, &str) = (
         "app/Shop/Events.php",
@@ -53,7 +53,7 @@ class SubOrderPlaced extends OrderPlaced
     );
 
     fn index(name: &str, files: &[(&str, &str)]) -> Index {
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         for (path, source) in files.iter().chain([&EVENTS]) {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -146,6 +146,23 @@ as the release notes, and refuses to release a version that has no section here.
   possibly null, and for `$this->...()`, `parent::...()`, `self::...()` and
   `static::...()` the elements of `$this`, unless the method and every
   override of it are declared `@pure` or `@psalm-mutation-free` (#209).
+- The gate no longer proves a `?->` or `??` on an element of a collection that
+  code it cannot see may have filled. The elements of a `Traversable` whose
+  class docblock fixes them (`@extends Collection<int, Type>`, also `$this` in
+  such a class and a native `Pile $pile` parameter) and those of a collection
+  a vendor property's docblock types prove nothing, so a lookup another method
+  pushed into the object no longer reaches a proven `each()` or `foreach`. A
+  collection a function makes itself keeps its elements only until it is
+  passed to project code (a project function, method or constructor, a
+  project method called on it), stored in a property or static property,
+  yielded, returned next to a closure that reads it later, or named by
+  `compact()`. A method that stores what a callback returns, such as
+  `transform()`, leaves its receiver's elements possibly null (#211).
+- The gate follows a collection through every variable that holds it: after
+  `$alias = $types`, `$all = [$types]`, `$alias = $types->push(...)`, a
+  `foreach` over an array holding it or a callback it is handed to, a lookup
+  pushed through the other name reaches the elements read through
+  `$types` (#212).
 - The gate no longer proves a `?->` or `??` on an untyped parameter of a
   closure passed to a method that stores it, such as a setter whose stored
   callback is later called with a lookup that missed. An untyped callback
@@ -161,7 +178,13 @@ as the release notes, and refuses to release a version that has no section here.
   write the property again: not when it is `public(set)`, when a `__clone()`
   in its class's hierarchy reinitialises it (PHP 8.3), also through an alias
   of `$this` or a dynamic name, or when a `clone()` with properties (PHP 8.5)
-  names it or builds its properties at run time (#210).
+  names it or builds its properties at run time (#210). Nor when a vendor
+  class or trait is in the hierarchy, since opcov reads no vendor code (a
+  vendor parent class cannot reach a private property), when a closure
+  anywhere in the project writes a property of that name, since
+  `Closure::bind()` may run it in the class, or when a reflection write such
+  as `ReflectionProperty::setValue()` or `newInstanceWithoutConstructor()`
+  is called (#213).
 - `opcov consumers` no longer keeps a property's constructor-given class or
   strategy when a method of its class's hierarchy writes it through an object
   other than `$this` or through a dynamic name, or when a `clone()` with

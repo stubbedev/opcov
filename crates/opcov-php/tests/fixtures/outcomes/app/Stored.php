@@ -81,4 +81,36 @@ final class Stored
 
         return $held;
     }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function transformed(array $map): void
+    {
+        $types = new Collection([CleanType::ADMIN]);
+        $types->transform(fn ($kind) => $map[$kind->value]);
+        $types->each(fn ($type) => $type?->value);
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function transformedShelf(array $map): void
+    {
+        $types = new Shelf([CleanType::ADMIN]);
+        $types->transform(fn ($kind) => $map[$kind->value]);
+        foreach ($types as $type) {
+            echo $type?->value;
+        }
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function pushedHolder(array $map, string $key): void
+    {
+        $holders = new Collection([new Holder(CleanType::ADMIN)]);
+        $holders->push(new Holder($map[$key]));
+        $holders->each(fn ($holder) => $holder?->promoted());
+    }
 }

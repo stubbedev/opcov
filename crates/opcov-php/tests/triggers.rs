@@ -10,7 +10,7 @@ mod triggers {
 
     use opcov_php::{Index, Overlaid, Project, Request, Resolution, Search};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/triggers");
@@ -260,7 +260,7 @@ final class Fires
 
     #[test]
     fn dispatching_a_job_fires_no_event() {
-        let root = project_copy("triggers-job-dispatch");
+        let root = fixture_copy("project", "triggers-job-dispatch");
         for (path, source) in SHOP {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -198,7 +198,32 @@ that may be null leaves the receiver's elements possibly null:
 out prove nothing, as `$types[] = $map[$key]` does. A call on `$this` or
 through `parent::`, `self::` or `static::` does the same to `$this`. Only a
 method that it and every override of it declare `@pure` or
-`@psalm-mutation-free` keeps its arguments out of its receiver.
+`@psalm-mutation-free` keeps its arguments out of its receiver. A callback
+whose declared return type is one of the class's templates, as
+`transform(callable(TValue, TKey): TValue $callback)` declares, may have its
+results stored the same way, so `$types->transform(fn ($t) => $map[$t])`
+leaves the elements possibly null.
+
+PHP checks no element type, so the elements of a collection (an object that is
+`Traversable`) are typed only by docblocks, and any code holding the object may
+have pushed a lookup that missed into it. Two kinds of collection therefore
+prove nothing about their elements, wherever they are read (`each()`,
+`foreach`, `first()`, a templated property such as `$this->items`): one
+without type arguments of its own, whose elements a class docblock fixes
+(`@extends Collection<int, Type>`, also `$this` inside such a class or a native
+`Pile $pile` parameter), and one a vendor property's docblock types. A
+collection a function makes itself, such as `new Collection([...])` or a vendor
+call's result (`User::all()`), keeps its elements while no code outside the
+function can reach it: it loses them when it is passed to a project function,
+method or constructor (or to a vendor one also given something that may be
+null, or a callable that is not a closure written there), when a project
+method is called on it, when it is stored in a property, a static property or
+an object a parameter holds, when it is yielded, returned from a function that
+also makes a closure it does not hand to a calling callee, or named by
+`compact()`, and when `get_defined_vars()` or a variable variable reads it. A
+variable assigned the collection, an array holding it, a `foreach` variable or
+a callback parameter it is handed to is the same object, so what is pushed
+through one reaches the elements read through the other.
 
 PHP checks a by-reference parameter's type only when the call starts, so a
 variable passed to one holds whatever the callee wrote. A project function, or

@@ -13,7 +13,7 @@ mod graph {
         Changed, FileChange, Graph, Index, Overlaid, Project, Revision, RouteTable, Routes,
     };
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const REPORT: &str = "app/Services/Report.php";
     const ROUTES: &str = "app/routes.php";
@@ -64,7 +64,7 @@ mod graph {
     }
 
     fn scenario() -> Scenario {
-        let root = project_copy("graph-project");
+        let root = fixture_copy("project", "graph-project");
         let original = fs::read_to_string(root.join(REPORT)).unwrap();
         let head_report = replaced(&original, RENDER, HEAD_RENDER);
         fs::write(root.join(REPORT), &head_report).unwrap();
@@ -271,7 +271,7 @@ mod graph {
 
     #[test]
     fn a_call_dropped_from_a_trait_method_is_removed_from_each_using_class() {
-        let root = project_copy("graph-trait");
+        let root = fixture_copy("project", "graph-trait");
         let original = fs::read_to_string(root.join(RUNS)).unwrap();
         let head = replaced(
             &replaced(&original, "        (new static())->handle();\n", ""),
@@ -376,7 +376,7 @@ mod graph {
     }
 
     fn shared_and_independent(sides: &Sides<'_>) -> (usize, serde_json::Value, serde_json::Value) {
-        let root = project_copy(sides.name);
+        let root = fixture_copy("project", sides.name);
         for (path, contents) in sides.head {
             let target = root.join(path);
             fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -841,7 +841,7 @@ mod graph {
 
     #[test]
     fn each_node_lists_the_ways_the_framework_and_the_test_runners_enter_it() {
-        let root = project_copy("graph-entries");
+        let root = fixture_copy("project", "graph-entries");
         for (path, contents) in ENTRY_FILES {
             let target = root.join(path);
             fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -929,7 +929,7 @@ mod graph {
     #[test]
     fn the_markdown_summary_lists_each_risk_and_folds_callers_by_namespace() {
         let changes = [whole(MAKER), whole(FIRST), whole(SECOND)];
-        let root = project_copy("graph-markdown-risks");
+        let root = fixture_copy("project", "graph-markdown-risks");
         for (path, contents) in [
             (MAKER, maker("Second")),
             (FIRST, runner("First", "")),

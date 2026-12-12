@@ -18,6 +18,9 @@ mod outcomes {
     const DEFERRED: &str = "app/Deferred.php";
     const STORED: &str = "app/Stored.php";
     const KINDS: &str = "app/Kinds.php";
+    const PILE: &str = "app/Pile.php";
+    const SHARED: &str = "app/Shared.php";
+    const ALIASED: &str = "app/Aliased.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -635,6 +638,9 @@ mod outcomes {
                     nullsafe("added", "$type?->value"),
                     nullsafe("pushedCase", "$type?->value"),
                     nullsafe("held", "$type?->value"),
+                    nullsafe("transformed", "$type?->value"),
+                    nullsafe("transformedShelf", "$type?->value"),
+                    nullsafe("pushedHolder", "$holder?->promoted()"),
                 ]
             )),
             named(&[
@@ -645,10 +651,13 @@ mod outcomes {
                 ("added: $type?->value", None),
                 ("pushedCase: $type?->value", Some(Always::NonNull)),
                 ("held: $type?->value", Some(Always::NonNull)),
+                ("transformed: $type?->value", None),
+                ("transformedShelf: $type?->value", None),
+                ("pushedHolder: $holder?->promoted()", Some(Always::NonNull)),
             ]),
             "push(), put(), offsetSet(), [] and add() store a lookup that may miss among the elements each() and \
-             foreach hand out; a case stored there is never null, and a method declared mutation-free keeps its \
-             argument out of its receiver"
+             foreach hand out, and transform() stores what its callback returns; a case or an object stored there \
+             is never null, and a method declared mutation-free keeps its argument out of its receiver"
         );
     }
 
@@ -667,6 +676,94 @@ mod outcomes {
                 ("pushedToParent: $type?->value", None),
             ]),
             "$this->push() and parent::push() store a lookup that may miss among the elements each() hands out"
+        );
+    }
+
+    #[test]
+    fn the_elements_a_class_declares_by_docblock_may_be_null_wherever_its_object_comes_from() {
+        assert_eq!(
+            facts(decided(
+                PILE,
+                &[
+                    nullsafe("walked", "$type?->value"),
+                    nullsafe("iterated", "$type?->value"),
+                    nullsafe("itemized", "$type?->value"),
+                ]
+            ))
+            .into_iter()
+            .chain(facts(decided(
+                SHARED,
+                &[nullsafe("nativeParameter", "$type?->value")]
+            )))
+            .collect::<Vec<_>>(),
+            named(&[
+                ("walked: $type?->value", None),
+                ("iterated: $type?->value", None),
+                ("itemized: $type?->value", None),
+                ("nativeParameter: $type?->value", None),
+            ]),
+            "only @extends Collection<int, CleanType> types Pile's elements, and Shared::pushedThenWalked() pushes \
+             a lookup that may miss into the Pile whose walked() reads them"
+        );
+    }
+
+    #[test]
+    fn a_collection_that_escapes_to_project_code_may_hold_what_it_stored_there() {
+        assert_eq!(
+            facts(decided(
+                SHARED,
+                &[
+                    nullsafe("filledByCallee", "$type?->value"),
+                    nullsafe("filledByConstructor", "$type?->value"),
+                    nullsafe("stashed", "$type?->value"),
+                    nullsafe("chained", "$type?->value"),
+                    nullsafe("returnedWithReader", "$type?->value"),
+                    nullsafe("yielded", "$type?->value"),
+                    nullsafe("compacted", "$type?->value"),
+                    nullsafe("kept", "$type?->value"),
+                    nullsafe("returnedAfterReading", "$type?->value"),
+                ]
+            )),
+            named(&[
+                ("filledByCallee: $type?->value", None),
+                ("filledByConstructor: $type?->value", None),
+                ("stashed: $type?->value", None),
+                ("chained: $type?->value", None),
+                ("returnedWithReader: $type?->value", None),
+                ("yielded: $type?->value", None),
+                ("compacted: $type?->value", None),
+                ("kept: $type?->value", Some(Always::NonNull)),
+                ("returnedAfterReading: $type?->value", Some(Always::NonNull)),
+            ]),
+            "fill(), Filler, stash() and fillAll() push a lookup that may miss into the collection they were \
+             handed, push() returns its receiver, and a caller may push into a returned or yielded collection \
+             before a closure or the generator reads it; a collection only vendor code sees, or that is returned \
+             after every read, keeps its elements"
+        );
+    }
+
+    #[test]
+    fn a_collection_reached_through_another_variable_shares_its_elements() {
+        assert_eq!(
+            facts(decided(
+                ALIASED,
+                &[
+                    nullsafe("aliased", "$type?->value"),
+                    nullsafe("listed", "$type?->value"),
+                    nullsafe("returnedByPush", "$type?->value"),
+                    nullsafe("iteratedAlias", "$type?->value"),
+                    nullsafe("handedToCallback", "$type?->value"),
+                ]
+            )),
+            named(&[
+                ("aliased: $type?->value", None),
+                ("listed: $type?->value", None),
+                ("returnedByPush: $type?->value", None),
+                ("iteratedAlias: $type?->value", None),
+                ("handedToCallback: $type?->value", None),
+            ]),
+            "an assignment copies the handle of an object, not the object, so a lookup pushed through the copy \
+             reaches the elements read through the original"
         );
     }
 

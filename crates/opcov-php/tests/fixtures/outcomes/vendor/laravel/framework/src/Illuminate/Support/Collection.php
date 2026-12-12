@@ -64,6 +64,19 @@ class Collection implements ArrayAccess, IteratorAggregate
     }
 
     /**
+     * @param callable(TValue, TKey): TValue $callback
+     * @return $this
+     */
+    public function transform(callable $callback)
+    {
+        foreach ($this->items as $key => $item) {
+            $this->items[$key] = $callback($item, $key);
+        }
+
+        return $this;
+    }
+
+    /**
      * @param TKey $key
      */
     public function offsetExists($key): bool

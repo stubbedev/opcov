@@ -6,7 +6,7 @@ mod fixture;
 mod listener_edges {
     use opcov_php::{Index, Project, Request, Resolution};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const EVENTS: (&str, &str) = (
         "app/Shop/Events.php",
@@ -140,7 +140,7 @@ final class ShopEvents extends EventServiceProvider
     );
 
     fn index(name: &str, files: &[(&str, &str)]) -> Index {
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         for (path, source) in
             files
                 .iter()

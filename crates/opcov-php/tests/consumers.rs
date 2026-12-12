@@ -9,7 +9,7 @@ mod consumers {
 
     use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     fn index() -> &'static Index {
         static INDEX: OnceLock<Index> = OnceLock::new();
@@ -156,7 +156,7 @@ mod consumers {
 
     #[test]
     fn a_variable_named_like_a_target_is_no_mention_but_a_static_property_is() {
-        let root = project_copy("consumers-variables");
+        let root = fixture_copy("project", "consumers-variables");
         std::fs::write(
             root.join("app/Services/Settings.php"),
             "<?php\n\nnamespace App\\Services;\n\nfinal class Settings\n{\n    public static string $zone = 'UTC';\n}\n",
@@ -198,7 +198,7 @@ mod consumers {
 
     #[test]
     fn a_property_read_on_this_resolves_to_the_class_it_runs_in() {
-        let root = project_copy("consumers-this-property");
+        let root = fixture_copy("project", "consumers-this-property");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -243,7 +243,7 @@ mod consumers {
 
     #[test]
     fn a_repeated_property_read_on_a_typed_variable_stays_its_class() {
-        let root = project_copy("consumers-repeated-property");
+        let root = fixture_copy("project", "consumers-repeated-property");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -294,7 +294,7 @@ mod consumers {
 
     #[test]
     fn a_repeated_chained_property_read_binds_every_link_to_its_declared_class() {
-        let root = project_copy("consumers-repeated-chain");
+        let root = fixture_copy("project", "consumers-repeated-chain");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -371,7 +371,7 @@ mod consumers {
 
     #[test]
     fn a_class_built_from_a_returned_class_constant_is_typed_by_the_return() {
-        let root = project_copy("consumers-returned-class");
+        let root = fixture_copy("project", "consumers-returned-class");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -425,7 +425,7 @@ mod consumers {
 
     #[test]
     fn a_receiver_typed_partly_as_any_object_matches_the_rest_by_name() {
-        let root = project_copy("consumers-open-union");
+        let root = fixture_copy("project", "consumers-open-union");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -476,7 +476,7 @@ mod consumers {
 
     #[test]
     fn a_class_named_call_binds_to_the_member_its_lookup_finds_and_static_dispatches_late() {
-        let root = project_copy("consumers-binding");
+        let root = fixture_copy("project", "consumers-binding");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -533,7 +533,7 @@ mod consumers {
 
     #[test]
     fn a_receiver_narrowed_by_a_structural_check_stays_its_class() {
-        let root = project_copy("consumers-narrowed");
+        let root = fixture_copy("project", "consumers-narrowed");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -578,7 +578,7 @@ mod consumers {
 
     #[test]
     fn a_member_only_the_using_classes_declare_is_typed_in_the_trait_by_them() {
-        let root = project_copy("consumers-trait-scope");
+        let root = fixture_copy("project", "consumers-trait-scope");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -627,7 +627,7 @@ mod consumers {
 
     #[test]
     fn an_untyped_property_written_only_with_known_types_is_typed_by_them() {
-        let root = project_copy("consumers-inferred");
+        let root = fixture_copy("project", "consumers-inferred");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -720,7 +720,7 @@ mod consumers {
 
     #[test]
     fn a_closure_passed_to_a_forwarded_builder_method_gets_the_models_of_the_query() {
-        let root = project_copy("consumers-forwarded-callable");
+        let root = fixture_copy("project", "consumers-forwarded-callable");
         let builder =
             root.join("vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php");
         let stub = std::fs::read_to_string(&builder).unwrap().replace(
@@ -775,7 +775,7 @@ mod consumers {
 
     #[test]
     fn parent_in_a_trait_resolves_to_the_parent_of_each_using_class() {
-        let root = project_copy("consumers-trait-parent");
+        let root = fixture_copy("project", "consumers-trait-parent");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -825,7 +825,7 @@ mod consumers {
 
     #[test]
     fn a_private_member_is_used_only_from_its_own_class_and_the_framework_never_calls_it() {
-        let root = project_copy("consumers-private");
+        let root = fixture_copy("project", "consumers-private");
         let write = |path: &str, source: &str| {
             std::fs::write(root.join(path), source).unwrap();
         };
@@ -900,7 +900,7 @@ mod tree {
 
     use opcov_php::{Changed, FileChange, Index, Project, Query, Request, Tree};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     fn index() -> &'static Index {
         static INDEX: OnceLock<Index> = OnceLock::new();
@@ -995,7 +995,7 @@ mod tree {
     }
 
     fn written(name: &str, directory: &str, files: &[(&str, &str)]) -> Index {
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         std::fs::create_dir_all(root.join(directory)).unwrap();
         for (path, source) in files {
             std::fs::write(root.join(directory).join(path), source).unwrap();

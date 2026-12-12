@@ -6,7 +6,7 @@ mod fixture;
 mod evaluator {
     use opcov_php::{Index, Project, Request, Resolution};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const EVENTS: (&str, &str) = (
         "app/Flow/Events.php",
@@ -66,7 +66,7 @@ final class Wiring extends EventServiceProvider
 }}
 "
         );
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         for (path, source) in [EVENTS, PROVIDERS, ("app/Flow/Wiring.php", wiring.as_str())] {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

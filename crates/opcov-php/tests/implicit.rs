@@ -10,7 +10,7 @@ mod conventions;
 mod implicit {
     use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const SUBJECTS: (&str, &str) = (
         "app/Implicit/Subjects.php",
@@ -155,7 +155,7 @@ function helper(): void
     );
 
     fn index(name: &str, files: &[(&str, &str)]) -> Index {
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         for (path, source) in files.iter().chain([&SUBJECTS]) {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -933,7 +933,7 @@ mod gaps {
     use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
     use crate::conventions::overlay;
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const DUMPER: (&str, &str) = (
         "vendor/symfony/var-dumper/Resources/functions/dump.php",
@@ -1172,7 +1172,7 @@ final class Squad extends ResourceCollection
     );
 
     fn index(name: &str, files: &[(&str, &str)]) -> Index {
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         for (path, source) in
             files
                 .iter()

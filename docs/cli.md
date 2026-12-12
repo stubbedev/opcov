@@ -664,8 +664,9 @@ it rebuilds its index. Add `.opcov/` to `.gitignore`.
 - **A strategy configured in the constructor holds in every method:** after
   `$this->ctx->setStrategy(...)` in the constructor, calls through
   `$this->ctx` in any method of the class and its subclasses see that
-  strategy when `ctx` is a promoted readonly property, the container builds
-  its object fresh for this class (no binding, alias, contextual binding or
+  strategy when `ctx` is a promoted readonly property nothing writes again
+  (the conditions of the exact class below), the container builds its object
+  fresh for this class (no binding, alias, contextual binding or
   `#[Singleton]`/`#[Scoped]` for its class, and the class is never
   constructed explicitly), no other method writes the strategy or passes
   `$this->ctx` on, and no code reads `->ctx` from an object that may be this
@@ -1202,8 +1203,21 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   constructs through a constructor that forwards its own parameter of that
   same class), holds an instance of
   that class itself, so a call on `$this->property` does not reach an
-  override in one of its subclasses. A writable property, or one a subclass
-  constructor writes itself, may still hold a subclass.
+  override in one of its subclasses. That holds only while nothing can write
+  the property again: it is not `public(set)`; no method, closure or
+  `__clone()` of a class or trait in its class's hierarchy writes it, also
+  through an alias of `$this`, another object or a dynamic name; no vendor
+  class in the hierarchy may write it (opcov reads no vendor code, so a
+  vendor trait, or a vendor parent class when the property is not private,
+  counts as writing it); no closure anywhere in the project writes a property
+  of that name or uses a dynamic property name on `$this` or as a write
+  target, since `Closure::bind()` may run it in the class; no `clone()` with properties (PHP 8.5) names it or builds its
+  properties at run time (`clone($o, $properties)`, `clone(...$args)`), and
+  no code calls `clone` as a string or `clone(...)`; and nothing calls a
+  reflection write that may set it (`setValue()`, `setRawValue()`,
+  `newInstanceWithoutConstructor()`, the lazy-object initialisers), also
+  through a callable or a string naming it. A property a subclass
+  constructor writes itself may still hold a subclass.
 
 ### Request
 

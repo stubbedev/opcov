@@ -6,7 +6,7 @@ mod fixture;
 mod callables {
     use opcov_php::{Index, Project, Request, Resolution, Unknown};
 
-    use crate::fixture::project_copy;
+    use crate::fixture::fixture_copy;
 
     const ROUTER: (&str, &str) = (
         "vendor/laravel/framework/src/Illuminate/Routing/Router.php",
@@ -88,7 +88,7 @@ function helper(): void
     );
 
     fn index(name: &str, files: &[(&str, &str)]) -> Index {
-        let root = project_copy(name);
+        let root = fixture_copy("project", name);
         for (path, source) in files.iter().chain([&ROUTER, &ROUTE, &SERVICE]) {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
