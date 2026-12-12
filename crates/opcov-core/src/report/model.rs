@@ -553,9 +553,23 @@ impl TryFrom<Vec<TestIndex>> for HitSet {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct SourcePath(String);
+
+impl TryFrom<String> for SourcePath {
+    type Error = ModelError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        return Self::new(raw);
+    }
+}
+
+impl From<SourcePath> for String {
+    fn from(path: SourcePath) -> Self {
+        return path.0;
+    }
+}
 
 impl SourcePath {
     pub fn new(raw: String) -> Result<Self, ModelError> {

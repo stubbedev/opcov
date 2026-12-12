@@ -62,6 +62,10 @@ as the release notes, and refuses to release a version that has no section here.
   map's value type: an `if`, ternary, `??`, `?->`, `match` or loop over such a
   read, over a variable assigned or destructured from one, or over a method
   returning one, now counts unless the key is a required shape key (#192).
+- `docs/cli.md` showed gate JSON the gate no longer writes (`"unproven":
+  {"why": "data"}` and the `guarded`, `chunk` and `returns` loop reasons); it
+  now shows the current output, and a test reads the documented example back
+  as the gate's output type (#194).
 - A null check on `first()` or `last()` of the collection a `chunk` or
   `chunkById` callback is passed is no longer held to its true side, also when
   the parameter is declared as Eloquent's collection (#170).

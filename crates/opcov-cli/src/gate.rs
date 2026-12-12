@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -21,7 +22,7 @@ use opcov_syntax::{
     BranchKind, Construct, ConstructKind, FunctionSource, Matching, OutcomeRef, SourceFile, Span,
     StrayMarker,
 };
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use crate::changes::{Change, ChangeSet, FileChange, resolve};
 use crate::failure::{Failure, Verdict};
@@ -32,7 +33,7 @@ use crate::view::is_nested;
 
 pub(crate) const PHP_EXTENSION: &str = "php";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct OutcomeFinding {
     id: OutcomeId,
     kind: EdgeKind,
@@ -58,13 +59,13 @@ impl OutcomeFinding {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub(crate) enum Proof {
     Type { r#type: String },
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Fact {
     Exhaustive,
@@ -95,7 +96,7 @@ impl Fact {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct ImpossibleOutcome {
     #[serde(flatten)]
     outcome: OutcomeFinding,
@@ -104,21 +105,21 @@ pub(crate) struct ImpossibleOutcome {
     is: Fact,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct UnreachableLine {
     line: Line,
     #[serde(flatten)]
     because: Proof,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct LoopFinding {
     id: LoopId,
     kind: LoopShape,
     line: Line,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub(crate) enum NonEmpty {
     Marker { reason: String },
@@ -136,7 +137,7 @@ impl fmt::Display for NonEmpty {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct NeverZero {
     #[serde(flatten)]
     looped: LoopFinding,
@@ -144,20 +145,36 @@ pub(crate) struct NeverZero {
     iterates: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct NonEmptyLoop {
     #[serde(flatten)]
     looped: LoopFinding,
     because: NonEmpty,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct LineTests<'r> {
     line: Line,
-    tests: Vec<&'r str>,
+    #[serde(borrow)]
+    tests: Vec<Cow<'r, str>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct MarkerFinding {
+    line: Line,
+    problem: String,
+}
+
+impl MarkerFinding {
+    fn stray(marker: &StrayMarker) -> Self {
+        return Self {
+            line: marker.line,
+            problem: marker.problem.to_string(),
+        };
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct FunctionResult<'r> {
     key: String,
     span: Span,
@@ -169,7 +186,8 @@ pub(crate) struct FunctionResult<'r> {
     loops_never_zero: Vec<NeverZero>,
     loops_non_empty: Vec<NonEmptyLoop>,
     loops_never_twice: Vec<LoopFinding>,
-    stray_markers: Vec<StrayMarker>,
+    stray_markers: Vec<MarkerFinding>,
+    #[serde(borrow)]
     lines: Vec<LineTests<'r>>,
 }
 
@@ -185,9 +203,10 @@ impl FunctionResult<'_> {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct FileResult<'r> {
     path: SourcePath,
+    #[serde(borrow)]
     functions: Vec<FunctionResult<'r>>,
 }
 
@@ -419,7 +438,7 @@ impl<'r> EvaluatedFile<'r> {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ChangedLines {
     WholeFile,
@@ -453,7 +472,7 @@ impl ChangedLines {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct UnloadedFile {
     path: SourcePath,
     changed: ChangedLines,
@@ -482,29 +501,24 @@ impl fmt::Display for Unmeasurable {
     }
 }
 
-impl Serialize for Unmeasurable {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        return serializer.collect_str(self);
-    }
-}
-
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Unmeasured {
     path: String,
-    reason: Unmeasurable,
+    reason: String,
 }
 
-#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum VerdictName {
     Pass,
     Findings,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct GateResult<'r> {
     verdict: VerdictName,
     findings: usize,
+    #[serde(borrow)]
     files: Vec<FileResult<'r>>,
     unloaded: Vec<UnloadedFile>,
     unmeasured: Vec<Unmeasured>,
@@ -830,7 +844,10 @@ fn evaluate_function<'r>(
         }
         lines.push(LineTests {
             line: *line,
-            tests: test_names(tests, hits),
+            tests: test_names(tests, hits)
+                .into_iter()
+                .map(Cow::Borrowed)
+                .collect(),
         });
     }
     let end = uncovered_lines
@@ -868,7 +885,7 @@ fn evaluate_function<'r>(
                 .stray_markers()
                 .iter()
                 .filter(|marker| return owner_of_line(functions, marker.line) == Some(index))
-                .cloned()
+                .map(MarkerFinding::stray)
                 .collect(),
             lines,
         },
@@ -958,7 +975,7 @@ fn split_unloaded<'c>(
         if !is_php {
             unmeasured.push(Unmeasured {
                 path: path.to_string(),
-                reason: Unmeasurable::NotPhp,
+                reason: Unmeasurable::NotPhp.to_string(),
             });
             continue;
         }
@@ -966,7 +983,7 @@ fn split_unloaded<'c>(
             Some(disk) => candidates.push((path, changes, disk)),
             None => unmeasured.push(Unmeasured {
                 path: path.to_string(),
-                reason: Unmeasurable::Missing,
+                reason: Unmeasurable::Missing.to_string(),
             }),
         }
     }
@@ -979,7 +996,7 @@ fn split_unloaded<'c>(
         match unmeasurable(&header.settings, &selection, &disk) {
             Some(reason) => unmeasured.push(Unmeasured {
                 path: path.to_string(),
-                reason,
+                reason: reason.to_string(),
             }),
             None => unloaded.push(UnloadedFile {
                 path,
@@ -1003,7 +1020,7 @@ pub(crate) fn evaluate<'r>(
             Some(path) => targets.entry(path).or_default().push(change),
             None => outside.push(Unmeasured {
                 path: changed.display().to_string(),
-                reason: Unmeasurable::OutsideRoot,
+                reason: Unmeasurable::OutsideRoot.to_string(),
             }),
         }
     }
@@ -1247,4 +1264,31 @@ pub(crate) fn render_text(out: &mut dyn Write, result: &GateResult<'_>) -> io::R
 pub(crate) fn render_json(out: &mut dyn Write, result: &GateResult<'_>) -> io::Result<()> {
     serde_json::to_writer(&mut *out, result)?;
     return writeln!(out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GateResult;
+
+    const OPENING: &str = "JSON output (one line):\n\n```json\n";
+
+    fn documented() -> String {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/cli.md");
+        let docs = std::fs::read_to_string(path).unwrap();
+        let start = docs.find(OPENING).unwrap().saturating_add(OPENING.len());
+        let rest = docs.get(start..).unwrap();
+        let end = rest.find("\n```").unwrap();
+        return rest.get(..end).unwrap().to_owned();
+    }
+
+    #[test]
+    fn the_documented_json_output_is_the_gate_output_type() {
+        let documented = documented();
+        let parsed: GateResult<'_> = serde_json::from_str(&documented).unwrap();
+        assert_eq!(
+            serde_json::to_value(&parsed).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&documented).unwrap(),
+            "every field docs/cli.md shows is one the gate writes, spelled and nested as it writes it"
+        );
+    }
 }

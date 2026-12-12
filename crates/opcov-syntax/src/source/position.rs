@@ -2,8 +2,9 @@ use std::fmt;
 use std::num::NonZeroU32;
 
 use opcov_core::cfg::Line;
+use serde::de::Error as _;
 use serde::ser::SerializeTuple;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Column(NonZeroU32);
@@ -89,6 +90,27 @@ impl Serialize for Span {
         tuple.serialize_element(&self.end.line.get())?;
         tuple.serialize_element(&self.end.column.get())?;
         return tuple.end();
+    }
+}
+
+impl<'de> Deserialize<'de> for Span {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (start_line, start_column, end_line, end_column) =
+            <(Line, NonZeroU32, Line, NonZeroU32)>::deserialize(deserializer)?;
+        let start = Position {
+            line: start_line,
+            column: Column(start_column),
+        };
+        let end = Position {
+            line: end_line,
+            column: Column(end_column),
+        };
+        if end < start {
+            return Err(D::Error::custom(format!(
+                "a span cannot end at {end} before it starts at {start}"
+            )));
+        }
+        return Ok(Self { start, end });
     }
 }
 
