@@ -4,7 +4,6 @@ use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::attribute::AttributeMetadata;
 use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
-use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::ttype::combine_union_types;
 use mago_codex::ttype::combiner::CombinerOptions;
 use mago_codex::ttype::union::TUnion;
@@ -21,7 +20,7 @@ use super::members::{declared_return, key, named_objects};
 use crate::analysis::{Context, with_analysis};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
-use crate::inferred::fed_by_constructor;
+use crate::inferred::{fed_by_constructor, inferred_metadata};
 use crate::narrowing::{
     Built, Exact, Filled, Forwarded, Injected, Objects, Typing, Unshared, reassigned,
     required_parameters, slot,
@@ -795,7 +794,7 @@ pub(super) fn narrow(
             continue;
         };
         let span = parameter.span;
-        parameter.type_metadata = Some(TypeMetadata::new(narrowed.union.clone(), span));
+        parameter.type_metadata = Some(inferred_metadata(narrowed.union.clone(), span));
         let (promoted, name) = (parameter.flags.is_promoted_property(), parameter.name.0);
         if !promoted || !method.as_bytes().eq_ignore_ascii_case(CONSTRUCTOR) {
             continue;
@@ -806,7 +805,7 @@ pub(super) fn narrow(
             .and_then(|class| return class.properties.get_mut(&name))
             .filter(|property| return property.flags.is_readonly())
         {
-            property.type_metadata = Some(TypeMetadata::new(narrowed.union, span));
+            property.type_metadata = Some(inferred_metadata(narrowed.union, span));
         }
     }
     for narrowed in inherited {
@@ -818,7 +817,7 @@ pub(super) fn narrow(
         else {
             continue;
         };
-        property.type_metadata = Some(TypeMetadata::new(narrowed.union, narrowed.span));
+        property.type_metadata = Some(inferred_metadata(narrowed.union, narrowed.span));
         let Some(consumer) = metadata.class_likes.get_mut(&narrowed.consumer) else {
             continue;
         };
@@ -837,7 +836,7 @@ pub(super) fn narrow(
         let span = class.span;
         if let Some(property) = class.properties.get_mut(&fed.property) {
             property.type_metadata =
-                Some(TypeMetadata::new(fed.union, property.span.unwrap_or(span)));
+                Some(inferred_metadata(fed.union, property.span.unwrap_or(span)));
         }
     }
 }

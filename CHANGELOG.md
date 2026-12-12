@@ -163,6 +163,13 @@ as the release notes, and refuses to release a version that has no section here.
   `foreach` over an array holding it or a callback it is handed to, a lookup
   pushed through the other name reaches the elements read through
   `$types` (#212).
+- The gate no longer proves a `?->` or `??` on what the container hands
+  project code beyond its native type. The parameters of a binding, extender
+  or resolving closure (`function ($app)`, `function ($service)`), and a
+  constructor parameter or promoted property narrowed to what a binding or a
+  contextual binding gives, now count as typed by a docblock: they prove
+  nothing about null that their native type does not, and the elements of a
+  collection among them prove nothing either (#215).
 - The gate no longer proves a `?->` or `??` on an untyped parameter of a
   closure passed to a method that stores it, such as a setter whose stored
   callback is later called with a lookup that missed. An untyped callback

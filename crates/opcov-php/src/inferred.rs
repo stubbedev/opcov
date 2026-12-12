@@ -1226,7 +1226,7 @@ pub(crate) struct Inferred {
     pub(crate) returns: BTreeSet<FunctionId>,
 }
 
-fn inferred_metadata(typed: TUnion, span: Span) -> TypeMetadata {
+pub(crate) fn inferred_metadata(typed: TUnion, span: Span) -> TypeMetadata {
     let mut declared = TypeMetadata::new(typed, span);
     declared.inferred = true;
     return declared;

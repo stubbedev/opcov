@@ -20,7 +20,7 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use crate::analysis::{Analyses, Context};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
-use crate::inferred::infer_static_literals;
+use crate::inferred::{infer_static_literals, inferred_metadata};
 use crate::narrowing::{Exact, Objects, Unshared};
 use crate::project::{Application, Project};
 
@@ -296,7 +296,7 @@ fn type_parameters(metadata: &mut CodebaseMetadata, typed: &[container::Typed]) 
         else {
             continue;
         };
-        declared.type_metadata = Some(TypeMetadata::new(parameter.union.clone(), declared.span));
+        declared.type_metadata = Some(inferred_metadata(parameter.union.clone(), declared.span));
     }
 }
 

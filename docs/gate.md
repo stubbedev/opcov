@@ -172,6 +172,13 @@ proven non-null but what is read out of it, like the items of a
 methods of an anonymous class and for the value a `set` hook receives (its
 parameter's native type, or the property's when the hook names no type).
 
+What vendor code hands project code is typed the same way. A type opcov gives
+the parameters of a container binding, extender or resolving closure
+(`function ($app)`, `function ($service)`), or a constructor parameter or
+promoted property it narrows to what a binding or contextual binding gives,
+proves nothing beyond its native type, as a docblock would; an event listener
+or pipeline stage registered with vendor code keeps only its own native types.
+
 A vendor API is trusted as its stubs type it only while nothing that may be
 null reaches it. A vendor call given such a value, or a callback that may
 return one (a closure, or a first-class callable `$this->find(...)` of a
