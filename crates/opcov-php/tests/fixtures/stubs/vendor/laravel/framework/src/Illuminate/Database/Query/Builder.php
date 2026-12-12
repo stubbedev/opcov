@@ -62,6 +62,25 @@ class Builder
     }
 
     /**
+     * @param  string  $expression
+     * @param  array<array-key, mixed>  $bindings
+     * @return $this
+     */
+    public function selectRaw($expression, array $bindings = [])
+    {
+        return $this;
+    }
+
+    /**
+     * @param  mixed  $column
+     * @return $this
+     */
+    public function addSelect($column)
+    {
+        return $this;
+    }
+
+    /**
      * @param  string  $table
      * @param  mixed  $first
      * @param  string|null  $operator

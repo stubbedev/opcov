@@ -16,7 +16,7 @@ use opcov_core::report::{
     FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId, Settings,
     SourcePath, Span as ReportSpan, TestTable,
 };
-use opcov_php::{Always, Branch, Check, Iteration, Sites, Test, Unproven};
+use opcov_php::{Always, Branch, Check, Iteration, Sites, Test};
 use opcov_syntax::{
     BranchKind, Construct, ConstructKind, FunctionSource, Matching, OutcomeRef, SourceFile, Span,
     StrayMarker,
@@ -123,10 +123,7 @@ pub(crate) struct LoopFinding {
 pub(crate) enum NonEmpty {
     Marker { reason: String },
     Type { r#type: String },
-    Returns { methods: Vec<String> },
-    Chunk { method: String },
     Bounds { first: Check },
-    Guarded { reason: String },
 }
 
 impl fmt::Display for NonEmpty {
@@ -134,17 +131,7 @@ impl fmt::Display for NonEmpty {
         return match self {
             Self::Marker { reason } => write!(formatter, "marked non-empty: {reason}"),
             Self::Type { r#type } => write!(formatter, "it iterates {type}"),
-            Self::Returns { methods } => write!(
-                formatter,
-                "every return of {} is non-empty",
-                methods.join(", ")
-            ),
-            Self::Chunk { method } => write!(
-                formatter,
-                "{method} calls its callback only with a non-empty chunk"
-            ),
-            Self::Bounds { first } => write!(formatter, "its bounds are constant: {first}"),
-            Self::Guarded { reason } => write!(formatter, "{reason}"),
+            Self::Bounds { first } => write!(formatter, "its first check always holds: {first}"),
         };
     }
 }
@@ -154,7 +141,7 @@ pub(crate) struct NeverZero {
     #[serde(flatten)]
     looped: LoopFinding,
     #[serde(skip_serializing_if = "Option::is_none")]
-    unproven: Option<Unproven>,
+    iterates: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -292,27 +279,18 @@ impl<'r> Evaluated<'r> {
                 Some(Iteration::NonEmpty { r#type }) => NonEmpty::Type {
                     r#type: r#type.clone(),
                 },
-                Some(Iteration::Returned { methods }) => NonEmpty::Returns {
-                    methods: methods.clone(),
-                },
-                Some(Iteration::Chunked { method }) => NonEmpty::Chunk {
-                    method: method.clone(),
-                },
                 Some(Iteration::Entered { first }) => NonEmpty::Bounds { first: *first },
-                Some(Iteration::Guarded { reason }) => NonEmpty::Guarded {
-                    reason: reason.clone(),
-                },
-                Some(Iteration::MaybeEmpty { unproven, .. }) => {
+                Some(Iteration::MaybeEmpty { r#type }) => {
                     result.loops_never_zero.push(NeverZero {
                         looped: candidate.finding,
-                        unproven: unproven.clone(),
+                        iterates: r#type.clone(),
                     });
                     continue;
                 }
                 Some(Iteration::MaybeSkipped) | None => {
                     result.loops_never_zero.push(NeverZero {
                         looped: candidate.finding,
-                        unproven: None,
+                        iterates: None,
                     });
                     continue;
                 }
@@ -819,7 +797,7 @@ fn measure(
                 }
                 Some(_) | None => measured.loops_never_zero.push(NeverZero {
                     looped: finding(),
-                    unproven: None,
+                    iterates: None,
                 }),
             }
         }
@@ -1174,8 +1152,8 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
             "    loop {} ({:?}, line {}) never ran zero times",
             looped.id, looped.kind, looped.line
         )?;
-        match &never.unproven {
-            Some(unproven) => writeln!(out, "; not proven non-empty: {unproven}")?,
+        match &never.iterates {
+            Some(iterates) => writeln!(out, "; it iterates {iterates}, which may be empty")?,
             None => writeln!(out)?,
         }
     }

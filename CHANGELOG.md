@@ -34,6 +34,26 @@ as the release notes, and refuses to release a version that has no section here.
   is an `int` (#185).
 - A loop over `array_chunk()` of an array a guard proved non-empty is proven by
   its type instead of by the guard.
+- Every loop is proven from the analyzer's narrowed type at the loop, and the
+  gate's own loop analysis is gone: guards, chunk callbacks, methods whose
+  every return is non-empty and `array_slice()` now hold through types, stubs
+  and providers, the same at a loop as at any other outcome. A method declared
+  only `array` is typed by its returns, `map()`, `values()`, `keyBy()`,
+  `toArray()` and `groupBy()` by a scalar model column keep a collection
+  non-empty, and `array_map()` keeps an array non-empty (#186, #168, #174,
+  #175, #178).
+- The gate's JSON output drops the loop reasons `"by": "returns"`, `"chunk"`
+  and `"guarded"`, and `loops_never_zero` entries carry the iterated type as
+  `iterates` instead of an `unproven` reason; a `for` loop's reason reads
+  "its first check always holds" (#186).
+
+### Removed
+
+- The foreign-key `whereIn` rule (a query on the ids a chunk holds finds a
+  row), proofs from a guard on a related value or from a difference of two
+  guarded integers, and parameters proven non-empty because every caller
+  passes them so. These are facts about the data rather than types and need
+  the `opcov: non-empty` marker (#186, #187).
 
 ### Fixed
 
@@ -44,7 +64,20 @@ as the release notes, and refuses to release a version that has no section here.
   longer held to its false side (#171).
 - A check that a collection an `isEmpty()` guard returned on is empty, or a
   null check on its `first()` or `last()`, is no longer held to its true side
-  after unrelated statements (#179), nor for a `chunk()` of it (#169).
+  after statements that run no code (#179), nor for a `chunk()` of it (#169).
+- A guard no longer proves a collection non-empty past a call, a `new`, a
+  write to a property or an `unset()` of an element, any of which may empty it
+  through another reference; past an override of the method in a subclass; or
+  for a `final` collection class, which the analyzer turned into an
+  impossible type that left the code after the guard untyped.
+- `pluck()` is typed by its column only when the query visibly selects the
+  real column, so a `select` or `selectRaw` alias of the column's name, a
+  global scope, or a builder from a variable or another method no longer types
+  it by the migrations.
+- A `Relation::macro()` named like a chunk method no longer lets the chunk
+  callback's collection count as non-empty.
+- A method whose body takes a reference is no longer typed by its returns.
+
 - A loop over the keys of a `LazyCollection::chunk()` element is no longer held
   to zero runs (#181).
 - The migrations' schema is rebuilt when a live index re-derives, instead of

@@ -172,17 +172,26 @@ stub line and a fixture, not a gate rule:
 
 | Fact | Type |
 |---|---|
-| `Collection::isEmpty()` returned false, or `isNotEmpty()` true | the collection is a `NonEmptyCollection` (a `LazyCollection` a `NonEmptyLazyCollection`) until `forget`, `pop`, `pull`, `shift` or `splice` is called on it |
+| `Collection::isEmpty()` returned false, or `isNotEmpty()` true | the collection is a `NonEmptyCollection` (a `LazyCollection` a `NonEmptyLazyCollection`), unless its class is `final` |
 | the collection `chunk`, `chunkById`, `chunkByIdDesc` and `orderedChunkById` of a query builder pass their callback | a `NonEmptyCollection`, also for a parameter declared `Collection` or Eloquent's `Collection` |
 | `LazyCollection::chunk()` | yields `NonEmptyLazyCollection` chunks |
-| on a non-empty collection | `isEmpty()` is `false`, `isNotEmpty()` `true`, `count()` positive, `first()` and `last()` without arguments its value type, `all()` a non-empty array, `keys()` and `chunk()` with a positive size non-empty collections |
-| `array_chunk()` of a non-empty array with a positive length | a non-empty list (`array_keys()`, `array_values()` and `array_map()` keep non-emptiness in the analyzer's own stubs) |
-| `Builder::pluck('column')` of an Eloquent model | the column's cast or accessor type, or `int` for an integer column the migrations declare `NOT NULL` (`int\|null` when nullable); a column of another table is not typed |
+| on a non-empty collection | `isEmpty()` is `false`, `isNotEmpty()` `true`, `count()` positive, `first()` and `last()` without arguments its value type, `all()` and `toArray()` non-empty arrays, `keys()`, `values()`, `map()`, `keyBy()` and `chunk()` with a positive size non-empty collections, and `groupBy('column')` a non-empty collection when the items are models whose attribute (in every subclass) is a raw column or cast to a scalar or object |
+| `array_chunk()` of a non-empty array with a positive length | a non-empty list (`array_keys()` and `array_values()` keep non-emptiness in the analyzer's own stubs) |
+| `array_map($callback, $array)` of a non-empty array | a non-empty array |
+| `array_slice($array, $offset, $length)` with a literal or class-constant offset `>= 0` and length | non-empty when the array's known element count (a shape's required keys, a list's literal elements) is more than `$offset`, plus `\|$length\|` for a negative length |
+| `Model::query()->...->pluck('column')` | the column's cast or accessor type, or `int` for an integer column the migrations declare `NOT NULL` (`int\|null` when nullable), when the chain starts at `query()` or `newModelQuery()` on a model with no global scope that builds its queries the framework's way, calls only filters, orderings and limits, and selects nothing or selects the real column under its own name; a column of another table, a select alias, a builder held in a variable or returned by another method is not typed |
 
 Any other method called on a non-empty collection, such as `filter()`, returns
 a collection that may be empty. When a class in the project overrides
 `isEmpty()` or `isNotEmpty()` of a collection class, no guard on that class is
-trusted, since the override may answer differently. A stub that does not fit
+trusted, since the override may answer differently, and a method a subclass
+overrides keeps no promise. A collection is an object another reference may
+empty, so a variable keeps the promise only until code runs that could: any
+call or `new` other than a framework collection method the promise declares or
+a pure function given no callable, a write to anything but a local array, or an
+`unset()` of anything but a local array element. A `Relation::macro()` named
+like a chunk method runs instead of the builder's, so such a macro drops the
+chunk callback's promise. A stub that does not fit
 the installed Laravel version, for example because a method's parameters
 changed, is left out and listed with the reason among the uses opcov could not
 type.
@@ -204,84 +213,35 @@ with the reason in `because`) instead of counting it, when
   `opcov: non-empty <reason>`; the reason is required and shown with the loop.
   The marker names the loop that starts on its line (the line of `foreach`,
   `for`, `while` or `do`);
-- or the type of the expression a `foreach` iterates says it cannot be empty.
-  The gate asks the analyzer of `opcov consumers` (mago) for that type, so
-  it is the type wherever it is declared: a method of a parent class or a
-  trait in another file, a `$this->` call inside a closure, a function, a
-  parameter's `@param`, a variable's `@var`, a union. The loop is listed
-  (`because` names the type) when every part of the type is a non-empty
-  array: `non-empty-list`, `non-empty-array`, or an array shape with a
-  required key, also through the `@phpstan-` and `@psalm-` tags. A `foreach`
-  over a variable the function takes a reference to (`&$items`, also in a
-  closure's `use`) still counts, since a write through the reference can
-  empty it unseen.
-- or an earlier guard in the same function proves the iterated value
-  non-empty: a branch that returns, throws or exits when `empty($x)`,
-  `count($x) === 0` or `$c->isEmpty()` holds, where `$x` is the iterated
-  variable or a copy that keeps its count (`array_map`, `array_values`,
-  `array_keys`). The loop is listed with `because` naming what the guard
-  proves (`"by": "guarded"` with `reason` in JSON). A write to either value
-  between the guard and the loop, a by-reference binding, or a value a call
-  may change still counts; an `unset()` of an element of another variable, and
-  reading a public, unhooked property, are neither a write to the value nor a
-  call that can reach it.
-- or a `for` loop's first check holds on constant bounds: its single
-  condition compares the counter with a constant expression (a literal, a
-  `self::` or `Foo::` constant, a global constant, or arithmetic on them)
-  using `<`, `<=`, `>`, `>=`, `==`, `!=`, `===` or `!==`, the counter's last
-  initialiser assigns it a constant expression, and the analyzer resolves
-  both to one integer. `because` shows the evaluated check, such as `1 <= 3`
-  (`"by": "bounds"` with `first` in JSON). A start that fails the check, a
-  variable or `static::` bound, a constant a subclass may override, or more
-  than one condition still counts.
+- or the analyzer's narrowed type of the expression a `foreach` iterates
+  cannot be empty (`"by": "type"`): every part of it is a non-empty array
+  (`non-empty-list`, `non-empty-array`, a shape with a required key) or a
+  collection the stubs above promise non-empty. The type is the one at the
+  loop, after every guard above it, so `if (empty($ids)) { return; }`,
+  `$c->isEmpty()`, a chunk callback, a method whose every implementation
+  returns a non-empty value, and the stubbed APIs all prove a loop through the
+  same rule. A method declared only `array` is typed by its `return`
+  statements when every implementation is in the project and none takes a
+  reference. A `foreach` over a variable the function takes a reference to
+  (`&$items`, also in a closure's `use`) still counts, and so does a lookup
+  `$map[$key]` unless `$key` is a required key of a shape, since a missing key
+  reads `null`;
+- or a `for` loop's first check always holds (`"by": "bounds"`): its single
+  condition compares the counter, whose last initialiser assigns it a constant
+  integer, with a bound whose integer type makes the check hold for every
+  value, such as `1 <= self::MAX` or `0 < $n` after a guard that made `$n`
+  positive. `because` shows the check, such as `1 <= 3`.
 
-A value a method returns is proven through the same rules wherever it flows:
-a variable assigned once from a `$this->m()`, `self::m()`, `static::m()` or
-`Class::m()` call whose every return is non-empty (a non-empty type or array
-literal, or a value a guard proved) keeps a `foreach` over that variable
-non-empty, the same as a `foreach` over the call itself.
+Inside a loop the type is the one the analyzer settles on after every pass,
+so a value an outer loop writes later does not prove an inner loop by its type
+before the outer loop.
 
-An earlier guard may also prove a `for` loop entered: when the first check
-compares the counter with a value the guard narrowed, and the check holds for
-every value the guard allows, the loop cannot run zero times. The guards are
-the comparisons the analyzer can evaluate on an integer (`<`, `<=`, `>`, `>=`,
-`===`, `!==`), and a subtraction of two such variables keeps the direction the
-guard proved, so `$toCreate = $minCount - $current` after
-`if ($current >= $minCount) { return; }` is at least 1 and
-`for ($i = 0; $i < $toCreate; $i++)` is listed as entered. A write to either
-value between the guard and the loop, or a comparison on a value that is not
-an integer, still counts.
-
-A loop over a parameter is proven when every call site opcov can see passes it
-a non-empty value: a call to the declaring private method through `$this->`,
-`self::` or `static::` in the same file, with the argument proven by these
-same rules in the caller's own flow (a guard, a proven call, an array
-literal). A call through a computed name, a public method called from
-elsewhere, or one argument the caller does not prove still counts.
-
-`non-empty-string` does not count: `foreach` over a string runs zero times.
-A `foreach` over `array_slice($source, $offset, $length)` counts when the
-analyzer proves the slice cannot be empty. An integer argument is known when
-it is a literal, or a `self::`, `parent::` or `Foo::` class constant the
-analyzer resolves to one integer, optionally negated; a `static::`
-constant a subclass may override, a variable, a global constant or arithmetic
-is not. With a known, non-negative `$offset` and a known, non-zero `$length`,
-the slice keeps an element when the source's known element count is more than
-`$offset`, plus `|$length|` when `$length` is negative. The known count comes from a shape's required keys or a
-list's literal elements, so a `non-empty-list` alone does not prove it: that
-promises one element, which a `-1` length drops. `array_values`, `array_keys`
-and `array_map` keep a count a guard proved, which is what makes a guard over
-them prove the loop. `array_chunk($source, $length)` counts when `$length` is a
-known positive integer, such as `3` or `self::CHUNK_SIZE`: a non-empty source
-then fills at least one chunk, whether the chunks are looped directly or
-assigned first.
-
-A loop whose emptiness depends on the data it iterates is still a finding, but
-its reason says so (`"unproven": {"why": "data"}` in JSON) instead of reading
-like a missing test: `foreach` over an array parameter, a property, or the
-result of `array_slice` of a `non-empty-list` with `-1` each may run zero
-times. Anything else, including `mixed`, an untyped value, a nullable list, an
-iterable or an object, still needs a test that runs the loop with no element.
+What the types cannot say still counts: a guard on a related value (an array
+mapped from the iterated one, a difference of two guarded integers), that
+every caller passes a parameter non-empty, or that a query finds a row. Those
+need the marker. A loop that is not proven lists the iterated type, when there
+is one, as `iterates` in JSON. `non-empty-string` does not count: `foreach`
+over a string runs zero times.
 
 Typing a loop needs the project's index, so the gate builds it only when a
 changed function has a `foreach` or `for` loop that no test ran zero times

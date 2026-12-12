@@ -1,20 +1,28 @@
 use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mago_allocator::LocalArena;
+use mago_analyzer::plugin::context::{InvocationInfo, ProviderContext};
+use mago_analyzer::plugin::provider::assertion::{InvocationAssertions, MethodAssertionProvider};
+use mago_analyzer::plugin::provider::{MethodTarget, Provider, ProviderMeta};
 use mago_analyzer::settings::Settings;
+use mago_codex::assertion::Assertion;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::flags::MetadataFlags;
+use mago_codex::metadata::function_like::FunctionLikeMetadata;
 use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::scanner::scan_program;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::atomic::callable::TCallable;
 use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::atomic::object::named::TNamedObject;
+use mago_codex::ttype::expander::StaticClassType;
 use mago_codex::ttype::union::TUnion;
 use mago_database::file::{File, FileId, FileType};
 use mago_names::resolver::NameResolver;
 use mago_syntax::parser::parse_file;
-use mago_word::Word;
+use mago_word::{Word, ascii_lowercase_word};
 
 use crate::consumers::Untyped;
 
@@ -105,6 +113,19 @@ pub(crate) fn is_promise(metadata: &CodebaseMetadata, object: &TNamedObject) -> 
         .is_some_and(|class| return declared_by_stub(class.span.file_id));
 }
 
+pub(crate) fn promised_methods(metadata: &CodebaseMetadata) -> HashSet<Word> {
+    return metadata
+        .class_likes
+        .values()
+        .filter(|class| return declared_by_stub(class.span.file_id))
+        .flat_map(|class| return class.methods.iter().copied())
+        .collect();
+}
+
+pub(crate) fn promises_items(metadata: &CodebaseMetadata, object: &TNamedObject) -> bool {
+    return promises(metadata, object).next().is_some();
+}
+
 pub(crate) fn promises<'a>(
     metadata: &CodebaseMetadata,
     object: &'a TNamedObject,
@@ -127,9 +148,7 @@ pub(crate) fn promises<'a>(
 
 pub(crate) fn without_promises(metadata: &CodebaseMetadata, union: &TUnion) -> TUnion {
     let mut stripped = union.clone();
-    for atomic in stripped.types.to_mut() {
-        strip(metadata, atomic);
-    }
+    strip_union(metadata, &mut stripped);
     return stripped;
 }
 
@@ -142,14 +161,35 @@ fn strip(metadata: &CodebaseMetadata, atomic: &mut TAtomic) {
             strip(metadata, member);
         }
     }
-    if let TAtomic::Object(TObject::Named(named)) = atomic
-        && let Some(parameters) = named.get_type_parameters_mut()
-    {
-        for parameter in parameters {
-            for inner in parameter.types.to_mut() {
-                strip(metadata, inner);
+    if let TAtomic::Object(TObject::Named(named)) = atomic {
+        if named
+            .intersection_types
+            .as_ref()
+            .is_some_and(|intersected| return intersected.is_empty())
+        {
+            named.intersection_types = None;
+        }
+        if let Some(parameters) = named.get_type_parameters_mut() {
+            for parameter in parameters {
+                strip_union(metadata, parameter);
             }
         }
+    }
+    if let TAtomic::Callable(TCallable::Signature(signature)) = atomic {
+        for parameter in signature.get_parameters_mut() {
+            if let Some(typed) = parameter.get_type_signature_mut() {
+                strip_union(metadata, typed);
+            }
+        }
+        if let Some(returned) = signature.get_return_type_mut() {
+            strip_union(metadata, returned);
+        }
+    }
+}
+
+fn strip_union(metadata: &CodebaseMetadata, union: &mut TUnion) {
+    for inner in union.types.to_mut() {
+        strip(metadata, inner);
     }
 }
 
@@ -186,15 +226,84 @@ pub(crate) fn apply(metadata: &mut CodebaseMetadata) -> Vec<Untyped> {
     return rejected(metadata);
 }
 
-pub(crate) fn distrust_overridden(metadata: &mut CodebaseMetadata) {
+static GUARDS: ProviderMeta = ProviderMeta::new(
+    "opcov-guards",
+    "Narrowing of a receiver an opcov stub asserts on",
+    "A call to a method an opcov patch gives an assertion on $this, such as Collection::isEmpty() narrowing to NonEmptyCollection, narrows the receiver only when its class can be extended, since mago makes a final class intersected with an interface it does not implement never",
+);
+static ANY_METHOD: [MethodTarget; 1] = [MethodTarget::any_class(b"*")];
+
+#[derive(Debug, Default)]
+pub(crate) struct Guards {
+    asserted: HashMap<(Word, Word), InvocationAssertions>,
+}
+
+impl Provider for Guards {
+    fn meta() -> &'static ProviderMeta {
+        return &GUARDS;
+    }
+}
+
+fn extendable(codebase: &CodebaseMetadata, called_on: Word, class_type: &StaticClassType) -> bool {
+    let named = match class_type {
+        StaticClassType::Object(TObject::Named(object)) => Some(object.name),
+        StaticClassType::Exact(name) | StaticClassType::Name(name) => Some(*name),
+        StaticClassType::None | StaticClassType::Object(_) | StaticClassType::Generic(_) => None,
+    };
+    return codebase.is_inheritable(called_on.as_bytes())
+        && named.is_none_or(|name| return codebase.is_inheritable(name.as_bytes()));
+}
+
+impl MethodAssertionProvider for Guards {
+    fn targets() -> &'static [MethodTarget] {
+        return &ANY_METHOD;
+    }
+
+    fn get_assertions(
+        &self,
+        context: &ProviderContext<'_, '_, '_>,
+        _class_name: &[u8],
+        _method_name: &[u8],
+        invocation: &InvocationInfo<'_, '_, '_>,
+    ) -> Option<InvocationAssertions> {
+        let codebase = context.codebase();
+        let target = invocation.inner().target.get_method_context()?;
+        let declaring = codebase.get_declaring_method_identifier(&target.declaring_method_id?);
+        let asserted = self.asserted.get(&(
+            ascii_lowercase_word(declaring.get_class_name().as_bytes()),
+            ascii_lowercase_word(declaring.get_method_name().as_bytes()),
+        ))?;
+        return extendable(
+            codebase,
+            target.class_like_metadata.name,
+            &target.class_type,
+        )
+        .then(|| return asserted.clone());
+    }
+}
+
+fn take_receiver(
+    assertions: &mut BTreeMap<Word, Vec<Assertion>>,
+) -> BTreeMap<Word, Vec<Assertion>> {
+    let receiver = Word::new(InvocationAssertions::RECEIVER);
+    return assertions
+        .remove(&receiver)
+        .map_or_else(BTreeMap::new, |taken| {
+            return BTreeMap::from([(receiver, taken)]);
+        });
+}
+
+const fn asserts(function: &FunctionLikeMetadata) -> bool {
+    return !(function.assertions.is_empty()
+        && function.if_true_assertions.is_empty()
+        && function.if_false_assertions.is_empty());
+}
+
+pub(crate) fn guards(metadata: &mut CodebaseMetadata) -> Guards {
     let asserting: Vec<(Word, Word)> = metadata
         .patch_function_likes
         .iter()
-        .filter(|(_, patch)| {
-            return !(patch.assertions.is_empty()
-                && patch.if_true_assertions.is_empty()
-                && patch.if_false_assertions.is_empty());
-        })
+        .filter(|(_, patch)| return asserts(patch))
         .map(|(key, _)| return *key)
         .collect();
     let overridden: Vec<Word> = asserting
@@ -212,14 +321,74 @@ pub(crate) fn distrust_overridden(metadata: &mut CodebaseMetadata) {
         })
         .map(|(class, _)| return *class)
         .collect();
-    for key in asserting
-        .into_iter()
-        .filter(|(class, _)| return overridden.contains(class))
-    {
-        if let Some(function) = metadata.function_likes.get_mut(&key) {
+    let mut guards = Guards::default();
+    for key in asserting {
+        let Some(function) = metadata.function_likes.get_mut(&key) else {
+            continue;
+        };
+        if overridden.contains(&key.0) {
             function.assertions.clear();
             function.if_true_assertions.clear();
             function.if_false_assertions.clear();
+            continue;
+        }
+        let taken = InvocationAssertions {
+            type_assertions: take_receiver(&mut function.assertions),
+            if_true: take_receiver(&mut function.if_true_assertions),
+            if_false: take_receiver(&mut function.if_false_assertions),
+        };
+        if !taken.is_empty() {
+            guards.asserted.insert(key, taken);
+        }
+    }
+    return guards;
+}
+
+type Stripped = ((Word, Word), Vec<Option<TUnion>>, Option<TUnion>);
+
+pub(crate) fn distrust_shadowed(
+    metadata: &mut CodebaseMetadata,
+    shadowed: impl Fn(&CodebaseMetadata, &[u8]) -> bool,
+) {
+    let mut stripped: Vec<Stripped> = Vec::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "each patched method is stripped on its own, so no order changes the result"
+    )]
+    for key in metadata.patch_function_likes.keys() {
+        let Some(function) = metadata.function_likes.get(key) else {
+            continue;
+        };
+        if !shadowed(metadata, function.original_name.as_bytes()) {
+            continue;
+        }
+        let parameters = function
+            .parameters
+            .iter()
+            .map(|parameter| {
+                return parameter
+                    .type_metadata
+                    .as_ref()
+                    .map(|declared| return without_promises(metadata, &declared.type_union));
+            })
+            .collect();
+        let returned = function
+            .return_type_metadata
+            .as_ref()
+            .map(|declared| return without_promises(metadata, &declared.type_union));
+        stripped.push((*key, parameters, returned));
+    }
+    for (key, parameters, returned) in stripped {
+        let Some(function) = metadata.function_likes.get_mut(&key) else {
+            continue;
+        };
+        for (parameter, kept) in function.parameters.iter_mut().zip(parameters) {
+            if let (Some(declared), Some(kept)) = (parameter.type_metadata.as_mut(), kept) {
+                declared.type_union = kept;
+            }
+        }
+        if let (Some(declared), Some(kept)) = (function.return_type_metadata.as_mut(), returned) {
+            declared.type_union = kept;
         }
     }
 }

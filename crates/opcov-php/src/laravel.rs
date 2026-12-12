@@ -80,17 +80,16 @@ pub(crate) use listeners::{
     Listened, Listeners, Observed, Sources as ListenerSources, matches_pattern,
 };
 pub(crate) use packages::{Mapping, Packages, Transport};
-pub(crate) use plucked::Plucked;
+pub(crate) use plucked::{PluckRoots, Plucked};
 
 use bindings::Table;
 use members::{Binding, Forwarding, Member, Members, install, key, object};
 pub(crate) use members::{declared_return, named_objects};
-pub(crate) use model::{Attribute, attribute as model_attribute, collection_of};
 use model::{ELOQUENT_BUILDER, MODEL, MODEL_TEMPLATE, Model};
 pub(crate) use model_closures::{Explicit as ExplicitModelClosures, ModelClosures};
 pub(crate) use providers::{APP_FACADE, RegisteredProviders};
 pub(crate) use registrations::{
-    Base as ConfigurationBase, Certainty, Chosen, Containers, Family,
+    Base as ConfigurationBase, Certainty, Chosen, Collected, Containers, Family,
     Handling as ExceptionHandling, Inputs as RegistrationInputs, Loading, Phase, Reach, Reached,
     Registrations, Selection, Stores, mixed_in, store,
 };
@@ -106,14 +105,6 @@ pub(crate) struct Facts {
     pub(crate) facades: usize,
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) fresh: Unshared,
-}
-
-pub(crate) fn bound_to(
-    metadata: &CodebaseMetadata,
-    receiver: &mago_codex::ttype::atomic::object::named::TNamedObject,
-    union: &TUnion,
-) -> TUnion {
-    return Binding::for_object(metadata, receiver.clone()).bind(metadata, union);
 }
 
 pub(crate) fn models(metadata: &CodebaseMetadata) -> Vec<String> {
@@ -545,6 +536,9 @@ pub(crate) fn apply(
     registry.register_method_provider(DynamicWheres { builders });
     registry.register_expression_hook(model_attributes::ModelAttributes);
     registry.register_expression_hook(promises::Promises);
+    registry.register_expression_hook(promises::Forgetting::new(metadata));
+    registry.register_function_call_hook(promises::Forgetting::new(metadata));
+    registry.register_statement_hook(promises::Forgetting::new(metadata));
     return Ok(Facts {
         registry,
         forwards,

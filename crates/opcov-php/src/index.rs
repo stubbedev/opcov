@@ -29,6 +29,7 @@ use crate::declared::scan_declared;
 use crate::facts::FileFacts;
 use crate::hierarchy::{TraitUsers, trait_users};
 use crate::inferred::{self, Inferred};
+use crate::kept::KeptElements;
 use crate::laravel;
 use crate::laravel::routing::{self, Loaded};
 use crate::laravel::{
@@ -128,7 +129,6 @@ pub struct Index {
     pub(crate) untyped: Vec<Untyped>,
     pub(crate) views: Catalog,
     pub(crate) implied: Memo<HashMap<String, FileFacts>>,
-    pub(crate) schema: Arc<crate::schema::Schema>,
     pub(crate) registrations: Registrations,
     pub(crate) packages: laravel::Packages,
     pub(crate) routes: RouteTable,
@@ -1108,7 +1108,36 @@ pub(crate) struct Derived {
     pub(crate) facades: usize,
     pub(crate) fresh: Unshared,
     pub(crate) supplied: Supplied,
-    pub(crate) schema: Arc<crate::schema::Schema>,
+}
+
+fn relation_macro(
+    metadata: &CodebaseMetadata,
+    registrations: &laravel::Collected,
+    method: &[u8],
+) -> bool {
+    let relation = crate::eloquent::RELATION.as_bytes();
+    if metadata.get_declaring_method(relation, method).is_some() {
+        return false;
+    }
+    return registrations
+        .macros_naming(&String::from_utf8_lossy(method), |mixin| {
+            return metadata
+                .get_declaring_method(mixin.as_bytes(), method)
+                .is_some();
+        })
+        .iter()
+        .any(|(holder, _)| {
+            return holder.as_deref().is_none_or(|holder| {
+                return metadata.is_instance_of(holder.as_bytes(), relation)
+                    || metadata.is_instance_of(relation, holder.as_bytes());
+            });
+        });
+}
+
+fn distrust_relation_macros(metadata: &mut CodebaseMetadata, registrations: &laravel::Collected) {
+    stubs::distrust_shadowed(metadata, |metadata, method| {
+        return relation_macro(metadata, registrations, method);
+    });
 }
 
 pub(crate) fn derive(
@@ -1136,8 +1165,11 @@ pub(crate) fn derive(
         mago_word::WordSet::default(),
         HashSet::default(),
     );
-    stubs::distrust_overridden(&mut metadata);
+    let guards = stubs::guards(&mut metadata);
     let hooks = merged_hooks(sources);
+    distrust_relation_macros(&mut metadata, hooks.registrations());
+    let roots =
+        laravel::PluckRoots::new(&metadata, &hooks.models().holders().collect::<Vec<&str>>());
     let facts = laravel::apply(
         &mut metadata,
         settings,
@@ -1151,12 +1183,15 @@ pub(crate) fn derive(
             .collect::<Vec<_>>(),
     )?;
     let mut registry = facts.registry;
-    let schema = Arc::new(crate::schema::built(project.root(), &metadata, sources));
-    registry.register_method_provider(laravel::Plucked::new(Arc::clone(&schema)));
+    registry.register_method_assertion_provider(guards);
+    registry.register_method_provider(roots);
+    let schema = crate::schema::built(project.root(), &metadata, sources);
+    registry.register_expression_hook(laravel::Plucked::new(schema));
     let forwards = facts.forwards;
     let trait_users = trait_users(&metadata);
     registry.register_expression_hook(TraitScope::new(trait_users.clone()));
     registry.register_expression_hook(ClosureParameters);
+    registry.register_function_call_hook(KeptElements);
     let explicit: ExplicitModelClosures = sources
         .iter()
         .flat_map(|source| {
@@ -1206,7 +1241,6 @@ pub(crate) fn derive(
         facades: facts.facades,
         fresh: facts.fresh,
         supplied,
-        schema,
     });
 }
 
@@ -1334,7 +1368,6 @@ impl Index {
             untyped: derived.untyped,
             views,
             implied: Memo::new(),
-            schema: derived.schema,
             registrations: derived.registrations,
             packages: derived.packages,
             registered,
@@ -1369,9 +1402,7 @@ impl Index {
             facades,
             fresh,
             supplied,
-            schema,
         } = derived;
-        self.schema = schema;
         self.fresh = fresh;
         self.supplied = supplied;
         self.held = OnceLock::new();
@@ -1458,10 +1489,6 @@ impl Index {
 
     pub const fn stats(&self) -> IndexStats {
         return self.stats;
-    }
-
-    pub(crate) fn schema(&self) -> &crate::schema::Schema {
-        return &self.schema;
     }
 
     pub fn root(&self) -> &Path {

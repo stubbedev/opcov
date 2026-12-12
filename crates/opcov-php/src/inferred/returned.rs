@@ -14,7 +14,7 @@ use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
 use mago_syntax::cst::{
     AnonymousClass, ArrowFunction, Block, Class, Closure, Enum, Expression, Function, Interface,
-    Method, MethodBody, Program, Return, Statement, Trait,
+    Method, MethodBody, Program, Return, Statement, Trait, UnaryPrefix,
 };
 use mago_syntax::walker::Walker;
 use mago_word::{Word, ascii_lowercase_word, empty_word};
@@ -40,8 +40,17 @@ fn refinable(codebase: &CodebaseMetadata, function: &FunctionLikeMetadata) -> bo
         FunctionLikeKind::Function | FunctionLikeKind::Method
     ) && !function.flags.has_yield()
         && declared(function).is_none_or(|declared| {
-            return !declared.inferred && lacks_type_arguments(codebase, &declared.type_union);
+            return !declared.inferred
+                && (lacks_type_arguments(codebase, &declared.type_union)
+                    || vanilla_array(&declared.type_union));
         });
+}
+
+fn vanilla_array(declared: &TUnion) -> bool {
+    return declared
+        .types
+        .iter()
+        .any(|atomic| return matches!(atomic, TAtomic::Array(array) if array.is_vanilla()));
 }
 
 fn returns_values(function: &FunctionLikeMetadata, file: &File) -> bool {
@@ -63,6 +72,7 @@ struct Body {
     function: FunctionId,
     values: Vec<(u32, u32)>,
     bare: bool,
+    aliased: bool,
 }
 
 #[derive(Default)]
@@ -88,12 +98,21 @@ impl Bodies {
             function,
             values: Vec::new(),
             bare: falls_off,
+            aliased: false,
         });
         self.frames.push(Some(self.found.len().saturating_sub(1)));
     }
 
     fn scope(&self) -> Option<Word> {
         return self.scopes.last().copied().flatten();
+    }
+
+    fn alias(&mut self) {
+        for position in self.frames.iter().flatten() {
+            if let Some(body) = self.found.get_mut(*position) {
+                body.aliased = true;
+            }
+        }
     }
 }
 
@@ -175,8 +194,22 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Bodies> for Reader<'_, 'arena> {
         bodies.frames.pop();
     }
 
-    fn walk_in_closure(&self, _: &'ast Closure<'arena>, bodies: &mut Bodies) {
+    fn walk_in_closure(&self, closure: &'ast Closure<'arena>, bodies: &mut Bodies) {
+        let captures_by_reference = closure
+            .use_clause
+            .iter()
+            .flat_map(|clause| return clause.variables.iter())
+            .any(|captured| return captured.ampersand.is_some());
+        if captures_by_reference {
+            bodies.alias();
+        }
         bodies.enter(None, None);
+    }
+
+    fn walk_in_unary_prefix(&self, unary: &'ast UnaryPrefix<'arena>, bodies: &mut Bodies) {
+        if unary.operator.is_reference() {
+            bodies.alias();
+        }
     }
 
     fn walk_out_closure(&self, _: &'ast Closure<'arena>, bodies: &mut Bodies) {
@@ -220,7 +253,7 @@ fn body_type(
     artifacts: &AnalysisArtifacts,
     body: &Body,
 ) -> Option<TUnion> {
-    if body.values.is_empty() {
+    if body.values.is_empty() || body.aliased {
         return None;
     }
     let mut types = Vec::with_capacity(body.values.len().saturating_add(1));
@@ -294,16 +327,44 @@ fn candidates(
     return found;
 }
 
+struct Original {
+    refinable: bool,
+    declared: Option<TUnion>,
+}
+
+type Originals = BTreeMap<FunctionId, Original>;
+
+fn originals(metadata: &CodebaseMetadata, pending: &BTreeMap<FunctionId, Candidate>) -> Originals {
+    return pending
+        .values()
+        .flat_map(|candidate| {
+            return std::iter::once(candidate.function)
+                .chain(candidate.implementations.iter().copied());
+        })
+        .filter_map(|id| {
+            let function = metadata.function_likes.get(&id)?;
+            return Some((
+                id,
+                Original {
+                    refinable: refinable(metadata, function),
+                    declared: declared(function).map(|declared| return declared.type_union.clone()),
+                },
+            ));
+        })
+        .collect();
+}
+
 fn resolved(
     metadata: &CodebaseMetadata,
+    originals: &Originals,
     bodies: &BTreeMap<FunctionId, Option<TUnion>>,
     candidate: &Candidate,
 ) -> Option<TUnion> {
     let mut types = Vec::with_capacity(candidate.implementations.len());
     for implementation in &candidate.implementations {
-        let function = metadata.function_likes.get(implementation)?;
-        let declared = declared(function).map(|declared| return &declared.type_union);
-        if !refinable(metadata, function) {
+        let original = originals.get(implementation)?;
+        let declared = original.declared.as_ref();
+        if !original.refinable {
             types.push(declared?.clone());
             continue;
         }
@@ -318,9 +379,9 @@ fn resolved(
         });
     }
     let refined = joined(metadata, types)?;
-    return match declared(metadata.function_likes.get(&candidate.function)?) {
-        Some(declared) if !fits(metadata, &refined, &declared.type_union) => None,
-        Some(declared) if refined == declared.type_union => None,
+    return match &originals.get(&candidate.function)?.declared {
+        Some(declared) if !fits(metadata, &refined, declared) => None,
+        Some(declared) if refined == *declared => None,
         Some(_) | None => Some(refined),
     };
 }
@@ -348,7 +409,8 @@ pub(crate) fn infer_returns(
         .map(|file| return (file.file_id(), *file))
         .collect();
     let subtypes = subtypes(metadata);
-    let mut pending = candidates(metadata, &subtypes, &by_id);
+    let pending = candidates(metadata, &subtypes, &by_id);
+    let originals = originals(metadata, &pending);
     let mut wanted: BTreeMap<FileId, BTreeSet<FunctionId>> = BTreeMap::new();
     for candidate in pending.values() {
         for implementation in &candidate.implementations {
@@ -358,7 +420,11 @@ pub(crate) fn infer_returns(
             let Some(file) = by_id.get(&function.span.file_id) else {
                 continue;
             };
-            if refinable(metadata, function) && returns_values(function, file) {
+            if originals
+                .get(implementation)
+                .is_some_and(|original| return original.refinable)
+                && returns_values(function, file)
+            {
                 wanted
                     .entry(function.span.file_id)
                     .or_default()
@@ -367,6 +433,7 @@ pub(crate) fn infer_returns(
         }
     }
     let mut bodies: BTreeMap<FunctionId, Option<TUnion>> = BTreeMap::new();
+    let mut assigned: BTreeMap<FunctionId, TUnion> = BTreeMap::new();
     let mut reading: Vec<FileId> = wanted.keys().copied().collect();
     for _ in 0..ROUNDS {
         if reading.is_empty() {
@@ -386,35 +453,32 @@ pub(crate) fn infer_returns(
         let typed: Vec<(FunctionId, TUnion)> = pending
             .iter()
             .filter_map(|(id, candidate)| {
-                return resolved(metadata, &bodies, candidate).map(|typed| return (*id, typed));
+                return resolved(metadata, &originals, &bodies, candidate)
+                    .map(|typed| return (*id, typed));
             })
+            .filter(|(id, typed)| return assigned.get(id) != Some(typed))
             .collect();
         if typed.is_empty() {
             break;
         }
         let mut named: BTreeSet<Word> = BTreeSet::new();
         for (id, typed) in typed {
-            pending.remove(&id);
             let Some(function) = metadata.function_likes.get_mut(&id) else {
                 continue;
             };
-            function.return_type_metadata = Some(inferred_metadata(typed, function.span));
+            function.return_type_metadata = Some(inferred_metadata(typed.clone(), function.span));
             named.insert(id.1);
             inferred.returns.insert(id);
+            assigned.insert(id, typed);
         }
         reading = wanted
-            .iter()
-            .filter(|(_, functions)| {
-                return functions
-                    .iter()
-                    .any(|function| return bodies.get(function).is_some_and(Option::is_none));
-            })
-            .filter(|(id, _)| {
+            .keys()
+            .filter(|id| {
                 return by_id
                     .get(id)
                     .is_some_and(|file| return mentions(file, &named));
             })
-            .map(|(id, _)| return *id)
+            .copied()
             .collect();
     }
 }

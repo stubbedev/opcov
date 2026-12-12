@@ -51,4 +51,35 @@ interface NonEmptyLazyCollection
      * @return LazyCollection<int, LazyCollection<TKey, TValue>&NonEmptyLazyCollection<TKey, TValue>>&NonEmptyLazyCollection<int, LazyCollection<TKey, TValue>&NonEmptyLazyCollection<TKey, TValue>>
      */
     public function chunk($size);
+
+    /**
+     * @return non-empty-array<TKey, mixed>
+     */
+    public function toArray();
+
+    /**
+     * @return NonEmptyLazyCollection<int, TValue>
+     */
+    public function values();
+
+    /**
+     * @template TMapValue
+     *
+     * @param  callable(TValue, TKey): TMapValue  $callback
+     * @return NonEmptyLazyCollection<TKey, TMapValue>
+     */
+    public function map(callable $callback);
+
+    /**
+     * @param  (callable(TValue, TKey): array-key)|array<array-key, mixed>|string  $keyBy
+     * @return NonEmptyLazyCollection<array-key, TValue>
+     */
+    public function keyBy($keyBy);
+
+    /**
+     * @param  string  $groupBy
+     * @param  bool  $preserveKeys
+     * @return NonEmptyLazyCollection<array-key, LazyCollection<array-key, TValue>>
+     */
+    public function groupBy($groupBy, $preserveKeys = false);
 }

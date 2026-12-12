@@ -1003,18 +1003,6 @@ fn implementations(
     return (!found.is_empty()).then_some(found);
 }
 
-pub(crate) fn callees(
-    metadata: &CodebaseMetadata,
-    subtypes: &Subtypes,
-    scope: Word,
-    name: Word,
-) -> Option<BTreeSet<FunctionId>> {
-    if let Some(function) = metadata.function_likes.get(&(scope, name)) {
-        return implementations(metadata, subtypes, (scope, name), function);
-    }
-    return receivers_run(metadata, subtypes, scope, name).filter(|found| return !found.is_empty());
-}
-
 fn returning(
     metadata: &CodebaseMetadata,
     subtypes: &Subtypes,

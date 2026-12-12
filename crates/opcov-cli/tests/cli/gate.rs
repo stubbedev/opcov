@@ -2035,7 +2035,7 @@ fn a_foreach_over_a_method_a_parent_class_in_another_file_declares_non_empty_is_
                 {"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "type", "type": "non-empty-list<string>"}},
                 {"id": "l2", "kind": "Foreach", "line": 19, "because": {"by": "marker", "reason": "rows come from a fixed table"}}
             ],
-            "loops_never_zero": [{"id": "l3", "kind": "Foreach", "line": 22, "unproven": {"why": "data"}}],
+            "loops_never_zero": [{"id": "l3", "kind": "Foreach", "line": 22, "iterates": "array<array-key, mixed>"}],
             "stray_markers": [{"line": 25, "problem": "no loop starts on this line"}],
             "findings": 2,
         }),
@@ -2049,7 +2049,7 @@ fn a_foreach_over_a_method_a_parent_class_in_another_file_declares_non_empty_is_
     for line in [
         "    loop l1 (Foreach, line 16) cannot run zero times: it iterates non-empty-list<string>\n",
         "    loop l2 (Foreach, line 19) cannot run zero times: marked non-empty: rows come from a fixed table\n",
-        "    loop l3 (Foreach, line 22) never ran zero times; not proven non-empty: whether it holds an element depends on the data it iterates\n",
+        "    loop l3 (Foreach, line 22) never ran zero times; it iterates array<array-key, mixed>, which may be empty\n",
         "    opcov marker on line 25: no loop starts on this line\n",
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
@@ -2199,15 +2199,15 @@ fn a_foreach_over_a_method_whose_every_return_is_non_empty_is_listed() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
         build_loops(&output)["loops_non_empty"][0],
-        serde_json::json!({"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "returns", "methods": ["App\\Sheets::sheetsFor"]}}),
-        "the declared type is a plain array, but both returns are non-empty literals"
+        serde_json::json!({"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "type", "type": "list{non-empty-string}|list{string('default')}"}}),
+        "the declared type is a plain array, but both returns are non-empty literals, so the method is typed by them"
     );
     let text = stdout(&gate(
         &directory,
         &report,
         &["--files", "app/Builder.php:15"],
     ));
-    let line = "    loop l1 (Foreach, line 16) cannot run zero times: every return of App\\Sheets::sheetsFor is non-empty\n";
+    let line = "    loop l1 (Foreach, line 16) cannot run zero times: it iterates list{non-empty-string}|list{string('default')}\n";
     assert!(text.contains(line), "{line:?} in {text}");
 }
 
@@ -2226,17 +2226,17 @@ fn a_foreach_over_a_method_with_a_return_that_may_be_empty_says_which() {
     assert_eq!(
         build_loops(&output)["loops_never_zero"],
         serde_json::json!([
-            {"id": "l1", "kind": "Foreach", "line": 16, "unproven": {"why": "return", "method": "App\\Sheets::sheetsFor", "line": 9}},
-            {"id": "l3", "kind": "Foreach", "line": 22, "unproven": {"why": "data"}}
+            {"id": "l1", "kind": "Foreach", "line": 16, "iterates": "list{0?: non-empty-string}"},
+            {"id": "l3", "kind": "Foreach", "line": 22, "iterates": "array<array-key, mixed>"}
         ]),
-        "the ternary can return []; a parameter is no method call, so its emptiness depends on the data"
+        "the ternary can return [], so the method's type may be empty; an undocumented parameter may be empty"
     );
     let text = stdout(&gate(
         &directory,
         &report,
         &["--files", "app/Builder.php:15"],
     ));
-    let line = "    loop l1 (Foreach, line 16) never ran zero times; not proven non-empty: the return on line 9 of App\\Sheets::sheetsFor may be empty\n";
+    let line = "    loop l1 (Foreach, line 16) never ran zero times; it iterates list{0?: non-empty-string}, which may be empty\n";
     assert!(text.contains(line), "{line:?} in {text}");
 }
 
@@ -2278,7 +2278,7 @@ fn a_foreach_over_a_slice_whose_emptiness_depends_on_the_data_says_so() {
     assert_eq!(
         function(&result, "App\\Slicer::run")["loops_never_zero"],
         serde_json::json!([
-            {"id": "l1", "kind": "Foreach", "line": 15, "unproven": {"why": "data"}}
+            {"id": "l1", "kind": "Foreach", "line": 15, "iterates": "list<int>"}
         ]),
         "array_slice of a non-empty list can drop its only element"
     );
@@ -2288,7 +2288,7 @@ fn a_foreach_over_a_slice_whose_emptiness_depends_on_the_data_says_so() {
         &report,
         &["--files", "app/Slicer.php:15"],
     ));
-    let line = "    loop l1 (Foreach, line 15) never ran zero times; not proven non-empty: whether it holds an element depends on the data it iterates\n";
+    let line = "    loop l1 (Foreach, line 15) never ran zero times; it iterates list<int>, which may be empty\n";
     assert!(text.contains(line), "{line:?} in {text}");
 }
 
@@ -2356,7 +2356,7 @@ fn a_for_loop_whose_first_check_holds_on_constant_bounds_is_listed() {
         &["--files", "app/Sweeper.php:11"],
     ));
     for line in [
-        "    loop l1 (PreTest, line 12) cannot run zero times: its bounds are constant: 1 <= 3\n",
+        "    loop l1 (PreTest, line 12) cannot run zero times: its first check always holds: 1 <= 3\n",
         "    loop l2 (PreTest, line 15) never ran zero times\n",
         "    loop l3 (PreTest, line 18) never ran zero times\n",
     ] {
@@ -2376,7 +2376,7 @@ final class Exporter
     public function grouped(Builder $query): void
     {
         $query->chunk(100, function (Collection $rows): void {
-            foreach ($rows->groupBy('client_id') as $clientRows) {
+            foreach ($rows->keyBy('client_id') as $clientRows) {
                 $this->send($clientRows);
             }
             foreach ($rows->filter() as $kept) {
@@ -2432,14 +2432,14 @@ fn a_foreach_over_the_chunk_a_query_builder_passes_its_callback_is_listed() {
     assert_eq!(
         callback["loops_non_empty"],
         serde_json::json!([
-            {"id": "l1", "kind": "Foreach", "line": 13, "because": {"by": "chunk", "method": "Illuminate\\Database\\Query\\Builder::chunk"}}
+            {"id": "l1", "kind": "Foreach", "line": 13, "because": {"by": "type", "type": "Illuminate\\Support\\Collection<array-key, stdClass>&Opcov\\Laravel\\NonEmptyCollection<array-key, stdClass>"}}
         ]),
-        "chunk calls its callback only with a non-empty chunk, and grouping database rows by a column keeps every row"
+        "chunk calls its callback only with a non-empty chunk, and keying its rows by a column keeps every row"
     );
     assert_eq!(
         callback["loops_never_zero"],
         serde_json::json!([
-            {"id": "l2", "kind": "Foreach", "line": 16, "unproven": {"why": "chunk_kept", "method": "Illuminate\\Database\\Query\\Builder::chunk", "parameter": "$rows"}}
+            {"id": "l2", "kind": "Foreach", "line": 16, "iterates": "Illuminate\\Support\\Collection<int, stdClass>"}
         ]),
         "the first loop's calls may change the chunk, and filter may drop every row"
     );
@@ -2449,8 +2449,8 @@ fn a_foreach_over_the_chunk_a_query_builder_passes_its_callback_is_listed() {
         &["--files", "app/Exporter.php:13"],
     ));
     for line in [
-        "    loop l1 (Foreach, line 13) cannot run zero times: Illuminate\\Database\\Query\\Builder::chunk calls its callback only with a non-empty chunk\n",
-        "    loop l2 (Foreach, line 16) never ran zero times; not proven non-empty: Illuminate\\Database\\Query\\Builder::chunk passes $rows a non-empty chunk, but the loop does not iterate a value proven to keep it non-empty\n",
+        "    loop l1 (Foreach, line 13) cannot run zero times: it iterates Illuminate\\Support\\Collection<array-key, stdClass>&Opcov\\Laravel\\NonEmptyCollection<array-key, stdClass>\n",
+        "    loop l2 (Foreach, line 16) never ran zero times; it iterates Illuminate\\Support\\Collection<int, stdClass>, which may be empty\n",
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
     }
@@ -2519,7 +2519,7 @@ fn keyed_loop(closure: &str, line: u32, site: u32) -> String {
 }
 
 #[test]
-fn a_foreach_over_a_query_on_the_rows_a_chunk_points_at_is_listed() {
+fn a_foreach_over_a_query_on_the_rows_a_chunk_points_at_is_held() {
     let functions = format!(
         "{},{}",
         keyed_loop("13-17", 14, 3),
@@ -2563,25 +2563,21 @@ fn a_foreach_over_a_query_on_the_rows_a_chunk_points_at_is_listed() {
     );
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let result = json(&output);
-    assert_eq!(
-        function(&result, "{closure}@app/Exporter.php:13-17")["loops_non_empty"],
-        serde_json::json!([
-            {"id": "l1", "kind": "Foreach", "line": 14, "because": {"by": "chunk", "method": "Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk"}}
-        ]),
-        "every file has a client_id that names an existing client"
-    );
-    assert_eq!(
-        function(&result, "{closure}@app/Exporter.php:22-26")["loops_never_zero"],
-        serde_json::json!([
-            {"id": "l1", "kind": "Foreach", "line": 23, "unproven": {"why": "chunk_keys", "method": "Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk", "gap": {"gap": "nullable", "table": "files", "column": "reviewer_id"}}}
-        ]),
-        "a nullable reviewer_id may be null on every file of the chunk"
-    );
+    let clients = "Illuminate\\Database\\Eloquent\\Collection<int, App\\Models\\Client>";
+    for (closure, line) in [("13-17", 14), ("22-26", 23)] {
+        assert_eq!(
+            function(&result, &format!("{{closure}}@app/Exporter.php:{closure}"))["loops_never_zero"],
+            serde_json::json!([
+                {"id": "l1", "kind": "Foreach", "line": line, "iterates": clients}
+            ]),
+            "whether a query on the ids a chunk holds finds a row is a fact about the data, not a type, even for a NOT NULL foreign key"
+        );
+    }
     let text = stdout(&gate(&directory, &report, &["--files", "app/Exporter.php"]));
-    for line in [
-        "    loop l1 (Foreach, line 14) cannot run zero times: Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk calls its callback only with a non-empty chunk\n",
-        "    loop l1 (Foreach, line 23) never ran zero times; not proven non-empty: Illuminate\\Database\\Eloquent\\Builder<App\\Models\\File>::chunk passes a non-empty chunk, but opcov cannot prove the loop's query finds a row: files.reviewer_id is nullable\n",
-    ] {
-        assert!(text.contains(line), "{line:?} in {text}");
+    for line in [14, 23] {
+        let expected = format!(
+            "    loop l1 (Foreach, line {line}) never ran zero times; it iterates {clients}, which may be empty\n"
+        );
+        assert!(text.contains(&expected), "{expected:?} in {text}");
     }
 }

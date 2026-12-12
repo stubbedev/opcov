@@ -6,7 +6,6 @@ mod iteration {
 
     use opcov_php::{
         Check, Comparison, Index, Iteration, IterationError, Iterations, Overlaid, Project,
-        Unproven,
     };
 
     const ROW: &str = "<?php
@@ -259,6 +258,26 @@ final class Builder extends Sheets
         }
     }
 
+    /** @param non-empty-list<int> $ids */
+    public function reloop(array $ids, bool $again): void
+    {
+        while ($again) {
+            foreach ($ids as $reloopedId) {
+            }
+            $ids = [];
+        }
+    }
+
+    public function rebound(bool $again): void
+    {
+        $bound = 3;
+        while ($again) {
+            for ($reboundStep = 0; $reboundStep < $bound; $reboundStep++) {
+            }
+            $bound = 0;
+        }
+    }
+
     /** @phpstan-return non-empty-list<int> */
     public static function listed(): array
     {
@@ -438,15 +457,12 @@ function helper(): array
     }
 
     #[test]
-    fn a_slice_of_a_non_empty_list_that_may_drop_every_element_is_held_as_data_dependent() {
+    fn a_slice_of_a_non_empty_list_that_may_drop_every_element_is_held() {
         let found = iterations(&["slicedList"]);
         match &found["slicedList"] {
-            Iteration::MaybeEmpty {
-                unproven: Some(Unproven::Data),
-                ..
-            } => {}
+            Iteration::MaybeEmpty { .. } => {}
             other => panic!(
-                "array_slice(non-empty-list, 0, -1) may drop the only element, so the loop is held with a data-dependent reason: {other:?}"
+                "array_slice(non-empty-list, 0, -1) may drop the only element, so the loop is held: {other:?}"
             ),
         }
     }
@@ -567,6 +583,22 @@ function helper(): array
         for (target, iteration) in &found {
             assert_eq!(iteration, &Iteration::MaybeSkipped, "{target}");
         }
+    }
+
+    #[test]
+    fn a_loop_inside_a_loop_is_not_proven_by_a_type_the_outer_loop_overwrites() {
+        let found = iterations(&["reloopedId"]);
+        assert!(
+            matches!(found["reloopedId"], Iteration::MaybeEmpty { .. }),
+            "$ids is non-empty before the while loop but emptied at the end of its body, so a second pass may iterate []: {:?}",
+            found["reloopedId"]
+        );
+        let found = answers(&["reboundStep"], for_offset);
+        assert_eq!(
+            found["reboundStep"],
+            Iteration::MaybeSkipped,
+            "$bound is 3 before the while loop but 0 after its first pass, so the inner for loop may be skipped"
+        );
     }
 
     #[test]

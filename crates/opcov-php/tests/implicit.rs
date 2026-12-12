@@ -94,7 +94,7 @@ class Resource
 
     public function __serialize(): array
     {
-        return [];
+        return get_object_vars($this);
     }
 
     public function __unserialize(array $data): void

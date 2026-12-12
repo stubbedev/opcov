@@ -1921,6 +1921,7 @@ impl Resolver<'_> {
                                     .return_type_metadata
                                     .as_ref()
                                     .filter(|metadata| return !metadata.inferred)
+                                    .or(function.return_type_declaration_metadata.as_ref())
                                     .map(|metadata| return &metadata.type_union),
                             );
                         });

@@ -20,13 +20,38 @@ final class Guards
         $isExecuting = $this->flag;
         $untagged = 0;
         $failedClientIds = [];
-        $this->touch();
 
         if ($clients->first() === null) {
             return 2;
         }
 
         return $clients->isEmpty() ? 3 : 0;
+    }
+
+    /** @param Collection<int, File> $clients */
+    public function called(Collection $clients): int
+    {
+        if ($clients->isEmpty()) {
+            return 1;
+        }
+        $this->touch();
+        if ($clients->first() === null) {
+            return 2;
+        }
+        return 0;
+    }
+
+    /** @param Collection<int, File> $clients */
+    public function counted(Collection $clients): int
+    {
+        if ($clients->isEmpty()) {
+            return 1;
+        }
+        $total = count($clients->all());
+        if ($clients->first() === null) {
+            return 2;
+        }
+        return $total;
     }
 
     /** @param EloquentCollection<int, File> $files */

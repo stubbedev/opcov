@@ -8,7 +8,7 @@ use std::fmt;
 
 pub(crate) use inflector::plural;
 pub(crate) use migrations::built;
-pub(crate) use models::{default_connection, key_of, table_of};
+pub(crate) use models::{default_connection, table_of};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Lost {
@@ -59,16 +59,6 @@ pub(crate) struct Schema {
     tables: BTreeMap<String, State>,
     lost: Option<Lost>,
     unnamed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Key {
-    Found { reference: Reference, integer: bool },
-    Missing,
-    Nullable,
-    NoTable,
-    NoColumn,
-    Lost(Lost),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,41 +325,5 @@ impl Schema {
         } else {
             Nullability::NotNull
         });
-    }
-
-    pub(crate) fn integer(&self, table: &str, column: &str) -> bool {
-        return self.lost.is_none()
-            && matches!(self.tables.get(table), Some(State::Known(known)) if known.columns.get(column).is_some_and(|found| return found.integer));
-    }
-
-    pub(crate) fn key(&self, table: &str, column: &str) -> Key {
-        if let Some(lost) = &self.lost {
-            return Key::Lost(lost.clone());
-        }
-        let known = match self.tables.get(table) {
-            None => return Key::NoTable,
-            Some(State::Lost(lost)) => return Key::Lost(lost.clone()),
-            Some(State::Known(known)) => known,
-        };
-        if let Some(lost) = known.uncertain.get(column) {
-            return Key::Lost(lost.clone());
-        }
-        let Some(found) = known.columns.get(column) else {
-            return Key::NoColumn;
-        };
-        let Some(foreign) = known
-            .foreigns
-            .iter()
-            .find(|foreign| return foreign.column == column)
-        else {
-            return Key::Missing;
-        };
-        if found.nullable {
-            return Key::Nullable;
-        }
-        return Key::Found {
-            reference: foreign.reference.clone(),
-            integer: found.integer,
-        };
     }
 }
