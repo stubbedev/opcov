@@ -11,6 +11,33 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Changed
+
+- `opcov gate` proves an outcome impossible from the analyzer's narrowed type
+  at its site instead of from a list of subject shapes: an `if`, `elseif` or
+  ternary side whose condition is always truthy or falsy, the side of `?:`,
+  `&&`, `||` its left side rules out, a `??` fallback whose left side is never
+  null nor undefined, a `?->` null side on an object that is never null, and
+  `MatchNoArm` when every value of the subject's type has an arm. Proven
+  outcomes are listed under "cannot be taken" with the type (#184).
+- The gate's JSON output replaces `exhaustive_matches` (with `enum`) by
+  `impossible_outcomes`, whose entries carry `"by": "type"`, the `type` and
+  `is` (`exhaustive`, `truthy`, `falsy`, `non_null` or `null`), and adds
+  `unreachable_lines` (#184, #173).
+- When the Composer project cannot be indexed, the gate's exit-2 error names
+  the outcome that needed the analyzer's types (#184).
+
+### Fixed
+
+- A `match` over a nullable `bool` or nullable enum with an arm for `null` and
+  every other value no longer demands `MatchNoArm` (#167).
+- A `match` over an Eloquent attribute cast to an enum demands `MatchNoArm`
+  unless it has a `null` arm, since the cast reads a null column as `null`.
+- A natively declared method is typed by its declaration even when an
+  `@method` tag of the class names it with another type.
+- The closing brace after a body whose last statement is a call typed `never`
+  is no longer a line to run (#173).
+
 ## [0.6.13] - 2026-12-08
 
 ### Changed

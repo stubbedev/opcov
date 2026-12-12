@@ -314,7 +314,7 @@ Text output:
 app/Foo.php
   App\Foo::bar (lines 7-17)
     unseen outcome o6 LoopSkip at line 13
-    outcome o9 MatchNoArm at line 21 cannot be taken: the arms name every case of enum App\Suit
+    outcome o9 MatchNoArm at line 21 cannot be taken: every value of its subject's type enum(App\Suit) has an arm
     loop l1 (Foreach, line 13) never ran zero times; not proven non-empty: whether it holds an element depends on the data it iterates
     loop l2 (Foreach, line 18) cannot run zero times: marked non-empty: rows come from a fixed table
     loop l1 (Foreach, line 13) never ran two or more times
@@ -331,8 +331,10 @@ JSON output (one line):
 ```json
 {"verdict":"findings","findings":5,"files":[{"path":"app/Foo.php","functions":[{
   "key":"App\\Foo::bar","span":[7,5,27,6],"in_report":true,"uncovered_lines":[],
+  "unreachable_lines":[],
   "unseen_outcomes":[{"id":"o6","kind":"LoopSkip","line":13,"span":null}],
-  "exhaustive_matches":[{"id":"o9","kind":"MatchNoArm","line":21,"span":null,"enum":"App\\Suit"}],
+  "impossible_outcomes":[{"id":"o9","kind":"MatchNoArm","line":21,"span":null,
+    "by":"type","type":"enum(App\\Suit)","is":"exhaustive"}],
   "loops_never_zero":[{"id":"l1","kind":"Foreach","line":13,"unproven":{"why":"data"}}],
   "loops_non_empty":[{"id":"l2","kind":"Foreach","line":18,
     "because":{"by":"marker","reason":"rows come from a fixed table"}}],
@@ -345,8 +347,13 @@ JSON output (one line):
 
 `verdict` is `pass` or `findings`; `kind` uses the report's outcome and loop
 kind spelling. `findings` counts every function finding plus one per
-`unloaded` file. `exhaustive_matches` (a `match` whose arms name every case
-of its subject's enum) and `loops_non_empty` (a loop that cannot run zero
+`unloaded` file. `impossible_outcomes` (an outcome the narrowed type at its
+site rules out, with `"by":"type"`, the `type`, and `is`: `exhaustive` for a
+`match` with an arm for every value of its subject's type, `truthy`, `falsy`,
+`non_null` or `null` for the condition or left side that decides an `if`,
+ternary, `?:`, `&&`, `||`, `??` or `?->`), `unreachable_lines` (a closing
+brace after a call typed `never`, with `"by":"type","type":"never"`; it is not
+counted as an uncovered line) and `loops_non_empty` (a loop that cannot run zero
 times, with `because` saying why: `{"by":"marker","reason":...}` for an
 `opcov: non-empty` marker, `{"by":"type","type":...}`, `{"by":"guarded","reason":...}` for a loop an earlier guard in the same function proves non-empty (a branch that exits when `empty($x)`, `count($x) === 0` or `$c->isEmpty()` holds, with `$x` the iterated value or a copy that keeps its count), `{"by":"chunk","method":...}` for a `foreach` in a closure passed directly as the callback of `chunk`, `chunkById`, `chunkByIdDesc` or `orderedChunkById` on a Laravel query or Eloquent builder (or a relation forwarding to it with no `Relation` macro of that name), which Laravel calls only with a non-empty chunk, when the loop is reached from the start of the callback and iterates the chunk unchanged or through `map`, `values`, `keys`, `all`, `toArray`, `keyBy` or, when the rows cannot hold an array under that key, `groupBy` by a single key name; a `foreach` in such a callback over `get()`, `cursor()` or `lazy*()` of a query whose only constraint is one `whereIn`/`whereKey` on the column a NOT NULL foreign key of the chunk's rows points at, with the keys plucked from the chunk and kept by `unique`, `values`, `all`, `toArray`, `array_values`, `array_unique`, an identity or int `array_map`, `collect` or a project helper proven to return the ids it is given (no join, limit, other condition, global scope or soft deletes without `withTrashed()`, default connection; keys, primary keys and nullability read from the migrations, raw DDL and a schema dump, assuming foreign keys are enforced), otherwise held with `chunk_keys` and the first broken condition in `gap`; `{"by":"returns","methods":[...]}` for a `foreach` over `$this->m()`, `self::m()` or `static::m()` when every method the call can run returns a non-empty value on every path (a non-empty type or array literal, or a value a guard such as `empty($x)`, `count($x) === 0` or `$c->isEmpty()` with an early exit proved non-empty, through `map`, `values`, `keys`, `all`, `toArray`, `array_values`, `array_keys` or `array_map`) for a `foreach` whose
 iterated type cannot be empty) are listed but are not findings; every `stray_markers` entry is one.

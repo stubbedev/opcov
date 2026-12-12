@@ -11,10 +11,8 @@ use opcov_core::encoding;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-mod bindings;
 mod collect;
 mod construct;
-mod doc;
 mod marker;
 mod matching;
 mod names;
@@ -22,13 +20,9 @@ mod outline;
 mod position;
 
 use construct::find;
-pub use construct::{
-    BranchKind, Construct, ConstructKind, ConstructOutcome, EnumCases, Location, Returned,
-    Unmatched,
-};
+pub use construct::{BranchKind, Construct, ConstructKind, ConstructOutcome, Location, Unmatched};
 pub use marker::{MarkerProblem, StrayMarker};
 pub use matching::{MatchedOutcome, Matching, OutcomeRef, outcome_refs};
-pub use names::ClassName;
 pub use outline::{Divergence, Outline};
 pub use position::{Column, Position, Span};
 
@@ -160,6 +154,11 @@ impl FunctionSource {
     }
 
     #[must_use]
+    pub const fn end_offset(&self) -> u32 {
+        return self.bytes.end;
+    }
+
+    #[must_use]
     pub fn constructs(&self) -> &[Construct] {
         return &self.constructs;
     }
@@ -189,8 +188,6 @@ impl Serialize for FunctionSource {
 pub struct SourceFile {
     path: FilePath,
     functions: Vec<FunctionSource>,
-    enums: Vec<EnumCases>,
-    returns: Vec<(Returned, ClassName)>,
     stray_markers: Vec<StrayMarker>,
 }
 
@@ -405,7 +402,7 @@ impl Builder<'_> {
             .map(|RawConstruct { span, shape }| {
                 return Ok(Construct::new(
                     self.span(span)?,
-                    span.start,
+                    span,
                     shape.try_map(|part| return self.span(part))?,
                 ));
             })
@@ -581,8 +578,6 @@ impl SourceFile {
             Self {
                 path,
                 functions,
-                enums: collected.enums,
-                returns: collected.returns,
                 stray_markers,
             },
             extra,
@@ -597,16 +592,6 @@ impl SourceFile {
     #[must_use]
     pub fn functions(&self) -> &[FunctionSource] {
         return &self.functions;
-    }
-
-    #[must_use]
-    pub fn enums(&self) -> &[EnumCases] {
-        return &self.enums;
-    }
-
-    #[must_use]
-    pub fn returns(&self) -> &[(Returned, ClassName)] {
-        return &self.returns;
     }
 
     #[must_use]

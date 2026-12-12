@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
-use std::mem;
 use std::path::{Path, PathBuf};
 
 use opcov_core::cfg::{Line, LoopShape, OpIndex};
@@ -17,16 +16,16 @@ use opcov_core::report::{
     FileCoverage, Function, Header, HitSet, Identified, Loop, LoopId, Outcome, OutcomeId, Settings,
     SourcePath, Span as ReportSpan, TestTable,
 };
-use opcov_php::{Check, Iteration, Unproven};
+use opcov_php::{Always, Branch, Check, Iteration, Sites, Test, Unproven};
 use opcov_syntax::{
-    ClassName, Construct, ConstructKind, EnumCases, FunctionSource, Matching, OutcomeRef, Returned,
-    SourceFile, Span, StrayMarker,
+    BranchKind, Construct, ConstructKind, FunctionSource, Matching, OutcomeRef, SourceFile, Span,
+    StrayMarker,
 };
 use serde::{Serialize, Serializer};
 
 use crate::changes::{Change, ChangeSet, FileChange, resolve};
 use crate::failure::{Failure, Verdict};
-use crate::iterables::{self, Typed};
+use crate::outcomes::{self, Answered, Typed};
 use crate::source;
 use crate::stream;
 use crate::view::is_nested;
@@ -60,11 +59,56 @@ impl OutcomeFinding {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ExhaustiveMatch {
+#[serde(tag = "by", rename_all = "snake_case")]
+pub(crate) enum Proof {
+    Type { r#type: String },
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Fact {
+    Exhaustive,
+    Truthy,
+    Falsy,
+    NonNull,
+    Null,
+}
+
+impl Fact {
+    const fn of(always: Always) -> Self {
+        return match always {
+            Always::Truthy => Self::Truthy,
+            Always::Falsy => Self::Falsy,
+            Always::NonNull => Self::NonNull,
+            Always::Null => Self::Null,
+        };
+    }
+
+    fn reason(self, r#type: &str) -> String {
+        return match self {
+            Self::Exhaustive => format!("every value of its subject's type {type} has an arm"),
+            Self::Truthy => format!("its operand has type {type}, which is always truthy"),
+            Self::Falsy => format!("its operand has type {type}, which is always falsy"),
+            Self::NonNull => format!("its operand has type {type}, which is never null"),
+            Self::Null => format!("its operand has type {type}, which is always null"),
+        };
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ImpossibleOutcome {
     #[serde(flatten)]
     outcome: OutcomeFinding,
-    #[serde(rename = "enum")]
-    enumeration: ClassName,
+    #[serde(flatten)]
+    because: Proof,
+    is: Fact,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct UnreachableLine {
+    line: Line,
+    #[serde(flatten)]
+    because: Proof,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,8 +176,9 @@ pub(crate) struct FunctionResult<'r> {
     span: Span,
     in_report: bool,
     uncovered_lines: Vec<Line>,
+    unreachable_lines: Vec<UnreachableLine>,
     unseen_outcomes: Vec<OutcomeFinding>,
-    exhaustive_matches: Vec<ExhaustiveMatch>,
+    impossible_outcomes: Vec<ImpossibleOutcome>,
     loops_never_zero: Vec<NeverZero>,
     loops_non_empty: Vec<NonEmptyLoop>,
     loops_never_twice: Vec<LoopFinding>,
@@ -159,95 +204,65 @@ pub(crate) struct FileResult<'r> {
     functions: Vec<FunctionResult<'r>>,
 }
 
-type AnsweredEnums = BTreeMap<u32, Option<(String, Vec<String>)>>;
-type MatchAnswer = (
-    u32,
-    EnumCases,
-    Option<(ClassName, Box<[u8]>)>,
-    Option<Returned>,
-);
+#[derive(Debug, Clone, Copy)]
+enum Question {
+    Match(u32),
+    Branch(Branch),
+}
 
-const fn only_declaration<T>(declarations: Option<&[T]>) -> Option<&T> {
-    return match declarations {
-        Some([only]) => Some(only),
+#[derive(Debug)]
+struct OutcomeCandidate {
+    finding: OutcomeFinding,
+    question: Question,
+}
+
+const fn test_of(branch: BranchKind) -> Option<Test> {
+    return match branch {
+        BranchKind::If | BranchKind::ElseIf => Some(Test::If),
+        BranchKind::Ternary => Some(Test::Ternary),
+        BranchKind::ShortTernary => Some(Test::ShortTernary),
+        BranchKind::And | BranchKind::LogicalAnd => Some(Test::And),
+        BranchKind::Or | BranchKind::LogicalOr => Some(Test::Or),
+        BranchKind::Coalesce | BranchKind::CoalesceAssign => Some(Test::Coalesce),
+        BranchKind::NullsafeProperty | BranchKind::NullsafeMethodCall => Some(Test::Nullsafe),
+        BranchKind::Isset => None,
+    };
+}
+
+const fn ruled_out(test: Test, always: Always) -> Option<EdgeKind> {
+    return match (test, always) {
+        (Test::If | Test::Ternary, Always::Truthy) => Some(EdgeKind::IfFalse),
+        (Test::If | Test::Ternary, Always::Falsy) => Some(EdgeKind::IfTrue),
+        (Test::ShortTernary, Always::Truthy) => Some(EdgeKind::TernaryFallback),
+        (Test::ShortTernary, Always::Falsy) => Some(EdgeKind::TernaryValue),
+        (Test::And, Always::Truthy) | (Test::Or, Always::Falsy) => Some(EdgeKind::ShortCircuit),
+        (Test::And, Always::Falsy) | (Test::Or, Always::Truthy) => Some(EdgeKind::Evaluate),
+        (Test::Coalesce, Always::NonNull) => Some(EdgeKind::CoalesceFallback),
+        (Test::Coalesce, Always::Null) => Some(EdgeKind::CoalesceValue),
+        (Test::Nullsafe, Always::NonNull) => Some(EdgeKind::NullsafeNull),
+        (Test::Nullsafe, Always::Null) => Some(EdgeKind::NullsafeValue),
         _ => None,
     };
 }
 
-#[derive(Debug, Default)]
-struct Enums(BTreeMap<ClassName, Vec<EnumCases>>);
-
-impl Enums {
-    fn add(&mut self, declarations: impl IntoIterator<Item = EnumCases>) {
-        for declaration in declarations {
-            self.0
-                .entry(declaration.name().clone())
-                .or_default()
-                .push(declaration);
-        }
-    }
-
-    fn exhaustive(
-        &self,
-        candidate: &EnumCandidate,
-        returns: &Returns,
-        answered: Option<&AnsweredEnums>,
-        cases: &BTreeMap<String, Vec<String>>,
-    ) -> bool {
-        let subject = candidate
-            .returned
-            .as_ref()
-            .is_none_or(|returned| return returns.only(returned) == Some(candidate.arms.name()));
-        if !subject {
-            return false;
-        }
-        if let Some(declaration) = self.only(candidate.arms.name()) {
-            return candidate.arms.covers(declaration);
-        }
-        if candidate.pending.is_some()
-            && let Some(Some((declared, declared_cases))) =
-                answered.and_then(|answered| return answered.get(&candidate.offset))
-            && candidate
-                .arms
-                .name()
-                .to_string()
-                .eq_ignore_ascii_case(declared)
-        {
-            return covered(&candidate.arms, declared_cases);
-        }
-        let name = candidate.arms.name().to_string().to_ascii_lowercase();
-        return cases
-            .get(&name)
-            .is_some_and(|declared| return covered(&candidate.arms, declared));
-    }
-
-    fn only(&self, name: &ClassName) -> Option<&EnumCases> {
-        return only_declaration(self.0.get(name).map(Vec::as_slice));
-    }
-}
-
-#[derive(Debug, Default)]
-struct Returns(BTreeMap<Returned, Vec<ClassName>>);
-
-impl Returns {
-    fn add(&mut self, declarations: impl IntoIterator<Item = (Returned, ClassName)>) {
-        for (returned, class) in declarations {
-            self.0.entry(returned).or_default().push(class);
-        }
-    }
-
-    fn only(&self, returned: &Returned) -> Option<&ClassName> {
-        return only_declaration(self.0.get(returned).map(Vec::as_slice));
-    }
+fn proof(question: Question, kind: EdgeKind, typed: &Answered) -> Option<(Fact, &str)> {
+    return match question {
+        Question::Match(offset) => typed
+            .matches
+            .get(&offset)
+            .map(|r#type| return (Fact::Exhaustive, r#type.as_str())),
+        Question::Branch(branch) => typed
+            .branches
+            .get(&branch)
+            .filter(|(always, _)| return ruled_out(branch.test, *always) == Some(kind))
+            .map(|(always, r#type)| return (Fact::of(*always), r#type.as_str())),
+    };
 }
 
 #[derive(Debug)]
-struct EnumCandidate {
-    finding: OutcomeFinding,
+struct EndCandidate {
+    line: Line,
     offset: u32,
-    arms: EnumCases,
-    pending: Option<(ClassName, Box<[u8]>)>,
-    returned: Option<Returned>,
 }
 
 #[derive(Debug)]
@@ -259,26 +274,21 @@ struct AnalysedCandidate {
 #[derive(Debug)]
 struct Evaluated<'r> {
     result: FunctionResult<'r>,
-    candidates: Vec<EnumCandidate>,
+    outcomes: Vec<OutcomeCandidate>,
     analysed: Vec<AnalysedCandidate>,
+    end: Option<EndCandidate>,
 }
 
 impl<'r> Evaluated<'r> {
-    fn finish(
-        self,
-        enums: &Enums,
-        returns: &Returns,
-        typed: Option<&BTreeMap<u32, Iteration>>,
-        answered: Option<&AnsweredEnums>,
-        cases: &BTreeMap<String, Vec<String>>,
-    ) -> FunctionResult<'r> {
+    fn finish(self, typed: Option<&Answered>) -> FunctionResult<'r> {
         let Self {
             mut result,
-            candidates,
+            outcomes,
             analysed,
+            end,
         } = self;
         for candidate in analysed {
-            let because = match typed.and_then(|typed| return typed.get(&candidate.offset)) {
+            let because = match typed.and_then(|typed| return typed.loops.get(&candidate.offset)) {
                 Some(Iteration::NonEmpty { r#type }) => NonEmpty::Type {
                     r#type: r#type.clone(),
                 },
@@ -318,15 +328,36 @@ impl<'r> Evaluated<'r> {
         result
             .loops_non_empty
             .sort_by_key(|known| return known.looped.id);
-        for candidate in candidates {
-            if enums.exhaustive(&candidate, returns, answered, cases) {
-                result.exhaustive_matches.push(ExhaustiveMatch {
-                    enumeration: candidate.arms.name().clone(),
+        for candidate in outcomes {
+            let proven = typed.and_then(|typed| {
+                return proof(candidate.question, candidate.finding.kind, typed);
+            });
+            match proven {
+                Some((fact, r#type)) => result.impossible_outcomes.push(ImpossibleOutcome {
                     outcome: candidate.finding,
-                });
-            } else {
-                result.unseen_outcomes.push(candidate.finding);
+                    because: Proof::Type {
+                        r#type: r#type.to_owned(),
+                    },
+                    is: fact,
+                }),
+                None => result.unseen_outcomes.push(candidate.finding),
             }
+        }
+        result
+            .impossible_outcomes
+            .sort_by_key(|impossible| return impossible.outcome.id);
+        if let Some(end) = end
+            && let Some(r#type) = typed.and_then(|typed| return typed.ends.get(&end.offset))
+        {
+            result
+                .uncovered_lines
+                .retain(|line| return *line != end.line);
+            result.unreachable_lines.push(UnreachableLine {
+                line: end.line,
+                because: Proof::Type {
+                    r#type: r#type.clone(),
+                },
+            });
         }
         result
             .unseen_outcomes
@@ -339,58 +370,75 @@ impl<'r> Evaluated<'r> {
 struct EvaluatedFile<'r> {
     path: SourcePath,
     functions: Vec<Evaluated<'r>>,
-    enums: Vec<EnumCases>,
-    returns: Vec<(Returned, ClassName)>,
-    pending: BTreeMap<u32, (String, String)>,
-    cases: BTreeSet<String>,
 }
 
 impl<'r> EvaluatedFile<'r> {
-    fn finish(self, enums: &Enums, returns: &Returns, typed: &Typed) -> FileResult<'r> {
-        let iterations = typed.loops(&self.path);
-        let answered = typed.enums(&self.path);
-        let cases = typed.cases();
+    fn finish(self, typed: &Typed) -> FileResult<'r> {
+        let answered = typed.file(&self.path);
         return FileResult {
             functions: self
                 .functions
                 .into_iter()
-                .map(|function| return function.finish(enums, returns, iterations, answered, cases))
+                .map(|function| return function.finish(answered))
                 .collect(),
             path: self.path,
         };
     }
 
-    fn analysed_offsets(&self) -> BTreeSet<u32> {
-        return self
-            .functions
-            .iter()
-            .flat_map(|function| return function.analysed.iter())
-            .map(|candidate| return candidate.offset)
-            .collect();
+    fn needing_types(&self) -> impl Iterator<Item = String> {
+        return self.functions.iter().flat_map(|function| {
+            let outcomes = function.outcomes.iter().map(|candidate| {
+                let finding = &candidate.finding;
+                return format!(
+                    "outcome {} {:?} at {} of {}",
+                    finding.id,
+                    finding.kind,
+                    finding.location(),
+                    self.path
+                );
+            });
+            let loops = function.analysed.iter().map(|candidate| {
+                let looped = &candidate.finding;
+                return format!(
+                    "loop {} ({:?}, line {}) of {}",
+                    looped.id, looped.kind, looped.line, self.path
+                );
+            });
+            let ends = function.end.iter().map(|end| {
+                return format!("whether line {} of {} can run", end.line, self.path);
+            });
+            return outcomes.chain(loops).chain(ends);
+        });
     }
 
-    fn unresolved(&self, enums: &Enums, returns: &Returns) -> impl Iterator<Item = Vec<u8>> {
-        return self
-            .functions
-            .iter()
-            .flat_map(|function| return function.candidates.iter())
-            .flat_map(|candidate| {
-                let enumeration =
-                    Some(candidate.arms.name()).filter(|name| return !enums.0.contains_key(*name));
-                let returned = candidate
-                    .returned
+    fn sites(&self) -> Sites {
+        let mut sites = Sites::default();
+        for function in &self.functions {
+            sites.loops.extend(
+                function
+                    .analysed
+                    .iter()
+                    .map(|candidate| return candidate.offset),
+            );
+            for candidate in &function.outcomes {
+                match candidate.question {
+                    Question::Match(offset) => {
+                        sites.matches.insert(offset);
+                    }
+                    Question::Branch(branch) => {
+                        sites.branches.insert(branch);
+                    }
+                }
+            }
+            sites.ends.extend(
+                function
+                    .end
                     .as_ref()
-                    .filter(|returned| return !returns.0.contains_key(*returned))
-                    .map(Returned::class);
-                return enumeration.into_iter().chain(returned);
-            })
-            .map(|name| return name.short_key().to_vec());
+                    .map(|candidate| return candidate.offset),
+            );
+        }
+        return sites;
     }
-}
-
-fn stem_key(path: &SourcePath) -> Option<Vec<u8>> {
-    let stem = Path::new(path.as_str()).file_stem()?.to_str()?;
-    return Some(stem.to_ascii_lowercase().into_bytes());
 }
 
 #[derive(Debug, Serialize)]
@@ -604,40 +652,47 @@ pub(crate) fn test_names<'r>(tests: &'r TestTable, hits: &HitSet) -> Vec<&'r str
         .collect();
 }
 
-fn covered(arms: &EnumCases, declared: &[String]) -> bool {
-    return declared.iter().all(|declared| {
-        return arms
-            .cases()
-            .iter()
-            .any(|covered| return covered.eq_ignore_ascii_case(declared));
-    });
+const fn is_typed(kind: EdgeKind) -> bool {
+    return matches!(
+        kind,
+        EdgeKind::MatchNoArm
+            | EdgeKind::IfTrue
+            | EdgeKind::IfFalse
+            | EdgeKind::TernaryValue
+            | EdgeKind::TernaryFallback
+            | EdgeKind::Evaluate
+            | EdgeKind::ShortCircuit
+            | EdgeKind::CoalesceValue
+            | EdgeKind::CoalesceFallback
+            | EdgeKind::NullsafeValue
+            | EdgeKind::NullsafeNull
+    );
 }
 
-fn enum_arms(
+fn question(
     function_source: &FunctionSource,
     matching: &Matching,
     outcome: &Outcome,
-) -> Option<MatchAnswer> {
+) -> Option<Question> {
     let kind = outcome.kind().get();
-    if kind != EdgeKind::MatchNoArm {
+    if !is_typed(kind) {
         return None;
     }
     let location = matching.location(outcome.site(), kind)?.ok()?;
     let construct = function_source.construct(&location)?;
-    let offset = construct.offset();
-    if let Some(arms) = construct.covers() {
-        return Some((offset, arms.clone(), None, None));
-    }
-    if let Some((returned, arms)) = construct.returned() {
-        return Some((offset, arms.clone(), None, Some(returned.clone())));
-    }
-    let (arms, class, property) = construct.pending_enum()?;
-    return Some((
-        offset,
-        arms.clone(),
-        Some((class.clone(), property.into())),
-        None,
-    ));
+    return match construct.kind() {
+        ConstructKind::Match if kind == EdgeKind::MatchNoArm => {
+            Some(Question::Match(construct.offset()))
+        }
+        ConstructKind::Branch(branch) => test_of(branch).map(|test| {
+            return Question::Branch(Branch {
+                start: construct.offset(),
+                end: construct.end_offset(),
+                test,
+            });
+        }),
+        _ => None,
+    };
 }
 
 fn loop_construct<'s>(
@@ -652,7 +707,7 @@ fn loop_construct<'s>(
 #[derive(Debug, Default)]
 struct Measured {
     unseen_outcomes: Vec<OutcomeFinding>,
-    candidates: Vec<EnumCandidate>,
+    outcomes: Vec<OutcomeCandidate>,
     loops_never_zero: Vec<NeverZero>,
     loops_non_empty: Vec<NonEmptyLoop>,
     analysed: Vec<AnalysedCandidate>,
@@ -663,16 +718,7 @@ fn never_zero(looped: &Loop) -> bool {
     return looped.zero().is_some_and(HitSet::is_empty);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass measures every outcome and loop the function holds"
-)]
-fn measure(
-    function_source: &FunctionSource,
-    function: &Function,
-    within: impl Fn(Line) -> bool,
-) -> Measured {
-    let mut measured = Measured::default();
+fn unseen_outcomes<'f>(function: &'f Function, within: &impl Fn(Line) -> bool) -> Vec<&'f Outcome> {
     let taken: BTreeSet<u32> = function
         .outcomes
         .as_slice()
@@ -686,7 +732,7 @@ fn measure(
         })
         .collect();
     let mut reported = BTreeSet::new();
-    let unseen: Vec<&Outcome> = function
+    return function
         .outcomes
         .as_slice()
         .iter()
@@ -701,6 +747,15 @@ fn measure(
                 && within(outcome.line());
         })
         .collect();
+}
+
+fn measure(
+    function_source: &FunctionSource,
+    function: &Function,
+    within: impl Fn(Line) -> bool,
+) -> Measured {
+    let mut measured = Measured::default();
+    let unseen = unseen_outcomes(function, &within);
     let loops: Vec<&Loop> = function
         .loops
         .as_slice()
@@ -709,7 +764,7 @@ fn measure(
         .collect();
     let needs_matching = unseen
         .iter()
-        .any(|outcome| return outcome.kind().get() == EdgeKind::MatchNoArm)
+        .any(|outcome| return is_typed(outcome.kind().get()))
         || loops.iter().any(|looped| return never_zero(looped));
     let matching = needs_matching.then(|| {
         let probes: Vec<OutcomeRef> = source::outcome_refs(function)
@@ -722,15 +777,11 @@ fn measure(
         let finding = OutcomeFinding::of(outcome);
         match matching
             .as_ref()
-            .and_then(|matching| return enum_arms(function_source, matching, outcome))
+            .and_then(|matching| return question(function_source, matching, outcome))
         {
-            Some((offset, arms, pending, returned)) => measured.candidates.push(EnumCandidate {
-                finding,
-                offset,
-                arms,
-                pending,
-                returned,
-            }),
+            Some(question) => measured
+                .outcomes
+                .push(OutcomeCandidate { finding, question }),
             None => measured.unseen_outcomes.push(finding),
         }
     }
@@ -804,9 +855,18 @@ fn evaluate_function<'r>(
             tests: test_names(tests, hits),
         });
     }
+    let end = uncovered_lines
+        .last()
+        .filter(|line| return **line == last)
+        .map(|_| {
+            return EndCandidate {
+                line: last,
+                offset: function_source.end_offset(),
+            };
+        });
     let Measured {
         unseen_outcomes,
-        candidates,
+        outcomes,
         loops_never_zero,
         loops_non_empty,
         analysed,
@@ -820,8 +880,9 @@ fn evaluate_function<'r>(
             span: function_source.span(),
             in_report: measured.is_some(),
             uncovered_lines,
+            unreachable_lines: Vec::new(),
             unseen_outcomes,
-            exhaustive_matches: Vec::new(),
+            impossible_outcomes: Vec::new(),
             loops_never_zero,
             loops_non_empty,
             loops_never_twice,
@@ -833,8 +894,9 @@ fn evaluate_function<'r>(
                 .collect(),
             lines,
         },
-        candidates,
+        outcomes,
         analysed,
+        end,
     });
 }
 
@@ -859,35 +921,9 @@ fn evaluate_file<'r>(
             return evaluate_function(&header.tests, file, &source, index, found);
         })
         .collect();
-    let pending = source
-        .functions()
-        .iter()
-        .flat_map(|function| return function.constructs().iter())
-        .filter_map(|construct| {
-            let (arms, _, property) = construct.pending_enum()?;
-            let property = String::from_utf8_lossy(property).into_owned();
-            return Some((construct.offset(), (arms.name().to_string(), property)));
-        })
-        .collect();
-    let cases = source
-        .functions()
-        .iter()
-        .flat_map(|function| return function.constructs().iter())
-        .filter_map(|construct| {
-            let arms = construct
-                .covers()
-                .or_else(|| return construct.returned().map(|(_, arms)| return arms))
-                .or_else(|| return construct.pending_enum().map(|(arms, _, _)| return arms))?;
-            return Some(arms.name().to_string());
-        })
-        .collect();
     return Ok(EvaluatedFile {
         path,
         functions: results,
-        enums: source.enums().to_vec(),
-        returns: source.returns().to_vec(),
-        pending,
-        cases,
     });
 }
 
@@ -1007,52 +1043,30 @@ pub(crate) fn evaluate<'r>(
             return Ok(());
         },
     )?;
-    let mut enums = Enums::default();
-    let mut returns = Returns::default();
-    for file in &mut evaluated {
-        enums.add(mem::take(&mut file.enums));
-        returns.add(mem::take(&mut file.returns));
-    }
-    let wanted: BTreeSet<Vec<u8>> = evaluated
+    let wanted: outcomes::Wanted = evaluated
         .iter()
-        .flat_map(|file| return file.unresolved(&enums, &returns))
+        .map(|file| return (file.path.clone(), file.sites()))
+        .filter(|(_, sites)| return !sites.is_empty())
         .collect();
-    if !wanted.is_empty() {
-        stream::entries(
-            report,
-            header,
-            &|path| {
-                return !targets.contains_key(path)
-                    && stream::source_files(path)
-                    && stem_key(path).is_some_and(|stem| return wanted.contains(&stem));
-            },
-            &|_, path, file| {
-                return source::load(&header.paths, &path, &file).map(|declared| {
-                    return (declared.enums().to_vec(), declared.returns().to_vec());
-                });
-            },
-            &mut |(declared_enums, declared_returns)| {
-                enums.add(declared_enums);
-                returns.add(declared_returns);
-                return Ok(());
-            },
-        )?;
-    }
-    let mut wanted = iterables::Wanted::default();
-    for file in &evaluated {
-        let offsets = file.analysed_offsets();
-        if !offsets.is_empty() {
-            wanted.loops.insert(file.path.clone(), offsets);
-        }
-        if !file.pending.is_empty() {
-            wanted.enums.insert(file.path.clone(), file.pending.clone());
-        }
-        wanted.cases.extend(file.cases.iter().cloned());
-    }
-    let typed = iterables::resolve(&header.paths, base, wanted)?;
+    let typed = outcomes::resolve(&header.paths, base, wanted).map_err(|failure| {
+        let mut needing = evaluated.iter().flat_map(EvaluatedFile::needing_types);
+        let Some(first) = needing.next() else {
+            return failure;
+        };
+        let others = needing.count();
+        let more = if others == 0 {
+            String::new()
+        } else {
+            format!(" and {others} more")
+        };
+        return Failure {
+            severity: failure.severity,
+            message: format!("{failure}; the analyzer's types were needed to decide {first}{more}"),
+        };
+    })?;
     let files: Vec<FileResult<'_>> = evaluated
         .into_iter()
-        .map(|file| return file.finish(&enums, &returns, &typed))
+        .map(|file| return file.finish(&typed))
         .collect();
     let measured: BTreeSet<&SourcePath> = files.iter().map(|file| return &file.path).collect();
     let missing = targets
@@ -1125,6 +1139,14 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
             ranges(&function.uncovered_lines)
         )?;
     }
+    for unreachable in &function.unreachable_lines {
+        let Proof::Type { r#type } = &unreachable.because;
+        writeln!(
+            out,
+            "    line {} cannot run: the statement before it has type {type}",
+            unreachable.line
+        )?;
+    }
     for outcome in &function.unseen_outcomes {
         writeln!(
             out,
@@ -1134,14 +1156,15 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
             outcome.location()
         )?;
     }
-    for exhaustive in &function.exhaustive_matches {
+    for impossible in &function.impossible_outcomes {
+        let Proof::Type { r#type } = &impossible.because;
         writeln!(
             out,
-            "    outcome {} {:?} at {} cannot be taken: the arms name every case of enum {}",
-            exhaustive.outcome.id,
-            exhaustive.outcome.kind,
-            exhaustive.outcome.location(),
-            exhaustive.enumeration
+            "    outcome {} {:?} at {} cannot be taken: {}",
+            impossible.outcome.id,
+            impossible.outcome.kind,
+            impossible.outcome.location(),
+            impossible.is.reason(r#type),
         )?;
     }
     for never in &function.loops_never_zero {

@@ -40,6 +40,7 @@ mod injection;
 mod listeners;
 mod members;
 mod model;
+mod model_attributes;
 mod model_closures;
 mod model_registrations;
 mod packages;
@@ -538,6 +539,7 @@ pub(crate) fn apply(
         .collect();
     let mut registry = container_calls::registry(&table);
     registry.register_method_provider(DynamicWheres { builders });
+    registry.register_expression_hook(model_attributes::ModelAttributes);
     return Ok(Facts {
         registry,
         forwards,

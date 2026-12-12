@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::failure::Failure;
 use crate::output::write_stderr;
-use crate::{consumers, graph, iterables};
+use crate::{consumers, graph, outcomes};
 use crate::{index, local};
 
 macro_rules! log {
@@ -57,9 +57,9 @@ enum Message {
         version: String,
         request: graph::Request,
     },
-    Loops {
+    Outcomes {
         version: String,
-        files: iterables::Files,
+        files: outcomes::Files,
     },
     Stop {
         version: String,
@@ -71,7 +71,7 @@ enum Message {
 enum Reply {
     Answer(consumers::Answered),
     Graph { rendered: String },
-    Loops { files: iterables::Answers },
+    Outcomes { files: outcomes::Answers },
     Stopped,
     Error { error: String },
 }
@@ -426,7 +426,7 @@ fn received(stream: &UnixStream) -> Result<Message, String> {
         .map_err(|error| return format!("invalid request: {error}"))?;
     if let Message::Query { version, .. }
     | Message::Graph { version, .. }
-    | Message::Loops { version, .. } = &message
+    | Message::Outcomes { version, .. } = &message
         && version != VERSION
     {
         return Err(format!(
@@ -505,16 +505,16 @@ fn handle(
             );
             respond(stream, &reply);
         }
-        Message::Loops { files, .. } => {
+        Message::Outcomes { files, .. } => {
             let reply = synced(shared, pending, files.keys(), |live| {
                 let started = Instant::now();
-                let answered = iterables::answer(&live.index, &files);
+                let answered = outcomes::answer(&live.index, &files);
                 log!(
-                    "typed the loops of {} file(s) in {:.1?}",
+                    "typed the outcomes of {} file(s) in {:.1?}",
                     files.len(),
                     started.elapsed()
                 );
-                return answered.map(|files| return Reply::Loops { files });
+                return answered.map(|files| return Reply::Outcomes { files });
             });
             respond(stream, &reply);
         }
@@ -699,7 +699,7 @@ pub(crate) fn ask(
     return match exchange(&mut stream, &message)? {
         Reply::Answer(answered) => Ok(Some(answered)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Graph { .. } | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
+        Reply::Graph { .. } | Reply::Outcomes { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve stopped instead of answering".to_owned(),
         )),
     };
@@ -716,28 +716,28 @@ pub(crate) fn graph(root: &Path, request: &graph::Request) -> Result<Option<Stri
     return match exchange(&mut stream, &message)? {
         Reply::Graph { rendered } => Ok(Some(rendered)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer(_) | Reply::Loops { .. } | Reply::Stopped => Err(Failure::failed(
+        Reply::Answer(_) | Reply::Outcomes { .. } | Reply::Stopped => Err(Failure::failed(
             "opcov serve did not describe the change".to_owned(),
         )),
     };
 }
 
-pub(crate) fn iterations(
+pub(crate) fn outcomes(
     root: &Path,
-    files: &iterables::Files,
-) -> Result<Option<iterables::Answers>, Failure> {
+    files: &outcomes::Files,
+) -> Result<Option<outcomes::Answers>, Failure> {
     let Ok(mut stream) = UnixStream::connect(socket_path(root)?) else {
         return Ok(None);
     };
-    let message = Message::Loops {
+    let message = Message::Outcomes {
         version: VERSION.to_owned(),
         files: files.clone(),
     };
     return match exchange(&mut stream, &message)? {
-        Reply::Loops { files } => Ok(Some(files)),
+        Reply::Outcomes { files } => Ok(Some(files)),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
         Reply::Answer(_) | Reply::Graph { .. } | Reply::Stopped => Err(Failure::failed(
-            "opcov serve did not type the loops".to_owned(),
+            "opcov serve did not type the outcomes".to_owned(),
         )),
     };
 }
@@ -754,7 +754,7 @@ pub(crate) fn stop(root: &Path) -> Result<bool, Failure> {
     )? {
         Reply::Stopped => Ok(true),
         Reply::Error { error } => Err(Failure::failed(format!("opcov serve: {error}"))),
-        Reply::Answer(_) | Reply::Graph { .. } | Reply::Loops { .. } => Err(Failure::failed(
+        Reply::Answer(_) | Reply::Graph { .. } | Reply::Outcomes { .. } => Err(Failure::failed(
             "opcov serve answered instead of stopping".to_owned(),
         )),
     };

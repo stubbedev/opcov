@@ -116,56 +116,54 @@ immediately above the declaration is attribute-only when every removed line
 lies inside a `#[...]` attribute, so deleting the last attribute selects
 nothing; a removed run that also carries the signature still selects it.
 
-### Matches over every case of an enum
+### Outcomes the analyzer proves impossible
 
-A `match` without a `default` arm has a `MatchNoArm` outcome: no arm matched
-and PHP threw `UnhandledMatchError`. When the subject is a single enum and the
-arms name every case of that enum, no value can reach it, so the gate lists the
-outcome under "cannot be taken" (`exhaustive_matches` in `--format json`, with
-the enum's name) instead of counting it. The report keeps the outcome, so a
-match that misses a case, or an enum that gains one later, counts again.
+Some outcomes cannot be taken whatever the input, and a test cannot reach
+them. The gate asks the analyzer (mago, run over the changed files in the
+Composer project) for the narrowed type at the outcome's site, the type the
+value has at that point after every guard above it, and lists an outcome the
+type rules out under "cannot be taken" instead of counting it:
 
-The subject is a single enum when it is
+| Outcome | Cannot be taken when |
+|---|---|
+| `IfTrue` / `IfFalse` of an `if`, `elseif` or ternary | the condition's type is always falsy / always truthy |
+| `TernaryValue` / `TernaryFallback` of `?:` | the left side's type is always falsy / always truthy |
+| `Evaluate` / `ShortCircuit` of `&&` and `and` | the left side's type is always falsy / always truthy |
+| `ShortCircuit` / `Evaluate` of `\|\|` and `or` | the left side's type is always falsy / always truthy |
+| `CoalesceFallback` / `CoalesceValue` of `??` and `??=` | the left side's type is never null nor undefined / always null |
+| `NullsafeNull` / `NullsafeValue` of `?->` | the object's type is never null / always null |
+| `MatchNoArm` | the subject's type is a finite set of values (`null`, `true`, `false`, enum cases, int and string literals) and every value has an arm |
 
-- `$this` in a method of the enum,
-- a parameter declared with the enum as its type (not nullable, not a union,
-  not by reference or variadic) that the function never assigns, unsets,
-  captures by reference, passes as a call argument, or reaches through
-  `$$name`, `extract()`, `include` or `eval`,
-- a variable whose `@var` tag names the enum, on the statement that assigns it,
-  with no other assignment to it in the function,
-- `$this->property`, where the class in the same file declares the property
-  with the enum as its type (including a promoted constructor parameter),
-- `$object->property`, where `$object` is a parameter declared with a class
-  declared in the same file, or a variable whose `@var` tag names such a
-  class on the statement that assigns it, and that class declares the
-  property with the enum as its type (including a promoted constructor
-  parameter). The variable that holds the object must not be assigned,
-  unset, captured by reference, passed as a call argument, or reached
-  through `$$name`, `extract()`, `include` or `eval`. The class may be
-  declared anywhere in the project: an Eloquent model whose `$casts` names
-  the enum types the attribute as that enum, so a `match` over a cast
-  attribute names every case just like a declared property,
-- or the value of `Class::method(...)`, `self::`/`static::method(...)` or
-  `$this->method(...)` whose declaration returns exactly the enum, either as
-  the subject itself or in a variable assigned from that call once, before
-  the `match`, with no other assignment to it in the function. The method's
-  declaration is read from the changed files or, when the class is declared
-  in none of them, from the report's file named after the class. A method
-  the class declares only in an `@method`/`@phpstan-method`/`@psalm-method`
-  tag types the call as the tag's return type, and a real declaration of the
-  same method wins over the tag,
-- or `Enum::from($value)` (also `self::from(...)` and `static::from(...)`),
-  which returns the enum or throws, so a `match` over it that names every case
-  is exhaustive. `Enum::tryFrom($value)` returns a nullable enum and does not
-  count on its own.
+A nullable `bool` subject has three values, `null`, `true` and `false`; a
+nullable enum has `null` and each case; `Enum::from()` returns the enum and
+`Enum::tryFrom()` the enum or `null`. An object is always truthy. An Eloquent
+attribute is typed by the model's casts and accessors, so an enum cast reads
+as the enum or `null`.
 
-Each arm condition must be `Enum::CASE`, `self::CASE` or `static::CASE` of
-that enum. The gate reads the enum's cases from the changed files, then from
-the report's files named after the enum (`Suit.php` for `App\Suit`), and
-otherwise from the project index, whose analyzer knows every enum the
-Composer project declares. An enum the project does not declare, or declares
-more than once in the changed files, is not resolved, and the outcome counts.
+`??` is never proven for a value that may be unset at that point: an array
+offset that may be missing, a `static` local, a static property, or a typed
+property without a default value or a promoted constructor parameter, since
+reading an uninitialized property under `??` takes the fallback.
+
+The narrowed type is the analyzer's: a `@param`, `@var` or `@return` tag
+narrows it like a native type. A method the class declares natively is typed
+by its declaration, even when an `@method` tag of the class names the same
+method with another type; the tag types only a method the class does not
+declare.
+
+The outcome stays in the report and in the output with the type that proves
+it (`impossible_outcomes` in `--format json`, each with `"by": "type"`, the
+`type` and what the type is: `exhaustive`, `truthy`, `falsy`, `non_null` or
+`null`), so a guard that changes later, or an enum that gains a case, counts
+again. In the same way, the closing brace after a body whose last statement is
+a call typed `never` cannot run and is listed under `unreachable_lines`
+instead of as an uncovered line.
+
+Typing needs the Composer project. Without one (no `composer.json`), no
+outcome is proven and every outcome counts. When the project exists but cannot
+be indexed, for example because `vendor/composer` is missing, the gate fails
+with exit code 2 instead of guessing, and the error names the outcome that
+needed typing and why the analyzer could not be run.
 
 An arm that lists several conditions, on one line or across several, is one
 arm: it counts as taken when any of its condition lines ran, and an untaken

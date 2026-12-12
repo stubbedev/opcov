@@ -533,8 +533,14 @@ fn sources_project(name: &str, sources: &[(&str, &str, &str)]) -> (PathBuf, Path
     return (directory, report);
 }
 
+fn typed_project(name: &str, sources: &[(&str, &str, &str)]) -> (PathBuf, PathBuf) {
+    let (directory, report) = sources_project(name, sources);
+    composer_mapping(&directory, "");
+    return (directory, report);
+}
+
 fn enum_project(name: &str) -> (PathBuf, PathBuf) {
-    return sources_project(
+    return typed_project(
         name,
         &[
             (
@@ -731,8 +737,8 @@ fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
         "`match ($this)` over every case cannot reach MatchNoArm"
     );
     assert_eq!(
-        label["exhaustive_matches"],
-        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 12, "span": null, "enum": "App\\Suit"}]),
+        label["impossible_outcomes"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 12, "span": null, "by": "type", "type": "enum(App\\Suit)", "is": "exhaustive"}]),
         "the outcome stays visible"
     );
     let is_red = function(&result, "App\\Suit::isRed");
@@ -742,7 +748,7 @@ fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
         "a match missing a case still counts"
     );
     assert_eq!(
-        is_red["exhaustive_matches"],
+        is_red["impossible_outcomes"],
         serde_json::json!([]),
         "missing case"
     );
@@ -753,7 +759,7 @@ fn a_match_naming_every_case_of_its_enum_does_not_count_its_no_arm_outcome() {
     let text = stdout(&gate(&directory, &report, &["--files", "app/Suit.php"]));
     assert!(
         text.contains(
-            "    outcome o3 MatchNoArm at line 12 cannot be taken: the arms name every case of enum App\\Suit\n"
+            "    outcome o3 MatchNoArm at line 12 cannot be taken: every value of its subject's type enum(App\\Suit) has an arm\n"
         ),
         "{text}"
     );
@@ -806,7 +812,7 @@ final class Poll
 
 #[test]
 fn a_match_on_a_returned_enum_inside_an_argument_does_not_count_its_no_arm_outcome() {
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_returned",
         &[
             ("app/Claim.php", CLAIM, ""),
@@ -833,8 +839,8 @@ fn a_match_on_a_returned_enum_inside_an_argument_does_not_count_its_no_arm_outco
         stdout(&output)
     );
     assert_eq!(
-        status["exhaustive_matches"][0]["enum"],
-        "App\\Handoff",
+        status["impossible_outcomes"][0]["type"],
+        "enum(App\\Handoff)",
         "{}",
         stdout(&output)
     );
@@ -842,7 +848,7 @@ fn a_match_on_a_returned_enum_inside_an_argument_does_not_count_its_no_arm_outco
 
 #[test]
 fn a_match_on_a_native_from_call_does_not_count_its_no_arm_outcome() {
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_from",
         &[
             ("app/DocumentType.php", DOCUMENT_TYPE, ""),
@@ -867,8 +873,8 @@ fn a_match_on_a_native_from_call_does_not_count_its_no_arm_outcome() {
         stdout(&output)
     );
     assert_eq!(
-        make["exhaustive_matches"][0]["enum"],
-        "App\\DocumentType",
+        make["impossible_outcomes"][0]["type"],
+        "enum(App\\DocumentType)",
         "{}",
         stdout(&output)
     );
@@ -877,7 +883,7 @@ fn a_match_on_a_native_from_call_does_not_count_its_no_arm_outcome() {
 #[test]
 fn a_match_on_a_try_from_call_counts_its_no_arm_outcome() {
     let tried = RESOURCE.replace("DocumentType::from", "DocumentType::tryFrom");
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_try_from",
         &[
             ("app/DocumentType.php", DOCUMENT_TYPE, ""),
@@ -902,7 +908,7 @@ fn a_match_on_a_try_from_call_counts_its_no_arm_outcome() {
         stdout(&output)
     );
     assert_eq!(
-        make["exhaustive_matches"],
+        make["impossible_outcomes"],
         serde_json::json!([]),
         "{}",
         stdout(&output)
@@ -951,7 +957,7 @@ fn a_match_on_a_returned_value_that_may_not_be_the_enum_counts_its_no_arm_outcom
         let functions = format!(
             r#""App\\Poll::status":{{"span":null,"outcomes":[{{"id":"o1","site":3,"kind":{{"MatchArm":0}},"line":{line},"span":null,"hits":[0]}},{{"id":"o2","site":3,"kind":{{"MatchArm":1}},"line":{line},"span":null,"hits":[1]}},{{"id":"o3","site":3,"kind":{{"MatchArm":2}},"line":{line},"span":null,"hits":[0]}},{{"id":"o4","site":3,"kind":"MatchNoArm","line":{line},"span":null,"hits":[]}}],"loops":[]}}"#
         );
-        let (directory, report) = sources_project(
+        let (directory, report) = typed_project(
             name,
             &[
                 ("app/Claim.php", claim, ""),
@@ -1042,7 +1048,7 @@ const RESPONDS_FUNCTIONS: &str = r#""App\\Responder::claimResponse":{"span":null
 
 #[test]
 fn a_match_on_a_static_call_typed_by_a_method_tag_does_not_count_its_no_arm_outcome() {
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_method_tag",
         &[
             ("app/ClaimSsoHandoff.php", CLAIM_SSO_HANDOFF, ""),
@@ -1064,13 +1070,15 @@ fn a_match_on_a_static_call_typed_by_a_method_tag_does_not_count_its_no_arm_outc
         stdout(&output)
     );
     assert_eq!(
-        claim["exhaustive_matches"],
+        claim["impossible_outcomes"],
         serde_json::json!([{
             "id": "o4",
             "kind": "MatchNoArm",
             "line": 9,
             "span": null,
-            "enum": "App\\SsoHandoffStatus"
+            "by": "type",
+            "type": "enum(App\\SsoHandoffStatus)",
+            "is": "exhaustive"
         }]),
         "{}",
         stdout(&output)
@@ -1088,7 +1096,7 @@ fn a_match_on_a_static_call_whose_method_tag_is_vague_counts_its_no_arm_outcome(
         ("gate_enum_method_tag_declared", CLAIM_SSO_HANDOFF_DECLARED),
     ];
     for (name, claim) in variants {
-        let (directory, report) = sources_project(
+        let (directory, report) = typed_project(
             name,
             &[
                 ("app/ClaimSsoHandoff.php", claim, ""),
@@ -1120,9 +1128,254 @@ fn a_typed_parameter_resolves_its_enum_from_a_file_the_change_does_not_touch() {
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     let result = json(&output);
     assert_eq!(
-        function(&result, "App\\Label::of")["exhaustive_matches"][0]["enum"],
-        "App\\Suit",
+        function(&result, "App\\Label::of")["impossible_outcomes"][0]["type"],
+        "enum(App\\Suit)",
         "the enum is read from app/Suit.php"
+    );
+}
+
+const CLEAN_TYPE: &str = "<?php
+
+namespace App;
+
+enum CleanType: string
+{
+    case ADMIN = 'admin';
+    case NORMAL = 'normal';
+}
+";
+
+const USER_QUERIES: &str = "<?php
+
+namespace App;
+
+final class UserQueries
+{
+    public function isSsoUser(?bool $isSsoUser): string
+    {
+        return match ($isSsoUser) {
+            null => 'all',
+            true => 'sso',
+            false => 'local',
+        };
+    }
+
+    public function ofCleanType(?CleanType $cleanType): string
+    {
+        return match ($cleanType) {
+            null => 'all',
+            CleanType::ADMIN => 'admins',
+            CleanType::NORMAL => 'normal',
+        };
+    }
+}
+";
+
+const USER_QUERIES_FUNCTIONS: &str = r#""App\\UserQueries::isSsoUser":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":9,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":9,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":{"MatchArm":2},"line":9,"span":null,"hits":[0]},{"id":"o4","site":3,"kind":"MatchNoArm","line":9,"span":null,"hits":[]}],"loops":[]},"App\\UserQueries::ofCleanType":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":18,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":18,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":{"MatchArm":2},"line":18,"span":null,"hits":[0]},{"id":"o4","site":3,"kind":"MatchNoArm","line":18,"span":null,"hits":[]}],"loops":[]}"#;
+
+#[test]
+fn a_nullable_bool_or_enum_match_with_an_arm_for_every_value_counts_no_no_arm_outcome() {
+    let (directory, report) = typed_project(
+        "gate_nullable_match",
+        &[
+            ("app/CleanType.php", CLEAN_TYPE, ""),
+            ("app/UserQueries.php", USER_QUERIES, USER_QUERIES_FUNCTIONS),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/UserQueries.php", "--format", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let result = json(&output);
+    for (key, r#type) in [
+        ("App\\UserQueries::isSsoUser", "bool|null"),
+        ("App\\UserQueries::ofCleanType", "enum(App\\CleanType)|null"),
+    ] {
+        let found = function(&result, key);
+        assert_eq!(
+            found["unseen_outcomes"],
+            serde_json::json!([]),
+            "{key}: null and every other value of the parameter's type has an arm"
+        );
+        assert_eq!(
+            found["impossible_outcomes"][0]["type"], r#type,
+            "{key}: the outcome stays visible with the type that proves it"
+        );
+    }
+}
+
+const PICKER: &str = "<?php
+
+namespace App;
+
+final class Picker
+{
+    public function pick(CleanType $type, ?CleanType $maybe): string
+    {
+        if ($type instanceof CleanType) {
+            $type = $type ?? CleanType::ADMIN;
+        }
+
+        return ($maybe ?? $type)->value;
+    }
+}
+";
+
+const PICKER_FUNCTIONS: &str = r#""App\\Picker::pick":{"span":null,"outcomes":[{"id":"o1","site":2,"kind":"IfTrue","line":9,"span":null,"hits":[0]},{"id":"o2","site":2,"kind":"IfFalse","line":9,"span":null,"hits":[]},{"id":"o3","site":4,"kind":"CoalesceValue","line":10,"span":null,"hits":[0]},{"id":"o4","site":4,"kind":"CoalesceFallback","line":10,"span":null,"hits":[]},{"id":"o5","site":6,"kind":"CoalesceValue","line":13,"span":null,"hits":[0]},{"id":"o6","site":6,"kind":"CoalesceFallback","line":13,"span":null,"hits":[]}],"loops":[]}"#;
+
+#[test]
+fn an_if_or_coalesce_side_the_narrowed_type_rules_out_is_not_counted() {
+    let (directory, report) = typed_project(
+        "gate_typed_branches",
+        &[
+            ("app/CleanType.php", CLEAN_TYPE, ""),
+            ("app/Picker.php", PICKER, PICKER_FUNCTIONS),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Picker.php", "--format", "json"],
+    );
+    let result = json(&output);
+    let pick = function(&result, "App\\Picker::pick");
+    assert_eq!(
+        pick["unseen_outcomes"],
+        serde_json::json!([{"id": "o6", "kind": "CoalesceFallback", "line": 13, "span": null}]),
+        "`$maybe` is nullable, so its fallback still counts: {}",
+        stdout(&output)
+    );
+    let impossible = pick["impossible_outcomes"].as_array().unwrap();
+    assert_eq!(
+        impossible
+            .iter()
+            .map(|found| return (
+                found["id"].clone(),
+                found["kind"].clone(),
+                found["is"].clone()
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                serde_json::json!("o2"),
+                serde_json::json!("IfFalse"),
+                serde_json::json!("truthy")
+            ),
+            (
+                serde_json::json!("o4"),
+                serde_json::json!("CoalesceFallback"),
+                serde_json::json!("non_null")
+            ),
+        ],
+        "`$type` is always a CleanType, so the `if` cannot be false and the `??` cannot fall back: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        impossible[1]["type"],
+        "enum(App\\CleanType)",
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(result["findings"], 1, "{}", stdout(&output));
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Picker.php"]));
+    assert!(
+        text.contains(
+            "    outcome o4 CoalesceFallback at line 10 cannot be taken: its operand has type enum(App\\CleanType), which is never null\n"
+        ),
+        "{text}"
+    );
+}
+
+const TOKENS: &str = "<?php
+
+namespace App;
+
+final class Tokens
+{
+    public function ensureTokensLeft(bool $left): void
+    {
+        if ($left) {
+            return;
+        }
+
+        $this->throwUsedUp();
+    }
+
+    public function returning(): void
+    {
+        $this->log();
+    }
+
+    private function throwUsedUp(): never
+    {
+        throw new \\RuntimeException('used up');
+    }
+
+    private function log(): void
+    {
+    }
+}
+";
+
+#[test]
+fn the_closing_brace_after_a_call_typed_never_is_not_a_line_to_run() {
+    let directory = workspace("gate_never_call");
+    fs::write(directory.join("app/Tokens.php"), TOKENS).unwrap();
+    composer_mapping(&directory, "");
+    let entry = source_entry_with_lines(
+        "app/Tokens.php",
+        TOKENS,
+        r#""9":[0],"10":[0],"13":[0],"14":[],"18":[0],"19":[]"#,
+        r#""App\\Tokens::ensureTokensLeft":{"span":[7,5,14,6],"outcomes":[],"loops":[]},"App\\Tokens::returning":{"span":[16,5,19,6],"outcomes":[],"loops":[]}"#,
+    );
+    let report = directory.join("report.json");
+    fs::write(&report, report_of(directory.to_str().unwrap(), &entry)).unwrap();
+    let output = gate(
+        &directory,
+        &report,
+        &[
+            "--files",
+            "app/Tokens.php:13",
+            "app/Tokens.php:18",
+            "--format",
+            "json",
+        ],
+    );
+    let result = json(&output);
+    let ensure = function(&result, "App\\Tokens::ensureTokensLeft");
+    assert_eq!(
+        ensure["uncovered_lines"],
+        serde_json::json!([]),
+        "control cannot reach the brace after a method declared `never`: {}",
+        stdout(&output)
+    );
+    assert_eq!(
+        ensure["unreachable_lines"],
+        serde_json::json!([{"line": 14, "by": "type", "type": "never"}]),
+        "the line stays visible with the type that proves it"
+    );
+    assert_eq!(
+        function(&result, "App\\Tokens::returning")["uncovered_lines"],
+        serde_json::json!([19]),
+        "the brace after a call that returns still counts"
+    );
+    assert_eq!(result["findings"], 1, "{}", stdout(&output));
+    let text = stdout(&gate(
+        &directory,
+        &report,
+        &["--files", "app/Tokens.php:13"],
+    ));
+    assert!(
+        text.contains("    line 14 cannot run: the statement before it has type never\n"),
+        "{text}"
     );
 }
 
@@ -1146,7 +1399,7 @@ final readonly class Board
 
 #[test]
 fn a_property_fetch_on_a_typed_variable_does_not_count_its_no_arm_outcome() {
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_property",
         &[
             (
@@ -1177,8 +1430,8 @@ fn a_property_fetch_on_a_typed_variable_does_not_count_its_no_arm_outcome() {
         "`match ($board->suit)` over every case cannot reach MatchNoArm"
     );
     assert_eq!(
-        hue["exhaustive_matches"],
-        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 11, "span": null, "enum": "App\\Suit"}]),
+        hue["impossible_outcomes"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 11, "span": null, "by": "type", "type": "enum(App\\Suit)", "is": "exhaustive"}]),
         "the outcome stays visible"
     );
     assert_eq!(result["findings"], 0, "nothing is counted");
@@ -1196,6 +1449,14 @@ final class Report
     public function hue(Metric $metric): string
     {
         return match ($metric->type) {
+            Kind::One => 'red',
+        };
+    }
+
+    public function hueOrNone(Metric $metric): string
+    {
+        return match ($metric->type) {
+            null => 'none',
             Kind::One => 'red',
         };
     }
@@ -1228,8 +1489,8 @@ final class Metric extends Model
 ";
 
 #[test]
-fn a_model_attribute_cast_to_an_enum_does_not_count_its_no_arm_outcome() {
-    let outcomes = r#""App\\Report::hue":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"MatchNoArm","line":12,"span":null,"hits":[]}],"loops":[]}"#;
+fn a_model_attribute_cast_to_an_enum_counts_its_no_arm_outcome_until_null_has_an_arm() {
+    let outcomes = r#""App\\Report::hue":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"MatchNoArm","line":12,"span":null,"hits":[]}],"loops":[]},"App\\Report::hueOrNone":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":19,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":19,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":"MatchNoArm","line":19,"span":null,"hits":[]}],"loops":[]}"#;
     let (directory, report) = sources_project(
         "gate_enum_cast",
         &[
@@ -1255,23 +1516,31 @@ fn a_model_attribute_cast_to_an_enum_does_not_count_its_no_arm_outcome() {
         &report,
         &["--files", "app/Report.php", "--format", "json"],
     );
+    let result = json(&output);
     assert_eq!(
-        output.status.code(),
-        Some(0),
+        result["findings"],
+        1,
         "{}{}",
         stdout(&output),
         stderr(&output)
     );
-    let result = json(&output);
     let hue = function(&result, "App\\Report::hue");
     assert_eq!(
         hue["unseen_outcomes"],
+        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null}]),
+        "the cast reads a null column as null, which no arm names: {}",
+        stdout(&output)
+    );
+    let covered = function(&result, "App\\Report::hueOrNone");
+    assert_eq!(
+        covered["unseen_outcomes"],
         serde_json::json!([]),
-        "`$metric->type` is typed through its cast, so the only case covers the match"
+        "`$metric->type` is typed through its cast, so null and the only case cover the match: {}",
+        stdout(&output)
     );
     assert_eq!(
-        hue["exhaustive_matches"],
-        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null, "enum": "App\\Enums\\Kind"}]),
+        covered["impossible_outcomes"],
+        serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 19, "span": null, "by": "type", "type": "enum(App\\Enums\\Kind)|null", "is": "exhaustive"}]),
         "the outcome stays visible"
     );
 }
@@ -1333,8 +1602,8 @@ fn an_enum_parameter_resolves_its_cases_from_a_file_outside_the_report() {
         stderr(&output)
     );
     assert_eq!(
-        function(&json(&output), "App\\Report::isOn")["exhaustive_matches"][0]["enum"],
-        "App\\Enums\\Target",
+        function(&json(&output), "App\\Report::isOn")["impossible_outcomes"][0]["type"],
+        "enum(App\\Enums\\Target)",
         "the parameter's enum names its cases from app/Enums/Target.php"
     );
 }
@@ -1381,7 +1650,7 @@ const PALETTE_HUE: &str = r#""App\\Palette::hue":{"span":null,"outcomes":[{"id":
 
 #[test]
 fn a_same_basename_in_another_namespace_does_not_answer_for_the_class() {
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_basename",
         &[
             ("app/Casts/Collection.php", CAST_COLLECTION, ""),
@@ -1404,8 +1673,8 @@ fn a_same_basename_in_another_namespace_does_not_answer_for_the_class() {
     let result = json(&output);
     let hue = function(&result, "App\\Palette::hue");
     assert_eq!(
-        hue["exhaustive_matches"],
-        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null, "enum": "App\\Casts\\Collection"}]),
+        hue["impossible_outcomes"],
+        serde_json::json!([{"id": "o2", "kind": "MatchNoArm", "line": 12, "span": null, "by": "type", "type": "enum(App\\Casts\\Collection)", "is": "exhaustive"}]),
         "the arms name every case of App\\Casts\\Collection, whose cases come from app/Casts/Collection.php: {}",
         stdout(&output)
     );
@@ -1419,7 +1688,7 @@ fn a_same_basename_in_another_namespace_does_not_answer_for_the_class() {
 #[test]
 fn a_report_file_naming_a_class_it_does_not_declare_leaves_the_class_unresolved() {
     let namesake = NAMESAKE.replace("    case Two = 'two';\n", "");
-    let (directory, report) = sources_project(
+    let (directory, report) = typed_project(
         "gate_enum_basename_missing",
         &[
             ("app/Collection.php", namesake.as_str(), ""),
@@ -1441,7 +1710,7 @@ fn a_report_file_naming_a_class_it_does_not_declare_leaves_the_class_unresolved(
         stdout(&output)
     );
     assert_eq!(
-        hue["exhaustive_matches"],
+        hue["impossible_outcomes"],
         serde_json::json!([]),
         "a file the class is not declared in does not prove the match exhaustive"
     );
@@ -1507,7 +1776,7 @@ final class Table
 const CARDS_TABLE_DEALT: &str = r#""App\\Cards\\Table::dealt":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":11,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":"MatchNoArm","line":11,"span":null,"hits":[]}],"loops":[]}"#;
 
 #[test]
-fn a_class_two_report_files_declare_leaves_its_returned_enum_unresolved() {
+fn a_class_two_files_declare_is_typed_the_same_whichever_file_sorts_first() {
     let variants = [
         (
             "gate_ambiguous_returns_first",
@@ -1528,36 +1797,30 @@ fn a_class_two_report_files_declare_leaves_its_returned_enum_unresolved() {
             ],
         ),
     ];
-    let mut verdicts = Vec::new();
     for (name, sources) in variants {
-        let (directory, report) = sources_project(name, &sources);
+        let (directory, report) = typed_project(name, &sources);
         let output = gate(
             &directory,
             &report,
             &["--files", "app/Cards/Table.php", "--format", "json"],
         );
-        assert_eq!(output.status.code(), Some(1), "{name}: {}", stdout(&output));
         let result = json(&output);
-        assert_eq!(result["findings"], 1, "{name}: {}", stdout(&output));
         let dealt = function(&result, "App\\Cards\\Table::dealt");
         assert_eq!(
-            dealt["unseen_outcomes"],
-            serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 11, "span": null}]),
-            "{name}: the report declares App\\Cards\\Deck::pick twice, with different return types: {}",
+            (
+                &result["verdict"],
+                &dealt["unseen_outcomes"],
+                &dealt["impossible_outcomes"]
+            ),
+            (
+                &serde_json::json!("pass"),
+                &serde_json::json!([]),
+                &serde_json::json!([{"id": "o3", "kind": "MatchNoArm", "line": 11, "span": null, "by": "type", "type": "enum(App\\Kinds\\Suit)", "is": "exhaustive"}]),
+            ),
+            "{name}: the analyzer answers from the same declaration of App\\Cards\\Deck whichever path sorts first: {}",
             stdout(&output)
         );
-        assert_eq!(
-            dealt["exhaustive_matches"],
-            serde_json::json!([]),
-            "{name}: neither declaration answers which enum the call returns"
-        );
-        verdicts.push(result["verdict"].clone());
     }
-    assert_eq!(
-        verdicts,
-        [serde_json::json!("findings"), serde_json::json!("findings")],
-        "which of the two declarations the report reads last does not decide the verdict"
-    );
 }
 
 const MULTI_CONDITION: &str = r"<?php
@@ -1822,7 +2085,10 @@ fn a_composer_project_that_cannot_be_indexed_fails_the_gate_with_exit_code_two()
     let output = gate(&directory, &report, &["--files", "app/Builder.php:15"]);
     assert_eq!(output.status.code(), Some(2), "{}", stdout(&output));
     assert!(
-        stderr(&output).contains("cannot type the changed loops in "),
+        stderr(&output).contains("cannot type the changed outcomes in ")
+            && stderr(&output).contains(
+                "; the analyzer's types were needed to decide loop l1 (Foreach, line 16) of app/Builder.php and 1 more"
+            ),
         "{}",
         stderr(&output)
     );
@@ -1894,7 +2160,7 @@ fn a_running_server_types_the_loops_like_an_index_built_in_process() {
     assert!(
         fs::read_to_string(&log)
             .unwrap()
-            .contains("typed the loops of 1 file(s)"),
+            .contains("typed the outcomes of 1 file(s)"),
         "the server answered"
     );
     assert_eq!(served.status.code(), Some(1), "{}", stderr(&served));

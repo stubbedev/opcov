@@ -1,61 +1,10 @@
-use std::collections::BTreeSet;
 use std::fmt;
 
 use opcov_core::kind::{EdgeKind, LoopKind};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use super::names::ClassName;
-use super::position::Span;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct EnumCases {
-    name: ClassName,
-    cases: BTreeSet<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub struct Returned {
-    class: ClassName,
-    method: String,
-}
-
-impl Returned {
-    pub(super) const fn new(class: ClassName, method: String) -> Self {
-        return Self { class, method };
-    }
-
-    #[must_use]
-    pub const fn class(&self) -> &ClassName {
-        return &self.class;
-    }
-
-    #[must_use]
-    pub fn method(&self) -> &str {
-        return &self.method;
-    }
-}
-
-impl EnumCases {
-    pub(super) const fn new(name: ClassName, cases: BTreeSet<String>) -> Self {
-        return Self { name, cases };
-    }
-
-    #[must_use]
-    pub const fn name(&self) -> &ClassName {
-        return &self.name;
-    }
-
-    #[must_use]
-    pub const fn cases(&self) -> &BTreeSet<String> {
-        return &self.cases;
-    }
-
-    #[must_use]
-    pub fn covers(&self, declaration: &Self) -> bool {
-        return self.name == declaration.name && declaration.cases.is_subset(&self.cases);
-    }
-}
+use super::position::{ByteSpan, Span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BranchKind {
@@ -178,13 +127,6 @@ pub(super) struct Clause<S> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct PendingEnum {
-    pub(super) arms: EnumCases,
-    pub(super) class: ClassName,
-    pub(super) property: Box<[u8]>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Shape<S> {
     Branch(BranchKind),
     Loop {
@@ -194,9 +136,6 @@ pub(super) enum Shape<S> {
     Match {
         arms: Vec<S>,
         default: Option<usize>,
-        covers: Option<EnumCases>,
-        pending: Option<Box<PendingEnum>>,
-        returned: Option<(Returned, EnumCases)>,
     },
     Switch {
         subject: SwitchSubject,
@@ -226,18 +165,9 @@ impl<S> Shape<S> {
         return Ok(match self {
             Self::Branch(branch) => Shape::Branch(branch),
             Self::Loop { kind, marker } => Shape::Loop { kind, marker },
-            Self::Match {
-                arms,
-                default,
-                covers,
-                pending,
-                returned,
-            } => Shape::Match {
+            Self::Match { arms, default } => Shape::Match {
                 arms: arms.into_iter().map(f).collect::<Result<_, _>>()?,
                 default,
-                covers,
-                pending,
-                returned,
             },
             Self::Switch { subject, clauses } => Shape::Switch {
                 subject,
@@ -330,6 +260,7 @@ impl fmt::Display for Unmatched {
 pub struct Construct {
     span: Span,
     offset: u32,
+    end_offset: u32,
     shape: Shape<Span>,
 }
 
@@ -388,10 +319,11 @@ pub(super) fn find(
 }
 
 impl Construct {
-    pub(super) const fn new(span: Span, offset: u32, shape: Shape<Span>) -> Self {
+    pub(super) const fn new(span: Span, bytes: ByteSpan, shape: Shape<Span>) -> Self {
         return Self {
             span,
-            offset,
+            offset: bytes.start,
+            end_offset: bytes.end,
             shape,
         };
     }
@@ -412,33 +344,8 @@ impl Construct {
     }
 
     #[must_use]
-    pub const fn covers(&self) -> Option<&EnumCases> {
-        return match &self.shape {
-            Shape::Match { covers, .. } => covers.as_ref(),
-            _ => None,
-        };
-    }
-
-    #[must_use]
-    pub const fn pending_enum(&self) -> Option<(&EnumCases, &ClassName, &[u8])> {
-        return match &self.shape {
-            Shape::Match {
-                pending: Some(pending),
-                ..
-            } => Some((&pending.arms, &pending.class, &pending.property)),
-            _ => None,
-        };
-    }
-
-    #[must_use]
-    pub const fn returned(&self) -> Option<(&Returned, &EnumCases)> {
-        return match &self.shape {
-            Shape::Match {
-                returned: Some((returned, arms)),
-                ..
-            } => Some((returned, arms)),
-            _ => None,
-        };
+    pub const fn end_offset(&self) -> u32 {
+        return self.end_offset;
     }
 
     #[must_use]
@@ -624,18 +531,12 @@ impl Construct {
 
 impl Serialize for Construct {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let covers = self.covers();
         let marker = self.marker();
-        let fields = 3_usize
-            .saturating_add(usize::from(covers.is_some()))
-            .saturating_add(usize::from(marker.is_some()));
+        let fields = 3_usize.saturating_add(usize::from(marker.is_some()));
         let mut state = serializer.serialize_struct("Construct", fields)?;
         state.serialize_field("kind", &self.kind())?;
         state.serialize_field("span", &self.span)?;
         state.serialize_field("outcomes", &self.outcomes())?;
-        if let Some(covers) = covers {
-            state.serialize_field("covers", covers)?;
-        }
         if let Some(marker) = marker {
             state.serialize_field("marker", marker)?;
         }

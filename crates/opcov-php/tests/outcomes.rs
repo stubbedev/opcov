@@ -1,0 +1,511 @@
+#[cfg(test)]
+mod outcomes {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    use opcov_php::{Always, Branch, Index, OutcomeError, Outcomes, Project, Sites, Test};
+
+    const USERS: &str = "app/Users.php";
+    const SUIT: &str = "app/Suit.php";
+    const TOKENS: &str = "app/Tokens.php";
+    const BRANCHES: &str = "app/Branches.php";
+    const HOLDER: &str = "app/Holder.php";
+    const CLAIMS: &str = "app/Claims.php";
+    const TAGGED: &str = "app/Tagged.php";
+
+    fn root() -> PathBuf {
+        return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
+    }
+
+    fn index() -> &'static Index {
+        static INDEX: OnceLock<Index> = OnceLock::new();
+        return INDEX
+            .get_or_init(|| return Index::build(&Project::open(&root()).unwrap()).unwrap());
+    }
+
+    fn source(path: &str) -> String {
+        return std::fs::read_to_string(root().join(path)).unwrap();
+    }
+
+    fn declared(source: &str, function: &str) -> usize {
+        return source.find(&format!("function {function}(")).unwrap();
+    }
+
+    fn match_offset(source: &str, function: &str) -> u32 {
+        let start = declared(source, function);
+        let found = source.get(start..).unwrap().find("match (").unwrap();
+        return u32::try_from(start.saturating_add(found)).unwrap();
+    }
+
+    fn end_offset(source: &str, function: &str) -> u32 {
+        let start = declared(source, function);
+        let found = source.get(start..).unwrap().find("\n    }\n").unwrap();
+        return u32::try_from(start.saturating_add(found).saturating_add("\n    }".len())).unwrap();
+    }
+
+    fn analysed(path: &str, sites: &Sites) -> (BTreeMap<u32, String>, BTreeMap<u32, String>) {
+        let Outcomes::Analysed { matches, ends, .. } = index().outcomes(path, sites).unwrap()
+        else {
+            panic!("{path} is indexed");
+        };
+        let typed = |found: Vec<opcov_php::Impossible>| {
+            return found
+                .into_iter()
+                .map(|impossible| return (impossible.offset, impossible.r#type))
+                .collect();
+        };
+        return (typed(matches), typed(ends));
+    }
+
+    fn exhaustive(path: &str, functions: &[&str]) -> BTreeMap<String, Option<String>> {
+        let source = source(path);
+        let sites = Sites {
+            matches: functions
+                .iter()
+                .map(|function| return match_offset(&source, function))
+                .collect(),
+            ..Sites::default()
+        };
+        let (matches, _) = analysed(path, &sites);
+        return functions
+            .iter()
+            .map(|function| {
+                return (
+                    (*function).to_owned(),
+                    matches.get(&match_offset(&source, function)).cloned(),
+                );
+            })
+            .collect();
+    }
+
+    fn never_ending(functions: &[&str]) -> BTreeMap<String, Option<String>> {
+        let source = source(TOKENS);
+        let sites = Sites {
+            ends: functions
+                .iter()
+                .map(|function| return end_offset(&source, function))
+                .collect(),
+            ..Sites::default()
+        };
+        let (_, ends) = analysed(TOKENS, &sites);
+        return functions
+            .iter()
+            .map(|function| {
+                return (
+                    (*function).to_owned(),
+                    ends.get(&end_offset(&source, function)).cloned(),
+                );
+            })
+            .collect();
+    }
+
+    fn branch(source: &str, function: &str, context: &str, operator: &str, test: Test) -> Branch {
+        let start = declared(source, function);
+        let within = start.saturating_add(source.get(start..).unwrap().find(context).unwrap());
+        let at = within.saturating_add(context.find(operator).unwrap());
+        let start = u32::try_from(at).unwrap();
+        return Branch {
+            start,
+            end: start.saturating_add(u32::try_from(operator.len()).unwrap()),
+            test,
+        };
+    }
+
+    type Asked<'a> = (&'a str, &'a str, &'a str, Test);
+
+    fn decided(path: &str, asked: &[Asked<'_>]) -> Vec<(String, Option<(Always, String)>)> {
+        let source = source(path);
+        let branches: Vec<Branch> = asked
+            .iter()
+            .map(|&(function, context, operator, test)| {
+                return branch(&source, function, context, operator, test);
+            })
+            .collect();
+        let sites = Sites {
+            branches: branches.iter().copied().collect(),
+            ..Sites::default()
+        };
+        let Outcomes::Analysed {
+            branches: found, ..
+        } = index().outcomes(path, &sites).unwrap()
+        else {
+            panic!("{path} is indexed");
+        };
+        let found: BTreeMap<Branch, (Always, String)> = found
+            .into_iter()
+            .map(|decided| return (decided.branch, (decided.always, decided.r#type)))
+            .collect();
+        return asked
+            .iter()
+            .zip(branches)
+            .map(|(&(function, _, operator, _), branch)| {
+                return (
+                    format!("{function}: {operator}"),
+                    found.get(&branch).cloned(),
+                );
+            })
+            .collect();
+    }
+
+    fn facts(decided: Vec<(String, Option<(Always, String)>)>) -> Vec<(String, Option<Always>)> {
+        return decided
+            .into_iter()
+            .map(|(name, found)| return (name, found.map(|(always, _)| return always)))
+            .collect();
+    }
+
+    fn named(pairs: &[(&str, Option<Always>)]) -> Vec<(String, Option<Always>)> {
+        return pairs
+            .iter()
+            .map(|&(name, always)| return (name.to_owned(), always))
+            .collect();
+    }
+
+    fn expected(pairs: &[(&str, Option<&str>)]) -> BTreeMap<String, Option<String>> {
+        return pairs
+            .iter()
+            .map(|(function, r#type)| {
+                return ((*function).to_owned(), r#type.map(str::to_owned));
+            })
+            .collect();
+    }
+
+    #[test]
+    fn a_match_covering_every_value_of_a_nullable_bool_or_enum_cannot_reach_no_arm() {
+        assert_eq!(
+            exhaustive(USERS, &["isSsoUser", "ofCleanType", "missingNull"]),
+            expected(&[
+                ("isSsoUser", Some("bool|null")),
+                ("ofCleanType", Some("enum(App\\CleanType)|null")),
+                ("missingNull", None),
+            ]),
+            "null, true and false, and null plus every case, are every value of the parameter's type"
+        );
+    }
+
+    #[test]
+    fn the_subject_type_is_the_narrowed_type_at_the_match() {
+        assert_eq!(
+            exhaustive(USERS, &["narrowed", "declaredOnly", "literals", "open"]),
+            expected(&[
+                (
+                    "narrowed",
+                    Some("enum(App\\CleanType::ADMIN)|enum(App\\CleanType::NORMAL)")
+                ),
+                ("declaredOnly", None),
+                ("literals", Some("int(1)|int(2)")),
+                ("open", None),
+            ]),
+            "the guard above the match removes null and one case, and int literals are finite"
+        );
+    }
+
+    #[test]
+    fn a_from_call_is_the_enum_and_a_try_from_call_may_be_null() {
+        assert_eq!(
+            exhaustive(USERS, &["fromString", "tryFromString"]),
+            expected(&[
+                ("fromString", Some("enum(App\\CleanType)")),
+                ("tryFromString", None),
+            ]),
+            "from() returns the enum or throws, tryFrom() may return null"
+        );
+    }
+
+    #[test]
+    fn a_match_on_this_inside_an_enum_covers_its_cases_through_self_and_its_name() {
+        assert_eq!(
+            exhaustive(SUIT, &["label"]),
+            expected(&[("label", Some("enum(App\\Suit)"))]),
+            "`$this` in an enum is one of its cases"
+        );
+    }
+
+    #[test]
+    fn a_body_ending_in_a_call_typed_never_cannot_reach_its_closing_brace() {
+        assert_eq!(
+            never_ending(&["ensureTokensLeft", "staticEnding", "returning"]),
+            expected(&[
+                ("ensureTokensLeft", Some("never")),
+                ("staticEnding", Some("never")),
+                ("returning", None),
+            ]),
+            "a method or static call declared `never` ends the body like `throw`"
+        );
+    }
+
+    #[test]
+    fn a_condition_whose_narrowed_type_is_always_truthy_or_falsy_decides_its_branch() {
+        assert_eq!(
+            facts(decided(
+                BRANCHES,
+                &[
+                    (
+                        "instance",
+                        "if ($type instanceof CleanType)",
+                        "$type instanceof CleanType",
+                        Test::If
+                    ),
+                    ("missing", "if ($flag)", "$flag", Test::If),
+                    (
+                        "missing",
+                        "elseif ($type === null)",
+                        "$type === null",
+                        Test::If
+                    ),
+                    ("open", "if ($flag)", "$flag", Test::If),
+                ]
+            )),
+            named(&[
+                ("instance: $type instanceof CleanType", Some(Always::Truthy)),
+                ("missing: $flag", None),
+                ("missing: $type === null", Some(Always::Falsy)),
+                ("open: $flag", None),
+            ]),
+            "a typed parameter is always its class and never null; a bool can be either"
+        );
+    }
+
+    #[test]
+    fn a_short_circuit_is_decided_by_its_left_side_and_each_operator_is_asked_apart() {
+        let condition = "$type instanceof CleanType && $flag && $other";
+        assert_eq!(
+            facts(decided(
+                BRANCHES,
+                &[
+                    ("chained", condition, condition, Test::If),
+                    ("chained", condition, condition, Test::And),
+                    (
+                        "chained",
+                        condition,
+                        "$type instanceof CleanType && $flag",
+                        Test::And
+                    ),
+                    (
+                        "chained",
+                        "return $type === null || $flag",
+                        "$type === null || $flag",
+                        Test::Or
+                    ),
+                ]
+            )),
+            named(&[
+                (
+                    "chained: $type instanceof CleanType && $flag && $other",
+                    None
+                ),
+                (
+                    "chained: $type instanceof CleanType && $flag && $other",
+                    None
+                ),
+                (
+                    "chained: $type instanceof CleanType && $flag",
+                    Some(Always::Truthy)
+                ),
+                ("chained: $type === null || $flag", Some(Always::Falsy)),
+            ]),
+            "the `if`, the outer `&&` and the inner `&&` start at the same byte and are still told apart"
+        );
+    }
+
+    #[test]
+    fn a_ternary_is_decided_by_its_condition() {
+        assert_eq!(
+            facts(decided(
+                BRANCHES,
+                &[
+                    (
+                        "ternary",
+                        "$picked = $maybe ?: CleanType::ADMIN",
+                        "$maybe ?: CleanType::ADMIN",
+                        Test::ShortTernary
+                    ),
+                    (
+                        "ternary",
+                        "$kept = $type ?: CleanType::ADMIN",
+                        "$type ?: CleanType::ADMIN",
+                        Test::ShortTernary
+                    ),
+                    (
+                        "ternary",
+                        "return $type instanceof CleanType ? $picked->value : $kept->value",
+                        "$type instanceof CleanType ? $picked->value : $kept->value",
+                        Test::Ternary,
+                    ),
+                ]
+            )),
+            named(&[
+                ("ternary: $maybe ?: CleanType::ADMIN", None),
+                ("ternary: $type ?: CleanType::ADMIN", Some(Always::Truthy)),
+                (
+                    "ternary: $type instanceof CleanType ? $picked->value : $kept->value",
+                    Some(Always::Truthy)
+                ),
+            ]),
+            "an enum case is always truthy, a nullable one is not"
+        );
+    }
+
+    #[test]
+    fn a_coalesce_or_null_safe_access_on_a_value_that_is_never_null_or_undefined_never_falls_back()
+    {
+        assert_eq!(
+            decided(
+                BRANCHES,
+                &[
+                    (
+                        "coalesced",
+                        "$first = $type ?? CleanType::ADMIN",
+                        "$type ?? CleanType::ADMIN",
+                        Test::Coalesce
+                    ),
+                    (
+                        "coalesced",
+                        "$second = $maybe ?? $first",
+                        "$maybe ?? $first",
+                        Test::Coalesce
+                    ),
+                    (
+                        "coalesced",
+                        "return $map['key'] ?? $second",
+                        "$map['key'] ?? $second",
+                        Test::Coalesce
+                    ),
+                    (
+                        "offsets",
+                        "return $map['key'] ?? 0",
+                        "$map['key'] ?? 0",
+                        Test::Coalesce
+                    ),
+                    (
+                        "counted",
+                        "return $count ??= 1",
+                        "$count ??= 1",
+                        Test::Coalesce
+                    ),
+                    ("nullsafe", "$type?->value", "$type?->value", Test::Nullsafe),
+                    (
+                        "nullsafe",
+                        "$maybe?->value",
+                        "$maybe?->value",
+                        Test::Nullsafe
+                    ),
+                ]
+            ),
+            vec![
+                (
+                    "coalesced: $type ?? CleanType::ADMIN".to_owned(),
+                    Some((Always::NonNull, "enum(App\\CleanType)".to_owned())),
+                ),
+                ("coalesced: $maybe ?? $first".to_owned(), None),
+                ("coalesced: $map['key'] ?? $second".to_owned(), None),
+                ("offsets: $map['key'] ?? 0".to_owned(), None),
+                ("counted: $count ??= 1".to_owned(), None),
+                (
+                    "nullsafe: $type?->value".to_owned(),
+                    Some((Always::NonNull, "enum(App\\CleanType)".to_owned())),
+                ),
+                ("nullsafe: $maybe?->value".to_owned(), None),
+            ],
+            "a nullable value, an array offset that may be missing and a static local may all fall back"
+        );
+    }
+
+    #[test]
+    fn a_coalesce_on_a_typed_property_that_may_be_uninitialized_may_fall_back() {
+        assert_eq!(
+            facts(decided(
+                HOLDER,
+                &[
+                    (
+                        "late",
+                        "return $this->late ?? CleanType::NORMAL",
+                        "$this->late ?? CleanType::NORMAL",
+                        Test::Coalesce
+                    ),
+                    (
+                        "preset",
+                        "return $this->preset ?? CleanType::NORMAL",
+                        "$this->preset ?? CleanType::NORMAL",
+                        Test::Coalesce
+                    ),
+                    (
+                        "promoted",
+                        "return $this->promoted ?? CleanType::NORMAL",
+                        "$this->promoted ?? CleanType::NORMAL",
+                        Test::Coalesce
+                    ),
+                ]
+            )),
+            named(&[
+                ("late: $this->late ?? CleanType::NORMAL", None),
+                (
+                    "preset: $this->preset ?? CleanType::NORMAL",
+                    Some(Always::NonNull)
+                ),
+                ("promoted: $this->promoted ?? CleanType::NORMAL", None),
+            ]),
+            "`??` on an unassigned typed property falls back; a default initializes it, and the analyzer does not rule out the fallback on a promoted property"
+        );
+    }
+
+    #[test]
+    fn a_declared_method_types_its_calls_over_a_method_tag_of_the_same_name() {
+        assert_eq!(
+            exhaustive(CLAIMS, &["status"]),
+            expected(&[("status", None)]),
+            "PHP calls the declared run(), which returns a Suit, not the tag's CleanType"
+        );
+        assert_eq!(
+            exhaustive(TAGGED, &["status"]),
+            expected(&[("status", Some("enum(App\\CleanType)"))]),
+            "without a declared run() the tag types the magic call"
+        );
+    }
+
+    #[test]
+    fn a_span_with_no_branch_is_an_error() {
+        let branch = Branch {
+            start: 0,
+            end: 1,
+            test: Test::If,
+        };
+        let sites = Sites {
+            branches: BTreeSet::from([branch]),
+            ..Sites::default()
+        };
+        assert_eq!(
+            index().outcomes(BRANCHES, &sites).unwrap_err(),
+            OutcomeError::NoBranch {
+                path: BRANCHES.to_owned(),
+                branch,
+            }
+        );
+    }
+
+    #[test]
+    fn an_offset_with_no_match_is_an_error() {
+        let sites = Sites {
+            matches: BTreeSet::from([0]),
+            ..Sites::default()
+        };
+        assert_eq!(
+            index().outcomes(USERS, &sites).unwrap_err(),
+            OutcomeError::NoMatch {
+                path: USERS.to_owned(),
+                offset: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn an_unindexed_file_is_not_typed() {
+        assert_eq!(
+            index()
+                .outcomes("app/Missing.php", &Sites::default())
+                .unwrap(),
+            Outcomes::NotIndexed
+        );
+    }
+}

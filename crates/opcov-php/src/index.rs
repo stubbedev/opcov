@@ -8,7 +8,6 @@ use mago_analyzer::settings::Settings;
 use mago_codex::metadata::{CodebaseEntryKeys, CodebaseMetadata};
 use mago_codex::populator::populate_codebase;
 use mago_codex::reference::SymbolReferences;
-use mago_codex::scanner::scan_program;
 use mago_codex::signature_builder::build_file_signature;
 use mago_database::file::{File, HasFileId};
 use mago_names::resolver::NameResolver;
@@ -26,6 +25,7 @@ use crate::cache::{
 };
 use crate::closure_parameters::ClosureParameters;
 use crate::consumers::Untyped;
+use crate::declared::scan_declared;
 use crate::facts::FileFacts;
 use crate::hierarchy::{TraitUsers, trait_users};
 use crate::inferred::{self, Inferred};
@@ -754,7 +754,7 @@ pub(crate) fn scan(file: &File, settings: &Settings, reach: Reach) -> Scanned {
     if reach == Reach::Everything {
         laravel::HookCollector { names: &names }.walk_program(program, &mut collecting);
     }
-    let mut metadata = scan_program(&arena, file, program, &names, settings.version);
+    let mut metadata = scan_declared(&arena, file, program, &names, settings);
     let loaded = match reach {
         Reach::Everything => {
             metadata

@@ -9,11 +9,9 @@ use std::fmt;
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_analyzer::settings::Settings;
 use mago_codex::metadata::CodebaseMetadata;
-use mago_codex::symbol::SymbolKind;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::array::TArray;
-use mago_codex::ttype::atomic::object::TObject;
 use mago_codex::ttype::union::TUnion;
 use mago_database::file::{File, FileId, HasFileId};
 use mago_names::ResolvedNames;
@@ -24,13 +22,12 @@ use mago_syntax::cst::{
     Method, MethodCall, Program, PropertyHook, Trait, UnaryPrefix, Variable,
 };
 use mago_syntax::walker::Walker;
-use mago_word::{Word, ascii_lowercase_word, word};
+use mago_word::{Word, ascii_lowercase_word};
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{Analyses, with_analysis};
 use crate::index::{Index, Source};
 use crate::inferred::{FunctionId, Subtypes, callees, subtypes};
-use crate::laravel::{Attribute, model_attribute};
 use crate::sites::{Callee, ClassReference, Collector, Link, Name, Site, Sites};
 use crate::syntax::is_this;
 use callbacks::{CHUNKING, Chunking, RELATION};
@@ -1338,57 +1335,6 @@ impl Index {
             }
             return Some(proven);
         });
-    }
-
-    pub fn enum_cases(&self, class: &str) -> Option<Vec<String>> {
-        let class_like = self.metadata.get_class_like(class.as_bytes())?;
-        if class_like.kind != SymbolKind::Enum {
-            return None;
-        }
-        let mut cases: Vec<String> = class_like
-            .enum_cases
-            .values()
-            .map(|case| return case.name.to_string().to_ascii_lowercase())
-            .collect();
-        cases.sort();
-        return Some(cases);
-    }
-
-    pub fn property_enum(&self, class: &str, property: &str) -> Option<(String, Vec<String>)> {
-        let union = self.property_union(class, property)?;
-        let mut named = Vec::new();
-        for atomic in union.types.iter() {
-            match atomic {
-                TAtomic::Object(TObject::Named(found)) => {
-                    named.push(found);
-                }
-                TAtomic::Null => {}
-                _ => return None,
-            }
-        }
-        let [named] = named.as_slice() else {
-            return None;
-        };
-        return self
-            .enum_cases(&named.name.to_string())
-            .map(|cases| return (named.name.to_string(), cases));
-    }
-
-    fn property_union(&self, class: &str, property: &str) -> Option<TUnion> {
-        let name = format!("${property}");
-        if let Some(declared) = self
-            .metadata
-            .get_declaring_property(class.as_bytes(), name.as_bytes())
-        {
-            return declared
-                .type_metadata
-                .as_ref()
-                .map(|metadata| return metadata.type_union.clone());
-        }
-        return match model_attribute(&self.metadata, word(class.as_bytes()), property) {
-            Attribute::Typed(union) => Some(union),
-            Attribute::Raw | Attribute::Unknown => None,
-        };
     }
 
     fn method_name(&self, (class, name): FunctionId) -> String {

@@ -7,8 +7,7 @@
 mod source;
 
 pub use source::{
-    BranchKind, ClassName, Column, Construct, ConstructKind, ConstructOutcome, Divergence,
-    EnumCases, FunctionSource, Location, LookupError, MarkerProblem, MatchedOutcome, Matching,
-    OutcomeRef, Outline, Position, Returned, SourceFile, Span, StrayMarker, SyntaxError,
-    SyntaxErrorKind, Unmatched, outcome_refs,
+    BranchKind, Column, Construct, ConstructKind, ConstructOutcome, Divergence, FunctionSource,
+    Location, LookupError, MarkerProblem, MatchedOutcome, Matching, OutcomeRef, Outline, Position,
+    SourceFile, Span, StrayMarker, SyntaxError, SyntaxErrorKind, Unmatched, outcome_refs,
 };
