@@ -168,9 +168,31 @@ project function or method (also an `@method` tag, or a type opcov inferred
 from its returns) typed by anything but its native type proves nothing about
 being null; when its native type is not nullable, the value is
 proven non-null but what is read out of it, like the items of a
-`Collection<int, File>`, is not. A vendor API is trusted as its stubs type it.
-`global`, `extract()` and a variable variable (`$$name = ...`) may overwrite a
-variable, so a variable of a function that uses them proves nothing either.
+`Collection<int, File>`, is not. The same native-type rule holds for the
+methods of an anonymous class and for the value a `set` hook receives (its
+parameter's native type, or the property's when the hook names no type).
+
+A vendor API is trusted as its stubs type it only while nothing that may be
+null reaches it. A vendor call given such a value, or a callback that may
+return one (a closure, or a first-class callable `$this->find(...)` of a
+function typed by a docblock), returns what may be null too, unless its native
+return type rules it out: a native scalar type (`string`, `int`, ...) returns
+nothing of it, and another native non-nullable type, a stub return of `static`
+or one generic over the stub's templates (`static<TKey, TMapValue>`,
+`array<TKey, TValue>`) only holds it inside. So
+`$items->map(fn ($k) => $map[$k])` is a collection whose items prove nothing,
+and a `reduce()` over it that a docblock types `string` proves nothing either.
+
+PHP checks a by-reference parameter's type only when the call starts, so a
+variable passed to one holds whatever the callee wrote. A project function, or
+a private or final method or one of a final class, declared in the same file is
+followed into: the variable then may be null exactly when what the callee
+writes may be, given what the caller passed in. Any other project callee, and a
+call whose callee is not known (`$callback($value)`), may have written null; a
+vendor callee is trusted unless something that may be null is passed to it.
+`global`, `extract()` and a variable variable (`$$name = ...`, also passed to a
+call) may overwrite a variable, so a variable of a function that uses them
+proves nothing either.
 
 The narrowed type is otherwise the analyzer's: a tag narrows it like a native
 type, for example `non-empty-list` on a native `array`. A method the class

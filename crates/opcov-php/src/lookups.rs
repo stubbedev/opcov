@@ -3,12 +3,14 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use mago_analyzer::artifacts::AnalysisArtifacts;
 use mago_codex::metadata::CodebaseMetadata;
 use mago_codex::metadata::function_like::FunctionLikeMetadata;
+use mago_codex::metadata::parameter::FunctionLikeParameterMetadata;
 use mago_codex::metadata::ttype::TypeMetadata;
 use mago_codex::ttype::TType;
 use mago_codex::ttype::atomic::TAtomic;
 use mago_codex::ttype::atomic::array::TArray;
 use mago_codex::ttype::atomic::array::key::ArrayKey;
 use mago_codex::ttype::atomic::object::TObject;
+use mago_codex::ttype::union::TUnion;
 use mago_database::file::{File, FileId};
 use mago_names::ResolvedNames;
 use mago_span::{HasSpan, Span};
@@ -16,12 +18,18 @@ use mago_syntax::cst::node::Node;
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArgumentList, ArrayAccess, ArrowFunction, Assignment,
     AssignmentOperator, Class, ClassLikeMemberSelector, Closure, Enum, Expression, Foreach,
-    Function, FunctionCall, FunctionLikeParameterList, Global, Identifier, Interface, Method,
-    MethodCall, NullSafeMethodCall, Program, PropertyHook, StaticMethodCall, Trait, Variable,
+    Function, FunctionCall, FunctionLikeParameter, FunctionLikeParameterList, Global,
+    HookedProperty, Identifier, Instantiation, Interface, Method, MethodCall, NullSafeMethodCall,
+    PartialApplication, Program, PropertyHook, StaticMethodCall, Trait, Variable,
 };
 use mago_syntax::walker::Walker;
+use mago_word::{Word, word};
 
 const EXTRACT: &[u8] = b"extract";
+const CONSTRUCTOR: &[u8] = b"__construct";
+const SET: &[u8] = b"set";
+const VALUE: &[u8] = b"$value";
+const THIS: &[u8] = b"$this";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Taint {
@@ -102,20 +110,74 @@ fn verified_non_null(native: Option<&TypeMetadata>) -> bool {
     return native.is_some_and(|native| return !native.type_union.accepts_null());
 }
 
-fn holds_inputs(callee: &FunctionLikeMetadata, ours: bool) -> bool {
-    if verified_non_null(callee.return_type_declaration_metadata.as_ref()) {
-        return true;
+fn holder(atomic: &TAtomic) -> bool {
+    return match atomic {
+        TAtomic::Object(TObject::Named(named)) => {
+            named.is_static
+                || named
+                    .type_parameters
+                    .iter()
+                    .flatten()
+                    .any(TUnion::has_template_types)
+        }
+        TAtomic::Array(_) => TUnion::from_atomic(atomic.clone()).has_template_types(),
+        TAtomic::Conditional(conditional) => {
+            conditional.then.types.iter().all(holder)
+                && conditional.otherwise.types.iter().all(holder)
+        }
+        _ => false,
+    };
+}
+
+fn carried(callee: &FunctionLikeMetadata, ours: bool, inputs: Taint) -> Taint {
+    if let Some(native) = callee.return_type_declaration_metadata.as_ref()
+        && !native.type_union.accepts_null()
+    {
+        if native.type_union.types.iter().all(TAtomic::is_some_scalar) {
+            return Taint::CLEAN;
+        }
+        return inputs.non_null();
     }
-    if ours {
-        return false;
+    let held = !ours
+        && callee
+            .return_type_metadata
+            .as_ref()
+            .is_some_and(|returned| return returned.type_union.types.iter().all(holder));
+    if held {
+        return inputs.non_null();
     }
-    return callee
-        .return_type_metadata
-        .as_ref()
-        .is_some_and(|returned| {
-            let returned = &returned.type_union;
-            return !returned.is_mixed() && !returned.has_template();
-        });
+    return Taint::VALUE;
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Slot<'arena> {
+    Position(usize),
+    Named(&'arena [u8]),
+}
+
+impl Slot<'_> {
+    fn parameter(self, callee: &FunctionLikeMetadata) -> Option<&FunctionLikeParameterMetadata> {
+        let parameters = &callee.parameters;
+        return match self {
+            Self::Position(position) => parameters.get(position).or_else(|| {
+                return parameters
+                    .last()
+                    .filter(|last| return last.flags.is_variadic());
+            }),
+            Self::Named(name) => parameters.iter().find(|parameter| {
+                return parameter.get_name().0.as_bytes().strip_prefix(b"$") == Some(name);
+            }),
+        };
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Call<'ast, 'arena> {
+    Function(&'ast FunctionCall<'arena>),
+    Method(&'ast MethodCall<'arena>),
+    NullSafe(&'ast NullSafeMethodCall<'arena>),
+    Static(&'ast StaticMethodCall<'arena>),
+    New(&'ast Instantiation<'arena>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -128,6 +190,7 @@ enum Source<'ast, 'arena> {
     Destructured,
     Read(&'ast Expression<'arena>),
     Element(&'ast Expression<'arena>),
+    Written(Call<'ast, 'arena>, Slot<'arena>),
 }
 
 struct Assigned<'ast, 'arena> {
@@ -152,8 +215,9 @@ struct Scope<'ast, 'arena> {
 struct Collected<'ast, 'arena> {
     open: Vec<usize>,
     scopes: Vec<Scope<'ast, 'arena>>,
-    classes: Vec<Option<&'arena [u8]>>,
-    owners: Vec<(Span, &'arena [u8])>,
+    classes: Vec<Word>,
+    owners: Vec<(Span, Word)>,
+    properties: Vec<&'arena [u8]>,
     callbacks: BTreeSet<u32>,
 }
 
@@ -202,11 +266,9 @@ impl<'ast, 'arena> Collected<'ast, 'arena> {
         }
     }
 
-    fn enter_class(&mut self, span: Span, name: Option<&'arena [u8]>) {
+    fn enter_class(&mut self, span: Span, name: Word) {
         self.classes.push(name);
-        if let Some(name) = name {
-            self.owners.push((span, name));
-        }
+        self.owners.push((span, name));
     }
 
     fn untyped(&self, closure: Span) -> Taint {
@@ -216,8 +278,8 @@ impl<'ast, 'arena> Collected<'ast, 'arena> {
         return Taint::VALUE;
     }
 
-    fn class(&self) -> Option<&'arena [u8]> {
-        return self.classes.last().copied().flatten();
+    fn class(&self) -> Option<Word> {
+        return self.classes.last().copied();
     }
 }
 
@@ -365,11 +427,72 @@ impl<'arena> Collector<'_, 'arena> {
             collected.bind(Bound { parameters, inputs });
         }
     }
+
+    fn write_through<'ast>(
+        call: Call<'ast, 'arena>,
+        list: &'ast ArgumentList<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        for (position, argument) in list.arguments.iter().enumerate() {
+            let (slot, value) = match argument {
+                Argument::Positional(positional) => (Slot::Position(position), positional.value),
+                Argument::Named(named) => (Slot::Named(named.name.value), named.value),
+            };
+            if indirect(value) {
+                collected.overwrite_everything();
+                continue;
+            }
+            if let Some((target, levels)) = root(value) {
+                collected.assign(Assigned {
+                    roots: vec![target],
+                    levels,
+                    source: Source::Written(call, slot),
+                });
+            }
+        }
+    }
+
+    fn hook_value(&self, class: Option<Word>, property: Option<&[u8]>) -> Taint {
+        return class
+            .zip(property)
+            .and_then(|(class, property)| {
+                return self.metadata.get_property(class.as_bytes(), property);
+            })
+            .map_or(Taint::VALUE, |found| {
+                return declared(
+                    found.type_declaration_metadata.as_ref(),
+                    found.type_metadata.as_ref(),
+                    Taint::VALUE,
+                );
+            });
+    }
+
+    fn hinted_hook_value(
+        &self,
+        class: Option<Word>,
+        property: Option<&[u8]>,
+        hook: &[u8],
+    ) -> Taint {
+        return class
+            .zip(property)
+            .and_then(|(class, property)| {
+                return self.metadata.get_property(class.as_bytes(), property);
+            })
+            .and_then(|found| return found.hooks.get(&word(hook)))
+            .and_then(|hook| return hook.parameter.as_ref())
+            .map_or(Taint::VALUE, |parameter| {
+                return declared(
+                    parameter.type_declaration_metadata.as_ref(),
+                    parameter.type_metadata.as_ref(),
+                    Taint::VALUE,
+                );
+            });
+    }
 }
 
 impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'_, 'arena> {
     fn walk_in_class(&self, class: &'ast Class<'arena>, collected: &mut Collected<'ast, 'arena>) {
-        collected.enter_class(class.span(), Some(self.names.get(&class.name)));
+        collected.enter_class(class.span(), word(self.names.get(&class.name)));
     }
 
     fn walk_out_class(&self, _: &'ast Class<'arena>, collected: &mut Collected<'ast, 'arena>) {
@@ -381,7 +504,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         interface: &'ast Interface<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        collected.enter_class(interface.span(), Some(self.names.get(&interface.name)));
+        collected.enter_class(interface.span(), word(self.names.get(&interface.name)));
     }
 
     fn walk_out_interface(
@@ -393,7 +516,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
     }
 
     fn walk_in_trait(&self, used: &'ast Trait<'arena>, collected: &mut Collected<'ast, 'arena>) {
-        collected.enter_class(used.span(), Some(self.names.get(&used.name)));
+        collected.enter_class(used.span(), word(self.names.get(&used.name)));
     }
 
     fn walk_out_trait(&self, _: &'ast Trait<'arena>, collected: &mut Collected<'ast, 'arena>) {
@@ -405,7 +528,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         enumeration: &'ast Enum<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        collected.enter_class(enumeration.span(), Some(self.names.get(&enumeration.name)));
+        collected.enter_class(enumeration.span(), word(self.names.get(&enumeration.name)));
     }
 
     fn walk_out_enum(&self, _: &'ast Enum<'arena>, collected: &mut Collected<'ast, 'arena>) {
@@ -417,7 +540,10 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         class: &'ast AnonymousClass<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
-        collected.enter_class(class.span(), None);
+        collected.enter_class(
+            class.span(),
+            CodebaseMetadata::get_anonymous_class_name(self.file, class.span()),
+        );
     }
 
     fn walk_out_anonymous_class(
@@ -452,9 +578,11 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         collected: &mut Collected<'ast, 'arena>,
     ) {
         collected.enter(method.span());
-        let metadata = collected
-            .class()
-            .and_then(|class| return self.metadata.get_method(class, method.name.value));
+        let metadata = collected.class().and_then(|class| {
+            return self
+                .metadata
+                .get_method(class.as_bytes(), method.name.value);
+        });
         declare_parameters(&method.parameter_list, metadata, Taint::VALUE, collected);
     }
 
@@ -462,13 +590,66 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         collected.leave();
     }
 
+    fn walk_in_hooked_property(
+        &self,
+        property: &'ast HookedProperty<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        collected.properties.push(property.item.variable().name);
+    }
+
+    fn walk_out_hooked_property(
+        &self,
+        _: &'ast HookedProperty<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        collected.properties.pop();
+    }
+
+    fn walk_in_function_like_parameter(
+        &self,
+        parameter: &'ast FunctionLikeParameter<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        if parameter.hooks.is_some() {
+            collected.properties.push(parameter.variable.name);
+        }
+    }
+
+    fn walk_out_function_like_parameter(
+        &self,
+        parameter: &'ast FunctionLikeParameter<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        if parameter.hooks.is_some() {
+            collected.properties.pop();
+        }
+    }
+
     fn walk_in_property_hook(
         &self,
         hook: &'ast PropertyHook<'arena>,
         collected: &mut Collected<'ast, 'arena>,
     ) {
+        let class = collected.class();
+        let property = collected.properties.last().copied();
         collected.enter(hook.span());
-        collected.overwrite_everything();
+        match &hook.parameter_list {
+            Some(list) => {
+                for parameter in &list.parameters {
+                    let taint = if parameter.hint.is_some() {
+                        self.hinted_hook_value(class, property, hook.name.value)
+                    } else {
+                        self.hook_value(class, property)
+                    };
+                    collected.declare(Root::Variable(parameter.variable.name), taint);
+                }
+            }
+            None if hook.name.value.eq_ignore_ascii_case(SET) => {
+                collected.declare(Root::Variable(VALUE), self.hook_value(class, property));
+            }
+            None => {}
+        }
     }
 
     fn walk_out_property_hook(
@@ -531,6 +712,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
             collected.overwrite_everything();
         }
         self.bind_callbacks(None, &call.argument_list, collected);
+        Self::write_through(Call::Function(call), &call.argument_list, collected);
     }
 
     fn walk_in_method_call(
@@ -539,6 +721,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         collected: &mut Collected<'ast, 'arena>,
     ) {
         self.bind_callbacks(Some(call.object), &call.argument_list, collected);
+        Self::write_through(Call::Method(call), &call.argument_list, collected);
     }
 
     fn walk_in_null_safe_method_call(
@@ -547,6 +730,7 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         collected: &mut Collected<'ast, 'arena>,
     ) {
         self.bind_callbacks(Some(call.object), &call.argument_list, collected);
+        Self::write_through(Call::NullSafe(call), &call.argument_list, collected);
     }
 
     fn walk_in_static_method_call(
@@ -555,6 +739,17 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collected<'ast, 'arena>> for Collector<'
         collected: &mut Collected<'ast, 'arena>,
     ) {
         self.bind_callbacks(None, &call.argument_list, collected);
+        Self::write_through(Call::Static(call), &call.argument_list, collected);
+    }
+
+    fn walk_in_instantiation(
+        &self,
+        instantiation: &'ast Instantiation<'arena>,
+        collected: &mut Collected<'ast, 'arena>,
+    ) {
+        if let Some(list) = &instantiation.argument_list {
+            Self::write_through(Call::New(instantiation), list, collected);
+        }
     }
 
     fn walk_in_assignment(
@@ -691,6 +886,19 @@ impl<'arena> Roots<'arena> {
         return self.taints.get(&root).copied().unwrap_or_default();
     }
 
+    fn variable(&self, name: &[u8]) -> Taint {
+        if self.everything {
+            return Taint::VALUE;
+        }
+        return self
+            .taints
+            .iter()
+            .find_map(|(root, taint)| {
+                return matches!(root, Root::Variable(found) if *found == name).then_some(*taint);
+            })
+            .unwrap_or_default();
+    }
+
     fn raise(&mut self, root: Root<'arena>, taint: Taint) -> bool {
         let current = self.taints.entry(root).or_default();
         if taint <= *current {
@@ -706,7 +914,7 @@ pub(crate) struct Lookups<'a, 'arena> {
     artifacts: &'a AnalysisArtifacts,
     metadata: &'a CodebaseMetadata,
     names: &'a ResolvedNames<'arena>,
-    owners: Vec<(Span, &'arena [u8])>,
+    owners: Vec<(Span, Word)>,
     scopes: Vec<(Span, Roots<'arena>)>,
 }
 
@@ -724,6 +932,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             scopes: Vec::new(),
             classes: Vec::new(),
             owners: Vec::new(),
+            properties: Vec::new(),
             callbacks: BTreeSet::new(),
         };
         collected.enter(program.span());
@@ -741,21 +950,35 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
             owners: collected.owners,
             scopes: Vec::with_capacity(collected.scopes.len()),
         };
-        for scope in &collected.scopes {
-            let roots = lookups.settle(scope);
-            lookups.scopes.push((scope.span, roots));
-        }
+        let settled = collected
+            .scopes
+            .iter()
+            .map(|scope| {
+                return (
+                    scope.span,
+                    lookups.settle(scope, &collected.scopes, Taint::CLEAN, &[]),
+                );
+            })
+            .collect();
+        lookups.scopes = settled;
         return lookups;
     }
 
-    fn settle(&self, scope: &Scope<'_, 'arena>) -> Roots<'arena> {
+    fn settle<'ast>(
+        &self,
+        scope: &Scope<'ast, 'arena>,
+        all: &[Scope<'ast, 'arena>],
+        fed: Taint,
+        within: &[Span],
+    ) -> Roots<'arena> {
         let mut roots = Roots {
             taints: BTreeMap::new(),
             everything: scope.everything,
         };
         for &(root, taint) in &scope.declared {
-            roots.raise(root, taint);
+            roots.raise(root, taint.max(fed));
         }
+        roots.raise(Root::Variable(THIS), fed);
         loop {
             let mut changed = false;
             for assignment in &scope.assigned {
@@ -763,6 +986,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                     Source::Destructured => Taint::VALUE,
                     Source::Read(source) => self.taint(Node::Expression(source), &roots),
                     Source::Element(source) => self.taint(Node::Expression(source), &roots).read(),
+                    Source::Written(call, slot) => self.written(call, slot, &roots, all, within),
                 }
                 .deeper(assignment.levels);
                 for &root in &assignment.roots {
@@ -872,38 +1096,13 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                 };
                 roots.of(Root::Static).read().max(declared)
             }
-            Node::FunctionCall(call) => {
-                let inputs = self.inputs(None, &call.argument_list, roots);
-                let callee: Vec<&FunctionLikeMetadata> = match call.function {
-                    Expression::Identifier(identifier) => {
-                        self.function(identifier).into_iter().collect()
-                    }
-                    _ => Vec::new(),
-                };
-                self.called(inputs, callee.as_slice())
-            }
-            Node::MethodCall(call) => {
-                self.method_call(call.object, &call.method, &call.argument_list, roots)
-            }
-            Node::NullSafeMethodCall(call) => {
-                self.method_call(call.object, &call.method, &call.argument_list, roots)
-            }
-            Node::StaticMethodCall(call) => {
-                let inputs = self
-                    .inputs(None, &call.argument_list, roots)
-                    .max(self.class_expression(call.class, roots));
-                let callees: Vec<&FunctionLikeMetadata> =
-                    match (&call.method, self.classes_of(call.class)) {
-                        (ClassLikeMemberSelector::Identifier(method), Some(classes)) => classes
-                            .iter()
-                            .filter_map(|class| {
-                                return self.metadata.get_declaring_method(class, method.value);
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                self.called(inputs, &callees)
-            }
+            Node::FunctionCall(call) => self.call(Call::Function(call), roots),
+            Node::MethodCall(call) => self.call(Call::Method(call), roots),
+            Node::NullSafeMethodCall(call) => self.call(Call::NullSafe(call), roots),
+            Node::StaticMethodCall(call) => self.call(Call::Static(call), roots),
+            Node::PartialApplication(partial) => self
+                .called(Taint::VALUE, &self.applied(partial))
+                .contained(),
             Node::Closure(closure) => self.returned(Node::Block(&closure.body), roots).contained(),
             Node::ArrowFunction(arrow) => self.expression(arrow.expression, roots).contained(),
             Node::Array(_) | Node::LegacyArray(_) | Node::List(_) | Node::Instantiation(_) => {
@@ -956,24 +1155,149 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
         };
     }
 
-    fn method_call(
+    fn methods(
         &self,
-        object: &Expression<'arena>,
+        classes: Option<Vec<&[u8]>>,
         method: &ClassLikeMemberSelector<'arena>,
-        list: &ArgumentList<'arena>,
-        roots: &Roots<'arena>,
-    ) -> Taint {
-        let inputs = self.inputs(Some(object), list, roots);
-        let ClassLikeMemberSelector::Identifier(method) = method else {
-            return self.called(inputs, &[]);
+    ) -> Vec<&FunctionLikeMetadata> {
+        let (ClassLikeMemberSelector::Identifier(method), Some(classes)) = (method, classes) else {
+            return Vec::new();
         };
-        let callees: Vec<&FunctionLikeMetadata> = self
-            .objects(object)
-            .unwrap_or_default()
+        return classes
             .iter()
             .filter_map(|class| return self.metadata.get_declaring_method(class, method.value))
             .collect();
+    }
+
+    fn named_function(&self, function: &Expression<'arena>) -> Vec<&FunctionLikeMetadata> {
+        return match function {
+            Expression::Identifier(identifier) => self.function(identifier).into_iter().collect(),
+            _ => Vec::new(),
+        };
+    }
+
+    fn invoked(
+        &self,
+        call: Call<'_, 'arena>,
+        roots: &Roots<'arena>,
+    ) -> (Taint, Vec<&FunctionLikeMetadata>) {
+        return match call {
+            Call::Function(call) => (
+                self.inputs(None, &call.argument_list, roots),
+                self.named_function(call.function),
+            ),
+            Call::Method(call) => (
+                self.inputs(Some(call.object), &call.argument_list, roots),
+                self.methods(self.objects(call.object), &call.method),
+            ),
+            Call::NullSafe(call) => (
+                self.inputs(Some(call.object), &call.argument_list, roots),
+                self.methods(self.objects(call.object), &call.method),
+            ),
+            Call::Static(call) => (
+                self.inputs(None, &call.argument_list, roots)
+                    .max(self.class_expression(call.class, roots)),
+                self.methods(self.classes_of(call.class), &call.method),
+            ),
+            Call::New(instantiation) => (
+                instantiation
+                    .argument_list
+                    .as_ref()
+                    .map_or(Taint::CLEAN, |list| return self.inputs(None, list, roots))
+                    .max(self.class_expression(instantiation.class, roots)),
+                self.classes_of(instantiation.class)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|class| {
+                        return self.metadata.get_declaring_method(class, CONSTRUCTOR);
+                    })
+                    .collect(),
+            ),
+        };
+    }
+
+    fn applied(&self, partial: &PartialApplication<'arena>) -> Vec<&FunctionLikeMetadata> {
+        return match partial {
+            PartialApplication::Function(partial) => self.named_function(partial.function),
+            PartialApplication::Method(partial) => {
+                self.methods(self.objects(partial.object), &partial.method)
+            }
+            PartialApplication::StaticMethod(partial) => {
+                self.methods(self.classes_of(partial.class), &partial.method)
+            }
+        };
+    }
+
+    fn call(&self, call: Call<'_, 'arena>, roots: &Roots<'arena>) -> Taint {
+        let (inputs, callees) = self.invoked(call, roots);
         return self.called(inputs, &callees);
+    }
+
+    fn written<'ast>(
+        &self,
+        call: Call<'ast, 'arena>,
+        slot: Slot<'arena>,
+        roots: &Roots<'arena>,
+        all: &[Scope<'ast, 'arena>],
+        within: &[Span],
+    ) -> Taint {
+        let (inputs, callees) = self.invoked(call, roots);
+        if callees.is_empty() {
+            return Taint::VALUE;
+        }
+        return callees
+            .iter()
+            .filter_map(|callee| {
+                return slot
+                    .parameter(callee)
+                    .filter(|parameter| return parameter.flags.is_by_reference())
+                    .map(|parameter| return (callee, parameter));
+            })
+            .map(|(callee, parameter)| {
+                if self.ours(callee.span) {
+                    return self.left_in(callee, parameter, inputs, all, within);
+                }
+                if inputs == Taint::CLEAN {
+                    return Taint::CLEAN;
+                }
+                return Taint::VALUE;
+            })
+            .max()
+            .unwrap_or_default();
+    }
+
+    fn dispatched_exactly(&self, callee: &FunctionLikeMetadata) -> bool {
+        let Some(method) = callee.method_metadata.as_ref() else {
+            return true;
+        };
+        return method.is_final
+            || method.visibility.is_private()
+            || self
+                .owner(callee.span)
+                .and_then(|owner| return self.metadata.get_class_like(owner))
+                .is_some_and(|owner| return owner.flags.is_final());
+    }
+
+    fn left_in<'ast>(
+        &self,
+        callee: &FunctionLikeMetadata,
+        parameter: &FunctionLikeParameterMetadata,
+        inputs: Taint,
+        all: &[Scope<'ast, 'arena>],
+        within: &[Span],
+    ) -> Taint {
+        if within.contains(&callee.span) || !self.dispatched_exactly(callee) {
+            return Taint::VALUE;
+        }
+        let Some(scope) = all.iter().find(|scope| return scope.span == callee.span) else {
+            return Taint::VALUE;
+        };
+        let mut deeper = Vec::with_capacity(within.len().saturating_add(1));
+        deeper.extend_from_slice(within);
+        deeper.push(callee.span);
+        return self
+            .settle(scope, all, inputs, &deeper)
+            .variable(parameter.get_name().0.as_bytes());
     }
 
     fn called(&self, inputs: Taint, callees: &[&FunctionLikeMetadata]) -> Taint {
@@ -992,15 +1316,11 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
         if inputs == Taint::CLEAN {
             return returned;
         }
-        let held = !callees.is_empty()
-            && callees
-                .iter()
-                .all(|callee| return holds_inputs(callee, self.ours(callee.span)));
-        let carried = if held {
-            inputs.non_null()
-        } else {
-            Taint::VALUE
-        };
+        let carried = callees
+            .iter()
+            .map(|callee| return carried(callee, self.ours(callee.span), inputs))
+            .max()
+            .unwrap_or(Taint::VALUE);
         return returned.max(carried);
     }
 
@@ -1043,7 +1363,7 @@ impl<'a, 'arena> Lookups<'a, 'arena> {
                 return owner.start.offset <= span.start.offset
                     && span.end.offset <= owner.end.offset;
             })
-            .map(|(_, name)| return *name);
+            .map(|(_, name)| return name.as_bytes());
     }
 
     fn classes_of(&self, class: &Expression<'arena>) -> Option<Vec<&[u8]>> {

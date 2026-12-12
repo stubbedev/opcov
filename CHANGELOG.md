@@ -13,6 +13,22 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Added
 
+- What runs outside every test counts toward the gate. The report records it
+  in buckets next to the tests: `bootstrap`, the data providers of a test
+  class and its class setup (`setUpBeforeClass()`, `tearDownAfterClass()`,
+  `#[BeforeClass]`, `#[AfterClass]`). A static cache that a data provider fills
+  before the first test is no longer reported as never run. The gate counts a
+  bucket's hits like a test's and names it: an outcome or loop finding only a
+  bucket took is listed as taken only outside tests, and each line lists its
+  buckets apart from its tests. `opcov impact` selects the test class of a
+  provider or class setup that ran a changed function, and treats a change the
+  bootstrap ran as unbounded; `merge` unites buckets and `stitch` keeps those
+  of classes that did not rerun (#188, #180, #176).
+- `\opcov\attribute_outside(string $bucket, ?string $class = null)` attributes
+  what ran while no test was collected to a bucket and re-arms those probes;
+  opcov/phpunit calls it when the bootstrap, a data provider or a class setup
+  has run (#188).
+
 - `// opcov: impossible <Outcome> <reason>` marks any outcome a fact about the
   data rules out, not only a loop's zero runs: an `if` or ternary side, the
   fallback of `??`, the null side of `?->`, a short-circuit, a `match` arm or
@@ -32,6 +48,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
+- The report schema is `opcov-report/2`: an entry of the test table is a test
+  name or a bucket object (`{"bucket": "providers", "class": "..."}`).
+  opcov and opcov/phpunit read version 2 only (#188).
 - A value whose type only a docblock gives no longer proves it is not null: a
   `@param`, `@var`, `@property`, `@return` or `@method` tag of project code, a
   property type opcov inferred from writes in other methods, and a variable a
@@ -45,6 +64,26 @@ as the release notes, and refuses to release a version that has no section here.
   a non-empty `$rows`, is still proven non-empty, while its elements and a
   direct lookup prove nothing. An element of such a list, read by `foreach`, is
   no longer taken as non-null.
+- A vendor call given a value that may be a missed lookup, or a callback (a
+  closure or a first-class callable) that may return one, returns what may be
+  null unless its native return type rules it out: a native scalar return
+  holds nothing of it, and another native non-nullable return, or a stub
+  return of `static` or one generic over the stub's templates, holds it only
+  inside. A vendor return typed only by a concrete docblock type, such as a
+  `reduce()` documented `@return string` over `map(fn ($k) => $map[$k])`, no
+  longer proves it is not null.
+- A variable passed to a by-reference parameter may hold whatever the callee
+  wrote, since PHP checks that parameter's type only on entry: a project
+  function, or a private or final method or one of a final class, declared in
+  the same file is followed into, given what the caller passed; any other
+  project callee and a call whose callee is unknown prove nothing about the
+  variable afterwards, and a vendor callee is trusted unless it is passed a
+  value that may be null.
+- The parameters of an anonymous class's methods and the value a property
+  `set` hook receives follow the native-type rule like those of named classes:
+  a native non-nullable type proves the value non-null, a docblock does not.
+  Before, both proved nothing, and `self::` in an anonymous class resolved to
+  the enclosing named class.
 
 - `opcov gate` proves an outcome impossible from the analyzer's narrowed type
   at its site instead of from a list of subject shapes: an `if`, `elseif` or

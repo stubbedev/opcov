@@ -14,6 +14,7 @@ mod outcomes {
     const CLAIMS: &str = "app/Claims.php";
     const TAGGED: &str = "app/Tagged.php";
     const LEAKS: &str = "app/Leaks.php";
+    const REFILLS: &str = "app/Refills.php";
 
     fn root() -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outcomes");
@@ -548,6 +549,137 @@ mod outcomes {
             )),
             named(&[("mappedLookups: $element ?? CleanType::ADMIN", None)]),
             "array_map of a lookup that may miss yields null elements whatever the map's value type"
+        );
+    }
+
+    #[test]
+    fn a_variable_passed_to_a_by_reference_parameter_may_hold_whatever_the_callee_wrote() {
+        assert_eq!(
+            facts(decided(
+                LEAKS,
+                &[
+                    nullsafe("writtenThroughReference", "$kind?->value"),
+                    nullsafe("rewrittenThroughReference", "$kind?->value"),
+                    nullsafe("passedByValue", "$kind?->value"),
+                    nullsafe("calledBack", "$kind?->value"),
+                ]
+            )),
+            named(&[
+                ("writtenThroughReference: $kind?->value", None),
+                (
+                    "rewrittenThroughReference: $kind?->value",
+                    Some(Always::NonNull)
+                ),
+                ("passedByValue: $kind?->value", Some(Always::NonNull)),
+                ("calledBack: $kind?->value", None),
+            ]),
+            "PHP checks a by-reference parameter's type only on entry, so fill() hands back a lookup that missed while \
+             reset() is seen to write a case; a by-value argument stays as it was, and a callable may take its argument by reference"
+        );
+    }
+
+    #[test]
+    fn a_by_reference_write_of_a_method_a_subclass_may_override_is_unproven() {
+        assert_eq!(
+            facts(decided(
+                REFILLS,
+                &[nullsafe("overridable", "$kind?->value")]
+            )),
+            named(&[("overridable: $kind?->value", None)]),
+            "Emptied::assign() overrides the case Refills::assign() writes with null"
+        );
+    }
+
+    fn coalesced<'a>(function: &'a str, operand: &'a str) -> Asked<'a> {
+        return (function, operand, operand, Test::Coalesce);
+    }
+
+    #[test]
+    fn a_vendor_call_fed_a_lookup_returns_what_only_its_native_return_type_rules_out() {
+        assert_eq!(
+            facts(decided(
+                LEAKS,
+                &[
+                    coalesced(
+                        "reducedLookups",
+                        "(new Bag(['a', 'b']))->map(fn ($key) => $labels[$key])->reduce(fn ($carry, $label) => $label, '') ?? 'none'"
+                    ),
+                    coalesced(
+                        "reducedCallable",
+                        "(new Bag(['a', 'b']))->map($this->labelOf(...))->reduce(fn ($carry, $label) => $label, '') ?? 'none'"
+                    ),
+                    coalesced(
+                        "foldedLookups",
+                        "(new Bag(['a', 'b']))->map(fn ($key) => $labels[$key])->fold(fn ($carry, $label) => $label, '') ?? 'none'"
+                    ),
+                    coalesced("vendorLabel", "(new Bag(['a', 'b']))->label($key) ?? 'none'"),
+                ]
+            ))
+            .into_iter()
+            .map(|(name, always)| return (name.split(':').next().unwrap().to_owned(), always))
+            .collect::<Vec<_>>(),
+            named(&[
+                ("reducedLookups", None),
+                ("reducedCallable", None),
+                ("foldedLookups", Some(Always::NonNull)),
+                ("vendorLabel", Some(Always::NonNull)),
+            ]),
+            "Bag::reduce() is typed string only by a docblock PHP does not enforce, so a callback returning a \
+             lookup or a project callable typed by a docblock reaches its result; fold()'s native string \
+             return is enforced, and a vendor call fed nothing tainted is trusted"
+        );
+    }
+
+    #[test]
+    fn anonymous_class_parameters_and_property_hooks_follow_the_native_type_rule() {
+        assert_eq!(
+            facts(decided(
+                LEAKS,
+                &[
+                    nullsafe("anonymousNative", "$type?->value"),
+                    nullsafe("anonymousDocumented", "$type?->value"),
+                    nullsafe("anonymousStatic", "self::pick()?->value"),
+                    (
+                        "anonymous",
+                        "nativeLabel = $value?->value",
+                        "$value?->value",
+                        Test::Nullsafe
+                    ),
+                    (
+                        "anonymous",
+                        "hintedLabel = $value?->value",
+                        "$value?->value",
+                        Test::Nullsafe
+                    ),
+                    (
+                        "anonymous",
+                        "documentedLabel = $value?->value",
+                        "$value?->value",
+                        Test::Nullsafe
+                    ),
+                    (
+                        "anonymous",
+                        "untypedLabel = $value?->value",
+                        "$value?->value",
+                        Test::Nullsafe
+                    ),
+                ]
+            )),
+            named(&[
+                ("anonymousNative: $type?->value", Some(Always::NonNull)),
+                ("anonymousDocumented: $type?->value", None),
+                (
+                    "anonymousStatic: self::pick()?->value",
+                    Some(Always::NonNull)
+                ),
+                ("anonymous: $value?->value", Some(Always::NonNull)),
+                ("anonymous: $value?->value", Some(Always::NonNull)),
+                ("anonymous: $value?->value", None),
+                ("anonymous: $value?->value", None),
+            ]),
+            "PHP enforces the native types of an anonymous class's parameters and of a set hook's value, \
+             whether the hook declares the parameter or inherits the property's type, but not a docblock; \
+             self:: in an anonymous class is that class, not the enclosing one"
         );
     }
 

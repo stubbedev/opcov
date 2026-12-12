@@ -2,8 +2,12 @@
 
 namespace App;
 
+use Acme\Kit\Bag;
+
 final class Leaks
 {
+    private const LABELS = ['a' => 'A'];
+
     /** @var CleanType */
     private $kind;
 
@@ -94,5 +98,163 @@ final class Leaks
         }
 
         return CleanType::ADMIN;
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    public function writtenThroughReference(array $map, string $key): string
+    {
+        $kind = CleanType::ADMIN;
+        $this->fill($map, $key, $kind);
+
+        return $kind?->value;
+    }
+
+    public function rewrittenThroughReference(CleanType $kind): string
+    {
+        $this->reset($kind);
+
+        return $kind?->value;
+    }
+
+    public function passedByValue(CleanType $kind): string
+    {
+        $this->describe($kind);
+
+        return $kind?->value;
+    }
+
+    public function calledBack(CleanType $kind, callable $callback): string
+    {
+        $callback($kind);
+
+        return $kind?->value;
+    }
+
+    /**
+     * @param array<string, CleanType> $map
+     */
+    private function fill(array $map, string $key, CleanType &$out): void
+    {
+        $out = $map[$key];
+    }
+
+    private function reset(CleanType &$out): void
+    {
+        $out = CleanType::ADMIN;
+    }
+
+    private function describe(CleanType $kind): string
+    {
+        return $kind->value;
+    }
+
+    /**
+     * @param array<string, string> $labels
+     */
+    public function reducedLookups(array $labels): string
+    {
+        return (new Bag(['a', 'b']))->map(fn ($key) => $labels[$key])->reduce(fn ($carry, $label) => $label, '') ?? 'none';
+    }
+
+    public function reducedCallable(): string
+    {
+        return (new Bag(['a', 'b']))->map($this->labelOf(...))->reduce(fn ($carry, $label) => $label, '') ?? 'none';
+    }
+
+    /**
+     * @param array<string, string> $labels
+     */
+    public function foldedLookups(array $labels): string
+    {
+        return (new Bag(['a', 'b']))->map(fn ($key) => $labels[$key])->fold(fn ($carry, $label) => $label, '') ?? 'none';
+    }
+
+    public function vendorLabel(string $key): string
+    {
+        return (new Bag(['a', 'b']))->label($key) ?? 'none';
+    }
+
+    /**
+     * @return string
+     */
+    private function labelOf(string $key)
+    {
+        return self::LABELS[$key];
+    }
+
+    /**
+     * @return CleanType
+     */
+    private static function pick()
+    {
+        return CleanType::ADMIN;
+    }
+
+    public function anonymous(): object
+    {
+        return new class {
+            public string $nativeLabel = '';
+
+            public string $hintedLabel = '';
+
+            public ?string $documentedLabel = null;
+
+            public ?string $untypedLabel = null;
+
+            public CleanType $native = CleanType::ADMIN {
+                set {
+                    $this->nativeLabel = $value?->value;
+                    $this->native = $value;
+                }
+            }
+
+            public CleanType $hinted = CleanType::ADMIN {
+                set(CleanType $value) {
+                    $this->hintedLabel = $value?->value;
+                    $this->hinted = $value;
+                }
+            }
+
+            /** @var CleanType */
+            public $documented = CleanType::ADMIN {
+                set {
+                    $this->documentedLabel = $value?->value;
+                    $this->documented = $value;
+                }
+            }
+
+            /** @var CleanType */
+            public $untyped = CleanType::ADMIN {
+                set($value) {
+                    $this->untypedLabel = $value?->value;
+                    $this->untyped = $value;
+                }
+            }
+
+            public static function pick(): CleanType
+            {
+                return CleanType::ADMIN;
+            }
+
+            public function anonymousStatic(): string
+            {
+                return self::pick()?->value;
+            }
+
+            public function anonymousNative(CleanType $type): string
+            {
+                return $type?->value;
+            }
+
+            /**
+             * @param CleanType $type
+             */
+            public function anonymousDocumented($type): string
+            {
+                return $type?->value;
+            }
+        };
     }
 }
