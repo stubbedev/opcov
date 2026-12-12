@@ -11,6 +11,22 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Added
+
+- `// opcov: impossible <Outcome> <reason>` marks any outcome a fact about the
+  data rules out, not only a loop's zero runs: an `if` or ternary side, the
+  fallback of `??`, the null side of `?->`, a short-circuit, a `match` arm or
+  its no-arm outcome, a `switch` case, a `catch` or a `finally`, named as the
+  gate prints it (`IfFalse`, `CoalesceFallback`, `MatchArm(1)`, ...). Without
+  an outcome on a function's closing line it marks that line as one that
+  cannot run. The outcome is listed under "cannot be taken" with
+  `"by": "marker"` and the reason. Facts about the database, a second query or
+  a runtime invariant are marked instead of becoming gate rules (#187, #169,
+  #175, #179, #183).
+- A marker on an outcome or loop the analyzer's types already rule out is a
+  finding ("the marker is redundant"), so markers do not outlive their fact; a
+  marked loop or outcome is therefore typed like an unmarked one (#187).
+
 ### Changed
 
 - `opcov gate` proves an outcome impossible from the analyzer's narrowed type
@@ -49,6 +65,10 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Removed
 
+- opcov no longer reads foreign keys from migrations, raw DDL or a schema
+  dump: no rule consumes them since facts about the data take a marker. A
+  migration that adds or drops a foreign key no longer costs the gate its
+  knowledge of the table's columns (#193).
 - The foreign-key `whereIn` rule (a query on the ids a chunk holds finds a
   row), proofs from a guard on a related value or from a difference of two
   guarded integers, and parameters proven non-empty because every caller

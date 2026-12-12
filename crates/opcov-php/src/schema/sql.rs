@@ -1,4 +1,4 @@
-use super::{Column, Foreign, Lost, Reference, Schema, Table};
+use super::{Column, Lost, Schema, Table};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -97,7 +97,8 @@ const NEUTRAL_TABLE_CHANGES: [&str; 17] = [
     "force",
     "replica",
 ];
-const NEUTRAL_ADDITIONS: [&str; 9] = [
+const NEUTRAL_ADDITIONS: [&str; 10] = [
+    "foreign",
     "index",
     "key",
     "unique",
@@ -329,20 +330,9 @@ fn contains(tokens: &[Token], keywords: &[&str]) -> bool {
     });
 }
 
-fn reference(tokens: &[Token]) -> Option<Reference> {
-    let at = tokens
-        .iter()
-        .position(|token| return token.is("references"))?;
-    let mut cursor = Cursor::new(tokens.get(at.saturating_add(1)..)?);
-    let table = cursor.name()?;
-    let [column] = cursor.names()?.try_into().ok()?;
-    return Some(Reference { table, column });
-}
-
 struct Defined {
     name: String,
     column: Column,
-    reference: Option<Reference>,
 }
 
 fn column(tokens: &[Token]) -> Option<Defined> {
@@ -359,38 +349,18 @@ fn column(tokens: &[Token]) -> Option<Defined> {
             nullable: !required,
             integer: INTEGERS.contains(&kind.as_str()),
         },
-        reference: reference(rest),
     });
 }
 
 fn define(table: &mut Table, defined: Defined) {
-    if let Some(reference) = defined.reference {
-        table.foreigns.push(Foreign {
-            name: String::new(),
-            column: defined.name.clone(),
-            reference,
-        });
-    }
     table.columns.insert(defined.name, defined.column);
 }
 
-fn constraint(table: &mut Table, name: Option<String>, tokens: &[Token]) -> Option<()> {
+fn constraint(table: &mut Table, tokens: &[Token]) -> Option<()> {
     let mut cursor = Cursor::new(tokens);
     if cursor.eat_all(&["primary", "key"]) {
         for column in cursor.names()? {
             table.set_nullable(&column, false);
-        }
-        return Some(());
-    }
-    if cursor.eat_all(&["foreign", "key"]) {
-        let columns = cursor.names()?;
-        let reference = reference(cursor.rest())?;
-        if let [column] = columns.as_slice() {
-            table.foreigns.push(Foreign {
-                name: name.unwrap_or_default(),
-                column: column.clone(),
-                reference,
-            });
         }
         return Some(());
     }
@@ -434,27 +404,23 @@ fn create_table(schema: &mut Schema, tokens: &[Token], at: &Lost) -> Option<()> 
     let mut primaries = Vec::new();
     for item in split(body) {
         let mut item_cursor = Cursor::new(item);
-        let named = if item_cursor.eat("constraint") {
-            Some(item_cursor.name()?)
-        } else {
-            None
-        };
+        let named = item_cursor.eat("constraint");
+        if named {
+            item_cursor.name()?;
+        }
         let rest = item_cursor.rest();
-        if named.is_some()
+        if named
             || rest.first().is_some_and(|token| {
-                return [
-                    "primary", "foreign", "unique", "key", "index", "fulltext", "spatial", "check",
-                    "exclude",
-                ]
-                .iter()
-                .any(|keyword| return token.is(keyword));
+                return NEUTRAL_ADDITIONS
+                    .iter()
+                    .any(|keyword| return token.is(keyword));
             })
         {
             if rest.first().is_some_and(|token| return token.is("primary")) {
                 primaries.push(rest);
                 continue;
             }
-            if constraint(&mut table, named, rest).is_none() {
+            if constraint(&mut table, rest).is_none() {
                 schema.lose(&name, at.clone());
                 return Some(());
             }
@@ -467,7 +433,7 @@ fn create_table(schema: &mut Schema, tokens: &[Token], at: &Lost) -> Option<()> 
         define(&mut table, defined);
     }
     for primary in primaries {
-        if constraint(&mut table, None, primary).is_none() {
+        if constraint(&mut table, primary).is_none() {
             schema.lose(&name, at.clone());
             return Some(());
         }
@@ -477,19 +443,17 @@ fn create_table(schema: &mut Schema, tokens: &[Token], at: &Lost) -> Option<()> 
 }
 
 fn alter_add(schema: &mut Schema, name: &str, cursor: &mut Cursor<'_>, at: &Lost) -> Option<()> {
-    let named = if cursor.eat("constraint") {
-        Some(cursor.name()?)
-    } else {
-        None
-    };
-    if named.is_some()
+    let named = cursor.eat("constraint");
+    if named {
+        cursor.name()?;
+    }
+    if named
         || NEUTRAL_ADDITIONS
             .iter()
-            .chain(std::iter::once(&"foreign"))
             .any(|keyword| return cursor.peek().is_some_and(|token| return token.is(keyword)))
     {
         let table = schema.table_mut(name, at)?;
-        return constraint(table, named, cursor.rest());
+        return constraint(table, cursor.rest());
     }
     cursor.eat("column");
     cursor.eat_all(&["if", "not", "exists"]);
@@ -501,22 +465,15 @@ fn alter_add(schema: &mut Schema, name: &str, cursor: &mut Cursor<'_>, at: &Lost
 
 fn alter_drop(schema: &mut Schema, name: &str, cursor: &mut Cursor<'_>, at: &Lost) -> Option<()> {
     if cursor.eat_all(&["drop", "foreign", "key"]) {
-        let foreign = cursor.name()?;
-        let table = schema.table_mut(name, at)?;
-        return table.drop_foreign_named(&foreign).then_some(());
+        cursor.name()?;
+        schema.table_mut(name, at)?;
+        return Some(());
     }
     if cursor.eat_all(&["drop", "constraint"]) {
         cursor.eat_all(&["if", "exists"]);
-        let constraint = cursor.name()?;
-        let table = schema.table_mut(name, at)?;
-        if table.drop_foreign_named(&constraint) {
-            return Some(());
-        }
-        return table
-            .foreigns
-            .iter()
-            .all(|foreign| return !foreign.name.is_empty())
-            .then_some(());
+        cursor.name()?;
+        schema.table_mut(name, at)?;
+        return Some(());
     }
     if cursor.eat("drop") {
         if NEUTRAL_DROPS

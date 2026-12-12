@@ -6,8 +6,8 @@ mod syntax {
     use opcov_core::cfg::{Analysis, FilePath, FunctionKey, Line, OpIndex, Plan};
     use opcov_core::kind::{EdgeKind, LoopKind};
     use opcov_syntax::{
-        BranchKind, Construct, ConstructKind, FunctionSource, Location, LookupError, MarkerProblem,
-        OutcomeRef, SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
+        BranchKind, Claim, ConstructKind, Directive, FunctionSource, Location, LookupError,
+        MarkerProblem, OutcomeRef, SourceFile, SyntaxErrorKind, Unmatched, outcome_refs,
     };
 
     const FIXTURES: [&str; 5] = ["branches", "arms", "loops", "functions", "columns"];
@@ -290,7 +290,20 @@ mod syntax {
             .constructs()
             .iter()
             .filter(|construct| return matches!(construct.kind(), ConstructKind::Loop(_)))
-            .map(Construct::marker)
+            .map(|construct| {
+                return construct.marker().map(|marker| {
+                    assert_eq!(marker.claim, Claim::NonEmpty);
+                    return marker.reason.as_str();
+                });
+            })
+            .collect();
+    }
+
+    fn stray(file: &SourceFile) -> Vec<(u32, MarkerProblem)> {
+        return file
+            .stray_markers()
+            .iter()
+            .map(|marker| return (marker.line.get(), marker.problem.clone()))
             .collect();
     }
 
@@ -314,16 +327,11 @@ function f(array $rows, array $other): void
             vec![Some("rows come from a fixed table"), None, None, None],
             "only the marker with a reason on a single loop's line counts"
         );
-        let stray: Vec<(u32, MarkerProblem)> = file
-            .stray_markers()
-            .iter()
-            .map(|marker| return (marker.line.get(), marker.problem.clone()))
-            .collect();
         assert_eq!(
-            stray,
+            stray(&file),
             vec![
                 (6, MarkerProblem::NoLoop),
-                (7, MarkerProblem::NoReason),
+                (7, MarkerProblem::NoReason(Directive::NonEmpty)),
                 (9, MarkerProblem::SeveralLoops(2)),
                 (
                     10,
@@ -331,6 +339,86 @@ function f(array $rows, array $other): void
                 ),
             ],
             "every marker that acknowledges no loop is reported"
+        );
+    }
+
+    #[test]
+    fn impossible_markers_mark_the_named_outcome_of_the_construct_starting_on_their_line() {
+        let source = b"<?php
+function g(?int $a, ?int $b, bool $c): int
+{
+    if ($c) { // opcov: impossible IfFalse callers always pass true
+        $a = $a ?? 1; // opcov: impossible CoalesceFallback a is set when c is
+    }
+    $d = match ($a) { // opcov: impossible MatchArm(1) a is never 2
+        1 => 1,
+        2 => 2,
+        default => 3,
+    };
+    $e = $a ?? $b ?? 0; // opcov: impossible CoalesceFallback two of them
+    if ($c) { // opcov: impossible LoopSkip not a branch outcome
+    }
+    if ($c) { // opcov: impossible MatchNoArm no match here
+    }
+    if ($c) { // opcov: impossible IfTrue
+    }
+    $f = 1; // opcov: impossible nothing is named
+    return $d + $e + $f;
+} // opcov: impossible g always throws before its end
+";
+        let file = SourceFile::parse("impossible.php".parse().unwrap(), source).unwrap();
+        let g = function(&file, "g");
+        let marked: Vec<(u32, Claim, &str)> = g
+            .constructs()
+            .iter()
+            .filter_map(|construct| {
+                return construct.marker().map(|marker| {
+                    return (
+                        construct.span().start().line().get(),
+                        marker.claim,
+                        marker.reason.as_str(),
+                    );
+                });
+            })
+            .collect();
+        assert_eq!(
+            marked,
+            vec![
+                (
+                    4,
+                    Claim::Impossible(EdgeKind::IfFalse),
+                    "callers always pass true"
+                ),
+                (
+                    5,
+                    Claim::Impossible(EdgeKind::CoalesceFallback),
+                    "a is set when c is"
+                ),
+                (7, Claim::Impossible(EdgeKind::MatchArm(1)), "a is never 2"),
+            ],
+            "a marker names one outcome of the construct starting on its line"
+        );
+        assert_eq!(
+            g.closing_marker(),
+            Some("g always throws before its end"),
+            "a marker without an outcome on a function's closing line marks that line"
+        );
+        assert_eq!(
+            stray(&file),
+            vec![
+                (
+                    12,
+                    MarkerProblem::SeveralOutcomes {
+                        kind: EdgeKind::CoalesceFallback,
+                        constructs: 2
+                    }
+                ),
+                (13, MarkerProblem::LoopOutcome(EdgeKind::LoopSkip)),
+                (15, MarkerProblem::NoOutcome(EdgeKind::MatchNoArm)),
+                (17, MarkerProblem::NoReason(Directive::Impossible)),
+                (19, MarkerProblem::Unnamed),
+            ],
+            "a marker naming no single outcome on its line is reported"
         );
     }
 

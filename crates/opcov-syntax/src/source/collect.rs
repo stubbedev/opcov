@@ -464,7 +464,7 @@ impl Collector {
     }
 
     fn located_loop(&mut self, span: mago_span::Span, kind: LoopKind, claim: ByteSpan) {
-        let shape = Shape::Loop { kind, marker: None };
+        let shape = Shape::Loop(kind);
         let id = self.record(ByteSpan::of(span), shape);
         self.site(id, SiteClass::LoopTest, vec![claim], Detail::Whole);
     }
@@ -916,10 +916,7 @@ impl<'ast, 'arena> MutWalker<'ast, 'arena, ()> for Collector {
     fn walk_foreach(&mut self, foreach: &'ast Foreach<'arena>, context: &mut ()) {
         self.walk_expression(foreach.expression, context);
         let claim = ByteSpan::of(foreach.expression.span());
-        let shape = Shape::Loop {
-            kind: LoopKind::Foreach,
-            marker: None,
-        };
+        let shape = Shape::Loop(LoopKind::Foreach);
         let id = self.record(ByteSpan::of(foreach.span()), shape);
         self.site(id, SiteClass::LoopEntry, vec![claim], Detail::Whole);
         self.site(id, SiteClass::LoopTest, vec![claim], Detail::Whole);

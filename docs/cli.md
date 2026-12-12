@@ -276,6 +276,7 @@ Exactly one of `--diff` and `--files` is required.
 | unseen outcomes | outcomes no test took, except those that do not count toward verdicts (`Engine`, and the `LoopEnter`/`LoopSkip` of `foreach`) |
 | loops never zero | loops no test ran zero times (never a loop whose `zero` is `null`) |
 | loops never twice | loops no test ran two or more times |
+| stray markers | `opcov:` markers that acknowledge no single outcome, or that the analyzer's types make redundant ([gate.md](gate.md#markers-for-facts-about-the-data)) |
 
 The output also lists, for every executable line of the function, the tests
 that ran it, so a mutation step can rerun only those. A function that the
@@ -312,8 +313,9 @@ Text output:
 
 ```
 app/Foo.php
-  App\Foo::bar (lines 7-17)
+  App\Foo::bar (lines 7-27)
     unseen outcome o6 LoopSkip at line 13
+    outcome o7 IfFalse at line 15 cannot be taken: marked impossible: every caller passes a flag
     outcome o9 MatchNoArm at line 21 cannot be taken: every value of its subject's type enum(App\Suit) has an arm
     loop l1 (Foreach, line 13) never ran zero times; it iterates list<App\Row>, which may be empty
     loop l2 (Foreach, line 18) cannot run zero times: marked non-empty: rows come from a fixed table
@@ -333,7 +335,9 @@ JSON output (one line):
   "key":"App\\Foo::bar","span":[7,5,27,6],"in_report":true,"uncovered_lines":[],
   "unreachable_lines":[],
   "unseen_outcomes":[{"id":"o6","kind":"LoopSkip","line":13,"span":null}],
-  "impossible_outcomes":[{"id":"o9","kind":"MatchNoArm","line":21,"span":null,
+  "impossible_outcomes":[{"id":"o7","kind":"IfFalse","line":15,"span":null,
+    "by":"marker","reason":"every caller passes a flag"},
+    {"id":"o9","kind":"MatchNoArm","line":21,"span":null,
     "by":"type","type":"enum(App\\Suit)","is":"exhaustive"}],
   "loops_never_zero":[{"id":"l1","kind":"Foreach","line":13,"iterates":"list<App\\Row>"}],
   "loops_non_empty":[{"id":"l2","kind":"Foreach","line":18,
@@ -351,15 +355,20 @@ kind spelling. `findings` counts every function finding plus one per
 site rules out, with `"by":"type"`, the `type`, and `is`: `exhaustive` for a
 `match` with an arm for every value of its subject's type, `truthy`, `falsy`,
 `non_null` or `null` for the condition or left side that decides an `if`,
-ternary, `?:`, `&&`, `||`, `??` or `?->`), `unreachable_lines` (a closing
-brace after a call typed `never`, with `"by":"type","type":"never"`; it is not
-counted as an uncovered line) and `loops_non_empty` (a loop that cannot run zero
-times, with `because` saying why: `{"by":"marker","reason":...}` for an
-`opcov: non-empty` marker, `{"by":"type","type":...}` for a `foreach` whose
-iterated type cannot be empty, and `{"by":"bounds","first":{"left":...,"comparison":...,"right":...}}`
+ternary, `?:`, `&&`, `||`, `??` or `?->`; or one an `opcov: impossible` marker
+rules out, with `"by":"marker"` and the `reason`), `unreachable_lines` (a
+closing brace after a call typed `never`, with `"by":"type","type":"never"`, or
+a closing line an `opcov: impossible` marker rules out, with
+`"by":"marker"`; it is not counted as an uncovered line) and `loops_non_empty`
+(a loop that cannot run zero times, with `because` saying why:
+`{"by":"marker","reason":...}` for an `opcov: non-empty` marker,
+`{"by":"type","type":...}` for a `foreach` whose iterated type cannot be
+empty, and `{"by":"bounds","first":{"left":...,"comparison":...,"right":...}}`
 for a `for` loop whose first check always holds) are listed but are not
-findings; every `stray_markers` entry is one. [gate.md](gate.md) says when each
-applies. A `loops_never_zero` entry carries the iterated type as `iterates`
+findings. Every `stray_markers` entry is one: a marker that acknowledges no
+single outcome, or one on an outcome the types already rule out, whose
+`problem` starts with "the marker is redundant" and gives the proof.
+[gate.md](gate.md) says when each applies. A `loops_never_zero` entry carries the iterated type as `iterates`
 when the analyzer typed the loop's expression, and no `iterates` when it did
 not (a `for`, `while` or `do` loop, no Composer project, or an expression it
 could not type).

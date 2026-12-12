@@ -218,10 +218,10 @@ times: a `foreach` over a list that always has an element. The gate lists such
 a loop under "cannot run zero times" (`loops_non_empty` in `--format json`,
 with the reason in `because`) instead of counting it, when
 
-- the loop's line carries a marker, a `//` or `#` comment
-  `opcov: non-empty <reason>`; the reason is required and shown with the loop.
-  The marker names the loop that starts on its line (the line of `foreach`,
-  `for`, `while` or `do`);
+- the loop's line carries a marker `opcov: non-empty <reason>` (see
+  [Markers for facts about the data](#markers-for-facts-about-the-data)); it
+  names the loop that starts on its line (the line of `foreach`, `for`,
+  `while` or `do`);
 - or the analyzer's narrowed type of the expression a `foreach` iterates
   cannot be empty (`"by": "type"`): every part of it is a non-empty array
   (`non-empty-list`, `non-empty-array`, a shape with a required key) or a
@@ -253,8 +253,9 @@ is one, as `iterates` in JSON. `non-empty-string` does not count: `foreach`
 over a string runs zero times.
 
 Typing a loop needs the project's index, so the gate builds it only when a
-changed function has a `foreach` or `for` loop that no test ran zero times
-and that carries no marker. It indexes the Composer project at the report's
+changed function has a `foreach` or `for` loop that no test ran zero times,
+also when the loop carries a marker, which is typed to tell whether the marker
+is still needed. It indexes the Composer project at the report's
 `paths.root` (or `--base` for a report with absolute paths), the way
 `opcov consumers` does, and asks a running [`opcov serve`](cli.md#opcov-serve)
 for that root instead when there is one. When the root has no `composer.json`, or the changed file
@@ -262,15 +263,53 @@ is not one of the project's autoloaded sources, the loop is not typed and
 counts. A Composer project that cannot be indexed (missing autoload maps, an
 unreadable file) is an error (exit code 2).
 
+### Markers for facts about the data
+
+Some outcomes cannot be taken only because of a fact about the data that no
+type states: a relation eager-loaded with the filter that selected its rows is
+never empty, a list is non-empty because an earlier `count()` of the same
+query was positive, a query on the ids a foreign key points at finds a row.
+Such an outcome gets a marker, a `//` or `#` comment on the line where the
+outcome's construct starts, with a required reason that is shown with the
+outcome:
+
+| Marker | Rules out |
+|---|---|
+| `opcov: non-empty <reason>` | the loop starting on the line running zero times |
+| `opcov: impossible <Outcome> <reason>` | the named outcome of the construct starting on the line: an `if`, `elseif` or ternary condition, the left side of `?:`, `&&`, `\|\|`, `??`, `??=` or `?->`, a `match`, `switch`, `catch` or `finally` |
+| `opcov: impossible <reason>` on a function's closing line | that line running, for a body that cannot fall off its end (it always throws or exits through a call the analyzer does not type `never`) |
+
+`<Outcome>` is spelled as the gate prints it: `IfTrue`, `IfFalse`,
+`TernaryValue`, `TernaryFallback`, `Evaluate`, `ShortCircuit`,
+`CoalesceValue`, `CoalesceFallback`, `NullsafeValue`, `NullsafeNull`,
+`MatchArm(1)` (arms count from 0), `MatchNoArm`, `SwitchCase(0)`,
+`SwitchDefault`, `Catch`, `Finally` or `FinallyException`. A loop's outcomes
+take `opcov: non-empty` instead. The outcome is listed under "cannot be taken"
+with `"by": "marker"` and the reason (a loop under "cannot run zero times", a
+line under "cannot run").
+
 ```php
 foreach ($this->sheetsFor($file) as [$sheet, $title]) { // opcov: non-empty every file has a cover sheet
+$owner = $file->owner ?? $this->fallbackOwner(); // opcov: impossible CoalesceFallback owner_id is a NOT NULL foreign key
 ```
 
-A marker that acknowledges no loop fails the gate when the function around it
-changes, as a finding listed under the function: a marker with no reason, an
-unknown `opcov:` directive, a marker on a line where no loop starts (the loop
-was removed or moved) and a marker on a line where several loops start
-(`stray_markers` in `--format json`).
+When proving an outcome impossible needs reasoning about the database, a
+second query or a runtime invariant, the answer is a marker, not a new gate
+rule: the gate's own facts are only those true of a type or an API contract,
+and they live in the stubs above. The foreign-key `whereIn` rule, which read
+the schema to prove that a query on the ids a chunk holds finds a row, is gone
+for this reason; such a loop takes a marker.
+
+A marker is a finding, listed under the function (`stray_markers` in
+`--format json`), when the function around it changes and it does not
+acknowledge exactly one outcome: it has no reason, its `opcov:` directive is
+unknown, it names a loop outcome after `impossible`, no construct starting on
+its line has the named outcome or a loop (it was removed or moved), several
+do, or it names no outcome on a line that is not a function's closing line. A
+marker on an outcome the analyzer's types already rule out is a finding too,
+"the marker is redundant", with the proof, so markers do not outlive the fact
+they stand for. Without a Composer project nothing is typed, and a marker is
+taken as written.
 
 ### Running only the tests the change can reach
 

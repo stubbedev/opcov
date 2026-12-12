@@ -6,7 +6,6 @@ mod sql;
 use std::collections::BTreeMap;
 use std::fmt;
 
-pub(crate) use inflector::plural;
 pub(crate) use migrations::built;
 pub(crate) use models::{default_connection, table_of};
 
@@ -22,29 +21,15 @@ impl fmt::Display for Lost {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Reference {
-    pub(crate) table: String,
-    pub(crate) column: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Column {
     nullable: bool,
     integer: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Foreign {
-    name: String,
-    column: String,
-    reference: Reference,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Table {
     columns: BTreeMap<String, Column>,
-    foreigns: Vec<Foreign>,
     uncertain: BTreeMap<String, Lost>,
 }
 
@@ -74,14 +59,6 @@ enum Existence {
     Unknown,
 }
 
-const FOREIGN_SUFFIX: &str = "foreign";
-
-fn foreign_name(table: &str, column: &str) -> String {
-    return format!("{table}_{column}_{FOREIGN_SUFFIX}")
-        .to_ascii_lowercase()
-        .replace(['-', '.'], "_");
-}
-
 impl Table {
     fn meet(mut self, other: &Self, at: &Lost) -> Self {
         let names: Vec<String> = self
@@ -104,20 +81,6 @@ impl Table {
                     .or_insert_with(|| return at.clone());
             }
         }
-        let shared: Vec<Foreign> = self
-            .foreigns
-            .iter()
-            .filter(|foreign| return other.foreigns.contains(foreign))
-            .cloned()
-            .collect();
-        for foreign in self.foreigns.iter().chain(other.foreigns.iter()) {
-            if !shared.contains(foreign) {
-                self.uncertain
-                    .entry(foreign.column.clone())
-                    .or_insert_with(|| return at.clone());
-            }
-        }
-        self.foreigns = shared;
         for (column, lost) in &other.uncertain {
             self.uncertain
                 .entry(column.clone())
@@ -129,8 +92,6 @@ impl Table {
     fn drop_column(&mut self, column: &str) {
         self.uncertain.remove(column);
         self.columns.remove(column);
-        self.foreigns
-            .retain(|foreign| return foreign.column != column);
     }
 
     fn rename_column(&mut self, from: &str, to: &str) {
@@ -140,23 +101,6 @@ impl Table {
         if let Some(lost) = self.uncertain.remove(from) {
             self.uncertain.insert(to.to_owned(), lost);
         }
-        for foreign in &mut self.foreigns {
-            if foreign.column == from {
-                to.clone_into(&mut foreign.column);
-            }
-        }
-    }
-
-    fn drop_foreign_on(&mut self, column: &str) {
-        self.foreigns
-            .retain(|foreign| return foreign.column != column);
-    }
-
-    fn drop_foreign_named(&mut self, name: &str) -> bool {
-        let before = self.foreigns.len();
-        self.foreigns
-            .retain(|foreign| return !foreign.name.eq_ignore_ascii_case(name));
-        return self.foreigns.len() != before;
     }
 
     fn set_nullable(&mut self, column: &str, nullable: bool) -> bool {
@@ -192,30 +136,11 @@ impl Schema {
         if let Some(state) = self.tables.remove(from) {
             self.tables.insert(to.to_owned(), state);
         }
-        for state in self.tables.values_mut() {
-            if let State::Known(table) = state {
-                for foreign in &mut table.foreigns {
-                    if foreign.reference.table == from {
-                        to.clone_into(&mut foreign.reference.table);
-                    }
-                }
-            }
-        }
     }
 
     fn rename_column(&mut self, table: &str, from: &str, to: &str) {
-        for (name, state) in &mut self.tables {
-            let State::Known(known) = state else {
-                continue;
-            };
-            if name == table {
-                known.rename_column(from, to);
-            }
-            for foreign in &mut known.foreigns {
-                if foreign.reference.table == table && foreign.reference.column == from {
-                    to.clone_into(&mut foreign.reference.column);
-                }
-            }
+        if let Some(State::Known(known)) = self.tables.get_mut(table) {
+            known.rename_column(from, to);
         }
     }
 

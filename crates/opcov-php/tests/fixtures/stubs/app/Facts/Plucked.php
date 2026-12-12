@@ -36,6 +36,18 @@ final class Plucked
     }
 
     /** @return list<int> */
+    public function owned(): array
+    {
+        $ids = [];
+        foreach (File::query()->pluck('owner_id') as $ownerId) {
+            if (is_numeric($ownerId)) {
+                $ids[] = (int) $ownerId;
+            }
+        }
+        return $ids;
+    }
+
+    /** @return list<int> */
     public function selected(): array
     {
         $ids = [];

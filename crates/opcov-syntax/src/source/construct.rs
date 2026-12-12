@@ -4,6 +4,7 @@ use opcov_core::kind::{EdgeKind, LoopKind};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+use super::marker::Marker;
 use super::position::{ByteSpan, Span};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -129,10 +130,7 @@ pub(super) struct Clause<S> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Shape<S> {
     Branch(BranchKind),
-    Loop {
-        kind: LoopKind,
-        marker: Option<String>,
-    },
+    Loop(LoopKind),
     Match {
         arms: Vec<S>,
         default: Option<usize>,
@@ -153,7 +151,7 @@ impl<S> Shape<S> {
     pub(super) const fn kind(&self) -> ConstructKind {
         return match self {
             Self::Branch(branch) => ConstructKind::Branch(*branch),
-            Self::Loop { kind, .. } => ConstructKind::Loop(*kind),
+            Self::Loop(kind) => ConstructKind::Loop(*kind),
             Self::Match { .. } => ConstructKind::Match,
             Self::Switch { .. } => ConstructKind::Switch,
             Self::Catch { .. } => ConstructKind::Catch,
@@ -164,7 +162,7 @@ impl<S> Shape<S> {
     pub(super) fn try_map<T, E>(self, mut f: impl FnMut(S) -> Result<T, E>) -> Result<Shape<T>, E> {
         return Ok(match self {
             Self::Branch(branch) => Shape::Branch(branch),
-            Self::Loop { kind, marker } => Shape::Loop { kind, marker },
+            Self::Loop(kind) => Shape::Loop(kind),
             Self::Match { arms, default } => Shape::Match {
                 arms: arms.into_iter().map(f).collect::<Result<_, _>>()?,
                 default,
@@ -262,6 +260,7 @@ pub struct Construct {
     offset: u32,
     end_offset: u32,
     shape: Shape<Span>,
+    marker: Option<Marker>,
 }
 
 fn clauses_span(clauses: &[Clause<Span>], body: BodyPos) -> Option<Span> {
@@ -325,6 +324,7 @@ impl Construct {
             offset: bytes.start,
             end_offset: bytes.end,
             shape,
+            marker: None,
         };
     }
 
@@ -349,21 +349,23 @@ impl Construct {
     }
 
     #[must_use]
-    pub fn marker(&self) -> Option<&str> {
-        return match &self.shape {
-            Shape::Loop { marker, .. } => marker.as_deref(),
-            _ => None,
-        };
+    pub const fn marker(&self) -> Option<&Marker> {
+        return self.marker.as_ref();
     }
 
     pub(super) const fn is_loop(&self) -> bool {
-        return matches!(self.shape, Shape::Loop { .. });
+        return matches!(self.shape, Shape::Loop(_));
     }
 
-    pub(super) fn mark(&mut self, reason: String) {
-        if let Shape::Loop { marker, .. } = &mut self.shape {
-            *marker = Some(reason);
-        }
+    pub(super) fn has_outcome(&self, kind: EdgeKind) -> bool {
+        return self
+            .outcomes()
+            .iter()
+            .any(|outcome| return outcome.kind == kind);
+    }
+
+    pub(super) fn mark(&mut self, marker: Marker) {
+        self.marker = Some(marker);
     }
 
     const fn plain(&self, outcome: EdgeKind) -> ConstructOutcome {
@@ -391,7 +393,7 @@ impl Construct {
                 .outcomes()
                 .map(|kind| return self.plain(kind))
                 .to_vec(),
-            Shape::Loop { kind, .. } => loop_outcomes(*kind)
+            Shape::Loop(kind) => loop_outcomes(*kind)
                 .iter()
                 .map(|&outcome| return self.plain(outcome))
                 .collect(),
@@ -499,13 +501,11 @@ impl Construct {
             (Shape::Branch(branch), Detail::Whole, _) if branch.outcomes().contains(&kind) => {
                 Ok(self.locate(self.span))
             }
-            (
-                Shape::Loop {
-                    kind: loop_kind, ..
-                },
-                Detail::Whole,
-                _,
-            ) if loop_outcomes(*loop_kind).contains(&kind) => Ok(self.locate(self.span)),
+            (Shape::Loop(loop_kind), Detail::Whole, _)
+                if loop_outcomes(*loop_kind).contains(&kind) =>
+            {
+                Ok(self.locate(self.span))
+            }
             (Shape::Match { arms, .. }, Detail::Whole, EdgeKind::MatchArm(arm)) => {
                 rank(arms, arm).map(|span| return self.locate(span))
             }
@@ -531,13 +531,12 @@ impl Construct {
 
 impl Serialize for Construct {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let marker = self.marker();
-        let fields = 3_usize.saturating_add(usize::from(marker.is_some()));
+        let fields = 3_usize.saturating_add(usize::from(self.marker.is_some()));
         let mut state = serializer.serialize_struct("Construct", fields)?;
         state.serialize_field("kind", &self.kind())?;
         state.serialize_field("span", &self.span)?;
         state.serialize_field("outcomes", &self.outcomes())?;
-        if let Some(marker) = marker {
+        if let Some(marker) = &self.marker {
             state.serialize_field("marker", marker)?;
         }
         return state.end();

@@ -2087,19 +2087,20 @@ fn a_composer_project_that_cannot_be_indexed_fails_the_gate_with_exit_code_two()
     assert!(
         stderr(&output).contains("cannot type the changed outcomes in ")
             && stderr(&output).contains(
-                "; the analyzer's types were needed to decide loop l1 (Foreach, line 16) of app/Builder.php and 1 more"
+                "; the analyzer's types were needed to decide loop l1 (Foreach, line 16) of app/Builder.php and 2 more"
             ),
-        "{}",
+        "l1, the marked l2, whose marker may be redundant, and l3: {}",
         stderr(&output)
     );
 }
 
 #[test]
-fn a_function_whose_loops_ran_zero_times_or_carry_markers_needs_no_project() {
+fn a_function_whose_loops_ran_zero_times_needs_no_project() {
     let (directory, report) = builder_project("gate_non_empty_unneeded");
     composer(&directory);
     fs::remove_file(directory.join("vendor/composer/autoload_psr4.php")).unwrap();
     edit_report(&report, r#""line":16,"zero":[]"#, r#""line":16,"zero":[0]"#);
+    edit_report(&report, r#""line":19,"zero":[]"#, r#""line":19,"zero":[0]"#);
     edit_report(&report, r#""line":22,"zero":[]"#, r#""line":22,"zero":[0]"#);
     let output = gate(
         &directory,
@@ -2579,5 +2580,412 @@ fn a_foreach_over_a_query_on_the_rows_a_chunk_points_at_is_held() {
             "    loop l1 (Foreach, line {line}) never ran zero times; it iterates {clients}, which may be empty\n"
         );
         assert!(text.contains(&expected), "{expected:?} in {text}");
+    }
+}
+
+const MARKED: &str = "<?php
+
+namespace App;
+
+final class Marked
+{
+    public function pick(CleanType $type, ?CleanType $maybe, bool $flag): string
+    {
+        if ($flag) { // opcov: impossible IfFalse every caller passes true
+            $type = $type ?? CleanType::ADMIN; // opcov: impossible CoalesceFallback the type is never null
+        }
+
+        return ($maybe ?? $type)->value; // opcov: impossible CoalesceFallback maybe is set whenever this runs
+    }
+
+    public function arm(int $count): string
+    {
+        return match ($count) { // opcov: impossible MatchArm(1) a count is never one here
+            0 => 'none',
+            1 => 'one',
+            default => 'many',
+        };
+    }
+}
+";
+
+const MARKED_FUNCTIONS: &str = r#""App\\Marked::pick":{"span":null,"outcomes":[{"id":"o1","site":2,"kind":"IfTrue","line":9,"span":null,"hits":[0]},{"id":"o2","site":2,"kind":"IfFalse","line":9,"span":null,"hits":[]},{"id":"o3","site":4,"kind":"CoalesceValue","line":10,"span":null,"hits":[0]},{"id":"o4","site":4,"kind":"CoalesceFallback","line":10,"span":null,"hits":[]},{"id":"o5","site":6,"kind":"CoalesceValue","line":13,"span":null,"hits":[0]},{"id":"o6","site":6,"kind":"CoalesceFallback","line":13,"span":null,"hits":[]}],"loops":[]},"App\\Marked::arm":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":18,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":18,"span":null,"hits":[]},{"id":"o3","site":3,"kind":{"MatchArm":2},"line":18,"span":null,"hits":[0]}],"loops":[]}"#;
+
+#[test]
+fn a_marker_rules_out_the_outcome_it_names_and_is_a_finding_when_the_type_already_does() {
+    let (directory, report) = typed_project(
+        "gate_impossible_markers",
+        &[
+            ("app/CleanType.php", CLEAN_TYPE, ""),
+            ("app/Marked.php", MARKED, MARKED_FUNCTIONS),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Marked.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let result = json(&output);
+    let pick = function(&result, "App\\Marked::pick");
+    assert_eq!(
+        serde_json::json!({
+            "unseen_outcomes": pick["unseen_outcomes"],
+            "impossible_outcomes": pick["impossible_outcomes"],
+            "stray_markers": pick["stray_markers"],
+        }),
+        serde_json::json!({
+            "unseen_outcomes": [],
+            "impossible_outcomes": [
+                {"id": "o2", "kind": "IfFalse", "line": 9, "span": null, "by": "marker", "reason": "every caller passes true"},
+                {"id": "o4", "kind": "CoalesceFallback", "line": 10, "span": null, "by": "type", "type": "enum(App\\CleanType)", "is": "non_null"},
+                {"id": "o6", "kind": "CoalesceFallback", "line": 13, "span": null, "by": "marker", "reason": "maybe is set whenever this runs"}
+            ],
+            "stray_markers": [
+                {"line": 10, "problem": "the marker is redundant: outcome o4 CoalesceFallback cannot be taken: its operand has type enum(App\\CleanType), which is never null"}
+            ],
+        }),
+        "the markers rule out a bool's false side and a nullable's fallback; the type already rules out the fallback of a CleanType"
+    );
+    let arm = function(&result, "App\\Marked::arm");
+    assert_eq!(
+        arm["impossible_outcomes"],
+        serde_json::json!([{"id": "o2", "kind": {"MatchArm": 1}, "line": 18, "span": null, "by": "marker", "reason": "a count is never one here"}]),
+        "a marker names a match arm by its number"
+    );
+    assert_eq!(arm["unseen_outcomes"], serde_json::json!([]));
+    assert_eq!(result["findings"], 1, "only the redundant marker");
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Marked.php"]));
+    for line in [
+        "    outcome o2 IfFalse at line 9 cannot be taken: marked impossible: every caller passes true\n",
+        "    opcov marker on line 10: the marker is redundant: outcome o4 CoalesceFallback cannot be taken: its operand has type enum(App\\CleanType), which is never null\n",
+    ] {
+        assert!(text.contains(line), "{line:?} in {text}");
+    }
+}
+
+#[test]
+fn without_a_composer_project_a_marker_rules_out_its_outcome_unchecked() {
+    let (directory, report) = sources_project(
+        "gate_impossible_markers_untyped",
+        &[
+            ("app/CleanType.php", CLEAN_TYPE, ""),
+            ("app/Marked.php", MARKED, MARKED_FUNCTIONS),
+        ],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Marked.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let result = json(&output);
+    assert_eq!(
+        function(&result, "App\\Marked::pick")["impossible_outcomes"][1],
+        serde_json::json!({"id": "o4", "kind": "CoalesceFallback", "line": 10, "span": null, "by": "marker", "reason": "the type is never null"}),
+        "nothing types the outcome, so the marker cannot be redundant"
+    );
+}
+
+const ENDED: &str = "<?php
+
+namespace App;
+
+final class Ended
+{
+    public function abort(): void
+    {
+        $this->fail();
+    } // opcov: impossible fail() always throws
+
+    public function stop(): void
+    {
+        $this->halt();
+    } // opcov: impossible halt() never returns
+
+    private function fail(): void
+    {
+        throw new \\RuntimeException('failed');
+    }
+
+    private function halt(): never
+    {
+        throw new \\RuntimeException('halted');
+    }
+}
+";
+
+#[test]
+fn a_marker_on_a_closing_line_says_it_cannot_run() {
+    let directory = workspace("gate_closing_marker");
+    fs::write(directory.join("app/Ended.php"), ENDED).unwrap();
+    composer_mapping(&directory, "");
+    let entry = source_entry_with_lines(
+        "app/Ended.php",
+        ENDED,
+        r#""9":[0],"10":[],"14":[0],"15":[]"#,
+        r#""App\\Ended::abort":{"span":[7,5,10,6],"outcomes":[],"loops":[]},"App\\Ended::stop":{"span":[12,5,15,6],"outcomes":[],"loops":[]}"#,
+    );
+    let report = directory.join("report.json");
+    fs::write(&report, report_of(directory.to_str().unwrap(), &entry)).unwrap();
+    let output = gate(
+        &directory,
+        &report,
+        &[
+            "--files",
+            "app/Ended.php:9",
+            "app/Ended.php:14",
+            "--format",
+            "json",
+        ],
+    );
+    let result = json(&output);
+    let abort = function(&result, "App\\Ended::abort");
+    assert_eq!(
+        (
+            abort["uncovered_lines"].clone(),
+            abort["unreachable_lines"].clone()
+        ),
+        (
+            serde_json::json!([]),
+            serde_json::json!([{"line": 10, "by": "marker", "reason": "fail() always throws"}])
+        ),
+        "{}",
+        stdout(&output)
+    );
+    let stop = function(&result, "App\\Ended::stop");
+    assert_eq!(
+        stop["unreachable_lines"],
+        serde_json::json!([{"line": 15, "by": "type", "type": "never"}])
+    );
+    assert_eq!(
+        stop["stray_markers"],
+        serde_json::json!([{"line": 15, "problem": "the marker is redundant: line 15 cannot run: the statement before it has type never"}])
+    );
+    assert_eq!(result["findings"], 1, "{}", stdout(&output));
+    let text = stdout(&gate(&directory, &report, &["--files", "app/Ended.php:9"]));
+    assert!(
+        text.contains("    line 10 cannot run: marked impossible: fail() always throws\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_loop_marker_the_iterated_type_already_proves_is_redundant() {
+    let marked = BUILDER.replace(
+        "foreach ($this->sheetsFor('x') as $sheet) {",
+        "foreach ($this->sheetsFor('x') as $sheet) { // opcov: non-empty every file has a sheet",
+    );
+    let (directory, report) = sources_project(
+        "gate_redundant_loop_marker",
+        &[("app/Builder.php", &marked, BUILD)],
+    );
+    fs::write(directory.join("app/Sheets.php"), SHEETS).unwrap();
+    composer(&directory);
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Builder.php:15", "--format", "json"],
+    );
+    let loops = build_loops(&output);
+    assert_eq!(
+        loops["loops_non_empty"][0],
+        serde_json::json!({"id": "l1", "kind": "Foreach", "line": 16, "because": {"by": "type", "type": "non-empty-list<string>"}}),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        loops["stray_markers"],
+        serde_json::json!([
+            {"line": 16, "problem": "the marker is redundant: loop l1 cannot run zero times: it iterates non-empty-list<string>"},
+            {"line": 25, "problem": "no loop starts on this line"}
+        ])
+    );
+}
+
+const WAITING: &str = "<?php
+
+namespace App;
+
+final class Waiting
+{
+    public function tagBackupSkip(): int
+    {
+        $clients = $this->selectedClients();
+        if ($clients->isEmpty()) {
+            return 1;
+        }
+
+        $isExecuting = (bool) $this->option('execute');
+        foreach ($clients as $client) { // opcov: non-empty the isEmpty() guard returns first, and option() only reads input
+            $isExecuting = $client !== null;
+        }
+
+        return 0;
+    }
+
+    public function rawContent(int $clientId, $fileIds): array
+    {
+        $contentByFileId = [];
+        foreach ($fileIds->chunk(500) as $fileIdChunk) {
+            foreach ($this->fetchRawContentRows($clientId, $fileIdChunk) as $row) {
+                foreach ($row->files as $file) { // opcov: non-empty files are eager-loaded with the filter that selected the row
+                    $contentByFileId[$file->id] = $row->content;
+                }
+            }
+        }
+
+        return $contentByFileId;
+    }
+
+    /** @param list<array{0: string, 1: int}> $categoryMappings */
+    public function writeValues(array $targetIds, array $valuesByTargetId, array $categoryMappings, array $metas): int
+    {
+        $written = 0;
+        foreach ($metas as $meta) {
+            foreach ($categoryMappings as $mappingIndex => [$mapping, $element]) { // opcov: non-empty a group exists only once an entry was written into it
+                $written++;
+            }
+        }
+        foreach ($targetIds as $targetId => $categoryItemId) {
+            foreach ($valuesByTargetId[$targetId] as $mappingIndex => $values) { // opcov: non-empty the target ids are array_intersect_key of the written values
+                $written++;
+            }
+        }
+
+        return $written;
+    }
+
+    public function exportOwners($query): void
+    {
+        $query->chunk(100, function ($files): void {
+            foreach (Owner::query()->whereIn('id', $files->pluck('owner_id'))->get() as $owner) { // opcov: non-empty owner_id is a NOT NULL foreign key, so every file has an owner
+                $owner->touch();
+            }
+        });
+    }
+
+    public function groupRows($rows): int
+    {
+        $count = 0;
+        foreach ($rows->groupBy('kind') as $kind => $group) {
+            foreach ($group as $row) { // opcov: non-empty groupBy puts every row in the group of its kind
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    public function queueExtractionJobs($client, bool $force): int
+    {
+        $fileCount = $this->getFilesToExtract($client, $force)->count();
+        if (empty($fileCount)) {
+            return 0;
+        }
+
+        foreach ($this->getBoundaryFileIds($client, $force) as $boundaryFileId) { // opcov: non-empty count() was positive, so chunkById yields a boundary
+            $fileCount--;
+        }
+
+        return $fileCount;
+    }
+}
+";
+
+fn marked_loops(source: &str, functions: &[(&str, &[&str])]) -> String {
+    let line_of = |reason: &str| {
+        let at = source.find(reason).unwrap();
+        return source
+            .get(..at)
+            .unwrap()
+            .matches('\n')
+            .count()
+            .saturating_add(1);
+    };
+    let mut site = 0_u32;
+    let mut entries = Vec::with_capacity(functions.len());
+    for &(key, reasons) in functions {
+        let mut outcomes = Vec::new();
+        let mut loops = Vec::new();
+        for (index, reason) in reasons.iter().enumerate() {
+            site = site.saturating_add(2);
+            let line = line_of(reason);
+            let number = index.saturating_add(1);
+            let back = number.saturating_mul(2).saturating_sub(1);
+            outcomes.push(format!(
+                r#"{{"id":"o{back}","site":{site},"kind":"LoopBack","line":{line},"span":null,"hits":[0]}},{{"id":"o{}","site":{site},"kind":"LoopExit","line":{line},"span":null,"hits":[0]}}"#,
+                back.saturating_add(1)
+            ));
+            loops.push(format!(
+                r#"{{"id":"l{number}","site":{site},"kind":"Foreach","line":{line},"zero":[],"second":[0]}}"#
+            ));
+        }
+        entries.push(format!(
+            r#"{}:{{"span":null,"outcomes":[{}],"loops":[{}]}}"#,
+            Value::String(key.to_owned()),
+            outcomes.join(","),
+            loops.join(",")
+        ));
+    }
+    return entries.join(",");
+}
+
+#[test]
+fn markers_acknowledge_the_loops_only_facts_about_the_data_make_non_empty() {
+    let functions: [(&str, &[&str]); 6] = [
+        (
+            "App\\Waiting::tagBackupSkip",
+            &["the isEmpty() guard returns first"],
+        ),
+        ("App\\Waiting::rawContent", &["files are eager-loaded"]),
+        (
+            "App\\Waiting::writeValues",
+            &[
+                "a group exists only once",
+                "the target ids are array_intersect_key",
+            ],
+        ),
+        (
+            "{closure}@app/Waiting.php:56-60",
+            &["owner_id is a NOT NULL foreign key"],
+        ),
+        ("App\\Waiting::groupRows", &["groupBy puts every row"]),
+        (
+            "App\\Waiting::queueExtractionJobs",
+            &["count() was positive"],
+        ),
+    ];
+    let (directory, report) = sources_project(
+        "gate_waiting_markers",
+        &[(
+            "app/Waiting.php",
+            WAITING,
+            &marked_loops(WAITING, &functions),
+        )],
+    );
+    let output = gate(
+        &directory,
+        &report,
+        &["--files", "app/Waiting.php", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let result = json(&output);
+    for (key, reasons) in functions {
+        let found = function(&result, key);
+        let acknowledged: Vec<&str> = found["loops_non_empty"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|known| {
+                assert_eq!(known["because"]["by"], "marker", "{key}");
+                return known["because"]["reason"].as_str().unwrap();
+            })
+            .collect();
+        assert_eq!(acknowledged.len(), reasons.len(), "{key}");
+        for (reason, prefix) in acknowledged.iter().zip(reasons) {
+            assert!(reason.starts_with(prefix), "{key}: {reason}");
+        }
+        assert_eq!(found["stray_markers"], serde_json::json!([]), "{key}");
     }
 }

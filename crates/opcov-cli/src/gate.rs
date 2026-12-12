@@ -19,8 +19,8 @@ use opcov_core::report::{
 };
 use opcov_php::{Always, Branch, Check, Iteration, Sites, Test};
 use opcov_syntax::{
-    BranchKind, Construct, ConstructKind, FunctionSource, Matching, OutcomeRef, SourceFile, Span,
-    StrayMarker,
+    BranchKind, Claim, Construct, ConstructKind, FunctionSource, Matching, OutcomeRef, SourceFile,
+    Span, StrayMarker,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,12 +62,38 @@ impl OutcomeFinding {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
 pub(crate) enum Proof {
+    Type { r#type: String, is: Fact },
+    Marker { reason: String },
+}
+
+impl fmt::Display for Proof {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Type { r#type, is } => formatter.write_str(&is.reason(r#type)),
+            Self::Marker { reason } => write!(formatter, "marked impossible: {reason}"),
+        };
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub(crate) enum Ended {
     Type { r#type: String },
+    Marker { reason: String },
+}
+
+impl fmt::Display for Ended {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        return match self {
+            Self::Type { r#type } => write!(formatter, "the statement before it has type {type}"),
+            Self::Marker { reason } => write!(formatter, "marked impossible: {reason}"),
+        };
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Fact {
+pub(crate) enum Fact {
     Exhaustive,
     Truthy,
     Falsy,
@@ -102,14 +128,13 @@ pub(crate) struct ImpossibleOutcome {
     outcome: OutcomeFinding,
     #[serde(flatten)]
     because: Proof,
-    is: Fact,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct UnreachableLine {
     line: Line,
     #[serde(flatten)]
-    because: Proof,
+    because: Ended,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -172,6 +197,19 @@ impl MarkerFinding {
             problem: marker.problem.to_string(),
         };
     }
+
+    fn redundant(line: Line, proven: impl fmt::Display) -> Self {
+        return Self {
+            line,
+            problem: format!("the marker is redundant: {proven}"),
+        };
+    }
+}
+
+#[derive(Debug)]
+struct Marked {
+    line: Line,
+    reason: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -220,6 +258,7 @@ enum Question {
 struct OutcomeCandidate {
     finding: OutcomeFinding,
     question: Question,
+    marked: Option<Marked>,
 }
 
 const fn test_of(branch: BranchKind) -> Option<Test> {
@@ -269,12 +308,14 @@ fn proof(question: Question, kind: EdgeKind, typed: &Answered) -> Option<(Fact, 
 struct EndCandidate {
     line: Line,
     offset: u32,
+    marked: Option<Marked>,
 }
 
 #[derive(Debug)]
 struct AnalysedCandidate {
     finding: LoopFinding,
     offset: u32,
+    marked: Option<Marked>,
 }
 
 #[derive(Debug)]
@@ -283,6 +324,56 @@ struct Evaluated<'r> {
     outcomes: Vec<OutcomeCandidate>,
     analysed: Vec<AnalysedCandidate>,
     end: Option<EndCandidate>,
+}
+
+impl EndCandidate {
+    fn settle(self, result: &mut FunctionResult<'_>, typed: Option<&Answered>) {
+        let proven = typed
+            .and_then(|typed| return typed.ends.get(&self.offset))
+            .map(|r#type| {
+                return Ended::Type {
+                    r#type: r#type.clone(),
+                };
+            });
+        let subject = format!("line {} cannot run", self.line);
+        if let Some(because) = settled(
+            proven,
+            self.marked,
+            &subject,
+            &mut result.stray_markers,
+            |reason| return Ended::Marker { reason },
+        ) {
+            result
+                .uncovered_lines
+                .retain(|line| return *line != self.line);
+            result.unreachable_lines.push(UnreachableLine {
+                line: self.line,
+                because,
+            });
+        }
+    }
+}
+
+fn settled<P: fmt::Display>(
+    proven: Option<P>,
+    marked: Option<Marked>,
+    subject: &dyn fmt::Display,
+    markers: &mut Vec<MarkerFinding>,
+    by_marker: impl FnOnce(String) -> P,
+) -> Option<P> {
+    return match (proven, marked) {
+        (Some(proven), marked) => {
+            if let Some(marked) = marked {
+                markers.push(MarkerFinding::redundant(
+                    marked.line,
+                    format_args!("{subject}: {proven}"),
+                ));
+            }
+            Some(proven)
+        }
+        (None, Some(marked)) => Some(by_marker(marked.reason)),
+        (None, None) => None,
+    };
 }
 
 impl<'r> Evaluated<'r> {
@@ -294,30 +385,66 @@ impl<'r> Evaluated<'r> {
             end,
         } = self;
         for candidate in analysed {
-            let because = match typed.and_then(|typed| return typed.loops.get(&candidate.offset)) {
-                Some(Iteration::NonEmpty { r#type }) => NonEmpty::Type {
+            let iteration = typed.and_then(|typed| return typed.loops.get(&candidate.offset));
+            let proven = match iteration {
+                Some(Iteration::NonEmpty { r#type }) => Some(NonEmpty::Type {
                     r#type: r#type.clone(),
-                },
-                Some(Iteration::Entered { first }) => NonEmpty::Bounds { first: *first },
-                Some(Iteration::MaybeEmpty { r#type }) => {
-                    result.loops_never_zero.push(NeverZero {
-                        looped: candidate.finding,
-                        iterates: r#type.clone(),
-                    });
-                    continue;
-                }
-                Some(Iteration::MaybeSkipped) | None => {
-                    result.loops_never_zero.push(NeverZero {
-                        looped: candidate.finding,
-                        iterates: None,
-                    });
-                    continue;
-                }
+                }),
+                Some(Iteration::Entered { first }) => Some(NonEmpty::Bounds { first: *first }),
+                Some(Iteration::MaybeEmpty { .. } | Iteration::MaybeSkipped) | None => None,
             };
-            result.loops_non_empty.push(NonEmptyLoop {
-                looped: candidate.finding,
-                because,
-            });
+            let subject = format!("loop {} cannot run zero times", candidate.finding.id);
+            match settled(
+                proven,
+                candidate.marked,
+                &subject,
+                &mut result.stray_markers,
+                |reason| return NonEmpty::Marker { reason },
+            ) {
+                Some(because) => result.loops_non_empty.push(NonEmptyLoop {
+                    looped: candidate.finding,
+                    because,
+                }),
+                None => result.loops_never_zero.push(NeverZero {
+                    looped: candidate.finding,
+                    iterates: match iteration {
+                        Some(Iteration::MaybeEmpty { r#type }) => r#type.clone(),
+                        _ => None,
+                    },
+                }),
+            }
+        }
+        for candidate in outcomes {
+            let proven = typed
+                .and_then(|typed| {
+                    return proof(candidate.question, candidate.finding.kind, typed);
+                })
+                .map(|(is, r#type)| {
+                    return Proof::Type {
+                        r#type: r#type.to_owned(),
+                        is,
+                    };
+                });
+            let subject = format!(
+                "outcome {} {:?} cannot be taken",
+                candidate.finding.id, candidate.finding.kind
+            );
+            match settled(
+                proven,
+                candidate.marked,
+                &subject,
+                &mut result.stray_markers,
+                |reason| return Proof::Marker { reason },
+            ) {
+                Some(because) => result.impossible_outcomes.push(ImpossibleOutcome {
+                    outcome: candidate.finding,
+                    because,
+                }),
+                None => result.unseen_outcomes.push(candidate.finding),
+            }
+        }
+        if let Some(end) = end {
+            end.settle(&mut result, typed);
         }
         result
             .loops_never_zero
@@ -325,40 +452,15 @@ impl<'r> Evaluated<'r> {
         result
             .loops_non_empty
             .sort_by_key(|known| return known.looped.id);
-        for candidate in outcomes {
-            let proven = typed.and_then(|typed| {
-                return proof(candidate.question, candidate.finding.kind, typed);
-            });
-            match proven {
-                Some((fact, r#type)) => result.impossible_outcomes.push(ImpossibleOutcome {
-                    outcome: candidate.finding,
-                    because: Proof::Type {
-                        r#type: r#type.to_owned(),
-                    },
-                    is: fact,
-                }),
-                None => result.unseen_outcomes.push(candidate.finding),
-            }
-        }
         result
             .impossible_outcomes
             .sort_by_key(|impossible| return impossible.outcome.id);
-        if let Some(end) = end
-            && let Some(r#type) = typed.and_then(|typed| return typed.ends.get(&end.offset))
-        {
-            result
-                .uncovered_lines
-                .retain(|line| return *line != end.line);
-            result.unreachable_lines.push(UnreachableLine {
-                line: end.line,
-                because: Proof::Type {
-                    r#type: r#type.clone(),
-                },
-            });
-        }
         result
             .unseen_outcomes
             .sort_by_key(|finding| return finding.id);
+        result
+            .stray_markers
+            .sort_by_key(|marker| return marker.line);
         return result;
     }
 }
@@ -661,17 +763,33 @@ const fn is_typed(kind: EdgeKind) -> bool {
     );
 }
 
-fn question(
-    function_source: &FunctionSource,
+fn outcome_construct<'s>(
+    function_source: &'s FunctionSource,
     matching: &Matching,
     outcome: &Outcome,
-) -> Option<Question> {
-    let kind = outcome.kind().get();
+) -> Option<&'s Construct> {
+    let location = matching
+        .location(outcome.site(), outcome.kind().get())?
+        .ok()?;
+    return function_source.construct(&location);
+}
+
+fn marked(construct: &Construct, claim: Claim) -> Option<Marked> {
+    return construct
+        .marker()
+        .filter(|marker| return marker.claim == claim)
+        .map(|marker| {
+            return Marked {
+                line: construct.span().start().line(),
+                reason: marker.reason.clone(),
+            };
+        });
+}
+
+fn question(construct: &Construct, kind: EdgeKind) -> Option<Question> {
     if !is_typed(kind) {
         return None;
     }
-    let location = matching.location(outcome.site(), kind)?.ok()?;
-    let construct = function_source.construct(&location)?;
     return match construct.kind() {
         ConstructKind::Match if kind == EdgeKind::MatchNoArm => {
             Some(Question::Match(construct.offset()))
@@ -699,6 +817,7 @@ fn loop_construct<'s>(
 #[derive(Debug, Default)]
 struct Measured {
     unseen_outcomes: Vec<OutcomeFinding>,
+    impossible_outcomes: Vec<ImpossibleOutcome>,
     outcomes: Vec<OutcomeCandidate>,
     loops_never_zero: Vec<NeverZero>,
     loops_non_empty: Vec<NonEmptyLoop>,
@@ -754,9 +873,15 @@ fn measure(
         .iter()
         .filter(|looped| return within(looped.line()))
         .collect();
-    let needs_matching = unseen
-        .iter()
-        .any(|outcome| return is_typed(outcome.kind().get()))
+    let marks_outcomes = function_source.constructs().iter().any(|construct| {
+        return construct
+            .marker()
+            .is_some_and(|marker| return matches!(marker.claim, Claim::Impossible(_)));
+    });
+    let needs_matching = marks_outcomes
+        || unseen
+            .iter()
+            .any(|outcome| return is_typed(outcome.kind().get()))
         || loops.iter().any(|looped| return never_zero(looped));
     let matching = needs_matching.then(|| {
         let probes: Vec<OutcomeRef> = source::outcome_refs(function)
@@ -767,14 +892,29 @@ fn measure(
     });
     for outcome in unseen {
         let finding = OutcomeFinding::of(outcome);
-        match matching
-            .as_ref()
-            .and_then(|matching| return question(function_source, matching, outcome))
-        {
-            Some(question) => measured
-                .outcomes
-                .push(OutcomeCandidate { finding, question }),
-            None => measured.unseen_outcomes.push(finding),
+        let kind = outcome.kind().get();
+        let construct = matching.as_ref().and_then(|matching| {
+            return outcome_construct(function_source, matching, outcome);
+        });
+        let marked = construct.and_then(|construct| {
+            return marked(construct, Claim::Impossible(kind));
+        });
+        match (
+            construct.and_then(|construct| return question(construct, kind)),
+            marked,
+        ) {
+            (Some(question), marked) => measured.outcomes.push(OutcomeCandidate {
+                finding,
+                question,
+                marked,
+            }),
+            (None, Some(marked)) => measured.impossible_outcomes.push(ImpossibleOutcome {
+                outcome: finding,
+                because: Proof::Marker {
+                    reason: marked.reason,
+                },
+            }),
+            (None, None) => measured.unseen_outcomes.push(finding),
         }
     }
     for looped in loops {
@@ -789,16 +929,9 @@ fn measure(
             let construct = matching.as_ref().and_then(|matching| {
                 return loop_construct(function_source, matching, looped.site());
             });
-            match construct {
-                Some(construct) if let Some(reason) = construct.marker() => {
-                    measured.loops_non_empty.push(NonEmptyLoop {
-                        looped: finding(),
-                        because: NonEmpty::Marker {
-                            reason: reason.to_owned(),
-                        },
-                    });
-                }
-                Some(construct)
+            let marked = construct.and_then(|construct| return marked(construct, Claim::NonEmpty));
+            match (construct, marked) {
+                (Some(construct), marked)
                     if matches!(
                         construct.kind(),
                         ConstructKind::Loop(LoopKind::Foreach | LoopKind::For)
@@ -807,9 +940,16 @@ fn measure(
                     measured.analysed.push(AnalysedCandidate {
                         finding: finding(),
                         offset: construct.offset(),
+                        marked,
                     });
                 }
-                Some(_) | None => measured.loops_never_zero.push(NeverZero {
+                (_, Some(marked)) => measured.loops_non_empty.push(NonEmptyLoop {
+                    looped: finding(),
+                    because: NonEmpty::Marker {
+                        reason: marked.reason,
+                    },
+                }),
+                (_, None) => measured.loops_never_zero.push(NeverZero {
                     looped: finding(),
                     iterates: None,
                 }),
@@ -857,10 +997,17 @@ fn evaluate_function<'r>(
             return EndCandidate {
                 line: last,
                 offset: function_source.end_offset(),
+                marked: function_source.closing_marker().map(|reason| {
+                    return Marked {
+                        line: last,
+                        reason: reason.to_owned(),
+                    };
+                }),
             };
         });
     let Measured {
         unseen_outcomes,
+        impossible_outcomes,
         outcomes,
         loops_never_zero,
         loops_non_empty,
@@ -877,7 +1024,7 @@ fn evaluate_function<'r>(
             uncovered_lines,
             unreachable_lines: Vec::new(),
             unseen_outcomes,
-            impossible_outcomes: Vec::new(),
+            impossible_outcomes,
             loops_never_zero,
             loops_non_empty,
             loops_never_twice,
@@ -1135,11 +1282,10 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
         )?;
     }
     for unreachable in &function.unreachable_lines {
-        let Proof::Type { r#type } = &unreachable.because;
         writeln!(
             out,
-            "    line {} cannot run: the statement before it has type {type}",
-            unreachable.line
+            "    line {} cannot run: {}",
+            unreachable.line, unreachable.because
         )?;
     }
     for outcome in &function.unseen_outcomes {
@@ -1152,14 +1298,13 @@ fn render_function(out: &mut dyn Write, function: &FunctionResult<'_>) -> io::Re
         )?;
     }
     for impossible in &function.impossible_outcomes {
-        let Proof::Type { r#type } = &impossible.because;
         writeln!(
             out,
             "    outcome {} {:?} at {} cannot be taken: {}",
             impossible.outcome.id,
             impossible.outcome.kind,
             impossible.outcome.location(),
-            impossible.is.reason(r#type),
+            impossible.because,
         )?;
     }
     for never in &function.loops_never_zero {

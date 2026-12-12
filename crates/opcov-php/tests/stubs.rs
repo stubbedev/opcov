@@ -305,8 +305,10 @@ mod stubs {
                 ("clientIdsWithEligibleFiles", "is_numeric($folderId)", None),
                 ("clientIdsWithEligibleFiles", "is_numeric($name)", None),
                 ("clientIdsWithEligibleFiles", "is_numeric($joined)", None),
+                ("owned", "is_numeric($ownerId)", Some(Always::Truthy)),
             ],
-            "files.client_id is an integer NOT NULL column; folder_id is nullable, name is a string and a joined table's column is not the model's",
+            "files.client_id is an integer NOT NULL column, and so is owner_id whatever foreign keys the migrations add or \
+             drop; folder_id is nullable, name is a string and a joined table's column is not the model's",
         );
         check(
             PLUCKED,

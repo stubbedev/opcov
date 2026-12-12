@@ -21,10 +21,8 @@ use mago_syntax::parser::parse_file;
 use mago_syntax::walker::Walker;
 use mago_word::Word;
 
-use super::models::{foreign_key_of, key_of, table_of};
-use super::{
-    Column, Existence, Foreign, Lost, Reference, Schema, Table, foreign_name, plural, sql,
-};
+use super::models::foreign_key_of;
+use super::{Column, Existence, Lost, Schema, Table, sql};
 use crate::index::Source;
 use crate::syntax::{Slot, argument_value, is_this, string_literal};
 
@@ -59,7 +57,6 @@ const DUMP_SUFFIX: &str = "-schema.sql";
 const DATABASE_DIRECTORY: &str = "database";
 const PHP_EXTENSION: &str = ".php";
 const DEFAULT_ID: &str = "id";
-const ID_SUFFIX: char = '_';
 const INTEGER_COLUMNS: [&str; 20] = [
     "bigIncrements",
     "bigInteger",
@@ -148,6 +145,7 @@ const NUMERIC_MORPHS: [&str; 4] = [
     "nullableNumericMorphs",
 ];
 const FOREIGN_COLUMNS: [&str; 4] = ["foreignId", "foreignIdFor", "foreignUlid", "foreignUuid"];
+const FOREIGN_MODIFIERS: [&str; 3] = ["constrained", "references", "on"];
 const NEUTRAL_MODIFIERS: [&str; 39] = [
     "after",
     "autoIncrement",
@@ -189,7 +187,10 @@ const NEUTRAL_MODIFIERS: [&str; 39] = [
     "notInitiallyImmediate",
     "lock",
 ];
-const NEUTRAL_COMMANDS: [&str; 18] = [
+const NEUTRAL_COMMANDS: [&str; 21] = [
+    "foreign",
+    "dropForeign",
+    "dropForeignIdFor",
     "index",
     "unique",
     "spatialIndex",
@@ -309,13 +310,6 @@ const fn boolean(expression: Option<&Expression<'_>>) -> Option<bool> {
         Some(Expression::Literal(Literal::False(_))) => Some(false),
         Some(_) => None,
     };
-}
-
-fn before_last(subject: &str, search: &str) -> String {
-    return subject.rfind(search).map_or_else(
-        || return subject.to_owned(),
-        |at| return subject.get(..at).unwrap_or_default().to_owned(),
-    );
 }
 
 struct Touches<'n, 'arena> {
@@ -1445,15 +1439,9 @@ impl<'arena> Blueprint<'_, '_, 'arena> {
         if self.dropped(name, list, table).is_some() {
             return Some(());
         }
-        if is(name, "foreign") {
-            let foreign = self.foreign(list, modifiers)?;
-            table.foreigns.push(foreign);
-            return Some(());
-        }
-        let (columns, foreign) = self.columns(name, list, modifiers)?;
+        let columns = self.columns(name, list, modifiers)?;
         let table = schema.table_mut(&self.table, at)?;
         table.columns.extend(columns);
-        table.foreigns.extend(foreign);
         return Some(());
     }
 
@@ -1492,76 +1480,21 @@ impl<'arena> Blueprint<'_, '_, 'arena> {
             table.drop_column(&format!("{morph}_id"));
             return Some(());
         }
-        if is(name, "dropForeign") {
-            let index = argument(list, 0, "index")?;
-            if let Some(columns) = match index {
-                Expression::Array(_) | Expression::LegacyArray(_) => self.migrator.texts(index),
-                _ => None,
-            } {
-                for column in columns {
-                    table.drop_foreign_on(&column);
-                }
-                return Some(());
-            }
-            return table
-                .drop_foreign_named(&self.migrator.text(index)?)
-                .then_some(());
-        }
-        if among(name, &["dropConstrainedForeignId"]) {
+        if is(name, "dropConstrainedForeignId") {
             let column = self.migrator.text(argument(list, 0, "column")?)?;
-            table.drop_foreign_on(&column);
             table.drop_column(&column);
             return Some(());
         }
-        if among(name, &["dropForeignIdFor", "dropConstrainedForeignIdFor"]) {
+        if is(name, "dropConstrainedForeignIdFor") {
             let model = self.model(argument(list, 0, "model")?)?;
             let column = match argument(list, 1, "column") {
                 Some(column) => self.migrator.text(column)?,
                 None => foreign_key_of(metadata, &model)?,
             };
-            table.drop_foreign_on(&column);
-            if is(name, "dropConstrainedForeignIdFor") {
-                table.drop_column(&column);
-            }
+            table.drop_column(&column);
             return Some(());
         }
         return None;
-    }
-
-    fn foreign(
-        &self,
-        list: &ArgumentList<'arena>,
-        modifiers: &[(&'arena [u8], &ArgumentList<'arena>)],
-    ) -> Option<Foreign> {
-        let [column] = self
-            .migrator
-            .texts(argument(list, 0, "columns")?)?
-            .try_into()
-            .ok()?;
-        let named = match argument(list, 1, "name") {
-            Some(named) => self.migrator.text(named)?,
-            None => foreign_name(&self.table, &column),
-        };
-        let mut referenced = None;
-        let mut on = None;
-        for (modifier, arguments) in modifiers {
-            if is(modifier, "references") {
-                referenced = Some(self.migrator.texts(argument(arguments, 0, "columns")?)?);
-            } else if is(modifier, "on") {
-                on = Some(self.migrator.text(argument(arguments, 0, "table")?)?);
-            } else if !among(modifier, &NEUTRAL_MODIFIERS) {
-                return None;
-            }
-        }
-        let [referenced] = referenced?.try_into().ok()?;
-        return Some(Foreign {
-            name: named,
-            column,
-            reference: Reference {
-                table: on?,
-                column: referenced,
-            },
-        });
     }
 
     fn model(&self, expression: &Expression<'arena>) -> Option<String> {
@@ -1570,65 +1503,24 @@ impl<'arena> Blueprint<'_, '_, 'arena> {
         return Some(found.original_name.to_string());
     }
 
-    fn modified(
-        &self,
-        column: &str,
-        referenced: Option<&(String, String)>,
+    fn nullable(
         foreign_column: bool,
         modifiers: &[(&'arena [u8], &ArgumentList<'arena>)],
-    ) -> Option<(bool, Option<Foreign>)> {
+    ) -> Option<bool> {
         let mut nullable = false;
-        let mut foreign: Option<Foreign> = None;
-        let mut pending: Option<String> = None;
         for (modifier, arguments) in modifiers {
             if is(modifier, "nullable") {
                 nullable = boolean(argument(arguments, 0, "value"))?;
             } else if is(modifier, "primary") {
                 nullable = false;
-            } else if foreign_column && is(modifier, "constrained") {
-                let key = match argument(arguments, 1, "column") {
-                    Some(key) => self.migrator.text(key)?,
-                    None => referenced.as_ref().map_or_else(
-                        || return DEFAULT_ID.to_owned(),
-                        |(_, key)| return key.clone(),
-                    ),
-                };
-                let on = match argument(arguments, 0, "table") {
-                    Some(table) => self.migrator.text(table)?,
-                    None => match referenced {
-                        Some((table, _)) => table.clone(),
-                        None => plural(&before_last(column, &format!("{ID_SUFFIX}{key}")))?,
-                    },
-                };
-                let index = match argument(arguments, 2, "indexName") {
-                    Some(index) => self.migrator.text(index)?,
-                    None => foreign_name(&self.table, column),
-                };
-                foreign = Some(Foreign {
-                    name: index,
-                    column: column.to_owned(),
-                    reference: Reference {
-                        table: on,
-                        column: key,
-                    },
-                });
-            } else if foreign_column && is(modifier, "references") {
-                pending = Some(self.migrator.text(argument(arguments, 0, "column")?)?);
-            } else if pending.is_some() && is(modifier, "on") {
-                let on = self.migrator.text(argument(arguments, 0, "table")?)?;
-                foreign = Some(Foreign {
-                    name: foreign_name(&self.table, column),
-                    column: column.to_owned(),
-                    reference: Reference {
-                        table: on,
-                        column: pending.take()?,
-                    },
-                });
-            } else if !(is(modifier, "change") || among(modifier, &NEUTRAL_MODIFIERS)) {
+            } else if !(is(modifier, "change")
+                || among(modifier, &NEUTRAL_MODIFIERS)
+                || (foreign_column && among(modifier, &FOREIGN_MODIFIERS)))
+            {
                 return None;
             }
         }
-        return pending.is_none().then_some((nullable, foreign));
+        return Some(nullable);
     }
 
     fn columns(
@@ -1636,14 +1528,14 @@ impl<'arena> Blueprint<'_, '_, 'arena> {
         name: &[u8],
         list: &ArgumentList<'arena>,
         modifiers: &[(&'arena [u8], &ArgumentList<'arena>)],
-    ) -> Option<(Defined, Option<Foreign>)> {
+    ) -> Option<Defined> {
         let metadata = self.migrator.metadata;
         match multiple(self.migrator, name, list) {
             Multiple::Columns(columns) => {
                 return modifiers
                     .iter()
                     .all(|(modifier, _)| return among(modifier, &NEUTRAL_MODIFIERS))
-                    .then_some((columns, None));
+                    .then_some(columns);
             }
             Multiple::Unreadable => return None,
             Multiple::Single => {}
@@ -1658,33 +1550,25 @@ impl<'arena> Blueprint<'_, '_, 'arena> {
                 |expression| return self.migrator.text(expression),
             );
         };
-        let (column, referenced) = if is(name, "foreignIdFor") {
+        let column = if is(name, "foreignIdFor") {
             let model = self.model(argument(list, 0, "model")?)?;
-            let referenced = (table_of(metadata, &model)?, key_of(metadata, &model)?);
-            let column = match argument(list, 1, "column") {
+            match argument(list, 1, "column") {
                 Some(column) => self.migrator.text(column)?,
                 None => foreign_key_of(metadata, &model)?,
-            };
-            (column, Some(referenced))
+            }
         } else if is(name, "id") {
-            (named(Some(DEFAULT_ID))?, None)
+            named(Some(DEFAULT_ID))?
         } else {
-            (named(None)?, None)
+            named(None)?
         };
-        let (nullable, foreign) = self.modified(
-            &column,
-            referenced.as_ref(),
-            among(name, &FOREIGN_COLUMNS),
-            modifiers,
-        )?;
-        let columns = vec![(
+        let nullable = Self::nullable(among(name, &FOREIGN_COLUMNS), modifiers)?;
+        return Some(vec![(
             column,
             Column {
                 nullable: nullable && !among(name, &INCREMENTING),
                 integer,
             },
-        )];
-        return Some((columns, foreign));
+        )]);
     }
 }
 

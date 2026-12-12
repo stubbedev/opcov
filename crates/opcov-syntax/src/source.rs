@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::fmt;
 
 use mago_allocator::prelude::LocalArena;
@@ -21,7 +22,7 @@ mod position;
 
 use construct::find;
 pub use construct::{BranchKind, Construct, ConstructKind, ConstructOutcome, Location, Unmatched};
-pub use marker::{MarkerProblem, StrayMarker};
+pub use marker::{Claim, Directive, Marker, MarkerProblem, StrayMarker};
 pub use matching::{MatchedOutcome, Matching, OutcomeRef, outcome_refs};
 pub use outline::{Divergence, Outline};
 pub use position::{Column, Position, Span};
@@ -29,7 +30,7 @@ pub use position::{Column, Position, Span};
 use collect::{
     Placement, RawClass, RawClosure, RawConstruct, RawDeclaration, RawFunction, RawKey, collect,
 };
-use marker::RawMarker;
+use marker::{RawMarker, Request};
 use matching::Site;
 use outline::{Body, OutlineError, outline};
 use position::{ByteSpan, LineIndex, LineRange, OffsetOutOfRange, next_token};
@@ -135,6 +136,7 @@ pub struct FunctionSource {
     bytes: ByteSpan,
     constructs: Vec<Construct>,
     sites: Vec<Site<Span, LineRange>>,
+    closing_marker: Option<String>,
 }
 
 impl FunctionSource {
@@ -156,6 +158,11 @@ impl FunctionSource {
     #[must_use]
     pub const fn end_offset(&self) -> u32 {
         return self.bytes.end;
+    }
+
+    #[must_use]
+    pub fn closing_marker(&self) -> Option<&str> {
+        return self.closing_marker.as_deref();
     }
 
     #[must_use]
@@ -426,6 +433,7 @@ impl Builder<'_> {
             bytes: keyed.raw.span,
             constructs,
             sites,
+            closing_marker: None,
         });
     }
 
@@ -437,30 +445,12 @@ impl Builder<'_> {
         let mut stray = Vec::new();
         for marker in markers {
             let line = self.line(marker.offset)?;
-            let reason = match marker.parsed {
-                Ok(reason) => reason,
-                Err(problem) => {
-                    stray.push(StrayMarker { line, problem });
-                    continue;
-                }
+            let attached = match marker.parsed {
+                Ok((request, reason)) => attach(functions, line, request, reason),
+                Err(problem) => Err(problem),
             };
-            let mut loops: Vec<&mut Construct> = functions
-                .iter_mut()
-                .flat_map(|function| return function.constructs.iter_mut())
-                .filter(|construct| {
-                    return construct.is_loop() && construct.span().start().line() == line;
-                })
-                .collect();
-            match loops.as_mut_slice() {
-                [only] => only.mark(reason),
-                [] => stray.push(StrayMarker {
-                    line,
-                    problem: MarkerProblem::NoLoop,
-                }),
-                several => stray.push(StrayMarker {
-                    line,
-                    problem: MarkerProblem::SeveralLoops(several.len()),
-                }),
+            if let Err(problem) = attached {
+                stray.push(StrayMarker { line, problem });
             }
         }
         return Ok(stray);
@@ -525,6 +515,73 @@ impl Builder<'_> {
             .map(|function| return self.function(function))
             .collect();
     }
+}
+
+fn starting_on(
+    functions: &mut [FunctionSource],
+    line: Line,
+    fits: impl Fn(&Construct) -> bool,
+) -> Vec<&mut Construct> {
+    return functions
+        .iter_mut()
+        .flat_map(|function| return function.constructs.iter_mut())
+        .filter(|construct| return construct.span().start().line() == line && fits(construct))
+        .collect();
+}
+
+fn mark_one(
+    mut candidates: Vec<&mut Construct>,
+    marker: Marker,
+    none: MarkerProblem,
+    several: impl FnOnce(usize) -> MarkerProblem,
+) -> Result<(), MarkerProblem> {
+    return match candidates.as_mut_slice() {
+        [only] => {
+            only.mark(marker);
+            Ok(())
+        }
+        [] => Err(none),
+        many => Err(several(many.len())),
+    };
+}
+
+fn attach(
+    functions: &mut [FunctionSource],
+    line: Line,
+    request: Request,
+    reason: String,
+) -> Result<(), MarkerProblem> {
+    return match request {
+        Request::NonEmpty => mark_one(
+            starting_on(functions, line, Construct::is_loop),
+            Marker {
+                claim: Claim::NonEmpty,
+                reason,
+            },
+            MarkerProblem::NoLoop,
+            MarkerProblem::SeveralLoops,
+        ),
+        Request::Outcome(kind) => mark_one(
+            starting_on(functions, line, |construct| {
+                return !construct.is_loop() && construct.has_outcome(kind);
+            }),
+            Marker {
+                claim: Claim::Impossible(kind),
+                reason,
+            },
+            MarkerProblem::NoOutcome(kind),
+            |constructs| return MarkerProblem::SeveralOutcomes { kind, constructs },
+        ),
+        Request::ClosingLine => {
+            let closing = functions
+                .iter_mut()
+                .filter(|function| return function.span.end().line() == line)
+                .max_by_key(|function| return (function.span.start(), Reverse(function.span.end())))
+                .ok_or(MarkerProblem::Unnamed)?;
+            closing.closing_marker = Some(reason);
+            Ok(())
+        }
+    };
 }
 
 impl SourceFile {
