@@ -490,7 +490,7 @@ pub(crate) fn apply(
     };
     injection::narrow(metadata, &table, &resolved, &built, sources);
     let fresh = injection::fresh(metadata, &table, &built, objects);
-    let exact = injection::exact(metadata, &table, &built);
+    let exact = injection::exact(metadata, &table, &built, objects);
     let bodies = {
         let registry = container_calls::registry(&table);
         let context = Context {

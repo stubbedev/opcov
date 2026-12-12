@@ -194,11 +194,25 @@ fn disturbed(
     });
 }
 
-fn unwritten(codebase: &CodebaseMetadata, bodies: &Bodies, class: &str, property: &str) -> bool {
-    return lineage(codebase, class).iter().all(|holder| {
-        return bodies
-            .holding(holder)
-            .is_none_or(|holding| return !holding.written.contains(property));
+pub(crate) fn reassigned<'b>(
+    codebase: &CodebaseMetadata,
+    mut bodies: impl Iterator<Item = &'b Bodies> + Clone,
+    class: &str,
+    property: &str,
+) -> bool {
+    if bodies
+        .clone()
+        .any(|bodies| return bodies.rewritten().covers(property))
+    {
+        return true;
+    }
+    let holders = lineage(codebase, class);
+    return bodies.any(|bodies| {
+        return holders.iter().any(|holder| {
+            return bodies.holding(holder).is_some_and(|holding| {
+                return holding.dynamic || holding.written.contains(property);
+            });
+        });
     });
 }
 
@@ -294,7 +308,7 @@ impl Index {
         return bodies
             .assigned()
             .filter(|(class, property, _)| {
-                return unwritten(&self.metadata, bodies, class, property);
+                return !reassigned(&self.metadata, std::iter::once(bodies), class, property);
             })
             .filter_map(|(class, property, position)| {
                 let classes = assigned_from(&self.metadata, class, property, position)?;

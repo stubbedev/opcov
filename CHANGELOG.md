@@ -139,6 +139,13 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- The gate no longer proves a `?->` or `??` on an element of an object a
+  method call stored a lookup in, such as `$c->push($map[$k])` followed by
+  `$c->each(fn ($x) => $x?->value)` or a `foreach` over `$c`. A method call
+  given an argument that may be null now leaves the elements of its receiver
+  possibly null, and for `$this->...()`, `parent::...()`, `self::...()` and
+  `static::...()` the elements of `$this`, unless the method and every
+  override of it are declared `@pure` or `@psalm-mutation-free` (#209).
 - The gate no longer proves a `?->` or `??` on an untyped parameter of a
   closure passed to a method that stores it, such as a setter whose stored
   callback is later called with a lookup that missed. An untyped callback
@@ -150,7 +157,15 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov consumers` no longer lists calls on a readonly promoted property as
   consumers of a subclass override when the property's class is concrete and
   unbound and only the container builds its owner: the container injects that
-  class itself, never a subclass (#172).
+  class itself, never a subclass (#172). This holds only while nothing can
+  write the property again: not when it is `public(set)`, when a `__clone()`
+  in its class's hierarchy reinitialises it (PHP 8.3), also through an alias
+  of `$this` or a dynamic name, or when a `clone()` with properties (PHP 8.5)
+  names it or builds its properties at run time (#210).
+- `opcov consumers` no longer keeps a property's constructor-given class or
+  strategy when a method of its class's hierarchy writes it through an object
+  other than `$this` or through a dynamic name, or when a `clone()` with
+  properties may set it (#210).
 - `opcov convert` counts only tests as tests. lcov, Clover and Cobertura
   counted every bucket (bootstrap, data providers, class setup) as one more
   test on each line, branch and function it ran; they now leave buckets out.

@@ -192,6 +192,14 @@ query builder's chunk methods, as long as no subclass overrides the method.
 Any other callee may store the closure and call it later with a value that may
 be null, so such a parameter proves nothing.
 
+A method may store what it is given in its receiver, so a call given a value
+that may be null leaves the receiver's elements possibly null:
+`$types->push($map[$key])` makes the elements `each()` or a `foreach` hands
+out prove nothing, as `$types[] = $map[$key]` does. A call on `$this` or
+through `parent::`, `self::` or `static::` does the same to `$this`. Only a
+method that it and every override of it declare `@pure` or
+`@psalm-mutation-free` keeps its arguments out of its receiver.
+
 PHP checks a by-reference parameter's type only when the call starts, so a
 variable passed to one holds whatever the callee wrote. A project function, or
 a private or final method or one of a final class, declared in the same file is

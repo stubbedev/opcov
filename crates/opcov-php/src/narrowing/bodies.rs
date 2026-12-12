@@ -5,16 +5,19 @@ use mago_span::HasSpan;
 use mago_syntax::cst::{
     Access, AnonymousClass, Argument, ArrayElement, ArrowFunction, Assignment, Class,
     ClassLikeMember, ClassLikeMemberSelector, Closure, Enum, Expression, Foreach, ForeachTarget,
-    Method, MethodBody, MethodCall, NullSafeMethodCall, NullSafePropertyAccess, Program,
-    PropertyAccess, Return, Statement, StaticMethodCall, Trait, UnaryPostfix, UnaryPrefix,
-    UnaryPrefixOperator, Unset, Variable,
+    FunctionCall, Identifier, Literal, LiteralString, Method, MethodBody, MethodCall,
+    NullSafeMethodCall, NullSafePropertyAccess, PartialApplication, Program, PropertyAccess,
+    Return, Statement, StaticMethodCall, Trait, UnaryPostfix, UnaryPrefix, UnaryPrefixOperator,
+    Unset, Variable,
 };
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
-use crate::syntax::{THIS, argument_value, is_this};
+use crate::syntax::{Slot, THIS, argument_value, is_this};
 
 pub(super) const CONSTRUCTOR: &str = "__construct";
+const CLONE: &[u8] = b"clone";
+const CLONED_OBJECT: &str = "object";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Own {
@@ -65,17 +68,66 @@ impl Holding {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Rewritten {
+    Named(BTreeSet<String>),
+    Any,
+}
+
+impl Default for Rewritten {
+    fn default() -> Self {
+        return Self::Named(BTreeSet::new());
+    }
+}
+
+impl Rewritten {
+    fn name(&mut self, property: String) {
+        if let Self::Named(names) = self {
+            names.insert(property);
+        }
+    }
+
+    fn extend(&mut self, other: Self) {
+        match other {
+            Self::Any => *self = Self::Any,
+            Self::Named(names) => {
+                for name in names {
+                    self.name(name);
+                }
+            }
+        }
+    }
+
+    fn holding(&mut self, holding: Holding) {
+        if holding.dynamic {
+            *self = Self::Any;
+            return;
+        }
+        self.extend(Self::Named(holding.written));
+    }
+
+    pub(crate) fn covers(&self, property: &str) -> bool {
+        return match self {
+            Self::Named(names) => names.contains(property),
+            Self::Any => true,
+        };
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Bodies {
     methods: BTreeMap<(String, String), Body>,
     holdings: BTreeMap<String, Holding>,
+    rewritten: Rewritten,
     #[serde(skip)]
     setters: BTreeSet<String>,
 }
 
 impl PartialEq for Bodies {
     fn eq(&self, other: &Self) -> bool {
-        return self.methods == other.methods && self.holdings == other.holdings;
+        return self.methods == other.methods
+            && self.holdings == other.holdings
+            && self.rewritten == other.rewritten;
     }
 }
 
@@ -96,10 +148,15 @@ impl Bodies {
         for (class, holding) in other.holdings {
             self.holdings.entry(class).or_default().extend(holding);
         }
+        self.rewritten.extend(other.rewritten);
     }
 
     pub(crate) fn holding(&self, class: &str) -> Option<&Holding> {
         return self.holdings.get(&class.to_ascii_lowercase());
+    }
+
+    pub(crate) const fn rewritten(&self) -> &Rewritten {
+        return &self.rewritten;
     }
 
     pub(crate) fn configured(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -470,33 +527,61 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Effects> for EffectWalker {
     }
 }
 
-fn written_into(expression: &Expression<'_>, written: &mut BTreeSet<String>) {
+fn written_targets<'arena>(
+    expression: &Expression<'arena>,
+    target: &mut impl FnMut(&Expression<'arena>),
+) {
     match expression.unparenthesized() {
-        Expression::ArrayAccess(access) => written_into(access.array, written),
-        Expression::ArrayAppend(append) => written_into(append.array, written),
-        Expression::Array(array) => written_elements(array.elements.iter(), written),
-        Expression::LegacyArray(array) => written_elements(array.elements.iter(), written),
-        Expression::List(list) => written_elements(list.elements.iter(), written),
-        other => {
-            if let Some(property) = this_property(other) {
-                written.insert(property);
-            }
-        }
+        Expression::ArrayAccess(access) => written_targets(access.array, target),
+        Expression::ArrayAppend(append) => written_targets(append.array, target),
+        Expression::Array(array) => written_elements(array.elements.iter(), target),
+        Expression::LegacyArray(array) => written_elements(array.elements.iter(), target),
+        Expression::List(list) => written_elements(list.elements.iter(), target),
+        other => target(other),
     }
 }
 
 fn written_elements<'a, 'arena: 'a>(
     elements: impl Iterator<Item = &'a ArrayElement<'arena>>,
-    written: &mut BTreeSet<String>,
+    target: &mut impl FnMut(&Expression<'arena>),
 ) {
     for element in elements {
         match element {
-            ArrayElement::KeyValue(pair) => written_into(pair.value, written),
-            ArrayElement::Value(value) => written_into(value.value, written),
-            ArrayElement::Variadic(variadic) => written_into(variadic.value, written),
+            ArrayElement::KeyValue(pair) => written_targets(pair.value, target),
+            ArrayElement::Value(value) => written_targets(value.value, target),
+            ArrayElement::Variadic(variadic) => written_targets(variadic.value, target),
             ArrayElement::Missing(_) => {}
         }
     }
+}
+
+fn written_into(expression: &Expression<'_>, written: &mut BTreeSet<String>) {
+    written_targets(expression, &mut |target| {
+        if let Some(property) = this_property(target) {
+            written.insert(property);
+        }
+    });
+}
+
+fn written_through(expression: &Expression<'_>, constructor: bool, holding: &mut Holding) {
+    written_targets(expression, &mut |target| {
+        let (object, selector) = match target {
+            Expression::Access(Access::Property(access)) => (access.object, &access.property),
+            Expression::Access(Access::NullSafeProperty(access)) => {
+                (access.object, &access.property)
+            }
+            _ => return,
+        };
+        if constructor && is_this(object.unparenthesized()) {
+            return;
+        }
+        match literal_member_text(selector) {
+            Some(property) => {
+                holding.written.insert(property);
+            }
+            None => holding.dynamic = true,
+        }
+    });
 }
 
 fn effects(body: &mago_syntax::cst::Block<'_>) -> Body {
@@ -596,52 +681,145 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_method(&self, method: &'ast Method<'arena>, collecting: &mut Collecting) {
-        let Some(Some(class)) = collecting.classes.last() else {
+        let Some(scope) = collecting.classes.last() else {
             return;
         };
-        let Some(body) = summarize(method) else {
+        let MethodBody::Concrete(block) = &method.body else {
             return;
         };
-        let class = class.clone();
-        let key = (class.clone(), text(method.name.value).to_ascii_lowercase());
-        collecting.bodies.insert(key, body);
-        if let MethodBody::Concrete(block) = &method.body {
-            let constructor = method
-                .name
-                .value
-                .eq_ignore_ascii_case(CONSTRUCTOR.as_bytes());
-            let delegates = constructor
-                && block.statements.iter().any(|statement| {
-                    let Statement::Expression(statement) = statement else {
-                        return false;
-                    };
-                    let Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) =
-                        statement.expression.unparenthesized()
-                    else {
-                        return false;
-                    };
-                    return matches!(call.class, Expression::Parent(_))
-                        && literal_member(&call.method).as_deref() == Some("__construct");
-                });
-            let mut held = Held {
-                constructor,
-                holding: Holding {
-                    delegates,
-                    ..Holding::default()
-                },
-                receivers: BTreeSet::new(),
-            };
-            for statement in &block.statements {
-                HeldWalker.walk_statement(statement, &mut held);
-            }
+        let Some(class) = scope.clone() else {
             collecting
                 .bodies
-                .holdings
-                .entry(class)
-                .or_default()
-                .extend(held.holding);
+                .rewritten
+                .holding(held(block, false, false));
+            return;
+        };
+        if let Some(body) = summarize(method) {
+            let key = (class.clone(), text(method.name.value).to_ascii_lowercase());
+            collecting.bodies.insert(key, body);
+        }
+        let constructor = method
+            .name
+            .value
+            .eq_ignore_ascii_case(CONSTRUCTOR.as_bytes());
+        let delegates = constructor
+            && block.statements.iter().any(|statement| {
+                let Statement::Expression(statement) = statement else {
+                    return false;
+                };
+                let Expression::Call(mago_syntax::cst::Call::StaticMethod(call)) =
+                    statement.expression.unparenthesized()
+                else {
+                    return false;
+                };
+                return matches!(call.class, Expression::Parent(_))
+                    && literal_member(&call.method).as_deref() == Some("__construct");
+            });
+        collecting
+            .bodies
+            .holdings
+            .entry(class)
+            .or_default()
+            .extend(held(block, constructor, delegates));
+    }
+
+    fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, collecting: &mut Collecting) {
+        if !names_clone(call.function) {
+            return;
+        }
+        for (position, argument) in call.argument_list.arguments.iter().enumerate() {
+            if let Argument::Positional(positional) = argument
+                && positional.ellipsis.is_some()
+            {
+                collecting.bodies.rewritten = Rewritten::Any;
+                return;
+            }
+            if !Slot::of(position, argument).binds(0, CLONED_OBJECT, false) {
+                cloned_with(argument_value(argument), &mut collecting.bodies.rewritten);
+            }
         }
     }
+
+    fn walk_in_partial_application(
+        &self,
+        partial: &'ast PartialApplication<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        if let PartialApplication::Function(partial) = partial
+            && names_clone(partial.function)
+        {
+            collecting.bodies.rewritten = Rewritten::Any;
+        }
+    }
+
+    fn walk_in_literal_string(
+        &self,
+        string: &'ast LiteralString<'arena>,
+        collecting: &mut Collecting,
+    ) {
+        if string.value.is_some_and(|value| {
+            return value
+                .strip_prefix(b"\\")
+                .unwrap_or(value)
+                .eq_ignore_ascii_case(CLONE);
+        }) {
+            collecting.bodies.rewritten = Rewritten::Any;
+        }
+    }
+}
+
+fn names_clone(function: &Expression<'_>) -> bool {
+    let Expression::Identifier(identifier) = function else {
+        return false;
+    };
+    let name: &[u8] = match identifier {
+        Identifier::Local(local) => local.value,
+        Identifier::Qualified(qualified) => qualified.value,
+        Identifier::FullyQualified(qualified) => qualified.value,
+    };
+    return name
+        .rsplit(|byte| return *byte == b'\\')
+        .next()
+        .is_some_and(|last| return last.eq_ignore_ascii_case(CLONE));
+}
+
+fn cloned_with(properties: &Expression<'_>, rewritten: &mut Rewritten) {
+    let elements = match properties.unparenthesized() {
+        Expression::Array(array) => &array.elements,
+        Expression::LegacyArray(array) => &array.elements,
+        _ => {
+            *rewritten = Rewritten::Any;
+            return;
+        }
+    };
+    for element in elements {
+        match element {
+            ArrayElement::KeyValue(pair) => match pair.key.unparenthesized() {
+                Expression::Literal(Literal::String(LiteralString {
+                    value: Some(name), ..
+                })) => rewritten.name(text(name)),
+                Expression::Literal(Literal::Integer(_)) => {}
+                _ => *rewritten = Rewritten::Any,
+            },
+            ArrayElement::Variadic(_) => *rewritten = Rewritten::Any,
+            ArrayElement::Value(_) | ArrayElement::Missing(_) => {}
+        }
+    }
+}
+
+fn held(block: &mago_syntax::cst::Block<'_>, constructor: bool, delegates: bool) -> Holding {
+    let mut held = Held {
+        constructor,
+        holding: Holding {
+            delegates,
+            ..Holding::default()
+        },
+        receivers: BTreeSet::new(),
+    };
+    for statement in &block.statements {
+        HeldWalker.walk_statement(statement, &mut held);
+    }
+    return held.holding;
 }
 
 struct Held {
@@ -654,9 +832,7 @@ struct HeldWalker;
 
 impl HeldWalker {
     fn written(expression: &Expression<'_>, held: &mut Held) {
-        if !held.constructor {
-            written_into(expression, &mut held.holding.written);
-        }
+        written_through(expression, held.constructor, &mut held.holding);
     }
 
     fn receiver(object: &Expression<'_>, selector: &ClassLikeMemberSelector<'_>, held: &mut Held) {

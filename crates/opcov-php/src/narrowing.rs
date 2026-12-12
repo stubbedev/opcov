@@ -19,6 +19,7 @@ pub(crate) use built::{
     Built, Filled, Forwarded, Injected, Typing, arity, constructs, required_parameters,
 };
 pub(crate) use flow::{keeps, narrow};
+pub(crate) use held::reassigned;
 pub(crate) use reads::{Holder, Read, reads};
 pub(crate) use supplied::{Spans, Supplied, within};
 

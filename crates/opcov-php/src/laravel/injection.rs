@@ -23,7 +23,8 @@ use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::fed_by_constructor;
 use crate::narrowing::{
-    Built, Exact, Filled, Forwarded, Injected, Objects, Typing, Unshared, required_parameters, slot,
+    Built, Exact, Filled, Forwarded, Injected, Objects, Typing, Unshared, reassigned,
+    required_parameters, slot,
 };
 use crate::project::Project;
 use crate::types::{Classes, Reading, classes_of};
@@ -635,6 +636,7 @@ fn exact_class(
     codebase: &CodebaseMetadata,
     table: &Table,
     built: &Built,
+    objects: &[(&File, &Objects)],
     class: &str,
     property: &str,
 ) -> Option<String> {
@@ -646,7 +648,7 @@ fn exact_class(
         && !codebase.get_all_descendants(needs.as_bytes()).is_empty();
     if !overridable
         || table.extends(&needs)
-        || !fresh_property(codebase, table, built, class, property)
+        || !fresh_property(codebase, table, built, objects, class, property)
     {
         return None;
     }
@@ -668,7 +670,12 @@ fn exact_class(
     return constructed_through_feeding.then(|| return made.original_name.to_string());
 }
 
-pub(super) fn exact(codebase: &CodebaseMetadata, table: &Table, built: &Built) -> Exact {
+pub(super) fn exact(
+    codebase: &CodebaseMetadata,
+    table: &Table,
+    built: &Built,
+    objects: &[(&File, &Objects)],
+) -> Exact {
     return codebase
         .class_likes
         .values()
@@ -687,7 +694,7 @@ pub(super) fn exact(codebase: &CodebaseMetadata, table: &Table, built: &Built) -
                 .filter_map(move |parameter| {
                     let consumer = class.original_name.to_string();
                     let property = parameter_named(parameter);
-                    let made = exact_class(codebase, table, built, &consumer, &property)?;
+                    let made = exact_class(codebase, table, built, objects, &consumer, &property)?;
                     return Some((slot(codebase, &consumer, &property)?, made));
                 });
         })
@@ -698,6 +705,7 @@ fn fresh_property(
     codebase: &CodebaseMetadata,
     table: &Table,
     built: &Built,
+    objects: &[(&File, &Objects)],
     class: &str,
     property: &str,
 ) -> bool {
@@ -709,7 +717,9 @@ fn fresh_property(
         });
     let readonly = codebase
         .get_property(class.as_bytes(), named.as_bytes())
-        .is_some_and(|declared| return declared.flags.is_readonly());
+        .is_some_and(|declared| {
+            return declared.flags.is_readonly() && !declared.write_visibility.is_public();
+        });
     let promoted = codebase
         .get_method(class.as_bytes(), CONSTRUCTOR)
         .is_some_and(|constructor| {
@@ -721,7 +731,13 @@ fn fresh_property(
     return declared_here
         && readonly
         && promoted
-        && fresh_parameter(codebase, table, built, class, property);
+        && fresh_parameter(codebase, table, built, class, property)
+        && !reassigned(
+            codebase,
+            objects.iter().map(|(_, objects)| return objects.bodies()),
+            class,
+            property,
+        );
 }
 
 pub(super) fn fresh(
@@ -734,7 +750,7 @@ pub(super) fn fresh(
         .iter()
         .flat_map(|(_, objects)| return objects.bodies().configured())
         .filter(|(class, property)| {
-            return fresh_property(codebase, table, built, class, property);
+            return fresh_property(codebase, table, built, objects, class, property);
         })
         .map(|(class, property)| return (class.to_owned(), property.to_owned()))
         .collect();

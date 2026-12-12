@@ -141,6 +141,35 @@ mod interface_dispatch {
     }
 
     #[test]
+    fn a_readonly_property_a_clone_may_reinitialise_may_hold_a_subclass() {
+        assert_eq!(
+            consumers("App\\Clones\\RemoteDisk::write"),
+            [
+                consumer("Clones\\AliasedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\ClonedWithWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\DeepCopiedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\PublicSetWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\ReinitialisedWrite::handle", 1, Resolution::Typed),
+            ],
+            "since PHP 8.3 __clone() may reinitialise a readonly property, also through an alias of $this or a dynamic name, and since \
+             PHP 8.5 clone() with properties may set it, from anywhere when it is public(set), so the clone's property may \
+             hold the subclass; a clone that writes only another property leaves RelabelledWrite's disk exactly a Disk"
+        );
+        assert_eq!(
+            consumers("App\\Clones\\Disk::write"),
+            [
+                consumer("Clones\\AliasedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\ClonedWithWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\DeepCopiedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\PublicSetWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\ReinitialisedWrite::handle", 1, Resolution::Typed),
+                consumer("Clones\\RelabelledWrite::handle", 1, Resolution::Typed),
+            ],
+            "the declared class's own method stays a call target of every holder"
+        );
+    }
+
+    #[test]
     fn an_unbound_class_the_container_injects_is_not_one_of_its_subclasses() {
         assert_eq!(
             consumers("App\\Files\\WebDavFilesystemService::createFile"),
