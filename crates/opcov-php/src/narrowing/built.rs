@@ -14,7 +14,7 @@ use mago_syntax::cst::{
 use mago_syntax::walker::Walker;
 use serde::{Deserialize, Serialize};
 
-use crate::syntax::{argument_value, class_constant, string_literal};
+use crate::syntax::{argument_value, class_constant, function_name, string_literal};
 
 const CONSTRUCTOR: &[u8] = b"__construct";
 const TO_STRING: &[u8] = b"__tostring";
@@ -585,13 +585,6 @@ fn makes(selector: &ClassLikeMemberSelector<'_>) -> bool {
     });
 }
 
-fn short_name(name: &[u8]) -> &[u8] {
-    return name
-        .rsplit(|byte| return *byte == b'\\')
-        .next()
-        .unwrap_or(name);
-}
-
 impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     fn walk_in_method(&self, method: &'ast Method<'arena>, collecting: &mut Collecting) {
         let constructor = method.name.value.eq_ignore_ascii_case(CONSTRUCTOR);
@@ -754,10 +747,9 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
     }
 
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, collecting: &mut Collecting) {
-        let Expression::Identifier(identifier) = call.function else {
+        let Some(name) = function_name(call.function) else {
             return;
         };
-        let name = short_name(identifier.value());
         if RESOLVERS
             .iter()
             .any(|resolver| return name.eq_ignore_ascii_case(resolver))

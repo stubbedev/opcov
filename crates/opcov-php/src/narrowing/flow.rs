@@ -21,7 +21,7 @@ use mago_syntax::walker::Walker;
 
 use super::bodies::{Bodies, Body, Own};
 use super::{Constructed, Held, Narrowed, Narrowing, Slot, slot};
-use crate::syntax::{THIS, is_this};
+use crate::syntax::{THIS, function_name, is_this};
 use crate::types::{Classes, Reading, classes_of};
 
 const BUDGET: usize = 16;
@@ -1523,14 +1523,9 @@ impl<'ast, 'arena, 'f> Walker<'ast, 'arena, Flow<'f>> for Narrower<'_, 'arena> {
     }
 
     fn walk_in_function_call(&self, call: &'ast FunctionCall<'arena>, flow: &mut Flow<'f>) {
-        let Expression::Identifier(identifier) = call.function else {
+        let Some(short) = function_name(call.function) else {
             return;
         };
-        let name = identifier.value();
-        let short = name
-            .rsplit(|byte| return *byte == b'\\')
-            .next()
-            .unwrap_or(name);
         if DYNAMIC_SCOPE
             .iter()
             .any(|dynamic| return short.eq_ignore_ascii_case(dynamic))

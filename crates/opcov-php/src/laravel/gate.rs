@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::facts::{case_value, real_method};
 use crate::hierarchy::Hierarchy;
-use crate::syntax::{argument_value, class_constant, is_this, string_literal};
+use crate::syntax::{argument_value, class_constant, function_name, is_this, string_literal};
 use crate::target::Resolution;
 
 const FACADE: &str = "Illuminate\\Support\\Facades\\Gate";
@@ -847,15 +847,8 @@ impl Collector<'_, '_> {
                 .last()
                 .is_some_and(|gates| return gates.iter().any(|gate| return gate == variable.name)),
             Expression::Call(Call::Function(call)) => {
-                let Expression::Identifier(function) = call.function else {
-                    return false;
-                };
-                let local = function.value();
-                let named = local
-                    .rsplit(|byte| return *byte == b'\\')
-                    .next()
-                    .unwrap_or(local);
-                named.eq_ignore_ascii_case(APP)
+                function_name(call.function)
+                    .is_some_and(|named| return named.eq_ignore_ascii_case(APP))
                     && self.resolves_gate(&call.argument_list, collecting)
             }
             Expression::Call(Call::Method(call)) => {

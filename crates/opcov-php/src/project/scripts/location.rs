@@ -10,7 +10,7 @@ use mago_syntax::cst::{
 use serde::{Deserialize, Serialize};
 
 use crate::laravel::APP_FACADE;
-use crate::syntax::{argument_value, class_or_string, string_literal};
+use crate::syntax::{argument_value, class_or_string, function_name, string_literal};
 
 pub(super) const SEPARATOR: char = '/';
 pub(super) const BOOTSTRAP_DIRECTORY: &str = "bootstrap";
@@ -185,14 +185,6 @@ pub(super) fn text(bytes: &[u8]) -> String {
 
 pub(super) fn lower(bytes: &[u8]) -> String {
     return String::from_utf8_lossy(bytes).to_ascii_lowercase();
-}
-
-fn local_name(written: &[u8]) -> String {
-    let name = written
-        .rsplit(|byte| return *byte == b'\\')
-        .next()
-        .unwrap_or(written);
-    return lower(name);
 }
 
 pub(super) fn argument<'a, 'arena>(
@@ -420,10 +412,9 @@ impl Reader<'_, '_> {
     }
 
     fn function(&self, call: &FunctionCall<'_>) -> Location {
-        let Expression::Identifier(identifier) = call.function else {
+        let Some(name) = function_name(call.function).map(lower) else {
             return Location::Unknown;
         };
-        let name = local_name(identifier.value());
         let list = &call.argument_list;
         if let Some(root) = Root::of_helper(&name) {
             return self.under(root, argument(list, 0, "path"));

@@ -37,7 +37,7 @@ pub(crate) fn function_name<'arena>(function: &Expression<'arena>) -> Option<&'a
     };
     return identifier
         .value()
-        .rsplit(|byte| return *byte == b'\\')
+        .rsplit(|byte| return char::from(*byte) == NAMESPACE_SEPARATOR)
         .next();
 }
 
