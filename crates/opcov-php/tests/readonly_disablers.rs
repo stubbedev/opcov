@@ -5,26 +5,49 @@ mod fixture;
 #[cfg(test)]
 mod readonly_disablers {
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use opcov_php::{Index, Project, Query, Request};
 
-    use crate::fixture::fixture_copy;
+    use crate::fixture::{copy, fixture_copy};
 
     const RELABELLED: &str = "method App\\Clones\\RelabelledWrite::handle";
+
+    fn disablers() -> PathBuf {
+        return Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/readonly_disablers");
+    }
+
+    fn install(root: &Path, disabler: &str) {
+        let target = root.join("app/Disablers");
+        fs::create_dir_all(&target).unwrap();
+        fs::copy(
+            disablers().join(format!("{disabler}.php")),
+            target.join(format!("{disabler}.php")),
+        )
+        .unwrap();
+    }
 
     fn reaches_relabelled(disabler: Option<&str>) -> bool {
         let name = format!("readonly-disablers-{}", disabler.unwrap_or("none"));
         let root = fixture_copy("interface_dispatch", &name);
         if let Some(disabler) = disabler {
-            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/readonly_disablers")
-                .join(format!("{disabler}.php"));
-            let target = root.join("app/Disablers");
-            fs::create_dir_all(&target).unwrap();
-            fs::copy(source, target.join(format!("{disabler}.php"))).unwrap();
+            install(&root, disabler);
         }
-        let index = Index::build(&Project::open(&root).unwrap()).unwrap();
+        return relabelled_reached(&root);
+    }
+
+    fn reaches_relabelled_over_vendor(disabler: &str) -> bool {
+        let root = fixture_copy(
+            "interface_dispatch",
+            &format!("readonly-disablers-vendor-{disabler}"),
+        );
+        copy(&disablers().join("vendor"), &root.join("vendor"));
+        install(&root, disabler);
+        return relabelled_reached(&root);
+    }
+
+    fn relabelled_reached(root: &Path) -> bool {
+        let index = Index::build(&Project::open(root).unwrap()).unwrap();
         let query = Query {
             changes: Vec::new(),
             request: Request {
@@ -41,7 +64,7 @@ mod readonly_disablers {
             .any(|consumer| {
                 return consumer.member.as_deref() == Some(RELABELLED);
             });
-        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(root).unwrap();
         return reached;
     }
 
@@ -130,6 +153,50 @@ mod readonly_disablers {
         assert!(
             reaches_relabelled(Some("Hydrated")),
             "a deserializer builds whatever its type and the types of its properties name, beyond what opcov can read"
+        );
+    }
+
+    #[test]
+    fn eloquent_hydrate_runs_the_model_constructor() {
+        assert!(
+            !reaches_relabelled_over_vendor("HydratedModel"),
+            "Model::hydrate() and Builder::hydrate() build each model through newFromBuilder() and \
+             newInstance(), which run the constructor"
+        );
+    }
+
+    #[test]
+    fn eloquent_hydrate_through_a_vendor_override_may_skip_the_constructor() {
+        assert!(
+            reaches_relabelled_over_vendor("HydratedRawModel"),
+            "a vendor trait replaces newFromBuilder(), so hydrate() may build the model without its constructor"
+        );
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_handed_to_a_vendor_callable_parameter_may_be_clone() {
+        assert!(
+            reaches_relabelled_over_vendor("RuntimeEach"),
+            "Collection::each() calls its callable, which 'clo' . $suffix may name as clone()"
+        );
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_handed_to_an_unknown_receiver_may_reach_a_vendor_callable_parameter()
+     {
+        assert!(
+            reaches_relabelled_over_vendor("RuntimeEachUnknown"),
+            "the receiver is unknown, and Collection::each(), loaded through the return type, is a vendor method of \
+             that name taking a callable"
+        );
+    }
+
+    #[test]
+    fn spelled_callables_and_mixed_vendor_parameters_leave_the_property_exact() {
+        assert!(
+            !reaches_relabelled_over_vendor("SpelledEach"),
+            "a closure, a first-class callable and a literal name call nothing that may write the disk, and \
+             Collection::where() takes a string as a key, not as a callable"
         );
     }
 

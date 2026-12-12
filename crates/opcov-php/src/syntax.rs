@@ -2,6 +2,7 @@ use mago_names::ResolvedNames;
 use mago_syntax::cst::{
     Access, Argument, ArrayElement, ClassLikeConstantSelector, Expression, Hint, Literal, Variable,
 };
+use serde::{Deserialize, Serialize};
 
 pub(crate) const CLASS_CONSTANT: &[u8] = b"class";
 pub(crate) const THIS: &[u8] = b"$this";
@@ -88,7 +89,7 @@ pub(crate) const fn argument_value<'a, 'arena>(
     };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Slot {
     Position(usize),
     Named(String),

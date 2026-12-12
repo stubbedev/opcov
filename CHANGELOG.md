@@ -215,6 +215,14 @@ as the release notes, and refuses to release a version that has no section here.
   receiver whose whole hierarchy is project code (`$this`, `new Foo`, `Foo::`
   or a parameter natively typed `Foo` used only as a receiver) reaches only
   code opcov reads, so its name, written out or not, changes nothing (#216).
+  Eloquent's `Model::hydrate()` and `Builder::hydrate()` keep exactness, since
+  they build each model through `newFromBuilder()` and `newInstance()`, which
+  run the constructor, as long as no vendor class or trait replaces a step of
+  that path (#219). Such a callable handed to a vendor method parameter typed
+  `callable` (natively, or by a docblock naming only callables and closures),
+  such as `Collection::each($name)`, ends exactness too; a receiver opcov
+  cannot type is matched against every loaded vendor method of that name
+  (#218).
 - `opcov consumers` no longer keeps a property's constructor-given class or
   strategy when a method of its class's hierarchy writes it through an object
   other than `$this` or through a dynamic name, or when a `clone()` with

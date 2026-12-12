@@ -3,13 +3,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use mago_codex::metadata::CodebaseMetadata;
 use mago_database::file::{FileId, HasFileId};
 
-use super::bodies::CONSTRUCTOR;
+use super::bodies::{CONSTRUCTOR, Handed, Reached};
+use super::takers::Takers;
 use super::{Bodies, Constructed, Held, Holder, Read, Slot, keeps, narrow, reads, slot};
 use crate::analysis::with_analysis;
+use crate::eloquent::{BUILDER, MODEL};
 use crate::index::{Index, Source};
 use crate::types::{Reading, classes_of};
 
 const TRAVERSABLE: &str = "Traversable";
+const ELOQUENT_HYDRATE: &str = "hydrate";
+const MODEL_HYDRATION: [&str; 8] = [
+    "__call",
+    "__callstatic",
+    "newquery",
+    "newquerywithoutscopes",
+    "newmodelquery",
+    "neweloquentbuilder",
+    "newinstance",
+    "newfrombuilder",
+];
+const BUILDER_HYDRATION: [&str; 2] = ["hydrate", "newmodelinstance"];
 
 fn is(codebase: &CodebaseMetadata, child: &str, parent: &str) -> bool {
     return child.eq_ignore_ascii_case(parent)
@@ -196,6 +210,7 @@ fn disturbed(
 
 pub(crate) fn reassigned<'b>(
     codebase: &CodebaseMetadata,
+    takers: &Takers,
     mut bodies: impl Iterator<Item = &'b Bodies> + Clone,
     class: &str,
     property: &str,
@@ -206,19 +221,25 @@ pub(crate) fn reassigned<'b>(
     {
         return true;
     }
-    let opened = bodies.clone().flat_map(Bodies::reached).any(|receiver| {
-        return lineage(codebase, receiver)
-            .iter()
-            .any(|reached| return !bodies.clone().any(|bodies| return bodies.declares(reached)));
+    let declared = |class: &str| return bodies.clone().any(|bodies| return bodies.declares(class));
+    let opened = bodies.clone().flat_map(Bodies::reached).any(|reached| {
+        return !hydrates_through_constructor(codebase, &declared, reached)
+            && lineage(codebase, &reached.class)
+                .iter()
+                .any(|class| return !declared(class));
     });
-    if opened {
+    if opened
+        || bodies
+            .clone()
+            .flat_map(Bodies::handed)
+            .any(|handed| return handed_to_vendor(codebase, takers, &declared, handed))
+    {
         return true;
     }
     let holders = lineage(codebase, class);
     if holders.iter().any(|holder| {
         return bodies.clone().any(|bodies| return bodies.hydrates(holder))
-            || (!bodies.clone().any(|bodies| return bodies.declares(holder))
-                && !outside_private_reach(codebase, holder, class, property));
+            || (!declared(holder) && !outside_private_reach(codebase, holder, class, property));
     }) {
         return true;
     }
@@ -229,6 +250,78 @@ pub(crate) fn reassigned<'b>(
             });
         });
     });
+}
+
+fn hydrates_through_constructor(
+    codebase: &CodebaseMetadata,
+    declared: &impl Fn(&str) -> bool,
+    reached: &Reached,
+) -> bool {
+    if reached.method.as_deref() != Some(ELOQUENT_HYDRATE) {
+        return false;
+    }
+    let (models, builders) = if is(codebase, &reached.class, MODEL) {
+        (&*reached.class, BUILDER)
+    } else if is(codebase, &reached.class, BUILDER) {
+        (MODEL, &*reached.class)
+    } else {
+        return false;
+    };
+    let runs = |class: &str, steps: &[&str], base: &str| {
+        return steps.iter().all(|step| {
+            return codebase
+                .get_declaring_method_class(class.as_bytes(), step.as_bytes())
+                .is_some_and(|declaring| {
+                    let declaring = declaring.to_string();
+                    return declaring.eq_ignore_ascii_case(base) || declared(&declaring);
+                });
+        });
+    };
+    let model_classes = family(codebase, models);
+    return model_classes.iter().all(|model| {
+        return runs(model, &MODEL_HYDRATION, MODEL)
+            && codebase
+                .get_declaring_method_class(model.as_bytes(), ELOQUENT_HYDRATE.as_bytes())
+                .is_none_or(|declaring| return declared(&declaring.to_string()));
+    }) && family(codebase, builders)
+        .iter()
+        .all(|builder| return runs(builder, &BUILDER_HYDRATION, BUILDER));
+}
+
+fn handed_to_vendor(
+    codebase: &CodebaseMetadata,
+    takers: &Takers,
+    declared: &impl Fn(&str) -> bool,
+    handed: &Handed,
+) -> bool {
+    let dispatched = handed
+        .class
+        .as_deref()
+        .filter(|class| {
+            return codebase
+                .get_declaring_method_class(class.as_bytes(), handed.method.as_bytes())
+                .is_some();
+        })
+        .map(|class| return lineage(codebase, class));
+    return takers.taking(handed).any(|taker| {
+        return !declared(taker)
+            && dispatched.as_ref().is_none_or(|classes| {
+                return classes
+                    .iter()
+                    .any(|class| return class.eq_ignore_ascii_case(taker));
+            });
+    });
+}
+
+fn family(codebase: &CodebaseMetadata, class: &str) -> Vec<String> {
+    return std::iter::once(class.to_owned())
+        .chain(
+            codebase
+                .get_all_descendants(class.as_bytes())
+                .iter()
+                .map(ToString::to_string),
+        )
+        .collect();
 }
 
 fn outside_private_reach(
@@ -336,11 +429,17 @@ impl Index {
         return found;
     }
 
-    fn anchored(&self, bodies: &Bodies) -> Vec<Constructed> {
+    fn anchored(&self, takers: &Takers, bodies: &Bodies) -> Vec<Constructed> {
         return bodies
             .assigned()
             .filter(|(class, property, _)| {
-                return !reassigned(&self.metadata, std::iter::once(bodies), class, property);
+                return !reassigned(
+                    &self.metadata,
+                    takers,
+                    std::iter::once(bodies),
+                    class,
+                    property,
+                );
             })
             .filter_map(|(class, property, position)| {
                 let classes = assigned_from(&self.metadata, class, property, position)?;
@@ -403,8 +502,9 @@ impl Index {
         let bodies = self.hooks.objects().bodies();
         let mut held = Held::default();
         let mut kept: Vec<(Constructed, Holders)> = Vec::new();
+        let takers = Takers::of(&self.metadata);
         for constructed in self
-            .anchored(bodies)
+            .anchored(&takers, bodies)
             .into_iter()
             .chain(self.constructed(bodies))
         {

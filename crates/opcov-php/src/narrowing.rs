@@ -5,6 +5,7 @@ mod held;
 mod reads;
 mod scope;
 mod supplied;
+mod takers;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -23,6 +24,7 @@ pub(crate) use flow::{keeps, narrow};
 pub(crate) use held::reassigned;
 pub(crate) use reads::{Holder, Read, reads};
 pub(crate) use supplied::{Spans, Supplied, within};
+pub(crate) use takers::Takers;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Objects {

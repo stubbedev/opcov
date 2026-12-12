@@ -134,6 +134,25 @@ impl Rewritten {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Reached {
+    pub(crate) class: String,
+    pub(crate) method: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Passed {
+    Slot(Slot),
+    Spread,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Handed {
+    pub(crate) class: Option<String>,
+    pub(crate) method: String,
+    pub(crate) passed: Passed,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Bodies {
     methods: BTreeMap<(String, String), Body>,
@@ -141,7 +160,8 @@ pub(crate) struct Bodies {
     rewritten: Rewritten,
     declared: BTreeSet<String>,
     hydrated: BTreeSet<String>,
-    reached: BTreeSet<String>,
+    reached: BTreeSet<Reached>,
+    handed: BTreeSet<Handed>,
     #[serde(skip)]
     setters: BTreeSet<String>,
 }
@@ -153,7 +173,8 @@ impl PartialEq for Bodies {
             && self.rewritten == other.rewritten
             && self.declared == other.declared
             && self.hydrated == other.hydrated
-            && self.reached == other.reached;
+            && self.reached == other.reached
+            && self.handed == other.handed;
     }
 }
 
@@ -178,6 +199,7 @@ impl Bodies {
         self.declared.extend(other.declared);
         self.hydrated.extend(other.hydrated);
         self.reached.extend(other.reached);
+        self.handed.extend(other.handed);
     }
 
     pub(crate) fn holding(&self, class: &str) -> Option<&Holding> {
@@ -192,8 +214,12 @@ impl Bodies {
         return self.hydrated.contains(&class.to_ascii_lowercase());
     }
 
-    pub(crate) fn reached(&self) -> impl Iterator<Item = &str> {
-        return self.reached.iter().map(String::as_str);
+    pub(crate) fn reached(&self) -> impl Iterator<Item = &Reached> {
+        return self.reached.iter();
+    }
+
+    pub(crate) fn handed(&self) -> impl Iterator<Item = &Handed> {
+        return self.handed.iter();
     }
 
     pub(crate) const fn rewritten(&self) -> &Rewritten {
@@ -746,9 +772,7 @@ impl<'arena> Collector<'_, 'arena> {
                         bodies.rewritten = Rewritten::Any;
                         return;
                     };
-                    bodies
-                        .hydrated
-                        .insert(class.trim_start_matches('\\').to_ascii_lowercase());
+                    bodies.hydrated.insert(class_key(&class));
                 }
             }
             None => bodies.rewritten = Rewritten::Any,
@@ -824,9 +848,10 @@ fn reach(receiver: Option<String>, method: &ClassLikeMemberSelector<'_>, bodies:
     }
     match receiver {
         Some(class) => {
-            bodies
-                .reached
-                .insert(class.trim_start_matches('\\').to_ascii_lowercase());
+            bodies.reached.insert(Reached {
+                class: class_key(&class),
+                method: literal_member(method),
+            });
         }
         None => bodies.rewritten = Rewritten::Any,
     }
@@ -841,6 +866,40 @@ fn rewriting_member(method: &ClassLikeMemberSelector<'_>) -> bool {
         ),
         ClassLikeMemberSelector::Variable(_) | ClassLikeMemberSelector::Missing(_) => true,
     };
+}
+
+fn class_key(class: &str) -> String {
+    return class.trim_start_matches('\\').to_ascii_lowercase();
+}
+
+fn hand(
+    receiver: Option<&str>,
+    method: &ClassLikeMemberSelector<'_>,
+    arguments: &ArgumentList<'_>,
+    collecting: &mut Collecting,
+) {
+    let Some(method) = literal_member(method) else {
+        return;
+    };
+    let class = receiver.map(class_key);
+    for (position, argument) in arguments.arguments.iter().enumerate() {
+        let passed = if spread(argument) {
+            Passed::Spread
+        } else {
+            let value = argument_value(argument);
+            if matches!(value.unparenthesized(), Expression::Literal(_))
+                || spelled(value, collecting.scopes.last())
+            {
+                continue;
+            }
+            Passed::Slot(Slot::of(position, argument))
+        };
+        collecting.bodies.handed.insert(Handed {
+            class: class.clone(),
+            method: method.clone(),
+            passed,
+        });
+    }
 }
 
 fn spelled(callable: &Expression<'_>, scope: Option<&Scope>) -> bool {
@@ -958,6 +1017,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
 
     fn walk_in_method_call(&self, call: &'ast MethodCall<'arena>, collecting: &mut Collecting) {
         let receiver = self.receiver(call.object, collecting);
+        hand(
+            receiver.as_deref(),
+            &call.method,
+            &call.argument_list,
+            collecting,
+        );
         reach(receiver, &call.method, &mut collecting.bodies);
     }
 
@@ -967,6 +1032,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
         collecting: &mut Collecting,
     ) {
         let receiver = self.receiver(call.object, collecting);
+        hand(
+            receiver.as_deref(),
+            &call.method,
+            &call.argument_list,
+            collecting,
+        );
         reach(receiver, &call.method, &mut collecting.bodies);
     }
 
@@ -982,6 +1053,12 @@ impl<'ast, 'arena> Walker<'ast, 'arena, Collecting> for Collector<'_, 'arena> {
             collecting.bodies.rewritten = Rewritten::Any;
         }
         let receiver = self.class_receiver(call.class, collecting);
+        hand(
+            receiver.as_deref(),
+            &call.method,
+            &call.argument_list,
+            collecting,
+        );
         reach(receiver, &call.method, &mut collecting.bodies);
     }
 

@@ -22,7 +22,7 @@ use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::{fed_by_constructor, inferred_metadata};
 use crate::narrowing::{
-    Built, Exact, Filled, Forwarded, Injected, Objects, Typing, Unshared, reassigned,
+    Built, Exact, Filled, Forwarded, Injected, Objects, Takers, Typing, Unshared, reassigned,
     required_parameters, slot,
 };
 use crate::project::Project;
@@ -633,6 +633,7 @@ fn feeding_constructors(
 
 fn exact_class(
     codebase: &CodebaseMetadata,
+    takers: &Takers,
     table: &Table,
     built: &Built,
     objects: &[(&File, &Objects)],
@@ -647,7 +648,7 @@ fn exact_class(
         && !codebase.get_all_descendants(needs.as_bytes()).is_empty();
     if !overridable
         || table.extends(&needs)
-        || !fresh_property(codebase, table, built, objects, class, property)
+        || !fresh_property(codebase, takers, table, built, objects, class, property)
     {
         return None;
     }
@@ -671,6 +672,7 @@ fn exact_class(
 
 pub(super) fn exact(
     codebase: &CodebaseMetadata,
+    takers: &Takers,
     table: &Table,
     built: &Built,
     objects: &[(&File, &Objects)],
@@ -693,7 +695,9 @@ pub(super) fn exact(
                 .filter_map(move |parameter| {
                     let consumer = class.original_name.to_string();
                     let property = parameter_named(parameter);
-                    let made = exact_class(codebase, table, built, objects, &consumer, &property)?;
+                    let made = exact_class(
+                        codebase, takers, table, built, objects, &consumer, &property,
+                    )?;
                     return Some((slot(codebase, &consumer, &property)?, made));
                 });
         })
@@ -702,6 +706,7 @@ pub(super) fn exact(
 
 fn fresh_property(
     codebase: &CodebaseMetadata,
+    takers: &Takers,
     table: &Table,
     built: &Built,
     objects: &[(&File, &Objects)],
@@ -733,6 +738,7 @@ fn fresh_property(
         && fresh_parameter(codebase, table, built, class, property)
         && !reassigned(
             codebase,
+            takers,
             objects.iter().map(|(_, objects)| return objects.bodies()),
             class,
             property,
@@ -741,6 +747,7 @@ fn fresh_property(
 
 pub(super) fn fresh(
     codebase: &CodebaseMetadata,
+    takers: &Takers,
     table: &Table,
     built: &Built,
     objects: &[(&File, &Objects)],
@@ -749,7 +756,7 @@ pub(super) fn fresh(
         .iter()
         .flat_map(|(_, objects)| return objects.bodies().configured())
         .filter(|(class, property)| {
-            return fresh_property(codebase, table, built, objects, class, property);
+            return fresh_property(codebase, takers, table, built, objects, class, property);
         })
         .map(|(class, property)| return (class.to_owned(), property.to_owned()))
         .collect();

@@ -1234,10 +1234,17 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   is not a closure, a first-class callable, a literal name or a variable
   holding only closures ends exactness for every class when it is handed to
   `call_user_func()`, `array_map()`, `Closure::fromCallable()` or another
-  native function that calls it. A `Closure` parameter the function never
-  writes, and a variable assigned only closures and only called, are not
-  names. A property a subclass constructor writes itself may still hold a
-  subclass.
+  native function that calls it, and when it is handed to a vendor method
+  parameter typed `callable` natively or by a docblock naming only callables
+  and closures (`$collection->each($name)`); a receiver opcov cannot type is
+  matched against every vendor method of that name the index loads. A
+  `Closure` parameter the function never writes, and a variable assigned only
+  closures and only called, are not names. Eloquent's `hydrate()`, on a model
+  or an Eloquent builder, is not such a hydrator: it builds each model through
+  `newFromBuilder()` and `newInstance()`, which run the constructor, so it
+  keeps exactness unless a vendor class or trait replaces one of the methods
+  on that path. A property a subclass constructor writes itself may still
+  hold a subclass.
 
 ### Request
 

@@ -12,7 +12,7 @@ use mago_syntax::walker::Walker;
 
 use crate::syntax::function_name;
 
-const CLOSURE: &[u8] = b"Closure";
+pub(super) const CLOSURE: &[u8] = b"Closure";
 const VARIABLE_WRITERS: [&[u8]; 2] = [b"extract", b"parse_str"];
 
 #[derive(Debug, Clone, Default)]

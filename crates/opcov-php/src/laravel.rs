@@ -21,7 +21,7 @@ use crate::analysis::{Analyses, Context};
 use crate::consumers::Untyped;
 use crate::index::{IndexError, load};
 use crate::inferred::{infer_static_literals, inferred_metadata};
-use crate::narrowing::{Exact, Objects, Unshared};
+use crate::narrowing::{Exact, Objects, Takers, Unshared};
 use crate::project::{Application, Project};
 
 mod aliases;
@@ -489,8 +489,9 @@ pub(crate) fn apply(
         )
     };
     injection::narrow(metadata, &table, &resolved, &built, sources);
-    let fresh = injection::fresh(metadata, &table, &built, objects);
-    let exact = injection::exact(metadata, &table, &built, objects);
+    let takers = Takers::of(metadata);
+    let fresh = injection::fresh(metadata, &takers, &table, &built, objects);
+    let exact = injection::exact(metadata, &takers, &table, &built, objects);
     let bodies = {
         let registry = container_calls::registry(&table);
         let context = Context {
