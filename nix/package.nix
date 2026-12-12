@@ -206,6 +206,7 @@
       };
       test = justRecipe "test" {
         NEXTEST_PROFILE = "ci";
+        NEXTEST_SHOW_PROGRESS = "counter";
         nativeBuildInputs = [pkgs.cargo-nextest pkgs.git];
       };
       overlay = pkgs.runCommand "opcov-overlay" {} ''
