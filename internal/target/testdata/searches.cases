@@ -1,0 +1,6 @@
+# within	path	searched
+app	app/Uses/Receivers.php	yes
+app/	app/Uses/Receivers.php	yes
+app/Uses/Receivers.php	app/Uses/Receivers.php	yes
+app/Use	app/Uses/Receivers.php	no
+tests	app/Uses/Receivers.php	no

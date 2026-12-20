@@ -1,0 +1,6 @@
+# request JSON	targets and paths, or - when the request is rejected
+`{"targets": ["method App\\Jobs\\SendDigest::handle"], "within": ["app"]}`	"method App\\Jobs\\SendDigest::handle;within app;"
+`{"targets": ["function helper", "global-constant X"]}`	"function helper;global-constant X;"
+`{"within": ["app"]}`	-
+`{"targets": ["method nothing"]}`	-
+`{"targets": [], "depth": 2}`	-

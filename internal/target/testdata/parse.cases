@@ -1,0 +1,16 @@
+# text	parsed, or - when the text is no target
+"method App\\Actions\\Publish::handle"	"method App\\Actions\\Publish::handle"
+"method \\App\\Actions\\Publish::handle"	"method App\\Actions\\Publish::handle"
+"constant App\\Order::LIMIT"	"constant App\\Order::LIMIT"
+"property App\\Order::total"	"property App\\Order::total"
+"function helper"	"function helper"
+"global-constant \\APP_VERSION"	"global-constant APP_VERSION"
+"view shop::cart"	"view shop::cart"
+"view "	-
+"function App::helper"	-
+"global-constant A::B"	-
+"method App\\Order"	-
+"method ::handle"	-
+"method App\\Order::"	-
+"procedure helper"	-
+"method"	-
