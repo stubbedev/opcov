@@ -43,7 +43,10 @@ func (c queryCase) query(t *testing.T) consumers.Query {
 		q.Request.Targets = append(q.Request.Targets, parsed)
 	}
 	for _, change := range c.Changes {
-		fc := changes.File{Path: change.Path, Deletions: change.Deletions}
+		fc := changes.File{Path: change.Path}
+		for _, before := range change.Deletions {
+			fc.Deletions = append(fc.Deletions, changes.Deletion{Before: before})
+		}
 		for _, r := range change.Ranges {
 			fc.Ranges = append(fc.Ranges, changes.LineRange{First: r[0], Last: r[1]})
 		}

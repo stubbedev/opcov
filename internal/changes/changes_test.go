@@ -9,20 +9,36 @@ import (
 )
 
 const (
-	source    = "change.diff"
-	gitStrip  = 1
-	fileLine  = "%s lines %v deletions %v"
-	rangeText = "%d-%d"
+	source        = "change.diff"
+	listSource    = "changed.txt"
+	gitStrip      = 1
+	fileLine      = "%s lines %v deletions %v"
+	wholeLine     = "%s whole"
+	rangeText     = "%d-%d"
+	deletionText  = "%d"
+	attributeText = "%d attributes"
 )
 
 func describe(files []changes.File) []string {
 	var lines []string
 	for _, file := range files {
+		if file.Whole {
+			lines = append(lines, fmt.Sprintf(wholeLine, file.Path))
+			continue
+		}
 		ranges := make([]string, len(file.Ranges))
 		for i, r := range file.Ranges {
 			ranges[i] = fmt.Sprintf(rangeText, r.First, r.Last)
 		}
-		lines = append(lines, fmt.Sprintf(fileLine, file.Path, ranges, file.Deletions))
+		deletions := make([]string, len(file.Deletions))
+		for i, d := range file.Deletions {
+			format := deletionText
+			if d.AttributeOnly {
+				format = attributeText
+			}
+			deletions[i] = fmt.Sprintf(format, d.Before)
+		}
+		lines = append(lines, fmt.Sprintf(fileLine, file.Path, ranges, deletions))
 	}
 	return lines
 }
@@ -57,6 +73,36 @@ func TestAPatchNamesTheChangedLinesOfEachNewFile(t *testing.T) {
 			diff:  "--- a/b.php\n+++ b/b.php\n@@ -1 +1 @@\n-x\n+y\n--- a/a.php\n+++ b/a.php\n@@ -0,0 +1 @@\n+z\n--- a/b.php\n+++ b/b.php\n@@ -9 +9 @@\n-x\n+y\n",
 			strip: gitStrip,
 			want:  []string{"a.php lines [1-1] deletions []", "b.php lines [1-1 9-9] deletions []"},
+		},
+		{
+			name:  "a removed attribute line is attribute-only",
+			diff:  "--- a/A.php\n+++ b/A.php\n@@ -8 +7,0 @@\n-    #[Response]\n",
+			strip: gitStrip,
+			want:  []string{"A.php lines [] deletions [8 attributes]"},
+		},
+		{
+			name:  "a removed multi-line attribute is attribute-only",
+			diff:  "--- a/A.php\n+++ b/A.php\n@@ -8,3 +7,0 @@\n-    #[Route(\n-        path: '/a',\n-    )]\n",
+			strip: gitStrip,
+			want:  []string{"A.php lines [] deletions [8 attributes]"},
+		},
+		{
+			name:  "removed code is not attribute-only",
+			diff:  "--- a/A.php\n+++ b/A.php\n@@ -8 +7,0 @@\n-    private function m(): void\n",
+			strip: gitStrip,
+			want:  []string{"A.php lines [] deletions [8]"},
+		},
+		{
+			name:  "an attribute followed by removed code is not attribute-only",
+			diff:  "--- a/A.php\n+++ b/A.php\n@@ -8,2 +7,0 @@\n-    #[Response]\n-    private int $count = 0;\n",
+			strip: gitStrip,
+			want:  []string{"A.php lines [] deletions [8]"},
+		},
+		{
+			name:  "a continuation line seen alone is not attribute-only",
+			diff:  "--- a/A.php\n+++ b/A.php\n@@ -8 +7,0 @@\n-        path: '/a',\n",
+			strip: gitStrip,
+			want:  []string{"A.php lines [] deletions [8]"},
 		},
 		{
 			name:  "a deleted file and a binary file change no lines",
@@ -109,6 +155,48 @@ func TestAMalformedDiffNamesItsLine(t *testing.T) {
 		_, err := changes.Parse(source, []byte(c.diff), gitStrip)
 		if err == nil || err.Error() != c.want {
 			t.Errorf("Parse(%q) = %v, want %s", c.diff, err, c.want)
+		}
+	}
+}
+
+func TestAListNamesWholeFilesAndLineRanges(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		list string
+		want []string
+	}{
+		{"a bare path is the whole file", "app/A.php\n", []string{"app/A.php whole"}},
+		{"ranges and single lines", "app/A.php:10-20,31\n", []string{"app/A.php lines [10-20 31-31] deletions []"}},
+		{"blank lines and trailing space are skipped", "\napp/A.php:3 \r\n\n", []string{"app/A.php lines [3-3] deletions []"}},
+		{"a whole file absorbs its ranges", "app/A.php:3\napp/A.php\n", []string{"app/A.php whole"}},
+		{"entries of one path are united", "b.php:9\na.php:1\nb.php:2-3\n", []string{"a.php lines [1-1] deletions []", "b.php lines [2-3 9-9] deletions []"}},
+		{"a colon not followed by ranges is part of the path", "app/A.php:x\n", []string{"app/A.php:x whole"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files, err := changes.ParseList(listSource, c.list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := describe(files); !slices.Equal(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAMalformedListEntryNamesItsLine(t *testing.T) {
+	for _, c := range []struct {
+		list string
+		want string
+	}{
+		{"app/A.php:5-3", "changed.txt line 1: \"5-3\" is not a line range: expected `start-end` or `line`, with 1 <= start <= end"},
+		{"a.php\n\nb.php:0", "changed.txt line 3: \"0\" is not a line range: expected `start-end` or `line`, with 1 <= start <= end"},
+		{"b.php:07", "changed.txt line 1: \"07\" is not a line range: expected `start-end` or `line`, with 1 <= start <= end"},
+		{":3", "changed.txt line 1: \":3\" names no path before the line ranges"},
+	} {
+		_, err := changes.ParseList(listSource, c.list)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("ParseList(%q) = %v, want %s", c.list, err, c.want)
 		}
 	}
 }

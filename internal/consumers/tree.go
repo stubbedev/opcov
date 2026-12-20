@@ -23,8 +23,8 @@ func touches(c changes.File, m index.Member) bool {
 			return true
 		}
 	}
-	for _, before := range c.Deletions {
-		if m.First < before && before <= m.Last {
+	for _, deletion := range c.Deletions {
+		if m.First < deletion.Before && deletion.Before <= m.Last {
 			return true
 		}
 	}
@@ -46,9 +46,9 @@ func within(c changes.File, m index.Member) hunks {
 			h.ranges = append(h.ranges, changes.LineRange{First: max(r.First, m.First), Last: min(r.Last, m.Last)})
 		}
 	}
-	for _, before := range c.Deletions {
-		if m.First < before && before <= m.Last {
-			h.removedBefore = append(h.removedBefore, before)
+	for _, deletion := range c.Deletions {
+		if m.First < deletion.Before && deletion.Before <= m.Last {
+			h.removedBefore = append(h.removedBefore, deletion.Before)
 		}
 	}
 	return h

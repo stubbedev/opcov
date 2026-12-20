@@ -1,8 +1,17 @@
 package changes
 
 import (
+	"bytes"
 	"cmp"
 	"slices"
+	"strings"
+)
+
+const (
+	attributeOpen = "#["
+	bracketsOpen  = "[({"
+	bracketsClose = "])}"
+	asciiSpace    = " \t\n\f\r"
 )
 
 type LineRange struct {
@@ -10,47 +19,109 @@ type LineRange struct {
 	Last  uint32
 }
 
+type Deletion struct {
+	Before        uint32
+	AttributeOnly bool
+}
+
 type File struct {
 	Path      string
 	Whole     bool
 	Ranges    []LineRange
-	Deletions []uint32
+	Deletions []Deletion
+}
+
+func compareRanges(a, b LineRange) int {
+	return cmp.Or(cmp.Compare(a.First, b.First), cmp.Compare(a.Last, b.Last))
+}
+
+func compareDeletions(a, b Deletion) int {
+	if order := cmp.Compare(a.Before, b.Before); order != 0 {
+		return order
+	}
+	switch {
+	case a.AttributeOnly == b.AttributeOnly:
+		return 0
+	case b.AttributeOnly:
+		return -1
+	}
+	return 1
+}
+
+func (f *File) absorb(other File) {
+	if f.Whole || other.Whole {
+		*f = File{Path: f.Path, Whole: true}
+		return
+	}
+	f.Ranges = append(f.Ranges, other.Ranges...)
+	f.Deletions = append(f.Deletions, other.Deletions...)
+}
+
+func Union(files []File) []File {
+	byPath := map[string]*File{}
+	for _, file := range files {
+		if united, found := byPath[file.Path]; found {
+			united.absorb(file)
+			continue
+		}
+		united := File{Path: file.Path, Whole: file.Whole}
+		united.absorb(file)
+		byPath[file.Path] = &united
+	}
+	united := make([]File, 0, len(byPath))
+	for _, file := range byPath {
+		slices.SortFunc(file.Ranges, compareRanges)
+		file.Ranges = slices.Compact(file.Ranges)
+		slices.SortFunc(file.Deletions, compareDeletions)
+		file.Deletions = slices.Compact(file.Deletions)
+		united = append(united, *file)
+	}
+	slices.SortFunc(united, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
+	return united
 }
 
 func OfPatch(patch Patch) []File {
-	byPath := map[string]*File{}
+	var files []File
 	for _, file := range patch {
 		if file.New == "" || file.Binary {
 			continue
 		}
-		var ranges []LineRange
-		var deletions []uint32
+		changed := File{Path: file.New}
 		for _, hunk := range file.Hunks {
-			r, d := hunkChanges(hunk)
-			ranges = append(ranges, r...)
-			deletions = append(deletions, d...)
+			ranges, deletions := hunkChanges(hunk)
+			changed.Ranges = append(changed.Ranges, ranges...)
+			changed.Deletions = append(changed.Deletions, deletions...)
 		}
-		if len(ranges) == 0 && len(deletions) == 0 {
+		if len(changed.Ranges) == 0 && len(changed.Deletions) == 0 {
 			continue
 		}
-		changed, ok := byPath[file.New]
-		if !ok {
-			changed = &File{Path: file.New}
-			byPath[file.New] = changed
+		files = append(files, changed)
+	}
+	return Union(files)
+}
+
+func bracketDepth(depth int, text []byte) int {
+	for _, c := range text {
+		switch {
+		case strings.IndexByte(bracketsOpen, c) >= 0:
+			depth++
+		case strings.IndexByte(bracketsClose, c) >= 0 && depth > 0:
+			depth--
 		}
-		changed.Ranges = append(changed.Ranges, ranges...)
-		changed.Deletions = append(changed.Deletions, deletions...)
 	}
-	files := make([]File, 0, len(byPath))
-	for _, changed := range byPath {
-		slices.SortFunc(changed.Ranges, func(a, b LineRange) int { return cmp.Or(cmp.Compare(a.First, b.First), cmp.Compare(a.Last, b.Last)) })
-		changed.Ranges = slices.Compact(changed.Ranges)
-		slices.Sort(changed.Deletions)
-		changed.Deletions = slices.Compact(changed.Deletions)
-		files = append(files, *changed)
+	return depth
+}
+
+func attributeOnly(lines []HunkLine) bool {
+	depth := 0
+	for _, line := range lines {
+		text := bytes.Trim(line.Text, asciiSpace)
+		if depth == 0 && !bytes.HasPrefix(text, []byte(attributeOpen)) {
+			return false
+		}
+		depth = bracketDepth(depth, text)
 	}
-	slices.SortFunc(files, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
-	return files
+	return len(lines) > 0 && depth == 0
 }
 
 type run uint8
@@ -61,23 +132,27 @@ const (
 	added
 )
 
-func hunkChanges(hunk Hunk) ([]LineRange, []uint32) {
+func hunkChanges(hunk Hunk) ([]LineRange, []Deletion) {
 	var ranges []LineRange
-	var deletions []uint32
+	var deletions []Deletion
+	var removedLines []HunkLine
 	next := hunk.NewFirst
 	state, before := unchanged, uint32(0)
 	closeBlock := func() {
 		if state == removed {
-			deletions = append(deletions, before)
+			deletions = append(deletions, Deletion{Before: before, AttributeOnly: attributeOnly(removedLines)})
 		}
+		removedLines = removedLines[:0]
 	}
 	for _, line := range hunk.Lines {
 		switch line.Kind {
 		case Added:
 			ranges = append(ranges, LineRange{First: next, Last: next})
 			state = added
+			removedLines = removedLines[:0]
 			next++
 		case Removed:
+			removedLines = append(removedLines, line)
 			if state == unchanged {
 				state, before = removed, next
 			}
