@@ -1,0 +1,1085 @@
+package outcomes
+
+import (
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/stubbedev/phpkit/analyzer"
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+
+	"github.com/stubbedev/opcov/internal/index"
+)
+
+const (
+	unserializeFunction    = "unserialize"
+	igbinaryUnserialize    = "igbinary_unserialize"
+	getDefinedVarsFunction = "get_defined_vars"
+	compactFunction        = "compact"
+	hookValue              = "value"
+	anywhere               = math.MaxUint32
+)
+
+var (
+	poisoningFunctions = map[string]bool{
+		token.TextExtract: true, token.TextParseStr: true, getDefinedVarsFunction: true, compactFunction: true,
+	}
+	untrustedFunctions = map[string]bool{unserializeFunction: true, igbinaryUnserialize: true}
+	scalarKinds        = map[types.Kind]bool{
+		types.KindNull: true, types.KindBool: true, types.KindTrue: true, types.KindFalse: true,
+		types.KindInt: true, types.KindIntLit: true, types.KindFloat: true, types.KindFloatLit: true,
+		types.KindString: true, types.KindStringLit: true, types.KindEnumCase: true,
+	}
+	valueKinds = map[types.Kind]bool{
+		types.KindArray: true, types.KindList: true, types.KindShape: true, types.KindIterable: true, types.KindMixed: true,
+	}
+	containerKinds = map[types.Kind]bool{
+		types.KindArray: true, types.KindList: true, types.KindShape: true, types.KindNamed: true, types.KindObject: true,
+	}
+)
+
+type doubt uint8
+
+const (
+	missedLookup doubt = 1 << iota
+	documentedOnly
+	everyDoubt = missedLookup | documentedOnly
+)
+
+type taint struct {
+	self     doubt
+	elements doubt
+	deep     doubt
+}
+
+var (
+	clean   = taint{}
+	tainted = taint{self: everyDoubt, elements: everyDoubt, deep: everyDoubt}
+	opened  = taint{elements: everyDoubt, deep: everyDoubt}
+)
+
+func (t taint) or(other taint) taint {
+	return taint{self: t.self | other.self, elements: t.elements | other.elements, deep: t.deep | other.deep}
+}
+
+func (t taint) whole() doubt { return t.self | t.elements | t.deep }
+
+func (t taint) element() taint { return taint{self: t.elements, elements: t.deep, deep: t.deep} }
+
+func (t taint) held() taint { return taint{elements: t.self, deep: t.elements | t.deep} }
+
+func spread(d doubt) taint { return taint{elements: d, deep: d} }
+
+type definitionKind uint8
+
+const (
+	assigned definitionKind = iota
+	element
+	enforced
+	safe
+	unknown
+)
+
+type definition struct {
+	kind definitionKind
+	expr ast.Expr
+}
+
+type scope struct {
+	parent     *scope
+	arrow      bool
+	params     map[string]ast.Param
+	paramDocs  map[string]paramDoc
+	captured   map[string]bool
+	defs       map[string][]definition
+	writes     map[string][]func() taint
+	referenced map[string]bool
+	escapes    map[string][]uint32
+	statics    map[string]bool
+	returns    []ast.Expr
+	function   ast.NodeID
+	poisoned   bool
+}
+
+func newScope(parent *scope) *scope {
+	return &scope{
+		parent: parent, params: map[string]ast.Param{}, paramDocs: map[string]paramDoc{}, captured: map[string]bool{},
+		defs: map[string][]definition{}, writes: map[string][]func() taint{}, referenced: map[string]bool{},
+		escapes: map[string][]uint32{}, statics: map[string]bool{},
+	}
+}
+
+type paramDoc struct {
+	documented bool
+	native     types.Type
+}
+
+type body struct {
+	span  ast.Span
+	scope *scope
+}
+
+type varKey struct {
+	scope *scope
+	name  string
+}
+
+type file struct {
+	x         *index.Index
+	source    *index.Source
+	result    analyzer.Result
+	arena     *types.Arena
+	scopes    map[ast.NodeID]*scope
+	functions map[ast.NodeID]*scope
+	feeds     map[ast.NodeID]func() taint
+	bodies    []body
+	loops     []ast.Span
+	memo      map[varKey]taint
+	visiting  map[varKey]bool
+}
+
+func newFile(x *index.Index, source *index.Source, result analyzer.Result) *file {
+	f := &file{
+		x: x, source: source, result: result, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
+		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
+	}
+	root := newScope(nil)
+	ast.Children(source.Tree.Program().Node(), func(n ast.Node) { f.collect(n, root) })
+	return f
+}
+
+func (f *file) name(v ast.Variable) string { return ast.VariableName(f.source.Src, v) }
+
+func (f *file) enter(n ast.Node, parent *scope, params ast.Nodes[ast.Param], member codex.Member, documented bool) *scope {
+	s := newScope(parent)
+	s.function = n.ID()
+	f.functions[n.ID()] = s
+	for _, param := range params.All() {
+		name := f.name(param.Var())
+		s.params[name] = param
+		if documented {
+			s.paramDocs[name] = paramDocOf(member, name)
+		}
+	}
+	return s
+}
+
+func (f *file) body(n ast.Node, parent *scope, params ast.Nodes[ast.Param], member codex.Member, documented bool) *scope {
+	s := f.enter(n, parent, params, member, documented)
+	f.bodies = append(f.bodies, body{span: n.Span(), scope: s})
+	return s
+}
+
+func (f *file) bodyOf(member codex.Member) (*scope, bool) {
+	span := member.Span()
+	for _, declared := range f.bodies {
+		if span.Start <= declared.span.Start && declared.span.End <= span.End {
+			return declared.scope, true
+		}
+	}
+	return nil, false
+}
+
+func paramDocOf(member codex.Member, name string) paramDoc {
+	for param := range member.Params() {
+		if param.Name() == name {
+			return paramDoc{documented: !param.DocType().IsNil(), native: param.Native()}
+		}
+	}
+	return paramDoc{}
+}
+
+func (f *file) declared(n ast.Node, name string) (codex.Member, bool) {
+	span := n.Span()
+	within := func(m codex.Member) bool {
+		return m.Name() == name && m.Span().Start <= span.Start && span.End <= m.Span().End
+	}
+	for class := range f.source.Scan.Classes() {
+		for member := range class.Members() {
+			if member.Kind() == symbols.Method && within(member) {
+				return member, true
+			}
+		}
+	}
+	for function := range f.source.Scan.Functions() {
+		if within(function) {
+			return function, true
+		}
+	}
+	return codex.Member{}, false
+}
+
+func (f *file) collectWithin(n ast.Node, s *scope) {
+	ast.Children(n, func(child ast.Node) { f.collect(child, s) })
+}
+
+func (f *file) collect(n ast.Node, s *scope) {
+	switch n.Kind() {
+	case ast.KindFunctionDecl:
+		function := ast.Narrow[ast.FunctionDecl](n)
+		member, found := f.declared(n, function.Name().Span().Text(f.source.Src))
+		f.collectWithin(n, f.body(n, s, function.Params(), member, found))
+		return
+	case ast.KindMethod:
+		method := ast.Narrow[ast.Method](n)
+		member, found := f.declared(n, method.Name().Span().Text(f.source.Src))
+		f.collectWithin(n, f.body(n, s, method.Params(), member, found))
+		return
+	case ast.KindPropertyHook:
+		f.collectWithin(n, f.hook(ast.Narrow[ast.PropertyHook](n), s))
+		return
+	case ast.KindProperty:
+		f.property(ast.Narrow[ast.Property](n), s)
+		return
+	case ast.KindClosure:
+		f.closure(ast.Narrow[ast.Closure](n), s)
+		return
+	case ast.KindArrowFunction:
+		arrow := ast.Narrow[ast.ArrowFunction](n)
+		inner := f.enter(n, s, arrow.Params(), codex.Member{}, false)
+		inner.arrow = true
+		inner.returns = append(inner.returns, arrow.Body())
+		f.collectWithin(n, inner)
+		return
+	case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
+		f.collectWithin(n, newScope(nil))
+		return
+	case ast.KindVariable:
+		f.scopes[n.ID()] = s
+	case ast.KindVariableVariable, ast.KindGlobal:
+		s.poisoned = true
+	case ast.KindReturn:
+		if value := ast.Narrow[ast.Return](n).Value(); !value.IsNil() {
+			s.returns = append(s.returns, value)
+			f.escape(value, s)
+		}
+	case ast.KindYield:
+		f.escape(ast.Narrow[ast.Yield](n).Value(), s)
+	case ast.KindAssign:
+		f.assignment(ast.Narrow[ast.Assign](n), s)
+	case ast.KindForeach:
+		f.loops = append(f.loops, n.Span())
+		f.foreach(ast.Narrow[ast.Foreach](n), s)
+	case ast.KindFor, ast.KindWhile, ast.KindDoWhile:
+		f.loops = append(f.loops, n.Span())
+	case ast.KindStaticVar:
+		f.static(ast.Narrow[ast.StaticVar](n), s)
+	case ast.KindCatch:
+		if v := ast.Narrow[ast.Catch](n).Var(); !v.IsNil() {
+			name := f.name(v)
+			s.defs[name] = append(s.defs[name], definition{kind: safe})
+		}
+	case ast.KindArrayItem:
+		f.item(ast.Narrow[ast.ArrayItem](n), s)
+	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
+		f.call(n, s)
+	}
+	f.collectWithin(n, s)
+}
+
+func (f *file) closure(closure ast.Closure, s *scope) {
+	inner := f.enter(closure.Node(), s, closure.Params(), codex.Member{}, false)
+	for _, use := range closure.Uses().All() {
+		name := f.name(use.Var())
+		if use.ByRef() {
+			s.referenced[name] = true
+			inner.referenced[name] = true
+			continue
+		}
+		inner.captured[name] = true
+	}
+	f.collectWithin(closure.Node(), inner)
+}
+
+func (f *file) property(property ast.Property, s *scope) {
+	enforcedType := !property.Type().IsNil() && property.Doc().Start == property.Doc().End
+	for _, hook := range property.Hooks().All() {
+		inner := f.hook(hook, s)
+		if hook.Params().Len() == 0 && enforcedType {
+			inner.defs[hookValue] = append(inner.defs[hookValue], definition{kind: enforced})
+		}
+		f.collectWithin(hook.Node(), inner)
+	}
+	for _, item := range property.Items().All() {
+		f.collect(item.Node(), s)
+	}
+}
+
+func (f *file) hook(hook ast.PropertyHook, s *scope) *scope {
+	return f.enter(hook.Node(), s, hook.Params(), codex.Member{}, false)
+}
+
+func (f *file) static(static ast.StaticVar, s *scope) {
+	name := f.name(static.Var())
+	s.statics[name] = true
+	if def := static.Default(); !def.IsNil() {
+		s.defs[name] = append(s.defs[name], definition{kind: assigned, expr: def})
+		return
+	}
+	s.defs[name] = append(s.defs[name], definition{kind: safe})
+}
+
+func (f *file) item(item ast.ArrayItem, s *scope) {
+	if item.IsNil() || item.Value().IsNil() {
+		return
+	}
+	if item.ByRef() {
+		f.reference(item.Value(), s)
+		return
+	}
+	f.escape(item.Value(), s)
+}
+
+func base(e ast.Expr) (ast.Variable, bool) {
+	for {
+		switch e.Kind() {
+		case ast.KindVariable:
+			return ast.Narrow[ast.Variable](e), true
+		case ast.KindArrayDimFetch:
+			e = ast.Narrow[ast.ArrayDimFetch](e).Array()
+		case ast.KindPropertyFetch:
+			e = ast.Narrow[ast.PropertyFetch](e).Object()
+		case ast.KindMethodCall:
+			e = ast.Narrow[ast.MethodCall](e).Object()
+		default:
+			return ast.Variable{}, false
+		}
+	}
+}
+
+func (f *file) reference(e ast.Expr, s *scope) {
+	if v, found := base(e); found {
+		s.referenced[f.name(v)] = true
+	}
+}
+
+func (f *file) escape(e ast.Expr, s *scope) {
+	if e.IsNil() {
+		return
+	}
+	if v, found := base(e); found {
+		name := f.name(v)
+		s.escapes[name] = append(s.escapes[name], e.Span().Start)
+	}
+}
+
+func (f *file) write(target ast.Expr, s *scope, written func() taint) {
+	v, found := base(target)
+	if !found {
+		return
+	}
+	name := f.name(v)
+	if target.Kind() == ast.KindVariable {
+		s.writes[name] = append(s.writes[name], written)
+		return
+	}
+	s.writes[name] = append(s.writes[name], func() taint { return spread(written().whole()) })
+}
+
+func (f *file) destructure(target ast.Expr, s *scope) {
+	var items ast.Nodes[ast.ArrayItem]
+	switch target.Kind() {
+	case ast.KindArray:
+		items = ast.Narrow[ast.Array](target).Items()
+	case ast.KindList:
+		items = ast.Narrow[ast.List](target).Items()
+	default:
+		f.define(target, definition{kind: unknown}, s)
+		return
+	}
+	for _, item := range items.All() {
+		if item.IsNil() || item.Value().IsNil() {
+			continue
+		}
+		if item.ByRef() {
+			f.reference(item.Value(), s)
+		}
+		f.destructure(item.Value(), s)
+	}
+}
+
+func (f *file) define(target ast.Expr, def definition, s *scope) {
+	switch target.Kind() {
+	case ast.KindVariable:
+		name := f.name(ast.Narrow[ast.Variable](target))
+		s.defs[name] = append(s.defs[name], def)
+	case ast.KindArrayDimFetch:
+		if def.kind != assigned {
+			f.write(target, s, func() taint { return tainted })
+			return
+		}
+		f.write(target, s, func() taint { return f.taint(def.expr).held() })
+	case ast.KindArray, ast.KindList:
+		f.destructure(target, s)
+	}
+}
+
+func (f *file) assignment(assign ast.Assign, s *scope) {
+	target, value := assign.Target(), assign.Value()
+	if assign.ByRef() {
+		f.reference(target, s)
+		f.reference(value, s)
+		return
+	}
+	f.escape(value, s)
+	if target.Kind() == ast.KindArray || target.Kind() == ast.KindList {
+		f.destructure(target, s)
+		return
+	}
+	f.define(target, definition{kind: assigned, expr: value}, s)
+}
+
+func (f *file) foreach(loop ast.Foreach, s *scope) {
+	if loop.ByRef() {
+		f.reference(loop.Value(), s)
+		f.reference(loop.Subject(), s)
+	}
+	if key := loop.Key(); !key.IsNil() {
+		f.define(key, definition{kind: safe}, s)
+	}
+	value := loop.Value()
+	if value.Kind() == ast.KindVariable {
+		f.define(value, definition{kind: element, expr: loop.Subject()}, s)
+		return
+	}
+	f.destructure(value, s)
+}
+
+type callee struct {
+	members  []codex.Member
+	resolved bool
+	sealed   bool
+}
+
+func (c callee) all(holds func(codex.Member) bool) bool {
+	return c.resolved && len(c.members) > 0 && !slices.ContainsFunc(c.members, func(m codex.Member) bool { return !holds(m) })
+}
+
+func (c callee) external(f *file) bool {
+	return c.all(func(m codex.Member) bool { return !f.project(m) })
+}
+
+func (c callee) builtin(f *file) bool {
+	return c.all(func(m codex.Member) bool { return f.x.Codebase().Builtin(m.File()) })
+}
+
+func (c callee) pure() bool {
+	return c.all(func(m codex.Member) bool { return m.Doc()&codex.Pure != 0 })
+}
+
+func paramAt(member codex.Member, position int, arg ast.Arg, src string) (codex.Param, bool) {
+	named := !arg.Name().IsNil()
+	index := 0
+	for param := range member.Params() {
+		matches := index == position || param.Flags()&symbols.Variadic != 0 && index <= position
+		if named {
+			matches = param.Name() == arg.Name().Span().Text(src)
+		}
+		if matches {
+			return param, true
+		}
+		index++
+	}
+	return codex.Param{}, false
+}
+
+func (c callee) byRef(position int, arg ast.Arg, src string) bool {
+	if !c.resolved {
+		return true
+	}
+	for _, member := range c.members {
+		if param, found := paramAt(member, position, arg, src); found && param.Flags()&symbols.ByRef != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func sealed(class codex.Class, method codex.Member) bool {
+	return class.Decl().Flags()&symbols.Final != 0 || method.Flags()&symbols.Final != 0 || method.Visibility() == symbols.Private
+}
+
+func (f *file) call(n ast.Node, s *scope) {
+	if n.Kind() == ast.KindCall {
+		if name, named := f.functionName(ast.Narrow[ast.Call](n)); named && poisoningFunctions[strings.ToLower(name)] {
+			s.poisoned = true
+		}
+	}
+	target := f.callees(n)
+	args := ast.ArgsOf(n).Args()
+	for position, arg := range args.All() {
+		value := arg.Value()
+		switch value.Kind() {
+		case ast.KindClosure, ast.KindArrowFunction:
+			f.feed(n, value, target)
+			continue
+		}
+		if target.byRef(position, arg, f.source.Src) {
+			f.byRefArgument(n, value, position, arg, target, s)
+			continue
+		}
+		if !target.builtin(f) {
+			f.escape(value, s)
+		}
+	}
+	if n.Kind() != ast.KindMethodCall || target.pure() {
+		return
+	}
+	receiver := ast.Narrow[ast.MethodCall](n).Object()
+	f.write(receiver, s, func() taint { return f.stored(n) })
+}
+
+func (f *file) byRefArgument(n ast.Node, value ast.Expr, position int, arg ast.Arg, target callee, s *scope) {
+	if target.builtin(f) {
+		f.write(value, s, func() taint { return spread(f.stored(n).whole()) })
+		return
+	}
+	if written, known := f.writtenBack(target, position, arg); known {
+		f.write(value, s, written)
+		return
+	}
+	f.reference(value, s)
+}
+
+func (f *file) writtenBack(target callee, position int, arg ast.Arg) (func() taint, bool) {
+	if !target.resolved || !target.sealed || len(target.members) != 1 || target.members[0].File().Path() != f.source.Abs {
+		return nil, false
+	}
+	param, found := paramAt(target.members[0], position, arg, f.source.Src)
+	if !found {
+		return nil, false
+	}
+	return func() taint {
+		callee, local := f.bodyOf(target.members[0])
+		if !local {
+			return tainted
+		}
+		return f.variable(callee, param.Name())
+	}, true
+}
+
+func (f *file) stored(n ast.Node) taint {
+	found := clean
+	for _, arg := range ast.ArgsOf(n).Args().All() {
+		found = found.or(f.argument(arg.Value()))
+	}
+	return found.held()
+}
+
+func (f *file) argument(e ast.Expr) taint {
+	switch e.Kind() {
+	case ast.KindClosure, ast.KindArrowFunction:
+		return taint{self: f.returnsOf(f.functions[e.ID()])}
+	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
+		if ast.ArgsOf(e.Node()).RestPlaceholder() {
+			return taint{self: f.returned(e.Node()).self}
+		}
+	}
+	return f.taint(e)
+}
+
+func (f *file) feed(n ast.Node, closure ast.Expr, target callee) {
+	if !target.external(f) {
+		return
+	}
+	f.feeds[closure.ID()] = func() taint {
+		found := clean
+		if receiver, _, static := ast.MemberAccess(n); !receiver.IsNil() && !static {
+			found = found.or(f.taint(receiver).element())
+		}
+		for _, arg := range ast.ArgsOf(n).Args().All() {
+			if value := arg.Value(); value.ID() != closure.ID() {
+				found = found.or(f.argument(value).element())
+			}
+		}
+		return found
+	}
+}
+
+func (f *file) functionName(call ast.Call) (string, bool) {
+	fetch, isName := ast.As[ast.ConstFetch](call.Callee())
+	if !isName {
+		return "", false
+	}
+	resolved, found := f.source.Names.Lookup(fetch.Name().ID())
+	if !found {
+		return ast.FunctionName(f.source.Src, call), true
+	}
+	if _, namespaced := f.x.Codebase().Function(resolved.Name); resolved.Fallback && namespaced {
+		return resolved.Name, true
+	}
+	return resolved.Effective(), true
+}
+
+func (f *file) enclosingClass(at uint32) (codex.ClassLike, bool) {
+	var found codex.ClassLike
+	var inside bool
+	for class := range f.source.Scan.Classes() {
+		if class.Span().Start <= at && at < class.Span().End {
+			found, inside = class, true
+		}
+	}
+	return found, inside
+}
+
+func (f *file) className(e ast.Expr) (string, bool) {
+	fetch, isName := ast.As[ast.ConstFetch](e)
+	if !isName {
+		return "", false
+	}
+	switch strings.ToLower(fetch.Name().Span().Text(f.source.Src)) {
+	case token.TextSelf, token.TextStatic:
+		class, found := f.enclosingClass(e.Span().Start)
+		return class.Name(), found
+	case token.TextParent:
+		class, found := f.enclosingClass(e.Span().Start)
+		return class.Parent(), found && class.Parent() != ""
+	}
+	if resolved, found := f.source.Names.Lookup(fetch.Name().ID()); found {
+		return resolved.Name, true
+	}
+	return "", false
+}
+
+func (f *file) methodsOf(classes []string, name string) callee {
+	found := callee{members: make([]codex.Member, 0, len(classes)), sealed: true}
+	for _, class := range classes {
+		declared, exists := f.x.Codebase().Class(class)
+		if !exists {
+			return callee{}
+		}
+		method, has := declared.Method(name)
+		if !has {
+			return callee{}
+		}
+		found.members = append(found.members, method.Member())
+		found.sealed = found.sealed && sealed(declared, method.Member())
+	}
+	found.resolved = len(found.members) > 0
+	return found
+}
+
+func (f *file) objectClasses(object ast.Expr) ([]string, bool) {
+	found := atoms(f.result.TypeOf(object.ID()))
+	classes := make([]string, 0, len(found))
+	for _, atom := range found {
+		switch atom.Kind() {
+		case types.KindNamed, types.KindEnumCase:
+			classes = append(classes, atom.Class())
+		case types.KindNull:
+		default:
+			return nil, false
+		}
+	}
+	return classes, len(classes) > 0
+}
+
+func (f *file) callees(n ast.Node) callee {
+	switch n.Kind() {
+	case ast.KindCall:
+		name, named := f.functionName(ast.Narrow[ast.Call](n))
+		if !named {
+			return callee{}
+		}
+		function, found := f.x.Codebase().Function(name)
+		return callee{members: []codex.Member{function}, resolved: found, sealed: true}
+	case ast.KindMethodCall:
+		call := ast.Narrow[ast.MethodCall](n)
+		classes, typed := f.objectClasses(call.Object())
+		if !typed {
+			return callee{}
+		}
+		return f.methodsOf(classes, ast.MethodName(f.source.Src, call.Expr()))
+	case ast.KindStaticCall:
+		call := ast.Narrow[ast.StaticCall](n)
+		class, named := f.className(call.Class())
+		if !named {
+			return callee{}
+		}
+		return f.methodsOf([]string{class}, ast.MethodName(f.source.Src, call.Expr()))
+	case ast.KindNew:
+		class, named := f.className(ast.Narrow[ast.New](n).Class())
+		if !named {
+			return callee{}
+		}
+		if constructor := f.methodsOf([]string{class}, token.TextConstructor); constructor.resolved {
+			return constructor
+		}
+		_, exists := f.x.Codebase().Class(class)
+		return callee{resolved: exists}
+	}
+	return callee{}
+}
+
+func (f *file) project(member codex.Member) bool {
+	file := member.File()
+	return !f.x.Codebase().Builtin(file) && !f.x.Project().Vendored(file.Path())
+}
+
+func (f *file) trusted(e ast.Expr, asked doubt) bool {
+	return f.taint(e).self&asked == 0
+}
+
+func kindsOnly(t types.Type, kinds map[types.Kind]bool) bool {
+	found := atoms(t)
+	for _, atom := range found {
+		if !kinds[atom.Kind()] {
+			return false
+		}
+	}
+	return len(found) > 0
+}
+
+func anyKind(t types.Type, kinds map[types.Kind]bool) bool {
+	found := atoms(t)
+	for _, atom := range found {
+		if kinds[atom.Kind()] {
+			return true
+		}
+	}
+	return len(found) == 0
+}
+
+func (f *file) immutable(t types.Type) bool {
+	found := atoms(t)
+	for _, atom := range found {
+		if scalarKinds[atom.Kind()] {
+			continue
+		}
+		if _, enum := f.enumCases(atom.Class()); atom.Kind() != types.KindNamed || !enum {
+			return false
+		}
+	}
+	return len(found) > 0
+}
+
+func (f *file) taint(e ast.Expr) taint {
+	found := f.raw(e)
+	if f.immutable(f.result.TypeOf(e.ID())) {
+		return taint{self: found.self}
+	}
+	return found
+}
+
+func (f *file) compared(e ast.Expr) doubt {
+	found := f.taint(e)
+	if anyKind(f.result.TypeOf(e.ID()), valueKinds) {
+		return found.whole()
+	}
+	return found.self
+}
+
+func (f *file) raw(e ast.Expr) taint {
+	switch e.Kind() {
+	case ast.KindLiteral, ast.KindMagicConst, ast.KindConstFetch, ast.KindClassConstFetch, ast.KindInterpolatedString,
+		ast.KindClosure, ast.KindArrowFunction, ast.KindThrow, ast.KindExit, ast.KindIsset, ast.KindEmpty:
+		return clean
+	case ast.KindNew:
+		return f.stored(e.Node())
+	case ast.KindArray:
+		return f.arrayTaint(ast.Narrow[ast.Array](e))
+	case ast.KindVariable:
+		v := ast.Narrow[ast.Variable](e)
+		return f.read(f.scopes[v.ID()], f.name(v), v.Span().Start)
+	case ast.KindArrayDimFetch:
+		return f.lookup(ast.Narrow[ast.ArrayDimFetch](e))
+	case ast.KindPropertyFetch:
+		return f.propertyTaint(ast.Narrow[ast.PropertyFetch](e))
+	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
+		return f.returned(e.Node())
+	case ast.KindTernary:
+		ternary := ast.Narrow[ast.Ternary](e)
+		chosen := f.taint(ternary.Else()).or(taint{self: f.taint(ternary.Cond()).self})
+		if then := ternary.Then(); !then.IsNil() {
+			return chosen.or(f.taint(then))
+		}
+		return chosen.or(f.taint(ternary.Cond()))
+	case ast.KindBinary:
+		binary := ast.Narrow[ast.Binary](e)
+		return taint{self: f.compared(binary.Left()) | f.compared(binary.Right())}
+	case ast.KindUnary:
+		return taint{self: f.taint(ast.Narrow[ast.Unary](e).Operand()).self}
+	case ast.KindCast:
+		return taint{self: f.taint(ast.Narrow[ast.Cast](e).Operand()).whole()}
+	case ast.KindInstanceOf:
+		return taint{self: f.taint(ast.Narrow[ast.InstanceOf](e).Operand()).self}
+	case ast.KindAssign:
+		if assign := ast.Narrow[ast.Assign](e); !assign.ByRef() {
+			return f.taint(assign.Value()).or(f.taint(assign.Target()))
+		}
+	case ast.KindClone:
+		return f.taint(ast.Narrow[ast.Clone](e).Operand())
+	case ast.KindMatch:
+		found := clean
+		for _, arm := range ast.Narrow[ast.Match](e).Arms().All() {
+			found = found.or(f.taint(arm.Body()))
+		}
+		return found
+	}
+	return tainted
+}
+
+func (f *file) arrayTaint(array ast.Array) taint {
+	found := clean
+	for _, item := range array.Items().All() {
+		if item.IsNil() || item.Value().IsNil() {
+			continue
+		}
+		if item.ByRef() {
+			return tainted
+		}
+		value := f.taint(item.Value())
+		if item.Unpack() {
+			value = value.element()
+		}
+		found = found.or(value.held())
+	}
+	return found
+}
+
+func (f *file) read(s *scope, name string, at uint32) taint {
+	found := f.variable(s, name)
+	if s != nil && f.escapedBefore(s.escapes[name], at) {
+		return found.or(opened)
+	}
+	return found
+}
+
+func (f *file) escapedBefore(escapes []uint32, at uint32) bool {
+	for _, escape := range escapes {
+		if escape < at {
+			return true
+		}
+		for _, loop := range f.loops {
+			if loop.Start <= escape && escape < loop.End && loop.Start <= at && at < loop.End {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (f *file) variable(s *scope, name string) taint {
+	if name == token.TextThis {
+		return opened
+	}
+	if s == nil || s.poisoned || s.referenced[name] {
+		return tainted
+	}
+	key := varKey{scope: s, name: name}
+	if known, found := f.memo[key]; found {
+		return known
+	}
+	if f.visiting[key] {
+		return clean
+	}
+	f.visiting[key] = true
+	found := f.definitions(s, name)
+	delete(f.visiting, key)
+	f.memo[key] = found
+	return found
+}
+
+func (f *file) definitions(s *scope, name string) taint {
+	found, defined := clean, false
+	param, isParam := s.params[name]
+	if isParam {
+		found, defined = f.param(param, s), true
+	}
+	for _, def := range s.defs[name] {
+		found, defined = found.or(f.definition(def)), true
+	}
+	for _, written := range s.writes[name] {
+		found = found.or(written())
+	}
+	if s.captured[name] || s.arrow && !isParam && len(s.defs[name]) == 0 {
+		found, defined = found.or(f.read(s.parent, name, anywhere)), true
+	}
+	if !defined {
+		return tainted
+	}
+	return found
+}
+
+func (f *file) definition(def definition) taint {
+	switch def.kind {
+	case assigned:
+		return f.taint(def.expr)
+	case element:
+		return f.taint(def.expr).element()
+	case enforced:
+		return opened
+	case safe:
+		return clean
+	}
+	return tainted
+}
+
+func (f *file) param(param ast.Param, s *scope) taint {
+	if param.Variadic() {
+		return tainted
+	}
+	if param.Type().IsNil() {
+		feed, fed := f.feeds[s.function]
+		if !fed {
+			return tainted
+		}
+		return feed()
+	}
+	if doc := s.paramDocs[f.name(param.Var())]; doc.documented && !kindsOnly(doc.native, containerKinds) {
+		return opened.or(taint{self: documentedOnly})
+	}
+	return opened
+}
+
+func (f *file) lookup(fetch ast.ArrayDimFetch) taint {
+	found := f.taint(fetch.Array()).element()
+	if !f.requiredKey(fetch) {
+		found.self |= missedLookup
+	}
+	return found
+}
+
+func (f *file) requiredKey(fetch ast.ArrayDimFetch) bool {
+	dim := fetch.Dim()
+	if dim.IsNil() {
+		return false
+	}
+	key := f.result.TypeOf(dim.ID())
+	container := f.result.TypeOf(fetch.Array().ID())
+	if key.IsNil() || container.IsNil() || key.NumAtoms() != 1 || container.NumAtoms() != 1 {
+		return false
+	}
+	shape := container.Atom(0)
+	if shape.Kind() != types.KindShape {
+		return false
+	}
+	wanted := key.Atom(0).String()
+	for item := range shape.Elems() {
+		if !item.Optional() && item.Key().String() == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *file) propertyMembers(fetch ast.PropertyFetch) ([]codex.Member, bool) {
+	identifier, named := ast.As[ast.IdentifierExpr](fetch.Name())
+	if !named {
+		return nil, false
+	}
+	classes, typed := f.objectClasses(fetch.Object())
+	if !typed {
+		return nil, false
+	}
+	name := identifier.Span().Text(f.source.Src)
+	members := make([]codex.Member, 0, len(classes))
+	for _, class := range classes {
+		found, exists := f.x.Codebase().Class(class)
+		if !exists {
+			return nil, false
+		}
+		property, has := found.Property(name)
+		if !has {
+			return nil, false
+		}
+		members = append(members, property.Member())
+	}
+	return members, true
+}
+
+func (f *file) propertyTaint(fetch ast.PropertyFetch) taint {
+	object := fetch.Object()
+	if f.taint(object).self != 0 {
+		return tainted
+	}
+	if f.immutable(f.result.TypeOf(object.ID())) {
+		return clean
+	}
+	members, resolved := f.propertyMembers(fetch)
+	if !resolved {
+		return tainted
+	}
+	for _, member := range members {
+		if member.Native().IsNil() || !member.DocType().IsNil() {
+			return tainted
+		}
+	}
+	return opened
+}
+
+func (f *file) returnsOf(s *scope) doubt {
+	var found doubt
+	for _, value := range s.returns {
+		found |= f.taint(value).whole()
+	}
+	return found
+}
+
+func (f *file) inputs(n ast.Node) doubt {
+	var found doubt
+	for _, arg := range ast.ArgsOf(n).Args().All() {
+		found |= f.argument(arg.Value()).whole()
+	}
+	if receiver, _, static := ast.MemberAccess(n); !receiver.IsNil() && !static {
+		found |= f.taint(receiver).whole()
+	}
+	return found
+}
+
+func (f *file) returned(n ast.Node) taint {
+	if n.Kind() == ast.KindCall {
+		if name, named := f.functionName(ast.Narrow[ast.Call](n)); named && untrustedFunctions[strings.ToLower(name)] {
+			return tainted
+		}
+	}
+	target := f.callees(n)
+	if !target.resolved {
+		return tainted
+	}
+	found := opened
+	returnType := f.result.TypeOf(n.ID())
+	container := kindsOnly(returnType, containerKinds) && !f.immutable(returnType)
+	for _, member := range target.members {
+		switch {
+		case !member.Native().IsNil() && member.DocType().IsNil():
+		case f.project(member):
+			found.self |= documentedOnly
+		case container:
+		default:
+			if inputs := f.inputs(n); inputs != 0 {
+				found.self |= missedLookup | inputs
+			}
+		}
+	}
+	return found
+}
+
+func (f *file) mayBeUnset(e ast.Expr) bool {
+	switch e.Kind() {
+	case ast.KindVariable:
+		v := ast.Narrow[ast.Variable](e)
+		s := f.scopes[v.ID()]
+		return s == nil || s.statics[f.name(v)]
+	case ast.KindArrayDimFetch:
+		return f.mayBeUnset(ast.Narrow[ast.ArrayDimFetch](e).Array())
+	case ast.KindPropertyFetch:
+		members, resolved := f.propertyMembers(ast.Narrow[ast.PropertyFetch](e))
+		if !resolved {
+			return true
+		}
+		for _, member := range members {
+			if member.Value().IsNil() {
+				return true
+			}
+		}
+		return false
+	case ast.KindStaticPropertyFetch:
+		return true
+	}
+	return false
+}

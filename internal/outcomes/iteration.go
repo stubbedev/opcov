@@ -1,0 +1,182 @@
+package outcomes
+
+import (
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
+
+var comparisons = map[token.Kind]Comparison{
+	token.LessThan:         Less,
+	token.IsSmallerOrEqual: AtMost,
+	token.GreaterThan:      Greater,
+	token.IsGreaterOrEqual: AtLeast,
+	token.IsEqual:          Equal,
+	token.IsNotEqual:       NotEqual,
+	token.IsIdentical:      Identical,
+	token.IsNotIdentical:   NotIdentical,
+}
+
+var nonEmptyKinds = map[types.Kind]bool{types.KindArray: true, types.KindList: true, types.KindShape: true}
+
+func nonEmpty(t types.Type) bool {
+	found := atoms(t)
+	if len(found) == 0 {
+		return false
+	}
+	for _, atom := range found {
+		if !nonEmptyKinds[atom.Kind()] || !atom.NonEmpty() {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *file) iteration(loop ast.Stmt) Iteration {
+	if foreach, isForeach := ast.As[ast.Foreach](loop); isForeach {
+		return f.foreachIteration(foreach)
+	}
+	first, entered := f.firstCheck(ast.Narrow[ast.For](loop))
+	if !entered {
+		return MaybeSkipped{}
+	}
+	return Entered{First: first}
+}
+
+func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
+	subject := foreach.Subject()
+	typed := f.result.TypeOf(subject.ID())
+	if typed.IsNil() {
+		return MaybeEmpty{}
+	}
+	if f.trusted(subject, missedLookup) && nonEmpty(typed) {
+		return NonEmpty{Type: typed.String()}
+	}
+	return MaybeEmpty{Type: typed.String(), Typed: true}
+}
+
+func (f *file) variableName(e ast.Expr) (string, bool) {
+	variable, isVariable := ast.As[ast.Variable](e)
+	if !isVariable {
+		return "", false
+	}
+	return ast.VariableName(f.source.Src, variable), true
+}
+
+func constant(e ast.Expr) bool {
+	switch e.Kind() {
+	case ast.KindLiteral, ast.KindClassConstFetch, ast.KindConstFetch:
+		return true
+	case ast.KindUnary:
+		return constant(ast.Narrow[ast.Unary](e).Operand())
+	}
+	return false
+}
+
+func (f *file) initial(loop ast.For, name string) (ast.Expr, bool) {
+	inits := loop.Init()
+	for i := inits.Len() - 1; i >= 0; i-- {
+		assign, isAssign := ast.As[ast.Assign](inits.At(i))
+		if !isAssign || assign.Op() != token.Equals || assign.ByRef() {
+			return ast.Expr{}, false
+		}
+		assigned, isVariable := f.variableName(assign.Target())
+		if !isVariable {
+			return ast.Expr{}, false
+		}
+		if assigned != name {
+			continue
+		}
+		if !constant(assign.Value()) {
+			return ast.Expr{}, false
+		}
+		return assign.Value(), true
+	}
+	return ast.Expr{}, false
+}
+
+func integerBounds(t types.Type) (types.Range, bool) {
+	found := atoms(t)
+	if len(found) == 0 {
+		return types.Range{}, false
+	}
+	var joined types.Range
+	for i, atom := range found {
+		if atom.Kind() != types.KindInt && atom.Kind() != types.KindIntLit {
+			return types.Range{}, false
+		}
+		r := atom.Range()
+		if i == 0 {
+			joined = r
+			continue
+		}
+		joined.HasMin = joined.HasMin && r.HasMin
+		joined.Min = min(joined.Min, r.Min)
+		joined.HasMax = joined.HasMax && r.HasMax
+		joined.Max = max(joined.Max, r.Max)
+	}
+	return joined, true
+}
+
+func holds(comparison Comparison, start int64, bound types.Range) (int64, bool) {
+	switch comparison {
+	case Less:
+		return bound.Min, bound.HasMin && start < bound.Min
+	case AtMost:
+		return bound.Min, bound.HasMin && start <= bound.Min
+	case Greater:
+		return bound.Max, bound.HasMax && start > bound.Max
+	case AtLeast:
+		return bound.Max, bound.HasMax && start >= bound.Max
+	case Equal, Identical:
+		return bound.Min, bound.HasMin && bound.HasMax && bound.Min == bound.Max && start == bound.Min
+	}
+	return bound.Min, bound.HasMin && bound.HasMax && (start < bound.Min || start > bound.Max)
+}
+
+func (f *file) firstCheck(loop ast.For) (Check, bool) {
+	conditions := loop.Cond()
+	if conditions.Len() != 1 {
+		return Check{}, false
+	}
+	binary, isBinary := ast.As[ast.Binary](conditions.At(0))
+	if !isBinary {
+		return Check{}, false
+	}
+	comparison, compares := comparisons[binary.Op()]
+	if !compares {
+		return Check{}, false
+	}
+	left, leftCounter := f.variableName(binary.Left())
+	right, rightCounter := f.variableName(binary.Right())
+	if leftCounter == rightCounter {
+		return Check{}, false
+	}
+	name, bound, asked := left, binary.Right(), comparison
+	if rightCounter {
+		name, bound, asked = right, binary.Left(), comparison.flip()
+	}
+	if !f.trusted(bound, missedLookup) {
+		return Check{}, false
+	}
+	start, initialised := f.initial(loop, name)
+	if !initialised {
+		return Check{}, false
+	}
+	startType := f.result.TypeOf(start.ID())
+	if startType.IsNil() || startType.Kind() != types.KindIntLit {
+		return Check{}, false
+	}
+	bounds, integer := integerBounds(f.result.TypeOf(bound.ID()))
+	if !integer {
+		return Check{}, false
+	}
+	reached, always := holds(asked, startType.IntValue(), bounds)
+	if !always {
+		return Check{}, false
+	}
+	if rightCounter {
+		return Check{Left: reached, Comparison: comparison, Right: startType.IntValue()}, true
+	}
+	return Check{Left: startType.IntValue(), Comparison: comparison, Right: reached}, true
+}

@@ -1,0 +1,107 @@
+# path function context operator test expected, ported from crates/opcov-php/tests/outcomes.rs
+# a condition whose narrowed type is always truthy or falsy decides its branch
+app/Branches.php instance `if ($type instanceof CleanType)` `$type instanceof CleanType` If truthy
+app/Branches.php missing `if ($flag)` `$flag` If -
+app/Branches.php missing `elseif ($type === null)` `$type === null` If falsy
+app/Branches.php open `if ($flag)` `$flag` If -
+# a short circuit is decided by its left side and each operator is asked apart
+app/Branches.php chained `$type instanceof CleanType && $flag && $other` `$type instanceof CleanType && $flag && $other` If -
+app/Branches.php chained `$type instanceof CleanType && $flag && $other` `$type instanceof CleanType && $flag && $other` And -
+app/Branches.php chained `$type instanceof CleanType && $flag && $other` `$type instanceof CleanType && $flag` And truthy
+app/Branches.php chained `return $type === null || $flag` `$type === null || $flag` Or falsy
+# a ternary is decided by its condition
+app/Branches.php ternary `$picked = $maybe ?: CleanType::ADMIN` `$maybe ?: CleanType::ADMIN` ShortTernary -
+app/Branches.php ternary `$kept = $type ?: CleanType::ADMIN` `$type ?: CleanType::ADMIN` ShortTernary truthy
+app/Branches.php ternary `return $type instanceof CleanType ? $picked->value : $kept->value` `$type instanceof CleanType ? $picked->value : $kept->value` Ternary truthy
+# a coalesce or null safe access on a value that is never null or undefined never falls back
+app/Branches.php coalesced `$first = $type ?? CleanType::ADMIN` `$type ?? CleanType::ADMIN` Coalesce non_null
+app/Branches.php coalesced `$second = $maybe ?? $first` `$maybe ?? $first` Coalesce -
+app/Branches.php coalesced `return $map['key'] ?? $second` `$map['key'] ?? $second` Coalesce -
+app/Branches.php offsets `return $map['key'] ?? 0` `$map['key'] ?? 0` Coalesce -
+app/Branches.php counted `return $count ??= 1` `$count ??= 1` Coalesce -
+app/Branches.php nullsafe `$type?->value` `$type?->value` Nullsafe non_null
+app/Branches.php nullsafe `$maybe?->value` `$maybe?->value` Nullsafe -
+# a lookup of a required shape key is decided by its type
+app/Branches.php documentedShape `return $shape['key'] ?? CleanType::ADMIN` `$shape['key'] ?? CleanType::ADMIN` Coalesce -
+# a value typed only by a docblock or overwritten behind the analyzer s back decides no outcome
+app/Leaks.php documentedProperty `$this->kind?->value` `$this->kind?->value` Nullsafe -
+app/Leaks.php nativeProperty `$this->native?->value` `$this->native?->value` Nullsafe non_null
+app/Leaks.php documentedParameter `$type?->value` `$type?->value` Nullsafe -
+app/Leaks.php nullableParameter `$type?->value` `$type?->value` Nullsafe -
+app/Leaks.php nativeParameter `$type?->value` `$type?->value` Nullsafe non_null
+app/Leaks.php extracted `$type?->value` `$type?->value` Nullsafe -
+app/Leaks.php renamed `$type?->value` `$type?->value` Nullsafe -
+app/Leaks.php returnedLookup `$this->find($map, $key)?->value` `$this->find($map, $key)?->value` Nullsafe -
+# an element built from lookups may be null though the list holding it is not
+app/Leaks.php mappedLookups `return $element ?? CleanType::ADMIN` `$element ?? CleanType::ADMIN` Coalesce -
+# a variable passed to a by reference parameter may hold whatever the callee wrote
+app/Leaks.php writtenThroughReference `$kind?->value` `$kind?->value` Nullsafe -
+app/Leaks.php rewrittenThroughReference `$kind?->value` `$kind?->value` Nullsafe non_null
+app/Leaks.php passedByValue `$kind?->value` `$kind?->value` Nullsafe non_null
+app/Leaks.php calledBack `$kind?->value` `$kind?->value` Nullsafe -
+# a callback a constructor or a setter stores may later receive a lookup that missed
+app/Deferred.php constructed `$type?->value` `$type?->value` Nullsafe -
+app/Deferred.php registered `$type?->value` `$type?->value` Nullsafe -
+# a callback a native function invokes with its own arguments keeps their type
+app/Deferred.php mapped `$type?->value` `$type?->value` Nullsafe non_null
+app/Deferred.php sorted `$left?->value` `$left?->value` Nullsafe non_null
+app/Deferred.php forwarded `$type?->value` `$type?->value` Nullsafe -
+# a method call stores its arguments in its receiver unless it is mutation free
+app/Stored.php pushed `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php put `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php offsetSet `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php appended `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php added `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php pushedCase `$type?->value` `$type?->value` Nullsafe non_null
+app/Stored.php held `$type?->value` `$type?->value` Nullsafe non_null
+app/Stored.php transformed `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php transformedShelf `$type?->value` `$type?->value` Nullsafe -
+app/Stored.php pushedHolder `$holder?->promoted()` `$holder?->promoted()` Nullsafe non_null
+# a call on this or parent stores its arguments in this
+app/Kinds.php pushed `$type?->value` `$type?->value` Nullsafe -
+app/Kinds.php pushedToParent `$type?->value` `$type?->value` Nullsafe -
+# the elements a class declares by docblock may be null wherever its object comes from
+app/Pile.php walked `$type?->value` `$type?->value` Nullsafe -
+app/Pile.php iterated `$type?->value` `$type?->value` Nullsafe -
+app/Pile.php itemized `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php nativeParameter `$type?->value` `$type?->value` Nullsafe -
+# a collection that escapes to project code may hold what it stored there
+app/Shared.php filledByCallee `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php filledByConstructor `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php stashed `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php chained `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php returnedWithReader `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php yielded `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php compacted `$type?->value` `$type?->value` Nullsafe -
+app/Shared.php kept `$type?->value` `$type?->value` Nullsafe non_null
+app/Shared.php returnedAfterReading `$type?->value` `$type?->value` Nullsafe non_null
+# a collection reached through another variable shares its elements
+app/Aliased.php aliased `$type?->value` `$type?->value` Nullsafe -
+app/Aliased.php listed `$type?->value` `$type?->value` Nullsafe -
+app/Aliased.php returnedByPush `$type?->value` `$type?->value` Nullsafe -
+app/Aliased.php iteratedAlias `$type?->value` `$type?->value` Nullsafe -
+app/Aliased.php handedToCallback `$type?->value` `$type?->value` Nullsafe -
+# a generic container that is not traversable holds what any holder stored
+app/Boxed.php registered `$registry->find($id)?->value` `$registry->find($id)?->value` Nullsafe -
+app/Boxed.php filledByCallee `$box->get()?->value` `$box->get()?->value` Nullsafe -
+app/Boxed.php set `$box->get()?->value` `$box->get()?->value` Nullsafe -
+app/Boxed.php aliased `$box->get()?->value` `$box->get()?->value` Nullsafe -
+app/Boxed.php kept `$box->get()?->value` `$box->get()?->value` Nullsafe non_null
+app/Registry.php found `$this->find($id)?->value` `$this->find($id)?->value` Nullsafe -
+# an unserialized value proves nothing whatever its docblock says
+app/Unserialized.php restored `$type?->value` `$type?->value` Nullsafe -
+app/Unserialized.php restoredEach `$type?->value` `$type?->value` Nullsafe -
+# a by reference write of a method a subclass may override is unproven
+app/Refills.php overridable `$kind?->value` `$kind?->value` Nullsafe -
+# anonymous class parameters and property hooks follow the native type rule
+app/Leaks.php anonymousNative `$type?->value` `$type?->value` Nullsafe non_null
+app/Leaks.php anonymousDocumented `$type?->value` `$type?->value` Nullsafe -
+app/Leaks.php anonymousStatic `self::pick()?->value` `self::pick()?->value` Nullsafe non_null
+app/Leaks.php anonymous `nativeLabel = $value?->value` `$value?->value` Nullsafe non_null
+app/Leaks.php anonymous `hintedLabel = $value?->value` `$value?->value` Nullsafe non_null
+app/Leaks.php anonymous `documentedLabel = $value?->value` `$value?->value` Nullsafe -
+app/Leaks.php anonymous `untypedLabel = $value?->value` `$value?->value` Nullsafe -
+# a coalesce on a typed property that may be uninitialized may fall back
+app/Holder.php late `return $this->late ?? CleanType::NORMAL` `$this->late ?? CleanType::NORMAL` Coalesce -
+app/Holder.php preset `return $this->preset ?? CleanType::NORMAL` `$this->preset ?? CleanType::NORMAL` Coalesce non_null
+app/Holder.php promoted `return $this->promoted ?? CleanType::NORMAL` `$this->promoted ?? CleanType::NORMAL` Coalesce -

@@ -1,0 +1,16 @@
+# path function exhaustive, ported from crates/opcov-php/tests/outcomes.rs
+app/Users.php isSsoUser yes
+app/Users.php ofCleanType yes
+app/Users.php missingNull no
+app/Users.php narrowed yes
+app/Users.php declaredOnly no
+app/Users.php literals yes
+app/Users.php open no
+app/Users.php fromString yes
+app/Users.php tryFromString no
+app/Suit.php label yes
+app/Branches.php matchedLookup no
+app/Claims.php status no
+app/Tagged.php status no
+# a match over a method's nullable enum return, from #235
+app/Provenance.php label yes

@@ -1,0 +1,7 @@
+# case reason: cases that wait on phpkit; each one fails the run once it passes, so it is taken off this list
+sliced `phpkit types array_slice of a non-empty literal with a negative length that leaves elements as a possibly empty list`
+slicedConstant `phpkit types array_slice of a non-empty literal with a negative length that leaves elements as a possibly empty list`
+chunkedByZero `phpkit types array_chunk with a length below 1 as a non-empty list where PHP throws a ValueError`
+chunkedZero `phpkit types array_chunk with a length below 1 as a non-empty list where PHP throws a ValueError`
+chunkedZeroConstant `phpkit types array_chunk with a length below 1 as a non-empty list where PHP throws a ValueError`
+held `phpkit reads @pure but not @psalm-mutation-free, so a mutation-free method is taken to store its argument`

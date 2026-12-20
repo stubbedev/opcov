@@ -1,0 +1,51 @@
+# loop iteration, ported from crates/opcov-php/tests/iteration.rs; a foreach names its value variable, a for its counter
+foreach inherited non_empty
+foreach traited non_empty
+foreach closed non_empty
+foreach unioned non_empty
+foreach listed non_empty
+foreach helped non_empty
+foreach annotation non_empty
+foreach shape non_empty
+foreach annotationList non_empty
+foreach sliced non_empty
+foreach slicedConstant non_empty
+foreach chunkedGuarded non_empty
+foreach chunked non_empty
+foreach chunkedKeys non_empty
+foreach chunkedConstant non_empty
+foreach chunkedNamedConstant non_empty
+foreach chunkedGuardedConstant non_empty
+foreach chunkedAssignedConstant non_empty
+foreach mappedValue non_empty
+foreach assignedMappedValue non_empty
+foreach literalOfLookups non_empty
+foreach maybe maybe_empty
+foreach optionalShape maybe_empty
+foreach undocumented maybe_empty
+foreach character maybe_empty
+foreach nulled maybe_empty
+foreach rewritten maybe_empty
+foreach aliasedItem maybe_empty
+foreach throughAlias maybe_empty
+foreach sharedItem maybe_empty
+foreach capturedItem maybe_empty
+foreach slicedList maybe_empty
+foreach chunkedUnguarded maybe_empty
+foreach chunkedByZero maybe_empty
+foreach chunkedZero maybe_empty
+foreach chunkedZeroConstant maybe_empty
+foreach chunkedMaybeEmpty maybe_empty
+foreach reloopedId maybe_empty
+for sweep `1 <= 3`
+for code `0 < 4`
+for down `0 < 3`
+for paired `0 !== 3`
+for late maybe_skipped
+for bounded maybe_skipped
+for counted maybe_skipped
+for reassigned maybe_skipped
+for stepped maybe_skipped
+for compound maybe_skipped
+for open maybe_skipped
+for reboundStep maybe_skipped
