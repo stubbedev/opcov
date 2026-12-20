@@ -77,17 +77,12 @@ type memo struct {
 	facts atomic.Pointer[facts]
 }
 
-type worker struct {
-	analyzer *analyzer.Analyzer
-	arena    *types.Arena
-}
-
 type Searcher struct {
-	x       *index.Index
-	memos   []memo
-	lowered []string
-	dynamic []func() bool
-	workers sync.Pool
+	x         *index.Index
+	memos     []memo
+	lowered   []string
+	dynamic   []func() bool
+	analyzers sync.Pool
 }
 
 func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
@@ -97,10 +92,10 @@ func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
 		s.lowered[i] = strings.ToLower(source.Src)
 		s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
 	}
-	s.workers.New = func() any {
+	s.analyzers.New = func() any {
 		cfg := analyzer.Configure(analyzer.DefaultLevel)
 		cfg.Extensions = extensions()
-		return &worker{analyzer: analyzer.New(x.Codebase(), cfg), arena: types.NewArena()}
+		return analyzer.New(x.Codebase(), cfg)
 	}
 	return s
 }
@@ -118,11 +113,10 @@ func (s *Searcher) analyse(source *index.Source) *facts {
 		f.untyped = source.Tree.Errors[0].Message
 		sites = collectSites(source, nil)
 	} else {
-		w := s.workers.Get().(*worker)
-		result := w.analyzer.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, w.arena)
+		a := s.analyzers.Get().(*analyzer.Analyzer)
+		result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
 		sites = collectSites(source, &result)
-		w.arena.Reset()
-		s.workers.Put(w)
+		s.analyzers.Put(a)
 	}
 	lines := index.NewLines(source.Src)
 	h := s.x.Hierarchy()
