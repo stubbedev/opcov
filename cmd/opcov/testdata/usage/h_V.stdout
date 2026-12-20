@@ -6,6 +6,7 @@ Commands:
   merge      Merge opcov reports of parallel runs into one report
   convert    Convert an opcov report to Clover, Cobertura, lcov, HTML or a php-code-coverage report
   consumers  Find the code that uses changed PHP members: methods, functions, constants, properties and the code the framework calls
+  serve      Keep the PHP index of a project warm and up to date, so opcov consumers answers in milliseconds
   help       Print this message or the help of the given subcommand(s)
 
 Options:

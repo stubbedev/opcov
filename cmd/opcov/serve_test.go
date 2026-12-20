@@ -1,0 +1,255 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	runtimeVariable  = "XDG_RUNTIME_DIR"
+	runtimePattern   = "opcov-run"
+	serveStartup     = 30 * time.Second
+	servePoll        = 20 * time.Millisecond
+	settle           = time.Second
+	stoppedOutput    = "opcov serve stopped\n"
+	notRunningOutput = "opcov serve is not running\n"
+	idleLog          = "opcov serve: stopping after 1s without a query"
+	analysedLog      = "analysed"
+	updatedLog       = "updated"
+	rebuiltLog       = "rebuilt"
+	servedKey        = "served"
+	analysedKey      = "analysed"
+	consumersKey     = "consumers"
+	pathKey          = "path"
+	receivers        = "app/Uses/Receivers.php"
+	renderCall       = "        $report->render();\n"
+	composerFile     = "composer.json"
+	newSource        = "app/Uses/Fresh.php"
+	newSourceCode    = "<?php\n\nnamespace App\\Uses;\n\nuse App\\Services\\Report;\n\nfinal class Fresh\n{\n    public function run(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
+	ledgerTest       = "tests/Unit/ReportTest.php"
+	ledgerSource     = "<?php\n\nnamespace Tests\\Unit;\n\nuse App\\Services\\Report;\n\nfinal class ReportTest\n{\n    public function test_renders(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
+	devManifest      = "{\"autoload\": {\"psr-4\": {\"App\\\\\": \"app/\"}}, \"autoload-dev\": {\"psr-4\": {\"Tests\\\\\": \"tests/\"}}}\n"
+)
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type server struct {
+	log  *syncBuffer
+	code *int
+	done chan struct{}
+}
+
+func startServe(t *testing.T, root string) server {
+	t.Helper()
+	runtime := os.Getenv(runtimeVariable)
+	s := server{log: &syncBuffer{}, code: new(int), done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		*s.code = run([]string{serveName, "--root", root}, testVersion, streams{in: strings.NewReader(""), out: &bytes.Buffer{}, err: s.log})
+	}()
+	deadline := time.Now().Add(serveStartup)
+	for !strings.Contains(s.log.String(), analysedLog) {
+		entries, _ := os.ReadDir(runtime)
+		if time.Now().After(deadline) {
+			t.Fatalf("opcov serve did not listen and warm up: %d entries in %s, log:\n%s", len(entries), runtime, s.log.String())
+		}
+		select {
+		case <-s.done:
+			t.Fatalf("opcov serve exited with %d before it listened:\n%s", *s.code, s.log.String())
+		case <-time.After(servePoll):
+		}
+	}
+	t.Cleanup(func() { stopServe(t, root, s) })
+	return s
+}
+
+func stopServe(t *testing.T, root string, s server) {
+	t.Helper()
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if got := runOpcov(serveName, "--root", root, "--stop"); got.stdout != stoppedOutput {
+		t.Errorf("serve --stop wrote %q, %q", got.stdout, got.stderr)
+	}
+	<-s.done
+	if *s.code != exitOK {
+		t.Errorf("opcov serve exited with %d:\n%s", *s.code, s.log.String())
+	}
+}
+
+func (s server) waitFor(t *testing.T, text string) {
+	t.Helper()
+	deadline := time.Now().Add(serveStartup)
+	for !strings.Contains(s.log.String(), text) {
+		if time.Now().After(deadline) {
+			t.Fatalf("opcov serve did not log %q:\n%s", text, s.log.String())
+		}
+		time.Sleep(servePoll)
+	}
+}
+
+func consumersJSON(t *testing.T, root string, extra ...string) map[string]any {
+	t.Helper()
+	got := runOpcov(append([]string{consumersName, "--root", root, "--target", renderTarget, "--format", formatJSON}, extra...)...)
+	if got.code != exitOK {
+		t.Fatalf("consumers %v exits %d: %s", extra, got.code, got.stderr)
+	}
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &answer); err != nil {
+		t.Fatalf("consumers %v: %v in %s", extra, err, got.stdout)
+	}
+	return answer
+}
+
+func withoutOrigin(answer map[string]any) map[string]any {
+	stripped := maps.Clone(answer)
+	delete(stripped, servedKey)
+	delete(stripped, analysedKey)
+	return stripped
+}
+
+func expectServedLikeInProcess(t *testing.T, root string, extra ...string) map[string]any {
+	t.Helper()
+	served := consumersJSON(t, root, extra...)
+	if served[servedKey] != true {
+		t.Fatalf("the server does not answer %v: %v", extra, served)
+	}
+	alone := consumersJSON(t, root, append(extra, "--"+argNoServe)...)
+	if alone[servedKey] != false {
+		t.Fatalf("--no-serve is answered by the server: %v", alone)
+	}
+	if !reflect.DeepEqual(withoutOrigin(served), withoutOrigin(alone)) {
+		t.Errorf("served %v\nin process %v", served, alone)
+	}
+	return served
+}
+
+func servedProject(t *testing.T) string {
+	t.Helper()
+	runtime, err := os.MkdirTemp("", runtimePattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(runtime); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Setenv(runtimeVariable, runtime)
+	return consumersProject(t)
+}
+
+func TestARunningServerAnswersLikeASearchInProcessAndFollowsEdits(t *testing.T) {
+	root := servedProject(t)
+	s := startServe(t, root)
+	expectServedLikeInProcess(t, root)
+	edited := filepath.Join(root, receivers)
+	writeFile(t, edited, strings.Replace(readFile(t, edited), renderCall, "\n\n"+renderCall, 1))
+	s.waitFor(t, updatedLog+" "+receivers)
+	after := expectServedLikeInProcess(t, root)
+	first := after[consumersKey].([]any)[0].(map[string]any)
+	if first[pathKey] != receivers || first["last"] != float64(26) {
+		t.Errorf("the edit is not seen: %v", first)
+	}
+	stopServe(t, root, s)
+	if answer := consumersJSON(t, root); answer[servedKey] != false {
+		t.Errorf("without a server the search runs in process: %v", answer)
+	}
+}
+
+func TestTestsIndexTheAutoloadDevSourcesServedAndInProcessAlike(t *testing.T) {
+	root := servedProject(t)
+	writeFile(t, filepath.Join(root, composerFile), devManifest)
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, ledgerTest)), directoryMode); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, ledgerTest), ledgerSource)
+	startServe(t, root)
+	tested := expectServedLikeInProcess(t, root, "--"+argTests)
+	if !consumerIn(tested, ledgerTest) {
+		t.Errorf("--tests searches the autoload-dev sources: %v", tested)
+	}
+	production := expectServedLikeInProcess(t, root)
+	if consumerIn(production, ledgerTest) {
+		t.Errorf("without --tests the autoload-dev sources are not searched: %v", production)
+	}
+}
+
+func consumerIn(answer map[string]any, path string) bool {
+	for _, c := range answer[consumersKey].([]any) {
+		if c.(map[string]any)[pathKey] == path {
+			return true
+		}
+	}
+	return false
+}
+
+func TestReadingOrTouchingFilesThroughALinkedRootNeitherRebuildsNorUpdatesTheIndex(t *testing.T) {
+	project := servedProject(t)
+	root := filepath.Join(filepath.Dir(project), "linked")
+	if err := os.Symlink(project, root); err != nil {
+		t.Fatal(err)
+	}
+	s := startServe(t, root)
+	for _, path := range []string{composerFile, "vendor/composer/autoload_psr4.php", receivers} {
+		readFile(t, filepath.Join(root, path))
+	}
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(root, composerFile), now, now); err != nil {
+		t.Fatal(err)
+	}
+	if answer := consumersJSON(t, root); answer[servedKey] != true {
+		t.Fatalf("the server does not answer: %v", answer)
+	}
+	time.Sleep(settle)
+	if logged := s.log.String(); strings.Contains(logged, rebuiltLog) || strings.Contains(logged, updatedLog) {
+		t.Errorf("reading or touching changed the index:\n%s", logged)
+	}
+}
+
+func TestAnIdleServerStopsAndAStopWithoutOneSaysSo(t *testing.T) {
+	root := servedProject(t)
+	log := &syncBuffer{}
+	code := run([]string{serveName, "--root", root, "--" + argIdleTimeout, "1"}, testVersion, streams{in: strings.NewReader(""), out: &bytes.Buffer{}, err: log})
+	if code != exitOK || !strings.Contains(log.String(), idleLog) {
+		t.Errorf("exit %d, log:\n%s", code, log.String())
+	}
+	if got := runOpcov(serveName, "--root", root, "--stop"); got.code != exitOK || got.stdout != notRunningOutput {
+		t.Errorf("serve --stop without a server: exit %d, %q, %q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestANewSourceRebuildsTheServedIndex(t *testing.T) {
+	root := servedProject(t)
+	s := startServe(t, root)
+	writeFile(t, filepath.Join(root, newSource), newSourceCode)
+	s.waitFor(t, newSource+" is not an indexed project source")
+	if answer := expectServedLikeInProcess(t, root); !consumerIn(answer, newSource) {
+		t.Errorf("the new source is not searched: %v", answer)
+	}
+}

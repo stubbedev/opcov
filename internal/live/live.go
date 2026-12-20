@@ -27,8 +27,10 @@ type Answer struct {
 }
 
 type Live struct {
+	project  *index.Project
 	index    *index.Index
 	searcher *consumers.Searcher
+	inputs   inputs
 }
 
 func Open(root string, sources Sources) (*Live, error) {
@@ -36,7 +38,12 @@ func Open(root string, sources Sources) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
-	x, err := index.Build(sources.scoped(p))
+	read, err := readInputs(p.Root())
+	if err != nil {
+		return nil, err
+	}
+	p = sources.scoped(p)
+	x, err := index.Build(p)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +51,18 @@ func Open(root string, sources Sources) (*Live, error) {
 	if err != nil {
 		return nil, errors.Join(err, x.Close())
 	}
-	return &Live{index: x, searcher: consumers.New(x, runtime)}, nil
+	return &Live{project: p, index: x, searcher: consumers.New(x, runtime), inputs: read}, nil
+}
+
+func (l *Live) Root() string { return l.project.Root() }
+
+func (l *Live) WatchedWithTests() []string { return l.project.WithDevelopment().Entries() }
+
+func (l *Live) Scanned() int { return l.index.Stats().Scanned }
+
+func (l *Live) Warm() int {
+	l.searcher.Warm()
+	return l.searcher.Analysed()
 }
 
 func (w *Live) Answer(q consumers.Query) Answer {

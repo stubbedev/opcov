@@ -81,7 +81,8 @@ func TestConsumersRefusesInputItCannotRead(t *testing.T) {
 		{args: []string{"--root", root, "--target", `method App\Nope`}, stderr: "invalid target \"method App\\\\Nope\": expected `<kind> <Class>::<member>` for method, constant and property, or `<kind> <name>` for function and global-constant\n"},
 		{args: []string{"--root", root, "--diff", "-"}, stdin: "@@ -1 +1 @@\n", stderr: "standard input line 1: hunk before a `+++` file header\n"},
 		{args: []string{"--root", root, "--depth", "two", "--target", renderTarget}, stderr: "--depth takes a whole number, not \"two\"\n"},
-		{args: []string{"--root", missing, "--target", renderTarget}, stderr: "not a composer project: " + filepath.Join(missing, "composer.json") + " does not exist\n"},
+		{args: []string{"--root", missing, "--target", renderTarget}, stderr: "cannot resolve " + missing + ": No such file or directory (os error 2)\n"},
+		{args: []string{"--root", missing, "--target", renderTarget, "--no-serve"}, stderr: "not a composer project: " + filepath.Join(missing, "composer.json") + " does not exist\n"},
 	} {
 		got := runOpcovWith(c.stdin, append([]string{consumersName}, c.args...)...)
 		if got.code != exitFailed || got.stdout != "" || got.stderr != c.stderr {

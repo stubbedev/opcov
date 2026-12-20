@@ -2,10 +2,10 @@ package index
 
 import (
 	"fmt"
-
-	"github.com/stubbedev/phpkit/hostfs"
 	"slices"
 	"strings"
+
+	"github.com/stubbedev/phpkit/hostfs"
 )
 
 type Rebuild uint8

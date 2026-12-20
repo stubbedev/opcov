@@ -179,6 +179,12 @@ func (p *Project) ClassFile(class string) (string, bool) {
 
 func (p *Project) SourceFiles() []string { return p.filesUnder(p.scope) }
 
+func (p *Project) Entries() []string { return slices.Clone(p.scope) }
+
+func (p *Project) Covers(abs string) bool {
+	return slices.ContainsFunc(p.scope, func(entry string) bool { return within(entry, abs) })
+}
+
 func (p *Project) AllFiles() []string { return p.filesUnder(slices.Concat(p.scope, p.development)) }
 
 func (p *Project) filesUnder(entries []string) []string {

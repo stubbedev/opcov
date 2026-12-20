@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/live"
+	"github.com/stubbedev/opcov/internal/serve"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -29,6 +30,7 @@ const (
 	argStrip   = "strip"
 	argDepth   = "depth"
 	argTests   = "tests"
+	argNoServe = "no-serve"
 
 	rootValue    = "DIR"
 	targetValue  = "TARGET"
@@ -44,6 +46,7 @@ const (
 	depthHelp    = "Call-graph levels to follow: 1 finds the code that uses the targets, 2 also the code that uses the typed consumers [default: 1]"
 	consumerHelp = "Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error) [default: text]"
 	testsHelp    = "Also index and search the autoload-dev sources, so the tests that use the targets are consumers"
+	noServeHelp  = "Search in this process even when opcov serve runs for the project"
 
 	formatText  = "text"
 	formatJSON  = "json"
@@ -96,7 +99,7 @@ type found struct {
 	served bool
 }
 
-func consumersCommand() subcommand {
+func consumersCommand(version string) subcommand {
 	return subcommand{
 		spec: cli.Command{
 			Name:  consumersName,
@@ -111,9 +114,12 @@ func consumersCommand() subcommand {
 				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: depthHelp},
 				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: consumerHelp, Values: consumerFormats},
 				{ID: argTests, Long: argTests, Help: testsHelp},
+				{ID: argNoServe, Long: argNoServe, Help: noServeHelp},
 			},
 		},
-		run: consumersReport,
+		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
+			return consumersReport(matches, s, version)
+		},
 	}
 }
 
@@ -223,7 +229,7 @@ func sourcesOf(matches *cli.Matches) live.Sources {
 	return live.Autoloaded
 }
 
-func consumersReport(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
+func consumersReport(matches *cli.Matches, s streams, version string) (failure.Verdict, *failure.Failure) {
 	root, failed := projectRoot(matches)
 	if failed != nil {
 		return failure.Clean, failed
@@ -232,15 +238,26 @@ func consumersReport(matches *cli.Matches, s streams) (failure.Verdict, *failure
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	w, err := live.Open(root, sourcesOf(matches))
+	result, err := find(root, version, query, sourcesOf(matches), !matches.Has(argNoServe))
 	if err != nil {
 		return failure.Clean, failure.NewFailed(err.Error())
 	}
-	result := found{answer: w.Answer(query)}
-	if err := w.Close(); err != nil {
-		return failure.Clean, failure.NewFailed(err.Error())
-	}
 	return failure.Clean, renderFound(s, formatOf(matches), result)
+}
+
+func find(root, version string, query consumers.Query, sources live.Sources, askServe bool) (found, error) {
+	if askServe {
+		answer, served, err := serve.Ask(root, version, query, sources)
+		if err != nil || served {
+			return found{answer: answer, served: served}, err
+		}
+	}
+	l, err := live.Open(root, sources)
+	if err != nil {
+		return found{}, err
+	}
+	answer := l.Answer(query)
+	return found{answer: answer}, l.Close()
 }
 
 func formatOf(matches *cli.Matches) string {
