@@ -1,0 +1,18 @@
+{
+    "packages": [
+        {
+            "name": "laravel/framework"
+        },
+        {
+            "name": "mockery/mockery"
+        },
+        {
+            "name": "pestphp/pest"
+        },
+        {
+            "name": "phpunit/phpunit"
+        }
+    ],
+    "dev": true,
+    "dev-package-names": []
+}

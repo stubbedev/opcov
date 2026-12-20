@@ -1,11 +1,16 @@
 {
     "packages": [
         {
+            "name": "laravel/framework"
+        },
+        {
             "name": "laravel/mcp",
             "version": "v0.5.9",
             "extra": {
                 "laravel": {
-                    "providers": ["Laravel\\Mcp\\Server\\McpServiceProvider"]
+                    "providers": [
+                        "Laravel\\Mcp\\Server\\McpServiceProvider"
+                    ]
                 }
             }
         },
@@ -13,5 +18,7 @@
             "name": "spatie/laravel-data",
             "version": "4.23.1"
         }
-    ]
+    ],
+    "dev": true,
+    "dev-package-names": []
 }

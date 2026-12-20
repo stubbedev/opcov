@@ -4,7 +4,9 @@
             "name": "acme/package",
             "extra": {
                 "laravel": {
-                    "providers": ["Acme\\Package\\AcmeServiceProvider"]
+                    "providers": [
+                        "Acme\\Package\\AcmeServiceProvider"
+                    ]
                 }
             }
         },
@@ -12,9 +14,19 @@
             "name": "ignored/package",
             "extra": {
                 "laravel": {
-                    "providers": ["Ignored\\Package\\IgnoredServiceProvider"]
+                    "providers": [
+                        "Ignored\\Package\\IgnoredServiceProvider"
+                    ]
                 }
             }
+        },
+        {
+            "name": "laravel/framework"
+        },
+        {
+            "name": "symfony/finder"
         }
-    ]
+    ],
+    "dev": true,
+    "dev-package-names": []
 }

@@ -1,0 +1,15 @@
+{
+    "packages": [
+        {
+            "name": "acme/kit"
+        },
+        {
+            "name": "laravel/framework"
+        },
+        {
+            "name": "psr/container"
+        }
+    ],
+    "dev": true,
+    "dev-package-names": []
+}

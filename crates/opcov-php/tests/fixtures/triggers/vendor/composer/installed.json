@@ -1,0 +1,12 @@
+{
+    "packages": [
+        {
+            "name": "laravel/framework"
+        },
+        {
+            "name": "nesbot/carbon"
+        }
+    ],
+    "dev": true,
+    "dev-package-names": []
+}

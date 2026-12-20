@@ -43,6 +43,7 @@ const (
 	errReached  = "%s reached = %v, want %v"
 	errSources  = "Stats() = %+v, want %d sources"
 	errAlias    = "Class(%s) = %s, %v; want %s"
+	errFixtures = "glob %s: %v"
 	sourceFiles = "SourceFiles()"
 	allFiles    = "AllFiles()"
 )
@@ -154,5 +155,24 @@ func TestALaravelRootAliasNamesItsFacade(t *testing.T) {
 	class, ok := x.Codebase().Class(artisanAlias)
 	if !ok || class.Name() != artisanFacade {
 		t.Errorf(errAlias, artisanAlias, class.Name(), ok, artisanFacade)
+	}
+}
+
+func TestEveryComposerFixtureBuilds(t *testing.T) {
+	manifests, err := filepath.Glob(filepath.Join(fixtures, "*", manifestName))
+	if err != nil || len(manifests) == 0 {
+		t.Fatalf(errFixtures, fixtures, err)
+	}
+	for _, path := range manifests {
+		root := filepath.Dir(path)
+		t.Run(filepath.Base(root), func(t *testing.T) {
+			x, err := index.Build(open(t, root))
+			if err != nil {
+				t.Fatalf(errBuild, root, err)
+			}
+			if err := x.Close(); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

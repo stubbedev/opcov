@@ -1,5 +1,18 @@
 {
-    "packages": [],
+    "packages": [
+        {
+            "name": "laravel/framework"
+        },
+        {
+            "name": "nesbot/carbon"
+        },
+        {
+            "name": "pestphp/pest"
+        },
+        {
+            "name": "psr/container"
+        }
+    ],
     "dev": true,
     "dev-package-names": []
 }

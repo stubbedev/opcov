@@ -1,12 +1,19 @@
 {
     "packages": [
         {
+            "name": "laravel/framework"
+        },
+        {
             "name": "livewire/livewire",
             "extra": {
                 "laravel": {
-                    "providers": ["Livewire\\LivewireServiceProvider"]
+                    "providers": [
+                        "Livewire\\LivewireServiceProvider"
+                    ]
                 }
             }
         }
-    ]
+    ],
+    "dev": true,
+    "dev-package-names": []
 }
