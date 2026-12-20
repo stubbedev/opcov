@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/strictjson"
@@ -265,6 +266,11 @@ func firstDifference(left, right Header) (HeaderField, string, string, bool) {
 	}
 	var none string
 	return 0, none, none, false
+}
+
+func (h Header) Equal(other Header) bool {
+	_, _, _, differs := firstDifference(h, other)
+	return !differs && slices.Equal(h.Tests.subjects, other.Tests.subjects)
 }
 
 type mergePlan struct {

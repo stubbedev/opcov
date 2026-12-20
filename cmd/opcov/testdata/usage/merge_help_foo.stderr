@@ -1,0 +1,6 @@
+error: unexpected value 'foo' for '--help' found; no more were expected
+
+Usage: opcov merge --output <OUT> --help <INPUT>...
+
+For more information, try '--help'.
+

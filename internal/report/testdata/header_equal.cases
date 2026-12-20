@@ -1,0 +1,7 @@
+# mutations of stream_head.json: from, to, whether the headers stay equal
+`"T::a"`              `"T::a"`              true
+`"T::b"`              `"T::c"`              false
+`"tests":["T::a","T::b"]` `"tests":["T::a","T::b",{"bucket":"bootstrap"}]` false
+`"opcov":"1.0.0"`     `"opcov":"1.1.0"`     false
+`"root":"/srv/app"`   `"root":"/srv/other"` false
+`"exclude_pattern":null` `"exclude_pattern":"~x~"` false

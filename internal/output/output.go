@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/stubbedev/opcov/internal/oserror"
 )
 
 const (
@@ -58,9 +60,9 @@ var stepVerbs = [...]string{
 
 func (f *IoFailure) Error() string {
 	if f.Step == Rename {
-		return fmt.Sprintf(errRename, stepVerbs[f.Step], f.Path, f.Target, f.Err)
+		return fmt.Sprintf(errRename, stepVerbs[f.Step], f.Path, f.Target, oserror.Describe(f.Err))
 	}
-	return fmt.Sprintf(errStep, stepVerbs[f.Step], f.Path, f.Err)
+	return fmt.Sprintf(errStep, stepVerbs[f.Step], f.Path, oserror.Describe(f.Err))
 }
 
 func (f *IoFailure) Unwrap() error {

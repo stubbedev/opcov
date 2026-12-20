@@ -1,0 +1,12 @@
+Convert an opcov report to Clover, Cobertura, lcov or HTML
+
+Usage: opcov convert --format <FORMAT> --output <OUT> <REPORT>
+
+Arguments:
+  <REPORT>  opcov report to convert
+
+Options:
+      --format <FORMAT>  Format to write [possible values: clover, cobertura, lcov, html]
+  -o, --output <OUT>     File to write
+  -h, --help             Print help
+

@@ -33,6 +33,8 @@ const (
 	errUnexpectedNil = "WriteAtomically(%s) succeeded, want an error"
 	errStep          = "failure = %#v, want an I/O failure at step %v"
 	errMessage       = "message %q does not start with %q"
+	errCause         = "message %q does not end with %q"
+	missingCause     = ": No such file or directory (os error 2)"
 )
 
 var errContent = errors.New(contentFailure)
@@ -120,6 +122,9 @@ func TestAMissingDirectoryIsReportedWithTheTemporaryPath(t *testing.T) {
 	}
 	if prefix := createMessage + filepath.Join(missing, temporaryStart); !strings.HasPrefix(failed.Error(), prefix) {
 		t.Errorf(errMessage, failed.Error(), prefix)
+	}
+	if !strings.HasSuffix(failed.Error(), missingCause) {
+		t.Errorf(errCause, failed.Error(), missingCause)
 	}
 }
 

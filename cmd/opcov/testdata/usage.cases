@@ -1,0 +1,88 @@
+# name, exit code, arguments: what opcov prints for help, version and usage errors
+merge 2 merge
+merge_h 0 merge -h
+merge_help 0 merge --help
+merge_a_json 2 merge a.json
+merge_o_x 2 merge -o x
+merge_a_o_x_o_y 2 merge a -o x -o y
+merge_foo_a_o_x 2 merge --foo a -o x
+merge_x_a_o_x 2 merge -x a -o x
+merge_a_o 2 merge a -o
+merge_a_output 2 merge a --output
+merge_a_output_again 2 merge a --output=
+convert 2 convert
+convert_h 0 convert -h
+convert_r_format_cov_o_x 2 convert r --format cov -o x
+convert_r_format_xyz_o_x 2 convert r --format xyz -o x
+convert_r_s_format_lcov_o_x 2 convert r s --format lcov -o x
+convert_V 2 convert -V
+convert_r_format_LCOV_o_x 2 convert r --format LCOV -o x
+convert_r_format_o_x 2 convert r --format= -o x
+convert_r_format_lcov_help 0 convert r --format lcov --help
+help_merge 0 help merge
+help_convert 0 help convert
+help_help 0 help help
+help_bogus 2 help bogus
+merg 2 merg
+bogus 2 bogus
+version 0 --version
+V 0 -V
+merge_version 2 merge --version
+convert_r_format_lcov_format_html_o_x 2 convert r --format lcov --format html -o x
+convert_o_x_r 2 convert -o x r
+convert_format_lcov_r 2 convert --format=lcov r
+merge_ox_json 2 merge -ox.json
+merge_o_x_json 2 merge -o=x.json
+help_merge_convert 2 help merge convert
+help_merge_extra 2 help merge extra
+convert_r_format 2 convert r --format
+merge_h_bogus 0 merge -h --bogus
+merge_bogus_h 2 merge --bogus -h
+V_merge 0 -V merge
+convert_r_format_clov_o_x 2 convert r --format clov -o x
+convert_r_format_coberture_o_x 2 convert r --format coberture -o x
+merge_a_o_x_output_y 2 merge a -o x --output=y
+merge_outpt_x 2 merge --outpt x
+merge_out_x_a 2 merge --out x a
+convert_forma_lcov 2 convert --forma lcov
+merge_o_x_a 2 merge -o -x a
+merge_o_foo_a 2 merge -o --foo a
+convert_r_format_o_x_again 2 convert r --format -o x
+help_h 2 help -h
+help_merge_h 2 help merge -h
+outpt_merge 2 --outpt merge
+hel 2 --hel
+merge_hel 2 merge --hel
+merge_hx 0 merge -hx
+merge_xh 2 merge -xh
+help_foo 2 help --foo
+merge_help_foo 2 merge --help=foo
+merge_o_x_o 2 merge -o x -o
+convert_r_format_lcov_x_o_y 2 convert r --format lcov=x -o y
+convert_format_lcov_format 2 convert --format lcov --format
+h_V 0 -h -V
+V_h 0 -V -h
+merge_h_again 2 merge -- -h
+convert_r_format_lcov 2 convert -- r --format lcov
+merge_again 2 merge --
+merge_output 2 merge --output -
+help_merg 2 help merg
+versio 2 --versio
+V_x 0 -V=x
+version_x 2 --version=x
+merge_h_x 0 merge -h=x
+convert_forma_lcov_again 2 convert --forma=lcov
+merge_again_again 2 -- merge
+help_merge_again 2 help merge --
+merge_1_o_x 2 merge -1 -o x
+merge_x 2 merge --=x
+merge_o_x_again 2 merge ---o x
+foo 2 --foo
+x 2 -x
+no_arguments 2
+help 0 help
+h 0 -h
+help_again 0 --help
+merge_a_empty 2 merge a ""
+convert_empty_format_lcov_o_x 2 convert "" --format lcov -o x
+empty 2 --

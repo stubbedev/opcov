@@ -1,0 +1,8 @@
+error: unexpected argument '--version' found
+
+  tip: to pass '--version' as a value, use '-- --version'
+
+Usage: opcov merge --output <OUT> <INPUT>...
+
+For more information, try '--help'.
+

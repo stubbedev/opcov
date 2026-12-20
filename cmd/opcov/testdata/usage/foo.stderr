@@ -1,0 +1,6 @@
+error: unexpected argument '--foo' found
+
+Usage: opcov <COMMAND>
+
+For more information, try '--help'.
+

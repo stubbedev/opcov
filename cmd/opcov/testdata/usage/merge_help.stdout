@@ -1,0 +1,11 @@
+Merge opcov reports of parallel runs into one report
+
+Usage: opcov merge --output <OUT> <INPUT>...
+
+Arguments:
+  <INPUT>...  Reports to merge
+
+Options:
+  -o, --output <OUT>  Merged report to write
+  -h, --help          Print help
+

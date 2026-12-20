@@ -1,0 +1,8 @@
+error: unexpected argument '--hel' found
+
+  tip: a similar argument exists: '--help'
+
+Usage: opcov --help <COMMAND>
+
+For more information, try '--help'.
+

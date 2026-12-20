@@ -1,0 +1,8 @@
+error: unexpected argument 'merge' found
+
+  tip: subcommand 'merge' exists; to use it, remove the '--' before it
+
+Usage: opcov <COMMAND>
+
+For more information, try '--help'.
+

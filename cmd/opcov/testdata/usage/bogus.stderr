@@ -1,0 +1,6 @@
+error: unrecognized subcommand 'bogus'
+
+Usage: opcov <COMMAND>
+
+For more information, try '--help'.
+

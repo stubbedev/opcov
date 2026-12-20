@@ -1,0 +1,8 @@
+error: unexpected argument '--outpt' found
+
+  tip: a similar argument exists: '--output'
+
+Usage: opcov merge --output <OUT> <INPUT>...
+
+For more information, try '--help'.
+

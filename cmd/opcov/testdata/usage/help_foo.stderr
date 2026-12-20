@@ -1,0 +1,6 @@
+error: unrecognized subcommand '--foo'
+
+Usage: opcov <COMMAND>
+
+For more information, try '--help'.
+

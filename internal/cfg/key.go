@@ -395,7 +395,7 @@ func (AnonymousClass) classRank() int {
 	return 1
 }
 
-func compareClasses(a, b ClassRef) int {
+func CompareClasses(a, b ClassRef) int {
 	if order := cmp.Compare(a.classRank(), b.classRank()); order != 0 {
 		return order
 	}
@@ -501,7 +501,11 @@ func (MethodKey) keyRank() int {
 }
 
 func (k PropertyHookKey) String() string {
-	return k.Class.String() + memberSeparator + propertySigil + k.Property.text + memberSeparator + k.Hook.String()
+	return k.Class.String() + memberSeparator + k.Member()
+}
+
+func (k PropertyHookKey) Member() string {
+	return propertySigil + k.Property.text + memberSeparator + k.Hook.String()
 }
 
 func (k PropertyHookKey) NamedFile() (FilePath, bool) {
@@ -548,10 +552,10 @@ func CompareFunctionKeys(a, b FunctionKey) int {
 		return cmp.Compare(left.Name.text, b.(NamedFunctionKey).Name.text)
 	case MethodKey:
 		right := b.(MethodKey)
-		return cmp.Or(compareClasses(left.Class, right.Class), cmp.Compare(left.Method.text, right.Method.text))
+		return cmp.Or(CompareClasses(left.Class, right.Class), cmp.Compare(left.Method.text, right.Method.text))
 	case PropertyHookKey:
 		right := b.(PropertyHookKey)
-		return cmp.Or(compareClasses(left.Class, right.Class), cmp.Compare(left.Property.text, right.Property.text), cmp.Compare(left.Hook, right.Hook))
+		return cmp.Or(CompareClasses(left.Class, right.Class), cmp.Compare(left.Property.text, right.Property.text), cmp.Compare(left.Hook, right.Hook))
 	}
 	return compareLocations(a.(ClosureKey).location(), b.(ClosureKey).location())
 }

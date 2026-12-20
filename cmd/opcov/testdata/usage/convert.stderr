@@ -1,0 +1,9 @@
+error: the following required arguments were not provided:
+  --format <FORMAT>
+  --output <OUT>
+  <REPORT>
+
+Usage: opcov convert --format <FORMAT> --output <OUT> <REPORT>
+
+For more information, try '--help'.
+

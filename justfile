@@ -140,3 +140,10 @@ go-lint:
 # Run the Go tests.
 go-test:
     go test ./...
+
+# Build the Go opcov CLI into `out`, stamped with the workspace version from Cargo.toml.
+go-build out="target/go/opcov":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "opcov-cli") | .version')"
+    go build -trimpath -ldflags "-X main.version=$version" -o "{{ out }}" ./cmd/opcov

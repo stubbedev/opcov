@@ -1,0 +1,8 @@
+error: unexpected argument '-V' found
+
+  tip: to pass '-V' as a value, use '-- -V'
+
+Usage: opcov convert --format <FORMAT> --output <OUT> <REPORT>
+
+For more information, try '--help'.
+

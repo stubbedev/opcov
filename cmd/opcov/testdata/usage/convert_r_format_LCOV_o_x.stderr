@@ -1,0 +1,5 @@
+error: invalid value 'LCOV' for '--format <FORMAT>'
+  [possible values: clover, cobertura, lcov, html]
+
+For more information, try '--help'.
+

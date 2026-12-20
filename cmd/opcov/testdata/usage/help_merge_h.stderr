@@ -1,0 +1,6 @@
+error: unrecognized subcommand '-h'
+
+Usage: opcov merge --output <OUT> <INPUT>...
+
+For more information, try '--help'.
+

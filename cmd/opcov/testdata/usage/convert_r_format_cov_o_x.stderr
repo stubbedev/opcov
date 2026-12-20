@@ -1,0 +1,7 @@
+error: invalid value 'cov' for '--format <FORMAT>'
+  [possible values: clover, cobertura, lcov, html]
+
+  tip: a similar value exists: 'lcov'
+
+For more information, try '--help'.
+

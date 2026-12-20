@@ -1,0 +1,5 @@
+error: a value is required for '--format <FORMAT>' but none was supplied
+  [possible values: clover, cobertura, lcov, html]
+
+For more information, try '--help'.
+

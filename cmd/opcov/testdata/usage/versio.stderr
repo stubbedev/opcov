@@ -1,0 +1,8 @@
+error: unexpected argument '--versio' found
+
+  tip: a similar argument exists: '--version'
+
+Usage: opcov --version <COMMAND>
+
+For more information, try '--help'.
+

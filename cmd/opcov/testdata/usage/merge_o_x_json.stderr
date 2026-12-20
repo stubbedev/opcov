@@ -1,0 +1,7 @@
+error: the following required arguments were not provided:
+  <INPUT>...
+
+Usage: opcov merge --output <OUT> <INPUT>...
+
+For more information, try '--help'.
+
