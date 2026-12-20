@@ -1,0 +1,54 @@
+{"targets": ["method App\\Edits\\Service::run", "method App\\Edits\\Other::run"], "edit": "app/Edits/Caller.php"}
+-- want --
+rebuild: edited in place
+app/Edits/Caller.php:9 method App\Edits\Other::run typed
+app/Edits/Caller.php:10 method App\Edits\Other::run typed
+app/Edits/Caller.php:11 method App\Edits\Service::run typed
+-- app/Edits/Service.php --
+<?php
+
+namespace App\Edits;
+
+final class Service
+{
+    public function run(): void
+    {
+    }
+}
+-- app/Edits/Other.php --
+<?php
+
+namespace App\Edits;
+
+final class Other
+{
+    public function run(): void
+    {
+    }
+}
+-- app/Edits/Caller.php --
+<?php
+
+namespace App\Edits;
+
+final class Caller
+{
+    public function call(Service $service, Other $other): void
+    {
+        $service->run();
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edits;
+
+final class Caller
+{
+    public function call(Service $service, Other $other): void
+    {
+        $other->run();
+        $other->run();
+        $service->run();
+    }
+}

@@ -79,7 +79,7 @@ type memo struct {
 
 type Searcher struct {
 	x         *index.Index
-	memos     []memo
+	memos     []*memo
 	lowered   []string
 	dynamic   []func() bool
 	analyzers sync.Pool
@@ -87,10 +87,9 @@ type Searcher struct {
 
 func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
 	sources := x.Sources()
-	s := &Searcher{x: x, memos: make([]memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources))}
+	s := &Searcher{x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources))}
 	for i, source := range sources {
-		s.lowered[i] = strings.ToLower(source.Src)
-		s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
+		s.reset(i, source)
 	}
 	s.analyzers.New = func() any {
 		cfg := analyzer.Configure(analyzer.DefaultLevel)
@@ -100,8 +99,29 @@ func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
 	return s
 }
 
+func (s *Searcher) reset(i int, source *index.Source) {
+	s.memos[i] = &memo{}
+	s.lowered[i] = strings.ToLower(source.Src)
+	s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
+}
+
+func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
+	rebuild, err := s.x.Edit(path, contents)
+	if err != nil || rebuild != index.InPlace {
+		return rebuild, err
+	}
+	i, _ := s.x.Position(path)
+	s.reset(i, s.x.Sources()[i])
+	s.facts(i)
+	return rebuild, nil
+}
+
+func (s *Searcher) Warm() {
+	parallel.For(len(s.memos), func(i int) { s.facts(i) })
+}
+
 func (s *Searcher) facts(i int) *facts {
-	m := &s.memos[i]
+	m := s.memos[i]
 	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i])) })
 	return m.facts.Load()
 }

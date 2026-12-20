@@ -1,0 +1,16 @@
+{"targets": ["method App\\Services\\Report::render"], "edit": "app/Edits/New.php"}
+-- want --
+rebuild: not an indexed project source
+app/Uses/Receivers.php:15 method App\Services\Report::render typed
+app/Uses/Receivers.php:16 method App\Services\Report::render typed
+app/Uses/Receivers.php:17 method App\Services\Report::render typed
+app/Uses/Receivers.php:19 method App\Services\Report::render dispatched
+app/Uses/Receivers.php:21 method App\Services\Report::render unresolved_receiver
+-- edited --
+<?php
+
+namespace App\Edits;
+
+final class Fresh
+{
+}

@@ -280,11 +280,16 @@ func (x *Index) Hierarchy() *Hierarchy { return x.hierarchy }
 func (x *Index) Sources() []*Source { return x.sources }
 
 func (x *Index) Source(path string) (*Source, bool) {
-	i, ok := x.positions[path]
+	i, ok := x.Position(path)
 	if !ok {
 		return nil, false
 	}
 	return x.sources[i], true
+}
+
+func (x *Index) Position(path string) (int, bool) {
+	i, ok := x.positions[path]
+	return i, ok
 }
 
 func (x *Index) Stats() Stats { return Stats{Scanned: x.scanned, Sources: len(x.sources)} }

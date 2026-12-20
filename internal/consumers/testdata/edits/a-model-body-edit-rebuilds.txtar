@@ -1,0 +1,31 @@
+{"targets": ["method App\\Models\\Post::publish"], "edit": "app/Models/Post.php"}
+-- want --
+rebuild: its body feeds the framework facts
+app/Uses/Eloquent.php:12 method App\Models\Post::publish typed
+app/Uses/Eloquent.php:13 method App\Models\Post::publish typed
+app/Uses/Eloquent.php:14 method App\Models\Post::publish typed
+-- edited --
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Post extends Model
+{
+    public function newEloquentBuilder($query): PostBuilder
+    {
+        return new PostBuilder();
+    }
+
+    /** @return HasMany<Comment, $this> */
+    public function comments(): HasMany
+    {
+        return $this->hasMany(Post::class);
+    }
+
+    public function publish(): void
+    {
+    }
+}

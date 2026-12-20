@@ -16,6 +16,8 @@ const (
 	eloquentModel   = `Illuminate\Database\Eloquent\Model`
 	eloquentBuilder = `Illuminate\Database\Eloquent\Builder`
 	builderFactory  = "newEloquentBuilder"
+	serviceProvider = `Illuminate\Support\ServiceProvider`
+	facade          = `Illuminate\Support\Facades\Facade`
 )
 
 type ScopeKind uint8
