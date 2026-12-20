@@ -2,6 +2,8 @@ package index
 
 import (
 	"fmt"
+
+	"github.com/stubbedev/phpkit/hostfs"
 	"slices"
 	"strings"
 )
@@ -13,6 +15,8 @@ const (
 	NotASource
 	Declarations
 	FrameworkFacts
+	Includes
+	Reaches
 )
 
 var rebuildReasons = [...]string{
@@ -20,6 +24,8 @@ var rebuildReasons = [...]string{
 	NotASource:     "not an indexed project source",
 	Declarations:   "its declarations changed",
 	FrameworkFacts: "its body feeds the framework facts",
+	Includes:       "it changed which files it includes",
+	Reaches:        "it reaches a class the index has not scanned",
 }
 
 func (r Rebuild) String() string { return rebuildReasons[r] }
@@ -44,6 +50,12 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 	if x.feedsFramework(edited.source) {
 		return FrameworkFacts, edited.source.Tree.Close()
 	}
+	if !slices.Equal(old.includes, edited.source.includes) {
+		return Includes, edited.source.Tree.Close()
+	}
+	if x.reachesUnscanned(edited.source) {
+		return Reaches, edited.source.Tree.Close()
+	}
 	x.symbols.Set(old.Abs, edited.table)
 	x.codebase.Set(old.Abs, edited.source.Scan)
 	x.sources[i] = edited.source
@@ -61,6 +73,18 @@ func (x *Index) feedsFramework(s *Source) bool {
 	}
 	return false
 }
+
+func (x *Index) reachesUnscanned(s *Source) bool {
+	return slices.ContainsFunc(s.References, func(class string) bool {
+		if _, known := x.codebase.Class(class); known {
+			return false
+		}
+		_, found := x.project.ClassFile(class)
+		return found
+	})
+}
+
+func (x *Index) Reads(abs string) bool { return x.read[hostfs.Key(abs)] }
 
 func skeleton(s *Source) string {
 	var b strings.Builder

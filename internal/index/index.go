@@ -39,6 +39,7 @@ type Source struct {
 	Names      *names.Table
 	Scan       *codex.File
 	References []string
+	includes   []string
 }
 
 type Stats struct {
@@ -55,6 +56,7 @@ type Index struct {
 	sources   []*Source
 	positions map[string]int
 	scanned   int
+	read      map[string]bool
 	hierarchy *Hierarchy
 }
 
@@ -71,10 +73,9 @@ type visit struct {
 }
 
 type scanned struct {
-	source   *Source
-	table    *symbols.Table
-	reach    reach
-	includes []string
+	source *Source
+	table  *symbols.Table
+	reach  reach
 }
 
 func Build(p *Project) (*Index, error) {
@@ -87,9 +88,10 @@ func Build(p *Project) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), hierarchy: newHierarchy(cb, files)}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files)}
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
+		x.read[hostfs.Key(f.source.Abs)] = true
 		if f.reach == everything {
 			x.positions[f.source.Path] = len(x.sources)
 			x.sources = append(x.sources, f.source)
@@ -129,7 +131,7 @@ func reachable(p *Project) ([]scanned, error) {
 				claim(abs, declarations)
 			}
 		}
-		for _, abs := range f.includes {
+		for _, abs := range f.source.includes {
 			if p.exists(abs) {
 				claim(abs, declarations)
 			}
@@ -195,8 +197,9 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 		Names:      resolved,
 		Scan:       codex.Scan(v.abs, tree, src, resolved, table),
 		References: referencedClasses(tree, src, resolved, v.reach),
+		includes:   included(abs, table),
 	}
-	f := scanned{source: source, table: table, reach: v.reach, includes: included(abs, table)}
+	f := scanned{source: source, table: table, reach: v.reach}
 	if v.reach == everything {
 		source.Tree = tree
 		return f, nil
