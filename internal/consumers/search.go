@@ -82,12 +82,17 @@ type Searcher struct {
 	memos     []*memo
 	lowered   []string
 	dynamic   []func() bool
+	hooks     []*hooks
+	framework func() *framework
 	analyzers sync.Pool
 }
 
 func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
 	sources := x.Sources()
-	s := &Searcher{x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources))}
+	s := &Searcher{
+		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
+		hooks: make([]*hooks, len(sources)),
+	}
 	for i, source := range sources {
 		s.reset(i, source)
 	}
@@ -103,6 +108,15 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.memos[i] = &memo{}
 	s.lowered[i] = strings.ToLower(source.Src)
 	s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
+	s.hooks[i] = nil
+	s.framework = sync.OnceValue(func() *framework {
+		parallel.For(len(s.hooks), func(i int) {
+			if s.hooks[i] == nil {
+				s.hooks[i] = scanHooks(s.x.Sources()[i])
+			}
+		})
+		return newFramework(s.x.Hierarchy(), s.hooks)
+	})
 }
 
 func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
@@ -117,6 +131,7 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 }
 
 func (s *Searcher) Warm() {
+	s.framework()
 	parallel.For(len(s.memos), func(i int) { s.facts(i) })
 }
 
@@ -131,11 +146,12 @@ func (s *Searcher) analyse(source *index.Source) *facts {
 	f := &facts{words: map[string]bool{}}
 	if len(source.Tree.Errors) > 0 {
 		f.untyped = source.Tree.Errors[0].Message
-		sites = collectSites(source, nil)
+		sites = collectSites(s.x.Hierarchy(), types.NewArena(), source, nil)
 	} else {
 		a := s.analyzers.Get().(*analyzer.Analyzer)
-		result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
-		sites = collectSites(source, &result)
+		dst := types.NewArena()
+		result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, dst)
+		sites = collectSites(s.x.Hierarchy(), dst, source, &result)
 		s.analyzers.Put(a)
 	}
 	lines := index.NewLines(source.Src)
@@ -200,7 +216,7 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 }
 
 func (s *Searcher) Uses(request target.Request) Search {
-	m := newMatcher(s.x.Hierarchy(), request.Targets)
+	m := newMatcher(s.framework(), request.Targets)
 	wanted := s.wanted(request, m)
 	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
 	needles := m.needles()

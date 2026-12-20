@@ -1,0 +1,31 @@
+{"targets": ["method App\\Observers\\PostObserver::created", "method App\\Models\\MakesSlug::bootMakesSlug", "method App\\Listeners\\CommentSubscriber::onCreated"], "within": ["app/Models/Post.php", "app/Uses/Events.php"]}
+-- want --
+app/Models/Post.php:18 method App\Models\MakesSlug::bootMakesSlug typed
+app/Uses/Events.php:12 method App\Models\MakesSlug::bootMakesSlug typed
+app/Uses/Events.php:13 method App\Models\MakesSlug::bootMakesSlug typed
+app/Uses/Events.php:14 method App\Observers\PostObserver::created typed
+app/Uses/Events.php:15 method App\Observers\PostObserver::created typed
+app/Uses/Events.php:16 method App\Listeners\CommentSubscriber::onCreated typed
+app/Uses/Events.php:16 method App\Models\MakesSlug::bootMakesSlug typed
+app/Uses/Events.php:17 method App\Models\MakesSlug::bootMakesSlug typed
+-- app/Uses/Events.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Comment;
+use App\Models\Post;
+
+final class Events
+{
+    public function run(Post $post, Comment $comment): void
+    {
+        $post->comments->first();
+        Comment::visible();
+        $post->save();
+        Post::query()->published()->create([]);
+        $comment->save();
+        new Comment();
+        Post::query()->first();
+    }
+}

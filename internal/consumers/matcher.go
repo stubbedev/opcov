@@ -27,13 +27,19 @@ type match struct {
 
 type matcher struct {
 	h       *index.Hierarchy
+	f       *framework
 	members map[memberKey][]declared
 	globals map[memberKey]target.Target
+	armed   []armed
 }
 
-func newMatcher(h *index.Hierarchy, targets []target.Target) *matcher {
-	m := &matcher{h: h, members: map[memberKey][]declared{}, globals: map[memberKey]target.Target{}}
+func newMatcher(f *framework, targets []target.Target) *matcher {
+	h := f.h
+	m := &matcher{h: h, f: f, members: map[memberKey][]declared{}, globals: map[memberKey]target.Target{}}
 	for _, t := range targets {
+		for _, tr := range f.triggers(t) {
+			m.armed = append(m.armed, armed{target: t.String(), trigger: tr})
+		}
 		key := memberKey{t.Kind, t.Key()}
 		if t.Kind.Global() {
 			m.globals[key] = t
@@ -185,7 +191,26 @@ func (m *matcher) globalUse(kind target.Kind, candidates []string) []match {
 	return nil
 }
 
+func (m *matcher) triggered(reference Reference) []match {
+	if len(m.armed) == 0 {
+		return nil
+	}
+	var found []match
+	for _, o := range m.f.occurrences(reference) {
+		for _, a := range m.armed {
+			if r, ok := a.reached(m.f, o); ok {
+				found = append(found, match{target: a.target, resolution: r})
+			}
+		}
+	}
+	return found
+}
+
 func (m *matcher) matches(reference Reference, scope index.Scope) []match {
+	return append(m.memberMatches(reference, scope), m.triggered(reference)...)
+}
+
+func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match {
 	switch r := reference.(type) {
 	case FunctionUse:
 		return m.globalUse(target.Function, r.Candidates)
@@ -222,6 +247,13 @@ func (m *matcher) needles() map[string]bool {
 	}
 	for key := range m.globals {
 		needles[strings.ToLower(shortName(key.member))] = true
+	}
+	for _, a := range m.armed {
+		for _, o := range a.trigger.occasions {
+			for _, needle := range o.needles(m.f) {
+				needles[strings.ToLower(needle)] = true
+			}
+		}
 	}
 	delete(needles, "")
 	return needles

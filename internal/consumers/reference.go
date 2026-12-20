@@ -18,21 +18,32 @@ type Reference interface {
 	forCopy(user, parent string) Reference
 }
 
-type FunctionUse struct{ Candidates []string }
+type argument struct {
+	names   []string
+	objects []string
+}
+
+type FunctionUse struct {
+	Candidates []string
+	Argument   argument
+}
 
 type ConstantUse struct{ Candidates []string }
 
 type MethodUse struct {
 	Member      string
 	Receivers   Classes
+	Query       Classes
 	Dispatch    Dispatch
 	ThroughThis bool
+	Argument    argument
 }
 
 type StaticUse struct {
 	Member    string
 	Receivers Classes
 	Dispatch  Dispatch
+	Argument  argument
 }
 
 type NewUse struct {
@@ -54,6 +65,7 @@ type EntryKey struct {
 type PropertyUse struct {
 	Member    string
 	Receivers Classes
+	Fetched   Classes
 	Dispatch  Dispatch
 	Key       EntryKey
 }
@@ -92,6 +104,7 @@ func (r ConstantUse) forCopy(string, string) Reference { return r }
 
 func (r MethodUse) forCopy(user, parent string) Reference {
 	r.Receivers = r.Receivers.forCopy(user, parent)
+	r.Query = r.Query.forCopy(user, parent)
 	return r
 }
 

@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	eloquentModel   = `Illuminate\Database\Eloquent\Model`
-	eloquentBuilder = `Illuminate\Database\Eloquent\Builder`
+	EloquentModel   = `Illuminate\Database\Eloquent\Model`
+	EloquentBuilder = `Illuminate\Database\Eloquent\Builder`
 	builderFactory  = "newEloquentBuilder"
 	serviceProvider = `Illuminate\Support\ServiceProvider`
 	facade          = `Illuminate\Support\Facades\Facade`
@@ -272,14 +272,14 @@ func (h *Hierarchy) Sees(scope Scope, audience Audience) bool {
 }
 
 func (h *Hierarchy) Builder(model string) (string, bool) {
-	if strings.EqualFold(model, eloquentModel) || !h.Is(model, eloquentModel) {
+	if strings.EqualFold(model, EloquentModel) || !h.Is(model, EloquentModel) {
 		return "", false
 	}
 	k, _ := h.cb.Class(model)
-	if found, ok := k.Method(builderFactory); ok && !strings.EqualFold(found.Declaring().Name(), eloquentModel) {
-		if t := found.Member().Type(); t.Kind() == types.KindNamed && h.Is(t.Class(), eloquentBuilder) {
+	if found, ok := k.Method(builderFactory); ok && !strings.EqualFold(found.Declaring().Name(), EloquentModel) {
+		if t := found.Member().Type(); t.Kind() == types.KindNamed && h.Is(t.Class(), EloquentBuilder) {
 			return t.Class(), true
 		}
 	}
-	return eloquentBuilder, h.Exists(eloquentBuilder)
+	return EloquentBuilder, h.Exists(EloquentBuilder)
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
@@ -30,34 +31,37 @@ type frame struct {
 
 type collector struct {
 	source  *index.Source
-	types   func(ast.NodeID) Classes
-	classes func(ast.NodeID) Classes
+	h       *index.Hierarchy
+	dst     *types.Arena
+	typeOf  func(ast.NodeID) types.Type
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
 	keys    map[ast.NodeID]EntryKey
 	found   []located
 }
 
-func collectSites(source *index.Source, result *analyzer.Result) []located {
-	c := &collector{source: source, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{}}
+func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result) []located {
+	c := &collector{source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{}}
 	for class := range source.Scan.Classes() {
 		c.scanned[class.Span().Start] = class
 	}
-	c.types = func(id ast.NodeID) Classes {
+	c.typeOf = func(id ast.NodeID) types.Type {
 		if result == nil {
-			return unknownClasses()
+			return types.Type{}
 		}
-		return classesOf(result.TypeOf(id), c.this(), readObjects)
-	}
-	c.classes = func(id ast.NodeID) Classes {
-		if result == nil {
-			return unknownClasses()
-		}
-		return classesOf(result.TypeOf(id), c.this(), readClassNames)
+		return result.TypeOf(id)
 	}
 	c.frames = []frame{{}}
 	c.walk(source.Tree.Program().Node())
 	return c.found
+}
+
+func (c *collector) types(id ast.NodeID) Classes {
+	return classesOf(c.typeOf(id), c.this(), readObjects)
+}
+
+func (c *collector) classes(id ast.NodeID) Classes {
+	return classesOf(c.typeOf(id), c.this(), readClassNames)
 }
 
 func (c *collector) frame() frame { return c.frames[len(c.frames)-1] }
@@ -190,7 +194,10 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late})
 		return
 	}
-	c.push(call.Node(), MethodUse{Member: member, Receivers: receivers, Dispatch: Late, ThroughThis: throughThis})
+	c.push(call.Node(), MethodUse{
+		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
+		Argument: c.argument(call.Args()),
+	})
 }
 
 func (c *collector) staticCall(call ast.StaticCall) {
@@ -200,7 +207,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch})
 		return
 	}
-	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch})
+	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
 }
 
 func (c *collector) created(created ast.New) {
@@ -232,7 +239,7 @@ func (c *collector) functionCall(call ast.Call) {
 		return
 	}
 	if candidates, ok := c.candidates(name, names.Function); ok {
-		c.push(call.Node(), FunctionUse{Candidates: candidates})
+		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
 }
 
@@ -271,7 +278,45 @@ func (c *collector) property(fetch ast.PropertyFetch) {
 		c.push(fetch.Node(), AnyUse{Kind: target.Property, Receivers: receivers, Dispatch: Late})
 		return
 	}
-	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()]})
+	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Fetched: c.fetched(receivers, member), Dispatch: Late, Key: c.keys[fetch.ID()]})
+}
+
+func (c *collector) query(object ast.Expr) Classes {
+	return queriedModels(c.h, c.dst, c.typeOf(object.ID()), c.this())
+}
+
+func (c *collector) fetched(receivers Classes, relation string) Classes {
+	var found Classes
+	for _, model := range receivers.Known {
+		if !c.h.Exists(model) || !c.h.Is(model, index.EloquentModel) {
+			continue
+		}
+		related := relatedModels(c.h, c.dst, model, relation)
+		found = Classes{Known: append(found.Known, related.Known...), Open: found.Open || related.Open}
+	}
+	return found.with(found.Known)
+}
+
+func (c *collector) argument(args ast.ArgList) argument {
+	var found argument
+	if args.Args().Len() == 0 {
+		return found
+	}
+	for atom := range c.typeOf(args.Args().At(0).Value().ID()).Atoms() {
+		switch atom.Kind() {
+		case types.KindStringLit:
+			found.names = append(found.names, atom.Literal())
+		case types.KindClassStringLit:
+			found.names = append(found.names, atom.Class())
+		case types.KindClassString:
+			if of := atom.Of(); !of.IsNil() && of.Kind() == types.KindNamed {
+				found.names = append(found.names, of.Class())
+			}
+		case types.KindNamed:
+			found.objects = append(found.objects, atom.Class())
+		}
+	}
+	return found
 }
 
 func (c *collector) staticProperty(fetch ast.StaticPropertyFetch) {

@@ -301,7 +301,7 @@ func (x *Index) Stats() Stats {
 	return Stats{
 		Scanned: x.scanned,
 		Sources: len(x.sources),
-		Models:  len(x.hierarchy.Descendants(eloquentModel)),
+		Models:  len(x.hierarchy.Descendants(EloquentModel)),
 		Facades: len(x.hierarchy.Descendants(facade)),
 	}
 }

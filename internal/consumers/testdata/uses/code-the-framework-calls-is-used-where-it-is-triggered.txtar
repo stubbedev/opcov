@@ -1,0 +1,9 @@
+{"targets": ["method App\\Actions\\Publish::handle", "method App\\Jobs\\SendDigest::handle", "method App\\Jobs\\SendDigest::failed", "method App\\Jobs\\PlainHandler::handle", "method App\\Listeners\\PostSubscriber::onPublished"]}
+-- want --
+app/Actions/Runs.php:9 method App\Actions\Publish::handle via App\Actions\Publish typed
+app/Uses/Framework.php:17 method App\Jobs\SendDigest::failed typed
+app/Uses/Framework.php:17 method App\Jobs\SendDigest::handle typed
+app/Uses/Framework.php:18 method App\Jobs\SendDigest::failed typed
+app/Uses/Framework.php:18 method App\Jobs\SendDigest::handle typed
+app/Uses/Framework.php:20 method App\Listeners\PostSubscriber::onPublished typed
+app/Uses/Framework.php:21 method App\Listeners\PostSubscriber::onPublished typed

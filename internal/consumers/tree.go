@@ -320,7 +320,7 @@ func (s *Searcher) runs(m *matcher, caller held, inner link) bool {
 }
 
 func (s *Searcher) settle(consumers map[string]*found, roots map[string]bool) map[string]target.Resolution {
-	m := newMatcher(s.x.Hierarchy(), nil)
+	m := newMatcher(s.framework(), nil)
 	byMember := map[string]string{}
 	for slot, entry := range consumers {
 		if entry.consumer.Member != "" {

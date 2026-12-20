@@ -1,0 +1,5 @@
+{"targets": ["method App\\Console\\Reindex::handle"]}
+-- want --
+app/Uses/Facades.php:15 method App\Console\Reindex::handle typed
+app/Uses/Facades.php:16 method App\Console\Reindex::handle typed
+app/Uses/Facades.php:17 method App\Console\Reindex::handle typed

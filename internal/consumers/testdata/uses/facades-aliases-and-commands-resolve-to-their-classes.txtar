@@ -1,0 +1,8 @@
+{"targets": ["method App\\Services\\Clock::now", "method App\\Console\\Reindex::handle"]}
+-- skip --
+stubbedev/phpkit#80: a facade whose accessor an app service provider binds (Time to App\Services\Clock) is untyped
+-- want --
+app/Uses/Facades.php:14 method App\Services\Clock::now typed
+app/Uses/Facades.php:15 method App\Console\Reindex::handle typed
+app/Uses/Facades.php:16 method App\Console\Reindex::handle typed
+app/Uses/Facades.php:17 method App\Console\Reindex::handle typed
