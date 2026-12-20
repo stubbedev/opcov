@@ -1,6 +1,6 @@
 github.com/stubbedev/memory-go v0.6.1 h1:4nbou8Her0zvkDbsM9hIfdNz0COA2VwkxCqrnRuM1Bg=
 github.com/stubbedev/memory-go v0.6.1/go.mod h1:xFfvhQ09d56u2cwLypPpEZS/iPQcZ3zW1XAUM8lp66Y=
-github.com/stubbedev/phpkit v0.0.0-20261220210827-00824e32e6d6 h1:ceKwMCt9ynf+oDMQqHVGTd3vUKAZ2/DHDWeRplWUzkY=
-github.com/stubbedev/phpkit v0.0.0-20261220210827-00824e32e6d6/go.mod h1:FpOLisgGCE6zmUZQ28A3walhDK33/OrefwNujzBZJzM=
+github.com/stubbedev/phpkit v0.0.0-20261220214658-887bb76d3ee0 h1:d1ajLDV54iVJHrIau+kTUIhhRx9W/VzmMAeY1VC/HKI=
+github.com/stubbedev/phpkit v0.0.0-20261220214658-887bb76d3ee0/go.mod h1:FpOLisgGCE6zmUZQ28A3walhDK33/OrefwNujzBZJzM=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
 golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
