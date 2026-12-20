@@ -53,7 +53,7 @@ var conversions = []conversion{
 	{"xml-nosource", []string{formatFlag, "phpunit-xml", "--exclude-source-from-xml-coverage"}},
 	{"jsonl", []string{formatFlag, "jsonl"}},
 	{"coverage.cov", []string{formatFlag, "php"}},
-	{"disable-ignore/openclover.xml", []string{formatFlag, "openclover", "--disable-coverage-ignore"}},
+	{"disable-ignore/openclover.xml", []string{formatFlag, "openclover", disableIgnoreFlag}},
 	{"ignore-deprecated/openclover.xml", []string{formatFlag, "openclover", "--ignore-deprecated-code"}},
 }
 
@@ -180,7 +180,7 @@ func TestCodeCoverageOptionsRefuseFormatsTheyDoNotApplyTo(t *testing.T) {
 	}{
 		{[]string{formatFlag, "lcov", "--colors"}, "--colors applies only to --format text"},
 		{[]string{formatFlag, "text", "--crap4j-threshold", "5"}, "--crap4j-threshold applies only to --format crap4j"},
-		{[]string{formatFlag, "clover", "--disable-coverage-ignore"}, "--disable-coverage-ignore applies only to --format a php-code-coverage format"},
+		{[]string{formatFlag, "clover", "--ignore-deprecated-code"}, "--ignore-deprecated-code applies only to --format a php-code-coverage format"},
 		{[]string{formatFlag, "text", "--low-upper-bound", "high"}, `--low-upper-bound takes a whole number, not "high"`},
 		{[]string{formatFlag, "text", "--low-upper-bound", "95"}, "--low-upper-bound 95 is larger than --high-lower-bound 90"},
 	} {

@@ -107,8 +107,12 @@ func readFile(t *testing.T, path string) string {
 
 func project(t *testing.T, added extras) (string, string) {
 	t.Helper()
+	return projectWith(t, readFile(t, filepath.Join(fixtureDir, fixtureSource)), added)
+}
+
+func projectWith(t *testing.T, source string, added extras) (string, string) {
+	t.Helper()
 	directory := workspace(t)
-	source := readFile(t, filepath.Join(fixtureDir, fixtureSource))
 	writeFile(t, filepath.Join(directory, fixtureSource), source)
 	reportPath := filepath.Join(directory, reportName)
 	writeFile(t, reportPath, fooReport(directory, digest([]byte(source)), added))

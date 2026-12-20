@@ -64,7 +64,6 @@ var (
 	codeCoverageFormats = []convert.Format{convert.Text, convert.Crap4J, convert.OpenClover, convert.PHPUnitXML, convert.JSONL, convert.PHP}
 	textFormat          = []convert.Format{convert.Text}
 	optionFormats       = map[string][]convert.Format{
-		argDisableIgnore:    codeCoverageFormats,
 		argIgnoreDeprecated: codeCoverageFormats,
 		argOnlySummary:      textFormat,
 		argShowUncovered:    textFormat,
@@ -136,11 +135,8 @@ func number(matches *cli.Matches, id string, fallback int) (int, *failure.Failur
 
 func codeCoverageOptions(matches *cli.Matches) (convert.CodeCoverageOptions, *failure.Failure) {
 	options := convert.DefaultCodeCoverageOptions()
-	if matches.Has(argDisableIgnore) {
-		options.Analysis.Annotations = analysis.DisregardAnnotations
-	}
 	if matches.Has(argIgnoreDeprecated) {
-		options.Analysis.Deprecated = analysis.IgnoreDeprecated
+		options.Deprecated = analysis.IgnoreDeprecated
 	}
 	if matches.Has(argOnlySummary) {
 		options.Text.Detail = codecoverage.SummaryOnly
@@ -218,6 +214,10 @@ func convertReport(matches *cli.Matches, version string) *failure.Failure {
 	if failed != nil {
 		return failed
 	}
-	input := convert.Input{Report: path, Header: header, Format: format, Version: version, Filter: filter, CodeCoverage: options}
+	annotations := analysis.HonourAnnotations
+	if matches.Has(argDisableIgnore) {
+		annotations = analysis.DisregardAnnotations
+	}
+	input := convert.Input{Report: path, Header: header, Format: format, Version: version, Filter: filter, Annotations: annotations, CodeCoverage: options}
 	return convert.Convert(input, pathSink{target: matches.Value(argOutput)})
 }

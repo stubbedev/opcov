@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/codecoverage/analysis"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/oserror"
 	"github.com/stubbedev/opcov/internal/output"
@@ -118,6 +119,7 @@ type Input struct {
 	Format       Format
 	Version      string
 	Filter       Filter
+	Annotations  analysis.Annotations
 	CodeCoverage CodeCoverageOptions
 }
 
@@ -140,7 +142,8 @@ func (f Filter) admits(disk string) bool {
 
 type context struct {
 	Input
-	debug string
+	debug    string
+	excluded exclusion
 }
 
 func (c *context) fail(err error) *failure.Failure {
@@ -154,15 +157,13 @@ func (c *context) changed() error {
 	return failure.NewFailed(fmt.Sprintf(errChanged, c.Report))
 }
 
-func each[T any](c *context, work func(int, *view.FileView, report.FileCoverage) (T, error), emit func(T) error) error {
-	paths, tests := c.Header.Paths, c.Header.Tests
+func entries[T any](c *context, work stream.Process[T], emit func(T) error) error {
 	wants := func(path report.SourcePath) bool {
-		return stream.SourceFiles(path) && c.Filter.admits(paths.DiskPath(path))
+		return stream.SourceFiles(path) && c.Filter.admits(c.Header.Paths.DiskPath(path))
 	}
 	return stream.Entries(c.Report, c.Header, wants,
 		func(sequence int, path report.SourcePath, file report.FileCoverage) (T, error) {
-			fileView := view.Of(paths, tests, path, file)
-			value, err := work(sequence, &fileView, file)
+			value, err := work(sequence, path, file)
 			if err != nil {
 				return value, c.fail(err)
 			}
@@ -176,9 +177,28 @@ func each[T any](c *context, work func(int, *view.FileView, report.FileCoverage)
 		})
 }
 
+func each[T any](c *context, work func(int, *view.FileView, report.FileCoverage) (T, error), emit func(T) error) error {
+	return entries(c,
+		func(sequence int, path report.SourcePath, file report.FileCoverage) (T, error) {
+			kept, err := c.excluded.apply(path, file)
+			if err != nil {
+				var zero T
+				return zero, err
+			}
+			fileView := view.Of(c.Header.Paths, c.Header.Tests, path, kept)
+			return work(sequence, &fileView, kept)
+		},
+		emit)
+}
+
 func Convert(input Input, sink Sink) *failure.Failure {
 	format := formats[input.Format]
 	c := &context{Input: input, debug: format.debug}
+	excluded, err := exclusionOf(input)
+	if err != nil {
+		return c.fail(err)
+	}
+	c.excluded = excluded
 	if err := format.target.emit(c, sink); err != nil {
 		return c.fail(err)
 	}

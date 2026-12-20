@@ -62,7 +62,8 @@ are in [scale.md](scale.md#reports-and-cli).
 
 ## Source files
 
-`gate`, `doctor` and `convert --format html` read the measured sources. A file
+`gate`, `doctor` and `convert` (unless `--disable-coverage-ignore` is given
+with `lcov`, `clover` or `cobertura`) read the measured sources. A file
 key of the report resolves against `paths.root` in relative mode, or is used
 as is in absolute mode. The file's SHA-256 must equal the report's `sha256`;
 otherwise the run stops with exit code 2, because the coverage belongs to a
@@ -94,15 +95,16 @@ opcov convert out.json --format phpunit-xml -o coverage-xml
 | `--format <FORMAT>` | The format to write: `clover`, `cobertura`, `lcov`, `html`, or php-code-coverage's `text`, `crap4j`, `openclover`, `phpunit-xml`, `jsonl` or `php`. |
 | `-o, --output <OUT>` | The file to write; a directory for `phpunit-xml` and `jsonl`. |
 | `--coverage-filter <DIR>` | Convert only the files under this directory. Repeatable; every format. |
+| `--disable-coverage-ignore` | Disregard `@codeCoverageIgnore`, `@codeCoverageIgnoreStart`/`End` and the `#[CodeCoverageIgnore]` attribute. Every format. |
 
 A directory output is written beside its target and renamed into place; an
 existing directory at the target is swapped out and removed, so it never holds
 a mix of old and new files.
 
-The output is a pure function of the report (plus, for HTML and the
-php-code-coverage formats, the sources), so the same report always converts to
-the same bytes. Timestamps that the formats require are written as `0`, or the
-Unix epoch, because the report records none.
+The output is a pure function of the report and the sources (only the report
+for `lcov`, `clover` and `cobertura` with `--disable-coverage-ignore`), so the
+same report always converts to the same bytes. Timestamps that the formats
+require are written as `0`, or the Unix epoch, because the report records none.
 
 ### Common mapping
 
@@ -133,6 +135,15 @@ These rules apply to every format.
   Closures and arrow functions belong to the class of the innermost method or
   hook that contains them. Everything else (functions, `{main}`, closures at
   file level) belongs to the file.
+- **Ignored code.** Lines `@codeCoverageIgnore`, `@codeCoverageIgnoreStart`/`End`
+  or the `#[CodeCoverageIgnore]` attribute exclude, found by the same analysis
+  as php-code-coverage's, are left out with the branches on them, and a
+  function whose range starts on an ignored line is left out entirely, as
+  php-code-coverage leaves them out of its reports. Only the annotations
+  apply: the lines php-code-coverage ignores on its own (class and interface
+  declarations) stay as the report recorded them, and `@deprecated` is
+  honoured only by `--ignore-deprecated-code` in php-code-coverage's formats.
+  `--disable-coverage-ignore` reports every line as recorded.
 - **Names that are not UTF-8.** Paths and function keys may hold bytes that
   are not UTF-8, which reports encode as `%XX` (see "Bytes that are not
   UTF-8" in `docs/report-schema.md`). lcov writes `SF` as the raw path, so
@@ -257,7 +268,6 @@ not tests.
 
 | Flag | Formats | Meaning |
 |---|---|---|
-| `--disable-coverage-ignore` | all six | Disregard `@codeCoverageIgnore`, `@codeCoverageIgnoreStart`/`End` and `@codeCoverageIgnore*` attributes. |
 | `--ignore-deprecated-code` | all six | Leave out code marked `@deprecated`. |
 | `--only-summary-for-coverage-text` | `text` | Write only the summary. |
 | `--show-uncovered-for-coverage-text` | `text` | Also list classes no test executed. |
@@ -285,9 +295,6 @@ Left out, with the reason:
   in the report.
 - **`.cov` for PHPUnit 12** (php-code-coverage 12): its serialization format
   differs; write it with the PHP package (`opcov/phpunit`).
-- **Ignore annotations in `lcov`, `clover`, `cobertura` and `html`**: those
-  formats show the report as recorded; the annotations apply only to
-  php-code-coverage's reports, as in PHPUnit.
 
 ## `opcov gate`
 

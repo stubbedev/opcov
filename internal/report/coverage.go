@@ -76,6 +76,10 @@ func (o Outcome) label() string {
 	return o.probe.ID.String()
 }
 
+func (o Outcome) line() cfg.Line {
+	return o.probe.Line
+}
+
 func (Outcome) collection() Collection {
 	return CollectionOutcomes
 }
@@ -118,6 +122,10 @@ func (l Loop) identity() uint32 {
 
 func (l Loop) label() string {
 	return l.probe.ID.String()
+}
+
+func (l Loop) line() cfg.Line {
+	return l.probe.Line
 }
 
 func (Loop) collection() Collection {
@@ -210,10 +218,50 @@ func (f Function) resolveTests(key cfg.FunctionKey, refs testRefs) (Function, *b
 	return Function{Span: f.Span, Outcomes: IDSorted[Outcome]{items: outcomes}, Loops: IDSorted[Loop]{items: loops}}, nil
 }
 
+func (f Function) Lines(key cfg.FunctionKey) *cfg.LineSpan {
+	if f.Span != nil {
+		start, _ := f.Span.Start()
+		end, _ := f.Span.End()
+		if span, ordered := cfg.NewLineSpan(start, end); ordered {
+			return &span
+		}
+	}
+	if closure, isClosure := key.(cfg.ClosureKey); isClosure {
+		return &closure.Lines
+	}
+	return nil
+}
+
+type placed interface {
+	identified
+	line() cfg.Line
+}
+
+func keptProbes[T placed](sorted IDSorted[T], excluded func(cfg.Line) bool) IDSorted[T] {
+	return IDSorted[T]{items: slices.DeleteFunc(slices.Clone(sorted.items), func(item T) bool { return excluded(item.line()) })}
+}
+
 type FileCoverage struct {
 	Sha256    Sha256
 	Lines     map[cfg.Line]HitSet
 	Functions map[cfg.FunctionKey]Function
+}
+
+func (f FileCoverage) ExcludingLines(excluded func(cfg.Line) bool) FileCoverage {
+	lines := maps.Clone(f.Lines)
+	maps.DeleteFunc(lines, func(line cfg.Line, _ HitSet) bool { return excluded(line) })
+	functions := make(map[cfg.FunctionKey]Function, len(f.Functions))
+	for key, function := range f.Functions {
+		if span := function.Lines(key); span != nil && excluded(span.Start()) {
+			continue
+		}
+		functions[key] = Function{
+			Span:     function.Span,
+			Outcomes: keptProbes(function.Outcomes, excluded),
+			Loops:    keptProbes(function.Loops, excluded),
+		}
+	}
+	return FileCoverage{Sha256: f.Sha256, Lines: lines, Functions: functions}
 }
 
 func sortedLines(lines map[cfg.Line]HitSet) []cfg.Line {

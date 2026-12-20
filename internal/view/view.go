@@ -289,20 +289,6 @@ type keyRange struct {
 	span *cfg.LineSpan
 }
 
-func rangeOf(key cfg.FunctionKey, function report.Function) *cfg.LineSpan {
-	if function.Span != nil {
-		start, _ := function.Span.Start()
-		end, _ := function.Span.End()
-		if span, ordered := cfg.NewLineSpan(start, end); ordered {
-			return &span
-		}
-	}
-	if closure, isClosure := key.(cfg.ClosureKey); isClosure {
-		return &closure.Lines
-	}
-	return nil
-}
-
 func contains(outer, inner cfg.LineSpan) bool {
 	return cfg.CompareLines(outer.Start(), inner.Start()) <= 0 && cfg.CompareLines(inner.End(), outer.End()) <= 0
 }
@@ -411,7 +397,7 @@ func Of(paths report.PathBase, tests report.TestTable, path report.SourcePath, f
 	keys := slices.SortedFunc(maps.Keys(file.Functions), cfg.CompareFunctionKeys)
 	ranges := make([]keyRange, len(keys))
 	for index, key := range keys {
-		ranges[index] = keyRange{key: key, span: rangeOf(key, file.Functions[key])}
+		ranges[index] = keyRange{key: key, span: file.Functions[key].Lines(key)}
 	}
 	owners := units(ranges)
 	branchLines := make(map[cfg.Line]Tally)

@@ -11,11 +11,10 @@ import (
 	"github.com/stubbedev/opcov/internal/output"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/source"
-	"github.com/stubbedev/opcov/internal/view"
 )
 
 type CodeCoverageOptions struct {
-	Analysis        analysis.Options
+	Deprecated      analysis.Deprecated
 	Text            codecoverage.TextOptions
 	Crap4JThreshold int
 	Source          codecoverage.SourceInclusion
@@ -35,16 +34,17 @@ func buildModel(c *context) (*codecoverage.Model, error) {
 	}
 	paths := c.Header.Paths
 	var processed []codecoverage.Processed
-	err = each(c,
-		func(_ int, file *view.FileView, coverage report.FileCoverage) (*codecoverage.Processed, error) {
+	options := analysis.Options{Annotations: c.Annotations, Deprecated: c.CodeCoverage.Deprecated}
+	err = entries(c,
+		func(_ int, path report.SourcePath, coverage report.FileCoverage) (*codecoverage.Processed, error) {
 			if !codecoverage.Reported(coverage) {
 				return nil, nil
 			}
-			content, err := source.ReadVerified(paths, file.Path, coverage)
+			content, err := source.ReadVerified(paths, path, coverage)
 			if err != nil {
 				return nil, err
 			}
-			found, err := codecoverage.Process(c.Header.Tests, version, c.CodeCoverage.Analysis, paths.DiskPath(file.Path), coverage, content)
+			found, err := codecoverage.Process(c.Header.Tests, version, options, paths.DiskPath(path), coverage, content)
 			return &found, err
 		},
 		func(found *codecoverage.Processed) error {

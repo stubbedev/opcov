@@ -15,6 +15,29 @@ const (
 	evalSite                = "Foo.php(12)"
 	convertCommandName      = "convert"
 	formatFlag              = "--format"
+	disableIgnoreFlag       = "--" + argDisableIgnore
+	ignoreAnnotation        = "@codeCoverageIgnore"
+	lineIgnore              = " // " + ignoreAnnotation
+	ignoredDoc              = "    /** " + ignoreAnnotation + " */"
+	annotations             = 3
+	loopLine                = "foreach ($items as $item) {"
+	loopBodyLine            = "$label .= $item;"
+	beforeBaz               = "\n    public function baz("
+	lcovLineThirteen        = "DA:13,"
+	lcovLineFourteen        = "DA:14,"
+	lcovLineTwentyOne       = "DA:21,"
+	lcovLoopBranch          = "BRDA:13,"
+	lcovBaz                 = "App\\Foo::baz"
+	cloverLineThirteen      = `<line num="13"`
+	cloverLineFourteen      = `<line num="14"`
+	cloverLineTwentyOne     = `<line num="21"`
+	cloverBaz               = `name="baz"`
+	coberturaLineThirteen   = `<line number="13"`
+	coberturaLineFourteen   = `<line number="14"`
+	coberturaLineTwentyOne  = `<line number="21"`
+	coberturaBaz            = `<method name="baz"`
+	htmlLineThirteen        = `<td class="n">13</td><td class="t">1</td>`
+	htmlLineFourteen        = `<td class="n">14</td><td class="t">1</td>`
 	outFormat               = "out.%s"
 	lcovFormat              = "lcov"
 	cloverFormat            = "clover"
@@ -151,10 +174,10 @@ const (
 
 var allFormats = []string{lcovFormat, cloverFormat, coberturaFormat, htmlFormat}
 
-func convertTo(t *testing.T, directory, reportPath, format string) string {
+func convertTo(t *testing.T, directory, reportPath, format string, flags ...string) string {
 	t.Helper()
 	out := filepath.Join(directory, fmt.Sprintf(outFormat, format))
-	got := runOpcov(convertCommandName, reportPath, formatFlag, format, outputFlag, out)
+	got := runOpcov(append([]string{convertCommandName, reportPath, formatFlag, format, outputFlag, out}, flags...)...)
 	if got.code != exitOK {
 		t.Fatalf(errConverts, format, got.code, got.stderr)
 	}
@@ -172,8 +195,8 @@ func fixedReport(t *testing.T, report string) (string, string) {
 func converted(t *testing.T, format string) string {
 	t.Helper()
 	directory, path := fixedReport(t, fooReport(fixedRoot, fixedSha, extras{}))
-	first := convertTo(t, directory, path, format)
-	if second := convertTo(t, directory, path, format); second != first {
+	first := convertTo(t, directory, path, format, disableIgnoreFlag)
+	if second := convertTo(t, directory, path, format, disableIgnoreFlag); second != first {
 		t.Errorf(errDiffers, format)
 	}
 	return first
@@ -243,7 +266,7 @@ func TestLcovMatchesTheDocumentedMapping(t *testing.T) {
 func TestLcovMarksBranchesOnUnexecutedLinesAsNotReached(t *testing.T) {
 	unexecuted := strings.Replace(fooReport(fixedRoot, fixedSha, extras{}), lineThirteenRan, lineThirteenNot, 1)
 	directory, path := fixedReport(t, unexecuted)
-	lcov := convertTo(t, directory, path, lcovFormat)
+	lcov := convertTo(t, directory, path, lcovFormat, disableIgnoreFlag)
 	expectContains(t, lcovFormat, lcov, lcovUnreachedBranch, lcovTakenBranch)
 }
 
@@ -350,7 +373,7 @@ func TestXMLEscapesPaths(t *testing.T) {
 	odd := strings.ReplaceAll(fooReport(fixedRoot, fixedSha, extras{}), fixtureSource, oddPath)
 	directory, path := fixedReport(t, odd)
 	for _, format := range []string{cloverFormat, coberturaFormat} {
-		document := convertTo(t, directory, path, format)
+		document := convertTo(t, directory, path, format, disableIgnoreFlag)
 		named := false
 		for each := range parseXML(t, document).descendants() {
 			name, _ := each.attribute(attrName)
@@ -416,7 +439,7 @@ func withBuckets(t *testing.T, report string) string {
 func TestBucketsAreNotCountedAsTestsInLcovCloverOrCobertura(t *testing.T) {
 	directory, path := fixedReport(t, withBuckets(t, fooReport(fixedRoot, fixedSha, extras{})))
 	for format, name := range map[string]string{lcovFormat: lcovGolden, cloverFormat: cloverGolden, coberturaFormat: coberturaGolden} {
-		if got, want := convertTo(t, directory, path, format), golden(t, name); got != want {
+		if got, want := convertTo(t, directory, path, format, disableIgnoreFlag), golden(t, name); got != want {
 			t.Errorf(errFormatOutput, format, got, want)
 		}
 	}
@@ -533,4 +556,42 @@ func TestHTMLReadsEverySourceInParallel(t *testing.T) {
 		t.Fatalf(errRefuseExit, htmlFormat, got.code, exitFailed, got.stderr)
 	}
 	expectContains(t, htmlFormat, got.stderr, manyPath(staleEntry))
+}
+
+func annotatedProject(t *testing.T) (string, string) {
+	t.Helper()
+	source := readFile(t, filepath.Join(fixtureDir, fixtureSource))
+	annotated := strings.NewReplacer(loopLine, loopLine+lineIgnore, loopBodyLine, loopBodyLine+lineIgnore, beforeBaz, ignoredDoc+beforeBaz).Replace(source)
+	if strings.Count(annotated, ignoreAnnotation) != annotations {
+		t.Fatalf(errSetup, fixtureSource, errNotRewritten)
+	}
+	return projectWith(t, annotated, extras{})
+}
+
+func TestEveryFormatLeavesOutWhatTheAnnotationsIgnoreUnlessDisabled(t *testing.T) {
+	directory, reportPath := annotatedProject(t)
+	for format, counted := range map[string][]string{
+		lcovFormat:      {lcovLineThirteen, lcovLineFourteen, lcovLineTwentyOne, lcovLoopBranch, lcovBaz},
+		cloverFormat:    {cloverLineThirteen, cloverLineFourteen, cloverLineTwentyOne, cloverBaz},
+		coberturaFormat: {coberturaLineThirteen, coberturaLineFourteen, coberturaLineTwentyOne, coberturaBaz},
+		htmlFormat:      {htmlLineThirteen, htmlLineFourteen, htmlUncoveredLine},
+	} {
+		expectLacks(t, format, convertTo(t, directory, reportPath, format), counted...)
+		expectContains(t, format, convertTo(t, directory, reportPath, format, disableIgnoreFlag), counted...)
+	}
+}
+
+func TestHonouringTheAnnotationsNeedsTheSources(t *testing.T) {
+	directory, path := fixedReport(t, fooReport(fixedRoot, fixedSha, extras{}))
+	for _, format := range allFormats {
+		out := filepath.Join(directory, fmt.Sprintf(outFormat, format))
+		got := runOpcov(convertCommandName, path, formatFlag, format, outputFlag, out)
+		if got.code != exitFailed {
+			t.Errorf(errRefuseExit, format, got.code, exitFailed, got.stderr)
+		}
+		expectContains(t, format, got.stderr, fixtureLocation)
+		if exists(out) {
+			t.Errorf(errWritten, out)
+		}
+	}
 }
