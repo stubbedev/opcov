@@ -21,14 +21,16 @@ import (
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/parallel"
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 const (
 	Version = token.Latest
 
-	errRead    = "cannot read %s: %w"
-	errAliases = "cannot discover the Laravel aliases of %s: %w"
-	errParse   = "cannot parse %s: %w"
+	errRead      = "cannot read %s: %w"
+	errAliases   = "cannot discover the Laravel aliases of %s: %w"
+	errParse     = "cannot parse %s: %w"
+	errProviders = "cannot discover the Laravel providers of %s: %w"
 )
 
 type Source struct {
@@ -50,14 +52,16 @@ type Stats struct {
 }
 
 type Index struct {
-	project   *Project
-	symbols   *project.Index
-	codebase  *codex.Codebase
-	sources   []*Source
-	positions map[string]int
-	scanned   int
-	read      map[string]bool
-	hierarchy *Hierarchy
+	project    *Project
+	symbols    *project.Index
+	codebase   *codex.Codebase
+	sources    []*Source
+	positions  map[string]int
+	scanned    int
+	read       map[string]bool
+	hierarchy  *Hierarchy
+	unfollowed []scripts.Unfollowed
+	scriptDirs []string
 }
 
 type reach uint8
@@ -81,96 +85,204 @@ type scanned struct {
 }
 
 func Build(p *Project) (*Index, error) {
-	files, err := reachable(p, nil)
+	walked, err := reachable(p, nil)
 	if err != nil {
 		return nil, err
 	}
-	return assemble(p, files), nil
+	return assemble(p, walked), nil
 }
 
 func BuildCached(p *Project, previous *Cache) (Cached, error) {
-	files, err := reachable(p, previous)
+	walked, err := reachable(p, previous)
 	if err != nil {
 		return Cached{}, err
 	}
-	next, changed := previous.next(files)
-	return Cached{Index: assemble(p, files), Cache: next, Changed: changed}, nil
+	next, changed := previous.next(walked.files)
+	return Cached{Index: assemble(p, walked), Cache: next, Changed: changed}, nil
 }
 
-func assemble(p *Project, files []scanned) *Index {
+func assemble(p *Project, walked walk) *Index {
+	files := walked.files
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files)}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files), unfollowed: walked.unfollowed}
+	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
 		x.read[hostfs.Key(f.source.Abs)] = true
-		if f.reach == everything {
-			x.positions[f.source.Path] = len(x.sources)
-			x.sources = append(x.sources, f.source)
+		if f.reach != everything {
+			continue
+		}
+		x.positions[f.source.Path] = len(x.sources)
+		x.sources = append(x.sources, f.source)
+		if walked.directories != nil && !p.Covers(f.source.Abs) {
+			x.scriptDirs = append(x.scriptDirs, filepath.Dir(f.source.Abs))
 		}
 	}
+	slices.Sort(x.scriptDirs)
+	x.scriptDirs = slices.Compact(x.scriptDirs)
 	return x
 }
 
-func reachable(p *Project, previous *Cache) ([]scanned, error) {
-	seen := map[string]bool{}
-	var round []visit
-	claim := func(abs string, r reach) {
-		if key := hostfs.Key(abs); !seen[key] {
-			seen[key] = true
-			round = append(round, visit{abs, r})
+type walk struct {
+	files       []scanned
+	unfollowed  []scripts.Unfollowed
+	directories []string
+}
+
+type walker struct {
+	p        *Project
+	previous *Cache
+	seen     map[string]reach
+	looked   map[string]bool
+	round    []visit
+	files    []scanned
+	follower *scripts.Follower
+}
+
+func (w *walker) claim(abs string, r reach) bool {
+	key := hostfs.Key(abs)
+	if prev, ok := w.seen[key]; ok && (prev == everything || r == declarations) {
+		return false
+	}
+	w.seen[key] = r
+	w.round = append(w.round, visit{abs, r})
+	return true
+}
+
+func (w *walker) lookup(f scanned) {
+	if f.reach == everything && w.follower != nil {
+		for _, abs := range w.follower.Visit(f.source.parsed()) {
+			w.claim(abs, everything)
 		}
 	}
-	for _, abs := range p.SourceFiles() {
-		claim(abs, everything)
-	}
-	for _, abs := range p.Autoload().Files() {
-		claim(abs, declarations)
-	}
-	looked := map[string]bool{}
-	files, err := aliases(p)
-	if err != nil {
-		return nil, err
-	}
-	lookup := func(f scanned) {
-		for _, class := range f.source.References {
-			lower := strings.ToLower(class)
-			if looked[lower] {
-				continue
-			}
-			looked[lower] = true
-			if abs, ok := p.ClassFile(class); ok {
-				claim(abs, declarations)
-			}
+	for _, class := range f.source.References {
+		lower := strings.ToLower(class)
+		if w.looked[lower] {
+			continue
 		}
-		for _, abs := range f.source.includes {
-			if p.exists(abs) {
-				claim(abs, declarations)
-			}
+		w.looked[lower] = true
+		if abs, ok := w.p.ClassFile(class); ok {
+			w.claim(abs, declarations)
 		}
 	}
-	for _, f := range files {
-		lookup(f)
+	for _, abs := range f.source.includes {
+		if w.p.IsFile(abs) {
+			w.claim(abs, declarations)
+		}
 	}
-	for len(round) > 0 {
-		visits := round
-		round = nil
+}
+
+func (w *walker) drain() error {
+	for len(w.round) > 0 {
+		visits := w.round
+		w.round = nil
 		parsed := make([]scanned, len(visits))
 		errs := make([]error, len(visits))
-		parallel.For(len(visits), func(i int) { parsed[i], errs[i] = scan(p, visits[i], previous) })
+		parallel.For(len(visits), func(i int) { parsed[i], errs[i] = scan(w.p, visits[i], w.previous) })
 		if err := errors.Join(errs...); err != nil {
-			return nil, err
+			return err
 		}
 		for _, f := range parsed {
-			files = append(files, f)
-			lookup(f)
+			w.files = append(w.files, f)
+			w.lookup(f)
 		}
 	}
-	slices.SortFunc(files, func(a, b scanned) int { return cmp.Compare(a.source.Abs, b.source.Abs) })
-	return files, nil
+	return nil
+}
+
+func (w *walker) codebase() scripts.Codebase {
+	var sources []scripts.Parsed
+	declared := map[string]int{}
+	for _, f := range w.files {
+		if f.reach == everything {
+			sources = append(sources, f.source.parsed())
+		}
+		for class := range f.source.Scan.Classes() {
+			for m := range class.Members() {
+				if m.Kind() == symbols.Method {
+					declared[strings.ToLower(m.Name())]++
+				}
+			}
+		}
+	}
+	return scripts.Codebase{Sources: sources, Declarers: func(method string) int { return declared[method] }}
+}
+
+func (w *walker) settle() error {
+	for {
+		claimed := false
+		for _, abs := range w.follower.Settle(w.codebase()) {
+			claimed = w.claim(abs, everything) || claimed
+		}
+		if !claimed {
+			return nil
+		}
+		if err := w.drain(); err != nil {
+			return err
+		}
+	}
+}
+
+func reachable(p *Project, previous *Cache) (walk, error) {
+	w := &walker{p: p, previous: previous, seen: map[string]reach{}, looked: map[string]bool{}}
+	for _, abs := range p.SourceFiles() {
+		w.claim(abs, everything)
+	}
+	for _, abs := range p.Autoload().Files() {
+		w.claim(abs, declarations)
+	}
+	follower, loaded, err := follow(p)
+	if err != nil {
+		return walk{}, err
+	}
+	w.follower = follower
+	for _, abs := range loaded {
+		w.claim(abs, everything)
+	}
+	aliased, err := aliases(p)
+	if err != nil {
+		return walk{}, err
+	}
+	for _, f := range aliased {
+		w.files = append(w.files, f)
+		w.lookup(f)
+	}
+	if err := w.drain(); err != nil {
+		return walk{}, err
+	}
+	var unfollowed []scripts.Unfollowed
+	var directories []string
+	if follower != nil {
+		if err := w.settle(); err != nil {
+			return walk{}, err
+		}
+		unfollowed, directories = follower.Unfollowed(w.codebase()), follower.Directories()
+	}
+	slices.SortFunc(w.files, func(a, b scanned) int {
+		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
+	})
+	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
+	return walk{files: w.files, unfollowed: unfollowed, directories: directories}, nil
+}
+
+func follow(p *Project) (*scripts.Follower, []string, error) {
+	app, ok, err := scripts.ReadApplication(p)
+	if err != nil || !ok {
+		return nil, nil, err
+	}
+	discovered, err := laravel.Providers(p.FS(), p.Autoload(), p.Env)
+	if err != nil {
+		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
+	}
+	return scripts.Follow(p, app, discovered)
+}
+
+func (s *Source) parsed() scripts.Parsed {
+	return scripts.Parsed{Abs: s.Abs, Src: s.Src, Tree: s.Tree, Names: s.Names}
 }
 
 func aliases(p *Project) ([]scanned, error) {
@@ -320,6 +432,10 @@ func (x *Index) Stats() Stats {
 		Facades: len(x.hierarchy.Descendants(facade)),
 	}
 }
+
+func (x *Index) Unfollowed() []scripts.Unfollowed { return x.unfollowed }
+
+func (x *Index) ScriptDirectories() []string { return x.scriptDirs }
 
 func (x *Index) Close() error {
 	errs := make([]error, len(x.sources))

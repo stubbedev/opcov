@@ -146,6 +146,12 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) *Project {
 	return &overlaid
 }
 
+func (p *Project) WithEnv(env func(name string) (string, bool)) *Project {
+	given := *p
+	given.env = env
+	return &given
+}
+
 func (p *Project) Root() string { return p.root }
 
 func (p *Project) FS() fs.FS { return p.fsys }
@@ -168,14 +174,44 @@ func (p *Project) Absolute(relative string) string {
 
 func (p *Project) Read(abs string) ([]byte, error) { return hostfs.ReadFile(p.fsys, abs) }
 
-func (p *Project) exists(abs string) bool {
+func (p *Project) IsFile(abs string) bool {
 	info, err := fs.Stat(p.fsys, hostfs.Name(abs))
 	return err == nil && !info.IsDir()
 }
 
+func (p *Project) IsDir(abs string) bool {
+	if info, err := fs.Stat(p.fsys, hostfs.Name(abs)); err == nil && info.IsDir() {
+		return true
+	}
+	for path, entry := range p.overlay {
+		if _, inside := hostfs.Within(abs, path); inside && entry.present {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Project) Children(dir string) []string {
+	entries, _ := fs.ReadDir(p.fsys, hostfs.Name(dir))
+	children := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		children = append(children, filepath.Join(dir, entry.Name()))
+	}
+	for path, entry := range p.overlay {
+		rest, inside := hostfs.Within(dir, path)
+		if !inside || !entry.present {
+			continue
+		}
+		first, _, _ := strings.Cut(filepath.ToSlash(rest), "/")
+		children = append(children, filepath.Join(dir, first))
+	}
+	slices.Sort(children)
+	return slices.Compact(children)
+}
+
 func (p *Project) ClassFile(class string) (string, bool) {
 	for candidate := range p.autoload.Candidates(class) {
-		if p.exists(candidate) {
+		if p.IsFile(candidate) {
 			return candidate, true
 		}
 	}

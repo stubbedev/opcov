@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/hostfs"
+
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 type Rebuild uint8
@@ -50,7 +52,7 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 	if x.feedsFramework(edited.source) {
 		return FrameworkFacts, edited.source.Tree.Close()
 	}
-	if !slices.Equal(old.includes, edited.source.includes) {
+	if !slices.Equal(old.includes, edited.source.includes) || !scripts.SameLoads(old.parsed(), edited.source.parsed()) {
 		return Includes, edited.source.Tree.Close()
 	}
 	if x.reachesUnscanned(edited.source) {

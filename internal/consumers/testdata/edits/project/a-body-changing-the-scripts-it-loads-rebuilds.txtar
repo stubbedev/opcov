@@ -1,0 +1,41 @@
+{"targets": ["method App\\Edits\\Service::run"], "edit": "app/Edits/Caller.php"}
+-- want --
+rebuild: it changed which files it includes
+app/Edits/Caller.php:9 method App\Edits\Service::run typed
+-- app/Edits/Service.php --
+<?php
+
+namespace App\Edits;
+
+final class Service
+{
+    public function run(): void
+    {
+    }
+}
+-- app/Edits/Caller.php --
+<?php
+
+namespace App\Edits;
+
+final class Caller
+{
+    public function call(Service $service): void
+    {
+        $service->run();
+        $this->loadRoutesFrom(base_path('routes/one.php'));
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edits;
+
+final class Caller
+{
+    public function call(Service $service): void
+    {
+        $service->run();
+        $this->loadRoutesFrom(base_path('routes/two.php'));
+    }
+}

@@ -1,6 +1,6 @@
 {"targets": ["method App\\Http\\Controllers\\OrderController::index"], "within": []}
 -- skip --
-needs the Laravel script loads evaluated (#247)
+needs the Go port of callable arrays as uses: route actions and [object, 'method'] callbacks
 -- want --
 routes/api.php:6 method App\Http\Controllers\OrderController::index typed
 routes/web.php:8 method App\Http\Controllers\OrderController::index typed

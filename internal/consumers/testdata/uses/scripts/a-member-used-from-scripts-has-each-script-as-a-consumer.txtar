@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\Ledger::record"], "within": []}
--- skip --
-needs the Laravel script loads evaluated (#247)
 -- want --
 database/migrations/2024_01_01_000000_create_orders.php:9 method App\Services\Ledger::record typed
 modules/billing/late.php:5 method App\Services\Ledger::record typed

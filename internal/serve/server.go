@@ -173,6 +173,9 @@ func (s *server) watch(w *watcher) error {
 	for _, entry := range s.main.WatchedWithTests() {
 		targets = append(targets, target{entry, true})
 	}
+	for _, directory := range s.main.ScriptDirectories() {
+		targets = append(targets, target{directory, false})
+	}
 	for _, t := range targets {
 		info, err := os.Stat(t.path)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {

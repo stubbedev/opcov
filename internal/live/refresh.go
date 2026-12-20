@@ -147,7 +147,7 @@ func (l *Live) Refresh(paths []string) (Refresh, error) {
 
 func (l *Live) reads(abs string) bool {
 	relative := l.project.Relative(abs)
-	return l.index.Reads(abs) || l.project.Covers(abs) || strings.HasPrefix(relative, configDirectory+"/")
+	return l.index.Reads(abs) || l.project.Covers(abs) || strings.HasPrefix(relative, configDirectory+"/") || slices.Contains(l.index.ScriptDirectories(), filepath.Dir(abs))
 }
 
 func (l *Live) edit(abs string) (bool, string, error) {

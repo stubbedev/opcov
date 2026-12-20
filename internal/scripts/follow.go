@@ -1,0 +1,313 @@
+package scripts
+
+import (
+	"cmp"
+	"maps"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/stubbedev/phpkit/token"
+)
+
+type deferral uint8
+
+const (
+	byProvider deferral = iota
+	byAbstractClass
+)
+
+type pendingLoad struct {
+	includer  string
+	inclusion inclusion
+	late      string
+}
+
+type deferredLoad struct {
+	includer  string
+	inclusion inclusion
+	deferral  deferral
+}
+
+type provided struct {
+	file       string
+	late       string
+	inclusions []inclusion
+}
+
+type Codebase struct {
+	Sources   []Parsed
+	Declarers func(method string) int
+}
+
+type resolution struct {
+	matched    bool
+	files      []string
+	unresolved []Unfollowed
+}
+
+type Follower struct {
+	files      Files
+	app        Application
+	resolver   *resolver
+	pending    []pendingLoad
+	deferred   []deferredLoad
+	provided   []provided
+	unfollowed map[Unfollowed]bool
+}
+
+func Follow(files Files, app Application, discovered []string) (*Follower, []string, error) {
+	f := &Follower{files: files, app: app, resolver: newResolver(files, app), unfollowed: map[Unfollowed]bool{}}
+	for _, line := range app.unresolved {
+		f.unfollowed[Unfollowed{Path: BootstrapScript, Line: line, Cause: UnevaluatedApplicationPath}] = true
+	}
+	registered, err := app.registered(files, discovered)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := f.provide(registered); err != nil {
+		return nil, nil, err
+	}
+	loaded := app.scripts(files, f.resolver)
+	for _, p := range f.provided {
+		loaded = append(loaded, f.include(p.file, p.inclusions, p.late)...)
+	}
+	return f, loaded, nil
+}
+
+func (f *Follower) Directories() []string {
+	return []string{f.app.config, f.app.bootstrap, f.app.migrations()}
+}
+
+func (f *Follower) relative(abs string) string {
+	relative, err := filepath.Rel(f.files.Root(), abs)
+	if err != nil {
+		return filepath.ToSlash(abs)
+	}
+	return filepath.ToSlash(relative)
+}
+
+func (f *Follower) report(includer string, line int) {
+	f.unfollowed[Unfollowed{Path: f.relative(includer), Line: line, Cause: UnevaluatedLoad}] = true
+}
+
+func sameClass(left, right string) bool {
+	return strings.EqualFold(strings.TrimPrefix(left, token.TextNamespaceSeparator), strings.TrimPrefix(right, token.TextNamespaceSeparator))
+}
+
+func (f *Follower) isProvider(class string) bool {
+	return slices.ContainsFunc(f.resolver.lineage(class), func(s shape) bool { return sameClass(s.name, serviceProvider) })
+}
+
+func (f *Follower) provide(registered []string) error {
+	for _, provider := range registered {
+		lineage := f.resolver.lineage(provider)
+		if !slices.ContainsFunc(lineage, func(s shape) bool { return sameClass(s.name, serviceProvider) }) {
+			continue
+		}
+		for position, s := range lineage {
+			if isFramework(s.name) {
+				break
+			}
+			p, err := parse(f.files, s.path)
+			if err != nil {
+				return err
+			}
+			loads := collect(p, nil)
+			if err := p.Tree.Close(); err != nil {
+				return err
+			}
+			below := lineage[:position]
+			var inclusions []inclusion
+			for _, i := range loads.inclusions {
+				declaredHere := i.enclosing != nil && sameClass(i.enclosing.name, s.name)
+				runs := i.within == token.TextNone || !slices.ContainsFunc(below, func(lower shape) bool { return lower.overrides(i.within) })
+				if declaredHere && runs {
+					inclusions = append(inclusions, i)
+				}
+			}
+			f.provided = append(f.provided, provided{file: s.path, late: provider, inclusions: inclusions})
+		}
+	}
+	return nil
+}
+
+func (f *Follower) Visit(p Parsed) []string {
+	return f.include(p.Abs, collect(p, nil).inclusions, token.TextNone)
+}
+
+func (f *Follower) include(includer string, inclusions []inclusion, late string) []string {
+	var loaded []string
+	for _, i := range inclusions {
+		if late == token.TextNone {
+			provider := i.enclosingClass() != token.TextNone && f.isProvider(i.enclosingClass())
+			if provider || i.enclosing != nil && i.enclosing.abstract {
+				d := byAbstractClass
+				if provider {
+					d = byProvider
+				}
+				f.deferred = append(f.deferred, deferredLoad{includer: includer, inclusion: i, deferral: d})
+				continue
+			}
+		}
+		if takesArguments(i.location) {
+			f.pending = append(f.pending, pendingLoad{includer: includer, inclusion: i, late: late})
+			continue
+		}
+		files, ok := f.evaluated(i, frameOf(includer, i.enclosing, late))
+		switch {
+		case ok:
+			loaded = append(loaded, files...)
+		case i.loading == certain:
+			f.report(includer, i.line)
+		}
+	}
+	return f.scripts(loaded)
+}
+
+func (f *Follower) scripts(files []string) []string {
+	return slices.DeleteFunc(files, func(file string) bool { return !within(f.files.Root(), file) })
+}
+
+func (f *Follower) evaluated(i inclusion, fr frame) ([]string, bool) {
+	values, ok := f.resolver.values(i.location, fr)
+	if !ok {
+		return nil, false
+	}
+	var files []string
+	for _, value := range values {
+		if file := normalized(value); path.IsAbs(file) && f.files.IsFile(file) {
+			files = append(files, file)
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files), true
+}
+
+func (f *Follower) reaches(site callSite, i inclusion, late string) (string, bool) {
+	if i.enclosing == nil || i.method == token.TextNone || !strings.EqualFold(site.method, i.method) {
+		return token.TextNone, false
+	}
+	var start string
+	switch {
+	case site.receiver == unknownReceiver && late != token.TextNone:
+		return late, true
+	case site.receiver == unknownReceiver:
+		return i.enclosing.name, true
+	case site.owner.relation == named:
+		start = site.owner.class
+	case site.caller == nil:
+		return token.TextNone, false
+	case site.owner.relation == parent:
+		start = site.caller.parent
+	default:
+		start = site.caller.name
+	}
+	method := lower(i.method)
+	for current, depth := start, 0; current != token.TextNone && depth < maxDepth; depth++ {
+		if sameClass(current, i.enclosing.name) {
+			return start, true
+		}
+		s, ok := f.resolver.shape(current)
+		if !ok || s.methods[method] {
+			return token.TextNone, false
+		}
+		current = s.parent
+	}
+	return token.TextNone, false
+}
+
+type sited struct {
+	caller string
+	site   callSite
+}
+
+func (f *Follower) callSites(c Codebase, methods map[string]bool) []sited {
+	var sites []sited
+	for _, p := range c.Sources {
+		for _, site := range collect(p, methods).calls {
+			sites = append(sites, sited{caller: p.Abs, site: site})
+		}
+	}
+	return sites
+}
+
+func (f *Follower) called(p pendingLoad, sites []sited, unique bool) resolution {
+	var c resolution
+	for _, s := range sites {
+		lateClass, ok := f.reaches(s.site, p.inclusion, p.late)
+		if !ok {
+			continue
+		}
+		outer := frameOf(s.caller, s.site.caller, token.TextNone)
+		inner := frameOf(p.includer, p.inclusion.enclosing, lateClass)
+		for _, arg := range s.site.arguments {
+			values, known := f.resolver.values(arg.location, outer)
+			inner.arguments = append(inner.arguments, argumentValue{name: arg.name, values: values, known: known})
+		}
+		files, ok := f.evaluated(p.inclusion, inner)
+		switch {
+		case ok:
+			c.matched = true
+			c.files = append(c.files, files...)
+		case unique || s.site.receiver == classReceiver:
+			c.matched = true
+			c.unresolved = append(c.unresolved, Unfollowed{Path: f.relative(s.caller), Line: s.site.line, Cause: UnevaluatedLoad})
+		}
+	}
+	slices.Sort(c.files)
+	c.files = slices.Compact(c.files)
+	return c
+}
+
+func (f *Follower) resolvePending(c Codebase) []resolution {
+	methods := map[string]bool{}
+	for _, p := range f.pending {
+		if p.inclusion.method != token.TextNone {
+			methods[lower(p.inclusion.method)] = true
+		}
+	}
+	resolved := make([]resolution, len(f.pending))
+	if len(methods) == 0 {
+		return resolved
+	}
+	sites := f.callSites(c, methods)
+	for i, p := range f.pending {
+		unique := p.inclusion.method != token.TextNone && c.Declarers(lower(p.inclusion.method)) <= 1
+		resolved[i] = f.called(p, sites, unique)
+	}
+	return resolved
+}
+
+func (f *Follower) Settle(c Codebase) []string {
+	var loaded []string
+	for _, resolved := range f.resolvePending(c) {
+		loaded = append(loaded, resolved.files...)
+	}
+	return f.scripts(loaded)
+}
+
+func (f *Follower) Unfollowed(c Codebase) []Unfollowed {
+	for i, resolved := range f.resolvePending(c) {
+		if p := f.pending[i]; !resolved.matched && p.inclusion.loading == certain {
+			f.report(p.includer, p.inclusion.line)
+		}
+		for _, u := range resolved.unresolved {
+			f.unfollowed[u] = true
+		}
+	}
+	for _, d := range f.deferred {
+		covered := slices.ContainsFunc(f.provided, func(p provided) bool { return p.file == d.includer })
+		if !covered && d.deferral == byAbstractClass && d.inclusion.loading == certain {
+			f.report(d.includer, d.inclusion.line)
+		}
+	}
+	return slices.SortedFunc(maps.Keys(f.unfollowed), func(a, b Unfollowed) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error(), b.Error()))
+	})
+}
+
+func isFramework(class string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(class, token.TextNamespaceSeparator), frameworkNamespace)
+}

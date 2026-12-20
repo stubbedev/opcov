@@ -75,6 +75,7 @@ const (
 	unresolvedLine  = "  %s:%d\t%s\tuses %s: %s\n"
 	untypedHead     = "matched by name only, the analyzer could not type them:\n"
 	untypedLine     = "  %s\t%s\n"
+	unfollowedHead  = "loads opcov cannot follow, so the files they load are not searched:\n"
 	filesLine       = "%s:%d-%d\n"
 	usesSeparator   = ", "
 	summaryLine     = "consumers: %d changed member(s), %d consumer(s), %d by name, %d untyped use(s); analysed %d of %d project file(s); %d file(s) indexed, %d model(s), %d facade(s)%s\n"
@@ -339,6 +340,12 @@ func renderText(out *bufio.Writer, result found) {
 			fmt.Fprintf(out, untypedLine, u.Path, u.Error)
 		}
 	}
+	if len(result.answer.Unfollowed) > 0 {
+		fmt.Fprint(out, unfollowedHead)
+		for _, u := range result.answer.Unfollowed {
+			fmt.Fprintf(out, untypedLine, u.Path, u.Error())
+		}
+	}
 	served := ""
 	if result.served {
 		served = servedSuffix
@@ -442,7 +449,7 @@ func jsonOf(result found) jsonFound {
 		Untyped:        make([]jsonUntyped, len(tree.Untyped)),
 		Index:          jsonStats(stats),
 		Routes:         []struct{}{},
-		Unresolved:     []jsonUntyped{},
+		Unresolved:     make([]jsonUntyped, len(result.answer.Unfollowed)),
 		Served:         result.served,
 	}
 	for i, m := range tree.Changed {
@@ -456,6 +463,9 @@ func jsonOf(result found) jsonFound {
 	}
 	for i, u := range tree.Untyped {
 		out.Untyped[i] = jsonUntyped(u)
+	}
+	for i, u := range result.answer.Unfollowed {
+		out.Unresolved[i] = jsonUntyped{Path: u.Path, Error: u.Error()}
 	}
 	return out
 }

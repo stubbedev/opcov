@@ -6,6 +6,7 @@ import (
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/local"
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 type Sources uint8
@@ -25,8 +26,9 @@ func (s Sources) scoped(p *index.Project) *index.Project {
 func (s Sources) persisted() bool { return s == Autoloaded }
 
 type Answer struct {
-	Tree  consumers.Tree
-	Index index.Stats
+	Tree       consumers.Tree
+	Index      index.Stats
+	Unfollowed []scripts.Unfollowed
 }
 
 type Live struct {
@@ -72,6 +74,8 @@ func (l *Live) Root() string { return l.project.Root() }
 
 func (l *Live) WatchedWithTests() []string { return l.project.WithDevelopment().Entries() }
 
+func (l *Live) ScriptDirectories() []string { return l.index.ScriptDirectories() }
+
 func (l *Live) Scanned() int { return l.index.Stats().Scanned }
 
 func (l *Live) Warm() int {
@@ -80,7 +84,7 @@ func (l *Live) Warm() int {
 }
 
 func (w *Live) Answer(q consumers.Query) Answer {
-	return Answer{Tree: w.searcher.Answer(q), Index: w.index.Stats()}
+	return Answer{Tree: w.searcher.Answer(q), Index: w.index.Stats(), Unfollowed: w.index.Unfollowed()}
 }
 
 func (w *Live) Close() error { return w.index.Close() }
