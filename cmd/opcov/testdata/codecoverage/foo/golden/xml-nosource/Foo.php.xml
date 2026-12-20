@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="Foo.php" path="/" hash="3297ac81a6fb7950b0383f4ef92537632d8e8817">
+    <totals>
+      <lines total="30" comments="0" code="30" executable="9" executed="8" percent="88.88"/>
+      <methods count="2" tested="0" percent="0.00"/>
+      <functions count="1" tested="1" percent="100.00"/>
+      <classes count="1" tested="0" percent="0.00"/>
+      <traits count="0" tested="0" percent="0"/>
+    </totals>
+    <class name="App\Foo" start="5" executable="7" executed="6" crap="4.05">
+      <namespace name="App"/>
+      <method name="bar" signature="bar(?array $items, ?string $name): string" start="7" end="17" crap="3" executable="6" executed="6" coverage="75"/>
+      <method name="baz" signature="baz(int $x): int" start="19" end="22" crap="2" executable="1" executed="0" coverage="0"/>
+    </class>
+    <function name="App\helper" signature="helper(): int" start="25" crap="1" executable="2" executed="2" coverage="100"/>
+    <coverage>
+      <line nr="9">
+        <covered by="T\A::one" count="1"/>
+        <covered by="T\B::two" count="1"/>
+      </line>
+      <line nr="10">
+        <covered by="T\A::one" count="1"/>
+        <covered by="T\B::two" count="1"/>
+      </line>
+      <line nr="11">
+        <covered by="T\A::one" count="1"/>
+      </line>
+      <line nr="13">
+        <covered by="T\B::two" count="1"/>
+      </line>
+      <line nr="14">
+        <covered by="T\B::two" count="1"/>
+      </line>
+      <line nr="16">
+        <covered by="T\B::two" count="1"/>
+      </line>
+      <line nr="27">
+        <covered by="T\B::two" count="1"/>
+      </line>
+      <line nr="28">
+        <covered by="T\B::two" count="1"/>
+      </line>
+    </coverage>
+  </file>
+</phpunit>

@@ -1,12 +1,22 @@
-Convert an opcov report to Clover, Cobertura, lcov or HTML
+Convert an opcov report to Clover, Cobertura, lcov, HTML or a php-code-coverage report
 
-Usage: opcov convert --format <FORMAT> --output <OUT> <REPORT>
+Usage: opcov convert [OPTIONS] --format <FORMAT> --output <OUT> <REPORT>
 
 Arguments:
   <REPORT>  opcov report to convert
 
 Options:
-      --format <FORMAT>  Format to write [possible values: clover, cobertura, lcov, html]
-  -o, --output <OUT>     File to write
-  -h, --help             Print help
+      --format <FORMAT>                   Format to write [possible values: clover, cobertura, lcov, html, text, crap4j, openclover, phpunit-xml, jsonl, php]
+  -o, --output <OUT>                      File to write, or directory for phpunit-xml and jsonl
+      --coverage-filter <DIR>             Only convert files in this directory (repeatable)
+      --disable-coverage-ignore           Disregard @codeCoverageIgnore annotations
+      --ignore-deprecated-code            Do not count code marked @deprecated
+      --only-summary-for-coverage-text    Write only the summary of the text report
+      --show-uncovered-for-coverage-text  List classes without executed lines in the text report
+      --colors                            Color the text report
+      --low-upper-bound <N>               Highest percentage colored as low in the text report [default: 50]
+      --high-lower-bound <N>              Lowest percentage colored as high in the text report [default: 90]
+      --crap4j-threshold <N>              CRAP index from which a method counts as crappy [default: 30]
+      --exclude-source-from-xml-coverage  Leave the source code out of the phpunit-xml report
+  -h, --help                              Print help
 

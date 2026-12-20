@@ -1,0 +1,4 @@
+{"test":"T\\CafeTest::testPrix","covers":{"src/Café/Menü.php":["9"]}}
+{"test":"T\\MailerTest::testSend","covers":{"src/Service/Mailer.php":["9","15"]}}
+{"test":"T\\UserTest::testAdult","covers":{"src/Model/User.php":["16","20-21"],"src/functions.php":["5-7","9"]}}
+{"test":"T\\UserTest::testName","covers":{"src/Model/HasName.php":["9"],"src/Model/User.php":["16"]}}

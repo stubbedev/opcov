@@ -1,13 +1,16 @@
 package convert
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/oserror"
+	"github.com/stubbedev/opcov/internal/output"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/stream"
 	"github.com/stubbedev/opcov/internal/view"
@@ -19,14 +22,27 @@ const (
 	timestamp  = "0"
 	complexity = "0"
 
-	cloverName     = "clover"
-	cloverDebug    = "Clover"
-	coberturaName  = "cobertura"
-	coberturaDebug = "Cobertura"
-	lcovName       = "lcov"
-	lcovDebug      = "Lcov"
-	htmlName       = "html"
-	htmlDebug      = "Html"
+	cloverName      = "clover"
+	cloverDebug     = "Clover"
+	coberturaName   = "cobertura"
+	coberturaDebug  = "Cobertura"
+	lcovName        = "lcov"
+	lcovDebug       = "Lcov"
+	htmlName        = "html"
+	htmlDebug       = "Html"
+	textName        = "text"
+	textDebug       = "Text"
+	crap4jName      = "crap4j"
+	crap4jDebug     = "Crap4J"
+	openCloverName  = "openclover"
+	openCloverDebug = "OpenClover"
+	phpunitXMLName  = "phpunit-xml"
+	phpunitXMLDebug = "PHPUnit XML"
+	jsonlName       = "jsonl"
+	jsonlDebug      = "JSONL"
+	phpName         = "php"
+	phpDebug        = "PHP"
+	pathSeparator   = "/"
 )
 
 type Format uint8
@@ -36,19 +52,56 @@ const (
 	Cobertura
 	Lcov
 	HTML
+	Text
+	Crap4J
+	OpenClover
+	PHPUnitXML
+	JSONL
+	PHP
 )
 
+type target interface {
+	emit(c *context, sink Sink) error
+}
+
+type fileTarget func(*context, io.Writer) error
+
+func (write fileTarget) emit(c *context, sink Sink) error {
+	return sink.WriteFile(func(out *bufio.Writer) error {
+		if err := write(c, out); err != nil {
+			return c.fail(err)
+		}
+		return nil
+	})
+}
+
+type directoryTarget func(*context) ([]output.File, error)
+
+func (render directoryTarget) emit(c *context, sink Sink) error {
+	files, err := render(c)
+	if err != nil {
+		return c.fail(err)
+	}
+	return sink.WriteDirectory(files)
+}
+
 type formatInfo struct {
-	name  string
-	debug string
-	write func(*context, io.Writer) error
+	name   string
+	debug  string
+	target target
 }
 
 var formats = [...]formatInfo{
-	Clover:    {name: cloverName, debug: cloverDebug, write: writeClover},
-	Cobertura: {name: coberturaName, debug: coberturaDebug, write: writeCobertura},
-	Lcov:      {name: lcovName, debug: lcovDebug, write: writeLcov},
-	HTML:      {name: htmlName, debug: htmlDebug, write: writeHTML},
+	Clover:     {name: cloverName, debug: cloverDebug, target: fileTarget(writeClover)},
+	Cobertura:  {name: coberturaName, debug: coberturaDebug, target: fileTarget(writeCobertura)},
+	Lcov:       {name: lcovName, debug: lcovDebug, target: fileTarget(writeLcov)},
+	HTML:       {name: htmlName, debug: htmlDebug, target: fileTarget(writeHTML)},
+	Text:       {name: textName, debug: textDebug, target: fileTarget(writeText)},
+	Crap4J:     {name: crap4jName, debug: crap4jDebug, target: fileTarget(writeCrap4J)},
+	OpenClover: {name: openCloverName, debug: openCloverDebug, target: fileTarget(writeOpenClover)},
+	PHPUnitXML: {name: phpunitXMLName, debug: phpunitXMLDebug, target: directoryTarget(writePHPUnitXML)},
+	JSONL:      {name: jsonlName, debug: jsonlDebug, target: directoryTarget(writeJSONL)},
+	PHP:        {name: phpName, debug: phpDebug, target: fileTarget(writePHP)},
 }
 
 func FormatNames() []string {
@@ -60,10 +113,29 @@ func FormatNames() []string {
 }
 
 type Input struct {
-	Report  string
-	Header  report.Header
-	Format  Format
-	Version string
+	Report       string
+	Header       report.Header
+	Format       Format
+	Version      string
+	Filter       Filter
+	CodeCoverage CodeCoverageOptions
+}
+
+type Filter struct {
+	directories []string
+}
+
+func NewFilter(directories []string) Filter {
+	return Filter{directories: directories}
+}
+
+func (f Filter) admits(disk string) bool {
+	if len(f.directories) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(f.directories, func(directory string) bool {
+		return strings.HasPrefix(disk, strings.TrimSuffix(directory, pathSeparator)+pathSeparator)
+	})
 }
 
 type context struct {
@@ -84,7 +156,10 @@ func (c *context) changed() error {
 
 func each[T any](c *context, work func(int, *view.FileView, report.FileCoverage) (T, error), emit func(T) error) error {
 	paths, tests := c.Header.Paths, c.Header.Tests
-	return stream.Entries(c.Report, c.Header, stream.SourceFiles,
+	wants := func(path report.SourcePath) bool {
+		return stream.SourceFiles(path) && c.Filter.admits(paths.DiskPath(path))
+	}
+	return stream.Entries(c.Report, c.Header, wants,
 		func(sequence int, path report.SourcePath, file report.FileCoverage) (T, error) {
 			fileView := view.Of(paths, tests, path, file)
 			value, err := work(sequence, &fileView, file)
@@ -101,10 +176,10 @@ func each[T any](c *context, work func(int, *view.FileView, report.FileCoverage)
 		})
 }
 
-func Convert(input Input, out io.Writer) *failure.Failure {
+func Convert(input Input, sink Sink) *failure.Failure {
 	format := formats[input.Format]
 	c := &context{Input: input, debug: format.debug}
-	if err := format.write(c, out); err != nil {
+	if err := format.target.emit(c, sink); err != nil {
 		return c.fail(err)
 	}
 	return nil

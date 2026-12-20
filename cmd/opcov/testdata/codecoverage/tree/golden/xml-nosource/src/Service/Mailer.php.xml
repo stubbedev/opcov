@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="Mailer.php" path="/src/Service" hash="bc836ee67b5b3559677b82fbd380d364bfd350a5">
+    <totals>
+      <lines total="39" comments="8" code="31" executable="4" executed="2" percent="50.00"/>
+      <methods count="2" tested="1" percent="50.00"/>
+      <functions count="1" tested="0" percent="0.00"/>
+      <classes count="1" tested="0" percent="0.00"/>
+      <traits count="0" tested="0" percent="0"/>
+    </totals>
+    <class name="App\Service\Mailer" start="5" executable="3" executed="2" crap="4.59">
+      <namespace name="App\Service"/>
+      <method name="send" signature="send(string $to): bool" start="7" end="16" crap="2" executable="2" executed="2" coverage="100"/>
+      <method name="debug" signature="debug(): void" start="21" end="24" crap="1" executable="0" executed="0" coverage="100"/>
+      <method name="sendLegacy" signature="sendLegacy(string $to): bool" start="29" end="32" crap="2" executable="1" executed="0" coverage="0"/>
+    </class>
+    <function name="App\Service\format_address" signature="format_address(string $name, string $mail): string" start="35" crap="2" executable="1" executed="0" coverage="0"/>
+    <coverage>
+      <line nr="9">
+        <covered by="T\MailerTest::testSend" count="1"/>
+      </line>
+      <line nr="15">
+        <covered by="T\MailerTest::testSend" count="1"/>
+      </line>
+    </coverage>
+  </file>
+</phpunit>

@@ -1,0 +1,8 @@
+
+
+Code Coverage Report Summary:
+  Classes:    0.00% (0/2)
+  Methods:   50.00% (3/6)
+  Branches:  33.33% (2/6)
+  Lines:     78.94% (15/19)
+

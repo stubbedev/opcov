@@ -1,0 +1,20 @@
+
+
+Code Coverage Report:
+  1970-01-01 00:00:00
+
+ Summary:
+  Classes:   50.00% (2/4)
+  Methods:   57.14% (4/7)
+  Branches:  44.44% (4/9)
+  * 3 files were not loaded during test execution and no branch/path data is available for them
+  Lines:     50.00% (11/22)
+
+App\Café\Menü
+  Methods: 100.00% ( 1/ 1)   Branches:  (  0/  0)   Lines: 100.00% (  1/  1)
+App\Model\HasName
+  Methods: 100.00% ( 1/ 1)   Branches:  (  0/  0)   Lines: 100.00% (  1/  1)
+App\Model\User
+  Methods:  33.33% ( 1/ 3)   Branches:  20.00% (  1/  5)   Lines:  50.00% (  3/  6)
+App\Service\Mailer
+  Methods:  50.00% ( 1/ 2)   Branches:  (  0/  0)   Lines:  66.66% (  2/  3)

@@ -6,7 +6,7 @@ and merges, converts and checks it. Every subcommand prints `--help`.
 | Subcommand | Purpose |
 |---|---|
 | `opcov merge` | Merge the reports of parallel workers into one report. |
-| `opcov convert` | Write a report as lcov, Clover XML, Cobertura XML or HTML. |
+| `opcov convert` | Write a report as lcov, Clover XML, Cobertura XML, HTML or one of php-code-coverage's reports. |
 | `opcov gate` | Check the functions a change touches: uncovered lines, unseen outcomes, loops. |
 | `opcov impact` | From a baseline report, show the coverage of the functions a change touches and choose the tests that can reach them. |
 | `opcov stitch` | Lay a run of the tests a change reaches over the baseline report, giving the report a run of every test would give. |
@@ -84,17 +84,25 @@ opcov convert out.json --format lcov -o coverage.lcov
 opcov convert out.json --format clover -o clover.xml
 opcov convert out.json --format cobertura -o cobertura.xml
 opcov convert out.json --format html -o coverage.html
+opcov convert out.json --format text -o coverage.txt
+opcov convert out.json --format phpunit-xml -o coverage-xml
 ```
 
 | Flag | Meaning |
 |---|---|
 | `<REPORT>` | The opcov report to read. |
-| `--format <clover\|cobertura\|lcov\|html>` | The format to write. |
-| `-o, --output <OUT>` | The file to write. |
+| `--format <FORMAT>` | The format to write: `clover`, `cobertura`, `lcov`, `html`, or php-code-coverage's `text`, `crap4j`, `openclover`, `phpunit-xml`, `jsonl` or `php`. |
+| `-o, --output <OUT>` | The file to write; a directory for `phpunit-xml` and `jsonl`. |
+| `--coverage-filter <DIR>` | Convert only the files under this directory. Repeatable; every format. |
 
-The output is a pure function of the report (plus, for HTML, the sources), so
-the same report always converts to the same bytes. Timestamps that the formats
-require are written as `0`, because the report records none.
+A directory output is written beside its target and renamed into place; an
+existing directory at the target is swapped out and removed, so it never holds
+a mix of old and new files.
+
+The output is a pure function of the report (plus, for HTML and the
+php-code-coverage formats, the sources), so the same report always converts to
+the same bytes. Timestamps that the formats require are written as `0`, or the
+Unix epoch, because the report records none.
 
 ### Common mapping
 
@@ -233,10 +241,53 @@ covered or run only outside tests. It reads every
 source file (hash-checked), so it needs the sources at `paths.root`. Bytes that
 are not UTF-8 render as U+FFFD.
 
-### Not converted here
+### php-code-coverage's reports
 
-php-code-coverage's serialized `.cov` format needs PHP's serializer and is
-produced by the PHP package (`opcov/phpunit`), not by this tool.
+`text`, `crap4j`, `openclover`, `phpunit-xml` (PHPUnit's `--coverage-xml`),
+`jsonl` and `php` (the serialized `.cov` of `--coverage-php`) are the reports
+php-code-coverage 14.5.2, the version PHPUnit 13 uses, writes for the same
+run, byte for byte. They are built as PHPUnit builds them from opcov's driver:
+each test's lines and taken outcomes go through php-code-coverage's filters,
+using a Go port of its static analysis of each source (code units,
+signatures, complexity, lines of code, executable and dead lines, and ignored
+lines). The sources must be present and unchanged, as for HTML. Branches are
+opcov's outcomes and loop branches numbered as the PHP driver numbers them,
+so the branch counts are the ones PHPUnit shows with opcov; the buckets are
+not tests.
+
+| Flag | Formats | Meaning |
+|---|---|---|
+| `--disable-coverage-ignore` | all six | Disregard `@codeCoverageIgnore`, `@codeCoverageIgnoreStart`/`End` and `@codeCoverageIgnore*` attributes. |
+| `--ignore-deprecated-code` | all six | Leave out code marked `@deprecated`. |
+| `--only-summary-for-coverage-text` | `text` | Write only the summary. |
+| `--show-uncovered-for-coverage-text` | `text` | Also list classes no test executed. |
+| `--colors` | `text` | Colour the report. |
+| `--low-upper-bound <N>`, `--high-lower-bound <N>` | `text` | Colour thresholds, 50 and 90 by default as in PHPUnit. |
+| `--crap4j-threshold <N>` | `crap4j` | CRAP index from which a method counts as crappy, 30 by default. |
+| `--exclude-source-from-xml-coverage` | `phpunit-xml` | Leave the tokenised source out of the per-file reports. |
+
+The time a report was generated is written as the Unix epoch (`1970-01-01
+00:00:00` UTC, timestamp `0`), so a conversion is reproducible; the tests carry
+size and status `unknown` and time `0`, because the report records neither.
+OpenClover's project is named `OpenClover Coverage` as PHPUnit names it.
+
+Left out, with the reason:
+
+- **Path coverage** (`--path-coverage`, the `Paths:` lines and path counts):
+  opcov records outcomes and loop iterations, not paths through a function,
+  so there is nothing to report.
+- **`#[CoversClass]`/`#[UsesClass]` targeting and strict coverage**
+  (`--strict-coverage`, unintentionally covered code): the report holds what
+  each test ran, not what it declares to cover; PHPUnit applies these while
+  the tests run, with opcov as its driver.
+- **php-code-coverage's HTML report**: `--format html` is opcov's own page.
+- **Test sizes and results** (the size columns and `status` attributes): not
+  in the report.
+- **`.cov` for PHPUnit 12** (php-code-coverage 12): its serialization format
+  differs; write it with the PHP package (`opcov/phpunit`).
+- **Ignore annotations in `lcov`, `clover`, `cobertura` and `html`**: those
+  formats show the report as recorded; the annotations apply only to
+  php-code-coverage's reports, as in PHPUnit.
 
 ## `opcov gate`
 

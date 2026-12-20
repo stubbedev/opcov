@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="HasName.php" path="/src/Model" hash="c32536ac2fe38267af214bad382740ac402dd426">
+    <totals>
+      <lines total="12" comments="0" code="12" executable="1" executed="1" percent="100.00"/>
+      <methods count="1" tested="1" percent="100.00"/>
+      <functions count="0" tested="0" percent="0"/>
+      <classes count="0" tested="0" percent="0"/>
+      <traits count="1" tested="1" percent="100.00"/>
+    </totals>
+    <trait name="App\Model\HasName" start="5" executable="1" executed="1" crap="1">
+      <namespace name="App\Model"/>
+      <method name="name" signature="name(): string" start="7" end="10" crap="1" executable="1" executed="1" coverage="100"/>
+    </trait>
+    <coverage>
+      <line nr="9">
+        <covered by="T\UserTest::testName" count="1"/>
+      </line>
+    </coverage>
+  </file>
+</phpunit>

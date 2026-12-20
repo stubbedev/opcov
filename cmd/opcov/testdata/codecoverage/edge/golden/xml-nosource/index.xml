@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <project source="@ROOT@/src">
+    <tests>
+      <test name="E\T::a" size="unknown" status="unknown" time="0.000000"/>
+      <test name="E\T::b" size="unknown" status="unknown" time="0.000000"/>
+    </tests>
+    <directory name="/">
+      <totals>
+        <lines total="69" comments="0" code="69" executable="19" executed="15" percent="78.94"/>
+        <methods count="6" tested="3" percent="50.00"/>
+        <functions count="0" tested="0" percent="0"/>
+        <classes count="2" tested="0" percent="0.00"/>
+        <traits count="0" tested="0" percent="0"/>
+      </totals>
+      <file name="Edge.php" href="Edge.php.xml" hash="7b183d0b8f33258bc7d6123fdbc07c4714220d17">
+        <totals>
+          <lines total="69" comments="0" code="69" executable="19" executed="15" percent="78.94"/>
+          <methods count="6" tested="3" percent="50.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="2" tested="0" percent="0.00"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+      </file>
+    </directory>
+  </project>
+</phpunit>

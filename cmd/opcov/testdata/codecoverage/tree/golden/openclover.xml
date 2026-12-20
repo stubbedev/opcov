@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<coverage clover="14.5.2" generated="0">
+  <project timestamp="0" name="OpenClover Coverage">
+    <metrics files="6" loc="122" ncloc="111" classes="4" complexity="16" elements="38" coveredelements="19" conditionals="9" coveredconditionals="4" statements="22" coveredstatements="11" methods="7" coveredmethods="4"/>
+    <package name="global">
+      <metrics complexity="3" elements="14" coveredelements="7" conditionals="4" coveredconditionals="3" statements="10" coveredstatements="4" methods="0" coveredmethods="0"/>
+      <file name="bootstrap.php" path="@ROOT@/bootstrap.php">
+        <metrics loc="7" ncloc="7" classes="0" complexity="0" elements="3" coveredelements="0" conditionals="0" coveredconditionals="0" statements="3" coveredstatements="0" methods="0" coveredmethods="0"/>
+        <line num="3" type="stmt" count="0"/>
+        <line num="4" type="stmt" count="0"/>
+        <line num="5" type="stmt" count="0"/>
+      </file>
+      <file name="functions.php" path="@ROOT@/src/functions.php">
+        <metrics loc="18" ncloc="18" classes="0" complexity="3" elements="11" coveredelements="7" conditionals="4" coveredconditionals="3" statements="7" coveredstatements="4" methods="0" coveredmethods="0"/>
+        <line num="5" type="stmt" count="1"/>
+        <line num="6" type="stmt" count="1"/>
+        <line num="7" type="stmt" count="1"/>
+        <line num="9" type="stmt" count="1"/>
+        <line num="14" type="stmt" count="0"/>
+        <line num="15" type="stmt" count="0"/>
+        <line num="16" type="stmt" count="0"/>
+      </file>
+    </package>
+    <package name="App\Café">
+      <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+      <file name="Menü.php" path="@ROOT@/src/Café/Menü.php">
+        <metrics loc="12" ncloc="12" classes="1" complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        <class name="Menü">
+          <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="7" type="method" complexity="1" count="1" signature="prix(): string" visibility="public"/>
+        <line num="9" type="stmt" count="1"/>
+      </file>
+    </package>
+    <package name="App\Model">
+      <metrics complexity="7" elements="16" coveredelements="7" conditionals="5" coveredconditionals="1" statements="7" coveredstatements="4" methods="4" coveredmethods="2"/>
+      <file name="HasName.php" path="@ROOT@/src/Model/HasName.php">
+        <metrics loc="12" ncloc="12" classes="1" complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        <class name="HasName">
+          <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="7" type="method" complexity="1" count="1" signature="name(): string" visibility="public"/>
+        <line num="9" type="stmt" count="1"/>
+      </file>
+      <file name="User.php" path="@ROOT@/src/Model/User.php">
+        <metrics loc="34" ncloc="31" classes="1" complexity="6" elements="14" coveredelements="5" conditionals="5" coveredconditionals="1" statements="6" coveredstatements="3" methods="3" coveredmethods="1"/>
+        <class name="User">
+          <metrics complexity="6" elements="14" coveredelements="5" conditionals="5" coveredconditionals="1" statements="6" coveredstatements="3" methods="3" coveredmethods="1"/>
+        </class>
+        <line num="14" type="method" complexity="1" count="2" signature="__construct(string $name, int $age)" visibility="public"/>
+        <line num="16" type="stmt" count="2"/>
+        <line num="18" type="method" complexity="2" count="1" signature="isAdult(): bool" visibility="public"/>
+        <line num="20" type="stmt" count="1"/>
+        <line num="21" type="stmt" count="1"/>
+        <line num="23" type="stmt" count="0"/>
+        <line num="26" type="method" complexity="3" count="0" signature="greeting(string $prefix): string" visibility="protected"/>
+        <line num="29" type="stmt" count="0"/>
+        <line num="30" type="stmt" count="0"/>
+      </file>
+    </package>
+    <package name="App\Service">
+      <metrics complexity="5" elements="6" coveredelements="3" conditionals="0" coveredconditionals="0" statements="4" coveredstatements="2" methods="2" coveredmethods="1"/>
+      <file name="Mailer.php" path="@ROOT@/src/Service/Mailer.php">
+        <metrics loc="39" ncloc="31" classes="1" complexity="5" elements="6" coveredelements="3" conditionals="0" coveredconditionals="0" statements="4" coveredstatements="2" methods="2" coveredmethods="1"/>
+        <class name="Mailer">
+          <metrics complexity="4" elements="5" coveredelements="3" conditionals="0" coveredconditionals="0" statements="3" coveredstatements="2" methods="2" coveredmethods="1"/>
+        </class>
+        <line num="7" type="method" complexity="2" count="1" signature="send(string $to): bool" visibility="public"/>
+        <line num="9" type="stmt" count="1"/>
+        <line num="15" type="stmt" count="1"/>
+        <line num="29" type="method" complexity="1" count="0" signature="sendLegacy(string $to): bool" visibility="public"/>
+        <line num="31" type="stmt" count="0"/>
+        <line num="37" type="stmt" count="0"/>
+      </file>
+    </package>
+  </project>
+</coverage>

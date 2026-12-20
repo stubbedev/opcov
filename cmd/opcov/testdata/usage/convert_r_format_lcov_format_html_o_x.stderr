@@ -1,6 +1,6 @@
 error: the argument '--format <FORMAT>' cannot be used multiple times
 
-Usage: opcov convert --format <FORMAT> --output <OUT> <REPORT>
+Usage: opcov convert [OPTIONS] --format <FORMAT> --output <OUT> <REPORT>
 
 For more information, try '--help'.
 

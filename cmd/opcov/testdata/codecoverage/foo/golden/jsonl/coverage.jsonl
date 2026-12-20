@@ -1,0 +1,1 @@
+{"file":"Foo.php","executable":9,"executed":8,"uncovered":["21"],"symbols":[{"name":"App\\Foo::bar","lines":"7-17","state":"partial","branches":{"executed":6,"total":8,"uncovered":["13"]}},{"name":"App\\Foo::baz","lines":"19-22","state":"uncovered"},{"name":"App\\helper","lines":"25-29","state":"covered"}]}

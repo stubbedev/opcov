@@ -1,5 +1,5 @@
 error: invalid value 'lcov=x' for '--format <FORMAT>'
-  [possible values: clover, cobertura, lcov, html]
+  [possible values: clover, cobertura, lcov, html, text, crap4j, openclover, phpunit-xml, jsonl, php]
 
   tip: a similar value exists: 'lcov'
 

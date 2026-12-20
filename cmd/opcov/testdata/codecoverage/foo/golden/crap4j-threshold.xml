@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<crap_result>
+  <project/>
+  <timestamp>1970-01-01 00:00:00</timestamp>
+  <stats>
+    <name>Method Crap Stats</name>
+    <methodCount>2</methodCount>
+    <crapMethodCount>0</crapMethodCount>
+    <crapLoad>0</crapLoad>
+    <totalCrap>5</totalCrap>
+    <crapMethodPercent>0</crapMethodPercent>
+  </stats>
+  <methods>
+    <method>
+      <package>App</package>
+      <className>App\Foo</className>
+      <methodName>bar</methodName>
+      <methodSignature>bar(?array $items, ?string $name): string</methodSignature>
+      <fullMethod>bar(?array $items, ?string $name): string</fullMethod>
+      <crap>3</crap>
+      <complexity>3</complexity>
+      <coverage>75</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App</package>
+      <className>App\Foo</className>
+      <methodName>baz</methodName>
+      <methodSignature>baz(int $x): int</methodSignature>
+      <fullMethod>baz(int $x): int</fullMethod>
+      <crap>2</crap>
+      <complexity>1</complexity>
+      <coverage>0</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+  </methods>
+</crap_result>

@@ -1,0 +1,71 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="Edge.php" path="/" hash="7b183d0b8f33258bc7d6123fdbc07c4714220d17">
+    <totals>
+      <lines total="69" comments="0" code="69" executable="19" executed="15" percent="78.94"/>
+      <methods count="6" tested="3" percent="50.00"/>
+      <functions count="0" tested="0" percent="0"/>
+      <classes count="2" tested="0" percent="0.00"/>
+      <traits count="0" tested="0" percent="0"/>
+    </totals>
+    <class name="Edge\Suit" start="10" executable="3" executed="2" crap="3.33">
+      <namespace name="Edge"/>
+      <method name="color" signature="color(): string" start="15" end="21" crap="3.33" executable="3" executed="2" coverage="33.333333333333"/>
+    </class>
+    <class name="Edge\Circle" start="24" executable="16" executed="13" crap="7.32">
+      <namespace name="Edge"/>
+      <method name="__construct" signature="__construct(float $radius)" start="26" end="29" crap="1" executable="1" executed="1" coverage="100"/>
+      <method name="area" signature="area(): float" start="31" end="40" crap="1" executable="7" executed="7" coverage="100"/>
+      <method name="describe" signature="describe(): string" start="42" end="51" crap="4.12" executable="4" executed="2" coverage="33.333333333333"/>
+      <method name="unreachable" signature="unreachable(): int" start="53" end="57" crap="2" executable="1" executed="0" coverage="0"/>
+      <method name="factory" signature="factory(): object" start="59" end="67" crap="1" executable="3" executed="3" coverage="100"/>
+    </class>
+    <coverage>
+      <line nr="17">
+        <covered by="E\T::b" count="1"/>
+      </line>
+      <line nr="18">
+        <covered by="E\T::b" count="1"/>
+      </line>
+      <line nr="29">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="33">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="34">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="35">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="36">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="37">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="38">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="45">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="49">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="61">
+        <covered by="E\T::b" count="1"/>
+      </line>
+      <line nr="64">
+        <covered by="E\T::b" count="1"/>
+      </line>
+      <line nr="39">
+        <covered by="E\T::a" count="1"/>
+      </line>
+      <line nr="66">
+        <covered by="E\T::b" count="1"/>
+      </line>
+    </coverage>
+  </file>
+</phpunit>

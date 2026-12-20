@@ -2,7 +2,7 @@ error: unexpected argument '--forma' found
 
   tip: a similar argument exists: '--format'
 
-Usage: opcov convert --format <FORMAT> --output <OUT> <REPORT>
+Usage: opcov convert [OPTIONS] --format <FORMAT> --output <OUT> <REPORT>
 
 For more information, try '--help'.
 

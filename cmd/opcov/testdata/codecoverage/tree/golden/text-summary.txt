@@ -1,0 +1,9 @@
+
+
+Code Coverage Report Summary:
+  Classes:   50.00% (2/4)
+  Methods:   57.14% (4/7)
+  Branches:  44.44% (4/9)
+  * 3 files were not loaded during test execution and no branch/path data is available for them
+  Lines:     50.00% (11/22)
+

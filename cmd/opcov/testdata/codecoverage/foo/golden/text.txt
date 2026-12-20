@@ -1,0 +1,13 @@
+
+
+Code Coverage Report:
+  1970-01-01 00:00:00
+
+ Summary:
+  Classes:    0.00% (0/1)
+  Methods:    0.00% (0/2)
+  Branches:  75.00% (6/8)
+  Lines:     88.88% (8/9)
+
+App\Foo
+  Methods:   0.00% ( 0/ 2)   Branches:  75.00% (  6/  8)   Lines:  85.71% (  6/  7)

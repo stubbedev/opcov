@@ -1,5 +1,5 @@
 error: a value is required for '--format <FORMAT>' but none was supplied
-  [possible values: clover, cobertura, lcov, html]
+  [possible values: clover, cobertura, lcov, html, text, crap4j, openclover, phpunit-xml, jsonl, php]
 
 For more information, try '--help'.
 

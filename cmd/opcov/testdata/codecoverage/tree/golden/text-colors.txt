@@ -1,0 +1,20 @@
+
+
+[1;37;40mCode Coverage Report:      [0m
+[1;37;40m  1970-01-01 00:00:00      [0m
+[1;37;40m                           [0m
+[1;37;40m Summary:                  [0m
+[30;43m  Classes:   50.00% (2/4)  [0m
+[30;43m  Methods:   57.14% (4/7)  [0m
+[30;43m  Branches:  44.44% (4/9)  [0m
+  * 3 files were not loaded during test execution and no branch/path data is available for them
+[30;43m  Lines:     50.00% (11/22)[0m
+
+App\Café\Menü
+  [30;42mMethods: 100.00% ( 1/ 1)[0m   [30;42mBranches:  (  0/  0)[0m   [30;42mLines: 100.00% (  1/  1)[0m
+App\Model\HasName
+  [30;42mMethods: 100.00% ( 1/ 1)[0m   [30;42mBranches:  (  0/  0)[0m   [30;42mLines: 100.00% (  1/  1)[0m
+App\Model\User
+  [37;41mMethods:  33.33% ( 1/ 3)[0m   [37;41mBranches:  20.00% (  1/  5)[0m   [30;43mLines:  50.00% (  3/  6)[0m
+App\Service\Mailer
+  [30;43mMethods:  50.00% ( 1/ 2)[0m   [30;42mBranches:  (  0/  0)[0m   [30;43mLines:  66.66% (  2/  3)[0m

@@ -1,0 +1,2 @@
+{"test":"T\\A::one","covers":{"Foo.php":["9-11"]}}
+{"test":"T\\B::two","covers":{"Foo.php":["9-10","13-14","16","27-28"]}}

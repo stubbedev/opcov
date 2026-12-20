@@ -1,0 +1,6 @@
+{"file":"bootstrap.php","executable":3,"executed":0,"uncovered":["3-5"]}
+{"file":"src/Café/Menü.php","executable":1,"executed":1,"symbols":[{"name":"App\\Café\\Menü::prix","lines":"7-10","state":"covered"}]}
+{"file":"src/Model/HasName.php","executable":1,"executed":1,"symbols":[{"name":"App\\Model\\HasName::name","lines":"7-10","state":"covered"}]}
+{"file":"src/Model/User.php","executable":6,"executed":3,"uncovered":["23","29-30"],"symbols":[{"name":"App\\Model\\User::__construct","lines":"14-16","state":"covered"},{"name":"App\\Model\\User::isAdult","lines":"18-24","state":"partial","uncovered":["23"],"branches":{"executed":1,"total":2,"uncovered":["20"]}},{"name":"App\\Model\\User::greeting","lines":"26-32","state":"uncovered","branches":{"executed":0,"total":3}}]}
+{"file":"src/Service/Mailer.php","executable":4,"executed":2,"uncovered":["31","37"],"symbols":[{"name":"App\\Service\\Mailer::send","lines":"7-16","state":"covered"},{"name":"App\\Service\\Mailer::sendLegacy","lines":"29-32","state":"uncovered"},{"name":"App\\Service\\format_address","lines":"35-38","state":"uncovered"}]}
+{"file":"src/functions.php","executable":7,"executed":4,"uncovered":["14-16"],"symbols":[{"name":"app_sum","lines":"3-10","state":"partial","branches":{"executed":3,"total":4,"uncovered":["6"]}},{"name":"app_map","lines":"12-17","state":"uncovered"}]}

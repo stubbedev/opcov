@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="functions.php" path="/src" hash="c857b7e82cc45a0315b950691e0b0dcbc9213eee">
+    <totals>
+      <lines total="18" comments="0" code="18" executable="7" executed="4" percent="57.14"/>
+      <methods count="0" tested="0" percent="0"/>
+      <functions count="2" tested="0" percent="0.00"/>
+      <classes count="0" tested="0" percent="0"/>
+      <traits count="0" tested="0" percent="0"/>
+    </totals>
+    <function name="app_sum" signature="app_sum(array $values): int" start="3" crap="2" executable="4" executed="4" coverage="75"/>
+    <function name="app_map" signature="app_map(array $values): array" start="12" crap="2" executable="3" executed="0" coverage="0"/>
+    <coverage>
+      <line nr="5">
+        <covered by="T\UserTest::testAdult" count="1"/>
+      </line>
+      <line nr="6">
+        <covered by="T\UserTest::testAdult" count="1"/>
+      </line>
+      <line nr="7">
+        <covered by="T\UserTest::testAdult" count="1"/>
+      </line>
+      <line nr="9">
+        <covered by="T\UserTest::testAdult" count="1"/>
+      </line>
+    </coverage>
+  </file>
+</phpunit>

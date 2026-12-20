@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <file name="bootstrap.php" path="/" hash="b63597bbd07e0aaca99e3582166430c78f8be4d4">
+    <totals>
+      <lines total="7" comments="0" code="7" executable="3" executed="0" percent="0.00"/>
+      <methods count="0" tested="0" percent="0"/>
+      <functions count="0" tested="0" percent="0"/>
+      <classes count="0" tested="0" percent="0"/>
+      <traits count="0" tested="0" percent="0"/>
+    </totals>
+    <coverage/>
+  </file>
+</phpunit>

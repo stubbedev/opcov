@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<crap_result>
+  <project/>
+  <timestamp>1970-01-01 00:00:00</timestamp>
+  <stats>
+    <name>Method Crap Stats</name>
+    <methodCount>8</methodCount>
+    <crapMethodCount>1</crapMethodCount>
+    <crapLoad>4</crapLoad>
+    <totalCrap>22.15</totalCrap>
+    <crapMethodPercent>12.5</crapMethodPercent>
+  </stats>
+  <methods>
+    <method>
+      <package>App\Café</package>
+      <className>App\Café\Menü</className>
+      <methodName>prix</methodName>
+      <methodSignature>prix(): string</methodSignature>
+      <fullMethod>prix(): string</fullMethod>
+      <crap>1</crap>
+      <complexity>1</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App\Model</package>
+      <className>App\Model\HasName</className>
+      <methodName>name</methodName>
+      <methodSignature>name(): string</methodSignature>
+      <fullMethod>name(): string</fullMethod>
+      <crap>1</crap>
+      <complexity>1</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App\Model</package>
+      <className>App\Model\User</className>
+      <methodName>__construct</methodName>
+      <methodSignature>__construct(string $name, int $age)</methodSignature>
+      <fullMethod>__construct(string $name, int $age)</fullMethod>
+      <crap>1</crap>
+      <complexity>1</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App\Model</package>
+      <className>App\Model\User</className>
+      <methodName>isAdult</methodName>
+      <methodSignature>isAdult(): bool</methodSignature>
+      <fullMethod>isAdult(): bool</fullMethod>
+      <crap>2.15</crap>
+      <complexity>2</complexity>
+      <coverage>50</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App\Model</package>
+      <className>App\Model\User</className>
+      <methodName>greeting</methodName>
+      <methodSignature>greeting(string $prefix): string</methodSignature>
+      <fullMethod>greeting(string $prefix): string</fullMethod>
+      <crap>12</crap>
+      <complexity>3</complexity>
+      <coverage>0</coverage>
+      <crapLoad>4</crapLoad>
+    </method>
+    <method>
+      <package>App\Service</package>
+      <className>App\Service\Mailer</className>
+      <methodName>send</methodName>
+      <methodSignature>send(string $to): bool</methodSignature>
+      <fullMethod>send(string $to): bool</fullMethod>
+      <crap>2</crap>
+      <complexity>2</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App\Service</package>
+      <className>App\Service\Mailer</className>
+      <methodName>debug</methodName>
+      <methodSignature>debug(): void</methodSignature>
+      <fullMethod>debug(): void</fullMethod>
+      <crap>1</crap>
+      <complexity>1</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App\Service</package>
+      <className>App\Service\Mailer</className>
+      <methodName>sendLegacy</methodName>
+      <methodSignature>sendLegacy(string $to): bool</methodSignature>
+      <fullMethod>sendLegacy(string $to): bool</fullMethod>
+      <crap>2</crap>
+      <complexity>1</complexity>
+      <coverage>0</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+  </methods>
+</crap_result>

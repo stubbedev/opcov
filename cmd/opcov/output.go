@@ -11,7 +11,14 @@ import (
 const alsoCleanup = "; also "
 
 func writeAtomically(target string, write func(*bufio.Writer) error) *failure.Failure {
-	err := output.WriteAtomically(target, write)
+	return atomicFailure(output.WriteAtomically(target, write))
+}
+
+func writeDirectoryAtomically(target string, files []output.File) *failure.Failure {
+	return atomicFailure(output.WriteDirectoryAtomically(target, files))
+}
+
+func atomicFailure(err error) *failure.Failure {
 	if err == nil {
 		return nil
 	}
