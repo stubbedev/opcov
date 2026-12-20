@@ -154,20 +154,3 @@ func TestUses(t *testing.T) {
 		return got
 	})
 }
-
-func TestEveryFixtureDiscoversItsLaravelRuntime(t *testing.T) {
-	manifests, err := filepath.Glob(filepath.Join(fixtures, "*", "composer.json"))
-	if err != nil || len(manifests) == 0 {
-		t.Fatalf("glob %s: %v", fixtures, err)
-	}
-	for _, manifest := range manifests {
-		root := filepath.Dir(manifest)
-		t.Run(filepath.Base(root), func(t *testing.T) {
-			project, err := index.Open(root)
-			if err != nil {
-				t.Fatalf("open %s: %v", root, err)
-			}
-			searcher(t, project)
-		})
-	}
-}

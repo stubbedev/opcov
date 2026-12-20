@@ -133,7 +133,7 @@ func (h *Hierarchy) Descendants(class string) []string {
 
 func (h *Hierarchy) TraitUsers(trait string) []string {
 	var users []string
-	for _, user := range h.cb.TraitUsers(trait, func(string) bool { return true }) {
+	for _, user := range h.cb.TraitUsers(trait) {
 		users = append(users, user.Class.Name())
 	}
 	slices.Sort(users)

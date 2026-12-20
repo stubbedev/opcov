@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,6 +45,7 @@ type Project struct {
 	development []string
 	overlay     map[string]Overlaid
 	fsys        fs.FS
+	env         func(name string) (string, bool)
 }
 
 type autoloadRules struct {
@@ -80,6 +82,7 @@ func Open(root string) (*Project, error) {
 		scope:       sections.Autoload.scope(root),
 		development: sections.Develop.scope(root),
 		fsys:        hostfs.OS(),
+		env:         os.LookupEnv,
 	}, nil
 }
 
@@ -148,6 +151,8 @@ func (p *Project) Root() string { return p.root }
 func (p *Project) FS() fs.FS { return p.fsys }
 
 func (p *Project) Autoload() *composer.Autoload { return p.autoload }
+
+func (p *Project) Env(name string) (string, bool) { return p.env(name) }
 
 func (p *Project) Relative(abs string) string {
 	relative, err := filepath.Rel(p.root, abs)

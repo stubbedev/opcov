@@ -159,7 +159,7 @@ func reachable(p *Project) ([]scanned, error) {
 }
 
 func aliases(p *Project) ([]scanned, error) {
-	found, err := laravel.Discover(p.FS(), p.Autoload())
+	found, err := laravel.Discover(p.FS(), p.Autoload(), p.Env)
 	if errors.Is(err, laravel.ErrNotLaravel) {
 		return nil, nil
 	}
