@@ -74,6 +74,11 @@ func (m *Matches) Values(id string) []string {
 	return m.values[id]
 }
 
+func (m *Matches) Has(id string) bool {
+	_, present := m.values[id]
+	return present
+}
+
 type level struct {
 	command *Command
 	path    []string
@@ -364,7 +369,7 @@ func (p *parser) knownFlag(token string) bool {
 }
 
 func (p *parser) assign(arg *Arg, value string) *Exit {
-	if _, present := p.values[arg.ID]; present {
+	if _, present := p.values[arg.ID]; present && !arg.Multiple {
 		return p.repeatedError(arg)
 	}
 	if len(value) == 0 {
@@ -373,7 +378,7 @@ func (p *parser) assign(arg *Arg, value string) *Exit {
 	if len(arg.Values) > 0 && !slices.Contains(arg.Values, value) {
 		return invalidValueError(arg, value)
 	}
-	p.values[arg.ID] = []string{value}
+	p.values[arg.ID] = append(p.values[arg.ID], value)
 	p.used = append(p.used, arg.ID)
 	return nil
 }
