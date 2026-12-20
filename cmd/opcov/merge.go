@@ -42,7 +42,7 @@ func mergeCommand() subcommand {
 	}
 }
 
-func merge(matches *cli.Matches) (failure.Verdict, *failure.Failure) {
+func merge(matches *cli.Matches, _ streams) (failure.Verdict, *failure.Failure) {
 	inputs := matches.Values(argInputs)
 	return failure.Clean, writeAtomically(matches.Value(argOutput), func(out *bufio.Writer) error {
 		var files []*os.File

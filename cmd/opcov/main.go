@@ -20,13 +20,19 @@ const (
 
 var version string
 
+type streams struct {
+	in  io.Reader
+	out io.Writer
+	err io.Writer
+}
+
 type subcommand struct {
 	spec cli.Command
-	run  func(*cli.Matches) (failure.Verdict, *failure.Failure)
+	run  func(*cli.Matches, streams) (failure.Verdict, *failure.Failure)
 }
 
 func subcommands(version string) []subcommand {
-	return []subcommand{mergeCommand(), convertCommand(version)}
+	return []subcommand{mergeCommand(), convertCommand(version), consumersCommand()}
 }
 
 func emit(out io.Writer, text string) error {
@@ -41,7 +47,7 @@ func conclude(code int, written error) int {
 	return code
 }
 
-func run(args []string, version string, stdout, stderr io.Writer) int {
+func run(args []string, version string, s streams) int {
 	commands := subcommands(version)
 	root := cli.Command{Name: binaryName, About: about, Version: version}
 	for _, command := range commands {
@@ -50,14 +56,14 @@ func run(args []string, version string, stdout, stderr io.Writer) int {
 	matches, exit := cli.Parse(&root, args)
 	if exit != nil {
 		if exit.Stream == cli.Stdout {
-			return conclude(exitClean, emit(stdout, exit.Text))
+			return conclude(exitClean, emit(s.out, exit.Text))
 		}
-		return conclude(failure.Failed.ExitCode(), emit(stderr, exit.Text))
+		return conclude(failure.Failed.ExitCode(), emit(s.err, exit.Text))
 	}
 	index := slices.IndexFunc(commands, func(command subcommand) bool { return command.spec.Name == matches.Subcommand })
-	verdict, failed := commands[index].run(matches.Sub)
+	verdict, failed := commands[index].run(matches.Sub, s)
 	if failed != nil {
-		return conclude(failed.Severity.ExitCode(), emit(stderr, failed.Message))
+		return conclude(failed.Severity.ExitCode(), emit(s.err, failed.Message))
 	}
 	return verdict.ExitCode()
 }
@@ -67,5 +73,5 @@ func main() {
 		fmt.Fprintln(os.Stderr, errNoVersion)
 		os.Exit(failure.Failed.ExitCode())
 	}
-	os.Exit(run(os.Args[1:], version, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], version, streams{in: os.Stdin, out: os.Stdout, err: os.Stderr}))
 }

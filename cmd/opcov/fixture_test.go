@@ -52,9 +52,11 @@ type ran struct {
 	stderr string
 }
 
-func runOpcov(args ...string) ran {
+func runOpcov(args ...string) ran { return runOpcovWith("", args...) }
+
+func runOpcovWith(stdin string, args ...string) ran {
 	var stdout, stderr bytes.Buffer
-	code := run(args, testVersion, &stdout, &stderr)
+	code := run(args, testVersion, streams{in: strings.NewReader(stdin), out: &stdout, err: &stderr})
 	return ran{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 

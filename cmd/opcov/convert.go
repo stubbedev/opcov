@@ -97,7 +97,7 @@ func convertCommand(version string) subcommand {
 				{ID: argExcludeSource, Long: argExcludeSource, Help: excludeSourceHelp},
 			},
 		},
-		run: func(matches *cli.Matches) (failure.Verdict, *failure.Failure) {
+		run: func(matches *cli.Matches, _ streams) (failure.Verdict, *failure.Failure) {
 			return failure.Clean, convertReport(matches, version)
 		},
 	}

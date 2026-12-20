@@ -3,9 +3,10 @@ Command-line tool to merge, convert and check opcov reports
 Usage: opcov <COMMAND>
 
 Commands:
-  merge    Merge opcov reports of parallel runs into one report
-  convert  Convert an opcov report to Clover, Cobertura, lcov, HTML or a php-code-coverage report
-  help     Print this message or the help of the given subcommand(s)
+  merge      Merge opcov reports of parallel runs into one report
+  convert    Convert an opcov report to Clover, Cobertura, lcov, HTML or a php-code-coverage report
+  consumers  Find the code that uses changed PHP members: methods, functions, constants, properties and the code the framework calls
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help

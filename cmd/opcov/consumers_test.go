@@ -1,0 +1,91 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	consumersFixture = "../../crates/opcov-php/tests/fixtures/project"
+	renderTarget     = `method App\Services\Report::render`
+	renderDiff       = "diff --git a/app/Services/Report.php b/app/Services/Report.php\n--- a/app/Services/Report.php\n+++ b/app/Services/Report.php\n@@ -21 +21 @@\n-    {\n+    {\n"
+)
+
+func consumersProject(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), filepath.Base(consumersFixture))
+	copyProject(t, consumersFixture, root)
+	return root
+}
+
+func TestConsumersWritesEachFormat(t *testing.T) {
+	root := consumersProject(t)
+	for _, c := range []struct {
+		name   string
+		stdin  string
+		args   []string
+		stdout string
+		stderr string
+	}{
+		{
+			name:  "text lists the changed members, the consumers and the uses it could not type",
+			args:  []string{"--diff", "-", "--depth", "2"},
+			stdin: renderDiff,
+			stdout: "changed members:\n" +
+				"  app/Services/Report.php:20-23\tmethod App\\Services\\Report::render\n" +
+				"consumers:\n" +
+				"  app/Uses/Receivers.php:13-24\tmethod App\\Uses\\Receivers::run\t[depth 1] uses method App\\Services\\Report::render\n" +
+				"uses opcov could not type, so they are no consumers:\n" +
+				"  app/Uses/Receivers.php:21\tmethod App\\Uses\\Receivers::run\tuses method App\\Services\\Report::render: the receiver's type is unknown\n" +
+				"consumers: 1 changed member(s), 1 consumer(s), 0 by name, 1 untyped use(s); analysed 8 of 27 project file(s); 47 file(s) indexed, 2 model(s), 2 facade(s)\n",
+		},
+		{
+			name: "json writes the same answer as one object",
+			args: []string{"--target", renderTarget, "--format", "json"},
+			stdout: `{"changed":[],"consumers":[{"depth":1,"path":"app/Uses/Receivers.php","first":13,"last":24,"member":"method App\\Uses\\Receivers::run","uses":["method App\\Services\\Report::render"],"resolution":"typed"}],` +
+				`"unresolved_uses":[{"path":"app/Uses/Receivers.php","line":21,"member":"method App\\Uses\\Receivers::run","target":"method App\\Services\\Report::render","reason":"receiver"}],` +
+				`"analysed":2,"untyped":[],"index":{"scanned":47,"sources":27,"models":2,"facades":2},"routes":[],"unresolved":[],"served":false}` + "\n",
+		},
+		{
+			name:   "files lists the typed consumers and counts what it left out on standard error",
+			args:   []string{"--target", renderTarget, "--format", "files"},
+			stdout: "app/Uses/Receivers.php:13-24\n",
+			stderr: "consumers: left out 1 use(s) opcov could not type: their receiver's type or member's name is unknown, so they are no consumers (`opcov consumers` lists them under `uses opcov could not type`)\n",
+		},
+		{
+			name:   "a request and a path limit the search",
+			args:   []string{"--request", "-", "--path", "app/Actions", "--format", "files"},
+			stdin:  `{"targets": ["method App\\Services\\Report::render"]}`,
+			stdout: "",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := runOpcovWith(c.stdin, append([]string{consumersName, "--root", root}, c.args...)...)
+			if got.code != exitOK || got.stdout != c.stdout || got.stderr != c.stderr {
+				t.Errorf("exit %d\nstdout:\n%s\nstderr:\n%s\nwant stdout:\n%s\nwant stderr:\n%s", got.code, got.stdout, got.stderr, c.stdout, c.stderr)
+			}
+		})
+	}
+}
+
+func TestConsumersRefusesInputItCannotRead(t *testing.T) {
+	root := consumersProject(t)
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, c := range []struct {
+		stdin  string
+		args   []string
+		stderr string
+	}{
+		{args: []string{"--root", root}, stderr: "no targets: pass --diff, --target or a --request with targets\n"},
+		{args: []string{"--root", root, "--target", `method App\Nope`}, stderr: "invalid target \"method App\\\\Nope\": expected `<kind> <Class>::<member>` for method, constant and property, or `<kind> <name>` for function and global-constant\n"},
+		{args: []string{"--root", root, "--diff", "-"}, stdin: "@@ -1 +1 @@\n", stderr: "standard input line 1: hunk before a `+++` file header\n"},
+		{args: []string{"--root", root, "--depth", "two", "--target", renderTarget}, stderr: "--depth takes a whole number, not \"two\"\n"},
+		{args: []string{"--root", missing, "--target", renderTarget}, stderr: "not a composer project: " + filepath.Join(missing, "composer.json") + " does not exist\n"},
+	} {
+		got := runOpcovWith(c.stdin, append([]string{consumersName}, c.args...)...)
+		if got.code != exitFailed || got.stdout != "" || got.stderr != c.stderr {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit %d and %q", strings.Join(c.args, " "), got.code, got.stdout, got.stderr, exitFailed, c.stderr)
+		}
+	}
+}

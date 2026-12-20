@@ -44,6 +44,8 @@ type Source struct {
 type Stats struct {
 	Scanned int
 	Sources int
+	Models  int
+	Facades int
 }
 
 type Index struct {
@@ -292,7 +294,14 @@ func (x *Index) Position(path string) (int, bool) {
 	return i, ok
 }
 
-func (x *Index) Stats() Stats { return Stats{Scanned: x.scanned, Sources: len(x.sources)} }
+func (x *Index) Stats() Stats {
+	return Stats{
+		Scanned: x.scanned,
+		Sources: len(x.sources),
+		Models:  len(x.hierarchy.Descendants(eloquentModel)),
+		Facades: len(x.hierarchy.Descendants(facade)),
+	}
+}
 
 func (x *Index) Close() error {
 	errs := make([]error, len(x.sources))
