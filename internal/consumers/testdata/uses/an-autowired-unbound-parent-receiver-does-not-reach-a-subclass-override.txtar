@@ -1,0 +1,49 @@
+{"targets": ["method App\\Files\\WebDavFilesystemService::createFile"], "within": ["app/Files"]}
+-- skip --
+#172: a call on a constructor-injected receiver typed as the unbound parent still reaches the subclass override
+-- want --
+-- app/Files/FilesystemService.php --
+<?php
+
+namespace App\Files;
+
+class FilesystemService
+{
+    public function createFile(string $name): ?string
+    {
+        return $name;
+    }
+}
+-- app/Files/WebDavFilesystemService.php --
+<?php
+
+namespace App\Files;
+
+class WebDavFilesystemService extends FilesystemService
+{
+    public function createFile(string $name): ?string
+    {
+        return null;
+    }
+}
+-- app/Files/CreateFile.php --
+<?php
+
+namespace App\Files;
+
+final class CreateFile
+{
+    public function __construct(private readonly FilesystemService $filesystemService)
+    {
+    }
+
+    public static function run(): void
+    {
+        app(static::class)->createNewFile();
+    }
+
+    private function createNewFile(): void
+    {
+        $this->filesystemService->createFile('a');
+    }
+}

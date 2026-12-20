@@ -1,0 +1,55 @@
+{"targets": ["method App\\Convert\\Embroidery::convertSource"], "within": ["app/Convert"]}
+-- skip --
+#234: a parent method calling $this->x() is matched for a subclass that overrides that parent method
+-- want --
+-- app/Convert/ConvertCommon.php --
+<?php
+
+namespace App\Convert;
+
+class ConvertCommon
+{
+    public function convert(string $s, string $d): string
+    {
+        return $this->convertSource($s, $d);
+    }
+
+    public function convertSource(string $s, string $d): string
+    {
+        return '';
+    }
+}
+-- app/Convert/Embroidery.php --
+<?php
+
+namespace App\Convert;
+
+class Embroidery extends ConvertCommon
+{
+    public function convert(string $s, string $d): string
+    {
+        return $this->convertTwoStep($s, $d);
+    }
+
+    public function convertTwoStep(string $s, string $d): string
+    {
+        return $s;
+    }
+
+    public function convertSource(string $s, string $d): string
+    {
+        return $d;
+    }
+}
+-- app/Convert/Driver.php --
+<?php
+
+namespace App\Convert;
+
+final class Driver
+{
+    public function run(ConvertCommon $common): string
+    {
+        return $common->convert('a', 'b');
+    }
+}
