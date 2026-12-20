@@ -1,0 +1,16 @@
+# scope	class	member	sees
+outside	""	"method App\\Base::render"	yes
+outside	""	"method App\\Base::shared"	no
+class	App\Stranger	"method App\\Base::shared"	no
+class	App\Child	"method App\\Base::shared"	yes
+class	App\Base	"method App\\Child::shared"	yes
+derived	App\Child	"method App\\Base::shared"	yes
+unbound	""	"method App\\Logs::log"	yes
+class	App\Base	"method App\\Logs::log"	yes
+class	App\Child	"method App\\Child::log"	yes
+class	App\Stranger	"method App\\Logs::log"	no
+derived	App\Child	"method App\\Logs::log"	no
+class	App\Child	"method App\\Logs::trace"	yes
+class	App\Stranger	"method App\\Logs::trace"	no
+class	App\Child	"property App\\Base::title"	yes
+class	App\Stranger	"property App\\Base::title"	no

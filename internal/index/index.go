@@ -49,6 +49,7 @@ type Index struct {
 	sources   []*Source
 	positions map[string]int
 	scanned   int
+	hierarchy *Hierarchy
 }
 
 type reach uint8
@@ -79,7 +80,7 @@ func Build(p *Project) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files)}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), hierarchy: newHierarchy(cb, files)}
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
 		if f.reach == everything {
@@ -223,6 +224,8 @@ func functionBodies(tree *ast.File) []ast.Span {
 func (x *Index) Project() *Project { return x.project }
 
 func (x *Index) Codebase() *codex.Codebase { return x.codebase }
+
+func (x *Index) Hierarchy() *Hierarchy { return x.hierarchy }
 
 func (x *Index) Sources() []*Source { return x.sources }
 

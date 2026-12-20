@@ -1,0 +1,11 @@
+# relation	class	other	holds
+is	App\Child	App\Base	yes
+is	App\Child	App\Renders	yes
+is	App\Base	App\Child	no
+is	App\Child	App\Logs	no
+is	app\child	App\Child	yes
+uses	App\Child	App\Logs	yes
+uses	App\Base	App\Logs	yes
+uses	App\Logs	App\Logs	no
+uses	App\Stranger	App\Logs	no
+uses	App\Child	App\Base	no

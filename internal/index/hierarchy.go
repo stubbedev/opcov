@@ -1,0 +1,263 @@
+package index
+
+import (
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
+
+	"github.com/stubbedev/opcov/internal/target"
+)
+
+type ScopeKind uint8
+
+const (
+	Outside ScopeKind = iota
+	InClass
+	Derived
+	Unbound
+)
+
+type Scope struct {
+	Kind  ScopeKind
+	Class string
+}
+
+func ScopeOf(class string) Scope {
+	if class == "" {
+		return Scope{Kind: Outside}
+	}
+	return Scope{Kind: InClass, Class: class}
+}
+
+type AudienceKind uint8
+
+const (
+	Everyone AudienceKind = iota
+	Family
+	Own
+)
+
+type Audience struct {
+	Kind    AudienceKind
+	Classes []string
+}
+
+type Hierarchy struct {
+	cb          *codex.Codebase
+	classes     []string
+	descendants sync.Map
+}
+
+func newHierarchy(cb *codex.Codebase, files []scanned) *Hierarchy {
+	h := &Hierarchy{cb: cb}
+	for _, f := range files {
+		for class := range f.source.Scan.Classes() {
+			h.classes = append(h.classes, class.Name())
+		}
+	}
+	slices.Sort(h.classes)
+	h.classes = slices.Compact(h.classes)
+	return h
+}
+
+func (h *Hierarchy) Codebase() *codex.Codebase { return h.cb }
+
+func (h *Hierarchy) Class(name string) (codex.Class, bool) { return h.cb.Class(name) }
+
+func (h *Hierarchy) Exists(class string) bool {
+	_, ok := h.cb.Class(class)
+	return ok
+}
+
+func (h *Hierarchy) kind(class string) (symbols.ClassKind, bool) {
+	k, ok := h.cb.Class(class)
+	if !ok {
+		return 0, false
+	}
+	return k.Decl().Kind(), true
+}
+
+func (h *Hierarchy) IsTrait(class string) bool {
+	kind, ok := h.kind(class)
+	return ok && kind == symbols.Trait
+}
+
+func (h *Hierarchy) Is(child, parent string) bool {
+	return strings.EqualFold(child, parent) || (!h.IsTrait(parent) && h.cb.Extends(child, parent))
+}
+
+func (h *Hierarchy) UsesTrait(class, trait string) bool {
+	return h.IsTrait(trait) && !strings.EqualFold(class, trait) && h.cb.Extends(class, trait)
+}
+
+func (h *Hierarchy) Instantiable(class string) bool {
+	k, ok := h.cb.Class(class)
+	if !ok {
+		return false
+	}
+	switch k.Decl().Kind() {
+	case symbols.Enum:
+		return true
+	case symbols.Class:
+		return k.Decl().Flags()&symbols.Abstract == 0
+	}
+	return false
+}
+
+func (h *Hierarchy) Descendants(class string) []string {
+	key := strings.ToLower(class)
+	if found, ok := h.descendants.Load(key); ok {
+		return found.([]string)
+	}
+	var found []string
+	for _, candidate := range h.classes {
+		if !strings.EqualFold(candidate, class) && h.cb.Extends(candidate, class) {
+			found = append(found, candidate)
+		}
+	}
+	h.descendants.Store(key, found)
+	return found
+}
+
+func (h *Hierarchy) TraitUsers(trait string) []string {
+	var users []string
+	for _, user := range h.cb.TraitUsers(trait, func(string) bool { return true }) {
+		users = append(users, user.Class.Name())
+	}
+	slices.Sort(users)
+	return slices.Compact(users)
+}
+
+func (h *Hierarchy) Lookup(kind target.Kind, class, member string) (codex.Lookup, bool) {
+	k, ok := h.cb.Class(class)
+	if !ok {
+		return codex.Lookup{}, false
+	}
+	switch kind {
+	case target.Method:
+		return k.Method(member)
+	case target.Property:
+		return k.Property(member)
+	case target.Constant:
+		if found, ok := k.Constant(member); ok {
+			return found, true
+		}
+		return k.Case(member)
+	}
+	return codex.Lookup{}, false
+}
+
+func (h *Hierarchy) Declaring(kind target.Kind, class, member string) (string, bool) {
+	found, ok := h.Lookup(kind, class, member)
+	if !ok {
+		return "", false
+	}
+	return found.Declaring().Name(), true
+}
+
+func (h *Hierarchy) declared(kind target.Kind, class, member string) (symbols.Visibility, string, bool) {
+	found, ok := h.Lookup(kind, class, member)
+	if !ok {
+		return 0, "", false
+	}
+	if kind == target.Constant {
+		k, _ := h.cb.Class(class)
+		return found.Visibility(), k.Name(), true
+	}
+	return found.Visibility(), found.Declaring().Name(), true
+}
+
+func (h *Hierarchy) Private(kind target.Kind, class, member string) (string, bool) {
+	visibility, declaring, ok := h.declared(kind, class, member)
+	return declaring, ok && visibility == symbols.Private
+}
+
+func (h *Hierarchy) Audience(kind target.Kind, class, member string) Audience {
+	visibility, declaring, ok := h.declared(kind, class, member)
+	if !ok {
+		return Audience{Kind: Everyone}
+	}
+	switch visibility {
+	case symbols.Private:
+		return Audience{Kind: Own, Classes: []string{declaring}}
+	case symbols.Protected:
+		return Audience{Kind: Family, Classes: h.family(kind, class, member, declaring)}
+	}
+	return Audience{Kind: Everyone}
+}
+
+func (h *Hierarchy) family(kind target.Kind, class, member, declaring string) []string {
+	root := declaring
+	if kind != target.Constant {
+		root = h.root(kind, class, member)
+	}
+	if !h.IsTrait(root) {
+		return []string{root}
+	}
+	family := []string{root}
+	for _, user := range h.TraitUsers(root) {
+		if kind == target.Constant {
+			family = append(family, user)
+			continue
+		}
+		family = append(family, h.root(kind, user, member))
+	}
+	slices.Sort(family)
+	return slices.Compact(family)
+}
+
+func (h *Hierarchy) root(kind target.Kind, class, member string) string {
+	k, ok := h.cb.Class(class)
+	if !ok {
+		return class
+	}
+	root, depth := k.Name(), -1
+	for ancestor := range k.Ancestors() {
+		if ancestor.Kind() != symbols.Class {
+			continue
+		}
+		visibility, _, declares := h.declared(kind, ancestor.Name(), member)
+		if !declares || visibility == symbols.Private {
+			continue
+		}
+		if d := h.depth(ancestor.Name()); depth < 0 || d < depth {
+			root, depth = ancestor.Name(), d
+		}
+	}
+	return root
+}
+
+func (h *Hierarchy) depth(class string) int {
+	depth := 0
+	for k, ok := h.cb.Class(class); ok && k.Decl().Parent() != ""; k, ok = h.cb.Class(k.Decl().Parent()) {
+		depth++
+	}
+	return depth
+}
+
+func (h *Hierarchy) Sees(scope Scope, audience Audience) bool {
+	if audience.Kind == Everyone || scope.Kind == Unbound {
+		return true
+	}
+	switch scope.Kind {
+	case Outside:
+		return false
+	case Derived:
+		if audience.Kind == Own {
+			return false
+		}
+		return slices.ContainsFunc(audience.Classes, func(root string) bool {
+			return h.Is(scope.Class, root) || h.UsesTrait(scope.Class, root)
+		})
+	}
+	if audience.Kind == Own {
+		declaring := audience.Classes[0]
+		return strings.EqualFold(scope.Class, declaring) || h.UsesTrait(scope.Class, declaring)
+	}
+	return slices.ContainsFunc(audience.Classes, func(root string) bool {
+		return h.Is(scope.Class, root) || h.Is(root, scope.Class) || h.UsesTrait(scope.Class, root)
+	})
+}
