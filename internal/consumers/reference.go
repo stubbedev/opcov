@@ -46,10 +46,16 @@ type ClassConstantUse struct {
 	Dispatch Dispatch
 }
 
+type EntryKey struct {
+	Name    string
+	Literal bool
+}
+
 type PropertyUse struct {
 	Member    string
 	Receivers Classes
 	Dispatch  Dispatch
+	Key       EntryKey
 }
 
 type AnyUse struct {

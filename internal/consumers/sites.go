@@ -34,11 +34,12 @@ type collector struct {
 	classes func(ast.NodeID) Classes
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
+	keys    map[ast.NodeID]EntryKey
 	found   []located
 }
 
 func collectSites(source *index.Source, result *analyzer.Result) []located {
-	c := &collector{source: source, scanned: map[uint32]codex.ClassLike{}}
+	c := &collector{source: source, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{}}
 	for class := range source.Scan.Classes() {
 		c.scanned[class.Span().Start] = class
 	}
@@ -93,6 +94,8 @@ func (c *collector) walk(root ast.Node) {
 			c.constant(ast.Narrow[ast.ConstFetch](n))
 		case ast.KindClassConstFetch:
 			c.classConstant(ast.Narrow[ast.ClassConstFetch](n))
+		case ast.KindArrayDimFetch:
+			c.keyed(ast.Narrow[ast.ArrayDimFetch](n))
 		case ast.KindPropertyFetch:
 			c.property(ast.Narrow[ast.PropertyFetch](n))
 		case ast.KindStaticPropertyFetch:
@@ -252,6 +255,15 @@ func (c *collector) classConstant(fetch ast.ClassConstFetch) {
 	c.push(fetch.Node(), ClassConstantUse{Member: member, Classes: class.classes, Dispatch: class.dispatch})
 }
 
+func (c *collector) keyed(fetch ast.ArrayDimFetch) {
+	if fetch.Dim().IsNil() {
+		return
+	}
+	if key, ok := index.LiteralKey(fetch.Dim(), c.source.Src); ok {
+		c.keys[fetch.Array().ID()] = EntryKey{Name: key, Literal: true}
+	}
+}
+
 func (c *collector) property(fetch ast.PropertyFetch) {
 	receivers, _ := c.receiver(fetch.Object())
 	member, ok := c.memberName(fetch.Name())
@@ -259,7 +271,7 @@ func (c *collector) property(fetch ast.PropertyFetch) {
 		c.push(fetch.Node(), AnyUse{Kind: target.Property, Receivers: receivers, Dispatch: Late})
 		return
 	}
-	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late})
+	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()]})
 }
 
 func (c *collector) staticProperty(fetch ast.StaticPropertyFetch) {

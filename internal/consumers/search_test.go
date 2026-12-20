@@ -100,30 +100,37 @@ func searcher(t *testing.T, overlay map[string]index.Overlaid) *consumers.Search
 	return consumers.New(x, runtime)
 }
 
-func TestUses(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join(usesCases, caseGlob))
+func eachArchive(t *testing.T, dir string, check func(t *testing.T, a archive) []string) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, caseGlob))
 	if err != nil || len(paths) == 0 {
-		t.Fatalf("glob %s: %v", usesCases, err)
+		t.Fatalf("glob %s: %v", dir, err)
 	}
 	for _, path := range paths {
 		t.Run(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), func(t *testing.T) {
 			a := readArchive(t, path)
-			request, err := target.DecodeRequest([]byte(a.header))
-			if err != nil {
-				t.Fatalf("request: %v", err)
-			}
-			found := searcher(t, a.overlay()).Uses(request)
-			want := a.want()
-			var got []string
-			if len(want) > 0 && strings.HasPrefix(want[0], analysedWord) {
-				got = append(got, fmt.Sprintf(analysedLine, found.Analysed))
-			}
-			for _, use := range found.Uses {
-				got = append(got, fmt.Sprintf(useLine, use.Path, use.Line, use.Target, use.Resolution))
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("uses:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			if got, want := check(t, a), a.want(); !slices.Equal(got, want) {
+				t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
 	}
+}
+
+func TestUses(t *testing.T) {
+	eachArchive(t, usesCases, func(t *testing.T, a archive) []string {
+		request, err := target.DecodeRequest([]byte(a.header))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		found := searcher(t, a.overlay()).Uses(request)
+		want := a.want()
+		var got []string
+		if len(want) > 0 && strings.HasPrefix(want[0], analysedWord) {
+			got = append(got, fmt.Sprintf(analysedLine, found.Analysed))
+		}
+		for _, use := range found.Uses {
+			got = append(got, fmt.Sprintf(useLine, use.Path, use.Line, use.Target, use.Resolution))
+		}
+		return got
+	})
 }

@@ -1,0 +1,4 @@
+{"changes": [{"path": "app/Actions/Runs.php", "ranges": [[9, 18]], "deletions": []}], "depth": 0}
+-- want --
+changed app/Actions/Runs.php:7-10 method App\Actions\Runs::run
+changed app/Actions/Runs.php:17-19 method App\Actions\Publish::handle

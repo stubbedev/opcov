@@ -1,0 +1,6 @@
+{"targets": ["method App\\Identities\\OneLoginIdentity::logoutUrl"], "within": ["app/Identities"], "depth": 2}
+-- want --
+consumer 1 app/Identities/IdentityProvider.php:7-10 method App\Identities\IdentityProvider::validateLogin dispatched uses method App\Identities\OneLoginIdentity::logoutUrl
+consumer 2 app/Identities/IdentityProvider.php:12-15 method App\Identities\IdentityProvider::recheck dispatched uses method App\Identities\IdentityProvider::validateLogin
+consumer 2 app/Identities/OneLoginIdentity.php:7-10 method App\Identities\OneLoginIdentity::relogin dispatched uses method App\Identities\IdentityProvider::validateLogin
+consumer 2 app/Identities/SharedLogin.php:7-10 method App\Identities\SharedLogin::authenticate dispatched uses method App\Identities\IdentityProvider::validateLogin

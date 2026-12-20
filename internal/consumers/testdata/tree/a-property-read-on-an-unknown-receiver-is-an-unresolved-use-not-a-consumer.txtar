@@ -1,0 +1,64 @@
+{"targets": ["property App\\Labels\\ByteUnit::name"], "within": ["app/Labels"], "depth": 2}
+-- want --
+consumer 1 app/Labels/Reader.php:7-10 method App\Labels\Reader::fromData typed uses property App\Labels\ByteUnit::name
+consumer 2 app/Labels/Shows.php:7-10 method App\Labels\Shows::data typed uses method App\Labels\Reader::fromData
+unresolved app/Labels/Reader.php:19 method App\Labels\Reader::fromMixed property App\Labels\ByteUnit::name receiver
+-- app/Labels/ByteUnit.php --
+<?php
+
+namespace App\Labels;
+
+final class ByteUnit
+{
+    public function __construct(public readonly string $name)
+    {
+    }
+}
+-- app/Labels/Row.php --
+<?php
+
+namespace App\Labels;
+
+final class Row
+{
+    public string $name = '';
+}
+-- app/Labels/Reader.php --
+<?php
+
+namespace App\Labels;
+
+final class Reader
+{
+    public function fromData(ByteUnit $unit): string
+    {
+        return $unit->name;
+    }
+
+    public function fromRow(Row $row): string
+    {
+        return $row->name;
+    }
+
+    public function fromMixed(mixed $value): string
+    {
+        return $value->name;
+    }
+}
+-- app/Labels/Shows.php --
+<?php
+
+namespace App\Labels;
+
+final class Shows
+{
+    public function data(Reader $reader, ByteUnit $unit): string
+    {
+        return $reader->fromData($unit);
+    }
+
+    public function mixed(Reader $reader): string
+    {
+        return $reader->fromMixed(null);
+    }
+}

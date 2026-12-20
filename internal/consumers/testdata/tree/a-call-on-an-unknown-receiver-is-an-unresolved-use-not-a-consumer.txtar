@@ -1,0 +1,80 @@
+{"targets": ["method App\\Chain\\Service::update"], "within": ["app/Chain"], "depth": 2}
+-- want --
+consumer 1 app/Chain/Typed.php:7-10 method App\Chain\Typed::apply typed uses method App\Chain\Service::update
+consumer 2 app/Chain/Caller.php:7-12 method App\Chain\Caller::run typed uses method App\Chain\Typed::apply
+unresolved app/Chain/Unknown.php:9 method App\Chain\Unknown::store method App\Chain\Service::update receiver
+unresolved app/Chain/Untyped.php:9 method App\Chain\Untyped::save method App\Chain\Service::update receiver
+-- app/Chain/Service.php --
+<?php
+
+namespace App\Chain;
+
+final class Service
+{
+    public function update(array $data): void
+    {
+    }
+}
+-- app/Chain/Repo.php --
+<?php
+
+namespace App\Chain;
+
+final class Repo
+{
+    /** @return object */
+    public function find()
+    {
+        return new \stdClass();
+    }
+}
+-- app/Chain/Unknown.php --
+<?php
+
+namespace App\Chain;
+
+final class Unknown
+{
+    public function store(Repo $repo): void
+    {
+        $repo->find()->update([]);
+    }
+}
+-- app/Chain/Untyped.php --
+<?php
+
+namespace App\Chain;
+
+final class Untyped
+{
+    public function save($thing): void
+    {
+        $thing->update([]);
+    }
+}
+-- app/Chain/Typed.php --
+<?php
+
+namespace App\Chain;
+
+final class Typed
+{
+    public function apply(Service $service): void
+    {
+        $service->update([]);
+    }
+}
+-- app/Chain/Caller.php --
+<?php
+
+namespace App\Chain;
+
+final class Caller
+{
+    public function run(Unknown $unknown, Untyped $untyped, Typed $typed): void
+    {
+        $unknown->store(new Repo());
+        $untyped->save(null);
+        $typed->apply(new Service());
+    }
+}

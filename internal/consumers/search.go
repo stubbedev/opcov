@@ -20,6 +20,14 @@ type Use struct {
 	Line       uint32
 	Target     string
 	Resolution target.Resolution
+	Key        EntryKey
+	held       held
+}
+
+type held struct {
+	receivers   Classes
+	dispatch    Dispatch
+	throughThis bool
 }
 
 type Untyped struct {
@@ -217,9 +225,19 @@ func (s *Searcher) matched(m *matcher, path string, entry resolved) []Use {
 
 func uses(m *matcher, path string, line uint32, using string, reference Reference, scope index.Scope) []Use {
 	matches := m.matches(reference, scope)
+	var key EntryKey
+	h := held{receivers: unknownClasses()}
+	switch r := reference.(type) {
+	case PropertyUse:
+		key = r.Key
+	case MethodUse:
+		h = held{receivers: r.Receivers, dispatch: r.Dispatch, throughThis: r.ThroughThis}
+	case StaticUse:
+		h = held{receivers: r.Receivers, dispatch: r.Dispatch}
+	}
 	found := make([]Use, len(matches))
 	for i, hit := range matches {
-		found[i] = Use{Path: path, Line: line, Target: m.attributed(hit.target, using), Resolution: hit.resolution}
+		found[i] = Use{Path: path, Line: line, Target: m.attributed(hit.target, using), Resolution: hit.resolution, Key: key, held: h}
 	}
 	return found
 }
