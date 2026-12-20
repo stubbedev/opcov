@@ -1,0 +1,4 @@
+{"targets": ["constant App\\Console\\Commands\\Report::LIMIT"], "within": ["app", "database", "routes", "tests"]}
+-- want --
+app/Console/Commands/DetailedReport.php:11 constant App\Console\Commands\Report::LIMIT typed
+-- tests --

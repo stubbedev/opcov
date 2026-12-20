@@ -1,0 +1,5 @@
+{"targets": ["method App\\Console\\Reporter::send"], "within": []}
+-- skip --
+needs the Laravel script loads evaluated (#247)
+-- want --
+routes/console.php:6 method App\Console\Reporter::send typed

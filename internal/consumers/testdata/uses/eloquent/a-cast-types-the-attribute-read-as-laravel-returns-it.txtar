@@ -1,0 +1,20 @@
+{"targets": ["method Carbon\\Carbon::format", "method Carbon\\CarbonImmutable::format", "method App\\Values\\Status::label", "method Illuminate\\Support\\Collection::sort", "method App\\Values\\Label::tone", "method App\\Values\\Money::cents", "method App\\Values\\Address::city", "method App\\Values\\Secret::hash"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of Eloquent attribute casts and accessors typing attribute reads
+-- want --
+app/Uses/Reads.php:34 method Carbon\Carbon::format typed
+app/Uses/Reads.php:35 method Carbon\CarbonImmutable::format typed
+app/Uses/Reads.php:36 method Carbon\Carbon::format typed
+app/Uses/Reads.php:37 method Carbon\Carbon::format typed
+app/Uses/Reads.php:38 method App\Values\Status::label typed
+app/Uses/Reads.php:39 method Illuminate\Support\Collection::sort typed
+app/Uses/Reads.php:40 method App\Values\Label::tone typed
+app/Uses/Reads.php:41 method App\Values\Money::cents typed
+app/Uses/Reads.php:42 method App\Values\Address::city typed
+app/Uses/Reads.php:46 method App\Values\Secret::hash unresolved_receiver
+app/Uses/Reads.php:48 method Carbon\Carbon::format unresolved_receiver
+app/Uses/Reads.php:48 method Carbon\CarbonImmutable::format unresolved_receiver
+app/Uses/Reads.php:49 method Carbon\Carbon::format typed
+app/Uses/Reads.php:54 method Carbon\CarbonImmutable::format typed
+app/Uses/Reads.php:55 method Carbon\CarbonImmutable::format typed
+app/Uses/Reads.php:57 method App\Values\Status::label unresolved_receiver

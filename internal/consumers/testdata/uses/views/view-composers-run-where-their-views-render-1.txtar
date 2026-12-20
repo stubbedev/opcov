@@ -1,0 +1,5 @@
+{"targets": ["method App\\View\\Composers\\ProfileComposer::compose"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Http/Controllers/ProfileController.php:11 method App\View\Composers\ProfileComposer::compose typed

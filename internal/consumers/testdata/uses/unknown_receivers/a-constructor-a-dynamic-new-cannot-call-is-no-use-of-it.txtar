@@ -1,0 +1,7 @@
+{"targets": ["method App\\Auth\\Keycloak::__construct"], "within": ["app/Uses/Dynamic.php"]}
+-- skip --
+a dynamic new is not narrowed by the arity of the constructor it would call
+-- want --
+app/Uses/Dynamic.php:18 method App\Auth\Keycloak::__construct unresolved_receiver
+app/Uses/Dynamic.php:28 method App\Auth\Keycloak::__construct unresolved_receiver
+app/Uses/Dynamic.php:33 method App\Auth\Keycloak::__construct unresolved_receiver

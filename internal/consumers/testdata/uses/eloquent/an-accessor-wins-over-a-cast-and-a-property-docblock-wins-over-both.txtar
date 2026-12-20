@@ -1,0 +1,8 @@
+{"targets": ["method App\\Values\\Headline::shout", "method App\\Values\\Slug::value", "method App\\Values\\Excerpt::text"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of Eloquent attribute casts and accessors typing attribute reads
+-- want --
+app/Uses/Reads.php:43 method App\Values\Headline::shout typed
+app/Uses/Reads.php:44 method App\Values\Slug::value typed
+app/Uses/Reads.php:45 method App\Values\Excerpt::text typed
+app/Uses/Reads.php:47 method App\Values\Headline::shout typed

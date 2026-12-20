@@ -1,0 +1,5 @@
+{"targets": ["method App\\Livewire\\Ticker::ping"], "within": ["app/Livewire/Search.php"]}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Livewire/Search.php:13 method App\Livewire\Ticker::ping by_name

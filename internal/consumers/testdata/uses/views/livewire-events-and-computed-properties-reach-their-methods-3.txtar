@@ -1,0 +1,7 @@
+{"targets": ["method App\\Livewire\\Inbox::reload"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Livewire/Search.php:13 method App\Livewire\Inbox::reload typed
+resources/views/livewire/counter.blade.php:5 method App\Livewire\Inbox::reload typed
+resources/views/profile.blade.php:10 method App\Livewire\Inbox::reload unresolved_name

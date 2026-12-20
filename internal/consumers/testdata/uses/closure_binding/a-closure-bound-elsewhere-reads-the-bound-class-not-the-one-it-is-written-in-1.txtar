@@ -1,0 +1,10 @@
+{"targets": ["property Illuminate\\Support\\Collection::items"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs the Go port of bound closures: macros, manager drivers, factory states, filesystem callbacks, Pest closures and Closure::bind run as the object they are bound to
+-- want --
+app/Providers/AppServiceProvider.php:24 property Illuminate\Support\Collection::items typed
+app/Providers/AppServiceProvider.php:54 property Illuminate\Support\Collection::items typed
+app/Providers/AppServiceProvider.php:61 property Illuminate\Support\Collection::items unresolved_receiver
+app/Support/CollectionMixin.php:10 property Illuminate\Support\Collection::items typed
+app/Support/helpers.php:8 property Illuminate\Support\Collection::items typed
+-- tests --

@@ -1,0 +1,3 @@
+{"targets": ["property Tests\\TestCase::secret"], "within": ["app", "database", "routes", "tests"]}
+-- want --
+-- tests --

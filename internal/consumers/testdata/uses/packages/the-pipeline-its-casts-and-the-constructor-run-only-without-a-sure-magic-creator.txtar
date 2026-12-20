@@ -1,0 +1,33 @@
+{"targets": ["method App\\Data\\UserData::prepareForPipeline", "method App\\Data\\UserData::__construct", "method App\\Data\\Casts\\Upper::cast"], "within": ["app", "routes"]}
+-- skip --
+needs the Go port of the laravel-data and laravel/mcp rules
+-- want --
+app/Data/UserData.php:32 method App\Data\UserData::__construct typed
+app/Data/UserData.php:37 method App\Data\UserData::__construct typed
+app/Data/UserData.php:42 method App\Data\UserData::__construct typed
+app/Http/Controllers/UserController.php:10 method App\Data\Casts\Upper::cast typed
+app/Http/Controllers/UserController.php:10 method App\Data\UserData::prepareForPipeline typed
+app/Uses/Data.php:18 method App\Data\Casts\Upper::cast typed
+app/Uses/Data.php:18 method App\Data\UserData::__construct typed
+app/Uses/Data.php:18 method App\Data\UserData::prepareForPipeline typed
+app/Uses/Data.php:28 method App\Data\Casts\Upper::cast typed
+app/Uses/Data.php:28 method App\Data\UserData::__construct typed
+app/Uses/Data.php:28 method App\Data\UserData::prepareForPipeline typed
+app/Uses/Data.php:33 method App\Data\Casts\Upper::cast by_name
+app/Uses/Data.php:33 method App\Data\UserData::__construct by_name
+app/Uses/Data.php:33 method App\Data\UserData::prepareForPipeline by_name
+app/Uses/Data.php:49 method App\Data\Casts\Upper::cast by_name
+app/Uses/Data.php:49 method App\Data\UserData::prepareForPipeline by_name
+app/Uses/Data.php:54 method App\Data\Casts\Upper::cast by_name
+app/Uses/Data.php:54 method App\Data\UserData::prepareForPipeline by_name
+app/Uses/Data.php:59 method App\Data\Casts\Upper::cast by_name
+app/Uses/Data.php:59 method App\Data\UserData::prepareForPipeline by_name
+app/Uses/Data.php:66 method App\Data\Casts\Upper::cast by_name
+app/Uses/Data.php:66 method App\Data\UserData::__construct by_name
+app/Uses/Data.php:66 method App\Data\UserData::prepareForPipeline by_name
+app/Uses/Data.php:71 method App\Data\Casts\Upper::cast by_name
+app/Uses/Data.php:71 method App\Data\UserData::__construct by_name
+app/Uses/Data.php:71 method App\Data\UserData::prepareForPipeline by_name
+app/Uses/Orders.php:22 method App\Data\Casts\Upper::cast typed
+app/Uses/Orders.php:22 method App\Data\UserData::__construct typed
+app/Uses/Orders.php:22 method App\Data\UserData::prepareForPipeline typed

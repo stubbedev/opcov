@@ -1,0 +1,13 @@
+{"targets": ["method Illuminate\\View\\Factory::make"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Mail/Welcome.php:17 method Illuminate\View\Factory::make typed
+resources/views/about.blade.php:1 method Illuminate\View\Factory::make typed
+resources/views/badged.blade.php:1 method Illuminate\View\Factory::make typed
+resources/views/profile.blade.php:1 method Illuminate\View\Factory::make typed
+resources/views/profile.blade.php:6 method Illuminate\View\Factory::make typed
+resources/views/profile.blade.php:8 method Illuminate\View\Factory::make typed
+resources/views/profile.blade.php:11 method Illuminate\View\Factory::make typed
+resources/views/profile.blade.php:12 method Illuminate\View\Factory::make typed
+routes/web.php:7 method Illuminate\View\Factory::make typed

@@ -1,0 +1,2 @@
+{"targets": ["method App\\Models\\Post::scopeHidden", "method App\\Models\\Post::secret"], "within": ["app/Uses"]}
+-- want --

@@ -1,0 +1,14 @@
+{"targets": ["method App\\Models\\Post::scopePublished", "method App\\Models\\Post::popular", "method App\\Models\\Post::scopeHidden", "method App\\Models\\Publishable::scopeLive", "method App\\Models\\Comment::scopeVisible", "method App\\Services\\Report::scopeMonthly"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of local scopes called by their name
+-- want --
+app/Uses/Scopes.php:13 method App\Models\Post::scopePublished typed
+app/Uses/Scopes.php:14 method App\Models\Post::scopePublished typed
+app/Uses/Scopes.php:15 method App\Models\Post::scopePublished typed
+app/Uses/Scopes.php:16 method App\Models\Post::scopePublished typed
+app/Uses/Scopes.php:17 method App\Models\Comment::scopeVisible typed
+app/Uses/Scopes.php:18 method App\Models\Comment::scopeVisible typed
+app/Uses/Scopes.php:20 method App\Models\Publishable::scopeLive typed
+app/Uses/Scopes.php:21 method App\Models\Post::popular typed
+app/Uses/Scopes.php:25 method App\Models\Post::scopePublished unresolved_receiver
+app/Uses/Scopes.php:26 method App\Models\Post::scopePublished typed

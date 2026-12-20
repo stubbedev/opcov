@@ -1,0 +1,21 @@
+{"targets": ["method App\\Models\\Post::title"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+archive/views/entry.blade.php:1 method App\Models\Post::title unresolved_receiver
+kit/components/badge.blade.php:1 method App\Models\Post::title unresolved_receiver
+legacy/views/page.blade.php:1 method App\Models\Post::title typed
+modules/shop/views/cart.blade.php:2 method App\Models\Post::title unresolved_receiver
+resources/views/components/byline.blade.php:2 method App\Models\Post::title typed
+resources/views/components/⚡poll.blade.php:11 method App\Models\Post::title typed
+resources/views/components/⚡poll.blade.php:17 method App\Models\Post::title typed
+resources/views/emails/digest.blade.php:1 method App\Models\Post::title typed
+resources/views/emails/published.blade.php:1 method App\Models\Post::title typed
+resources/views/emails/welcome.blade.php:1 method App\Models\Post::title typed
+resources/views/livewire/⚡tally/tally.blade.php:1 method App\Models\Post::title typed
+resources/views/partials/item.blade.php:1 method App\Models\Post::title typed
+resources/views/partials/post.blade.php:1 method App\Models\Post::title typed
+resources/views/preview.blade.php:1 method App\Models\Post::title typed
+resources/views/profile.blade.php:4 method App\Models\Post::title typed
+resources/views/vendor/legacy/page.blade.php:1 method App\Models\Post::title unresolved_receiver
+runtime/views/report.blade.php:1 method App\Models\Post::title unresolved_receiver

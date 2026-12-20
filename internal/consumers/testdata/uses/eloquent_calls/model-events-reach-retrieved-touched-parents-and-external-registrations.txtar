@@ -1,0 +1,12 @@
+{"targets": ["method App\\Observers\\CommentObserver::retrieved", "method App\\Models\\Comment::post", "method App\\Observers\\PostObserver::updated", "method App\\Providers\\AppServiceProvider::boot"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
+-- want --
+app/Uses/Lifecycle.php:15 method App\Observers\CommentObserver::retrieved typed
+app/Uses/Lifecycle.php:16 method App\Models\Comment::post typed
+app/Uses/Lifecycle.php:16 method App\Observers\PostObserver::updated typed
+app/Uses/Lifecycle.php:17 method App\Providers\AppServiceProvider::boot typed
+app/Uses/More.php:14 method App\Models\Comment::post typed
+app/Uses/More.php:14 method App\Observers\CommentObserver::retrieved typed
+app/Uses/More.php:15 method App\Models\Comment::post typed
+app/Uses/Untyped.php:12 method App\Observers\CommentObserver::retrieved typed

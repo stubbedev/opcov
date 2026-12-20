@@ -1,0 +1,5 @@
+{"targets": ["method App\\Services\\Ledger::failure"], "within": []}
+-- skip --
+needs the Laravel script loads evaluated (#247)
+-- want --
+bootstrap/app.php:40 method App\Services\Ledger::failure typed

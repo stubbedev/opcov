@@ -1,0 +1,11 @@
+{"targets": ["method App\\Http\\Resources\\DownloadResource::toArray", "method App\\Http\\Resources\\TagResource::toArray"], "within": ["app"]}
+-- skip --
+needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+-- want --
+app/Http/Resources/DownloadResource.php:11 method App\Http\Resources\DownloadResource::toArray typed
+app/Providers/TableResponseProvider.php:17 method App\Http\Resources\DownloadResource::toArray unresolved_receiver
+app/Providers/TableResponseProvider.php:17 method App\Http\Resources\TagResource::toArray unresolved_receiver
+app/Providers/TableResponseProvider.php:27 method App\Http\Resources\DownloadResource::toArray typed
+app/Providers/TableResponseProvider.php:27 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:34 method App\Http\Resources\DownloadResource::toArray typed
+app/Providers/TableResponseProvider.php:34 method App\Http\Resources\TagResource::toArray typed

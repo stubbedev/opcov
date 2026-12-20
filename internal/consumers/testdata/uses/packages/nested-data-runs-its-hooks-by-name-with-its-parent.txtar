@@ -1,0 +1,15 @@
+{"targets": ["method App\\Data\\AddressData::rules", "method App\\Data\\AddressData::authorize"], "within": ["app", "routes"]}
+-- skip --
+needs the Go port of the laravel-data and laravel/mcp rules
+-- want --
+app/Http/Controllers/UserController.php:10 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:18 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:28 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:33 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:38 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:49 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:54 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:59 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:66 method App\Data\AddressData::rules by_name
+app/Uses/Data.php:71 method App\Data\AddressData::rules by_name
+app/Uses/Orders.php:22 method App\Data\AddressData::rules by_name

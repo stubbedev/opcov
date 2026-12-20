@@ -1,0 +1,8 @@
+{"targets": ["method App\\Livewire\\Counter::hydrate"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+resources/views/livewire/counter.blade.php:2 method App\Livewire\Counter::hydrate typed
+resources/views/livewire/counter.blade.php:4 method App\Livewire\Counter::hydrate typed
+resources/views/livewire/counter.blade.php:5 method App\Livewire\Counter::hydrate typed
+resources/views/profile.blade.php:10 method App\Livewire\Counter::hydrate unresolved_name

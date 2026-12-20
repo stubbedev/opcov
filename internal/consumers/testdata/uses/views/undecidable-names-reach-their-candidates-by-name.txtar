@@ -1,0 +1,27 @@
+{"targets": ["method App\\View\\Composers\\CartComposer::compose"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Http/Controllers/FeedController.php:14 method App\View\Composers\CartComposer::compose by_name
+app/Http/Controllers/LegacyController.php:13 method App\View\Composers\CartComposer::compose by_name
+app/Http/Controllers/LegacyController.php:18 method App\View\Composers\CartComposer::compose by_name
+app/Http/Controllers/ProfileController.php:11 method App\View\Composers\CartComposer::compose by_name
+app/Http/Controllers/ProfileController.php:16 method App\View\Composers\CartComposer::compose by_name
+app/Http/Controllers/ProfileController.php:21 method App\View\Composers\CartComposer::compose by_name
+app/Livewire/Counter.php:47 method App\View\Composers\CartComposer::compose by_name
+app/Mail/Digest.php:16 method App\View\Composers\CartComposer::compose by_name
+app/Mail/Welcome.php:17 method App\View\Composers\CartComposer::compose by_name
+app/Notifications/Published.php:16 method App\View\Composers\CartComposer::compose by_name
+app/Providers/AppServiceProvider.php:32 method App\View\Composers\CartComposer::compose by_name
+app/View/Components/Alert.php:21 method App\View\Composers\CartComposer::compose by_name
+resources/views/about.blade.php:1 method App\View\Composers\CartComposer::compose by_name
+resources/views/badged.blade.php:1 method App\View\Composers\CartComposer::compose by_name
+resources/views/feed.blade.php:1 method App\View\Composers\CartComposer::compose by_name
+resources/views/profile.blade.php:1 method App\View\Composers\CartComposer::compose by_name
+resources/views/profile.blade.php:5 method App\View\Composers\CartComposer::compose by_name
+resources/views/profile.blade.php:6 method App\View\Composers\CartComposer::compose by_name
+resources/views/profile.blade.php:8 method App\View\Composers\CartComposer::compose by_name
+resources/views/profile.blade.php:11 method App\View\Composers\CartComposer::compose by_name
+resources/views/profile.blade.php:12 method App\View\Composers\CartComposer::compose by_name
+resources/views/stamped.blade.php:2 method App\View\Composers\CartComposer::compose by_name
+routes/web.php:7 method App\View\Composers\CartComposer::compose by_name

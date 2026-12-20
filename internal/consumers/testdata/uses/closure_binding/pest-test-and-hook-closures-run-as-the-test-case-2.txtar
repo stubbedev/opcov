@@ -1,0 +1,6 @@
+{"targets": ["method Tests\\TestCase::boot"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs the Go port of bound closures: macros, manager drivers, factory states, filesystem callbacks, Pest closures and Closure::bind run as the object they are bound to
+-- want --
+tests/Feature/ExampleTest.php:8 method Tests\TestCase::boot typed
+-- tests --

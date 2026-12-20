@@ -1,0 +1,6 @@
+{"targets": ["method App\\Http\\Resources\\ProfileResource::__construct"], "within": ["app"]}
+-- skip --
+needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+-- want --
+app/Http/Controllers/Tables/TableController.php:68 method App\Http\Resources\ProfileResource::__construct typed
+app/Http/Controllers/Tables/TableController.php:105 method App\Http\Resources\ProfileResource::__construct typed

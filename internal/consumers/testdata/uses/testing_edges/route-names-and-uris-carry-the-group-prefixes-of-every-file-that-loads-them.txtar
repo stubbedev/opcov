@@ -1,0 +1,13 @@
+{"targets": ["method App\\Http\\Controllers\\AdminController::dashboard", "method App\\Http\\Controllers\\AdminController::settings", "method App\\Http\\Controllers\\Api\\OrderController::index", "method App\\Http\\Controllers\\ProfileController::show"], "within": ["tests/Feature/OrderTest.php"]}
+-- skip --
+needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
+-- want --
+tests/Feature/OrderTest.php:58 method App\Http\Controllers\ProfileController::show typed
+tests/Feature/OrderTest.php:63 method App\Http\Controllers\AdminController::dashboard typed
+tests/Feature/OrderTest.php:64 method App\Http\Controllers\AdminController::settings typed
+tests/Feature/OrderTest.php:69 method App\Http\Controllers\Api\OrderController::index typed
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\AdminController::dashboard by_name
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\AdminController::settings by_name
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\Api\OrderController::index by_name
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\ProfileController::show by_name
+-- tests --

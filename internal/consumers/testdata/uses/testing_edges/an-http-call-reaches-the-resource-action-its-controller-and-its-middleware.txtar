@@ -1,0 +1,29 @@
+{"targets": ["method App\\Http\\Controllers\\OrderController::index", "method App\\Http\\Controllers\\OrderController::create", "method App\\Http\\Controllers\\OrderController::store", "method App\\Http\\Controllers\\OrderController::show", "method App\\Http\\Controllers\\OrderController::update", "method App\\Http\\Controllers\\OrderController::destroy", "method App\\Http\\Controllers\\OrderController::__construct", "method App\\Http\\Middleware\\Audit::handle"], "within": ["tests/Feature/OrderTest.php"]}
+-- skip --
+needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
+-- want --
+tests/Feature/OrderTest.php:21 method App\Http\Controllers\OrderController::__construct typed
+tests/Feature/OrderTest.php:21 method App\Http\Controllers\OrderController::index typed
+tests/Feature/OrderTest.php:21 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:26 method App\Http\Controllers\OrderController::__construct typed
+tests/Feature/OrderTest.php:26 method App\Http\Controllers\OrderController::show typed
+tests/Feature/OrderTest.php:26 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:31 method App\Http\Controllers\OrderController::__construct typed
+tests/Feature/OrderTest.php:31 method App\Http\Controllers\OrderController::store typed
+tests/Feature/OrderTest.php:31 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:37 method App\Http\Controllers\OrderController::__construct typed
+tests/Feature/OrderTest.php:37 method App\Http\Controllers\OrderController::update typed
+tests/Feature/OrderTest.php:37 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:42 method App\Http\Controllers\OrderController::__construct typed
+tests/Feature/OrderTest.php:42 method App\Http\Controllers\OrderController::destroy typed
+tests/Feature/OrderTest.php:42 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:47 method App\Http\Controllers\OrderController::__construct typed
+tests/Feature/OrderTest.php:47 method App\Http\Controllers\OrderController::create typed
+tests/Feature/OrderTest.php:47 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:52 method App\Http\Middleware\Audit::handle typed
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\OrderController::__construct by_name
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\OrderController::create by_name
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\OrderController::index by_name
+tests/Feature/OrderTest.php:74 method App\Http\Controllers\OrderController::show by_name
+tests/Feature/OrderTest.php:74 method App\Http\Middleware\Audit::handle by_name
+-- tests --

@@ -1,0 +1,7 @@
+{"targets": ["view components.alert"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/View/Components/Alert.php:21 view components.alert typed
+resources/views/profile.blade.php:5 view components.alert typed
+resources/views/stamped.blade.php:2 view components.alert typed

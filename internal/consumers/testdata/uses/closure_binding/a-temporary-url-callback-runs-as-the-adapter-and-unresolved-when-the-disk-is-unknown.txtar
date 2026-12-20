@@ -1,0 +1,7 @@
+{"targets": ["method Illuminate\\Filesystem\\FilesystemAdapter::concatPathToUrl"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs the Go port of bound closures: macros, manager drivers, factory states, filesystem callbacks, Pest closures and Closure::bind run as the object they are bound to
+-- want --
+app/Providers/AppServiceProvider.php:40 method Illuminate\Filesystem\FilesystemAdapter::concatPathToUrl unresolved_receiver
+app/Providers/AppServiceProvider.php:47 method Illuminate\Filesystem\FilesystemAdapter::concatPathToUrl typed
+-- tests --

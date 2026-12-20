@@ -1,0 +1,19 @@
+{"targets": ["method App\\Http\\Resources\\TagResource::toArray", "method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray", "method Illuminate\\Pagination\\LengthAwarePaginator::toArray"], "within": ["app"]}
+-- skip --
+needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+-- want --
+app/Http/Controllers/Tables/TableController.php:42 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
+app/Http/Controllers/Tables/TableController.php:47 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
+app/Http/Controllers/Tables/TableController.php:60 method Illuminate\Http\Resources\Json\ResourceCollection::toArray typed
+app/Http/Controllers/Tables/TableController.php:68 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
+app/Http/Controllers/Tables/TableController.php:73 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
+app/Http/Controllers/Tables/TableController.php:105 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
+app/Http/Resources/DownloadResource.php:11 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
+app/Providers/TableResponseProvider.php:17 method App\Http\Resources\TagResource::toArray unresolved_receiver
+app/Providers/TableResponseProvider.php:17 method Illuminate\Http\Resources\Json\ResourceCollection::toArray unresolved_receiver
+app/Providers/TableResponseProvider.php:17 method Illuminate\Pagination\LengthAwarePaginator::toArray unresolved_receiver
+app/Providers/TableResponseProvider.php:18 method Illuminate\Http\Resources\Json\ResourceCollection::toArray typed
+app/Providers/TableResponseProvider.php:27 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:27 method Illuminate\Http\Resources\Json\ResourceCollection::toArray typed
+app/Providers/TableResponseProvider.php:34 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:34 method Illuminate\Http\Resources\Json\ResourceCollection::toArray typed

@@ -1,0 +1,30 @@
+{"targets": ["method App\\Exceptions\\Failed::report", "method App\\Exceptions\\Failed::context", "method App\\Exceptions\\Failed::render", "method App\\Exceptions\\Handler::report", "method App\\Exceptions\\Handler::render", "method App\\Exceptions\\Handler::register"], "within": ["app"]}
+-- skip --
+needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+-- want --
+app/Providers/TableResponseProvider.php:20 method App\Exceptions\Handler::render typed
+app/Providers/TableResponseProvider.php:20 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:12 method App\Exceptions\Failed::context typed
+app/Uses/Errors.php:12 method App\Exceptions\Failed::render typed
+app/Uses/Errors.php:12 method App\Exceptions\Failed::report typed
+app/Uses/Errors.php:12 method App\Exceptions\Handler::render typed
+app/Uses/Errors.php:12 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:17 method App\Exceptions\Failed::context typed
+app/Uses/Errors.php:17 method App\Exceptions\Failed::render typed
+app/Uses/Errors.php:17 method App\Exceptions\Failed::report typed
+app/Uses/Errors.php:17 method App\Exceptions\Handler::render typed
+app/Uses/Errors.php:17 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:18 method App\Exceptions\Failed::context typed
+app/Uses/Errors.php:18 method App\Exceptions\Failed::report typed
+app/Uses/Errors.php:18 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:19 method App\Exceptions\Handler::render typed
+app/Uses/Errors.php:19 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:20 method App\Exceptions\Handler::render typed
+app/Uses/Errors.php:20 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:25 method App\Exceptions\Failed::context unresolved_receiver
+app/Uses/Errors.php:25 method App\Exceptions\Failed::render unresolved_receiver
+app/Uses/Errors.php:25 method App\Exceptions\Failed::report unresolved_receiver
+app/Uses/Errors.php:25 method App\Exceptions\Handler::render typed
+app/Uses/Errors.php:25 method App\Exceptions\Handler::report typed
+app/Uses/Errors.php:30 method App\Exceptions\Handler::render typed
+app/Uses/Errors.php:30 method App\Exceptions\Handler::report typed

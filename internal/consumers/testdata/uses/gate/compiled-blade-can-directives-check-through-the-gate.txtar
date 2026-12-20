@@ -1,0 +1,14 @@
+{"targets": ["method App\\Policies\\PostPolicy::update", "method App\\Policies\\PostPolicy::view", "method App\\Policies\\PostPolicy::delete", "method App\\Policies\\PostPolicy::create"], "within": ["app/Views"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Views/compiled.php:1 method App\Policies\PostPolicy::update typed
+app/Views/compiled.php:4 method App\Policies\PostPolicy::delete typed
+app/Views/compiled.php:4 method App\Policies\PostPolicy::view typed
+-- app/Views/compiled.php --
+<?php if (app(\Illuminate\Contracts\Auth\Access\Gate::class)->check('update', \App\Models\Post::class)): ?>
+edit
+<?php endif; ?>
+<?php if (app(\Illuminate\Contracts\Auth\Access\Gate::class)->any(['view', 'delete'], \App\Models\Post::class)): ?>
+read
+<?php endif; ?>

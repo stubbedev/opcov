@@ -1,0 +1,4 @@
+{"targets": ["property App\\Console\\Commands\\Report::width"], "within": ["app", "database", "routes", "tests"]}
+-- want --
+app/Console/Commands/Report.php:27 property App\Console\Commands\Report::width typed
+-- tests --

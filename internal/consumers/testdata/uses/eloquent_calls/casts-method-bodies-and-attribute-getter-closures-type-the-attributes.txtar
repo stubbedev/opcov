@@ -1,0 +1,15 @@
+{"targets": ["method App\\Values\\Tone::label", "method Illuminate\\Support\\Collection::toArray", "method App\\Values\\Badge::shine", "method App\\Casts\\MoneyCast::get"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
+-- want --
+app/Uses/Attributes.php:14 method App\Casts\MoneyCast::get typed
+app/Uses/Attributes.php:24 method App\Casts\MoneyCast::get by_name
+app/Uses/Attributes.php:25 method App\Casts\MoneyCast::get by_name
+app/Uses/More.php:13 method App\Casts\MoneyCast::get by_name
+app/Uses/More.php:13 method Illuminate\Support\Collection::toArray typed
+app/Uses/Typed.php:11 method App\Values\Tone::label typed
+app/Uses/Typed.php:12 method App\Values\Tone::label typed
+app/Uses/Typed.php:13 method Illuminate\Support\Collection::toArray typed
+app/Uses/Typed.php:14 method App\Values\Badge::shine typed
+app/Uses/Typed.php:15 method App\Values\Badge::shine typed
+app/Uses/Typed.php:16 method App\Casts\MoneyCast::get typed

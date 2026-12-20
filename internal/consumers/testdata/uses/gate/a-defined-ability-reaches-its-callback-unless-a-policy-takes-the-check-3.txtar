@@ -1,0 +1,7 @@
+{"targets": ["method App\\Policies\\ReportPolicy::view"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Checks.php:29 method App\Policies\ReportPolicy::view unresolved_name
+app/Uses/Checks.php:34 method App\Policies\ReportPolicy::view typed
+app/Uses/Noise.php:14 method App\Policies\ReportPolicy::view unresolved_name

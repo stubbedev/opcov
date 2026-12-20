@@ -1,0 +1,7 @@
+{"targets": ["method Illuminate\\Database\\Eloquent\\Model::update", "method App\\Models\\Task::owner", "method App\\Models\\Owner::account", "method App\\Services\\Ledger::update", "method App\\Http\\Controllers\\TaskController::update", "property App\\Data\\AccountData::account", "property App\\Jobs\\ImportFile::fileId"], "within": ["app/Uses/Unknown.php"]}
+-- want --
+app/Uses/Unknown.php:11 method App\Http\Controllers\TaskController::update unresolved_receiver
+app/Uses/Unknown.php:11 method App\Services\Ledger::update unresolved_receiver
+app/Uses/Unknown.php:11 method Illuminate\Database\Eloquent\Model::update unresolved_receiver
+app/Uses/Unknown.php:16 property App\Jobs\ImportFile::fileId unresolved_receiver
+app/Uses/Unknown.php:21 method App\Services\Ledger::update unresolved_name

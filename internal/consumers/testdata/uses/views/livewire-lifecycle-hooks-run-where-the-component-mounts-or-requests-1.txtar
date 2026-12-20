@@ -1,0 +1,7 @@
+{"targets": ["method App\\Livewire\\Counter::mount"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+resources/views/layouts/app.blade.php:4 method App\Livewire\Counter::mount unresolved_receiver
+resources/views/profile.blade.php:9 method App\Livewire\Counter::mount typed
+resources/views/profile.blade.php:10 method App\Livewire\Counter::mount unresolved_receiver

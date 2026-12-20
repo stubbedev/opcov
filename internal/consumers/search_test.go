@@ -14,19 +14,23 @@ import (
 )
 
 const (
-	fixture      = "../../crates/opcov-php/tests/fixtures/project"
+	fixtures     = "../../crates/opcov-php/tests/fixtures"
 	usesCases    = "testdata/uses"
-	caseGlob     = "*.txtar"
+	caseGlob     = "*/*.txtar"
 	sectionOpen  = "-- "
 	sectionClose = " --"
 	wantSection  = "want"
 	skipSection  = "skip"
+	testsSection = "tests"
 	analysedWord = "analysed"
 	analysedLine = analysedWord + " %d"
 	useLine      = "%s:%d %s %s"
 )
 
+var reservedSections = []string{wantSection, skipSection, testsSection}
+
 type archive struct {
+	fixture  string
 	header   string
 	sections map[string]string
 }
@@ -37,7 +41,7 @@ func readArchive(t *testing.T, path string) archive {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	a := archive{sections: map[string]string{}}
+	a := archive{fixture: filepath.Join(fixtures, filepath.Base(filepath.Dir(path))), sections: map[string]string{}}
 	current := ""
 	var body strings.Builder
 	flush := func() {
@@ -64,7 +68,7 @@ func readArchive(t *testing.T, path string) archive {
 func (a archive) overlay() map[string]index.Overlaid {
 	overlay := map[string]index.Overlaid{}
 	for name, contents := range a.sections {
-		if name != wantSection && name != skipSection {
+		if !slices.Contains(reservedSections, name) {
 			overlay[name] = index.Contents([]byte(contents))
 		}
 	}
@@ -79,19 +83,27 @@ func (a archive) want() []string {
 	return want
 }
 
-func searcher(t *testing.T, overlay map[string]index.Overlaid) *consumers.Searcher {
+func (a archive) project(t *testing.T, overlay map[string]index.Overlaid) *index.Project {
 	t.Helper()
-	project, err := index.Open(fixture)
+	project, err := index.Open(a.fixture)
 	if err != nil {
-		t.Fatalf("open %s: %v", fixture, err)
+		t.Fatalf("open %s: %v", a.fixture, err)
 	}
-	x, err := index.Build(project.Overlaid(overlay))
+	if _, tests := a.sections[testsSection]; tests {
+		project = project.WithDevelopment()
+	}
+	return project.Overlaid(overlay)
+}
+
+func searcher(t *testing.T, project *index.Project) *consumers.Searcher {
+	t.Helper()
+	x, err := index.Build(project)
 	if err != nil {
-		t.Fatalf("build %s: %v", fixture, err)
+		t.Fatalf("build %s: %v", project.Root(), err)
 	}
 	t.Cleanup(func() {
 		if err := x.Close(); err != nil {
-			t.Errorf("close %s: %v", fixture, err)
+			t.Errorf("close %s: %v", project.Root(), err)
 		}
 	})
 	runtime, err := consumers.Runtime(x)
@@ -108,7 +120,11 @@ func eachArchive(t *testing.T, dir string, check func(t *testing.T, a archive) [
 		t.Fatalf("glob %s: %v", dir, err)
 	}
 	for _, path := range paths {
-		t.Run(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), func(t *testing.T) {
+		name, err := filepath.Rel(dir, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run(strings.TrimSuffix(name, filepath.Ext(name)), func(t *testing.T) {
 			a := readArchive(t, path)
 			if reason, skipped := a.sections[skipSection]; skipped {
 				t.Skip(strings.TrimSpace(reason))
@@ -126,7 +142,7 @@ func TestUses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request: %v", err)
 		}
-		found := searcher(t, a.overlay()).Uses(request)
+		found := searcher(t, a.project(t, a.overlay())).Uses(request)
 		want := a.want()
 		var got []string
 		if len(want) > 0 && strings.HasPrefix(want[0], analysedWord) {
@@ -137,4 +153,21 @@ func TestUses(t *testing.T) {
 		}
 		return got
 	})
+}
+
+func TestEveryFixtureDiscoversItsLaravelRuntime(t *testing.T) {
+	manifests, err := filepath.Glob(filepath.Join(fixtures, "*", "composer.json"))
+	if err != nil || len(manifests) == 0 {
+		t.Fatalf("glob %s: %v", fixtures, err)
+	}
+	for _, manifest := range manifests {
+		root := filepath.Dir(manifest)
+		t.Run(filepath.Base(root), func(t *testing.T) {
+			project, err := index.Open(root)
+			if err != nil {
+				t.Fatalf("open %s: %v", root, err)
+			}
+			searcher(t, project)
+		})
+	}
 }

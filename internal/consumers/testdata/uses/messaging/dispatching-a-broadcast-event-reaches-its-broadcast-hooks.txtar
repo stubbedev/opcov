@@ -1,0 +1,10 @@
+{"targets": ["method App\\Events\\OrderUpdated::broadcastOn", "method App\\Events\\OrderUpdated::broadcastAs", "method App\\Events\\OrderUpdated::broadcastWith", "method App\\Events\\OrderUpdated::broadcastWhen", "method App\\Events\\OrderUpdated::uniqueId", "method App\\Events\\StockReserved::broadcastOn", "method App\\Events\\StockReserved::uniqueId"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the mail, notification and broadcast rules
+-- want --
+app/Uses/Sends.php:29 method App\Events\OrderUpdated::broadcastAs typed
+app/Uses/Sends.php:29 method App\Events\OrderUpdated::broadcastOn typed
+app/Uses/Sends.php:29 method App\Events\OrderUpdated::broadcastWhen typed
+app/Uses/Sends.php:29 method App\Events\OrderUpdated::broadcastWith typed
+app/Uses/Sends.php:30 method App\Events\StockReserved::broadcastOn typed
+app/Uses/Sends.php:30 method App\Events\StockReserved::uniqueId typed

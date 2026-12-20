@@ -1,0 +1,6 @@
+{"targets": ["method App\\View\\Components\\Alert::__construct"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+resources/views/profile.blade.php:5 method App\View\Components\Alert::__construct typed
+resources/views/stamped.blade.php:2 method App\View\Components\Alert::__construct typed

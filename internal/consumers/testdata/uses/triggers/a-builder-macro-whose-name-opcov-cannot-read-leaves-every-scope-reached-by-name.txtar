@@ -1,0 +1,24 @@
+{"targets": ["method App\\Models\\Post::scopePublished"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of local scopes called by their name
+-- want --
+app/Uses/Scopes.php:13 method App\Models\Post::scopePublished by_name
+app/Uses/Scopes.php:14 method App\Models\Post::scopePublished by_name
+app/Uses/Scopes.php:15 method App\Models\Post::scopePublished by_name
+app/Uses/Scopes.php:16 method App\Models\Post::scopePublished by_name
+app/Uses/Scopes.php:25 method App\Models\Post::scopePublished unresolved_receiver
+app/Uses/Scopes.php:26 method App\Models\Post::scopePublished typed
+-- app/Providers/Dynamic.php --
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Database\Eloquent\Builder;
+
+final class Dynamic
+{
+    public function boot(string $name): void
+    {
+        Builder::macro($name, fn () => null);
+    }
+}

@@ -1,0 +1,15 @@
+{"targets": ["method App\\Uses\\BareMeta::__construct", "method App\\Uses\\DeepMeta::__construct"], "within": ["app/Uses/Dynamic.php"]}
+-- skip --
+a dynamic new is not narrowed by the namespace its class name is built from or by the arity of the constructor
+-- want --
+app/Uses/Dynamic.php:18 method App\Uses\BareMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:18 method App\Uses\DeepMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:23 method App\Uses\BareMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:23 method App\Uses\DeepMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:28 method App\Uses\BareMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:28 method App\Uses\DeepMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:33 method App\Uses\BareMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:33 method App\Uses\DeepMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:39 method App\Uses\BareMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:45 method App\Uses\BareMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:51 method App\Uses\BareMeta::__construct unresolved_receiver

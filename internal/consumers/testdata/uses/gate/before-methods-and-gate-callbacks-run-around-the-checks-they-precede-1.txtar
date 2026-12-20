@@ -1,0 +1,14 @@
+{"targets": ["method App\\Policies\\PostPolicy::before"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Checks.php:20 method App\Policies\PostPolicy::before typed
+app/Uses/Checks.php:21 method App\Policies\PostPolicy::before typed
+app/Uses/Checks.php:28 method App\Policies\PostPolicy::before typed
+app/Uses/Checks.php:29 method App\Policies\PostPolicy::before unresolved_name
+app/Uses/Checks.php:30 method App\Policies\PostPolicy::before unresolved_receiver
+app/Uses/Checks.php:36 method App\Policies\PostPolicy::before typed
+app/Uses/Noise.php:14 method App\Policies\PostPolicy::before unresolved_name
+app/Uses/Routes.php:12 method App\Policies\PostPolicy::before unresolved_receiver
+app/Uses/Routes.php:13 method App\Policies\PostPolicy::before typed
+app/Uses/Routes.php:14 method App\Policies\PostPolicy::before typed

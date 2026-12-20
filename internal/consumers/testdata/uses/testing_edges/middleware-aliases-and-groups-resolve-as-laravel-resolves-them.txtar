@@ -1,0 +1,9 @@
+{"targets": ["method App\\Http\\Middleware\\Audit::handle", "method App\\Http\\Middleware\\Tracked::handle", "method Illuminate\\Auth\\Middleware\\Authenticate::handle"], "within": ["tests/Feature/ReportTest.php"]}
+-- skip --
+needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
+-- want --
+tests/Feature/ReportTest.php:13 method App\Http\Middleware\Audit::handle typed
+tests/Feature/ReportTest.php:13 method App\Http\Middleware\Tracked::handle typed
+tests/Feature/ReportTest.php:13 method Illuminate\Auth\Middleware\Authenticate::handle typed
+tests/Feature/ReportTest.php:18 method App\Http\Middleware\Tracked::handle typed
+-- tests --

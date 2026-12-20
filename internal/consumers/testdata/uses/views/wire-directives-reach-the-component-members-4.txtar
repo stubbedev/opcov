@@ -1,0 +1,6 @@
+{"targets": ["method App\\Livewire\\Search::updatedQuery"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+resources/views/livewire/search.blade.php:2 method App\Livewire\Search::updatedQuery typed
+resources/views/profile.blade.php:10 method App\Livewire\Search::updatedQuery unresolved_name

@@ -1,0 +1,8 @@
+{"targets": ["method Illuminate\\Database\\Eloquent\\Model::update", "method App\\Models\\Task::owner", "method App\\Models\\Owner::account", "method App\\Services\\Ledger::update", "method App\\Http\\Controllers\\TaskController::update", "property App\\Data\\AccountData::account", "property App\\Jobs\\ImportFile::fileId"], "within": ["app/Uses/Owners.php"]}
+-- skip --
+the parameter of a chunk callback hinted with a bare Collection is not typed by the rows of the builder it chunks
+-- want --
+app/Uses/Owners.php:15 method App\Models\Owner::account typed
+app/Uses/Owners.php:15 method App\Models\Task::owner typed
+app/Uses/Owners.php:22 method Illuminate\Database\Eloquent\Model::update typed
+app/Uses/Owners.php:29 method Illuminate\Database\Eloquent\Model::update typed

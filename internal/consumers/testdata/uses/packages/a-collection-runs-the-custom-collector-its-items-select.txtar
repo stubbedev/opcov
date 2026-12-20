@@ -1,0 +1,5 @@
+{"targets": ["method App\\Data\\UserData::collectUsers"], "within": ["app", "routes"]}
+-- skip --
+needs the Go port of the laravel-data and laravel/mcp rules
+-- want --
+app/Uses/Data.php:46 method App\Data\UserData::collectUsers typed

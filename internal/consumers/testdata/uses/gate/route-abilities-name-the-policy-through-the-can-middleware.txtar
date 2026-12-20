@@ -1,0 +1,16 @@
+{"targets": ["method App\\Policies\\PostPolicy::update", "method App\\Policies\\PostPolicy::create", "method App\\Policies\\PostPolicy::viewAny"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Checks.php:20 method App\Policies\PostPolicy::update typed
+app/Uses/Checks.php:29 method App\Policies\PostPolicy::create unresolved_name
+app/Uses/Checks.php:29 method App\Policies\PostPolicy::update unresolved_name
+app/Uses/Checks.php:29 method App\Policies\PostPolicy::viewAny unresolved_name
+app/Uses/Checks.php:30 method App\Policies\PostPolicy::update unresolved_receiver
+app/Uses/Checks.php:36 method App\Policies\PostPolicy::create typed
+app/Uses/Noise.php:14 method App\Policies\PostPolicy::create unresolved_name
+app/Uses/Noise.php:14 method App\Policies\PostPolicy::update unresolved_name
+app/Uses/Noise.php:14 method App\Policies\PostPolicy::viewAny unresolved_name
+app/Uses/Routes.php:12 method App\Policies\PostPolicy::update unresolved_receiver
+app/Uses/Routes.php:13 method App\Policies\PostPolicy::create typed
+app/Uses/Routes.php:14 method App\Policies\PostPolicy::viewAny typed

@@ -1,0 +1,5 @@
+{"targets": ["method App\\Console\\Commands\\Formats::pad"], "within": ["app", "database", "routes", "tests"]}
+-- want --
+app/Console/Commands/DetailedReport.php:11 method App\Console\Commands\Formats::pad typed
+app/Console/Commands/Report.php:32 method App\Console\Commands\Formats::pad typed
+-- tests --

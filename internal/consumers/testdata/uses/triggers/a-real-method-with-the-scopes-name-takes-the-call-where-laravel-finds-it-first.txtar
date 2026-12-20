@@ -1,0 +1,7 @@
+{"targets": ["method App\\Models\\Post::scopeWhere", "method App\\Models\\Post::scopeFeatured", "method App\\Models\\Post::scopeArchived", "method App\\Models\\Post::scopeTrending", "method App\\Models\\Post::scopeThroughComments", "method App\\Models\\Post::scopeIncrement", "method App\\Models\\Comment::scopeGet"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of local scopes called by their name
+-- want --
+app/Uses/Shadowed.php:16 method App\Models\Post::scopeFeatured typed
+app/Uses/Shadowed.php:17 method App\Models\Post::scopeArchived typed
+app/Uses/Shadowed.php:23 method App\Models\Post::scopeThroughComments typed

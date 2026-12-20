@@ -1,0 +1,10 @@
+{"targets": ["method App\\Http\\Responses\\Download::toResponse"], "within": ["app"]}
+-- skip --
+needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+-- want --
+app/Http/Controllers/UserController.php:19 method App\Http\Responses\Download::toResponse typed
+app/Routing/Routes.php:15 method App\Http\Responses\Download::toResponse typed
+app/Routing/Routes.php:17 method App\Http\Responses\Download::toResponse typed
+app/Services/Plain.php:12 method App\Http\Responses\Download::toResponse by_name
+app/Uses/Errors.php:20 method App\Http\Responses\Download::toResponse typed
+app/Uses/Errors.php:25 method App\Http\Responses\Download::toResponse unresolved_receiver

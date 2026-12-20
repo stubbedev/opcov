@@ -1,0 +1,7 @@
+{"targets": ["method App\\Support\\Money::format"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Support/Invoker.php:13 method App\Support\Money::format typed
+app/Support/Invoker.php:14 method App\Support\Money::format typed
+resources/views/profile.blade.php:7 method App\Support\Money::format typed

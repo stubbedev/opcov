@@ -1,0 +1,6 @@
+{"targets": ["method App\\Support\\Helper::label"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs the Go port of bound closures: macros, manager drivers, factory states, filesystem callbacks, Pest closures and Closure::bind run as the object they are bound to
+-- want --
+app/Support/Owner.php:15 method App\Support\Helper::label typed
+-- tests --

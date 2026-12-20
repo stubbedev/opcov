@@ -1,0 +1,9 @@
+{"targets": ["method App\\Policies\\PostPolicy::update", "method App\\Policies\\ReportPolicy::export", "method App\\Auth\\Audit::inspect"], "within": ["app/Uses/Noise.php"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Noise.php:13 method App\Auth\Audit::inspect unresolved_receiver
+app/Uses/Noise.php:13 method App\Policies\ReportPolicy::export unresolved_receiver
+app/Uses/Noise.php:14 method App\Auth\Audit::inspect unresolved_receiver
+app/Uses/Noise.php:14 method App\Policies\PostPolicy::update unresolved_name
+app/Uses/Noise.php:14 method App\Policies\ReportPolicy::export unresolved_name

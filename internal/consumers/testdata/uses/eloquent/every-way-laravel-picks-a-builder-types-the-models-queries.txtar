@@ -1,0 +1,6 @@
+{"targets": ["method App\\Models\\PostBuilder::published", "method App\\Models\\CommentBuilder::approved", "method App\\Models\\TagBuilder::popular", "method App\\Models\\AuthorBuilder::active"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Reads.php:16 method App\Models\PostBuilder::published typed
+app/Uses/Reads.php:17 method App\Models\CommentBuilder::approved typed
+app/Uses/Reads.php:18 method App\Models\TagBuilder::popular typed
+app/Uses/Reads.php:19 method App\Models\AuthorBuilder::active typed

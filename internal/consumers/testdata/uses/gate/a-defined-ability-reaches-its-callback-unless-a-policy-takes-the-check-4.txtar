@@ -1,0 +1,10 @@
+{"targets": ["method App\\Policies\\ReportPolicy::__invoke"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Checks.php:29 method App\Policies\ReportPolicy::__invoke unresolved_name
+app/Uses/Checks.php:30 method App\Policies\ReportPolicy::__invoke unresolved_receiver
+app/Uses/Checks.php:35 method App\Policies\ReportPolicy::__invoke typed
+app/Uses/Noise.php:11 method App\Policies\ReportPolicy::__invoke unresolved_receiver
+app/Uses/Noise.php:12 method App\Policies\ReportPolicy::__invoke unresolved_receiver
+app/Uses/Noise.php:14 method App\Policies\ReportPolicy::__invoke unresolved_receiver

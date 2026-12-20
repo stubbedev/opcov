@@ -1,0 +1,10 @@
+{"targets": ["property App\\Console\\Commands\\Report::description"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs routes/console.php loaded (#247) and the Go port of the command properties Laravel configures
+-- want --
+app/Console/Commands/BaseCommand.php:11 property App\Console\Commands\Report::description typed
+app/Console/Commands/DetailedReport.php:11 property App\Console\Commands\Report::description typed
+app/Console/Commands/DetailedReport.php:16 property App\Console\Commands\Report::description unresolved_receiver
+routes/console.php:5 property App\Console\Commands\Report::description typed
+tests/Feature/ReportTest.php:11 property App\Console\Commands\Report::description typed
+-- tests --

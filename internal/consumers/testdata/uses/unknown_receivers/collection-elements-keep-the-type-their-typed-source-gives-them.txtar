@@ -1,0 +1,5 @@
+{"targets": ["method Illuminate\\Database\\Eloquent\\Model::update", "method App\\Models\\Task::owner", "method App\\Models\\Owner::account", "method App\\Services\\Ledger::update", "method App\\Http\\Controllers\\TaskController::update", "property App\\Data\\AccountData::account", "property App\\Jobs\\ImportFile::fileId"], "within": ["app/Uses/Reorder.php"]}
+-- want --
+app/Uses/Reorder.php:13 method Illuminate\Database\Eloquent\Model::update typed
+app/Uses/Reorder.php:20 method Illuminate\Database\Eloquent\Model::update typed
+app/Uses/Reorder.php:28 method Illuminate\Database\Eloquent\Model::update typed

@@ -1,0 +1,5 @@
+{"targets": ["view profile"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Http/Controllers/ProfileController.php:11 view profile typed

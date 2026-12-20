@@ -1,0 +1,7 @@
+{"targets": ["method App\\Mcp\\Tools\\Radar::handle", "method App\\Mcp\\Tools\\Sonar::handle", "method App\\Mcp\\Resources\\Map::handle"], "within": ["app", "routes"]}
+-- skip --
+needs the Go port of the laravel-data and laravel/mcp rules
+-- want --
+routes/ai.php:10 method App\Mcp\Resources\Map::handle typed
+routes/ai.php:10 method App\Mcp\Tools\Radar::handle typed
+routes/ai.php:10 method App\Mcp\Tools\Sonar::handle typed

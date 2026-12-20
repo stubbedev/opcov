@@ -1,0 +1,22 @@
+{"targets": ["method App\\Models\\Post::comments", "method App\\Models\\Post::author", "method App\\Models\\Author::posts"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
+-- want --
+app/Uses/Lifecycle.php:18 method App\Models\Author::posts typed
+app/Uses/More.php:15 method App\Models\Post::comments typed
+app/Uses/More.php:16 method App\Models\Post::comments typed
+app/Uses/More.php:17 method App\Models\Post::author typed
+app/Uses/Relations.php:12 method App\Models\Post::comments typed
+app/Uses/Relations.php:13 method App\Models\Post::comments typed
+app/Uses/Relations.php:14 method App\Models\Author::posts typed
+app/Uses/Relations.php:14 method App\Models\Post::author typed
+app/Uses/Relations.php:15 method App\Models\Post::comments typed
+app/Uses/Relations.php:16 method App\Models\Author::posts typed
+app/Uses/Relations.php:16 method App\Models\Post::comments typed
+app/Uses/Relations.php:17 method App\Models\Post::author typed
+app/Uses/Relations.php:18 method App\Models\Post::author unresolved_name
+app/Uses/Relations.php:18 method App\Models\Post::comments unresolved_name
+app/Uses/Relations.php:19 method App\Models\Post::comments typed
+app/Uses/Untyped.php:12 method App\Models\Author::posts typed
+app/Uses/Untyped.php:13 method App\Models\Author::posts typed
+app/Uses/Untyped.php:14 method App\Models\Author::posts typed

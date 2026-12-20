@@ -1,0 +1,4 @@
+{"targets": ["method App\\Support\\Owner::label"], "within": ["app", "database", "routes", "tests"]}
+-- want --
+app/Support/Owner.php:15 method App\Support\Owner::label typed
+-- tests --

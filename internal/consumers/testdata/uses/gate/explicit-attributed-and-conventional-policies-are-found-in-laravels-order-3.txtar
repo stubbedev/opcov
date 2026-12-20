@@ -1,0 +1,7 @@
+{"targets": ["method App\\Policies\\TagRules::update"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Checks.php:24 method App\Policies\TagRules::update typed
+app/Uses/Checks.php:30 method App\Policies\TagRules::update unresolved_receiver
+app/Uses/Routes.php:12 method App\Policies\TagRules::update unresolved_receiver

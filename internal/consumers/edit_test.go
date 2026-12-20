@@ -27,7 +27,7 @@ func TestEdit(t *testing.T) {
 		}
 		overlay := a.overlay()
 		delete(overlay, editedSection)
-		s := searcher(t, overlay)
+		s := searcher(t, a.project(t, overlay))
 		var request target.Request
 		for _, written := range c.Targets {
 			parsed, err := target.Parse(written)

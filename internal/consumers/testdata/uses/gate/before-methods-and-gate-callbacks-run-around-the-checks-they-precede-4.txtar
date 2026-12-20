@@ -1,0 +1,26 @@
+{"targets": ["method App\\Auth\\Audit::record"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Uses/Checks.php:20 method App\Auth\Audit::record typed
+app/Uses/Checks.php:21 method App\Auth\Audit::record typed
+app/Uses/Checks.php:22 method App\Auth\Audit::record typed
+app/Uses/Checks.php:23 method App\Auth\Audit::record typed
+app/Uses/Checks.php:24 method App\Auth\Audit::record typed
+app/Uses/Checks.php:25 method App\Auth\Audit::record typed
+app/Uses/Checks.php:26 method App\Auth\Audit::record typed
+app/Uses/Checks.php:27 method App\Auth\Audit::record typed
+app/Uses/Checks.php:28 method App\Auth\Audit::record typed
+app/Uses/Checks.php:29 method App\Auth\Audit::record typed
+app/Uses/Checks.php:30 method App\Auth\Audit::record typed
+app/Uses/Checks.php:31 method App\Auth\Audit::record typed
+app/Uses/Checks.php:32 method App\Auth\Audit::record typed
+app/Uses/Checks.php:33 method App\Auth\Audit::record typed
+app/Uses/Checks.php:34 method App\Auth\Audit::record typed
+app/Uses/Checks.php:35 method App\Auth\Audit::record typed
+app/Uses/Checks.php:36 method App\Auth\Audit::record typed
+app/Uses/Noise.php:13 method App\Auth\Audit::record unresolved_receiver
+app/Uses/Noise.php:14 method App\Auth\Audit::record unresolved_receiver
+app/Uses/Routes.php:12 method App\Auth\Audit::record typed
+app/Uses/Routes.php:13 method App\Auth\Audit::record typed
+app/Uses/Routes.php:14 method App\Auth\Audit::record typed

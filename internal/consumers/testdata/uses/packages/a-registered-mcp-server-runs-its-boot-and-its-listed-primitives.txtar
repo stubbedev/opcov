@@ -1,0 +1,18 @@
+{"targets": ["method App\\Mcp\\Servers\\WeatherServer::boot", "method App\\Mcp\\Servers\\IdleServer::boot", "method App\\Mcp\\Tools\\CurrentWeather::handle", "method App\\Mcp\\Tools\\CurrentWeather::schema", "method App\\Mcp\\Tools\\CurrentWeather::shouldRegister", "method App\\Mcp\\Tools\\Forecast::handle", "method App\\Mcp\\Resources\\Guide::handle", "method App\\Mcp\\Prompts\\Describe::handle", "method App\\Mcp\\Prompts\\Describe::arguments"], "within": ["app", "routes"]}
+-- skip --
+needs the Go port of the laravel-data and laravel/mcp rules
+-- want --
+routes/ai.php:6 method App\Mcp\Prompts\Describe::arguments typed
+routes/ai.php:6 method App\Mcp\Prompts\Describe::handle typed
+routes/ai.php:6 method App\Mcp\Resources\Guide::handle typed
+routes/ai.php:6 method App\Mcp\Servers\WeatherServer::boot typed
+routes/ai.php:6 method App\Mcp\Tools\CurrentWeather::handle typed
+routes/ai.php:6 method App\Mcp\Tools\CurrentWeather::schema typed
+routes/ai.php:6 method App\Mcp\Tools\CurrentWeather::shouldRegister typed
+routes/ai.php:8 method App\Mcp\Prompts\Describe::arguments typed
+routes/ai.php:8 method App\Mcp\Prompts\Describe::handle typed
+routes/ai.php:8 method App\Mcp\Resources\Guide::handle typed
+routes/ai.php:8 method App\Mcp\Servers\WeatherServer::boot typed
+routes/ai.php:8 method App\Mcp\Tools\CurrentWeather::handle typed
+routes/ai.php:8 method App\Mcp\Tools\CurrentWeather::schema typed
+routes/ai.php:8 method App\Mcp\Tools\CurrentWeather::shouldRegister typed

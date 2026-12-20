@@ -1,0 +1,9 @@
+{"targets": ["property App\\Livewire\\Counter::count"], "within": []}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+app/Livewire/Counter.php:18 property App\Livewire\Counter::count typed
+app/Livewire/Counter.php:31 property App\Livewire\Counter::count typed
+app/Livewire/Counter.php:42 property App\Livewire\Counter::count typed
+resources/views/livewire/counter.blade.php:3 property App\Livewire\Counter::count typed
+resources/views/livewire/counter.blade.php:4 property App\Livewire\Counter::count typed

@@ -1,0 +1,18 @@
+{"targets": ["method App\\Models\\User::routeNotificationForSlack", "method App\\Models\\User::routeNotificationForMail", "method App\\Models\\User::preferredLocale", "method App\\Models\\User::receivesBroadcastNotificationsOn", "method App\\Models\\Customer::preferredLocale"], "within": ["app/Uses"]}
+-- skip --
+needs the Go port of the mail, notification and broadcast rules
+-- want --
+app/Uses/Sends.php:24 method App\Models\User::preferredLocale typed
+app/Uses/Sends.php:25 method App\Models\User::preferredLocale typed
+app/Uses/Sends.php:25 method App\Models\User::receivesBroadcastNotificationsOn typed
+app/Uses/Sends.php:25 method App\Models\User::routeNotificationForMail typed
+app/Uses/Sends.php:25 method App\Models\User::routeNotificationForSlack typed
+app/Uses/Sends.php:26 method App\Models\User::preferredLocale typed
+app/Uses/Sends.php:26 method App\Models\User::receivesBroadcastNotificationsOn typed
+app/Uses/Sends.php:26 method App\Models\User::routeNotificationForMail typed
+app/Uses/Sends.php:26 method App\Models\User::routeNotificationForSlack typed
+app/Uses/Sends.php:28 method App\Models\User::preferredLocale unresolved_receiver
+app/Uses/Sends.php:28 method App\Models\User::receivesBroadcastNotificationsOn unresolved_receiver
+app/Uses/Sends.php:28 method App\Models\User::routeNotificationForMail unresolved_receiver
+app/Uses/Sends.php:28 method App\Models\User::routeNotificationForSlack unresolved_receiver
+app/Uses/Sends.php:31 method App\Models\Customer::preferredLocale typed

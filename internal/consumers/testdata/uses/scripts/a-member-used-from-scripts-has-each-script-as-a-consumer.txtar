@@ -1,0 +1,25 @@
+{"targets": ["method App\\Services\\Ledger::record"], "within": []}
+-- skip --
+needs the Laravel script loads evaluated (#247)
+-- want --
+database/migrations/2024_01_01_000000_create_orders.php:9 method App\Services\Ledger::record typed
+modules/billing/late.php:5 method App\Services\Ledger::record typed
+modules/billing/migrations/2024_02_01_000000_create_invoices.php:9 method App\Services\Ledger::record typed
+modules/billing/registered.php:5 method App\Services\Ledger::record typed
+modules/billing/routes.php:5 method App\Services\Ledger::record typed
+modules/billing/schema/2024_03_01_000000_create_payments.php:9 method App\Services\Ledger::record typed
+modules/forwarding/booted.php:5 method App\Services\Ledger::record typed
+routes/all/deep/five.php:5 method App\Services\Ledger::record typed
+routes/extra.php:5 method App\Services\Ledger::record typed
+routes/found/four.php:5 method App\Services\Ledger::record typed
+routes/helped.php:5 method App\Services\Ledger::record typed
+routes/inherited.php:5 method App\Services\Ledger::record typed
+routes/instance.php:5 method App\Services\Ledger::record typed
+routes/listed/one.php:5 method App\Services\Ledger::record typed
+routes/listed/two.php:5 method App\Services\Ledger::record typed
+routes/modules/alpha.php:5 method App\Services\Ledger::record typed
+routes/modules/beta.php:5 method App\Services\Ledger::record typed
+routes/required.php:5 method App\Services\Ledger::record typed
+routes/scanned/three.php:5 method App\Services\Ledger::record typed
+routes/then.php:5 method App\Services\Ledger::record typed
+routes/web.php:9 method App\Services\Ledger::record typed

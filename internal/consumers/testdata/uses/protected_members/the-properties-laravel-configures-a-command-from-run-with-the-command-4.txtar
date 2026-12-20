@@ -1,0 +1,7 @@
+{"targets": ["property App\\Console\\Commands\\Report::aliases"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs routes/console.php loaded (#247) and the Go port of the command properties Laravel configures
+-- want --
+routes/console.php:5 property App\Console\Commands\Report::aliases typed
+tests/Feature/ReportTest.php:11 property App\Console\Commands\Report::aliases typed
+-- tests --

@@ -58,7 +58,7 @@ func TestTree(t *testing.T) {
 		if err := json.Unmarshal([]byte(a.header), &c); err != nil {
 			t.Fatalf("query: %v", err)
 		}
-		tree := searcher(t, a.overlay()).Answer(c.query(t))
+		tree := searcher(t, a.project(t, a.overlay())).Answer(c.query(t))
 		var got []string
 		for _, m := range tree.Changed {
 			got = append(got, fmt.Sprintf(changedLine, m.Path, m.First, m.Last, m.Target))

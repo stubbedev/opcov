@@ -1,0 +1,14 @@
+{"targets": ["method App\\Uses\\TaskMeta::__construct", "method App\\Receipts\\TaskMeta::__construct"], "within": ["app/Uses/Dynamic.php"]}
+-- skip --
+a dynamic new is not narrowed to the namespace its class name is built from
+-- want --
+app/Uses/Dynamic.php:18 method App\Receipts\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:18 method App\Uses\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:23 method App\Receipts\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:23 method App\Uses\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:28 method App\Receipts\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:28 method App\Uses\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:33 method App\Receipts\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:33 method App\Uses\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:39 method App\Uses\TaskMeta::__construct unresolved_receiver
+app/Uses/Dynamic.php:51 method App\Uses\TaskMeta::__construct unresolved_receiver

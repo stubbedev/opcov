@@ -1,0 +1,26 @@
+{"targets": ["method App\\Http\\Requests\\StoreUser::rules"], "within": ["app"]}
+-- skip --
+needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+-- want --
+app/Http/Controllers/Modern/ArticleController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/ArticleController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/Modern/GroupedController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/GroupedController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/Modern/InvokedController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/InvokedController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/Modern/PhotoController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/PhotoController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/Modern/ProfileController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/ProfileController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/Modern/StringController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/StringController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/Modern/TaggedController.php:9 method App\Http\Requests\StoreUser::rules typed
+app/Http/Controllers/Modern/TaggedController.php:13 method App\Http\Requests\StoreUser::rules by_name
+app/Http/Controllers/UserController.php:12 method App\Http\Requests\StoreUser::rules typed
+app/Jobs/Process.php:12 method App\Http\Requests\StoreUser::rules typed
+app/Routing/Routes.php:14 method App\Http\Requests\StoreUser::rules typed
+app/Routing/Routes.php:18 method App\Http\Requests\StoreUser::rules typed
+app/Routing/Routes.php:24 method App\Http\Requests\StoreUser::rules by_name
+app/Routing/Routes.php:26 method App\Http\Requests\StoreUser::rules typed
+app/Routing/Routes.php:28 method App\Http\Requests\StoreUser::rules typed
+app/Services/Plain.php:10 method App\Http\Requests\StoreUser::rules by_name

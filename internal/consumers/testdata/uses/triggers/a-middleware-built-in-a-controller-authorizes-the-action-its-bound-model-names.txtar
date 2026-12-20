@@ -1,0 +1,6 @@
+{"targets": ["method App\\Policies\\LedgerPolicy::update"], "within": ["app/Http/Controllers/LedgerController.php"]}
+-- skip --
+needs the Go port of the gate and policy rules
+-- want --
+app/Http/Controllers/LedgerController.php:14 method App\Policies\LedgerPolicy::update typed
+app/Http/Controllers/LedgerController.php:15 method App\Policies\LedgerPolicy::update typed

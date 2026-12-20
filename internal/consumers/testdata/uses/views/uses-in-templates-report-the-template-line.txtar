@@ -1,0 +1,5 @@
+{"targets": ["method App\\Models\\Post::title"], "within": ["modules"]}
+-- skip --
+needs the Go port of Blade templates, view composers and Livewire
+-- want --
+modules/shop/views/cart.blade.php:2 method App\Models\Post::title unresolved_receiver

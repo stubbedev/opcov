@@ -1,0 +1,8 @@
+{"targets": ["property App\\Providers\\AppServiceProvider::items"], "within": ["app", "database", "routes", "tests"]}
+-- skip --
+needs the Go port of bound closures: macros, manager drivers, factory states, filesystem callbacks, Pest closures and Closure::bind run as the object they are bound to
+-- want --
+app/Providers/AppServiceProvider.php:31 property App\Providers\AppServiceProvider::items typed
+app/Providers/AppServiceProvider.php:37 property App\Providers\AppServiceProvider::items typed
+app/Providers/AppServiceProvider.php:61 property App\Providers\AppServiceProvider::items unresolved_receiver
+-- tests --

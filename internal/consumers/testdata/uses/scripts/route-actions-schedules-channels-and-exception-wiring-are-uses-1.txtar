@@ -1,0 +1,5 @@
+{"targets": ["method App\\Http\\Controllers\\OrderController::show"], "within": []}
+-- skip --
+needs the Laravel script loads evaluated (#247)
+-- want --
+routes/web/nested.php:6 method App\Http\Controllers\OrderController::show typed
