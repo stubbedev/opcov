@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -68,9 +69,10 @@ type visit struct {
 }
 
 type scanned struct {
-	source *Source
-	table  *symbols.Table
-	reach  reach
+	source   *Source
+	table    *symbols.Table
+	reach    reach
+	includes []string
 }
 
 func Build(p *Project) (*Index, error) {
@@ -122,6 +124,11 @@ func reachable(p *Project) ([]scanned, error) {
 			}
 			looked[lower] = true
 			if abs, ok := p.ClassFile(class); ok {
+				claim(abs, declarations)
+			}
+		}
+		for _, abs := range f.includes {
+			if p.exists(abs) {
 				claim(abs, declarations)
 			}
 		}
@@ -187,15 +194,26 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 		Scan:       codex.Scan(v.abs, tree, src, resolved, table),
 		References: referencedClasses(tree, src, resolved, v.reach),
 	}
+	f := scanned{source: source, table: table, reach: v.reach, includes: included(abs, table)}
 	if v.reach == everything {
 		source.Tree = tree
-		return scanned{source: source, table: table, reach: v.reach}, nil
+		return f, nil
 	}
 	source.Src = ""
 	if err := tree.Close(); err != nil {
 		return scanned{}, fmt.Errorf(errParse, v.abs, err)
 	}
-	return scanned{source: source, table: table, reach: v.reach}, nil
+	return f, nil
+}
+
+func included(abs string, table *symbols.Table) []string {
+	var paths []string
+	for include := range table.Includes() {
+		if include.Base() == symbols.FromFile {
+			paths = append(paths, filepath.Join(filepath.Dir(abs), include.Path()))
+		}
+	}
+	return paths
 }
 
 func referencedClasses(tree *ast.File, src string, resolved *names.Table, r reach) []string {

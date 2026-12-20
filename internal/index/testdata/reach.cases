@@ -5,3 +5,4 @@ Acme\Documented	yes
 Acme\Signature	yes
 Acme\InBody	no
 Acme\Unused	no
+Acme\Included	yes
