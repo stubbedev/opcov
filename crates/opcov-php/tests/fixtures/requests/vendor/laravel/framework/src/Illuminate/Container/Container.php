@@ -20,4 +20,8 @@ class Container implements ContainerContract
     {
         return null;
     }
+
+    public function alias($abstract, $alias)
+    {
+    }
 }

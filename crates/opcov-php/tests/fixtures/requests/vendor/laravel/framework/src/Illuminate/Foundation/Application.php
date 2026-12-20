@@ -20,4 +20,15 @@ class Application extends Container
     {
         return $path;
     }
+
+    public function registerCoreContainerAliases()
+    {
+        foreach ([
+            'app' => [self::class, \Illuminate\Contracts\Container\Container::class, \Illuminate\Contracts\Foundation\Application::class, \Psr\Container\ContainerInterface::class],
+        ] as $key => $aliases) {
+            foreach ($aliases as $alias) {
+                $this->alias($key, $alias);
+            }
+        }
+    }
 }
