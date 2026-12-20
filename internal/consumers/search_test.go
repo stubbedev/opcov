@@ -106,11 +106,11 @@ func searcher(t *testing.T, project *index.Project) *consumers.Searcher {
 			t.Errorf("close %s: %v", project.Root(), err)
 		}
 	})
-	runtime, err := consumers.Runtime(x)
+	plugins, err := consumers.Runtime(x)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return consumers.New(x, runtime)
+	return consumers.New(x, plugins)
 }
 
 func eachArchive(t *testing.T, dir string, check func(t *testing.T, a archive) []string) {

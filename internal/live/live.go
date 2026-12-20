@@ -63,11 +63,11 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 			return nil, errors.Join(err, x.Close())
 		}
 	}
-	runtime, err := consumers.Runtime(x)
+	plugins, err := consumers.Runtime(x)
 	if err != nil {
 		return nil, errors.Join(err, x.Close())
 	}
-	return &Live{project: p, index: x, searcher: consumers.New(x, runtime), inputs: read}, nil
+	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), inputs: read}, nil
 }
 
 func (l *Live) Root() string { return l.project.Root() }

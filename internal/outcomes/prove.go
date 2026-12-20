@@ -18,13 +18,11 @@ type Prover struct {
 	analyzers sync.Pool
 }
 
-func New(x *index.Index, extensions func() analyzer.Extensions) *Prover {
+func New(x *index.Index, plugins []analyzer.Plugin) *Prover {
 	p := &Prover{x: x}
-	p.analyzers.New = func() any {
-		cfg := analyzer.Configure(analyzer.DefaultLevel)
-		cfg.Extensions = extensions()
-		return analyzer.New(x.Codebase(), cfg)
-	}
+	cfg := analyzer.Configure(analyzer.DefaultLevel)
+	cfg.Plugins = plugins
+	p.analyzers.New = func() any { return analyzer.New(x.Codebase(), cfg) }
 	return p
 }
 

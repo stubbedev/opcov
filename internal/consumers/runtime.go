@@ -13,7 +13,7 @@ import (
 
 const errRuntime = "discover the Laravel runtime of %s: %w"
 
-func Runtime(x *index.Index) (func() analyzer.Extensions, error) {
+func Runtime(x *index.Index) ([]analyzer.Plugin, error) {
 	p := x.Project()
 	sources := make([]string, len(x.Sources()))
 	for i, source := range x.Sources() {
@@ -21,10 +21,10 @@ func Runtime(x *index.Index) (func() analyzer.Extensions, error) {
 	}
 	app, err := laravel.Discover(p.FS(), p.Autoload(), sources)
 	if errors.Is(err, discovery.ErrNotLaravel) {
-		return func() analyzer.Extensions { return analyzer.Extensions{} }, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf(errRuntime, p.Root(), err)
 	}
-	return func() analyzer.Extensions { return laravel.Extensions(x.Codebase(), app) }, nil
+	return []analyzer.Plugin{laravel.Plugin(x.Codebase(), app)}, nil
 }

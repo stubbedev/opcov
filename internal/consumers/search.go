@@ -87,7 +87,7 @@ type Searcher struct {
 	analyzers sync.Pool
 }
 
-func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
+func New(x *index.Index, plugins []analyzer.Plugin) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
@@ -96,11 +96,9 @@ func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
 	for i, source := range sources {
 		s.reset(i, source)
 	}
-	s.analyzers.New = func() any {
-		cfg := analyzer.Configure(analyzer.DefaultLevel)
-		cfg.Extensions = extensions()
-		return analyzer.New(x.Codebase(), cfg)
-	}
+	cfg := analyzer.Configure(analyzer.DefaultLevel)
+	cfg.Plugins = plugins
+	s.analyzers.New = func() any { return analyzer.New(x.Codebase(), cfg) }
 	return s
 }
 

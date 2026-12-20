@@ -57,7 +57,7 @@ var testsByName = map[string]Test{
 	"If": If, "Ternary": Ternary, "ShortTernary": ShortTernary, "And": And, "Or": Or, "Coalesce": Coalesce, "Nullsafe": Nullsafe,
 }
 
-type runtime func(*index.Index) (func() analyzer.Extensions, error)
+type runtime func(*index.Index) ([]analyzer.Plugin, error)
 
 type fixture struct {
 	once    sync.Once
@@ -74,8 +74,8 @@ var (
 	loopsProject    = &fixture{root: projectFixture, overlay: loopsDir, target: loopsTarget, runtime: consumers.Runtime}
 )
 
-func withoutExtensions(*index.Index) (func() analyzer.Extensions, error) {
-	return func() analyzer.Extensions { return analyzer.Extensions{} }, nil
+func withoutExtensions(*index.Index) ([]analyzer.Plugin, error) {
+	return nil, nil
 }
 
 func (f *fixture) open(tb testing.TB) *Prover {
@@ -108,11 +108,11 @@ func (f *fixture) build() (*Prover, error) {
 	if err != nil {
 		return nil, err
 	}
-	extensions, err := f.runtime(x)
+	plugins, err := f.runtime(x)
 	if err != nil {
 		return nil, err
 	}
-	return New(x, extensions), nil
+	return New(x, plugins), nil
 }
 
 func (f *fixture) source(tb testing.TB, path string) string {
