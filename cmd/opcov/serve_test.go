@@ -32,6 +32,7 @@ const (
 	receivers        = "app/Uses/Receivers.php"
 	renderCall       = "        $report->render();\n"
 	composerFile     = "composer.json"
+	otherVersion     = "0.0.0-other"
 	newSource        = "app/Uses/Fresh.php"
 	newSourceCode    = "<?php\n\nnamespace App\\Uses;\n\nuse App\\Services\\Report;\n\nfinal class Fresh\n{\n    public function run(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
 	ledgerTest       = "tests/Unit/ReportTest.php"
@@ -251,5 +252,16 @@ func TestANewSourceRebuildsTheServedIndex(t *testing.T) {
 	s.waitFor(t, newSource+" is not an indexed project source")
 	if answer := expectServedLikeInProcess(t, root); !consumerIn(answer, newSource) {
 		t.Errorf("the new source is not searched: %v", answer)
+	}
+}
+
+func TestAServerRefusesAClientOfAnotherVersion(t *testing.T) {
+	root := servedProject(t)
+	startServe(t, root)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{consumersName, "--root", root, "--target", renderTarget}, otherVersion, streams{in: strings.NewReader(""), out: &stdout, err: &stderr})
+	want := "opcov serve: opcov serve " + testVersion + " cannot answer opcov " + otherVersion + ": restart opcov serve\n"
+	if code != exitFailed || stderr.String() != want {
+		t.Errorf("exit %d, stderr %q; want %q", code, stderr.String(), want)
 	}
 }
