@@ -238,26 +238,34 @@ func consumersReport(matches *cli.Matches, s streams, version string) (failure.V
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	result, err := find(root, version, query, sourcesOf(matches), !matches.Has(argNoServe))
+	sources := sourcesOf(matches)
+	if !matches.Has(argNoServe) {
+		answer, served, err := serve.Ask(root, version, query, sources)
+		if err != nil {
+			return failure.Clean, failure.NewFailed(err.Error())
+		}
+		if served {
+			return failure.Clean, renderFound(s, formatOf(matches), found{answer: answer, served: true})
+		}
+	}
+	identity, failed := buildIdentity(version)
+	if failed != nil {
+		return failure.Clean, failed
+	}
+	answer, err := answerInProcess(root, query, sources, live.Store{Identity: identity, Notices: s.err})
 	if err != nil {
 		return failure.Clean, failure.NewFailed(err.Error())
 	}
-	return failure.Clean, renderFound(s, formatOf(matches), result)
+	return failure.Clean, renderFound(s, formatOf(matches), found{answer: answer})
 }
 
-func find(root, version string, query consumers.Query, sources live.Sources, askServe bool) (found, error) {
-	if askServe {
-		answer, served, err := serve.Ask(root, version, query, sources)
-		if err != nil || served {
-			return found{answer: answer, served: served}, err
-		}
-	}
-	l, err := live.Open(root, sources)
+func answerInProcess(root string, query consumers.Query, sources live.Sources, store live.Store) (live.Answer, error) {
+	l, err := live.Open(root, sources, store)
 	if err != nil {
-		return found{}, err
+		return live.Answer{}, err
 	}
 	answer := l.Answer(query)
-	return found{answer: answer}, l.Close()
+	return answer, l.Close()
 }
 
 func formatOf(matches *cli.Matches) string {

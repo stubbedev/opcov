@@ -1,6 +1,8 @@
 package index_test
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +36,8 @@ const (
 	artisanAlias  = "Artisan"
 	artisanFacade = `Illuminate\Support\Facades\Artisan`
 	directoryMode = 0o755
+	cacheIdentity = "opcov test build"
+	otherIdentity = "opcov other build"
 	fileMode      = 0o644
 
 	errOpen     = "open %s: %v"
@@ -187,5 +191,73 @@ func TestEveryComposerFixtureBuildsAndDiscoversItsLaravelRuntime(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+func encodedCache(t *testing.T, c *index.Cache) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := c.Encode(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func buildCached(t *testing.T, p *index.Project, previous *index.Cache) index.Cached {
+	t.Helper()
+	built, err := index.BuildCached(p, previous)
+	if err != nil {
+		t.Fatalf(errBuild, p.Root(), err)
+	}
+	t.Cleanup(func() {
+		if err := built.Index.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return built
+}
+
+func TestACachedBuildReusesTheFilesThatDidNotChange(t *testing.T) {
+	identity := []byte(cacheIdentity)
+	plain := open(t, filepath.Join(fixtures, projectName))
+	cold := buildCached(t, plain, index.NewCache(identity))
+	if !cold.Changed {
+		t.Fatal("a build from an empty cache did not change it")
+	}
+	decoded, err := index.DecodeCache(encodedCache(t, cold.Cache), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warm := buildCached(t, plain, decoded)
+	if warm.Changed || warm.Index.Stats() != cold.Index.Stats() {
+		t.Errorf("a build from an unchanged cache: changed %v, stats %+v; want unchanged and %+v", warm.Changed, warm.Index.Stats(), cold.Index.Stats())
+	}
+	edited := buildCached(t, plain.Overlaid(map[string]index.Overlaid{clock: index.Contents([]byte(emptyPHP))}), decoded)
+	if !edited.Changed {
+		t.Error("a build after an edit left the cache unchanged")
+	}
+}
+
+func TestACacheOfAnotherBuildIsEmptyAndACorruptOneIsRefused(t *testing.T) {
+	identity := []byte(cacheIdentity)
+	built := buildCached(t, open(t, filepath.Join(fixtures, projectName)), index.NewCache(identity))
+	encoded := encodedCache(t, built.Cache)
+	other, err := index.DecodeCache(encoded, []byte(otherIdentity))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebuilt := buildCached(t, open(t, filepath.Join(fixtures, projectName)), other); !rebuilt.Changed {
+		t.Error("a cache of another build was reused")
+	}
+	flipped := bytes.Clone(encoded)
+	flipped[len(flipped)/2] ^= 1
+	for name, data := range map[string][]byte{
+		"not a cache": []byte(notPHP),
+		"truncated":   encoded[:len(encoded)/2],
+		"flipped":     flipped,
+	} {
+		if _, err := index.DecodeCache(data, identity); !errors.Is(err, index.ErrCorruptCache) {
+			t.Errorf("%s: DecodeCache = %v, want %v", name, err, index.ErrCorruptCache)
+		}
 	}
 }

@@ -62,7 +62,11 @@ func serveRun(matches *cli.Matches, s streams, version string) (failure.Verdict,
 		}
 		return failure.Clean, nil
 	}
-	options := serve.Options{Root: root, Version: version, Log: s.err}
+	identity, failed := buildIdentity(version)
+	if failed != nil {
+		return failure.Clean, failed
+	}
+	options := serve.Options{Root: root, Version: version, Identity: identity, Log: s.err}
 	if matches.Has(argIdleTimeout) {
 		seconds, err := strconv.ParseUint(matches.Value(argIdleTimeout), 10, 32)
 		if err != nil {

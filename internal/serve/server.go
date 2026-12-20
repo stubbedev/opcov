@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stubbedev/opcov/internal/live"
+	"github.com/stubbedev/opcov/internal/local"
 )
 
 const (
@@ -23,7 +24,6 @@ const (
 	idleChecks     = 4
 	minIdleCheck   = time.Second
 	maxIdleCheck   = time.Minute
-	privateMode    = 0o700
 	autoloadMaps   = "vendor/composer"
 	configDir      = "config"
 	updatedJoiner  = ", "
@@ -37,7 +37,6 @@ const (
 	logIdle        = "stopping after %s without a query"
 	errRunning     = "opcov serve is already running on %s"
 	errStale       = "cannot remove the stale socket %s: %w"
-	errCreate      = "cannot create %s: %w"
 	errListen      = "cannot listen on %s: %w"
 	errAccept      = "cannot accept on %s: %w"
 	errRemove      = "cannot remove %s: %w"
@@ -46,10 +45,11 @@ const (
 )
 
 type Options struct {
-	Root    string
-	Version string
-	Idle    time.Duration
-	Log     io.Writer
+	Root     string
+	Version  string
+	Identity []byte
+	Idle     time.Duration
+	Log      io.Writer
 }
 
 type server struct {
@@ -82,6 +82,10 @@ func elapsed(since time.Time) string {
 	return fmt.Sprintf("%dns", d.Nanoseconds())
 }
 
+func (s *server) store() live.Store {
+	return live.Store{Identity: s.options.Identity, Notices: s.options.Log}
+}
+
 func (s *server) logf(format string, args ...any) {
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
@@ -95,8 +99,8 @@ func bind(socket string) (net.Listener, error) {
 	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf(errStale, socket, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(socket), privateMode); err != nil {
-		return nil, fmt.Errorf(errCreate, filepath.Dir(socket), err)
+	if err := local.CreateParent(socket); err != nil {
+		return nil, err
 	}
 	listener, err := net.Listen(unixNetwork, socket)
 	if err != nil {
@@ -120,7 +124,7 @@ func Serve(options Options) error {
 	}
 	s := &server{options: options, root: root, socket: socket, listener: listener}
 	started := time.Now()
-	s.main, err = live.Open(root, live.Autoloaded)
+	s.main, err = live.Open(root, live.Autoloaded, s.store())
 	if err != nil {
 		return errors.Join(err, listener.Close())
 	}
@@ -271,7 +275,7 @@ func (s *server) sync(extra []string) error {
 	case live.Updated:
 		s.logf(logUpdated, strings.Join(r.Files, updatedJoiner), elapsed(started))
 	case live.Rebuild:
-		rebuilt, err := live.Open(s.root, live.Autoloaded)
+		rebuilt, err := live.Open(s.root, live.Autoloaded, s.store())
 		if err != nil {
 			return err
 		}
@@ -299,7 +303,7 @@ func (s *server) develop() error {
 	if s.tested != nil {
 		return nil
 	}
-	tested, err := live.Open(s.root, live.WithTests)
+	tested, err := live.Open(s.root, live.WithTests, s.store())
 	if err != nil {
 		return err
 	}

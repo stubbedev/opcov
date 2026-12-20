@@ -14,12 +14,12 @@ import (
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/live"
+	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/oserror"
 )
 
 const (
 	runtimeDirectory = "XDG_RUNTIME_DIR"
-	localDirectory   = ".opcov"
 	localSocket      = "serve.sock"
 	socketPattern    = "opcov-%s.sock"
 	digestBytes      = 8
@@ -84,7 +84,7 @@ func SocketPath(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(root, localDirectory, localSocket)
+	path := local.Path(root, localSocket)
 	if directory := os.Getenv(runtimeDirectory); directory != "" {
 		digest := sha256.Sum256([]byte(root))
 		path = filepath.Join(directory, fmt.Sprintf(socketPattern, hex.EncodeToString(digest[:digestBytes])))

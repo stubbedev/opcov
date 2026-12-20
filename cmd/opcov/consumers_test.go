@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +92,67 @@ func TestConsumersRefusesInputItCannotRead(t *testing.T) {
 		if got.code != exitFailed || got.stdout != "" || got.stderr != c.stderr {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit %d and %q", strings.Join(c.args, " "), got.code, got.stdout, got.stderr, exitFailed, c.stderr)
 		}
+	}
+}
+
+func TestConsumersReusesItsIndexCacheAndRebuildsACorruptOne(t *testing.T) {
+	root := consumersProject(t)
+	cache := filepath.Join(root, ".opcov", "index.cache")
+	search := []string{consumersName, "--root", root, "--target", renderTarget, "--format", "json", "--no-serve"}
+	cold := runOpcov(search...)
+	if cold.code != exitOK {
+		t.Fatalf("exit %d: %s", cold.code, cold.stderr)
+	}
+	written, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warm := runOpcov(search...); warm != cold {
+		t.Errorf("a search from the cache answered %+v, want %+v", warm, cold)
+	}
+	after, err := os.Stat(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("a search from an unchanged cache rewrote it")
+	}
+	if err := os.WriteFile(cache, []byte("not an index cache"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt := runOpcov(search...)
+	if rebuilt.code != exitOK || rebuilt.stdout != cold.stdout || !strings.Contains(rebuilt.stderr, "opcov: rebuilding the index cache "+cache+", because") {
+		t.Errorf("a corrupt cache gave exit %d, stdout %q, stderr %q", rebuilt.code, rebuilt.stdout, rebuilt.stderr)
+	}
+	rebuiltAt, err := os.Stat(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := runOpcov(search...); again != cold {
+		t.Errorf("a search from the rebuilt cache answered %+v, want %+v", again, cold)
+	}
+	if replaced, err := os.Stat(cache); err != nil || !replaced.ModTime().Equal(rebuiltAt.ModTime()) {
+		t.Errorf("a search from the rebuilt cache rewrote it (%v)", err)
+	}
+	t.Run("the rebuilt cache has the bytes of the first", func(t *testing.T) {
+		t.Skip("phpkit's codex.File.Encode bytes depend on what its pooled scanner scanned before, so two builds of the same sources write different caches")
+		if replaced, err := os.ReadFile(cache); err != nil || !bytes.Equal(replaced, written) {
+			t.Errorf("the rebuilt cache differs from the first one written (%v)", err)
+		}
+	})
+}
+
+func TestConsumersWithTestsLeavesTheIndexCacheUnwritten(t *testing.T) {
+	root := consumersProject(t)
+	got := runOpcov(consumersName, "--root", root, "--target", renderTarget, "--tests", "--no-serve")
+	if got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".opcov", "index.cache")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("--tests wrote the index cache: %v", err)
 	}
 }

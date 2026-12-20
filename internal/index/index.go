@@ -76,13 +76,28 @@ type scanned struct {
 	source *Source
 	table  *symbols.Table
 	reach  reach
+	cached cachedFile
+	fresh  bool
 }
 
 func Build(p *Project) (*Index, error) {
-	files, err := reachable(p)
+	files, err := reachable(p, nil)
 	if err != nil {
 		return nil, err
 	}
+	return assemble(p, files), nil
+}
+
+func BuildCached(p *Project, previous *Cache) (Cached, error) {
+	files, err := reachable(p, previous)
+	if err != nil {
+		return Cached{}, err
+	}
+	next, changed := previous.next(files)
+	return Cached{Index: assemble(p, files), Cache: next, Changed: changed}, nil
+}
+
+func assemble(p *Project, files []scanned) *Index {
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
@@ -97,10 +112,10 @@ func Build(p *Project) (*Index, error) {
 			x.sources = append(x.sources, f.source)
 		}
 	}
-	return x, nil
+	return x
 }
 
-func reachable(p *Project) ([]scanned, error) {
+func reachable(p *Project, previous *Cache) ([]scanned, error) {
 	seen := map[string]bool{}
 	var round []visit
 	claim := func(abs string, r reach) {
@@ -145,7 +160,7 @@ func reachable(p *Project) ([]scanned, error) {
 		round = nil
 		parsed := make([]scanned, len(visits))
 		errs := make([]error, len(visits))
-		parallel.For(len(visits), func(i int) { parsed[i], errs[i] = scan(p, visits[i]) })
+		parallel.For(len(visits), func(i int) { parsed[i], errs[i] = scan(p, visits[i], previous) })
 		if err := errors.Join(errs...); err != nil {
 			return nil, err
 		}
@@ -174,12 +189,12 @@ func aliases(p *Project) ([]scanned, error) {
 	return []scanned{f}, nil
 }
 
-func scan(p *Project, v visit) (scanned, error) {
+func scan(p *Project, v visit, previous *Cache) (scanned, error) {
 	data, err := p.Read(v.abs)
 	if err != nil {
 		return scanned{}, fmt.Errorf(errRead, v.abs, err)
 	}
-	return parse(p.Relative(v.abs), v.abs, string(data), v.reach)
+	return previous.load(p.Relative(v.abs), v.abs, string(data), v.reach)
 }
 
 func parse(path, abs, src string, r reach) (scanned, error) {

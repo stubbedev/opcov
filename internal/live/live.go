@@ -5,6 +5,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/local"
 )
 
 type Sources uint8
@@ -21,6 +22,8 @@ func (s Sources) scoped(p *index.Project) *index.Project {
 	return p
 }
 
+func (s Sources) persisted() bool { return s == Autoloaded }
+
 type Answer struct {
 	Tree  consumers.Tree
 	Index index.Stats
@@ -33,7 +36,7 @@ type Live struct {
 	inputs   inputs
 }
 
-func Open(root string, sources Sources) (*Live, error) {
+func Open(root string, sources Sources, store Store) (*Live, error) {
 	p, err := index.Open(root)
 	if err != nil {
 		return nil, err
@@ -42,10 +45,21 @@ func Open(root string, sources Sources) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
-	p = sources.scoped(p)
-	x, err := index.Build(p)
+	cachePath := local.Path(p.Root(), cacheName)
+	previous, err := store.read(cachePath)
 	if err != nil {
 		return nil, err
+	}
+	p = sources.scoped(p)
+	built, err := index.BuildCached(p, previous)
+	if err != nil {
+		return nil, err
+	}
+	x := built.Index
+	if built.Changed && sources.persisted() {
+		if err := write(cachePath, built.Cache); err != nil {
+			return nil, errors.Join(err, x.Close())
+		}
 	}
 	runtime, err := consumers.Runtime(x)
 	if err != nil {
