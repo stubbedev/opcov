@@ -36,22 +36,33 @@ func (s lineSet) sorted() []int {
 	return lines
 }
 
+type ignores struct {
+	structural lineSet
+	annotated  lineSet
+}
+
+func (i ignores) all() []int {
+	lines := maps.Clone(i.structural)
+	maps.Copy(lines, i.annotated)
+	return lines.sorted()
+}
+
 type ignorer struct {
 	src      source
 	resolved *names.Table
 	comments comments
 	options  Options
-	lines    lineSet
-	err      error
+	ignores
+	err error
 }
 
-func ignoredLines(tree *ast.File, src source, resolved *names.Table, attached comments, options Options) ([]int, error) {
-	v := &ignorer{src: src, resolved: resolved, comments: attached, options: options, lines: lineSet{}}
+func ignoredLines(tree *ast.File, src source, resolved *names.Table, attached comments, options Options) (ignores, error) {
+	v := &ignorer{src: src, resolved: resolved, comments: attached, options: options, structural: lineSet{}, annotated: lineSet{}}
 	if options.Annotations == HonourAnnotations {
 		v.lineAnnotations()
 	}
 	ast.Children(tree.Program().Node(), func(n ast.Node) { v.walk(n, tree.Program().Node()) })
-	return v.lines.sorted(), v.err
+	return v.ignores, v.err
 }
 
 func (v *ignorer) lineAnnotations() {
@@ -63,14 +74,14 @@ func (v *ignorer) lineAnnotations() {
 		line := v.src.tokenLine(t)
 		switch strings.Trim(v.src.tokenText(t), annotationTrimmed) {
 		case ignoreAnnotation:
-			v.lines.add(line)
+			v.annotated.add(line)
 		case ignoreStartAnnotation:
 			start, started = line, true
 		case ignoreEndAnnotation:
 			if !started {
 				start, started = line, true
 			}
-			v.lines.addRange(start, line)
+			v.annotated.addRange(start, line)
 		}
 	}
 }
@@ -90,7 +101,7 @@ func (v *ignorer) walk(n, parent ast.Node) {
 func (v *ignorer) declaration(n ast.Node) {
 	switch n.Kind() {
 	case ast.KindInterfaceDecl:
-		v.lines.addRange(v.src.startLine(n.Span()), v.src.endLine(n.Span()))
+		v.structural.addRange(v.src.startLine(n.Span()), v.src.endLine(n.Span()))
 	case ast.KindClassDecl:
 		name := ast.Narrow[ast.ClassDecl](n).Name()
 		if name.IsNil() {
@@ -107,8 +118,8 @@ func (v *ignorer) declaration(n ast.Node) {
 }
 
 func (v *ignorer) headLines(node, name ast.Span) {
-	v.lines.add(v.src.startLine(node))
-	v.lines.add(v.src.startLine(name))
+	v.structural.add(v.src.startLine(node))
+	v.structural.add(v.src.startLine(name))
 }
 
 func (v *ignorer) attribute(attribute ast.Attribute, attributed ast.Node) {
@@ -123,7 +134,7 @@ func (v *ignorer) attribute(attribute ast.Attribute, attributed ast.Node) {
 		return
 	}
 	if resolved.Name == ignoreAttribute {
-		v.lines.addRange(v.src.startLine(attributed.Span()), v.src.endLine(attributed.Span()))
+		v.annotated.addRange(v.src.startLine(attributed.Span()), v.src.endLine(attributed.Span()))
 		return
 	}
 	v.docComment(attribute.Node())
@@ -139,6 +150,6 @@ func (v *ignorer) docComment(n ast.Node) {
 	}
 	text := v.src.tokenText(doc)
 	if strings.Contains(text, ignoreAnnotation) || v.options.Deprecated == IgnoreDeprecated && strings.Contains(text, deprecatedAnnotation) {
-		v.lines.addRange(v.src.startLine(n.Span()), v.src.endLine(n.Span()))
+		v.annotated.addRange(v.src.startLine(n.Span()), v.src.endLine(n.Span()))
 	}
 }

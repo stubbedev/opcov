@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +29,7 @@ const (
 	errAnalyse           = "analyse: %v"
 	errResult            = "result differs from php-code-coverage:\n got %+v\nwant %+v"
 	errAccepted          = "accepted a source php-parser rejects: %+v"
+	errIgnoredLines      = "ignored lines %v, want %v"
 	honourMode           = "honour"
 	ignoreDeprecatedMode = "ignoreDeprecated"
 	disregardMode        = "disregard"
@@ -104,6 +106,45 @@ func TestAnalyseRejectsWhatPHPParserRejects(t *testing.T) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			if got, err := analysis.Analyse(string(read(t, path)), version, modes[honourMode]); err == nil {
 				t.Errorf(errAccepted, got)
+			}
+		})
+	}
+}
+
+func TestIgnoredByAnnotationsLeavesOutTheLinesIgnoredWithoutAnnotations(t *testing.T) {
+	for _, each := range []struct {
+		name   string
+		source string
+		want   []int
+	}{
+		{"declarations", "<?php\ninterface I\n{\n}\n#[Attribute]\nclass C\n{\n    public function f()\n    {\n        return 1;\n    }\n}\n", nil},
+		{"docblock", "<?php\nclass C\n{\n    /** @codeCoverageIgnore */\n    public function f()\n    {\n        return 1;\n    }\n}\n", []int{5, 6, 7, 8}},
+		{"markers", "<?php\n$a = 1; // @codeCoverageIgnore\n// @codeCoverageIgnoreStart\n$b = 2;\n// @codeCoverageIgnoreEnd\n$c = 3;\n", []int{2, 3, 4, 5}},
+		{"attribute", "<?php\nuse PHPUnit\\Framework\\Attributes\\CodeCoverageIgnore;\n#[CodeCoverageIgnore]\nfunction f()\n{\n    return 1;\n}\n", []int{3, 4, 5, 6, 7}},
+	} {
+		t.Run(each.name, func(t *testing.T) {
+			got, err := analysis.IgnoredByAnnotations(each.source, version)
+			if err != nil {
+				t.Fatalf(errAnalyse, err)
+			}
+			if !slices.Equal(got, each.want) {
+				t.Errorf(errIgnoredLines, got, each.want)
+			}
+		})
+	}
+}
+
+func TestIgnoredByAnnotationsAreWhatHonouringAnnotationsAddsToTheIgnoredLines(t *testing.T) {
+	for _, path := range sources(t, testdataDir) {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			want := expected(t, strings.TrimSuffix(path, filepath.Ext(path))+expectedSuffix)
+			got, err := analysis.IgnoredByAnnotations(string(read(t, path)), version)
+			if err != nil {
+				t.Fatalf(errAnalyse, err)
+			}
+			union := slices.Compact(slices.Sorted(slices.Values(slices.Concat(want[disregardMode].Ignored, got))))
+			if !slices.Equal(union, want[honourMode].Ignored) {
+				t.Errorf(errIgnoredLines, union, want[honourMode].Ignored)
 			}
 		})
 	}

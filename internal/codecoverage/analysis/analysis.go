@@ -101,21 +101,44 @@ type Result struct {
 	DeadLines           []int
 }
 
-func Analyse(source string, version token.Version, options Options) (Result, error) {
-	var result Result
+func inspect[T any](text string, version token.Version, analyse func(*ast.File, source) (T, error)) (T, error) {
+	var result T
 	var analyseErr error
-	if err := parser.Inspect(source, version, func(tree *ast.File) {
-		result, analyseErr = analyse(tree, newSource(source, version), options)
+	if err := parser.Inspect(text, version, func(file *ast.File) {
+		src := newSource(text, version)
+		if problems := slices.Concat(file.Errors, file.Warnings); len(problems) > 0 {
+			analyseErr = fmt.Errorf(errSyntax, file.Version, src.startLine(problems[0].Span), problems[0].Message)
+			return
+		}
+		result, analyseErr = analyse(file, src)
 	}); err != nil {
-		return Result{}, fmt.Errorf(errParse, version, err)
+		var zero T
+		return zero, fmt.Errorf(errParse, version, err)
 	}
 	return result, analyseErr
 }
 
+func Analyse(text string, version token.Version, options Options) (Result, error) {
+	return inspect(text, version, func(file *ast.File, src source) (Result, error) {
+		return analyse(file, src, options)
+	})
+}
+
+func IgnoredByAnnotations(text string, version token.Version) ([]int, error) {
+	return inspect(text, version, func(file *ast.File, src source) ([]int, error) {
+		built, err := buildTree(file, src)
+		if err != nil {
+			return nil, fmt.Errorf(errTree, err)
+		}
+		found, err := ignoredLines(file, src, names.Resolve(file, src.text), built.comments, Options{})
+		if err != nil {
+			return nil, fmt.Errorf(errIgnored, err)
+		}
+		return found.annotated.sorted(), nil
+	})
+}
+
 func analyse(file *ast.File, src source, options Options) (Result, error) {
-	if problems := slices.Concat(file.Errors, file.Warnings); len(problems) > 0 {
-		return Result{}, fmt.Errorf(errSyntax, file.Version, src.startLine(problems[0].Span), problems[0].Message)
-	}
 	resolved := names.Resolve(file, src.text)
 	built, err := buildTree(file, src)
 	if err != nil {
@@ -135,7 +158,7 @@ func analyse(file *ast.File, src source, options Options) (Result, error) {
 		Traits:              units.traits.list(),
 		Functions:           units.functions.list(),
 		Lines:               linesOfCode(src, built.comments),
-		Ignored:             ignored,
+		Ignored:             ignored.all(),
 		ExecutableLines:     executable.list(),
 		BranchOperatorLines: executable.branchOperatorLines(),
 		DeadLines:           executable.restrict(findDeadLines(built.nodes)),
