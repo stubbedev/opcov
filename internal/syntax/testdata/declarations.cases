@@ -1,0 +1,5 @@
+# The line a function's span starts on and the line its declaration starts
+# on, after any attributes: by key, or the only closure with `closure`.
+attributes.php helper         2  4
+attributes.php Handler::list  8  10
+attributes.php closure        14 15

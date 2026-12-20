@@ -1,0 +1,17 @@
+# The loop kinds the plan of a CFG golden finds, in plan order; goldens not
+# listed have no loops.
+do_while                  DoWhile
+for                       For
+for_try_catch             For
+nested_loops_break        Foreach While
+break_continue_n          Foreach While
+nested_loops_try_catch    Foreach For
+foreach                   Foreach
+foreach_by_ref            Foreach
+generator                 Foreach
+foreach_iterator          Foreach
+foreach_generator         Foreach
+foreach_try_catch_finally Foreach
+while                     While
+while_try_catch           While
+while_true_try_catch      While

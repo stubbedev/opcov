@@ -1,0 +1,932 @@
+package syntax
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/consteval"
+	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/cfg"
+	"github.com/stubbedev/opcov/internal/kind"
+)
+
+const (
+	namespaceSeparator = "\\"
+	variableSigil      = "$"
+)
+
+type rawClass interface {
+	classRef(b *builder) (cfg.ClassRef, error)
+}
+
+type namedRawClass struct {
+	name string
+}
+
+type anonymousRawClass struct {
+	span ast.Span
+}
+
+type rawKey interface {
+	finish(into *collected, function rawFunction)
+}
+
+type rawDeclaration interface {
+	rawKey
+	functionKey(b *builder) (cfg.FunctionKey, error)
+}
+
+type mainRawKey struct{}
+
+type functionRawKey struct {
+	name string
+}
+
+type methodRawKey struct {
+	class  rawClass
+	method string
+}
+
+type hookRawKey struct {
+	class    rawClass
+	property string
+	hook     string
+	at       uint32
+}
+
+type closureRawKey struct {
+	span     ast.Span
+	order    uint32
+	root     rawDeclaration
+	deferred bool
+}
+
+type rawFunction struct {
+	span        ast.Span
+	declaration uint32
+	constructs  []Construct
+	sites       []site
+}
+
+type declared struct {
+	key      rawDeclaration
+	function rawFunction
+}
+
+type enclosed struct {
+	key      closureRawKey
+	function rawFunction
+}
+
+func finishDeclaration(into *collected, key rawDeclaration, function rawFunction) {
+	into.declared = append(into.declared, declared{key: key, function: function})
+}
+
+func (k mainRawKey) finish(into *collected, function rawFunction) {
+	finishDeclaration(into, k, function)
+}
+
+func (k functionRawKey) finish(into *collected, function rawFunction) {
+	finishDeclaration(into, k, function)
+}
+
+func (k methodRawKey) finish(into *collected, function rawFunction) {
+	finishDeclaration(into, k, function)
+}
+
+func (k hookRawKey) finish(into *collected, function rawFunction) {
+	finishDeclaration(into, k, function)
+}
+
+func (k closureRawKey) finish(into *collected, function rawFunction) {
+	into.closures = append(into.closures, enclosed{key: k, function: function})
+}
+
+type unwindFrame struct {
+	finally bool
+	id      constructID
+}
+
+type scope struct {
+	key      rawKey
+	function rawFunction
+	root     rawDeclaration
+	deferred bool
+	unwind   []unwindFrame
+	constant bool
+}
+
+type nesting uint8
+
+const (
+	rootNesting nesting = iota
+	nestedNesting
+)
+
+type loopLevels struct {
+	count   uint64
+	limited bool
+}
+
+var (
+	oneLevel        = loopLevels{count: 1, limited: true}
+	unlimitedLevels = loopLevels{}
+)
+
+type collected struct {
+	declared  []declared
+	closures  []enclosed
+	anonymous []ast.Span
+}
+
+type collector struct {
+	src        string
+	index      lineIndex
+	namespace  string
+	classes    []rawClass
+	properties []string
+	current    *scope
+	parents    []*scope
+	found      collected
+	closures   uint32
+	enclosing  uint32
+	visit      func(ast.Node)
+}
+
+func collect(tree *ast.File, src string, index lineIndex) collected {
+	c := &collector{
+		src:   src,
+		index: index,
+		current: &scope{
+			key:      mainRawKey{},
+			function: rawFunction{span: ast.Span{End: uint32(len(src))}},
+			root:     mainRawKey{},
+		},
+	}
+	c.visit = c.node
+	c.children(tree.Program().Node())
+	c.current.key.finish(&c.found, c.current.function)
+	return c.found
+}
+
+func (c *collector) children(n ast.Node) {
+	ast.Children(n, c.visit)
+}
+
+func (c *collector) expression(e ast.Expr) {
+	if !e.IsNil() {
+		c.node(e.Node())
+	}
+}
+
+func encloses(k ast.Kind) bool {
+	return k != ast.KindNamespace && k != ast.KindBlock && k != ast.KindFunctionDecl
+}
+
+func (c *collector) node(n ast.Node) {
+	_, statement := ast.As[ast.Stmt](n)
+	if statement && encloses(n.Kind()) {
+		c.enclosing++
+		c.dispatch(n)
+		c.enclosing--
+		return
+	}
+	c.dispatch(n)
+}
+
+//nolint:gocyclo
+func (c *collector) dispatch(n ast.Node) {
+	switch n.Kind() {
+	case ast.KindNamespace:
+		c.namespaceNode(ast.Narrow[ast.Namespace](n))
+	case ast.KindClassDecl:
+		c.classLike(n, ast.Narrow[ast.ClassDecl](n).Name())
+	case ast.KindInterfaceDecl:
+		c.classLike(n, ast.Narrow[ast.InterfaceDecl](n).Name())
+	case ast.KindTraitDecl:
+		c.classLike(n, ast.Narrow[ast.TraitDecl](n).Name())
+	case ast.KindEnumDecl:
+		c.classLike(n, ast.Narrow[ast.EnumDecl](n).Name())
+	case ast.KindNew:
+		c.instantiation(ast.Narrow[ast.New](n))
+	case ast.KindFunctionDecl:
+		c.function(ast.Narrow[ast.FunctionDecl](n))
+	case ast.KindMethod:
+		c.method(ast.Narrow[ast.Method](n))
+	case ast.KindClosure:
+		c.closure(ast.Narrow[ast.Closure](n))
+	case ast.KindArrowFunction:
+		c.arrowFunction(ast.Narrow[ast.ArrowFunction](n))
+	case ast.KindProperty:
+		c.property(ast.Narrow[ast.Property](n))
+	case ast.KindParam:
+		c.param(ast.Narrow[ast.Param](n))
+	case ast.KindPropertyHook:
+		c.propertyHook(ast.Narrow[ast.PropertyHook](n))
+	case ast.KindAttributeGroup, ast.KindClassConst, ast.KindEnumCase, ast.KindConst, ast.KindPropertyItem:
+		c.constant(func() { c.children(n) })
+	case ast.KindIf:
+		c.ifStatement(ast.Narrow[ast.If](n))
+	case ast.KindTernary:
+		c.ternary(ast.Narrow[ast.Ternary](n))
+	case ast.KindBinary:
+		c.binary(ast.Narrow[ast.Binary](n))
+	case ast.KindAssign:
+		c.assignment(ast.Narrow[ast.Assign](n))
+	case ast.KindIsset:
+		c.isset(ast.Narrow[ast.Isset](n))
+	case ast.KindPropertyFetch:
+		c.propertyFetch(ast.Narrow[ast.PropertyFetch](n))
+	case ast.KindMethodCall:
+		c.methodCall(ast.Narrow[ast.MethodCall](n))
+	case ast.KindMatch:
+		c.match(ast.Narrow[ast.Match](n))
+	case ast.KindSwitch:
+		c.switchStatement(ast.Narrow[ast.Switch](n))
+	case ast.KindForeach:
+		c.foreach(ast.Narrow[ast.Foreach](n))
+	case ast.KindFor:
+		c.forStatement(ast.Narrow[ast.For](n))
+	case ast.KindWhile:
+		c.while(ast.Narrow[ast.While](n))
+	case ast.KindDoWhile:
+		c.doWhile(ast.Narrow[ast.DoWhile](n))
+	case ast.KindTry:
+		c.try(ast.Narrow[ast.Try](n))
+	case ast.KindReturn:
+		ret := ast.Narrow[ast.Return](n)
+		c.expression(ret.Value())
+		c.unwindFinally(ret.Span(), unlimitedLevels)
+	case ast.KindBreak:
+		jump := ast.Narrow[ast.Break](n)
+		c.unwindFinally(jump.Span(), c.loopLevels(jump.Levels()))
+	case ast.KindContinue:
+		jump := ast.Narrow[ast.Continue](n)
+		c.unwindFinally(jump.Span(), c.loopLevels(jump.Levels()))
+	case ast.KindGoto:
+		c.unwindFinally(n.Span(), unlimitedLevels)
+	default:
+		c.children(n)
+	}
+}
+
+func (c *collector) qualify(name string) string {
+	if c.namespace == "" {
+		return name
+	}
+	return c.namespace + namespaceSeparator + name
+}
+
+func (c *collector) namespaceNode(namespace ast.Namespace) {
+	name := ""
+	if named := namespace.Name(); !named.IsNil() {
+		name = strings.TrimPrefix(named.Span().Text(c.src), namespaceSeparator)
+	}
+	c.namespace = name
+	if !namespace.Braced() {
+		return
+	}
+	c.children(namespace.Node())
+	c.namespace = ""
+}
+
+func (c *collector) classLike(n ast.Node, name ast.Identifier) {
+	c.classes = append(c.classes, namedRawClass{name: c.qualify(name.Span().Text(c.src))})
+	c.children(n)
+	c.classes = c.classes[:len(c.classes)-1]
+}
+
+func (c *collector) instantiation(instantiation ast.New) {
+	class := instantiation.Anonymous()
+	if class.IsNil() {
+		c.children(instantiation.Node())
+		return
+	}
+	if args := class.Args(); !args.IsNil() {
+		c.node(args.Node())
+	}
+	span := ast.Span{Start: nextToken(c.src, c.classKeywordSearch(class)), End: class.Span().End - 1}
+	c.found.anonymous = append(c.found.anonymous, span)
+	c.classes = append(c.classes, anonymousRawClass{span: span})
+	for _, member := range class.Members().All() {
+		c.node(member.Node())
+	}
+	c.classes = c.classes[:len(c.classes)-1]
+}
+
+func (c *collector) classKeywordSearch(class ast.ClassDecl) uint32 {
+	if modifiers := class.Modifiers(); modifiers.Len() > 0 {
+		return modifiers.At(modifiers.Len() - 1).Span().End
+	}
+	return afterAttributes(class.Span(), class.Attrs())
+}
+
+func afterAttributes(span ast.Span, attributes ast.Nodes[ast.AttributeGroup]) uint32 {
+	if attributes.Len() == 0 {
+		return span.Start
+	}
+	return attributes.At(attributes.Len() - 1).Span().End
+}
+
+func (c *collector) push(next *scope) {
+	c.parents = append(c.parents, c.current)
+	c.current = next
+}
+
+func (c *collector) leave() {
+	done := c.current
+	c.current = c.parents[len(c.parents)-1]
+	c.parents = c.parents[:len(c.parents)-1]
+	done.key.finish(&c.found, done.function)
+}
+
+func (c *collector) deferred() bool {
+	return c.current.deferred || c.current.constant
+}
+
+func (c *collector) enterDeclaration(key rawDeclaration, span ast.Span, declaredAt uint32, place nesting) {
+	root := key
+	if place == nestedNesting {
+		root = c.current.root
+	}
+	c.push(&scope{
+		key:      key,
+		function: rawFunction{span: span, declaration: declaredAt},
+		root:     root,
+		deferred: c.deferred(),
+	})
+}
+
+func (c *collector) declaration(n ast.Node, key rawDeclaration, declaredAt uint32, place nesting) {
+	c.enterDeclaration(key, n.Span(), declaredAt, place)
+	c.children(n)
+	c.leave()
+}
+
+func (c *collector) enterClosure(span, keySpan ast.Span, declaredAt uint32) {
+	c.closures++
+	key := closureRawKey{span: keySpan, order: c.closures, root: c.current.root, deferred: c.deferred()}
+	c.push(&scope{
+		key:      key,
+		function: rawFunction{span: span, declaration: declaredAt},
+		root:     key.root,
+		deferred: key.deferred,
+	})
+}
+
+func (c *collector) constant(walk func()) {
+	saved := c.current.constant
+	c.current.constant = true
+	walk()
+	c.current.constant = saved
+}
+
+func (c *collector) function(function ast.FunctionDecl) {
+	place := nestedNesting
+	if len(c.parents) == 0 && c.enclosing == 0 {
+		place = rootNesting
+	}
+	key := functionRawKey{name: c.qualify(function.Name().Span().Text(c.src))}
+	declaredAt := nextToken(c.src, afterAttributes(function.Span(), function.Attrs()))
+	c.declaration(function.Node(), key, declaredAt, place)
+}
+
+func (c *collector) method(method ast.Method) {
+	name := method.Name()
+	key := methodRawKey{class: c.classes[len(c.classes)-1], method: name.Span().Text(c.src)}
+	declaredAt := nextToken(c.src, afterAttributes(method.Span(), method.Attrs()))
+	if modifiers := method.Modifiers(); modifiers.Len() > 0 {
+		declaredAt = modifiers.At(0).Span().Start
+	}
+	c.declaration(method.Node(), key, declaredAt, rootNesting)
+}
+
+func (c *collector) introducer(span ast.Span, attributes ast.Nodes[ast.AttributeGroup], static bool) (declaredAt, keyword uint32) {
+	declaredAt = nextToken(c.src, afterAttributes(span, attributes))
+	if !static {
+		return declaredAt, declaredAt
+	}
+	return declaredAt, nextToken(c.src, declaredAt+uint32(len(token.TextStatic)))
+}
+
+func (c *collector) closure(closure ast.Closure) {
+	declaredAt, keyword := c.introducer(closure.Span(), closure.Attrs(), closure.Static())
+	keySpan := ast.Span{Start: keyword, End: closure.Body().Span().End - 1}
+	c.enterClosure(closure.Span(), keySpan, declaredAt)
+	c.children(closure.Node())
+	c.leave()
+}
+
+func (c *collector) arrowFunction(arrow ast.ArrowFunction) {
+	declaredAt, keyword := c.introducer(arrow.Span(), arrow.Attrs(), arrow.Static())
+	keySpan := ast.Span{Start: keyword, End: nextToken(c.src, arrow.Span().End)}
+	c.enterClosure(arrow.Span(), keySpan, declaredAt)
+	c.children(arrow.Node())
+	c.leave()
+}
+
+func (c *collector) variableName(variable ast.Variable) string {
+	return strings.TrimPrefix(variable.Span().Text(c.src), variableSigil)
+}
+
+func (c *collector) withProperty(name string, walk func()) {
+	c.properties = append(c.properties, name)
+	walk()
+	c.properties = c.properties[:len(c.properties)-1]
+}
+
+func (c *collector) property(property ast.Property) {
+	if property.Hooks().Len() == 0 {
+		c.children(property.Node())
+		return
+	}
+	name := c.variableName(property.Items().At(0).Var())
+	c.withProperty(name, func() { c.children(property.Node()) })
+}
+
+func (c *collector) param(param ast.Param) {
+	walk := func() {
+		value := param.Default()
+		ast.Children(param.Node(), func(child ast.Node) {
+			if child.ID() == value.ID() {
+				c.constant(func() { c.node(child) })
+				return
+			}
+			c.node(child)
+		})
+	}
+	if param.Hooks().Len() == 0 {
+		walk()
+		return
+	}
+	c.withProperty(c.variableName(param.Var()), walk)
+}
+
+func (c *collector) propertyHook(hook ast.PropertyHook) {
+	var class rawClass
+	if len(c.classes) > 0 {
+		class = c.classes[len(c.classes)-1]
+	}
+	name := hook.Name()
+	key := hookRawKey{
+		class:    class,
+		property: c.properties[len(c.properties)-1],
+		hook:     name.Span().Text(c.src),
+		at:       name.Span().Start,
+	}
+	c.declaration(hook.Node(), key, hook.Span().Start, rootNesting)
+}
+
+func (c *collector) record(span ast.Span, form shape) (constructID, bool) {
+	if c.current.constant {
+		return constructID{}, false
+	}
+	span = withoutCloseTagNewline(c.src, span)
+	construct := Construct{span: c.index.span(span), offset: span.Start, endOffset: span.End, shape: form}
+	c.current.function.constructs = append(c.current.function.constructs, construct)
+	return construct.id(), true
+}
+
+func (c *collector) site(id constructID, class siteClass, at detail, claims ...ast.Span) {
+	ranges := make([]lineRange, len(claims))
+	for index, claim := range claims {
+		ranges[index] = c.index.lineRange(claim)
+	}
+	c.current.function.sites = append(c.current.function.sites, site{class: class, claim: ranges, construct: id, detail: at})
+}
+
+func (c *collector) branch(span ast.Span, branch ConstructKind, class siteClass, claim ast.Span) {
+	if id, recorded := c.record(span, branchShape{branch: branch}); recorded {
+		c.site(id, class, wholeConstruct, claim)
+	}
+}
+
+func (c *collector) condition(introducer string, statement ast.Span, condition ast.Expr, branch ConstructKind) {
+	c.expression(condition)
+	c.branch(c.parenthesized(introducer, statement, condition), branch, conditionSite, compiledLast(condition).Span())
+}
+
+func (c *collector) parenthesized(introducer string, statement ast.Span, condition ast.Expr) ast.Span {
+	span := condition.Span()
+	if !condition.Parenthesized() {
+		return span
+	}
+	opening := nextToken(c.src, nextToken(c.src, statement.Start+uint32(len(introducer)))+1)
+	levels := 0
+	for at := opening; at < span.Start && c.src[at] == token.CharLeftParen; at = nextToken(c.src, at+1) {
+		levels++
+	}
+	end := span.End
+	for range levels {
+		end = nextToken(c.src, end) + 1
+	}
+	return ast.Span{Start: opening, End: end}
+}
+
+func (c *collector) looped(walk func()) {
+	c.current.unwind = append(c.current.unwind, unwindFrame{})
+	walk()
+	c.current.unwind = c.current.unwind[:len(c.current.unwind)-1]
+}
+
+func (c *collector) unwindFinally(claim ast.Span, levels loopLevels) {
+	var finals []constructID
+	for _, frame := range slices.Backward(c.current.unwind) {
+		if frame.finally {
+			finals = append(finals, frame.id)
+			continue
+		}
+		if !levels.limited {
+			continue
+		}
+		if levels.count == 1 {
+			break
+		}
+		levels.count--
+	}
+	for _, id := range finals {
+		c.site(id, finallySite, wholeConstruct, claim)
+	}
+}
+
+func (c *collector) loopLevels(level ast.Expr) loopLevels {
+	if level.IsNil() {
+		return oneLevel
+	}
+	literal, isLiteral := ast.As[ast.Literal](level)
+	if !isLiteral || literal.Token() != token.IntegerLiteral || literal.Parenthesized() {
+		return unlimitedLevels
+	}
+	evaluator := consteval.New(c.src, nil)
+	value, evaluated := evaluator.Eval(level)
+	count, isInt := value.Int()
+	if !evaluated || !isInt || count < 0 {
+		return unlimitedLevels
+	}
+	return loopLevels{count: uint64(count), limited: true}
+}
+
+func (c *collector) loop(span ast.Span, loop kind.LoopKind, claim ast.Span) {
+	if id, recorded := c.record(span, loopShape{loop: loop}); recorded {
+		c.site(id, loopTestSite, wholeConstruct, claim)
+	}
+}
+
+func (c *collector) ifStatement(statement ast.If) {
+	c.condition(token.TextIf, statement.Span(), statement.Cond(), If)
+	c.node(statement.Then().Node())
+	for _, clause := range statement.ElseIfs().All() {
+		c.condition(token.TextElseIf, clause.Span(), clause.Cond(), ElseIf)
+		c.node(clause.Body().Node())
+	}
+	if otherwise := statement.Else(); !otherwise.IsNil() {
+		c.node(otherwise.Node())
+	}
+}
+
+func (c *collector) ternary(ternary ast.Ternary) {
+	c.expression(ternary.Cond())
+	claim := compiledLast(ternary.Cond()).Span()
+	if then := ternary.Then(); !then.IsNil() {
+		c.branch(ternary.Span(), Ternary, conditionSite, claim)
+		c.expression(then)
+	} else {
+		c.branch(ternary.Span(), ShortTernary, shortTernarySite, claim)
+	}
+	c.expression(ternary.Else())
+}
+
+func shortCircuit(op token.Kind) (ConstructKind, siteClass, bool) {
+	switch op {
+	case token.Coalesce:
+		return Coalesce, coalesceSite, true
+	case token.BooleanAnd:
+		return And, shortCircuitSite, true
+	case token.BooleanOr:
+		return Or, shortCircuitSite, true
+	case token.And:
+		return LogicalAnd, shortCircuitSite, true
+	case token.Or:
+		return LogicalOr, shortCircuitSite, true
+	}
+	return 0, 0, false
+}
+
+func (c *collector) binary(binary ast.Binary) {
+	c.expression(binary.Left())
+	if branch, class, short := shortCircuit(binary.Op()); short {
+		c.branch(binary.Span(), branch, class, compiledLast(binary.Left()).Span())
+	}
+	c.expression(binary.Right())
+}
+
+func isDestructuring(e ast.Expr) bool {
+	return e.Kind() == ast.KindList || e.Kind() == ast.KindArray
+}
+
+func (c *collector) assignment(assignment ast.Assign) {
+	target, value := assignment.Target(), assignment.Value()
+	switch {
+	case assignment.Op() == token.CoalesceEqual:
+		c.expression(target)
+		c.branch(assignment.Span(), CoalesceAssign, coalesceSite, compiledLast(target).Span())
+		c.expression(value)
+	case isDestructuring(target):
+		c.expression(value)
+		c.expression(target)
+	default:
+		c.expression(target)
+		c.expression(value)
+	}
+}
+
+func (c *collector) isset(isset ast.Isset) {
+	values := isset.Vars()
+	for index, value := range values.All() {
+		c.expression(value)
+		if index+1 == values.Len() {
+			continue
+		}
+		span := between(values.At(0).Span(), values.At(index+1).Span())
+		if id, recorded := c.record(span, branchShape{branch: Isset}); recorded {
+			c.site(id, shortCircuitSite, wholeConstruct, compiledLast(value).Span())
+		}
+	}
+}
+
+func (c *collector) propertyFetch(fetch ast.PropertyFetch) {
+	if !fetch.Nullsafe() {
+		c.children(fetch.Node())
+		return
+	}
+	c.expression(fetch.Object())
+	c.branch(fetch.Span(), NullsafeProperty, nullsafeSite, compiledLast(fetch.Object()).Span())
+	c.expression(fetch.Name())
+}
+
+func (c *collector) methodCall(call ast.MethodCall) {
+	if !call.Nullsafe() {
+		c.children(call.Node())
+		return
+	}
+	c.expression(call.Object())
+	c.branch(call.Span(), NullsafeMethodCall, nullsafeSite, compiledLast(call.Object()).Span())
+	c.expression(call.Name())
+	c.node(call.Args().Node())
+}
+
+func (c *collector) match(match ast.Match) {
+	subject := match.Subject()
+	c.expression(subject)
+	claims := []ast.Span{subject.Span()}
+	arms := match.Arms()
+	form := matchShape{arms: make([]Span, arms.Len())}
+	for index, arm := range arms.All() {
+		form.arms[index] = c.index.span(arm.Span())
+		if arm.Conds().Len() == 0 {
+			form.hasDefault = true
+		}
+		for _, condition := range arm.Conds().All() {
+			c.expression(condition)
+			claims = append(claims, condition.Span())
+		}
+	}
+	for _, arm := range arms.All() {
+		c.expression(arm.Body())
+	}
+	if id, recorded := c.record(match.Span(), form); recorded {
+		c.site(id, armsSite, wholeConstruct, claims...)
+	}
+}
+
+func isExecutable(statement ast.Stmt) bool {
+	switch statement.Kind() {
+	case ast.KindNop, ast.KindLabel:
+		return false
+	case ast.KindBlock:
+		for _, inner := range ast.Narrow[ast.Block](statement).Stmts().All() {
+			if isExecutable(inner) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func (c *collector) clauses(cases ast.Nodes[ast.Case]) []clause {
+	shaped := make([]clause, cases.Len())
+	next := bodyAtEnd
+	for index := cases.Len() - 1; index >= 0; index-- {
+		current := cases.At(index)
+		for _, statement := range current.Stmts().All() {
+			if isExecutable(statement) {
+				next = bodyPos(index)
+				break
+			}
+		}
+		shaped[index] = clause{span: c.index.span(current.Span()), isDefault: current.Cond().IsNil(), body: next}
+	}
+	return shaped
+}
+
+func (c *collector) switchStatement(statement ast.Switch) {
+	subject := statement.Subject()
+	c.expression(subject)
+	cases := statement.Cases()
+	form := switchShape{subject: c.switchSubject(subject), clauses: c.clauses(cases)}
+	id, recorded := c.record(statement.Span(), form)
+	claims := []ast.Span{subject.Span()}
+	for index, current := range cases.All() {
+		condition := current.Cond()
+		if condition.IsNil() {
+			continue
+		}
+		c.expression(condition)
+		claims = append(claims, condition.Span())
+		if recorded && form.subject == subjectFalse {
+			c.site(id, conditionSite, detail{part: casePart, index: index}, condition.Span())
+		}
+	}
+	c.looped(func() {
+		for _, current := range cases.All() {
+			for _, inner := range current.Stmts().All() {
+				c.node(inner.Node())
+			}
+		}
+	})
+	if recorded {
+		c.site(id, armsSite, wholeConstruct, claims...)
+	}
+}
+
+func (c *collector) switchSubject(subject ast.Expr) switchSubject {
+	fetch, isFetch := ast.As[ast.ConstFetch](subject)
+	if !isFetch {
+		return subjectOther
+	}
+	name := fetch.Name()
+	if name.Token() != token.Identifier {
+		return subjectOther
+	}
+	text := name.Span().Text(c.src)
+	switch {
+	case strings.EqualFold(text, token.TextTrue):
+		return subjectTrue
+	case strings.EqualFold(text, token.TextFalse):
+		return subjectFalse
+	}
+	return subjectOther
+}
+
+func (c *collector) foreach(loop ast.Foreach) {
+	subject := loop.Subject()
+	c.expression(subject)
+	if id, recorded := c.record(loop.Span(), loopShape{loop: kind.Foreach}); recorded {
+		c.site(id, loopEntrySite, wholeConstruct, subject.Span())
+		c.site(id, loopTestSite, wholeConstruct, subject.Span())
+	}
+	c.looped(func() {
+		c.expression(loop.Value())
+		c.expression(loop.Key())
+		c.node(loop.Body().Node())
+	})
+}
+
+func (c *collector) forStatement(loop ast.For) {
+	for _, initialization := range loop.Init().All() {
+		c.expression(initialization)
+	}
+	c.looped(func() { c.node(loop.Body().Node()) })
+	for _, increment := range loop.Loop().All() {
+		c.expression(increment)
+	}
+	conditions := loop.Cond()
+	for _, condition := range conditions.All() {
+		c.expression(condition)
+	}
+	claim := loop.Span()
+	if conditions.Len() > 0 {
+		claim = between(conditions.At(0).Span(), conditions.At(conditions.Len()-1).Span())
+	}
+	c.loop(loop.Span(), kind.For, claim)
+}
+
+func (c *collector) while(loop ast.While) {
+	c.looped(func() { c.node(loop.Body().Node()) })
+	c.expression(loop.Cond())
+	c.loop(loop.Span(), kind.While, loop.Cond().Span())
+}
+
+func (c *collector) doWhile(loop ast.DoWhile) {
+	c.looped(func() { c.node(loop.Body().Node()) })
+	c.expression(loop.Cond())
+	c.loop(loop.Span(), kind.DoWhile, loop.Cond().Span())
+}
+
+func (c *collector) try(statement ast.Try) {
+	body, catches, finally := statement.Body(), statement.Catches(), statement.Finally()
+	var finallyID constructID
+	var keyword uint32
+	finallyRecorded := false
+	if !finally.IsNil() {
+		search := body.Span().End
+		if catches.Len() > 0 {
+			search = catches.At(catches.Len() - 1).Span().End
+		}
+		keyword = nextToken(c.src, search)
+		clauseSpan := c.index.span(ast.Span{Start: keyword, End: finally.Span().End})
+		finallyID, finallyRecorded = c.record(statement.Span(), finallyShape{clause: clauseSpan})
+		if finallyRecorded {
+			c.current.unwind = append(c.current.unwind, unwindFrame{finally: true, id: finallyID})
+		}
+	}
+	c.node(body.Node())
+	for _, caught := range catches.All() {
+		types := caught.Types()
+		spans := make([]Span, types.Len())
+		for index, name := range types.All() {
+			spans[index] = c.index.span(name.Span())
+		}
+		id, recorded := c.record(caught.Span(), catchShape{types: spans})
+		if recorded {
+			for index := range types.Len() {
+				c.site(id, catchSite, detail{part: catchType, index: index}, types.At(0).Span())
+			}
+		}
+		c.node(caught.Body().Node())
+	}
+	if finally.IsNil() {
+		return
+	}
+	if finallyRecorded {
+		c.current.unwind = c.current.unwind[:len(c.current.unwind)-1]
+		c.site(finallyID, finallySite, wholeConstruct, ast.Span{Start: keyword, End: finally.Span().Start + 1})
+		c.site(finallyID, finallyEntrySite, wholeConstruct, finally.Span())
+	}
+	c.node(finally.Node())
+}
+
+func compiledLast(e ast.Expr) ast.Expr {
+	for {
+		next := compiledNext(e)
+		if next.IsNil() {
+			return e
+		}
+		e = next
+	}
+}
+
+func compiledNext(e ast.Expr) ast.Expr {
+	switch e.Kind() {
+	case ast.KindBinary:
+		binary := ast.Narrow[ast.Binary](e)
+		if binary.Op() == token.Pipe {
+			return ast.Expr{}
+		}
+		return binary.Right()
+	case ast.KindUnary:
+		return ast.Narrow[ast.Unary](e).Operand()
+	case ast.KindCast:
+		return ast.Narrow[ast.Cast](e).Operand()
+	case ast.KindAssign:
+		assignment := ast.Narrow[ast.Assign](e)
+		if isDestructuring(assignment.Target()) {
+			return ast.Expr{}
+		}
+		return assignment.Value()
+	case ast.KindTernary:
+		return ast.Narrow[ast.Ternary](e).Else()
+	case ast.KindCall:
+		return lastArgument(ast.Narrow[ast.Call](e).Args())
+	case ast.KindMethodCall:
+		return lastArgument(ast.Narrow[ast.MethodCall](e).Args())
+	case ast.KindStaticCall:
+		return lastArgument(ast.Narrow[ast.StaticCall](e).Args())
+	case ast.KindNew:
+		instantiation := ast.Narrow[ast.New](e)
+		if !instantiation.Anonymous().IsNil() {
+			return ast.Expr{}
+		}
+		return lastArgument(instantiation.Args())
+	}
+	return ast.Expr{}
+}
+
+func lastArgument(args ast.ArgList) ast.Expr {
+	if args.IsNil() || args.RestPlaceholder() {
+		return ast.Expr{}
+	}
+	list := args.Args()
+	for _, arg := range list.All() {
+		if arg.Placeholder() {
+			return ast.Expr{}
+		}
+	}
+	if list.Len() == 0 {
+		return ast.Expr{}
+	}
+	return list.At(list.Len() - 1).Value()
+}

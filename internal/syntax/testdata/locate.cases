@@ -1,0 +1,65 @@
+# Outcomes of one group are matched together; each is expected at a construct
+# (kind, construct span, outcome span) or unmatched with the reason.
+# group        file           function                          site kind              line expected
+coalesce       branches.php   branches                          1    CoalesceFallback  16   Coalesce 16:10-16:24 16:10-16:24
+coalesce       branches.php   branches                          2    CoalesceValue     16   Coalesce 16:16-16:24 16:16-16:24
+nullsafe       branches.php   branches                          5    NullsafeNull      18   NullsafeProperty 18:10-18:16 18:10-18:16
+nullsafe       branches.php   branches                          6    NullsafeNull      18   NullsafeMethodCall 18:10-18:22 18:10-18:22
+conditions     branches.php   branches                          3    ShortCircuit      6    And 6:15-6:23 6:15-6:23
+conditions     branches.php   branches                          4    IfTrue            6    ElseIf 6:15-6:23 6:15-6:23
+conditions     branches.php   branches                          7    Evaluate          19   LogicalAnd 19:12-19:21 19:12-19:21
+conditions     branches.php   branches                          8    Evaluate          19   LogicalOr 19:11-19:28 19:11-19:28
+chains         chains.php     f                                 4    ShortCircuit      3    And 3:9-4:14 3:9-4:14
+chains         chains.php     f                                 6    ShortCircuit      4    And 3:9-5:14 3:9-5:14
+chains         chains.php     f                                 10   ShortCircuit      6    Isset 6:22-6:38 6:22-6:38
+chains         chains.php     f                                 12   Evaluate          6    Isset 6:22-6:47 6:22-6:47
+ternary-outer  branches.php   branches                          9    IfTrue            20   Ternary 20:10-22:12 20:10-22:12
+ternary-inner  branches.php   branches                          10   IfFalse           21   Ternary 21:12-21:22 21:12-21:22
+unmatched      branches.php   branches                          1    CoalesceValue     16   unmatched "3 opcode(s) of this kind on the line but 2 candidate construct(s)"
+unmatched      branches.php   branches                          2    CoalesceValue     16   unmatched "3 opcode(s) of this kind on the line but 2 candidate construct(s)"
+unmatched      branches.php   branches                          3    CoalesceValue     16   unmatched "3 opcode(s) of this kind on the line but 2 candidate construct(s)"
+unmatched      branches.php   branches                          4    Engine            16   unmatched "the outcome is engine-internal and has no source construct"
+unmatched      branches.php   branches                          5    CoalesceValue     4    unmatched "no source construct of this kind can produce an opcode on this line"
+match-default  arms.php       arms                              0    MatchArm(1)       4    Match 4:10-8:6 6:9-6:27
+match-misses   arms.php       arms                              0    MatchArm(5)       4    unmatched "arm 5 does not exist: the construct has 3 arm(s)"
+match-misses   arms.php       arms                              0    MatchNoArm        4    unmatched "a Match construct cannot produce this outcome"
+match-misses   arms.php       arms                              1    MatchNoArm        10   Match 9:10-12:6 9:10-12:6
+switch-shared  arms.php       arms                              2    SwitchCase(0)     15   Switch 13:5-22:6 14:9-17:19
+switch-through arms.php       arms                              3    SwitchCase(1)     19   Switch 13:5-22:6 18:9-20:22
+switch-end     arms.php       arms                              4    SwitchCase(2)     21   Switch 13:5-22:6 21:9-21:16
+switch-default arms.php       arms                              5    SwitchDefault     21   Switch 13:5-22:6 18:9-18:17
+switch-true    arms.php       arms                              6    MatchArm(0)       24   Switch 23:5-27:6 24:9-26:19
+switch-no-case arms.php       arms                              7    MatchArm(1)       24   Switch 23:5-27:6 23:5-27:6
+switch-false   arms.php       arms                              8    IfFalse           29   Switch 28:5-34:6 29:9-31:19
+switch-false   arms.php       arms                              9    IfFalse           32   Switch 28:5-34:6 32:9-33:22
+switch-wrong   arms.php       arms                              10   MatchArm(0)       14   unmatched "a Switch construct cannot produce this outcome"
+loops          loops.php      loops                             1    LoopBack          4    For 4:5-6:6 4:5-6:6
+loops          loops.php      loops                             2    LoopExit          8    For 7:5-9:6 7:5-9:6
+loops          loops.php      loops                             3    LoopBack          10   While 10:5-12:6 10:5-12:6
+loops          loops.php      loops                             4    LoopBack          15   DoWhile 13:5-15:22 13:5-15:22
+loops          loops.php      loops                             5    LoopEnter         16   Foreach 16:5-18:6 16:5-18:6
+loops          loops.php      loops                             6    LoopBack          16   Foreach 16:5-18:6 16:5-18:6
+loops          loops.php      loops                             7    Finally           20   Finally 19:5-27:6 25:7-27:6
+loops          loops.php      loops                             8    Catch             21   Catch 21:7-23:6 21:14-21:29
+loops          loops.php      loops                             9    Catch             21   Catch 21:7-23:6 21:32-21:49
+loops          loops.php      loops                             10   Catch             23   Catch 23:7-25:6 23:14-23:24
+loops          loops.php      loops                             11   Finally           25   Finally 19:5-27:6 25:7-27:6
+finally-thrown loops.php      loops                             40   FinallyException  26   Finally 19:5-27:6 25:7-27:6
+sites          branches.php   branches                          40   CoalesceValue     16   Coalesce 16:10-16:24 16:10-16:24
+sites          branches.php   branches                          40   CoalesceFallback  16   Coalesce 16:10-16:24 16:10-16:24
+sites          branches.php   branches                          43   CoalesceValue     16   Coalesce 16:16-16:24 16:16-16:24
+sites          branches.php   branches                          43   CoalesceFallback  16   Coalesce 16:16-16:24 16:16-16:24
+nested-arrow   functions.php  {closure}@functions.php:25-25#1   0    CoalesceFallback  25   Coalesce 25:41-25:49 25:41-25:49
+columns        columns.php    columns                           0    CoalesceValue     6    Coalesce 6:15-6:26 6:15-6:26
+columns        columns.php    columns                           1    CoalesceValue     10   Coalesce 10:21-10:31 10:21-10:31
+columns        columns.php    columns                           2    CoalesceValue     10   Coalesce 10:36-10:45 10:36-10:45
+columns        columns.php    columns                           3    CoalesceValue     11   Coalesce 11:12-11:37 11:12-11:37
+parens-3       parentheses.php f                                0    IfTrue            3    If 3:9-3:13 3:9-3:13
+parens-4       parentheses.php f                                0    IfTrue            4    If 4:10-4:18 4:10-4:18
+parens-5       parentheses.php f                                0    IfTrue            5    If 5:9-5:23 5:9-5:23
+parens-6       parentheses.php f                                0    IfTrue            6    ElseIf 6:24-6:30 6:24-6:30
+parens-7       parentheses.php f                                0    IfTrue            7    If 7:9-7:21 7:9-7:21
+parens-8       parentheses.php f                                0    IfTrue            8    If 8:9-8:11 8:9-8:11
+parens-8       parentheses.php f                                1    IfTrue            8    ElseIf 8:22-8:26 8:22-8:26
+template       template.php   {main}@template.php               0    LoopEnter         2    Foreach 2:7-4:20 2:7-4:20
+template       template.php   {main}@template.php               1    LoopBack          6    While 6:7-8:18 6:7-8:18

@@ -1,0 +1,40 @@
+# Function keys as the engine forms them: the span of the function keyed so
+# (span <file> <key> <span>), the source text its span starts with
+# (text <file> <key> <text>), or no such function (missing <file> <key>).
+span    functions.php {closure}@functions.php:24-24                  24:29-24:46
+span    functions.php {closure}@functions.php:24-24#1                24:69-24:86
+span    functions.php {closure}@functions.php:25-25                  25:19-25:49
+span    functions.php {closure}@functions.php:25-25#1                25:30-25:49
+span    functions.php {closure}@functions.php:26-28                  26:20-28:10
+span    functions.php class@anonymous@functions.php:63-63::run       63:22-63:62
+span    functions.php class@anonymous@functions.php:63-63#1::run     63:88-63:123
+span    functions.php App\Models\Suit::color                         52:5-55:6
+missing functions.php {closure}@functions.php:24-24#2
+missing functions.php App\Models\User::missing
+span    ordinals.php  {closure}@ordinals.php:4-4                     4:11-4:30
+text    roots.php     {closure}@roots.php:2-2       "fn () => 2;"
+text    roots.php     {closure}@roots.php:2-2#1     "fn () => 1;"
+text    roots.php     {closure}@roots.php:3-3       "fn () => 4;"
+text    roots.php     {closure}@roots.php:3-3#1     "fn () => 3;"
+text    roots.php     {closure}@roots.php:4-4       "fn () => 6;"
+text    roots.php     {closure}@roots.php:4-4#1     "fn () => 5;"
+text    roots.php     {closure}@roots.php:5-5       "fn () => 9;"
+text    roots.php     {closure}@roots.php:5-5#1     "fn () => 7;"
+text    roots.php     {closure}@roots.php:5-5#2     "fn () => 8;"
+text    roots.php     {closure}@roots.php:6-6       "fn () => 10;"
+text    roots.php     {closure}@roots.php:6-6#1     "fn () => 11;"
+text    roots.php     {closure}@roots.php:7-7       "fn () => 13;"
+text    roots.php     {closure}@roots.php:7-7#1     "fn () => 12;"
+text    roots.php     {closure}@roots.php:8-8       "fn () => 15;"
+text    roots.php     {closure}@roots.php:8-8#1     "fn () => 14;"
+text    roots.php     {closure}@roots.php:9-9       "fn () => 17;"
+text    roots.php     {closure}@roots.php:9-9#1     "fn () => 16)"
+text    roots.php     {closure}@roots.php:10-10     "function () { [$d"
+text    roots.php     {closure}@roots.php:10-10#1   "fn () => 19]"
+text    roots.php     {closure}@roots.php:10-10#2   "fn () => 18)"
+text    roots.php     {closure}@roots.php:11-11     "fn () => [fn () => 20"
+text    roots.php     {closure}@roots.php:11-11#1   "fn () => 20,"
+text    roots.php     {closure}@roots.php:11-11#2   "function () { return fn () => 21"
+text    roots.php     {closure}@roots.php:11-11#3   "fn () => 21;"
+text    deferred.php  {closure}@deferred.php:2-2    "fn () => 'compiled'"
+text    deferred.php  {closure}@deferred.php:2-2#1  "static function () { return 'deferred'; }"

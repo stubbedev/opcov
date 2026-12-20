@@ -1,0 +1,17 @@
+# What the markers of a file acknowledge: a construct starting on the line
+# (marked <line> <construct> <claim> <reason>), a function's closing line
+# (closing <key> <reason>) or nothing (stray <line> <problem>), in source order.
+markers.php    marked  4  Foreach  non-empty         "rows come from a fixed table"
+markers.php    stray   6  "no loop starts on this line"
+markers.php    stray   7  "`opcov: non-empty` needs a reason after it"
+markers.php    stray   9  "2 loops start on this line, so the marker names none of them"
+markers.php    stray   10 "`opcov: nonempty typo` is not a known marker"
+impossible.php marked  4  If       IfFalse           "callers always pass true"
+impossible.php marked  5  Coalesce CoalesceFallback  "a is set when c is"
+impossible.php marked  7  Match    MatchArm(1)       "a is never 2"
+impossible.php closing g  "g always throws before its end"
+impossible.php stray   12 "2 constructs starting on this line have a CoalesceFallback outcome, so the marker names none of them"
+impossible.php stray   13 "LoopSkip is a loop outcome: a loop that cannot run zero times takes `opcov: non-empty`"
+impossible.php stray   15 "no construct starting on this line has a MatchNoArm outcome"
+impossible.php stray   17 "`opcov: impossible` needs a reason after it"
+impossible.php stray   19 "`opcov: impossible` names the outcome it rules out, such as `opcov: impossible IfFalse <reason>`, except on a function's closing line"

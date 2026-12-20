@@ -54,6 +54,7 @@ type OutcomeSite struct {
 
 type LoopTest interface {
 	Shape() cfg.LoopShape
+	BackOutcome() report.OutcomeID
 }
 
 type ForeachTest struct {
@@ -84,6 +85,18 @@ func (PreTest) Shape() cfg.LoopShape {
 
 func (PostTest) Shape() cfg.LoopShape {
 	return cfg.PostTest
+}
+
+func (t ForeachTest) BackOutcome() report.OutcomeID {
+	return t.Back
+}
+
+func (t PreTest) BackOutcome() report.OutcomeID {
+	return t.Back
+}
+
+func (t PostTest) BackOutcome() report.OutcomeID {
+	return t.Back
 }
 
 type LoopSite struct {

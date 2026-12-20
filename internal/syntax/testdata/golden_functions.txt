@@ -1,0 +1,6 @@
+# Fixtures of crates/opcov-syntax/tests/fixtures whose functions and constructs serialize to <name>.json.
+branches
+arms
+loops
+functions
+columns
