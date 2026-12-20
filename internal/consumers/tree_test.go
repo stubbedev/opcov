@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -42,9 +43,9 @@ func (c queryCase) query(t *testing.T) consumers.Query {
 		q.Request.Targets = append(q.Request.Targets, parsed)
 	}
 	for _, change := range c.Changes {
-		fc := consumers.FileChange{Path: change.Path, Deletions: change.Deletions}
+		fc := changes.File{Path: change.Path, Deletions: change.Deletions}
 		for _, r := range change.Ranges {
-			fc.Ranges = append(fc.Ranges, consumers.LineRange{First: r[0], Last: r[1]})
+			fc.Ranges = append(fc.Ranges, changes.LineRange{First: r[0], Last: r[1]})
 		}
 		q.Changes = append(q.Changes, fc)
 	}

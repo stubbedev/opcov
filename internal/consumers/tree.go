@@ -7,25 +7,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
 const lineKey = "%s:%d"
 
-type LineRange struct {
-	First uint32
-	Last  uint32
-}
-
-type FileChange struct {
-	Path      string
-	Whole     bool
-	Ranges    []LineRange
-	Deletions []uint32
-}
-
-func (c FileChange) touches(m index.Member) bool {
+func touches(c changes.File, m index.Member) bool {
 	if c.Whole {
 		return true
 	}
@@ -43,18 +32,18 @@ func (c FileChange) touches(m index.Member) bool {
 }
 
 type hunks struct {
-	ranges        []LineRange
+	ranges        []changes.LineRange
 	removedBefore []uint32
 }
 
-func (c FileChange) within(m index.Member) hunks {
+func within(c changes.File, m index.Member) hunks {
 	if c.Whole {
-		return hunks{ranges: []LineRange{{m.First, m.Last}}}
+		return hunks{ranges: []changes.LineRange{{First: m.First, Last: m.Last}}}
 	}
 	var h hunks
 	for _, r := range c.Ranges {
 		if r.First <= m.Last && m.First <= r.Last {
-			h.ranges = append(h.ranges, LineRange{max(r.First, m.First), min(r.Last, m.Last)})
+			h.ranges = append(h.ranges, changes.LineRange{First: max(r.First, m.First), Last: min(r.Last, m.Last)})
 		}
 	}
 	for _, before := range c.Deletions {
@@ -134,7 +123,7 @@ type Tree struct {
 }
 
 type Query struct {
-	Changes []FileChange
+	Changes []changes.File
 	Request target.Request
 	Depth   uint32
 }
@@ -159,20 +148,20 @@ type touched struct {
 	keys    map[string]*keys
 }
 
-func (s *Searcher) changed(changes []FileChange) touched {
+func (s *Searcher) changed(changed []changes.File) touched {
 	t := touched{keys: map[string]*keys{}}
-	for _, change := range changes {
+	for _, change := range changed {
 		source, ok := s.x.Source(change.Path)
 		if !ok {
 			continue
 		}
 		declared := source.Members()
 		for _, m := range declared.Found {
-			if !change.touches(m) {
+			if !touches(change, m) {
 				continue
 			}
 			if entries, ok := declared.Entries[m.Target]; ok {
-				judged := change.within(m).keys(m, entries)
+				judged := within(change, m).keys(m, entries)
 				name := m.Target.String()
 				if existing, ok := t.keys[name]; ok {
 					existing.absorb(judged)
