@@ -30,6 +30,8 @@ const (
 	extraConfig   = "config/extra.php"
 	clockClass    = `App\Services\Clock`
 	calendarName  = `App\Services\Calendar`
+	artisanAlias  = "Artisan"
+	artisanFacade = `Illuminate\Support\Facades\Artisan`
 	directoryMode = 0o755
 	fileMode      = 0o644
 
@@ -40,6 +42,7 @@ const (
 	errClass    = "ClassFile(%s) = %q, %v; want %q, %v"
 	errReached  = "%s reached = %v, want %v"
 	errSources  = "Stats() = %+v, want %d sources"
+	errAlias    = "Class(%s) = %s, %v; want %s"
 	sourceFiles = "SourceFiles()"
 	allFiles    = "AllFiles()"
 )
@@ -134,5 +137,22 @@ func TestVendorCodeIsIndexedWhereTheSourcesReachIt(t *testing.T) {
 		if want := c[1] == reached; got != want {
 			t.Errorf(errReached, c[0], got, want)
 		}
+	}
+}
+
+func TestALaravelRootAliasNamesItsFacade(t *testing.T) {
+	root := filepath.Join(fixtures, projectName)
+	x, err := index.Build(open(t, root))
+	if err != nil {
+		t.Fatalf(errBuild, root, err)
+	}
+	t.Cleanup(func() {
+		if err := x.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	class, ok := x.Codebase().Class(artisanAlias)
+	if !ok || class.Name() != artisanFacade {
+		t.Errorf(errAlias, artisanAlias, class.Name(), ok, artisanFacade)
 	}
 }

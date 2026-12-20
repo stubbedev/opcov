@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/hostfs"
+	"github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/phpdoc"
@@ -23,8 +25,9 @@ import (
 const (
 	Version = token.Latest
 
-	errRead  = "cannot read %s: %w"
-	errParse = "cannot parse %s: %w"
+	errRead    = "cannot read %s: %w"
+	errAliases = "cannot discover the Laravel aliases of %s: %w"
+	errParse   = "cannot parse %s: %w"
 )
 
 type Source struct {
@@ -107,7 +110,25 @@ func reachable(p *Project) ([]scanned, error) {
 		claim(abs, declarations)
 	}
 	looked := map[string]bool{}
-	var files []scanned
+	files, err := aliases(p)
+	if err != nil {
+		return nil, err
+	}
+	lookup := func(f scanned) {
+		for _, class := range f.source.References {
+			lower := strings.ToLower(class)
+			if looked[lower] {
+				continue
+			}
+			looked[lower] = true
+			if abs, ok := p.ClassFile(class); ok {
+				claim(abs, declarations)
+			}
+		}
+	}
+	for _, f := range files {
+		lookup(f)
+	}
 	for len(round) > 0 {
 		visits := round
 		round = nil
@@ -119,20 +140,27 @@ func reachable(p *Project) ([]scanned, error) {
 		}
 		for _, f := range parsed {
 			files = append(files, f)
-			for _, class := range f.source.References {
-				lower := strings.ToLower(class)
-				if looked[lower] {
-					continue
-				}
-				looked[lower] = true
-				if abs, ok := p.ClassFile(class); ok {
-					claim(abs, declarations)
-				}
-			}
+			lookup(f)
 		}
 	}
 	slices.SortFunc(files, func(a, b scanned) int { return cmp.Compare(a.source.Abs, b.source.Abs) })
 	return files, nil
+}
+
+func aliases(p *Project) ([]scanned, error) {
+	found, err := laravel.Discover(p.FS(), p.Autoload())
+	if errors.Is(err, laravel.ErrNotLaravel) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf(errAliases, p.Root(), err)
+	}
+	f, err := parse(laravel.Path, laravel.Path, found.Source(), declarations)
+	if err != nil {
+		return nil, err
+	}
+	f.source.References = slices.Sorted(maps.Values(found))
+	return []scanned{f}, nil
 }
 
 func scan(p *Project, v visit) (scanned, error) {
@@ -140,7 +168,11 @@ func scan(p *Project, v visit) (scanned, error) {
 	if err != nil {
 		return scanned{}, fmt.Errorf(errRead, v.abs, err)
 	}
-	src := string(data)
+	return parse(p.Relative(v.abs), v.abs, string(data), v.reach)
+}
+
+func parse(path, abs, src string, r reach) (scanned, error) {
+	v := visit{abs: abs, reach: r}
 	tree, err := parser.Parse(src, Version)
 	if err != nil {
 		return scanned{}, fmt.Errorf(errParse, v.abs, err)
@@ -148,7 +180,7 @@ func scan(p *Project, v visit) (scanned, error) {
 	resolved := names.Resolve(tree, src)
 	table := symbols.Build(tree, src, resolved)
 	source := &Source{
-		Path:       p.Relative(v.abs),
+		Path:       path,
 		Abs:        v.abs,
 		Src:        src,
 		Names:      resolved,

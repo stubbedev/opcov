@@ -1,0 +1,10 @@
+{
+    "packages": [
+        {
+            "name": "laravel/framework",
+            "install-path": "../laravel/framework"
+        }
+    ],
+    "dev": true,
+    "dev-package-names": []
+}
