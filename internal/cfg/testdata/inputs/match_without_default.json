@@ -1,0 +1,87 @@
+{
+ "key": "App\\f",
+ "file": "/app/f.php",
+ "line_start": 2,
+ "line_end": 9,
+ "flags": [],
+ "blocks": [
+  {
+   "flags": [
+    "Start",
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "MATCH",
+     "line": 3
+    }
+   ],
+   "successors": [
+    2,
+    3,
+    1
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "MATCH_ERROR",
+     "line": 3
+    }
+   ],
+   "successors": []
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "QM_ASSIGN",
+     "line": 3
+    },
+    {
+     "opcode": "JMP",
+     "line": 3
+    }
+   ],
+   "successors": [
+    4
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "QM_ASSIGN",
+     "line": 3
+    },
+    {
+     "opcode": "JMP",
+     "line": 3
+    }
+   ],
+   "successors": [
+    4
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "RETURN",
+     "line": 3
+    }
+   ],
+   "successors": []
+  }
+ ],
+ "handlers": []
+}

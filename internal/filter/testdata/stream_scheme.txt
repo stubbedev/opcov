@@ -1,0 +1,7 @@
+phar:///srv/app.phar/x.php   phar
+vfs://root/x.php             vfs
+compress.zlib://x.php.gz     compress.zlib
+php+x-1://y                  php+x-1
+file:///srv/app/x.php        file
+"data:text/plain,<?php"      data
+"data://text/plain,<?php"    data

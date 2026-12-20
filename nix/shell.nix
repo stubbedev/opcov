@@ -41,11 +41,22 @@
             git
             gh
             mago
+            go
+            gopls
+            golangci-lint
             rustPlatform.bindgenHook
           ]
           ++ packages;
 
-        env = opcov.cargoEnv // opcov.phptEnv php // {RUSTC_WRAPPER = lib.getExe pkgs.sccache;} // env;
+        env =
+          opcov.cargoEnv
+          // opcov.phptEnv php
+          // {
+            RUSTC_WRAPPER = lib.getExe pkgs.sccache;
+            CGO_ENABLED = "0";
+            GOTOOLCHAIN = "local";
+          }
+          // env;
       };
 
     shellFor = php:

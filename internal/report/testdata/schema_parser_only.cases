@@ -1,0 +1,21 @@
+# mutations of example.json that the schema accepts but the parser rejects: name, from, to
+"test index out of range"                            [0,1]                       [0,3]
+"a bucket before a test"                             `"Tests\\Unit\\FooTest::test_baz",{"bucket":"providers","class":"Tests\\Unit\\FooTest"}` `{"bucket":"providers","class":"Tests\\Unit\\FooTest"},"Tests\\Unit\\FooTest::test_baz"`
+"hits not ascending"                                 [0,1]                       [1,0]
+"tests not ascending"                                test_baz                    test_aaa
+"lines not ascending"                                `"14":[2]`                  `"11":[2]`
+"outcomes not ascending"                             `"id":"o8"`                 `"id":"o6"`
+"line outside span"                                  `"line":14,"span"`          `"line":40,"span"`
+"span ends before it starts"                         [14,20,14,31]               [14,31,14,20]
+"absolute path in relative mode"                     `"app/Foo.php"`             `"/app/Foo.php"`
+"malformed function key"                             `"App\\Foo::bar"`           `"App\\Foo::ba-r"`
+"escaped ASCII in a path"                            `"app/Foo.php"`             `"app/F%6Fo.php"`
+"escaped valid UTF-8 in a function key"              `"App\\Foo::bar"`           `"App\\F%C3%A9o::bar"`
+"escaped ASCII in the root"                          `"/srv/app"`                `"/srv/%61pp"`
+"closure key without lines"                          `"App\\Foo::bar"`           `"{closure}@/srv/app/Foo.php"`
+"closure key naming another file"                    `"App\\Foo::bar"`           `"{closure}@app/Bar.php:3-4"`
+"main key with the absolute path in relative mode"   `"App\\Foo::bar"`           `"{main}@/srv/app/app/Foo.php"`
+"anonymous class naming another file"                `"App\\Foo::bar"`           `"class@anonymous@app/Bar.php:3-9#1::run"`
+"closure ordinal zero"                               `"App\\Foo::bar"`           `"{closure}@app/Foo.php:3-4#0"`
+"members out of order"                               `{"schema":"opcov-report/2",` `{"tests":[],"schema":"opcov-report/2",`
+"files not ascending"                                `"files":{"app/Foo.php":{` `"files":{"b.php":{"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","lines":{},"functions":{}},"app/Foo.php":{`

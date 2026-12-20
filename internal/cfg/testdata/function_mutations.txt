@@ -1,0 +1,12 @@
+op_gap           "starts at opcode 0002 instead of 0001"         blocks.1.op_start 2 blocks.1.op_end 2
+op_range         "spans opcodes"                                 blocks.0.op_end 3
+line_range       "differ from its opcodes' lines"                blocks.0.line_end 4
+edge_order       "out of (from, to, kind) order"                 edges `[{"from":1,"to":2,"kind":"Flow"},{"from":0,"to":2,"kind":"IfFalse"},{"from":0,"to":1,"kind":"IfTrue"}]`
+duplicate_edge   "listed twice"                                  edges `[{"from":0,"to":1,"kind":"IfTrue"},{"from":0,"to":1,"kind":"IfTrue"},{"from":0,"to":2,"kind":"IfFalse"},{"from":1,"to":2,"kind":"Flow"}]`
+unreachable_edge "unreachable"                                   blocks.1.flags []
+line_zero        ""                                              line_start 0
+flag_order       "must be unique and listed in the order"        blocks.0.flags `["Reachable","Start"]`
+loop_block       "references missing block BB5"                  loops `[{"header":1,"body_blocks":[5],"kind":"PreTest"}]`
+loop_self        "in its own body"                               loops `[{"header":1,"body_blocks":[1],"kind":"PreTest"}]`
+loop_shared      "two loops share the header BB1"                loops `[{"header":1,"body_blocks":[],"kind":"PreTest"},{"header":1,"body_blocks":[],"kind":"PreTest"}]`
+loop_order       "out of header order"                           loops `[{"header":2,"body_blocks":[],"kind":"PreTest"},{"header":1,"body_blocks":[],"kind":"PreTest"}]`

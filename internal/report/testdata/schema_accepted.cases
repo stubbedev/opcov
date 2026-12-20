@@ -1,0 +1,7 @@
+# mutations of example.json that the parser accepts and writes back byte for byte: from, to
+`"vm":"HYBRID"`                                             `"vm":"TAILCALL"`
+`"vm":"HYBRID"`                                             `"vm":"CALL"`
+`{"bucket":"providers","class":"Tests\\Unit\\FooTest"}`     `{"bucket":"between_tests"}`
+`"App\\Foo::bar"`                                           `"{closure}@app/Foo.php:3-4#1"`
+`"App\\Foo::bar"`                                           `"{main}@app/Foo.php"`
+`"App\\Foo::bar"`                                           `"class@anonymous@app/Foo.php:3-9#2::$v::get"`

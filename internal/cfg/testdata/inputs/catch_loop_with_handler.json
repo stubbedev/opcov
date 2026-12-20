@@ -1,0 +1,122 @@
+{
+ "key": "App\\f",
+ "file": "/app/f.php",
+ "line_start": 2,
+ "line_end": 9,
+ "flags": [],
+ "blocks": [
+  {
+   "flags": [
+    "Start",
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "RECV",
+     "line": 3
+    }
+   ],
+   "successors": [
+    1
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "DO_FCALL",
+     "line": 3
+    },
+    {
+     "opcode": "JMP",
+     "line": 3
+    }
+   ],
+   "successors": [
+    6
+   ]
+  },
+  {
+   "flags": [
+    "Catch",
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "CATCH",
+     "line": 3
+    }
+   ],
+   "successors": [
+    3
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "JMP",
+     "line": 3
+    }
+   ],
+   "successors": [
+    5
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "PRE_DEC",
+     "line": 3
+    }
+   ],
+   "successors": [
+    5
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "IS_SMALLER",
+     "line": 3
+    },
+    {
+     "opcode": "JMPNZ",
+     "line": 3
+    }
+   ],
+   "successors": [
+    4,
+    6
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "RETURN",
+     "line": 3
+    }
+   ],
+   "successors": []
+  }
+ ],
+ "handlers": [
+  {
+   "first_protected": 1,
+   "handler": 2
+  }
+ ]
+}

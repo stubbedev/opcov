@@ -1,0 +1,6 @@
+# mutations of merge_base.json whose header differs: from, to, field named
+`"opcov":"1.0.0"`              `"opcov":"1.1.0"`              generator.opcov
+`"exclude_pattern":null`       `"exclude_pattern":"~x~"`      settings.exclude_pattern
+`"collect_paths":["app"]`      `"collect_paths":["app","src"]` settings.collect_paths
+`"root":"/srv/app"`            `"root":"/srv/other"`          paths
+`"php":"8.5.12"`               `"php":"8.4.1"`                generator.php

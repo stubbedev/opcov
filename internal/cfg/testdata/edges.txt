@@ -1,0 +1,13 @@
+tiled_lines                0 all    0 1 IfTrue  0 2 IfFalse  1 2 Flow
+identical_targets          0 all    0 1 IfTrue  0 1 IfFalse
+switch_jumptable           0 all    0 1 Engine  0 2 SwitchCase(0)  0 3 SwitchCase(1)  0 4 SwitchDefault  1 4 Flow  2 3 Flow  3 4 Flow
+match_without_default      0 prefix 0 1 MatchNoArm  0 2 MatchArm(0)  0 3 MatchArm(1)
+unknown_opcodes            0 all    0 1 Jump  0 2 Jump  1 2 Flow
+unknown_fallthrough        0 all    0 1 Flow
+arm_chain_without_default  0 all    0 1 Jump  0 2 Jump  1 2 Flow
+switch_true_chain          0 prefix 0 1 Flow  0 3 SwitchCase(0)  1 2 Flow  1 4 SwitchCase(1)  2 5 SwitchDefault
+goto_loop                  1 prefix 1 2 IfTrue  1 3 IfFalse
+retry_loop_with_handler    2 rest   3 4 Flow  4 1 LoopBack  4 5 LoopExit
+retry_loop_without_handler 3 rest   4 1 IfTrue  4 5 IfFalse
+catch_loop_with_handler    5 rest   5 4 LoopBack  5 6 LoopExit
+unreachable_block          0 all

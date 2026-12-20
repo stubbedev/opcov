@@ -1,0 +1,6 @@
+# collect exclude entries...
+/srv/app                   ""               /srv/app
+/srv/app:/srv/lib/x.php    /srv/app/vendor:/tmp   /srv/app /srv/lib/x.php /srv/app/vendor /tmp
+::/a::/b:                  :/c:             /a /b /c
+"  /a : /b  "              " "              /a /b
+""                         ""

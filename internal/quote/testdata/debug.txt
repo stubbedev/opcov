@@ -1,0 +1,11 @@
+"plain"          `"plain"`
+"a\"b\\c"        `"a\"b\\c"`
+"tab\there"      `"tab\there"`
+"nul\x00"        `"nul\0"`
+"\r\n"           `"\r\n"`
+"é€"             `"é€"`
+"a\u0301"        `"a\u{301}"`
+"\u0007"         `"\u{7}"`
+"\u200b"         `"\u{200b}"`
+"'single'"       `"'single'"`
+" "              `" "`

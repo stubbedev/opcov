@@ -1,0 +1,7 @@
+# kind entry text
+not-collected          ""             "not in opcov.collect_paths"
+excluded-by-path       /srv/app/gen   "excluded by opcov.exclude_paths entry /srv/app/gen"
+excluded-by-pattern    ""             "matched by opcov.exclude_pattern"
+pattern-failed         ""             "opcov.exclude_pattern failed to match against its resolved path"
+stream-wrapper         ""             "loaded through a stream wrapper, which is not selectable by path"
+unresolvable           ""             "its path cannot be resolved to an existing file"

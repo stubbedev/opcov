@@ -1,0 +1,5 @@
+# root (empty for absolute mode), compiled path, located source path
+/srv/app /srv/app/src/Foo.php                      src/Foo.php
+/srv/app "/srv/app/src/x.php(3) : eval()'d code"   "src/x.php(3) : eval()'d code"
+/        /srv/a.php                                srv/a.php
+""       /srv/a.php                                /srv/a.php

@@ -1,0 +1,3 @@
+tiled_lines 0 0 1 3 5
+tiled_lines 1 2 2 4 4
+tiled_lines 2 3 4 3 3

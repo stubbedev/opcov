@@ -1,0 +1,2 @@
+file       "/a\x00b" NulInFilePath     "/a\x00b"
+identifier a-b       InvalidIdentifier a-b

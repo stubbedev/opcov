@@ -1,0 +1,7 @@
+unknown_opcodes           "UnknownOpcode BB0 0001 240" "UnknownOpcode BB0 0002 241" "UnexpectedSuccessorCount BB0 Unknown(241) 2"
+unknown_fallthrough       "UnknownOpcode BB0 0000 230"
+arm_chain_without_default "UnrecognizedArmChain BB0"
+switch_true_chain
+goto_loop                 "UnstructuredLoop BB1"
+retry_loop_with_handler
+nested_loops

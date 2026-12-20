@@ -1,0 +1,4 @@
+# replacements applied together to example.json: names and paths in canonical byte encoding
+`"app/Foo.php"`     `"app/F%E9o 100%25.php"`
+`"App\\Foo::bar"`   `"App\\F%E9o::b%FFr"`
+`"/srv/app"`        `"/srv/%E9"`

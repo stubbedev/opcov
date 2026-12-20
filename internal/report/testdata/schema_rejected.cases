@@ -1,0 +1,43 @@
+# mutations of example.json that both the schema and the parser reject: name, from, to
+"unknown member"                       `"vm":"HYBRID"`                          `"vm":"HYBRID","jit":true`
+"unknown vm"                           `"vm":"HYBRID"`                          `"vm":"JIT"`
+"the removed strict setting"           `"exclude_pattern":null`                 `"exclude_pattern":null,"strict":true`
+"uppercase sha256"                     e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855
+"short sha256"                         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 e3b0
+"padded outcome id"                    `"id":"o7"`                              `"id":"o07"`
+"loop id with outcome prefix"          `"id":"l1"`                              `"id":"o1"`
+"line key zero"                        `"12":[0,1]`                             `"0":[0,1]`
+"line key padded"                      `"12":[0,1]`                             `"012":[0,1]`
+"span with column zero"                [14,20,14,31]                            [14,0,14,31]
+"span with three numbers"              [14,20,14,31]                            [14,20,14]
+"flow is not an outcome"               `"CoalesceFallback"`                     `"Flow"`
+"parent segment in path"               `"app/Foo.php"`                          `"app/../Foo.php"`
+"empty segment in path"                `"app/Foo.php"`                          `"app//Foo.php"`
+"relative mode without root"           `,"root":"/srv/app"`                     ""
+"absolute mode with root"              `"mode":"relative"`                      `"mode":"absolute"`
+"relative root"                        `"/srv/app"`                             `"srv/app"`
+"duplicate test"                       test_baz                                 test_bar
+"duplicate hit"                        [0,1]                                    [1,1]
+"negative hit"                         [0,1]                                    [-1,1]
+"missing exclude_pattern"              `,"exclude_pattern":null`                ""
+"missing span"                         `"span":null,`                           ""
+"missing site"                         `"site":21,`                             ""
+"negative site"                        `"site":21`                              `"site":-1`
+"unstructured loop"                    `"kind":"PostTest"`                      `"kind":"Unstructured"`
+"source loop kind"                     `"kind":"Foreach"`                       `"kind":"For"`
+"missing zero"                         `"zero":null,`                           ""
+"missing loop site"                    `"site":29,`                             ""
+"negative loop site"                   `"site":29`                              `"site":-1`
+"empty test name"                      `"Tests\\Unit\\FooTest::test_bar"`       `""`
+"empty function key"                   `"App\\Foo::bar"`                        `""`
+"lone escape character in a path"      `"app/Foo.php"`                          `"app/F%o.php"`
+"lowercase escape in a function key"   `"App\\Foo::bar"`                        `"App\\F%e9o::bar"`
+"short escape in the root"             `"/srv/app"`                             `"/srv/a%A"`
+"schema version 1"                     opcov-report/2                           opcov-report/1
+"schema version 3"                     opcov-report/2                           opcov-report/3
+"unknown bucket"                       `"bucket":"providers"`                   `"bucket":"teardown"`
+"bucket without class"                 `,"class":"Tests\\Unit\\FooTest"`        ""
+"bootstrap with a class"               `"bucket":"providers"`                   `"bucket":"bootstrap"`
+"between tests with a class"           `"bucket":"providers"`                   `"bucket":"between_tests"`
+"empty bucket class"                   `"class":"Tests\\Unit\\FooTest"`         `"class":""`
+"bucket with an unknown member"        `"class":"Tests\\Unit\\FooTest"`         `"class":"Tests\\Unit\\FooTest","test":"x"`

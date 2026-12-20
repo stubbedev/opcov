@@ -1,0 +1,48 @@
+# collect exclude case file-kind file pattern verdict [entry]
+# prefix with separator boundary
+/srv/app    ""  sensitive resolved /srv/app/x.php           unmatched selected
+/srv/app    ""  sensitive resolved /srv/app/a/b/c.php       unmatched selected
+/srv/app    ""  sensitive resolved /srv/application/x.php   unmatched not-collected
+/srv/app    ""  sensitive resolved /srv/ap                  unmatched not-collected
+/srv/app    ""  sensitive resolved /srv                     unmatched not-collected
+# trailing separator on the entry
+/srv/app/   ""  sensitive resolved /srv/app/x.php           unmatched selected
+/srv/app/   ""  sensitive resolved /srv/application/x.php   unmatched not-collected
+# file entries match exactly
+/srv/lib/x.php ""  sensitive resolved /srv/lib/x.php        unmatched selected
+/srv/lib/x.php ""  sensitive resolved /srv/lib/x.php.bak    unmatched not-collected
+/srv/lib/x.php ""  sensitive resolved /srv/lib/y.php        unmatched not-collected
+# root entry
+/           ""  sensitive resolved /x.php                   unmatched selected
+/           ""  sensitive resolved /a/b/x.php               unmatched selected
+# empty collect
+""          /srv/app/vendor sensitive resolved /srv/app/x.php unmatched not-collected
+# exclude wins regardless of specificity
+/srv/app/src/x.php:/srv/app /srv/app/src sensitive resolved /srv/app/src/x.php unmatched excluded-by-path /srv/app/src
+/srv/app/src/x.php:/srv/app /srv/app/src sensitive resolved /srv/app/y.php     unmatched selected
+# shallowest exclude entry
+/srv  /srv/app/vendor:/srv/app  sensitive resolved /srv/app/vendor/x.php unmatched excluded-by-path /srv/app
+# not collected before exclusion reasons
+/srv/app /srv/other sensitive resolved /srv/other/x.php failed not-collected
+# pattern verdicts
+/srv/app ""  sensitive resolved /srv/app/x.php matched   excluded-by-pattern
+/srv/app ""  sensitive resolved /srv/app/x.php failed    pattern-failed
+/srv/app ""  sensitive resolved /srv/app/x.php unmatched selected
+# path exclusion before pattern exclusion
+/srv/app /srv/app/vendor sensitive resolved /srv/app/vendor/x.php matched excluded-by-path /srv/app/vendor
+# eval code by its host
+/srv/app /srv/app/vendor sensitive eval /srv/app/x.php        unmatched selected
+/srv/app /srv/app/vendor sensitive eval /srv/app/vendor/y.php unmatched excluded-by-path /srv/app/vendor
+/srv/app /srv/app/vendor sensitive eval /srv/other.php        unmatched not-collected
+# stream wrappers and unresolvable files
+/ "" sensitive stream       phar:///srv/app.phar/x.php unmatched stream-wrapper
+/ "" sensitive stream       vfs://root/x.php           unmatched stream-wrapper
+/ "" sensitive unresolvable "Command line code"        unmatched unresolvable
+# case sensitivity
+/Srv/App ""               sensitive   resolved /srv/app/x.php         unmatched not-collected
+/Srv/App ""               sensitive   resolved /Srv/App/x.php         unmatched selected
+/Srv/App /srv/app/VENDOR  insensitive resolved /SRV/app/X.php         unmatched selected
+/Srv/App /srv/app/VENDOR  insensitive resolved /srv/APP/Vendor/x.php  unmatched excluded-by-path /srv/app/VENDOR
+/Srv/App /srv/app/VENDOR  insensitive resolved /srv/application/x.php unmatched not-collected
+/srv/Äpp ""               insensitive resolved /srv/äpp/x.php         unmatched not-collected
+/srv/Äpp ""               insensitive resolved /SRV/Äpp/x.php         unmatched selected

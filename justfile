@@ -125,3 +125,18 @@ parity *args:
 # Benchmark opcov against the other coverage drivers; see docs/benchmarks.md.
 bench *args:
     tools/measure/bench {{ args }}
+
+# Vet, lint and test the Go port; it lives beside the Rust crates until it replaces them.
+go-check: go-vet go-lint go-test
+
+# Vet the Go packages.
+go-vet:
+    go vet ./...
+
+# Lint the Go packages with the rules in .golangci.yml.
+go-lint:
+    golangci-lint run ./...
+
+# Run the Go tests.
+go-test:
+    go test ./...

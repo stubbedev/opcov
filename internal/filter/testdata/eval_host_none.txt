@@ -1,0 +1,10 @@
+"Command line code"
+"Command line begin code"
+"php shell code"
+"Standard input code"
+/srv/app/x.php
+"/srv/app/x.php(a) : eval()'d code"
+"/srv/app/x.php() : eval()'d code"
+"(3) : eval()'d code"
+"/srv/app/x.php(3) : "
+"/srv/app/x.php(3): eval()'d code"

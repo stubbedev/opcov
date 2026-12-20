@@ -1,0 +1,6 @@
+JmpzEx                     `"JMPZ_EX"`
+FeFetchRw                  `"FE_FETCH_RW"`
+IssetIsemptyDimObj         `"ISSET_ISEMPTY_DIM_OBJ"`
+FramelessIcall0            `"FRAMELESS_ICALL_0"`
+InitParentPropertyHookCall `"INIT_PARENT_PROPERTY_HOOK_CALL"`
+Unknown(250)               `{"UNKNOWN":250}`

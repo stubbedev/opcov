@@ -1,0 +1,5 @@
+block    0x80000045 "Start Catch Reachable"
+block    0x180      "Finally"
+function 0x10       ""
+function 0x400010   "StaticClosure"
+function 0x1401040  "Generator Abstract ReturnsReference"

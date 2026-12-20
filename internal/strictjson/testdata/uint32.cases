@@ -1,0 +1,10 @@
+# JSON input, decoded u32 or the serde_json error message
+0              0
+4294967295     4294967295
+" 17 "         17
+01             "invalid number at line 1 column 2"
+-0             "invalid type: floating point `-0.0`, expected u32 at line 1 column 2"
+4294967296     "invalid value: integer `4294967296`, expected u32 at line 1 column 10"
+1.5            "invalid type: floating point `1.5`, expected u32 at line 1 column 3"
+"\"1\""        "invalid type: string \"1\", expected u32 at line 1 column 3"
+"1 2"          "trailing characters at line 1 column 3"

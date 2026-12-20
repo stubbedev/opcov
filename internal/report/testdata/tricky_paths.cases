@@ -1,0 +1,5 @@
+# file paths as written inside a JSON string, with structural characters
+`app/a\"b}.php`
+`app/back\\slash].php`
+`app/x{[,:.php`
+`app/été.php`

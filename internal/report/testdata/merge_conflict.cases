@@ -1,0 +1,4 @@
+# mutations of merge_base.json whose entry conflicts: from, to, conflict site named
+e3b0c442              00b0c442              sha256
+`"kind":"IfTrue"`     `"kind":"IfFalse"`    "kind of outcome o1 in function `App\\Foo::bar`"
+`"site":4`            `"site":5`            "site of outcome o1 in function `App\\Foo::bar`"

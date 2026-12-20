@@ -1,0 +1,162 @@
+{
+  "key": "N\\f",
+  "file": "/app/f.php",
+  "line_start": 3,
+  "line_end": 3,
+  "flags": [],
+  "blocks": [
+    {
+      "flags": [
+        "Start",
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "RECV",
+          "line": 3
+        },
+        {
+          "opcode": "JMP_FRAMELESS",
+          "line": 3
+        }
+      ],
+      "successors": [
+        4,
+        1
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "INIT_NS_FCALL_BY_NAME",
+          "line": 3
+        },
+        {
+          "opcode": "SEND_VAL_EX",
+          "line": 3
+        },
+        {
+          "opcode": "COALESCE",
+          "line": 3
+        }
+      ],
+      "successors": [
+        3,
+        2
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "QM_ASSIGN",
+          "line": 3
+        }
+      ],
+      "successors": [
+        3
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "SEND_VAL_EX",
+          "line": 3
+        },
+        {
+          "opcode": "DO_FCALL_BY_NAME",
+          "line": 3
+        },
+        {
+          "opcode": "JMP",
+          "line": 3
+        }
+      ],
+      "successors": [
+        7
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "COALESCE",
+          "line": 3
+        }
+      ],
+      "successors": [
+        6,
+        5
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "QM_ASSIGN",
+          "line": 3
+        }
+      ],
+      "successors": [
+        6
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "FRAMELESS_ICALL_2",
+          "line": 3
+        }
+      ],
+      "successors": [
+        7
+      ]
+    },
+    {
+      "flags": [
+        "Reachable"
+      ],
+      "ops": [
+        {
+          "opcode": "VERIFY_RETURN_TYPE",
+          "line": 3
+        },
+        {
+          "opcode": "RETURN",
+          "line": 3
+        }
+      ],
+      "successors": []
+    },
+    {
+      "flags": [],
+      "ops": [
+        {
+          "opcode": "VERIFY_RETURN_TYPE",
+          "line": 3
+        },
+        {
+          "opcode": "RETURN",
+          "line": 3
+        }
+      ],
+      "successors": []
+    }
+  ],
+  "handlers": []
+}

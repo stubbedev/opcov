@@ -1,0 +1,7 @@
+goto_loop                  "1 Unstructured 2"
+retry_loop_with_handler    "4 PreTest 1 2 3"
+retry_loop_without_handler
+catch_loop_with_handler    "5 PreTest 4"
+catch_loop_without_handler
+nested_loops               "6 PreTest 2 3 4 5" "8 PreTest 1 2 3 4 5 6 7"
+irreducible_cycle

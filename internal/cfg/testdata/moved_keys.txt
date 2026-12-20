@@ -1,0 +1,5 @@
+{main}@/app/src/a.php                          {main}@src/a.php
+App\helper                                     App\helper
+{closure}@/app/src/a.php:3-4#2                 {closure}@src/a.php:3-4#2
+class@anonymous@/app/src/a.php:3-9#1::$v::set  class@anonymous@src/a.php:3-9#1::$v::set
+App\Foo::bar                                   App\Foo::bar

@@ -1,0 +1,10 @@
+/srv/app/x.php
+relative/x.php
+c://x.php
+"C:\\x.php"
+a:b
+phar:/x
+datum:x
+://x
+"ph ar://x"
+""

@@ -1,0 +1,38 @@
+{
+ "key": "App\\f",
+ "file": "/app/f.php",
+ "line_start": 2,
+ "line_end": 9,
+ "flags": [],
+ "blocks": [
+  {
+   "flags": [
+    "Start",
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "JMPZ",
+     "line": 3
+    }
+   ],
+   "successors": [
+    1,
+    1
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "RETURN",
+     "line": 3
+    }
+   ],
+   "successors": []
+  }
+ ],
+ "handlers": []
+}

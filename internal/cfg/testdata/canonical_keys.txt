@@ -1,0 +1,20 @@
+{main}@/app/index.php                     main /app/index.php
+strlen_safe                               function strlen_safe
+App\Support\helper                        function App\Support\helper
+App\Foo::bar                              method named App\Foo bar
+Foo::get                                  method named Foo get
+App\Concerns\HasName::name                method named App\Concerns\HasName name
+App\User::$email::get                     hook named App\User email get
+User::$get::set                           hook named User get set
+{closure}@/app/src/Foo.php:12-15          closure /app/src/Foo.php 12 15 0
+{closure}@/a.php:24-24#1                  closure /a.php 24 24 1
+{closure}@/a#b:1-2#3.php:7-7#12           closure /a#b:1-2#3.php 7 7 12
+{closure}@/odd:dir/a-b.php:1-2            closure /odd:dir/a-b.php 1 2 0
+class@anonymous@/app/t.php:3-9::handle    method anonymous /app/t.php 3 9 0 handle
+class@anonymous@/a.php:3-9#1::run         method anonymous /a.php 3 9 1 run
+class@anonymous@/x::$y.php:3-9#2::$v::get hook anonymous /x::$y.php 3 9 2 v get
+class@anonymous@/a::$b:1-2::get           method anonymous /a::$b 1 2 0 get
+ünïcode_fn                                function ünïcode_fn
+App\Caf%E9::r%E9sum%E9                    method named "App\\Caf\xe9" "r\xe9sum\xe9"
+%E9::$%FF::get                            hook named "\xe9" "\xff" get
+{closure}@/app/100%25/%E9:1-2.php:3-4     closure "/app/100%/\xe9:1-2.php" 3 4 0

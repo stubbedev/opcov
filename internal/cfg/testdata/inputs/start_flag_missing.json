@@ -1,0 +1,22 @@
+{
+ "key": "App\\f",
+ "file": "/app/f.php",
+ "line_start": 2,
+ "line_end": 9,
+ "flags": [],
+ "blocks": [
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "RETURN",
+     "line": 3
+    }
+   ],
+   "successors": []
+  }
+ ],
+ "handlers": []
+}

@@ -1,0 +1,56 @@
+{
+ "key": "App\\f",
+ "file": "/app/f.php",
+ "line_start": 2,
+ "line_end": 9,
+ "flags": [],
+ "blocks": [
+  {
+   "flags": [
+    "Start",
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "IS_IDENTICAL",
+     "line": 3
+    },
+    {
+     "opcode": "JMPNZ",
+     "line": 3
+    }
+   ],
+   "successors": [
+    2,
+    1
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "ECHO",
+     "line": 3
+    }
+   ],
+   "successors": [
+    2
+   ]
+  },
+  {
+   "flags": [
+    "Reachable"
+   ],
+   "ops": [
+    {
+     "opcode": "RETURN",
+     "line": 3
+    }
+   ],
+   "successors": []
+  }
+ ],
+ "handlers": []
+}

@@ -1,0 +1,8 @@
+no_blocks                "the function has no basic blocks"
+empty_block              "block BB0 has no opcodes"
+successor_out_of_range   "edge BB0 -> BB7 references a missing block"
+start_flag_missing       "the entry block BB0 lacks the Start flag"
+start_flag_misplaced     "block BB1 has the Start flag but is not BB0"
+handler_out_of_range     "the exception handler BB2 is a missing block"
+handler_before_protected "the exception handler BB0 precedes the first block it protects, BB1"
+inverted_lines           "the function ends on line 1 before it starts on line 2"

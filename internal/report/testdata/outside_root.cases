@@ -1,0 +1,4 @@
+# compiled paths outside the root /srv/app
+/srv/application/a.php
+/srv/app
+/other/a.php
