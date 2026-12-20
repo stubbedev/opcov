@@ -1,0 +1,98 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Hooks",
+                "NamespacedName": "Hooks",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 24,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 4,
+                        "EndLine": 9,
+                        "Signature": "__construct(int $a, ?string $b, string $c)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 28,
+            "Comments": 2,
+            "NonComment": 26
+        },
+        "Ignored": [
+            2,
+            7
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Hooks",
+                "NamespacedName": "Hooks",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 24,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 4,
+                        "EndLine": 9,
+                        "Signature": "__construct(int $a, ?string $b, string $c)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 28,
+            "Comments": 2,
+            "NonComment": 26
+        },
+        "Ignored": [
+            2,
+            7
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Hooks",
+                "NamespacedName": "Hooks",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 24,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 4,
+                        "EndLine": 9,
+                        "Signature": "__construct(int $a, ?string $b, string $c)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 28,
+            "Comments": 2,
+            "NonComment": 26
+        },
+        "Ignored": [
+            2,
+            7
+        ]
+    }
+}

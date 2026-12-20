@@ -1,0 +1,125 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Ñame",
+                "NamespacedName": "Ünï\\Cödé\\Ñame",
+                "Namespace": "Ünï\\Cödé",
+                "StartLine": 4,
+                "EndLine": 4,
+                "Methods": [
+                    {
+                        "Name": "möthod",
+                        "StartLine": 4,
+                        "EndLine": 4,
+                        "Signature": "möthod(Ñame $ä, Ünï\\X $ö): Ñame",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "fünc",
+                "NamespacedName": "Ünï\\Cödé\\fünc",
+                "Namespace": "Ünï\\Cödé",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Signature": "fünc(Ünï\\Cödé\\Ñame $x): ?Ünï\\Cödé\\Ñame",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 6,
+            "Comments": 1,
+            "NonComment": 5
+        },
+        "Ignored": [
+            4
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Ñame",
+                "NamespacedName": "Ünï\\Cödé\\Ñame",
+                "Namespace": "Ünï\\Cödé",
+                "StartLine": 4,
+                "EndLine": 4,
+                "Methods": [
+                    {
+                        "Name": "möthod",
+                        "StartLine": 4,
+                        "EndLine": 4,
+                        "Signature": "möthod(Ñame $ä, Ünï\\X $ö): Ñame",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "fünc",
+                "NamespacedName": "Ünï\\Cödé\\fünc",
+                "Namespace": "Ünï\\Cödé",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Signature": "fünc(Ünï\\Cödé\\Ñame $x): ?Ünï\\Cödé\\Ñame",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 6,
+            "Comments": 1,
+            "NonComment": 5
+        },
+        "Ignored": [
+            4
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Ñame",
+                "NamespacedName": "Ünï\\Cödé\\Ñame",
+                "Namespace": "Ünï\\Cödé",
+                "StartLine": 4,
+                "EndLine": 4,
+                "Methods": [
+                    {
+                        "Name": "möthod",
+                        "StartLine": 4,
+                        "EndLine": 4,
+                        "Signature": "möthod(Ñame $ä, Ünï\\X $ö): Ñame",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "fünc",
+                "NamespacedName": "Ünï\\Cödé\\fünc",
+                "Namespace": "Ünï\\Cödé",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Signature": "fünc(Ünï\\Cödé\\Ñame $x): ?Ünï\\Cödé\\Ñame",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 6,
+            "Comments": 1,
+            "NonComment": 5
+        },
+        "Ignored": [
+            4
+        ]
+    }
+}

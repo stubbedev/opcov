@@ -1,0 +1,433 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Dup",
+                "NamespacedName": "T\\Dup",
+                "Namespace": "T",
+                "StartLine": 21,
+                "EndLine": 21,
+                "Methods": [
+                    {
+                        "Name": "second",
+                        "StartLine": 21,
+                        "EndLine": 21,
+                        "Signature": "second()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Other1",
+                "NamespacedName": "T\\Other1",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 20,
+                        "EndLine": 20,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Nested",
+                "NamespacedName": "T\\Nested",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Methods": [
+                    {
+                        "Name": "n",
+                        "StartLine": 20,
+                        "EndLine": 20,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "En",
+                "NamespacedName": "T\\En",
+                "Namespace": "T",
+                "StartLine": 26,
+                "EndLine": 31,
+                "Methods": []
+            },
+            {
+                "Name": "Hk",
+                "NamespacedName": "T\\Hk",
+                "Namespace": "T",
+                "StartLine": 32,
+                "EndLine": 42,
+                "Methods": [
+                    {
+                        "Name": "p",
+                        "StartLine": 39,
+                        "EndLine": 41,
+                        "Signature": "p($a)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "dnf",
+                "NamespacedName": "T\\dnf",
+                "Namespace": "T",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Signature": "dnf((\\T\\A&\\A\\B)|null $x): ?int",
+                "Complexity": 1
+            },
+            {
+                "Name": "attributeWithComment",
+                "NamespacedName": "T\\attributeWithComment",
+                "Namespace": "T",
+                "StartLine": 13,
+                "EndLine": 13,
+                "Signature": "attributeWithComment()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docInAttribute",
+                "NamespacedName": "T\\docInAttribute",
+                "Namespace": "T",
+                "StartLine": 15,
+                "EndLine": 15,
+                "Signature": "docInAttribute()",
+                "Complexity": 1
+            },
+            {
+                "Name": "nf",
+                "NamespacedName": "T\\nf",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Signature": "nf()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 47,
+            "Comments": 16,
+            "NonComment": 31
+        },
+        "Ignored": [
+            12,
+            13,
+            14,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            27,
+            28,
+            32,
+            34,
+            35,
+            36,
+            37,
+            39,
+            40,
+            41
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Dup",
+                "NamespacedName": "T\\Dup",
+                "Namespace": "T",
+                "StartLine": 21,
+                "EndLine": 21,
+                "Methods": [
+                    {
+                        "Name": "second",
+                        "StartLine": 21,
+                        "EndLine": 21,
+                        "Signature": "second()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Other1",
+                "NamespacedName": "T\\Other1",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 20,
+                        "EndLine": 20,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Nested",
+                "NamespacedName": "T\\Nested",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Methods": [
+                    {
+                        "Name": "n",
+                        "StartLine": 20,
+                        "EndLine": 20,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "En",
+                "NamespacedName": "T\\En",
+                "Namespace": "T",
+                "StartLine": 26,
+                "EndLine": 31,
+                "Methods": []
+            },
+            {
+                "Name": "Hk",
+                "NamespacedName": "T\\Hk",
+                "Namespace": "T",
+                "StartLine": 32,
+                "EndLine": 42,
+                "Methods": [
+                    {
+                        "Name": "p",
+                        "StartLine": 39,
+                        "EndLine": 41,
+                        "Signature": "p($a)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "dnf",
+                "NamespacedName": "T\\dnf",
+                "Namespace": "T",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Signature": "dnf((\\T\\A&\\A\\B)|null $x): ?int",
+                "Complexity": 1
+            },
+            {
+                "Name": "attributeWithComment",
+                "NamespacedName": "T\\attributeWithComment",
+                "Namespace": "T",
+                "StartLine": 13,
+                "EndLine": 13,
+                "Signature": "attributeWithComment()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docInAttribute",
+                "NamespacedName": "T\\docInAttribute",
+                "Namespace": "T",
+                "StartLine": 15,
+                "EndLine": 15,
+                "Signature": "docInAttribute()",
+                "Complexity": 1
+            },
+            {
+                "Name": "nf",
+                "NamespacedName": "T\\nf",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Signature": "nf()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 47,
+            "Comments": 16,
+            "NonComment": 31
+        },
+        "Ignored": [
+            12,
+            13,
+            14,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            27,
+            28,
+            32,
+            34,
+            35,
+            36,
+            37,
+            39,
+            40,
+            41
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Dup",
+                "NamespacedName": "T\\Dup",
+                "Namespace": "T",
+                "StartLine": 21,
+                "EndLine": 21,
+                "Methods": [
+                    {
+                        "Name": "second",
+                        "StartLine": 21,
+                        "EndLine": 21,
+                        "Signature": "second()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Other1",
+                "NamespacedName": "T\\Other1",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 20,
+                        "EndLine": 20,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Nested",
+                "NamespacedName": "T\\Nested",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Methods": [
+                    {
+                        "Name": "n",
+                        "StartLine": 20,
+                        "EndLine": 20,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "En",
+                "NamespacedName": "T\\En",
+                "Namespace": "T",
+                "StartLine": 26,
+                "EndLine": 31,
+                "Methods": []
+            },
+            {
+                "Name": "Hk",
+                "NamespacedName": "T\\Hk",
+                "Namespace": "T",
+                "StartLine": 32,
+                "EndLine": 42,
+                "Methods": [
+                    {
+                        "Name": "p",
+                        "StartLine": 39,
+                        "EndLine": 41,
+                        "Signature": "p($a)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "dnf",
+                "NamespacedName": "T\\dnf",
+                "Namespace": "T",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Signature": "dnf((\\T\\A&\\A\\B)|null $x): ?int",
+                "Complexity": 1
+            },
+            {
+                "Name": "attributeWithComment",
+                "NamespacedName": "T\\attributeWithComment",
+                "Namespace": "T",
+                "StartLine": 13,
+                "EndLine": 13,
+                "Signature": "attributeWithComment()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docInAttribute",
+                "NamespacedName": "T\\docInAttribute",
+                "Namespace": "T",
+                "StartLine": 15,
+                "EndLine": 15,
+                "Signature": "docInAttribute()",
+                "Complexity": 1
+            },
+            {
+                "Name": "nf",
+                "NamespacedName": "T\\nf",
+                "Namespace": "T",
+                "StartLine": 20,
+                "EndLine": 20,
+                "Signature": "nf()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 47,
+            "Comments": 16,
+            "NonComment": 31
+        },
+        "Ignored": [
+            12,
+            14,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            27,
+            32,
+            34,
+            39
+        ]
+    }
+}

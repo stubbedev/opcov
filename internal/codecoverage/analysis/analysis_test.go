@@ -1,0 +1,110 @@
+package analysis_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/codecoverage/analysis"
+)
+
+const (
+	sourcePattern        = "*.php"
+	expectedSuffix       = ".json"
+	testdataDir          = "testdata"
+	invalidDir           = "invalid"
+	minimumSources       = 20
+	errList              = "list %s: %v"
+	errRead              = "read %s: %v"
+	errDecode            = "decode %s: %v"
+	errFewSources        = "expected at least %d sources in %s, found %d"
+	errModes             = "%s covers modes %v, want %v"
+	errAnalyse           = "analyse: %v"
+	errResult            = "result differs from php-code-coverage:\n got %+v\nwant %+v"
+	errAccepted          = "accepted a source php-parser rejects: %+v"
+	honourMode           = "honour"
+	ignoreDeprecatedMode = "ignoreDeprecated"
+	disregardMode        = "disregard"
+)
+
+const version = token.PHP85
+
+var modes = map[string]analysis.Options{
+	honourMode:           {Annotations: analysis.HonourAnnotations, Deprecated: analysis.KeepDeprecated},
+	ignoreDeprecatedMode: {Annotations: analysis.HonourAnnotations, Deprecated: analysis.IgnoreDeprecated},
+	disregardMode:        {Annotations: analysis.DisregardAnnotations, Deprecated: analysis.KeepDeprecated},
+}
+
+func sources(t *testing.T, dir string) []string {
+	t.Helper()
+	pattern := filepath.Join(dir, sourcePattern)
+	paths, err := filepath.Glob(pattern)
+	if err != nil {
+		t.Fatalf(errList, pattern, err)
+	}
+	return paths
+}
+
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf(errRead, path, err)
+	}
+	return data
+}
+
+func expected(t *testing.T, path string) map[string]analysis.Result {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(read(t, path)))
+	decoder.DisallowUnknownFields()
+	var want map[string]analysis.Result
+	if err := decoder.Decode(&want); err != nil {
+		t.Fatalf(errDecode, path, err)
+	}
+	if len(want) != len(modes) {
+		t.Fatalf(errModes, path, want, modes)
+	}
+	return want
+}
+
+func TestAnalyseMatchesPHPCodeCoverage(t *testing.T) {
+	paths := sources(t, testdataDir)
+	if len(paths) < minimumSources {
+		t.Fatalf(errFewSources, minimumSources, testdataDir, len(paths))
+	}
+	for _, path := range paths {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			source := string(read(t, path))
+			want := expected(t, strings.TrimSuffix(path, filepath.Ext(path))+expectedSuffix)
+			for mode, options := range modes {
+				t.Run(mode, func(t *testing.T) {
+					got, err := analysis.Analyse(source, version, options)
+					if err != nil {
+						t.Fatalf(errAnalyse, err)
+					}
+					if !reflect.DeepEqual(got, want[mode]) {
+						t.Errorf(errResult, got, want[mode])
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestAnalyseRejectsWhatPHPParserRejects(t *testing.T) {
+	dir := filepath.Join(testdataDir, invalidDir)
+	for _, path := range sources(t, dir) {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			if got, err := analysis.Analyse(string(read(t, path)), version, modes[honourMode]); err == nil {
+				t.Errorf(errAccepted, got)
+			}
+		})
+	}
+}

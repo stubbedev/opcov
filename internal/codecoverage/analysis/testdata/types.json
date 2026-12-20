@@ -1,0 +1,263 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Base",
+                "NamespacedName": "App\\Model\\Base",
+                "Namespace": "App\\Model",
+                "StartLine": 13,
+                "EndLine": 31,
+                "Methods": [
+                    {
+                        "Name": "make",
+                        "StartLine": 15,
+                        "EndLine": 15,
+                        "Signature": "make(?Alias $a, Foo|Baz|null $b, Foo&Baz $c, (Foo&Baz)|null $d): static",
+                        "Visibility": 1,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "refs",
+                        "StartLine": 17,
+                        "EndLine": 20,
+                        "Signature": "&refs(int $a, string $rest): ?self",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "special",
+                        "StartLine": 22,
+                        "EndLine": 25,
+                        "Signature": "special(self $a, parent $b, ?parent $c, SELF|int $d, Fully\\Qualified $e, Rel $f, Sub\\Qual $g, ?Fully\\Q $h, ?Sub\\Q $i, ?R $j): mixed",
+                        "Visibility": 2,
+                        "Complexity": 2
+                    },
+                    {
+                        "Name": "iter",
+                        "StartLine": 27,
+                        "EndLine": 30,
+                        "Signature": "iter(iterable $i, callable $c, array $a, object $o, false|null $f, ?object $x): array",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "topLevel",
+                "NamespacedName": "App\\Model\\topLevel",
+                "Namespace": "App\\Model",
+                "StartLine": 33,
+                "EndLine": 36,
+                "Signature": "topLevel(?Other\\Thing $a, \\Other\\Foo|\\Other\\Bar\\Baz|null $b, \\Other\\Foo&\\Other\\Bar\\Baz $c, (\\Other\\Foo&\\Other\\Bar\\Baz)|null $d, X\\Y $x, App\\Model\\R $r, \\App\\Model\\Sub\\Q|int $q): ?Other\\Foo",
+                "Complexity": 1
+            },
+            {
+                "Name": "byRef",
+                "NamespacedName": "App\\Model\\byRef",
+                "Namespace": "App\\Model",
+                "StartLine": 38,
+                "EndLine": 38,
+                "Signature": "&byRef(): \\Other\\Foo|\\App\\Model\\Bar\\Baz|\\Fq|\\App\\Model\\Rel",
+                "Complexity": 1
+            },
+            {
+                "Name": "noTypes",
+                "NamespacedName": "App\\Model\\noTypes",
+                "Namespace": "App\\Model",
+                "StartLine": 40,
+                "EndLine": 40,
+                "Signature": "noTypes($a, $b, $c)",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 41,
+            "Comments": 0,
+            "NonComment": 41
+        },
+        "Ignored": [
+            8,
+            9,
+            10,
+            11,
+            13
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Base",
+                "NamespacedName": "App\\Model\\Base",
+                "Namespace": "App\\Model",
+                "StartLine": 13,
+                "EndLine": 31,
+                "Methods": [
+                    {
+                        "Name": "make",
+                        "StartLine": 15,
+                        "EndLine": 15,
+                        "Signature": "make(?Alias $a, Foo|Baz|null $b, Foo&Baz $c, (Foo&Baz)|null $d): static",
+                        "Visibility": 1,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "refs",
+                        "StartLine": 17,
+                        "EndLine": 20,
+                        "Signature": "&refs(int $a, string $rest): ?self",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "special",
+                        "StartLine": 22,
+                        "EndLine": 25,
+                        "Signature": "special(self $a, parent $b, ?parent $c, SELF|int $d, Fully\\Qualified $e, Rel $f, Sub\\Qual $g, ?Fully\\Q $h, ?Sub\\Q $i, ?R $j): mixed",
+                        "Visibility": 2,
+                        "Complexity": 2
+                    },
+                    {
+                        "Name": "iter",
+                        "StartLine": 27,
+                        "EndLine": 30,
+                        "Signature": "iter(iterable $i, callable $c, array $a, object $o, false|null $f, ?object $x): array",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "topLevel",
+                "NamespacedName": "App\\Model\\topLevel",
+                "Namespace": "App\\Model",
+                "StartLine": 33,
+                "EndLine": 36,
+                "Signature": "topLevel(?Other\\Thing $a, \\Other\\Foo|\\Other\\Bar\\Baz|null $b, \\Other\\Foo&\\Other\\Bar\\Baz $c, (\\Other\\Foo&\\Other\\Bar\\Baz)|null $d, X\\Y $x, App\\Model\\R $r, \\App\\Model\\Sub\\Q|int $q): ?Other\\Foo",
+                "Complexity": 1
+            },
+            {
+                "Name": "byRef",
+                "NamespacedName": "App\\Model\\byRef",
+                "Namespace": "App\\Model",
+                "StartLine": 38,
+                "EndLine": 38,
+                "Signature": "&byRef(): \\Other\\Foo|\\App\\Model\\Bar\\Baz|\\Fq|\\App\\Model\\Rel",
+                "Complexity": 1
+            },
+            {
+                "Name": "noTypes",
+                "NamespacedName": "App\\Model\\noTypes",
+                "Namespace": "App\\Model",
+                "StartLine": 40,
+                "EndLine": 40,
+                "Signature": "noTypes($a, $b, $c)",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 41,
+            "Comments": 0,
+            "NonComment": 41
+        },
+        "Ignored": [
+            8,
+            9,
+            10,
+            11,
+            13
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Base",
+                "NamespacedName": "App\\Model\\Base",
+                "Namespace": "App\\Model",
+                "StartLine": 13,
+                "EndLine": 31,
+                "Methods": [
+                    {
+                        "Name": "make",
+                        "StartLine": 15,
+                        "EndLine": 15,
+                        "Signature": "make(?Alias $a, Foo|Baz|null $b, Foo&Baz $c, (Foo&Baz)|null $d): static",
+                        "Visibility": 1,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "refs",
+                        "StartLine": 17,
+                        "EndLine": 20,
+                        "Signature": "&refs(int $a, string $rest): ?self",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "special",
+                        "StartLine": 22,
+                        "EndLine": 25,
+                        "Signature": "special(self $a, parent $b, ?parent $c, SELF|int $d, Fully\\Qualified $e, Rel $f, Sub\\Qual $g, ?Fully\\Q $h, ?Sub\\Q $i, ?R $j): mixed",
+                        "Visibility": 2,
+                        "Complexity": 2
+                    },
+                    {
+                        "Name": "iter",
+                        "StartLine": 27,
+                        "EndLine": 30,
+                        "Signature": "iter(iterable $i, callable $c, array $a, object $o, false|null $f, ?object $x): array",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "topLevel",
+                "NamespacedName": "App\\Model\\topLevel",
+                "Namespace": "App\\Model",
+                "StartLine": 33,
+                "EndLine": 36,
+                "Signature": "topLevel(?Other\\Thing $a, \\Other\\Foo|\\Other\\Bar\\Baz|null $b, \\Other\\Foo&\\Other\\Bar\\Baz $c, (\\Other\\Foo&\\Other\\Bar\\Baz)|null $d, X\\Y $x, App\\Model\\R $r, \\App\\Model\\Sub\\Q|int $q): ?Other\\Foo",
+                "Complexity": 1
+            },
+            {
+                "Name": "byRef",
+                "NamespacedName": "App\\Model\\byRef",
+                "Namespace": "App\\Model",
+                "StartLine": 38,
+                "EndLine": 38,
+                "Signature": "&byRef(): \\Other\\Foo|\\App\\Model\\Bar\\Baz|\\Fq|\\App\\Model\\Rel",
+                "Complexity": 1
+            },
+            {
+                "Name": "noTypes",
+                "NamespacedName": "App\\Model\\noTypes",
+                "Namespace": "App\\Model",
+                "StartLine": 40,
+                "EndLine": 40,
+                "Signature": "noTypes($a, $b, $c)",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 41,
+            "Comments": 0,
+            "NonComment": 41
+        },
+        "Ignored": [
+            8,
+            9,
+            10,
+            11,
+            13
+        ]
+    }
+}

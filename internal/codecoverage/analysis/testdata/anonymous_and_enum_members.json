@@ -1,0 +1,155 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "E",
+                "NamespacedName": "N\\E",
+                "Namespace": "N",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Methods": []
+            },
+            {
+                "Name": "P",
+                "NamespacedName": "N\\P",
+                "Namespace": "N",
+                "StartLine": 7,
+                "EndLine": 7,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 7,
+                        "EndLine": 7,
+                        "Signature": "__construct($y)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "h",
+                "NamespacedName": "h",
+                "Namespace": "",
+                "StartLine": 12,
+                "EndLine": 12,
+                "Signature": "&h(): ?N\\Z",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 14,
+            "Comments": 0,
+            "NonComment": 14
+        },
+        "Ignored": [
+            4,
+            6,
+            7
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "E",
+                "NamespacedName": "N\\E",
+                "Namespace": "N",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Methods": []
+            },
+            {
+                "Name": "P",
+                "NamespacedName": "N\\P",
+                "Namespace": "N",
+                "StartLine": 7,
+                "EndLine": 7,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 7,
+                        "EndLine": 7,
+                        "Signature": "__construct($y)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "h",
+                "NamespacedName": "h",
+                "Namespace": "",
+                "StartLine": 12,
+                "EndLine": 12,
+                "Signature": "&h(): ?N\\Z",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 14,
+            "Comments": 0,
+            "NonComment": 14
+        },
+        "Ignored": [
+            4,
+            6,
+            7
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "E",
+                "NamespacedName": "N\\E",
+                "Namespace": "N",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Methods": []
+            },
+            {
+                "Name": "P",
+                "NamespacedName": "N\\P",
+                "Namespace": "N",
+                "StartLine": 7,
+                "EndLine": 7,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 7,
+                        "EndLine": 7,
+                        "Signature": "__construct($y)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "h",
+                "NamespacedName": "h",
+                "Namespace": "",
+                "StartLine": 12,
+                "EndLine": 12,
+                "Signature": "&h(): ?N\\Z",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 14,
+            "Comments": 0,
+            "NonComment": 14
+        },
+        "Ignored": [
+            4,
+            6,
+            7
+        ]
+    }
+}

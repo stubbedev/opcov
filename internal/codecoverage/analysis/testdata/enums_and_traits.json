@@ -1,0 +1,350 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Suit",
+                "NamespacedName": "E\\Suit",
+                "Namespace": "E",
+                "StartLine": 4,
+                "EndLine": 23,
+                "Methods": [
+                    {
+                        "Name": "color",
+                        "StartLine": 13,
+                        "EndLine": 20,
+                        "Signature": "color(): string",
+                        "Visibility": 0,
+                        "Complexity": 4
+                    },
+                    {
+                        "Name": "jsonSerialize",
+                        "StartLine": 22,
+                        "EndLine": 22,
+                        "Signature": "jsonSerialize(): mixed",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "UsesTraits",
+                "NamespacedName": "E\\UsesTraits",
+                "Namespace": "E",
+                "StartLine": 36,
+                "EndLine": 54,
+                "Methods": [
+                    {
+                        "Name": "f",
+                        "StartLine": 40,
+                        "EndLine": 53,
+                        "Signature": "f($x)",
+                        "Visibility": 0,
+                        "Complexity": 10
+                    }
+                ]
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "Helper",
+                "NamespacedName": "E\\Helper",
+                "Namespace": "E",
+                "StartLine": 25,
+                "EndLine": 32,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 27,
+                        "EndLine": 27,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 5
+                    },
+                    {
+                        "Name": "b",
+                        "StartLine": 28,
+                        "EndLine": 28,
+                        "Signature": "b()",
+                        "Visibility": 1,
+                        "Complexity": 4
+                    },
+                    {
+                        "Name": "c",
+                        "StartLine": 29,
+                        "EndLine": 29,
+                        "Signature": "c()",
+                        "Visibility": 2,
+                        "Complexity": 3
+                    },
+                    {
+                        "Name": "d",
+                        "StartLine": 30,
+                        "EndLine": 30,
+                        "Signature": "d()",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "e",
+                        "StartLine": 31,
+                        "EndLine": 31,
+                        "Signature": "e()",
+                        "Visibility": 0,
+                        "Complexity": 3
+                    }
+                ]
+            },
+            {
+                "Name": "Second",
+                "NamespacedName": "E\\Second",
+                "Namespace": "E",
+                "StartLine": 34,
+                "EndLine": 34,
+                "Methods": []
+            }
+        ],
+        "Functions": [],
+        "Lines": {
+            "Lines": 55,
+            "Comments": 0,
+            "NonComment": 55
+        },
+        "Ignored": [
+            25,
+            34,
+            36
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Suit",
+                "NamespacedName": "E\\Suit",
+                "Namespace": "E",
+                "StartLine": 4,
+                "EndLine": 23,
+                "Methods": [
+                    {
+                        "Name": "color",
+                        "StartLine": 13,
+                        "EndLine": 20,
+                        "Signature": "color(): string",
+                        "Visibility": 0,
+                        "Complexity": 4
+                    },
+                    {
+                        "Name": "jsonSerialize",
+                        "StartLine": 22,
+                        "EndLine": 22,
+                        "Signature": "jsonSerialize(): mixed",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "UsesTraits",
+                "NamespacedName": "E\\UsesTraits",
+                "Namespace": "E",
+                "StartLine": 36,
+                "EndLine": 54,
+                "Methods": [
+                    {
+                        "Name": "f",
+                        "StartLine": 40,
+                        "EndLine": 53,
+                        "Signature": "f($x)",
+                        "Visibility": 0,
+                        "Complexity": 10
+                    }
+                ]
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "Helper",
+                "NamespacedName": "E\\Helper",
+                "Namespace": "E",
+                "StartLine": 25,
+                "EndLine": 32,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 27,
+                        "EndLine": 27,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 5
+                    },
+                    {
+                        "Name": "b",
+                        "StartLine": 28,
+                        "EndLine": 28,
+                        "Signature": "b()",
+                        "Visibility": 1,
+                        "Complexity": 4
+                    },
+                    {
+                        "Name": "c",
+                        "StartLine": 29,
+                        "EndLine": 29,
+                        "Signature": "c()",
+                        "Visibility": 2,
+                        "Complexity": 3
+                    },
+                    {
+                        "Name": "d",
+                        "StartLine": 30,
+                        "EndLine": 30,
+                        "Signature": "d()",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "e",
+                        "StartLine": 31,
+                        "EndLine": 31,
+                        "Signature": "e()",
+                        "Visibility": 0,
+                        "Complexity": 3
+                    }
+                ]
+            },
+            {
+                "Name": "Second",
+                "NamespacedName": "E\\Second",
+                "Namespace": "E",
+                "StartLine": 34,
+                "EndLine": 34,
+                "Methods": []
+            }
+        ],
+        "Functions": [],
+        "Lines": {
+            "Lines": 55,
+            "Comments": 0,
+            "NonComment": 55
+        },
+        "Ignored": [
+            25,
+            34,
+            36
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Suit",
+                "NamespacedName": "E\\Suit",
+                "Namespace": "E",
+                "StartLine": 4,
+                "EndLine": 23,
+                "Methods": [
+                    {
+                        "Name": "color",
+                        "StartLine": 13,
+                        "EndLine": 20,
+                        "Signature": "color(): string",
+                        "Visibility": 0,
+                        "Complexity": 4
+                    },
+                    {
+                        "Name": "jsonSerialize",
+                        "StartLine": 22,
+                        "EndLine": 22,
+                        "Signature": "jsonSerialize(): mixed",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "UsesTraits",
+                "NamespacedName": "E\\UsesTraits",
+                "Namespace": "E",
+                "StartLine": 36,
+                "EndLine": 54,
+                "Methods": [
+                    {
+                        "Name": "f",
+                        "StartLine": 40,
+                        "EndLine": 53,
+                        "Signature": "f($x)",
+                        "Visibility": 0,
+                        "Complexity": 10
+                    }
+                ]
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "Helper",
+                "NamespacedName": "E\\Helper",
+                "Namespace": "E",
+                "StartLine": 25,
+                "EndLine": 32,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 27,
+                        "EndLine": 27,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 5
+                    },
+                    {
+                        "Name": "b",
+                        "StartLine": 28,
+                        "EndLine": 28,
+                        "Signature": "b()",
+                        "Visibility": 1,
+                        "Complexity": 4
+                    },
+                    {
+                        "Name": "c",
+                        "StartLine": 29,
+                        "EndLine": 29,
+                        "Signature": "c()",
+                        "Visibility": 2,
+                        "Complexity": 3
+                    },
+                    {
+                        "Name": "d",
+                        "StartLine": 30,
+                        "EndLine": 30,
+                        "Signature": "d()",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "e",
+                        "StartLine": 31,
+                        "EndLine": 31,
+                        "Signature": "e()",
+                        "Visibility": 0,
+                        "Complexity": 3
+                    }
+                ]
+            },
+            {
+                "Name": "Second",
+                "NamespacedName": "E\\Second",
+                "Namespace": "E",
+                "StartLine": 34,
+                "EndLine": 34,
+                "Methods": []
+            }
+        ],
+        "Functions": [],
+        "Lines": {
+            "Lines": 55,
+            "Comments": 0,
+            "NonComment": 55
+        },
+        "Ignored": [
+            25,
+            34,
+            36
+        ]
+    }
+}

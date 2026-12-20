@@ -1,0 +1,125 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "X",
+                "NamespacedName": "A\\X",
+                "Namespace": "A",
+                "StartLine": 4,
+                "EndLine": 4,
+                "Methods": []
+            },
+            {
+                "Name": "Y",
+                "NamespacedName": "Y",
+                "Namespace": "",
+                "StartLine": 8,
+                "EndLine": 8,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "g",
+                "NamespacedName": "g",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "g(A\\X $x, X $y): A\\X",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 13,
+            "Comments": 3,
+            "NonComment": 10
+        },
+        "Ignored": [
+            4,
+            8
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "X",
+                "NamespacedName": "A\\X",
+                "Namespace": "A",
+                "StartLine": 4,
+                "EndLine": 4,
+                "Methods": []
+            },
+            {
+                "Name": "Y",
+                "NamespacedName": "Y",
+                "Namespace": "",
+                "StartLine": 8,
+                "EndLine": 8,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "g",
+                "NamespacedName": "g",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "g(A\\X $x, X $y): A\\X",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 13,
+            "Comments": 3,
+            "NonComment": 10
+        },
+        "Ignored": [
+            4,
+            8
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "X",
+                "NamespacedName": "A\\X",
+                "Namespace": "A",
+                "StartLine": 4,
+                "EndLine": 4,
+                "Methods": []
+            },
+            {
+                "Name": "Y",
+                "NamespacedName": "Y",
+                "Namespace": "",
+                "StartLine": 8,
+                "EndLine": 8,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "g",
+                "NamespacedName": "g",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "g(A\\X $x, X $y): A\\X",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 13,
+            "Comments": 3,
+            "NonComment": 10
+        },
+        "Ignored": [
+            4,
+            8
+        ]
+    }
+}

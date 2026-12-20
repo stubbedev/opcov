@@ -1,0 +1,290 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Dup",
+                "NamespacedName": "N1\\Dup",
+                "Namespace": "N1",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Methods": [
+                    {
+                        "Name": "b",
+                        "StartLine": 11,
+                        "EndLine": 11,
+                        "Signature": "b()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "InFunction",
+                "NamespacedName": "N1\\InFunction",
+                "Namespace": "N1",
+                "StartLine": 16,
+                "EndLine": 16,
+                "Methods": []
+            },
+            {
+                "Name": "Dup",
+                "NamespacedName": "N2\\Dup",
+                "Namespace": "N2",
+                "StartLine": 25,
+                "EndLine": 25,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "cond",
+                "NamespacedName": "N1\\cond",
+                "Namespace": "N1",
+                "StartLine": 31,
+                "EndLine": 31,
+                "Signature": "cond()",
+                "Complexity": 1
+            },
+            {
+                "Name": "outer",
+                "NamespacedName": "N1\\outer",
+                "Namespace": "N1",
+                "StartLine": 14,
+                "EndLine": 21,
+                "Signature": "outer()",
+                "Complexity": 1
+            },
+            {
+                "Name": "inner",
+                "NamespacedName": "N1\\inner",
+                "Namespace": "N1",
+                "StartLine": 15,
+                "EndLine": 17,
+                "Signature": "inner()",
+                "Complexity": 1
+            },
+            {
+                "Name": "inClosure",
+                "NamespacedName": "N1\\inClosure",
+                "Namespace": "N1",
+                "StartLine": 19,
+                "EndLine": 19,
+                "Signature": "inClosure()",
+                "Complexity": 1
+            },
+            {
+                "Name": "outer",
+                "NamespacedName": "N2\\outer",
+                "Namespace": "N2",
+                "StartLine": 27,
+                "EndLine": 27,
+                "Signature": "outer()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 32,
+            "Comments": 0,
+            "NonComment": 32
+        },
+        "Ignored": [
+            9,
+            11,
+            16,
+            25
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Dup",
+                "NamespacedName": "N1\\Dup",
+                "Namespace": "N1",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Methods": [
+                    {
+                        "Name": "b",
+                        "StartLine": 11,
+                        "EndLine": 11,
+                        "Signature": "b()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "InFunction",
+                "NamespacedName": "N1\\InFunction",
+                "Namespace": "N1",
+                "StartLine": 16,
+                "EndLine": 16,
+                "Methods": []
+            },
+            {
+                "Name": "Dup",
+                "NamespacedName": "N2\\Dup",
+                "Namespace": "N2",
+                "StartLine": 25,
+                "EndLine": 25,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "cond",
+                "NamespacedName": "N1\\cond",
+                "Namespace": "N1",
+                "StartLine": 31,
+                "EndLine": 31,
+                "Signature": "cond()",
+                "Complexity": 1
+            },
+            {
+                "Name": "outer",
+                "NamespacedName": "N1\\outer",
+                "Namespace": "N1",
+                "StartLine": 14,
+                "EndLine": 21,
+                "Signature": "outer()",
+                "Complexity": 1
+            },
+            {
+                "Name": "inner",
+                "NamespacedName": "N1\\inner",
+                "Namespace": "N1",
+                "StartLine": 15,
+                "EndLine": 17,
+                "Signature": "inner()",
+                "Complexity": 1
+            },
+            {
+                "Name": "inClosure",
+                "NamespacedName": "N1\\inClosure",
+                "Namespace": "N1",
+                "StartLine": 19,
+                "EndLine": 19,
+                "Signature": "inClosure()",
+                "Complexity": 1
+            },
+            {
+                "Name": "outer",
+                "NamespacedName": "N2\\outer",
+                "Namespace": "N2",
+                "StartLine": 27,
+                "EndLine": 27,
+                "Signature": "outer()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 32,
+            "Comments": 0,
+            "NonComment": 32
+        },
+        "Ignored": [
+            9,
+            11,
+            16,
+            25
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Dup",
+                "NamespacedName": "N1\\Dup",
+                "Namespace": "N1",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Methods": [
+                    {
+                        "Name": "b",
+                        "StartLine": 11,
+                        "EndLine": 11,
+                        "Signature": "b()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "InFunction",
+                "NamespacedName": "N1\\InFunction",
+                "Namespace": "N1",
+                "StartLine": 16,
+                "EndLine": 16,
+                "Methods": []
+            },
+            {
+                "Name": "Dup",
+                "NamespacedName": "N2\\Dup",
+                "Namespace": "N2",
+                "StartLine": 25,
+                "EndLine": 25,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "cond",
+                "NamespacedName": "N1\\cond",
+                "Namespace": "N1",
+                "StartLine": 31,
+                "EndLine": 31,
+                "Signature": "cond()",
+                "Complexity": 1
+            },
+            {
+                "Name": "outer",
+                "NamespacedName": "N1\\outer",
+                "Namespace": "N1",
+                "StartLine": 14,
+                "EndLine": 21,
+                "Signature": "outer()",
+                "Complexity": 1
+            },
+            {
+                "Name": "inner",
+                "NamespacedName": "N1\\inner",
+                "Namespace": "N1",
+                "StartLine": 15,
+                "EndLine": 17,
+                "Signature": "inner()",
+                "Complexity": 1
+            },
+            {
+                "Name": "inClosure",
+                "NamespacedName": "N1\\inClosure",
+                "Namespace": "N1",
+                "StartLine": 19,
+                "EndLine": 19,
+                "Signature": "inClosure()",
+                "Complexity": 1
+            },
+            {
+                "Name": "outer",
+                "NamespacedName": "N2\\outer",
+                "Namespace": "N2",
+                "StartLine": 27,
+                "EndLine": 27,
+                "Signature": "outer()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 32,
+            "Comments": 0,
+            "NonComment": 32
+        },
+        "Ignored": [
+            9,
+            11,
+            16,
+            25
+        ]
+    }
+}

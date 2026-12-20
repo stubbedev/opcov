@@ -1,0 +1,187 @@
+{
+    "honour": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "a",
+                "NamespacedName": "a",
+                "Namespace": "",
+                "StartLine": 3,
+                "EndLine": 3,
+                "Signature": "a()",
+                "Complexity": 1
+            },
+            {
+                "Name": "b",
+                "NamespacedName": "b",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Signature": "b()",
+                "Complexity": 1
+            },
+            {
+                "Name": "c",
+                "NamespacedName": "c",
+                "Namespace": "",
+                "StartLine": 7,
+                "EndLine": 7,
+                "Signature": "c()",
+                "Complexity": 1
+            },
+            {
+                "Name": "d",
+                "NamespacedName": "d",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "d()",
+                "Complexity": 1
+            },
+            {
+                "Name": "e",
+                "NamespacedName": "e",
+                "Namespace": "",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Signature": "e()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 13,
+            "Comments": 6,
+            "NonComment": 7
+        },
+        "Ignored": [
+            2,
+            6,
+            7,
+            8,
+            9,
+            10
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "a",
+                "NamespacedName": "a",
+                "Namespace": "",
+                "StartLine": 3,
+                "EndLine": 3,
+                "Signature": "a()",
+                "Complexity": 1
+            },
+            {
+                "Name": "b",
+                "NamespacedName": "b",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Signature": "b()",
+                "Complexity": 1
+            },
+            {
+                "Name": "c",
+                "NamespacedName": "c",
+                "Namespace": "",
+                "StartLine": 7,
+                "EndLine": 7,
+                "Signature": "c()",
+                "Complexity": 1
+            },
+            {
+                "Name": "d",
+                "NamespacedName": "d",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "d()",
+                "Complexity": 1
+            },
+            {
+                "Name": "e",
+                "NamespacedName": "e",
+                "Namespace": "",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Signature": "e()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 13,
+            "Comments": 6,
+            "NonComment": 7
+        },
+        "Ignored": [
+            2,
+            6,
+            7,
+            8,
+            9,
+            10
+        ]
+    },
+    "disregard": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "a",
+                "NamespacedName": "a",
+                "Namespace": "",
+                "StartLine": 3,
+                "EndLine": 3,
+                "Signature": "a()",
+                "Complexity": 1
+            },
+            {
+                "Name": "b",
+                "NamespacedName": "b",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 5,
+                "Signature": "b()",
+                "Complexity": 1
+            },
+            {
+                "Name": "c",
+                "NamespacedName": "c",
+                "Namespace": "",
+                "StartLine": 7,
+                "EndLine": 7,
+                "Signature": "c()",
+                "Complexity": 1
+            },
+            {
+                "Name": "d",
+                "NamespacedName": "d",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "d()",
+                "Complexity": 1
+            },
+            {
+                "Name": "e",
+                "NamespacedName": "e",
+                "Namespace": "",
+                "StartLine": 11,
+                "EndLine": 11,
+                "Signature": "e()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 13,
+            "Comments": 6,
+            "NonComment": 7
+        },
+        "Ignored": []
+    }
+}

@@ -1,0 +1,35 @@
+{
+    "honour": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 4,
+            "Comments": 0,
+            "NonComment": 4
+        },
+        "Ignored": []
+    },
+    "ignoreDeprecated": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 4,
+            "Comments": 0,
+            "NonComment": 4
+        },
+        "Ignored": []
+    },
+    "disregard": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 4,
+            "Comments": 0,
+            "NonComment": 4
+        },
+        "Ignored": []
+    }
+}

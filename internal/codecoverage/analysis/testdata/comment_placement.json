@@ -1,0 +1,125 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "K",
+                "NamespacedName": "C\\K",
+                "Namespace": "C",
+                "StartLine": 45,
+                "EndLine": 56,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 50,
+                        "EndLine": 54,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "C\\f",
+                "Namespace": "C",
+                "StartLine": 41,
+                "EndLine": 44,
+                "Signature": "f($a): int",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 69,
+            "Comments": 22,
+            "NonComment": 47
+        },
+        "Ignored": [
+            45
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "K",
+                "NamespacedName": "C\\K",
+                "Namespace": "C",
+                "StartLine": 45,
+                "EndLine": 56,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 50,
+                        "EndLine": 54,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "C\\f",
+                "Namespace": "C",
+                "StartLine": 41,
+                "EndLine": 44,
+                "Signature": "f($a): int",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 69,
+            "Comments": 22,
+            "NonComment": 47
+        },
+        "Ignored": [
+            45
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "K",
+                "NamespacedName": "C\\K",
+                "Namespace": "C",
+                "StartLine": 45,
+                "EndLine": 56,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 50,
+                        "EndLine": 54,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "C\\f",
+                "Namespace": "C",
+                "StartLine": 41,
+                "EndLine": 44,
+                "Signature": "f($a): int",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 69,
+            "Comments": 22,
+            "NonComment": 47
+        },
+        "Ignored": [
+            45
+        ]
+    }
+}

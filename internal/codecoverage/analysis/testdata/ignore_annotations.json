@@ -1,0 +1,431 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "WholeClass",
+                "NamespacedName": "Ann\\WholeClass",
+                "Namespace": "Ann",
+                "StartLine": 11,
+                "EndLine": 17,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 13,
+                        "EndLine": 16,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Methods",
+                "NamespacedName": "Ann\\Methods",
+                "Namespace": "Ann",
+                "StartLine": 19,
+                "EndLine": 64,
+                "Methods": [
+                    {
+                        "Name": "ignored",
+                        "StartLine": 24,
+                        "EndLine": 27,
+                        "Signature": "ignored()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "deprecated",
+                        "StartLine": 32,
+                        "EndLine": 35,
+                        "Signature": "deprecated()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "deprecatedWithLineComment",
+                        "StartLine": 39,
+                        "EndLine": 42,
+                        "Signature": "deprecatedWithLineComment()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "lines",
+                        "StartLine": 44,
+                        "EndLine": 59,
+                        "Signature": "lines()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "docAfterModifier",
+                        "StartLine": 61,
+                        "EndLine": 63,
+                        "Signature": "docAfterModifier()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "DeprecatedEnum",
+                "NamespacedName": "Ann\\DeprecatedEnum",
+                "Namespace": "Ann",
+                "StartLine": 72,
+                "EndLine": 74,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "DeprecatedTrait",
+                "NamespacedName": "Ann\\DeprecatedTrait",
+                "Namespace": "Ann",
+                "StartLine": 67,
+                "EndLine": 69,
+                "Methods": []
+            }
+        ],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "Ann\\f",
+                "Namespace": "Ann",
+                "StartLine": 84,
+                "EndLine": 86,
+                "Signature": "f()",
+                "Complexity": 1
+            },
+            {
+                "Name": "g",
+                "NamespacedName": "Ann\\g",
+                "Namespace": "Ann",
+                "StartLine": 89,
+                "EndLine": 91,
+                "Signature": "g()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 92,
+            "Comments": 30,
+            "NonComment": 62
+        },
+        "Ignored": [
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            24,
+            25,
+            26,
+            27,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            67,
+            77,
+            78,
+            79,
+            84,
+            85,
+            86
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "WholeClass",
+                "NamespacedName": "Ann\\WholeClass",
+                "Namespace": "Ann",
+                "StartLine": 11,
+                "EndLine": 17,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 13,
+                        "EndLine": 16,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Methods",
+                "NamespacedName": "Ann\\Methods",
+                "Namespace": "Ann",
+                "StartLine": 19,
+                "EndLine": 64,
+                "Methods": [
+                    {
+                        "Name": "ignored",
+                        "StartLine": 24,
+                        "EndLine": 27,
+                        "Signature": "ignored()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "deprecated",
+                        "StartLine": 32,
+                        "EndLine": 35,
+                        "Signature": "deprecated()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "deprecatedWithLineComment",
+                        "StartLine": 39,
+                        "EndLine": 42,
+                        "Signature": "deprecatedWithLineComment()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "lines",
+                        "StartLine": 44,
+                        "EndLine": 59,
+                        "Signature": "lines()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "docAfterModifier",
+                        "StartLine": 61,
+                        "EndLine": 63,
+                        "Signature": "docAfterModifier()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "DeprecatedEnum",
+                "NamespacedName": "Ann\\DeprecatedEnum",
+                "Namespace": "Ann",
+                "StartLine": 72,
+                "EndLine": 74,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "DeprecatedTrait",
+                "NamespacedName": "Ann\\DeprecatedTrait",
+                "Namespace": "Ann",
+                "StartLine": 67,
+                "EndLine": 69,
+                "Methods": []
+            }
+        ],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "Ann\\f",
+                "Namespace": "Ann",
+                "StartLine": 84,
+                "EndLine": 86,
+                "Signature": "f()",
+                "Complexity": 1
+            },
+            {
+                "Name": "g",
+                "NamespacedName": "Ann\\g",
+                "Namespace": "Ann",
+                "StartLine": 89,
+                "EndLine": 91,
+                "Signature": "g()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 92,
+            "Comments": 30,
+            "NonComment": 62
+        },
+        "Ignored": [
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            24,
+            25,
+            26,
+            27,
+            32,
+            33,
+            34,
+            35,
+            39,
+            40,
+            41,
+            42,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            67,
+            68,
+            69,
+            72,
+            73,
+            74,
+            77,
+            78,
+            79,
+            84,
+            85,
+            86,
+            89,
+            90,
+            91
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "WholeClass",
+                "NamespacedName": "Ann\\WholeClass",
+                "Namespace": "Ann",
+                "StartLine": 11,
+                "EndLine": 17,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 13,
+                        "EndLine": 16,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Methods",
+                "NamespacedName": "Ann\\Methods",
+                "Namespace": "Ann",
+                "StartLine": 19,
+                "EndLine": 64,
+                "Methods": [
+                    {
+                        "Name": "ignored",
+                        "StartLine": 24,
+                        "EndLine": 27,
+                        "Signature": "ignored()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "deprecated",
+                        "StartLine": 32,
+                        "EndLine": 35,
+                        "Signature": "deprecated()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "deprecatedWithLineComment",
+                        "StartLine": 39,
+                        "EndLine": 42,
+                        "Signature": "deprecatedWithLineComment()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "lines",
+                        "StartLine": 44,
+                        "EndLine": 59,
+                        "Signature": "lines()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "docAfterModifier",
+                        "StartLine": 61,
+                        "EndLine": 63,
+                        "Signature": "docAfterModifier()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "DeprecatedEnum",
+                "NamespacedName": "Ann\\DeprecatedEnum",
+                "Namespace": "Ann",
+                "StartLine": 72,
+                "EndLine": 74,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "DeprecatedTrait",
+                "NamespacedName": "Ann\\DeprecatedTrait",
+                "Namespace": "Ann",
+                "StartLine": 67,
+                "EndLine": 69,
+                "Methods": []
+            }
+        ],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "Ann\\f",
+                "Namespace": "Ann",
+                "StartLine": 84,
+                "EndLine": 86,
+                "Signature": "f()",
+                "Complexity": 1
+            },
+            {
+                "Name": "g",
+                "NamespacedName": "Ann\\g",
+                "Namespace": "Ann",
+                "StartLine": 89,
+                "EndLine": 91,
+                "Signature": "g()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 92,
+            "Comments": 30,
+            "NonComment": 62
+        },
+        "Ignored": [
+            11,
+            19,
+            67,
+            77,
+            78,
+            79
+        ]
+    }
+}

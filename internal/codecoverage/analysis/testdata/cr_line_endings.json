@@ -1,0 +1,95 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Cr",
+                "NamespacedName": "Cr",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 14,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 8,
+                        "EndLine": 13,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 15,
+            "Comments": 3,
+            "NonComment": 12
+        },
+        "Ignored": [
+            5
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Cr",
+                "NamespacedName": "Cr",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 14,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 8,
+                        "EndLine": 13,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 15,
+            "Comments": 3,
+            "NonComment": 12
+        },
+        "Ignored": [
+            5
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Cr",
+                "NamespacedName": "Cr",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 14,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 8,
+                        "EndLine": 13,
+                        "Signature": "a()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 15,
+            "Comments": 3,
+            "NonComment": 12
+        },
+        "Ignored": [
+            5
+        ]
+    }
+}

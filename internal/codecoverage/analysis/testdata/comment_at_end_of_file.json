@@ -1,0 +1,68 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "A",
+                "NamespacedName": "A",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 3,
+            "Comments": 1,
+            "NonComment": 2
+        },
+        "Ignored": [
+            2
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "A",
+                "NamespacedName": "A",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 3,
+            "Comments": 1,
+            "NonComment": 2
+        },
+        "Ignored": [
+            2
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "A",
+                "NamespacedName": "A",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 3,
+            "Comments": 1,
+            "NonComment": 2
+        },
+        "Ignored": [
+            2
+        ]
+    }
+}

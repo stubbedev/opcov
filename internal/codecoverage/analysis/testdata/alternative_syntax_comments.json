@@ -1,0 +1,98 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "EmptyClass",
+                "NamespacedName": "EmptyClass",
+                "Namespace": "",
+                "StartLine": 34,
+                "EndLine": 37,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "empty_body",
+                "NamespacedName": "empty_body",
+                "Namespace": "",
+                "StartLine": 29,
+                "EndLine": 32,
+                "Signature": "empty_body()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 38,
+            "Comments": 7,
+            "NonComment": 31
+        },
+        "Ignored": [
+            34
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "EmptyClass",
+                "NamespacedName": "EmptyClass",
+                "Namespace": "",
+                "StartLine": 34,
+                "EndLine": 37,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "empty_body",
+                "NamespacedName": "empty_body",
+                "Namespace": "",
+                "StartLine": 29,
+                "EndLine": 32,
+                "Signature": "empty_body()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 38,
+            "Comments": 7,
+            "NonComment": 31
+        },
+        "Ignored": [
+            34
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "EmptyClass",
+                "NamespacedName": "EmptyClass",
+                "Namespace": "",
+                "StartLine": 34,
+                "EndLine": 37,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "empty_body",
+                "NamespacedName": "empty_body",
+                "Namespace": "",
+                "StartLine": 29,
+                "EndLine": 32,
+                "Signature": "empty_body()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 38,
+            "Comments": 7,
+            "NonComment": 31
+        },
+        "Ignored": [
+            34
+        ]
+    }
+}

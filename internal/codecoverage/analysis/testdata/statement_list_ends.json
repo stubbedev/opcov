@@ -1,0 +1,155 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "C",
+                "NamespacedName": "C",
+                "Namespace": "",
+                "StartLine": 41,
+                "EndLine": 46,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 43,
+                        "EndLine": 44,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "E",
+                "NamespacedName": "E",
+                "Namespace": "",
+                "StartLine": 51,
+                "EndLine": 52,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "T",
+                "NamespacedName": "T",
+                "Namespace": "",
+                "StartLine": 55,
+                "EndLine": 56,
+                "Methods": []
+            }
+        ],
+        "Functions": [],
+        "Lines": {
+            "Lines": 59,
+            "Comments": 29,
+            "NonComment": 30
+        },
+        "Ignored": [
+            41,
+            53,
+            54,
+            55
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "C",
+                "NamespacedName": "C",
+                "Namespace": "",
+                "StartLine": 41,
+                "EndLine": 46,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 43,
+                        "EndLine": 44,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "E",
+                "NamespacedName": "E",
+                "Namespace": "",
+                "StartLine": 51,
+                "EndLine": 52,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "T",
+                "NamespacedName": "T",
+                "Namespace": "",
+                "StartLine": 55,
+                "EndLine": 56,
+                "Methods": []
+            }
+        ],
+        "Functions": [],
+        "Lines": {
+            "Lines": 59,
+            "Comments": 29,
+            "NonComment": 30
+        },
+        "Ignored": [
+            41,
+            53,
+            54,
+            55
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "C",
+                "NamespacedName": "C",
+                "Namespace": "",
+                "StartLine": 41,
+                "EndLine": 46,
+                "Methods": [
+                    {
+                        "Name": "m",
+                        "StartLine": 43,
+                        "EndLine": 44,
+                        "Signature": "m()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "E",
+                "NamespacedName": "E",
+                "Namespace": "",
+                "StartLine": 51,
+                "EndLine": 52,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "T",
+                "NamespacedName": "T",
+                "Namespace": "",
+                "StartLine": 55,
+                "EndLine": 56,
+                "Methods": []
+            }
+        ],
+        "Functions": [],
+        "Lines": {
+            "Lines": 59,
+            "Comments": 29,
+            "NonComment": 30
+        },
+        "Ignored": [
+            41,
+            53,
+            54,
+            55
+        ]
+    }
+}

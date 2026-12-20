@@ -1,0 +1,350 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Abs",
+                "NamespacedName": "Abs",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 2,
+                        "EndLine": 2,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "b",
+                        "StartLine": 2,
+                        "EndLine": 2,
+                        "Signature": "b(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Impl",
+                "NamespacedName": "Impl",
+                "Namespace": "",
+                "StartLine": 4,
+                "EndLine": 13,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 5,
+                        "EndLine": 5,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "m",
+                        "StartLine": 6,
+                        "EndLine": 6,
+                        "Signature": "m(int $a): string",
+                        "Visibility": 0,
+                        "Complexity": 3
+                    },
+                    {
+                        "Name": "n",
+                        "StartLine": 7,
+                        "EndLine": 7,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "__get",
+                        "StartLine": 9,
+                        "EndLine": 9,
+                        "Signature": "__get($n)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "noVisibility",
+                        "StartLine": 10,
+                        "EndLine": 10,
+                        "Signature": "noVisibility()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "staticNoVisibility",
+                        "StartLine": 11,
+                        "EndLine": 11,
+                        "Signature": "staticNoVisibility()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "fps",
+                        "StartLine": 12,
+                        "EndLine": 12,
+                        "Signature": "fps()",
+                        "Visibility": 1,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "g",
+                "NamespacedName": "g",
+                "Namespace": "",
+                "StartLine": 14,
+                "EndLine": 14,
+                "Signature": "g()",
+                "Complexity": 2
+            }
+        ],
+        "Lines": {
+            "Lines": 18,
+            "Comments": 0,
+            "NonComment": 18
+        },
+        "Ignored": [
+            2,
+            3,
+            4
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Abs",
+                "NamespacedName": "Abs",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 2,
+                        "EndLine": 2,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "b",
+                        "StartLine": 2,
+                        "EndLine": 2,
+                        "Signature": "b(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Impl",
+                "NamespacedName": "Impl",
+                "Namespace": "",
+                "StartLine": 4,
+                "EndLine": 13,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 5,
+                        "EndLine": 5,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "m",
+                        "StartLine": 6,
+                        "EndLine": 6,
+                        "Signature": "m(int $a): string",
+                        "Visibility": 0,
+                        "Complexity": 3
+                    },
+                    {
+                        "Name": "n",
+                        "StartLine": 7,
+                        "EndLine": 7,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "__get",
+                        "StartLine": 9,
+                        "EndLine": 9,
+                        "Signature": "__get($n)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "noVisibility",
+                        "StartLine": 10,
+                        "EndLine": 10,
+                        "Signature": "noVisibility()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "staticNoVisibility",
+                        "StartLine": 11,
+                        "EndLine": 11,
+                        "Signature": "staticNoVisibility()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "fps",
+                        "StartLine": 12,
+                        "EndLine": 12,
+                        "Signature": "fps()",
+                        "Visibility": 1,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "g",
+                "NamespacedName": "g",
+                "Namespace": "",
+                "StartLine": 14,
+                "EndLine": 14,
+                "Signature": "g()",
+                "Complexity": 2
+            }
+        ],
+        "Lines": {
+            "Lines": 18,
+            "Comments": 0,
+            "NonComment": 18
+        },
+        "Ignored": [
+            2,
+            3,
+            4
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Abs",
+                "NamespacedName": "Abs",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 2,
+                        "EndLine": 2,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "b",
+                        "StartLine": 2,
+                        "EndLine": 2,
+                        "Signature": "b(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "Impl",
+                "NamespacedName": "Impl",
+                "Namespace": "",
+                "StartLine": 4,
+                "EndLine": 13,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 5,
+                        "EndLine": 5,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "m",
+                        "StartLine": 6,
+                        "EndLine": 6,
+                        "Signature": "m(int $a): string",
+                        "Visibility": 0,
+                        "Complexity": 3
+                    },
+                    {
+                        "Name": "n",
+                        "StartLine": 7,
+                        "EndLine": 7,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "__get",
+                        "StartLine": 9,
+                        "EndLine": 9,
+                        "Signature": "__get($n)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "noVisibility",
+                        "StartLine": 10,
+                        "EndLine": 10,
+                        "Signature": "noVisibility()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "staticNoVisibility",
+                        "StartLine": 11,
+                        "EndLine": 11,
+                        "Signature": "staticNoVisibility()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "fps",
+                        "StartLine": 12,
+                        "EndLine": 12,
+                        "Signature": "fps()",
+                        "Visibility": 1,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "g",
+                "NamespacedName": "g",
+                "Namespace": "",
+                "StartLine": 14,
+                "EndLine": 14,
+                "Signature": "g()",
+                "Complexity": 2
+            }
+        ],
+        "Lines": {
+            "Lines": 18,
+            "Comments": 0,
+            "NonComment": 18
+        },
+        "Ignored": [
+            2,
+            3,
+            4
+        ]
+    }
+}

@@ -1,0 +1,484 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "Ignored",
+                "NamespacedName": "Tests\\Ignored",
+                "Namespace": "Tests",
+                "StartLine": 8,
+                "EndLine": 14,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 10,
+                        "EndLine": 13,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "PartlyIgnored",
+                "NamespacedName": "Tests\\PartlyIgnored",
+                "Namespace": "Tests",
+                "StartLine": 16,
+                "EndLine": 57,
+                "Methods": [
+                    {
+                        "Name": "ignored",
+                        "StartLine": 19,
+                        "EndLine": 22,
+                        "Signature": "ignored(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "alsoIgnored",
+                        "StartLine": 25,
+                        "EndLine": 28,
+                        "Signature": "alsoIgnored(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "third",
+                        "StartLine": 32,
+                        "EndLine": 37,
+                        "Signature": "third(int $p, $q): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "closures",
+                        "StartLine": 47,
+                        "EndLine": 56,
+                        "Signature": "closures()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "E",
+                "NamespacedName": "Tests\\E",
+                "Namespace": "Tests",
+                "StartLine": 66,
+                "EndLine": 66,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "T",
+                "NamespacedName": "Tests\\T",
+                "Namespace": "Tests",
+                "StartLine": 69,
+                "EndLine": 69,
+                "Methods": []
+            }
+        ],
+        "Functions": [
+            {
+                "Name": "ignoredFunction",
+                "NamespacedName": "Tests\\ignoredFunction",
+                "Namespace": "Tests",
+                "StartLine": 60,
+                "EndLine": 63,
+                "Signature": "ignoredFunction()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docAfterAttribute",
+                "NamespacedName": "Tests\\docAfterAttribute",
+                "Namespace": "Tests",
+                "StartLine": 76,
+                "EndLine": 78,
+                "Signature": "docAfterAttribute()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docBeforeAttribute",
+                "NamespacedName": "Tests\\docBeforeAttribute",
+                "Namespace": "Tests",
+                "StartLine": 82,
+                "EndLine": 84,
+                "Signature": "docBeforeAttribute()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 85,
+            "Comments": 1,
+            "NonComment": 84
+        },
+        "Ignored": [
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            16,
+            18,
+            19,
+            20,
+            21,
+            22,
+            24,
+            25,
+            26,
+            27,
+            28,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            59,
+            60,
+            61,
+            62,
+            63,
+            65,
+            66,
+            68,
+            69,
+            71,
+            72,
+            74,
+            81,
+            82,
+            83,
+            84
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "Ignored",
+                "NamespacedName": "Tests\\Ignored",
+                "Namespace": "Tests",
+                "StartLine": 8,
+                "EndLine": 14,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 10,
+                        "EndLine": 13,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "PartlyIgnored",
+                "NamespacedName": "Tests\\PartlyIgnored",
+                "Namespace": "Tests",
+                "StartLine": 16,
+                "EndLine": 57,
+                "Methods": [
+                    {
+                        "Name": "ignored",
+                        "StartLine": 19,
+                        "EndLine": 22,
+                        "Signature": "ignored(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "alsoIgnored",
+                        "StartLine": 25,
+                        "EndLine": 28,
+                        "Signature": "alsoIgnored(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "third",
+                        "StartLine": 32,
+                        "EndLine": 37,
+                        "Signature": "third(int $p, $q): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "closures",
+                        "StartLine": 47,
+                        "EndLine": 56,
+                        "Signature": "closures()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "E",
+                "NamespacedName": "Tests\\E",
+                "Namespace": "Tests",
+                "StartLine": 66,
+                "EndLine": 66,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "T",
+                "NamespacedName": "Tests\\T",
+                "Namespace": "Tests",
+                "StartLine": 69,
+                "EndLine": 69,
+                "Methods": []
+            }
+        ],
+        "Functions": [
+            {
+                "Name": "ignoredFunction",
+                "NamespacedName": "Tests\\ignoredFunction",
+                "Namespace": "Tests",
+                "StartLine": 60,
+                "EndLine": 63,
+                "Signature": "ignoredFunction()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docAfterAttribute",
+                "NamespacedName": "Tests\\docAfterAttribute",
+                "Namespace": "Tests",
+                "StartLine": 76,
+                "EndLine": 78,
+                "Signature": "docAfterAttribute()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docBeforeAttribute",
+                "NamespacedName": "Tests\\docBeforeAttribute",
+                "Namespace": "Tests",
+                "StartLine": 82,
+                "EndLine": 84,
+                "Signature": "docBeforeAttribute()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 85,
+            "Comments": 1,
+            "NonComment": 84
+        },
+        "Ignored": [
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            16,
+            18,
+            19,
+            20,
+            21,
+            22,
+            24,
+            25,
+            26,
+            27,
+            28,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            39,
+            40,
+            41,
+            42,
+            44,
+            45,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            59,
+            60,
+            61,
+            62,
+            63,
+            65,
+            66,
+            68,
+            69,
+            71,
+            72,
+            74,
+            81,
+            82,
+            83,
+            84
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "Ignored",
+                "NamespacedName": "Tests\\Ignored",
+                "Namespace": "Tests",
+                "StartLine": 8,
+                "EndLine": 14,
+                "Methods": [
+                    {
+                        "Name": "a",
+                        "StartLine": 10,
+                        "EndLine": 13,
+                        "Signature": "a(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "PartlyIgnored",
+                "NamespacedName": "Tests\\PartlyIgnored",
+                "Namespace": "Tests",
+                "StartLine": 16,
+                "EndLine": 57,
+                "Methods": [
+                    {
+                        "Name": "ignored",
+                        "StartLine": 19,
+                        "EndLine": 22,
+                        "Signature": "ignored(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "alsoIgnored",
+                        "StartLine": 25,
+                        "EndLine": 28,
+                        "Signature": "alsoIgnored(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "third",
+                        "StartLine": 32,
+                        "EndLine": 37,
+                        "Signature": "third(int $p, $q): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "closures",
+                        "StartLine": 47,
+                        "EndLine": 56,
+                        "Signature": "closures()",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            },
+            {
+                "Name": "E",
+                "NamespacedName": "Tests\\E",
+                "Namespace": "Tests",
+                "StartLine": 66,
+                "EndLine": 66,
+                "Methods": []
+            }
+        ],
+        "Traits": [
+            {
+                "Name": "T",
+                "NamespacedName": "Tests\\T",
+                "Namespace": "Tests",
+                "StartLine": 69,
+                "EndLine": 69,
+                "Methods": []
+            }
+        ],
+        "Functions": [
+            {
+                "Name": "ignoredFunction",
+                "NamespacedName": "Tests\\ignoredFunction",
+                "Namespace": "Tests",
+                "StartLine": 60,
+                "EndLine": 63,
+                "Signature": "ignoredFunction()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docAfterAttribute",
+                "NamespacedName": "Tests\\docAfterAttribute",
+                "Namespace": "Tests",
+                "StartLine": 76,
+                "EndLine": 78,
+                "Signature": "docAfterAttribute()",
+                "Complexity": 1
+            },
+            {
+                "Name": "docBeforeAttribute",
+                "NamespacedName": "Tests\\docBeforeAttribute",
+                "Namespace": "Tests",
+                "StartLine": 82,
+                "EndLine": 84,
+                "Signature": "docBeforeAttribute()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 85,
+            "Comments": 1,
+            "NonComment": 84
+        },
+        "Ignored": [
+            7,
+            8,
+            16,
+            18,
+            24,
+            30,
+            31,
+            33,
+            34,
+            40,
+            44,
+            49,
+            52,
+            53,
+            59,
+            65,
+            68,
+            69,
+            71,
+            72,
+            74,
+            81
+        ]
+    }
+}

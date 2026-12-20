@@ -1,0 +1,65 @@
+{
+    "honour": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "noTrailingNewline",
+                "NamespacedName": "noTrailingNewline",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Signature": "noTrailingNewline()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 2,
+            "Comments": 1,
+            "NonComment": 1
+        },
+        "Ignored": []
+    },
+    "ignoreDeprecated": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "noTrailingNewline",
+                "NamespacedName": "noTrailingNewline",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Signature": "noTrailingNewline()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 2,
+            "Comments": 1,
+            "NonComment": 1
+        },
+        "Ignored": []
+    },
+    "disregard": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "noTrailingNewline",
+                "NamespacedName": "noTrailingNewline",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 2,
+                "Signature": "noTrailingNewline()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 2,
+            "Comments": 1,
+            "NonComment": 1
+        },
+        "Ignored": []
+    }
+}

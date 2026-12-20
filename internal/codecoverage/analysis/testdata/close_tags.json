@@ -1,0 +1,98 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "K",
+                "NamespacedName": "K",
+                "Namespace": "",
+                "StartLine": 10,
+                "EndLine": 10,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "f",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "f()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 18,
+            "Comments": 7,
+            "NonComment": 11
+        },
+        "Ignored": [
+            10
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "K",
+                "NamespacedName": "K",
+                "Namespace": "",
+                "StartLine": 10,
+                "EndLine": 10,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "f",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "f()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 18,
+            "Comments": 7,
+            "NonComment": 11
+        },
+        "Ignored": [
+            10
+        ]
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "K",
+                "NamespacedName": "K",
+                "Namespace": "",
+                "StartLine": 10,
+                "EndLine": 10,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "f",
+                "NamespacedName": "f",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 9,
+                "Signature": "f()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 18,
+            "Comments": 7,
+            "NonComment": 11
+        },
+        "Ignored": [
+            10
+        ]
+    }
+}
