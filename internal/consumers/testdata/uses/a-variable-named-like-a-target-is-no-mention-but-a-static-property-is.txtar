@@ -1,0 +1,40 @@
+{"targets": ["property App\\Services\\Settings::zone"], "within": ["app/Uses/Variables.php", "app/Uses/StaticProperty.php"]}
+-- want --
+analysed 1
+app/Uses/StaticProperty.php:11 property App\Services\Settings::zone typed
+-- app/Services/Settings.php --
+<?php
+
+namespace App\Services;
+
+final class Settings
+{
+    public static string $zone = 'UTC';
+}
+-- app/Uses/Variables.php --
+<?php
+
+namespace App\Uses;
+
+final class Variables
+{
+    public function local(): string
+    {
+        $zone = 'local';
+        return $zone;
+    }
+}
+-- app/Uses/StaticProperty.php --
+<?php
+
+namespace App\Uses;
+
+use App\Services\Settings;
+
+final class StaticProperty
+{
+    public function read(): string
+    {
+        return Settings:: $zone;
+    }
+}

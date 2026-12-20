@@ -1,0 +1,110 @@
+{"targets": ["property App\\Chain\\Holder::a", "property App\\Chain\\Holder::maybe", "property App\\Chain\\Inner::b", "property App\\Chain\\Leaf::c", "property App\\Chain\\Other::a", "property App\\Chain\\Other::b", "property App\\Chain\\Other::c", "property App\\Chain\\Other::maybe"], "within": ["app/Chain/Reader.php"]}
+-- want --
+app/Chain/Reader.php:9 property App\Chain\Holder::a typed
+app/Chain/Reader.php:9 property App\Chain\Inner::b typed
+app/Chain/Reader.php:10 property App\Chain\Holder::a typed
+app/Chain/Reader.php:10 property App\Chain\Inner::b typed
+app/Chain/Reader.php:15 property App\Chain\Holder::a typed
+app/Chain/Reader.php:15 property App\Chain\Inner::b typed
+app/Chain/Reader.php:15 property App\Chain\Leaf::c typed
+app/Chain/Reader.php:16 property App\Chain\Holder::a typed
+app/Chain/Reader.php:16 property App\Chain\Inner::b typed
+app/Chain/Reader.php:16 property App\Chain\Leaf::c typed
+app/Chain/Reader.php:21 property App\Chain\Holder::maybe typed
+app/Chain/Reader.php:21 property App\Chain\Inner::b typed
+app/Chain/Reader.php:21 property App\Chain\Leaf::c typed
+app/Chain/Reader.php:22 property App\Chain\Holder::maybe typed
+app/Chain/Reader.php:22 property App\Chain\Inner::b typed
+app/Chain/Reader.php:22 property App\Chain\Leaf::c typed
+app/Chain/Reader.php:27 property App\Chain\Inner::b typed
+app/Chain/Reader.php:28 property App\Chain\Inner::b typed
+-- app/Chain/Reader.php --
+<?php
+
+namespace App\Chain;
+
+final class Reader
+{
+    public function two(Holder $x): Leaf
+    {
+        $first = $x->a->b;
+        return $first === $x->a->b ? $first : $x->a->b;
+    }
+
+    public function three(Holder $x): int
+    {
+        $first = $x->a->b->c;
+        return $first + $x->a->b->c;
+    }
+
+    public function nullable(Holder $x): ?int
+    {
+        $first = $x->maybe?->b?->c;
+        return $first ?? $x->maybe?->b?->c;
+    }
+
+    public function magic(Magic $m): Leaf
+    {
+        $first = $m->inner->b;
+        return $first === $m->inner->b ? $first : $m->inner->b;
+    }
+}
+-- app/Chain/Magic.php --
+<?php
+
+namespace App\Chain;
+
+/**
+ * @property-read Inner $inner
+ */
+final class Magic
+{
+    public function __get(string $name): mixed
+    {
+        return null;
+    }
+}
+-- app/Chain/Holder.php --
+<?php
+
+namespace App\Chain;
+
+final readonly class Holder
+{
+    public function __construct(public Inner $a, public ?Inner $maybe)
+    {
+    }
+}
+-- app/Chain/Inner.php --
+<?php
+
+namespace App\Chain;
+
+final readonly class Inner
+{
+    public function __construct(public Leaf $b)
+    {
+    }
+}
+-- app/Chain/Leaf.php --
+<?php
+
+namespace App\Chain;
+
+final readonly class Leaf
+{
+    public function __construct(public int $c)
+    {
+    }
+}
+-- app/Chain/Other.php --
+<?php
+
+namespace App\Chain;
+
+final readonly class Other
+{
+    public function __construct(public int $a, public int $b, public int $c, public int $maybe)
+    {
+    }
+}

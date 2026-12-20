@@ -1,0 +1,89 @@
+{"targets": [ "method App\\Binding\\Base::__construct", "method App\\Binding\\Child::__construct", "method App\\Binding\\Sibling::__construct", "method App\\Binding\\Child::make", "constant App\\Binding\\Base::LIMIT", "constant App\\Binding\\Child::LIMIT" ], "within": ["app/Binding"]}
+-- want --
+app/Binding/Base.php:15 method App\Binding\Base::__construct typed
+app/Binding/Base.php:15 method App\Binding\Child::__construct typed
+app/Binding/Base.php:15 method App\Binding\Sibling::__construct typed
+app/Binding/Base.php:20 method App\Binding\Child::make typed
+app/Binding/Base.php:25 constant App\Binding\Base::LIMIT typed
+app/Binding/Child.php:11 method App\Binding\Base::__construct typed
+app/Binding/Child.php:16 method App\Binding\Child::__construct typed
+app/Binding/Child.php:21 constant App\Binding\Base::LIMIT typed
+app/Binding/Child.php:21 constant App\Binding\Child::LIMIT typed
+app/Binding/Maker.php:9 method App\Binding\Base::__construct typed
+app/Binding/Sibling.php:9 method App\Binding\Base::__construct typed
+-- app/Binding/Base.php --
+<?php
+
+namespace App\Binding;
+
+class Base
+{
+    public const LIMIT = 1;
+
+    public function __construct()
+    {
+    }
+
+    public static function make(): static
+    {
+        return new static();
+    }
+
+    public static function build(): self
+    {
+        return static::make();
+    }
+
+    public function limit(): int
+    {
+        return self::LIMIT;
+    }
+}
+-- app/Binding/Child.php --
+<?php
+
+namespace App\Binding;
+
+final class Child extends Base
+{
+    public const LIMIT = 2;
+
+    public function __construct()
+    {
+        parent::__construct();
+    }
+
+    public static function make(): static
+    {
+        return new static();
+    }
+
+    public function own(): int
+    {
+        return self::LIMIT + parent::LIMIT;
+    }
+}
+-- app/Binding/Sibling.php --
+<?php
+
+namespace App\Binding;
+
+final class Sibling extends Base
+{
+    public function __construct()
+    {
+        parent::__construct();
+    }
+}
+-- app/Binding/Maker.php --
+<?php
+
+namespace App\Binding;
+
+final class Maker
+{
+    public function plain(): Base
+    {
+        return new Base();
+    }
+}

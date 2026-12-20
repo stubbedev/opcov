@@ -1,0 +1,39 @@
+{"targets": ["property App\\Rows\\Resolved::fileId", "property App\\Rows\\Row::fileId"], "within": ["app/Rows/Reader.php"]}
+-- want --
+app/Rows/Reader.php:9 property App\Rows\Resolved::fileId typed
+app/Rows/Reader.php:10 property App\Rows\Resolved::fileId typed
+-- app/Rows/Reader.php --
+<?php
+
+namespace App\Rows;
+
+final class Reader
+{
+    public function read(Resolved $resolved): int
+    {
+        $first = $resolved->fileId;
+        return $first + $resolved->fileId;
+    }
+}
+-- app/Rows/Resolved.php --
+<?php
+
+namespace App\Rows;
+
+final readonly class Resolved
+{
+    public function __construct(public int $fileId)
+    {
+    }
+}
+-- app/Rows/Row.php --
+<?php
+
+namespace App\Rows;
+
+final readonly class Row
+{
+    public function __construct(public int $fileId)
+    {
+    }
+}

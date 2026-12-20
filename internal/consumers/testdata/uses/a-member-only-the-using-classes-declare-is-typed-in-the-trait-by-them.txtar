@@ -1,0 +1,55 @@
+{"targets": ["method App\\Columns\\Column::label", "method App\\Columns\\Other::label"], "within": ["app/Columns/Restrained.php"]}
+-- want --
+app/Columns/Restrained.php:9 method App\Columns\Column::label typed
+-- app/Columns/Restrained.php --
+<?php
+
+namespace App\Columns;
+
+trait Restrained
+{
+    public function firstLabel(): string
+    {
+        return $this->columns()->label() . $this->current->label();
+    }
+}
+-- app/Columns/Channel.php --
+<?php
+
+namespace App\Columns;
+
+final class Channel
+{
+    use Restrained;
+
+    public Column $current;
+
+    public function columns(): Column
+    {
+        return new Column();
+    }
+}
+-- app/Columns/Column.php --
+<?php
+
+namespace App\Columns;
+
+class Column
+{
+    public function label(): string
+    {
+        return '';
+    }
+}
+-- app/Columns/Other.php --
+<?php
+
+namespace App\Columns;
+
+class Other
+{
+    public function label(): string
+    {
+        return '';
+    }
+}

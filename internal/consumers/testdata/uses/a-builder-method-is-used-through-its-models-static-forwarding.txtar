@@ -1,0 +1,6 @@
+{"targets": ["method App\\Models\\PostBuilder::published"]}
+-- want --
+app/Uses/Eloquent.php:12 method App\Models\PostBuilder::published typed
+app/Uses/Eloquent.php:14 method App\Models\PostBuilder::published typed
+app/Uses/Eloquent.php:19 method App\Models\PostBuilder::published typed
+app/Uses/Forwarded.php:11 method App\Models\PostBuilder::published typed

@@ -1,0 +1,42 @@
+{"targets": ["method App\\Pings\\Account::ping", "method App\\Pings\\Other::ping"], "within": ["app/Pings/Checker.php"]}
+-- want --
+app/Pings/Checker.php:10 method App\Pings\Account::ping typed
+-- app/Pings/Checker.php --
+<?php
+
+namespace App\Pings;
+
+final class Checker
+{
+    public function call(Account $value): int
+    {
+        if (method_exists($value, 'extra')) {
+            return $value->ping();
+        }
+        return 0;
+    }
+}
+-- app/Pings/Account.php --
+<?php
+
+namespace App\Pings;
+
+class Account
+{
+    public function ping(): int
+    {
+        return 1;
+    }
+}
+-- app/Pings/Other.php --
+<?php
+
+namespace App\Pings;
+
+class Other
+{
+    public function ping(): int
+    {
+        return 1;
+    }
+}

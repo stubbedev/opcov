@@ -1,0 +1,2 @@
+{"targets": ["method App\\Services\\Report::render"], "within": ["app/Actions"]}
+-- want --

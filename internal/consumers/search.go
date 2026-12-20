@@ -1,0 +1,235 @@
+package consumers
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/stubbedev/phpkit/analyzer"
+	"github.com/stubbedev/phpkit/types"
+
+	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/parallel"
+	"github.com/stubbedev/opcov/internal/target"
+)
+
+type Use struct {
+	Path       string
+	Line       uint32
+	Target     string
+	Resolution target.Resolution
+}
+
+type Untyped struct {
+	Path  string
+	Error string
+}
+
+type Search struct {
+	Uses     []Use
+	Analysed int
+	Untyped  []Untyped
+}
+
+type copyOf struct {
+	user   string
+	parent string
+}
+
+type resolved struct {
+	line      uint32
+	scope     index.Scope
+	copies    []copyOf
+	reference Reference
+}
+
+type facts struct {
+	resolved []resolved
+	words    map[string]bool
+	dynamic  bool
+	untyped  string
+}
+
+func (f *facts) mentions(needles map[string]bool, namesMembers bool) bool {
+	if namesMembers && f.dynamic {
+		return true
+	}
+	for word := range needles {
+		if f.words[word] {
+			return true
+		}
+	}
+	return false
+}
+
+type memo struct {
+	once  sync.Once
+	facts atomic.Pointer[facts]
+}
+
+type worker struct {
+	analyzer *analyzer.Analyzer
+	arena    *types.Arena
+}
+
+type Searcher struct {
+	x       *index.Index
+	memos   []memo
+	lowered []string
+	dynamic []func() bool
+	workers sync.Pool
+}
+
+func New(x *index.Index, extensions func() analyzer.Extensions) *Searcher {
+	sources := x.Sources()
+	s := &Searcher{x: x, memos: make([]memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources))}
+	for i, source := range sources {
+		s.lowered[i] = strings.ToLower(source.Src)
+		s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
+	}
+	s.workers.New = func() any {
+		cfg := analyzer.Configure(analyzer.DefaultLevel)
+		cfg.Extensions = extensions()
+		return &worker{analyzer: analyzer.New(x.Codebase(), cfg), arena: types.NewArena()}
+	}
+	return s
+}
+
+func (s *Searcher) facts(i int) *facts {
+	m := &s.memos[i]
+	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i])) })
+	return m.facts.Load()
+}
+
+func (s *Searcher) analyse(source *index.Source) *facts {
+	var sites []located
+	f := &facts{words: map[string]bool{}}
+	if len(source.Tree.Errors) > 0 {
+		f.untyped = source.Tree.Errors[0].Message
+		sites = collectSites(source, nil)
+	} else {
+		w := s.workers.Get().(*worker)
+		result := w.analyzer.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, w.arena)
+		sites = collectSites(source, &result)
+		w.arena.Reset()
+		s.workers.Put(w)
+	}
+	lines := index.NewLines(source.Src)
+	h := s.x.Hierarchy()
+	users := map[string][]copyOf{}
+	for _, site := range sites {
+		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference}
+		if site.inTrait {
+			copies, ok := users[site.class]
+			if !ok {
+				copies = s.copies(h, site.class)
+				users[site.class] = copies
+			}
+			entry.copies = copies
+			if len(copies) == 0 {
+				entry.reference = site.reference.forCopy(site.class, "")
+			}
+		}
+		word := site.reference.word()
+		f.words[word] = true
+		if word == "" {
+			f.dynamic = true
+		}
+		f.resolved = append(f.resolved, entry)
+	}
+	return f
+}
+
+func (s *Searcher) copies(h *index.Hierarchy, trait string) []copyOf {
+	var copies []copyOf
+	for _, user := range h.TraitUsers(trait) {
+		parent := ""
+		if class, ok := h.Class(user); ok {
+			if parentClass, ok := h.Class(class.Decl().Parent()); ok && class.Decl().Parent() != "" {
+				parent = parentClass.Name()
+			}
+		}
+		copies = append(copies, copyOf{user: user, parent: parent})
+	}
+	return copies
+}
+
+func (s *Searcher) wanted(request target.Request, m *matcher) []int {
+	needles := m.needles()
+	namesMembers := m.namesMembers()
+	var wanted []int
+	for i, source := range s.x.Sources() {
+		if !request.Searches(source.Path) {
+			continue
+		}
+		if f := s.memos[i].facts.Load(); f != nil {
+			if f.mentions(needles, namesMembers) {
+				wanted = append(wanted, i)
+			}
+			continue
+		}
+		if mentions(s.lowered[i], needles) || namesMembers && s.dynamic[i]() {
+			wanted = append(wanted, i)
+		}
+	}
+	return wanted
+}
+
+func (s *Searcher) Uses(request target.Request) Search {
+	m := newMatcher(s.x.Hierarchy(), request.Targets)
+	wanted := s.wanted(request, m)
+	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
+	needles := m.needles()
+	var found []Use
+	var untyped []Untyped
+	for _, i := range wanted {
+		source, f := s.x.Sources()[i], s.facts(i)
+		if f.untyped != "" {
+			untyped = append(untyped, Untyped{Path: source.Path, Error: f.untyped})
+		}
+		for _, entry := range f.resolved {
+			if word := entry.reference.word(); word != "" && !needles[word] {
+				continue
+			}
+			found = append(found, s.matched(m, source.Path, entry)...)
+		}
+	}
+	slices.SortFunc(found, func(a, b Use) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Target, b.Target), cmp.Compare(a.Resolution, b.Resolution))
+	})
+	found = slices.CompactFunc(found, func(a, b Use) bool { return a.Path == b.Path && a.Line == b.Line && a.Target == b.Target })
+	slices.SortFunc(untyped, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
+	return Search{Uses: found, Analysed: len(wanted), Untyped: slices.Compact(untyped)}
+}
+
+func (s *Searcher) matched(m *matcher, path string, entry resolved) []Use {
+	if len(entry.copies) == 0 {
+		return uses(m, path, entry.line, "", entry.reference, entry.scope)
+	}
+	var found []Use
+	for _, c := range entry.copies {
+		found = append(found, uses(m, path, entry.line, c.user, entry.reference.forCopy(c.user, c.parent), index.ScopeOf(c.user))...)
+	}
+	return found
+}
+
+func uses(m *matcher, path string, line uint32, using string, reference Reference, scope index.Scope) []Use {
+	matches := m.matches(reference, scope)
+	found := make([]Use, len(matches))
+	for i, hit := range matches {
+		found[i] = Use{Path: path, Line: line, Target: m.attributed(hit.target, using), Resolution: hit.resolution}
+	}
+	return found
+}
+
+func (s *Searcher) Analysed() int {
+	count := 0
+	for i := range s.memos {
+		if s.memos[i].facts.Load() != nil {
+			count++
+		}
+	}
+	return count
+}

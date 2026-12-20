@@ -7,8 +7,15 @@ import (
 
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/target"
+)
+
+const (
+	eloquentModel   = `Illuminate\Database\Eloquent\Model`
+	eloquentBuilder = `Illuminate\Database\Eloquent\Builder`
+	builderFactory  = "newEloquentBuilder"
 )
 
 type ScopeKind uint8
@@ -260,4 +267,17 @@ func (h *Hierarchy) Sees(scope Scope, audience Audience) bool {
 	return slices.ContainsFunc(audience.Classes, func(root string) bool {
 		return h.Is(scope.Class, root) || h.Is(root, scope.Class) || h.UsesTrait(scope.Class, root)
 	})
+}
+
+func (h *Hierarchy) Builder(model string) (string, bool) {
+	if strings.EqualFold(model, eloquentModel) || !h.Is(model, eloquentModel) {
+		return "", false
+	}
+	k, _ := h.cb.Class(model)
+	if found, ok := k.Method(builderFactory); ok && !strings.EqualFold(found.Declaring().Name(), eloquentModel) {
+		if t := found.Member().Type(); t.Kind() == types.KindNamed && h.Is(t.Class(), eloquentBuilder) {
+			return t.Class(), true
+		}
+	}
+	return eloquentBuilder, h.Exists(eloquentBuilder)
 }

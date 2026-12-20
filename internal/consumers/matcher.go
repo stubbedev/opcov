@@ -1,0 +1,239 @@
+package consumers
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/target"
+)
+
+const via = " via "
+
+type memberKey struct {
+	kind   target.Kind
+	member string
+}
+
+type declared struct {
+	target   target.Target
+	audience index.Audience
+}
+
+type match struct {
+	target     string
+	resolution target.Resolution
+}
+
+type matcher struct {
+	h       *index.Hierarchy
+	members map[memberKey][]declared
+	globals map[memberKey]target.Target
+}
+
+func newMatcher(h *index.Hierarchy, targets []target.Target) *matcher {
+	m := &matcher{h: h, members: map[memberKey][]declared{}, globals: map[memberKey]target.Target{}}
+	for _, t := range targets {
+		key := memberKey{t.Kind, t.Key()}
+		if t.Kind.Global() {
+			m.globals[key] = t
+			continue
+		}
+		m.members[key] = append(m.members[key], declared{target: t, audience: h.Audience(t.Kind, t.Class, t.Member)})
+	}
+	return m
+}
+
+func (m *matcher) bound(kind target.Kind, receiver, member string) (string, bool) {
+	return m.h.Declaring(kind, receiver, member)
+}
+
+func (m *matcher) receiverReaches(kind target.Kind, receiver, class, member string) bool {
+	if m.h.IsTrait(class) {
+		return m.h.UsesTrait(receiver, class)
+	}
+	if m.h.Is(class, receiver) {
+		return true
+	}
+	if !m.h.Is(receiver, class) {
+		return false
+	}
+	declaring, ok := m.bound(kind, receiver, member)
+	return ok && (m.h.Is(class, declaring) || m.h.UsesTrait(class, declaring))
+}
+
+func (m *matcher) forwarded(kind target.Kind, receiver, member string) string {
+	if kind != target.Method {
+		return receiver
+	}
+	if _, declared := m.bound(kind, receiver, member); declared {
+		return receiver
+	}
+	if builder, ok := m.h.Builder(receiver); ok {
+		return builder
+	}
+	return receiver
+}
+
+func (m *matcher) reaches(dispatch Dispatch, kind target.Kind, receiver, class, member string) bool {
+	if !m.h.Exists(class) || !m.h.Exists(receiver) {
+		return false
+	}
+	receiver = m.forwarded(kind, receiver, member)
+	if dispatch == Late {
+		return m.receiverReaches(kind, receiver, class, member)
+	}
+	bound, ok := m.bound(kind, receiver, member)
+	if !ok {
+		return false
+	}
+	if strings.EqualFold(bound, class) {
+		return true
+	}
+	copied, ok := m.traitCopy(receiver, bound)
+	return ok && strings.EqualFold(copied, class)
+}
+
+func (m *matcher) resolution(dispatch Dispatch, kind target.Kind, receiver, class, member string) (target.Resolution, bool) {
+	if !m.reaches(dispatch, kind, receiver, class, member) {
+		return 0, false
+	}
+	undetermined := dispatch == Late && kind == target.Method && !m.h.IsTrait(class) &&
+		!m.h.Is(receiver, class) && m.severalBodies(receiver, member)
+	if undetermined {
+		return target.Dispatched, true
+	}
+	return target.Typed, true
+}
+
+func (m *matcher) severalBodies(receiver, member string) bool {
+	if m.h.Instantiable(receiver) {
+		return false
+	}
+	var bodies []string
+	for _, class := range m.h.Descendants(receiver) {
+		if !m.h.Instantiable(class) {
+			continue
+		}
+		if declaring, ok := m.h.Declaring(target.Method, class, member); ok {
+			bodies = append(bodies, strings.ToLower(declaring))
+		}
+	}
+	return len(sortedSet(bodies)) > 1
+}
+
+func (m *matcher) traitCopy(receiver, used string) (string, bool) {
+	if !m.h.IsTrait(used) {
+		return "", false
+	}
+	for class, ok := m.h.Class(receiver); ok; class, ok = m.h.Class(class.Decl().Parent()) {
+		for trait := range class.Decl().Traits() {
+			if strings.EqualFold(trait, used) || m.h.UsesTrait(trait, used) {
+				return class.Name(), true
+			}
+		}
+		if class.Decl().Parent() == "" {
+			break
+		}
+	}
+	return "", false
+}
+
+func (m *matcher) memberUse(kind target.Kind, member string, receivers Classes, dispatch Dispatch, scope index.Scope) []match {
+	var found []match
+	for _, d := range m.members[memberKey{kind, kind.MemberKey(member)}] {
+		if !m.h.Sees(scope, d.audience) {
+			continue
+		}
+		resolution, ok := receivers.resolving(func(receiver string) (target.Resolution, bool) {
+			return m.resolution(dispatch, kind, receiver, d.target.Class, member)
+		})
+		if ok {
+			found = append(found, match{target: d.target.String(), resolution: resolution})
+		}
+	}
+	return found
+}
+
+func (m *matcher) anyUse(kind target.Kind, receivers Classes, dispatch Dispatch, scope index.Scope) []match {
+	var found []match
+	for key, all := range m.members {
+		if key.kind != kind {
+			continue
+		}
+		for _, d := range all {
+			if !m.h.Sees(scope, d.audience) {
+				continue
+			}
+			reached, ok := receivers.matching(func(receiver string) bool {
+				return m.reaches(dispatch, kind, receiver, d.target.Class, d.target.Member)
+			})
+			if ok {
+				found = append(found, match{target: d.target.String(), resolution: reached.Max(target.Unresolved(target.UnknownName))})
+			}
+		}
+	}
+	return found
+}
+
+func (m *matcher) globalUse(kind target.Kind, candidates []string) []match {
+	for _, candidate := range candidates {
+		if t, ok := m.globals[memberKey{kind, kind.MemberKey(candidate)}]; ok {
+			return []match{{target: t.String(), resolution: target.Typed}}
+		}
+	}
+	return nil
+}
+
+func (m *matcher) matches(reference Reference, scope index.Scope) []match {
+	switch r := reference.(type) {
+	case FunctionUse:
+		return m.globalUse(target.Function, r.Candidates)
+	case ConstantUse:
+		return m.globalUse(target.GlobalConstant, r.Candidates)
+	case MethodUse:
+		return m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope)
+	case StaticUse:
+		return m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope)
+	case NewUse:
+		return slices.Concat(
+			m.memberUse(target.Method, constructor, r.Classes, r.Dispatch, scope),
+			m.memberUse(target.Method, destructor, r.Classes, r.Dispatch, scope),
+		)
+	case ClassConstantUse:
+		return m.memberUse(target.Constant, r.Member, r.Classes, r.Dispatch, scope)
+	case PropertyUse:
+		return m.memberUse(target.Property, r.Member, r.Receivers, r.Dispatch, scope)
+	case AnyUse:
+		return m.anyUse(r.Kind, r.Receivers, r.Dispatch, scope)
+	}
+	panic(reference)
+}
+
+func (m *matcher) namesMembers() bool { return len(m.members) > 0 }
+
+func (m *matcher) needles() map[string]bool {
+	needles := map[string]bool{}
+	for key := range m.members {
+		needles[strings.ToLower(shortName(key.member))] = true
+		if key.kind == target.Method && key.member == constructor {
+			needles[newWord] = true
+		}
+	}
+	for key := range m.globals {
+		needles[strings.ToLower(shortName(key.member))] = true
+	}
+	delete(needles, "")
+	return needles
+}
+
+func (m *matcher) attributed(found string, using string) string {
+	if using == "" {
+		return found
+	}
+	parsed, err := target.Parse(found)
+	if err != nil || parsed.Class == "" || !m.h.Is(using, parsed.Class) && !m.h.UsesTrait(using, parsed.Class) {
+		return found
+	}
+	return found + via + using
+}

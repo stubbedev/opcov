@@ -1,0 +1,35 @@
+{"targets": ["property App\\Owners\\Holder::account", "property App\\Owners\\Other::account"], "within": ["app/Owners/Holder.php"]}
+-- want --
+app/Owners/Holder.php:11 property App\Owners\Holder::account typed
+-- app/Owners/Account.php --
+<?php
+
+namespace App\Owners;
+
+final class Account
+{
+    public int $id = 1;
+}
+-- app/Owners/Other.php --
+<?php
+
+namespace App\Owners;
+
+final class Other
+{
+    public ?Account $account = null;
+}
+-- app/Owners/Holder.php --
+<?php
+
+namespace App\Owners;
+
+final class Holder
+{
+    private Account $account;
+
+    public function id(): int
+    {
+        return $this->account->id + $this->account->id;
+    }
+}

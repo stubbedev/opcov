@@ -1,0 +1,48 @@
+{"targets": ["method App\\Shapes\\Base::toArray", "method App\\Shapes\\Unrelated::toArray"], "within": ["app/Shapes/Camel.php"]}
+-- want --
+app/Shapes/Camel.php:9 method App\Shapes\Base::toArray via App\Shapes\Child typed
+-- app/Shapes/Base.php --
+<?php
+
+namespace App\Shapes;
+
+class Base
+{
+    public function toArray(): array
+    {
+        return [];
+    }
+}
+-- app/Shapes/Unrelated.php --
+<?php
+
+namespace App\Shapes;
+
+final class Unrelated
+{
+    public function toArray(): array
+    {
+        return [];
+    }
+}
+-- app/Shapes/Camel.php --
+<?php
+
+namespace App\Shapes;
+
+trait Camel
+{
+    public function toArray(): array
+    {
+        return parent::toArray();
+    }
+}
+-- app/Shapes/Child.php --
+<?php
+
+namespace App\Shapes;
+
+final class Child extends Base
+{
+    use Camel;
+}

@@ -1,0 +1,10 @@
+{"targets": ["method App\\Services\\Report::render", "method App\\Services\\Report::__construct", "constant App\\Services\\Report::LIMIT", "property App\\Services\\Report::title"]}
+-- want --
+app/Uses/Receivers.php:15 method App\Services\Report::render typed
+app/Uses/Receivers.php:16 method App\Services\Report::render typed
+app/Uses/Receivers.php:17 method App\Services\Report::render typed
+app/Uses/Receivers.php:19 method App\Services\Report::render dispatched
+app/Uses/Receivers.php:21 method App\Services\Report::render unresolved_receiver
+app/Uses/Receivers.php:22 method App\Services\Report::__construct typed
+app/Uses/Receivers.php:23 constant App\Services\Report::LIMIT typed
+app/Uses/Receivers.php:23 property App\Services\Report::title typed
