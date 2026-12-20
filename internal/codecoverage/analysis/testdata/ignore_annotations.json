@@ -143,7 +143,63 @@
             84,
             85,
             86
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 15,
+                "Branch": 1
+            },
+            {
+                "Line": 26,
+                "Branch": 2
+            },
+            {
+                "Line": 34,
+                "Branch": 3
+            },
+            {
+                "Line": 41,
+                "Branch": 4
+            },
+            {
+                "Line": 46,
+                "Branch": 5
+            },
+            {
+                "Line": 48,
+                "Branch": 6
+            },
+            {
+                "Line": 49,
+                "Branch": 7
+            },
+            {
+                "Line": 54,
+                "Branch": 8
+            },
+            {
+                "Line": 58,
+                "Branch": 9
+            },
+            {
+                "Line": 63,
+                "Branch": 10
+            },
+            {
+                "Line": 86,
+                "Branch": 11
+            },
+            {
+                "Line": 91,
+                "Branch": 12
+            }
+        ],
+        "BranchOperatorLines": [
+            63,
+            86,
+            91
+        ],
+        "DeadLines": []
     },
     "ignoreDeprecated": {
         "Classes": [
@@ -305,7 +361,63 @@
             89,
             90,
             91
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 15,
+                "Branch": 1
+            },
+            {
+                "Line": 26,
+                "Branch": 2
+            },
+            {
+                "Line": 34,
+                "Branch": 3
+            },
+            {
+                "Line": 41,
+                "Branch": 4
+            },
+            {
+                "Line": 46,
+                "Branch": 5
+            },
+            {
+                "Line": 48,
+                "Branch": 6
+            },
+            {
+                "Line": 49,
+                "Branch": 7
+            },
+            {
+                "Line": 54,
+                "Branch": 8
+            },
+            {
+                "Line": 58,
+                "Branch": 9
+            },
+            {
+                "Line": 63,
+                "Branch": 10
+            },
+            {
+                "Line": 86,
+                "Branch": 11
+            },
+            {
+                "Line": 91,
+                "Branch": 12
+            }
+        ],
+        "BranchOperatorLines": [
+            63,
+            86,
+            91
+        ],
+        "DeadLines": []
     },
     "disregard": {
         "Classes": [
@@ -426,6 +538,62 @@
             77,
             78,
             79
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 15,
+                "Branch": 1
+            },
+            {
+                "Line": 26,
+                "Branch": 2
+            },
+            {
+                "Line": 34,
+                "Branch": 3
+            },
+            {
+                "Line": 41,
+                "Branch": 4
+            },
+            {
+                "Line": 46,
+                "Branch": 5
+            },
+            {
+                "Line": 48,
+                "Branch": 6
+            },
+            {
+                "Line": 49,
+                "Branch": 7
+            },
+            {
+                "Line": 54,
+                "Branch": 8
+            },
+            {
+                "Line": 58,
+                "Branch": 9
+            },
+            {
+                "Line": 63,
+                "Branch": 10
+            },
+            {
+                "Line": 86,
+                "Branch": 11
+            },
+            {
+                "Line": 91,
+                "Branch": 12
+            }
+        ],
+        "BranchOperatorLines": [
+            63,
+            86,
+            91
+        ],
+        "DeadLines": []
     }
 }

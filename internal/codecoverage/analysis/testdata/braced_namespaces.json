@@ -38,7 +38,17 @@
         "Ignored": [
             4,
             8
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 9,
+                "Branch": 1
+            }
+        ],
+        "BranchOperatorLines": [
+            9
+        ],
+        "DeadLines": []
     },
     "ignoreDeprecated": {
         "Classes": [
@@ -79,7 +89,17 @@
         "Ignored": [
             4,
             8
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 9,
+                "Branch": 1
+            }
+        ],
+        "BranchOperatorLines": [
+            9
+        ],
+        "DeadLines": []
     },
     "disregard": {
         "Classes": [
@@ -120,6 +140,16 @@
         "Ignored": [
             4,
             8
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 9,
+                "Branch": 1
+            }
+        ],
+        "BranchOperatorLines": [
+            9
+        ],
+        "DeadLines": []
     }
 }

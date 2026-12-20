@@ -29,7 +29,38 @@
         },
         "Ignored": [
             10
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 2,
+                "Branch": 1
+            },
+            {
+                "Line": 5,
+                "Branch": 2
+            },
+            {
+                "Line": 6,
+                "Branch": 3
+            },
+            {
+                "Line": 7,
+                "Branch": 3
+            },
+            {
+                "Line": 9,
+                "Branch": 4
+            },
+            {
+                "Line": 13,
+                "Branch": 5
+            }
+        ],
+        "BranchOperatorLines": [
+            2,
+            5
+        ],
+        "DeadLines": []
     },
     "ignoreDeprecated": {
         "Classes": [
@@ -61,7 +92,38 @@
         },
         "Ignored": [
             10
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 2,
+                "Branch": 1
+            },
+            {
+                "Line": 5,
+                "Branch": 2
+            },
+            {
+                "Line": 6,
+                "Branch": 3
+            },
+            {
+                "Line": 7,
+                "Branch": 3
+            },
+            {
+                "Line": 9,
+                "Branch": 4
+            },
+            {
+                "Line": 13,
+                "Branch": 5
+            }
+        ],
+        "BranchOperatorLines": [
+            2,
+            5
+        ],
+        "DeadLines": []
     },
     "disregard": {
         "Classes": [
@@ -93,6 +155,37 @@
         },
         "Ignored": [
             10
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 2,
+                "Branch": 1
+            },
+            {
+                "Line": 5,
+                "Branch": 2
+            },
+            {
+                "Line": 6,
+                "Branch": 3
+            },
+            {
+                "Line": 7,
+                "Branch": 3
+            },
+            {
+                "Line": 9,
+                "Branch": 4
+            },
+            {
+                "Line": 13,
+                "Branch": 5
+            }
+        ],
+        "BranchOperatorLines": [
+            2,
+            5
+        ],
+        "DeadLines": []
     }
 }

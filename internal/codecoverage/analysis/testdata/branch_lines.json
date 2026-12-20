@@ -1,0 +1,848 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "A",
+                "NamespacedName": "A",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 61,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 14,
+                        "EndLine": 17,
+                        "Signature": "__construct(int $a, int $b)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "m",
+                        "StartLine": 18,
+                        "EndLine": 55,
+                        "Signature": "m(int $x): int",
+                        "Visibility": 0,
+                        "Complexity": 8
+                    },
+                    {
+                        "Name": "n",
+                        "StartLine": 56,
+                        "EndLine": 56,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "empty",
+                        "StartLine": 57,
+                        "EndLine": 59,
+                        "Signature": "empty(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "oneLine",
+                        "StartLine": 60,
+                        "EndLine": 60,
+                        "Signature": "oneLine(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "z",
+                "NamespacedName": "z",
+                "Namespace": "",
+                "StartLine": 66,
+                "EndLine": 69,
+                "Signature": "z()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 89,
+            "Comments": 3,
+            "NonComment": 86
+        },
+        "Ignored": [
+            2,
+            62,
+            63,
+            64,
+            65
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 10,
+                "Branch": 3
+            },
+            {
+                "Line": 11,
+                "Branch": 4
+            },
+            {
+                "Line": 17,
+                "Branch": 5
+            },
+            {
+                "Line": 21,
+                "Branch": 6
+            },
+            {
+                "Line": 22,
+                "Branch": 6
+            },
+            {
+                "Line": 23,
+                "Branch": 6
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 25,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 6
+            },
+            {
+                "Line": 27,
+                "Branch": 6
+            },
+            {
+                "Line": 28,
+                "Branch": 6
+            },
+            {
+                "Line": 29,
+                "Branch": 6
+            },
+            {
+                "Line": 30,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            },
+            {
+                "Line": 32,
+                "Branch": 9
+            },
+            {
+                "Line": 33,
+                "Branch": 10
+            },
+            {
+                "Line": 34,
+                "Branch": 11
+            },
+            {
+                "Line": 35,
+                "Branch": 12
+            },
+            {
+                "Line": 37,
+                "Branch": 13
+            },
+            {
+                "Line": 38,
+                "Branch": 13
+            },
+            {
+                "Line": 39,
+                "Branch": 13
+            },
+            {
+                "Line": 42,
+                "Branch": 14
+            },
+            {
+                "Line": 43,
+                "Branch": 15
+            },
+            {
+                "Line": 44,
+                "Branch": 15
+            },
+            {
+                "Line": 46,
+                "Branch": 16
+            },
+            {
+                "Line": 48,
+                "Branch": 17
+            },
+            {
+                "Line": 49,
+                "Branch": 18
+            },
+            {
+                "Line": 50,
+                "Branch": 19
+            },
+            {
+                "Line": 51,
+                "Branch": 20
+            },
+            {
+                "Line": 54,
+                "Branch": 22
+            },
+            {
+                "Line": 52,
+                "Branch": 22
+            },
+            {
+                "Line": 53,
+                "Branch": 22
+            },
+            {
+                "Line": 59,
+                "Branch": 23
+            },
+            {
+                "Line": 60,
+                "Branch": 24
+            },
+            {
+                "Line": 69,
+                "Branch": 26
+            },
+            {
+                "Line": 70,
+                "Branch": 27
+            },
+            {
+                "Line": 72,
+                "Branch": 27
+            },
+            {
+                "Line": 73,
+                "Branch": 28
+            },
+            {
+                "Line": 74,
+                "Branch": 28
+            },
+            {
+                "Line": 76,
+                "Branch": 28
+            },
+            {
+                "Line": 81,
+                "Branch": 29
+            },
+            {
+                "Line": 82,
+                "Branch": 29
+            },
+            {
+                "Line": 83,
+                "Branch": 29
+            },
+            {
+                "Line": 84,
+                "Branch": 30
+            },
+            {
+                "Line": 87,
+                "Branch": 31
+            }
+        ],
+        "BranchOperatorLines": [
+            17,
+            31,
+            33,
+            34,
+            37,
+            38,
+            39,
+            42,
+            43,
+            44,
+            46,
+            49,
+            51,
+            54,
+            52,
+            53,
+            59,
+            60,
+            69,
+            84
+        ],
+        "DeadLines": []
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "A",
+                "NamespacedName": "A",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 61,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 14,
+                        "EndLine": 17,
+                        "Signature": "__construct(int $a, int $b)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "m",
+                        "StartLine": 18,
+                        "EndLine": 55,
+                        "Signature": "m(int $x): int",
+                        "Visibility": 0,
+                        "Complexity": 8
+                    },
+                    {
+                        "Name": "n",
+                        "StartLine": 56,
+                        "EndLine": 56,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "empty",
+                        "StartLine": 57,
+                        "EndLine": 59,
+                        "Signature": "empty(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "oneLine",
+                        "StartLine": 60,
+                        "EndLine": 60,
+                        "Signature": "oneLine(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "z",
+                "NamespacedName": "z",
+                "Namespace": "",
+                "StartLine": 66,
+                "EndLine": 69,
+                "Signature": "z()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 89,
+            "Comments": 3,
+            "NonComment": 86
+        },
+        "Ignored": [
+            2,
+            62,
+            63,
+            64,
+            65
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 10,
+                "Branch": 3
+            },
+            {
+                "Line": 11,
+                "Branch": 4
+            },
+            {
+                "Line": 17,
+                "Branch": 5
+            },
+            {
+                "Line": 21,
+                "Branch": 6
+            },
+            {
+                "Line": 22,
+                "Branch": 6
+            },
+            {
+                "Line": 23,
+                "Branch": 6
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 25,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 6
+            },
+            {
+                "Line": 27,
+                "Branch": 6
+            },
+            {
+                "Line": 28,
+                "Branch": 6
+            },
+            {
+                "Line": 29,
+                "Branch": 6
+            },
+            {
+                "Line": 30,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            },
+            {
+                "Line": 32,
+                "Branch": 9
+            },
+            {
+                "Line": 33,
+                "Branch": 10
+            },
+            {
+                "Line": 34,
+                "Branch": 11
+            },
+            {
+                "Line": 35,
+                "Branch": 12
+            },
+            {
+                "Line": 37,
+                "Branch": 13
+            },
+            {
+                "Line": 38,
+                "Branch": 13
+            },
+            {
+                "Line": 39,
+                "Branch": 13
+            },
+            {
+                "Line": 42,
+                "Branch": 14
+            },
+            {
+                "Line": 43,
+                "Branch": 15
+            },
+            {
+                "Line": 44,
+                "Branch": 15
+            },
+            {
+                "Line": 46,
+                "Branch": 16
+            },
+            {
+                "Line": 48,
+                "Branch": 17
+            },
+            {
+                "Line": 49,
+                "Branch": 18
+            },
+            {
+                "Line": 50,
+                "Branch": 19
+            },
+            {
+                "Line": 51,
+                "Branch": 20
+            },
+            {
+                "Line": 54,
+                "Branch": 22
+            },
+            {
+                "Line": 52,
+                "Branch": 22
+            },
+            {
+                "Line": 53,
+                "Branch": 22
+            },
+            {
+                "Line": 59,
+                "Branch": 23
+            },
+            {
+                "Line": 60,
+                "Branch": 24
+            },
+            {
+                "Line": 69,
+                "Branch": 26
+            },
+            {
+                "Line": 70,
+                "Branch": 27
+            },
+            {
+                "Line": 72,
+                "Branch": 27
+            },
+            {
+                "Line": 73,
+                "Branch": 28
+            },
+            {
+                "Line": 74,
+                "Branch": 28
+            },
+            {
+                "Line": 76,
+                "Branch": 28
+            },
+            {
+                "Line": 81,
+                "Branch": 29
+            },
+            {
+                "Line": 82,
+                "Branch": 29
+            },
+            {
+                "Line": 83,
+                "Branch": 29
+            },
+            {
+                "Line": 84,
+                "Branch": 30
+            },
+            {
+                "Line": 87,
+                "Branch": 31
+            }
+        ],
+        "BranchOperatorLines": [
+            17,
+            31,
+            33,
+            34,
+            37,
+            38,
+            39,
+            42,
+            43,
+            44,
+            46,
+            49,
+            51,
+            54,
+            52,
+            53,
+            59,
+            60,
+            69,
+            84
+        ],
+        "DeadLines": []
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "A",
+                "NamespacedName": "A",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 61,
+                "Methods": [
+                    {
+                        "Name": "__construct",
+                        "StartLine": 14,
+                        "EndLine": 17,
+                        "Signature": "__construct(int $a, int $b)",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "m",
+                        "StartLine": 18,
+                        "EndLine": 55,
+                        "Signature": "m(int $x): int",
+                        "Visibility": 0,
+                        "Complexity": 8
+                    },
+                    {
+                        "Name": "n",
+                        "StartLine": 56,
+                        "EndLine": 56,
+                        "Signature": "n()",
+                        "Visibility": 0,
+                        "Complexity": 0
+                    },
+                    {
+                        "Name": "empty",
+                        "StartLine": 57,
+                        "EndLine": 59,
+                        "Signature": "empty(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    },
+                    {
+                        "Name": "oneLine",
+                        "StartLine": 60,
+                        "EndLine": 60,
+                        "Signature": "oneLine(): void",
+                        "Visibility": 0,
+                        "Complexity": 1
+                    }
+                ]
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "z",
+                "NamespacedName": "z",
+                "Namespace": "",
+                "StartLine": 66,
+                "EndLine": 69,
+                "Signature": "z()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 89,
+            "Comments": 3,
+            "NonComment": 86
+        },
+        "Ignored": [
+            2,
+            62,
+            63,
+            64,
+            65
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 10,
+                "Branch": 3
+            },
+            {
+                "Line": 11,
+                "Branch": 4
+            },
+            {
+                "Line": 17,
+                "Branch": 5
+            },
+            {
+                "Line": 21,
+                "Branch": 6
+            },
+            {
+                "Line": 22,
+                "Branch": 6
+            },
+            {
+                "Line": 23,
+                "Branch": 6
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 25,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 6
+            },
+            {
+                "Line": 27,
+                "Branch": 6
+            },
+            {
+                "Line": 28,
+                "Branch": 6
+            },
+            {
+                "Line": 29,
+                "Branch": 6
+            },
+            {
+                "Line": 30,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            },
+            {
+                "Line": 32,
+                "Branch": 9
+            },
+            {
+                "Line": 33,
+                "Branch": 10
+            },
+            {
+                "Line": 34,
+                "Branch": 11
+            },
+            {
+                "Line": 35,
+                "Branch": 12
+            },
+            {
+                "Line": 37,
+                "Branch": 13
+            },
+            {
+                "Line": 38,
+                "Branch": 13
+            },
+            {
+                "Line": 39,
+                "Branch": 13
+            },
+            {
+                "Line": 42,
+                "Branch": 14
+            },
+            {
+                "Line": 43,
+                "Branch": 15
+            },
+            {
+                "Line": 44,
+                "Branch": 15
+            },
+            {
+                "Line": 46,
+                "Branch": 16
+            },
+            {
+                "Line": 48,
+                "Branch": 17
+            },
+            {
+                "Line": 49,
+                "Branch": 18
+            },
+            {
+                "Line": 50,
+                "Branch": 19
+            },
+            {
+                "Line": 51,
+                "Branch": 20
+            },
+            {
+                "Line": 54,
+                "Branch": 22
+            },
+            {
+                "Line": 52,
+                "Branch": 22
+            },
+            {
+                "Line": 53,
+                "Branch": 22
+            },
+            {
+                "Line": 59,
+                "Branch": 23
+            },
+            {
+                "Line": 60,
+                "Branch": 24
+            },
+            {
+                "Line": 69,
+                "Branch": 26
+            },
+            {
+                "Line": 70,
+                "Branch": 27
+            },
+            {
+                "Line": 72,
+                "Branch": 27
+            },
+            {
+                "Line": 73,
+                "Branch": 28
+            },
+            {
+                "Line": 74,
+                "Branch": 28
+            },
+            {
+                "Line": 76,
+                "Branch": 28
+            },
+            {
+                "Line": 81,
+                "Branch": 29
+            },
+            {
+                "Line": 82,
+                "Branch": 29
+            },
+            {
+                "Line": 83,
+                "Branch": 29
+            },
+            {
+                "Line": 84,
+                "Branch": 30
+            },
+            {
+                "Line": 87,
+                "Branch": 31
+            }
+        ],
+        "BranchOperatorLines": [
+            17,
+            31,
+            33,
+            34,
+            37,
+            38,
+            39,
+            42,
+            43,
+            44,
+            46,
+            49,
+            51,
+            54,
+            52,
+            53,
+            59,
+            60,
+            69,
+            84
+        ],
+        "DeadLines": []
+    }
+}

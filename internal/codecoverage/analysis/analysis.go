@@ -15,6 +15,7 @@ const (
 	errSyntax  = "parse PHP %s source: line %d: %s"
 	errUnits   = "find code units: %w"
 	errIgnored = "find ignored lines: %w"
+	errTree    = "build syntax tree: %w"
 )
 
 type Visibility uint8
@@ -84,12 +85,20 @@ type Options struct {
 	Deprecated  Deprecated
 }
 
+type ExecutableLine struct {
+	Line   int
+	Branch int
+}
+
 type Result struct {
-	Classes   []Unit
-	Traits    []Unit
-	Functions []Function
-	Lines     LinesOfCode
-	Ignored   []int
+	Classes             []Unit
+	Traits              []Unit
+	Functions           []Function
+	Lines               LinesOfCode
+	Ignored             []int
+	ExecutableLines     []ExecutableLine
+	BranchOperatorLines []int
+	DeadLines           []int
 }
 
 func Analyse(source string, version token.Version, options Options) (Result, error) {
@@ -103,25 +112,32 @@ func Analyse(source string, version token.Version, options Options) (Result, err
 	return result, analyseErr
 }
 
-func analyse(tree *ast.File, src source, options Options) (Result, error) {
-	if problems := slices.Concat(tree.Errors, tree.Warnings); len(problems) > 0 {
-		return Result{}, fmt.Errorf(errSyntax, tree.Version, src.startLine(problems[0].Span), problems[0].Message)
+func analyse(file *ast.File, src source, options Options) (Result, error) {
+	if problems := slices.Concat(file.Errors, file.Warnings); len(problems) > 0 {
+		return Result{}, fmt.Errorf(errSyntax, file.Version, src.startLine(problems[0].Span), problems[0].Message)
 	}
-	resolved := names.Resolve(tree, src.text)
-	attached := attachComments(tree, src)
-	units, err := findUnits(tree, src, resolved)
+	resolved := names.Resolve(file, src.text)
+	built, err := buildTree(file, src)
+	if err != nil {
+		return Result{}, fmt.Errorf(errTree, err)
+	}
+	units, err := findUnits(file, src, resolved)
 	if err != nil {
 		return Result{}, fmt.Errorf(errUnits, err)
 	}
-	ignored, err := ignoredLines(tree, src, resolved, attached, options)
+	ignored, err := ignoredLines(file, src, resolved, built.comments, options)
 	if err != nil {
 		return Result{}, fmt.Errorf(errIgnored, err)
 	}
+	executable := findExecutableLines(built.nodes, src)
 	return Result{
-		Classes:   units.classes.list(),
-		Traits:    units.traits.list(),
-		Functions: units.functions.list(),
-		Lines:     linesOfCode(src, attached),
-		Ignored:   ignored,
+		Classes:             units.classes.list(),
+		Traits:              units.traits.list(),
+		Functions:           units.functions.list(),
+		Lines:               linesOfCode(src, built.comments),
+		Ignored:             ignored,
+		ExecutableLines:     executable.list(),
+		BranchOperatorLines: executable.branchOperatorLines(),
+		DeadLines:           executable.restrict(findDeadLines(built.nodes)),
 	}, nil
 }

@@ -48,7 +48,26 @@
             4,
             6,
             7
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 8,
+                "Branch": 6
+            },
+            {
+                "Line": 9,
+                "Branch": 7
+            },
+            {
+                "Line": 12,
+                "Branch": 8
+            }
+        ],
+        "BranchOperatorLines": [
+            8,
+            12
+        ],
+        "DeadLines": []
     },
     "ignoreDeprecated": {
         "Classes": [
@@ -99,7 +118,26 @@
             4,
             6,
             7
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 8,
+                "Branch": 6
+            },
+            {
+                "Line": 9,
+                "Branch": 7
+            },
+            {
+                "Line": 12,
+                "Branch": 8
+            }
+        ],
+        "BranchOperatorLines": [
+            8,
+            12
+        ],
+        "DeadLines": []
     },
     "disregard": {
         "Classes": [
@@ -150,6 +188,25 @@
             4,
             6,
             7
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 8,
+                "Branch": 6
+            },
+            {
+                "Line": 9,
+                "Branch": 7
+            },
+            {
+                "Line": 12,
+                "Branch": 8
+            }
+        ],
+        "BranchOperatorLines": [
+            8,
+            12
+        ],
+        "DeadLines": []
     }
 }

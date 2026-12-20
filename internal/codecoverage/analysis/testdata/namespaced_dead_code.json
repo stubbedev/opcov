@@ -1,0 +1,83 @@
+{
+    "honour": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 6,
+            "Comments": 1,
+            "NonComment": 5
+        },
+        "Ignored": [],
+        "ExecutableLines": [
+            {
+                "Line": 3,
+                "Branch": 1
+            },
+            {
+                "Line": 4,
+                "Branch": 2
+            }
+        ],
+        "BranchOperatorLines": [
+            4
+        ],
+        "DeadLines": [
+            4
+        ]
+    },
+    "ignoreDeprecated": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 6,
+            "Comments": 1,
+            "NonComment": 5
+        },
+        "Ignored": [],
+        "ExecutableLines": [
+            {
+                "Line": 3,
+                "Branch": 1
+            },
+            {
+                "Line": 4,
+                "Branch": 2
+            }
+        ],
+        "BranchOperatorLines": [
+            4
+        ],
+        "DeadLines": [
+            4
+        ]
+    },
+    "disregard": {
+        "Classes": [],
+        "Traits": [],
+        "Functions": [],
+        "Lines": {
+            "Lines": 6,
+            "Comments": 1,
+            "NonComment": 5
+        },
+        "Ignored": [],
+        "ExecutableLines": [
+            {
+                "Line": 3,
+                "Branch": 1
+            },
+            {
+                "Line": 4,
+                "Branch": 2
+            }
+        ],
+        "BranchOperatorLines": [
+            4
+        ],
+        "DeadLines": [
+            4
+        ]
+    }
+}

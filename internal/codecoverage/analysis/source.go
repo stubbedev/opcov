@@ -12,6 +12,7 @@ import (
 const (
 	newline        = string(rune(token.CharNewline))
 	carriageReturn = string(rune(token.CharCarriageReturn))
+	phpTrimmed     = " \t\n\r\x00\x0B"
 )
 
 type source struct {
@@ -51,11 +52,13 @@ func (s source) tokenEndLine(t int) int {
 
 func (s source) startLine(span ast.Span) int { return s.lineAt(span.Start) }
 
-func (s source) endLine(span ast.Span) int {
-	if int(span.End) < len(s.text) {
-		return s.lineAt(span.End)
+func (s source) endLine(span ast.Span) int { return s.lineAfter(s.lastToken(span)) }
+
+func (s source) lineAfter(t int) int {
+	if t+1 < len(s.tokens) {
+		return s.tokenLine(t + 1)
 	}
-	return s.tokenEndLine(len(s.tokens) - 1)
+	return s.tokenEndLine(t)
 }
 
 func (s source) dropped(t int) bool {

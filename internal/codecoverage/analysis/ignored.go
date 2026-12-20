@@ -8,6 +8,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
+	"github.com/stubbedev/phpkit/token"
 )
 
 const (
@@ -16,7 +17,7 @@ const (
 	ignoreStartAnnotation = ignoreAnnotation + "Start"
 	ignoreEndAnnotation   = ignoreAnnotation + "End"
 	deprecatedAnnotation  = "@deprecated"
-	annotationTrimmed     = "/ \n\r\t\x00\x0B"
+	annotationTrimmed     = token.TextPathSeparator + phpTrimmed
 )
 
 type lineSet map[int]struct{}

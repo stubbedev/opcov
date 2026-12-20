@@ -1,0 +1,242 @@
+{
+    "honour": {
+        "Classes": [
+            {
+                "Name": "C",
+                "NamespacedName": "C",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 16,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "a",
+                "NamespacedName": "a",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 4,
+                "Signature": "a()",
+                "Complexity": 1
+            },
+            {
+                "Name": "b",
+                "NamespacedName": "b",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 8,
+                "Signature": "b()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 32,
+            "Comments": 9,
+            "NonComment": 23
+        },
+        "Ignored": [
+            9
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 4,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 18,
+                "Branch": 4
+            },
+            {
+                "Line": 21,
+                "Branch": 5
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            }
+        ],
+        "BranchOperatorLines": [
+            4,
+            6,
+            21,
+            24,
+            26,
+            31
+        ],
+        "DeadLines": []
+    },
+    "ignoreDeprecated": {
+        "Classes": [
+            {
+                "Name": "C",
+                "NamespacedName": "C",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 16,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "a",
+                "NamespacedName": "a",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 4,
+                "Signature": "a()",
+                "Complexity": 1
+            },
+            {
+                "Name": "b",
+                "NamespacedName": "b",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 8,
+                "Signature": "b()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 32,
+            "Comments": 9,
+            "NonComment": 23
+        },
+        "Ignored": [
+            9
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 4,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 18,
+                "Branch": 4
+            },
+            {
+                "Line": 21,
+                "Branch": 5
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            }
+        ],
+        "BranchOperatorLines": [
+            4,
+            6,
+            21,
+            24,
+            26,
+            31
+        ],
+        "DeadLines": []
+    },
+    "disregard": {
+        "Classes": [
+            {
+                "Name": "C",
+                "NamespacedName": "C",
+                "Namespace": "",
+                "StartLine": 9,
+                "EndLine": 16,
+                "Methods": []
+            }
+        ],
+        "Traits": [],
+        "Functions": [
+            {
+                "Name": "a",
+                "NamespacedName": "a",
+                "Namespace": "",
+                "StartLine": 2,
+                "EndLine": 4,
+                "Signature": "a()",
+                "Complexity": 1
+            },
+            {
+                "Name": "b",
+                "NamespacedName": "b",
+                "Namespace": "",
+                "StartLine": 5,
+                "EndLine": 8,
+                "Signature": "b()",
+                "Complexity": 1
+            }
+        ],
+        "Lines": {
+            "Lines": 32,
+            "Comments": 9,
+            "NonComment": 23
+        },
+        "Ignored": [
+            9
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 4,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 18,
+                "Branch": 4
+            },
+            {
+                "Line": 21,
+                "Branch": 5
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            }
+        ],
+        "BranchOperatorLines": [
+            4,
+            6,
+            21,
+            24,
+            26,
+            31
+        ],
+        "DeadLines": []
+    }
+}

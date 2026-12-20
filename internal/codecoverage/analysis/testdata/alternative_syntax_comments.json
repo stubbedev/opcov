@@ -29,7 +29,66 @@
         },
         "Ignored": [
             34
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 2,
+                "Branch": 1
+            },
+            {
+                "Line": 3,
+                "Branch": 2
+            },
+            {
+                "Line": 4,
+                "Branch": 3
+            },
+            {
+                "Line": 5,
+                "Branch": 4
+            },
+            {
+                "Line": 9,
+                "Branch": 5
+            },
+            {
+                "Line": 10,
+                "Branch": 6
+            },
+            {
+                "Line": 13,
+                "Branch": 7
+            },
+            {
+                "Line": 17,
+                "Branch": 8
+            },
+            {
+                "Line": 22,
+                "Branch": 9
+            },
+            {
+                "Line": 23,
+                "Branch": 10
+            },
+            {
+                "Line": 32,
+                "Branch": 11
+            }
+        ],
+        "BranchOperatorLines": [
+            2,
+            3,
+            4,
+            5,
+            9,
+            10,
+            13,
+            17,
+            23,
+            32
+        ],
+        "DeadLines": []
     },
     "ignoreDeprecated": {
         "Classes": [
@@ -61,7 +120,66 @@
         },
         "Ignored": [
             34
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 2,
+                "Branch": 1
+            },
+            {
+                "Line": 3,
+                "Branch": 2
+            },
+            {
+                "Line": 4,
+                "Branch": 3
+            },
+            {
+                "Line": 5,
+                "Branch": 4
+            },
+            {
+                "Line": 9,
+                "Branch": 5
+            },
+            {
+                "Line": 10,
+                "Branch": 6
+            },
+            {
+                "Line": 13,
+                "Branch": 7
+            },
+            {
+                "Line": 17,
+                "Branch": 8
+            },
+            {
+                "Line": 22,
+                "Branch": 9
+            },
+            {
+                "Line": 23,
+                "Branch": 10
+            },
+            {
+                "Line": 32,
+                "Branch": 11
+            }
+        ],
+        "BranchOperatorLines": [
+            2,
+            3,
+            4,
+            5,
+            9,
+            10,
+            13,
+            17,
+            23,
+            32
+        ],
+        "DeadLines": []
     },
     "disregard": {
         "Classes": [
@@ -93,6 +211,65 @@
         },
         "Ignored": [
             34
-        ]
+        ],
+        "ExecutableLines": [
+            {
+                "Line": 2,
+                "Branch": 1
+            },
+            {
+                "Line": 3,
+                "Branch": 2
+            },
+            {
+                "Line": 4,
+                "Branch": 3
+            },
+            {
+                "Line": 5,
+                "Branch": 4
+            },
+            {
+                "Line": 9,
+                "Branch": 5
+            },
+            {
+                "Line": 10,
+                "Branch": 6
+            },
+            {
+                "Line": 13,
+                "Branch": 7
+            },
+            {
+                "Line": 17,
+                "Branch": 8
+            },
+            {
+                "Line": 22,
+                "Branch": 9
+            },
+            {
+                "Line": 23,
+                "Branch": 10
+            },
+            {
+                "Line": 32,
+                "Branch": 11
+            }
+        ],
+        "BranchOperatorLines": [
+            2,
+            3,
+            4,
+            5,
+            9,
+            10,
+            13,
+            17,
+            23,
+            32
+        ],
+        "DeadLines": []
     }
 }
