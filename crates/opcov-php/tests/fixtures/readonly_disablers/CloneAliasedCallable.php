@@ -2,7 +2,7 @@
 
 namespace App\Disablers;
 
-use function clone as copy;
+use function \clone as copy;
 
 final class CloneAliasedCallable
 {
