@@ -1,0 +1,89 @@
+{"targets": ["method App\\Made\\Resolved::__construct", "method App\\Made\\Row::__construct"], "within": ["app/Made/Factory.php"]}
+-- skip --
+stubbedev/phpkit#81: a return type is not narrowed from the body (`: string` returning only Resolved::class, or an untyped method returning a ::class constant)
+-- want --
+app/Made/Factory.php:38 method App\Made\Resolved::__construct typed
+app/Made/Factory.php:39 method App\Made\Resolved::__construct typed
+app/Made/Factory.php:40 method App\Made\Resolved::__construct typed
+app/Made/Factory.php:40 method App\Made\Row::__construct typed
+app/Made/Factory.php:41 method App\Made\Resolved::__construct unresolved_receiver
+app/Made/Factory.php:41 method App\Made\Row::__construct unresolved_receiver
+-- app/Made/Factory.php --
+<?php
+
+namespace App\Made;
+
+class Factory
+{
+    private static function pick(int $kind): string
+    {
+        return match ($kind) {
+            1 => Resolved::class,
+            default => throw new \InvalidArgumentException(),
+        };
+    }
+
+    private function held(bool $flag)
+    {
+        $class = $flag ? Resolved::class : (Resolved::class);
+        return $class;
+    }
+
+    public function chosen(): string
+    {
+        return Resolved::class;
+    }
+
+    private function opaque(string $name): string
+    {
+        return $name;
+    }
+
+    public function make(int $kind): array
+    {
+        $picked = self::pick($kind);
+        $held = $this->held(true);
+        $chosen = $this->chosen();
+        $opaque = $this->opaque('x');
+        return [
+            new $picked(1),
+            new $held(1),
+            new $chosen(1),
+            new $opaque(1),
+        ];
+    }
+}
+-- app/Made/Child.php --
+<?php
+
+namespace App\Made;
+
+final class Child extends Factory
+{
+    public function chosen(): string
+    {
+        return Row::class;
+    }
+}
+-- app/Made/Resolved.php --
+<?php
+
+namespace App\Made;
+
+class Resolved
+{
+    public function __construct(public int $id)
+    {
+    }
+}
+-- app/Made/Row.php --
+<?php
+
+namespace App\Made;
+
+class Row
+{
+    public function __construct(public int $id)
+    {
+    }
+}

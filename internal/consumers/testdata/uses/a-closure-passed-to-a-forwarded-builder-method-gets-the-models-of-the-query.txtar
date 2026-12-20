@@ -1,0 +1,111 @@
+{"targets": ["method App\\Models\\Comment::publish", "method App\\Models\\Post::publish", "method App\\Chunks\\Press::publish"], "within": ["app/Chunks/Republish.php"]}
+-- skip --
+stubbedev/phpkit#80: the closure parameters of a builder method forwarded from the model (Comment::chunk) are untyped
+-- want --
+app/Chunks/Republish.php:13 method App\Models\Comment::publish typed
+-- app/Chunks/Press.php --
+<?php
+
+namespace App\Chunks;
+
+final class Press
+{
+    public function publish(): void
+    {
+    }
+}
+-- app/Chunks/Republish.php --
+<?php
+
+namespace App\Chunks;
+
+use App\Models\Comment;
+
+final class Republish
+{
+    public function run(): void
+    {
+        Comment::chunk(10, function ($comments): void {
+            foreach ($comments as $comment) {
+                $comment->publish();
+            }
+        });
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php --
+<?php
+
+namespace Illuminate\Database\Eloquent;
+
+/**
+ * @template TModel of Model
+ * @mixin \Illuminate\Database\Query\Builder
+ */
+class Builder
+{
+    /** @return $this */
+    public function where(string $column, mixed $value = null)
+    {
+        return $this;
+    }
+
+    /** @return TModel|null */
+    public function first()
+    {
+        return null;
+    }
+
+    /** @return TModel */
+    public function create(array $attributes = [])
+    {
+        throw new \LogicException();
+    }
+
+    /** @return Collection<int, TModel> */
+    public function get()
+    {
+        return new Collection();
+    }
+
+    /**
+     * @param callable(Collection<int, TModel>, int): mixed $callback
+     */
+    public function chunk(int $count, callable $callback): bool
+    {
+        return true;
+    }
+
+    public function __call(string $method, array $arguments): mixed
+    {
+        return $this;
+    }
+}
+-- app/Models/Comment.php --
+<?php
+
+namespace App\Models;
+
+use App\Events\CommentCreated;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
+class Comment extends Model
+{
+    use MakesSlug;
+
+    /** @var array<string, class-string> */
+    protected $dispatchesEvents = ['created' => CommentCreated::class];
+
+    /** @param Builder<Comment> $query */
+    public function scopeVisible(Builder $query): void
+    {
+    }
+
+    public function approve(): void
+    {
+    }
+
+    public function publish(): void
+    {
+    }
+}

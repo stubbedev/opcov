@@ -1,0 +1,155 @@
+{"targets": ["method App\\Inferred\\Repo::fetch", "method App\\Inferred\\OtherRepo::fetch"], "within": ["app/Inferred"]}
+-- skip --
+stubbedev/phpkit#81: an untyped property is not typed by the values written to it
+-- want --
+app/Inferred/Dynamic.php:16 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Dynamic.php:16 method App\Inferred\Repo::fetch unresolved_receiver
+app/Inferred/Plain.php:16 method App\Inferred\Repo::fetch typed
+app/Inferred/Reassigned.php:17 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Reassigned.php:17 method App\Inferred\Repo::fetch unresolved_receiver
+app/Inferred/Shared.php:16 method App\Inferred\OtherRepo::fetch typed
+app/Inferred/Shared.php:16 method App\Inferred\Repo::fetch typed
+app/Inferred/Swapped.php:16 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Swapped.php:16 method App\Inferred\Repo::fetch unresolved_receiver
+-- app/Inferred/SharedChild.php --
+<?php
+
+namespace App\Inferred;
+
+final class SharedChild extends Shared
+{
+    public function reset(): void
+    {
+        $this->repo = new OtherRepo();
+    }
+}
+-- app/Inferred/Repo.php --
+<?php
+
+namespace App\Inferred;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Inferred/OtherRepo.php --
+<?php
+
+namespace App\Inferred;
+
+class OtherRepo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Inferred/Plain.php --
+<?php
+
+namespace App\Inferred;
+
+class Plain
+{
+    private $repo;
+
+    public function __construct(Repo $repo)
+    {
+        $this->repo = $repo;
+    }
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+}
+-- app/Inferred/Swapped.php --
+<?php
+
+namespace App\Inferred;
+
+class Swapped
+{
+    private $repo;
+
+    public function __construct(Repo $repo)
+    {
+        $this->repo = $repo;
+    }
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function swap($other): void
+    {
+        $this->repo = $other;
+    }
+}
+-- app/Inferred/Dynamic.php --
+<?php
+
+namespace App\Inferred;
+
+class Dynamic
+{
+    private $repo;
+
+    public function __construct(Repo $repo)
+    {
+        $this->repo = $repo;
+    }
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(string $name, Repo $value): void
+    {
+        $this->{$name} = $value;
+    }
+}
+-- app/Inferred/Reassigned.php --
+<?php
+
+namespace App\Inferred;
+
+class Reassigned
+{
+    private $repo;
+
+    public function __construct(Repo $repo)
+    {
+        $repo = make_repo();
+        $this->repo = $repo;
+    }
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+}
+-- app/Inferred/Shared.php --
+<?php
+
+namespace App\Inferred;
+
+class Shared
+{
+    protected $repo;
+
+    public function __construct(Repo $repo)
+    {
+        $this->repo = $repo;
+    }
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+}

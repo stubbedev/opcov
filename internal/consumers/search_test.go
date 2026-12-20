@@ -20,6 +20,7 @@ const (
 	sectionOpen  = "-- "
 	sectionClose = " --"
 	wantSection  = "want"
+	skipSection  = "skip"
 	analysedWord = "analysed"
 	analysedLine = analysedWord + " %d"
 	useLine      = "%s:%d %s %s"
@@ -63,7 +64,7 @@ func readArchive(t *testing.T, path string) archive {
 func (a archive) overlay() map[string]index.Overlaid {
 	overlay := map[string]index.Overlaid{}
 	for name, contents := range a.sections {
-		if name != wantSection {
+		if name != wantSection && name != skipSection {
 			overlay[name] = index.Contents([]byte(contents))
 		}
 	}
@@ -109,6 +110,9 @@ func eachArchive(t *testing.T, dir string, check func(t *testing.T, a archive) [
 	for _, path := range paths {
 		t.Run(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), func(t *testing.T) {
 			a := readArchive(t, path)
+			if reason, skipped := a.sections[skipSection]; skipped {
+				t.Skip(strings.TrimSpace(reason))
+			}
 			if got, want := check(t, a), a.want(); !slices.Equal(got, want) {
 				t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
