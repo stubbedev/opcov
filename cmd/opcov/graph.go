@@ -22,8 +22,12 @@ const (
 	graphDiffHelp   = "Unified diff from the base to the working tree, relative to the root (`git diff $(git merge-base origin/main HEAD)`), or `-` for standard input"
 	graphDepthHelp  = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth) [default: 2]"
 	graphTestsHelp  = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
+	graphBaseHelp   = "Git revision the change merges into, instead of --diff: the change is git's diff from the merge base to --head"
+	graphHeadHelp   = "Git revision to describe instead of the working tree, read from git without a checkout [default: the working tree]"
 	graphReportHelp = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
 	graphDepth      = 2
+	argHead         = "head"
+	revisionValue   = "REVISION"
 )
 
 func graphCommand() subcommand {
@@ -33,7 +37,9 @@ func graphCommand() subcommand {
 			About: graphAbout,
 			Args: []cli.Arg{
 				{ID: argRoot, Long: argRoot, ValueName: rootValue, Help: graphRootHelp},
-				{ID: argDiff, Long: argDiff, ValueName: diffValue, Help: graphDiffHelp, Required: true},
+				{ID: argDiff, Long: argDiff, ValueName: diffValue, Help: graphDiffHelp, RequiredUnless: argBase, ConflictsWith: argBase},
+				{ID: argBase, Long: argBase, ValueName: revisionValue, Help: graphBaseHelp},
+				{ID: argHead, Long: argHead, ValueName: revisionValue, Help: graphHeadHelp, Requires: argBase},
 				{ID: argStrip, Long: argStrip, ValueName: numberName, Help: stripHelp},
 				{ID: argPath, Long: argPath, ValueName: pathValue, Help: pathHelp, Multiple: true},
 				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: graphDepthHelp},
@@ -52,6 +58,7 @@ type graphRequest struct {
 	depth  uint32
 	tests  bool
 	report string
+	head   map[string]index.Overlaid
 }
 
 func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Failure) {
@@ -63,11 +70,28 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if failed != nil {
 		return graphRequest{}, failed
 	}
-	patch, failed := readPatch(matches, s.in)
-	if failed != nil {
-		return graphRequest{}, failed
+	request := graphRequest{root: root, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests), head: map[string]index.Overlaid{}}
+	if !matches.Has(argBase) {
+		request.patch, failed = readPatch(matches, s.in)
+		if failed != nil {
+			return graphRequest{}, failed
+		}
+	} else {
+		var head *string
+		if matches.Has(argHead) {
+			named := matches.Value(argHead)
+			head = &named
+		}
+		read, failed := readRevisions(root, matches.Value(argBase), head)
+		if failed != nil {
+			return graphRequest{}, failed
+		}
+		patch, err := changes.Parse(read.source, read.diff, defaultStrip)
+		if err != nil {
+			return graphRequest{}, failure.NewFailed(err.Error())
+		}
+		request.patch, request.head = patch, read.head
 	}
-	request := graphRequest{root: root, patch: patch, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests)}
 	if matches.Has(argReport) {
 		request.report = matches.Value(argReport)
 	}
@@ -108,7 +132,8 @@ func walkGraph(request graphRequest) (graph.Graph, error) {
 	if request.tests {
 		p = p.WithDevelopment()
 	}
-	overlay, err := graph.BaseOverlay(request.patch, func(path string) ([]byte, error) {
+	p = p.Overlaid(request.head)
+	overlay, err := graph.BaseOverlay(request.patch, request.head, func(path string) ([]byte, error) {
 		disk := filepath.Join(p.Root(), path)
 		contents, err := os.ReadFile(disk) //nolint:gosec
 		if err != nil {

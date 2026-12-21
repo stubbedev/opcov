@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -237,5 +238,66 @@ func TestGraphRefusesABaselineOfAnotherBase(t *testing.T) {
 	got := runOpcov(graphName, "--root", root, "--diff", patch, "--report", baseline)
 	if got.code == exitOK || !strings.Contains(got.stderr, "was not built from the diff's base") || !strings.Contains(got.stderr, "app/Foo.php: the diff's base has sha256") {
 		t.Errorf("exit %d\nstdout:\n%s\nstderr:\n%s", got.code, got.stdout, got.stderr)
+	}
+}
+
+func gitIn(t *testing.T, root string, arguments ...string) string {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", root, "-c", "user.name=opcov", "-c", "user.email=opcov@example.invalid", "-c", "commit.gpgsign=false"}, arguments...)...)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(arguments, " "), err, output)
+	}
+	return string(output)
+}
+
+func graphWith(t *testing.T, root string, arguments ...string) string {
+	t.Helper()
+	got := runOpcov(append([]string{graphName, "--root", root}, arguments...)...)
+	if got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	return got.stdout
+}
+
+func TestGraphReadsRevisionsFromGitWithoutACheckout(t *testing.T) {
+	root := consumersProject(t)
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "add", "-A")
+	gitIn(t, root, "commit", "-q", "-m", "base")
+	gitIn(t, root, "checkout", "-q", "-b", "feature")
+	if err := os.Remove(graphBranch(t, root)); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "add", "-A")
+	gitIn(t, root, "commit", "-q", "-m", "feature")
+	patch := filepath.Join(t.TempDir(), "graph-revisions.diff")
+	writeFile(t, patch, gitIn(t, root, "diff", "main", "feature"))
+	reference := graphWith(t, root, "--diff", patch)
+	if got := graphWith(t, root, "--base", "main"); got != reference {
+		t.Errorf("--base alone diffs the merge base against the working tree\ngot\n%s\nwant\n%s", got, reference)
+	}
+	gitIn(t, root, "checkout", "-q", "main")
+	writeFile(t, filepath.Join(root, "app/Services/Noise.php"), "<?php\n\nnamespace App\\Services;\n\nfinal class Noise\n{\n}\n")
+	receivers := filepath.Join(root, graphReceivers)
+	writeFile(t, receivers, readText(t, receivers)+"\n")
+	if got := graphWith(t, root, "--base", "main", "--head", "feature"); got != reference {
+		t.Errorf("the head comes from git, not from the working tree checked out at main with an untracked file and an edit\ngot\n%s\nwant\n%s", got, reference)
+	}
+}
+
+func TestGraphTakesEitherADiffOrABase(t *testing.T) {
+	root := consumersProject(t)
+	for _, c := range []struct {
+		args   []string
+		stderr string
+	}{
+		{args: []string{"--diff", "-", "--base", "main"}, stderr: "the argument '--diff <DIFF>' cannot be used with '--base <REVISION>'"},
+		{args: []string{"--head", "feature"}, stderr: "the following required arguments were not provided:\n  --diff <DIFF>\n  --base <REVISION>"},
+	} {
+		got := runOpcov(append([]string{graphName, "--root", root}, c.args...)...)
+		if got.code == exitOK || !strings.Contains(got.stderr, c.stderr) {
+			t.Errorf("%v: exit %d\nstderr:\n%s\nwant stderr holding %q", c.args, got.code, got.stderr, c.stderr)
+		}
 	}
 }

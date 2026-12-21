@@ -25,16 +25,19 @@ const (
 )
 
 type Arg struct {
-	ID         string
-	Long       string
-	Short      rune
-	ValueName  string
-	Help       string
-	Positional bool
-	Multiple   bool
-	Variadic   bool
-	Required   bool
-	Values     []string
+	ID             string
+	Long           string
+	Short          rune
+	ValueName      string
+	Help           string
+	Positional     bool
+	Multiple       bool
+	Variadic       bool
+	Required       bool
+	Values         []string
+	RequiredUnless string
+	ConflictsWith  string
+	Requires       string
 }
 
 func (a *Arg) takesValue() bool {
@@ -204,16 +207,40 @@ func (p *parser) finish() (*Matches, *Exit) {
 	if len(p.command.Subcommands) > 0 {
 		return nil, &Exit{Text: p.help(), Stream: Stderr}
 	}
+	for index := range p.args {
+		arg := &p.args[index]
+		if p.present(arg.ID) && arg.ConflictsWith != "" && p.present(arg.ConflictsWith) {
+			return nil, p.conflictError(arg, p.byID(arg.ConflictsWith))
+		}
+	}
 	var missing []string
 	for _, arg := range p.required() {
-		if _, present := p.values[arg.ID]; !present {
+		if !p.present(arg.ID) {
 			missing = append(missing, arg.spec())
+		}
+	}
+	for index := range p.args {
+		arg := &p.args[index]
+		if arg.RequiredUnless != "" && !p.present(arg.ID) && !p.present(arg.RequiredUnless) {
+			missing = append(missing, arg.spec())
+		}
+		if arg.Requires != "" && p.present(arg.ID) && !p.present(arg.Requires) {
+			missing = append(missing, p.byID(arg.Requires).spec())
 		}
 	}
 	if len(missing) > 0 {
 		return nil, p.missingError(missing)
 	}
 	return &Matches{values: p.values}, nil
+}
+
+func (p *parser) present(id string) bool {
+	_, present := p.values[id]
+	return present
+}
+
+func (l *level) byID(id string) *Arg {
+	return &l.args[slices.IndexFunc(l.args, func(arg Arg) bool { return arg.ID == id })]
 }
 
 func (p *parser) remaining() []string {

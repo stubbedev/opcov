@@ -2,13 +2,17 @@ package graph
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
-const errBinary = "cannot rebuild the base version of %s: the diff shows a binary change"
+const (
+	errBinary      = "cannot rebuild the base version of %s: the diff shows a binary change"
+	errHeadMissing = "cannot rebuild the base version of %s: the diff changes it, but the head has no such file"
+)
 
 func shown(file changes.FilePatch) string {
 	if file.New != "" {
@@ -17,8 +21,9 @@ func shown(file changes.FilePatch) string {
 	return file.Old
 }
 
-func BaseOverlay(patch changes.Patch, read func(path string) ([]byte, error)) (map[string]index.Overlaid, error) {
-	overlay := map[string]index.Overlaid{}
+func BaseOverlay(patch changes.Patch, head map[string]index.Overlaid, read func(path string) ([]byte, error)) (map[string]index.Overlaid, error) {
+	overlay := make(map[string]index.Overlaid, len(head))
+	maps.Copy(overlay, head)
 	for _, file := range patch {
 		if !scripts.IsPHP(file.Old) && !scripts.IsPHP(file.New) {
 			continue
@@ -34,7 +39,7 @@ func BaseOverlay(patch changes.Patch, read func(path string) ([]byte, error)) (m
 		}
 		var current []byte
 		if file.New != "" {
-			contents, err := read(file.New)
+			contents, err := headContents(head, file.New, read)
 			if err != nil {
 				return nil, err
 			}
@@ -47,6 +52,18 @@ func BaseOverlay(patch changes.Patch, read func(path string) ([]byte, error)) (m
 		overlay[file.Old] = index.Contents(base)
 	}
 	return overlay, nil
+}
+
+func headContents(head map[string]index.Overlaid, path string, read func(path string) ([]byte, error)) ([]byte, error) {
+	entry, overlaid := head[path]
+	if !overlaid {
+		return read(path)
+	}
+	contents, present := entry.Read()
+	if !present {
+		return nil, fmt.Errorf(errHeadMissing, path)
+	}
+	return contents, nil
 }
 
 func HeadChanges(patch changes.Patch) []changes.File {

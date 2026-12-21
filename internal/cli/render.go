@@ -39,6 +39,7 @@ const (
 	errNoneSupplied   = " but none was supplied"
 	errRepeatedStart  = "the argument "
 	errRepeatedEnd    = " cannot be used multiple times"
+	errConflictsWith  = " cannot be used with "
 	errUnexpectedVal  = "unexpected value "
 	errNoMoreExpected = " found; no more were expected"
 	tipSimilarArg     = "a similar argument exists: "
@@ -274,6 +275,10 @@ func invalidValueError(arg *Arg, value string) *Exit {
 
 func missingValueError(arg *Arg) *Exit {
 	return valueError(errValueRequired+quoted(arg.spec())+errNoneSupplied, arg, "")
+}
+
+func (p *parser) conflictError(arg, other *Arg) *Exit {
+	return usageError(errRepeatedStart+quoted(arg.spec())+errConflictsWith+quoted(other.spec()), "", p.usage(p.used))
 }
 
 func (p *parser) repeatedError(arg *Arg) *Exit {
