@@ -29,6 +29,9 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+    misspell:
+      ignore-rules:
+        - responsable
     perfsprint:
       strconcat: true
       sprintf1: true

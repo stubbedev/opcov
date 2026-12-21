@@ -148,9 +148,9 @@ var impliedWords = func() map[string][]string {
 		}
 	}
 	for _, conv := range conventions {
-		for _, method := range conv.invokes.reached() {
+		for _, method := range conv.handling.reached() {
 			lowered := strings.ToLower(method)
-			words[lowered] = append(words[lowered], conv.owner.members...)
+			words[lowered] = append(words[lowered], conv.owner.words()...)
 		}
 	}
 	return words
@@ -197,10 +197,9 @@ func (c *collector) called(at ast.Node, member string, receivers Classes) {
 }
 
 func (c *collector) calledFloored(at ast.Node, member string, receivers Classes, floor target.Resolution) {
-	if len(receivers.Known) == 0 && !receivers.Open {
-		return
+	for _, reference := range calls([]string{member}, receivers) {
+		c.pushFloored(at, reference, floor)
 	}
-	c.pushFloored(at, MethodUse{Member: member, Receivers: receivers, Dispatch: Late}, floor)
 }
 
 func (c *collector) offsets(container ast.Expr, u usage) {

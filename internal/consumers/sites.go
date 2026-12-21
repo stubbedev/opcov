@@ -256,6 +256,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
 		Argument: c.argument(call.Args()),
 	})
+	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.passing(call.Node(), member, receivers, onObject, call.Args())
 }
 
@@ -285,7 +286,9 @@ func (c *collector) created(created ast.New) {
 		return
 	}
 	class := c.classReference(created.Class())
-	c.arguments(created.Args(), c.constructors(class.classes))
+	constructors := c.constructors(class.classes)
+	c.conventional(created.Node(), conventionCall{receivers: class.classes, member: token.TextConstructor, args: created.Args(), callees: constructors})
+	c.arguments(created.Args(), constructors)
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
 	c.passing(created.Node(), token.TextConstructor, class.classes, onClass, created.Args())
 }
@@ -308,7 +311,9 @@ func (c *collector) functionCall(call ast.Call) {
 		return
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
-		c.arguments(call.Args(), c.functions(candidates))
+		functions := c.functions(candidates)
+		c.conventional(call.Node(), conventionCall{function: candidates, args: call.Args(), callees: functions})
+		c.arguments(call.Args(), functions)
 		c.implicitFunction(call.Node(), candidates, call.Args())
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}

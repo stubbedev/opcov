@@ -1,0 +1,386 @@
+{"targets": ["method App\\Implicit\\Handlers\\User::toArray", "method App\\Implicit\\Handlers\\Report::toArray", "method App\\Implicit\\Handlers\\Page::render", "method App\\Implicit\\Handlers\\Wallet::jsonSerialize", "method App\\Implicit\\Handlers\\Money::__toString"], "within": ["app/Implicit/Uses"]}
+-- skip --
+needs the Go port of route responses (Rust Moment::Responded): the value a route closure returns is not yet encoded as a response, so line 25 is missing
+-- app/Implicit/Handlers.php --
+<?php
+
+namespace App\Implicit\Handlers;
+
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Renderable;
+use Illuminate\Database\Eloquent\Model;
+
+final class Show
+{
+    public function __invoke(): void
+    {
+    }
+}
+
+final class Binder
+{
+    public function bind(string $value): mixed
+    {
+        return null;
+    }
+}
+
+final class Task
+{
+    public function __invoke(): void
+    {
+    }
+
+    public function perform(): void
+    {
+    }
+}
+
+final class Policy
+{
+    public function __invoke(): bool
+    {
+        return true;
+    }
+}
+
+final class Rule
+{
+    public function validate(): bool
+    {
+        return true;
+    }
+
+    public function swap(): string
+    {
+        return '';
+    }
+}
+
+final class Composer
+{
+    public function compose(): void
+    {
+    }
+}
+
+final class Step
+{
+    public function handle(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function process(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Stage
+{
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Handler
+{
+    public function handle(object $command): void
+    {
+    }
+}
+
+final class User extends Model
+{
+    public function toArray()
+    {
+        return parent::toArray();
+    }
+}
+
+final class Report implements Arrayable
+{
+    public function toArray()
+    {
+        return [];
+    }
+}
+
+final class Page implements Renderable
+{
+    public function render()
+    {
+        return '';
+    }
+}
+
+final class Wallet implements \JsonSerializable
+{
+    public function jsonSerialize(): mixed
+    {
+        return [];
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+-- app/Implicit/Uses/Responds.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Handlers\{Money, Page, Report, User, Wallet};
+use Illuminate\Http\JsonResponse;
+use Illuminate\Routing\ResponseFactory;
+use Illuminate\Routing\Router;
+use Illuminate\Support\Collection;
+
+final class Responds
+{
+    /** @param Collection<int, User> $users */
+    private function run(ResponseFactory $responses, Router $router, User $user, Collection $users, Report $report, Page $page, Wallet $wallet, Money $money): void
+    {
+        $responses->json($user);
+        new JsonResponse($report);
+        $responses->json(['wallet' => $wallet, 'report' => $report]);
+        $responses->json($users);
+        response($page);
+        $responses->make($money);
+        $user->toJson();
+        $users->toArray();
+        json_encode($users);
+        $router->get('/me', fn () => $user);
+    }
+}
+-- vendor/symfony/var-dumper/Resources/functions/dump.php --
+<?php
+
+if (!function_exists('dump')) {
+    function dump(mixed ...$vars): mixed
+    {
+        return null;
+    }
+}
+
+if (!function_exists('dd')) {
+    function dd(mixed ...$vars): never
+    {
+        exit(1);
+    }
+}
+-- vendor/composer/autoload_files.php --
+<?php
+
+$vendorDir = dirname(__DIR__);
+$baseDir = dirname($vendorDir);
+
+return array(
+    'helpers' => $vendorDir . '/laravel/framework/src/Illuminate/helpers.php',
+    'events' => $vendorDir . '/laravel/framework/src/Illuminate/Events/functions.php',
+    'dumper' => $vendorDir . '/symfony/var-dumper/Resources/functions/dump.php',
+);
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/JsonResource.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class JsonResource implements \JsonSerializable
+{
+    public $resource;
+
+    public function __construct($resource)
+    {
+        $this->resource = $resource;
+    }
+
+    /**
+     * @param  mixed  $resource
+     * @return \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+     */
+    public static function collection($resource)
+    {
+        return new AnonymousResourceCollection($resource, static::class);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+
+    public function jsonSerialize(): array
+    {
+        return [];
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/ResourceCollection.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class ResourceCollection extends JsonResource
+{
+    public $collects;
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/AnonymousResourceCollection.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class AnonymousResourceCollection extends ResourceCollection
+{
+    /**
+     * @param  mixed  $resource
+     * @param  string  $collects
+     */
+    public function __construct($resource, $collects)
+    {
+        $this->collects = $collects;
+        parent::__construct($resource);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Attributes/Collects.php --
+<?php
+
+namespace Illuminate\Http\Resources\Attributes;
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class Collects
+{
+    /**
+     * @param  class-string<\Illuminate\Http\Resources\Json\JsonResource>  $class
+     */
+    public function __construct(public string $class)
+    {
+    }
+}
+-- app/Gaps/Subjects.php --
+<?php
+
+namespace App\Gaps;
+
+use Illuminate\Http\Resources\Attributes\Collects;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
+
+class Base
+{
+    public const KIND = 'base';
+}
+
+final class Cell implements \ArrayAccess
+{
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+final class Inner
+{
+    public function __serialize(): array
+    {
+        return [];
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+}
+
+final class Outer
+{
+    public function __construct(private Inner $inner)
+    {
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+
+/**
+ * @method static void label(string $text)
+ */
+final class Labels
+{
+    public static function __callStatic(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+}
+
+class UserResource extends JsonResource
+{
+    public function __construct($resource)
+    {
+        parent::__construct($resource);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+}
+
+final class UserCollection extends ResourceCollection
+{
+}
+
+final class TeamResource extends JsonResource
+{
+    public function __construct($resource)
+    {
+        parent::__construct($resource);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+}
+
+#[Collects(TeamResource::class)]
+final class Squad extends ResourceCollection
+{
+}
+-- want --
+app/Implicit/Uses/Responds.php:16 method App\Implicit\Handlers\User::toArray typed
+app/Implicit/Uses/Responds.php:17 method App\Implicit\Handlers\Report::toArray typed
+app/Implicit/Uses/Responds.php:18 method App\Implicit\Handlers\Wallet::jsonSerialize typed
+app/Implicit/Uses/Responds.php:19 method App\Implicit\Handlers\User::toArray typed
+app/Implicit/Uses/Responds.php:20 method App\Implicit\Handlers\Page::render typed
+app/Implicit/Uses/Responds.php:21 method App\Implicit\Handlers\Money::__toString typed
+app/Implicit/Uses/Responds.php:22 method App\Implicit\Handlers\User::toArray typed
+app/Implicit/Uses/Responds.php:23 method App\Implicit\Handlers\User::toArray typed
+app/Implicit/Uses/Responds.php:24 method App\Implicit\Handlers\User::toArray typed
+app/Implicit/Uses/Responds.php:25 method App\Implicit\Handlers\User::toArray typed

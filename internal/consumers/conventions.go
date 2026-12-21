@@ -15,15 +15,19 @@ import (
 )
 
 const (
-	methodVia         = "via"
-	methodCall        = "call"
-	parameterMethod   = "method"
-	actionUses        = "uses"
-	pipeParameters    = ":"
-	laravelRouter     = `Illuminate\Routing\Router`
-	laravelSchedule   = `Illuminate\Console\Scheduling\Schedule`
-	parameterCallback = "callback"
-	parameterPipes    = "pipes"
+	laravelJSONResponse = `Illuminate\Http\JsonResponse`
+	laravelResponse     = `Illuminate\Http\Response`
+	methodVia           = "via"
+	methodCall          = "call"
+	parameterMethod     = "method"
+	actionUses          = "uses"
+	pipeParameters      = ":"
+	laravelRouter       = `Illuminate\Routing\Router`
+	laravelSchedule     = `Illuminate\Console\Scheduling\Schedule`
+	parameterCallback   = "callback"
+	parameterPipes      = "pipes"
+	parameterData       = "data"
+	parameterContent    = "content"
 )
 
 var (
@@ -33,6 +37,7 @@ var (
 	laravelViewFactories       = []string{`Illuminate\View\Factory`, `Illuminate\Contracts\View\Factory`}
 	laravelPipelines           = []string{`Illuminate\Pipeline\Pipeline`, `Illuminate\Contracts\Pipeline\Pipeline`}
 	laravelBusDispatchers      = []string{`Illuminate\Bus\Dispatcher`, `Illuminate\Contracts\Bus\Dispatcher`}
+	laravelResponseFactories   = []string{`Illuminate\Routing\ResponseFactory`, `Illuminate\Contracts\Routing\ResponseFactory`}
 	routeActions               = []string{"get", "post", "put", "patch", "delete", "options", "any", "match", "fallback", "addRoute"}
 )
 
@@ -67,19 +72,30 @@ func (i invokable) reached() []string {
 	return []string{methodHandle, token.TextInvoke}
 }
 
+func (i invokable) handled(c *collector, call conventionCall, value ast.Expr) []Reference {
+	members, named := c.invokedMembers(i, call)
+	return c.invokables(i, value, members, named)
+}
+
+type handling interface {
+	handled(c *collector, call conventionCall, value ast.Expr) []Reference
+	reached() []string
+}
+
 type conventionOwner struct {
-	classes []string
-	members []string
+	function string
+	classes  []string
+	members  []string
 }
 
 type convention struct {
 	owner     conventionOwner
 	parameter string
-	invokes   invokable
+	handling  handling
 }
 
-func onMethods(classes, members []string, parameter string, invokes invokable) convention {
-	return convention{owner: conventionOwner{classes: classes, members: members}, parameter: parameter, invokes: invokes}
+func onMethods(classes, members []string, parameter string, h handling) convention {
+	return convention{owner: conventionOwner{classes: classes, members: members}, parameter: parameter, handling: h}
 }
 
 var conventions = []convention{
@@ -95,6 +111,25 @@ var conventions = []convention{
 	onMethods(laravelPipelines, []string{"through", "pipe"}, parameterPipes, invokable{kind: invokesPipe}),
 	onMethods(laravelBusDispatchers, []string{"pipeThrough"}, parameterPipes, invokable{kind: invokesPipe}),
 	onMethods(laravelBusDispatchers, []string{"map"}, "map", invokable{kind: invokesHandler}),
+	onMethods(laravelResponseFactories, []string{"json", "jsonp"}, parameterData, encodingData),
+	onMethods(laravelResponseFactories, []string{"make"}, parameterContent, encodingContent),
+	onMethods([]string{laravelJSONResponse}, []string{token.TextConstructor, "setData"}, parameterData, encodingData),
+	onMethods([]string{laravelResponse}, []string{token.TextConstructor, "setContent"}, parameterContent, encodingContent),
+	{owner: conventionOwner{function: "response"}, parameter: parameterContent, handling: encodingContent},
+}
+
+func (o conventionOwner) words() []string {
+	if o.function != "" {
+		return []string{o.function}
+	}
+	words := make([]string, 0, len(o.members))
+	for _, member := range o.members {
+		if strings.EqualFold(member, token.TextConstructor) {
+			member = newWord
+		}
+		words = append(words, member)
+	}
+	return words
 }
 
 func (o conventionOwner) names(member string) bool {
@@ -102,10 +137,14 @@ func (o conventionOwner) names(member string) bool {
 }
 
 func pipes(member string) bool {
-	return slices.ContainsFunc(conventions, func(c convention) bool { return c.invokes.kind == invokesPipe && c.owner.names(member) })
+	return slices.ContainsFunc(conventions, func(c convention) bool {
+		i, invokes := c.handling.(invokable)
+		return invokes && i.kind == invokesPipe && c.owner.names(member)
+	})
 }
 
 type conventionCall struct {
+	function  []string
 	receivers Classes
 	member    string
 	args      ast.ArgList
@@ -121,14 +160,7 @@ type pipeVia struct {
 
 func (c *collector) conventional(n ast.Node, call conventionCall) {
 	for _, conv := range conventions {
-		if !conv.owner.names(call.member) {
-			continue
-		}
-		certainty, ok := call.receivers.matching(func(receiver string) bool {
-			return c.h.Exists(receiver) && slices.ContainsFunc(conv.owner.classes, func(class string) bool {
-				return c.h.Exists(class) && c.h.Is(receiver, class)
-			})
-		})
+		certainty, ok := c.conventionCertainty(conv.owner, call)
 		if !ok {
 			continue
 		}
@@ -136,11 +168,29 @@ func (c *collector) conventional(n ast.Node, call conventionCall) {
 		if !bound {
 			continue
 		}
-		members, named := c.invokedMembers(conv.invokes, call)
-		for _, reference := range c.invokables(conv.invokes, value, members, named) {
+		for _, reference := range conv.handling.handled(c, call, value) {
 			c.pushFloored(n, reference, certainty)
 		}
 	}
+}
+
+func (c *collector) conventionCertainty(o conventionOwner, call conventionCall) (target.Resolution, bool) {
+	if o.function != "" {
+		for _, candidate := range call.function {
+			if _, declared := c.h.Codebase().Function(candidate); declared {
+				return target.Typed, strings.EqualFold(candidate, o.function)
+			}
+		}
+		return 0, false
+	}
+	if len(call.function) > 0 || !o.names(call.member) {
+		return 0, false
+	}
+	return call.receivers.matching(func(receiver string) bool {
+		return c.h.Exists(receiver) && slices.ContainsFunc(o.classes, func(class string) bool {
+			return c.h.Exists(class) && c.h.Is(receiver, class)
+		})
+	})
 }
 
 func (c *collector) bound(call conventionCall, parameter string) (ast.Expr, bool) {

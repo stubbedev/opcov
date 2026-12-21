@@ -230,17 +230,20 @@ func (c *collector) convert(e ast.Expr, conv conversion) {
 	if !holdsObject(e) {
 		return
 	}
-	var receivers Classes
+	t := c.typeOf(e.ID())
 	switch conv {
 	case toText:
 		if !mayBeObject(e) {
 			return
 		}
-		receivers = c.types(e.ID())
+		c.called(e.Node(), conversionMethods[conv], c.types(e.ID()))
+		c.collected(e.Node(), t, conversionMethods[conv])
 	case toJSON:
-		receivers = flattenedClasses(c.typeOf(e.ID()), c.this())
+		c.called(e.Node(), conversionMethods[conv], flattenedClasses(t, c.this()))
+		if !t.IsNil() {
+			c.collected(e.Node(), c.dst.Union(flattenedAtoms(t)...), conversionMethods[conv])
+		}
 	}
-	c.called(e.Node(), conversionMethods[conv], receivers)
 }
 
 func holdsObject(e ast.Expr) bool {
@@ -271,18 +274,24 @@ func flattenedClasses(t types.Type, this string) Classes {
 }
 
 func flatten(found *collected, t types.Type, this string) {
+	for _, atom := range flattenedAtoms(t) {
+		found.atom(atom, this, readObjects)
+	}
+}
+
+func flattenedAtoms(t types.Type) []types.Type {
+	var atoms []types.Type
 	for atom := range t.Atoms() {
 		switch atom.Kind() {
-		case types.KindShape:
-			for item := range atom.Elems() {
-				flatten(found, item.Value(), this)
+		case types.KindShape, types.KindList, types.KindArray:
+			for _, item := range arrayValues(atom) {
+				atoms = append(atoms, flattenedAtoms(item)...)
 			}
-		case types.KindList, types.KindArray:
-			flatten(found, atom.Value(), this)
 		default:
-			found.atom(atom, this, readObjects)
+			atoms = append(atoms, atom)
 		}
 	}
+	return atoms
 }
 
 func (m *matcher) magicUse(r MagicUse, scope index.Scope) []match {

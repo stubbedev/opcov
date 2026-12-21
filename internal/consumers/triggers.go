@@ -388,6 +388,7 @@ func (f *framework) triggers(t target.Target) []trigger {
 	found = append(found, f.boots(class, method)...)
 	found = append(found, f.abilities(class, method)...)
 	found = append(found, f.requests(t)...)
+	found = append(found, f.serialisations(class, method)...)
 	if private {
 		return found
 	}
