@@ -312,7 +312,7 @@ func (h *Hierarchy) FacadeRoot(class string) (string, bool) {
 	if !ok || h.app == nil {
 		return "", false
 	}
-	root, ok := h.app.FacadeRoot(k.Name())
+	root, ok := h.app.FacadeRoot(k)
 	return root, ok && h.Exists(root)
 }
 
