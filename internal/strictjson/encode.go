@@ -114,6 +114,11 @@ func (e *Encoder) Uint(number uint64) {
 	e.buf = strconv.AppendUint(e.buf, number, decimalBase)
 }
 
+func (e *Encoder) Int(number int64) {
+	e.value()
+	e.buf = strconv.AppendInt(e.buf, number, decimalBase)
+}
+
 func (e *Encoder) Bool(flag bool) {
 	e.value()
 	e.buf = strconv.AppendBool(e.buf, flag)

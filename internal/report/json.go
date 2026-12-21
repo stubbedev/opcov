@@ -276,7 +276,7 @@ func decodeTests(d *strictjson.Decoder) (TestTable, error) {
 	return custom(d, table, err)
 }
 
-func encodeSpan(e *strictjson.Encoder, span Span) {
+func EncodeSpan(e *strictjson.Encoder, span Span) {
 	raw := span.raw()
 	e.BeginArray()
 	for _, part := range raw {
@@ -359,7 +359,7 @@ func encodeOutcome(e *strictjson.Encoder, outcome Outcome) {
 	e.Key(fieldLine)
 	probe.Line.EncodeJSON(e)
 	e.Key(fieldSpan)
-	encodeOptional(e, probe.Span, encodeSpan)
+	encodeOptional(e, probe.Span, EncodeSpan)
 	e.Key(fieldHits)
 	encodeHits(e, outcome.hits)
 	e.EndObject()
@@ -444,7 +444,7 @@ func decodeIDSorted[T identified](d *strictjson.Decoder, item func(*strictjson.D
 func encodeFunction(e *strictjson.Encoder, function Function) {
 	e.BeginObject()
 	e.Key(fieldSpan)
-	encodeOptional(e, function.Span, encodeSpan)
+	encodeOptional(e, function.Span, EncodeSpan)
 	e.Key(fieldOutcomes)
 	strictjson.EncodeSlice(e, function.Outcomes.items, encodeOutcome)
 	e.Key(fieldLoops)

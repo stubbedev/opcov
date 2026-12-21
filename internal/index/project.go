@@ -23,11 +23,13 @@ const (
 	opStat          = "stat"
 	sourceExtension = ".php"
 
-	errNotComposer = "not a composer project: %s does not exist"
+	errNotComposer = "%w: %s does not exist"
 	errManifest    = "cannot read %s: %w"
 	errAutoload    = "cannot read the autoload maps of %s: %w"
 	errNotDumped   = "cannot read the autoload maps of %s: they are not generated; run composer install or composer dump-autoload"
 )
+
+var ErrNotComposer = errors.New("not a composer project")
 
 type Overlaid struct {
 	contents []byte
@@ -90,7 +92,7 @@ func readManifest(path string) (manifest, error) {
 	var sections manifest
 	data, err := hostfs.ReadFile(hostfs.OS(), path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return sections, fmt.Errorf(errNotComposer, path)
+		return sections, fmt.Errorf(errNotComposer, ErrNotComposer, path)
 	}
 	if err != nil {
 		return sections, fmt.Errorf(errManifest, path, err)

@@ -364,7 +364,7 @@ func encodeSpanOption(e *strictjson.Encoder, option optionalSpan) {
 		e.Null()
 		return
 	}
-	encodeSpan(e, option.span)
+	EncodeSpan(e, option.span)
 }
 
 func encodeBool(e *strictjson.Encoder, flag bool) {

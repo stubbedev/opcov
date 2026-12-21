@@ -165,7 +165,7 @@ func sortedKeys[K interface{ ~uint32 }, V any](m map[K]V) []K {
 	return keys
 }
 
-func compareBranches(a, b Branch) int {
+func CompareBranches(a, b Branch) int {
 	return cmp.Or(cmp.Compare(a.Start, b.Start), cmp.Compare(a.End, b.End), cmp.Compare(a.Test, b.Test))
 }
 
@@ -175,7 +175,7 @@ func (l *located) prove(f *file) Outcomes {
 	for branch := range l.branches {
 		branches = append(branches, branch)
 	}
-	slices.SortFunc(branches, compareBranches)
+	slices.SortFunc(branches, CompareBranches)
 	for _, branch := range branches {
 		if always, typed, decided := f.decide(branch.Test, l.branches[branch]); decided {
 			proven.Branches = append(proven.Branches, Decided{Branch: branch, Always: always, Type: typed})
