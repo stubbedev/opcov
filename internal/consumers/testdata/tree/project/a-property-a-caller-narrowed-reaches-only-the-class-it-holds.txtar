@@ -187,7 +187,7 @@ consumer 2 app/Held/Callers.php:35-41 method App\Held\Callers::branch dispatched
 consumer 2 app/Held/Callers.php:43-48 method App\Held\Callers::replaced dispatched uses method App\Held\Context::save
 consumer 2 app/Held/Callers.php:50-55 method App\Held\Callers::escaped dispatched uses method App\Held\Context::save
 consumer 2 app/Held/Callers.php:57-62 method App\Held\Callers::reassigned dispatched uses method App\Held\Context::save
-consumer 2 app/Held/Callers.php:64-71 method App\Held\Callers::loop typed uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:64-71 method App\Held\Callers::loop dispatched uses method App\Held\Context::save
 consumer 2 app/Held/Callers.php:73-79 method App\Held\Callers::header dispatched uses method App\Held\Context::save
 consumer 2 app/Held/Callers.php:81-85 method App\Held\Callers::inline dispatched uses method App\Held\Context::save
 consumer 2 app/Held/Callers.php:87-93 method App\Held\Callers::deferred dispatched uses method App\Held\Context::save

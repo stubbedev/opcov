@@ -1,0 +1,149 @@
+{"targets": ["method App\\Held\\FileStore::write"], "within": ["app/Held"], "depth": 2}
+-- app/Held/Store.php --
+<?php
+
+namespace App\Held;
+
+interface Store
+{
+    public function write(): int;
+}
+-- app/Held/FileStore.php --
+<?php
+
+namespace App\Held;
+
+final class FileStore implements Store
+{
+    public function write(): int
+    {
+        return 1;
+    }
+}
+-- app/Held/CloudStore.php --
+<?php
+
+namespace App\Held;
+
+final class CloudStore implements Store
+{
+    public function write(): int
+    {
+        return 1;
+    }
+}
+-- app/Held/Context.php --
+<?php
+
+namespace App\Held;
+
+class Context
+{
+    protected ?Store $store = null;
+
+    public function save(): int
+    {
+        return $this->store->write();
+    }
+
+    public function hold(Store $store): int
+    {
+        $this->store = $store;
+
+        return 1;
+    }
+
+    public function fluent(Store $store): static
+    {
+        $this->hold($store);
+
+        return $this;
+    }
+
+    public function sometimes(Store $store, bool $when): int
+    {
+        if ($when) {
+            $this->store = $store;
+        }
+
+        return 1;
+    }
+
+    public function later(Store $store): int
+    {
+        $write = function () use ($store): void {
+            $this->hold($store);
+        };
+        $write();
+
+        return 1;
+    }
+}
+-- app/Held/Callers.php --
+<?php
+
+namespace App\Held;
+
+final class Callers
+{
+    public function file(Context $context, Store $store, bool $when): void
+    {
+        $context->hold(new FileStore());
+        $context->save();
+    }
+
+    public function cloud(Context $context, Store $store, bool $when): void
+    {
+        $context->hold(new CloudStore());
+        $context->save();
+    }
+
+    public function fluentCloud(Context $context, Store $store, bool $when): void
+    {
+        $context->fluent(new CloudStore());
+        $context->save();
+    }
+
+    public function aliased(Context $context, Store $store, bool $when): void
+    {
+        $same = $context->fluent(new CloudStore());
+        $same->hold($store);
+        $context->save();
+    }
+
+    public function replaced(Context $context, Store $store, bool $when): void
+    {
+        $context->hold(new CloudStore());
+        $context->hold($store);
+        $context->save();
+    }
+
+    public function conditional(Context $context, Store $store, bool $when): void
+    {
+        $context->hold(new CloudStore());
+        $context->sometimes($store, $when);
+        $context->save();
+    }
+
+    public function closure(Context $context, Store $store, bool $when): void
+    {
+        $context->hold(new CloudStore());
+        $context->later($store);
+        $context->save();
+    }
+
+    public function spread(Context $context, Store $store, bool $when): void
+    {
+        $context->hold(new CloudStore());
+        $context->hold(...[$store]);
+        $context->save();
+    }
+}
+-- want --
+consumer 1 app/Held/Context.php:9-12 method App\Held\Context::save dispatched uses method App\Held\FileStore::write
+consumer 2 app/Held/Callers.php:7-11 method App\Held\Callers::file typed uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:25-30 method App\Held\Callers::aliased dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:32-37 method App\Held\Callers::replaced dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:39-44 method App\Held\Callers::conditional dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:46-51 method App\Held\Callers::closure dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:53-58 method App\Held\Callers::spread dispatched uses method App\Held\Context::save

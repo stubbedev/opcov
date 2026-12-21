@@ -1,11 +1,13 @@
 package consumers
 
 import (
+	"iter"
 	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/index"
@@ -29,15 +31,20 @@ type heldUse struct {
 type heldState map[propertySlot][]string
 
 type receiverState struct {
-	class  string
-	called []string
-	held   heldState
+	class     string
+	elsewhere []memberCall
+	alongside []memberCall
+	held      heldState
 }
 
 func (r receiverState) kept(h *index.Hierarchy) heldState {
 	kept := heldState{}
 	for slot, classes := range r.held {
-		if !slices.ContainsFunc(r.called, func(member string) bool { return !keepsProperty(h, r.class, member, slot.property) }) {
+		spoils := func(called memberCall) bool { return !keepsProperty(h, r.class, called.member, slot.property) }
+		if slices.ContainsFunc(r.alongside, spoils) {
+			continue
+		}
+		if !slices.ContainsFunc(r.elsewhere, func(called memberCall) bool { return spoils(called) && !storesProperty(h, r.class, called, slot) }) {
 			kept[slot] = classes
 		}
 	}
@@ -66,6 +73,56 @@ func keepsProperty(h *index.Hierarchy, class, method, property string) bool {
 	return true
 }
 
+func storesProperty(h *index.Hierarchy, class string, call memberCall, slot propertySlot) bool {
+	found, ok := h.Lookup(target.Method, class, call.member)
+	if !ok || call.used && found.Member().Body()&codex.LetsThisOut != 0 || !stores(h, class, found, slot, nil) {
+		return false
+	}
+	return !slices.ContainsFunc(h.Descendants(class), func(runtime string) bool {
+		own, ok := h.Lookup(target.Method, runtime, call.member)
+		return h.Instantiable(runtime) && (!ok || own.Member() != found.Member() || !stores(h, runtime, own, slot, nil))
+	})
+}
+
+func stores(h *index.Hierarchy, runtime string, method codex.Lookup, slot propertySlot, through []codex.Member) bool {
+	m := method.Member()
+	if slices.Contains(through, m) || m.Body()&codex.WritesUnnamed != 0 {
+		return false
+	}
+	if declared, ok := slotOf(h, method.Declaring().Name(), slot.property); !ok || declared != slot {
+		return false
+	}
+	setter := ""
+	for stored := range m.Stores() {
+		if stored.Property == slot.property {
+			setter = m.Name()
+		}
+	}
+	for passed := range m.Passes() {
+		if setter != "" {
+			break
+		}
+		called, ok := h.Lookup(target.Method, runtime, passed.Method)
+		if !ok || passed.Arg >= called.Member().NumParams() || called.Member().Param(passed.Arg).Flags()&symbols.ByRef != 0 {
+			return false
+		}
+		if stores(h, runtime, called, slot, append(through, m)) && !slices.Contains(slices.Collect(m.Writes()), slot.property) {
+			setter = passed.Method
+		}
+	}
+	if setter == "" {
+		return false
+	}
+	for _, calls := range []iter.Seq[string]{m.Calls(), m.LambdaCalls()} {
+		for name := range calls {
+			if !strings.EqualFold(name, setter) && !keptRunning(h, runtime, name, slot.property) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func keptRunning(h *index.Hierarchy, runtime, method, property string) bool {
 	pending := []string{method}
 	visited := map[string]bool{}
@@ -84,25 +141,29 @@ func keptRunning(h *index.Hierarchy, runtime, method, property string) bool {
 		if m.Body()&(codex.WritesAnyProperty|codex.LetsThisOut) != 0 {
 			return false
 		}
-		for written := range m.Writes() {
-			if written == property {
-				return false
+		for _, writes := range []iter.Seq[string]{m.Writes(), m.LambdaWrites()} {
+			for written := range writes {
+				if written == property {
+					return false
+				}
 			}
 		}
-		for written := range m.LambdaWrites() {
-			if written == property {
-				return false
-			}
-		}
-		pending = slices.AppendSeq(pending, m.Calls())
+		pending = slices.AppendSeq(slices.AppendSeq(pending, m.Calls()), m.LambdaCalls())
 	}
 	return true
 }
 
+type memberCall struct {
+	member string
+	at     ast.Span
+	used   bool
+}
+
 type bodyFlow struct {
 	statements []ast.Node
+	unused     map[ast.NodeID]bool
 	writes     map[string][]ast.Span
-	calls      map[string][]string
+	calls      map[string][]memberCall
 	escaped    map[string]bool
 }
 
@@ -110,13 +171,15 @@ func (c *collector) flowOf(e *enclosing) *bodyFlow {
 	if e.flow != nil {
 		return e.flow
 	}
-	f := &bodyFlow{writes: map[string][]ast.Span{}, calls: map[string][]string{}, escaped: map[string]bool{}}
+	f := &bodyFlow{unused: map[ast.NodeID]bool{}, writes: map[string][]ast.Span{}, calls: map[string][]memberCall{}, escaped: map[string]bool{}}
 	objects := map[ast.NodeID]bool{}
 	ast.Walk(e.body, func(n ast.Node) bool {
 		if _, ok := ast.As[ast.Stmt](n); ok {
 			f.statements = append(f.statements, n)
 		}
 		switch n.Kind() {
+		case ast.KindExprStmt:
+			f.unused[ast.Narrow[ast.ExprStmt](n).Expr().ID()] = true
 		case ast.KindParam:
 			if param := ast.Narrow[ast.Param](n); !param.ByRef() {
 				objects[param.Var().ID()] = true
@@ -129,7 +192,7 @@ func (c *collector) flowOf(e *enclosing) *bodyFlow {
 		case ast.KindStaticCall:
 			call := ast.Narrow[ast.StaticCall](n)
 			if member, ok := c.memberName(call.Name()); ok && c.relative(call.Class()) {
-				f.calls[token.TextThis] = append(f.calls[token.TextThis], member)
+				f.calls[token.TextThis] = append(f.calls[token.TextThis], memberCall{member: member, at: call.Span(), used: !f.unused[call.ID()]})
 			}
 		case ast.KindAssign:
 			f.assigned(c, ast.Narrow[ast.Assign](n).Target(), objects)
@@ -144,6 +207,15 @@ func (c *collector) flowOf(e *enclosing) *bodyFlow {
 	return f
 }
 
+func unpacks(args ast.ArgList) bool {
+	for _, arg := range args.Args().All() {
+		if arg.Unpack() {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *bodyFlow) called(c *collector, call ast.MethodCall, objects map[ast.NodeID]bool) {
 	object, ok := ast.As[ast.Variable](call.Object())
 	if !ok {
@@ -151,12 +223,12 @@ func (f *bodyFlow) called(c *collector, call ast.MethodCall, objects map[ast.Nod
 	}
 	name := ast.VariableName(c.source.Src, object)
 	member, named := c.memberName(call.Name())
-	if !named {
+	if !named || unpacks(call.Args()) {
 		f.escaped[name] = true
 		return
 	}
 	objects[object.ID()] = true
-	f.calls[name] = append(f.calls[name], member)
+	f.calls[name] = append(f.calls[name], memberCall{member: member, at: call.Span(), used: !f.unused[call.ID()]})
 }
 
 func (f *bodyFlow) assigned(c *collector, to ast.Expr, objects map[ast.NodeID]bool) {
@@ -228,7 +300,15 @@ func (c *collector) receiverState(call ast.MethodCall, receivers Classes) receiv
 			state[slot] = narrowed.Known
 		}
 	}
-	return receiverState{class: class, called: f.calls[name], held: state}
+	found := receiverState{class: class, held: state}
+	for _, called := range f.calls[name] {
+		if spanned(statement.Span(), called.at) {
+			found.alongside = append(found.alongside, called)
+		} else {
+			found.elsewhere = append(found.elsewhere, called)
+		}
+	}
+	return found
 }
 
 func (c *collector) heldRead(call ast.MethodCall, receivers Classes) heldRead {
@@ -278,6 +358,9 @@ func (s *settling) through(used string, state heldState) (target.Resolution, boo
 			if classes, narrowed := state[inner.held.slot]; narrowed {
 				if resolution, ok = s.rematched(inner.held, classes, inner.used); !ok {
 					continue
+				}
+				if len(classes) > 1 {
+					resolution = resolution.Max(target.Dispatched)
 				}
 			}
 		}
