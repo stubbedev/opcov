@@ -24,6 +24,7 @@ const (
 	classSeparator     = `\`
 	handle             = "handle"
 	terminate          = "terminate"
+	controllerRuns     = "controller constructor"
 	authorize          = `Illuminate\Auth\Middleware\Authorize`
 
 	errRoutes  = "cannot read the routes %s: %w"
@@ -83,7 +84,7 @@ type Runs struct {
 func (r Runs) String() string {
 	switch r.Kind {
 	case RunsController:
-		return "controller token.TextConstructor"
+		return controllerRuns
 	case RunsMiddleware:
 		if len(r.Parameters) == 0 {
 			return r.Kind.String()

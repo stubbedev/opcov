@@ -228,3 +228,20 @@ func TestARequestPathKeepsOnlyThePathOfTheURL(t *testing.T) {
 		}
 	}
 }
+
+func TestRunsNamesWhatARouteRuns(t *testing.T) {
+	for _, tc := range []struct {
+		runs routes.Runs
+		want string
+	}{
+		{routes.Runs{Kind: routes.RunsAction}, "action"},
+		{routes.Runs{Kind: routes.RunsController}, "controller constructor"},
+		{routes.Runs{Kind: routes.RunsMiddleware}, "middleware"},
+		{routes.Runs{Kind: routes.RunsMiddleware, Parameters: []string{"web", "api"}}, "middleware with web,api"},
+		{routes.Runs{Kind: routes.RunsAbility, Ability: "update"}, "ability update"},
+	} {
+		if got := tc.runs.String(); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}
