@@ -237,7 +237,7 @@ func filesUnder(files Files, dir string) []string {
 	for _, child := range files.Children(dir) {
 		switch {
 		case files.IsFile(child):
-			if isPHP(child) {
+			if IsPHP(child) {
 				found = append(found, child)
 			}
 		case files.IsDir(child):

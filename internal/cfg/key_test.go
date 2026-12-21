@@ -8,6 +8,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/casefile"
 	"github.com/stubbedev/opcov/internal/cfg"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/strictjson"
 )
 
@@ -35,7 +36,6 @@ const (
 	identifierRest      = "A|z|_|9|é|\xe9|\x80"
 	pathPieces          = "a|0|:|@|$|#|_|.|-| |%|%E9|é|\xe9|\xc3|/"
 	pathPrefix          = "/"
-	pathSuffix          = ".php"
 	namespaceSeparator  = `\`
 	memberSeparator     = "::"
 	propertySigil       = "$"
@@ -307,7 +307,7 @@ func (g generator) qualifiedName() cfg.QualifiedName {
 }
 
 func (g generator) path() cfg.FilePath {
-	return must(g.t, nameKindFile, pathPrefix+g.pieces(pathPieces, 0, maxPathPieces)+pathSuffix, cfg.FilePathFromBytes)
+	return must(g.t, nameKindFile, pathPrefix+g.pieces(pathPieces, 0, maxPathPieces)+scripts.Extension, cfg.FilePathFromBytes)
 }
 
 func (g generator) lines() cfg.LineSpan {

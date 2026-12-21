@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/stubbedev/opcov/internal/changes"
-	"github.com/stubbedev/opcov/internal/gate"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 const errBinary = "cannot rebuild the base version of %s: the diff shows a binary change"
@@ -20,16 +20,16 @@ func shown(file changes.FilePatch) string {
 func BaseOverlay(patch changes.Patch, read func(path string) ([]byte, error)) (map[string]index.Overlaid, error) {
 	overlay := map[string]index.Overlaid{}
 	for _, file := range patch {
-		if !gate.IsPHP(file.Old) && !gate.IsPHP(file.New) {
+		if !scripts.IsPHP(file.Old) && !scripts.IsPHP(file.New) {
 			continue
 		}
 		if file.Binary {
 			return nil, fmt.Errorf(errBinary, shown(file))
 		}
-		if gate.IsPHP(file.New) && file.New != file.Old {
+		if scripts.IsPHP(file.New) && file.New != file.Old {
 			overlay[file.New] = index.Absent()
 		}
-		if !gate.IsPHP(file.Old) {
+		if !scripts.IsPHP(file.Old) {
 			continue
 		}
 		var current []byte

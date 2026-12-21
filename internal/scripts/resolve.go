@@ -245,7 +245,7 @@ func (r *resolver) values(l Location, f frame) ([]string, bool) {
 			return nil, false
 		}
 		for _, p := range of {
-			if isPHP(p) {
+			if IsPHP(p) {
 				found = append(found, p)
 				continue
 			}

@@ -6,15 +6,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 const (
 	vnodeEvents    = unix.NOTE_WRITE | unix.NOTE_DELETE | unix.NOTE_RENAME | unix.NOTE_EXTEND
-	sourceSuffix   = ".php"
 	eventBatch     = 64
 	errKqueue      = "cannot start watching files: %w"
 	errKqueueAdd   = "cannot watch %s: %w"
@@ -70,7 +70,7 @@ func (w *watcher) add(path string, recursive bool) error {
 		switch {
 		case entry.IsDir() && recursive:
 			err = w.add(child, true)
-		case !entry.IsDir() && (!recursive || strings.HasSuffix(child, sourceSuffix)):
+		case !entry.IsDir() && (!recursive || scripts.IsPHP(child)):
 			err = w.watch(child, watched{path: child})
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -169,7 +169,7 @@ func (w *watcher) rescan(dir watched) {
 		switch {
 		case entry.IsDir() && dir.recursive:
 			err = w.add(child, true)
-		case !entry.IsDir() && (!dir.recursive || strings.HasSuffix(child, sourceSuffix)):
+		case !entry.IsDir() && (!dir.recursive || scripts.IsPHP(child)):
 			err = w.watch(child, watched{path: child})
 		default:
 			continue

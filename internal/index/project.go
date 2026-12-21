@@ -14,14 +14,15 @@ import (
 
 	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/hostfs"
+
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 const (
-	rootManifest    = "composer.json"
-	opOpen          = "open"
-	opRead          = "read"
-	opStat          = "stat"
-	sourceExtension = ".php"
+	rootManifest = "composer.json"
+	opOpen       = "open"
+	opRead       = "read"
+	opStat       = "stat"
 
 	errNotComposer = "%w: %s does not exist"
 	errManifest    = "cannot read %s: %w"
@@ -243,7 +244,7 @@ func (p *Project) filesUnder(entries []string) []string {
 	var files []string
 	for _, entry := range entries {
 		_ = hostfs.Walk(p.fsys, entry, func(abs string, dir bool) bool {
-			if !dir && isSource(abs) {
+			if !dir && scripts.IsPHP(abs) {
 				files = append(files, strings.Clone(abs))
 			}
 			return true
@@ -255,7 +256,7 @@ func (p *Project) filesUnder(entries []string) []string {
 			return ok && !entry.present
 		})
 		for _, path := range slices.Sorted(maps.Keys(p.overlay)) {
-			if p.overlay[path].present && isSource(path) && slices.ContainsFunc(entries, func(entry string) bool { return within(entry, path) }) {
+			if p.overlay[path].present && scripts.IsPHP(path) && slices.ContainsFunc(entries, func(entry string) bool { return within(entry, path) }) {
 				files = append(files, path)
 			}
 		}
@@ -268,8 +269,6 @@ func within(entry, path string) bool {
 	_, inside := hostfs.Within(entry, path)
 	return inside || hostfs.Same(entry, path)
 }
-
-func isSource(path string) bool { return strings.HasSuffix(path, sourceExtension) }
 
 func (p *Project) Vendored(abs string) bool { return within(p.autoload.VendorDir(), abs) }
 

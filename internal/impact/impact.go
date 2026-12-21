@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/opcov/internal/filter"
 	"github.com/stubbedev/opcov/internal/gate"
 	"github.com/stubbedev/opcov/internal/report"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/source"
 	"github.com/stubbedev/opcov/internal/stream"
 	"github.com/stubbedev/opcov/internal/syntax"
@@ -175,7 +176,7 @@ func (c *context) plan(change changes.FilePatch, index int) (Effect, *measured, 
 		return Unbounded{Reason: Binary{}}, nil, nil
 	}
 	for _, name := range []string{change.Old, change.New} {
-		if name != "" && !gate.IsPHP(name) {
+		if name != "" && !scripts.IsPHP(name) {
 			return Unbounded{Reason: NotPHP{}}, nil, nil
 		}
 	}

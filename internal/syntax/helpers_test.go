@@ -26,7 +26,6 @@ const (
 	testdata      = "testdata"
 	rustFixtures  = "../../crates/opcov-syntax/tests/fixtures"
 	engineKeys    = "../../tests/phpt/keys/fixtures"
-	phpExtension  = ".php"
 	jsonExtension = ".json"
 )
 

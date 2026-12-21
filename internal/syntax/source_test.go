@@ -9,6 +9,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/casefile"
 	"github.com/stubbedev/opcov/internal/cfg"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/syntax"
 )
 
@@ -55,7 +56,7 @@ const (
 
 func TestFixturesProduceTheExpectedFunctionsAndConstructs(t *testing.T) {
 	for _, name := range casefile.Strings(t, goldenFunctionCases) {
-		file := parseNamed(t, name+phpExtension)
+		file := parseNamed(t, name+scripts.Extension)
 		actual := encodeFunctions(t, name, file.Functions())
 		goldenPath := filepath.Join(rustFixtures, name+jsonExtension)
 		data, err := os.ReadFile(goldenPath)

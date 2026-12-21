@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 const (
@@ -21,7 +22,6 @@ const (
 	configDirectory  = "config"
 	bootstrapApp     = "bootstrap/app.php"
 	autoloadMaps     = "vendor/composer"
-	sourceExtension  = ".php"
 
 	reasonInput     = "%s changed"
 	reasonBootstrap = "%s changed, which configures the application and the scripts it loads"
@@ -99,7 +99,7 @@ func IsInput(root, abs string) bool {
 }
 
 func Relevant(root, abs string) bool {
-	return strings.HasSuffix(abs, sourceExtension) || IsInput(root, abs)
+	return scripts.IsPHP(abs) || IsInput(root, abs)
 }
 
 func (l *Live) changedInput(paths []string) (string, error) {

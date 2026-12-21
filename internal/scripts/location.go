@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +20,6 @@ const (
 	finderClass       = `Symfony\Component\Finder\Finder`
 	migratorBinding   = "migrator"
 	migratorClass     = `Illuminate\Database\Migrations\Migrator`
-	phpExtension      = ".php"
 )
 
 var (
@@ -213,7 +213,12 @@ func ArgumentValues(list ast.ArgList) []ast.Expr {
 
 func lower(s string) string { return strings.ToLower(s) }
 
-func isPHP(path string) bool { return strings.HasSuffix(path, phpExtension) }
+const Extension = ".php"
+
+func IsPHP(path string) bool {
+	name := filepath.Base(path)
+	return filepath.Ext(name) == Extension && len(name) > len(Extension)
+}
 
 func isCallable(e ast.Expr) bool {
 	switch e.Kind() {

@@ -14,14 +14,13 @@ import (
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/filter"
 	"github.com/stubbedev/opcov/internal/report"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/source"
 	"github.com/stubbedev/opcov/internal/stream"
 	"github.com/stubbedev/opcov/internal/syntax"
 )
 
 const (
-	PHPExtension = ".php"
-
 	errSelection    = "cannot rebuild the report's file selection relative to %s: %v"
 	errNeeded       = "%v; the analyzer's types were needed to decide %s%s"
 	neededMore      = " and %d more"
@@ -30,7 +29,7 @@ const (
 	needEnd         = "whether line %s of %s can run"
 	resolveVerb     = "resolve"
 	OutsideRoot     = "outside the report's root"
-	NotPHP          = "not a " + PHPExtension + " file"
+	NotPHP          = "not a " + scripts.Extension + " file"
 	missingFile     = "does not exist"
 	patternUnproven = "the report's opcov.exclude_pattern may exclude it, and the gate cannot evaluate PCRE patterns"
 	pathSeparator   = string(filepath.Separator)
@@ -253,11 +252,6 @@ func Unmeasurable(settings report.Settings, selected filter.Selection, disk stri
 	return "", false
 }
 
-func IsPHP(path string) bool {
-	name := filepath.Base(path)
-	return filepath.Ext(name) == PHPExtension && len(name) > len(PHPExtension)
-}
-
 func changedParts(changed []changes.File) *ChangedParts {
 	lines, removed := map[uint32]bool{}, map[uint32]bool{}
 	for _, change := range changed {
@@ -290,7 +284,7 @@ func splitUnloaded(header report.Header, base string, missing []target) ([]Unloa
 	var unmeasured []Unmeasured
 	var candidates []candidate
 	for _, t := range missing {
-		if !IsPHP(t.path.String()) {
+		if !scripts.IsPHP(t.path.String()) {
 			unmeasured = append(unmeasured, Unmeasured{Path: t.path.String(), Reason: NotPHP})
 			continue
 		}
