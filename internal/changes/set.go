@@ -165,3 +165,40 @@ func hunkChanges(hunk Hunk) ([]LineRange, []Deletion) {
 	closeBlock()
 	return ranges, deletions
 }
+
+func BaseChange(path string, hunks []Hunk) File {
+	change := File{Path: path}
+	var added []HunkLine
+	flush := func(old uint32) {
+		if len(added) > 0 {
+			change.Deletions = append(change.Deletions, Deletion{Before: old, AttributeOnly: attributeOnly(added)})
+			added = added[:0]
+		}
+	}
+	for _, hunk := range hunks {
+		old, replacing := hunk.OldFirst, false
+		for _, line := range hunk.Lines {
+			switch line.Kind {
+			case Removed:
+				flush(old)
+				change.Ranges = append(change.Ranges, LineRange{First: old, Last: old})
+				replacing = true
+				old++
+			case Added:
+				if !replacing {
+					added = append(added, line)
+				}
+			case Context:
+				flush(old)
+				replacing = false
+				old++
+			}
+		}
+		flush(old)
+	}
+	slices.SortFunc(change.Ranges, compareRanges)
+	change.Ranges = slices.Compact(change.Ranges)
+	slices.SortFunc(change.Deletions, compareDeletions)
+	change.Deletions = slices.Compact(change.Deletions)
+	return change
+}

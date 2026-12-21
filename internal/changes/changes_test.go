@@ -200,3 +200,90 @@ func TestAMalformedListEntryNamesItsLine(t *testing.T) {
 		}
 	}
 }
+
+func TestTheBaseSideNamesTheRemovedLinesAndWhereAddedOnesWent(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		diff string
+		want []string
+	}{
+		{
+			name: "the added attribute lines are attribute-only",
+			diff: "--- a/A.php\n+++ b/A.php\n@@ -7,0 +8 @@\n+    #[Response]\n",
+			want: []string{"A.php lines [] deletions [8 attributes]"},
+		},
+		{
+			name: "added code is not attribute-only",
+			diff: "--- a/A.php\n+++ b/A.php\n@@ -7,0 +8 @@\n+    private function m(): void\n",
+			want: []string{"A.php lines [] deletions [8]"},
+		},
+		{
+			name: "a replaced line is a changed base line, and the lines replacing it no deletion",
+			diff: "--- a/A.php\n+++ b/A.php\n@@ -3,2 +3 @@\n-old\n-older\n+new\n",
+			want: []string{"A.php lines [3-3 4-4] deletions []"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			patch, err := changes.Parse(source, []byte(c.diff), gitStrip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := describe([]changes.File{changes.BaseChange(patch[0].Old, patch[0].Hunks)})
+			if !slices.Equal(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestTheOriginalIsRebuiltFromTheCurrentFileAndTheDiff(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		current string
+		diff    string
+		want    string
+		err     string
+	}{
+		{
+			name:    "removed lines come back and added ones go",
+			current: "a\nB\nc\n",
+			diff:    "--- a/A.php\n+++ b/A.php\n@@ -2 +2 @@\n-b\n+B\n",
+			want:    "a\nb\nc\n",
+		},
+		{
+			name:    "a line without a final newline keeps its missing newline",
+			current: "a\nc",
+			diff:    "--- a/A.php\n+++ b/A.php\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c\n\\ No newline at end of file\n",
+			want:    "a\nb",
+		},
+		{
+			name:    "a context line that differs from the file is refused",
+			current: "a\nX\nc\n",
+			diff:    "--- a/A.php\n+++ b/A.php\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+			err:     "line 2 differs from the diff's context or added line",
+		},
+		{
+			name:    "a hunk past the end is refused",
+			current: "a\n",
+			diff:    "--- a/A.php\n+++ b/A.php\n@@ -5 +5 @@\n-b\n+B\n",
+			err:     "the hunk at line 5 lies past the end of the file",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			patch, err := changes.Parse(source, []byte(c.diff), gitStrip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := changes.Original([]byte(c.current), patch[0].Hunks)
+			if c.err != "" {
+				if err == nil || err.Error() != c.err {
+					t.Fatalf("got %q, %v, want error %q", got, err, c.err)
+				}
+				return
+			}
+			if err != nil || string(got) != c.want {
+				t.Errorf("got %q, %v, want %q", got, err, c.want)
+			}
+		})
+	}
+}

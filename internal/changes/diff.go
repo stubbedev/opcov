@@ -20,8 +20,9 @@ const (
 )
 
 type HunkLine struct {
-	Kind LineKind
-	Text []byte
+	Kind         LineKind
+	Text         []byte
+	Unterminated bool
 }
 
 type Hunk struct {
@@ -478,6 +479,7 @@ func (p *parser) body(o *open, line []byte) error {
 		if len(o.hunk.Lines) == 0 {
 			return p.fail(errMarkerFirst)
 		}
+		o.hunk.Lines[len(o.hunk.Lines)-1].Unterminated = true
 		p.open = o
 		return nil
 	case len(line) > 0 && line[0] == newSign && o.newLeft > 0:
