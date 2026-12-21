@@ -170,7 +170,7 @@ func TestGateNeedsNoProjectForAFunctionWhoseLoopsRanZeroTimes(t *testing.T) {
 }
 
 func TestGateTypesAForeachOverAMethodByItsReturns(t *testing.T) {
-	t.Skip("phpkit does not infer return types from bodies: stubbedev/phpkit#81")
+	t.Skip("phpkit types a method by its declaration, not its returns (declined in stubbedev/phpkit#81), and opcov infers only returned class constants")
 	directory, reportPath := returningProject(t, "        if ($file === '') {\n            return ['default'];\n        }\n        return [$file];\n")
 	result := gateResult(t, runGate(t, directory, reportPath, "--files", builderEntry, "--format", "json"))
 	iterated := result.function(buildKey)["loops_non_empty"].([]any)[0].(map[string]any)
