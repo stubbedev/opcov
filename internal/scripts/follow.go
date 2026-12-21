@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -70,6 +71,13 @@ type Follower struct {
 	registered []Provider
 	followed   []string
 	configured Configuration
+	views      []ViewPath
+}
+
+type ViewPath struct {
+	Registration Registration
+	Namespace    string
+	Directory    string
 }
 
 func Follow(files Files, app Application, packages Packages) (*Follower, []string, error) {
@@ -186,6 +194,16 @@ func (f *Follower) include(includer string, inclusions []inclusion, late string)
 			f.pending = append(f.pending, pendingLoad{includer: includer, inclusion: i, late: late})
 			continue
 		}
+		if i.view != nil {
+			views, ok := f.viewPaths(i, frameOf(includer, i.enclosing, late))
+			switch {
+			case ok:
+				f.views = append(f.views, views...)
+			case i.loading == certain:
+				f.report(includer, i.line)
+			}
+			continue
+		}
 		files, ok := f.evaluated(i, frameOf(includer, i.enclosing, late))
 		switch {
 		case ok:
@@ -196,6 +214,34 @@ func (f *Follower) include(includer string, inclusions []inclusion, late string)
 		}
 	}
 	return f.scripts(loaded)
+}
+
+func (f *Follower) viewPaths(i inclusion, fr frame) ([]ViewPath, bool) {
+	directories, ok := f.resolver.values(i.location, fr)
+	if !ok {
+		return nil, false
+	}
+	namespace := token.TextNone
+	if _, none := i.view.namespace.(unknown); !none {
+		if namespace, ok = f.resolver.oneOf(i.view.namespace, fr); !ok {
+			return nil, false
+		}
+	}
+	var found []ViewPath
+	for _, directory := range directories {
+		if directory = normalized(directory); f.files.IsDir(directory) {
+			found = append(found, ViewPath{Registration: i.view.registration, Namespace: namespace, Directory: directory})
+		}
+	}
+	return found, true
+}
+
+func (f *Follower) Views() []ViewPath {
+	views := slices.Clone(f.views)
+	slices.SortFunc(views, func(a, b ViewPath) int {
+		return cmp.Or(cmp.Compare(a.Registration, b.Registration), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Directory, b.Directory))
+	})
+	return slices.Compact(views)
 }
 
 func (f *Follower) scripts(files []string) []string {
@@ -360,3 +406,59 @@ func (f *Follower) Unfollowed(c Codebase) []Unfollowed {
 func isFramework(class string) bool {
 	return strings.HasPrefix(strings.TrimPrefix(class, token.TextNamespaceSeparator), frameworkNamespace)
 }
+
+func (f *Follower) Application() Application { return f.app }
+
+func (a Application) Base() string { return a.base }
+
+func (a Application) Resources() string { return a.directory(rootResources) }
+
+func (a Application) Storage() string { return a.directory(rootStorage) }
+
+func (a Application) ConfigFile(name string) string { return path.Join(a.config, name+scriptSuffix) }
+
+type SettingEntry struct {
+	Key    string
+	Keyed  bool
+	Values []string
+	Known  bool
+}
+
+func (f *Follower) Setting(file, key string) ([]SettingEntry, bool, error) {
+	var entries []SettingEntry
+	found := false
+	_, err := readParsed(f.files, file, func(p Parsed) {
+		var value ast.Expr
+		if value, found = configured(p, key); found {
+			entries = f.settingEntries(p, file, value)
+		}
+	})
+	return entries, found, err
+}
+
+func (f *Follower) settingEntries(p Parsed, file string, value ast.Expr) []SettingEntry {
+	r := reader{src: p.Src, names: p.Names}
+	fr := frameOf(file, nil, token.TextNone)
+	evaluated := func(e ast.Expr) SettingEntry {
+		values, known := f.resolver.values(r.location(e), fr)
+		return SettingEntry{Values: values, Known: known}
+	}
+	array, ok := ast.As[ast.Array](value)
+	if !ok {
+		return []SettingEntry{evaluated(value)}
+	}
+	entries := make([]SettingEntry, 0, array.Items().Len())
+	for _, item := range array.Items().All() {
+		if item.IsNil() {
+			continue
+		}
+		entry := evaluated(item.Value())
+		if !item.Key().IsNil() {
+			entry.Key, entry.Keyed = r.stringLiteral(item.Key())
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func (a Application) App() string { return a.app }

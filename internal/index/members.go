@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/target"
@@ -16,6 +17,9 @@ const (
 	variableSigil     = "$"
 	digitSeparator    = "_"
 	anonymousTemplate = "{anonymous-class:%s:%d:%d}"
+	anonymousOpen     = "{anonymous-class:"
+	anonymousClose    = "}"
+	anonymousPlace    = ":"
 	lineFeed          = "\n"
 )
 
@@ -91,6 +95,53 @@ func (l Lines) column(offset uint32) uint32 {
 
 func AnonymousClass(path string, lines Lines, offset uint32) string {
 	return fmt.Sprintf(anonymousTemplate, path, lines.Line(offset), lines.column(offset))
+}
+
+func (x *Index) AnalysedClass(class string) string {
+	if name, ok := x.anonymousClass(class); ok {
+		return name
+	}
+	return class
+}
+
+func (x *Index) anonymousClass(class string) (string, bool) {
+	place, ok := strings.CutPrefix(class, anonymousOpen)
+	if !ok {
+		return "", false
+	}
+	place, ok = strings.CutSuffix(place, anonymousClose)
+	if !ok {
+		return "", false
+	}
+	rest, column, ok := strings.CutLast(place, anonymousPlace)
+	if !ok {
+		return "", false
+	}
+	path, line, ok := strings.CutLast(rest, anonymousPlace)
+	if !ok {
+		return "", false
+	}
+	source, found := x.Source(path)
+	lineNumber, lineErr := strconv.Atoi(line)
+	columnNumber, columnErr := strconv.Atoi(column)
+	if !found || lineErr != nil || columnErr != nil {
+		return "", false
+	}
+	offset, inside := NewLines(source.Src).lines.Offset(source.Src, lineNumber-1, columnNumber-1)
+	if !inside {
+		return "", false
+	}
+	name, named := "", false
+	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+		if named || n.Kind() != ast.KindNew || n.Span().Start != offset {
+			return !named
+		}
+		if anonymous := ast.Narrow[ast.New](n).Anonymous(); !anonymous.IsNil() {
+			name, named = codex.AnonymousClassName(source.Abs, anonymous.Span().Start), true
+		}
+		return false
+	})
+	return name, named
 }
 
 type collector struct {

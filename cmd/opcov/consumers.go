@@ -375,7 +375,7 @@ func renderText(out *bufio.Writer, result found) {
 	if len(result.answer.Unfollowed) > 0 {
 		fmt.Fprint(out, unfollowedHead)
 		for _, u := range result.answer.Unfollowed {
-			fmt.Fprintf(out, untypedLine, u.Path, u.Error())
+			fmt.Fprintf(out, untypedLine, u.Path, u.Error)
 		}
 	}
 	served := ""
@@ -447,7 +447,7 @@ func jsonOf(result found) jsonFound {
 		Untyped:        append([]consumers.Untyped{}, tree.Untyped...),
 		Index:          stats,
 		Routes:         append([]routes.Entered{}, result.answer.Routes...),
-		Unresolved:     consumers.Unfollowed(result.answer.Unfollowed),
+		Unresolved:     append([]consumers.Untyped{}, result.answer.Unfollowed...),
 		Served:         result.served,
 	}
 	for i, m := range tree.Changed {

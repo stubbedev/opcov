@@ -25,6 +25,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
+	"github.com/stubbedev/opcov/internal/views"
 )
 
 const (
@@ -71,6 +72,8 @@ type Index struct {
 	providers  []scripts.Provider
 	followed   []string
 	configured scripts.Configuration
+	views      *views.Catalog
+	untyped    []views.Untyped
 }
 
 type reach uint8
@@ -143,7 +146,7 @@ func assemble(p *Project, walked walk) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, views: walked.views, untyped: walked.untyped}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
@@ -171,6 +174,8 @@ type walk struct {
 	followed    []string
 	configured  scripts.Configuration
 	app         *application.App
+	views       *views.Catalog
+	untyped     []views.Untyped
 }
 
 type walker struct {
@@ -313,12 +318,16 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	var directories, followed []string
 	var providers []scripts.Provider
 	var configured scripts.Configuration
+	catalog, untyped := &views.Catalog{}, []views.Untyped(nil)
 	if follower != nil {
 		if err := w.settle(); err != nil {
 			return walk{}, err
 		}
 		unfollowed, loaded, directories = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories()
 		providers, followed, configured = follower.Providers(), follower.ProviderFiles(), follower.Configuration()
+		if catalog, untyped, err = w.templates(follower, providers); err != nil {
+			return walk{}, err
+		}
 	}
 	app, err := discover(p, w.files, providers)
 	if err != nil {
@@ -333,7 +342,7 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, app: app}, nil
+	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, app: app, views: catalog, untyped: untyped}, nil
 }
 
 func follow(p *Project, packages []composer.Package) (*scripts.Follower, []string, error) {
@@ -526,10 +535,22 @@ func (x *Index) Configuration() scripts.Configuration { return x.configured }
 
 func (x *Index) Providers() []scripts.Provider { return x.providers }
 
+func (x *Index) Views() *views.Catalog { return x.views }
+
+func (x *Index) ViewsUntyped() []views.Untyped { return x.untyped }
+
 func (x *Index) Close() error {
 	errs := make([]error, len(x.sources))
 	for i, source := range x.sources {
 		errs[i] = source.Tree.Close()
 	}
 	return errors.Join(errs...)
+}
+
+func Reparse(source *Source, src string) (*Source, error) {
+	f, err := parse(source.Path, source.Abs, src, everything)
+	if err != nil {
+		return nil, err
+	}
+	return f.source, nil
 }

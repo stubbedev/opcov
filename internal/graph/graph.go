@@ -673,7 +673,7 @@ func Walk(base, head Revision, listed routes.Table, within []string, depth uint3
 		Edges:          edges,
 		Untyped:        Sides[[]consumers.Untyped]{Base: consumers.SortedUntyped(baseSide.untyped), Head: consumers.SortedUntyped(headSide.untyped)},
 		UnresolvedUses: Sides[[]consumers.UnresolvedUse]{Base: consumers.SortedUnresolved(baseSide.unresolvedUses), Head: consumers.SortedUnresolved(headSide.unresolvedUses)},
-		Unresolved:     Sides[[]consumers.Untyped]{Base: consumers.Unfollowed(base.Index.Unfollowed()), Head: consumers.Unfollowed(head.Index.Unfollowed())},
+		Unresolved:     Sides[[]consumers.Untyped]{Base: consumers.Unresolved(base.Index), Head: consumers.Unresolved(head.Index)},
 		Index:          Sides[index.Stats]{Base: base.Index.Stats(), Head: head.Index.Stats()},
 	}, nil
 }

@@ -18,6 +18,7 @@ type memberKey struct {
 }
 
 type declared struct {
+	named    string
 	target   target.Target
 	audience index.Audience
 }
@@ -39,15 +40,17 @@ func newMatcher(f *framework, targets []target.Target, changed ChangedLines) *ma
 	h := f.h
 	m := &matcher{h: h, f: f, members: map[memberKey][]declared{}, globals: map[memberKey]target.Target{}}
 	for _, t := range targets {
-		for _, tr := range f.triggers(t, changed[t.String()]) {
-			m.armed = append(m.armed, armed{target: t.String(), trigger: tr})
+		named := t.String()
+		t.Class = f.analysedClass(t.Class)
+		for _, tr := range f.triggers(t, changed[named]) {
+			m.armed = append(m.armed, armed{target: named, trigger: tr})
 		}
 		key := memberKey{t.Kind, t.Key()}
 		if t.Kind.Global() {
 			m.globals[key] = t
 			continue
 		}
-		m.members[key] = append(m.members[key], declared{target: t, audience: h.Audience(t.Kind, t.Class, t.Member)})
+		m.members[key] = append(m.members[key], declared{named: named, target: t, audience: h.Audience(t.Kind, t.Class, t.Member)})
 	}
 	return m
 }
@@ -157,7 +160,7 @@ func (m *matcher) memberUse(kind target.Kind, member string, receivers Classes, 
 			return m.resolution(dispatch, kind, receiver, d.target.Class, member)
 		})
 		if ok {
-			found = append(found, match{target: d.target.String(), resolution: resolution})
+			found = append(found, match{target: d.named, resolution: resolution})
 		}
 	}
 	return found
@@ -177,7 +180,7 @@ func (m *matcher) anyUse(kind target.Kind, receivers Classes, dispatch Dispatch,
 				return m.reaches(dispatch, kind, receiver, d.target.Class, d.target.Member)
 			})
 			if ok {
-				found = append(found, match{target: d.target.String(), resolution: reached.Max(target.Unresolved(target.UnknownName))})
+				found = append(found, match{target: d.named, resolution: reached.Max(target.Unresolved(target.UnknownName))})
 			}
 		}
 	}

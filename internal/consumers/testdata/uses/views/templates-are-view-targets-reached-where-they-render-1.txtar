@@ -1,5 +1,3 @@
 {"targets": ["view partials.post"], "within": []}
--- skip --
-needs the Go port of Blade templates, view composers and Livewire
 -- want --
 resources/views/profile.blade.php:11 view partials.post typed

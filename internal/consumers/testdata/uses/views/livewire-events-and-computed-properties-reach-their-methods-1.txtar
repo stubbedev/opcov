@@ -1,6 +1,4 @@
 {"targets": ["method App\\Livewire\\Counter::refresh"], "within": []}
--- skip --
-needs the Go port of Blade templates, view composers and Livewire
 -- want --
 app/Livewire/Search.php:13 method App\Livewire\Counter::refresh typed
 resources/views/livewire/counter.blade.php:5 method App\Livewire\Counter::refresh typed

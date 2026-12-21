@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::title"], "within": ["kit", "archive"]}
--- skip --
-needs the Go port of Blade templates, view composers and Livewire
 -- want --
 archive/views/entry.blade.php:1 method App\Models\Post::title unresolved_receiver
 kit/components/badge.blade.php:1 method App\Models\Post::title unresolved_receiver

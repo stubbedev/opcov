@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::title"], "within": ["runtime", "legacy", "resources/views/vendor"]}
--- skip --
-needs the Go port of Blade templates, view composers and Livewire
 -- want --
 legacy/views/page.blade.php:1 method App\Models\Post::title typed
 resources/views/vendor/legacy/page.blade.php:1 method App\Models\Post::title unresolved_receiver

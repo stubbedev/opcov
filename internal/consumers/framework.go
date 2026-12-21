@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
+	"github.com/stubbedev/opcov/internal/views"
 )
 
 type memberRef struct{ class, method string }
@@ -28,6 +29,7 @@ type handler struct {
 
 type framework struct {
 	h              *index.Hierarchy
+	analysedClass  func(class string) string
 	observers      map[string][]string
 	closures       map[memberRef][]hookedModel
 	dispatched     []dispatchedEvent
@@ -48,12 +50,15 @@ type framework struct {
 	servers        map[string]primitives
 	narrowed       map[int]*facts
 	supply         func() *supply
+	views          *views.Catalog
+	listening      map[string]listening
 }
 
-func newFramework(h *index.Hierarchy, all []*hooks) *framework {
+func newFramework(h *index.Hierarchy, catalog *views.Catalog, all []*hooks) *framework {
 	f := &framework{
 		h: h, observers: map[string][]string{}, closures: map[memberRef][]hookedModel{}, commands: map[string]command{}, listeners: map[string]bool{},
 		creatorMethods: map[string][]string{}, gate: mergeGates(all), queue: mergeQueues(all), registry: newRegistry(),
+		views: catalog, listening: map[string]listening{},
 	}
 	for _, c := range creators {
 		f.creatorMethods[c.used] = f.methodsOf(c.used)
@@ -72,6 +77,9 @@ func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 			f.closures[key] = append(f.closures[key], hookedModel{model: c.model, events: []string{c.event}, resolution: target.Typed})
 		}
 		f.dispatched = append(f.dispatched, found.dispatched...)
+		for _, l := range found.listening {
+			f.listening[strings.ToLower(l.class)] = l
+		}
 		f.extensions = append(f.extensions, found.extensions...)
 		f.scopes = append(f.scopes, found.scopes...)
 		for _, c := range found.commands {

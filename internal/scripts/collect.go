@@ -26,6 +26,21 @@ const (
 	possible
 )
 
+type Registration uint8
+
+const (
+	ViewsRegistration Registration = iota
+	NamespaceRegistration
+	LocationRegistration
+	AnonymousComponentsRegistration
+	LivewireRegistration
+)
+
+type viewLoad struct {
+	registration Registration
+	namespace    Location
+}
+
 type inclusion struct {
 	line      int
 	loading   loading
@@ -33,6 +48,7 @@ type inclusion struct {
 	method    string
 	within    string
 	location  Location
+	view      *viewLoad
 }
 
 func (i inclusion) enclosingClass() string {
@@ -85,6 +101,7 @@ type collector struct {
 	classes   []*enclosing
 	scopes    []scope
 	callbacks []callback
+	services  Services
 	found     Loads
 }
 
@@ -198,9 +215,11 @@ func (c *collector) function(n ast.Node, method string, params ast.Nodes[ast.Par
 	} else {
 		c.bindIterated(params, iterated)
 	}
+	c.services.Enter(Reader{c.reader}, n.Span().Start, params)
 	c.scopes = append(c.scopes, scope{method: method, mark: mark})
 	ast.Children(n, c.node)
 	c.scopes = c.scopes[:len(c.scopes)-1]
+	c.services.Leave()
 	c.bound = c.bound[:mark]
 }
 
@@ -224,14 +243,56 @@ func (c *collector) foreach(loop ast.Foreach) {
 }
 
 func (c *collector) record(l loading, location Location, offset uint32) {
+	c.found.inclusions = append(c.found.inclusions, c.inclusion(l, location, offset))
+}
+
+func (c *collector) inclusion(l loading, location Location, offset uint32) inclusion {
 	within := c.within()
 	method := token.TextNone
 	if takesArguments(location) {
 		method = within
 	}
-	c.found.inclusions = append(c.found.inclusions, inclusion{
-		line: c.line(offset), loading: l, enclosing: c.enclosing(), method: method, within: lower(within), location: location,
-	})
+	return inclusion{line: c.line(offset), loading: l, enclosing: c.enclosing(), method: method, within: lower(within), location: location}
+}
+
+func (c *collector) recordView(location Location, registration Registration, namespace Location, offset uint32) {
+	i := c.inclusion(certain, location, offset)
+	i.view = &viewLoad{registration: registration, namespace: namespace}
+	c.found.inclusions = append(c.found.inclusions, i)
+}
+
+func (c *collector) located(list ast.ArgList, position int, name string) Location {
+	if value, ok := c.argument(list, position, name); ok {
+		return c.location(value)
+	}
+	return unknown{}
+}
+
+func (c *collector) viewRegistration(service ViewService, method string, list ast.ArgList, offset uint32) {
+	registered := func(position int, name string, registration Registration, namespace Location) {
+		if value, ok := c.argument(list, position, name); ok {
+			c.recordView(c.location(value), registration, namespace, offset)
+		}
+	}
+	switch {
+	case service == ViewFactory || service == ViewFinder:
+		switch method {
+		case "addnamespace", "prependnamespace", "replacenamespace":
+			registered(1, "hints", NamespaceRegistration, c.located(list, 0, "namespace"))
+		case "addlocation", "prependlocation":
+			registered(0, "location", LocationRegistration, unknown{})
+		case "setpaths":
+			if service == ViewFinder {
+				registered(0, "paths", LocationRegistration, unknown{})
+			}
+		}
+	case service == BladeCompiler && method == "anonymouscomponentpath":
+		registered(0, "path", AnonymousComponentsRegistration, c.located(list, 1, "prefix"))
+	case service == LivewireManager && method == "addlocation":
+		registered(0, "viewPath", LivewireRegistration, unknown{})
+	case service == LivewireManager && method == "addnamespace":
+		registered(1, "viewPath", LivewireRegistration, c.located(list, 0, "namespace"))
+	}
 }
 
 func (c *collector) script(l loading, e ast.Expr, offset uint32) {
@@ -325,6 +386,11 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.callSite(receiver, owner, method, call.Args(), offset)
 	list := call.Args()
 	name := lower(method)
+	r := Reader{c.reader}
+	if service, ok := c.services.Service(r, object); ok {
+		c.viewRegistration(service, name, list, offset)
+	}
+	c.services.Resolving(r, method, list)
 	if name == "each" || name == "map" {
 		c.collected(object, list)
 	}
@@ -340,6 +406,10 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	case name == "loadmigrationsfrom":
 		if p, ok := c.argument(list, 0, "paths"); ok {
 			c.record(certain, migrations{c.location(p)}, offset)
+		}
+	case name == "loadviewsfrom":
+		if p, ok := c.argument(list, 0, "path"); ok {
+			c.recordView(c.location(p), ViewsRegistration, c.located(list, 1, "namespace"), offset)
 		}
 	default:
 		for _, wanted := range scriptArguments[name] {
@@ -396,6 +466,9 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	}
 	if c.isClass(call.Class(), fileFacade) && (name == "requireonce" || name == "getrequire" || name == "require") {
 		c.required(list, offset)
+	}
+	if service, ok := (Reader{c.reader}).ViewService(call.Class()); ok {
+		c.viewRegistration(service, name, list, offset)
 	}
 }
 

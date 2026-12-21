@@ -342,7 +342,7 @@ func (m *matcher) magicUse(r MagicUse, scope index.Scope) []match {
 		if !r.Named {
 			reached = reached.Max(target.Unresolved(target.UnknownName))
 		}
-		found = append(found, match{target: d.target.String(), resolution: reached})
+		found = append(found, match{target: d.named, resolution: reached})
 	}
 	return found
 }

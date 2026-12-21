@@ -108,7 +108,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		paths, _ := result.Paths(id)
 		return paths
 	}
-	c.frames = []frame{{}}
+	c.frames = []frame{around.lexical}
 	c.rebound = c.rebindings(around)
 	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
 	c.walk(source.Tree.Program().Node())
@@ -377,6 +377,9 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		Argument: c.argument(call.Args()), Held: c.heldRead(call, receivers), State: c.receiverState(call, receivers), Got: c.gotten(call),
 	})
 	c.accesses[call.Object().ID()] = accessedBy{method: member, configuring: c.configures(call, member)}
+	if strings.EqualFold(member, methodView) {
+		c.pushAll(call.Node(), c.renderedByArguments(receivers, call.Args(), routeSlots))
+	}
 	c.makesThrough(member, receivers, call.Args())
 	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
@@ -404,6 +407,9 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
+	if strings.EqualFold(member, methodView) {
+		c.pushAll(call.Node(), c.renderedByArguments(class.classes, call.Args(), routeSlots))
+	}
 	c.delegatesConstruction(call, member)
 	c.makesThrough(member, class.classes, call.Args())
 	c.registers(member, registeringCall{receivers: class.classes, args: call.Args()})
@@ -439,6 +445,7 @@ func (c *collector) created(created ast.New) {
 	}
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
 	c.pushAll(created.Node(), c.createdAttributes(class.classes, created.Args()))
+	c.pushAll(created.Node(), c.renderedByArguments(class.classes, created.Args(), contentSlots))
 	c.passing(created.Node(), token.TextConstructor, class.classes, onClass, created.Args())
 }
 

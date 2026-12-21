@@ -8,13 +8,14 @@ import (
 	"sync/atomic"
 
 	"github.com/stubbedev/phpkit/analyzer"
+	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/routes"
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
+	"github.com/stubbedev/opcov/internal/views"
 )
 
 type Use struct {
@@ -31,10 +32,14 @@ type Untyped struct {
 	Error string `json:"error"`
 }
 
-func Unfollowed(unfollowed []scripts.Unfollowed) []Untyped {
-	found := make([]Untyped, len(unfollowed))
-	for i, u := range unfollowed {
-		found[i] = Untyped{Path: u.Path, Error: u.Error()}
+func Unresolved(x *index.Index) []Untyped {
+	unfollowed, untyped := x.Unfollowed(), x.ViewsUntyped()
+	found := make([]Untyped, 0, len(unfollowed)+len(untyped))
+	for _, u := range unfollowed {
+		found = append(found, Untyped{Path: u.Path, Error: u.Error()})
+	}
+	for _, u := range untyped {
+		found = append(found, Untyped(u))
 	}
 	return found
 }
@@ -66,6 +71,7 @@ type facts struct {
 	untyped    string
 	registered registered
 	wired      wired
+	renders    viewData
 }
 
 func (f *facts) mentions(needles map[string]bool, namesMembers bool) bool {
@@ -95,6 +101,8 @@ type Searcher struct {
 	listed    *routes.Routes
 	pest      func() *pestCases
 	framework func() *framework
+	viewData  func() viewData
+	implied   func() map[int]*facts
 	plugins   []analyzer.Plugin
 	analyzers *sync.Pool
 }
@@ -126,6 +134,49 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.wirings[i] = nil
 	s.pest = sync.OnceValue(s.newPestCases)
 	s.framework = sync.OnceValue(s.newFramework)
+	s.viewData = sync.OnceValue(s.newViewData)
+	s.implied = sync.OnceValue(s.newImplied)
+}
+
+func (s *Searcher) newImplied() map[int]*facts {
+	catalog, h := s.x.Views(), s.x.Hierarchy()
+	var templates []int
+	for i, source := range s.x.Sources() {
+		if _, ok := catalog.Template(source.Path); ok {
+			templates = append(templates, i)
+		}
+	}
+	found := make([]*facts, len(templates))
+	parallel.For(len(templates), func(at int) {
+		source := s.x.Sources()[templates[at]]
+		template, _ := catalog.Template(source.Path)
+		found[at] = s.templateFacts(source, template, nil, func(p *prepared, reparsed *index.Source) *facts {
+			f := &facts{words: map[string]bool{}}
+			f.imply(h, p, reparsed.Tree)
+			return f
+		})
+	})
+	implied := make(map[int]*facts, len(templates))
+	for at, i := range templates {
+		implied[i] = found[at]
+	}
+	return implied
+}
+
+func (s *Searcher) newViewData() viewData {
+	catalog := s.x.Views()
+	var rendering []int
+	for i, source := range s.x.Sources() {
+		if _, template := catalog.Template(source.Path); !template && rendersViews(s.lowered[i]) {
+			rendering = append(rendering, i)
+		}
+	}
+	parallel.For(len(rendering), func(i int) { s.facts(rendering[i]) })
+	renders := make([]viewData, len(rendering))
+	for at, i := range rendering {
+		renders[at] = s.facts(i).renders
+	}
+	return collectViewData(renders, catalog.Flows())
 }
 
 func (s *Searcher) newPestCases() *pestCases {
@@ -139,7 +190,8 @@ func (s *Searcher) newPestCases() *pestCases {
 
 func (s *Searcher) newFramework() *framework {
 	pest := s.pest()
-	f := newFramework(s.x.Hierarchy(), s.hooks)
+	f := newFramework(s.x.Hierarchy(), s.x.Views(), s.hooks)
+	f.analysedClass = s.x.AnalysedClass
 	configuration := middlewareConfiguration(s.x)
 	declared := declaredRoutes(s.x, s.hooks, configuration.Names)
 	if s.listed != nil {
@@ -255,18 +307,62 @@ func (s *Searcher) inspect(source *index.Source, analyzers *sync.Pool) (*types.A
 }
 
 func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mixedMethods) *facts {
+	around := surroundings{pest: s.pest(), mixed: mixed}
+	template, ok := s.x.Views().Template(source.Path)
+	if !ok {
+		lines := index.NewLines(source.Src)
+		return s.analysed(source, analyzers, around, lines.Line, nil)
+	}
+	h := s.x.Hierarchy()
+	return s.templateFacts(source, template, s.viewData(), func(p *prepared, reparsed *index.Source) *facts {
+		if class, ok := p.this(); ok {
+			if k, found := h.Class(class); found {
+				around.lexical = declaredFrame(k.Decl())
+			}
+		}
+		return s.analysed(reparsed, analyzers, around, p.line, func(f *facts) { f.imply(h, p, reparsed.Tree) })
+	})
+}
+
+func (s *Searcher) templateFacts(source *index.Source, template *views.Template, data viewData, analyse func(*prepared, *index.Source) *facts) *facts {
+	p := prepare(s.x.Hierarchy(), template, source.Src, data)
+	reparsed, err := index.Reparse(source, p.src)
+	if err != nil {
+		return &facts{words: map[string]bool{}, untyped: err.Error()}
+	}
+	f := analyse(p, reparsed)
+	if err := reparsed.Tree.Close(); err != nil {
+		f.untyped = err.Error()
+	}
+	return f
+}
+
+func (f *facts) imply(h *index.Hierarchy, p *prepared, tree *ast.File) {
+	for _, i := range p.implied(h, tree) {
+		f.add(resolved{line: i.line, reference: i.reference, floor: target.Typed})
+	}
+}
+
+func (f *facts) add(entry resolved) {
+	for _, word := range entry.reference.words() {
+		f.words[word] = true
+		f.dynamic = f.dynamic || word == ""
+	}
+	f.resolved = append(f.resolved, entry)
+}
+
+func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around surroundings, line func(uint32) uint32, imply func(*facts)) *facts {
 	f := &facts{words: map[string]bool{}}
 	if len(source.Tree.Errors) > 0 {
 		f.untyped = source.Tree.Errors[0].Message
 	}
 	dst, result := s.inspect(source, analyzers)
-	sites := collectSites(s.x.Hierarchy(), dst, source, result, surroundings{pest: s.pest(), mixed: mixed})
-	lines := index.NewLines(source.Src)
+	sites := collectSites(s.x.Hierarchy(), dst, source, result, around)
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
 	f.registered, f.wired = sites.registered, sites.wired
 	for _, site := range sites.found {
-		entry := resolved{line: lines.Line(site.offset), scope: site.scope, reference: site.reference, floor: site.floor, routed: site.routed}
+		entry := resolved{line: line(site.offset), scope: site.scope, reference: site.reference, floor: site.floor, routed: site.routed}
 		if site.inTrait {
 			copies, ok := users[site.scope.Class]
 			if !ok {
@@ -278,11 +374,14 @@ func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mix
 				entry.reference = site.reference.forCopy(site.scope.Class, "")
 			}
 		}
-		for _, word := range site.reference.words() {
-			f.words[word] = true
-			f.dynamic = f.dynamic || word == ""
-		}
-		f.resolved = append(f.resolved, entry)
+		f.add(entry)
+	}
+	if imply != nil {
+		imply(f)
+		return f
+	}
+	if result != nil {
+		f.renders = viewRenders(h, dst, source, strings.ToLower(source.Src), result.TypeOf)
 	}
 	return f
 }
@@ -305,9 +404,14 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 	needles := m.needles()
 	namesMembers := m.namesMembers()
 	everywhere := m.implied()
+	implied := s.implied()
 	var wanted []int
 	for i, source := range s.x.Sources() {
 		if !request.Searches(source.Path) {
+			continue
+		}
+		if f, ok := implied[i]; ok && f.mentions(needles, namesMembers) {
+			wanted = append(wanted, i)
 			continue
 		}
 		if f := s.memos[i].facts.Load(); f != nil {
@@ -316,7 +420,7 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 			}
 			continue
 		}
-		if everywhere || mentions(s.lowered[i], needles) || namesMembers && s.dynamic[i]() {
+		if everywhere || mentions(s.lowered[i], needles) || namesMembers && s.dynamic[i]() || rendersNeeded(s.lowered[i], needles) {
 			wanted = append(wanted, i)
 		}
 	}

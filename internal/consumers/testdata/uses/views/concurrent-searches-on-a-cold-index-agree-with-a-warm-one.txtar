@@ -1,6 +1,6 @@
 {"targets": ["method App\\Models\\Post::title"], "within": []}
 -- skip --
-needs the Go port of Blade templates, view composers and Livewire
+needs phpkit to evaluate an assignment to a variable variable per candidate name: the @props prelude runs $$__key = $$__key ?? $__value, which widens the typed $post of a component to mixed
 -- want --
 archive/views/entry.blade.php:1 method App\Models\Post::title unresolved_receiver
 kit/components/badge.blade.php:1 method App\Models\Post::title unresolved_receiver

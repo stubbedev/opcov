@@ -5,7 +5,6 @@ import (
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/routes"
-	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 type Sources uint8
@@ -27,7 +26,7 @@ func (s Sources) persisted() bool { return s == Autoloaded }
 type Answer struct {
 	Tree       consumers.Tree
 	Index      index.Stats
-	Unfollowed []scripts.Unfollowed
+	Unfollowed []consumers.Untyped
 	Routes     []routes.Entered
 }
 
@@ -78,7 +77,7 @@ func (w *Live) Answer(q consumers.Query) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	answer := Answer{Tree: tree, Index: w.index.Stats(), Unfollowed: w.index.Unfollowed()}
+	answer := Answer{Tree: tree, Index: w.index.Stats(), Unfollowed: consumers.Unresolved(w.index)}
 	if w.searcher.Listed() != nil {
 		answer.Routes = w.searcher.Routes().Entered(members)
 	}

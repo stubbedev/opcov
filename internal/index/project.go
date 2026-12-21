@@ -51,6 +51,7 @@ type Project struct {
 	autoload    *composer.Autoload
 	scope       []string
 	development []string
+	psr4        map[string]json.RawMessage
 	developed   bool
 	overlay     map[string]Overlaid
 	fsys        fs.FS
@@ -96,6 +97,7 @@ func (p *Project) load(fsys fs.FS) error {
 		return fmt.Errorf(errNotDumped, p.root)
 	}
 	p.autoload, p.scope, p.development = autoload, sections.Autoload.scope(p.root), sections.Develop.scope(p.root)
+	p.psr4 = sections.Autoload.PSR4
 	if p.developed {
 		p.scope = p.withDevelopment()
 	}
@@ -117,19 +119,23 @@ func readManifest(fsys fs.FS, path string) (manifest, error) {
 	return sections, nil
 }
 
+func directoriesOf(directories json.RawMessage) []string {
+	var one string
+	if json.Unmarshal(directories, &one) == nil {
+		return []string{one}
+	}
+	var several []string
+	if json.Unmarshal(directories, &several) == nil {
+		return several
+	}
+	return nil
+}
+
 func (r autoloadRules) scope(root string) []string {
 	var entries []string
 	for _, prefixes := range []map[string]json.RawMessage{r.PSR4, r.PSR0} {
 		for _, directories := range prefixes {
-			var one string
-			if json.Unmarshal(directories, &one) == nil {
-				entries = append(entries, one)
-				continue
-			}
-			var several []string
-			if json.Unmarshal(directories, &several) == nil {
-				entries = append(entries, several...)
-			}
+			entries = append(entries, directoriesOf(directories)...)
 		}
 	}
 	entries = slices.Concat(entries, r.ClassMap, r.Files)
@@ -139,6 +145,17 @@ func (r autoloadRules) scope(root string) []string {
 	}
 	slices.Sort(scope)
 	return slices.Compact(scope)
+}
+
+func (p *Project) AppNamespace(base, app string) (string, bool) {
+	for _, namespace := range slices.Sorted(maps.Keys(p.psr4)) {
+		for _, directory := range directoriesOf(p.psr4[namespace]) {
+			if filepath.Join(base, directory) == filepath.Clean(app) {
+				return namespace, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (p *Project) WithDevelopment() *Project {

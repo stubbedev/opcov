@@ -56,6 +56,7 @@ type hooks struct {
 	managers      []declaredManager
 	bootings      []booting
 	primitives    []primitivesAdded
+	listening     []listening
 	registers     bool
 	handles       bool
 }
@@ -288,6 +289,7 @@ func (s *hookScan) methodDecl(m ast.Method) {
 	s.queueMethod(m)
 	s.providerMethod(m)
 	s.managerMethod(m)
+	s.livewireListeners(m)
 	ast.Children(m.Node(), s.walk)
 	s.method = enclosing
 }

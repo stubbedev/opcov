@@ -17,6 +17,8 @@ const (
 	commandChannel channel = iota
 	eventChannel
 	jobChannel
+	viewChannel
+	livewireChannel
 )
 
 func (c channel) namesObjects() bool { return c == eventChannel }
@@ -134,6 +136,11 @@ type named struct {
 
 type instantiates struct{ classes Classes }
 
+type readProperty struct {
+	member    string
+	receivers Classes
+}
+
 type forwarded struct {
 	member    string
 	calling   calling
@@ -144,6 +151,7 @@ func (created) occurs()      {}
 func (called) occurs()       {}
 func (named) occurs()        {}
 func (instantiates) occurs() {}
+func (readProperty) occurs() {}
 func (forwarded) occurs()    {}
 
 type occasion interface {
@@ -402,6 +410,9 @@ func (f *framework) methodsOf(class string) []string {
 }
 
 func (f *framework) triggers(t target.Target, changed []changes.LineRange) []trigger {
+	if t.Kind == target.View {
+		return f.viewTriggers(t.Member)
+	}
 	if t.Kind != target.Method && t.Kind != target.Function {
 		return nil
 	}
@@ -422,6 +433,7 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	found = append(found, f.abilities(class, method)...)
 	found = append(found, f.requests(t)...)
 	found = append(found, f.serialisations(class, method)...)
+	found = append(found, f.viewMemberTriggers(class, method, !private)...)
 	if private {
 		return found
 	}

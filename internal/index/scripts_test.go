@@ -95,7 +95,7 @@ func loadedBy(t *testing.T, p *index.Project) ([]string, *index.Index) {
 	})
 	var found []string
 	for _, source := range x.Sources() {
-		if !p.Covers(source.Abs) {
+		if _, template := x.Views().Template(source.Path); !template && !p.Covers(source.Abs) {
 			found = append(found, source.Path)
 		}
 	}

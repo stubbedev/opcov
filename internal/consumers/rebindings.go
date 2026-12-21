@@ -100,8 +100,9 @@ var pestRebinders = map[string]pestRebinder{
 }
 
 type surroundings struct {
-	pest  *pestCases
-	mixed mixedMethods
+	pest    *pestCases
+	mixed   mixedMethods
+	lexical frame
 }
 
 func (r rebinding) frame(h *index.Hierarchy, lexical frame) frame {

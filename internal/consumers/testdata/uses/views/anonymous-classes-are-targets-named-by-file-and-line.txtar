@@ -1,6 +1,4 @@
 {"targets": ["method {anonymous-class:resources/views/components/⚡poll.blade.php:6:1}::vote"], "within": []}
--- skip --
-needs the Go port of Blade templates, view composers and Livewire
 -- want --
 resources/views/components/⚡poll.blade.php:17 method {anonymous-class:resources/views/components/⚡poll.blade.php:6:1}::vote typed
 resources/views/profile.blade.php:10 method {anonymous-class:resources/views/components/⚡poll.blade.php:6:1}::vote unresolved_name

@@ -89,7 +89,7 @@ var (
 		{used: classEventDispatchable, names: eventChannel, naming: true},
 	}
 
-	callers = []caller{
+	callers = append([]caller{
 		{channel: commandChannel, class: classArtisan, methods: []string{"call", "queue"}},
 		{channel: commandChannel, class: classScheduleFacade, methods: []string{"command"}},
 		{channel: commandChannel, class: classCommand, methods: []string{"call", "callSilent", "callSilently"}},
@@ -101,7 +101,7 @@ var (
 		{channel: eventChannel, class: classEventFacade, methods: []string{"dispatch", "until"}},
 		{channel: jobChannel, class: classSchedule, methods: []string{"job"}},
 		{channel: jobChannel, class: classScheduleFacade, methods: []string{"job"}},
-	}
+	}, viewCallers...)
 
 	creating = modelCalls{
 		instance: []string{"save", "saveOrFail", "push"},

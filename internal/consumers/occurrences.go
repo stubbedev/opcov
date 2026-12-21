@@ -51,6 +51,8 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 		return []occurrence{relationNamed{models: r.Models, path: r.Path}}
 	case ServedUse:
 		return []occurrence{served{servers: r.Servers}}
+	case PropertyUse:
+		return []occurrence{readProperty{member: r.Member, receivers: r.Receivers}}
 	case AttributeUse:
 		return []occurrence{accessedAttribute{models: r.Models, key: r.Key, access: r.Access}}
 	}
