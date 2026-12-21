@@ -1,6 +1,6 @@
 {"targets": ["method App\\Services\\Ledger::record", "method App\\Services\\Ledger::total", "method App\\Services\\Ledger::close", "method App\\Services\\Mailer::send", "method App\\Services\\Mailer::queue", "method App\\Services\\Mailer::forget", "method App\\Services\\Gateway::charge", "method App\\Services\\Gateway::refund", "method App\\Services\\Gateway::settle", "method App\\Services\\Gateway::void"], "within": ["tests/Feature/MockTest.php"]}
 -- skip --
-needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
+needs facade roots, which phpkit does not expose: a facade mock expectation (Ledger::shouldReceive) reaches the facade root
 -- want --
 tests/Feature/MockTest.php:16 method App\Services\Ledger::record typed
 tests/Feature/MockTest.php:17 method App\Services\Ledger::total typed

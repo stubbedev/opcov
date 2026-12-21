@@ -1,6 +1,4 @@
 {"targets": ["method App\\Http\\Controllers\\ReportController::__invoke", "method App\\Http\\Controllers\\AdminController::dashboard", "method App\\Http\\Controllers\\OrderController::index"], "within": ["tests/Feature/ReportTest.php"]}
--- skip --
-needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
 -- want --
 tests/Feature/ReportTest.php:13 method App\Http\Controllers\ReportController::__invoke typed
 tests/Feature/ReportTest.php:18 method App\Http\Controllers\AdminController::dashboard typed

@@ -51,7 +51,7 @@ func compareOptional(a, b *string) int {
 	return cmp.Compare(*a, *b)
 }
 
-func (r Route) compare(other Route) int {
+func (r Route) Compare(other Route) int {
 	return cmp.Or(
 		slices.Compare(r.Methods, other.Methods),
 		cmp.Compare(r.URI, other.URI),
@@ -104,7 +104,7 @@ type Entry struct {
 }
 
 func (e Entry) compare(other Entry) int {
-	return cmp.Or(e.Route.compare(other.Route), e.Runs.compare(other.Runs))
+	return cmp.Or(e.Route.Compare(other.Route), e.Runs.compare(other.Runs))
 }
 
 type entryJSON struct {
@@ -174,15 +174,20 @@ type listed struct {
 
 func className(written string) string { return strings.TrimLeft(written, classSeparator) }
 
-func parseAction(written string) *Action {
-	if written == closureAction {
-		return nil
-	}
+func CalledAction(written string) Action {
 	class, method, ok := strings.Cut(written, actionSeparator)
 	if !ok {
 		method = invoke
 	}
-	return &Action{Class: className(class), Method: method}
+	return Action{Class: className(class), Method: method}
+}
+
+func parseAction(written string) *Action {
+	if written == closureAction {
+		return nil
+	}
+	action := CalledAction(written)
+	return &action
 }
 
 func parseMiddleware(written string) (Middleware, bool) {

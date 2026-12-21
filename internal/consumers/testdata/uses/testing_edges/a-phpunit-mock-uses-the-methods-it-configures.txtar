@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\Mailer::send", "method App\\Services\\Mailer::queue", "method App\\Services\\Gateway::charge", "method App\\Services\\Gateway::refund"], "within": ["tests/Feature/PhpunitMockTest.php"]}
--- skip --
-needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
 -- want --
 tests/Feature/PhpunitMockTest.php:14 method App\Services\Mailer::send typed
 tests/Feature/PhpunitMockTest.php:15 method App\Services\Gateway::charge typed

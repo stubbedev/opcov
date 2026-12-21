@@ -64,7 +64,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 	}
 	c.frames = []frame{{}}
 	c.walk(source.Tree.Program().Node())
-	return c.found
+	return append(c.found, c.probes()...)
 }
 
 func (c *collector) types(id ast.NodeID) Classes {

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Http\\Controllers\\ProfileController::check", "method App\\Http\\Controllers\\Back\\UserController::index", "method App\\Http\\Controllers\\Back\\UserController::show", "method App\\Http\\Controllers\\ProfileController::booted", "method App\\Http\\Controllers\\ProfileController::provided"], "within": ["tests/Feature/RegistrationTest.php"]}
--- skip --
-needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
 -- want --
 tests/Feature/RegistrationTest.php:11 method App\Http\Controllers\ProfileController::check typed
 tests/Feature/RegistrationTest.php:12 method App\Http\Controllers\Back\UserController::show typed

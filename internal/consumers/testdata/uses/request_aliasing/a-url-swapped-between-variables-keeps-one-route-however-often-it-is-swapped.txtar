@@ -1,6 +1,4 @@
 {"targets": ["method App\\Http\\Controllers\\ProfileController::show", "method App\\Http\\Controllers\\ProfileController::settings"], "within": ["tests/Feature/AliasTest.php"]}
--- skip --
-needs the route table (#247) and the Go port of HTTP calls in tests
 -- want --
 tests/Feature/AliasTest.php:108 method App\Http\Controllers\ProfileController::show typed
 tests/Feature/AliasTest.php:115 method App\Http\Controllers\ProfileController::settings by_name

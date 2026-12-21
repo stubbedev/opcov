@@ -231,7 +231,9 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.memberUse(target.Property, r.Member, r.Receivers, r.Dispatch, scope)
 	case AnyUse:
 		return m.anyUse(r.Kind, r.Receivers, r.Dispatch, scope)
-	case PassedUse:
+	case ExpectedUse:
+		return m.memberUse(target.Method, r.Member, r.Receivers, Exact, scope)
+	case PassedUse, RequestUse:
 		return nil
 	}
 	panic(reference)

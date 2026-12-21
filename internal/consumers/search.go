@@ -117,6 +117,7 @@ func (s *Searcher) reset(i int, source *index.Source) {
 		})
 		f := newFramework(s.x.Hierarchy(), s.hooks)
 		f.routes = routes.DeclaredTable(declaredRoutes(s.x, s.hooks), f.h, Gate{h: f.h, g: &f.gate})
+		f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
 		return f
 	})
 }

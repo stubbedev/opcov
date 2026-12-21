@@ -1,6 +1,4 @@
 {"targets": ["method App\\Http\\Controllers\\OrderController::index", "method App\\Http\\Controllers\\OrderController::store", "method App\\Http\\Controllers\\OrderController::show", "method App\\Http\\Controllers\\OrderController::create"], "within": ["tests/Feature/PestOrderTest.php"]}
--- skip --
-needs the route table (#247) and the Go port of the testing rules: HTTP calls, route and action URLs, mocks
 -- want --
 tests/Feature/PestOrderTest.php:7 method App\Http\Controllers\OrderController::index typed
 tests/Feature/PestOrderTest.php:11 method App\Http\Controllers\OrderController::store typed

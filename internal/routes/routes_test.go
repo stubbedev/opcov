@@ -212,3 +212,25 @@ func TestALegacyKernelNamesTheMiddlewareAliasesAndGroups(t *testing.T) {
 		t.Errorf("got:\n%s\nwant a line:\n%s", strings.Join(got, "\n"), want)
 	}
 }
+
+func TestARequestPathKeepsOnlyThePathOfTheURL(t *testing.T) {
+	text, hole := routes.Text, routes.Hole
+	cases := []struct {
+		name   string
+		pieces []routes.Piece
+		want   []routes.Piece
+	}{
+		{"slashes", []routes.Piece{text("/orders/")}, []routes.Piece{text("orders")}},
+		{"query", []routes.Piece{text("/orders?force=1")}, []routes.Piece{text("orders")}},
+		{"fragment after a hole", []routes.Piece{text("/orders/"), hole, text("#top")}, []routes.Piece{text("orders/"), hole}},
+		{"absolute", []routes.Piece{text("http://localhost/orders/5")}, []routes.Piece{text("orders/5")}},
+		{"host from a hole", []routes.Piece{text("https://"), hole, text("/orders")}, []routes.Piece{hole, text("orders")}},
+		{"joined", []routes.Piece{text("/orders/"), text("5"), hole, hole}, []routes.Piece{text("orders/5"), hole}},
+		{"root", []routes.Piece{text("/")}, nil},
+	}
+	for _, c := range cases {
+		if got := routes.Normalized(c.pieces); !slices.Equal(got, c.want) {
+			t.Errorf("%s: Normalized(%v) = %v, want %v", c.name, c.pieces, got, c.want)
+		}
+	}
+}

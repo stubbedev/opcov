@@ -36,6 +36,8 @@ type framework struct {
 	creatorMethods map[string][]string
 	gate           gate
 	routes         routes.Table
+	pest           map[string][]pestBinding
+	relative       func(abs string) string
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {

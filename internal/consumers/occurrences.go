@@ -38,6 +38,8 @@ func (f *framework) occurrences(r Reference, scope string) []occurrence {
 		if len(r.Fetched.Known) > 0 || r.Fetched.Open {
 			return []occurrence{fetched{classes: r.Fetched}}
 		}
+	case RequestUse:
+		return f.requestedRoutes(r)
 	}
 	return nil
 }

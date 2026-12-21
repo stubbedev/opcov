@@ -48,6 +48,7 @@ type hooks struct {
 	subscribed    []subscribed
 	gate          gate
 	routes        routes.Script
+	pest          []pestBinding
 }
 
 type hookScan struct {
@@ -67,6 +68,7 @@ func scanHooks(source *index.Source) *hooks {
 	s.walk(source.Tree.Program().Node())
 	s.found.gate = scanGate(source, s.scanned)
 	s.found.routes = routes.Collect(source.Parsed())
+	s.found.pest = scanPest(source)
 	return &s.found
 }
 
