@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"iter"
 	"path"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -60,6 +62,21 @@ func frameOf(file string, own *enclosing, lateClass string) frame {
 	return f
 }
 
+func (f frame) start(class Owner) (string, bool) {
+	started := class.class
+	switch {
+	case class.relation == late:
+		started = f.late
+	case f.own == nil && class.relation != named:
+		return token.TextNone, false
+	case class.relation == own:
+		started = f.own.name
+	case class.relation == parent:
+		started = f.own.parent
+	}
+	return started, started != token.TextNone
+}
+
 func (f frame) argument(position int, name string) ([]string, bool) {
 	for _, a := range f.arguments {
 		if a.name == name {
@@ -84,6 +101,7 @@ type memberKind uint8
 const (
 	constantMember memberKind = iota
 	methodMember
+	propertyMember
 )
 
 type member struct {
@@ -120,7 +138,7 @@ type parsedClass struct {
 	path  string
 	src   string
 	names *names.Table
-	decl  ast.ClassDecl
+	decl  symbols.ClassDecl
 }
 
 type resolver struct {
@@ -263,6 +281,14 @@ func (r *resolver) values(l Location, f frame) ([]string, bool) {
 		return r.member(l.class, member{kind: constantMember, name: l.name}, f)
 	case called:
 		return r.member(l.class, member{kind: methodMember, name: l.method}, f)
+	case property:
+		return r.member(Owner{relation: late}, member{kind: propertyMember, name: string(l)}, f)
+	case classOf:
+		class, ok := f.start(l.class)
+		if !ok {
+			return nil, false
+		}
+		found = []string{class}
 	case parameter:
 		values, ok := f.argument(l.position, l.name)
 		if !ok {
@@ -286,6 +312,15 @@ func (r *resolver) values(l Location, f frame) ([]string, bool) {
 		return nil, false
 	}
 	return found, len(found) <= maxValues
+}
+
+func (r *resolver) argumentValues(arguments []callArgument, f frame) []argumentValue {
+	evaluated := make([]argumentValue, len(arguments))
+	for i, arg := range arguments {
+		values, known := r.values(arg.location, f)
+		evaluated[i] = argumentValue{name: arg.name, values: values, known: known}
+	}
+	return evaluated
 }
 
 func (r *resolver) variable(name string) (string, bool) {
@@ -362,25 +397,13 @@ func (r *resolver) member(class Owner, m member, f frame) ([]string, bool) {
 	if f.depth >= maxDepth {
 		return nil, false
 	}
-	var current, lateClass string
-	switch class.relation {
-	case named:
-		current, lateClass = class.class, class.class
-	case own:
-		if f.own == nil {
-			return nil, false
-		}
-		current, lateClass = f.own.name, f.late
-	case parent:
-		if f.own == nil || f.own.parent == token.TextNone {
-			return nil, false
-		}
-		current, lateClass = f.own.parent, f.late
-	case late:
-		if f.late == token.TextNone {
-			return nil, false
-		}
-		current, lateClass = f.late, f.late
+	current, ok := f.start(class)
+	if !ok {
+		return nil, false
+	}
+	lateClass := f.late
+	if class.relation == named {
+		lateClass = current
 	}
 	for range maxDepth {
 		declared, at, ok := r.declared(current, m)
@@ -401,7 +424,7 @@ func (r *resolver) member(class Owner, m member, f frame) ([]string, bool) {
 }
 
 func (r *resolver) class(name string) (*parsedClass, bool) {
-	key := lower(strings.TrimPrefix(name, token.TextNamespaceSeparator))
+	key := classKey(name)
 	if parsed, ok := r.classes[key]; ok {
 		return parsed, parsed != nil
 	}
@@ -420,14 +443,14 @@ func (r *resolver) class(name string) (*parsedClass, bool) {
 		return nil, false
 	}
 	table := names.Resolve(tree, src)
-	var decl ast.ClassDecl
+	var decl symbols.ClassDecl
 	ast.Walk(tree.Program(), func(n ast.Node) bool {
-		if c, ok := ast.As[ast.ClassDecl](n); ok && !c.Name().IsNil() && strings.EqualFold(names.NameOf(table, c.Name(), src), key) {
+		if c, ok := symbols.ClassDeclOf(n); ok && !c.Name.IsNil() && strings.EqualFold(names.NameOf(table, c.Name, src), key) {
 			decl = c
 		}
-		return decl.IsNil()
+		return decl.Name.IsNil()
 	})
-	if decl.IsNil() {
+	if decl.Name.IsNil() {
 		return nil, false
 	}
 	parsed := &parsedClass{path: file, src: src, names: table, decl: decl}
@@ -438,20 +461,20 @@ func (r *resolver) class(name string) (*parsedClass, bool) {
 func (c *parsedClass) reader() reader { return reader{src: c.src, names: c.names} }
 
 func (c *parsedClass) parent() string {
-	if extends := c.decl.Extends(); !extends.IsNil() {
-		return c.reader().resolved(extends)
+	if !c.decl.Parent.IsNil() {
+		return c.reader().resolved(c.decl.Parent)
 	}
 	return token.TextNone
 }
 
-func (c *parsedClass) name() string { return names.NameOf(c.names, c.decl.Name(), c.src) }
+func (c *parsedClass) name() string { return names.NameOf(c.names, c.decl.Name, c.src) }
 
 func (r *resolver) declared(class string, m member) (found, string, bool) {
 	parsed, ok := r.class(class)
 	if !ok {
 		return found{}, token.TextNone, false
 	}
-	located, ok := parsed.member(m)
+	located, ok := r.declaredIn(parsed, m)
 	switch {
 	case !ok && parsed.parent() == token.TextNone:
 		return found{state: declaredOpaque}, parsed.path, true
@@ -463,8 +486,89 @@ func (r *resolver) declared(class string, m member) (found, string, bool) {
 	return found{state: declaredHere, location: located, enclosing: enclosing{name: parsed.name(), parent: parsed.parent()}}, parsed.path, true
 }
 
+func (r *resolver) declaredIn(class *parsedClass, m member) (Location, bool) {
+	for in := range r.sources(class) {
+		if located, ok := in.member(m); ok {
+			return located, true
+		}
+	}
+	return nil, false
+}
+
+func (r *resolver) sources(class *parsedClass) iter.Seq[*parsedClass] {
+	return func(yield func(*parsedClass) bool) {
+		seen := map[*parsedClass]bool{}
+		pending := []*parsedClass{class}
+		for len(pending) > 0 {
+			next := pending[0]
+			pending = pending[1:]
+			if seen[next] {
+				continue
+			}
+			seen[next] = true
+			if !yield(next) {
+				return
+			}
+			for _, trait := range next.traits() {
+				if used, ok := r.class(trait); ok {
+					pending = append(pending, used)
+				}
+			}
+		}
+	}
+}
+
+func (c *parsedClass) traits() []string {
+	var used []string
+	for _, declared := range c.decl.Members.All() {
+		if use, ok := ast.As[ast.TraitUse](declared); ok {
+			for _, name := range use.Traits().All() {
+				used = append(used, c.reader().resolved(name))
+			}
+		}
+	}
+	return used
+}
+
+type declaredMethod struct {
+	in     *parsedClass
+	method ast.Method
+}
+
+func (r *resolver) methodOf(class, name string) (*parsedClass, declaredMethod, bool) {
+	for current, depth := class, 0; current != token.TextNone && depth < maxDepth; depth++ {
+		owner, ok := r.class(current)
+		if !ok {
+			break
+		}
+		for in := range r.sources(owner) {
+			if method, ok := in.method(name); ok {
+				return owner, declaredMethod{in: in, method: method}, true
+			}
+		}
+		current = owner.parent()
+	}
+	return nil, declaredMethod{}, false
+}
+
+func (c *parsedClass) method(name string) (ast.Method, bool) {
+	for _, declared := range c.decl.Members.All() {
+		if method, ok := ast.As[ast.Method](declared); ok && strings.EqualFold(c.reader().text(method.Name().Node()), name) {
+			return method, true
+		}
+	}
+	return ast.Method{}, false
+}
+
 func (c *parsedClass) member(m member) (Location, bool) {
-	for _, declared := range c.decl.Members().All() {
+	if m.kind == methodMember {
+		method, ok := c.method(m.name)
+		if !ok {
+			return nil, false
+		}
+		return c.returned(method), true
+	}
+	for _, declared := range c.decl.Members.All() {
 		switch m.kind {
 		case constantMember:
 			constants, ok := ast.As[ast.ClassConst](declared)
@@ -476,12 +580,20 @@ func (c *parsedClass) member(m member) (Location, bool) {
 					return c.reader().location(item.Value()), true
 				}
 			}
-		case methodMember:
-			method, ok := ast.As[ast.Method](declared)
-			if !ok || !strings.EqualFold(c.reader().text(method.Name().Node()), m.name) {
+		case propertyMember:
+			properties, ok := ast.As[ast.Property](declared)
+			if !ok {
 				continue
 			}
-			return c.returned(method), true
+			for _, item := range properties.Items().All() {
+				if ast.VariableName(c.src, item.Var()) != m.name {
+					continue
+				}
+				if item.Default().IsNil() {
+					return nil, true
+				}
+				return c.reader().location(item.Default()), true
+			}
 		}
 	}
 	return nil, false
@@ -505,7 +617,7 @@ func (r *resolver) shape(class string) (shape, bool) {
 		return shape{}, false
 	}
 	s := shape{path: parsed.path, name: parsed.name(), parent: parsed.parent(), methods: map[string]bool{}, forwarding: map[string]bool{}}
-	for _, declared := range parsed.decl.Members().All() {
+	for _, declared := range parsed.decl.Members.All() {
 		method, ok := ast.As[ast.Method](declared)
 		if !ok {
 			continue
@@ -609,10 +721,15 @@ func (r *resolver) listed(l listing, f frame) ([]string, bool) {
 	return found, len(found) <= maxValues
 }
 
-func (r *resolver) single(l Location, dir string) (string, bool) {
-	values, ok := r.values(l, frame{directory: dir})
+func (r *resolver) oneOf(l Location, f frame) (string, bool) {
+	values, ok := r.values(l, f)
 	if !ok || len(values) != 1 {
 		return token.TextNone, false
 	}
-	return normalized(values[0]), true
+	return values[0], true
+}
+
+func (r *resolver) single(l Location, dir string) (string, bool) {
+	value, ok := r.oneOf(l, frame{directory: dir})
+	return normalized(value), ok
 }

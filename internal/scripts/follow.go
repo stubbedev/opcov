@@ -67,20 +67,26 @@ type Follower struct {
 	provided   []provided
 	unfollowed map[Unfollowed]bool
 	loaded     map[loadSite][]string
-	registered []string
+	registered []Provider
+	followed   []string
 }
 
-func Follow(files Files, app Application, discovered []string) (*Follower, []string, error) {
+func Follow(files Files, app Application, packages Packages) (*Follower, []string, error) {
 	f := &Follower{files: files, app: app, resolver: newResolver(files, app), unfollowed: map[Unfollowed]bool{}, loaded: map[loadSite][]string{}}
 	for _, line := range app.unresolved {
 		f.unfollowed[Unfollowed{Path: BootstrapScript, Line: line, Cause: UnevaluatedApplicationPath}] = true
 	}
-	registered, err := app.registered(files, discovered)
+	registering, err := registerProviders(files, app, f.resolver, packages)
 	if err != nil {
 		return nil, nil, err
 	}
-	f.registered = registered
-	if err := f.provide(registered); err != nil {
+	for u := range registering.unevaluated {
+		u.Path = f.relative(u.Path)
+		f.unfollowed[u] = true
+	}
+	f.registered = registering.found
+	f.followed = slices.Sorted(maps.Keys(registering.files))
+	if err := f.provide(registering.found); err != nil {
 		return nil, nil, err
 	}
 	loaded := app.scripts(files, f.resolver)
@@ -90,7 +96,9 @@ func Follow(files Files, app Application, discovered []string) (*Follower, []str
 	return f, loaded, nil
 }
 
-func (f *Follower) Providers() []string { return f.registered }
+func (f *Follower) Providers() []Provider { return f.registered }
+
+func (f *Follower) ProviderFiles() []string { return f.followed }
 
 func (f *Follower) Directories() []string {
 	return []string{f.app.config, f.app.bootstrap, f.app.migrations()}
@@ -109,16 +117,16 @@ func (f *Follower) report(includer string, line int) {
 }
 
 func sameClass(left, right string) bool {
-	return strings.EqualFold(strings.TrimPrefix(left, token.TextNamespaceSeparator), strings.TrimPrefix(right, token.TextNamespaceSeparator))
+	return classKey(left) == classKey(right)
 }
 
 func (f *Follower) isProvider(class string) bool {
 	return slices.ContainsFunc(f.resolver.lineage(class), func(s shape) bool { return sameClass(s.name, ServiceProvider) })
 }
 
-func (f *Follower) provide(registered []string) error {
+func (f *Follower) provide(registered []Provider) error {
 	for _, provider := range registered {
-		lineage := f.resolver.lineage(provider)
+		lineage := f.resolver.lineage(provider.Class)
 		if !slices.ContainsFunc(lineage, func(s shape) bool { return sameClass(s.name, ServiceProvider) }) {
 			continue
 		}
@@ -143,7 +151,7 @@ func (f *Follower) provide(registered []string) error {
 					inclusions = append(inclusions, i)
 				}
 			}
-			f.provided = append(f.provided, provided{file: s.path, late: provider, inclusions: inclusions})
+			f.provided = append(f.provided, provided{file: s.path, late: provider.Class, inclusions: inclusions})
 		}
 	}
 	return nil
@@ -259,10 +267,7 @@ func (f *Follower) called(p pendingLoad, sites []sited, unique bool) resolution 
 		}
 		outer := frameOf(s.caller, s.site.caller, token.TextNone)
 		inner := frameOf(p.includer, p.inclusion.enclosing, lateClass)
-		for _, arg := range s.site.arguments {
-			values, known := f.resolver.values(arg.location, outer)
-			inner.arguments = append(inner.arguments, argumentValue{name: arg.name, values: values, known: known})
-		}
+		inner.arguments = f.resolver.argumentValues(s.site.arguments, outer)
 		files, ok := f.evaluated(p.inclusion, inner)
 		switch {
 		case ok:

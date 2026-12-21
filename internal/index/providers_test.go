@@ -1,0 +1,148 @@
+package index_test
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/scripts"
+)
+
+const (
+	providersName       = "providers"
+	providersNamespace  = `App\Providers\`
+	conditionalSuffix   = "?"
+	gateProvider        = "app/Providers/GateProvider.php"
+	cachedConfiguration = "<?php return array (\n  'app' => \n  array (\n    'providers' => \n    array (\n      0 => 'App\\\\Providers\\\\ConfiguredProvider',\n    ),\n  ),\n);\n"
+	cachedPackages      = "<?php return array (\n  'shelved/kit' => \n  array (\n    'providers' => \n    array (\n      0 => 'Shelved\\\\Kit\\\\KitServiceProvider',\n    ),\n  ),\n);\n"
+	legacyBootstrap     = "<?php\n\n$app = new Illuminate\\Foundation\\Application(dirname(__DIR__));\n\nreturn $app;\n"
+	unconditionalGate   = "<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Support\\ServiceProvider;\n\nclass GateProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->register(LocalMailProvider::class);\n    }\n}\n"
+	returningGate       = "<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Support\\ServiceProvider;\n\nclass GateProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        if ($this->app->environment('local')) {\n            return;\n        }\n        foreach ([LocalMailProvider::class] as $provider) {\n            $this->app->register($provider);\n        }\n    }\n}\n"
+)
+
+func providersOf(t *testing.T, overlay map[string]index.Overlaid) *index.Index {
+	t.Helper()
+	x, err := index.Build(open(t, filepath.Join(fixtures, providersName)).WithEnv(noEnvironment).Overlaid(overlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = x.Close() })
+	return x
+}
+
+func registeredBy(x *index.Index) []string {
+	var found []string
+	for _, p := range x.Providers() {
+		name := strings.TrimSuffix(strings.TrimPrefix(p.Class, providersNamespace), "Provider")
+		if p.Registered == scripts.Conditionally {
+			name += conditionalSuffix
+		}
+		found = append(found, name)
+	}
+	return found
+}
+
+func TestTheProvidersAreTheOnesLaravelRegisters(t *testing.T) {
+	const (
+		events    = `Illuminate\Events\EventService`
+		cache     = `Illuminate\Cache\CacheService`
+		files     = `Illuminate\Filesystem\FilesystemService`
+		discovers = `Illuminate\Foundation\Support\Providers\EventService`
+		toolkit   = `Acme\Toolkit\ToolkitService`
+		kit       = `Shelved\Kit\KitService`
+	)
+	listed := []string{"Listed", "Parent", "Child", "Bundle", "Bundled", "Lazy", "Gate", "LocalMail?", "Dynamic", "Aliasing", discovers, "Booted"}
+	swapped := func(from, to string) []string {
+		found := slices.Clone(listed)
+		found[slices.Index(found, from)] = to
+		return found
+	}
+	for name, c := range map[string]struct {
+		overlay map[string]index.Overlaid
+		want    []string
+	}{
+		"every way Laravel registers one": {
+			want: slices.Concat([]string{events, cache, toolkit, "Configured", "Replacement", "Built"}, listed),
+		},
+		"a registration outside a branch": {
+			overlay: map[string]index.Overlaid{gateProvider: index.Contents([]byte(unconditionalGate))},
+			want:    slices.Concat([]string{events, cache, toolkit, "Configured", "Replacement", "Built"}, swapped("LocalMail?", "LocalMail")),
+		},
+		"a registration a branch may return before": {
+			overlay: map[string]index.Overlaid{gateProvider: index.Contents([]byte(returningGate))},
+			want:    slices.Concat([]string{events, cache, toolkit, "Configured", "Replacement", "Built"}, listed),
+		},
+		"an application built without the builder": {
+			overlay: map[string]index.Overlaid{scripts.BootstrapScript: index.Contents([]byte(legacyBootstrap))},
+			want:    []string{events, cache, toolkit, "Configured", "Replacement"},
+		},
+		"the framework configuration": {
+			overlay: map[string]index.Overlaid{"config/app.php": index.Absent()},
+			want:    slices.Concat([]string{events, cache, files, toolkit, "Built"}, listed),
+		},
+		"a cached package manifest": {
+			overlay: map[string]index.Overlaid{"bootstrap/cache/packages.php": index.Contents([]byte(cachedPackages))},
+			want:    slices.Concat([]string{events, cache, kit, "Configured", "Replacement", "Built"}, listed),
+		},
+		"a cached configuration": {
+			overlay: map[string]index.Overlaid{"bootstrap/cache/config.php": index.Contents([]byte(cachedConfiguration))},
+			want:    []string{events, toolkit, "Configured", discovers},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := registeredBy(providersOf(t, c.overlay)); !slices.Equal(got, c.want) {
+				t.Errorf("got  %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAProviderRegistrationOpcovCannotEvaluateIsReported(t *testing.T) {
+	want := map[string]string{
+		"app/Providers/DynamicProvider.php": "line 11 registers a service provider opcov cannot evaluate, so the bindings it makes are not read",
+		"config/app.php":                    "the providers entry is a value opcov cannot evaluate, so the service providers it lists are not read",
+		"bootstrap/providers.php":           "it returns a value opcov cannot evaluate, so the service providers it lists are not read",
+		scripts.BootstrapScript:             "line 7 passes service providers opcov cannot evaluate, so the providers it registers are not read",
+	}
+	const unread = "read()"
+	x := providersOf(t, map[string]index.Overlaid{
+		"config/app.php":          index.Contents([]byte("<?php\n\nreturn ['providers' => " + unread + "];\n")),
+		"bootstrap/providers.php": index.Contents([]byte("<?php\n\nreturn " + unread + ";\n")),
+		scripts.BootstrapScript: index.Contents([]byte("<?php\n\nuse App\\Providers\\DynamicProvider;\nuse Illuminate\\Foundation\\Application;\n\n" +
+			"return Application::configure(basePath: dirname(__DIR__))\n    ->withProviders(" + unread + ")\n    ->withProviders([DynamicProvider::class])\n    ->create();\n")),
+	})
+	got := map[string]string{}
+	for _, u := range x.Unfollowed() {
+		got[u.Path] = u.Error()
+	}
+	for path, message := range want {
+		if got[path] != message {
+			t.Errorf("%s: got %q, want %q", path, got[path], message)
+		}
+	}
+}
+
+func TestEditingATraitAProviderRegistersThroughRebuildsTheFrameworkFacts(t *testing.T) {
+	const registers = "app/Support/RegistersMail.php"
+	trait := func(registered string) []byte {
+		return []byte("<?php\n\nnamespace App\\Support;\n\ntrait RegistersMail\n{\n    private function mail(): void\n    {\n        " + registered + "\n    }\n}\n")
+	}
+	registering := trait("$this->app->register(\\App\\Providers\\LocalMailProvider::class);")
+	x := providersOf(t, map[string]index.Overlaid{
+		registers: index.Contents(registering),
+		gateProvider: index.Contents([]byte("<?php\n\nnamespace App\\Providers;\n\nuse App\\Support\\RegistersMail;\nuse Illuminate\\Support\\ServiceProvider;\n\n" +
+			"class GateProvider extends ServiceProvider\n{\n    use RegistersMail;\n\n    public function register(): void\n    {\n        $this->mail();\n    }\n}\n")),
+	})
+	if found := registeredBy(x); !slices.Contains(found, "LocalMail") {
+		t.Fatalf("providers = %q, want LocalMail through the trait", found)
+	}
+	rebuild, err := x.Edit(registers, trait(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebuild != index.FrameworkFacts {
+		t.Errorf("Edit(%s) = %s, want %s", registers, rebuild, index.FrameworkFacts)
+	}
+}

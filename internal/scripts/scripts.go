@@ -21,9 +21,10 @@ const (
 	appBasePath        = "APP_BASE_PATH"
 	providersFile      = "providers.php"
 	laravelDirectory   = ".laravel"
-	appConfig          = "app.php"
+	AppConfig          = "app.php"
 	providersKey       = "providers"
 	withProviders      = "withproviders"
+	configureMethod    = "configure"
 	applicationClass   = `Illuminate\Foundation\Application`
 	ServiceProvider    = `Illuminate\Support\ServiceProvider`
 	frameworkNamespace = `Illuminate\`
@@ -34,6 +35,12 @@ const (
 
 	unevaluatedLoad = "line %d loads a file whose path opcov cannot evaluate, so the uses in that file are not searched"
 	unevaluatedBase = "line %d sets an application path opcov cannot evaluate, so the scripts are found from Laravel's default paths"
+
+	unevaluatedProvider      = "line %d registers a service provider opcov cannot evaluate, so the bindings it makes are not read"
+	unevaluatedWithProviders = "line %d passes service providers opcov cannot evaluate, so the providers it registers are not read"
+	unevaluatedConfigured    = "the providers entry is a value opcov cannot evaluate, so the service providers it lists are not read"
+	unevaluatedCached        = "the cached app.providers is a value opcov cannot evaluate, so the service providers it lists are not read"
+	unevaluatedBootstrap     = "it returns a value opcov cannot evaluate, so the service providers it lists are not read"
 )
 
 type Cause uint8
@@ -41,11 +48,24 @@ type Cause uint8
 const (
 	UnevaluatedLoad Cause = iota
 	UnevaluatedApplicationPath
+	UnevaluatedProvider
+	UnevaluatedWithProviders
+	UnevaluatedConfiguredProviders
+	UnevaluatedCachedProviders
+	UnevaluatedBootstrapProviders
 )
 
-var causeMessages = [...]string{
-	UnevaluatedLoad:            unevaluatedLoad,
-	UnevaluatedApplicationPath: unevaluatedBase,
+var causeMessages = [...]struct {
+	text  string
+	lined bool
+}{
+	UnevaluatedLoad:                {unevaluatedLoad, true},
+	UnevaluatedApplicationPath:     {unevaluatedBase, true},
+	UnevaluatedProvider:            {unevaluatedProvider, true},
+	UnevaluatedWithProviders:       {unevaluatedWithProviders, true},
+	UnevaluatedConfiguredProviders: {unevaluatedConfigured, false},
+	UnevaluatedCachedProviders:     {unevaluatedCached, false},
+	UnevaluatedBootstrapProviders:  {unevaluatedBootstrap, false},
 }
 
 type Unfollowed struct {
@@ -54,12 +74,27 @@ type Unfollowed struct {
 	Cause Cause
 }
 
-func (u Unfollowed) Error() string { return fmt.Sprintf(causeMessages[u.Cause], u.Line) }
+func (u Unfollowed) Error() string {
+	message := causeMessages[u.Cause]
+	if !message.lined {
+		return message.text
+	}
+	return fmt.Sprintf(message.text, u.Line)
+}
 
 type Application struct {
 	base, app, config, bootstrap string
 	providers                    string
 	unresolved                   []int
+	configured                   bool
+	builder                      []builderCall
+}
+
+type builderCall struct {
+	end       uint32
+	line      int
+	method    string
+	providers Location
 }
 
 func conventional(base string) Application {
@@ -108,6 +143,7 @@ type wiring struct {
 	base          Location
 	config, app   *wired
 	providers     []providerSwitch
+	builder       []builderCall
 }
 
 type wired struct {
@@ -132,13 +168,12 @@ func readWiring(p Parsed) wiring {
 		at, _ := lines.Position(offset)
 		return at + 1
 	}
-	var w wiring
+	w := wiring{builder: r.chainedCalls(p.Tree.Program().Node(), lines, r.configures)}
 	ast.Walk(p.Tree.Program(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindStaticCall:
 			call := ast.Narrow[ast.StaticCall](n)
-			name, ok := r.identifier(call.Name())
-			if !ok || !strings.EqualFold(name, "configure") || !r.isClass(call.Class(), applicationClass) {
+			if !r.configures(call.Expr()) {
 				return true
 			}
 			w.configured, w.configureLine, w.base = true, line(call.Span().End), nil
@@ -169,6 +204,42 @@ func readWiring(p Parsed) wiring {
 		return true
 	})
 	return w
+}
+
+func (r reader) configures(e ast.Expr) bool {
+	call, ok := ast.As[ast.StaticCall](e)
+	if !ok {
+		return false
+	}
+	name, ok := r.identifier(call.Name())
+	return ok && strings.EqualFold(name, configureMethod) && r.isClass(call.Class(), applicationClass)
+}
+
+func (r reader) chainedCalls(within ast.Node, lines ast.Lines, isRoot func(ast.Expr) bool) []builderCall {
+	var calls []builderCall
+	ast.Walk(within, func(n ast.Node) bool {
+		call, ok := ast.As[ast.MethodCall](n)
+		if !ok {
+			return true
+		}
+		root := call.Object()
+		for link, chained := ast.As[ast.MethodCall](root); chained; link, chained = ast.As[ast.MethodCall](root) {
+			root = link.Object()
+		}
+		name, named := r.identifier(call.Name())
+		if !named || !isRoot(root) {
+			return true
+		}
+		at, _ := lines.Position(call.Name().Span().Start)
+		found := builderCall{end: call.Span().End, line: at + 1, method: lower(name), providers: each(nil)}
+		if given, ok := r.argument(call.Args(), 0, providersKey); ok && found.method == withProviders {
+			found.providers = r.location(given)
+		}
+		calls = append(calls, found)
+		return true
+	})
+	slices.SortFunc(calls, func(a, b builderCall) int { return cmp.Compare(a.end, b.end) })
+	return calls
 }
 
 func (r reader) wired(list ast.ArgList, line int) *wired {
@@ -224,6 +295,7 @@ func ReadApplication(files Files) (Application, bool, error) {
 	if w.configured && last.enabled {
 		app.providers = path.Join(app.bootstrap, providersFile)
 	}
+	app.configured, app.builder = w.configured, w.builder
 	return app, true, nil
 }
 
@@ -259,21 +331,6 @@ func (a Application) scripts(files Files, r *resolver) []string {
 	return slices.Compact(found)
 }
 
-func classesNamed(r reader, n ast.Node) []string {
-	var found []string
-	ast.Walk(n, func(n ast.Node) bool {
-		if fetch, ok := ast.As[ast.ClassConstFetch](n); ok {
-			if name, ok := r.identifier(fetch.Name()); ok && strings.EqualFold(name, token.TextClass) {
-				if class, ok := r.namedClass(fetch.Class()); ok {
-					found = append(found, class)
-				}
-			}
-		}
-		return true
-	})
-	return found
-}
-
 func configured(p Parsed, key string) (ast.Expr, bool) {
 	returned, ok := p.Tree.ReturnedArray()
 	if !ok {
@@ -288,64 +345,4 @@ func configured(p Parsed, key string) (ast.Expr, bool) {
 		}
 	}
 	return ast.Expr{}, false
-}
-
-type inspection struct {
-	abs     string
-	inspect func(Parsed)
-}
-
-func (a Application) registered(files Files, discovered []string) ([]string, error) {
-	providers := slices.Clone(discovered)
-	listed := func(p Parsed, e ast.Expr) {
-		providers = append(providers, classesNamed(reader{src: p.Src, names: p.Names}, e.Node())...)
-	}
-	inspections := []inspection{
-		{path.Join(files.Root(), BootstrapScript), func(p Parsed) {
-			r := reader{src: p.Src, names: p.Names}
-			ast.Walk(p.Tree.Program(), func(n ast.Node) bool {
-				call, ok := ast.As[ast.MethodCall](n)
-				if !ok {
-					return true
-				}
-				if name, ok := r.identifier(call.Name()); ok && strings.EqualFold(name, withProviders) {
-					if given, ok := r.argument(call.Args(), 0, providersKey); ok {
-						listed(p, given)
-					}
-				}
-				return true
-			})
-		}},
-		{path.Join(a.config, appConfig), func(p Parsed) {
-			if given, ok := configured(p, providersKey); ok {
-				listed(p, given)
-			}
-		}},
-	}
-	if a.providers != token.TextNone {
-		inspections = append(inspections, inspection{a.providers, func(p Parsed) {
-			if returned, ok := p.Tree.ReturnedArray(); ok {
-				listed(p, returned.Expr())
-			}
-		}})
-	}
-	for _, i := range inspections {
-		if err := inspected(files, i); err != nil {
-			return nil, err
-		}
-	}
-	slices.Sort(providers)
-	return slices.Compact(providers), nil
-}
-
-func inspected(files Files, i inspection) error {
-	p, err := parse(files, i.abs)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	i.inspect(p)
-	return p.Tree.Close()
 }

@@ -165,7 +165,7 @@ func (c *collector) node(n ast.Node) {
 		c.foreach(ast.Narrow[ast.Foreach](n))
 		return
 	case ast.KindAssign:
-		c.assign(ast.Narrow[ast.Assign](n))
+		c.bindAssigned(ast.Narrow[ast.Assign](n))
 	case ast.KindInclude:
 		c.script(certain, ast.Narrow[ast.Include](n).Operand(), n.Span().Start)
 	case ast.KindCall:
@@ -193,21 +193,25 @@ func (c *collector) function(n ast.Node, method string, params ast.Nodes[ast.Par
 			break
 		}
 	}
-	for position, param := range params.All() {
-		var bound Location = unknown{}
-		switch {
-		case param.Variadic():
-		case method != token.TextNone:
-			bound = parameter{position: position, name: ast.VariableName(c.src, param.Var())}
-		case position == 0 && iterated != nil:
-			bound = iterated
-		}
-		c.bound = append(c.bound, binding{variable: ast.VariableName(c.src, param.Var()), location: bound})
+	if method != token.TextNone {
+		c.bindParameters(params)
+	} else {
+		c.bindIterated(params, iterated)
 	}
 	c.scopes = append(c.scopes, scope{method: method, mark: mark})
 	ast.Children(n, c.node)
 	c.scopes = c.scopes[:len(c.scopes)-1]
 	c.bound = c.bound[:mark]
+}
+
+func (c *collector) bindIterated(params ast.Nodes[ast.Param], iterated Location) {
+	for position, param := range params.All() {
+		var bound Location = unknown{}
+		if position == 0 && iterated != nil && !param.Variadic() {
+			bound = iterated
+		}
+		c.bound = append(c.bound, binding{variable: ast.VariableName(c.src, param.Var()), location: bound})
+	}
 }
 
 func (c *collector) foreach(loop ast.Foreach) {
@@ -217,15 +221,6 @@ func (c *collector) foreach(loop ast.Foreach) {
 	}
 	ast.Children(loop.Node(), c.node)
 	c.bound = c.bound[:mark]
-}
-
-func (c *collector) assign(a ast.Assign) {
-	if a.Op() != token.Equals || a.ByRef() {
-		return
-	}
-	if name, ok := c.variableName(a.Target()); ok {
-		c.bound = append(c.bound, binding{variable: name, location: c.location(a.Value())})
-	}
 }
 
 func (c *collector) record(l loading, location Location, offset uint32) {
@@ -282,16 +277,8 @@ func (c *collector) callSite(receiver receiverKind, owner Owner, method string, 
 	if !c.methods[name] {
 		return
 	}
-	locations := c.arguments(list)
-	arguments := make([]callArgument, len(locations))
-	for i, arg := range list.Args().All() {
-		arguments[i].location = locations[i]
-		if !arg.Name().IsNil() {
-			arguments[i].name = c.text(arg.Name().Node())
-		}
-	}
 	c.found.calls = append(c.found.calls, callSite{
-		line: c.line(offset), caller: c.enclosing(), receiver: receiver, owner: owner, method: name, arguments: arguments,
+		line: c.line(offset), caller: c.enclosing(), receiver: receiver, owner: owner, method: name, arguments: c.callArguments(list),
 	})
 }
 

@@ -141,6 +141,8 @@ type (
 		position int
 		name     string
 	}
+	property    string
+	classOf     struct{ class Owner }
 	environment string
 	coalesce    struct{ first, second Location }
 	unknown     struct{}
@@ -162,6 +164,8 @@ func (l each) parts() []Location      { return l }
 func (constant) parts() []Location    { return nil }
 func (called) parts() []Location      { return nil }
 func (parameter) parts() []Location   { return nil }
+func (property) parts() []Location    { return nil }
+func (classOf) parts() []Location     { return nil }
 func (environment) parts() []Location { return nil }
 func (l coalesce) parts() []Location  { return []Location{l.first, l.second} }
 func (unknown) parts() []Location     { return nil }
@@ -209,6 +213,10 @@ func ArgumentValues(list ast.ArgList) []ast.Expr {
 		values = append(values, arg.Value())
 	}
 	return values
+}
+
+func classKey(class string) string {
+	return lower(strings.TrimPrefix(class, token.TextNamespaceSeparator))
 }
 
 func lower(s string) string { return strings.ToLower(s) }
@@ -427,6 +435,38 @@ func (r reader) variable(name string) Location {
 		}
 	}
 	return unknown{}
+}
+
+func (r *reader) bindAssigned(a ast.Assign) {
+	if a.Op() != token.Equals || a.ByRef() {
+		return
+	}
+	if name, ok := r.variableName(a.Target()); ok {
+		r.bound = append(r.bound, binding{variable: name, location: r.location(a.Value())})
+	}
+}
+
+func (r *reader) bindParameters(params ast.Nodes[ast.Param]) {
+	for position, param := range params.All() {
+		name := ast.VariableName(r.src, param.Var())
+		var bound Location = unknown{}
+		if !param.Variadic() {
+			bound = parameter{position: position, name: name}
+		}
+		r.bound = append(r.bound, binding{variable: name, location: bound})
+	}
+}
+
+func (r reader) callArguments(list ast.ArgList) []callArgument {
+	locations := r.arguments(list)
+	arguments := make([]callArgument, len(locations))
+	for i, arg := range list.Args().All() {
+		arguments[i].location = locations[i]
+		if !arg.Name().IsNil() {
+			arguments[i].name = r.text(arg.Name().Node())
+		}
+	}
+	return arguments
 }
 
 func (r reader) environment(fetch ast.ArrayDimFetch) Location {

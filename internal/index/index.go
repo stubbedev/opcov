@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -67,7 +68,8 @@ type Index struct {
 	unfollowed []scripts.Unfollowed
 	loaded     []scripts.Loaded
 	scriptDirs []string
-	providers  []string
+	providers  []scripts.Provider
+	followed   []string
 }
 
 type reach uint8
@@ -139,7 +141,7 @@ func assemble(p *Project, walked walk) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
@@ -163,7 +165,8 @@ type walk struct {
 	unfollowed  []scripts.Unfollowed
 	loaded      []scripts.Loaded
 	directories []string
-	providers   []string
+	providers   []scripts.Provider
+	followed    []string
 }
 
 type walker struct {
@@ -293,18 +296,20 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	}
 	var unfollowed []scripts.Unfollowed
 	var loaded []scripts.Loaded
-	var directories, providers []string
+	var directories, followed []string
+	var providers []scripts.Provider
 	if follower != nil {
 		if err := w.settle(); err != nil {
 			return walk{}, err
 		}
-		unfollowed, loaded, directories, providers = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories(), follower.Providers()
+		unfollowed, loaded, directories = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories()
+		providers, followed = follower.Providers(), follower.ProviderFiles()
 	}
 	slices.SortFunc(w.files, func(a, b scanned) int {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers}, nil
+	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed}, nil
 }
 
 func follow(p *Project, packages []composer.Package) (*scripts.Follower, []string, error) {
@@ -316,7 +321,19 @@ func follow(p *Project, packages []composer.Package) (*scripts.Follower, []strin
 	if err != nil {
 		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
 	}
-	return scripts.Follow(p, app, discovered)
+	defaults, err := laravel.DefaultProviders(p.FS(), p.Autoload())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
+	}
+	known := scripts.Packages{Discovered: discovered, Defaults: defaults}
+	framework, err := laravel.FrameworkDir(packages)
+	switch {
+	case err == nil:
+		known.FrameworkConfig = laravel.ConfigPaths(p.Autoload(), framework, scripts.AppConfig)[1]
+	case !errors.Is(err, laravel.ErrNotLaravel):
+		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
+	}
+	return scripts.Follow(p, app, known)
 }
 
 func (s *Source) Parsed() scripts.Parsed {
@@ -481,7 +498,7 @@ func (x *Index) Loaded() []scripts.Loaded { return x.loaded }
 
 func (x *Index) ScriptDirectories() []string { return x.scriptDirs }
 
-func (x *Index) Providers() []string { return x.providers }
+func (x *Index) Providers() []scripts.Provider { return x.providers }
 
 func (x *Index) Close() error {
 	errs := make([]error, len(x.sources))

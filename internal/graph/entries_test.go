@@ -149,6 +149,7 @@ func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) 
 const (
 	scriptsFixture       = "../../crates/opcov-php/tests/fixtures/scripts"
 	registrationsFixture = "../../crates/opcov-php/tests/fixtures/registrations"
+	providersFixture     = "../../crates/opcov-php/tests/fixtures/providers"
 )
 
 func rootEntries(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) map[string]string {
@@ -241,6 +242,23 @@ func TestARegisteredProviderEntersThroughRegisterAndBoot(t *testing.T) {
 	for member, entries := range found {
 		if strings.Contains(member, "UnlistedProvider") && entries != `[]` {
 			t.Errorf("UnlistedProvider is never registered, yet %s has %s", member, entries)
+		}
+	}
+}
+
+func TestAConditionallyRegisteredProviderSaysSo(t *testing.T) {
+	found := rootEntries(t, providersFixture, nil, "app/Providers/LocalMailProvider.php", "app/Providers/ChildProvider.php", "app/Providers/ReplacedProvider.php")
+	entry := func(provider, registered string) string {
+		return `[{"kind":"provider","provider":"App\\Providers\\` + provider + `","phase":"register"` + registered + `}]`
+	}
+	want := map[string]string{
+		`method App\Providers\LocalMailProvider::register`: entry("LocalMailProvider", `,"registered":"conditionally"`),
+		`method App\Providers\ChildProvider::register`:     entry("ChildProvider", ""),
+		`method App\Providers\ReplacedProvider::register`:  `[]`,
+	}
+	for member, entries := range want {
+		if found[member] != entries {
+			t.Errorf("%s: got %s, want %s", member, found[member], entries)
 		}
 	}
 }

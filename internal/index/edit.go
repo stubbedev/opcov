@@ -68,6 +68,9 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 }
 
 func (x *Index) feedsFramework(s *Source) bool {
+	if slices.Contains(x.followed, s.Abs) {
+		return true
+	}
 	for class := range s.Scan.Classes() {
 		if slices.ContainsFunc(frameworkBases, func(base string) bool { return x.hierarchy.Is(class.Name(), base) }) {
 			return true
