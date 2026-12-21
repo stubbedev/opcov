@@ -8,4 +8,4 @@ app/Uses/Reads.php:28 method App\Models\TagCollection::trending typed
 app/Uses/Reads.php:29 method App\Models\AuthorCollection::ranked typed
 app/Uses/Reads.php:56 method App\Models\CommentCollection::pending typed
 -- skip --
-needs phpkit to read a model's collection through the HasCollection trait: phpkit takes its newCollection, declared in Illuminate\Database\Eloquent\HasCollection, as the model's own and types every get and relation read of a model without its own collection as nothing
+needs phpkit to read a to-many relation property as the related model's collection, as larastan's ModelRelationsExtension does: $post->comments and $article->comments are untyped because the fixture's HasMany carries no TResult, so lines 26 and 56 reach CommentCollection::pending unresolved
