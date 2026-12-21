@@ -105,10 +105,14 @@ func exchange(conn net.Conn, version string, m message) (reply, error) {
 		return r, fmt.Errorf(errSend, err)
 	}
 	encoder := gob.NewEncoder(conn)
-	if err := errors.Join(encoder.Encode(version), encoder.Encode(m)); err != nil {
-		return r, fmt.Errorf(errSend, err)
+	sendErr := encoder.Encode(version)
+	if sendErr == nil {
+		sendErr = encoder.Encode(m)
 	}
 	if err := gob.NewDecoder(conn).Decode(&r); err != nil {
+		if sendErr != nil {
+			return r, errors.Join(fmt.Errorf(errSend, sendErr), fmt.Errorf(errNoReply, err))
+		}
 		return r, fmt.Errorf(errNoReply, err)
 	}
 	if r.Kind == errorReply {
