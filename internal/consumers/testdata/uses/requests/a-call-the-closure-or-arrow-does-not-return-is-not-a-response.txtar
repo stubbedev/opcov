@@ -1,6 +1,6 @@
 {"targets": ["method App\\Http\\Resources\\UserResource::toArray", "method App\\Http\\Resources\\UserResource::with", "method App\\Http\\Resources\\ProfileResource::toArray"], "within": ["app"]}
 -- skip --
-needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
+needs the Go port of the API resource rules: JsonResource hooks, the Collected moment and guessed resources, and Rust's narrowed receivers, which keep a value narrowed by instanceof from reaching every resource (#259)
 -- want --
 app/Http/Controllers/Tables/TableController.php:17 method App\Http\Resources\UserResource::toArray typed
 app/Http/Controllers/Tables/TableController.php:32 method App\Http\Resources\UserResource::toArray typed
