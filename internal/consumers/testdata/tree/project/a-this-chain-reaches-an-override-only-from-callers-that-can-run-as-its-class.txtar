@@ -1,0 +1,54 @@
+{"targets": ["method App\\Chain\\Special::finish"], "within": ["app/Chain"], "depth": 3}
+-- app/Chain/Base.php --
+<?php
+
+namespace App\Chain;
+
+abstract class Base
+{
+    public function start(): void
+    {
+        $this->middle();
+    }
+
+    public function middle(): void
+    {
+        $this->finish();
+    }
+
+    public function finish(): void
+    {
+    }
+}
+-- app/Chain/Special.php --
+<?php
+
+namespace App\Chain;
+
+final class Special extends Base
+{
+    public function finish(): void
+    {
+    }
+
+    public function again(): void
+    {
+        $this->start();
+    }
+}
+-- app/Chain/Plain.php --
+<?php
+
+namespace App\Chain;
+
+final class Plain extends Base
+{
+    public function begin(): void
+    {
+        $this->start();
+    }
+}
+-- want --
+consumer 1 app/Chain/Base.php:12-15 method App\Chain\Base::middle dispatched uses method App\Chain\Special::finish
+consumer 2 app/Chain/Base.php:7-10 method App\Chain\Base::start dispatched uses method App\Chain\Base::middle
+consumer 3 app/Chain/Special.php:11-14 method App\Chain\Special::again dispatched uses method App\Chain\Base::start

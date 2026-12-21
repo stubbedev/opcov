@@ -245,19 +245,6 @@ func consumerAt(key, path string, line uint32, owner index.Member, owned bool) *
 	return entry
 }
 
-func (m *matcher) runs(caller held, inner chainLink) bool {
-	if !inner.held.throughThis || caller.receivers.Open {
-		return true
-	}
-	t, err := target.Parse(inner.used)
-	if err != nil || t.Kind != target.Method {
-		return true
-	}
-	return slices.ContainsFunc(caller.receivers.Known, func(receiver string) bool {
-		return m.reaches(caller.dispatch, t.Kind, receiver, t.Class, t.Member)
-	})
-}
-
 func ranked(consumers map[string]*found, resolutions map[string]Chained) []Consumer {
 	ranked := make([]Consumer, 0, len(consumers))
 	for _, entry := range consumers {
