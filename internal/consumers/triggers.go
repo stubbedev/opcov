@@ -432,6 +432,8 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	found = append(found, f.attributeHooks(class, method)...)
 	found = append(found, f.factoryTriggers(class, method)...)
 	found = append(found, f.relationTriggers(class, method)...)
+	found = append(found, f.scopeTriggers(class, method)...)
+	found = append(found, f.pruneTriggers(class, method)...)
 	found = append(found, f.served(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)
@@ -511,9 +513,8 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 			hooked = append(hooked, hookedModel{model: model, events: []string{method}, resolution: target.Typed})
 		}
 	}
-	if events, ok := f.closures[refOf(class, method)]; ok {
-		hooked = append(hooked, hookedModel{model: class, events: events, resolution: target.Typed})
-	}
+	hooked = append(hooked, f.closures[refOf(class, method)]...)
+	hooked = append(hooked, f.listenedModels(listens)...)
 	for _, d := range f.dispatched {
 		if r, ok := f.heardAs(listens, d.eventClass); ok {
 			hooked = append(hooked, hookedModel{model: d.model, events: []string{d.event}, resolution: r})
@@ -521,11 +522,12 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 	}
 	var found []trigger
 	for _, m := range hooked {
-		occasions := modelCallsOn(m.model, m.events)
-		if slices.ContainsFunc(occasions, func(o occasion) bool { return callsMember(o, instanceSide, methodTouch) }) {
+		calls := modelCallsOn(m.model, m.events)
+		occasions := slices.Clone(calls)
+		if slices.ContainsFunc(calls, func(o occasion) bool { return callsMember(o, instanceSide, methodTouch) }) {
 			occasions = append(occasions, f.touchingChildren(m.model)...)
 		}
-		if slices.ContainsFunc(occasions, func(o occasion) bool { return callsMember(o, querySide, methodCreate) }) {
+		if slices.ContainsFunc(calls, func(o occasion) bool { return callsMember(o, querySide, methodCreate) }) {
 			occasions = append(occasions, f.factoryCreates(m.model)...)
 		}
 		if len(occasions) > 0 {
@@ -533,6 +535,38 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 		}
 	}
 	return found
+}
+
+func (f *framework) listenedModels(listens []event) []hookedModel {
+	var hooked []hookedModel
+	for _, e := range listens {
+		switch e.kind {
+		case eventClass:
+		case eventAny:
+			hooked = append(hooked, hookedModel{model: index.EloquentModel, events: modelEventNames(func(string) bool { return true }), resolution: target.ByName})
+		case eventNamed, eventPattern:
+			if e.kind == eventNamed && !strings.HasPrefix(e.name, eloquentEvent) {
+				continue
+			}
+			for _, model := range f.h.Descendants(index.EloquentModel) {
+				fired := modelEventNames(func(name string) bool { return e.hears(f.h, eloquentEvent+name+eloquentEventSeparator+model) })
+				if len(fired) > 0 {
+					hooked = append(hooked, hookedModel{model: model, events: fired, resolution: target.Typed})
+				}
+			}
+		}
+	}
+	return hooked
+}
+
+func modelEventNames(wanted func(name string) bool) []string {
+	var names []string
+	for _, e := range modelEvents {
+		if wanted(e.name) {
+			names = append(names, e.name)
+		}
+	}
+	return names
 }
 
 func callsMember(o occasion, on side, member string) bool {
@@ -565,13 +599,23 @@ func (f *framework) boots(class, method string) []trigger {
 	if !f.h.Is(class, index.EloquentModel) && !f.h.IsTrait(class) {
 		return nil
 	}
-	name, static := f.static(class, method)
-	if name == "" {
+	look, ok := f.h.Lookup(target.Method, class, method)
+	if !ok {
 		return nil
+	}
+	name, static := look.Name(), look.Member().Flags()&symbols.Static != 0
+	attributed := func(wanted string) bool {
+		for attribute := range look.Member().Attributes() {
+			if strings.EqualFold(attribute.Name(), wanted) {
+				return true
+			}
+		}
+		return false
 	}
 	i := instantiated{owner: class, method: method}
 	switch rest, booted := strings.CutPrefix(name, prefixBoot); {
 	case static && listed(modelBooting, name) && f.h.Is(class, index.EloquentModel):
+	case static && attributed(eloquentBoot) || attributed(eloquentInitialize):
 	case static && booted && rest != "":
 		i.basename = rest
 	default:

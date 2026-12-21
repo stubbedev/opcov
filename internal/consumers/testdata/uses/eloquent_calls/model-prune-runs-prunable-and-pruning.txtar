@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::prunable", "method App\\Models\\Post::pruning"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
 -- want --
 app/Uses/Prune.php:11 method App\Models\Post::prunable typed
 app/Uses/Prune.php:11 method App\Models\Post::pruning typed

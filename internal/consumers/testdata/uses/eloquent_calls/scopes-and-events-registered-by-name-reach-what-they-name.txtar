@@ -1,0 +1,82 @@
+{"targets": ["method App\\Scopes\\Named::apply", "method App\\Scopes\\Hidden::apply", "method App\\Listeners\\Logged::handle"], "within": ["app/Uses/Registered.php"]}
+-- app/Scopes/Named.php --
+<?php
+
+namespace App\Scopes;
+
+use Illuminate\Database\Eloquent\Scope;
+
+class Named implements Scope
+{
+    public function apply($builder, $model): void
+    {
+    }
+}
+-- app/Scopes/Hidden.php --
+<?php
+
+namespace App\Scopes;
+
+use Illuminate\Database\Eloquent\Scope;
+
+class Hidden implements Scope
+{
+    public function apply($builder, $model): void
+    {
+    }
+}
+-- app/Listeners/Logged.php --
+<?php
+
+namespace App\Listeners;
+
+class Logged
+{
+    public function handle(): void
+    {
+    }
+}
+-- app/Providers/EventServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Listeners\Logged;
+use App\Models\Author;
+use App\Scopes\Named;
+use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
+
+class EventServiceProvider extends ServiceProvider
+{
+    protected $listen = [
+        'eloquent.deleted: App\Models\Author' => [Logged::class],
+    ];
+
+    public function boot(): void
+    {
+        Author::addGlobalScope('named', new Named());
+        Author::addGlobalScope('closed', fn ($query) => $query);
+    }
+}
+-- app/Uses/Registered.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Author;
+use App\Models\Comment;
+
+class Registered
+{
+    public function run(Author $author, Comment $comment): void
+    {
+        Author::query()->count();
+        Comment::query()->count();
+        $author->delete();
+        $comment->delete();
+        $author->save();
+    }
+}
+-- want --
+app/Uses/Registered.php:12 method App\Scopes\Named::apply typed
+app/Uses/Registered.php:14 method App\Listeners\Logged::handle typed

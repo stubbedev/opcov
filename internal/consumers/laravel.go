@@ -46,6 +46,11 @@ const (
 	propertyName             = "name"
 	propertyListen           = "listen"
 	propertySubscribe        = "subscribe"
+	propertyObservers        = "observers"
+	eloquentBoot             = `Illuminate\Database\Eloquent\Attributes\Boot`
+	eloquentInitialize       = `Illuminate\Database\Eloquent\Attributes\Initialize`
+	eloquentEvent            = "eloquent."
+	eloquentEventSeparator   = ": "
 
 	functionEvent = "event"
 

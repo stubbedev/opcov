@@ -1,6 +1,4 @@
 {"targets": ["method App\\Scopes\\PublishedScope::apply", "method App\\Scopes\\VisibleScope::apply"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
 -- want --
 app/Uses/Lifecycle.php:18 method App\Scopes\PublishedScope::apply typed
 app/Uses/Lifecycle.php:18 method App\Scopes\VisibleScope::apply typed

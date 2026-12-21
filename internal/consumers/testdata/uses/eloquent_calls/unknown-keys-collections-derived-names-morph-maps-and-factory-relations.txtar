@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::setTitleAttribute", "method App\\Models\\Post::summary", "method App\\Models\\Post::toArray", "method App\\Models\\Comment::post", "method App\\Models\\Post::comments", "method App\\Models\\Post::author", "method App\\Models\\Comment::registerThings"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
 -- want --
 app/Uses/Attributes.php:12 method App\Models\Post::setTitleAttribute typed
 app/Uses/Attributes.php:13 method App\Models\Post::summary typed

@@ -13,9 +13,9 @@ import (
 	"github.com/stubbedev/opcov/internal/routes"
 )
 
-type observation struct{ observer, model string }
+type observation struct{ observer, model, provider string }
 
-type closure struct{ owner, method, event string }
+type closure struct{ owner, method, model, event string }
 
 type dispatchedEvent struct{ model, event, eventClass string }
 
@@ -51,6 +51,7 @@ type hooks struct {
 	pest          []pestBinding
 	queued        queued
 	extensions    []ruleExtension
+	scopes        []globalScope
 	deferrals     []deferral
 	managers      []declaredManager
 	bootings      []booting
@@ -109,6 +110,16 @@ func (s *hookScan) properties(class codex.ClassLike) {
 					if named, ok := literalText(listener); ok {
 						s.found.registrations = append(s.found.registrations, listenerRegistration{provider: class.Name(), event: event, listener: named})
 					}
+				}
+			}
+		case propertyObservers:
+			for key, observers := range shapeItems(value) {
+				model, ok := literalText(key)
+				if !ok {
+					continue
+				}
+				for _, observer := range listedStrings(observers) {
+					s.found.observers = append(s.found.observers, observation{observer: observer, model: model, provider: class.Name()})
 				}
 			}
 		case propertySubscribe:
@@ -381,11 +392,12 @@ func (s *hookScan) staticCall(call ast.StaticCall) {
 		}
 		return
 	}
-	if s.method == "" || !codex.ClassKeyword(call.Class(), s.source.Src) || !strings.EqualFold(ref.Name, s.class) {
+	if listed([]string{methodAddScope, methodAddScopes}, name) {
+		s.globalScopes(ref.Name, name, call.Args())
 		return
 	}
-	if _, ok := callsOf(name); ok {
-		s.found.closures = append(s.found.closures, closure{owner: s.class, method: s.method, event: name})
+	if _, ok := callsOf(name); ok && s.method != "" {
+		s.found.closures = append(s.found.closures, closure{owner: s.class, method: s.method, model: ref.Name, event: name})
 	}
 }
 

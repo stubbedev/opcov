@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
@@ -30,7 +29,7 @@ type handler struct {
 type framework struct {
 	h              *index.Hierarchy
 	observers      map[string][]string
-	closures       map[memberRef][]string
+	closures       map[memberRef][]hookedModel
 	dispatched     []dispatchedEvent
 	commands       map[string]command
 	handlers       []handler
@@ -42,6 +41,7 @@ type framework struct {
 	pest           *pestCases
 	queue          queue
 	extensions     []ruleExtension
+	scopes         []globalScope
 	providers      map[memberRef][]providerReach
 	registry       registry
 	through        sync.Map
@@ -51,7 +51,7 @@ type framework struct {
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 	f := &framework{
-		h: h, observers: map[string][]string{}, closures: map[memberRef][]string{}, commands: map[string]command{}, listeners: map[string]bool{},
+		h: h, observers: map[string][]string{}, closures: map[memberRef][]hookedModel{}, commands: map[string]command{}, listeners: map[string]bool{},
 		creatorMethods: map[string][]string{}, gate: mergeGates(all), queue: mergeQueues(all), registry: newRegistry(),
 	}
 	for _, c := range creators {
@@ -60,15 +60,19 @@ func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 	subscribers := map[string]bool{}
 	for _, found := range all {
 		for _, o := range found.observers {
+			if o.provider != "" && !h.Is(o.provider, classEventProvider) {
+				continue
+			}
 			key := strings.ToLower(o.observer)
 			f.observers[key] = append(f.observers[key], o.model)
 		}
 		for _, c := range found.closures {
 			key := refOf(c.owner, c.method)
-			f.closures[key] = append(f.closures[key], c.event)
+			f.closures[key] = append(f.closures[key], hookedModel{model: c.model, events: []string{c.event}, resolution: target.Typed})
 		}
 		f.dispatched = append(f.dispatched, found.dispatched...)
 		f.extensions = append(f.extensions, found.extensions...)
+		f.scopes = append(f.scopes, found.scopes...)
 		for _, c := range found.commands {
 			key := strings.ToLower(c.class)
 			if kept, ok := f.commands[key]; !ok || c.from < kept.from {
@@ -197,14 +201,6 @@ func (f *framework) heardAs(listens []event, name string) (target.Resolution, bo
 		}
 	}
 	return best, found
-}
-
-func (f *framework) static(class, method string) (string, bool) {
-	look, ok := f.h.Lookup(target.Method, class, method)
-	if !ok {
-		return "", false
-	}
-	return look.Name(), look.Member().Flags()&symbols.Static != 0
 }
 
 func queriedModels(h *index.Hierarchy, dst *types.Arena, t types.Type, this string) Classes {
