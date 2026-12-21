@@ -187,10 +187,14 @@ func (c *collector) implicitCalls(n ast.Node) {
 }
 
 func (c *collector) called(at ast.Node, member string, receivers Classes) {
+	c.calledFloored(at, member, receivers, target.Typed)
+}
+
+func (c *collector) calledFloored(at ast.Node, member string, receivers Classes, floor target.Resolution) {
 	if len(receivers.Known) == 0 && !receivers.Open {
 		return
 	}
-	c.push(at, MethodUse{Member: member, Receivers: receivers, Dispatch: Late})
+	c.pushFloored(at, MethodUse{Member: member, Receivers: receivers, Dispatch: Late}, floor)
 }
 
 func (c *collector) offsets(container ast.Expr, u usage) {

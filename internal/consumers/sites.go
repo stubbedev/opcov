@@ -138,7 +138,8 @@ func (c *collector) walk(root ast.Node) {
 		case ast.KindArrowFunction:
 			arrow := ast.Narrow[ast.ArrowFunction](n)
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
-			c.place(arrow.Body(), func() (target.Resolution, bool) { return b.returns().certain() })
+			c.coerce(arrow.Body(), returnPosition{b})
+			c.place(arrow.Body(), returnPosition{b})
 			c.enter(n, b, enclosing{})
 			return false
 		case ast.KindReturn:
@@ -307,7 +308,7 @@ func (c *collector) functionCall(call ast.Call) {
 }
 
 func (c *collector) invoked(call ast.Call) {
-	c.place(call.Callee(), func() (target.Resolution, bool) { return target.Typed, true })
+	c.place(call.Callee(), invokedPosition{})
 	if partiallyApplied(call.Expr()) {
 		return
 	}

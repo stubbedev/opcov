@@ -164,13 +164,15 @@ func argumentAcceptance(cb *codex.Codebase, dst *types.Arena, member codex.Membe
 
 type body interface {
 	returns() acceptance
+	nativeReturn() ([]types.Type, bool)
 	parameter(name string) acceptance
 }
 
 type unknownBody struct{}
 
-func (unknownBody) returns() acceptance         { return acceptsUnknown }
-func (unknownBody) parameter(string) acceptance { return acceptsUnknown }
+func (unknownBody) returns() acceptance                { return acceptsUnknown }
+func (unknownBody) nativeReturn() ([]types.Type, bool) { return nil, true }
+func (unknownBody) parameter(string) acceptance        { return acceptsUnknown }
 
 type declaredBody struct {
 	cb     *codex.Codebase
@@ -181,6 +183,8 @@ type declaredBody struct {
 func (b declaredBody) returns() acceptance {
 	return declaredAcceptance(b.cb, b.dst, b.member.Type())
 }
+
+func (b declaredBody) nativeReturn() ([]types.Type, bool) { return present(b.member.Native()), false }
 
 func (b declaredBody) parameter(name string) acceptance {
 	param, ok := slot{name: name}.param(b.member)
@@ -194,16 +198,25 @@ type closureBody struct {
 	cb       *codex.Codebase
 	dst      *types.Arena
 	callable types.Type
-	declared bool
+	native   types.Type
 	params   ast.Nodes[ast.Param]
 	src      string
 }
 
 func (b closureBody) returns() acceptance {
-	if !b.declared || b.callable.Kind() != types.KindCallable {
+	if b.native.IsNil() || b.callable.Kind() != types.KindCallable {
 		return acceptsUnknown
 	}
 	return declaredAcceptance(b.cb, b.dst, b.callable.Return())
+}
+
+func (b closureBody) nativeReturn() ([]types.Type, bool) { return present(b.native), false }
+
+func present(t types.Type) []types.Type {
+	if t.IsNil() {
+		return nil
+	}
+	return []types.Type{t}
 }
 
 func (b closureBody) parameter(name string) acceptance {
@@ -252,12 +265,12 @@ func callablePair(e ast.Expr, src string) (ast.Expr, ast.Expr, bool) {
 	return holder.Value(), method.Value(), true
 }
 
-func (c *collector) place(value ast.Expr, accepted func() (target.Resolution, bool)) {
+func (c *collector) place(value ast.Expr, p position) {
 	references := c.callable(value)
 	if len(references) == 0 {
 		return
 	}
-	floor, placed := accepted()
+	floor, placed := p.accepts()
 	if !placed {
 		return
 	}
@@ -447,16 +460,11 @@ func (c *collector) arguments(args ast.ArgList, callees func() ([]codex.Member, 
 		if name := arg.Name(); !name.IsNil() {
 			s.name = c.text(name.Node())
 		}
-		c.place(arg.Value(), func() (target.Resolution, bool) {
-			members, open := callees()
-			acceptances := make([]acceptance, 0, len(members))
-			for _, member := range members {
-				if a, ok := argumentAcceptance(c.h.Codebase(), c.dst, member, s); ok {
-					acceptances = append(acceptances, a)
-				}
-			}
-			return certainty(acceptances, open)
-		})
+		p := argumentPosition{cb: c.h.Codebase(), dst: c.dst, callees: callees, slot: s}
+		if !arg.Unpack() {
+			c.coerce(arg.Value(), p)
+		}
+		c.place(arg.Value(), p)
 	}
 }
 
@@ -561,19 +569,8 @@ func (c *collector) functions(candidates []string) func() ([]codex.Member, bool)
 	}
 }
 
-func (c *collector) declared(owners Classes, property string) func() (target.Resolution, bool) {
-	return func() (target.Resolution, bool) {
-		acceptances := make([]acceptance, 0, len(owners.Known))
-		for _, class := range owners.Known {
-			lookup, ok := c.h.Lookup(target.Property, class, property)
-			if !ok {
-				acceptances = append(acceptances, acceptsUnknown)
-				continue
-			}
-			acceptances = append(acceptances, declaredAcceptance(c.h.Codebase(), c.dst, lookup.Type(c.dst)))
-		}
-		return certainty(acceptances, owners.Open)
-	}
+func (c *collector) declared(owners Classes, property string) propertyPosition {
+	return propertyPosition{h: c.h, dst: c.dst, owners: owners, property: property}
 }
 
 func (c *collector) assigned(assign ast.Assign) {
@@ -588,14 +585,18 @@ func (c *collector) assigned(assign ast.Assign) {
 			return
 		}
 		owners, _ := c.receiver(fetch.Object())
-		c.place(assign.Value(), c.declared(owners, member))
+		p := c.declared(owners, member)
+		c.coerce(assign.Value(), p)
+		c.place(assign.Value(), p)
 	case ast.KindStaticPropertyFetch:
 		fetch := ast.Narrow[ast.StaticPropertyFetch](assign.Target())
 		variable, ok := ast.As[ast.Variable](fetch.Name())
 		if !ok {
 			return
 		}
-		c.place(assign.Value(), c.declared(c.classReference(fetch.Class()).classes, ast.VariableName(c.source.Src, variable)))
+		p := c.declared(c.classReference(fetch.Class()).classes, ast.VariableName(c.source.Src, variable))
+		c.coerce(assign.Value(), p)
+		c.place(assign.Value(), p)
 	}
 }
 
@@ -610,7 +611,8 @@ func (a acceptance) certain() (target.Resolution, bool) { return certainty([]acc
 
 func (c *collector) returned(value ast.Expr) {
 	if b, ok := c.body(); ok && !value.IsNil() {
-		c.place(value, func() (target.Resolution, bool) { return b.returns().certain() })
+		c.coerce(value, returnPosition{b})
+		c.place(value, returnPosition{b})
 		c.returnedPassing(value)
 	}
 }
@@ -618,7 +620,7 @@ func (c *collector) returned(value ast.Expr) {
 func (c *collector) defaulted(param ast.Param) {
 	if b, ok := c.body(); ok && !param.Default().IsNil() {
 		name := ast.VariableName(c.source.Src, param.Var())
-		c.place(param.Default(), func() (target.Resolution, bool) { return b.parameter(name).certain() })
+		c.place(param.Default(), defaultPosition{body: b, name: name})
 	}
 }
 
@@ -647,7 +649,9 @@ func (c *collector) functionBody(function ast.FunctionDecl) body {
 }
 
 func (c *collector) closureBody(n ast.Node, params ast.Nodes[ast.Param], returnType ast.Type) body {
-	return closureBody{
-		cb: c.h.Codebase(), dst: c.dst, callable: c.typeOf(n.ID()), declared: !returnType.IsNil(), params: params, src: c.source.Src,
+	var native types.Type
+	if !returnType.IsNil() {
+		native, _ = codex.NativeType(c.dst, returnType, codex.Source{Text: c.source.Src, Names: c.source.Names})
 	}
+	return closureBody{cb: c.h.Codebase(), dst: c.dst, callable: c.typeOf(n.ID()), native: native, params: params, src: c.source.Src}
 }
