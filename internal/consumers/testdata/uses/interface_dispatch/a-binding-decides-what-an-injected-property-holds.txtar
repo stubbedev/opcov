@@ -108,7 +108,7 @@ interface ReflectedStore extends Store
 
 namespace App\Stores;
 
-final class DiskStore implements ClosureBoundStore, AliasedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
+final class DiskStore implements ClosureBoundStore, AliasedStore, HintedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
 {
     public function put(string $name): void
     {
@@ -119,7 +119,7 @@ final class DiskStore implements ClosureBoundStore, AliasedStore, ListedStore, N
 
 namespace App\Stores;
 
-final class MemoryStore implements ClosureBoundStore, AliasedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
+final class MemoryStore implements ClosureBoundStore, AliasedStore, HintedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
 {
     public function put(string $name): void
     {
@@ -306,6 +306,30 @@ final class ReflectedUser
         $this->store->put('a');
     }
 }
+-- app/Stores/HintedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface HintedStore extends Store
+{
+}
+-- app/Stores/HintedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class HintedUser
+{
+    public function __construct(private readonly HintedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
 -- app/Stores/Pooled.php --
 <?php
 
@@ -340,6 +364,7 @@ namespace App\Providers;
 
 use App\Stores\ClosureBoundStore;
 use App\Stores\AliasedStore;
+use App\Stores\HintedStore;
 use App\Stores\ListedStore;
 use App\Stores\NestedStore;
 use App\Stores\OtherParameterStore;
@@ -360,6 +385,9 @@ class StoreServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(ClosureBoundStore::class, fn () => new MemoryStore());
+        $this->app->bind(function (): HintedStore {
+            return new MemoryStore();
+        });
         $this->app->alias(MemoryStore::class, AliasedStore::class);
         $this->app->singleton(NestedStore::class, MemoryStore::class);
         $this->app->bind(OtherParameterStore::class, MemoryStore::class);

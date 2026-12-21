@@ -75,7 +75,17 @@ func (s *wiringScan) binding(member string, args ast.ArgList, container bool) {
 	if !binds && !extends || args.Args().Len() == 0 {
 		return
 	}
-	abstract, ok := s.classText(args.Args().At(0).Value())
+	b := containerBinding{shared: shared, conditional: s.conditional || !container || listed(conditionalBinders, name)}
+	first := args.Args().At(0).Value()
+	if hinted := s.hinted(first); binds && len(hinted) > 0 {
+		b.concrete = s.produced(first, false)
+		b.conditional = b.conditional || len(hinted) > 1
+		for _, b.abstract = range hinted {
+			s.found.bound = append(s.found.bound, b)
+		}
+		return
+	}
+	abstract, ok := s.classText(first)
 	if !ok {
 		return
 	}
@@ -83,7 +93,7 @@ func (s *wiringScan) binding(member string, args ast.ArgList, container bool) {
 		s.found.extended = append(s.found.extended, abstract)
 		return
 	}
-	b := containerBinding{abstract: abstract, shared: shared, conditional: s.conditional || !container || listed(conditionalBinders, name)}
+	b.abstract = abstract
 	switch {
 	case args.Args().Len() == 1:
 		b.concrete = abstract
@@ -96,6 +106,35 @@ func (s *wiringScan) binding(member string, args ast.ArgList, container bool) {
 		b.concrete = s.produced(args.Args().At(1).Value(), name == methodInstance)
 	}
 	s.found.bound = append(s.found.bound, b)
+}
+
+func (s *wiringScan) hinted(e ast.Expr) []string {
+	var hint ast.Type
+	switch e.Kind() {
+	case ast.KindClosure:
+		hint = ast.Narrow[ast.Closure](e).ReturnType()
+	case ast.KindArrowFunction:
+		hint = ast.Narrow[ast.ArrowFunction](e).ReturnType()
+	}
+	if hint.IsNil() {
+		return nil
+	}
+	alternatives := []ast.Type{hint}
+	if union, ok := ast.As[ast.UnionType](hint); ok {
+		alternatives = alternatives[:0]
+		for _, alternative := range union.Types().All() {
+			alternatives = append(alternatives, alternative)
+		}
+	}
+	var found []string
+	for _, alternative := range alternatives {
+		if named, ok := ast.As[ast.NamedType](alternative); ok {
+			if ref, ok := codex.ClassNamed(named.Name(), s.src()); ok {
+				found = append(found, ref.Name)
+			}
+		}
+	}
+	return found
 }
 
 func (s *wiringScan) produced(e ast.Expr, instance bool) string {
