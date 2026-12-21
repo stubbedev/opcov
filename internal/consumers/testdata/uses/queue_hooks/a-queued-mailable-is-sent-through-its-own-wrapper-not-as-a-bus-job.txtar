@@ -1,0 +1,2 @@
+{"targets": ["method App\\Mail\\Receipt::displayName", "method App\\Mail\\Receipt::tries", "method App\\Mail\\Receipt::queue"], "within": ["app/Uses"]}
+-- want --

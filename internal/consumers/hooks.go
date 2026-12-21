@@ -49,6 +49,7 @@ type hooks struct {
 	gate          gate
 	routes        routes.Script
 	pest          []pestBinding
+	queued        queued
 }
 
 type hookScan struct {
@@ -173,6 +174,8 @@ func (s *hookScan) walk(root ast.Node) {
 			return false
 		case ast.KindStaticCall:
 			s.staticCall(ast.Narrow[ast.StaticCall](n))
+		case ast.KindMethodCall:
+			s.queueCall(ast.Narrow[ast.MethodCall](n))
 		}
 		return true
 	})
@@ -227,6 +230,7 @@ func (s *hookScan) methodDecl(m ast.Method) {
 	if strings.EqualFold(s.method, methodSubscribe) && s.class != "" && !m.Body().IsNil() {
 		s.subscribe(m.Body())
 	}
+	s.queueMethod(m)
 	ast.Children(m.Node(), s.walk)
 	s.method = enclosing
 }

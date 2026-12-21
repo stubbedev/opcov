@@ -1,0 +1,4 @@
+{"targets": ["method App\\Jobs\\Scheduled::handle", "method App\\Jobs\\Scheduled::backoff"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:34 method App\Jobs\Scheduled::backoff typed
+app/Uses/Dispatches.php:34 method App\Jobs\Scheduled::handle typed

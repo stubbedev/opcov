@@ -1,0 +1,4 @@
+{"targets": ["method App\\Queue\\Held::handle"], "within": ["app/Uses"]}
+-- want --
+app/Uses/HeldThrough.php:12 method App\Queue\Held::handle typed
+app/Uses/HeldThrough.php:13 method App\Queue\Held::handle unresolved_receiver

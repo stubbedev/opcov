@@ -490,12 +490,17 @@ type enclosing struct {
 }
 
 func (c *collector) enclosingMethod(method ast.Method) enclosing {
-	e := enclosing{method: c.text(method.Name().Node())}
-	e.response = methodResponse(c.h, c.frame().class, e.method)
+	name := c.text(method.Name().Node())
+	return enclosing{method: name, static: staticMethod(method), response: methodResponse(c.h, c.frame().class, name)}
+}
+
+func staticMethod(method ast.Method) bool {
 	for _, m := range method.Modifiers().All() {
-		e.static = e.static || m.Token() == token.Static
+		if m.Token() == token.Static {
+			return true
+		}
 	}
-	return e
+	return false
 }
 
 func (c *collector) enclosing() *enclosing {
@@ -537,10 +542,10 @@ func (c *collector) returnedPassing(value ast.Expr) {
 func (c *collector) passed(e ast.Expr) passed {
 	t := c.typeOf(e.ID())
 	if t.IsNil() {
-		return passed{classes: unknownClasses(), first: unknownClasses()}
+		return passed{classes: unknownClasses(), first: unknownClasses(), each: unknownClasses()}
 	}
 	var found passed
-	var first []types.Type
+	var first, each []types.Type
 	for atom := range t.Atoms() {
 		if text, ok := literalText(atom); ok {
 			found.strings = append(found.strings, text)
@@ -551,21 +556,39 @@ func (c *collector) passed(e ast.Expr) passed {
 				if key := item.Key(); !key.IsNil() && key.Kind() == types.KindIntLit && key.IntValue() == 0 {
 					first = append(first, item.Value())
 				}
+				each = append(each, item.Value())
 				c.literalStrings(&found, item.Value())
 			}
 		case types.KindList, types.KindArray:
 			first = append(first, atom.Value())
+			each = append(each, atom.Value())
 			c.literalStrings(&found, atom.Value())
 		case types.KindEnumCase:
 			if value, ok := caseValue(c.h, atom.Class(), atom.Name()); ok {
 				found.strings = append(found.strings, value)
 			}
+			each = append(each, atom)
+		case types.KindNamed:
+			if !c.h.Exists(atom.Class()) || !c.h.Is(atom.Class(), interfaceTraversable) {
+				each = append(each, atom)
+				continue
+			}
+			if atom.Len() == 0 {
+				found.each = unknownClasses()
+				continue
+			}
+			each = append(each, atom.At(atom.Len()-1))
+		default:
+			each = append(each, atom)
 		}
 	}
 	found.strings = sortedSet(found.strings)
 	found.classes = classesOf(t, c.this(), readClassNames)
 	for _, item := range first {
 		found.first = union(found.first, classesOf(item, c.this(), readClassNames))
+	}
+	for _, item := range each {
+		found.each = union(found.each, classesOf(item, c.this(), readClassNames))
 	}
 	return found
 }

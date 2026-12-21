@@ -1,0 +1,5 @@
+{"targets": ["method App\\Events\\Pinged::uniqueId", "method App\\Events\\Ponged::uniqueId"], "within": ["app/Uses"]}
+-- skip --
+the Go port has no messaging rules yet: Rust's messaging.rs created_hooks reaches a unique ShouldBroadcast event's uniqueId where it is created
+-- want --
+app/Uses/Dispatches.php:39 method App\Events\Pinged::uniqueId typed

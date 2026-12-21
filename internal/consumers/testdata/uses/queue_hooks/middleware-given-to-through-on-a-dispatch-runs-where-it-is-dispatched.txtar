@@ -1,0 +1,6 @@
+{"targets": ["method App\\Queue\\Single::handle", "method App\\Queue\\Piped::handle", "method App\\Jobs\\Thru::handle"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:35 method App\Jobs\Thru::handle typed
+app/Uses/Dispatches.php:35 method App\Queue\Single::handle typed
+app/Uses/Dispatches.php:36 method App\Jobs\Thru::handle typed
+app/Uses/Dispatches.php:36 method App\Queue\Single::handle typed

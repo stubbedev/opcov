@@ -109,7 +109,7 @@ var (
 )
 
 func passedTo(member string) bool {
-	return slices.ContainsFunc(checks, func(c check) bool { return listed(c.members, member) })
+	return listed(throughCalls, member) || slices.ContainsFunc(checks, func(c check) bool { return listed(c.members, member) })
 }
 
 func returnsPassed(method string) bool { return listed(returnedChecks, method) }
@@ -118,11 +118,13 @@ type passed struct {
 	strings []string
 	classes Classes
 	first   Classes
+	each    Classes
 }
 
 func (p passed) forCopy(user, parent string) passed {
 	p.classes = p.classes.forCopy(user, parent)
 	p.first = p.first.forCopy(user, parent)
+	p.each = p.each.forCopy(user, parent)
 	return p
 }
 

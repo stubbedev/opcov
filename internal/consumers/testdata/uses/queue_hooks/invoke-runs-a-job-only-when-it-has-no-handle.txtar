@@ -1,0 +1,4 @@
+{"targets": ["method App\\Jobs\\Invoked::__invoke", "method App\\Jobs\\Handled::__invoke", "method App\\Jobs\\Handled::handle"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:30 method App\Jobs\Invoked::__invoke typed
+app/Uses/Dispatches.php:31 method App\Jobs\Handled::handle typed

@@ -1,0 +1,5 @@
+{"targets": ["method App\\Jobs\\Unique::uniqueId", "method App\\Jobs\\Unique::uniqueFor", "method App\\Jobs\\Unique::uniqueVia"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:29 method App\Jobs\Unique::uniqueFor typed
+app/Uses/Dispatches.php:29 method App\Jobs\Unique::uniqueId typed
+app/Uses/Dispatches.php:29 method App\Jobs\Unique::uniqueVia typed

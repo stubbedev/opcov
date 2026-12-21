@@ -1,0 +1,9 @@
+{"targets": ["method App\\Listeners\\SendReceipt::handle", "method App\\Listeners\\SendReceipt::shouldQueue", "method App\\Listeners\\SendReceipt::viaQueue", "method App\\Listeners\\SendReceipt::middleware", "method App\\Listeners\\SendReceipt::retryUntil", "method App\\Listeners\\SendReceipt::failed", "method App\\Listeners\\SendReceipt::uniqueId", "method App\\Listeners\\SendReceipt::displayName", "method App\\Listeners\\LogOrder::handle", "method App\\Listeners\\LogOrder::viaQueue"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:33 method App\Listeners\LogOrder::handle typed
+app/Uses/Dispatches.php:33 method App\Listeners\SendReceipt::failed typed
+app/Uses/Dispatches.php:33 method App\Listeners\SendReceipt::handle typed
+app/Uses/Dispatches.php:33 method App\Listeners\SendReceipt::middleware typed
+app/Uses/Dispatches.php:33 method App\Listeners\SendReceipt::retryUntil typed
+app/Uses/Dispatches.php:33 method App\Listeners\SendReceipt::shouldQueue typed
+app/Uses/Dispatches.php:33 method App\Listeners\SendReceipt::viaQueue typed

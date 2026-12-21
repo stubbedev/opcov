@@ -58,7 +58,7 @@ var (
 			"failed", "middleware", "displayName", "tries", "backoff", "retryUntil", "queue",
 			"messageGroup", "deduplicationId", "debounceId", "debounceVia",
 		}},
-		{requires: []string{classShouldBeUnique}, members: []string{"displayName", "uniqueId", "uniqueFor", "uniqueVia"}},
+		{requires: []string{classShouldBeUnique}, members: []string{"displayName"}},
 		{requires: []string{classPreparesForDispatch}, members: []string{"prepareForDispatch"}},
 	}
 

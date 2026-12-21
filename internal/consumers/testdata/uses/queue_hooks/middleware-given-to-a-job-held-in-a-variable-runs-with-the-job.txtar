@@ -1,0 +1,21 @@
+{"targets": ["method App\\Queue\\Single::handle"], "within": ["app/Uses/Held.php"]}
+-- app/Uses/Held.php --
+<?php
+
+namespace App\Uses;
+
+use App\Jobs\Thru;
+use App\Queue\Single;
+
+final class Held
+{
+    public function run(Relay $relay): void
+    {
+        $job = new Thru();
+        $job->through([new Single()]);
+        dispatch($job);
+        $relay->through([new Single()]);
+    }
+}
+-- want --
+app/Uses/Held.php:13 method App\Queue\Single::handle typed

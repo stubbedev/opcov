@@ -1,0 +1,9 @@
+{"targets": ["method App\\Jobs\\Report::handle", "method App\\Jobs\\Report::middleware", "method App\\Jobs\\Report::displayName", "method App\\Jobs\\Report::tries", "method App\\Jobs\\Report::backoff", "method App\\Jobs\\Report::retryUntil", "method App\\Jobs\\Report::tags", "method App\\Jobs\\Report::uniqueId", "method App\\Jobs\\Report::summary"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:28 method App\Jobs\Report::backoff typed
+app/Uses/Dispatches.php:28 method App\Jobs\Report::displayName typed
+app/Uses/Dispatches.php:28 method App\Jobs\Report::handle typed
+app/Uses/Dispatches.php:28 method App\Jobs\Report::middleware typed
+app/Uses/Dispatches.php:28 method App\Jobs\Report::retryUntil typed
+app/Uses/Dispatches.php:28 method App\Jobs\Report::tags typed
+app/Uses/Dispatches.php:28 method App\Jobs\Report::tries typed

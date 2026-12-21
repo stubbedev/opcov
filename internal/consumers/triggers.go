@@ -396,6 +396,8 @@ func (f *framework) triggers(t target.Target) []trigger {
 	found = append(found, f.serializedHooks(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)
+	found = append(found, f.middleware(class, method)...)
+	found = append(found, f.passedThrough(class, method)...)
 	return append(found, f.commandRuns(class, method)...)
 }
 
@@ -412,7 +414,7 @@ func heardEvents(listens []event) []trigger {
 }
 
 func (f *framework) jobs(class, method string) []trigger {
-	if !f.busJob(class) || !f.hooked(jobHooks, class, f.hookName(class, method)) {
+	if !f.busJob(class) || !f.queueHooked(jobHooks, class, f.hookName(class, method)) {
 		return nil
 	}
 	return []trigger{{occasions: []occasion{
@@ -422,7 +424,7 @@ func (f *framework) jobs(class, method string) []trigger {
 }
 
 func (f *framework) queuedListeners(class, method string) []trigger {
-	if !f.basedOn(class, classShouldQueue) || !f.hooked(listenerHooks, class, method) {
+	if !f.basedOn(class, classShouldQueue) || !f.queueHooked(listenerHooks, class, method) {
 		return nil
 	}
 	return heardEvents(f.handledBy(class))

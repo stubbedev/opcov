@@ -1,0 +1,8 @@
+{"targets": ["method App\\Queue\\Throttle::handle", "method App\\Queue\\Overlap::handle", "method App\\Queue\\Overlap::expireAfter", "method App\\Queue\\Limit::handle", "method App\\Queue\\Unlisted::handle", "method App\\Queue\\Gated::handle", "method App\\Queue\\Built::handle"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Dispatches.php:28 method App\Queue\Built::handle typed
+app/Uses/Dispatches.php:28 method App\Queue\Gated::handle typed
+app/Uses/Dispatches.php:28 method App\Queue\Limit::handle typed
+app/Uses/Dispatches.php:28 method App\Queue\Overlap::handle typed
+app/Uses/Dispatches.php:28 method App\Queue\Throttle::handle typed
+app/Uses/Dispatches.php:33 method App\Queue\Throttle::handle typed

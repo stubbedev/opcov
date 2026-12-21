@@ -38,13 +38,14 @@ type framework struct {
 	gate           gate
 	routes         routes.Table
 	pest           map[string][]pestBinding
+	queue          queue
 	relative       func(abs string) string
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 	f := &framework{
 		h: h, observers: map[string][]string{}, closures: map[memberRef][]string{}, commands: map[string]command{}, listeners: map[string]bool{},
-		creatorMethods: map[string][]string{}, gate: mergeGates(all),
+		creatorMethods: map[string][]string{}, gate: mergeGates(all), queue: mergeQueues(all),
 	}
 	for _, c := range creators {
 		f.creatorMethods[c.used] = f.methodsOf(c.used)
@@ -164,7 +165,7 @@ func (f *framework) listens(class, method string) []event {
 func (f *framework) listenedAnywhere(class string) bool { return f.listeners[strings.ToLower(class)] }
 
 func (f *framework) busJob(class string) bool {
-	if f.h.UsesTrait(class, classBusDispatchable) {
+	if f.h.UsesTrait(class, classBusDispatchable) || f.queue.scheduled[strings.ToLower(class)] {
 		return true
 	}
 	return f.basedOn(class, classShouldQueue) &&
