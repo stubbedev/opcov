@@ -1,6 +1,7 @@
 package consumers
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/analyzer"
@@ -40,7 +41,7 @@ type collector struct {
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
 	bodies  []body
-	within  []enclosing
+	within  []*enclosing
 	keys    map[ast.NodeID]EntryKey
 	usages  map[ast.NodeID]usage
 	vias    map[ast.Span]pipeVia
@@ -94,6 +95,12 @@ func (c *collector) this() string {
 }
 
 func (c *collector) push(n ast.Node, reference Reference) { c.pushFloored(n, reference, target.Typed) }
+
+func (c *collector) pushAll(n ast.Node, references []Reference) {
+	for _, reference := range references {
+		c.push(n, reference)
+	}
+}
 
 func (c *collector) pushFloored(n ast.Node, reference Reference, floor target.Resolution) {
 	c.found = append(c.found, c.locate(n, reference, floor, nil))
@@ -151,7 +158,7 @@ func (c *collector) walk(root ast.Node) {
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
 			c.coerce(arrow.Body(), returnPosition{b})
 			c.place(arrow.Body(), returnPosition{b})
-			e := enclosing{response: c.closureResponse(n)}
+			e := enclosing{response: c.closureResponse(n), answering: []ast.Span{arrow.Body().Span()}}
 			c.respond(arrow.Body(), e.response)
 			c.enter(n, b, e)
 			return false
@@ -160,7 +167,10 @@ func (c *collector) walk(root ast.Node) {
 		case ast.KindReturn:
 			value := ast.Narrow[ast.Return](n).Value()
 			c.returned(value)
-			c.respond(value, c.enclosing().response)
+			if e := c.enclosing(); !value.IsNil() {
+				e.answering = append(e.answering, value.Span())
+				c.respond(value, e.response)
+			}
 		case ast.KindParam:
 			c.defaulted(ast.Narrow[ast.Param](n))
 		case ast.KindPropertyItem:
@@ -289,6 +299,9 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
+	if c.answering(call.Node()) {
+		c.pushAll(call.Node(), c.collectionFactory(class.classes, member))
+	}
 	c.passing(call.Node(), member, class.classes, onClass, call.Args())
 }
 
@@ -307,6 +320,9 @@ func (c *collector) created(created ast.New) {
 	c.handTo(created.Args(), callRecipient{classes: class.classes, member: token.TextConstructor, named: true})
 	c.conventional(created.Node(), conventionCall{receivers: class.classes, member: token.TextConstructor, args: created.Args(), callees: constructors})
 	c.arguments(created.Args(), constructors)
+	if c.answering(created.Node()) {
+		c.pushAll(created.Node(), c.collectedResources(class.classes))
+	}
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
 	c.passing(created.Node(), token.TextConstructor, class.classes, onClass, created.Args())
 }
@@ -461,9 +477,10 @@ func namesDynamically(source *index.Source) bool {
 }
 
 type enclosing struct {
-	method   string
-	static   bool
-	response *response
+	method    string
+	static    bool
+	response  *response
+	answering []ast.Span
 }
 
 func (c *collector) enclosingMethod(method ast.Method) enclosing {
@@ -475,11 +492,18 @@ func (c *collector) enclosingMethod(method ast.Method) enclosing {
 	return e
 }
 
-func (c *collector) enclosing() enclosing {
+func (c *collector) enclosing() *enclosing {
 	if len(c.within) == 0 {
-		return enclosing{}
+		return &enclosing{}
 	}
 	return c.within[len(c.within)-1]
+}
+
+func (c *collector) answering(n ast.Node) bool {
+	at := n.Span()
+	return slices.ContainsFunc(c.enclosing().answering, func(answer ast.Span) bool {
+		return answer.Start <= at.Start && at.End <= answer.End
+	})
 }
 
 func (c *collector) passing(n ast.Node, member string, receivers Classes, on calling, args ast.ArgList) {

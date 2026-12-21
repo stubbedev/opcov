@@ -13,22 +13,33 @@ import (
 )
 
 const (
-	methodToJSON       = "toJson"
-	methodToArray      = "toArray"
-	methodToPrettyJSON = "toPrettyJson"
-	methodRender       = "render"
-	laravelJsonable    = `Illuminate\Contracts\Support\Jsonable`
-	laravelArrayable   = `Illuminate\Contracts\Support\Arrayable`
-	laravelRenderable  = `Illuminate\Contracts\Support\Renderable`
-	laravelResponsable = `Illuminate\Contracts\Support\Responsable`
-	laravelEnumerable  = `Illuminate\Support\Enumerable`
-	laravelEnumerates  = `Illuminate\Support\Traits\EnumeratesValues`
-	jsonSerializable   = "JsonSerializable"
-	arrayObject        = "ArrayObject"
-	standardObject     = "stdClass"
-	symfonyResponse    = `Symfony\Component\HttpFoundation\Response`
-	psrResponse        = `Psr\Http\Message\ResponseInterface`
-	templateValue      = "TValue"
+	methodToJSON              = "toJson"
+	methodToArray             = "toArray"
+	methodToPrettyJSON        = "toPrettyJson"
+	methodRender              = "render"
+	laravelJsonable           = `Illuminate\Contracts\Support\Jsonable`
+	laravelArrayable          = `Illuminate\Contracts\Support\Arrayable`
+	laravelRenderable         = `Illuminate\Contracts\Support\Renderable`
+	laravelResponsable        = `Illuminate\Contracts\Support\Responsable`
+	laravelEnumerable         = `Illuminate\Support\Enumerable`
+	laravelEnumerates         = `Illuminate\Support\Traits\EnumeratesValues`
+	jsonSerializable          = "JsonSerializable"
+	arrayObject               = "ArrayObject"
+	standardObject            = "stdClass"
+	symfonyResponse           = `Symfony\Component\HttpFoundation\Response`
+	psrResponse               = `Psr\Http\Message\ResponseInterface`
+	templateValue             = "TValue"
+	laravelJSONResource       = `Illuminate\Http\Resources\Json\JsonResource`
+	laravelResourceCollection = `Illuminate\Http\Resources\Json\ResourceCollection`
+	propertyCollects          = "collects"
+	suffixCollection          = "Collection"
+	suffixResource            = "Resource"
+	methodCollection          = "collection"
+)
+
+var (
+	resourceItemCalls   = []string{"resolve", "resolveResourceData", "toAttributes", methodToArray}
+	resourceSerialisers = []string{methodToArray, methodToJSON, methodToPrettyJSON, methodJSONSerialize, methodToResponse, "resolve", "response"}
 )
 
 type encoding uint8
@@ -237,6 +248,7 @@ func (c *collector) serialised(t types.Type, e encoding) []Reference {
 			found = append(found, calls(members, knownClasses(class))...)
 			found = append(found, c.items(atom, members)...)
 		}
+		found = append(found, c.resourceItems(atom)...)
 		if classes.Open {
 			found = append(found, calls(possibleSerialisers[e], unknownClasses())...)
 		}
@@ -245,6 +257,11 @@ func (c *collector) serialised(t types.Type, e encoding) []Reference {
 }
 
 func (c *collector) items(atom types.Type, members []string) []Reference {
+	if slices.ContainsFunc(members, func(member string) bool { return listed(resourceSerialisers, member) }) {
+		if resources := c.resourceItems(atom); len(resources) > 0 {
+			return resources
+		}
+	}
 	if atom.Kind() != types.KindNamed || !c.h.Exists(laravelEnumerable) || !c.h.Is(atom.Class(), laravelEnumerable) {
 		return nil
 	}
@@ -265,9 +282,7 @@ func (c *collector) items(atom types.Type, members []string) []Reference {
 
 func (c *collector) collected(n ast.Node, t types.Type, member string) {
 	for atom := range t.Atoms() {
-		for _, reference := range c.items(atom, []string{member}) {
-			c.push(n, reference)
-		}
+		c.pushAll(n, c.items(atom, []string{member}))
 	}
 }
 
@@ -277,4 +292,66 @@ func (f *framework) serialisations(class, method string) []trigger {
 		return nil
 	}
 	return []trigger{{occasions: []occasion{call{side: instanceSide, class: class, members: callers}}, resolution: target.Typed}}
+}
+
+func (c *collector) resourceItems(atom types.Type) []Reference {
+	if atom.Kind() != types.KindNamed || !c.h.Exists(laravelResourceCollection) || !c.h.Is(atom.Class(), laravelResourceCollection) {
+		return nil
+	}
+	if atom.Len() > 0 {
+		return calls(resourceItemCalls, classesOf(atom.At(atom.Len()-1), c.this(), readObjects))
+	}
+	if collected := collects(c.h, atom.Class()); len(collected) > 0 {
+		return calls(resourceItemCalls, knownClasses(collected...))
+	}
+	return calls(resourceItemCalls, unknownClasses())
+}
+
+func collects(h *index.Hierarchy, collection string) []string {
+	k, ok := h.Class(collection)
+	if !ok {
+		return nil
+	}
+	if property, ok := h.Lookup(target.Property, collection, propertyCollects); ok {
+		if declared := classesOf(property.Member().Value(), k.Name(), readClassNames).Known; len(declared) > 0 {
+			return declared
+		}
+	}
+	head, ok := strings.CutSuffix(k.Name(), suffixCollection)
+	if !ok {
+		return nil
+	}
+	for _, candidate := range []string{head, head + suffixResource} {
+		if found, ok := h.Class(candidate); ok {
+			return []string{found.Name()}
+		}
+	}
+	return nil
+}
+
+func mappedItems(collected []string) []Reference {
+	if len(collected) == 0 {
+		return nil
+	}
+	classes := knownClasses(collected...)
+	return append(calls(resourceItemCalls, classes), StaticUse{Member: token.TextConstructor, Receivers: classes, Dispatch: Exact})
+}
+
+func (c *collector) collectionFactory(classes Classes, member string) []Reference {
+	if !strings.EqualFold(member, methodCollection) {
+		return nil
+	}
+	return mappedItems(slices.DeleteFunc(slices.Clone(classes.Known), func(class string) bool {
+		return !c.h.Exists(class) || !c.h.Is(class, laravelJSONResource)
+	}))
+}
+
+func (c *collector) collectedResources(classes Classes) []Reference {
+	var collected []string
+	for _, class := range classes.Known {
+		if c.h.Exists(class) && c.h.Is(class, laravelResourceCollection) {
+			collected = append(collected, collects(c.h, class)...)
+		}
+	}
+	return mappedItems(collected)
 }

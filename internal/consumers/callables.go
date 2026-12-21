@@ -633,7 +633,7 @@ func (c *collector) defaulted(param ast.Param) {
 
 func (c *collector) enter(n ast.Node, b body, e enclosing) {
 	c.bodies = append(c.bodies, b)
-	c.within = append(c.within, e)
+	c.within = append(c.within, &e)
 	ast.Children(n, c.walk)
 	c.bodies = c.bodies[:len(c.bodies)-1]
 	c.within = c.within[:len(c.within)-1]

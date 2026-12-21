@@ -89,7 +89,7 @@ func (c *collector) closureResponse(n ast.Node) *response {
 }
 
 func (c *collector) respond(value ast.Expr, r *response) {
-	if r == nil || value.IsNil() {
+	if r == nil {
 		return
 	}
 	if handed, ok := c.handed(momentResponded, value); ok && (r.certainty != target.ByName || len(handed.Classes.Known) > 0) {
