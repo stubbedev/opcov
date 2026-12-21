@@ -1,4 +1,142 @@
 {"targets": ["method App\\Implicit\\Uses\\Relative::own", "method App\\Implicit\\Base::base", "function App\\Implicit\\helper"], "within": ["app/Implicit/Uses"]}
+-- app/Implicit/Subjects.php --
+<?php
+
+namespace App\Implicit;
+
+final class Bag implements \ArrayAccess
+{
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+final class Cursor implements \Iterator
+{
+    public function current(): mixed
+    {
+        return null;
+    }
+
+    public function key(): mixed
+    {
+        return null;
+    }
+
+    public function next(): void
+    {
+    }
+
+    public function rewind(): void
+    {
+    }
+
+    public function valid(): bool
+    {
+        return false;
+    }
+}
+
+final class Items implements \IteratorAggregate, \Countable
+{
+    public function getIterator(): Cursor
+    {
+        return new Cursor();
+    }
+
+    public function count(): int
+    {
+        return 0;
+    }
+
+    public function next(): void
+    {
+    }
+}
+
+class Resource
+{
+    public function __clone()
+    {
+    }
+
+    public function __destruct()
+    {
+    }
+
+    public function __serialize(): array
+    {
+        return get_object_vars($this);
+    }
+
+    public function __unserialize(array $data): void
+    {
+    }
+
+    public function __sleep(): array
+    {
+        return [];
+    }
+
+    public function __wakeup(): void
+    {
+    }
+
+    public static function __set_state(array $properties): object
+    {
+        return new self();
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+}
+
+final class Legacy
+{
+    public function __sleep(): array
+    {
+        return [];
+    }
+
+    public function __wakeup(): void
+    {
+    }
+}
+
+final class Money implements \Stringable
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+
+class Base
+{
+    public static function base(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
 -- app/Implicit/Uses/Relative.php --
 <?php
 
@@ -29,20 +167,176 @@ final class Relative extends Base
     {
     }
 }
--- app/Implicit/Subjects.php --
+-- app/Implicit/Handlers.php --
 <?php
 
-namespace App\Implicit;
+namespace App\Implicit\Handlers;
 
-class Base
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Renderable;
+use Illuminate\Database\Eloquent\Model;
+
+final class Show
 {
-    public static function base(): void
+    public function __invoke(): void
     {
     }
 }
 
-function helper(): void
+final class Binder
 {
+    public function bind(string $value): mixed
+    {
+        return null;
+    }
+}
+
+final class Task
+{
+    public function __invoke(): void
+    {
+    }
+
+    public function perform(): void
+    {
+    }
+}
+
+final class Policy
+{
+    public function __invoke(): bool
+    {
+        return true;
+    }
+}
+
+final class Rule
+{
+    public function validate(): bool
+    {
+        return true;
+    }
+
+    public function swap(): string
+    {
+        return '';
+    }
+}
+
+final class Composer
+{
+    public function compose(): void
+    {
+    }
+}
+
+final class Step
+{
+    public function handle(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function process(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Stage
+{
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Handler
+{
+    public function handle(object $command): void
+    {
+    }
+}
+
+final class User extends Model
+{
+    public function toArray()
+    {
+        return parent::toArray();
+    }
+}
+
+final class Report implements Arrayable
+{
+    public function toArray()
+    {
+        return [];
+    }
+}
+
+final class Page implements Renderable
+{
+    public function render()
+    {
+        return '';
+    }
+}
+
+final class Wallet implements \JsonSerializable
+{
+    public function jsonSerialize(): mixed
+    {
+        return [];
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+-- app/Implicit/Uses/Registers.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Handlers\{Binder, Composer, Handler, Policy, Rule, Show, Step, Task};
+use Illuminate\Auth\Access\Gate;
+use Illuminate\Bus\Dispatcher;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Container\Container;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Routing\Router;
+use Illuminate\Validation\Factory;
+use Illuminate\View\Factory as Views;
+
+final class Registers
+{
+    public function run(Router $router, Container $container, Schedule $schedule, Gate $gate, Factory $validator, Views $views, Pipeline $pipeline, Dispatcher $bus): void
+    {
+        $router->get('/show', Show::class);
+        $router->match(['GET'], '/uses', ['uses' => Show::class, 'as' => 'show']);
+        $router->bind('thing', Binder::class);
+        $container->call(Task::class);
+        $container->call(Task::class, [], 'perform');
+        $container->call('App\Implicit\Handlers\Task@perform');
+        $schedule->call(Task::class);
+        $gate->define('edit', Policy::class);
+        $validator->extend('rule', Rule::class);
+        $validator->replacer('rule', 'App\Implicit\Handlers\Rule@swap');
+        $views->composer('page', Composer::class);
+        $pipeline->send(1)->through([Step::class, 'App\Implicit\Handlers\Stage:fast'])->then(fn (int $x): int => $x);
+        $pipeline->send(1)->through([Step::class])->via('process')->then(fn (int $x): int => $x);
+        $bus->pipeThrough([Step::class]);
+        $bus->map([Show::class => Handler::class]);
+    }
 }
 -- want --
 app/Implicit/Uses/Relative.php:11 method App\Implicit\Uses\Relative::own typed
