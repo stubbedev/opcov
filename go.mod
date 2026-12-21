@@ -3,7 +3,7 @@ module github.com/stubbedev/opcov
 go 1.27.5
 
 require (
-	github.com/stubbedev/phpkit v0.0.0-20261221070347-2149f8a491f6
+	github.com/stubbedev/phpkit v0.0.0-20261221075011-cf5897b5d22b
 	golang.org/x/sys v0.51.0
 )
 
