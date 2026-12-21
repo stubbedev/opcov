@@ -67,7 +67,7 @@ func (w *watcher) addOne(path string, recursive bool) error {
 		return fmt.Errorf(errInotifyAdd, path, err)
 	}
 	w.mu.Lock()
-	w.dirs[int32(wd)] = watched{path: path, recursive: recursive}
+	w.dirs[int32(wd)] = watched{path: path, recursive: recursive || w.dirs[int32(wd)].recursive}
 	w.mu.Unlock()
 	return nil
 }

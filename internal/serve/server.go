@@ -68,6 +68,7 @@ type server struct {
 	mu       sync.RWMutex
 	main     *live.Live
 	tested   *live.Live
+	watcher  *watcher
 	listed   *routes.Routes
 	pendMu   sync.Mutex
 	pending  []string
@@ -141,9 +142,10 @@ func Serve(options Options) error {
 	if err != nil {
 		return errors.Join(err, s.close(listener))
 	}
+	s.watcher = w
 	refreshed := make(chan struct{})
 	go s.refresh(w, refreshed)
-	if err := s.watch(w); err != nil {
+	if err := s.watch(); err != nil {
 		return errors.Join(err, w.close(), s.close(listener))
 	}
 	s.warm()
@@ -172,18 +174,28 @@ func (s *server) close(listener net.Listener) error {
 	return errors.Join(errs...)
 }
 
-func (s *server) watch(w *watcher) error {
-	type target struct {
-		path      string
-		recursive bool
-	}
-	targets := []target{{s.root, false}, {filepath.Join(s.root, autoloadMaps), false}, {filepath.Join(s.root, configDir), true}}
+type watchTarget struct {
+	path      string
+	recursive bool
+}
+
+func (s *server) watch() error {
+	targets := []watchTarget{{s.root, false}, {filepath.Join(s.root, autoloadMaps), false}, {filepath.Join(s.root, configDir), true}}
 	for _, entry := range s.main.WatchedWithTests() {
-		targets = append(targets, target{entry, true})
+		targets = append(targets, watchTarget{entry, true})
 	}
+	return s.watchAll(append(targets, s.scriptTargets()...))
+}
+
+func (s *server) scriptTargets() []watchTarget {
+	var targets []watchTarget
 	for _, directory := range s.main.ScriptDirectories() {
-		targets = append(targets, target{directory, false})
+		targets = append(targets, watchTarget{directory, false})
 	}
+	return targets
+}
+
+func (s *server) watchAll(targets []watchTarget) error {
 	for _, t := range targets {
 		info, err := os.Stat(t.path)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
@@ -192,7 +204,7 @@ func (s *server) watch(w *watcher) error {
 		if err != nil {
 			return err
 		}
-		if err := w.add(t.path, t.recursive); err != nil {
+		if err := s.watcher.add(t.path, t.recursive); err != nil {
 			return err
 		}
 	}
@@ -293,7 +305,7 @@ func (s *server) sync(extra []string) error {
 		old := s.main
 		s.main = rebuilt
 		s.logf(logRebuilt, elapsed(started), r.Reason)
-		if err := old.Close(); err != nil {
+		if err := errors.Join(old.Close(), s.watchAll(s.scriptTargets())); err != nil {
 			return err
 		}
 		s.warm()

@@ -287,6 +287,21 @@ func TestANewSourceRebuildsTheServedIndex(t *testing.T) {
 	}
 }
 
+func TestAServerWatchesTheScriptDirectoriesARebuildFinds(t *testing.T) {
+	root := servedProject(t)
+	s := startServe(t, root)
+	script := filepath.Join(root, "extra", "web.php")
+	if err := os.MkdirAll(filepath.Dir(script), directoryMode); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, script, "<?php\n\n(new \\App\\Services\\Report())->render();\n")
+	bootstrap := filepath.Join(root, "bootstrap", "app.php")
+	writeFile(t, bootstrap, strings.Replace(readFile(t, bootstrap), "<?php\n", "<?php\n\nrequire __DIR__.'/../extra/web.php';\n", 1))
+	s.waitFor(t, rebuiltLog)
+	writeFile(t, script, "<?php\n\n\n(new \\App\\Services\\Report())->render();\n")
+	s.waitFor(t, "extra/web.php")
+}
+
 func TestAServerRefusesAClientOfAnotherVersion(t *testing.T) {
 	root := servedProject(t)
 	startServe(t, root)
