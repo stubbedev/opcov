@@ -26,6 +26,31 @@ final class Exporter
         }, 'invoices.id', 'id');
     }
 
+    public function resumed(InvoiceQuery $query): bool
+    {
+        $resumed = false;
+        $query->chunkById(500, static function (Collection $invoices) use (&$resumed): void {
+            foreach ($invoices as $resumedRow) {
+                $resumed = $resumedRow !== null;
+            }
+        }, 'invoices.id', 'id');
+
+        return $resumed;
+    }
+
+    public function refiltered(InvoiceQuery $query): int
+    {
+        $seen = 0;
+        $query->chunkById(500, function (Collection $invoices) use (&$seen): void {
+            $invoices = $invoices->filter(fn ($invoice) => $invoice !== null);
+            foreach ($invoices as $refilteredRow) {
+                $seen++;
+            }
+        });
+
+        return $seen;
+    }
+
     public function plain(Builder $query): void
     {
         $query->chunk(100, function (Collection $rows) {

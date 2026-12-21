@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
+use std::rc::Rc;
 
 use mago_analyzer::plugin::context::HookContext;
 use mago_analyzer::plugin::hook::{ExpressionHook, ExpressionHookResult, HookResult};
@@ -28,7 +29,13 @@ static META: ProviderMeta = ProviderMeta::new(
     "A closure parameter hinted with a generic class and no type arguments takes the narrower type the callable it is passed as promises, such as the Collection<int, TValue> a builder's chunk passes its callback; a parameter hinted with any class also takes the opcov stub interfaces that type carries, such as NonEmptyCollection",
 );
 
-type Promised = Vec<(Word, TUnion)>;
+struct Promise {
+    name: Word,
+    narrower: TUnion,
+    entered: Option<Rc<TUnion>>,
+}
+
+type Promised = Vec<Promise>;
 
 #[derive(Debug)]
 pub(crate) struct ClosureParameters;
@@ -159,18 +166,44 @@ fn promised<S: BuildHasher>(
             } else {
                 with_promises(codebase, declared, narrower)?
             };
-            return Some((parameter.get_name().0, refined));
+            return Some(Promise {
+                name: parameter.get_name().0,
+                narrower: refined,
+                entered: None,
+            });
         })
         .collect();
 }
 
-fn take(span: Span) -> Option<Promised> {
-    return PENDING.with_borrow_mut(|pending| return pending.remove(&span));
+fn take(span: Span) {
+    PENDING.with_borrow_mut(|pending| return pending.remove(&span));
 }
 
 fn hold(span: Span, promised: Promised) {
     PENDING.with_borrow_mut(|pending| {
         pending.insert(span, promised);
+    });
+}
+
+fn keep(span: Span, context: &mut HookContext<'_, '_>) {
+    PENDING.with_borrow_mut(|pending| {
+        let Some(promised) = pending.get_mut(&span) else {
+            return;
+        };
+        for promise in promised {
+            let Some(current) = context.block_context().locals.get(&promise.name).cloned() else {
+                continue;
+            };
+            let entering = promise
+                .entered
+                .as_ref()
+                .is_none_or(|entered| return Rc::ptr_eq(entered, &current));
+            if !entering {
+                continue;
+            }
+            promise.entered = Some(current);
+            context.set_variable_type(promise.name.as_bytes(), promise.narrower.clone());
+        }
     });
 }
 
@@ -206,18 +239,7 @@ impl ExpressionHook for ClosureParameters {
         if !refinable(function) {
             return Ok(ExpressionHookResult::Continue);
         }
-        let Some(promised) = take(function.span) else {
-            return Ok(ExpressionHookResult::Continue);
-        };
-        let (bound, unbound): (Promised, Promised) = promised.into_iter().partition(|(name, _)| {
-            return context.block_context().locals.contains_key(name);
-        });
-        for (name, narrower) in bound {
-            context.set_variable_type(name.as_bytes(), narrower);
-        }
-        if !unbound.is_empty() {
-            hold(function.span, unbound);
-        }
+        keep(function.span, context);
         return Ok(ExpressionHookResult::Continue);
     }
 

@@ -109,12 +109,14 @@ mod chunk_callbacks {
             "$later",
             "$passRow",
             "$related",
+            "$resumedRow",
         ];
         assert_eq!(
             proven(&iterations(&targets)),
             all(&targets, true),
             "chunk, chunkById, chunkByIdDesc and orderedChunkById call the callback only after `$countResults === 0` broke out, \
              (HasMany forwards chunkById to its Eloquent builder when no macro shadows it); \
+             a static closure capturing by reference and given the id column and alias still gets the chunk; \
              groupBy by an Invoice attribute no cast or accessor makes an array, keyBy, map and values keep the chunk non-empty; \
              a loop in a try body, an if branch or the body of an outer loop that changes nothing still iterates the chunk"
         );
@@ -135,11 +137,12 @@ mod chunk_callbacks {
             "$byReceiptTags",
             "$polledRow",
             "$recovered",
+            "$refilteredRow",
         ];
         assert_eq!(
             proven(&iterations(&targets)),
             all(&targets, false),
-            "filter can drop every row; a reassigned parameter or a call that may change the chunk forgets it; \
+            "filter can drop every row, also in every pass over a closure capturing by reference; a reassigned parameter or a call that may change the chunk forgets it; \
              partition does not keep it per side; a `*` or dotted key may give an item no group, and so may a property \
              of a stdClass row, which the types cannot tell from a decoded object holding an empty array; \
              Pager::chunk is not Laravel's; a catch clause need not run; a by-reference parameter is not trusted; \
