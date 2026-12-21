@@ -559,10 +559,9 @@ func (c *collector) loopLevels(level ast.Expr) loopLevels {
 	if !isLiteral || literal.Token() != token.IntegerLiteral || literal.Parenthesized() {
 		return unlimitedLevels
 	}
-	evaluator := consteval.New(c.src, nil)
-	value, evaluated := evaluator.Eval(level)
-	count, isInt := value.Int()
-	if !evaluated || !isInt || count < 0 {
+	evaluator := consteval.New(c.src, nil, consteval.Options{})
+	count, isInt := evaluator.Eval(level).Int()
+	if !isInt || count < 0 {
 		return unlimitedLevels
 	}
 	return loopLevels{count: uint64(count), limited: true}

@@ -29,7 +29,7 @@ namespace Illuminate\Support\Facades;
 class Gate extends Facade
 {
 }
--- app/Calls/Mixed.php --
+-- app/Calls/Loose.php --
 <?php
 
 namespace App\Calls;
@@ -37,7 +37,7 @@ namespace App\Calls;
 use Illuminate\Auth\Access\Gate as Access;
 use Illuminate\Support\Facades\Gate;
 
-final class Mixed
+final class Loose
 {
     public function run(Access $gate, $unknown, mixed $anything): void
     {

@@ -324,7 +324,7 @@ func proofGraph(t *testing.T) map[string]any {
 			pinger:                  ping("head"),
 			"app/Proof/Typed.php":   proofClass("Typed", "    public function run(Pinger $pinger): string\n    {\n        return $pinger->ping();\n    }\n"),
 			"app/Proof/Untyped.php": proofClass("Untyped", "    public function run(Pinger $pinger): string\n    {\n        return $this->later([$pinger, 'ping']);\n    }\n\n    private function later($callback): string\n    {\n        return '';\n    }\n"),
-			"app/Proof/Mixed.php":   proofClass("Mixed", "    public function run($pinger): string\n    {\n        return $pinger->ping();\n    }\n"),
+			"app/Proof/Loose.php":   proofClass("Loose", "    public function run($pinger): string\n    {\n        return $pinger->ping();\n    }\n"),
 			"app/Proof/Above.php":   proofClass("Above", "    public function run(Untyped $untyped): string\n    {\n        return $untyped->run(null);\n    }\n"),
 		},
 		base:        files{pinger: new(ping("base"))},
@@ -346,7 +346,7 @@ func risks(document map[string]any) []string {
 	return found
 }
 
-const mixedUse = `[{"path":"app/Proof/Mixed.php","line":9,"member":"method App\\Proof\\Mixed::run","target":"method App\\Proof\\Pinger::ping","reason":"receiver"}]`
+const looseUse = `[{"path":"app/Proof/Loose.php","line":9,"member":"method App\\Proof\\Loose::run","target":"method App\\Proof\\Pinger::ping","reason":"receiver"}]`
 
 func TestANodeIsProvenOnlyThroughAChainOfTypedEdges(t *testing.T) {
 	document := proofGraph(t)
@@ -369,7 +369,7 @@ func TestANodeIsProvenOnlyThroughAChainOfTypedEdges(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("Above reaches ping only through the callable Untyped hands to an untyped parameter: got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got, want := encoded(t, document["unresolved_uses"]), reencoded(t, `{"base":`+mixedUse+`,"head":`+mixedUse+`}`); got != want {
+	if got, want := encoded(t, document["unresolved_uses"]), reencoded(t, `{"base":`+looseUse+`,"head":`+looseUse+`}`); got != want {
 		t.Errorf("a call on an untyped receiver is listed apart on both sides: got %s, want %s", got, want)
 	}
 }
@@ -379,7 +379,7 @@ func TestAnUnprovenUseIsARiskAndCountsApartInTheImpact(t *testing.T) {
 	if got, want := risks(document), []string{`unproven_uses method App\Proof\Untyped::run -> method App\Proof\Pinger::ping`}; !slices.Equal(got, want) {
 		t.Errorf("risks: got %q, want %q", got, want)
 	}
-	if got, want := encoded(t, document["risks"].(map[string]any)["untyped_uses"]), reencoded(t, mixedUse); got != want {
+	if got, want := encoded(t, document["risks"].(map[string]any)["untyped_uses"]), reencoded(t, looseUse); got != want {
 		t.Errorf("untyped uses: got %s, want %s", got, want)
 	}
 	for _, n := range list(document, "nodes") {
