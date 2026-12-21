@@ -44,6 +44,7 @@ type framework struct {
 	providers      map[memberRef][]providerReach
 	registry       registry
 	servers        map[string]primitives
+	narrowed       map[int]*facts
 	relative       func(abs string) string
 }
 

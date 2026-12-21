@@ -1,0 +1,60 @@
+{"targets": ["method App\\Http\\Resources\\UserResource::toArray", "method App\\Http\\Resources\\TagResource::toArray"], "within": ["app/Providers"]}
+-- app/Providers/TableResponseProvider.php --
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Contracts\Routing\ResponseFactory;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class TableResponseProvider
+{
+    public function boot(ResponseFactory $factory): void
+    {
+        $factory->macro('seen', fn ($data) => $data instanceof JsonResource ? $data->toArray(request()) : []);
+        $factory->macro('unseen', fn ($data) => $data instanceof JsonResource ? $data->toArray(request()) : []);
+        $factory->macro('referenced', fn ($data) => $data instanceof JsonResource ? $data->toArray(request()) : []);
+        $factory->macro('spread', fn ($data) => $data instanceof JsonResource ? $data->toArray(request()) : []);
+        $factory->macro('rewritten', function ($data) {
+            $data = $data->resource;
+
+            return $data instanceof JsonResource ? $data->toArray(request()) : [];
+        });
+        $factory->macro('uncalled', fn ($data) => $data instanceof JsonResource ? $data->toArray(request()) : []);
+    }
+}
+-- app/Http/MacroCalls.php --
+<?php
+
+namespace App\Http;
+
+use App\Http\Resources\UserResource;
+use Illuminate\Contracts\Routing\ResponseFactory;
+
+class MacroCalls
+{
+    public function run(ResponseFactory $factory, UserResource $user, array $arguments): void
+    {
+        $factory->seen($user);
+        $factory->seen([]);
+        $factory->unseen($user);
+        $factory->referenced($user);
+        $factory->spread($user);
+        $factory->spread(...$arguments);
+        $factory->rewritten($user);
+        call_user_func([$factory, 'unseen'], $user);
+        $factory->referenced(...);
+    }
+}
+-- want --
+app/Providers/TableResponseProvider.php:12 method App\Http\Resources\UserResource::toArray typed
+app/Providers/TableResponseProvider.php:13 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:13 method App\Http\Resources\UserResource::toArray typed
+app/Providers/TableResponseProvider.php:14 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:14 method App\Http\Resources\UserResource::toArray typed
+app/Providers/TableResponseProvider.php:15 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:15 method App\Http\Resources\UserResource::toArray typed
+app/Providers/TableResponseProvider.php:19 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:19 method App\Http\Resources\UserResource::toArray typed
+app/Providers/TableResponseProvider.php:21 method App\Http\Resources\TagResource::toArray typed
+app/Providers/TableResponseProvider.php:21 method App\Http\Resources\UserResource::toArray typed

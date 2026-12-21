@@ -1,6 +1,6 @@
 {"targets": ["method App\\Http\\Resources\\TagResource::toArray", "method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray", "method Illuminate\\Pagination\\LengthAwarePaginator::toArray"], "within": ["app"]}
 -- skip --
-#259: the tableFrontend and tableUnwrapped macros only ever get resource collections, but without Rust's narrowed receivers $data->toArray() in TableResponseProvider.php:18-19 reaches every resource and the paginator
+Rust reports TableResponseProvider.php:18 because it narrows $data to what callers pass only at each read; Go narrows the parameter itself, so the earlier ResourceCollection arm leaves nothing for line 18
 -- want --
 app/Http/Controllers/Tables/TableController.php:42 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
 app/Http/Controllers/Tables/TableController.php:47 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name

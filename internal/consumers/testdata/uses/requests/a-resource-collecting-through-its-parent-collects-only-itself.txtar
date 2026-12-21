@@ -1,6 +1,4 @@
 {"targets": ["method App\\Http\\Resources\\DownloadResource::toArray", "method App\\Http\\Resources\\TagResource::toArray"], "within": ["app"]}
--- skip --
-#259: the tableFrontend and tableUnwrapped macros only ever get resource collections, but without Rust's narrowed receivers $data->toArray() in TableResponseProvider.php:18-19 reaches every resource and the paginator
 -- want --
 app/Http/Resources/DownloadResource.php:11 method App\Http\Resources\DownloadResource::toArray typed
 app/Providers/TableResponseProvider.php:17 method App\Http\Resources\DownloadResource::toArray unresolved_receiver

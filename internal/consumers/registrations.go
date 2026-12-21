@@ -117,6 +117,7 @@ type registration struct {
 type registered struct {
 	entries []registration
 	serving []serving
+	macros  []macroClosure
 	untyped []string
 }
 
@@ -285,6 +286,7 @@ func (c *collector) registersMacro(call registeringCall) {
 	macro := c.macroOn(call)
 	if literal, ok := c.literal(name); ok {
 		macro.Name = &literal
+		c.macroClosure(literal, call.receivers, callback)
 	} else {
 		macro.Resolution = target.ByName
 	}

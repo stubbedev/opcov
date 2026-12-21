@@ -92,22 +92,27 @@ type Searcher struct {
 	hooks     []*hooks
 	listed    *routes.Routes
 	framework func() *framework
-	analyzers sync.Pool
+	plugins   []analyzer.Plugin
+	analyzers *sync.Pool
 }
 
 func New(x *index.Index, plugins []analyzer.Plugin) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
-		hooks: make([]*hooks, len(sources)),
+		hooks: make([]*hooks, len(sources)), plugins: plugins,
 	}
 	for i, source := range sources {
 		s.reset(i, source)
 	}
-	cfg := analyzer.Configure(analyzer.DefaultLevel)
-	cfg.Plugins = plugins
-	s.analyzers.New = func() any { return analyzer.New(x.Codebase(), cfg) }
+	s.analyzers = s.analyzersWith()
 	return s
+}
+
+func (s *Searcher) analyzersWith(plugins ...analyzer.Plugin) *sync.Pool {
+	cfg := analyzer.Configure(analyzer.DefaultLevel)
+	cfg.Plugins = slices.Concat(s.plugins, plugins)
+	return &sync.Pool{New: func() any { return analyzer.New(s.x.Codebase(), cfg) }}
 }
 
 func (s *Searcher) reset(i int, source *index.Source) {
@@ -141,6 +146,7 @@ func (s *Searcher) newFramework() *framework {
 	for _, i := range registering {
 		f.registry.merge(s.x.Sources()[i].Path, s.facts(i).registered, settings)
 	}
+	f.narrowed = s.narrowed(registering)
 	return f
 }
 
@@ -185,23 +191,35 @@ func (s *Searcher) Warm() {
 
 func (s *Searcher) facts(i int) *facts {
 	m := s.memos[i]
-	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i])) })
+	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers)) })
 	return m.facts.Load()
 }
 
-func (s *Searcher) analyse(source *index.Source) *facts {
-	var sites sites
+func (s *Searcher) settled(f *framework, i int) *facts {
+	if narrowed, ok := f.narrowed[i]; ok {
+		return narrowed
+	}
+	return s.facts(i)
+}
+
+func (s *Searcher) inspect(source *index.Source, analyzers *sync.Pool) (*types.Arena, *analyzer.Result) {
+	dst := types.NewArena()
+	if len(source.Tree.Errors) > 0 {
+		return dst, nil
+	}
+	a := analyzers.Get().(*analyzer.Analyzer)
+	defer analyzers.Put(a)
+	result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, dst)
+	return dst, &result
+}
+
+func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool) *facts {
 	f := &facts{words: map[string]bool{}}
 	if len(source.Tree.Errors) > 0 {
 		f.untyped = source.Tree.Errors[0].Message
-		sites = collectSites(s.x.Hierarchy(), types.NewArena(), source, nil)
-	} else {
-		a := s.analyzers.Get().(*analyzer.Analyzer)
-		dst := types.NewArena()
-		result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, dst)
-		sites = collectSites(s.x.Hierarchy(), dst, source, &result)
-		s.analyzers.Put(a)
 	}
+	dst, result := s.inspect(source, analyzers)
+	sites := collectSites(s.x.Hierarchy(), dst, source, result)
 	lines := index.NewLines(source.Src)
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
@@ -274,11 +292,11 @@ func (s *Searcher) Uses(request target.Request) Search {
 	var found []Use
 	untyped := slices.Clone(f.registry.untyped)
 	for _, i := range wanted {
-		source, f := s.x.Sources()[i], s.facts(i)
-		if f.untyped != "" {
-			untyped = append(untyped, Untyped{Path: source.Path, Error: f.untyped})
+		source, known := s.x.Sources()[i], s.settled(f, i)
+		if known.untyped != "" {
+			untyped = append(untyped, Untyped{Path: source.Path, Error: known.untyped})
 		}
-		for _, entry := range f.resolved {
+		for _, entry := range known.resolved {
 			if word := entry.reference.word(); word != "" && !needles[word] {
 				continue
 			}
