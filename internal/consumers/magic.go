@@ -39,7 +39,16 @@ var magicMethods = [magicCount]string{
 	magicCallStatic: token.TextCallStatic,
 }
 
+var offsetMethods = [magicCount]string{
+	magicGet:   "offsetGet",
+	magicSet:   "offsetSet",
+	magicIsset: "offsetExists",
+	magicUnset: "offsetUnset",
+}
+
 func (m magic) method() string { return magicMethods[m] }
+
+func (m magic) offset() (string, bool) { return offsetMethods[m], offsetMethods[m] != "" }
 
 func (m magic) kind() target.Kind {
 	if m == magicCall || m == magicCallStatic {
@@ -89,7 +98,11 @@ var conversionMethods = [...]string{toText: token.TextToString, toJSON: methodJS
 
 var convertingFunctions = map[string]conversion{"strval": toText, "json_encode": toJSON}
 
-var impliedMethods = append([]string{token.TextInvoke, conversionMethods[toText], conversionMethods[toJSON]}, magicMethods[:]...)
+var impliedMethods = slices.Concat(
+	[]string{token.TextInvoke, conversionMethods[toText], conversionMethods[toJSON]},
+	magicMethods[:],
+	slices.DeleteFunc(slices.Clone(offsetMethods[:]), func(method string) bool { return method == "" }),
+)
 
 type MagicUse struct {
 	Magic     magic
@@ -137,7 +150,7 @@ func (c *collector) relative(class ast.Expr) bool {
 
 func (c *collector) mark(e ast.Expr, u usage) {
 	switch e.Kind() {
-	case ast.KindPropertyFetch:
+	case ast.KindPropertyFetch, ast.KindArrayDimFetch:
 		c.usages[e.ID()] = u
 	case ast.KindArray:
 		c.markItems(ast.Narrow[ast.Array](e).Items(), u)
@@ -159,6 +172,9 @@ func (c *collector) accessed(n ast.Node) {
 	case ast.KindAssign:
 		assign := ast.Narrow[ast.Assign](n)
 		c.mark(assign.Target(), assignedUsage(assign.Op()))
+		if destructures(assign) {
+			c.offsets(assign.Value().Node(), assign.Value(), usageRead)
+		}
 	case ast.KindUnary:
 		unary := ast.Narrow[ast.Unary](n)
 		if unary.Op() == token.Increment || unary.Op() == token.Decrement {
@@ -179,6 +195,23 @@ func (c *collector) accessed(n ast.Node) {
 	case ast.KindBinary:
 		if binary := ast.Narrow[ast.Binary](n); binary.Op() == token.Coalesce {
 			c.mark(binary.Left(), usageProbe)
+		}
+	}
+}
+
+func destructures(assign ast.Assign) bool {
+	kind := assign.Target().Kind()
+	return assign.Op() == token.Equals && (kind == ast.KindArray || kind == ast.KindList)
+}
+
+func (c *collector) offsets(n ast.Node, container ast.Expr, u usage) {
+	receivers := c.types(container.ID())
+	if len(receivers.Known) == 0 && !receivers.Open {
+		return
+	}
+	for _, m := range usageMagics[u] {
+		if method, ok := m.offset(); ok {
+			c.push(n, MethodUse{Member: method, Receivers: receivers, Dispatch: Late})
 		}
 	}
 }

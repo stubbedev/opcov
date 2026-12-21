@@ -116,7 +116,9 @@ func (c *collector) walk(root ast.Node) {
 		case ast.KindClassConstFetch:
 			c.classConstant(ast.Narrow[ast.ClassConstFetch](n))
 		case ast.KindArrayDimFetch:
-			c.keyed(ast.Narrow[ast.ArrayDimFetch](n))
+			fetch := ast.Narrow[ast.ArrayDimFetch](n)
+			c.keyed(fetch)
+			c.offsets(n, fetch.Array(), c.usages[fetch.ID()])
 		case ast.KindPropertyFetch:
 			c.property(ast.Narrow[ast.PropertyFetch](n))
 		case ast.KindStaticPropertyFetch:

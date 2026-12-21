@@ -1,0 +1,179 @@
+{"targets": ["method App\\Implicit\\Bag::offsetGet", "method App\\Implicit\\Bag::offsetSet", "method App\\Implicit\\Bag::offsetExists", "method App\\Implicit\\Bag::offsetUnset"], "within": ["app/Implicit/Uses"]}
+-- skip --
+needs phpkit to type the container of an offset write: Inspect records no type for $bag in $bag['a'] = 1 or $bag[] = 2, so offsetSet there is an unresolved use and $plain['a'] = ... one more
+-- app/Implicit/Subjects.php --
+<?php
+
+namespace App\Implicit;
+
+final class Bag implements \ArrayAccess
+{
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+final class Cursor implements \Iterator
+{
+    public function current(): mixed
+    {
+        return null;
+    }
+
+    public function key(): mixed
+    {
+        return null;
+    }
+
+    public function next(): void
+    {
+    }
+
+    public function rewind(): void
+    {
+    }
+
+    public function valid(): bool
+    {
+        return false;
+    }
+}
+
+final class Items implements \IteratorAggregate, \Countable
+{
+    public function getIterator(): Cursor
+    {
+        return new Cursor();
+    }
+
+    public function count(): int
+    {
+        return 0;
+    }
+
+    public function next(): void
+    {
+    }
+}
+
+class Resource
+{
+    public function __clone()
+    {
+    }
+
+    public function __destruct()
+    {
+    }
+
+    public function __serialize(): array
+    {
+        return get_object_vars($this);
+    }
+
+    public function __unserialize(array $data): void
+    {
+    }
+
+    public function __sleep(): array
+    {
+        return [];
+    }
+
+    public function __wakeup(): void
+    {
+    }
+
+    public static function __set_state(array $properties): object
+    {
+        return new self();
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+}
+
+final class Legacy
+{
+    public function __sleep(): array
+    {
+        return [];
+    }
+
+    public function __wakeup(): void
+    {
+    }
+}
+
+final class Money implements \Stringable
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+
+class Base
+{
+    public static function base(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- app/Implicit/Uses/Offsets.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Bag;
+
+final class Offsets
+{
+    public function run(Bag $bag, array $plain, $untyped): void
+    {
+        $read = $bag['a'];
+        $bag['a'] = 1;
+        $bag[] = 2;
+        isset($bag['a']);
+        $fallback = $bag['a'] ?? 3;
+        empty($bag['a']);
+        unset($bag['a']);
+        $bag['a'] .= 'x';
+        [$first, $second] = $bag;
+        $plain['a'] = $plain['b'];
+        $loose = $untyped['a'];
+    }
+}
+-- want --
+app/Implicit/Uses/Offsets.php:11 method App\Implicit\Bag::offsetGet typed
+app/Implicit/Uses/Offsets.php:12 method App\Implicit\Bag::offsetSet typed
+app/Implicit/Uses/Offsets.php:13 method App\Implicit\Bag::offsetSet typed
+app/Implicit/Uses/Offsets.php:14 method App\Implicit\Bag::offsetExists typed
+app/Implicit/Uses/Offsets.php:15 method App\Implicit\Bag::offsetExists typed
+app/Implicit/Uses/Offsets.php:15 method App\Implicit\Bag::offsetGet typed
+app/Implicit/Uses/Offsets.php:16 method App\Implicit\Bag::offsetExists typed
+app/Implicit/Uses/Offsets.php:16 method App\Implicit\Bag::offsetGet typed
+app/Implicit/Uses/Offsets.php:17 method App\Implicit\Bag::offsetUnset typed
+app/Implicit/Uses/Offsets.php:18 method App\Implicit\Bag::offsetGet typed
+app/Implicit/Uses/Offsets.php:18 method App\Implicit\Bag::offsetSet typed
+app/Implicit/Uses/Offsets.php:19 method App\Implicit\Bag::offsetGet typed
+app/Implicit/Uses/Offsets.php:21 method App\Implicit\Bag::offsetGet unresolved_receiver
