@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::publish", "method App\\Models\\Comment::approve", "method App\\Observers\\PostObserver::created", "method App\\Models\\MakesSlug::bootMakesSlug", "method App\\Listeners\\CommentSubscriber::onCreated"]}
--- skip --
-stubbedev/phpkit#80: a scope called through a relation ($post->comments()->visible()) is untyped, so line 15 is an unresolved use
 -- want --
 app/Models/Post.php:18 method App\Models\MakesSlug::bootMakesSlug typed
 app/Uses/Eloquent.php:12 method App\Models\Post::publish typed
