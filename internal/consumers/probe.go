@@ -29,6 +29,7 @@ const (
 	methodTo       = "to"
 
 	methodNamedMock         = "namedmock"
+	methodShouldReceive     = "shouldreceive"
 	methodCreatePartialMock = "createpartialmock"
 	methodInstance          = "instance"
 	phpunitMethod           = "method"
@@ -46,15 +47,17 @@ const (
 )
 
 var (
-	expectations   = []string{"shouldreceive", "shouldnotreceive", "allows", phpunitExpects, "shouldhavereceived", "shouldnothavereceived"}
-	firstOnly      = []string{phpunitExpects, "shouldhavereceived", "shouldnothavereceived"}
-	functionMocks  = []string{"mock", "spy"}
-	mockeryMocks   = []string{"mock", "spy", methodNamedMock, "instancemock"}
-	containerMocks = []string{"mock", "partialmock", "spy"}
-	phpunitMocks   = []string{"createmock", "createstub", methodCreatePartialMock, "createconfiguredmock", "getmockbuilder"}
-	listedMethods  = []string{methodCreatePartialMock, "onlymethods"}
-	pestHooks      = []string{pestTest, "it", "describe", "beforeeach", "aftereach"}
-	staysMock      = []string{
+	expectations       = []string{methodShouldReceive, "shouldnotreceive", "allows", phpunitExpects, "shouldhavereceived", "shouldnothavereceived"}
+	facadeExpectations = []string{methodShouldReceive, phpunitExpects}
+	facadeMocks        = []string{"partialmock", "spy"}
+	firstOnly          = []string{phpunitExpects, "shouldhavereceived", "shouldnothavereceived"}
+	functionMocks      = []string{"mock", "spy"}
+	mockeryMocks       = []string{"mock", "spy", methodNamedMock, "instancemock"}
+	containerMocks     = []string{"mock", "partialmock", "spy"}
+	phpunitMocks       = []string{"createmock", "createstub", methodCreatePartialMock, "createconfiguredmock", "getmockbuilder"}
+	listedMethods      = []string{methodCreatePartialMock, "onlymethods"}
+	pestHooks          = []string{pestTest, "it", "describe", "beforeeach", "aftereach"}
+	staysMock          = []string{
 		"makepartial", "shouldignoremissing", "shouldallowmockingprotectedmethods", "shouldallowmockingmethod",
 		"shoulddefermissing", "onlymethods", "addmethods", "disableoriginalconstructor", "enableoriginalconstructor",
 		"disableoriginalclone", "disableargumentcloning", "setconstructorargs", "setmockclassname", "getmock",
@@ -249,14 +252,29 @@ func totalWeight(parts []uri) int {
 func (u uriPieces) weight() int       { return totalWeight(u.parts) }
 func (u uriAlternatives) weight() int { return totalWeight(u.options) }
 
-type mocked interface{ isMocked() }
+type mocked interface {
+	mocks() (Classes, Mocking, bool)
+}
 
 type mockedClasses struct{ spelled []string }
 
+type mockedFacade struct{ facades Classes }
+
 type mockedProperty struct{ name string }
 
-func (mockedClasses) isMocked()  {}
-func (mockedProperty) isMocked() {}
+func (m mockedClasses) mocks() (Classes, Mocking, bool) {
+	var classes []string
+	for _, spelled := range m.spelled {
+		classes = append(classes, mockedClassNames(spelled)...)
+	}
+	return knownClasses(classes...), MocksClasses, len(classes) > 0
+}
+
+func (m mockedFacade) mocks() (Classes, Mocking, bool) {
+	return m.facades, MocksFacadeRoots, len(m.facades.Known) > 0
+}
+
+func (mockedProperty) mocks() (Classes, Mocking, bool) { return Classes{}, MocksClasses, false }
 
 type binding interface{ isBinding() }
 
@@ -383,15 +401,8 @@ func mockedClassNames(spelled string) []string {
 }
 
 func (p expectedProbe) references() []Reference {
-	m, ok := p.mocked.(mockedClasses)
+	receivers, mocking, ok := p.mocked.mocks()
 	if !ok {
-		return nil
-	}
-	var classes []string
-	for _, spelled := range m.spelled {
-		classes = append(classes, mockedClassNames(spelled)...)
-	}
-	if len(classes) == 0 {
 		return nil
 	}
 	var members []string
@@ -401,11 +412,10 @@ func (p expectedProbe) references() []Reference {
 			members = append(members, first)
 		}
 	}
-	receivers := knownClasses(classes...)
 	members = sortedSet(members)
 	found := make([]Reference, len(members))
 	for i, member := range members {
-		found[i] = ExpectedUse{Member: member, Receivers: receivers}
+		found[i] = ExpectedUse{Member: member, Receivers: receivers, Mocking: mocking}
 	}
 	return found
 }
@@ -904,15 +914,28 @@ func (p *prober) functionFactory(call ast.Call) (mocked, []ast.Expr, bool) {
 
 func (p *prober) staticFactory(call ast.StaticCall) (mocked, []ast.Expr, bool) {
 	method, ok := identifierName(call.Name(), p.c.src())
-	if !ok || !p.namedClass(call.Class(), classMockery) || !listed(mockeryMocks, method) {
+	if !ok {
 		return nil, nil, false
 	}
 	values := nonSpreadValues(call.Args())
+	switch {
+	case !p.namedClass(call.Class(), classMockery):
+		if !listed(facadeMocks, method) || len(values) > 0 {
+			return nil, nil, false
+		}
+		return p.facade(call), values, true
+	case !listed(mockeryMocks, method):
+		return nil, nil, false
+	}
 	classes := values
 	if strings.EqualFold(method, methodNamedMock) {
 		classes = values[min(1, len(values)):]
 	}
 	return p.targets(classes), values, true
+}
+
+func (p *prober) facade(call ast.StaticCall) mockedFacade {
+	return mockedFacade{facades: p.c.classReference(call.Class()).classes}
 }
 
 func (p *prober) methodFactory(call ast.MethodCall) (mocked, []ast.Expr, bool) {
@@ -1043,6 +1066,11 @@ func (p *prober) expectationNames(method string, values []ast.Expr) []string {
 }
 
 func (p *prober) higherOrder(object ast.Expr) (mocked, bool) {
+	if call, ok := ast.As[ast.StaticCall](object); ok {
+		method, named := identifierName(call.Name(), p.c.src())
+		expects := named && call.Args().Args().Len() == 0 && listed(facadeExpectations, method)
+		return p.facade(call), expects && !p.namedClass(call.Class(), classMockery)
+	}
 	call, ok := ast.As[ast.MethodCall](object)
 	if !ok || call.Args().Args().Len() > 0 {
 		return nil, false
@@ -1079,9 +1107,19 @@ func (p *prober) functionCall(call ast.Call) {
 }
 
 func (p *prober) staticCall(call ast.StaticCall) {
-	if m, values, ok := p.staticFactory(call); ok {
-		p.created(m, values, call.Span().Start)
+	offset := call.Span().Start
+	if p.namedClass(call.Class(), classMockery) {
+		if m, values, ok := p.staticFactory(call); ok {
+			p.created(m, values, offset)
+		}
+		return
 	}
+	method, ok := identifierName(call.Name(), p.c.src())
+	values := nonSpreadValues(call.Args())
+	if !ok || !listed(facadeExpectations, method) || len(values) == 0 {
+		return
+	}
+	p.push(expectedProbe{mocked: p.facade(call), names: p.expectationNames(method, values)}, offset)
 }
 
 func (p *prober) methodCall(call ast.MethodCall) {

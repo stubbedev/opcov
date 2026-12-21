@@ -5,6 +5,7 @@ import (
 
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -57,6 +58,20 @@ func (c Classes) resolving(reaches func(class string) (target.Resolution, bool))
 
 func (c Classes) matching(reaches func(class string) bool) (target.Resolution, bool) {
 	return c.resolving(func(class string) (target.Resolution, bool) { return target.Typed, reaches(class) })
+}
+
+func (c Classes) facadeRoots(h *index.Hierarchy) Classes {
+	var roots []string
+	for _, class := range c.Known {
+		if root, ok := h.FacadeRoot(class); ok {
+			roots = append(roots, root)
+		}
+	}
+	return knownClasses(roots...)
+}
+
+func (c Classes) withFacadeRoots(h *index.Hierarchy) Classes {
+	return c.with(slices.Concat(c.Known, c.facadeRoots(h).Known))
 }
 
 func (c Classes) forCopy(user, parent string) Classes {

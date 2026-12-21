@@ -219,9 +219,12 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 	case ConstantUse:
 		return m.globalUse(target.GlobalConstant, r.Candidates)
 	case MethodUse:
-		return m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope)
+		return m.memberUse(target.Method, r.Member, r.Receivers.withFacadeRoots(m.h), r.Dispatch, scope)
 	case StaticUse:
-		return m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope)
+		return slices.Concat(
+			m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope),
+			m.memberUse(target.Method, r.Member, r.Receivers.facadeRoots(m.h), Late, scope),
+		)
 	case NewUse:
 		return slices.Concat(
 			m.memberUse(target.Method, token.TextConstructor, r.Classes, r.Dispatch, scope),
@@ -232,11 +235,15 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 	case PropertyUse:
 		return m.memberUse(target.Property, r.Member, r.Receivers, r.Dispatch, scope)
 	case AnyUse:
-		return m.anyUse(r.Kind, r.Receivers, r.Dispatch, scope)
+		receivers := r.Receivers
+		if r.Kind == target.Method {
+			receivers = receivers.withFacadeRoots(m.h)
+		}
+		return m.anyUse(r.Kind, receivers, r.Dispatch, scope)
 	case MagicUse:
 		return m.magicUse(r, scope)
 	case ExpectedUse:
-		return m.memberUse(target.Method, r.Member, r.Receivers, Exact, scope)
+		return m.memberUse(target.Method, r.Member, r.Mocking.receivers(m.h, r.Receivers), Exact, scope)
 	case PassedUse, RequestUse:
 		return nil
 	}

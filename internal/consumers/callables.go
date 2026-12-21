@@ -474,7 +474,7 @@ func (c *collector) methods(receivers Classes, member string, named bool) func()
 		if !named {
 			return nil, true
 		}
-		classes := c.concrete(receivers)
+		classes := c.concrete(receivers).withFacadeRoots(c.h)
 		open := classes.Open
 		var found []codex.Member
 		for _, class := range classes.Known {

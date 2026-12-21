@@ -1,6 +1,4 @@
 {"targets": ["method App\\Policies\\ReportPolicy::__invoke"], "within": ["app/Uses"]}
--- skip --
-needs facade roots, which phpkit does not expose: Gate::allows forwards to the root Gate, whose untyped $arguments takes $unknown where a callable may go
 -- want --
 app/Uses/Checks.php:29 method App\Policies\ReportPolicy::__invoke unresolved_name
 app/Uses/Checks.php:30 method App\Policies\ReportPolicy::__invoke unresolved_receiver

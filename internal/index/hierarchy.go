@@ -301,7 +301,19 @@ func (h *Hierarchy) Facades() []string {
 	if h.app == nil {
 		return nil
 	}
-	return h.app.Facades()
+	return slices.DeleteFunc(h.app.Facades(), func(facade string) bool {
+		_, rooted := h.FacadeRoot(facade)
+		return !rooted
+	})
+}
+
+func (h *Hierarchy) FacadeRoot(class string) (string, bool) {
+	k, ok := h.cb.Class(class)
+	if !ok || h.app == nil {
+		return "", false
+	}
+	root, ok := h.app.FacadeRoot(k.Name())
+	return root, ok && h.Exists(root)
 }
 
 func (h *Hierarchy) Builder(model string) (string, bool) {

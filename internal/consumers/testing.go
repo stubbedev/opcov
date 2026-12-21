@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -40,9 +41,24 @@ type RequestUse struct {
 	Request routes.Request
 }
 
+type Mocking uint8
+
+const (
+	MocksClasses Mocking = iota
+	MocksFacadeRoots
+)
+
+func (m Mocking) receivers(h *index.Hierarchy, mocked Classes) Classes {
+	if m == MocksFacadeRoots {
+		return mocked.facadeRoots(h)
+	}
+	return mocked
+}
+
 type ExpectedUse struct {
 	Member    string
 	Receivers Classes
+	Mocking   Mocking
 }
 
 func (r RequestUse) word() string  { return strings.ToLower(r.Member) }

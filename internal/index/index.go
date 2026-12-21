@@ -109,9 +109,9 @@ func BuildCached(p *Project, previous *Cache) (Cached, error) {
 }
 
 func discover(p *Project, files []scanned) (*application.App, error) {
-	var sources []string
+	sources := make([]string, 0, len(files))
 	for _, f := range files {
-		if f.reach == everything {
+		if f.source.Abs != laravel.Path {
 			sources = append(sources, f.source.Abs)
 		}
 	}
