@@ -84,6 +84,11 @@ var (
 		{requires: []string{classPromptsForInput}, members: []string{"promptForMissingArgumentsUsing", "afterPromptingForMissingArguments"}},
 	}
 
+	commandSettings = []hooked{
+		{members: []string{propertySignature, propertyName, "description", "help", "hidden", "aliases"}},
+		{requires: []string{classIsolatable}, members: []string{"isolated", "isolatedExitCode"}},
+	}
+
 	creators = []creator{
 		{used: classBusDispatchable},
 		{used: classEventDispatchable, names: eventChannel, naming: true},

@@ -410,8 +410,11 @@ func (f *framework) methodsOf(class string) []string {
 }
 
 func (f *framework) triggers(t target.Target, changed []changes.LineRange) []trigger {
-	if t.Kind == target.View {
+	switch {
+	case t.Kind == target.View:
 		return f.viewTriggers(t.Member)
+	case t.Kind == target.Property && t.Class != "":
+		return f.commandSettingTriggers(t.Class, t.Member)
 	}
 	if t.Kind != target.Method && t.Kind != target.Function {
 		return nil
@@ -502,6 +505,24 @@ func (f *framework) commandRuns(class, method string) []trigger {
 	if !f.h.Is(class, classCommand) || !f.hooked(commandHooks, class, f.hookName(class, method)) {
 		return nil
 	}
+	return f.commandTriggers(class)
+}
+
+func (f *framework) commandSettingTriggers(class, property string) []trigger {
+	if !f.h.Is(class, classCommand) {
+		return nil
+	}
+	var found []trigger
+	for _, command := range append([]string{class}, f.h.Descendants(class)...) {
+		declaring, ok := f.h.Declaring(target.Property, command, property)
+		if ok && strings.EqualFold(declaring, class) && f.hooked(commandSettings, command, property) {
+			found = append(found, f.commandTriggers(command)...)
+		}
+	}
+	return found
+}
+
+func (f *framework) commandTriggers(class string) []trigger {
 	c, ok := f.commands[strings.ToLower(class)]
 	if !ok {
 		return nil
