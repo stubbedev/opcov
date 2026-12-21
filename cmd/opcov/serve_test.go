@@ -460,3 +460,23 @@ func TestAGoClientLeavesARustServerAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestARunningServerDescribesAChangeLikeAGraphInProcess(t *testing.T) {
+	root := servedProject(t)
+	s := startServe(t, root)
+	report := filepath.Join(root, graphReportPath)
+	source := readFile(t, report)
+	if lines := strings.Split(source, "\n"); lines[21] != "        return '';" {
+		t.Fatalf("the fixture's render returns on line 22, not %q", lines[21])
+	}
+	writeFile(t, report, strings.Replace(source, "        return '';", "        return 'served';", 1))
+	diff := filepath.Join(t.TempDir(), "render.diff")
+	writeFile(t, diff, "--- a/app/Services/Report.php\n+++ b/app/Services/Report.php\n@@ -22 +22 @@\n-        return '';\n+        return 'served';\n")
+	for _, format := range []string{formatJSON, formatMarkdown} {
+		served := graphWith(t, root, "--diff", diff, "--"+formatLong, format)
+		s.waitFor(t, "described a change")
+		if alone := graphWith(t, root, "--diff", diff, "--"+formatLong, format, "--"+argNoServe); served != alone {
+			t.Errorf("%s: the server's warm head index describes the change as a fresh one does:\nserved\n%s\nin process\n%s", format, served, alone)
+		}
+	}
+}

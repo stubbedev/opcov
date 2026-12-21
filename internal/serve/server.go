@@ -40,6 +40,7 @@ const (
 	logIdle        = "stopping after %s without a query"
 	logTyped       = "typed the outcomes of %d file(s) in %s"
 	logRouted      = "read the routes %s in %s"
+	logDescribed   = "described a change in %s"
 	errRunning     = "opcov serve is already running on %s"
 	errStale       = "cannot remove the stale socket %s: %w"
 	errListen      = "cannot listen on %s: %w"
@@ -401,6 +402,8 @@ func (s *server) answer(conn net.Conn) reply {
 		return s.query(m)
 	case outcomesMessage:
 		return s.outcomes(m.Wanted)
+	case graphMessage:
+		return s.graph(m.Graph)
 	}
 	return failed(fmt.Errorf(errUnknownKind, m.Kind))
 }
@@ -422,6 +425,28 @@ func (s *server) outcomes(wanted map[string]outcomes.Sites) reply {
 	}
 	s.logf(logTyped, len(wanted), elapsed(started))
 	return reply{Kind: outcomesReply, Outcomes: typed}
+}
+
+func (s *server) graph(request live.GraphRequest) reply {
+	started := time.Now()
+	changed := request.ChangedPaths()
+	for i, path := range changed {
+		changed[i] = filepath.Join(s.root, path)
+	}
+	if err := s.sync(changed); err != nil {
+		return failed(err)
+	}
+	if err := s.route(request.Routes); err != nil {
+		return failed(err)
+	}
+	s.mu.RLock()
+	rendered, err := s.main.Describe(request)
+	s.mu.RUnlock()
+	if err != nil {
+		return failed(err)
+	}
+	s.logf(logDescribed, elapsed(started))
+	return reply{Kind: graphReply, Rendered: rendered}
 }
 
 func (s *server) open(sources live.Sources) (*live.Live, error) {

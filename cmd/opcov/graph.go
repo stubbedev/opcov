@@ -1,42 +1,39 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
-	"errors"
-	"io"
-	"os"
+	"maps"
 	"path/filepath"
+	"slices"
 
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/cli"
-	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/graph"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/live"
-	"github.com/stubbedev/opcov/internal/routes"
+	"github.com/stubbedev/opcov/internal/serve"
 )
 
 const (
-	graphName       = "graph"
-	graphAbout      = "Describe a PHP change as a graph of its changed members and their consumers on both sides of the diff, as JSON for review tools"
-	graphRootHelp   = "Project root, the directory holding composer.json and vendor/, checked out at the head of the change [default: the current directory]"
-	graphDiffHelp   = "Unified diff from the base to the working tree, relative to the root (`git diff $(git merge-base origin/main HEAD)`), or `-` for standard input"
-	graphDepthHelp  = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth) [default: 2]"
-	graphTestsHelp  = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
-	graphBaseHelp   = "Git revision the change merges into, instead of --diff: the change is git's diff from the merge base to --head"
-	graphHeadHelp   = "Git revision to describe instead of the working tree, read from git without a checkout [default: the working tree]"
-	graphRoutesHelp = "Laravel's route table at the head, as `php artisan route:list --json -vv` writes it: each route is listed on the methods it runs (its action, its controller's constructor and its middleware), and a route whose method is gone is a risk"
-	graphReportHelp = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
-	graphFormatHelp = "Output format: json, the whole graph for review tools, or markdown, a summary of its risks, changed members, entry points and namespaces for a pull request comment [default: json]"
-	graphLinkHelp   = "Link each member in the markdown to its lines: {commit}, {path}, {first} and {last} are filled in, e.g. https://github.com/OWNER/REPO/blob/{commit}/{path}#L{first}-L{last}"
-	graphDepth      = 2
-	formatMarkdown  = "markdown"
-	argLinkTemplate = "link-template"
-	urlValue        = "URL"
-	argHead         = "head"
-	revisionValue   = "REVISION"
+	graphName        = "graph"
+	graphAbout       = "Describe a PHP change as a graph of its changed members and their consumers on both sides of the diff, as JSON for review tools"
+	graphRootHelp    = "Project root, the directory holding composer.json and vendor/, checked out at the head of the change [default: the current directory]"
+	graphDiffHelp    = "Unified diff from the base to the working tree, relative to the root (`git diff $(git merge-base origin/main HEAD)`), or `-` for standard input"
+	graphDepthHelp   = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth) [default: 2]"
+	graphTestsHelp   = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
+	graphBaseHelp    = "Git revision the change merges into, instead of --diff: the change is git's diff from the merge base to --head"
+	graphHeadHelp    = "Git revision to describe instead of the working tree, read from git without a checkout [default: the working tree]"
+	graphRoutesHelp  = "Laravel's route table at the head, as `php artisan route:list --json -vv` writes it: each route is listed on the methods it runs (its action, its controller's constructor and its middleware), and a route whose method is gone is a risk"
+	graphReportHelp  = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
+	graphFormatHelp  = "Output format: json, the whole graph for review tools, or markdown, a summary of its risks, changed members, entry points and namespaces for a pull request comment [default: json]"
+	graphLinkHelp    = "Link each member in the markdown to its lines: {commit}, {path}, {first} and {last} are filled in, e.g. https://github.com/OWNER/REPO/blob/{commit}/{path}#L{first}-L{last}"
+	graphNoServeHelp = "Describe the change in this process even when opcov serve runs for the project"
+	graphDepth       = 2
+	formatMarkdown   = "markdown"
+	argLinkTemplate  = "link-template"
+	urlValue         = "URL"
+	argHead          = "head"
+	revisionValue    = "REVISION"
 )
 
 func graphCommand(version string) subcommand {
@@ -55,8 +52,9 @@ func graphCommand(version string) subcommand {
 				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: graphRoutesHelp},
 				{ID: argTests, Long: argTests, Help: graphTestsHelp},
 				{ID: argReport, Long: argReport, ValueName: reportValue, Help: graphReportHelp},
-				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: graphFormatHelp, Values: graphFormats},
+				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: graphFormatHelp, Values: slices.Sorted(maps.Keys(graphFormats))},
 				{ID: argLinkTemplate, Long: argLinkTemplate, ValueName: urlValue, Help: graphLinkHelp, Requires: argBase},
+				{ID: argNoServe, Long: argNoServe, Help: graphNoServeHelp},
 			},
 		},
 		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
@@ -65,19 +63,14 @@ func graphCommand(version string) subcommand {
 	}
 }
 
-var graphFormats = []string{formatJSON, formatMarkdown}
+var graphFormats = map[string]graph.Format{formatJSON: graph.JSON, formatMarkdown: graph.Markdown}
 
 type graphRequest struct {
-	root    string
-	patch   changes.Patch
-	within  []string
-	depth   uint32
-	sources live.Sources
-	report  string
-	routes  *routes.Routes
-	head    map[string]index.Overlaid
-	format  string
-	links   *graph.Links
+	root     string
+	sources  live.Sources
+	head     map[string]index.Overlaid
+	inServer bool
+	graph    live.GraphRequest
 }
 
 func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Failure) {
@@ -94,38 +87,40 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 		return graphRequest{}, failed
 	}
 	request := graphRequest{
-		root: root, within: matches.Values(argPath), depth: depth, sources: sourcesOf(matches), routes: listed, head: map[string]index.Overlaid{},
-		format: formatJSON,
+		root: root, sources: sourcesOf(matches), head: map[string]index.Overlaid{},
+		graph: live.GraphRequest{Within: matches.Values(argPath), Depth: depth, Routes: listed, Format: graph.JSON},
 	}
+	request.inServer = !matches.Has(argNoServe) && request.sources == live.Autoloaded && !matches.Has(argHead)
 	if matches.Has(argFormat) {
-		request.format = matches.Value(argFormat)
-	}
-	if !matches.Has(argBase) {
-		request.patch, failed = readPatch(matches, s.in)
-		if failed != nil {
-			return graphRequest{}, failed
-		}
-	} else {
-		var head *string
-		if matches.Has(argHead) {
-			named := matches.Value(argHead)
-			head = &named
-		}
-		read, failed := readRevisions(root, matches.Value(argBase), head)
-		if failed != nil {
-			return graphRequest{}, failed
-		}
-		patch, err := changes.Parse(read.source, read.diff, defaultStrip)
-		if err != nil {
-			return graphRequest{}, failure.NewFailed(err.Error())
-		}
-		request.patch, request.head = patch, read.head
-		if matches.Has(argLinkTemplate) {
-			request.links = &graph.Links{Template: matches.Value(argLinkTemplate), Base: read.baseCommit, Head: read.headCommit}
-		}
+		request.graph.Format = graphFormats[matches.Value(argFormat)]
 	}
 	if matches.Has(argReport) {
-		request.report = matches.Value(argReport)
+		report, err := filepath.Abs(matches.Value(argReport))
+		if err != nil {
+			return graphRequest{}, failure.IO(resolveVerb, matches.Value(argReport), err)
+		}
+		request.graph.Report = report
+	}
+	if !matches.Has(argBase) {
+		request.graph.Patch, failed = readPatch(matches, s.in)
+		return request, failed
+	}
+	var head *string
+	if matches.Has(argHead) {
+		named := matches.Value(argHead)
+		head = &named
+	}
+	read, failed := readRevisions(root, matches.Value(argBase), head)
+	if failed != nil {
+		return graphRequest{}, failed
+	}
+	patch, err := changes.Parse(read.source, read.diff, defaultStrip)
+	if err != nil {
+		return graphRequest{}, failure.NewFailed(err.Error())
+	}
+	request.graph.Patch, request.head = patch, read.head
+	if matches.Has(argLinkTemplate) {
+		request.graph.Links = &graph.Links{Template: matches.Value(argLinkTemplate), Base: read.baseCommit, Head: read.headCommit}
 	}
 	return request, nil
 }
@@ -135,94 +130,33 @@ func graphReport(matches *cli.Matches, s streams, version string) (failure.Verdi
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	identity, failed := buildIdentity(version)
+	rendered, failed := describeGraph(request, s, version)
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	walked, err := walkGraph(request, live.Store{Identity: identity, Notices: s.err})
-	if err != nil {
-		return failure.Clean, failure.Of(err)
-	}
-	if err := renderGraph(s.out, walked, request); err != nil {
+	if _, err := s.out.Write(rendered); err != nil {
 		return failure.Clean, failure.IO(writeVerb, standardOutput, err)
 	}
 	return failure.Clean, nil
 }
 
-func renderGraph(w io.Writer, walked graph.Graph, request graphRequest) error {
-	if request.format == formatMarkdown {
-		return walked.RenderMarkdown(w, request.links)
-	}
-	out := bufio.NewWriter(w)
-	encoder := json.NewEncoder(out)
-	encoder.SetEscapeHTML(false)
-	return errors.Join(encoder.Encode(walked), out.Flush())
-}
-
-func openRevision(p *index.Project, build func(*index.Project) (*index.Index, error), changed []changes.File) (graph.Revision, error) {
-	x, err := build(p)
-	if err != nil {
-		return graph.Revision{}, err
-	}
-	return graph.Revision{Index: x, Searcher: consumers.New(x, consumers.Runtime(x)), Changes: changed}, nil
-}
-
-func walkGraph(request graphRequest, store live.Store) (graph.Graph, error) {
-	p, err := index.Open(request.root)
-	if err != nil {
-		return graph.Graph{}, err
-	}
-	p = request.sources.Scoped(p)
-	buildHead := func(p *index.Project) (*index.Index, error) { return store.Build(p, request.sources) }
-	if len(request.head) > 0 {
-		buildHead = index.Build
-		p = p.Overlaid(request.head)
-	}
-	overlay, err := graph.BaseOverlay(request.patch, request.head, func(path string) ([]byte, error) {
-		disk := filepath.Join(p.Root(), path)
-		contents, err := os.ReadFile(disk) //nolint:gosec
+func describeGraph(request graphRequest, s streams, version string) ([]byte, *failure.Failure) {
+	if request.inServer {
+		rendered, served, err := serve.Graph(request.root, version, request.graph)
 		if err != nil {
-			return nil, failure.IO(readAction, disk, err)
+			return nil, failure.NewFailed(err.Error())
 		}
-		return contents, nil
-	})
-	if err != nil {
-		return graph.Graph{}, err
-	}
-	type opened struct {
-		revision graph.Revision
-		err      error
-	}
-	baseOpened := make(chan opened, 1)
-	go func() {
-		base, err := openRevision(p.Overlaid(overlay), index.Build, graph.BaseChanges(request.patch))
-		baseOpened <- opened{revision: base, err: err}
-	}()
-	head, headErr := openRevision(p, buildHead, graph.HeadChanges(request.patch))
-	base := <-baseOpened
-	switch {
-	case headErr != nil && base.err == nil:
-		return graph.Graph{}, errors.Join(headErr, base.revision.Index.Close())
-	case headErr == nil && base.err != nil:
-		return graph.Graph{}, errors.Join(base.err, head.Index.Close())
-	case headErr != nil:
-		return graph.Graph{}, errors.Join(headErr, base.err)
-	}
-	var listed routes.Table
-	if request.routes != nil {
-		if err := head.Searcher.Route(*request.routes); err != nil {
-			return graph.Graph{}, errors.Join(err, base.revision.Index.Close(), head.Index.Close())
+		if served {
+			return rendered, nil
 		}
-		listed = head.Searcher.Routes()
 	}
-	walked, err := graph.Walk(base.revision, head, listed, request.within, request.depth)
-	if err := errors.Join(err, base.revision.Index.Close(), head.Index.Close()); err != nil || request.report == "" {
-		return walked, err
-	}
-	covered, failed := graph.Measure(request.report, p.Root(), overlay, &walked)
+	identity, failed := buildIdentity(version)
 	if failed != nil {
-		return graph.Graph{}, failed
+		return nil, failed
 	}
-	walked.Cover(covered)
-	return walked, nil
+	rendered, err := live.Store{Identity: identity, Notices: s.err}.Describe(request.root, request.sources, request.head, request.graph)
+	if err != nil {
+		return nil, failure.Of(err)
+	}
+	return rendered, nil
 }

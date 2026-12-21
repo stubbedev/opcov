@@ -38,6 +38,7 @@ const (
 	errServed       = "opcov serve: %s"
 	errNotAnswered  = "opcov serve stopped instead of answering"
 	errNotStopped   = "opcov serve answered instead of stopping"
+	errNotDescribed = "opcov serve did not describe the change"
 	errNotTyped     = "opcov serve did not type the outcomes"
 	errVersion      = "opcov serve %s cannot answer opcov %s: restart opcov serve"
 	errRequest      = "cannot read the request: %v"
@@ -49,6 +50,7 @@ const (
 	queryMessage messageKind = iota
 	stopMessage
 	outcomesMessage
+	graphMessage
 )
 
 type message struct {
@@ -57,6 +59,7 @@ type message struct {
 	Routes  *routes.Routes
 	Sources live.Sources
 	Wanted  map[string]outcomes.Sites
+	Graph   live.GraphRequest
 }
 
 type replyKind uint8
@@ -66,12 +69,14 @@ const (
 	stoppedReply
 	errorReply
 	outcomesReply
+	graphReply
 )
 
 type reply struct {
 	Kind     replyKind
 	Answer   live.Answer
 	Outcomes map[string]outcomes.Outcomes
+	Rendered []byte
 	Error    string
 }
 
@@ -162,6 +167,11 @@ func Ask(root, version string, query consumers.Query, declared *routes.Routes, s
 func Outcomes(root, version string, wanted map[string]outcomes.Sites) (map[string]outcomes.Outcomes, bool, error) {
 	r, served, err := send(root, version, message{Kind: outcomesMessage, Wanted: wanted}, outcomesReply, errNotTyped)
 	return r.Outcomes, served, err
+}
+
+func Graph(root, version string, request live.GraphRequest) ([]byte, bool, error) {
+	r, served, err := send(root, version, message{Kind: graphMessage, Graph: request}, graphReply, errNotDescribed)
+	return r.Rendered, served, err
 }
 
 func Stop(root, version string) (bool, error) {

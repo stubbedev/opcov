@@ -1,0 +1,128 @@
+package live
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/stubbedev/opcov/internal/changes"
+	"github.com/stubbedev/opcov/internal/consumers"
+	"github.com/stubbedev/opcov/internal/failure"
+	"github.com/stubbedev/opcov/internal/graph"
+	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
+)
+
+const readAction = "read"
+
+type GraphRequest struct {
+	Patch  changes.Patch
+	Within []string
+	Depth  uint32
+	Routes *routes.Routes
+	Report string
+	Format graph.Format
+	Links  *graph.Links
+}
+
+func (r GraphRequest) ChangedPaths() []string {
+	var paths []string
+	for _, file := range r.Patch {
+		if file.New != "" {
+			paths = append(paths, file.New)
+		}
+	}
+	return paths
+}
+
+type head struct {
+	revision graph.Revision
+	close    func() error
+}
+
+func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Overlaid, opened func() (head, error)) ([]byte, error) {
+	overlay, err := graph.BaseOverlay(r.Patch, headOverlay, func(path string) ([]byte, error) {
+		disk := filepath.Join(p.Root(), path)
+		contents, err := os.ReadFile(disk) //nolint:gosec
+		if err != nil {
+			return nil, failure.IO(readAction, disk, err)
+		}
+		return contents, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	type built struct {
+		index *index.Index
+		err   error
+	}
+	baseBuilt := make(chan built, 1)
+	go func() {
+		x, err := index.Build(p.Overlaid(overlay))
+		baseBuilt <- built{x, err}
+	}()
+	h, headErr := opened()
+	b := <-baseBuilt
+	switch {
+	case headErr != nil && b.err == nil:
+		return nil, errors.Join(headErr, b.index.Close())
+	case headErr == nil && b.err != nil:
+		return nil, errors.Join(b.err, h.close())
+	case headErr != nil:
+		return nil, errors.Join(headErr, b.err)
+	}
+	h.revision.Changes = graph.HeadChanges(r.Patch)
+	base := graph.Revision{Index: b.index, Searcher: consumers.New(b.index, consumers.Runtime(b.index)), Changes: graph.BaseChanges(r.Patch)}
+	var listed routes.Table
+	if h.revision.Searcher.Listed() != nil {
+		listed = h.revision.Searcher.Routes()
+	}
+	walked, err := graph.Walk(base, h.revision, listed, r.Within, r.Depth)
+	if err := errors.Join(err, b.index.Close(), h.close()); err != nil {
+		return nil, err
+	}
+	if r.Report != "" {
+		covered, failed := graph.Measure(r.Report, p.Root(), overlay, &walked)
+		if failed != nil {
+			return nil, failed
+		}
+		walked.Cover(covered)
+	}
+	var rendered bytes.Buffer
+	if err := walked.Render(&rendered, r.Format, r.Links); err != nil {
+		return nil, err
+	}
+	return rendered.Bytes(), nil
+}
+
+func (s Store) Describe(root string, sources Sources, headOverlay map[string]index.Overlaid, r GraphRequest) ([]byte, error) {
+	p, err := index.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	p = sources.Scoped(p)
+	build := func(p *index.Project) (*index.Index, error) { return s.Build(p, sources) }
+	if len(headOverlay) > 0 {
+		p, build = p.Overlaid(headOverlay), index.Build
+	}
+	return r.describe(p, headOverlay, func() (head, error) {
+		x, err := build(p)
+		if err != nil {
+			return head{}, err
+		}
+		searcher := consumers.New(x, consumers.Runtime(x))
+		if r.Routes != nil {
+			if err := searcher.Route(*r.Routes); err != nil {
+				return head{}, errors.Join(err, x.Close())
+			}
+		}
+		return head{revision: graph.Revision{Index: x, Searcher: searcher}, close: x.Close}, nil
+	})
+}
+
+func (l *Live) Describe(r GraphRequest) ([]byte, error) {
+	return r.describe(l.project, nil, func() (head, error) {
+		return head{revision: graph.Revision{Index: l.index, Searcher: l.searcher}, close: func() error { return nil }}, nil
+	})
+}

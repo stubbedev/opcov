@@ -3,6 +3,8 @@ package graph
 import (
 	"bufio"
 	"cmp"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -320,4 +322,21 @@ func (g *Graph) RenderMarkdown(out io.Writer, links *Links) error {
 	g.entrySection(r)
 	g.namespaceSection(r)
 	return buffered.Flush()
+}
+
+type Format uint8
+
+const (
+	JSON Format = iota
+	Markdown
+)
+
+func (g *Graph) Render(out io.Writer, format Format, links *Links) error {
+	if format == Markdown {
+		return g.RenderMarkdown(out, links)
+	}
+	buffered := bufio.NewWriter(out)
+	encoder := json.NewEncoder(buffered)
+	encoder.SetEscapeHTML(false)
+	return errors.Join(encoder.Encode(g), buffered.Flush())
 }
