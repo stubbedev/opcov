@@ -12,6 +12,9 @@ import (
 type dispatchedCall struct {
 	receivers   Classes
 	throughThis bool
+	held        *heldUse
+	state       heldState
+	resolution  target.Resolution
 }
 
 type reaching struct {
@@ -106,6 +109,8 @@ type chainLink struct {
 	runtime    reaching
 	through    bool
 	body       *methodBody
+	held       *heldUse
+	state      heldState
 }
 
 func (l chainLink) entered(guard reaching, h *index.Hierarchy) reaching {
@@ -117,9 +122,10 @@ func (l chainLink) entered(guard reaching, h *index.Hierarchy) reaching {
 }
 
 type Chains struct {
-	h     *index.Hierarchy
-	roots map[string]bool
-	links map[string][]chainLink
+	h         *index.Hierarchy
+	framework func() *framework
+	roots     map[string]bool
+	links     map[string][]chainLink
 }
 
 type Chained struct {
@@ -129,16 +135,19 @@ type Chained struct {
 }
 
 func (s *Searcher) Chains() *Chains {
-	return &Chains{h: s.x.Hierarchy(), roots: map[string]bool{}, links: map[string][]chainLink{}}
+	return &Chains{h: s.x.Hierarchy(), framework: s.framework, roots: map[string]bool{}, links: map[string][]chainLink{}}
 }
 
 func (c *Chains) Root(key string) { c.roots[key] = true }
 
 func (c *Chains) Link(owner, used string, u Use, level uint32) {
-	c.links[owner] = append(c.links[owner], chainLink{
-		used: used, label: u.Target, level: level, resolution: u.Resolution,
-		runtime: runtimeReaching(c.h, u.call.receivers), through: u.call.throughThis, body: methodBodyOf(owner),
-	})
+	for _, call := range u.calls {
+		c.links[owner] = append(c.links[owner], chainLink{
+			used: used, label: u.Target, level: level, resolution: call.resolution,
+			runtime: runtimeReaching(c.h, call.receivers), through: call.throughThis, body: methodBodyOf(owner),
+			held: call.held, state: call.state,
+		})
+	}
 }
 
 func (c *Chains) guards() map[string]reaching {
@@ -175,21 +184,20 @@ type settling struct {
 	c       *Chains
 	guards  map[string]reaching
 	reached map[string]target.Resolution
+
+	rematches map[rematch]rematched
 }
 
 func (s *settling) effective(l chainLink) (target.Resolution, bool) {
-	if guard, ok := s.guards[l.used]; ok && l.entered(guard, s.c.h).empty() {
+	if !s.admits(l) {
 		return 0, false
 	}
-	if s.c.roots[l.used] {
-		return l.resolution, true
-	}
-	via, ok := s.reached[l.used]
+	via, ok := s.through(l.used, l.state)
 	return l.resolution.Max(via), ok
 }
 
 func (c *Chains) Resolve() map[string]Chained {
-	s := settling{c: c, guards: c.guards(), reached: map[string]target.Resolution{}}
+	s := settling{c: c, guards: c.guards(), reached: map[string]target.Resolution{}, rematches: map[rematch]rematched{}}
 	for changed := true; changed; {
 		changed = false
 		for owner, links := range c.links {

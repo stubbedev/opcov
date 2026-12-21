@@ -43,6 +43,7 @@ type collector struct {
 	h       *index.Hierarchy
 	dst     *types.Arena
 	typeOf  func(ast.NodeID) types.Type
+	paths   func(ast.NodeID) []analyzer.Variable
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
 	bodies  []body
@@ -80,6 +81,13 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 			return types.Type{}
 		}
 		return result.TypeOf(id)
+	}
+	c.paths = func(id ast.NodeID) []analyzer.Variable {
+		if result == nil {
+			return nil
+		}
+		paths, _ := result.Paths(id)
+		return paths
 	}
 	c.frames = []frame{{}}
 	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
@@ -158,13 +166,13 @@ func (c *collector) walk(root ast.Node) {
 			invoked := methodInvocation(c.h, c.frame().class, name)
 			c.resolvedParameters(method.Params(), invoked.resolved)
 			c.running(runner{class: c.frame().class, member: name}, func() {
-				c.enter(n, c.methodBody(method), enclosing{method: name, static: staticMethod(method), response: invoked.responded})
+				c.enter(n, c.methodBody(method), enclosing{method: name, static: staticMethod(method), response: invoked.responded, body: n})
 			})
 			return false
 		case ast.KindFunctionDecl:
 			function := ast.Narrow[ast.FunctionDecl](n)
 			c.resolvedParameters(function.Params(), functionInvocation.resolved)
-			c.running(c.functionRunner(n), func() { c.enter(n, c.functionBody(function), enclosing{}) })
+			c.running(c.functionRunner(n), func() { c.enter(n, c.functionBody(function), enclosing{body: n}) })
 			return false
 		case ast.KindClosure:
 			closure := ast.Narrow[ast.Closure](n)
@@ -326,7 +334,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	}
 	c.push(call.Node(), MethodUse{
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
-		Argument: c.argument(call.Args()),
+		Argument: c.argument(call.Args()), Held: c.heldSlot(call, receivers), State: c.heldState(call, receivers),
 	})
 	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
@@ -544,6 +552,8 @@ type enclosing struct {
 	answering []ast.Span
 	arrowBody ast.Span
 	contained bool
+	body      ast.Node
+	flow      *bodyFlow
 }
 
 func staticMethod(method ast.Method) bool {

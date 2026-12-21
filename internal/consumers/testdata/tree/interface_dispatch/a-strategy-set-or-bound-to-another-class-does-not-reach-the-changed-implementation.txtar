@@ -1,0 +1,27 @@
+{"targets": ["method App\\Search\\FileIndexStrategy::buildDocument"], "depth": 2}
+-- skip --
+phpkit records no property path for what a setter writes, and Go does not follow classes held from construction or bound in the container yet; #259
+-- want --
+consumer 1 app/Search/AbstractContext.php:39-42 method App\Search\AbstractContext::addDocument dispatched uses method App\Search\FileIndexStrategy::buildDocument
+consumer 1 app/Search/ContextualIndexer.php:14-17 method App\Search\ContextualIndexer::index typed uses method App\Search\FileIndexStrategy::buildDocument
+consumer 1 app/Search/ExplicitIndexer.php:14-17 method App\Search\ExplicitIndexer::index dispatched uses method App\Search\FileIndexStrategy::buildDocument
+consumer 1 app/Search/IndexContext.php:39-42 method App\Search\IndexContext::addDocument dispatched uses method App\Search\FileIndexStrategy::buildDocument
+consumer 1 app/Search/OptionalIndexer.php:11-14 method App\Search\OptionalIndexer::index dispatched uses method App\Search\FileIndexStrategy::buildDocument
+consumer 1 app/Search/PooledContext.php:39-42 method App\Search\PooledContext::addDocument dispatched uses method App\Search\FileIndexStrategy::buildDocument
+consumer 1 app/Search/SharedIndexer.php:14-17 method App\Search\SharedIndexer::index typed uses method App\Search\FileIndexStrategy::buildDocument
+consumer 2 app/Actions/BuiltAction.php:17-20 method App\Actions\BuiltAction::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Actions/EscapingAction.php:17-20 method App\Actions\EscapingAction::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Actions/ExposedAction.php:17-20 method App\Actions\ExposedAction::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Actions/MutatingAction.php:17-20 method App\Actions\MutatingAction::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Actions/PooledAction.php:17-20 method App\Actions\PooledAction::handle dispatched uses method App\Search\PooledContext::addDocument
+consumer 2 app/Actions/WritableAction.php:17-20 method App\Actions\WritableAction::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/BranchJob.php:10-16 method App\Jobs\BranchJob::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/FileJob.php:10-14 method App\Jobs\FileJob::handle typed uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/IndexerJob.php:17-20 method App\Jobs\IndexerJob::contextual typed uses method App\Search\ContextualIndexer::index
+consumer 2 app/Jobs/IndexerJob.php:22-25 method App\Jobs\IndexerJob::explicit dispatched uses method App\Search\ExplicitIndexer::index
+consumer 2 app/Jobs/UnresolvedJob.php:9-12 method App\Jobs\UnresolvedJob::handle dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/WidenedJob.php:16-21 method App\Jobs\WidenedJob::reset dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/WidenedJob.php:23-28 method App\Jobs\WidenedJob::swap dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/WidenedJob.php:30-35 method App\Jobs\WidenedJob::escape dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/WidenedJob.php:37-42 method App\Jobs\WidenedJob::reassign dispatched uses method App\Search\IndexContext::addDocument
+consumer 2 app/Jobs/WidenedJob.php:44-51 method App\Jobs\WidenedJob::loop dispatched uses method App\Search\IndexContext::addDocument

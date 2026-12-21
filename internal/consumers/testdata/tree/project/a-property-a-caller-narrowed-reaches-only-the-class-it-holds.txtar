@@ -1,0 +1,194 @@
+{"targets": ["method App\\Held\\FileStore::write"], "within": ["app/Held"], "depth": 2}
+-- app/Held/Store.php --
+<?php
+
+namespace App\Held;
+
+interface Store
+{
+    public function write(): int;
+}
+-- app/Held/FileStore.php --
+<?php
+
+namespace App\Held;
+
+final class FileStore implements Store
+{
+    public function write(): int
+    {
+        return 1;
+    }
+}
+-- app/Held/CloudStore.php --
+<?php
+
+namespace App\Held;
+
+final class CloudStore implements Store
+{
+    public function write(): int
+    {
+        return 1;
+    }
+}
+-- app/Held/Context.php --
+<?php
+
+namespace App\Held;
+
+final class Context
+{
+    public ?Store $store = null;
+
+    public function save(): int
+    {
+        return $this->store->write();
+    }
+
+    public function size(): int
+    {
+        return 1;
+    }
+
+    public function replace(Store $store): int
+    {
+        $this->store = $store;
+
+        return 1;
+    }
+
+    public function cloud(): int
+    {
+        $this->store = new CloudStore();
+
+        return $this->save();
+    }
+
+    public function fallback(): int
+    {
+        $this->store ??= new FileStore();
+
+        return $this->store->write();
+    }
+}
+-- app/Held/Callers.php --
+<?php
+
+namespace App\Held;
+
+final class Callers
+{
+    public function __construct(private readonly Context $shared)
+    {
+    }
+
+    public function file(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new FileStore();
+        $context->save();
+    }
+
+    public function cloud(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $context->size();
+        $context->save();
+    }
+
+    public function cloudFallback(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $context->fallback();
+    }
+
+    public function undetermined(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->save();
+    }
+
+    public function branch(Context $context, Context $other, Store $store, bool $when): void
+    {
+        if ($when) {
+            $context->store = new CloudStore();
+        }
+        $context->save();
+    }
+
+    public function replaced(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $context->replace($store);
+        $context->save();
+    }
+
+    public function escaped(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $this->keep($context);
+        $context->save();
+    }
+
+    public function reassigned(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $context = $this->shared;
+        $context->save();
+    }
+
+    public function loop(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        while ($when) {
+            $context->save();
+            $context->store = new FileStore();
+        }
+    }
+
+    public function header(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        while ($context->save() > 0) {
+            $context->store = $store;
+        }
+    }
+
+    public function inline(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $sizes = [$context->store = new FileStore(), $context->save()];
+    }
+
+    public function deferred(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        $save = fn (): int => $context->save();
+        $context->store = $store;
+        $save();
+    }
+
+    public function sameLine(Context $context, Context $other, Store $store, bool $when): void
+    {
+        $context->store = new CloudStore();
+        [$context->save(), $other->save()];
+    }
+
+    private function keep(Context $context): void
+    {
+    }
+}
+-- want --
+consumer 1 app/Held/Context.php:9-12 method App\Held\Context::save dispatched uses method App\Held\FileStore::write
+consumer 1 app/Held/Context.php:33-38 method App\Held\Context::fallback dispatched uses method App\Held\FileStore::write
+consumer 2 app/Held/Callers.php:11-15 method App\Held\Callers::file typed uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:24-28 method App\Held\Callers::cloudFallback dispatched uses method App\Held\Context::fallback
+consumer 2 app/Held/Callers.php:30-33 method App\Held\Callers::undetermined dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:35-41 method App\Held\Callers::branch dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:43-48 method App\Held\Callers::replaced dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:50-55 method App\Held\Callers::escaped dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:57-62 method App\Held\Callers::reassigned dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:64-71 method App\Held\Callers::loop typed uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:73-79 method App\Held\Callers::header dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:81-85 method App\Held\Callers::inline dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:87-93 method App\Held\Callers::deferred dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:95-99 method App\Held\Callers::sameLine dispatched uses method App\Held\Context::save

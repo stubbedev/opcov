@@ -23,7 +23,7 @@ type Use struct {
 	Target     string
 	Resolution target.Resolution
 	Key        EntryKey
-	call       dispatchedCall
+	calls      []dispatchedCall
 }
 
 type Untyped struct {
@@ -306,9 +306,21 @@ func (s *Searcher) Uses(request target.Request) Search {
 	slices.SortFunc(found, func(a, b Use) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Target, b.Target), cmp.Compare(a.Resolution, b.Resolution))
 	})
-	found = slices.CompactFunc(found, func(a, b Use) bool { return a.Path == b.Path && a.Line == b.Line && a.Target == b.Target })
+	found = merged(found)
 	slices.SortFunc(untyped, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
 	return Search{Uses: found, Analysed: len(wanted), Untyped: slices.Compact(untyped)}
+}
+
+func merged(found []Use) []Use {
+	kept := found[:0]
+	for _, use := range found {
+		if last := len(kept) - 1; last >= 0 && kept[last].Path == use.Path && kept[last].Line == use.Line && kept[last].Target == use.Target {
+			kept[last].calls = append(kept[last].calls, use.calls...)
+			continue
+		}
+		kept = append(kept, use)
+	}
+	return kept
 }
 
 func (s *Searcher) matched(m *matcher, path string, entry resolved) []Use {
@@ -341,11 +353,15 @@ func uses(m *matcher, path string, entry resolved, using string) []Use {
 	case PropertyUse:
 		key = r.Key
 	case MethodUse:
-		call = dispatchedCall{receivers: r.Receivers, throughThis: r.ThroughThis}
+		call = dispatchedCall{receivers: r.Receivers, throughThis: r.ThroughThis, state: r.State}
+		if r.Held != (propertySlot{}) {
+			call.held = &heldUse{slot: r.Held, reference: r, scope: entry.scope, floor: floor}
+		}
 	}
 	found := make([]Use, len(matches))
 	for i, hit := range matches {
-		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: hit.resolution.Max(floor), Key: key, call: call}
+		call.resolution = hit.resolution.Max(floor)
+		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: call.resolution, Key: key, calls: []dispatchedCall{call}}
 	}
 	return found
 }
