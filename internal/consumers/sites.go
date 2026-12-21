@@ -234,11 +234,11 @@ func (c *collector) candidates(name ast.Name, symbol names.Symbol) ([]string, bo
 }
 
 func (c *collector) functionCall(call ast.Call) {
-	name, ok := ast.As[ast.Name](call.Callee())
+	fetch, ok := ast.As[ast.ConstFetch](call.Callee())
 	if !ok {
 		return
 	}
-	if candidates, ok := c.candidates(name, names.Function); ok {
+	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
 }
