@@ -11,14 +11,15 @@ import (
 )
 
 const (
-	eloquentCollection  = `Illuminate\Database\Eloquent\Collection`
-	eloquentAttribute   = `Illuminate\Database\Eloquent\Casts\Attribute`
-	propertyAppends     = "appends"
-	prefixGet           = "get"
-	suffixAttribute     = "Attribute"
-	serializedWord      = "\x00serialized"
-	functionJSONEncode  = "json_encode"
-	attributeSeparators = "-_"
+	eloquentCollection       = `Illuminate\Database\Eloquent\Collection`
+	eloquentAttribute        = `Illuminate\Database\Eloquent\Casts\Attribute`
+	eloquentAppendsAttribute = `Illuminate\Database\Eloquent\Attributes\Appends`
+	propertyAppends          = "appends"
+	prefixGet                = "get"
+	suffixAttribute          = "Attribute"
+	serializedWord           = "\x00serialized"
+	functionJSONEncode       = "json_encode"
+	attributeSeparators      = "-_"
 )
 
 var (
@@ -128,6 +129,7 @@ func (f *framework) serializedHooks(class, method string) []trigger {
 	if accessor, ok := f.accessor(class, method); ok {
 		occasions = append(occasions, accessor)
 	}
+	occasions = append(occasions, f.castSerialized(class, method)...)
 	if len(occasions) == 0 {
 		return nil
 	}
@@ -151,7 +153,7 @@ func (f *framework) accessor(class, method string) (modelSerialized, bool) {
 		attribute = name
 	}
 	sure := target.ByName
-	for _, appended := range listedStrings(f.appends(class)) {
+	for _, appended := range f.appends(class) {
 		if folded(appended) == folded(attribute) {
 			sure = target.Typed
 		}
@@ -159,12 +161,19 @@ func (f *framework) accessor(class, method string) (modelSerialized, bool) {
 	return modelSerialized{owner: class, method: name, sure: sure}, true
 }
 
-func (f *framework) appends(class string) types.Type {
-	property, ok := f.h.Lookup(target.Property, class, propertyAppends)
-	if !ok {
-		return types.Type{}
+func (f *framework) appends(class string) []string {
+	var appends []string
+	if property, ok := f.h.Lookup(target.Property, class, propertyAppends); ok {
+		appends = listedStrings(property.Member().Value())
 	}
-	return property.Member().Value()
+	attribute, ok := inheritedAttribute(f.h, class, eloquentAppendsAttribute)
+	if !ok {
+		return appends
+	}
+	for _, argument := range shapeItems(attribute.Args()) {
+		appends = append(appends, listedStrings(argument)...)
+	}
+	return appends
 }
 
 func studlyBetween(name, prefix string) (string, bool) {

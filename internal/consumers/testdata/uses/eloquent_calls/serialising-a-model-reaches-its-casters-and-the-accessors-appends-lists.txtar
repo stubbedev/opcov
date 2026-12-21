@@ -1,0 +1,103 @@
+{"targets": ["method App\\Models\\Ledger::getTotalAttribute", "method App\\Models\\Ledger::getNoteAttribute", "method App\\Casts\\MoneyCast::get", "method App\\Casts\\MoneyCast::set", "method App\\Values\\Rate::castUsing", "method App\\Casts\\RateCast::serialize"], "within": ["app/Uses/Ledgers.php"]}
+-- app/Models/Ledger.php --
+<?php
+
+namespace App\Models;
+
+use App\Casts\MoneyCast;
+use App\Values\Rate;
+use Illuminate\Database\Eloquent\Attributes\Appends;
+use Illuminate\Database\Eloquent\Model;
+
+#[Appends(['total'])]
+class Ledger extends Model
+{
+    protected $casts = ['balance' => MoneyCast::class, 'rate' => [Rate::class, 'daily']];
+
+    public function getTotalAttribute(): int
+    {
+        return 0;
+    }
+
+    public function getNoteAttribute(): string
+    {
+        return '';
+    }
+}
+-- app/Values/Rate.php --
+<?php
+
+namespace App\Values;
+
+use App\Casts\RateCast;
+use Illuminate\Contracts\Database\Eloquent\Castable;
+
+final class Rate implements Castable
+{
+    /** @return class-string<RateCast> */
+    public static function castUsing(array $arguments)
+    {
+        return RateCast::class;
+    }
+}
+-- app/Casts/RateCast.php --
+<?php
+
+namespace App\Casts;
+
+use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
+use Illuminate\Contracts\Database\Eloquent\SerializesCastableAttributes;
+use Illuminate\Database\Eloquent\Model;
+
+final class RateCast implements CastsAttributes, SerializesCastableAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value;
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value;
+    }
+
+    public function serialize(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value;
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Contracts/Database/Eloquent/SerializesCastableAttributes.php --
+<?php
+
+namespace Illuminate\Contracts\Database\Eloquent;
+
+interface SerializesCastableAttributes
+{
+    public function serialize($model, string $key, mixed $value, array $attributes);
+}
+-- app/Uses/Ledgers.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Ledger;
+
+final class Ledgers
+{
+    public function run(Ledger $ledger): void
+    {
+        echo json_encode($ledger);
+        echo json_encode(Ledger::query()->get());
+    }
+}
+-- want --
+app/Uses/Ledgers.php:11 method App\Casts\MoneyCast::get by_name
+app/Uses/Ledgers.php:11 method App\Casts\RateCast::serialize by_name
+app/Uses/Ledgers.php:11 method App\Models\Ledger::getNoteAttribute by_name
+app/Uses/Ledgers.php:11 method App\Models\Ledger::getTotalAttribute typed
+app/Uses/Ledgers.php:11 method App\Values\Rate::castUsing by_name
+app/Uses/Ledgers.php:12 method App\Casts\MoneyCast::get by_name
+app/Uses/Ledgers.php:12 method App\Casts\RateCast::serialize by_name
+app/Uses/Ledgers.php:12 method App\Models\Ledger::getNoteAttribute by_name
+app/Uses/Ledgers.php:12 method App\Models\Ledger::getTotalAttribute typed
+app/Uses/Ledgers.php:12 method App\Values\Rate::castUsing by_name

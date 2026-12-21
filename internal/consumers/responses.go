@@ -374,6 +374,15 @@ func firstAttribute(decl codex.ClassLike, name string) (codex.Attribute, bool) {
 	return codex.Attribute{}, false
 }
 
+func inheritedAttribute(h *index.Hierarchy, class, name string) (codex.Attribute, bool) {
+	for k, ok := h.Class(class); ok; k, ok = h.Class(k.Decl().Parent()) {
+		if attribute, found := firstAttribute(k.Decl(), name); found {
+			return attribute, true
+		}
+	}
+	return codex.Attribute{}, false
+}
+
 func firstArgument(attribute codex.Attribute) (types.Type, bool) {
 	for _, value := range shapeItems(attribute.Args()) {
 		return value, true
