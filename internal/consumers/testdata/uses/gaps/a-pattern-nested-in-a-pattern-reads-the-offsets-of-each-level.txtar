@@ -1,0 +1,234 @@
+{"targets": ["method App\\Gaps\\Cell::offsetGet"], "within": ["app/Gaps/Uses"]}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/JsonResource.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class JsonResource implements \JsonSerializable
+{
+    public $resource;
+
+    public function __construct($resource)
+    {
+        $this->resource = $resource;
+    }
+
+    /**
+     * @param  mixed  $resource
+     * @return \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+     */
+    public static function collection($resource)
+    {
+        return new AnonymousResourceCollection($resource, static::class);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+
+    public function jsonSerialize(): array
+    {
+        return [];
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/ResourceCollection.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class ResourceCollection extends JsonResource
+{
+    public $collects;
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/AnonymousResourceCollection.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class AnonymousResourceCollection extends ResourceCollection
+{
+    /**
+     * @param  mixed  $resource
+     * @param  string  $collects
+     */
+    public function __construct($resource, $collects)
+    {
+        $this->collects = $collects;
+        parent::__construct($resource);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Attributes/Collects.php --
+<?php
+
+namespace Illuminate\Http\Resources\Attributes;
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class Collects
+{
+    /**
+     * @param  class-string<\Illuminate\Http\Resources\Json\JsonResource>  $class
+     */
+    public function __construct(public string $class)
+    {
+    }
+}
+-- app/Gaps/Subjects.php --
+<?php
+
+namespace App\Gaps;
+
+use Illuminate\Http\Resources\Attributes\Collects;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
+
+class Base
+{
+    public const KIND = 'base';
+}
+
+final class Cell implements \ArrayAccess
+{
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+final class Inner
+{
+    public function __serialize(): array
+    {
+        return [];
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+}
+
+final class Outer
+{
+    public function __construct(private Inner $inner)
+    {
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+
+/**
+ * @method static void label(string $text)
+ */
+final class Labels
+{
+    public static function __callStatic(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+}
+
+class UserResource extends JsonResource
+{
+    public function __construct($resource)
+    {
+        parent::__construct($resource);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+}
+
+final class UserCollection extends ResourceCollection
+{
+}
+
+final class TeamResource extends JsonResource
+{
+    public function __construct($resource)
+    {
+        parent::__construct($resource);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+}
+
+#[Collects(TeamResource::class)]
+final class Squad extends ResourceCollection
+{
+}
+-- vendor/symfony/var-dumper/Resources/functions/dump.php --
+<?php
+
+if (!function_exists('dump')) {
+    function dump(mixed ...$vars): mixed
+    {
+        return null;
+    }
+}
+
+if (!function_exists('dd')) {
+    function dd(mixed ...$vars): never
+    {
+        exit(1);
+    }
+}
+-- vendor/composer/autoload_files.php --
+<?php
+
+$vendorDir = dirname(__DIR__);
+$baseDir = dirname($vendorDir);
+
+return array(
+    'helpers' => $vendorDir . '/laravel/framework/src/Illuminate/helpers.php',
+    'events' => $vendorDir . '/laravel/framework/src/Illuminate/Events/functions.php',
+    'dumper' => $vendorDir . '/symfony/var-dumper/Resources/functions/dump.php',
+);
+-- app/Gaps/Uses/Grid.php --
+<?php
+
+namespace App\Gaps\Uses;
+
+final class Grid
+{
+    /**
+     * @param list<list<\App\Gaps\Cell>> $grid
+     * @param array{key: \App\Gaps\Cell} $keyed
+     * @param array{0: \App\Gaps\Cell, 1: int} $pair
+     */
+    public function go(array $grid, array $keyed, array $pair): void
+    {
+        foreach ($grid as [[$first], $second]) {
+        }
+        ['key' => [$value]] = ['key' => $keyed['key']];
+        list(list($left), $right) = [$pair[0], 1];
+    }
+}
+-- want --
+app/Gaps/Uses/Grid.php:14 method App\Gaps\Cell::offsetGet typed
+app/Gaps/Uses/Grid.php:16 method App\Gaps\Cell::offsetGet typed
+app/Gaps/Uses/Grid.php:17 method App\Gaps\Cell::offsetGet typed

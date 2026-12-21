@@ -153,8 +153,8 @@ func (c *collector) accessed(n ast.Node) {
 	case ast.KindAssign:
 		assign := ast.Narrow[ast.Assign](n)
 		c.mark(assign.Target(), assignedUsage(assign.Op()))
-		if destructures(assign) {
-			c.offsets(assign.Value(), usageRead)
+		if assign.Op() == token.Equals {
+			c.destructured(assign.Target(), c.typeOf(assign.Value().ID()))
 		}
 	case ast.KindUnary:
 		unary := ast.Narrow[ast.Unary](n)
@@ -178,11 +178,6 @@ func (c *collector) accessed(n ast.Node) {
 			c.mark(binary.Left(), usageProbe)
 		}
 	}
-}
-
-func destructures(assign ast.Assign) bool {
-	kind := assign.Target().Kind()
-	return assign.Op() == token.Equals && (kind == ast.KindArray || kind == ast.KindList)
 }
 
 func assignedUsage(op token.Kind) usage {

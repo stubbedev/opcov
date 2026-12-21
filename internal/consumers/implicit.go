@@ -28,6 +28,7 @@ const (
 	parameterPreserveKeys      = "preserve_keys"
 	parameterOptions           = "options"
 	offsetKeyword              = "["
+	traversableValue           = 1
 )
 
 var offsetMethods = [magicCount]string{
@@ -177,6 +178,7 @@ func (c *collector) implicitCalls(n ast.Node) {
 			it = iterationValues
 		}
 		c.iterated(foreach.Subject(), it)
+		c.destructured(foreach.Value(), c.elementType(c.typeOf(foreach.Subject().ID())))
 	case ast.KindYieldFrom:
 		c.iterated(ast.Narrow[ast.YieldFrom](n).Operand(), iterationEntries)
 	case ast.KindArg:
@@ -209,6 +211,80 @@ func (c *collector) offsets(container ast.Expr, u usage) {
 			c.called(container.Node(), method, receivers)
 		}
 	}
+}
+
+func (c *collector) destructured(pattern ast.Expr, container types.Type) {
+	var items ast.Nodes[ast.ArrayItem]
+	switch pattern.Kind() {
+	case ast.KindArray:
+		items = ast.Narrow[ast.Array](pattern).Items()
+	case ast.KindList:
+		items = ast.Narrow[ast.List](pattern).Items()
+	default:
+		return
+	}
+	offset := c.offsetType(container)
+	for _, item := range items.All() {
+		if !item.IsNil() && !item.Unpack() {
+			c.destructured(item.Value(), offset)
+		}
+	}
+	c.called(pattern.Node(), offsetMethods[magicGet], classesOf(container, c.this(), readObjects))
+}
+
+func (c *collector) offsetType(container types.Type) types.Type {
+	return c.joined(container, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindNamed {
+			return types.Type{}, false
+		}
+		found, ok := c.h.Lookup(target.Method, atom.Class(), offsetMethods[magicGet])
+		if !ok {
+			return types.Type{}, false
+		}
+		returned := found.Type(c.dst)
+		return returned, !returned.IsNil()
+	})
+}
+
+func (c *collector) elementType(iterable types.Type) types.Type {
+	return c.joined(iterable, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindNamed {
+			return types.Type{}, false
+		}
+		return c.iteratedValue(atom)
+	})
+}
+
+func (c *collector) joined(t types.Type, object func(atom types.Type) (types.Type, bool)) types.Type {
+	if t.IsNil() {
+		return t
+	}
+	var joined []types.Type
+	for atom := range t.Atoms() {
+		switch atom.Kind() {
+		case types.KindShape, types.KindList, types.KindArray:
+			joined = append(joined, arrayValues(atom)...)
+			continue
+		}
+		if found, ok := object(atom); ok {
+			joined = append(joined, found)
+			continue
+		}
+		joined = append(joined, c.dst.Mixed(types.MixedAny))
+	}
+	return c.dst.Union(joined...)
+}
+
+func (c *collector) iteratedValue(named types.Type) (types.Type, bool) {
+	traversable, ok := c.h.Class(interfaceTraversable)
+	if !ok || traversable.Decl().NumTemplates() <= traversableValue {
+		return types.Type{}, false
+	}
+	k, ok := c.h.Class(named.Class())
+	if !ok {
+		return types.Type{}, false
+	}
+	return templateArgument(c.h, c.dst, k, named, queried{ancestor: interfaceTraversable, template: traversable.Decl().Template(traversableValue).Name()})
 }
 
 func (c *collector) iterated(value ast.Expr, it iteration) {

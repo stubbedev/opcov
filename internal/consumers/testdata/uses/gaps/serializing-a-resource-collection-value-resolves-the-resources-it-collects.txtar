@@ -1,0 +1,247 @@
+{"targets": ["method App\\Gaps\\UserResource::toArray", "method App\\Gaps\\TeamResource::toArray", "method App\\Gaps\\UserResource::__construct"], "within": ["app/Gaps/Uses"]}
+-- skip --
+needs the Go port of API resource items: the resources a ResourceCollection collects (its template argument, #[Collects], $collects or its name, and phpkit exposes no class attributes yet) and Resource::collection() returned as a response (Rust Moment::Responded)
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/JsonResource.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class JsonResource implements \JsonSerializable
+{
+    public $resource;
+
+    public function __construct($resource)
+    {
+        $this->resource = $resource;
+    }
+
+    /**
+     * @param  mixed  $resource
+     * @return \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+     */
+    public static function collection($resource)
+    {
+        return new AnonymousResourceCollection($resource, static::class);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+
+    public function jsonSerialize(): array
+    {
+        return [];
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/ResourceCollection.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class ResourceCollection extends JsonResource
+{
+    public $collects;
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/AnonymousResourceCollection.php --
+<?php
+
+namespace Illuminate\Http\Resources\Json;
+
+class AnonymousResourceCollection extends ResourceCollection
+{
+    /**
+     * @param  mixed  $resource
+     * @param  string  $collects
+     */
+    public function __construct($resource, $collects)
+    {
+        $this->collects = $collects;
+        parent::__construct($resource);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Http/Resources/Attributes/Collects.php --
+<?php
+
+namespace Illuminate\Http\Resources\Attributes;
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class Collects
+{
+    /**
+     * @param  class-string<\Illuminate\Http\Resources\Json\JsonResource>  $class
+     */
+    public function __construct(public string $class)
+    {
+    }
+}
+-- app/Gaps/Subjects.php --
+<?php
+
+namespace App\Gaps;
+
+use Illuminate\Http\Resources\Attributes\Collects;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
+
+class Base
+{
+    public const KIND = 'base';
+}
+
+final class Cell implements \ArrayAccess
+{
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+final class Inner
+{
+    public function __serialize(): array
+    {
+        return [];
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+}
+
+final class Outer
+{
+    public function __construct(private Inner $inner)
+    {
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+
+/**
+ * @method static void label(string $text)
+ */
+final class Labels
+{
+    public static function __callStatic(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+}
+
+class UserResource extends JsonResource
+{
+    public function __construct($resource)
+    {
+        parent::__construct($resource);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+}
+
+final class UserCollection extends ResourceCollection
+{
+}
+
+final class TeamResource extends JsonResource
+{
+    public function __construct($resource)
+    {
+        parent::__construct($resource);
+    }
+
+    public function toArray($request)
+    {
+        return [];
+    }
+}
+
+#[Collects(TeamResource::class)]
+final class Squad extends ResourceCollection
+{
+}
+-- vendor/symfony/var-dumper/Resources/functions/dump.php --
+<?php
+
+if (!function_exists('dump')) {
+    function dump(mixed ...$vars): mixed
+    {
+        return null;
+    }
+}
+
+if (!function_exists('dd')) {
+    function dd(mixed ...$vars): never
+    {
+        exit(1);
+    }
+}
+-- vendor/composer/autoload_files.php --
+<?php
+
+$vendorDir = dirname(__DIR__);
+$baseDir = dirname($vendorDir);
+
+return array(
+    'helpers' => $vendorDir . '/laravel/framework/src/Illuminate/helpers.php',
+    'events' => $vendorDir . '/laravel/framework/src/Illuminate/Events/functions.php',
+    'dumper' => $vendorDir . '/symfony/var-dumper/Resources/functions/dump.php',
+);
+-- app/Gaps/Uses/Listing.php --
+<?php
+
+namespace App\Gaps\Uses;
+
+use App\Gaps\Squad;
+use App\Gaps\UserCollection;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+
+final class Listing
+{
+    private UserCollection $team;
+
+    private function go(Squad $squad, AnonymousResourceCollection $anonymous): void
+    {
+        $this->team->toArray(null);
+        json_encode($squad);
+        json_encode($anonymous);
+        json_encode($this->users());
+    }
+
+    /** @return AnonymousResourceCollection<\App\Gaps\UserResource> */
+    private function users(): AnonymousResourceCollection
+    {
+        return \App\Gaps\UserResource::collection([]);
+    }
+}
+-- want --
+app/Gaps/Uses/Listing.php:15 method App\Gaps\UserResource::toArray typed
+app/Gaps/Uses/Listing.php:16 method App\Gaps\TeamResource::toArray typed
+app/Gaps/Uses/Listing.php:17 method App\Gaps\TeamResource::toArray unresolved_receiver
+app/Gaps/Uses/Listing.php:17 method App\Gaps\UserResource::toArray unresolved_receiver
+app/Gaps/Uses/Listing.php:18 method App\Gaps\UserResource::toArray typed
+app/Gaps/Uses/Listing.php:24 method App\Gaps\UserResource::__construct typed
+app/Gaps/Uses/Listing.php:24 method App\Gaps\UserResource::toArray typed

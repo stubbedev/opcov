@@ -30,10 +30,11 @@ const (
 
 var reservedSections = []string{wantSection, skipSection, testsSection}
 
-var fixtureLayers = map[string][]string{"conventions": {"project", "conventions"}}
+var fixtureLayers = map[string][]string{"conventions": {"project", "conventions"}, "gaps": {"project"}}
 
 type archive struct {
 	layers   []string
+	copied   bool
 	header   string
 	sections map[string]string
 }
@@ -45,11 +46,11 @@ func readArchive(t *testing.T, path string) archive {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	dir := filepath.Base(filepath.Dir(path))
-	layers, layered := fixtureLayers[dir]
-	if !layered {
+	layers, copied := fixtureLayers[dir]
+	if !copied {
 		layers = []string{dir}
 	}
-	a := archive{layers: layers, sections: map[string]string{}}
+	a := archive{layers: layers, copied: copied, sections: map[string]string{}}
 	current := ""
 	var body strings.Builder
 	flush := func() {
@@ -106,7 +107,7 @@ func (a archive) project(t *testing.T, overlay map[string]index.Overlaid) *index
 
 func (a archive) root(t *testing.T) string {
 	t.Helper()
-	if len(a.layers) == 1 {
+	if !a.copied {
 		return filepath.Join(fixtures, a.layers[0])
 	}
 	root := t.TempDir()
@@ -132,6 +133,18 @@ func (a archive) root(t *testing.T) string {
 		})
 		if err != nil {
 			t.Fatalf("copy fixture %s: %v", layer, err)
+		}
+	}
+	for name, contents := range a.sections {
+		if slices.Contains(reservedSections, name) {
+			continue
+		}
+		to := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		if err := os.WriteFile(to, []byte(contents), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
 		}
 	}
 	return root
