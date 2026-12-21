@@ -61,6 +61,7 @@ type Index struct {
 	read       map[string]bool
 	hierarchy  *Hierarchy
 	unfollowed []scripts.Unfollowed
+	loaded     []scripts.Loaded
 	scriptDirs []string
 }
 
@@ -108,7 +109,7 @@ func assemble(p *Project, walked walk) *Index {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files), unfollowed: walked.unfollowed}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files), unfollowed: walked.unfollowed, loaded: walked.loaded}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
@@ -130,6 +131,7 @@ func assemble(p *Project, walked walk) *Index {
 type walk struct {
 	files       []scanned
 	unfollowed  []scripts.Unfollowed
+	loaded      []scripts.Loaded
 	directories []string
 }
 
@@ -155,7 +157,7 @@ func (w *walker) claim(abs string, r reach) bool {
 
 func (w *walker) lookup(f scanned) {
 	if f.reach == everything && w.follower != nil {
-		for _, abs := range w.follower.Visit(f.source.parsed()) {
+		for _, abs := range w.follower.Visit(f.source.Parsed()) {
 			w.claim(abs, everything)
 		}
 	}
@@ -199,7 +201,7 @@ func (w *walker) codebase() scripts.Codebase {
 	declared := map[string]int{}
 	for _, f := range w.files {
 		if f.reach == everything {
-			sources = append(sources, f.source.parsed())
+			sources = append(sources, f.source.Parsed())
 		}
 		for class := range f.source.Scan.Classes() {
 			for m := range class.Members() {
@@ -235,12 +237,12 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	for _, abs := range p.Autoload().Files() {
 		w.claim(abs, declarations)
 	}
-	follower, loaded, err := follow(p)
+	follower, scriptFiles, err := follow(p)
 	if err != nil {
 		return walk{}, err
 	}
 	w.follower = follower
-	for _, abs := range loaded {
+	for _, abs := range scriptFiles {
 		w.claim(abs, everything)
 	}
 	aliased, err := aliases(p)
@@ -255,18 +257,19 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 		return walk{}, err
 	}
 	var unfollowed []scripts.Unfollowed
+	var loaded []scripts.Loaded
 	var directories []string
 	if follower != nil {
 		if err := w.settle(); err != nil {
 			return walk{}, err
 		}
-		unfollowed, directories = follower.Unfollowed(w.codebase()), follower.Directories()
+		unfollowed, loaded, directories = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories()
 	}
 	slices.SortFunc(w.files, func(a, b scanned) int {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, unfollowed: unfollowed, directories: directories}, nil
+	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories}, nil
 }
 
 func follow(p *Project) (*scripts.Follower, []string, error) {
@@ -281,7 +284,7 @@ func follow(p *Project) (*scripts.Follower, []string, error) {
 	return scripts.Follow(p, app, discovered)
 }
 
-func (s *Source) parsed() scripts.Parsed {
+func (s *Source) Parsed() scripts.Parsed {
 	return scripts.Parsed{Abs: s.Abs, Src: s.Src, Tree: s.Tree, Names: s.Names}
 }
 
@@ -434,6 +437,8 @@ func (x *Index) Stats() Stats {
 }
 
 func (x *Index) Unfollowed() []scripts.Unfollowed { return x.unfollowed }
+
+func (x *Index) Loaded() []scripts.Loaded { return x.loaded }
 
 func (x *Index) ScriptDirectories() []string { return x.scriptDirs }
 

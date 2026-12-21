@@ -3,6 +3,7 @@ package routes_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stubbedev/opcov/internal/consumers"
@@ -76,5 +77,138 @@ func TestTheRouteTableEntersWhatTheAuthorizeMiddlewareChecks(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+const testingEdges = "../../crates/opcov-php/tests/fixtures/testing_edges"
+
+func declaredRoute(d routes.Declared) string {
+	var line strings.Builder
+	line.WriteString(d.Route.String())
+	if d.Route.Name != nil {
+		line.WriteString(" as " + *d.Route.Name)
+	}
+	if d.Action != nil {
+		line.WriteString(" runs " + d.Action.Class + "@" + d.Action.Method)
+	}
+	for _, m := range d.Middleware {
+		line.WriteString(" through " + m.Class)
+		for _, parameter := range m.Parameters {
+			line.WriteString(":" + parameter)
+		}
+	}
+	return line.String()
+}
+
+func declaredRoutes(t *testing.T, overlay map[string]index.Overlaid) []string {
+	t.Helper()
+	project, err := index.Open(testingEdges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(project.Overlaid(overlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := x.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	plugins, err := consumers.Runtime(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range consumers.New(x, plugins).Routes().Declared() {
+		got = append(got, declaredRoute(d))
+	}
+	return got
+}
+
+func TestTheRouteScriptsDeclareWhatLaravelRegisters(t *testing.T) {
+	const (
+		profile = `App\Http\Controllers\ProfileController`
+		orders  = `App\Http\Controllers\OrderController`
+		tracked = ` through App\Http\Middleware\Tracked`
+		audited = tracked + ` through App\Http\Middleware\Audit`
+	)
+	want := []string{
+		"GET|HEAD booted as booted runs " + profile + "@booted",
+		"GET|HEAD up-check as up.check runs " + profile + "@check",
+		`GET|HEAD admin/dashboard as admin.dashboard runs App\Http\Controllers\AdminController@dashboard` + tracked,
+		`GET|HEAD admin/settings as admin.settings.index runs App\Http\Controllers\AdminController@settings` + tracked,
+		`GET|HEAD api/orders as api.orders.index runs App\Http\Controllers\Api\OrderController@index`,
+		`GET|HEAD back/users as back.users.index runs App\Http\Controllers\Back\UserController@index`,
+		`GET|HEAD back/users/{users} as back.users.show runs App\Http\Controllers\Back\UserController@show`,
+		"GET|HEAD provided as provided runs " + profile + "@provided",
+		"GET|HEAD orders as orders.index runs " + orders + "@index" + audited,
+		"GET|HEAD orders/create as orders.create runs " + orders + "@create" + audited,
+		"POST orders as orders.store runs " + orders + "@store" + audited,
+		"GET|HEAD orders/{orders} as orders.show runs " + orders + "@show" + audited,
+		"GET|HEAD orders/{orders}/edit as orders.edit runs " + orders + "@edit" + audited,
+		"PUT|PATCH orders/{orders} as orders.update runs " + orders + "@update" + audited,
+		"DELETE orders/{orders} as orders.destroy runs " + orders + "@destroy" + audited,
+		`GET|HEAD reports as reports runs App\Http\Controllers\ReportController@__invoke` + audited + ` through Illuminate\Auth\Middleware\Authenticate:web`,
+		"GET|HEAD profile as profile.show runs " + profile + "@show" + tracked,
+	}
+	if got := declaredRoutes(t, nil); !slices.Equal(got, want) {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+const (
+	kernelBootstrap = `<?php
+
+use Illuminate\Foundation\Application;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__ . '/../routes/web.php',
+    )
+    ->create();
+`
+	frameworkKernel = `<?php
+
+namespace Illuminate\Foundation\Http;
+
+class Kernel
+{
+    protected $middlewareGroups = [];
+
+    protected $middlewareAliases = [];
+}
+`
+	appKernel = `<?php
+
+namespace App\Http;
+
+use App\Http\Middleware\Audit;
+use App\Http\Middleware\Tracked;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
+
+class Kernel extends HttpKernel
+{
+    protected $middlewareGroups = [
+        'web' => [Tracked::class],
+        'reporting' => ['audited'],
+    ];
+
+    protected $middlewareAliases = [
+        'audited' => Audit::class,
+    ];
+}
+`
+)
+
+func TestALegacyKernelNamesTheMiddlewareAliasesAndGroups(t *testing.T) {
+	got := declaredRoutes(t, map[string]index.Overlaid{
+		"bootstrap/app.php": index.Contents([]byte(kernelBootstrap)),
+		"vendor/laravel/framework/src/Illuminate/Foundation/Http/Kernel.php": index.Contents([]byte(frameworkKernel)),
+		"app/Http/Kernel.php": index.Contents([]byte(appKernel)),
+	})
+	want := `GET|HEAD reports as reports runs App\Http\Controllers\ReportController@__invoke through App\Http\Middleware\Tracked through App\Http\Middleware\Audit`
+	if !slices.Contains(got, want) {
+		t.Errorf("got:\n%s\nwant a line:\n%s", strings.Join(got, "\n"), want)
 	}
 }

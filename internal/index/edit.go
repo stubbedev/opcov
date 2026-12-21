@@ -32,7 +32,7 @@ var rebuildReasons = [...]string{
 
 func (r Rebuild) String() string { return rebuildReasons[r] }
 
-var frameworkBases = []string{EloquentModel, EloquentBuilder, serviceProvider, facade}
+var frameworkBases = []string{EloquentModel, EloquentBuilder, scripts.ServiceProvider, facade}
 
 const errEdit = "cannot edit %s: %w"
 
@@ -52,7 +52,7 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 	if x.feedsFramework(edited.source) {
 		return FrameworkFacts, edited.source.Tree.Close()
 	}
-	if !slices.Equal(old.includes, edited.source.includes) || !scripts.SameLoads(old.parsed(), edited.source.parsed()) {
+	if !slices.Equal(old.includes, edited.source.includes) || !scripts.SameLoads(old.Parsed(), edited.source.Parsed()) {
 		return Includes, edited.source.Tree.Close()
 	}
 	if x.reachesUnscanned(edited.source) {

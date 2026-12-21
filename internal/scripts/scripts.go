@@ -25,7 +25,7 @@ const (
 	providersKey       = "providers"
 	withProviders      = "withproviders"
 	applicationClass   = `Illuminate\Foundation\Application`
-	serviceProvider    = `Illuminate\Support\ServiceProvider`
+	ServiceProvider    = `Illuminate\Support\ServiceProvider`
 	frameworkNamespace = `Illuminate\`
 	parserVersion      = token.Latest
 

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -14,7 +15,6 @@ const (
 	classRoute                = `Illuminate\Routing\Route`
 	classRouteRegistrar       = `Illuminate\Routing\RouteRegistrar`
 	classRouter               = `Illuminate\Routing\Router`
-	classRouteFacade          = `Illuminate\Support\Facades\Route`
 	classController           = `Illuminate\Routing\Controller`
 	classAuthorize            = `Illuminate\Auth\Middleware\Authorize`
 	classControllerMiddleware = `Illuminate\Routing\Controllers\Middleware`
@@ -95,10 +95,10 @@ var (
 		{class: classAuthorizesRequests, edge: objectEdge, members: authorizeAll, form: form{kind: resourceForm}},
 		{class: classRoute, edge: objectEdge, members: routeCan, form: form{kind: routeCanForm}},
 		{class: classRouteRegistrar, edge: objectEdge, members: routeCan, form: form{kind: routeCanForm}},
-		{class: classRouteFacade, edge: classEdge, members: routeCan, form: form{kind: routeCanForm}},
+		{class: scripts.RouteFacade, edge: classEdge, members: routeCan, form: form{kind: routeCanForm}},
 		{class: classRoute, edge: objectEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToRoute}},
 		{class: classRouteRegistrar, edge: objectEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToRoute}},
-		{class: classRouteFacade, edge: classEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToRoute}},
+		{class: scripts.RouteFacade, edge: classEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToRoute}},
 		{class: classRouter, edge: objectEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToRoute}},
 		{class: classController, edge: objectEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToController}},
 		{class: classHasMiddleware, edge: classEdge, members: middlewareCalls, form: form{kind: middlewareForm, bound: boundToController}},

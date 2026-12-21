@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -34,6 +35,7 @@ type framework struct {
 	listeners      map[string]bool
 	creatorMethods map[string][]string
 	gate           gate
+	routes         routes.Table
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {

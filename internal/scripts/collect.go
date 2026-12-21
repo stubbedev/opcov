@@ -10,8 +10,12 @@ import (
 )
 
 const (
-	routeFacade    = `Illuminate\Support\Facades\Route`
-	routerVariable = "router"
+	RouteFacade    = `Illuminate\Support\Facades\Route`
+	RouterVariable = "router"
+	WithRouting    = "withrouting"
+	LoadRoutesFrom = "loadroutesfrom"
+	WebRoutes      = "web"
+	APIRoutes      = "api"
 	collectHelper  = "collect"
 )
 
@@ -247,10 +251,10 @@ func (c *collector) routed(object ast.Expr) bool {
 	case ast.KindMethodCall:
 		return c.routed(ast.Narrow[ast.MethodCall](object).Object())
 	case ast.KindStaticCall:
-		return c.isClass(ast.Narrow[ast.StaticCall](object).Class(), routeFacade)
+		return c.isClass(ast.Narrow[ast.StaticCall](object).Class(), RouteFacade)
 	case ast.KindVariable:
 		name, _ := c.variableName(object)
-		return name == routerVariable
+		return name == RouterVariable
 	}
 	return false
 }
@@ -352,7 +356,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		}
 	default:
 		for _, wanted := range scriptArguments[name] {
-			if value, ok := c.argument(list, wanted.position, wanted.name); ok {
+			if value, ok := c.argument(list, wanted.Position, wanted.Name); ok {
 				c.script(certain, value, offset)
 			}
 		}
@@ -374,17 +378,19 @@ func (c *collector) collected(object ast.Expr, list ast.ArgList) {
 	}
 }
 
-type namedArgument struct {
-	position int
-	name     string
+type NamedArgument struct {
+	Position int
+	Name     string
 }
 
-var scriptArguments = map[string][]namedArgument{
-	"loadroutesfrom":       {{0, "path"}},
+var RoutingFiles = []NamedArgument{{1, WebRoutes}, {2, APIRoutes}, {3, "commands"}, {4, "channels"}}
+
+var scriptArguments = map[string][]NamedArgument{
+	LoadRoutesFrom:         {{0, "path"}},
 	"withbroadcasting":     {{0, "channels"}},
 	"withcommands":         {{0, "commands"}},
 	"addcommandroutepaths": {{0, "paths"}},
-	"withrouting":          {{1, "web"}, {2, "api"}, {3, "commands"}, {4, "channels"}},
+	WithRouting:            RoutingFiles,
 }
 
 func (c *collector) staticCall(call ast.StaticCall) {
@@ -399,7 +405,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	}
 	name := lower(method)
 	if name == "group" {
-		c.group(list, c.isClass(call.Class(), routeFacade), offset)
+		c.group(list, c.isClass(call.Class(), RouteFacade), offset)
 	}
 	if c.isClass(call.Class(), fileFacade) && (name == "requireonce" || name == "getrequire" || name == "require") {
 		c.required(list, offset)

@@ -47,6 +47,17 @@ type resolution struct {
 	unresolved []Unfollowed
 }
 
+type Loaded struct {
+	Includer string
+	Line     int
+	Files    []string
+}
+
+type loadSite struct {
+	includer string
+	line     int
+}
+
 type Follower struct {
 	files      Files
 	app        Application
@@ -55,10 +66,11 @@ type Follower struct {
 	deferred   []deferredLoad
 	provided   []provided
 	unfollowed map[Unfollowed]bool
+	loaded     map[loadSite][]string
 }
 
 func Follow(files Files, app Application, discovered []string) (*Follower, []string, error) {
-	f := &Follower{files: files, app: app, resolver: newResolver(files, app), unfollowed: map[Unfollowed]bool{}}
+	f := &Follower{files: files, app: app, resolver: newResolver(files, app), unfollowed: map[Unfollowed]bool{}, loaded: map[loadSite][]string{}}
 	for _, line := range app.unresolved {
 		f.unfollowed[Unfollowed{Path: BootstrapScript, Line: line, Cause: UnevaluatedApplicationPath}] = true
 	}
@@ -97,13 +109,13 @@ func sameClass(left, right string) bool {
 }
 
 func (f *Follower) isProvider(class string) bool {
-	return slices.ContainsFunc(f.resolver.lineage(class), func(s shape) bool { return sameClass(s.name, serviceProvider) })
+	return slices.ContainsFunc(f.resolver.lineage(class), func(s shape) bool { return sameClass(s.name, ServiceProvider) })
 }
 
 func (f *Follower) provide(registered []string) error {
 	for _, provider := range registered {
 		lineage := f.resolver.lineage(provider)
-		if !slices.ContainsFunc(lineage, func(s shape) bool { return sameClass(s.name, serviceProvider) }) {
+		if !slices.ContainsFunc(lineage, func(s shape) bool { return sameClass(s.name, ServiceProvider) }) {
 			continue
 		}
 		for position, s := range lineage {
@@ -158,6 +170,7 @@ func (f *Follower) include(includer string, inclusions []inclusion, late string)
 		files, ok := f.evaluated(i, frameOf(includer, i.enclosing, late))
 		switch {
 		case ok:
+			f.load(includer, i.line, files)
 			loaded = append(loaded, files...)
 		case i.loading == certain:
 			f.report(includer, i.line)
@@ -282,10 +295,30 @@ func (f *Follower) resolvePending(c Codebase) []resolution {
 
 func (f *Follower) Settle(c Codebase) []string {
 	var loaded []string
-	for _, resolved := range f.resolvePending(c) {
+	for i, resolved := range f.resolvePending(c) {
+		f.load(f.pending[i].includer, f.pending[i].inclusion.line, resolved.files)
 		loaded = append(loaded, resolved.files...)
 	}
 	return f.scripts(loaded)
+}
+
+func (f *Follower) load(includer string, line int, files []string) {
+	if len(files) == 0 {
+		return
+	}
+	at := loadSite{includer: includer, line: line}
+	merged := append(f.loaded[at], files...)
+	slices.Sort(merged)
+	f.loaded[at] = slices.Compact(merged)
+}
+
+func (f *Follower) Loaded() []Loaded {
+	all := make([]Loaded, 0, len(f.loaded))
+	for at, files := range f.loaded {
+		all = append(all, Loaded{Includer: at.includer, Line: at.line, Files: files})
+	}
+	slices.SortFunc(all, func(a, b Loaded) int { return cmp.Or(cmp.Compare(a.Includer, b.Includer), cmp.Compare(a.Line, b.Line)) })
+	return all
 }
 
 func (f *Follower) Unfollowed(c Codebase) []Unfollowed {

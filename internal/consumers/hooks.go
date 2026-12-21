@@ -10,6 +10,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 )
 
 type observation struct{ observer, model string }
@@ -46,6 +47,7 @@ type hooks struct {
 	subscriptions []subscription
 	subscribed    []subscribed
 	gate          gate
+	routes        routes.Script
 }
 
 type hookScan struct {
@@ -64,6 +66,7 @@ func scanHooks(source *index.Source) *hooks {
 	}
 	s.walk(source.Tree.Program().Node())
 	s.found.gate = scanGate(source, s.scanned)
+	s.found.routes = routes.Collect(source.Parsed())
 	return &s.found
 }
 

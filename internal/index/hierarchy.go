@@ -16,7 +16,6 @@ const (
 	EloquentModel   = `Illuminate\Database\Eloquent\Model`
 	EloquentBuilder = `Illuminate\Database\Eloquent\Builder`
 	builderFactory  = "newEloquentBuilder"
-	serviceProvider = `Illuminate\Support\ServiceProvider`
 	facade          = `Illuminate\Support\Facades\Facade`
 )
 

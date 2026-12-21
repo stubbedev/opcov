@@ -145,10 +145,17 @@ type Middleware struct {
 	Parameters []string
 }
 
+type Precedence struct {
+	File     int
+	Context  int
+	Position int
+}
+
 type Declared struct {
 	Route      Route
 	Action     *Action
 	Middleware []Middleware
+	Precedence *Precedence
 }
 
 type Routes struct {
@@ -232,6 +239,8 @@ type methodKey struct {
 
 type Table struct {
 	byMethod map[methodKey][]Entry
+	declared []Declared
+	names    map[string][]int
 }
 
 type builder struct {
@@ -314,8 +323,12 @@ func NewTable(routes Routes, classes Classes, places Places, gate Gate) (Table, 
 	if err := check(routes, classes, places); err != nil {
 		return Table{}, err
 	}
-	b := builder{classes: classes, gate: gate, table: Table{byMethod: map[methodKey][]Entry{}}}
-	for _, d := range routes.Declared {
+	return DeclaredTable(routes.Declared, classes, gate), nil
+}
+
+func DeclaredTable(declared []Declared, classes Classes, gate Gate) Table {
+	b := builder{classes: classes, gate: gate, table: Table{byMethod: map[methodKey][]Entry{}, declared: declared, names: map[string][]int{}}}
+	for position, d := range declared {
 		if d.Action != nil {
 			b.action(d.Route, *d.Action)
 		}
@@ -323,12 +336,26 @@ func NewTable(routes Routes, classes Classes, places Places, gate Gate) (Table, 
 			b.middleware(d.Route, m)
 			b.abilities(d.Route, d.Action, m)
 		}
+		if d.Route.Name != nil {
+			b.table.names[*d.Route.Name] = append(b.table.names[*d.Route.Name], position)
+		}
 	}
 	for key, entries := range b.table.byMethod {
 		slices.SortFunc(entries, Entry.compare)
 		b.table.byMethod[key] = slices.CompactFunc(entries, func(a, b Entry) bool { return a.compare(b) == 0 })
 	}
-	return b.table, nil
+	return b.table
+}
+
+func (t Table) Declared() []Declared { return t.declared }
+
+func (t Table) Named(name string) []Declared {
+	positions := t.names[name]
+	found := make([]Declared, len(positions))
+	for i, position := range positions {
+		found[i] = t.declared[position]
+	}
+	return found
 }
 
 func (t Table) Entering(member target.Target) []Entry {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -114,7 +115,9 @@ func (s *Searcher) reset(i int, source *index.Source) {
 				s.hooks[i] = scanHooks(s.x.Sources()[i])
 			}
 		})
-		return newFramework(s.x.Hierarchy(), s.hooks)
+		f := newFramework(s.x.Hierarchy(), s.hooks)
+		f.routes = routes.DeclaredTable(declaredRoutes(s.x, s.hooks), f.h, Gate{h: f.h, g: &f.gate})
+		return f
 	})
 }
 
