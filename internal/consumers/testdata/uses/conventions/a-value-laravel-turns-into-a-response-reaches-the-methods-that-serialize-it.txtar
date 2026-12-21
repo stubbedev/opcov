@@ -1,6 +1,4 @@
 {"targets": ["method App\\Implicit\\Handlers\\User::toArray", "method App\\Implicit\\Handlers\\Report::toArray", "method App\\Implicit\\Handlers\\Page::render", "method App\\Implicit\\Handlers\\Wallet::jsonSerialize", "method App\\Implicit\\Handlers\\Money::__toString"], "within": ["app/Implicit/Uses"]}
--- skip --
-needs the Go port of route responses (Rust Moment::Responded): the value a route closure returns is not yet encoded as a response, so line 25 is missing
 -- app/Implicit/Handlers.php --
 <?php
 

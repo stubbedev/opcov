@@ -154,6 +154,10 @@ var impliedWords = func() map[string][]string {
 			words[lowered] = append(words[lowered], conv.owner.words()...)
 		}
 	}
+	for _, serialiser := range serialisers {
+		lowered := strings.ToLower(serialiser)
+		words[lowered] = append(words[lowered], respondedWords...)
+	}
 	return words
 }()
 

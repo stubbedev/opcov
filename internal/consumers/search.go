@@ -62,6 +62,7 @@ type resolved struct {
 	copies    []copyOf
 	reference Reference
 	floor     target.Resolution
+	routed    *routes.Action
 }
 
 type facts struct {
@@ -177,7 +178,7 @@ func (s *Searcher) analyse(source *index.Source) *facts {
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
 	for _, site := range sites {
-		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference, floor: site.floor}
+		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference, floor: site.floor, routed: site.routed}
 		if site.inTrait {
 			copies, ok := users[site.class]
 			if !ok {
@@ -277,6 +278,14 @@ func (s *Searcher) matched(m *matcher, path string, entry resolved) []Use {
 
 func uses(m *matcher, path string, entry resolved, using string) []Use {
 	reference := entry.reference
+	floor := entry.floor
+	if entry.routed != nil {
+		entered := m.entered(*entry.routed, using)
+		if entered == target.ByName && receiversUnknown(reference) {
+			return nil
+		}
+		floor = floor.Max(entered)
+	}
 	matches := m.matches(reference, entry.scope)
 	var key EntryKey
 	h := held{receivers: unknownClasses()}
@@ -290,7 +299,7 @@ func uses(m *matcher, path string, entry resolved, using string) []Use {
 	}
 	found := make([]Use, len(matches))
 	for i, hit := range matches {
-		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: hit.resolution.Max(entry.floor), Key: key, held: h}
+		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: hit.resolution.Max(floor), Key: key, held: h}
 	}
 	return found
 }

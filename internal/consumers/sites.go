@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -22,6 +23,7 @@ type located struct {
 	inTrait   bool
 	reference Reference
 	floor     target.Resolution
+	routed    *routes.Action
 }
 
 type frame struct {
@@ -44,6 +46,8 @@ type collector struct {
 	vias    map[ast.Span]pipeVia
 	found   []located
 
+	recipients map[uint32]recipient
+
 	declaredFunctions map[uint32]codex.Member
 }
 
@@ -52,6 +56,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{},
 		usages:            map[ast.NodeID]usage{},
 		vias:              map[ast.Span]pipeVia{},
+		recipients:        map[uint32]recipient{},
 		declaredFunctions: map[uint32]codex.Member{},
 	}
 	for class := range source.Scan.Classes() {
@@ -91,8 +96,12 @@ func (c *collector) this() string {
 func (c *collector) push(n ast.Node, reference Reference) { c.pushFloored(n, reference, target.Typed) }
 
 func (c *collector) pushFloored(n ast.Node, reference Reference, floor target.Resolution) {
+	c.found = append(c.found, c.locate(n, reference, floor, nil))
+}
+
+func (c *collector) locate(n ast.Node, reference Reference, floor target.Resolution, routed *routes.Action) located {
 	f := c.frame()
-	c.found = append(c.found, located{offset: n.Span().Start, class: f.class, inTrait: f.inTrait, reference: reference, floor: floor})
+	return located{offset: n.Span().Start, class: f.class, inTrait: f.inTrait, reference: reference, floor: floor, routed: routed}
 }
 
 func (c *collector) text(n ast.Node) string { return n.Span().Text(c.source.Src) }
@@ -135,17 +144,21 @@ func (c *collector) walk(root ast.Node) {
 			return false
 		case ast.KindClosure:
 			closure := ast.Narrow[ast.Closure](n)
-			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{})
+			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: c.closureResponse(n)})
 			return false
 		case ast.KindArrowFunction:
 			arrow := ast.Narrow[ast.ArrowFunction](n)
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
 			c.coerce(arrow.Body(), returnPosition{b})
 			c.place(arrow.Body(), returnPosition{b})
-			c.enter(n, b, enclosing{})
+			e := enclosing{response: c.closureResponse(n)}
+			c.respond(arrow.Body(), e.response)
+			c.enter(n, b, e)
 			return false
 		case ast.KindReturn:
-			c.returned(ast.Narrow[ast.Return](n).Value())
+			value := ast.Narrow[ast.Return](n).Value()
+			c.returned(value)
+			c.respond(value, c.enclosing().response)
 		case ast.KindParam:
 			c.defaulted(ast.Narrow[ast.Param](n))
 		case ast.KindPropertyItem:
@@ -244,6 +257,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
 	member, ok := c.memberName(call.Name())
 	callees := c.methods(receivers, member, ok)
+	c.handTo(call.Args(), callRecipient{classes: receivers.withFacadeRoots(c.h), member: member, named: ok})
 	c.markVia(call)
 	c.conventional(call.Node(), conventionCall{receivers: receivers.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees, via: c.pipedVia(call, member)})
 	c.arguments(call.Args(), callees)
@@ -264,6 +278,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	class := c.classReference(call.Class())
 	member, ok := c.memberName(call.Name())
 	callees := c.methods(class.classes, member, ok)
+	c.handTo(call.Args(), callRecipient{classes: class.classes.withFacadeRoots(c.h), member: member, named: ok})
 	c.conventional(call.Node(), conventionCall{receivers: class.classes.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees})
 	c.arguments(call.Args(), callees)
 	c.magic(call.Node(), c.staticMagic(call.Class(), class.classes), member, ok, class.classes, class.dispatch)
@@ -287,6 +302,7 @@ func (c *collector) created(created ast.New) {
 	}
 	class := c.classReference(created.Class())
 	constructors := c.constructors(class.classes)
+	c.handTo(created.Args(), callRecipient{classes: class.classes, member: token.TextConstructor, named: true})
 	c.conventional(created.Node(), conventionCall{receivers: class.classes, member: token.TextConstructor, args: created.Args(), callees: constructors})
 	c.arguments(created.Args(), constructors)
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
@@ -312,6 +328,8 @@ func (c *collector) functionCall(call ast.Call) {
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		functions := c.functions(candidates)
+		_, undeclared := functions()
+		c.handTo(call.Args(), functionRecipient{declared: !undeclared})
 		c.conventional(call.Node(), conventionCall{function: candidates, args: call.Args(), callees: functions})
 		c.arguments(call.Args(), functions)
 		c.implicitFunction(call.Node(), candidates, call.Args())
@@ -438,12 +456,14 @@ func namesDynamically(source *index.Source) bool {
 }
 
 type enclosing struct {
-	method string
-	static bool
+	method   string
+	static   bool
+	response *response
 }
 
 func (c *collector) enclosingMethod(method ast.Method) enclosing {
 	e := enclosing{method: c.text(method.Name().Node())}
+	e.response = methodResponse(c.h, c.frame().class, e.method)
 	for _, m := range method.Modifiers().All() {
 		e.static = e.static || m.Token() == token.Static
 	}
