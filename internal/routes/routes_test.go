@@ -103,7 +103,10 @@ func declaredRoutes(t *testing.T, overlay map[string]index.Overlaid) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(project.Overlaid(overlay))
+	if project, err = project.Overlaid(overlay); err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(project)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,6 @@ import (
 
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/index"
-	"github.com/stubbedev/opcov/internal/scripts"
 )
 
 const (
@@ -25,16 +24,16 @@ func BaseOverlay(patch changes.Patch, head map[string]index.Overlaid, read func(
 	overlay := make(map[string]index.Overlaid, len(head))
 	maps.Copy(overlay, head)
 	for _, file := range patch {
-		if !scripts.IsPHP(file.Old) && !scripts.IsPHP(file.New) {
+		if !index.IsInput(file.Old) && !index.IsInput(file.New) {
 			continue
 		}
 		if file.Binary {
 			return nil, fmt.Errorf(errBinary, shown(file))
 		}
-		if scripts.IsPHP(file.New) && file.New != file.Old {
+		if index.IsInput(file.New) && file.New != file.Old {
 			overlay[file.New] = index.Absent()
 		}
-		if !scripts.IsPHP(file.Old) {
+		if !index.IsInput(file.Old) {
 			continue
 		}
 		var current []byte

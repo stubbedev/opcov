@@ -102,7 +102,10 @@ func (a archive) project(t *testing.T, overlay map[string]index.Overlaid) *index
 	if _, tests := a.sections[testsSection]; tests {
 		project = project.WithDevelopment()
 	}
-	return project.Overlaid(overlay)
+	if project, err = project.Overlaid(overlay); err != nil {
+		t.Fatalf("overlay %s: %v", root, err)
+	}
+	return project
 }
 
 func (a archive) root(t *testing.T) string {

@@ -54,17 +54,17 @@ var loadedScripts = []string{
 
 func noEnvironment(string) (string, bool) { return "", false }
 
-func scriptsProject(t *testing.T, overlay map[string]*string) *index.Project {
+func scriptsProject(t *testing.T, contents map[string]*string) *index.Project {
 	t.Helper()
 	p := open(t, filepath.Join(fixtures, scriptsName)).WithEnv(noEnvironment)
 	overlaid := map[string]index.Overlaid{}
-	for path, contents := range overlay {
+	for path, given := range contents {
 		overlaid[path] = index.Absent()
-		if contents != nil {
-			overlaid[path] = index.Contents([]byte(*contents))
+		if given != nil {
+			overlaid[path] = index.Contents([]byte(*given))
 		}
 	}
-	return p.Overlaid(overlaid)
+	return overlay(t, p, overlaid)
 }
 
 func fixtureText(t *testing.T, path string) string {

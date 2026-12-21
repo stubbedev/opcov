@@ -106,7 +106,10 @@ func (f *fixture) build() (*Prover, error) {
 	if err != nil {
 		return nil, err
 	}
-	x, err := index.Build(project.Overlaid(overlay))
+	if project, err = project.Overlaid(overlay); err != nil {
+		return nil, err
+	}
+	x, err := index.Build(project)
 	if err != nil {
 		return nil, err
 	}

@@ -63,13 +63,17 @@ func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Ov
 	if err != nil {
 		return nil, err
 	}
+	basis, err := p.Overlaid(overlay)
+	if err != nil {
+		return nil, err
+	}
 	type built struct {
 		index *index.Index
 		err   error
 	}
 	baseBuilt := make(chan built, 1)
 	go func() {
-		x, err := index.Build(p.Overlaid(overlay))
+		x, err := index.Build(basis)
 		baseBuilt <- built{x, err}
 	}()
 	h, headErr := opened()
@@ -115,7 +119,10 @@ func (s Store) Describe(root string, sources Sources, headOverlay map[string]ind
 	p = sources.Scoped(p)
 	build := func(p *index.Project) (*index.Index, error) { return s.Build(p, sources) }
 	if len(headOverlay) > 0 {
-		p, build = p.Overlaid(headOverlay), index.Build
+		if p, err = p.Overlaid(headOverlay); err != nil {
+			return nil, err
+		}
+		build = index.Build
 	}
 	return r.describe(p, headOverlay, func() (head, error) {
 		x, err := build(p)

@@ -54,7 +54,10 @@ func revision(t *testing.T, overlay map[string]index.Overlaid, changed []changes
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p.Overlaid(overlay))
+	if p, err = p.Overlaid(overlay); err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,5 +568,22 @@ func TestABaseThatDiffersInBodiesSharesTheHeadsFacts(t *testing.T) {
 				t.Errorf("shared the facts of %d files, want any: %v", shared, c.shares)
 			}
 		})
+	}
+}
+
+func TestTheBaseTakesTheManifestTheDiffChanged(t *testing.T) {
+	const base, head = "{\"extra\": {}}\n", "{\"extra\": {\"laravel\": {\"dont-discover\": [\"*\"]}}}\n"
+	diff := "--- a/composer.json\n+++ b/composer.json\n@@ -1 +1 @@\n-" + base + "+" + head +
+		"--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-a\n+b\n"
+	patch, err := changes.Parse("the diff", []byte(diff), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := graph.BaseOverlay(patch, map[string]index.Overlaid{index.RootManifest: index.Contents([]byte(head))}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contents, _ := overlay[index.RootManifest].Read(); len(overlay) != 1 || string(contents) != base {
+		t.Errorf("the base overlays %d files, with the manifest %q; want only the manifest, %q", len(overlay), contents, base)
 	}
 }

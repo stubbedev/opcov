@@ -67,13 +67,17 @@ func TestAnEditedBodyDecidesAgainWhatACallerNarrowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := searcher(t, project.Overlaid(map[string]index.Overlaid{
+	project, err = project.Overlaid(map[string]index.Overlaid{
 		contextPath:                 index.Contents([]byte(contextCode)),
 		"app/Edited/Store.php":      index.Contents([]byte(storeCode)),
 		"app/Edited/CloudStore.php": index.Contents([]byte(cloudCode)),
 		"app/Edited/FileStore.php":  index.Contents([]byte(strings.Replace(cloudCode, "CloudStore", "FileStore", 1))),
 		"app/Edited/Caller.php":     index.Contents([]byte(callerCode)),
-	}))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := searcher(t, project)
 	wanted, err := target.Parse(`method App\Edited\FileStore::write`)
 	if err != nil {
 		t.Fatal(err)

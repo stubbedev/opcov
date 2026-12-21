@@ -37,7 +37,7 @@ const (
 
 var (
 	gitSettings = []string{"-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false"}
-	phpPaths    = "*" + scripts.Extension
+	inputPaths  = []string{"--", "*" + scripts.Extension, index.RootManifest}
 )
 
 type revisions struct {
@@ -130,7 +130,7 @@ func readObjects(reader *bufio.Reader, revision string, wanted []string) ([][]by
 }
 
 func headOverlay(root, head string) (map[string]index.Overlaid, *failure.Failure) {
-	differing, failed := git(root, "diff", "--name-status", "--no-renames", "--relative", "-z", head, "--", phpPaths)
+	differing, failed := git(root, append([]string{"diff", "--name-status", "--no-renames", "--relative", "-z", head}, inputPaths...)...)
 	if failed != nil {
 		return nil, failed
 	}
@@ -145,7 +145,7 @@ func headOverlay(root, head string) (map[string]index.Overlaid, *failure.Failure
 		}
 		fromHead = append(fromHead, path)
 	}
-	untracked, failed := git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", phpPaths)
+	untracked, failed := git(root, append([]string{"ls-files", "--others", "--exclude-standard", "-z"}, inputPaths...)...)
 	if failed != nil {
 		return nil, failed
 	}

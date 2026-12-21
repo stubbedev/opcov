@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stubbedev/opcov/internal/casefile"
@@ -23,7 +24,7 @@ const (
 	notPHP        = "not php"
 	manifest      = `{"autoload": {"psr-4": {"App\\": "src/"}}, "autoload-dev": {"psr-4": {"Tests\\": "tests/"}}}`
 	composerDir   = "vendor/composer"
-	manifestName  = "composer.json"
+	manifestName  = index.RootManifest
 	calc          = "src/Calc.php"
 	calcTest      = "tests/CalcTest.php"
 	clock         = "app/Services/Clock.php"
@@ -73,6 +74,15 @@ func open(t *testing.T, root string) *index.Project {
 	return p
 }
 
+func overlay(t *testing.T, p *index.Project, contents map[string]index.Overlaid) *index.Project {
+	t.Helper()
+	overlaid, err := p.Overlaid(contents)
+	if err != nil {
+		t.Fatalf(errOpen, p.Root(), err)
+	}
+	return overlaid
+}
+
 func TestEmptyAutoloadMapsAreEmptyAndAutoloadDevCountsAsProjectCode(t *testing.T) {
 	root := t.TempDir()
 	for _, generated := range generatedMaps {
@@ -96,7 +106,7 @@ func TestAnOverlayReplacesRemovesAndAddsProjectSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := open(t, root)
-	overlaid := plain.Overlaid(map[string]index.Overlaid{
+	overlaid := overlay(t, plain, map[string]index.Overlaid{
 		clock:       index.Absent(),
 		calendar:    index.Contents([]byte(emptyPHP)),
 		notes:       index.Contents([]byte(notPHP)),
@@ -221,7 +231,7 @@ func TestACachedBuildReusesTheFilesThatDidNotChange(t *testing.T) {
 	if warm.Changed || warm.Index.Stats() != cold.Index.Stats() {
 		t.Errorf("a build from an unchanged cache: changed %v, stats %+v; want unchanged and %+v", warm.Changed, warm.Index.Stats(), cold.Index.Stats())
 	}
-	edited := buildCached(t, plain.Overlaid(map[string]index.Overlaid{clock: index.Contents([]byte(emptyPHP))}), decoded)
+	edited := buildCached(t, overlay(t, plain, map[string]index.Overlaid{clock: index.Contents([]byte(emptyPHP))}), decoded)
 	if !edited.Changed {
 		t.Error("a build after an edit left the cache unchanged")
 	}
@@ -257,5 +267,28 @@ func TestTheFacadeCountIsTheFacadesTheRuntimeResolves(t *testing.T) {
 		if got := x.Stats().Facades; got != want {
 			t.Errorf("%s: Stats().Facades = %d, want %d", name, got, want)
 		}
+	}
+}
+
+func TestAnOverlaidManifestReplacesTheAutoloadScope(t *testing.T) {
+	plain := open(t, filepath.Join(fixtures, projectName))
+	for name, c := range map[string]struct {
+		manifest index.Overlaid
+		kept     string
+	}{
+		"another directory": {index.Contents([]byte(`{"autoload": {"psr-4": {"App\\Services\\": "app/Services/"}}}`)), "app/Services"},
+		"no manifest":       {index.Absent(), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var want []string
+			for _, file := range plain.SourceFiles() {
+				if c.kept != "" && strings.HasPrefix(plain.Relative(file), c.kept) {
+					want = append(want, file)
+				}
+			}
+			if got := overlay(t, plain, map[string]index.Overlaid{index.RootManifest: c.manifest}).SourceFiles(); !slices.Equal(got, want) {
+				t.Errorf(errFiles, sourceFiles, got, want)
+			}
+		})
 	}
 }

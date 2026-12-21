@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	rootManifest = "composer.json"
+	RootManifest = "composer.json"
+	noManifest   = "{}"
 	opOpen       = "open"
 	opRead       = "read"
 	opStat       = "stat"
@@ -39,6 +40,8 @@ type Overlaid struct {
 
 func Absent() Overlaid { return Overlaid{} }
 
+func IsInput(path string) bool { return path == RootManifest || scripts.IsPHP(path) }
+
 func Contents(contents []byte) Overlaid { return Overlaid{contents: contents, present: true} }
 
 func (o Overlaid) Read() ([]byte, bool) { return o.contents, o.present }
@@ -48,6 +51,7 @@ type Project struct {
 	autoload    *composer.Autoload
 	scope       []string
 	development []string
+	developed   bool
 	overlay     map[string]Overlaid
 	fsys        fs.FS
 	env         func(name string) (string, bool)
@@ -70,30 +74,37 @@ func Open(root string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf(errManifest, root, err)
 	}
-	sections, err := readManifest(filepath.Join(root, rootManifest))
-	if err != nil {
+	p := &Project{root: root, fsys: hostfs.OS(), env: os.LookupEnv}
+	if err := p.load(p.fsys); err != nil {
 		return nil, err
 	}
-	autoload, err := composer.Load(composer.OSHost(), root)
-	if err != nil {
-		return nil, fmt.Errorf(errAutoload, root, err)
-	}
-	if autoload.Source() != composer.Generated {
-		return nil, fmt.Errorf(errNotDumped, root)
-	}
-	return &Project{
-		root:        root,
-		autoload:    autoload,
-		scope:       sections.Autoload.scope(root),
-		development: sections.Develop.scope(root),
-		fsys:        hostfs.OS(),
-		env:         os.LookupEnv,
-	}, nil
+	return p, nil
 }
 
-func readManifest(path string) (manifest, error) {
+func (p *Project) load(fsys fs.FS) error {
+	sections, err := readManifest(fsys, filepath.Join(p.root, RootManifest))
+	if err != nil {
+		return err
+	}
+	host := composer.OSHost()
+	host.FS = fsys
+	autoload, err := composer.Load(host, p.root)
+	if err != nil {
+		return fmt.Errorf(errAutoload, p.root, err)
+	}
+	if autoload.Source() != composer.Generated {
+		return fmt.Errorf(errNotDumped, p.root)
+	}
+	p.autoload, p.scope, p.development = autoload, sections.Autoload.scope(p.root), sections.Develop.scope(p.root)
+	if p.developed {
+		p.scope = p.withDevelopment()
+	}
+	return nil
+}
+
+func readManifest(fsys fs.FS, path string) (manifest, error) {
 	var sections manifest
-	data, err := hostfs.ReadFile(hostfs.OS(), path)
+	data, err := hostfs.ReadFile(fsys, path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return sections, fmt.Errorf(errNotComposer, ErrNotComposer, path)
 	}
@@ -132,11 +143,16 @@ func (r autoloadRules) scope(root string) []string {
 
 func (p *Project) WithDevelopment() *Project {
 	developed := *p
-	developed.scope = slices.Compact(slices.Sorted(slices.Values(slices.Concat(p.scope, p.development))))
+	developed.developed = true
+	developed.scope = p.withDevelopment()
 	return &developed
 }
 
-func (p *Project) Overlaid(overlay map[string]Overlaid) *Project {
+func (p *Project) withDevelopment() []string {
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(p.scope, p.development))))
+}
+
+func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 	overlaid := *p
 	overlaid.overlay = make(map[string]Overlaid, len(overlay))
 	files := fstest.MapFS{}
@@ -147,8 +163,14 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) *Project {
 			files[hostfs.Name(abs)] = &fstest.MapFile{Data: entry.contents}
 		}
 	}
-	overlaid.fsys = overlayFS{base: hostfs.OS(), overlay: overlaid.overlay, files: files}
-	return &overlaid
+	fsys := overlayFS{base: hostfs.OS(), overlay: overlaid.overlay, files: files}
+	overlaid.fsys = fsys
+	if entry, changed := overlay[RootManifest]; changed {
+		if err := overlaid.load(fsys.withManifest(filepath.Join(p.root, RootManifest), entry)); err != nil {
+			return nil, err
+		}
+	}
+	return &overlaid, nil
 }
 
 func (p *Project) WithEnv(env func(name string) (string, bool)) *Project {
@@ -278,6 +300,16 @@ type overlayFS struct {
 	base    fs.FS
 	overlay map[string]Overlaid
 	files   fstest.MapFS
+}
+
+func (o overlayFS) withManifest(abs string, entry Overlaid) overlayFS {
+	if entry.present {
+		return o
+	}
+	o.overlay, o.files = maps.Clone(o.overlay), maps.Clone(o.files)
+	o.overlay[abs] = Contents([]byte(noManifest))
+	o.files[hostfs.Name(abs)] = &fstest.MapFile{Data: []byte(noManifest)}
+	return o
 }
 
 func (o overlayFS) entry(name string) (Overlaid, bool) {

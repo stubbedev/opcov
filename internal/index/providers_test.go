@@ -17,14 +17,15 @@ const (
 	gateProvider        = "app/Providers/GateProvider.php"
 	cachedConfiguration = "<?php return array (\n  'app' => \n  array (\n    'providers' => \n    array (\n      0 => 'App\\\\Providers\\\\ConfiguredProvider',\n    ),\n  ),\n);\n"
 	cachedPackages      = "<?php return array (\n  'shelved/kit' => \n  array (\n    'providers' => \n    array (\n      0 => 'Shelved\\\\Kit\\\\KitServiceProvider',\n    ),\n  ),\n);\n"
+	ignoringPackages    = `{"autoload": {"psr-4": {"App\\\\": "app/"}}, "extra": {"laravel": {"dont-discover": ["*"]}}}`
 	legacyBootstrap     = "<?php\n\n$app = new Illuminate\\Foundation\\Application(dirname(__DIR__));\n\nreturn $app;\n"
 	unconditionalGate   = "<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Support\\ServiceProvider;\n\nclass GateProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->register(LocalMailProvider::class);\n    }\n}\n"
 	returningGate       = "<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Support\\ServiceProvider;\n\nclass GateProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        if ($this->app->environment('local')) {\n            return;\n        }\n        foreach ([LocalMailProvider::class] as $provider) {\n            $this->app->register($provider);\n        }\n    }\n}\n"
 )
 
-func providersOf(t *testing.T, overlay map[string]index.Overlaid) *index.Index {
+func providersOf(t *testing.T, contents map[string]index.Overlaid) *index.Index {
 	t.Helper()
-	x, err := index.Build(open(t, filepath.Join(fixtures, providersName)).WithEnv(noEnvironment).Overlaid(overlay))
+	x, err := index.Build(overlay(t, open(t, filepath.Join(fixtures, providersName)).WithEnv(noEnvironment), contents))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +82,10 @@ func TestTheProvidersAreTheOnesLaravelRegisters(t *testing.T) {
 		"the framework configuration": {
 			overlay: map[string]index.Overlaid{"config/app.php": index.Absent()},
 			want:    slices.Concat([]string{events, cache, files, toolkit, "Built"}, listed),
+		},
+		"the framework configuration, ignoring every package": {
+			overlay: map[string]index.Overlaid{"config/app.php": index.Absent(), index.RootManifest: index.Contents([]byte(ignoringPackages))},
+			want:    slices.Concat([]string{events, cache, files, "Built"}, listed),
 		},
 		"a cached package manifest": {
 			overlay: map[string]index.Overlaid{"bootstrap/cache/packages.php": index.Contents([]byte(cachedPackages))},

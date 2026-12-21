@@ -159,7 +159,10 @@ func walkedFixture(t *testing.T, fixture string, overlay map[string]index.Overla
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p.Overlaid(overlay))
+	if p, err = p.Overlaid(overlay); err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p)
 	if err != nil {
 		t.Fatal(err)
 	}

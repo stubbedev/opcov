@@ -16,12 +16,11 @@ import (
 )
 
 const (
-	composerManifest = "composer.json"
-	composerLock     = "composer.lock"
-	appConfig        = "config/app.php"
-	configDirectory  = "config"
-	bootstrapApp     = "bootstrap/app.php"
-	autoloadMaps     = "vendor/composer"
+	composerLock    = "composer.lock"
+	appConfig       = "config/app.php"
+	configDirectory = "config"
+	bootstrapApp    = "bootstrap/app.php"
+	autoloadMaps    = "vendor/composer"
 
 	reasonInput     = "%s changed"
 	reasonBootstrap = "%s changed, which configures the application and the scripts it loads"
@@ -33,7 +32,7 @@ const (
 	errEdit         = "cannot apply the edit of %s: %w"
 )
 
-var rebuildFiles = []string{composerManifest, composerLock, appConfig}
+var rebuildFiles = []string{index.RootManifest, composerLock, appConfig}
 
 type Refresh interface{ refresh() }
 
