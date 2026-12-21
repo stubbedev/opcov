@@ -106,10 +106,7 @@ func searcher(t *testing.T, project *index.Project) *consumers.Searcher {
 			t.Errorf("close %s: %v", project.Root(), err)
 		}
 	})
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plugins := consumers.Runtime(x)
 	return consumers.New(x, plugins)
 }
 

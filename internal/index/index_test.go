@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/stubbedev/opcov/internal/casefile"
-	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 )
 
@@ -187,9 +186,6 @@ func TestEveryComposerFixtureBuildsAndDiscoversItsLaravelRuntime(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			if _, err := consumers.Runtime(x); err != nil {
-				t.Error(err)
-			}
 		})
 	}
 }
@@ -263,7 +259,6 @@ func TestACacheOfAnotherBuildIsEmptyAndACorruptOneIsRefused(t *testing.T) {
 }
 
 func TestTheFacadeCountIsTheFacadesTheRuntimeResolves(t *testing.T) {
-	t.Skip("stubbedev/phpkit#87: the Laravel plugin does not expose the facades it resolved, so Stats counts every Facade subclass")
 	for name, want := range map[string]int{projectName: 1, scriptsName: 0} {
 		_, x := loadedBy(t, open(t, filepath.Join(fixtures, name)))
 		if got := x.Stats().Facades; got != want {

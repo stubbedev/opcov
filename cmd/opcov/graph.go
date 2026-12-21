@@ -90,11 +90,7 @@ func openRevision(p *index.Project, changed []changes.File) (graph.Revision, err
 	if err != nil {
 		return graph.Revision{}, err
 	}
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		return graph.Revision{}, errors.Join(err, x.Close())
-	}
-	return graph.Revision{Index: x, Searcher: consumers.New(x, plugins), Changes: changed}, nil
+	return graph.Revision{Index: x, Searcher: consumers.New(x, consumers.Runtime(x)), Changes: changed}, nil
 }
 
 func walkGraph(request graphRequest) (graph.Graph, error) {

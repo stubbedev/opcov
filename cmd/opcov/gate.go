@@ -182,11 +182,7 @@ func (p projectProver) typed(root string, files map[string]outcomes.Sites) (type
 		return nil, fmt.Errorf(errUntyped, root, err)
 	}
 	defer func() { err = errors.Join(err, x.Close()) }()
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		return nil, fmt.Errorf(errUntyped, root, err)
-	}
-	return outcomes.New(x, plugins).Typed(files)
+	return outcomes.New(x, consumers.Runtime(x)).Typed(files)
 }
 
 func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, *failure.Failure) {

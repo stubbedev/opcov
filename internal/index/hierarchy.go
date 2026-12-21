@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/stubbedev/phpkit/codex"
+	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/types"
 
@@ -55,12 +56,13 @@ type Audience struct {
 
 type Hierarchy struct {
 	cb          *codex.Codebase
+	app         *application.App
 	classes     []string
 	descendants sync.Map
 }
 
-func newHierarchy(cb *codex.Codebase, files []scanned) *Hierarchy {
-	h := &Hierarchy{cb: cb}
+func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
+	h := &Hierarchy{cb: cb, app: app}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
 			h.classes = append(h.classes, class.Name())
@@ -293,6 +295,13 @@ func (h *Hierarchy) Sees(scope Scope, audience Audience) bool {
 	return slices.ContainsFunc(audience.Classes, func(root string) bool {
 		return h.Is(scope.Class, root) || h.Is(root, scope.Class) || h.UsesTrait(scope.Class, root)
 	})
+}
+
+func (h *Hierarchy) Facades() []string {
+	if h.app == nil {
+		return nil
+	}
+	return h.app.Facades()
 }
 
 func (h *Hierarchy) Builder(model string) (string, bool) {

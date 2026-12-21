@@ -66,10 +66,7 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 			return nil, errors.Join(err, x.Close())
 		}
 	}
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		return nil, errors.Join(err, x.Close())
-	}
+	plugins := consumers.Runtime(x)
 	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), prover: outcomes.New(x, plugins), inputs: read}, nil
 }
 

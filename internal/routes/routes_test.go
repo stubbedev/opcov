@@ -39,10 +39,7 @@ func gateTable(t *testing.T) routes.Table {
 			t.Error(err)
 		}
 	})
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plugins := consumers.Runtime(x)
 	declared, err := routes.Parse(gateFixture, []byte(authorized))
 	if err != nil {
 		t.Fatal(err)
@@ -115,10 +112,7 @@ func declaredRoutes(t *testing.T, overlay map[string]index.Overlaid) []string {
 			t.Error(err)
 		}
 	})
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plugins := consumers.Runtime(x)
 	var got []string
 	for _, d := range consumers.New(x, plugins).Routes().Declared() {
 		got = append(got, declaredRoute(d))

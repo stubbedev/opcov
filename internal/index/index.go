@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/phpdoc"
+	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/project"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -31,6 +32,7 @@ const (
 	errAliases   = "cannot discover the Laravel aliases of %s: %w"
 	errParse     = "cannot parse %s: %w"
 	errProviders = "cannot discover the Laravel providers of %s: %w"
+	errRuntime   = "cannot discover the Laravel runtime of %s: %w"
 )
 
 type Source struct {
@@ -90,7 +92,7 @@ func Build(p *Project) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	return assemble(p, walked), nil
+	return assemble(p, walked)
 }
 
 func BuildCached(p *Project, previous *Cache) (Cached, error) {
@@ -98,18 +100,43 @@ func BuildCached(p *Project, previous *Cache) (Cached, error) {
 	if err != nil {
 		return Cached{}, err
 	}
+	x, err := assemble(p, walked)
+	if err != nil {
+		return Cached{}, err
+	}
 	next, changed := previous.next(walked.files)
-	return Cached{Index: assemble(p, walked), Cache: next, Changed: changed}, nil
+	return Cached{Index: x, Cache: next, Changed: changed}, nil
 }
 
-func assemble(p *Project, walked walk) *Index {
+func discover(p *Project, files []scanned) (*application.App, error) {
+	var sources []string
+	for _, f := range files {
+		if f.reach == everything {
+			sources = append(sources, f.source.Abs)
+		}
+	}
+	app, err := application.Discover(p.FS(), p.Autoload(), sources)
+	if errors.Is(err, laravel.ErrNotLaravel) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf(errRuntime, p.Root(), err)
+	}
+	return app, nil
+}
+
+func assemble(p *Project, walked walk) (*Index, error) {
 	files := walked.files
+	app, err := discover(p, files)
+	if err != nil {
+		return nil, err
+	}
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files), unfollowed: walked.unfollowed, loaded: walked.loaded}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, app), unfollowed: walked.unfollowed, loaded: walked.loaded}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
@@ -125,7 +152,7 @@ func assemble(p *Project, walked walk) *Index {
 	}
 	slices.Sort(x.scriptDirs)
 	x.scriptDirs = slices.Compact(x.scriptDirs)
-	return x
+	return x, nil
 }
 
 type walk struct {
@@ -412,6 +439,10 @@ func (x *Index) Codebase() *codex.Codebase { return x.codebase }
 
 func (x *Index) Hierarchy() *Hierarchy { return x.hierarchy }
 
+func (x *Index) Application() (*application.App, bool) {
+	return x.hierarchy.app, x.hierarchy.app != nil
+}
+
 func (x *Index) Sources() []*Source { return x.sources }
 
 func (x *Index) Source(path string) (*Source, bool) {
@@ -432,7 +463,7 @@ func (x *Index) Stats() Stats {
 		Scanned: x.scanned,
 		Sources: len(x.sources),
 		Models:  len(x.hierarchy.Descendants(EloquentModel)),
-		Facades: len(x.hierarchy.Descendants(facade)),
+		Facades: len(x.hierarchy.Facades()),
 	}
 }
 

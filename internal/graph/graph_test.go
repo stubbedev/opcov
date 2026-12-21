@@ -58,10 +58,7 @@ func revision(t *testing.T, overlay map[string]index.Overlaid, changed []changes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = x.Close() })
-	plugins, err := consumers.Runtime(x)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plugins := consumers.Runtime(x)
 	return graph.Revision{Index: x, Searcher: consumers.New(x, plugins), Changes: changed}
 }
 
