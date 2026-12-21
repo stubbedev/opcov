@@ -51,6 +51,7 @@ type resolved struct {
 	scope     index.Scope
 	copies    []copyOf
 	reference Reference
+	floor     target.Resolution
 }
 
 type facts struct {
@@ -156,7 +157,7 @@ func (s *Searcher) analyse(source *index.Source) *facts {
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
 	for _, site := range sites {
-		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference}
+		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference, floor: site.floor}
 		if site.inTrait {
 			copies, ok := users[site.class]
 			if !ok {
@@ -242,17 +243,20 @@ func (s *Searcher) Uses(request target.Request) Search {
 
 func (s *Searcher) matched(m *matcher, path string, entry resolved) []Use {
 	if len(entry.copies) == 0 {
-		return uses(m, path, entry.line, "", entry.reference, entry.scope)
+		return uses(m, path, entry, "")
 	}
 	var found []Use
 	for _, c := range entry.copies {
-		found = append(found, uses(m, path, entry.line, c.user, entry.reference.forCopy(c.user, c.parent), index.ScopeOf(c.user))...)
+		copied := entry
+		copied.reference, copied.scope = entry.reference.forCopy(c.user, c.parent), index.ScopeOf(c.user)
+		found = append(found, uses(m, path, copied, c.user)...)
 	}
 	return found
 }
 
-func uses(m *matcher, path string, line uint32, using string, reference Reference, scope index.Scope) []Use {
-	matches := m.matches(reference, scope)
+func uses(m *matcher, path string, entry resolved, using string) []Use {
+	reference := entry.reference
+	matches := m.matches(reference, entry.scope)
 	var key EntryKey
 	h := held{receivers: unknownClasses()}
 	switch r := reference.(type) {
@@ -265,7 +269,7 @@ func uses(m *matcher, path string, line uint32, using string, reference Referenc
 	}
 	found := make([]Use, len(matches))
 	for i, hit := range matches {
-		found[i] = Use{Path: path, Line: line, Target: m.attributed(hit.target, using), Resolution: hit.resolution, Key: key, held: h}
+		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: hit.resolution.Max(entry.floor), Key: key, held: h}
 	}
 	return found
 }

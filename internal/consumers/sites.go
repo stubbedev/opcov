@@ -21,6 +21,7 @@ type located struct {
 	class     string
 	inTrait   bool
 	reference Reference
+	floor     target.Resolution
 }
 
 type frame struct {
@@ -36,14 +37,23 @@ type collector struct {
 	typeOf  func(ast.NodeID) types.Type
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
+	bodies  []body
 	keys    map[ast.NodeID]EntryKey
 	found   []located
+
+	declaredFunctions map[uint32]codex.Member
 }
 
 func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result) []located {
-	c := &collector{source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{}}
+	c := &collector{
+		source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{},
+		declaredFunctions: map[uint32]codex.Member{},
+	}
 	for class := range source.Scan.Classes() {
 		c.scanned[class.Span().Start] = class
+	}
+	for function := range source.Scan.Functions() {
+		c.declaredFunctions[function.Span().Start] = function
 	}
 	c.typeOf = func(id ast.NodeID) types.Type {
 		if result == nil {
@@ -73,9 +83,11 @@ func (c *collector) this() string {
 	return c.frame().class
 }
 
-func (c *collector) push(n ast.Node, reference Reference) {
+func (c *collector) push(n ast.Node, reference Reference) { c.pushFloored(n, reference, target.Typed) }
+
+func (c *collector) pushFloored(n ast.Node, reference Reference, floor target.Resolution) {
 	f := c.frame()
-	c.found = append(c.found, located{offset: n.Span().Start, class: f.class, inTrait: f.inTrait, reference: reference})
+	c.found = append(c.found, located{offset: n.Span().Start, class: f.class, inTrait: f.inTrait, reference: reference, floor: floor})
 }
 
 func (c *collector) text(n ast.Node) string { return n.Span().Text(c.source.Src) }
@@ -104,6 +116,31 @@ func (c *collector) walk(root ast.Node) {
 			c.property(ast.Narrow[ast.PropertyFetch](n))
 		case ast.KindStaticPropertyFetch:
 			c.staticProperty(ast.Narrow[ast.StaticPropertyFetch](n))
+		case ast.KindMethod:
+			c.enter(n, c.methodBody(ast.Narrow[ast.Method](n)))
+			return false
+		case ast.KindFunctionDecl:
+			c.enter(n, c.functionBody(ast.Narrow[ast.FunctionDecl](n)))
+			return false
+		case ast.KindClosure:
+			closure := ast.Narrow[ast.Closure](n)
+			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()))
+			return false
+		case ast.KindArrowFunction:
+			arrow := ast.Narrow[ast.ArrowFunction](n)
+			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
+			c.place(arrow.Body(), func() (target.Resolution, bool) { return b.returns().certain() })
+			c.enter(n, b)
+			return false
+		case ast.KindReturn:
+			c.returned(ast.Narrow[ast.Return](n).Value())
+		case ast.KindParam:
+			c.defaulted(ast.Narrow[ast.Param](n))
+		case ast.KindPropertyItem:
+			item := ast.Narrow[ast.PropertyItem](n)
+			c.place(item.Default(), c.declared(c.own(c.frame()), ast.VariableName(c.source.Src, item.Var())))
+		case ast.KindAssign:
+			c.assigned(ast.Narrow[ast.Assign](n))
 		}
 		return true
 	})
@@ -190,6 +227,7 @@ func memberName(name ast.Expr, src string) (string, bool) {
 func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
 	member, ok := c.memberName(call.Name())
+	c.arguments(call.Args(), c.methods(receivers, member, ok))
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late})
 		return
@@ -203,6 +241,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 func (c *collector) staticCall(call ast.StaticCall) {
 	class := c.classReference(call.Class())
 	member, ok := c.memberName(call.Name())
+	c.arguments(call.Args(), c.methods(class.classes, member, ok))
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch})
 		return
@@ -214,11 +253,13 @@ func (c *collector) created(created ast.New) {
 	if anonymous := created.Anonymous(); !anonymous.IsNil() {
 		declared, ok := c.scanned[anonymous.Span().Start]
 		if ok {
+			c.arguments(created.Args(), c.constructors(knownClasses(declared.Name())))
 			c.push(created.Node(), NewUse{Classes: knownClasses(declared.Name()), Dispatch: Exact})
 		}
 		return
 	}
 	class := c.classReference(created.Class())
+	c.arguments(created.Args(), c.constructors(class.classes))
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
 }
 
@@ -239,6 +280,7 @@ func (c *collector) functionCall(call ast.Call) {
 		return
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
+		c.arguments(call.Args(), c.functions(candidates))
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
 }

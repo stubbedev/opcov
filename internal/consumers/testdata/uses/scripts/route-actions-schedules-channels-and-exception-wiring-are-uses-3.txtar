@@ -1,5 +1,3 @@
 {"targets": ["method App\\Console\\Reporter::send"], "within": []}
--- skip --
-needs the Go port of callable arrays as uses: route actions and [object, 'method'] callbacks
 -- want --
 routes/console.php:6 method App\Console\Reporter::send typed

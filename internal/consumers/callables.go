@@ -1,0 +1,501 @@
+package consumers
+
+import (
+	"iter"
+	"strings"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+
+	"github.com/stubbedev/opcov/internal/target"
+)
+
+const (
+	closureClass = `Closure`
+	pairElements = 2
+	pairHolder   = 0
+	pairMethod   = 1
+)
+
+type acceptance uint8
+
+const (
+	acceptsOther acceptance = iota
+	acceptsCallable
+	acceptsUnknown
+)
+
+func certainty(acceptances []acceptance, open bool) (target.Resolution, bool) {
+	unknown := open
+	for _, a := range acceptances {
+		switch a {
+		case acceptsCallable:
+			return target.Typed, true
+		case acceptsUnknown:
+			unknown = true
+		}
+	}
+	return target.ByName, unknown
+}
+
+func declaredAcceptance(cb *codex.Codebase, dst *types.Arena, declared types.Type) acceptance {
+	if declared.IsNil() {
+		return acceptsUnknown
+	}
+	if takesCallable(cb.Expand(dst, declared)) {
+		return acceptsCallable
+	}
+	return acceptsOther
+}
+
+func takesCallable(t types.Type) bool {
+	for atom := range t.Atoms() {
+		if callableAtom(atom) {
+			return true
+		}
+	}
+	return false
+}
+
+func callableAtom(t types.Type) bool {
+	switch t.Kind() {
+	case types.KindCallable:
+		return true
+	case types.KindNamed:
+		return strings.EqualFold(t.Class(), closureClass)
+	case types.KindString:
+		return t.StringFlags()&types.CallableString != 0
+	case types.KindShape:
+		return callableShape(t)
+	case types.KindTemplate:
+		return takesCallable(t.Bound())
+	}
+	return false
+}
+
+func callableShape(t types.Type) bool {
+	var holder, method types.Type
+	for item := range t.Elems() {
+		if key := item.Key(); key.Kind() == types.KindIntLit {
+			switch key.IntValue() {
+			case pairHolder:
+				holder = item.Value()
+			case pairMethod:
+				method = item.Value()
+			}
+		}
+	}
+	return anyAtom(holder, func(atom types.Type) bool {
+		switch atom.Kind() {
+		case types.KindNamed, types.KindObject, types.KindClassString, types.KindClassStringLit:
+			return true
+		}
+		return false
+	}) && anyAtom(method, func(atom types.Type) bool {
+		return atom.Kind() == types.KindString || atom.Kind() == types.KindStringLit
+	})
+}
+
+func anyAtom(t types.Type, matches func(types.Type) bool) bool {
+	for atom := range t.Atoms() {
+		if matches(atom) {
+			return true
+		}
+	}
+	return false
+}
+
+func bareName(name string) string { return strings.TrimPrefix(name, token.TextVariablePrefix) }
+
+type slot struct {
+	position int
+	name     string
+}
+
+func (s slot) param(member codex.Member) (codex.Param, bool) {
+	var last codex.Param
+	i := 0
+	for param := range member.Params() {
+		if s.name == "" && i == s.position || s.name != "" && strings.EqualFold(bareName(param.Name()), s.name) {
+			return param, true
+		}
+		last = param
+		i++
+	}
+	if s.name == "" && i > 0 && last.Flags()&symbols.Variadic != 0 {
+		return last, true
+	}
+	return codex.Param{}, false
+}
+
+func assertsCallable(member codex.Member, param codex.Param) bool {
+	for assertion := range member.Assertions() {
+		if assertion.Kind() == codex.AssertsIfTrue && !assertion.Negated() &&
+			bareName(assertion.Target()) == bareName(param.Name()) && takesCallable(assertion.Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+func argumentAcceptance(cb *codex.Codebase, dst *types.Arena, member codex.Member, s slot) (acceptance, bool) {
+	param, ok := s.param(member)
+	if !ok {
+		return 0, false
+	}
+	if assertsCallable(member, param) {
+		return acceptsCallable, true
+	}
+	return declaredAcceptance(cb, dst, param.Type()), true
+}
+
+type body interface {
+	returns() acceptance
+	parameter(name string) acceptance
+}
+
+type unknownBody struct{}
+
+func (unknownBody) returns() acceptance         { return acceptsUnknown }
+func (unknownBody) parameter(string) acceptance { return acceptsUnknown }
+
+type declaredBody struct {
+	cb     *codex.Codebase
+	dst    *types.Arena
+	member codex.Member
+}
+
+func (b declaredBody) returns() acceptance {
+	return declaredAcceptance(b.cb, b.dst, b.member.Type())
+}
+
+func (b declaredBody) parameter(name string) acceptance {
+	param, ok := slot{name: name}.param(b.member)
+	if !ok {
+		return acceptsUnknown
+	}
+	return declaredAcceptance(b.cb, b.dst, param.Type())
+}
+
+type closureBody struct {
+	cb       *codex.Codebase
+	dst      *types.Arena
+	callable types.Type
+	declared bool
+	params   ast.Nodes[ast.Param]
+	src      string
+}
+
+func (b closureBody) returns() acceptance {
+	if !b.declared || b.callable.Kind() != types.KindCallable {
+		return acceptsUnknown
+	}
+	return declaredAcceptance(b.cb, b.dst, b.callable.Return())
+}
+
+func (b closureBody) parameter(name string) acceptance {
+	if b.callable.Kind() != types.KindCallable {
+		return acceptsUnknown
+	}
+	for i, param := range b.params.All() {
+		if ast.VariableName(b.src, param.Var()) != name {
+			continue
+		}
+		if param.Type().IsNil() || i >= b.callable.Len() {
+			return acceptsUnknown
+		}
+		return declaredAcceptance(b.cb, b.dst, b.callable.At(i).ParamType())
+	}
+	return acceptsUnknown
+}
+
+func mayBeText(e ast.Expr, src string) bool {
+	switch e.Kind() {
+	case ast.KindClosure, ast.KindArrowFunction, ast.KindArray, ast.KindList:
+		return false
+	case ast.KindLiteral:
+		kind := ast.Narrow[ast.Literal](e).Token()
+		return kind != token.IntegerLiteral && kind != token.FloatLiteral
+	case ast.KindConstFetch:
+		switch strings.ToLower(lexer.TrimLeadingSeparator(e.Span().Text(src))) {
+		case token.TextTrue, token.TextFalse, token.TextNull:
+			return false
+		}
+	}
+	return true
+}
+
+func callablePair(e ast.Expr, src string) (ast.Expr, ast.Expr, bool) {
+	array, ok := ast.As[ast.Array](e)
+	if !ok || array.Items().Len() != pairElements {
+		return ast.Expr{}, ast.Expr{}, false
+	}
+	holder, method := array.Items().At(pairHolder), array.Items().At(pairMethod)
+	for _, item := range []ast.ArrayItem{holder, method} {
+		if !item.Key().IsNil() || item.Unpack() || !mayBeText(item.Value(), src) {
+			return ast.Expr{}, ast.Expr{}, false
+		}
+	}
+	return holder.Value(), method.Value(), true
+}
+
+func (c *collector) place(value ast.Expr, accepted func() (target.Resolution, bool)) {
+	holder, method, ok := callablePair(value, c.source.Src)
+	if !ok {
+		return
+	}
+	floor, placed := accepted()
+	if !placed {
+		return
+	}
+	c.pushFloored(value.Node(), c.pairUse(holder, method), floor)
+}
+
+func (c *collector) pairUse(holder, method ast.Expr) Reference {
+	member, named := c.memberName(method)
+	if class, ok := c.heldClass(holder); ok {
+		if !named {
+			return AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch}
+		}
+		return StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch}
+	}
+	receivers, throughThis := c.holders(holder)
+	if !named {
+		return AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}
+	}
+	return MethodUse{Member: member, Receivers: receivers, Query: c.query(holder), Dispatch: Late, ThroughThis: throughThis}
+}
+
+func (c *collector) heldClass(holder ast.Expr) (classReference, bool) {
+	if fetch, ok := ast.As[ast.ClassConstFetch](holder); ok {
+		if member, named := c.memberName(fetch.Name()); named && strings.EqualFold(member, token.TextClass) {
+			return c.classReference(fetch.Class()), true
+		}
+	}
+	if class, ok := ast.StringValue(holder, c.source.Src); ok {
+		return classReference{classes: knownClasses(lexer.TrimLeadingSeparator(class)), dispatch: Exact}, true
+	}
+	return classReference{}, false
+}
+
+func (c *collector) holders(holder ast.Expr) (Classes, bool) {
+	if codex.IsThis(holder, c.source.Src) {
+		return c.own(c.frame()), true
+	}
+	return c.classes(holder.ID()), false
+}
+
+func (c *collector) arguments(args ast.ArgList, callees func() ([]codex.Member, bool)) {
+	for i, arg := range args.Args().All() {
+		if arg.Placeholder() {
+			continue
+		}
+		s := slot{position: i}
+		if name := arg.Name(); !name.IsNil() {
+			s.name = c.text(name.Node())
+		}
+		c.place(arg.Value(), func() (target.Resolution, bool) {
+			members, open := callees()
+			acceptances := make([]acceptance, 0, len(members))
+			for _, member := range members {
+				if a, ok := argumentAcceptance(c.h.Codebase(), c.dst, member, s); ok {
+					acceptances = append(acceptances, a)
+				}
+			}
+			return certainty(acceptances, open)
+		})
+	}
+}
+
+func (c *collector) concrete(classes Classes) Classes {
+	trait := c.frame().class
+	found := make([]string, 0, len(classes.Known))
+	for _, class := range classes.Known {
+		switch class {
+		case usingClass:
+			found = append(found, c.h.TraitUsers(trait)...)
+		case usingParent:
+			for _, user := range c.h.TraitUsers(trait) {
+				if k, ok := c.h.Class(user); ok && k.Decl().Parent() != "" {
+					found = append(found, k.Decl().Parent())
+				}
+			}
+		default:
+			found = append(found, class)
+		}
+	}
+	return classes.with(found)
+}
+
+func (c *collector) methods(receivers Classes, member string, named bool) func() ([]codex.Member, bool) {
+	return func() ([]codex.Member, bool) {
+		if !named {
+			return nil, true
+		}
+		classes := c.concrete(receivers)
+		open := classes.Open
+		var found []codex.Member
+		for _, class := range classes.Known {
+			lookup, ok := c.method(class, member)
+			if builder, forwards := c.h.Builder(class); !ok && forwards {
+				lookup, ok = c.method(builder, member)
+			}
+			if !ok {
+				open = true
+				continue
+			}
+			found = append(found, lookup.Member())
+		}
+		return found, open
+	}
+}
+
+func (c *collector) method(class, member string) (codex.Lookup, bool) {
+	if lookup, ok := c.h.Lookup(target.Method, class, member); ok {
+		return lookup, true
+	}
+	k, ok := c.h.Class(class)
+	if !ok {
+		return codex.Lookup{}, false
+	}
+	for declared := range chain(k.Decl(), k.Ancestors()) {
+		for mixin := range declared.Mixins() {
+			if mixin.Kind() != types.KindNamed {
+				continue
+			}
+			if lookup, ok := c.h.Lookup(target.Method, mixin.Class(), member); ok {
+				return lookup, true
+			}
+		}
+	}
+	return codex.Lookup{}, false
+}
+
+func chain(first codex.ClassLike, rest iter.Seq[codex.ClassLike]) iter.Seq[codex.ClassLike] {
+	return func(yield func(codex.ClassLike) bool) {
+		if !yield(first) {
+			return
+		}
+		for ancestor := range rest {
+			if !yield(ancestor) {
+				return
+			}
+		}
+	}
+}
+
+func (c *collector) constructors(classes Classes) func() ([]codex.Member, bool) {
+	return func() ([]codex.Member, bool) {
+		concrete := c.concrete(classes)
+		var found []codex.Member
+		for _, class := range concrete.Known {
+			if lookup, ok := c.h.Lookup(target.Method, class, constructor); ok {
+				found = append(found, lookup.Member())
+			}
+		}
+		return found, concrete.Open
+	}
+}
+
+func (c *collector) functions(candidates []string) func() ([]codex.Member, bool) {
+	return func() ([]codex.Member, bool) {
+		for _, candidate := range candidates {
+			if function, ok := c.h.Codebase().Function(candidate); ok {
+				return []codex.Member{function}, false
+			}
+		}
+		return nil, true
+	}
+}
+
+func (c *collector) declared(owners Classes, property string) func() (target.Resolution, bool) {
+	return func() (target.Resolution, bool) {
+		acceptances := make([]acceptance, 0, len(owners.Known))
+		for _, class := range owners.Known {
+			lookup, ok := c.h.Lookup(target.Property, class, property)
+			if !ok {
+				acceptances = append(acceptances, acceptsUnknown)
+				continue
+			}
+			acceptances = append(acceptances, declaredAcceptance(c.h.Codebase(), c.dst, lookup.Type(c.dst)))
+		}
+		return certainty(acceptances, owners.Open)
+	}
+}
+
+func (c *collector) assigned(assign ast.Assign) {
+	if assign.Op() != token.Equals || assign.ByRef() {
+		return
+	}
+	switch assign.Target().Kind() {
+	case ast.KindPropertyFetch:
+		fetch := ast.Narrow[ast.PropertyFetch](assign.Target())
+		member, ok := c.memberName(fetch.Name())
+		if !ok {
+			return
+		}
+		owners, _ := c.receiver(fetch.Object())
+		c.place(assign.Value(), c.declared(owners, member))
+	case ast.KindStaticPropertyFetch:
+		fetch := ast.Narrow[ast.StaticPropertyFetch](assign.Target())
+		variable, ok := ast.As[ast.Variable](fetch.Name())
+		if !ok {
+			return
+		}
+		c.place(assign.Value(), c.declared(c.classReference(fetch.Class()).classes, ast.VariableName(c.source.Src, variable)))
+	}
+}
+
+func (c *collector) body() (body, bool) {
+	if len(c.bodies) == 0 {
+		return nil, false
+	}
+	return c.bodies[len(c.bodies)-1], true
+}
+
+func (a acceptance) certain() (target.Resolution, bool) { return certainty([]acceptance{a}, false) }
+
+func (c *collector) returned(value ast.Expr) {
+	if b, ok := c.body(); ok && !value.IsNil() {
+		c.place(value, func() (target.Resolution, bool) { return b.returns().certain() })
+	}
+}
+
+func (c *collector) defaulted(param ast.Param) {
+	if b, ok := c.body(); ok && !param.Default().IsNil() {
+		name := ast.VariableName(c.source.Src, param.Var())
+		c.place(param.Default(), func() (target.Resolution, bool) { return b.parameter(name).certain() })
+	}
+}
+
+func (c *collector) enter(n ast.Node, b body) {
+	c.bodies = append(c.bodies, b)
+	ast.Children(n, c.walk)
+	c.bodies = c.bodies[:len(c.bodies)-1]
+}
+
+func (c *collector) methodBody(method ast.Method) body {
+	lookup, ok := c.h.Lookup(target.Method, c.frame().class, c.text(method.Name().Node()))
+	if !ok {
+		return unknownBody{}
+	}
+	return declaredBody{cb: c.h.Codebase(), dst: c.dst, member: lookup.Member()}
+}
+
+func (c *collector) functionBody(function ast.FunctionDecl) body {
+	member, ok := c.declaredFunctions[function.Span().Start]
+	if !ok {
+		return unknownBody{}
+	}
+	return declaredBody{cb: c.h.Codebase(), dst: c.dst, member: member}
+}
+
+func (c *collector) closureBody(n ast.Node, params ast.Nodes[ast.Param], returnType ast.Type) body {
+	return closureBody{
+		cb: c.h.Codebase(), dst: c.dst, callable: c.typeOf(n.ID()), declared: !returnType.IsNil(), params: params, src: c.source.Src,
+	}
+}

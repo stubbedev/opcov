@@ -1,0 +1,112 @@
+{"targets": ["method App\\Calls\\Service::run"], "within": ["app/Calls"]}
+-- app/Calls/Paths.php --
+<?php
+
+namespace App\Calls;
+
+trait Unlinks
+{
+    public function clean(string $first, string $second): void
+    {
+        $this->unlink([$first, $second]);
+    }
+}
+
+class Inner
+{
+    public function accept(array $values): void
+    {
+    }
+}
+
+/** @mixin Inner */
+class Wrapper
+{
+    public function __call(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+}
+
+final class Paths
+{
+    use Unlinks;
+
+    public function unlink(array $paths): void
+    {
+    }
+
+    public function run(Wrapper $wrapper, string $first, string $second, array $items): void
+    {
+        $wrapper->accept([$first, $second]);
+        usort($items, [static fn (): int => 0, static fn (): int => 1]);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- want --

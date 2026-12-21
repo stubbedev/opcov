@@ -1,0 +1,105 @@
+{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::build", "method App\\Calls\\Service::check", "method App\\Calls\\Service::other"], "within": ["app/Calls"]}
+-- app/Calls/Positions.php --
+<?php
+
+namespace App\Calls;
+
+final class Positions
+{
+    /** @var callable */
+    private $handler;
+
+    private array $pair;
+
+    public function handler(Service $service): callable
+    {
+        return [$service, 'run'];
+    }
+
+    public function store(Service $service): void
+    {
+        $this->handler = [$service, 'check'];
+        $this->pair = [$service, 'other'];
+    }
+
+    public function untyped(Service $service)
+    {
+        return [$service, 'build'];
+    }
+
+    public function listed(Service $service): array
+    {
+        return [$service, 'other'];
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- want --
+app/Calls/Positions.php:14 method App\Calls\Service::run typed
+app/Calls/Positions.php:19 method App\Calls\Service::check typed
+app/Calls/Positions.php:25 method App\Calls\Service::build by_name
