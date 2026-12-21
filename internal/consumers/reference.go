@@ -3,6 +3,7 @@ package consumers
 import (
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -82,18 +83,11 @@ type AnyUse struct {
 	Dispatch  Dispatch
 }
 
-func shortName(name string) string {
-	if _, short, ok := strings.CutLast(name, nsSeparator); ok {
-		return short
-	}
-	return name
-}
-
 func firstShortName(candidates []string) string {
 	if len(candidates) == 0 {
 		return ""
 	}
-	return strings.ToLower(shortName(candidates[0]))
+	return strings.ToLower(index.ShortName(candidates[0]))
 }
 
 func (r FunctionUse) word() string      { return firstShortName(r.Candidates) }

@@ -26,7 +26,6 @@ const (
 	testSeparator    = "::"
 	pathSeparator    = string(filepath.Separator)
 	readVerb         = "read"
-	errRebuild       = "cannot rebuild the base version of %s from the diff: %v"
 	errStaleBase     = "%s: the diff's base has sha256 %s, the baseline records %s"
 	errStaleFile     = "%s: the file has sha256 %s, the baseline records %s, and the diff does not change it"
 	errStaleMissing  = "%s: the file does not exist, and the diff does not delete it"
@@ -204,7 +203,7 @@ func (c *context) plan(change changes.FilePatch, index int) (Effect, *measured, 
 	}
 	baseBytes, err := changes.Original(currentBytes, change.Hunks)
 	if err != nil {
-		return nil, nil, failure.NewFailed(fmt.Sprintf(errRebuild, old, err))
+		return nil, nil, failure.NewFailed(fmt.Sprintf(changes.ErrRebuild, old, err))
 	}
 	baseVersion, failed := parseVersion(*old, baseBytes)
 	if failed != nil {

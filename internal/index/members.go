@@ -16,6 +16,7 @@ const (
 	variableSigil     = "$"
 	digitSeparator    = "_"
 	anonymousTemplate = "{anonymous-class:%s:%d:%d}"
+	lineFeed          = "\n"
 )
 
 type Member struct {
@@ -23,6 +24,14 @@ type Member struct {
 	First  uint32
 	Last   uint32
 	Target target.Target
+}
+
+func (s *Source) LineCount() uint32 {
+	count := strings.Count(s.Src, lineFeed)
+	if s.Src != "" && !strings.HasSuffix(s.Src, lineFeed) {
+		count++
+	}
+	return uint32(count)
 }
 
 func (m Member) Contains(line uint32) bool { return m.First <= line && line <= m.Last }

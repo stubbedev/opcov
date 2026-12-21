@@ -10,6 +10,7 @@ const (
 	errPastEnd    = "the hunk at line %d lies past the end of the file"
 	errMismatch   = "line %d differs from the diff's context or added line"
 	errOldStart   = "a hunk starts at old line %d, but the lines before it make it old line %d"
+	ErrRebuild    = "cannot rebuild the base version of %s from the diff: %v"
 )
 
 func matchesLine(present []byte, line HunkLine) bool {

@@ -80,7 +80,7 @@ func pestBound(src codex.Source, e ast.Expr) (pestBinding, bool) {
 			if !ok {
 				return pestBinding{}, false
 			}
-			name := shortName(lexer.TrimLeadingSeparator(fetch.Name().Span().Text(src.Text)))
+			name := index.ShortName(lexer.TrimLeadingSeparator(fetch.Name().Span().Text(src.Text)))
 			switch {
 			case strings.EqualFold(name, pestUses):
 				found.classes = append(found.classes, boundClasses(src, call.Args())...)

@@ -2,6 +2,7 @@ package consumers
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,86 +14,6 @@ import (
 )
 
 const lineKey = "%s:%d"
-
-func touches(c changes.File, m index.Member) bool {
-	if c.Whole {
-		return true
-	}
-	for _, r := range c.Ranges {
-		if r.First <= m.Last && m.First <= r.Last {
-			return true
-		}
-	}
-	for _, deletion := range c.Deletions {
-		if m.First < deletion.Before && deletion.Before <= m.Last {
-			return true
-		}
-	}
-	return false
-}
-
-type hunks struct {
-	ranges        []changes.LineRange
-	removedBefore []uint32
-}
-
-func within(c changes.File, m index.Member) hunks {
-	if c.Whole {
-		return hunks{ranges: []changes.LineRange{{First: m.First, Last: m.Last}}}
-	}
-	var h hunks
-	for _, r := range c.Ranges {
-		if r.First <= m.Last && m.First <= r.Last {
-			h.ranges = append(h.ranges, changes.LineRange{First: max(r.First, m.First), Last: min(r.Last, m.Last)})
-		}
-	}
-	for _, deletion := range c.Deletions {
-		if m.First < deletion.Before && deletion.Before <= m.Last {
-			h.removedBefore = append(h.removedBefore, deletion.Before)
-		}
-	}
-	return h
-}
-
-type keys struct {
-	any     bool
-	literal map[string]bool
-}
-
-func (k keys) admits(key EntryKey) bool { return k.any || !key.Literal || k.literal[key.Name] }
-
-func (k *keys) absorb(other keys) {
-	if k.any || other.any {
-		*k = keys{any: true}
-		return
-	}
-	maps.Copy(k.literal, other.literal)
-}
-
-func (h hunks) keys(m index.Member, entries index.Entries) keys {
-	if len(h.removedBefore) > 0 {
-		return keys{any: true}
-	}
-	changed := map[string]bool{}
-	for _, r := range h.ranges {
-		first, last := max(r.First, m.First), min(r.Last, m.Last)
-		if first == m.First || last == m.Last {
-			return keys{any: true}
-		}
-		for line := first; line <= last; line++ {
-			if !entries.Covers(line) {
-				return keys{any: true}
-			}
-		}
-		for _, key := range entries.Covering(first, last) {
-			changed[key] = true
-		}
-	}
-	if len(changed) == 0 {
-		return keys{any: true}
-	}
-	return keys{literal: changed}
-}
 
 type Consumer struct {
 	Depth      uint32
@@ -112,6 +33,25 @@ type UnresolvedUse struct {
 	Member string
 	Target string
 	Reason target.Unknown
+}
+
+type unresolvedUseJSON struct {
+	Path   string  `json:"path"`
+	Line   uint32  `json:"line"`
+	Member *string `json:"member"`
+	Target string  `json:"target"`
+	Reason string  `json:"reason"`
+}
+
+func Optional(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
+}
+
+func (u UnresolvedUse) MarshalJSON() ([]byte, error) {
+	return json.Marshal(unresolvedUseJSON{Path: u.Path, Line: u.Line, Member: Optional(u.Member), Target: u.Target, Reason: u.Reason.String()})
 }
 
 type Tree struct {
@@ -143,7 +83,7 @@ type Query struct {
 	Depth   uint32
 }
 
-func splitVia(used string) (string, string) {
+func SplitVia(used string) (string, string) {
 	found, class, ok := strings.Cut(used, via)
 	if !ok {
 		return used, ""
@@ -151,7 +91,7 @@ func splitVia(used string) (string, string) {
 	return found, class
 }
 
-func attributedMember(m index.Member, class string) index.Member {
+func Attributed(m index.Member, class string) index.Member {
 	if class != "" && m.Target.Class != "" {
 		m.Target.Class = class
 	}
@@ -160,11 +100,11 @@ func attributedMember(m index.Member, class string) index.Member {
 
 type touched struct {
 	members []index.Member
-	keys    map[string]*keys
+	keys    map[string]*Keys
 }
 
 func (s *Searcher) changed(changed []changes.File) touched {
-	t := touched{keys: map[string]*keys{}}
+	t := touched{keys: map[string]*Keys{}}
 	for _, change := range changed {
 		source, ok := s.x.Source(change.Path)
 		if !ok {
@@ -172,11 +112,11 @@ func (s *Searcher) changed(changed []changes.File) touched {
 		}
 		declared := source.Members()
 		for _, m := range declared.Found {
-			if !touches(change, m) {
+			if !Touches(change, m) {
 				continue
 			}
 			if entries, ok := declared.Entries[m.Target]; ok {
-				judged := within(change, m).keys(m, entries)
+				judged := Within(change, m).Keys(m, entries)
 				name := m.Target.String()
 				if existing, ok := t.keys[name]; ok {
 					existing.absorb(judged)
@@ -193,8 +133,7 @@ func (s *Searcher) changed(changed []changes.File) touched {
 }
 
 func compareMembers(a, b index.Member) int {
-	return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.First, b.First), cmp.Compare(a.Last, b.Last),
-		cmp.Compare(a.Target.Kind, b.Target.Kind), cmp.Compare(a.Target.Class, b.Target.Class), cmp.Compare(a.Target.Member, b.Target.Member))
+	return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.First, b.First), cmp.Compare(a.Last, b.Last), a.Target.Compare(b.Target))
 }
 
 type found struct {
@@ -205,12 +144,12 @@ type found struct {
 
 func (s *Searcher) Answer(q Query) Tree {
 	changed := s.changed(q.Changes)
-	chain := newChains()
+	chain := s.Chains()
 	searched := map[string]bool{}
 	var frontier []target.Target
 	for _, t := range slices.Concat(memberTargets(changed.members), q.Request.Targets) {
 		name := t.String()
-		chain.root(name)
+		chain.Root(name)
 		if !searched[name] {
 			searched[name] = true
 			frontier = append(frontier, t)
@@ -221,15 +160,14 @@ func (s *Searcher) Answer(q Query) Tree {
 	var order []string
 	var untyped []Untyped
 	unresolved := map[UnresolvedUse]bool{}
-	runs := newMatcher(s.framework(), nil).runs
-	resolutions := map[string]chained{}
+	resolutions := map[string]Chained{}
 	for level := uint32(1); level <= q.Depth && len(frontier) > 0; level++ {
 		search := s.Uses(target.Request{Targets: frontier, Within: q.Request.Within})
 		frontier = nil
 		untyped = append(untyped, search.Untyped...)
 		for _, use := range search.Uses {
-			used, class := splitVia(use.Target)
-			if k, ok := changed.keys[used]; ok && !k.admits(use.Key) {
+			used, class := SplitVia(use.Target)
+			if k, ok := changed.keys[used]; ok && !k.Admits(use.Key) {
 				continue
 			}
 			inFile, ok := members[use.Path]
@@ -241,7 +179,7 @@ func (s *Searcher) Answer(q Query) Tree {
 			}
 			owner, owned := index.Innermost(inFile, use.Line)
 			if owned {
-				owner = attributedMember(owner, class)
+				owner = Attributed(owner, class)
 			}
 			key := fmt.Sprintf(lineKey, use.Path, use.Line)
 			if owned {
@@ -263,13 +201,13 @@ func (s *Searcher) Answer(q Query) Tree {
 				consumers[slot] = consumerAt(key, use.Path, use.Line, owner, owned)
 				order = append(order, slot)
 			}
-			chain.link(key, chainLink{used: used, label: use.Target, level: level, resolution: use.Resolution, held: use.held})
+			chain.Link(key, used, use, level)
 		}
-		resolutions = chain.resolve(runs)
+		resolutions = chain.Resolve()
 		for _, slot := range order {
 			entry := consumers[slot]
 			reached, ok := resolutions[entry.key]
-			if !ok || entry.callable == nil || reached.resolution.ByName() {
+			if !ok || entry.callable == nil || reached.Resolution.ByName() {
 				continue
 			}
 			if name := entry.callable.Target.String(); !searched[name] {
@@ -281,9 +219,9 @@ func (s *Searcher) Answer(q Query) Tree {
 	return Tree{
 		Changed:        changed.members,
 		Consumers:      ranked(consumers, resolutions),
-		UnresolvedUses: sortedUnresolved(unresolved),
+		UnresolvedUses: SortedUnresolved(unresolved),
 		Analysed:       s.Analysed(),
-		Untyped:        sortedUntyped(untyped),
+		Untyped:        SortedUntyped(untyped),
 	}
 }
 
@@ -320,7 +258,7 @@ func (m *matcher) runs(caller held, inner chainLink) bool {
 	})
 }
 
-func ranked(consumers map[string]*found, resolutions map[string]chained) []Consumer {
+func ranked(consumers map[string]*found, resolutions map[string]Chained) []Consumer {
 	ranked := make([]Consumer, 0, len(consumers))
 	for _, entry := range consumers {
 		reached, ok := resolutions[entry.key]
@@ -328,9 +266,9 @@ func ranked(consumers map[string]*found, resolutions map[string]chained) []Consu
 			continue
 		}
 		c := entry.consumer
-		c.Depth = reached.level
-		c.Uses = reached.uses
-		c.Resolution = reached.resolution
+		c.Depth = reached.Level
+		c.Uses = reached.Uses
+		c.Resolution = reached.Resolution
 		ranked = append(ranked, c)
 	}
 	slices.SortFunc(ranked, func(a, b Consumer) int {
@@ -339,15 +277,16 @@ func ranked(consumers map[string]*found, resolutions map[string]chained) []Consu
 	return ranked
 }
 
-func sortedUnresolved(unresolved map[UnresolvedUse]bool) []UnresolvedUse {
-	sorted := slices.Collect(maps.Keys(unresolved))
+func SortedUnresolved(unresolved map[UnresolvedUse]bool) []UnresolvedUse {
+	sorted := slices.AppendSeq(make([]UnresolvedUse, 0, len(unresolved)), maps.Keys(unresolved))
 	slices.SortFunc(sorted, func(a, b UnresolvedUse) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Member, b.Member), cmp.Compare(a.Target, b.Target), cmp.Compare(a.Reason, b.Reason))
 	})
 	return sorted
 }
 
-func sortedUntyped(untyped []Untyped) []Untyped {
-	slices.SortFunc(untyped, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
-	return slices.Compact(untyped)
+func SortedUntyped(untyped []Untyped) []Untyped {
+	sorted := append(make([]Untyped, 0, len(untyped)), untyped...)
+	slices.SortFunc(sorted, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
+	return slices.Compact(sorted)
 }

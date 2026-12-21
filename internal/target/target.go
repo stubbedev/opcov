@@ -1,6 +1,8 @@
 package target
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -116,6 +118,15 @@ func (r Resolution) Unknown() (Unknown, bool) {
 
 func (r Resolution) ByName() bool { return r == ByName }
 
+const unresolvedField = "unresolved"
+
+func (r Resolution) MarshalJSON() ([]byte, error) {
+	if unknown, ok := r.Unknown(); ok {
+		return json.Marshal(map[string]string{unresolvedField: unknown.String()})
+	}
+	return json.Marshal(r.String())
+}
+
 func (r Resolution) Max(other Resolution) Resolution { return max(r, other) }
 
 type Target struct {
@@ -160,6 +171,10 @@ func (t Target) String() string {
 }
 
 func (t Target) Key() string { return t.Kind.MemberKey(t.Member) }
+
+func (t Target) Compare(other Target) int {
+	return cmp.Or(cmp.Compare(t.Kind, other.Kind), cmp.Compare(t.Class, other.Class), cmp.Compare(t.Member, other.Member))
+}
 
 type Request struct {
 	Targets []Target

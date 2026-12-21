@@ -8,6 +8,7 @@ Commands:
   gate       Check the changed functions of a change set against a report
   impact     Choose the tests a change can affect from a baseline report, and show the baseline coverage of the changed functions
   consumers  Find the code that uses changed PHP members: methods, functions, constants, properties and the code the framework calls
+  graph      Describe a PHP change as a graph of its changed members and their consumers on both sides of the diff, as JSON for review tools
   serve      Keep the PHP index of a project warm and up to date, so opcov consumers answers in milliseconds
   help       Print this message or the help of the given subcommand(s)
 

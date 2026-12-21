@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/routes"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -32,8 +33,16 @@ type held struct {
 }
 
 type Untyped struct {
-	Path  string
-	Error string
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+func Unfollowed(unfollowed []scripts.Unfollowed) []Untyped {
+	found := make([]Untyped, len(unfollowed))
+	for i, u := range unfollowed {
+		found[i] = Untyped{Path: u.Path, Error: u.Error()}
+	}
+	return found
 }
 
 type Search struct {

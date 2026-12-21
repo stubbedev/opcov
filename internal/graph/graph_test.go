@@ -1,0 +1,458 @@
+package graph_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stubbedev/opcov/internal/changes"
+	"github.com/stubbedev/opcov/internal/consumers"
+	"github.com/stubbedev/opcov/internal/graph"
+	"github.com/stubbedev/opcov/internal/index"
+)
+
+const (
+	projectFixture = "../../crates/opcov-php/tests/fixtures/project"
+
+	report           = "app/Services/Report.php"
+	routesScript     = "app/routes.php"
+	overriding       = "app/Uses/Overriding.php"
+	runs             = "app/Actions/Runs.php"
+	pinger           = "app/Proof/Pinger.php"
+	shapesPath       = "app/Proof/Shapes.php"
+	makerPath        = "app/Sharing/Maker.php"
+	firstPath        = "app/Sharing/First.php"
+	secondPath       = "app/Sharing/Second.php"
+	chainPath        = "app/Sharing/Chain.php"
+	bystanderPath    = "app/Sharing/Bystander.php"
+	render           = "    public function render(): string\n    {\n        return '';\n    }\n"
+	headRender       = "    public function render(): string\n    {\n        return 'head';\n    }\n"
+	renderer         = "\n    public function renderer(): string\n    {\n        return $this->render();\n    }\n"
+	override         = "    public function render(): string\n    {\n        return 'own';\n    }\n"
+	routesSource     = "<?php\n\nuse App\\Services\\Report;\n\n(new Report())->renderer();\n"
+	overridingSource = "<?php\n\nnamespace App\\Uses;\n\nuse App\\Services\\OverridingReport;\n\nfinal class Overriding\n{\n    public function run(OverridingReport $report): string\n    {\n        return $report->render();\n    }\n}\n\nfinal class Caller\n{\n    public function call(Overriding $overriding, OverridingReport $report): string\n    {\n        return $overriding->run($report);\n    }\n}\n"
+	chainSource      = "<?php\n\nnamespace App\\Sharing;\n\nfinal class Chain\n{\n    public function go(Maker $maker): string\n    {\n        return $maker->make()->run();\n    }\n}\n"
+)
+
+type files map[string]*string
+
+type sides struct {
+	head        map[string]string
+	base        files
+	baseChanges []changes.File
+	headChanges []changes.File
+	depth       uint32
+}
+
+func revision(t *testing.T, overlay map[string]index.Overlaid, changed []changes.File) graph.Revision {
+	t.Helper()
+	p, err := index.Open(projectFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p.Overlaid(overlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = x.Close() })
+	plugins, err := consumers.Runtime(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return graph.Revision{Index: x, Searcher: consumers.New(x, plugins), Changes: changed}
+}
+
+func (s sides) walk(t *testing.T) map[string]any {
+	t.Helper()
+	head := map[string]index.Overlaid{}
+	for path, contents := range s.head {
+		head[path] = index.Contents([]byte(contents))
+	}
+	base := maps.Clone(head)
+	for path, contents := range s.base {
+		if contents == nil {
+			base[path] = index.Absent()
+			continue
+		}
+		base[path] = index.Contents([]byte(*contents))
+	}
+	walked, err := graph.Walk(revision(t, base, s.baseChanges), revision(t, head, s.headChanges), nil, s.depth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(walked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	return document
+}
+
+func replaced(t *testing.T, source, from, to string) string {
+	t.Helper()
+	if !strings.Contains(source, from) {
+		t.Fatalf("the source holds no %q", from)
+	}
+	return strings.Replace(source, from, to, 1)
+}
+
+func lineOf(source, needle string) uint32 {
+	return uint32(strings.Count(source[:strings.Index(source, needle)], "\n") + 1)
+}
+
+func span(source, block string) changes.LineRange {
+	first := lineOf(source, block)
+	return changes.LineRange{First: first, Last: first + uint32(strings.Count(strings.TrimRight(block, "\n"), "\n"))}
+}
+
+func line(source, needle string) changes.LineRange {
+	at := lineOf(source, needle)
+	return changes.LineRange{First: at, Last: at}
+}
+
+func parts(path string, ranges []changes.LineRange, deletions ...uint32) changes.File {
+	change := changes.File{Path: path, Ranges: ranges}
+	for _, before := range deletions {
+		change.Deletions = append(change.Deletions, changes.Deletion{Before: before})
+	}
+	return change
+}
+
+func whole(path string) changes.File { return changes.File{Path: path, Whole: true} }
+
+func list(document map[string]any, key string) []map[string]any {
+	var items []map[string]any
+	for _, item := range document[key].([]any) {
+		items = append(items, item.(map[string]any))
+	}
+	return items
+}
+
+func place(location any) string {
+	if location == nil {
+		return "-"
+	}
+	l := location.(map[string]any)
+	return fmt.Sprintf("%s:%v-%v", l["path"], l["first"], l["last"])
+}
+
+func lines(sites any) string {
+	var found []string
+	for _, site := range sites.([]any) {
+		found = append(found, fmt.Sprint(site.(map[string]any)["line"]))
+	}
+	return strings.Join(found, ",")
+}
+
+func described(document map[string]any) []string {
+	var found []string
+	for _, n := range list(document, "nodes") {
+		found = append(found, fmt.Sprintf("%v %s %s %s | %s | %s", n["depth"], n["change"], n["kind"], n["id"], place(n["base"]), place(n["head"])))
+	}
+	for _, e := range list(document, "edges") {
+		found = append(found, fmt.Sprintf("%s %s -> %s | %s | %s", e["change"], e["from"], e["to"], lines(e["base"]), lines(e["head"])))
+	}
+	return found
+}
+
+func reencoded(t *testing.T, document string) string {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal([]byte(document), &value); err != nil {
+		t.Fatal(err)
+	}
+	return encoded(t, value)
+}
+
+func encoded(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func scenario(t *testing.T) map[string]any {
+	t.Helper()
+	p, err := index.Open(projectFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, ok := x.Source(report)
+	if !ok {
+		t.Fatalf("the fixture has no %s", report)
+	}
+	original := source.Src
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+	headReport := replaced(t, original, render, headRender)
+	baseReport := replaced(t, replaced(t, original, render, render+renderer), override, "")
+	headBody, baseBody := line(headReport, "        return 'head';"), line(baseReport, "        return '';")
+	return sides{
+		head: map[string]string{report: headReport, overriding: overridingSource},
+		base: files{report: new(baseReport), routesScript: new(routesSource)},
+		baseChanges: []changes.File{
+			parts(report, []changes.LineRange{baseBody, span(baseReport, renderer)}, lineOf(baseReport, "class Unrelated")-2),
+			parts(routesScript, []changes.LineRange{{First: 1, Last: 5}}),
+		},
+		headChanges: []changes.File{parts(report, []changes.LineRange{headBody, span(headReport, override)}, headBody.First+2)},
+		depth:       2,
+	}.walk(t)
+}
+
+func TestBothSidesAreSearchedForEveryTargetSoEdgesCompare(t *testing.T) {
+	document := scenario(t)
+	want := []string{
+		`0 added method method App\Services\OverridingReport::render | - | app/Services/Report.php:32-35`,
+		`0 body_changed method method App\Services\Report::render | app/Services/Report.php:20-23 | app/Services/Report.php:20-23`,
+		`0 removed method method App\Services\Report::renderer | app/Services/Report.php:25-28 | -`,
+		`1 unchanged method method App\Uses\Lookalike::run | app/Uses/Lookalike.php:9-14 | app/Uses/Lookalike.php:9-14`,
+		`1 unchanged method method App\Uses\Overriding::run | app/Uses/Overriding.php:9-12 | app/Uses/Overriding.php:9-12`,
+		`1 unchanged method method App\Uses\Receivers::run | app/Uses/Receivers.php:13-24 | app/Uses/Receivers.php:13-24`,
+		`1 removed script script app/routes.php | app/routes.php:5-5 | -`,
+		`2 unchanged method method App\Uses\Caller::call | app/Uses/Overriding.php:17-20 | app/Uses/Overriding.php:17-20`,
+		`removed method App\Services\Report::renderer -> method App\Services\OverridingReport::render | 27 | `,
+		`removed method App\Services\Report::renderer -> method App\Services\Report::render | 27 | `,
+		`kept method App\Uses\Caller::call -> method App\Uses\Overriding::run | 19 | 19`,
+		`kept method App\Uses\Lookalike::run -> method App\Services\Report::renderer | 11 | 11`,
+		`kept method App\Uses\Overriding::run -> method App\Services\OverridingReport::render | 11 | 11`,
+		`no_longer_resolves method App\Uses\Overriding::run -> method App\Services\Report::render | 11 | `,
+		`kept method App\Uses\Receivers::run -> method App\Services\OverridingReport::render | 15,16,18,19 | 15,16,18,19`,
+		`kept method App\Uses\Receivers::run -> method App\Services\Report::render | 15,16,17,18,19 | 15,16,17,19`,
+		`removed script app/routes.php -> method App\Services\Report::renderer | 5 | `,
+	}
+	if got := described(document); !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAChangedMemberCarriesItsHunksOnEachSide(t *testing.T) {
+	document := scenario(t)
+	var changed []string
+	var script string
+	for _, n := range list(document, "nodes") {
+		if n["depth"] == float64(0) {
+			changed = append(changed, fmt.Sprintf("%s %s", n["id"], encoded(t, n["changed"])))
+		}
+		if n["id"] == "script "+routesScript {
+			script = encoded(t, n["changed"])
+		}
+	}
+	want := []string{
+		`method App\Services\OverridingReport::render {"base":null,"head":{"ranges":[[32,35]],"removed_before":[]}}`,
+		`method App\Services\Report::render {"base":{"ranges":[[22,22]],"removed_before":[]},"head":{"ranges":[[22,22]],"removed_before":[]}}`,
+		`method App\Services\Report::renderer {"base":{"ranges":[[25,28]],"removed_before":[]},"head":null}`,
+	}
+	if !slices.Equal(changed, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(changed, "\n"), strings.Join(want, "\n"))
+	}
+	if want := `{"base":{"ranges":[[1,5]],"removed_before":[]},"head":null}`; script != want {
+		t.Errorf("routes.php holds no function, so all of its changed lines are the script's: got %s, want %s", script, want)
+	}
+}
+
+func TestTheDocumentNamesItsVersionDepthAndBothIndexes(t *testing.T) {
+	document := scenario(t)
+	indexes := document["index"].(map[string]any)
+	got := fmt.Sprint(document["version"], document["depth"], indexes["base"].(map[string]any)["sources"], indexes["head"].(map[string]any)["sources"])
+	if want := "1 2 32 31"; got != want {
+		t.Errorf("version, depth and sources: got %s, want %s", got, want)
+	}
+}
+
+func TestACallDroppedFromATraitMethodIsRemovedFromEachUsingClass(t *testing.T) {
+	p, err := index.Open(projectFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, _ := x.Source(runs)
+	original := source.Src
+	if err := x.Close(); err != nil {
+		t.Fatal(err)
+	}
+	head := replaced(t, replaced(t, original, "        (new static())->handle();\n", ""),
+		"    public function handle(): void\n    {\n    }\n",
+		"    public function handle(): void\n    {\n        echo 'published';\n    }\n")
+	dropped, echo := line(original, "        (new static())->handle();"), line(head, "        echo 'published';")
+	document := sides{
+		head:        map[string]string{runs: head},
+		base:        files{runs: new(original)},
+		baseChanges: []changes.File{parts(runs, []changes.LineRange{dropped}, echo.First+2)},
+		headChanges: []changes.File{parts(runs, []changes.LineRange{echo}, dropped.First)},
+		depth:       1,
+	}.walk(t)
+	var edges []string
+	for _, e := range described(document) {
+		if strings.Contains(e, ` -> method App\Actions\Publish::handle`) {
+			edges = append(edges, e)
+		}
+	}
+	want := []string{`removed method App\Actions\Publish::run -> method App\Actions\Publish::handle | 9 | `}
+	if !slices.Equal(edges, want) {
+		t.Errorf("the call left Runs::run, whose lines changed, so Publish's copy lost it: got %q, want %q", edges, want)
+	}
+}
+
+func proofClass(name, body string) string {
+	return fmt.Sprintf("<?php\n\nnamespace App\\Proof;\n\nfinal class %s\n{\n%s}\n", name, body)
+}
+
+func proofGraph(t *testing.T) map[string]any {
+	t.Helper()
+	ping := func(returned string) string {
+		return proofClass("Pinger", fmt.Sprintf("    public function ping(): string\n    {\n        return '%s';\n    }\n", returned))
+	}
+	changed := []changes.File{whole(pinger)}
+	return sides{
+		head: map[string]string{
+			pinger:                  ping("head"),
+			"app/Proof/Typed.php":   proofClass("Typed", "    public function run(Pinger $pinger): string\n    {\n        return $pinger->ping();\n    }\n"),
+			"app/Proof/Untyped.php": proofClass("Untyped", "    public function run(Pinger $pinger): string\n    {\n        return $this->later([$pinger, 'ping']);\n    }\n\n    private function later($callback): string\n    {\n        return '';\n    }\n"),
+			"app/Proof/Mixed.php":   proofClass("Mixed", "    public function run($pinger): string\n    {\n        return $pinger->ping();\n    }\n"),
+			"app/Proof/Above.php":   proofClass("Above", "    public function run(Untyped $untyped): string\n    {\n        return $untyped->run(null);\n    }\n"),
+		},
+		base:        files{pinger: new(ping("base"))},
+		baseChanges: changed,
+		headChanges: changed,
+		depth:       2,
+	}.walk(t)
+}
+
+func risks(document map[string]any) []string {
+	var found []string
+	listed := document["risks"].(map[string]any)
+	for _, kind := range []string{"stops_resolving", "starts_resolving", "untouched_signature_callers", "unproven_uses"} {
+		for _, link := range listed[kind].([]any) {
+			l := link.(map[string]any)
+			found = append(found, fmt.Sprintf("%s %s -> %s", kind, l["from"], l["to"]))
+		}
+	}
+	return found
+}
+
+const mixedUse = `[{"path":"app/Proof/Mixed.php","line":9,"member":"method App\\Proof\\Mixed::run","target":"method App\\Proof\\Pinger::ping","reason":"receiver"}]`
+
+func TestANodeIsProvenOnlyThroughAChainOfTypedEdges(t *testing.T) {
+	document := proofGraph(t)
+	var got []string
+	for _, e := range list(document, "edges") {
+		got = append(got, fmt.Sprintf("%s %s -> %s", e["resolution"], e["from"], e["to"]))
+	}
+	for _, n := range list(document, "nodes") {
+		got = append(got, fmt.Sprintf("%s %s", n["resolution"], n["id"]))
+	}
+	want := []string{
+		`typed method App\Proof\Above::run -> method App\Proof\Untyped::run`,
+		`typed method App\Proof\Typed::run -> method App\Proof\Pinger::ping`,
+		`by_name method App\Proof\Untyped::run -> method App\Proof\Pinger::ping`,
+		`typed method App\Proof\Pinger::ping`,
+		`typed method App\Proof\Typed::run`,
+		`by_name method App\Proof\Untyped::run`,
+		`by_name method App\Proof\Above::run`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Above reaches ping only through the callable Untyped hands to an untyped parameter: got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := encoded(t, document["unresolved_uses"]), reencoded(t, `{"base":`+mixedUse+`,"head":`+mixedUse+`}`); got != want {
+		t.Errorf("a call on an untyped receiver is listed apart on both sides: got %s, want %s", got, want)
+	}
+}
+
+func TestAnUnprovenUseIsARiskAndCountsApartInTheImpact(t *testing.T) {
+	document := proofGraph(t)
+	if got, want := risks(document), []string{`unproven_uses method App\Proof\Untyped::run -> method App\Proof\Pinger::ping`}; !slices.Equal(got, want) {
+		t.Errorf("risks: got %q, want %q", got, want)
+	}
+	if got, want := encoded(t, document["risks"].(map[string]any)["untyped_uses"]), reencoded(t, mixedUse); got != want {
+		t.Errorf("untyped uses: got %s, want %s", got, want)
+	}
+	for _, n := range list(document, "nodes") {
+		if n["id"] != `method App\Proof\Pinger::ping` {
+			continue
+		}
+		if got, want := encoded(t, n["impact"]), `{"callers":3,"proven_callers":1}`; got != want {
+			t.Errorf("Typed, Untyped and Above reach ping; only Typed through typed calls: got %s, want %s", got, want)
+		}
+	}
+}
+
+func TestAModifiedMemberSaysWhetherItsDeclarationOrOnlyItsBodyChanged(t *testing.T) {
+	base := proofClass("Shapes", "    public function body(): string\n    {\n        return 'base';\n    }\n\n"+
+		"    public function spaced(int $a, string $b = 'x'): string\n    {\n        return 'base';\n    }\n\n"+
+		"    public function commented(int $a): string\n    {\n        return 'base';\n    }\n\n"+
+		"    public function returns(): string\n    {\n        return 'base';\n    }\n\n"+
+		"    /**\n     * @return list<int>\n     */\n    public function documented(): array\n    {\n        return [];\n    }\n\n"+
+		"    public function defaulted(string $a = 'a b'): string\n    {\n        return $a;\n    }\n\n"+
+		"    public function layout(): string\n    {\n        return 'same';\n    }\n\n"+
+		"    public const LIMIT = 1;\n")
+	head := proofClass("Shapes", "    public function body(): string\n    {\n        return 'head';\n    }\n\n"+
+		"    public function spaced(\n        int $a,\n        string $b = 'x',\n    ): string\n    {\n        return 'base';\n    }\n\n"+
+		"    public function commented(/* the count */ int $a): string\n    {\n        return 'base';\n    }\n\n"+
+		"    public function returns(): ?string\n    {\n        return 'base';\n    }\n\n"+
+		"    /**\n     * @return list<string>\n     */\n    public function documented(): array\n    {\n        return [];\n    }\n\n"+
+		"    public function defaulted(string $a = 'a  b'): string\n    {\n        return $a;\n    }\n\n"+
+		"    public function layout(): string\n    {\n        // still the same\n            return 'same';\n    }\n\n"+
+		"    public const LIMIT = 2;\n")
+	changed := []changes.File{whole(shapesPath)}
+	document := sides{head: map[string]string{shapesPath: head}, base: files{shapesPath: new(base)}, baseChanges: changed, headChanges: changed, depth: 2}.walk(t)
+	var got []string
+	for _, n := range list(document, "nodes") {
+		got = append(got, fmt.Sprintf("%s %s", n["change"], n["id"]))
+	}
+	want := []string{
+		`body_changed method App\Proof\Shapes::body`,
+		`formatting_changed method App\Proof\Shapes::commented`,
+		`signature_changed method App\Proof\Shapes::defaulted`,
+		`signature_changed method App\Proof\Shapes::documented`,
+		`formatting_changed method App\Proof\Shapes::layout`,
+		`signature_changed method App\Proof\Shapes::returns`,
+		`formatting_changed method App\Proof\Shapes::spaced`,
+		`signature_changed constant App\Proof\Shapes::LIMIT`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func maker(returned string) string {
+	return fmt.Sprintf("<?php\n\nnamespace App\\Sharing;\n\nfinal class Maker\n{\n    public function make(): %[1]s\n    {\n        return new %[1]s();\n    }\n}\n", returned)
+}
+
+func runner(class string) string {
+	return fmt.Sprintf("<?php\n\nnamespace App\\Sharing;\n\nfinal class %[1]s\n{\n    public function run(): string\n    {\n        return '%[1]s';\n    }\n}\n", class)
+}
+
+func TestTheRisksNameUntouchedCodeAChangeReachesDifferently(t *testing.T) {
+	changed := []changes.File{whole(makerPath), whole(firstPath), whole(secondPath)}
+	document := sides{
+		head:        map[string]string{makerPath: maker("Second"), firstPath: runner("First"), secondPath: runner("Second"), chainPath: chainSource, bystanderPath: "<?php\n"},
+		base:        files{makerPath: new(maker("First"))},
+		baseChanges: changed,
+		headChanges: changed,
+		depth:       2,
+	}.walk(t)
+	want := []string{
+		`stops_resolving method App\Sharing\Chain::go -> method App\Sharing\First::run`,
+		`starts_resolving method App\Sharing\Chain::go -> method App\Sharing\Second::run`,
+		`untouched_signature_callers method App\Sharing\Chain::go -> method App\Sharing\Maker::make`,
+	}
+	if got := risks(document); !slices.Equal(got, want) {
+		t.Errorf("Chain is outside the diff and its run call moved from First to Second: got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

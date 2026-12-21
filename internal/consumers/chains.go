@@ -15,30 +15,30 @@ type chainLink struct {
 	held       held
 }
 
-type chains struct {
+type Chains struct {
 	roots map[string]bool
 	links map[string][]chainLink
+	runs  func(caller held, inner chainLink) bool
 }
 
-type chained struct {
-	resolution target.Resolution
-	level      uint32
-	uses       []string
+type Chained struct {
+	Resolution target.Resolution
+	Level      uint32
+	Uses       []string
 }
 
-func newChains() *chains {
-	return &chains{roots: map[string]bool{}, links: map[string][]chainLink{}}
+func (s *Searcher) Chains() *Chains {
+	return &Chains{roots: map[string]bool{}, links: map[string][]chainLink{}, runs: newMatcher(s.framework(), nil).runs}
 }
 
-func (c *chains) root(key string) { c.roots[key] = true }
+func (c *Chains) Root(key string) { c.roots[key] = true }
 
-func (c *chains) link(owner string, l chainLink) { c.links[owner] = append(c.links[owner], l) }
-
-type runner func(caller held, inner chainLink) bool
+func (c *Chains) Link(owner, used string, u Use, level uint32) {
+	c.links[owner] = append(c.links[owner], chainLink{used: used, label: u.Target, level: level, resolution: u.Resolution, held: u.held})
+}
 
 type settling struct {
-	c       *chains
-	runs    runner
+	c       *Chains
 	reached map[string]target.Resolution
 }
 
@@ -50,11 +50,11 @@ func (s *settling) through(l chainLink) (target.Resolution, bool) {
 	if !ok {
 		return 0, false
 	}
-	return resolution, slices.ContainsFunc(s.c.links[l.used], func(inner chainLink) bool { return s.runs(l.held, inner) })
+	return resolution, slices.ContainsFunc(s.c.links[l.used], func(inner chainLink) bool { return s.c.runs(l.held, inner) })
 }
 
-func (c *chains) resolve(runs runner) map[string]chained {
-	s := settling{c: c, runs: runs, reached: map[string]target.Resolution{}}
+func (c *Chains) Resolve() map[string]Chained {
+	s := settling{c: c, reached: map[string]target.Resolution{}}
 	for changed := true; changed; {
 		changed = false
 		for owner, links := range c.links {
@@ -71,7 +71,7 @@ func (c *chains) resolve(runs runner) map[string]chained {
 			}
 		}
 	}
-	resolved := make(map[string]chained, len(s.reached))
+	resolved := make(map[string]Chained, len(s.reached))
 	for owner, resolution := range s.reached {
 		uses := map[string]bool{}
 		level := ^uint32(0)
@@ -81,7 +81,7 @@ func (c *chains) resolve(runs runner) map[string]chained {
 				level = min(level, l.level)
 			}
 		}
-		resolved[owner] = chained{resolution: resolution, level: level, uses: slices.Sorted(maps.Keys(uses))}
+		resolved[owner] = Chained{Resolution: resolution, Level: level, Uses: slices.Sorted(maps.Keys(uses))}
 	}
 	return resolved
 }

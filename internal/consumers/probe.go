@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -531,7 +532,7 @@ func (c *collector) sentRead() read {
 				break
 			}
 			if _, resolved := pestFunction(c.source.Names, fetch, c.src()); fromPestPlugin(resolved) {
-				if sent, ok := sentURI(shortName(resolved), nonSpreadValues(call.Args())); ok {
+				if sent, ok := sentURI(index.ShortName(resolved), nonSpreadValues(call.Args())); ok {
 					r.add(c, sent)
 				}
 			}
@@ -1074,7 +1075,7 @@ func (p *prober) functionCall(call ast.Call) {
 	if !fromPestPlugin(resolved) {
 		return
 	}
-	p.request(pestSender{function: resolved, file: p.c.source.Path}, shortName(resolved), values, offset)
+	p.request(pestSender{function: resolved, file: p.c.source.Path}, index.ShortName(resolved), values, offset)
 }
 
 func (p *prober) staticCall(call ast.StaticCall) {

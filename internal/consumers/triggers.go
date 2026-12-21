@@ -296,7 +296,7 @@ func (i instantiated) instantiates(h *index.Hierarchy, candidate string) bool {
 		return false
 	}
 	for ancestor := range k.Ancestors() {
-		if ancestor.Kind() == symbols.Trait && strings.EqualFold(shortName(ancestor.Name()), i.basename) {
+		if ancestor.Kind() == symbols.Trait && strings.EqualFold(index.ShortName(ancestor.Name()), i.basename) {
 			return true
 		}
 	}

@@ -351,12 +351,12 @@ func (g *gate) mayBePolicy(h *index.Hierarchy, class string) bool {
 		slices.ContainsFunc(g.attributed, func(a attributed) bool { return strings.EqualFold(a.policy, class) }) {
 		return true
 	}
-	base, ok := strings.CutSuffix(shortName(class), policySuffix)
+	base, ok := strings.CutSuffix(index.ShortName(class), policySuffix)
 	if !ok {
 		return false
 	}
 	for _, name := range h.Classes() {
-		if strings.EqualFold(shortName(name), base) && slices.ContainsFunc(guessedPolicies(name), func(candidate string) bool { return strings.EqualFold(candidate, class) }) {
+		if strings.EqualFold(index.ShortName(name), base) && slices.ContainsFunc(guessedPolicies(name), func(candidate string) bool { return strings.EqualFold(candidate, class) }) {
 			return true
 		}
 	}

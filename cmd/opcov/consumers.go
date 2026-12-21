@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/opcov/internal/cli"
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/failure"
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/serve"
@@ -65,7 +66,6 @@ const (
 	readAction     = "read"
 	writeVerb      = "write"
 	standardOutput = "standard output"
-	unresolvedKey  = "unresolved"
 	resolveVerb    = "resolve"
 
 	errNoTargets = "no targets: pass --diff, --target or a --request with targets"
@@ -416,59 +416,25 @@ type jsonMember struct {
 }
 
 type jsonConsumer struct {
-	Depth      uint32   `json:"depth"`
-	Path       string   `json:"path"`
-	First      uint32   `json:"first"`
-	Last       uint32   `json:"last"`
-	Member     *string  `json:"member"`
-	Uses       []string `json:"uses"`
-	Resolution any      `json:"resolution"`
-}
-
-type jsonUnresolvedUse struct {
-	Path   string  `json:"path"`
-	Line   uint32  `json:"line"`
-	Member *string `json:"member"`
-	Target string  `json:"target"`
-	Reason string  `json:"reason"`
-}
-
-type jsonUntyped struct {
-	Path  string `json:"path"`
-	Error string `json:"error"`
-}
-
-type jsonStats struct {
-	Scanned int `json:"scanned"`
-	Sources int `json:"sources"`
-	Models  int `json:"models"`
-	Facades int `json:"facades"`
+	Depth      uint32            `json:"depth"`
+	Path       string            `json:"path"`
+	First      uint32            `json:"first"`
+	Last       uint32            `json:"last"`
+	Member     *string           `json:"member"`
+	Uses       []string          `json:"uses"`
+	Resolution target.Resolution `json:"resolution"`
 }
 
 type jsonFound struct {
-	Changed        []jsonMember        `json:"changed"`
-	Consumers      []jsonConsumer      `json:"consumers"`
-	UnresolvedUses []jsonUnresolvedUse `json:"unresolved_uses"`
-	Analysed       int                 `json:"analysed"`
-	Untyped        []jsonUntyped       `json:"untyped"`
-	Index          jsonStats           `json:"index"`
-	Routes         []routes.Entered    `json:"routes"`
-	Unresolved     []jsonUntyped       `json:"unresolved"`
-	Served         bool                `json:"served"`
-}
-
-func optionalMember(member string) *string {
-	if member == "" {
-		return nil
-	}
-	return &member
-}
-
-func jsonResolution(r target.Resolution) any {
-	if unknown, ok := r.Unknown(); ok {
-		return map[string]string{unresolvedKey: unknown.String()}
-	}
-	return r.String()
+	Changed        []jsonMember              `json:"changed"`
+	Consumers      []jsonConsumer            `json:"consumers"`
+	UnresolvedUses []consumers.UnresolvedUse `json:"unresolved_uses"`
+	Analysed       int                       `json:"analysed"`
+	Untyped        []consumers.Untyped       `json:"untyped"`
+	Index          index.Stats               `json:"index"`
+	Routes         []routes.Entered          `json:"routes"`
+	Unresolved     []consumers.Untyped       `json:"unresolved"`
+	Served         bool                      `json:"served"`
 }
 
 func jsonOf(result found) jsonFound {
@@ -476,28 +442,19 @@ func jsonOf(result found) jsonFound {
 	out := jsonFound{
 		Changed:        make([]jsonMember, len(tree.Changed)),
 		Consumers:      make([]jsonConsumer, len(tree.Consumers)),
-		UnresolvedUses: make([]jsonUnresolvedUse, len(tree.UnresolvedUses)),
+		UnresolvedUses: append([]consumers.UnresolvedUse{}, tree.UnresolvedUses...),
 		Analysed:       tree.Analysed,
-		Untyped:        make([]jsonUntyped, len(tree.Untyped)),
-		Index:          jsonStats(stats),
+		Untyped:        append([]consumers.Untyped{}, tree.Untyped...),
+		Index:          stats,
 		Routes:         append([]routes.Entered{}, result.answer.Routes...),
-		Unresolved:     make([]jsonUntyped, len(result.answer.Unfollowed)),
+		Unresolved:     consumers.Unfollowed(result.answer.Unfollowed),
 		Served:         result.served,
 	}
 	for i, m := range tree.Changed {
 		out.Changed[i] = jsonMember{Path: m.Path, First: m.First, Last: m.Last, Target: m.Target.String()}
 	}
 	for i, c := range tree.Consumers {
-		out.Consumers[i] = jsonConsumer{Depth: c.Depth, Path: c.Path, First: c.First, Last: c.Last, Member: optionalMember(c.Member), Uses: c.Uses, Resolution: jsonResolution(c.Resolution)}
-	}
-	for i, u := range tree.UnresolvedUses {
-		out.UnresolvedUses[i] = jsonUnresolvedUse{Path: u.Path, Line: u.Line, Member: optionalMember(u.Member), Target: u.Target, Reason: u.Reason.String()}
-	}
-	for i, u := range tree.Untyped {
-		out.Untyped[i] = jsonUntyped(u)
-	}
-	for i, u := range result.answer.Unfollowed {
-		out.Unresolved[i] = jsonUntyped{Path: u.Path, Error: u.Error()}
+		out.Consumers[i] = jsonConsumer{Depth: c.Depth, Path: c.Path, First: c.First, Last: c.Last, Member: consumers.Optional(c.Member), Uses: c.Uses, Resolution: c.Resolution}
 	}
 	return out
 }

@@ -268,13 +268,13 @@ func (m *matcher) implied() bool {
 func (m *matcher) needles() map[string]bool {
 	needles := map[string]bool{}
 	for key := range m.members {
-		needles[strings.ToLower(shortName(key.member))] = true
+		needles[strings.ToLower(index.ShortName(key.member))] = true
 		if key.kind == target.Method && key.member == token.TextConstructor {
 			needles[newWord] = true
 		}
 	}
 	for key := range m.globals {
-		needles[strings.ToLower(shortName(key.member))] = true
+		needles[strings.ToLower(index.ShortName(key.member))] = true
 	}
 	for _, a := range m.armed {
 		for _, o := range a.trigger.occasions {

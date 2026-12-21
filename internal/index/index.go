@@ -45,10 +45,10 @@ type Source struct {
 }
 
 type Stats struct {
-	Scanned int
-	Sources int
-	Models  int
-	Facades int
+	Scanned int `json:"scanned"`
+	Sources int `json:"sources"`
+	Models  int `json:"models"`
+	Facades int `json:"facades"`
 }
 
 type Index struct {
