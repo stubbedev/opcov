@@ -1,4 +1,4 @@
-{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::build", "method App\\Calls\\Service::check", "function App\\Calls\\helper"], "within": ["app/Calls"]}
+{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::build", "method App\\Calls\\Service::check", "method App\\Calls\\Service::other", "function App\\Calls\\helper"], "within": ["app/Calls"]}
 -- app/Calls/Origins.php --
 <?php
 
@@ -17,6 +17,8 @@ final class Origins
         $helper = helper(...);
         $router->get('/helper', $helper);
         $check = $service->check(...);
+        $other = \Closure::fromCallable([$service, 'other']);
+        $router->get('/other', $other);
     }
 }
 -- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
@@ -94,3 +96,5 @@ app/Calls/Origins.php:14 method App\Calls\Service::build typed
 app/Calls/Origins.php:15 function App\Calls\helper typed
 app/Calls/Origins.php:16 function App\Calls\helper typed
 app/Calls/Origins.php:17 method App\Calls\Service::check typed
+app/Calls/Origins.php:18 method App\Calls\Service::other typed
+app/Calls/Origins.php:19 method App\Calls\Service::other typed
