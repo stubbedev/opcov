@@ -276,8 +276,10 @@ func (m *matcher) needles() map[string]bool {
 	needles := map[string]bool{}
 	for key := range m.members {
 		needles[strings.ToLower(index.ShortName(key.member))] = true
-		if key.kind == target.Method && key.member == token.TextConstructor {
-			needles[newWord] = true
+		if key.kind == target.Method {
+			for _, word := range impliedWords[strings.ToLower(key.member)] {
+				needles[word] = true
+			}
 		}
 	}
 	for key := range m.globals {

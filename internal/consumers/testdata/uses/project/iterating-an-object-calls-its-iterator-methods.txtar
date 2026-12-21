@@ -1,0 +1,181 @@
+{"targets": ["method App\\Implicit\\Items::getIterator", "method App\\Implicit\\Items::next", "method App\\Implicit\\Cursor::current", "method App\\Implicit\\Cursor::key", "method App\\Implicit\\Cursor::next"], "within": ["app/Implicit/Uses"]}
+-- app/Implicit/Subjects.php --
+<?php
+
+namespace App\Implicit;
+
+final class Bag implements \ArrayAccess
+{
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+final class Cursor implements \Iterator
+{
+    public function current(): mixed
+    {
+        return null;
+    }
+
+    public function key(): mixed
+    {
+        return null;
+    }
+
+    public function next(): void
+    {
+    }
+
+    public function rewind(): void
+    {
+    }
+
+    public function valid(): bool
+    {
+        return false;
+    }
+}
+
+final class Items implements \IteratorAggregate, \Countable
+{
+    public function getIterator(): Cursor
+    {
+        return new Cursor();
+    }
+
+    public function count(): int
+    {
+        return 0;
+    }
+
+    public function next(): void
+    {
+    }
+}
+
+class Resource
+{
+    public function __clone()
+    {
+    }
+
+    public function __destruct()
+    {
+    }
+
+    public function __serialize(): array
+    {
+        return get_object_vars($this);
+    }
+
+    public function __unserialize(array $data): void
+    {
+    }
+
+    public function __sleep(): array
+    {
+        return [];
+    }
+
+    public function __wakeup(): void
+    {
+    }
+
+    public static function __set_state(array $properties): object
+    {
+        return new self();
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+}
+
+final class Legacy
+{
+    public function __sleep(): array
+    {
+        return [];
+    }
+
+    public function __wakeup(): void
+    {
+    }
+}
+
+final class Money implements \Stringable
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+
+class Base
+{
+    public static function base(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- app/Implicit/Uses/Iterates.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Cursor;
+use App\Implicit\Items;
+
+final class Iterates
+{
+    public function run(Items $items, Cursor $cursor): \Generator
+    {
+        foreach ($items as $item) {
+        }
+        foreach ($cursor as $key => $value) {
+        }
+        iterator_to_array($cursor, false);
+        iterator_count($cursor);
+        $this->spread(...$cursor);
+        yield from $cursor;
+    }
+
+    private function spread(mixed ...$values): void
+    {
+    }
+}
+-- want --
+app/Implicit/Uses/Iterates.php:12 method App\Implicit\Cursor::current typed
+app/Implicit/Uses/Iterates.php:12 method App\Implicit\Cursor::next typed
+app/Implicit/Uses/Iterates.php:12 method App\Implicit\Items::getIterator typed
+app/Implicit/Uses/Iterates.php:14 method App\Implicit\Cursor::current typed
+app/Implicit/Uses/Iterates.php:14 method App\Implicit\Cursor::key typed
+app/Implicit/Uses/Iterates.php:14 method App\Implicit\Cursor::next typed
+app/Implicit/Uses/Iterates.php:16 method App\Implicit\Cursor::current typed
+app/Implicit/Uses/Iterates.php:16 method App\Implicit\Cursor::next typed
+app/Implicit/Uses/Iterates.php:17 method App\Implicit\Cursor::next typed
+app/Implicit/Uses/Iterates.php:18 method App\Implicit\Cursor::current typed
+app/Implicit/Uses/Iterates.php:18 method App\Implicit\Cursor::key typed
+app/Implicit/Uses/Iterates.php:18 method App\Implicit\Cursor::next typed
+app/Implicit/Uses/Iterates.php:19 method App\Implicit\Cursor::current typed
+app/Implicit/Uses/Iterates.php:19 method App\Implicit\Cursor::key typed
+app/Implicit/Uses/Iterates.php:19 method App\Implicit\Cursor::next typed

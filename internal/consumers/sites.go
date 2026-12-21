@@ -99,6 +99,7 @@ func (c *collector) walk(root ast.Node) {
 	ast.Walk(root, func(n ast.Node) bool {
 		c.accessed(n)
 		c.converts(n)
+		c.implicitCalls(n)
 		switch n.Kind() {
 		case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
 			c.classLike(n)
@@ -118,7 +119,7 @@ func (c *collector) walk(root ast.Node) {
 		case ast.KindArrayDimFetch:
 			fetch := ast.Narrow[ast.ArrayDimFetch](n)
 			c.keyed(fetch)
-			c.offsets(n, fetch.Array(), c.usages[fetch.ID()])
+			c.offsets(fetch.Array(), c.usages[fetch.ID()])
 		case ast.KindPropertyFetch:
 			c.property(ast.Narrow[ast.PropertyFetch](n))
 		case ast.KindStaticPropertyFetch:
@@ -300,7 +301,7 @@ func (c *collector) functionCall(call ast.Call) {
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		c.arguments(call.Args(), c.functions(candidates))
-		c.convertedArgument(candidates, call.Args())
+		c.implicitFunction(call.Node(), candidates, call.Args())
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
 }
