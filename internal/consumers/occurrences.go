@@ -42,6 +42,8 @@ func (f *framework) occurrences(r Reference, scope string) []occurrence {
 		return f.requestedRoutes(r)
 	case HandedUse:
 		return []occurrence{met{moment: r.Moment, classes: r.Classes}}
+	case SerializedUse:
+		return []occurrence{serialized{models: r.Models}}
 	}
 	return nil
 }

@@ -393,6 +393,7 @@ func (f *framework) triggers(t target.Target) []trigger {
 		return found
 	}
 	found = append(found, f.metHooks(class, method)...)
+	found = append(found, f.serializedHooks(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)
 	return append(found, f.commandRuns(class, method)...)

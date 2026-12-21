@@ -283,6 +283,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		Argument: c.argument(call.Args()),
 	})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
+	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
 	c.passing(call.Node(), member, receivers, onObject, call.Args())
 }
 

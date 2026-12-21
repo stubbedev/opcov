@@ -235,6 +235,7 @@ func (c *collector) convert(e ast.Expr, conv conversion) {
 		c.collected(e.Node(), t, conversionMethods[conv])
 	case toJSON:
 		c.called(e.Node(), conversionMethods[conv], flattenedClasses(t, c.this()))
+		c.pushAll(e.Node(), c.serializedValue(t))
 		if !t.IsNil() {
 			c.collected(e.Node(), c.dst.Union(flattenedAtoms(t)...), conversionMethods[conv])
 		}

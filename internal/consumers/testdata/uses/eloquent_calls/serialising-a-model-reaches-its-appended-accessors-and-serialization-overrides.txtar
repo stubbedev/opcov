@@ -1,0 +1,38 @@
+{"targets": ["method App\\Models\\Post::getTitleAttribute", "method App\\Models\\Post::summary", "method App\\Models\\Post::toArray"], "within": ["app/Uses/Serialized.php"]}
+-- app/Uses/Serialized.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Post;
+use Illuminate\Database\Eloquent\Collection;
+
+class Serialized
+{
+    /** @param Collection<int, Post> $posts */
+    public function run(Post $post, Collection $posts, $unknown): void
+    {
+        $post->toArray();
+        echo json_encode($post);
+        $post->only('title');
+        $posts->toArray();
+        echo json_encode(['posts' => $posts]);
+        $unknown->toJson();
+    }
+}
+-- want --
+app/Uses/Serialized.php:13 method App\Models\Post::getTitleAttribute by_name
+app/Uses/Serialized.php:13 method App\Models\Post::summary typed
+app/Uses/Serialized.php:13 method App\Models\Post::toArray typed
+app/Uses/Serialized.php:14 method App\Models\Post::getTitleAttribute by_name
+app/Uses/Serialized.php:14 method App\Models\Post::summary typed
+app/Uses/Serialized.php:14 method App\Models\Post::toArray typed
+app/Uses/Serialized.php:16 method App\Models\Post::getTitleAttribute by_name
+app/Uses/Serialized.php:16 method App\Models\Post::summary typed
+app/Uses/Serialized.php:16 method App\Models\Post::toArray typed
+app/Uses/Serialized.php:17 method App\Models\Post::getTitleAttribute by_name
+app/Uses/Serialized.php:17 method App\Models\Post::summary typed
+app/Uses/Serialized.php:17 method App\Models\Post::toArray typed
+app/Uses/Serialized.php:18 method App\Models\Post::getTitleAttribute unresolved_receiver
+app/Uses/Serialized.php:18 method App\Models\Post::summary unresolved_receiver
+app/Uses/Serialized.php:18 method App\Models\Post::toArray unresolved_receiver

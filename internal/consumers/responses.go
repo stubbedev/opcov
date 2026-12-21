@@ -218,7 +218,7 @@ func (c *collector) encoded(value ast.Expr, e encoding) []Reference {
 	if t.IsNil() {
 		return calls(possibleSerialisers[e], unknownClasses())
 	}
-	return c.serialised(t, e)
+	return append(c.serialised(t, e), c.serializedValue(t)...)
 }
 
 func calls(members []string, receivers Classes) []Reference {

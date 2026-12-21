@@ -220,17 +220,25 @@ func queriedModels(h *index.Hierarchy, dst *types.Arena, t types.Type, this stri
 			continue
 		}
 		for _, q := range queriedTemplates {
-			arg, ok := templateArgument(h, dst, k, atom, q)
+			found, ok := templatedModels(h, dst, k, atom, q, this)
 			if !ok {
 				continue
 			}
-			found := classesOf(arg, this, readObjects)
-			concrete := slices.DeleteFunc(slices.Clone(found.Known), func(name string) bool { return strings.EqualFold(name, index.EloquentModel) })
-			open = open || found.Open || len(concrete) == 0
-			models = append(models, concrete...)
+			open = open || found.Open
+			models = append(models, found.Known...)
 		}
 	}
 	return Classes{Known: sortedSet(models), Open: open}
+}
+
+func templatedModels(h *index.Hierarchy, dst *types.Arena, k codex.Class, atom types.Type, q queried, this string) (Classes, bool) {
+	arg, ok := templateArgument(h, dst, k, atom, q)
+	if !ok {
+		return Classes{}, false
+	}
+	found := classesOf(arg, this, readObjects)
+	concrete := slices.DeleteFunc(slices.Clone(found.Known), func(name string) bool { return strings.EqualFold(name, index.EloquentModel) })
+	return Classes{Known: concrete, Open: found.Open || len(concrete) == 0}, true
 }
 
 type queried struct{ ancestor, template string }
