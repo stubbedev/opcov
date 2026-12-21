@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,13 +15,28 @@ import (
 )
 
 const (
-	clientVersion = "1.0.0"
-	serverVersion = "2.0.0"
-	oversizedPath = 16 << 20
+	clientVersion    = "1.0.0"
+	serverVersion    = "2.0.0"
+	oversizedPath    = 16 << 20
+	socketDirPattern = "opcov-serve-"
 )
 
+func shortSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", socketDirPattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return filepath.Join(dir, localSocket)
+}
+
 func TestAClientReadsTheRefusalAfterItsWriteFails(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), localSocket)
+	socket := shortSocket(t)
 	listener, err := net.Listen(unixNetwork, socket)
 	if err != nil {
 		t.Fatal(err)
