@@ -1397,8 +1397,12 @@ the by-name consumers. `--format json` writes
 With `--routes`, the text output adds `entered by routes:`, one line per
 member and route (`method Class::name<TAB>GET|HEAD uri (middleware with 60,1)`),
 and the JSON adds
-`"routes": [{"member", "routes": [{"methods", "uri", "name", "domain", "as", "parameters"}]}]`,
-empty without `--routes`.
+`"routes": [{"member", "routes": [{"methods", "uri", "name", "domain", "as", "parameters", "ability"}]}]`,
+empty without `--routes`. `as` is `action`, `controller`, `middleware` or
+`ability`; `parameters` is present only for `middleware` (its parameters,
+`[]` for none) and `ability` only for `ability` (the ability the route's
+`can` middleware checks, which reaches the member as a gate callback or
+policy method).
 
 `--format files` lists only the typed consumers, since it feeds the gate, and
 says on standard error how many by-name consumers it left out. The text and
