@@ -54,14 +54,14 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	if rebuild := x.rebuild(old, edited.source); rebuild != InPlace {
 		return Edited{Rebuild: rebuild}, edited.source.Tree.Close()
 	}
+	before, after := map[string]string{}, map[string]string{}
+	old.effects(before)
 	x.symbols.Set(old.Abs, edited.table)
 	x.codebase.Set(old.Abs, edited.source.Scan)
 	x.sources[i] = edited.source
 	if err := old.Tree.Close(); err != nil {
 		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}
-	before, after := map[string]string{}, map[string]string{}
-	old.effects(before)
 	edited.source.effects(after)
 	names := Names{}
 	x.runningAny(altered(before, after), names)

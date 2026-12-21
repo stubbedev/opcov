@@ -405,9 +405,13 @@ func (s *Source) effects(into map[string]string) {
 	for class := range s.Scan.Classes() {
 		for m := range class.Members() {
 			if m.Kind() == symbols.Method {
+				var returned []string
+				if leavesClassOpen(m) {
+					returned, _ = s.returnedClasses(class.Name(), m)
+				}
 				into[strings.ToLower(class.Name()+token.TextDoubleColon+m.Name())] = fmt.Sprint(
 					m.Body(), slices.Collect(m.Writes()), slices.Collect(m.LambdaWrites()), slices.Collect(ownCalls(m)),
-					slices.Collect(m.Stores()), slices.Collect(m.Passes()),
+					slices.Collect(m.Stores()), slices.Collect(m.Passes()), returned,
 				)
 			}
 		}

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Made\\Resolved::__construct", "method App\\Made\\Row::__construct"], "within": ["app/Made/Factory.php"]}
--- skip --
-stubbedev/phpkit#81: a return type is not narrowed from the body (`: string` returning only Resolved::class, or an untyped method returning a ::class constant)
 -- want --
 app/Made/Factory.php:38 method App\Made\Resolved::__construct typed
 app/Made/Factory.php:39 method App\Made\Resolved::__construct typed

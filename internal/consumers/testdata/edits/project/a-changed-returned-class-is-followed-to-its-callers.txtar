@@ -1,0 +1,64 @@
+{"targets": ["method App\\Edited\\Second::__construct"], "edit": "app/Edited/Picker.php"}
+-- want --
+rebuild: edited in place
+app/Edited/Maker.php:11 method App\Edited\Second::__construct typed
+-- app/Edited/Picker.php --
+<?php
+
+namespace App\Edited;
+
+final class Picker
+{
+    public function pick(): string
+    {
+        return First::class;
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edited;
+
+final class Picker
+{
+    public function pick(): string
+    {
+        return Second::class;
+    }
+}
+-- app/Edited/First.php --
+<?php
+
+namespace App\Edited;
+
+final class First
+{
+    public function __construct()
+    {
+    }
+}
+-- app/Edited/Second.php --
+<?php
+
+namespace App\Edited;
+
+final class Second
+{
+    public function __construct()
+    {
+    }
+}
+-- app/Edited/Maker.php --
+<?php
+
+namespace App\Edited;
+
+final class Maker
+{
+    public function make(Picker $picker): object
+    {
+        $class = $picker->pick();
+
+        return new $class();
+    }
+}

@@ -60,14 +60,18 @@ type Hierarchy struct {
 	app         *application.App
 	bodies      modelBodies
 	classes     []string
+	declaredIn  map[string]string
 	descendants sync.Map
 }
 
 func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
-	h := &Hierarchy{cb: cb, app: app, bodies: readModelBodies(files)}
+	h := &Hierarchy{cb: cb, app: app, bodies: readModelBodies(files), declaredIn: map[string]string{}}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
 			h.classes = append(h.classes, class.Name())
+			if f.reach == everything {
+				h.declaredIn[strings.ToLower(class.Name())] = f.source.Path
+			}
 		}
 	}
 	slices.Sort(h.classes)
@@ -80,6 +84,11 @@ func (h *Hierarchy) Codebase() *codex.Codebase { return h.cb }
 func (h *Hierarchy) Class(name string) (codex.Class, bool) { return h.cb.Class(name) }
 
 func (h *Hierarchy) Classes() []string { return h.classes }
+
+func (h *Hierarchy) Declares(class string) bool {
+	_, declared := h.declaredIn[strings.ToLower(h.Canonical(class))]
+	return declared
+}
 
 func (h *Hierarchy) Canonical(class string) string {
 	trimmed := strings.TrimLeft(class, token.TextNamespaceSeparator)
