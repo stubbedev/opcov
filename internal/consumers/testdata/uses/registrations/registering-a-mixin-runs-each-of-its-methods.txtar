@@ -1,0 +1,3 @@
+{"targets": ["method App\\Support\\StrMixin::slugish"], "within": ["app/Providers/AppServiceProvider.php"]}
+-- want --
+app/Providers/AppServiceProvider.php:39 method App\Support\StrMixin::slugish typed

@@ -247,7 +247,7 @@ func (f *framework) middleware(class, method string) []trigger {
 	var found []trigger
 	for _, l := range f.queue.listings {
 		if f.runsListed(l.listed, r) {
-			found = append(found, f.triggers(target.Target{Kind: target.Method, Class: l.holder, Member: methodMiddleware})...)
+			found = append(found, f.triggers(target.Target{Kind: target.Method, Class: l.holder, Member: methodMiddleware}, nil)...)
 		}
 	}
 	return found

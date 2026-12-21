@@ -1,0 +1,16 @@
+{"targets": ["method App\\Providers\\AppServiceProvider::boot"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:19 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:20 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:28 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:31 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:33 method App\Providers\AppServiceProvider::boot by_name
+app/Uses/Calls.php:34 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:55 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:56 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:58 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:59 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:60 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:61 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:74 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Calls.php:88 method App\Providers\AppServiceProvider::boot typed

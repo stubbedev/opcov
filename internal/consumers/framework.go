@@ -3,6 +3,7 @@ package consumers
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
@@ -43,6 +44,7 @@ type framework struct {
 	extensions     []extension
 	providers      map[memberRef][]providerReach
 	registry       registry
+	through        sync.Map
 	servers        map[string]primitives
 	narrowed       map[int]*facts
 }

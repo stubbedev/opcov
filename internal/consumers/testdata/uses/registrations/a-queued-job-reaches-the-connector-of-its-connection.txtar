@@ -1,0 +1,5 @@
+{"targets": ["method App\\Providers\\QueueProvider::boot"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:89 method App\Providers\QueueProvider::boot typed
+app/Uses/Calls.php:91 method App\Providers\QueueProvider::boot typed
+app/Uses/Calls.php:98 method App\Providers\QueueProvider::boot typed

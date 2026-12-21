@@ -218,7 +218,7 @@ func (s *Searcher) MemberEntries(member target.Target, listed routes.Table) []En
 	for _, every := range f.global.Entering(member) {
 		entries = append(entries, everyRequestEntry{kinded: kindOf(entryEveryRequest), Middleware: every.Middleware, Resolution: every.Resolution})
 	}
-	triggers := f.triggers(member)
+	triggers := f.triggers(member, nil)
 	listeners := map[target.Resolution]*listenerEntry{}
 	for _, t := range triggers {
 		switch c := t.cause.(type) {
@@ -248,7 +248,9 @@ func (s *Searcher) MemberEntries(member target.Target, listed routes.Table) []En
 		heard.Events = sortedSet(heard.Events)
 		entries = append(entries, *heard)
 	}
-	entries = append(entries, f.registry.members[refOf(member.Class, member.Member)]...)
+	for _, r := range f.registry.members[refOf(member.Class, member.Member)] {
+		entries = append(entries, r.entry)
+	}
 	if member.Kind == target.Method && member.Class != "" {
 		entries = append(entries, f.mcpEntries(member)...)
 		entries = append(entries, f.providerEntries(member)...)

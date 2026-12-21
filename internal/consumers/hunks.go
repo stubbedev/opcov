@@ -3,6 +3,7 @@ package consumers
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/index"
@@ -109,6 +110,16 @@ func (h Hunks) MarshalJSON() ([]byte, error) {
 		out.Ranges[i] = [2]uint32{r.First, r.Last}
 	}
 	return json.Marshal(out)
+}
+
+type ChangedLines map[string][]changes.LineRange
+
+func (h Hunks) Lines() []changes.LineRange {
+	lines := slices.Clone(h.Ranges)
+	for _, line := range h.RemovedBefore {
+		lines = append(lines, changes.LineRange{First: line, Last: line})
+	}
+	return lines
 }
 
 func (h Hunks) Empty() bool { return len(h.Ranges) == 0 && len(h.RemovedBefore) == 0 }

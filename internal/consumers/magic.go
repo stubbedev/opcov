@@ -100,6 +100,35 @@ func (r MagicUse) forCopy(user, parent string) Reference {
 	return r
 }
 
+const forwardedWord = "\x00forwarded"
+
+type ForwardedUse struct {
+	Member    string
+	Calling   calling
+	Receivers Classes
+}
+
+func (r ForwardedUse) word() string { return strings.ToLower(r.Member) }
+
+func (r ForwardedUse) forCopy(user, parent string) Reference {
+	r.Receivers = r.Receivers.forCopy(user, parent)
+	return r
+}
+
+func (r ForwardedUse) forwarded(h *index.Hierarchy, scope index.Scope) forwarded {
+	unserved := slices.DeleteFunc(slices.Clone(r.Receivers.Known), func(class string) bool {
+		return h.Serves(target.Method, class, r.Member, index.Reading, scope)
+	})
+	return forwarded{member: r.Member, calling: r.Calling, receivers: Classes{Known: unserved, Open: r.Receivers.Open}}
+}
+
+func (c *collector) forwards(n ast.Node, member string, on calling, receivers Classes) {
+	use := ForwardedUse{Member: member, Calling: on, Receivers: receivers}
+	if at := use.forwarded(c.h, c.frame().scope); at.receivers.Open || len(at.receivers.Known) > 0 {
+		c.push(n, use)
+	}
+}
+
 func (c *collector) magic(n ast.Node, m magic, member string, named bool, receivers Classes, dispatch Dispatch) {
 	c.push(n, MagicUse{Magic: m, Member: member, Named: named, Receivers: receivers, Dispatch: dispatch})
 }

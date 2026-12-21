@@ -317,7 +317,7 @@ func (c *Chains) rematch(held *heldUse, classes []string, used string) rematched
 	reference := held.reference
 	reference.Receivers = knownClasses(classes...)
 	var best rematched
-	for _, hit := range newMatcher(c.framework(), []target.Target{t}).matches(reference, held.scope) {
+	for _, hit := range newMatcher(c.framework(), []target.Target{t}, nil).matches(reference, held.scope) {
 		if _, unknown := hit.resolution.Unknown(); unknown {
 			continue
 		}

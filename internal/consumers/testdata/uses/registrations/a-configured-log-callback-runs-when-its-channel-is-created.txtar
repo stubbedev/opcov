@@ -1,0 +1,5 @@
+{"targets": ["method App\\Logging\\Tapper::__invoke", "method App\\Logging\\CreateLogger::__invoke"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:32 method App\Logging\CreateLogger::__invoke typed
+app/Uses/Calls.php:33 method App\Logging\CreateLogger::__invoke by_name
+app/Uses/Calls.php:33 method App\Logging\Tapper::__invoke by_name

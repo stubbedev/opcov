@@ -52,6 +52,7 @@ type hooks struct {
 	queued        queued
 	extensions    []extension
 	deferrals     []deferral
+	managers      []declaredManager
 	bootings      []booting
 	primitives    []primitivesAdded
 	registers     bool
@@ -258,6 +259,7 @@ func (s *hookScan) methodDecl(m ast.Method) {
 	}
 	s.queueMethod(m)
 	s.providerMethod(m)
+	s.managerMethod(m)
 	ast.Children(m.Node(), s.walk)
 	s.method = enclosing
 }

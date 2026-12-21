@@ -1,0 +1,4 @@
+{"targets": ["method App\\Providers\\AppServiceProvider::boot"], "within": ["app/Uses/Forwards.php"]}
+-- want --
+app/Uses/Forwards.php:11 method App\Providers\AppServiceProvider::boot typed
+app/Uses/Forwards.php:12 method App\Providers\AppServiceProvider::boot typed

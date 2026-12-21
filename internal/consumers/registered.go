@@ -5,9 +5,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/changes"
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/markdown"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -31,6 +34,8 @@ const (
 )
 
 var handlingNames = [handlingCount]string{reported: "reported", rendered: "rendered", reportedAndRendered: "reported_and_rendered"}
+
+var handlingMoments = [handlingCount][]moment{reported: onThrowOrReport, rendered: onThrow, reportedAndRendered: onThrowOrReport}
 
 func (h exceptionHandling) MarshalText() ([]byte, error) { return []byte(handlingNames[h]), nil }
 
@@ -123,6 +128,19 @@ func (e exceptionEntry) compareSame(other EntryPoint) int {
 	return cmp.Or(cmp.Compare(e.Handles, o.Handles), slices.Compare(e.Exceptions, o.Exceptions), cmp.Compare(e.Resolution, o.Resolution))
 }
 
+func (e exceptionEntry) occasions() []occasion {
+	var found []occasion
+	for _, m := range handlingMoments[e.Handles] {
+		if len(e.Exceptions) == 0 {
+			found = append(found, meets{moment: m, subject: anyInstance})
+		}
+		for _, exception := range e.Exceptions {
+			found = append(found, meets{moment: m, runs: runs{class: exception}, subject: everyInstance})
+		}
+	}
+	return found
+}
+
 func (e exceptionEntry) Describe() string {
 	handled := "any exception"
 	if len(e.Exceptions) > 0 {
@@ -131,8 +149,21 @@ func (e exceptionEntry) Describe() string {
 	return possibly(e.Resolution, "exception handler") + " when " + handled + " is " + strings.ReplaceAll(handlingNames[e.Handles], "_", " ")
 }
 
+type registeredReach struct {
+	entry     EntryPoint
+	closure   changes.LineRange
+	occasions []occasion
+}
+
+func (r registeredReach) runs(changed []changes.LineRange) bool {
+	return changed == nil || r.closure == (changes.LineRange{}) ||
+		slices.ContainsFunc(changed, func(lines changes.LineRange) bool {
+			return lines.First <= r.closure.Last && r.closure.First <= lines.Last
+		})
+}
+
 type registry struct {
-	members map[memberRef][]EntryPoint
+	members map[memberRef][]registeredReach
 	mixed   mixedMethods
 	scripts map[string][]EntryPoint
 	serving []serving
@@ -140,41 +171,83 @@ type registry struct {
 }
 
 func newRegistry() registry {
-	return registry{members: map[memberRef][]EntryPoint{}, mixed: mixedMethods{}, scripts: map[string][]EntryPoint{}}
+	return registry{members: map[memberRef][]registeredReach{}, mixed: mixedMethods{}, scripts: map[string][]EntryPoint{}}
 }
 
-func (r *registry) add(path string, runs runner, entry EntryPoint) {
+func (r *registry) add(path string, runs runner, reach registeredReach) {
 	if runs == (runner{}) {
-		r.scripts[path] = append(r.scripts[path], entry)
+		r.scripts[path] = append(r.scripts[path], reach.entry)
 		return
 	}
 	at := runs.ref()
-	r.members[at] = append(r.members[at], entry)
+	r.members[at] = append(r.members[at], reach)
 }
 
-func (r *registry) merge(path string, found registered, configuration scripts.Configuration) {
+func (r *registry) merge(source *index.Source, found registered, s selecting) {
+	lines := index.NewLines(source.Src)
 	for _, n := range found.entries {
-		entry := n.entry
-		if driver, ok := entry.(driverEntry); ok && n.configKey != "" {
-			if name, set := configuration.Get(n.configKey); set && name.Known() {
-				driver.Resolution = target.Typed
-				entry = driver
-			}
+		reach := n.reach(s)
+		if n.closure != (ast.Span{}) {
+			reach.closure = changes.LineRange{First: lines.Line(n.closure.Start), Last: lines.Line(n.closure.End)}
 		}
-		r.add(path, n.runs, entry)
+		r.add(source.Path, n.runs, reach)
 	}
 	for _, m := range found.mixed {
 		r.mixed.add(m.method, m.by)
 	}
 	r.serving = append(r.serving, found.serving...)
 	for _, message := range found.untyped {
-		r.untyped = append(r.untyped, Untyped{Path: path, Error: message})
+		r.untyped = append(r.untyped, Untyped{Path: source.Path, Error: message})
 	}
 }
 
-func (f *framework) configured(configuration scripts.Configuration) {
-	f.logCallbacks(configuration)
-	for _, listened := range configuration.Entries(scripts.OctaneListeners) {
+func resolutionOf(entry EntryPoint) target.Resolution {
+	switch e := entry.(type) {
+	case macroEntry:
+		return e.Resolution
+	case driverEntry:
+		return e.Resolution
+	case exceptionEntry:
+		return e.Resolution
+	}
+	return target.Typed
+}
+
+func (n registration) reach(s selecting) registeredReach {
+	reach := registeredReach{entry: n.entry}
+	switch entry := n.entry.(type) {
+	case macroEntry:
+		reach.occasions = []occasion{runsMacro{name: entry.Name, stores: entry.Classes}}
+		if len(n.mixin.holders) > 0 {
+			reach.occasions = append(reach.occasions, n.mixin)
+		}
+	case driverEntry:
+		names := s.names(n.driver)
+		if !names.any.reached {
+			entry.Resolution = target.Typed
+			reach.entry = entry
+		}
+		reach.occasions = []occasion{selects{s.registered(n.driver, names)}}
+	case exceptionEntry:
+		reach.occasions = entry.occasions()
+	}
+	return reach
+}
+
+func (f *framework) registeredTriggers(t target.Target, changed []changes.LineRange) []trigger {
+	var found []trigger
+	at := refOf(t.Class, t.Member)
+	for _, r := range f.registry.members[at] {
+		if r.runs(changed) {
+			found = append(found, trigger{occasions: r.occasions, resolution: resolutionOf(r.entry)})
+		}
+	}
+	return append(found, f.deferredLoads(at)...)
+}
+
+func (f *framework) configured(s selecting) {
+	f.logCallbacks(s)
+	for _, listened := range s.configuration.Entries(scripts.OctaneListeners) {
 		event, _ := listened.Key.Text()
 		for _, class := range texts(listened.Value) {
 			f.listen(class, f.entryMethod(class, methodHandle), event)
@@ -182,24 +255,26 @@ func (f *framework) configured(configuration scripts.Configuration) {
 	}
 }
 
-func (f *framework) logCallbacks(configuration scripts.Configuration) {
-	for _, channel := range configuration.Entries(scripts.LogChannels) {
+func (f *framework) logCallbacks(s selecting) {
+	for _, channel := range s.configuration.Entries(scripts.LogChannels) {
 		name, _ := channel.Key.Text()
+		runs := []occasion{selects{s.logChannel(name)}}
 		if driver, _ := channel.Value.Lookup(optionDriver); slices.Contains(texts(driver), customDriver) {
 			via, _ := channel.Value.Lookup(optionVia)
-			f.logCallback(name, optionVia, texts(via))
+			f.logCallback(name, optionVia, texts(via), runs)
 		}
 		tap, _ := channel.Value.Lookup(optionTap)
-		f.logCallback(name, optionTap, texts(tap))
+		f.logCallback(name, optionTap, texts(tap), runs)
 	}
 }
 
-func (f *framework) logCallback(channel, option string, classes []string) {
+func (f *framework) logCallback(channel, option string, classes []string, runs []occasion) {
 	key := scripts.ConfigKey(scripts.LogChannels, channel, option)
 	for _, class := range classes {
 		class, _, _ = strings.Cut(class, tapParameters)
 		if declaring, ok := f.h.Declaring(target.Method, class, token.TextInvoke); ok {
-			f.registry.add("", runner{class: declaring, member: token.TextInvoke}, configuredEntry{kinded: kindOf(entryConfigured), Key: key})
+			reach := registeredReach{entry: configuredEntry{kinded: kindOf(entryConfigured), Key: key}, occasions: runs}
+			f.registry.add("", runner{class: declaring, member: token.TextInvoke}, reach)
 		}
 	}
 }

@@ -35,11 +35,11 @@ type matcher struct {
 	armed   []armed
 }
 
-func newMatcher(f *framework, targets []target.Target) *matcher {
+func newMatcher(f *framework, targets []target.Target, changed ChangedLines) *matcher {
 	h := f.h
 	m := &matcher{h: h, f: f, members: map[memberKey][]declared{}, globals: map[memberKey]target.Target{}}
 	for _, t := range targets {
-		for _, tr := range f.triggers(t) {
+		for _, tr := range f.triggers(t, changed[t.String()]) {
 			m.armed = append(m.armed, armed{target: t.String(), trigger: tr})
 		}
 		key := memberKey{t.Kind, t.Key()}
@@ -193,7 +193,7 @@ func (m *matcher) globalUse(kind target.Kind, candidates []string) []match {
 	return nil
 }
 
-func (m *matcher) triggered(reference Reference, scope string) []match {
+func (m *matcher) triggered(reference Reference, scope index.Scope) []match {
 	if len(m.armed) == 0 {
 		return nil
 	}
@@ -209,7 +209,7 @@ func (m *matcher) triggered(reference Reference, scope string) []match {
 }
 
 func (m *matcher) matches(reference Reference, scope index.Scope) []match {
-	return append(m.memberMatches(reference, scope), m.triggered(reference, scope.Class)...)
+	return append(m.memberMatches(reference, scope), m.triggered(reference, scope)...)
 }
 
 func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match {
@@ -244,7 +244,7 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.magicUse(r, scope)
 	case ExpectedUse:
 		return m.memberUse(target.Method, r.Member, r.Mocking.receivers(m.h, r.Receivers), Exact, scope)
-	case PassedUse, RequestUse, HandedUse, SerializedUse, RuledUse, AttributeUse, ServedUse:
+	case PassedUse, RequestUse, HandedUse, SerializedUse, RuledUse, AttributeUse, ServedUse, ForwardedUse:
 		return nil
 	}
 	panic(reference)
@@ -270,6 +270,15 @@ func (m *matcher) implied() bool {
 		}
 	}
 	return false
+}
+
+func (m *matcher) wants(reference Reference, needles map[string]bool) bool {
+	word := reference.word()
+	if word == "" || needles[word] {
+		return true
+	}
+	_, forwards := reference.(ForwardedUse)
+	return forwards && needles[forwardedWord]
 }
 
 func (m *matcher) needles() map[string]bool {

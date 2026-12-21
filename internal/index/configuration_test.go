@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/stubbedev/phpkit/consteval"
+
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
@@ -29,8 +31,7 @@ func TestTheConfigurationMergesTheFrameworkDefaultsLikeLaravel(t *testing.T) {
 		"logging.level": "debug", "logging.channels.daily.driver": "own", "logging.channels.syslog.driver": "syslog", "logging.extra.a": "own",
 		"logging.default": "", "logging.channels.daily.tap": "", "logging.extra.b": "", "missing.key": "",
 	} {
-		value, _ := merged.Get(key)
-		if got, _ := value.Text(); got != want {
+		if got, _ := merged.Get(key).Text(); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
@@ -42,13 +43,16 @@ func TestTheConfigurationMergesTheFrameworkDefaultsLikeLaravel(t *testing.T) {
 	if want := []string{"daily", "syslog"}; !slices.Equal(channels, want) {
 		t.Errorf("channels = %v, want %v", channels, want)
 	}
+	contents[ownLogging] = index.Contents([]byte("<?php\n\nreturn array_replace(logging(), ['level' => 'own']);\n"))
+	if got := configuration(contents).Get("logging.level").Kind(); got != consteval.Unknown {
+		t.Errorf("logging.level = %s, want it unknown where the file's array is", got)
+	}
 	contents[cachedConfig] = index.Contents([]byte("<?php return ['logging' => ['level' => 'cached']];"))
 	cached := configuration(contents)
-	level, _ := cached.Get("logging.level")
-	if text, _ := level.Text(); text != "cached" {
+	if text, _ := cached.Get("logging.level").Text(); text != "cached" {
 		t.Errorf("logging.level = %q, want the cached configuration", text)
 	}
-	if _, ok := cached.Get("logging.channels.daily"); ok {
+	if cached.Get("logging.channels.daily").Kind() != consteval.Null {
 		t.Error("a cached configuration is not merged with the files it was built from")
 	}
 }

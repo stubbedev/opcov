@@ -1,0 +1,4 @@
+{"targets": ["method App\\Providers\\ReportProvider::boot"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:66 method App\Providers\ReportProvider::boot typed
+app/Uses/Calls.php:68 method App\Providers\ReportProvider::boot typed

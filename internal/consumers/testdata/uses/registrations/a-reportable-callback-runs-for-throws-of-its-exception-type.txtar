@@ -1,0 +1,3 @@
+{"targets": ["method App\\Exceptions\\Handler::register"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:45 method App\Exceptions\Handler::register typed

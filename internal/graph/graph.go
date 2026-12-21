@@ -134,6 +134,7 @@ func (f *frontier) search(t target.Target, id NodeID) {
 type side struct {
 	revision       Revision
 	hunks          map[NodeID]consumers.Hunks
+	lines          consumers.ChangedLines
 	keys           map[NodeID]consumers.Keys
 	paths          map[string]bool
 	files          map[string]index.Members
@@ -152,6 +153,7 @@ func newSide(r Revision) *side {
 	return &side{
 		revision:       r,
 		hunks:          map[NodeID]consumers.Hunks{},
+		lines:          consumers.ChangedLines{},
 		keys:           map[NodeID]consumers.Keys{},
 		paths:          map[string]bool{},
 		files:          map[string]index.Members{},
@@ -196,6 +198,7 @@ func (s *side) seed(change changes.File, f *frontier) {
 			s.keys[id] = hunks.Keys(m, entries)
 		}
 		s.hunks[id] = hunks
+		s.lines[m.Target.String()] = hunks.Lines()
 		if _, ok := s.reached[id]; !ok {
 			s.reached[id] = reached{location: locationOf(m), depth: 0}
 		}
@@ -273,7 +276,7 @@ func (s *side) follow(use consumers.Use, depth uint32, f *frontier) error {
 }
 
 func (s *side) absorb(request target.Request, depth uint32, f *frontier) error {
-	search := s.revision.Searcher.Uses(request)
+	search := s.revision.Searcher.ChangedUses(request, s.lines)
 	s.untyped = append(s.untyped, search.Untyped...)
 	for _, use := range search.Uses {
 		if err := s.follow(use, depth, f); err != nil {

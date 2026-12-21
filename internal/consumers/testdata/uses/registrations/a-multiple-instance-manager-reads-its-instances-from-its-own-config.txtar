@@ -1,0 +1,4 @@
+{"targets": ["method App\\Providers\\PoolProvider::boot"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:85 method App\Providers\PoolProvider::boot typed
+app/Uses/Calls.php:87 method App\Providers\PoolProvider::boot typed

@@ -92,9 +92,24 @@ func readParsed(files Files, file string, inspect func(Parsed)) (bool, error) {
 	return true, p.Tree.Close()
 }
 
+func Undecided(value consteval.Value) bool {
+	switch value.Kind() {
+	case consteval.Unknown, consteval.Path, consteval.ThisFile, consteval.Composite:
+		return true
+	}
+	return !value.Complete()
+}
+
+func Option(value consteval.Value, name string) (consteval.Value, bool) {
+	if found, ok := value.Lookup(name); ok {
+		return found, true
+	}
+	return consteval.UnknownValue(), Undecided(value)
+}
+
 func field(value consteval.Value, segments []string) (consteval.Value, bool) {
 	for _, segment := range segments {
-		found, ok := value.Lookup(segment)
+		found, ok := Option(value, segment)
 		if !ok {
 			return consteval.Value{}, false
 		}
@@ -125,14 +140,14 @@ func (c Configuration) layers(segments []string) []consteval.Value {
 	return []consteval.Value{own, framework}
 }
 
-func (c Configuration) Get(key string) (consteval.Value, bool) {
+func (c Configuration) Get(key string) consteval.Value {
 	segments := strings.Split(key, keySeparator)
 	for _, layer := range c.layers(segments) {
 		if value, ok := field(layer, segments[1:]); ok {
-			return value, true
+			return value
 		}
 	}
-	return consteval.Value{}, false
+	return consteval.Value{}
 }
 
 func (c Configuration) Entries(key string) []consteval.Item {

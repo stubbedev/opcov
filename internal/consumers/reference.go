@@ -76,6 +76,7 @@ type PassedUse struct {
 	Receivers Classes
 	Calling   calling
 	Arguments []passed
+	Open      bool
 	Within    string
 }
 

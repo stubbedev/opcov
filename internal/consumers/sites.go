@@ -379,6 +379,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		c.pushAll(call.Node(), c.resourceTransforms(call.Object(), member, call.Args()))
 	}
 	c.passing(call.Node(), member, receivers, onObject, call.Args())
+	c.forwards(call.Node(), member, onObject, receivers)
 }
 
 func (c *collector) staticCall(call ast.StaticCall) {
@@ -403,6 +404,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		c.pushAll(call.Node(), c.resourceFactory(runsAs, member))
 	}
 	c.passing(call.Node(), member, class.classes, onClass, call.Args())
+	c.forwards(call.Node(), member, onClass, class.classes)
 }
 
 func (c *collector) created(created ast.New) {
@@ -619,13 +621,15 @@ func (c *collector) passing(n ast.Node, member string, receivers Classes, on cal
 		return
 	}
 	var arguments []passed
+	open := false
 	for _, arg := range args.Args().All() {
 		if arg.Unpack() || !arg.Name().IsNil() {
+			open = true
 			break
 		}
 		arguments = append(arguments, c.passed(arg.Value()))
 	}
-	c.push(n, PassedUse{Member: member, Receivers: receivers, Calling: on, Arguments: arguments, Within: c.enclosing().method})
+	c.push(n, PassedUse{Member: member, Receivers: receivers, Calling: on, Arguments: arguments, Open: open, Within: c.enclosing().method})
 }
 
 func (c *collector) returnedPassing(value ast.Expr) {

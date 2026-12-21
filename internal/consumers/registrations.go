@@ -36,22 +36,6 @@ const (
 	noArguments       = "()"
 )
 
-var driverFamilies = []string{
-	classAuthManager,
-	`Illuminate\Log\LogManager`,
-	`Illuminate\Filesystem\FilesystemManager`,
-	`Illuminate\Cache\CacheManager`,
-	`Illuminate\Mail\MailManager`,
-	`Illuminate\Queue\QueueManager`,
-	`Illuminate\Database\DatabaseManager`,
-	`Illuminate\Redis\RedisManager`,
-	`Illuminate\Support\MultipleInstanceManager`,
-	`Illuminate\Broadcasting\BroadcastManager`,
-	`Illuminate\Session\SessionManager`,
-	`Illuminate\Hashing\HashManager`,
-	`Illuminate\Support\Manager`,
-}
-
 type registrationKind uint8
 
 const (
@@ -59,6 +43,7 @@ const (
 	registersMethods
 	registersDrivers
 	registersGuards
+	registersUserProviders
 	registersExceptions
 	registersServers
 )
@@ -76,7 +61,7 @@ var registrars = map[string]registrar{
 	methodExtend:             {kind: registersDrivers},
 	"addconnector":           {kind: registersDrivers},
 	"viarequest":             {kind: registersGuards},
-	"provider":               {kind: registersGuards},
+	optionProvider:           {kind: registersUserProviders},
 	"reportable":             {kind: registersExceptions, handling: reported, filtered: true},
 	"report":                 {kind: registersExceptions, handling: reported, filtered: true},
 	"renderable":             {kind: registersExceptions, handling: rendered, filtered: true},
@@ -108,10 +93,19 @@ func (r runner) String() string {
 	return atTopLevel
 }
 
-type registration struct {
-	runs      runner
-	entry     EntryPoint
+type registeredDriver struct {
+	kind      registrationKind
+	manager   string
+	name      *string
 	configKey string
+}
+
+type registration struct {
+	runs    runner
+	closure ast.Span
+	entry   EntryPoint
+	driver  registeredDriver
+	mixin   mixesIn
 }
 
 type mixed struct {
@@ -154,16 +148,15 @@ func (c *collector) registers(member string, call registeringCall) {
 	if !ok {
 		return
 	}
+	named := call.receivers
 	call.receivers = c.registrarsOf(call)
 	switch r.kind {
 	case registersMacros:
 		c.registersMacro(call)
 	case registersMethods:
-		c.registersMixin(call)
-	case registersDrivers:
-		c.registersDriver(call, driverFamilies)
-	case registersGuards:
-		c.registersDriver(call, []string{classAuthManager})
+		c.registersMixin(call, named)
+	case registersDrivers, registersGuards, registersUserProviders:
+		c.registersDriver(call, r.kind)
 	case registersExceptions:
 		c.registersException(call, r)
 	case registersServers:
@@ -251,8 +244,15 @@ func (c *collector) boundKey(e ast.Expr) (string, bool) {
 	return c.h.Bound(key)
 }
 
-func (c *collector) callbackRunners(e ast.Expr) []runner {
+func closureSpan(e ast.Expr) ast.Span {
 	if e.Kind() == ast.KindClosure || e.Kind() == ast.KindArrowFunction {
+		return e.Span()
+	}
+	return ast.Span{}
+}
+
+func (c *collector) callbackRunners(e ast.Expr) []runner {
+	if closureSpan(e) != (ast.Span{}) {
 		return []runner{c.runs}
 	}
 	references := c.callable(e)
@@ -299,7 +299,7 @@ func (c *collector) registersMacro(call registeringCall) {
 		macro.Resolution = target.ByName
 	}
 	for _, runs := range c.callbackRunners(callback) {
-		c.registered.entries = append(c.registered.entries, registration{runs: runs, entry: macro})
+		c.registered.entries = append(c.registered.entries, registration{runs: runs, closure: closureSpan(callback), entry: macro})
 	}
 }
 
@@ -315,7 +315,7 @@ func (c *collector) macroOn(call registeringCall) macroEntry {
 	stores := make([]string, 0, len(call.receivers.Known))
 	inherited := false
 	for _, class := range call.receivers.Known {
-		if store, ok := c.macroStore(class); ok {
+		if store, ok := macroStore(c.h, class); ok {
 			stores = append(stores, store)
 		}
 		if _, ok := c.h.Declaring(target.Method, class, methodMacro); !ok {
@@ -332,21 +332,21 @@ func (c *collector) macroOn(call registeringCall) macroEntry {
 	return macro
 }
 
-func (c *collector) macroStore(class string) (string, bool) {
-	if c.h.Exists(class) && c.h.UsesTrait(class, classCarbonMacro) {
+func macroStore(h *index.Hierarchy, class string) (string, bool) {
+	if h.Exists(class) && h.UsesTrait(class, classCarbonMacro) {
 		return classCarbonMacro, true
 	}
-	declaring, ok := c.h.Declaring(target.Property, class, propertyMacros)
+	declaring, ok := h.Declaring(target.Property, class, propertyMacros)
 	if !ok {
 		return "", false
 	}
-	if user, copied := traitUser(c.h, class, declaring); copied {
+	if user, copied := traitUser(h, class, declaring); copied {
 		return user, true
 	}
 	return declaring, true
 }
 
-func (c *collector) registersMixin(call registeringCall) {
+func (c *collector) registersMixin(call registeringCall, named Classes) {
 	mixin, ok := call.argument(0)
 	if !ok {
 		return
@@ -357,6 +357,10 @@ func (c *collector) registersMixin(call registeringCall) {
 		return
 	}
 	macro := c.macroOn(call)
+	var holders []string
+	if call.static() {
+		holders = c.concrete(named).Known
+	}
 	by := rebinding{}
 	if holder, ok := call.receivers.one(); ok {
 		by = rebindsTo(holder)
@@ -373,12 +377,14 @@ func (c *collector) registersMixin(call registeringCall) {
 			name := m.Name()
 			c.registered.mixed = append(c.registered.mixed, mixed{method: refOf(m.Declaring().Name(), name), by: by})
 			macro.Name = &name
-			c.registered.entries = append(c.registered.entries, registration{runs: runner{class: m.Declaring().Name(), member: name}, entry: macro})
+			c.registered.entries = append(c.registered.entries, registration{
+				runs: runner{class: m.Declaring().Name(), member: name}, entry: macro, mixin: mixesIn{holders: holders, mixin: class},
+			})
 		}
 	}
 }
 
-func (c *collector) registersDriver(call registeringCall, families []string) {
+func (c *collector) registersDriver(call registeringCall, kind registrationKind) {
 	name, named := call.argument(0)
 	callback, given := call.argument(1)
 	if !named || !given {
@@ -392,32 +398,24 @@ func (c *collector) registersDriver(call registeringCall, families []string) {
 		c.registered.unattributed(c.runs, registersDriver)
 		return
 	}
-	driver := driverEntry{kinded: kindOf(entryDriver)}
-	key := ""
+	entry := driverEntry{kinded: kindOf(entryDriver)}
+	driver := registeredDriver{kind: kind}
 	if literal, ok := c.literal(name); ok {
-		driver.Driver = &literal
+		entry.Driver, driver.name = &literal, &literal
 	} else {
-		driver.Resolution = target.ByName
-		key, _ = c.configKey(name)
+		entry.Resolution = target.ByName
+		driver.configKey, _ = configKey(c.codexSource(), name)
 	}
 	for _, class := range call.receivers.Known {
-		at := slices.IndexFunc(driverFamilies, func(manager string) bool { return c.isA(class, manager) })
-		if at < 0 || !slices.Contains(families, driverFamilies[at]) {
+		family, ok := familyOf(c.h, class)
+		if !ok || kind != registersDrivers && family != &authFamily {
 			continue
 		}
-		driver.Manager = driverFamilies[at]
+		entry.Manager, driver.manager = family.manager, class
 		for _, r := range runs {
-			c.registered.entries = append(c.registered.entries, registration{runs: r, entry: driver, configKey: key})
+			c.registered.entries = append(c.registered.entries, registration{runs: r, closure: closureSpan(callback), entry: entry, driver: driver})
 		}
 	}
-}
-
-func (c *collector) configKey(e ast.Expr) (string, bool) {
-	call, ok := ast.As[ast.Call](e)
-	if !ok || !c.calls(call, functionConfig) || call.Args().Args().Len() == 0 {
-		return "", false
-	}
-	return ast.StringValue(call.Args().Args().At(0).Value(), c.source.Src)
 }
 
 func (c *collector) registersException(call registeringCall, r registrar) {
@@ -437,7 +435,7 @@ func (c *collector) registersException(call registeringCall, r registrar) {
 				entry.Exceptions = handled.Known
 			}
 		}
-		c.registered.entries = append(c.registered.entries, registration{runs: runs, entry: entry})
+		c.registered.entries = append(c.registered.entries, registration{runs: runs, closure: closureSpan(callback), entry: entry})
 	}
 }
 

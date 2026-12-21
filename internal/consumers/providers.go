@@ -94,13 +94,12 @@ func (s *hookScan) providerMethod(m ast.Method) {
 	if s.class == "" || m.Body().IsNil() || !listed(deferralMethods, s.method) {
 		return
 	}
-	for _, stmt := range m.Body().Stmts().All() {
-		if ret, ok := ast.As[ast.Return](stmt); ok && !ret.Value().IsNil() {
-			if names, ok := s.listedNames(ret.Value()); ok {
-				s.found.deferrals = append(s.found.deferrals, deferral{class: s.class, method: s.method, listed: names})
-			}
-			return
-		}
+	value, ok := returnedValue(m.Body())
+	if !ok {
+		return
+	}
+	if names, ok := s.listedNames(value); ok {
+		s.found.deferrals = append(s.found.deferrals, deferral{class: s.class, method: s.method, listed: names})
 	}
 }
 
@@ -196,6 +195,32 @@ func (f *framework) providerLoad(provider string, lists map[memberRef][]string) 
 	}
 	load.Deferred.Events, _ = listedBy(methodWhen)
 	return load
+}
+
+func (f *framework) deferredLoads(at memberRef) []trigger {
+	var found []trigger
+	for _, r := range f.providers[at] {
+		if r.load == nil {
+			continue
+		}
+		var occasions []occasion
+		if services := r.load.Deferred.Services; services != nil {
+			for _, service := range *services {
+				occasions = append(occasions, meets{moment: momentResolved, runs: runs{class: service}, subject: everyInstance})
+			}
+		}
+		for _, name := range r.load.Deferred.Events {
+			e := f.classify(name)
+			occasions = append(occasions, announced{channel: eventChannel, event: e})
+			if e.heardOnCreation() {
+				occasions = append(occasions, heard{event: e})
+			}
+		}
+		if len(occasions) > 0 {
+			found = append(found, trigger{occasions: occasions, resolution: target.Typed})
+		}
+	}
+	return found
 }
 
 func (f *framework) providerEntries(member target.Target) []EntryPoint {

@@ -147,11 +147,12 @@ func (s *Searcher) newFramework() *framework {
 	f.pest = pest
 	f.providers = f.reachProviders(s.x.Providers(), s.hooks)
 	settings := s.x.Configuration()
-	f.configured(settings)
+	chosen := selecting{h: f.h, configuration: settings, methods: declaredManagers(s.hooks)}
+	f.configured(chosen)
 	registering := s.registering()
 	parallel.For(len(registering), func(i int) { s.facts(registering[i]) })
 	for _, i := range registering {
-		f.registry.merge(s.x.Sources()[i].Path, s.facts(i).registered, settings)
+		f.registry.merge(s.x.Sources()[i], s.facts(i).registered, chosen)
 	}
 	f.narrowed = s.narrowed(registering, f.registry.mixed)
 	return f
@@ -260,6 +261,9 @@ func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mix
 		}
 		word := site.reference.word()
 		f.words[word] = true
+		if _, forwards := site.reference.(ForwardedUse); forwards {
+			f.words[forwardedWord] = true
+		}
 		if word == "" {
 			f.dynamic = true
 		}
@@ -304,9 +308,11 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 	return wanted
 }
 
-func (s *Searcher) Uses(request target.Request) Search {
+func (s *Searcher) Uses(request target.Request) Search { return s.ChangedUses(request, nil) }
+
+func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Search {
 	f := s.framework()
-	m := newMatcher(f, request.Targets)
+	m := newMatcher(f, request.Targets, changed)
 	wanted := s.wanted(request, m)
 	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
 	needles := m.needles()
@@ -318,7 +324,7 @@ func (s *Searcher) Uses(request target.Request) Search {
 			untyped = append(untyped, Untyped{Path: source.Path, Error: known.untyped})
 		}
 		for _, entry := range known.resolved {
-			if word := entry.reference.word(); word != "" && !needles[word] {
+			if !m.wants(entry.reference, needles) {
 				continue
 			}
 			found = append(found, s.matched(m, source.Path, entry)...)

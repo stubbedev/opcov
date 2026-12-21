@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -136,11 +137,18 @@ type instantiates struct{ classes Classes }
 
 type fetched struct{ classes Classes }
 
+type forwarded struct {
+	member    string
+	calling   calling
+	receivers Classes
+}
+
 func (created) occurs()      {}
 func (called) occurs()       {}
 func (named) occurs()        {}
 func (instantiates) occurs() {}
 func (fetched) occurs()      {}
+func (forwarded) occurs()    {}
 
 type occasion interface {
 	reached(f *framework, o occurrence) (target.Resolution, bool)
@@ -402,10 +410,18 @@ func (f *framework) methodsOf(class string) []string {
 	return methods
 }
 
-func (f *framework) triggers(t target.Target) []trigger {
-	if t.Kind != target.Method || t.Class == "" {
+func (f *framework) triggers(t target.Target, changed []changes.LineRange) []trigger {
+	if t.Kind != target.Method && t.Kind != target.Function {
 		return nil
 	}
+	registered := f.registeredTriggers(t, changed)
+	if t.Class == "" {
+		return registered
+	}
+	return append(registered, f.memberTriggers(t)...)
+}
+
+func (f *framework) memberTriggers(t target.Target) []trigger {
 	class, method := t.Class, t.Member
 	_, private := f.h.Private(target.Method, class, method)
 	listens := f.listens(class, method)

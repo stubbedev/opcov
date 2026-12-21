@@ -1,0 +1,4 @@
+{"targets": ["method App\\Providers\\LazyProvider::register"], "within": ["app/Uses/Calls.php"]}
+-- want --
+app/Uses/Calls.php:40 method App\Providers\LazyProvider::register typed
+app/Uses/Calls.php:92 method App\Providers\LazyProvider::register typed

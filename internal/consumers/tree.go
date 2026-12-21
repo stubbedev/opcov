@@ -101,10 +101,11 @@ func Attributed(m index.Member, class string) index.Member {
 type touched struct {
 	members []index.Member
 	keys    map[string]*Keys
+	lines   ChangedLines
 }
 
 func (s *Searcher) changed(changed []changes.File) touched {
-	t := touched{keys: map[string]*Keys{}}
+	t := touched{keys: map[string]*Keys{}, lines: ChangedLines{}}
 	for _, change := range changed {
 		source, ok := s.x.Source(change.Path)
 		if !ok {
@@ -115,9 +116,10 @@ func (s *Searcher) changed(changed []changes.File) touched {
 			if !Touches(change, m) {
 				continue
 			}
+			name, hunks := m.Target.String(), Within(change, m)
+			t.lines[name] = append(t.lines[name], hunks.Lines()...)
 			if entries, ok := declared.Entries[m.Target]; ok {
-				judged := Within(change, m).Keys(m, entries)
-				name := m.Target.String()
+				judged := hunks.Keys(m, entries)
 				if existing, ok := t.keys[name]; ok {
 					existing.absorb(judged)
 				} else {
@@ -162,7 +164,7 @@ func (s *Searcher) Answer(q Query) Tree {
 	unresolved := map[UnresolvedUse]bool{}
 	resolutions := map[string]Chained{}
 	for level := uint32(1); level <= q.Depth && len(frontier) > 0; level++ {
-		search := s.Uses(target.Request{Targets: frontier, Within: q.Request.Within})
+		search := s.ChangedUses(target.Request{Targets: frontier, Within: q.Request.Within}, changed.lines)
 		frontier = nil
 		untyped = append(untyped, search.Untyped...)
 		for _, use := range search.Uses {

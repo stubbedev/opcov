@@ -106,6 +106,7 @@ type subject uint8
 const (
 	ownInstance subject = iota
 	anyInstance
+	everyInstance
 )
 
 type momentHook struct {
@@ -232,7 +233,12 @@ func (m meets) reached(f *framework, o occurrence) (target.Resolution, bool) {
 	if m.subject == anyInstance {
 		return at.resolution, true
 	}
-	r, ok := at.classes.matching(func(class string) bool { return f.h.Exists(class) && m.runs.creates(f.h, class) })
+	r, ok := at.classes.matching(func(class string) bool {
+		if m.subject == everyInstance {
+			return f.h.Exists(class) && f.h.Exists(m.runs.class) && f.h.Is(class, m.runs.class)
+		}
+		return f.h.Exists(class) && m.runs.creates(f.h, class)
+	})
 	return r.Max(at.resolution), ok
 }
 
@@ -253,7 +259,7 @@ func (m meets) needles(f *framework) []string {
 			needles = append(needles, h.methods...)
 		}
 	}
-	if m.moment == momentResolved && m.subject == ownInstance {
+	if m.moment == momentResolved && m.subject != anyInstance {
 		for _, class := range append([]string{m.runs.class}, f.h.Descendants(m.runs.class)...) {
 			needles = append(needles, index.ShortName(class))
 		}
