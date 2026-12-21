@@ -58,14 +58,13 @@ type Audience struct {
 type Hierarchy struct {
 	cb          *codex.Codebase
 	app         *application.App
-	bound       map[string]string
 	bodies      modelBodies
 	classes     []string
 	descendants sync.Map
 }
 
-func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App, bound map[string]string) *Hierarchy {
-	h := &Hierarchy{cb: cb, app: app, bound: bound, bodies: readModelBodies(files)}
+func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
+	h := &Hierarchy{cb: cb, app: app, bodies: readModelBodies(files)}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
 			h.classes = append(h.classes, class.Name())
@@ -340,8 +339,10 @@ func (h *Hierarchy) FacadeRoot(class string) (string, bool) {
 }
 
 func (h *Hierarchy) Bound(abstract string) (string, bool) {
-	if facade, ok := h.bound[abstract]; ok {
-		return h.FacadeRoot(facade)
+	if h.app != nil {
+		if concrete, ok := h.app.Concrete(abstract); ok {
+			return h.Canonical(concrete), h.Exists(concrete)
+		}
 	}
 	return h.Canonical(abstract), h.Exists(abstract)
 }

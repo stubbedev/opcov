@@ -138,16 +138,12 @@ func discover(p *Project, files []scanned, providers []scripts.Provider) (*appli
 
 func assemble(p *Project, walked walk) (*Index, error) {
 	files := walked.files
-	bound, err := bindings(p, walked.app)
-	if err != nil {
-		return nil, err
-	}
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app, bound), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
@@ -272,23 +268,8 @@ func (w *walker) settle() error {
 }
 
 func (w *walker) facadeRoots(app *application.App) error {
-	facades := app.Facades()
-	table := project.New(w.p.Autoload(), Version)
-	cb := codex.New(table, Version)
-	for _, f := range w.files {
-		for class := range f.source.Scan.Classes() {
-			if slices.Contains(facades, class.Name()) {
-				table.Set(f.source.Abs, f.table)
-				cb.Set(f.source.Abs, f.source.Scan)
-			}
-		}
-	}
-	for _, name := range facades {
-		facade, ok := cb.Class(name)
-		if !ok {
-			continue
-		}
-		root, _ := app.FacadeRoot(facade)
+	for _, facade := range app.Facades() {
+		root, _ := app.FacadeRootNamed(facade)
 		if abs, ok := w.p.ClassFile(root); ok {
 			w.claim(abs, declarations)
 		}

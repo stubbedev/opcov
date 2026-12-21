@@ -6,6 +6,8 @@ import (
 
 	"github.com/stubbedev/phpkit/analyzer"
 	"github.com/stubbedev/phpkit/codex"
+	discovery "github.com/stubbedev/phpkit/laravel"
+	"github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/types"
 
@@ -14,15 +16,11 @@ import (
 )
 
 const (
-	supportCollection         = `Illuminate\Support\Collection`
 	eloquentHasTimestamps     = `Illuminate\Database\Eloquent\Concerns\HasTimestamps`
 	eloquentWithoutTimestamps = `Illuminate\Database\Eloquent\Attributes\WithoutTimestamps`
 	eloquentTable             = `Illuminate\Database\Eloquent\Attributes\Table`
 	propertyTimestamps        = "timestamps"
-	methodAsDate              = "asDate"
 	methodAsDateTime          = "asDateTime"
-	methodToImmutable         = "toImmutable"
-	castEncrypted             = "encrypted"
 )
 
 var timestampColumns = [...]struct{ getter, constant string }{
@@ -80,7 +78,7 @@ func (m castModel) attribute(name string) types.Type {
 		return m.cast(table.casts[at].Cast)
 	}
 	if m.timestamped(name) {
-		return m.returned(m.class, methodAsDateTime)
+		return m.returned(methodAsDateTime)
 	}
 	return types.Type{}
 }
@@ -111,61 +109,28 @@ func (m castModel) timestamped(name string) bool {
 	return false
 }
 
-func (m castModel) returned(class codex.Class, method string) types.Type {
-	look, ok := class.Method(method)
+func (m castModel) returned(method string) types.Type {
+	look, ok := m.class.Method(method)
 	if !ok {
 		return types.Type{}
 	}
 	return look.Type(m.dst)
 }
 
-func (m castModel) immutable(mutable types.Type) types.Type {
-	if mutable.IsNil() || mutable.Kind() != types.KindNamed {
-		return types.Type{}
-	}
-	class, ok := m.h.Class(mutable.Class())
-	if !ok {
-		return types.Type{}
-	}
-	return m.returned(class, methodToImmutable)
-}
-
 func (m castModel) cast(cast string) types.Type {
 	name, arguments, _ := strings.Cut(cast, index.CastArguments)
-	if strings.EqualFold(name, castEncrypted) {
-		name = arguments
+	if class, ok := m.h.Class(name); ok && class.Extends(eloquentCastable) {
+		return m.castBy(class, arguments)
 	}
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "date":
-		return m.returned(m.class, methodAsDate)
-	case "datetime", "custom_datetime":
-		return m.returned(m.class, methodAsDateTime)
-	case "immutable_date":
-		return m.immutable(m.returned(m.class, methodAsDate))
-	case "immutable_datetime", "immutable_custom_datetime":
-		return m.immutable(m.returned(m.class, methodAsDateTime))
-	case "collection":
-		return m.dst.Class(supportCollection)
-	case "int", "integer", "timestamp":
-		return m.dst.Int()
-	case "real", "float", "double":
-		return m.dst.Float()
-	case "decimal", "string", "hashed":
-		return m.dst.String(0)
-	case "bool", "boolean":
-		return m.dst.Bool()
-	}
-	class, ok := m.h.Class(name)
-	if !ok {
+	t := laravel.CastType(m.dst, m.h.Codebase(), cast, discovery.Column{})
+	if t.IsNil() || t.Kind() == types.KindMixed {
 		return types.Type{}
 	}
-	if class.Decl().Kind() == symbols.Enum && !class.Extends(eloquentCastable) {
-		return m.dst.Class(class.Name())
-	}
-	if !class.Extends(eloquentCastable) {
-		return m.got(m.dst.Class(class.Name()))
-	}
-	using, ok := class.Method(methodCastUsing)
+	return t
+}
+
+func (m castModel) castBy(castable codex.Class, arguments string) types.Type {
+	using, ok := castable.Method(methodCastUsing)
 	if !ok {
 		return types.Type{}
 	}
