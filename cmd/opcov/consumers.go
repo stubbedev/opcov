@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/live"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/serve"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -31,12 +33,14 @@ const (
 	argDepth   = "depth"
 	argTests   = "tests"
 	argNoServe = "no-serve"
+	argRoutes  = "routes"
 
 	rootValue    = "DIR"
 	targetValue  = "TARGET"
 	fileValue    = "FILE"
 	pathValue    = "PATH"
 	diffValue    = "DIFF"
+	jsonValue    = "JSON"
 	rootHelp     = "Project root, the directory holding composer.json and vendor/ [default: the current directory]"
 	targetHelp   = "A member to find the uses of: `method Class::name`, `constant Class::NAME`, `property Class::name`, `function name` or `global-constant NAME` (repeatable)"
 	requestHelp  = "JSON request with targets and within, or `-` for standard input"
@@ -47,6 +51,7 @@ const (
 	consumerHelp = "Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error) [default: text]"
 	testsHelp    = "Also index and search the autoload-dev sources, so the tests that use the targets are consumers"
 	noServeHelp  = "Search in this process even when opcov serve runs for the project"
+	routesHelp   = "Laravel's route table, as `php artisan route:list --json -vv` writes it: each changed member and consumer a route runs lists that route"
 
 	formatText  = "text"
 	formatJSON  = "json"
@@ -67,6 +72,8 @@ const (
 	errRequest   = "%s: %v"
 
 	outsideFunction = "(outside any function)"
+	routesHead      = "entered by routes:\n"
+	routeLine       = "  %s\t%s (%s)\n"
 	changedHeading  = "changed members:\n"
 	consumersHead   = "consumers:\n"
 	changedLine     = "  %s:%d-%d\t%s\n"
@@ -116,6 +123,7 @@ func consumersCommand(version string) subcommand {
 				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: consumerHelp, Values: consumerFormats},
 				{ID: argTests, Long: argTests, Help: testsHelp},
 				{ID: argNoServe, Long: argNoServe, Help: noServeHelp},
+				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: routesHelp},
 			},
 		},
 		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
@@ -239,9 +247,13 @@ func consumersReport(matches *cli.Matches, s streams, version string) (failure.V
 	if failed != nil {
 		return failure.Clean, failed
 	}
+	declared, failed := routesOf(matches)
+	if failed != nil {
+		return failure.Clean, failed
+	}
 	sources := sourcesOf(matches)
 	if !matches.Has(argNoServe) {
-		answer, served, err := serve.Ask(root, version, query, sources)
+		answer, served, err := serve.Ask(root, version, query, declared, sources)
 		if err != nil {
 			return failure.Clean, failure.NewFailed(err.Error())
 		}
@@ -253,20 +265,36 @@ func consumersReport(matches *cli.Matches, s streams, version string) (failure.V
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	answer, err := answerInProcess(root, query, sources, live.Store{Identity: identity, Notices: s.err})
+	answer, err := answerInProcess(root, query, declared, sources, live.Store{Identity: identity, Notices: s.err})
 	if err != nil {
 		return failure.Clean, failure.NewFailed(err.Error())
 	}
 	return failure.Clean, renderFound(s, formatOf(matches), found{answer: answer})
 }
 
-func answerInProcess(root string, query consumers.Query, sources live.Sources, store live.Store) (live.Answer, error) {
+func routesOf(matches *cli.Matches) (routes.Routes, *failure.Failure) {
+	if !matches.Has(argRoutes) {
+		return routes.Routes{}, nil
+	}
+	path := matches.Value(argRoutes)
+	data, err := os.ReadFile(path) //nolint:gosec
+	if err != nil {
+		return routes.Routes{}, failure.IO(readAction, path, err)
+	}
+	declared, err := routes.Parse(path, data)
+	if err != nil {
+		return routes.Routes{}, failure.NewFailed(err.Error())
+	}
+	return declared, nil
+}
+
+func answerInProcess(root string, query consumers.Query, declared routes.Routes, sources live.Sources, store live.Store) (live.Answer, error) {
 	l, err := live.Open(root, sources, store)
 	if err != nil {
 		return live.Answer{}, err
 	}
-	answer := l.Answer(query)
-	return answer, l.Close()
+	answer, err := l.Answer(query, declared)
+	return answer, errors.Join(err, l.Close())
 }
 
 func formatOf(matches *cli.Matches) string {
@@ -332,6 +360,14 @@ func renderText(out *bufio.Writer, result found) {
 		fmt.Fprint(out, unresolvedHead)
 		for _, u := range tree.UnresolvedUses {
 			fmt.Fprintf(out, unresolvedLine, u.Path, u.Line, memberOrOutside(u.Member), u.Target, u.Reason.Describe())
+		}
+	}
+	if len(result.answer.Routes) > 0 {
+		fmt.Fprint(out, routesHead)
+		for _, entered := range result.answer.Routes {
+			for _, entry := range entered.Routes {
+				fmt.Fprintf(out, routeLine, entered.Member, entry.Route, entry.Runs)
+			}
 		}
 	}
 	if len(tree.Untyped) > 0 {
@@ -420,7 +456,7 @@ type jsonFound struct {
 	Analysed       int                 `json:"analysed"`
 	Untyped        []jsonUntyped       `json:"untyped"`
 	Index          jsonStats           `json:"index"`
-	Routes         []struct{}          `json:"routes"`
+	Routes         []routes.Entered    `json:"routes"`
 	Unresolved     []jsonUntyped       `json:"unresolved"`
 	Served         bool                `json:"served"`
 }
@@ -448,7 +484,7 @@ func jsonOf(result found) jsonFound {
 		Analysed:       tree.Analysed,
 		Untyped:        make([]jsonUntyped, len(tree.Untyped)),
 		Index:          jsonStats(stats),
-		Routes:         []struct{}{},
+		Routes:         append([]routes.Entered{}, result.answer.Routes...),
 		Unresolved:     make([]jsonUntyped, len(result.answer.Unfollowed)),
 		Served:         result.served,
 	}

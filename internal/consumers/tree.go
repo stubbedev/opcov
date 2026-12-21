@@ -122,6 +122,21 @@ type Tree struct {
 	Untyped        []Untyped
 }
 
+func (t Tree) Members() ([]target.Target, error) {
+	members := memberTargets(t.Changed)
+	for _, c := range t.Consumers {
+		if c.Member == "" {
+			continue
+		}
+		parsed, err := target.Parse(c.Member)
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, parsed)
+	}
+	return members, nil
+}
+
 type Query struct {
 	Changes []changes.File
 	Request target.Request

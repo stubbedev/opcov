@@ -220,6 +220,15 @@ func (p *Project) ClassFile(class string) (string, bool) {
 	return "", false
 }
 
+func (p *Project) PlacesInSources(class string) bool {
+	for candidate := range p.autoload.Candidates(class) {
+		if p.Covers(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Project) SourceFiles() []string { return p.filesUnder(p.scope) }
 
 func (p *Project) Entries() []string { return slices.Clone(p.scope) }

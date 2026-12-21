@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +39,16 @@ const (
 	newSourceCode    = "<?php\n\nnamespace App\\Uses;\n\nuse App\\Services\\Report;\n\nfinal class Fresh\n{\n    public function run(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
 	ledgerTest       = "tests/Unit/ReportTest.php"
 	ledgerSource     = "<?php\n\nnamespace Tests\\Unit;\n\nuse App\\Services\\Report;\n\nfinal class ReportTest\n{\n    public function test_renders(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
+	routedFixture    = "../../crates/opcov-php/tests/fixtures/routes"
+	routesFile       = "routes.json"
+	auditTarget      = `method App\Services\Audit::record`
+	routesKey        = "routes"
+	memberKey        = "member"
+	methodsKey       = "methods"
+	uriKey           = "uri"
+	asKey            = "as"
+	parametersKey    = "parameters"
+	unexpandedRoutes = `[{"domain": null, "method": "GET|HEAD", "uri": "feed", "name": null, "action": "Closure", "middleware": ["web"]}]`
 	devManifest      = "{\"autoload\": {\"psr-4\": {\"App\\\\\": \"app/\"}}, \"autoload-dev\": {\"psr-4\": {\"Tests\\\\\": \"tests/\"}}}\n"
 )
 
@@ -116,13 +128,18 @@ func (s server) waitFor(t *testing.T, text string) {
 
 func consumersJSON(t *testing.T, root string, extra ...string) map[string]any {
 	t.Helper()
-	got := runOpcov(append([]string{consumersName, "--root", root, "--target", renderTarget, "--format", formatJSON}, extra...)...)
+	return searchJSON(t, append([]string{consumersName, "--root", root, "--target", renderTarget}, extra...)...)
+}
+
+func searchJSON(t *testing.T, args ...string) map[string]any {
+	t.Helper()
+	got := runOpcov(append(args, "--format", formatJSON)...)
 	if got.code != exitOK {
-		t.Fatalf("consumers %v exits %d: %s", extra, got.code, got.stderr)
+		t.Fatalf("%v exits %d: %s", args, got.code, got.stderr)
 	}
 	var answer map[string]any
 	if err := json.Unmarshal([]byte(got.stdout), &answer); err != nil {
-		t.Fatalf("consumers %v: %v in %s", extra, err, got.stdout)
+		t.Fatalf("%v: %v in %s", args, err, got.stdout)
 	}
 	return answer
 }
@@ -152,6 +169,12 @@ func expectServedLikeInProcess(t *testing.T, root string, extra ...string) map[s
 
 func servedProject(t *testing.T) string {
 	t.Helper()
+	isolateRuntime(t)
+	return consumersProject(t)
+}
+
+func isolateRuntime(t *testing.T) {
+	t.Helper()
 	runtime, err := os.MkdirTemp("", runtimePattern)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +185,6 @@ func servedProject(t *testing.T) string {
 		}
 	})
 	t.Setenv(runtimeVariable, runtime)
-	return consumersProject(t)
 }
 
 func TestARunningServerAnswersLikeASearchInProcessAndFollowsEdits(t *testing.T) {
@@ -263,5 +285,66 @@ func TestAServerRefusesAClientOfAnotherVersion(t *testing.T) {
 	want := "opcov serve: opcov serve " + testVersion + " cannot answer opcov " + otherVersion + ": restart opcov serve\n"
 	if code != exitFailed || stderr.String() != want {
 		t.Errorf("exit %d, stderr %q; want %q", code, stderr.String(), want)
+	}
+}
+
+func enteredRoutes(t *testing.T, answer map[string]any) []string {
+	t.Helper()
+	var lines []string
+	for _, entered := range answer[routesKey].([]any) {
+		e := entered.(map[string]any)
+		for _, route := range e[routesKey].([]any) {
+			r := route.(map[string]any)
+			parameters, err := json.Marshal(r[parametersKey])
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, fmt.Sprintf("%s %s %s as %s %s", e[memberKey], r[methodsKey].([]any)[0], r[uriKey], r[asKey], parameters))
+		}
+	}
+	return lines
+}
+
+func TestARunningServerListsTheRoutesThatEnterEachConsumerLikeASearchInProcess(t *testing.T) {
+	isolateRuntime(t)
+	root := filepath.Join(t.TempDir(), filepath.Base(routedFixture))
+	copyProject(t, routedFixture, root)
+	startServe(t, root)
+	search := []string{consumersName, "--root", root, "--target", auditTarget, "--" + argRoutes, filepath.Join(root, routesFile)}
+	served := searchJSON(t, search...)
+	if served[servedKey] != true {
+		t.Fatalf("the server does not answer: %v", served)
+	}
+	want := []string{
+		`method App\Http\Controllers\PostController::update PUT posts/{post} as action null`,
+		`method App\Http\Middleware\Authenticate::terminate GET posts/{post} as middleware []`,
+		`method App\Http\Middleware\Authenticate::terminate PUT posts/{post} as middleware ["sanctum"]`,
+	}
+	if got := enteredRoutes(t, served); !slices.Equal(got, want) {
+		t.Errorf("entered by\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	alone := searchJSON(t, append(search, "--"+argNoServe)...)
+	if !reflect.DeepEqual(withoutOrigin(served), withoutOrigin(alone)) {
+		t.Errorf("served %v\nin process %v", served, alone)
+	}
+	text := runOpcov(append(search, "--"+argNoServe)...)
+	wantText := "entered by routes:\n" +
+		"  method App\\Http\\Controllers\\PostController::update\tPUT posts/{post} (action)\n" +
+		"  method App\\Http\\Middleware\\Authenticate::terminate\tGET|HEAD posts/{post} (middleware)\n" +
+		"  method App\\Http\\Middleware\\Authenticate::terminate\tPUT posts/{post} (middleware with sanctum)\n"
+	if text.code != exitOK || !strings.Contains(text.stdout, wantText) {
+		t.Errorf("exit %d, stdout:\n%s\nstderr: %s", text.code, text.stdout, text.stderr)
+	}
+}
+
+func TestConsumersRefusesRoutesWhoseMiddlewareNamesNoClass(t *testing.T) {
+	root := filepath.Join(t.TempDir(), filepath.Base(routedFixture))
+	copyProject(t, routedFixture, root)
+	routes := filepath.Join(root, routesFile)
+	writeFile(t, routes, unexpandedRoutes)
+	got := runOpcov(consumersName, "--root", root, "--target", auditTarget, "--"+argRoutes, routes, "--"+argNoServe)
+	want := "cannot read the routes " + routes + ": the route GET|HEAD feed runs the middleware \"web\", which names no class"
+	if got.code != exitFailed || !strings.HasPrefix(got.stderr, want) {
+		t.Errorf("exit %d, stderr %q; want it to start with %q", got.code, got.stderr, want)
 	}
 }

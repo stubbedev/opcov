@@ -5,6 +5,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
@@ -28,6 +29,7 @@ type Answer struct {
 	Tree       consumers.Tree
 	Index      index.Stats
 	Unfollowed []scripts.Unfollowed
+	Routes     []routes.Entered
 }
 
 type Live struct {
@@ -82,8 +84,17 @@ func (l *Live) Warm() int {
 	return l.searcher.Analysed()
 }
 
-func (w *Live) Answer(q consumers.Query) Answer {
-	return Answer{Tree: w.searcher.Answer(q), Index: w.index.Stats(), Unfollowed: w.index.Unfollowed()}
+func (w *Live) Answer(q consumers.Query, declared routes.Routes) (Answer, error) {
+	table, err := routes.NewTable(declared, w.index.Hierarchy(), w.project)
+	if err != nil {
+		return Answer{}, err
+	}
+	tree := w.searcher.Answer(q)
+	members, err := tree.Members()
+	if err != nil {
+		return Answer{}, err
+	}
+	return Answer{Tree: tree, Index: w.index.Stats(), Unfollowed: w.index.Unfollowed(), Routes: table.Entered(members)}, nil
 }
 
 func (w *Live) Close() error { return w.index.Close() }

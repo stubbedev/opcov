@@ -418,5 +418,9 @@ func (s *server) query(m message) reply {
 	if answering == nil {
 		return failed(errors.New(errTestedGone))
 	}
-	return reply{Kind: answerReply, Answer: answering.Answer(m.Query)}
+	answer, err := answering.Answer(m.Query, m.Routes)
+	if err != nil {
+		return failed(err)
+	}
+	return reply{Kind: answerReply, Answer: answer}
 }

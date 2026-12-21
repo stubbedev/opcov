@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/oserror"
+	"github.com/stubbedev/opcov/internal/routes"
 )
 
 const (
@@ -50,6 +51,7 @@ const (
 type message struct {
 	Kind    messageKind
 	Query   consumers.Query
+	Routes  routes.Routes
 	Sources live.Sources
 }
 
@@ -145,8 +147,9 @@ func send(root, version string, m message, want replyKind, unexpected string) (r
 	return r, true, nil
 }
 
-func Ask(root, version string, query consumers.Query, sources live.Sources) (live.Answer, bool, error) {
-	r, served, err := send(root, version, message{Kind: queryMessage, Query: query, Sources: sources}, answerReply, errNotAnswered)
+func Ask(root, version string, query consumers.Query, declared routes.Routes, sources live.Sources) (live.Answer, bool, error) {
+	m := message{Kind: queryMessage, Query: query, Routes: declared, Sources: sources}
+	r, served, err := send(root, version, m, answerReply, errNotAnswered)
 	return r.Answer, served, err
 }
 
