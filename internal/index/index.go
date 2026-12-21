@@ -11,6 +11,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/names"
@@ -30,6 +31,7 @@ const (
 
 	errRead      = "cannot read %s: %w"
 	errAliases   = "cannot discover the Laravel aliases of %s: %w"
+	errPackages  = "cannot read the installed packages of %s: %w"
 	errParse     = "cannot parse %s: %w"
 	errProviders = "cannot discover the Laravel providers of %s: %w"
 	errRuntime   = "cannot discover the Laravel runtime of %s: %w"
@@ -266,7 +268,11 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	for _, abs := range p.Autoload().Files() {
 		w.claim(abs, declarations)
 	}
-	follower, scriptFiles, err := follow(p)
+	packages, err := composer.Installed(p.FS(), p.Autoload().VendorDir())
+	if err != nil {
+		return walk{}, fmt.Errorf(errPackages, p.Root(), err)
+	}
+	follower, scriptFiles, err := follow(p, packages)
 	if err != nil {
 		return walk{}, err
 	}
@@ -274,7 +280,7 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	for _, abs := range scriptFiles {
 		w.claim(abs, everything)
 	}
-	aliased, err := aliases(p)
+	aliased, err := aliases(p, packages)
 	if err != nil {
 		return walk{}, err
 	}
@@ -301,12 +307,12 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers}, nil
 }
 
-func follow(p *Project) (*scripts.Follower, []string, error) {
+func follow(p *Project, packages []composer.Package) (*scripts.Follower, []string, error) {
 	app, ok, err := scripts.ReadApplication(p)
 	if err != nil || !ok {
 		return nil, nil, err
 	}
-	discovered, err := laravel.Providers(p.FS(), p.Autoload(), p.Env)
+	discovered, err := laravel.ProvidersWith(p.FS(), p.Autoload(), p.Env, packages)
 	if err != nil {
 		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
 	}
@@ -317,8 +323,8 @@ func (s *Source) Parsed() scripts.Parsed {
 	return scripts.Parsed{Abs: s.Abs, Src: s.Src, Tree: s.Tree, Names: s.Names}
 }
 
-func aliases(p *Project) ([]scanned, error) {
-	found, err := laravel.Discover(p.FS(), p.Autoload(), p.Env)
+func aliases(p *Project, packages []composer.Package) ([]scanned, error) {
+	found, err := laravel.DiscoverWith(p.FS(), p.Autoload(), p.Env, packages)
 	if errors.Is(err, laravel.ErrNotLaravel) {
 		return nil, nil
 	}

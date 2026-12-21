@@ -204,10 +204,7 @@ type closureBody struct {
 }
 
 func (b closureBody) returns() acceptance {
-	if b.native.IsNil() || b.callable.Kind() != types.KindCallable {
-		return acceptsUnknown
-	}
-	return declaredAcceptance(b.cb, b.dst, b.callable.Return())
+	return declaredAcceptance(b.cb, b.dst, b.native)
 }
 
 func (b closureBody) nativeReturn() ([]types.Type, bool) { return present(b.native), false }

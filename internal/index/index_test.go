@@ -162,10 +162,6 @@ func TestALaravelRootAliasNamesItsFacade(t *testing.T) {
 	}
 }
 
-var fixturesWaiting = map[string]string{
-	"providers": "phpkit's Laravel discovery refuses extra.laravel.providers given as one string, which Laravel casts to a list",
-}
-
 func TestEveryComposerFixtureBuildsAndDiscoversItsLaravelRuntime(t *testing.T) {
 	manifests, err := filepath.Glob(filepath.Join(fixtures, "*", manifestName))
 	if err != nil || len(manifests) == 0 {
@@ -174,9 +170,6 @@ func TestEveryComposerFixtureBuildsAndDiscoversItsLaravelRuntime(t *testing.T) {
 	for _, path := range manifests {
 		root := filepath.Dir(path)
 		t.Run(filepath.Base(root), func(t *testing.T) {
-			if reason, waiting := fixturesWaiting[filepath.Base(root)]; waiting {
-				t.Skip(reason)
-			}
 			x, err := index.Build(open(t, root))
 			if err != nil {
 				t.Fatalf(errBuild, root, err)

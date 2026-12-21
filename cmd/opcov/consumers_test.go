@@ -144,7 +144,6 @@ func TestConsumersReusesItsIndexCacheAndRebuildsACorruptOne(t *testing.T) {
 		t.Errorf("a search from the rebuilt cache rewrote it (%v)", err)
 	}
 	t.Run("the rebuilt cache has the bytes of the first", func(t *testing.T) {
-		t.Skip("phpkit's codex.File.Encode bytes depend on what its pooled scanner scanned before, so two builds of the same sources write different caches")
 		if replaced, err := os.ReadFile(cache); err != nil || !bytes.Equal(replaced, written) {
 			t.Errorf("the rebuilt cache differs from the first one written (%v)", err)
 		}
