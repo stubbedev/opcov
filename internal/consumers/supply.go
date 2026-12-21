@@ -217,15 +217,19 @@ func (s *supply) withTraits(class codex.ClassLike, scopes map[string]bool) {
 }
 
 func (s *supply) rewrites(class, property string) bool {
-	if writes, ok := s.writes[strings.ToLower(class)]; ok {
-		return writes.covers(property)
-	}
 	k, ok := s.h.Class(class)
 	if !ok {
 		return true
 	}
+	writes, scanned := s.writes[strings.ToLower(class)]
+	if scanned && writes.covers(property) {
+		return true
+	}
 	for m := range k.Decl().Members() {
-		if m.Kind() == symbols.Method && (m.Body()&codex.WritesAnyProperty != 0 || slices.Contains(slices.Collect(m.Writes()), property) || slices.Contains(slices.Collect(m.LambdaWrites()), property)) {
+		if m.Kind() != symbols.Method {
+			continue
+		}
+		if lends(m, property) || !scanned && (m.Body()&codex.WritesAnyProperty != 0 || slices.Contains(slices.Collect(m.Writes()), property) || slices.Contains(slices.Collect(m.LambdaWrites()), property)) {
 			return true
 		}
 	}

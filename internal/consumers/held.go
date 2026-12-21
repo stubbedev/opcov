@@ -17,8 +17,11 @@ import (
 type propertySlot struct{ class, property string }
 
 func slotOf(h *index.Hierarchy, class, property string) (propertySlot, bool) {
-	declaring, ok := h.Declaring(target.Property, class, property)
-	return propertySlot{class: strings.ToLower(declaring), property: property}, ok
+	found, ok := h.Lookup(target.Property, class, property)
+	if !ok || found.Member().Body()&codex.HookedProperty != 0 {
+		return propertySlot{}, false
+	}
+	return propertySlot{class: strings.ToLower(found.Declaring().Name()), property: property}, true
 }
 
 type heldUse struct {
@@ -90,7 +93,7 @@ func storesProperty(h *index.Hierarchy, class string, call memberCall, slot prop
 
 func stores(h *index.Hierarchy, runtime string, method codex.Lookup, slot propertySlot, through []codex.Member) bool {
 	m := method.Member()
-	if slices.Contains(through, m) || m.Body()&codex.WritesUnnamed != 0 {
+	if slices.Contains(through, m) || m.Body()&codex.WritesUnnamed != 0 || lends(m, slot.property) {
 		return false
 	}
 	if declared, ok := slotOf(h, method.Declaring().Name(), slot.property); !ok || declared != slot {
@@ -145,7 +148,7 @@ func keptRunning(h *index.Hierarchy, runtime, method, property string) bool {
 		if m.Body()&(codex.WritesAnyProperty|codex.LetsThisOut) != 0 {
 			return false
 		}
-		for _, writes := range []iter.Seq[string]{m.Writes(), m.LambdaWrites()} {
+		for _, writes := range []iter.Seq[string]{m.Writes(), m.LambdaWrites(), m.Lends()} {
 			for written := range writes {
 				if written == property {
 					return false
@@ -155,6 +158,10 @@ func keptRunning(h *index.Hierarchy, runtime, method, property string) bool {
 		pending = slices.AppendSeq(slices.AppendSeq(pending, m.Calls()), m.LambdaCalls())
 	}
 	return true
+}
+
+func lends(m codex.Member, property string) bool {
+	return slices.Contains(slices.Collect(m.Lends()), property)
 }
 
 type memberCall struct {

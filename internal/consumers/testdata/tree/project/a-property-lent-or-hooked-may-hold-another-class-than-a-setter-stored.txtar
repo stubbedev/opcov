@@ -1,0 +1,158 @@
+{"targets": ["method App\\Held\\FileStore::write"], "within": ["app/Held"], "depth": 2}
+-- app/Held/Store.php --
+<?php
+
+namespace App\Held;
+
+interface Store
+{
+    public function write(): int;
+}
+-- app/Held/FileStore.php --
+<?php
+
+namespace App\Held;
+
+final class FileStore implements Store
+{
+    public function write(): int
+    {
+        return 1;
+    }
+}
+-- app/Held/CloudStore.php --
+<?php
+
+namespace App\Held;
+
+final class CloudStore implements Store
+{
+    public function write(): int
+    {
+        return 1;
+    }
+}
+-- app/Held/Context.php --
+<?php
+
+namespace App\Held;
+
+class Context
+{
+    protected ?Store $store = null;
+
+    public function save(): int
+    {
+        return $this->store->write();
+    }
+
+    public function hold(Store $store): int
+    {
+        $this->store = $store;
+
+        return 1;
+    }
+
+    public function holdLent(Store $store): int
+    {
+        $this->store = $store;
+        settype($this->store, "object");
+
+        return 1;
+    }
+
+    public function saveLent(): int
+    {
+        $this->lend();
+
+        return $this->store->write();
+    }
+
+    public function lend(): int
+    {
+        settype($this->store, "object");
+
+        return 1;
+    }
+}
+-- app/Held/HookedContext.php --
+<?php
+
+namespace App\Held;
+
+class HookedContext
+{
+    protected ?Store $store = null {
+        get => $this->store instanceof CloudStore ? Swapper::replacement() : $this->store;
+    }
+
+    public function save(): int
+    {
+        return $this->store->write();
+    }
+
+    public function hold(Store $store): int
+    {
+        $this->store = $store;
+
+        return 1;
+    }
+}
+-- app/Held/Swapper.php --
+<?php
+
+namespace App\Held;
+
+final class Swapper
+{
+    public static function replacement(): Store
+    {
+        return new FileStore();
+    }
+}
+-- app/Held/Callers.php --
+<?php
+
+namespace App\Held;
+
+final class Callers
+{
+    public function held(Context $context): void
+    {
+        $context->hold(new CloudStore());
+        $context->save();
+    }
+
+    public function lent(Context $context): void
+    {
+        $context->hold(new CloudStore());
+        $context->lend();
+        $context->save();
+    }
+
+    public function lentWhileSaving(Context $context): void
+    {
+        $context->hold(new CloudStore());
+        $context->saveLent();
+    }
+
+    public function heldThenLent(Context $context): void
+    {
+        $context->holdLent(new CloudStore());
+        $context->save();
+    }
+
+    public function hooked(HookedContext $context): void
+    {
+        $context->hold(new CloudStore());
+        $context->save();
+    }
+}
+-- want --
+consumer 1 app/Held/Context.php:9-12 method App\Held\Context::save dispatched uses method App\Held\FileStore::write
+consumer 1 app/Held/Context.php:29-34 method App\Held\Context::saveLent dispatched uses method App\Held\FileStore::write
+consumer 1 app/Held/HookedContext.php:11-14 method App\Held\HookedContext::save dispatched uses method App\Held\FileStore::write
+consumer 2 app/Held/Callers.php:13-18 method App\Held\Callers::lent dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:20-24 method App\Held\Callers::lentWhileSaving dispatched uses method App\Held\Context::saveLent
+consumer 2 app/Held/Callers.php:26-30 method App\Held\Callers::heldThenLent dispatched uses method App\Held\Context::save
+consumer 2 app/Held/Callers.php:32-36 method App\Held\Callers::hooked dispatched uses method App\Held\HookedContext::save

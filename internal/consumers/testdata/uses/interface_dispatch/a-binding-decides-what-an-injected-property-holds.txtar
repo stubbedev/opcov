@@ -2,6 +2,8 @@
 -- want --
 app/Stores/AttributedUser.php:13 method App\Stores\DiskStore::put dispatched
 app/Stores/ConditionalUser.php:13 method App\Stores\DiskStore::put dispatched
+app/Stores/HookedUser.php:18 method App\Stores\DiskStore::put dispatched
+app/Stores/LentUser.php:14 method App\Stores\DiskStore::put dispatched
 app/Stores/ParametrisedUser.php:13 method App\Stores\DiskStore::put dispatched
 app/Stores/ReflectedUser.php:13 method App\Stores\DiskStore::put dispatched
 app/Stores/SwappedUser.php:13 method App\Stores\DiskStore::put dispatched
@@ -108,7 +110,7 @@ interface ReflectedStore extends Store
 
 namespace App\Stores;
 
-final class DiskStore implements ClosureBoundStore, AliasedStore, HintedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
+final class DiskStore implements ClosureBoundStore, AliasedStore, HintedStore, HookedStore, LentStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
 {
     public function put(string $name): void
     {
@@ -119,7 +121,7 @@ final class DiskStore implements ClosureBoundStore, AliasedStore, HintedStore, L
 
 namespace App\Stores;
 
-final class MemoryStore implements ClosureBoundStore, AliasedStore, HintedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
+final class MemoryStore implements ClosureBoundStore, AliasedStore, HintedStore, HookedStore, LentStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
 {
     public function put(string $name): void
     {
@@ -330,6 +332,60 @@ final class HintedUser
         $this->store->put('a');
     }
 }
+-- app/Stores/HookedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface HookedStore extends Store
+{
+}
+-- app/Stores/LentStore.php --
+<?php
+
+namespace App\Stores;
+
+interface LentStore extends Store
+{
+}
+-- app/Stores/HookedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class HookedUser
+{
+    private HookedStore $store {
+        get => $this->store instanceof MemoryStore ? new DiskStore() : $this->store;
+    }
+
+    public function __construct(HookedStore $store)
+    {
+        $this->store = $store;
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/LentUser.php --
+<?php
+
+namespace App\Stores;
+
+final class LentUser
+{
+    public function __construct(private LentStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        settype($this->store, 'object');
+        $this->store->put('a');
+    }
+}
 -- app/Stores/Pooled.php --
 <?php
 
@@ -365,6 +421,8 @@ namespace App\Providers;
 use App\Stores\ClosureBoundStore;
 use App\Stores\AliasedStore;
 use App\Stores\HintedStore;
+use App\Stores\HookedStore;
+use App\Stores\LentStore;
 use App\Stores\ListedStore;
 use App\Stores\NestedStore;
 use App\Stores\OtherParameterStore;
@@ -388,6 +446,8 @@ class StoreServiceProvider extends ServiceProvider
         $this->app->bind(function (): HintedStore {
             return new MemoryStore();
         });
+        $this->app->bind(HookedStore::class, MemoryStore::class);
+        $this->app->bind(LentStore::class, MemoryStore::class);
         $this->app->alias(MemoryStore::class, AliasedStore::class);
         $this->app->singleton(NestedStore::class, MemoryStore::class);
         $this->app->bind(OtherParameterStore::class, MemoryStore::class);
