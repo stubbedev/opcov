@@ -288,7 +288,7 @@ func (s *Searcher) testClasses(class, method string) []string {
 		return nil
 	}
 	var classes []string
-	for _, candidate := range append([]string{class}, h.Descendants(class)...) {
+	for _, candidate := range h.Runtimes(class) {
 		k, ok := h.Class(candidate)
 		if !ok || k.Decl().Flags()&symbols.Abstract != 0 {
 			continue

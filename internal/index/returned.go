@@ -38,7 +38,7 @@ func leavesClassOpen(m codex.Member) bool {
 
 func (x *Index) ReturnedClasses(class, method string) ([]string, bool) {
 	var classes, read []string
-	for _, runtime := range append([]string{class}, x.hierarchy.Descendants(class)...) {
+	for _, runtime := range x.hierarchy.Runtimes(class) {
 		found, ok := x.hierarchy.Lookup(target.Method, runtime, method)
 		if !ok || !leavesClassOpen(found.Member()) {
 			return nil, false

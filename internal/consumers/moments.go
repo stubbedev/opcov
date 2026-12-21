@@ -260,7 +260,7 @@ func (m meets) needles(f *framework) []string {
 		}
 	}
 	if m.moment == momentResolved && m.subject != anyInstance {
-		for _, class := range append([]string{m.runs.class}, f.h.Descendants(m.runs.class)...) {
+		for _, class := range f.h.Runtimes(m.runs.class) {
 			needles = append(needles, index.ShortName(class))
 		}
 	}

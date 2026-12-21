@@ -69,7 +69,7 @@ func (r heldRead) kept(h *index.Hierarchy) bool {
 }
 
 func keepsProperty(h *index.Hierarchy, class, method, property string) bool {
-	for _, runtime := range append(h.Descendants(class), class) {
+	for _, runtime := range h.Runtimes(class) {
 		if h.Instantiable(runtime) && !keptRunning(h, runtime, method, property) {
 			return false
 		}

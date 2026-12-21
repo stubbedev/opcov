@@ -17,7 +17,6 @@ const (
 	methodMakeWith = "makewith"
 	parametersName = "parameters"
 	anyNumber      = -1
-	reads          = 1 << 16
 )
 
 var (
@@ -84,7 +83,7 @@ func accepts(h *index.Hierarchy, declared types.Type, given Classes) bool {
 		return false
 	}
 	return slices.ContainsFunc(given.Known, func(class string) bool {
-		return slices.ContainsFunc(append(h.Descendants(class), class), func(runtime string) bool {
+		return slices.ContainsFunc(h.Runtimes(class), func(runtime string) bool {
 			return slices.ContainsFunc(wanted.Known, func(accepted string) bool { return h.Is(runtime, accepted) || h.Is(accepted, runtime) })
 		})
 	})
@@ -108,6 +107,11 @@ func parameterOf(class, parameter string) parameterRef {
 	return parameterRef{class: strings.ToLower(class), parameter: parameter}
 }
 
+type parameterUse struct {
+	handed int
+	read   bool
+}
+
 type wiring struct {
 	makings    []making
 	typed      bool
@@ -115,7 +119,7 @@ type wiring struct {
 	everywhere *propertyWrites
 	getters    map[memberRef]string
 	attributed map[parameterRef]bool
-	uses       map[parameterRef]int
+	uses       map[parameterRef]parameterUse
 	forwarded  map[string][]string
 	bindings
 }
@@ -136,7 +140,7 @@ type wiringScan struct {
 
 func scanWiring(source *index.Source) *wiring {
 	s := &wiringScan{source: source, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
-		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef]bool{}, uses: map[parameterRef]int{}, forwarded: map[string][]string{},
+		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef]bool{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
 	}}
 	for class := range source.Scan.Classes() {
 		s.scanned[class.Span().Start] = class
@@ -246,7 +250,7 @@ func (s *wiringScan) method(m ast.Method) {
 		at := parameterOf(s.in.Self, parameter)
 		s.found.attributed[at] = param.Attrs().Len() > 0
 		if param.Modifiers().Len() > 0 {
-			s.found.uses[at]++
+			s.hand(at)
 			s.modifiers(parameter, param.Modifiers())
 		}
 	}
@@ -292,8 +296,17 @@ func (s *wiringScan) property(p ast.Property) {
 func (s *wiringScan) variable(v ast.Variable) {
 	name := ast.VariableName(s.source.Src, v)
 	if s.parameters[name] && !s.free[v.ID()] {
-		s.found.uses[parameterOf(s.in.Self, name)] += reads
+		at := parameterOf(s.in.Self, name)
+		use := s.found.uses[at]
+		use.read = true
+		s.found.uses[at] = use
 	}
+}
+
+func (s *wiringScan) hand(at parameterRef) {
+	use := s.found.uses[at]
+	use.handed++
+	s.found.uses[at] = use
 }
 
 func (s *wiringScan) hands(e ast.Expr) string {
@@ -303,7 +316,7 @@ func (s *wiringScan) hands(e ast.Expr) string {
 	}
 	name := ast.VariableName(s.source.Src, v)
 	s.free[v.ID()] = true
-	s.found.uses[parameterOf(s.in.Self, name)]++
+	s.hand(parameterOf(s.in.Self, name))
 	return name
 }
 

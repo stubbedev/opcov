@@ -35,7 +35,7 @@ type supply struct {
 	everywhere propertyWrites
 	getters    map[memberRef]string
 	attributed map[parameterRef]bool
-	uses       map[parameterRef]int
+	uses       map[parameterRef]parameterUse
 	forwarded  map[string][]string
 	wiredOf    func(class string) wired
 	accesses   func(property string) []propertyAccess
@@ -61,7 +61,7 @@ func (s *Searcher) newSupply() *supply {
 	declared := map[string]int{}
 	found := &supply{
 		h: s.x.Hierarchy(), writes: map[string]*propertyWrites{}, everywhere: *newPropertyWrites(), getters: map[memberRef]string{},
-		attributed: map[parameterRef]bool{}, uses: map[parameterRef]int{}, forwarded: map[string][]string{}, container: newContainer(s.x.Hierarchy(), s.wirings),
+		attributed: map[parameterRef]bool{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{}, container: newContainer(s.x.Hierarchy(), s.wirings),
 	}
 	for i, w := range s.wirings {
 		found.merge(w)
@@ -134,7 +134,7 @@ func (s *supply) merge(w *wiring) {
 }
 
 func (s *supply) runtimes(class string) []string {
-	return slices.DeleteFunc(append(slices.Clone(s.h.Descendants(class)), class), func(runtime string) bool { return !s.h.Instantiable(runtime) })
+	return slices.DeleteFunc(s.h.Runtimes(class), func(runtime string) bool { return !s.h.Instantiable(runtime) })
 }
 
 func (s *supply) holds(r propertyRead) []heldClass {
@@ -258,7 +258,7 @@ func (f filling) by(constructor codex.Lookup, passed given) ([]heldClass, bool) 
 	}
 	if parent, handed, calls := f.s.parentConstructor(declaring); calls {
 		above, ok := f.by(parent, func(at int) (heldClass, bool) {
-			if at >= len(handed) || f.s.uses[parameterOf(declaring.Name(), handed[at])] >= reads {
+			if at >= len(handed) || f.s.uses[parameterOf(declaring.Name(), handed[at])].read {
 				return heldClass{}, false
 			}
 			position := positionOf(m, handed[at])
@@ -340,7 +340,7 @@ func heldClasses(classes Classes) []heldClass {
 func (s *supply) value(class string, constructor codex.Member, at int, passed given) ([]heldClass, bool) {
 	param := constructor.Param(at)
 	if held, ok := passed(at); ok {
-		held.fresh = held.fresh && s.uses[parameterOf(class, bareName(param.Name()))] == 1
+		held.fresh = held.fresh && s.uses[parameterOf(class, bareName(param.Name()))] == (parameterUse{handed: 1})
 		return []heldClass{held}, true
 	}
 	declared := classesOf(param.Type(), class, readObjects)

@@ -153,6 +153,10 @@ func (h *Hierarchy) Descendants(class string) []string {
 	return found
 }
 
+func (h *Hierarchy) Runtimes(class string) []string {
+	return append([]string{class}, h.Descendants(class)...)
+}
+
 func (h *Hierarchy) TraitUsers(trait string) []string {
 	var users []string
 	for _, user := range h.cb.TraitUsers(trait) {
