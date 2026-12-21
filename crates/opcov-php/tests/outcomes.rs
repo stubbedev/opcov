@@ -196,6 +196,15 @@ mod outcomes {
     }
 
     #[test]
+    fn a_match_covering_every_value_of_a_method_s_nullable_enum_return_cannot_reach_no_arm() {
+        assert_eq!(
+            exhaustive("app/Provenance.php", &["label"]),
+            expected(&[("label", Some("enum(App\\CleanType)|null"))]),
+            "the declared ?CleanType return of status() is enforced, so null plus every case covers it"
+        );
+    }
+
+    #[test]
     fn the_subject_type_is_the_narrowed_type_at_the_match() {
         assert_eq!(
             exhaustive(USERS, &["narrowed", "declaredOnly", "literals", "open"]),
