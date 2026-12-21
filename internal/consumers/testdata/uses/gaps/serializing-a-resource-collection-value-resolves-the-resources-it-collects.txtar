@@ -1,6 +1,4 @@
 {"targets": ["method App\\Gaps\\UserResource::toArray", "method App\\Gaps\\TeamResource::toArray", "method App\\Gaps\\UserResource::__construct"], "within": ["app/Gaps/Uses"]}
--- skip --
-needs stubbedev/phpkit#123: phpkit exposes no class attributes, so #[Collects(TeamResource::class)] on Squad is not read and line 16 reaches every resource's toArray unresolved instead of TeamResource::toArray typed
 -- vendor/laravel/framework/src/Illuminate/Http/Resources/Json/JsonResource.php --
 <?php
 

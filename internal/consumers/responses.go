@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
@@ -31,6 +32,7 @@ const (
 	templateValue             = "TValue"
 	laravelJSONResource       = `Illuminate\Http\Resources\Json\JsonResource`
 	laravelResourceCollection = `Illuminate\Http\Resources\Json\ResourceCollection`
+	laravelCollectsAttribute  = `Illuminate\Http\Resources\Attributes\Collects`
 	propertyCollects          = "collects"
 	suffixCollection          = "Collection"
 	suffixResource            = "Resource"
@@ -312,6 +314,13 @@ func collects(h *index.Hierarchy, collection string) []string {
 	if !ok {
 		return nil
 	}
+	if attribute, ok := firstAttribute(k.Decl(), laravelCollectsAttribute); ok {
+		argument, ok := firstArgument(attribute)
+		if !ok {
+			return nil
+		}
+		return classesOf(argument, k.Name(), readClassNames).Known
+	}
 	if property, ok := h.Lookup(target.Property, collection, propertyCollects); ok {
 		if declared := classesOf(property.Member().Value(), k.Name(), readClassNames).Known; len(declared) > 0 {
 			return declared
@@ -354,4 +363,20 @@ func (c *collector) collectedResources(classes Classes) []Reference {
 		}
 	}
 	return mappedItems(collected)
+}
+
+func firstAttribute(decl codex.ClassLike, name string) (codex.Attribute, bool) {
+	for attribute := range decl.Attributes() {
+		if strings.EqualFold(attribute.Name(), name) {
+			return attribute, true
+		}
+	}
+	return codex.Attribute{}, false
+}
+
+func firstArgument(attribute codex.Attribute) (types.Type, bool) {
+	for _, value := range shapeItems(attribute.Args()) {
+		return value, true
+	}
+	return types.Type{}, false
 }
