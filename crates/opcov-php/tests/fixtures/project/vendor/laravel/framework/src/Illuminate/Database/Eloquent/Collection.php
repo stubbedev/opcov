@@ -5,9 +5,9 @@ namespace Illuminate\Database\Eloquent;
 /**
  * @template TKey of array-key
  * @template TModel
- * @implements \IteratorAggregate<TKey, TModel>
+ * @implements \Illuminate\Support\Enumerable<TKey, TModel>
  */
-class Collection implements \IteratorAggregate
+class Collection implements \Illuminate\Support\Enumerable
 {
     /** @return TModel|null */
     public function first()

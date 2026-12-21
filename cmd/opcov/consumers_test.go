@@ -47,14 +47,14 @@ func TestConsumersWritesEachFormat(t *testing.T) {
 				"  app/Uses/Receivers.php:13-24\tmethod App\\Uses\\Receivers::run\t[depth 1] uses method App\\Services\\Report::render\n" +
 				"uses opcov could not type, so they are no consumers:\n" +
 				"  app/Uses/Receivers.php:21\tmethod App\\Uses\\Receivers::run\tuses method App\\Services\\Report::render: the receiver's type is unknown\n" +
-				"consumers: 1 changed member(s), 1 consumer(s), 0 by name, 1 untyped use(s); analysed 20 of 30 project file(s); 52 file(s) indexed, 2 model(s), 1 facade(s)\n",
+				"consumers: 1 changed member(s), 1 consumer(s), 0 by name, 1 untyped use(s); analysed 20 of 30 project file(s); 53 file(s) indexed, 2 model(s), 1 facade(s)\n",
 		},
 		{
 			name: "json writes the same answer as one object",
 			args: []string{"--target", renderTarget, "--format", "json"},
 			stdout: `{"changed":[],"consumers":[{"depth":1,"path":"app/Uses/Receivers.php","first":13,"last":24,"member":"method App\\Uses\\Receivers::run","uses":["method App\\Services\\Report::render"],"resolution":"typed"}],` +
 				`"unresolved_uses":[{"path":"app/Uses/Receivers.php","line":21,"member":"method App\\Uses\\Receivers::run","target":"method App\\Services\\Report::render","reason":"receiver"}],` +
-				`"analysed":16,"untyped":[],"index":{"scanned":52,"sources":30,"models":2,"facades":1},"routes":[],"unresolved":[],"served":false}` + "\n",
+				`"analysed":16,"untyped":[],"index":{"scanned":53,"sources":30,"models":2,"facades":1},"routes":[],"unresolved":[],"served":false}` + "\n",
 		},
 		{
 			name:   "files lists the typed consumers and counts what it left out on standard error",
