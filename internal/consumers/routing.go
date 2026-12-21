@@ -10,7 +10,7 @@ import (
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
-func declaredRoutes(x *index.Index, all []*hooks) []routes.Declared {
+func declaredRoutes(x *index.Index, all []*hooks, names routes.MiddlewareNames) []routes.Declared {
 	var sources []routes.ScriptSource
 	for i, source := range x.Sources() {
 		if script := all[i].routes; !script.Empty() {
@@ -18,15 +18,15 @@ func declaredRoutes(x *index.Index, all []*hooks) []routes.Declared {
 		}
 	}
 	return routes.Declare(routes.Declaring{
-		Sources: sources, Loaded: x.Loaded(), Names: middlewareNames(x), Classes: x.Hierarchy(), Scope: x.Project(),
+		Sources: sources, Loaded: x.Loaded(), Names: names, Classes: x.Hierarchy(), Scope: x.Project(),
 	})
 }
 
-func middlewareNames(x *index.Index) routes.MiddlewareNames {
+func middlewareConfiguration(x *index.Index) routes.Configuration {
 	h := x.Hierarchy()
 	if bootstrap, ok := x.Source(scripts.BootstrapScript); ok {
-		if names, configured := routes.Configured(bootstrap.Parsed(), h); configured {
-			return names
+		if configuration, configured := routes.Configured(bootstrap.Parsed(), h); configured {
+			return configuration
 		}
 	}
 	var kernels []string

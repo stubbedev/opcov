@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/graph"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 )
 
 const (
@@ -76,7 +77,7 @@ func (s sides) walk(t *testing.T) map[string]any {
 		}
 		base[path] = index.Contents([]byte(*contents))
 	}
-	walked, err := graph.Walk(revision(t, base, s.baseChanges), revision(t, head, s.headChanges), nil, s.depth)
+	walked, err := graph.Walk(revision(t, base, s.baseChanges), revision(t, head, s.headChanges), routes.Table{}, nil, s.depth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +384,7 @@ func TestAnUnprovenUseIsARiskAndCountsApartInTheImpact(t *testing.T) {
 		if n["id"] != `method App\Proof\Pinger::ping` {
 			continue
 		}
-		if got, want := encoded(t, n["impact"]), `{"callers":3,"proven_callers":1}`; got != want {
+		if got, want := encoded(t, n["impact"]), `{"callers":3,"entry_points":0,"proven_callers":1}`; got != want {
 			t.Errorf("Typed, Untyped and Above reach ping; only Typed through typed calls: got %s, want %s", got, want)
 		}
 	}

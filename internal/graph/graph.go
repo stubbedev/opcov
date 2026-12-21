@@ -10,6 +10,7 @@ import (
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -368,6 +369,7 @@ type Node struct {
 	Change     NodeChange              `json:"change"`
 	Resolution target.Resolution       `json:"resolution"`
 	Depth      uint32                  `json:"depth"`
+	Entries    []consumers.EntryPoint  `json:"entries"`
 	Impact     *Impact                 `json:"impact"`
 	Coverage   NodeCoverage            `json:"coverage"`
 	Changed    Sides[*consumers.Hunks] `json:"changed"`
@@ -604,7 +606,20 @@ func modifications(base, head Revision, baseSide, headSide *side) map[NodeID]ind
 	return modified
 }
 
-func Walk(base, head Revision, within []string, depth uint32) (Graph, error) {
+func entriesOf(id NodeID, base, head Revision, listed routes.Table) []consumers.EntryPoint {
+	if id.isScript() {
+		if _, ok := head.Index.Source(id.script); ok {
+			return head.Searcher.ScriptEntries(id.script)
+		}
+		return base.Searcher.ScriptEntries(id.script)
+	}
+	if _, ok := head.Index.Hierarchy().Lookup(target.Method, id.member.Class, id.member.Member); ok {
+		return head.Searcher.MemberEntries(id.member, listed)
+	}
+	return base.Searcher.MemberEntries(id.member, listed)
+}
+
+func Walk(base, head Revision, listed routes.Table, within []string, depth uint32) (Graph, error) {
 	f := &frontier{searched: map[string]NodeID{}}
 	sides := []*side{newSide(base), newSide(head)}
 	for _, s := range sides {
@@ -641,6 +656,9 @@ func Walk(base, head Revision, within []string, depth uint32) (Graph, error) {
 	m := merge{base: baseSide, head: headSide, modifications: modifications(base, head, baseSide, headSide)}
 	edges := m.edges()
 	nodes := m.nodes()
+	for i := range nodes {
+		nodes[i].Entries = entriesOf(nodes[i].ID, base, head, listed)
+	}
 	for i, impact := range impacts(nodes, edges) {
 		nodes[i].Impact = impact
 	}

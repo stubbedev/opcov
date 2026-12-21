@@ -54,6 +54,7 @@ func risksOf(nodes []Node, edges []Edge, untypedUses []consumers.UnresolvedUse) 
 type Impact struct {
 	Callers       int `json:"callers"`
 	ProvenCallers int `json:"proven_callers"`
+	EntryPoints   int `json:"entry_points"`
 }
 
 func reaching(start NodeID, edges []Edge, follows func(Edge) bool) map[NodeID]bool {
@@ -83,12 +84,21 @@ func every(Edge) bool { return true }
 func typed(e Edge) bool { return e.Resolution == target.Typed }
 
 func impacts(nodes []Node, edges []Edge) []*Impact {
+	entries := make(map[NodeID]int, len(nodes))
+	for _, n := range nodes {
+		entries[n.ID] = len(n.Entries)
+	}
 	found := make([]*Impact, len(nodes))
 	for i, n := range nodes {
 		if n.Depth != 0 {
 			continue
 		}
-		found[i] = &Impact{Callers: len(reaching(n.ID, edges, every)), ProvenCallers: len(reaching(n.ID, edges, typed))}
+		callers := reaching(n.ID, edges, every)
+		entryPoints := entries[n.ID]
+		for caller := range callers {
+			entryPoints += entries[caller]
+		}
+		found[i] = &Impact{Callers: len(callers), ProvenCallers: len(reaching(n.ID, edges, typed)), EntryPoints: entryPoints}
 	}
 	return found
 }

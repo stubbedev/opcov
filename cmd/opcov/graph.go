@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/graph"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 )
 
 const (
@@ -163,7 +164,7 @@ func walkGraph(request graphRequest) (graph.Graph, error) {
 	case headErr != nil:
 		return graph.Graph{}, errors.Join(headErr, base.err)
 	}
-	walked, err := graph.Walk(base.revision, head, request.within, request.depth)
+	walked, err := graph.Walk(base.revision, head, routes.Table{}, request.within, request.depth)
 	if err := errors.Join(err, base.revision.Index.Close(), head.Index.Close()); err != nil || request.report == "" {
 		return walked, err
 	}

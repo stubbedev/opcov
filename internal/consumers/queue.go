@@ -261,7 +261,7 @@ func (f *framework) passedThrough(class, method string) []trigger {
 	if !slices.ContainsFunc(f.queue.through, func(l listedClass) bool { return f.runsListed(l, r) }) {
 		return nil
 	}
-	return []trigger{{occasions: []occasion{throughPassed{class: class}}, resolution: target.Typed}}
+	return []trigger{{cause: jobCause{}, occasions: []occasion{throughPassed{class: class}}, resolution: target.Typed}}
 }
 
 type throughPassed struct{ class string }

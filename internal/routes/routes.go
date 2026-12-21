@@ -104,11 +104,11 @@ type Entry struct {
 	Runs  Runs
 }
 
-func (e Entry) compare(other Entry) int {
+func (e Entry) Compare(other Entry) int {
 	return cmp.Or(e.Route.Compare(other.Route), e.Runs.compare(other.Runs))
 }
 
-type entryJSON struct {
+type EntryJSON struct {
 	Methods    []string  `json:"methods"`
 	URI        string    `json:"uri"`
 	Name       *string   `json:"name"`
@@ -118,8 +118,8 @@ type entryJSON struct {
 	Ability    *string   `json:"ability,omitempty"`
 }
 
-func (e Entry) MarshalJSON() ([]byte, error) {
-	out := entryJSON{Methods: e.Route.Methods, URI: e.Route.URI, Name: e.Route.Name, Domain: e.Route.Domain, As: e.Runs.Kind.String()}
+func (e Entry) JSON() EntryJSON {
+	out := EntryJSON{Methods: e.Route.Methods, URI: e.Route.URI, Name: e.Route.Name, Domain: e.Route.Domain, As: e.Runs.Kind.String()}
 	switch e.Runs.Kind {
 	case RunsMiddleware:
 		parameters := append([]string{}, e.Runs.Parameters...)
@@ -127,10 +127,14 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	case RunsAbility:
 		out.Ability = &e.Runs.Ability
 	}
+	return out
+}
+
+func (e Entry) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	encoder := json.NewEncoder(&b)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(out); err != nil {
+	if err := encoder.Encode(e.JSON()); err != nil {
 		return nil, err
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
@@ -271,16 +275,28 @@ func (b *builder) action(route Route, action Action) {
 	b.enterDeclared(action.Class, token.TextConstructor, route, Runs{Kind: RunsController})
 }
 
-func (b *builder) middleware(route Route, m Middleware) {
-	runs := Runs{Kind: RunsMiddleware, Parameters: m.Parameters}
+type declaredMethod struct{ declaring, method string }
+
+func middlewareMethods(classes Classes, class string) []declaredMethod {
+	var methods []declaredMethod
 	for _, method := range []string{handle, token.TextInvoke} {
-		if declaring, ok := b.classes.Declaring(target.Method, m.Class, method); ok {
-			b.enter(declaring, method, route, runs)
+		if declaring, ok := classes.Declaring(target.Method, class, method); ok {
+			methods = append(methods, declaredMethod{declaring, method})
 			break
 		}
 	}
 	for _, method := range []string{token.TextConstructor, terminate} {
-		b.enterDeclared(m.Class, method, route, runs)
+		if declaring, ok := classes.Declaring(target.Method, class, method); ok {
+			methods = append(methods, declaredMethod{declaring, method})
+		}
+	}
+	return methods
+}
+
+func (b *builder) middleware(route Route, m Middleware) {
+	runs := Runs{Kind: RunsMiddleware, Parameters: m.Parameters}
+	for _, found := range middlewareMethods(b.classes, m.Class) {
+		b.enter(found.declaring, found.method, route, runs)
 	}
 }
 
@@ -340,8 +356,8 @@ func DeclaredTable(declared []Declared, classes Classes, gate Gate) Table {
 		}
 	}
 	for key, entries := range b.table.byMethod {
-		slices.SortFunc(entries, Entry.compare)
-		b.table.byMethod[key] = slices.CompactFunc(entries, func(a, b Entry) bool { return a.compare(b) == 0 })
+		slices.SortFunc(entries, Entry.Compare)
+		b.table.byMethod[key] = slices.CompactFunc(entries, func(a, b Entry) bool { return a.Compare(b) == 0 })
 	}
 	return b.table
 }
@@ -381,4 +397,47 @@ func (t Table) Entered(members []target.Target) []Entered {
 		entered = append(entered, Entered{Member: member, Routes: byMember[member]})
 	}
 	return entered
+}
+
+type Canonical interface {
+	Classes
+	Canonical(class string) string
+}
+
+type EveryRequest struct {
+	Middleware string
+	Resolution target.Resolution
+}
+
+type GlobalMiddleware struct {
+	entered map[methodKey]map[string]target.Resolution
+}
+
+func Global(items []Item, classes Canonical) GlobalMiddleware {
+	g := GlobalMiddleware{entered: map[methodKey]map[string]target.Resolution{}}
+	for _, item := range items {
+		class := classes.Canonical(item.Class)
+		for _, found := range middlewareMethods(classes, class) {
+			key := methodKey{strings.ToLower(found.declaring), strings.ToLower(found.method)}
+			if g.entered[key] == nil {
+				g.entered[key] = map[string]target.Resolution{}
+			}
+			if kept, ok := g.entered[key][class]; !ok || item.Resolution < kept {
+				g.entered[key][class] = item.Resolution
+			}
+		}
+	}
+	return g
+}
+
+func (g GlobalMiddleware) Entering(member target.Target) []EveryRequest {
+	if member.Kind != target.Method || member.Class == "" {
+		return nil
+	}
+	entered := g.entered[methodKey{strings.ToLower(member.Class), strings.ToLower(member.Member)}]
+	found := make([]EveryRequest, 0, len(entered))
+	for _, class := range slices.Sorted(maps.Keys(entered)) {
+		found = append(found, EveryRequest{Middleware: class, Resolution: entered[class]})
+	}
+	return found
 }

@@ -169,9 +169,35 @@ type instantiated struct {
 	relations []string
 }
 
+type cause interface{ causes() }
+
+type jobCause struct{}
+
+type commandCause struct{ name string }
+
+type modelHookCause struct{ model string }
+
+type listenerCause struct{ event event }
+
+func (jobCause) causes()       {}
+func (commandCause) causes()   {}
+func (modelHookCause) causes() {}
+func (listenerCause) causes()  {}
+
 type trigger struct {
+	cause      cause
 	occasions  []occasion
 	resolution target.Resolution
+}
+
+func (t trigger) members(wanted side) []string {
+	var members []string
+	for _, o := range t.occasions {
+		if c, ok := o.(call); ok && c.side == wanted {
+			members = append(members, c.members...)
+		}
+	}
+	return members
 }
 
 type armed struct {
@@ -408,7 +434,7 @@ func heardEvents(listens []event) []trigger {
 		if e.heardOnCreation() {
 			occasions = append([]occasion{heard{event: e}}, occasions...)
 		}
-		found = append(found, trigger{occasions: occasions, resolution: target.Typed})
+		found = append(found, trigger{cause: listenerCause{event: e}, occasions: occasions, resolution: target.Typed})
 	}
 	return found
 }
@@ -417,7 +443,7 @@ func (f *framework) jobs(class, method string) []trigger {
 	if !f.busJob(class) || !f.queueHooked(jobHooks, class, f.hookName(class, method)) {
 		return nil
 	}
-	return []trigger{{occasions: []occasion{
+	return []trigger{{cause: jobCause{}, occasions: []occasion{
 		runs{class: class, method: method},
 		announced{channel: jobChannel, event: event{kind: eventClass, name: class}},
 	}, resolution: target.Typed}}
@@ -453,7 +479,7 @@ func (f *framework) commandRuns(class, method string) []trigger {
 	if !ok {
 		return nil
 	}
-	return []trigger{{occasions: []occasion{
+	return []trigger{{cause: commandCause{name: c.name}, occasions: []occasion{
 		announced{channel: commandChannel, event: event{kind: eventClass, name: class}},
 		announced{channel: commandChannel, event: event{kind: eventNamed, name: c.name}},
 	}, resolution: target.Typed}}
@@ -500,7 +526,7 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 			}
 		}
 		if len(occasions) > 0 {
-			found = append(found, trigger{occasions: occasions, resolution: m.resolution})
+			found = append(found, trigger{cause: modelHookCause{model: m.model}, occasions: occasions, resolution: m.resolution})
 		}
 	}
 	return found

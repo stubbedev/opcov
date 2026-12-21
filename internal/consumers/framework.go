@@ -37,6 +37,7 @@ type framework struct {
 	creatorMethods map[string][]string
 	gate           gate
 	routes         routes.Table
+	global         routes.GlobalMiddleware
 	pest           map[string][]pestBinding
 	queue          queue
 	relative       func(abs string) string

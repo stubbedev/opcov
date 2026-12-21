@@ -124,11 +124,13 @@ func (s *Searcher) newFramework() *framework {
 		}
 	})
 	f := newFramework(s.x.Hierarchy(), s.hooks)
-	declared := declaredRoutes(s.x, s.hooks)
+	configuration := middlewareConfiguration(s.x)
+	declared := declaredRoutes(s.x, s.hooks, configuration.Names)
 	if s.listed != nil {
 		declared = s.listed.Declared
 	}
 	f.routes = routes.DeclaredTable(declared, f.h, Gate{h: f.h, g: &f.gate})
+	f.global = routes.Global(configuration.Global, f.h)
 	f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
 	return f
 }

@@ -1,0 +1,192 @@
+package graph_test
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stubbedev/opcov/internal/changes"
+	"github.com/stubbedev/opcov/internal/consumers"
+	"github.com/stubbedev/opcov/internal/graph"
+	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
+)
+
+var entryFiles = map[string]string{
+	"composer.json": "{\n    \"autoload\": {\"psr-4\": {\"App\\\\\": \"app/\"}},\n    \"autoload-dev\": {\"psr-4\": {\"Tests\\\\\": \"tests/\"}}\n}\n",
+	"vendor/phpunit/phpunit/src/Framework/TestCase.php":        "<?php\n\nnamespace PHPUnit\\Framework;\n\nabstract class TestCase\n{\n}\n",
+	"vendor/phpunit/phpunit/src/Framework/Attributes/Test.php": "<?php\n\nnamespace PHPUnit\\Framework\\Attributes;\n\n#[\\Attribute]\nfinal class Test\n{\n}\n",
+	"vendor/pestphp/pest/src/Functions.php":                    "<?php\n\nfunction it(string $description, ?\\Closure $closure = null): void\n{\n}\n\nfunction test(string $description, ?\\Closure $closure = null): void\n{\n}\n",
+	"vendor/composer/autoload_psr4.php":                        "<?php\n\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n\nreturn array(\n    'Illuminate\\\\' => array($vendorDir . '/laravel/framework/src/Illuminate'),\n    'PHPUnit\\\\' => array($vendorDir . '/phpunit/phpunit/src'),\n    'App\\\\' => array($baseDir . '/app'),\n    'Tests\\\\' => array($baseDir . '/tests'),\n);\n",
+	"vendor/composer/autoload_files.php":                       "<?php\n\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n\nreturn array(\n    'helpers' => $vendorDir . '/laravel/framework/src/Illuminate/helpers.php',\n    'pest' => $vendorDir . '/pestphp/pest/src/Functions.php',\n);\n",
+	"app/Http/Controllers/BaseController.php":                  "<?php\n\nnamespace App\\Http\\Controllers;\n\nclass BaseController\n{\n    public function show(): string\n    {\n        return 'base';\n    }\n}\n",
+	"app/Http/Controllers/PingController.php":                  "<?php\n\nnamespace App\\Http\\Controllers;\n\nfinal class PingController extends BaseController\n{\n}\n",
+	"app/Http/Controllers/Invoked.php":                         "<?php\n\nnamespace App\\Http\\Controllers;\n\nfinal class Invoked\n{\n    public function __invoke(): string\n    {\n        return 'invoked';\n    }\n}\n",
+	"tests/Unit/AbstractCase.php":                              "<?php\n\nnamespace Tests\\Unit;\n\nuse PHPUnit\\Framework\\TestCase;\n\nabstract class AbstractCase extends TestCase\n{\n    public function testShared(): void\n    {\n    }\n}\n",
+	"tests/Unit/FirstTest.php":                                 "<?php\n\nnamespace Tests\\Unit;\n\nuse PHPUnit\\Framework\\Attributes\\Test;\n\nfinal class FirstTest extends AbstractCase\n{\n    #[Test]\n    public function pings(): void\n    {\n    }\n\n    public function helper(): void\n    {\n    }\n}\n",
+	"tests/Unit/SecondTest.php":                                "<?php\n\nnamespace Tests\\Unit;\n\nfinal class SecondTest extends AbstractCase\n{\n    public function testShared(): void\n    {\n    }\n}\n",
+	"tests/Pest/PingPest.php":                                  "<?php\n\nuse App\\Http\\Controllers\\Invoked;\n\nit('pings', function (): void {\n    (new Invoked())();\n    (new Invoked())->__invoke();\n});\n",
+}
+
+const entryRouteTable = `[
+    {"domain": null, "method": "GET|HEAD", "uri": "ping", "name": "ping.show", "action": "App\\Http\\Controllers\\PingController@show", "middleware": []},
+    {"domain": null, "method": "POST", "uri": "invoked", "name": null, "action": "App\\Http\\Controllers\\Invoked", "middleware": []},
+    {"domain": null, "method": "GET|HEAD", "uri": "up", "name": null, "action": "Closure", "middleware": []}
+]`
+
+func fixtureCopy(t *testing.T, written map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(projectFixture)); err != nil {
+		t.Fatal(err)
+	}
+	for path, contents := range written {
+		target := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func developed(t *testing.T, root string, listed *routes.Routes, changed []changes.File) graph.Revision {
+	t.Helper()
+	p, err := index.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p.WithDevelopment())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = x.Close() })
+	searcher := consumers.New(x, consumers.Runtime(x))
+	if listed != nil {
+		if err := searcher.Route(*listed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return graph.Revision{Index: x, Searcher: searcher, Changes: changed}
+}
+
+func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) {
+	root := fixtureCopy(t, entryFiles)
+	var changed []changes.File
+	for _, path := range []string{
+		"app/Http/Controllers/BaseController.php", "app/Http/Controllers/Invoked.php", "app/Jobs/SendDigest.php", "app/Console/Reindex.php",
+		"app/Listeners/CommentSubscriber.php", "app/Observers/PostObserver.php", "tests/Unit/AbstractCase.php", "tests/Unit/FirstTest.php", "tests/Unit/SecondTest.php",
+	} {
+		changed = append(changed, whole(path))
+	}
+	listed, err := routes.Parse("routes.json", []byte(entryRouteTable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := developed(t, root, &listed, changed)
+	walked, err := graph.Walk(developed(t, root, &listed, changed), head, head.Searcher.Routes(), nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range walked.Nodes {
+		if len(n.Entries) > 0 {
+			got = append(got, n.ID.String()+" "+encoded(t, n.Entries))
+		}
+	}
+	modelHook := func(model string) string {
+		return `{"kind":"model_hook","model":"App\\Models\\` + model + `","instance":["push","save","saveOrFail"],"query":["create","createMany","createOrFirst","firstOrCreate","forceCreate","save","saveMany","updateOrCreate"]}`
+	}
+	want := []string{
+		`method App\Console\Reindex::handle [{"kind":"command","name":"app:reindex"}]`,
+		`method App\Http\Controllers\BaseController::show [{"kind":"route","methods":["GET","HEAD"],"uri":"ping","name":"ping.show","domain":null,"as":"action"}]`,
+		`method App\Http\Controllers\Invoked::__invoke [{"kind":"route","methods":["POST"],"uri":"invoked","name":null,"domain":null,"as":"action"}]`,
+		`method App\Jobs\SendDigest::failed [{"kind":"job"}]`,
+		`method App\Jobs\SendDigest::handle [{"kind":"job"}]`,
+		`method App\Listeners\CommentSubscriber::onCreated [{"kind":"listener","events":["App\\Events\\CommentCreated"]},` + modelHook("Comment") + `]`,
+		`method App\Observers\PostObserver::created [` + modelHook("Post") + `]`,
+		`method Tests\Unit\AbstractCase::testShared [{"kind":"phpunit_test","classes":["Tests\\Unit\\FirstTest"]}]`,
+		`method Tests\Unit\FirstTest::pings [{"kind":"phpunit_test","classes":["Tests\\Unit\\FirstTest"]}]`,
+		`method Tests\Unit\SecondTest::testShared [{"kind":"phpunit_test","classes":["Tests\\Unit\\SecondTest"]}]`,
+		`script tests/Pest/PingPest.php [{"kind":"pest_test"}]`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("a route lands on the method that runs it, inherited or invoked; SecondTest overrides testShared, so only FirstTest runs AbstractCase's; helper is no test; the closure route has no method:\ngot  %q\nwant %q", got, want)
+	}
+}
+
+const scriptsFixture = "../../crates/opcov-php/tests/fixtures/scripts"
+
+func rootEntries(t *testing.T, overlay map[string]index.Overlaid, edited ...string) map[string]string {
+	t.Helper()
+	p, err := index.Open(scriptsFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p.Overlaid(overlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = x.Close() })
+	var changed []changes.File
+	for _, path := range edited {
+		changed = append(changed, whole(path))
+	}
+	r := graph.Revision{Index: x, Searcher: consumers.New(x, consumers.Runtime(x)), Changes: changed}
+	walked, err := graph.Walk(r, r, routes.Table{}, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, n := range walked.Nodes {
+		if n.Depth == 0 {
+			found[n.ID.String()] = encoded(t, n.Entries)
+		}
+	}
+	return found
+}
+
+func everyRequest(middleware string) string {
+	return `[{"kind":"every_request","middleware":"` + strings.ReplaceAll(middleware, `\`, `\\`) + `"}]`
+}
+
+func TestGlobalMiddlewareEntersEveryRequestAndGroupMiddlewareDoesNot(t *testing.T) {
+	var paths []string
+	for _, name := range []string{"Measure", "Prefixed", "Trim", "Removed", "WebOnly", "Maybe"} {
+		paths = append(paths, "app/Http/Middleware/"+name+".php")
+	}
+	measure := everyRequest(`App\Http\Middleware\Measure`)
+	want := map[string]string{
+		`method App\Http\Middleware\Maybe::handle`:        `[{"kind":"every_request","middleware":"App\\Http\\Middleware\\Maybe","resolution":"by_name"}]`,
+		`method App\Http\Middleware\Measure::__construct`: measure,
+		`method App\Http\Middleware\Measure::handle`:      measure,
+		`method App\Http\Middleware\Measure::terminate`:   measure,
+		`method App\Http\Middleware\Prefixed::handle`:     everyRequest(`App\Http\Middleware\Prefixed`),
+		`method App\Http\Middleware\Removed::handle`:      `[]`,
+		`method App\Http\Middleware\Trim::handle`:         everyRequest(`App\Http\Middleware\Trim`),
+		`method App\Http\Middleware\WebOnly::handle`:      `[]`,
+	}
+	if got := rootEntries(t, nil, paths...); !maps.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}
+
+func TestAKernelListsTheGlobalMiddlewareWhenTheApplicationDoesNot(t *testing.T) {
+	overlay := map[string]index.Overlaid{
+		"bootstrap/app.php": index.Contents([]byte("<?php\n\nreturn Illuminate\\Foundation\\Application::configure(basePath: dirname(__DIR__))->create();\n")),
+		"app/Http/Kernel.php": index.Contents([]byte("<?php\n\nnamespace App\\Http;\n\nuse App\\Http\\Middleware\\KernelOnly;\n\n" +
+			"final class Kernel extends \\Illuminate\\Foundation\\Http\\Kernel\n{\n    protected $middleware = [KernelOnly::class];\n}\n")),
+	}
+	found := rootEntries(t, overlay, "app/Http/Middleware/KernelOnly.php", "app/Http/Middleware/Measure.php")
+	if got, want := found[`method App\Http\Middleware\KernelOnly::handle`], everyRequest(`App\Http\Middleware\KernelOnly`); got != want {
+		t.Errorf("KernelOnly: got %s, want %s", got, want)
+	}
+	if got := found[`method App\Http\Middleware\Measure::handle`]; got != `[]` {
+		t.Errorf("Measure: got %s, want []", got)
+	}
+}

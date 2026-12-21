@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/target"
@@ -78,6 +79,14 @@ func (h *Hierarchy) Codebase() *codex.Codebase { return h.cb }
 func (h *Hierarchy) Class(name string) (codex.Class, bool) { return h.cb.Class(name) }
 
 func (h *Hierarchy) Classes() []string { return h.classes }
+
+func (h *Hierarchy) Canonical(class string) string {
+	trimmed := strings.TrimLeft(class, token.TextNamespaceSeparator)
+	if k, ok := h.cb.Class(trimmed); ok {
+		return k.Name()
+	}
+	return trimmed
+}
 
 func (h *Hierarchy) Exists(class string) bool {
 	_, ok := h.cb.Class(class)
