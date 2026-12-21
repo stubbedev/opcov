@@ -17,6 +17,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
+	"github.com/stubbedev/opcov/internal/outcomes"
 )
 
 const (
@@ -35,6 +36,7 @@ const (
 	logRebuilt     = "rebuilt the index in %s: %s"
 	logDropped     = "dropped the index of the autoload-dev sources: %s"
 	logIdle        = "stopping after %s without a query"
+	logTyped       = "typed the outcomes of %d file(s) in %s"
 	errRunning     = "opcov serve is already running on %s"
 	errStale       = "cannot remove the stale socket %s: %w"
 	errListen      = "cannot listen on %s: %w"
@@ -392,8 +394,29 @@ func (s *server) answer(conn net.Conn) reply {
 		return reply{Kind: stoppedReply}
 	case queryMessage:
 		return s.query(m)
+	case outcomesMessage:
+		return s.outcomes(m.Wanted)
 	}
 	return failed(fmt.Errorf(errUnknownKind, m.Kind))
+}
+
+func (s *server) outcomes(wanted map[string]outcomes.Sites) reply {
+	started := time.Now()
+	changed := make([]string, 0, len(wanted))
+	for path := range wanted {
+		changed = append(changed, filepath.Join(s.root, path))
+	}
+	if err := s.sync(changed); err != nil {
+		return failed(err)
+	}
+	s.mu.RLock()
+	typed, err := s.main.Outcomes(wanted)
+	s.mu.RUnlock()
+	if err != nil {
+		return failed(err)
+	}
+	s.logf(logTyped, len(wanted), elapsed(started))
+	return reply{Kind: outcomesReply, Outcomes: typed}
 }
 
 func (s *server) query(m message) reply {

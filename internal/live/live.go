@@ -5,6 +5,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
@@ -36,6 +37,7 @@ type Live struct {
 	project  *index.Project
 	index    *index.Index
 	searcher *consumers.Searcher
+	prover   *outcomes.Prover
 	inputs   inputs
 }
 
@@ -68,7 +70,7 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 	if err != nil {
 		return nil, errors.Join(err, x.Close())
 	}
-	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), inputs: read}, nil
+	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), prover: outcomes.New(x, plugins), inputs: read}, nil
 }
 
 func (l *Live) Root() string { return l.project.Root() }
@@ -95,6 +97,10 @@ func (w *Live) Answer(q consumers.Query, declared routes.Routes) (Answer, error)
 		return Answer{}, err
 	}
 	return Answer{Tree: tree, Index: w.index.Stats(), Unfollowed: w.index.Unfollowed(), Routes: table.Entered(members)}, nil
+}
+
+func (w *Live) Outcomes(wanted map[string]outcomes.Sites) (map[string]outcomes.Outcomes, error) {
+	return w.prover.Typed(wanted)
 }
 
 func (w *Live) Close() error { return w.index.Close() }

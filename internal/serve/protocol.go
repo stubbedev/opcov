@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/oserror"
+	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/routes"
 )
 
@@ -37,6 +38,7 @@ const (
 	errServed       = "opcov serve: %s"
 	errNotAnswered  = "opcov serve stopped instead of answering"
 	errNotStopped   = "opcov serve answered instead of stopping"
+	errNotTyped     = "opcov serve did not type the outcomes"
 	errVersion      = "opcov serve %s cannot answer opcov %s: restart opcov serve"
 	errRequest      = "cannot read the request: %v"
 )
@@ -46,6 +48,7 @@ type messageKind uint8
 const (
 	queryMessage messageKind = iota
 	stopMessage
+	outcomesMessage
 )
 
 type message struct {
@@ -53,6 +56,7 @@ type message struct {
 	Query   consumers.Query
 	Routes  routes.Routes
 	Sources live.Sources
+	Wanted  map[string]outcomes.Sites
 }
 
 type replyKind uint8
@@ -61,12 +65,14 @@ const (
 	answerReply replyKind = iota
 	stoppedReply
 	errorReply
+	outcomesReply
 )
 
 type reply struct {
-	Kind   replyKind
-	Answer live.Answer
-	Error  string
+	Kind     replyKind
+	Answer   live.Answer
+	Outcomes map[string]outcomes.Outcomes
+	Error    string
 }
 
 func Canonical(root string) (string, error) {
@@ -151,6 +157,11 @@ func Ask(root, version string, query consumers.Query, declared routes.Routes, so
 	m := message{Kind: queryMessage, Query: query, Routes: declared, Sources: sources}
 	r, served, err := send(root, version, m, answerReply, errNotAnswered)
 	return r.Answer, served, err
+}
+
+func Outcomes(root, version string, wanted map[string]outcomes.Sites) (map[string]outcomes.Outcomes, bool, error) {
+	r, served, err := send(root, version, message{Kind: outcomesMessage, Wanted: wanted}, outcomesReply, errNotTyped)
+	return r.Outcomes, served, err
 }
 
 func Stop(root, version string) (bool, error) {

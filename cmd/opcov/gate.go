@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/report"
+	"github.com/stubbedev/opcov/internal/serve"
 	"github.com/stubbedev/opcov/internal/stream"
 )
 
@@ -41,7 +42,7 @@ const (
 
 var gateFormats = []string{formatText, formatJSON}
 
-func gateCommand() subcommand {
+func gateCommand(version string) subcommand {
 	return subcommand{
 		spec: cli.Command{
 			Name:  gateName,
@@ -55,7 +56,9 @@ func gateCommand() subcommand {
 				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: gateFormatHelp, Values: gateFormats},
 			},
 		},
-		run: gateRun,
+		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
+			return gateRun(matches, s, version)
+		},
 	}
 }
 
@@ -123,14 +126,10 @@ func gateBase(matches *cli.Matches) (string, *failure.Failure) {
 	return base, nil
 }
 
-type projectFile struct {
-	relative string
-	wanted   gate.Wanted
-}
-
 type projectProver struct {
-	paths report.PathBase
-	base  string
+	paths   report.PathBase
+	base    string
+	version string
 }
 
 func (p projectProver) root() (string, error) {
@@ -147,25 +146,42 @@ func (p projectProver) root() (string, error) {
 	return resolved, nil
 }
 
-func (p projectProver) Prove(wanted []gate.Wanted) (proven map[report.SourcePath]outcomes.Outcomes, err error) {
+func (p projectProver) Prove(wanted []gate.Wanted) (map[report.SourcePath]outcomes.Outcomes, error) {
 	root, err := p.root()
 	if err != nil {
 		return nil, err
 	}
 	prefix := strings.TrimSuffix(root, rootSeparator) + rootSeparator
-	var inProject []projectFile
+	files := map[string]outcomes.Sites{}
+	named := map[string]report.SourcePath{}
 	for _, file := range wanted {
 		if relative, inside := strings.CutPrefix(p.paths.DiskPath(file.Path), prefix); inside {
-			inProject = append(inProject, projectFile{relative: relative, wanted: file})
+			files[relative] = file.Sites
+			named[relative] = file.Path
 		}
 	}
-	proven = map[report.SourcePath]outcomes.Outcomes{}
-	if len(inProject) == 0 {
+	proven := map[report.SourcePath]outcomes.Outcomes{}
+	if len(files) == 0 {
 		return proven, nil
+	}
+	typed, err := p.typed(root, files)
+	if err != nil {
+		return nil, err
+	}
+	for relative, answered := range typed {
+		proven[named[relative]] = answered
+	}
+	return proven, nil
+}
+
+func (p projectProver) typed(root string, files map[string]outcomes.Sites) (typed map[string]outcomes.Outcomes, err error) {
+	typed, served, err := serve.Outcomes(root, p.version, files)
+	if err != nil || served {
+		return typed, err
 	}
 	project, err := index.Open(root)
 	if errors.Is(err, index.ErrNotComposer) {
-		return proven, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf(errUntyped, root, err)
@@ -179,20 +195,10 @@ func (p projectProver) Prove(wanted []gate.Wanted) (proven map[report.SourcePath
 	if err != nil {
 		return nil, fmt.Errorf(errUntyped, root, err)
 	}
-	prover := outcomes.New(x, plugins)
-	for _, file := range inProject {
-		answered, indexed, err := prover.Outcomes(file.relative, file.wanted.Sites)
-		if err != nil {
-			return nil, err
-		}
-		if indexed {
-			proven[file.wanted.Path] = answered
-		}
-	}
-	return proven, nil
+	return outcomes.New(x, plugins).Typed(files)
 }
 
-func gateRun(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
+func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, *failure.Failure) {
 	header, failed := stream.Header(matches.Value(argReport))
 	if failed != nil {
 		return failure.Clean, failed
@@ -206,7 +212,7 @@ func gateRun(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure
 		return failure.Clean, failed
 	}
 	input := gate.Input{Report: matches.Value(argReport), Header: header, Changes: changed, Base: base}
-	result, failed := gate.Evaluate(input, projectProver{paths: header.Paths, base: base})
+	result, failed := gate.Evaluate(input, projectProver{paths: header.Paths, base: base, version: version})
 	if failed != nil {
 		return failure.Clean, failed
 	}

@@ -2,6 +2,7 @@ package outcomes
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"sync"
 
@@ -42,6 +43,20 @@ func (p *Prover) Outcomes(path string, sites Sites) (Outcomes, bool, error) {
 		return Outcomes{}, true, err
 	}
 	return found.prove(f), true, nil
+}
+
+func (p *Prover) Typed(wanted map[string]Sites) (map[string]Outcomes, error) {
+	typed := make(map[string]Outcomes, len(wanted))
+	for _, path := range slices.Sorted(maps.Keys(wanted)) {
+		answered, indexed, err := p.Outcomes(path, wanted[path])
+		if err != nil {
+			return nil, err
+		}
+		if indexed {
+			typed[path] = answered
+		}
+	}
+	return typed, nil
 }
 
 type located struct {

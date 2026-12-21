@@ -57,6 +57,8 @@ const (
 	builderPath  = "app/Builder.php"
 	builderEntry = "app/Builder.php:15"
 	psr4Map      = "autoload_psr4.php"
+
+	servedOutcomesLog = "typed the outcomes of 1 file(s)"
 )
 
 func builderProject(t *testing.T) (string, string) {
@@ -92,6 +94,23 @@ func TestGateListsAForeachOverAMethodAParentClassDeclaresNonEmpty(t *testing.T) 
 		"    loop l2 (Foreach, line 19) cannot run zero times: marked non-empty: rows come from a fixed table\n",
 		"    loop l3 (Foreach, line 22) never ran zero times; it iterates array, which may be empty\n",
 		"    opcov marker on line 25: no loop starts on this line\n")
+}
+
+func TestARunningServerTypesTheLoopsLikeAnIndexBuiltInProcess(t *testing.T) {
+	isolateRuntime(t)
+	directory, reportPath := builderProject(t)
+	composerProject(t, directory)
+	s := startServe(t, directory)
+	served := runGate(t, directory, reportPath, "--files", builderEntry, "--format", "json")
+	s.waitFor(t, servedOutcomesLog)
+	expectCode(t, served, 1)
+	stopServe(t, directory, s)
+	inProcess := runGate(t, directory, reportPath, "--files", builderEntry, "--format", "json")
+	if served.stdout != inProcess.stdout {
+		t.Errorf("served:\n%s\nin process:\n%s", served.stdout, inProcess.stdout)
+	}
+	result := gateResult(t, served)
+	result.expect("the server types l1 by its inherited return", result.function(buildKey)["loops_non_empty"].([]any)[0].(map[string]any)["because"], `{"by":"type","type":"non-empty-list<string>"}`)
 }
 
 func TestGateDoesNotTypeAForeachWithoutAComposerProject(t *testing.T) {
