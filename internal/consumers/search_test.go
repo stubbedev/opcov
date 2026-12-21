@@ -2,6 +2,7 @@ package consumers_test
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,8 +30,10 @@ const (
 
 var reservedSections = []string{wantSection, skipSection, testsSection}
 
+var fixtureLayers = map[string][]string{"conventions": {"project", "conventions"}}
+
 type archive struct {
-	fixture  string
+	layers   []string
 	header   string
 	sections map[string]string
 }
@@ -41,7 +44,12 @@ func readArchive(t *testing.T, path string) archive {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	a := archive{fixture: filepath.Join(fixtures, filepath.Base(filepath.Dir(path))), sections: map[string]string{}}
+	dir := filepath.Base(filepath.Dir(path))
+	layers, layered := fixtureLayers[dir]
+	if !layered {
+		layers = []string{dir}
+	}
+	a := archive{layers: layers, sections: map[string]string{}}
 	current := ""
 	var body strings.Builder
 	flush := func() {
@@ -85,14 +93,48 @@ func (a archive) want() []string {
 
 func (a archive) project(t *testing.T, overlay map[string]index.Overlaid) *index.Project {
 	t.Helper()
-	project, err := index.Open(a.fixture)
+	root := a.root(t)
+	project, err := index.Open(root)
 	if err != nil {
-		t.Fatalf("open %s: %v", a.fixture, err)
+		t.Fatalf("open %s: %v", root, err)
 	}
 	if _, tests := a.sections[testsSection]; tests {
 		project = project.WithDevelopment()
 	}
 	return project.Overlaid(overlay)
+}
+
+func (a archive) root(t *testing.T) string {
+	t.Helper()
+	if len(a.layers) == 1 {
+		return filepath.Join(fixtures, a.layers[0])
+	}
+	root := t.TempDir()
+	for _, layer := range a.layers {
+		from := filepath.Join(fixtures, layer)
+		err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(from, path)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			to := filepath.Join(root, rel)
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(to, data, 0o600)
+		})
+		if err != nil {
+			t.Fatalf("copy fixture %s: %v", layer, err)
+		}
+	}
+	return root
 }
 
 func searcher(t *testing.T, project *index.Project) *consumers.Searcher {

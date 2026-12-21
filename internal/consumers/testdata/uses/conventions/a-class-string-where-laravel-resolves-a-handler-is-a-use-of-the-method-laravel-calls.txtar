@@ -1,0 +1,189 @@
+{"targets": ["method App\\Implicit\\Handlers\\Show::__invoke", "method App\\Implicit\\Handlers\\Binder::bind", "method App\\Implicit\\Handlers\\Task::__invoke", "method App\\Implicit\\Handlers\\Task::perform", "method App\\Implicit\\Handlers\\Policy::__invoke", "method App\\Implicit\\Handlers\\Rule::validate", "method App\\Implicit\\Handlers\\Rule::swap", "method App\\Implicit\\Handlers\\Composer::compose", "method App\\Implicit\\Handlers\\Step::handle", "method App\\Implicit\\Handlers\\Step::process", "method App\\Implicit\\Handlers\\Step::__invoke", "method App\\Implicit\\Handlers\\Stage::__invoke", "method App\\Implicit\\Handlers\\Handler::handle"], "within": ["app/Implicit/Uses"]}
+-- app/Implicit/Handlers.php --
+<?php
+
+namespace App\Implicit\Handlers;
+
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Renderable;
+use Illuminate\Database\Eloquent\Model;
+
+final class Show
+{
+    public function __invoke(): void
+    {
+    }
+}
+
+final class Binder
+{
+    public function bind(string $value): mixed
+    {
+        return null;
+    }
+}
+
+final class Task
+{
+    public function __invoke(): void
+    {
+    }
+
+    public function perform(): void
+    {
+    }
+}
+
+final class Policy
+{
+    public function __invoke(): bool
+    {
+        return true;
+    }
+}
+
+final class Rule
+{
+    public function validate(): bool
+    {
+        return true;
+    }
+
+    public function swap(): string
+    {
+        return '';
+    }
+}
+
+final class Composer
+{
+    public function compose(): void
+    {
+    }
+}
+
+final class Step
+{
+    public function handle(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function process(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Stage
+{
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Handler
+{
+    public function handle(object $command): void
+    {
+    }
+}
+
+final class User extends Model
+{
+    public function toArray()
+    {
+        return parent::toArray();
+    }
+}
+
+final class Report implements Arrayable
+{
+    public function toArray()
+    {
+        return [];
+    }
+}
+
+final class Page implements Renderable
+{
+    public function render()
+    {
+        return '';
+    }
+}
+
+final class Wallet implements \JsonSerializable
+{
+    public function jsonSerialize(): mixed
+    {
+        return [];
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+-- app/Implicit/Uses/Registers.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Handlers\{Binder, Composer, Handler, Policy, Rule, Show, Step, Task};
+use Illuminate\Auth\Access\Gate;
+use Illuminate\Bus\Dispatcher;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Container\Container;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Routing\Router;
+use Illuminate\Validation\Factory;
+use Illuminate\View\Factory as Views;
+
+final class Registers
+{
+    public function run(Router $router, Container $container, Schedule $schedule, Gate $gate, Factory $validator, Views $views, Pipeline $pipeline, Dispatcher $bus): void
+    {
+        $router->get('/show', Show::class);
+        $router->match(['GET'], '/uses', ['uses' => Show::class, 'as' => 'show']);
+        $router->bind('thing', Binder::class);
+        $container->call(Task::class);
+        $container->call(Task::class, [], 'perform');
+        $container->call('App\Implicit\Handlers\Task@perform');
+        $schedule->call(Task::class);
+        $gate->define('edit', Policy::class);
+        $validator->extend('rule', Rule::class);
+        $validator->replacer('rule', 'App\Implicit\Handlers\Rule@swap');
+        $views->composer('page', Composer::class);
+        $pipeline->send(1)->through([Step::class, 'App\Implicit\Handlers\Stage:fast'])->then(fn (int $x): int => $x);
+        $pipeline->send(1)->through([Step::class])->via('process')->then(fn (int $x): int => $x);
+        $bus->pipeThrough([Step::class]);
+        $bus->map([Show::class => Handler::class]);
+    }
+}
+-- want --
+app/Implicit/Uses/Registers.php:19 method App\Implicit\Handlers\Show::__invoke typed
+app/Implicit/Uses/Registers.php:20 method App\Implicit\Handlers\Show::__invoke typed
+app/Implicit/Uses/Registers.php:21 method App\Implicit\Handlers\Binder::bind typed
+app/Implicit/Uses/Registers.php:22 method App\Implicit\Handlers\Task::__invoke typed
+app/Implicit/Uses/Registers.php:23 method App\Implicit\Handlers\Task::perform typed
+app/Implicit/Uses/Registers.php:24 method App\Implicit\Handlers\Task::perform typed
+app/Implicit/Uses/Registers.php:25 method App\Implicit\Handlers\Task::__invoke typed
+app/Implicit/Uses/Registers.php:26 method App\Implicit\Handlers\Policy::__invoke typed
+app/Implicit/Uses/Registers.php:27 method App\Implicit\Handlers\Rule::validate typed
+app/Implicit/Uses/Registers.php:28 method App\Implicit\Handlers\Rule::swap typed
+app/Implicit/Uses/Registers.php:29 method App\Implicit\Handlers\Composer::compose typed
+app/Implicit/Uses/Registers.php:30 method App\Implicit\Handlers\Stage::__invoke typed
+app/Implicit/Uses/Registers.php:30 method App\Implicit\Handlers\Step::handle typed
+app/Implicit/Uses/Registers.php:31 method App\Implicit\Handlers\Step::process typed
+app/Implicit/Uses/Registers.php:32 method App\Implicit\Handlers\Step::handle typed
+app/Implicit/Uses/Registers.php:33 method App\Implicit\Handlers\Handler::handle typed

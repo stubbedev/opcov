@@ -41,6 +41,7 @@ type collector struct {
 	within  []enclosing
 	keys    map[ast.NodeID]EntryKey
 	usages  map[ast.NodeID]usage
+	vias    map[ast.Span]pipeVia
 	found   []located
 
 	declaredFunctions map[uint32]codex.Member
@@ -50,6 +51,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 	c := &collector{
 		source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{},
 		usages:            map[ast.NodeID]usage{},
+		vias:              map[ast.Span]pipeVia{},
 		declaredFunctions: map[uint32]codex.Member{},
 	}
 	for class := range source.Scan.Classes() {
@@ -241,7 +243,10 @@ func memberName(name ast.Expr, src string) (string, bool) {
 func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
 	member, ok := c.memberName(call.Name())
-	c.arguments(call.Args(), c.methods(receivers, member, ok))
+	callees := c.methods(receivers, member, ok)
+	c.markVia(call)
+	c.conventional(call.Node(), conventionCall{receivers: receivers.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees, via: c.pipedVia(call, member)})
+	c.arguments(call.Args(), callees)
 	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late})
@@ -257,7 +262,9 @@ func (c *collector) methodCall(call ast.MethodCall) {
 func (c *collector) staticCall(call ast.StaticCall) {
 	class := c.classReference(call.Class())
 	member, ok := c.memberName(call.Name())
-	c.arguments(call.Args(), c.methods(class.classes, member, ok))
+	callees := c.methods(class.classes, member, ok)
+	c.conventional(call.Node(), conventionCall{receivers: class.classes.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees})
+	c.arguments(call.Args(), callees)
 	c.magic(call.Node(), c.staticMagic(call.Class(), class.classes), member, ok, class.classes, class.dispatch)
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch})

@@ -1,0 +1,174 @@
+{"targets": ["method App\\Implicit\\Handlers\\Rule::validate"], "within": ["app/Implicit/Uses"]}
+-- app/Implicit/Handlers.php --
+<?php
+
+namespace App\Implicit\Handlers;
+
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Renderable;
+use Illuminate\Database\Eloquent\Model;
+
+final class Show
+{
+    public function __invoke(): void
+    {
+    }
+}
+
+final class Binder
+{
+    public function bind(string $value): mixed
+    {
+        return null;
+    }
+}
+
+final class Task
+{
+    public function __invoke(): void
+    {
+    }
+
+    public function perform(): void
+    {
+    }
+}
+
+final class Policy
+{
+    public function __invoke(): bool
+    {
+        return true;
+    }
+}
+
+final class Rule
+{
+    public function validate(): bool
+    {
+        return true;
+    }
+
+    public function swap(): string
+    {
+        return '';
+    }
+}
+
+final class Composer
+{
+    public function compose(): void
+    {
+    }
+}
+
+final class Step
+{
+    public function handle(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function process(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Stage
+{
+    public function __invoke(mixed $passable, \Closure $next): mixed
+    {
+        return $next($passable);
+    }
+}
+
+final class Handler
+{
+    public function handle(object $command): void
+    {
+    }
+}
+
+final class User extends Model
+{
+    public function toArray()
+    {
+        return parent::toArray();
+    }
+}
+
+final class Report implements Arrayable
+{
+    public function toArray()
+    {
+        return [];
+    }
+}
+
+final class Page implements Renderable
+{
+    public function render()
+    {
+        return '';
+    }
+}
+
+final class Wallet implements \JsonSerializable
+{
+    public function jsonSerialize(): mixed
+    {
+        return [];
+    }
+}
+
+final class Money
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+}
+-- app/Implicit/Uses/Registers.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Handlers\{Binder, Composer, Handler, Policy, Rule, Show, Step, Task};
+use Illuminate\Auth\Access\Gate;
+use Illuminate\Bus\Dispatcher;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Container\Container;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Routing\Router;
+use Illuminate\Validation\Factory;
+use Illuminate\View\Factory as Views;
+
+final class Registers
+{
+    public function run(Router $router, Container $container, Schedule $schedule, Gate $gate, Factory $validator, Views $views, Pipeline $pipeline, Dispatcher $bus): void
+    {
+        $router->get('/show', Show::class);
+        $router->match(['GET'], '/uses', ['uses' => Show::class, 'as' => 'show']);
+        $router->bind('thing', Binder::class);
+        $container->call(Task::class);
+        $container->call(Task::class, [], 'perform');
+        $container->call('App\Implicit\Handlers\Task@perform');
+        $schedule->call(Task::class);
+        $gate->define('edit', Policy::class);
+        $validator->extend('rule', Rule::class);
+        $validator->replacer('rule', 'App\Implicit\Handlers\Rule@swap');
+        $views->composer('page', Composer::class);
+        $pipeline->send(1)->through([Step::class, 'App\Implicit\Handlers\Stage:fast'])->then(fn (int $x): int => $x);
+        $pipeline->send(1)->through([Step::class])->via('process')->then(fn (int $x): int => $x);
+        $bus->pipeThrough([Step::class]);
+        $bus->map([Show::class => Handler::class]);
+    }
+}
+-- want --
+app/Implicit/Uses/Registers.php:27 method App\Implicit\Handlers\Rule::validate typed

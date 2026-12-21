@@ -147,6 +147,12 @@ var impliedWords = func() map[string][]string {
 			words[lowered] = append(words[lowered], found...)
 		}
 	}
+	for _, conv := range conventions {
+		for _, method := range conv.invokes.reached() {
+			lowered := strings.ToLower(method)
+			words[lowered] = append(words[lowered], conv.owner.members...)
+		}
+	}
 	return words
 }()
 
