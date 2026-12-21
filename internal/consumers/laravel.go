@@ -50,7 +50,6 @@ const (
 
 	prefixBoot       = "boot"
 	prefixInitialize = "initialize"
-	prefixScope      = "scope"
 	eventWildcard    = "*"
 	signatureEnd     = "{"
 )

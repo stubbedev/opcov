@@ -143,11 +143,11 @@ func TestEditingATraitAProviderRegistersThroughRebuildsTheFrameworkFacts(t *test
 	if found := registeredBy(x); !slices.Contains(found, "LocalMail") {
 		t.Fatalf("providers = %q, want LocalMail through the trait", found)
 	}
-	rebuild, err := x.Edit(registers, trait(""))
+	edited, err := x.Edit(registers, trait(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rebuild != index.FrameworkFacts {
-		t.Errorf("Edit(%s) = %s, want %s", registers, rebuild, index.FrameworkFacts)
+	if edited.Rebuild != index.FrameworkFacts {
+		t.Errorf("Edit(%s) = %s, want %s", registers, edited.Rebuild, index.FrameworkFacts)
 	}
 }

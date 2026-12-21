@@ -11,6 +11,10 @@ import (
 const (
 	EloquentAttribute     = `Illuminate\Database\Eloquent\Casts\Attribute`
 	CastsMethod           = "casts"
+	PrefixScope           = "scope"
+	PrefixGet             = "get"
+	PrefixSet             = "set"
+	SuffixAttribute       = "Attribute"
 	CastArguments         = ":"
 	CastArgumentSeparator = ","
 	attributeMake         = "make"

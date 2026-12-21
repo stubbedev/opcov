@@ -182,28 +182,43 @@ func handlesExceptions(h *index.Hierarchy, source *index.Source) bool {
 }
 
 func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
-	rebuild, err := s.x.Edit(path, contents)
-	if err != nil || rebuild != index.InPlace {
-		return rebuild, err
+	edited, err := s.x.Edit(path, contents)
+	if err != nil || edited.Rebuild != index.InPlace {
+		return edited.Rebuild, err
 	}
 	i, _ := s.x.Position(path)
 	s.reset(i, s.x.Sources()[i])
+	parallel.For(len(s.memos), func(i int) {
+		if edited.Names.MentionedIn(s.x.Sources()[i].Src) {
+			s.memos[i] = &memo{}
+		}
+	})
 	s.facts(i)
-	return rebuild, nil
+	return edited.Rebuild, nil
 }
 
-func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) int {
-	if !s.x.DiffersInBodies(donor.x, changed) {
-		return 0
+func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
+	affected, ok := s.x.Affected(donor.x, changed, implicitMethods)
+	if !ok || !s.pest().same(donor.pest()) {
+		return nil
 	}
-	shared := 0
+	shared := make([]bool, len(s.memos))
+	parallel.For(len(s.memos), func(i int) {
+		source := s.x.Sources()[i]
+		from, ok := donor.x.Position(source.Path)
+		if !ok || donor.x.Sources()[from].Src != source.Src || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src) {
+			return
+		}
+		s.memos[i] = donor.memos[from]
+		shared[i] = true
+	})
+	var paths []string
 	for i, source := range s.x.Sources() {
-		if source.Src == donor.x.Sources()[i].Src {
-			s.memos[i] = donor.memos[i]
-			shared++
+		if shared[i] {
+			paths = append(paths, source.Path)
 		}
 	}
-	return shared
+	return paths
 }
 
 func (s *Searcher) Warm() {

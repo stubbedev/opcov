@@ -2,6 +2,7 @@ package consumers
 
 import (
 	"path"
+	"reflect"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -168,6 +169,8 @@ func newPestCases(x *index.Index, all []*hooks) *pestCases {
 	}
 	return p
 }
+
+func (p *pestCases) same(other *pestCases) bool { return reflect.DeepEqual(p.bound, other.bound) }
 
 func (p *pestCases) boundCase(b pestBinding) (string, bool) {
 	for _, class := range b.classes {

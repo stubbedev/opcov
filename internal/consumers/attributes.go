@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	prefixSet            = "set"
 	unknownAttribute     = "\x00eloquent"
 	eloquentCastsInbound = `Illuminate\Contracts\Database\Eloquent\CastsInboundAttributes`
 	methodCasterSet      = "set"
@@ -193,10 +192,10 @@ func (f *framework) accessors(class, method string) []occasion {
 		return hook
 	}
 	var occasions []occasion
-	if studly, ok := studlyBetween(name, prefixGet); ok {
+	if studly, ok := studlyBetween(name, index.PrefixGet); ok {
 		occasions = append(occasions, attribute(studly, attributeGet, true))
 	}
-	if studly, ok := studlyBetween(name, prefixSet); ok {
+	if studly, ok := studlyBetween(name, index.PrefixSet); ok {
 		occasions = append(occasions, attribute(studly, attributeSet, false))
 	}
 	if returnsAttribute(lookup.Member().Native()) {

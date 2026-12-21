@@ -371,7 +371,7 @@ func (i instantiated) needles(f *framework) []string {
 				continue
 			}
 			needles = append(needles, m.Name())
-			if scope, ok := strings.CutPrefix(m.Name(), prefixScope); ok && scope != "" {
+			if scope, ok := strings.CutPrefix(m.Name(), index.PrefixScope); ok && scope != "" {
 				needles = append(needles, scope)
 			}
 		}

@@ -520,34 +520,70 @@ The unchanged members and scripts that use the change, per namespace, with how m
 	}
 }
 
-func TestABaseThatDiffersInBodiesSharesTheHeadsFacts(t *testing.T) {
+func sharedClass(name, header, members string) index.Overlaid {
+	return index.Contents([]byte("<?php\n\nnamespace App\\Shared;\n\n" + header + "class " + name + "\n{\n" + members + "}\n"))
+}
+
+func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 	const (
-		maker  = "app/Shared/Maker.php"
-		runner = "app/Shared/Runner.php"
+		maker     = "app/Shared/Maker.php"
+		first     = "app/Shared/First.php"
+		second    = "app/Shared/Second.php"
+		chain     = "app/Shared/Chain.php"
+		held      = "app/Shared/Held.php"
+		holding   = "app/Shared/Holding.php"
+		bystander = "app/Shared/Bystander.php"
+		republish = "app/Actions/Republish.php"
 	)
-	made := func(returns, body string) string {
-		return "<?php\n\nnamespace App\\Shared;\n\nfinal class Maker\n{\n    public function make(): " + returns + "\n    {\n        " + body + "\n    }\n}\n"
+	running := "    public function run(): string\n    {\n        return '';\n    }\n"
+	made := func(class, body string) index.Overlaid {
+		return sharedClass("Maker", "", "    public function make(): "+class+"\n    {\n        "+body+"\n    }\n")
 	}
-	runs := "<?php\n\nnamespace App\\Shared;\n\nfinal class Runner\n{\n    public function run(Maker $maker): mixed\n    {\n        return $maker->make();\n    }\n}\n"
-	changed := []changes.File{parts(maker, []changes.LineRange{{First: 9, Last: 9}})}
-	head := map[string]index.Overlaid{maker: index.Contents([]byte(made("int", "return 1;"))), runner: index.Contents([]byte(runs))}
+	holds := func(body string) index.Overlaid {
+		return sharedClass("Held", "", "    private First|Second|null $kept = null;\n\n    public function hold(First|Second $given): int\n    {\n        "+body+
+			"\n\n        return 1;\n    }\n\n    public function go(): string\n    {\n        return $this->kept->run();\n    }\n")
+	}
+	head := map[string]index.Overlaid{
+		maker: made("First", "return new First();"), first: sharedClass("First", "", running), second: sharedClass("Second", "", running),
+		chain:     sharedClass("Chain", "", "    public function go(Maker $maker): string\n    {\n        return $maker->make()->run();\n    }\n"),
+		held:      holds("$this->kept = $given;"),
+		holding:   sharedClass("Holding", "", "    public function go(Held $held): string\n    {\n        $held->hold(new Second());\n\n        return $held->go();\n    }\n"),
+		bystander: sharedClass("Bystander", "", "    public function go(): string\n    {\n        $make = '';\n\n        return $make;\n    }\n"),
+	}
 	for _, c := range []struct {
-		name, base string
-		paths      []string
-		shares     bool
+		name     string
+		base     map[string]index.Overlaid
+		paths    []string
+		shared   []string
+		analysed []string
 	}{
-		{"a body", made("int", "return 2;"), []string{maker}, true},
-		{"a signature", made("string", "return '';"), []string{maker}, false},
-		{"a file that is no source", made("int", "return 2;"), []string{maker, "composer.lock"}, false},
+		{"a body", map[string]index.Overlaid{maker: made("First", "return  $this->made ?? new First();")}, []string{maker}, []string{chain, bystander, first}, []string{maker}},
+		{"a return type", map[string]index.Overlaid{maker: made("Second", "return new Second();")}, []string{maker}, []string{bystander, first}, []string{maker, chain}},
+		{"a return type beside a file that is no source", map[string]index.Overlaid{maker: made("Second", "return new Second();")}, []string{maker, "README.md", "composer.lock"}, []string{bystander}, []string{chain}},
+		{"a setter that stores nothing", map[string]index.Overlaid{held: holds("$given->run();")}, []string{held}, []string{bystander, chain}, []string{held, holding}},
+		{"a class the base lacks", map[string]index.Overlaid{bystander: index.Absent()}, []string{bystander}, []string{chain, first}, nil},
+		{"a trait user the head lacks", map[string]index.Overlaid{
+			republish: index.Contents([]byte("<?php\n\nnamespace App\\Actions;\n\nclass Republish\n{\n    use Runs;\n\n    public function handle(): void\n    {\n    }\n}\n")),
+		}, []string{republish}, []string{chain, first}, []string{"app/Actions/Runs.php"}},
+		{"a class header", map[string]index.Overlaid{first: sharedClass("First", "/** @deprecated */\n", running)}, []string{first}, nil, []string{chain, bystander}},
+		{"a class an unchanged file refers to", map[string]index.Overlaid{first: index.Absent()}, []string{first}, nil, []string{chain, bystander}},
+		{"the manifest", nil, []string{index.RootManifest}, nil, []string{chain, bystander}},
+		{"a script that is no source", nil, []string{"database/migrations/2020_create_posts.php"}, nil, []string{chain, bystander}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			base := maps.Clone(head)
-			base[maker] = index.Contents([]byte(c.base))
-			walk := func(share bool) (string, int) {
+			maps.Copy(base, c.base)
+			var changed []changes.File
+			for _, path := range c.paths {
+				changed = append(changed, whole(path))
+			}
+			walk := func(share bool) (string, map[string]bool) {
 				before, after := revision(t, base, changed), revision(t, head, changed)
-				shared := 0
+				shared := map[string]bool{}
 				if share {
-					shared = before.Searcher.ShareUnaffected(after.Searcher, c.paths)
+					for _, path := range before.Searcher.ShareUnaffected(after.Searcher, c.paths) {
+						shared[path] = true
+					}
 				}
 				walked, err := graph.Walk(before, after, routes.Table{}, nil, 2)
 				if err != nil {
@@ -564,8 +600,15 @@ func TestABaseThatDiffersInBodiesSharesTheHeadsFacts(t *testing.T) {
 			if together != alone {
 				t.Errorf("with shared facts the graph is\n%s\nwithout\n%s", together, alone)
 			}
-			if shared > 0 != c.shares {
-				t.Errorf("shared the facts of %d files, want any: %v", shared, c.shares)
+			for _, path := range c.shared {
+				if !shared[path] {
+					t.Errorf("%s is analysed again, want its facts shared", path)
+				}
+			}
+			for _, path := range c.analysed {
+				if shared[path] {
+					t.Errorf("the facts of %s are shared, want it analysed again", path)
+				}
 			}
 		})
 	}

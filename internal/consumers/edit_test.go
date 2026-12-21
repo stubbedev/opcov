@@ -98,3 +98,48 @@ func TestAnEditedBodyDecidesAgainWhatACallerNarrowed(t *testing.T) {
 		t.Errorf("Context::size now sets a FileStore, but %s does not reach %s", caller, wanted)
 	}
 }
+
+func TestAnEditedSetterDecidesAgainWhatItsCallersHold(t *testing.T) {
+	const (
+		contextPath = "app/Edited/Context.php"
+		stores      = "$this->store = $store;"
+	)
+	context := func(body string) string {
+		return "<?php\n\nnamespace App\\Edited;\n\nfinal class Context\n{\n    private CloudStore|FileStore|null $store = null;\n\n    public function set(CloudStore|FileStore $store): int\n    {\n        return $this->keep($store);\n    }\n\n" +
+			"    private function keep(CloudStore|FileStore $store): int\n    {\n        " + body + "\n\n        return 1;\n    }\n\n    public function save(): int\n    {\n        return $this->store->write();\n    }\n}\n"
+	}
+	store := func(name string) index.Overlaid {
+		return index.Contents([]byte("<?php\n\nnamespace App\\Edited;\n\nfinal class " + name + "\n{\n    public function write(): int\n    {\n        return 1;\n    }\n}\n"))
+	}
+	project, err := index.Open(filepath.Join(fixtures, "project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err = project.Overlaid(map[string]index.Overlaid{
+		contextPath: index.Contents([]byte(context("$store->write();"))), "app/Edited/CloudStore.php": store("CloudStore"), "app/Edited/FileStore.php": store("FileStore"),
+		"app/Edited/Caller.php": index.Contents([]byte("<?php\n\nnamespace App\\Edited;\n\nfinal class Caller\n{\n    public function run(Context $context): void\n    {\n        $context->set(new CloudStore());\n        $context->save();\n    }\n}\n")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := searcher(t, project)
+	wanted, err := target.Parse(`method App\Edited\FileStore::write`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saves := func() bool {
+		tree := s.Answer(consumers.Query{Request: target.Request{Targets: []target.Target{wanted}}, Depth: 2})
+		return slices.ContainsFunc(tree.Consumers, func(c consumers.Consumer) bool {
+			return c.Member == `method App\Edited\Caller::run` && slices.Contains(c.Uses, `method App\Edited\Context::save`)
+		})
+	}
+	if !saves() {
+		t.Error("Context::set stores nothing, so Caller::run may save to a FileStore")
+	}
+	if rebuild, err := s.Edit(contextPath, []byte(context(stores))); err != nil || rebuild != index.InPlace {
+		t.Fatalf("edit %s: %v, %v", contextPath, rebuild, err)
+	}
+	if saves() {
+		t.Error("Context::set now stores the CloudStore it is given, but Caller::run still saves to a FileStore")
+	}
+}

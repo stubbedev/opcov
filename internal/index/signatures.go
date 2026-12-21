@@ -50,6 +50,7 @@ func (t texts) add(key signatureKey, text string) {
 }
 
 type Signatures struct {
+	headers      map[string]map[string]bool
 	declarations texts
 	bodies       texts
 }
@@ -68,7 +69,7 @@ func (s Signatures) Change(other Signatures, t target.Target) MemberChange {
 }
 
 func (x *Index) Signatures(paths []string) Signatures {
-	s := Signatures{declarations: texts{}, bodies: texts{}}
+	s := Signatures{headers: map[string]map[string]bool{}, declarations: texts{}, bodies: texts{}}
 	for _, path := range paths {
 		if source, ok := x.Source(path); ok {
 			signatureReader{source: source, signatures: s}.read()
@@ -154,17 +155,17 @@ func (r signatureReader) read() {
 		switch n.Kind() {
 		case ast.KindClassDecl:
 			if decl := ast.Narrow[ast.ClassDecl](n); !decl.Name().IsNil() {
-				r.classLike(r.resolved(decl.Name()), decl.Members())
+				r.classLike(decl.Name(), decl.Doc(), n.Span(), decl.Members())
 			}
 		case ast.KindInterfaceDecl:
 			decl := ast.Narrow[ast.InterfaceDecl](n)
-			r.classLike(r.resolved(decl.Name()), decl.Members())
+			r.classLike(decl.Name(), decl.Doc(), n.Span(), decl.Members())
 		case ast.KindTraitDecl:
 			decl := ast.Narrow[ast.TraitDecl](n)
-			r.classLike(r.resolved(decl.Name()), decl.Members())
+			r.classLike(decl.Name(), decl.Doc(), n.Span(), decl.Members())
 		case ast.KindEnumDecl:
 			decl := ast.Narrow[ast.EnumDecl](n)
-			r.classLike(r.resolved(decl.Name()), decl.Members())
+			r.classLike(decl.Name(), decl.Doc(), n.Span(), decl.Members())
 		case ast.KindFunctionDecl:
 			function := ast.Narrow[ast.FunctionDecl](n)
 			name := r.resolved(function.Name())
@@ -175,9 +176,16 @@ func (r signatureReader) read() {
 	})
 }
 
-func (r signatureReader) classLike(class string, members ast.Nodes[ast.Member]) {
+func (r signatureReader) classLike(name ast.Identifier, doc, span ast.Span, members ast.Nodes[ast.Member]) {
+	class := r.resolved(name)
+	named := name.Span().End
+	open := named + uint32(strings.IndexByte(r.between(named, span.End), token.CharLeftBrace))
+	header := map[string]bool{normalized(r.between(documented(doc, span), open)): true}
+	r.signatures.headers[strings.ToLower(class)] = header
 	for _, member := range members.All() {
 		switch member.Kind() {
+		case ast.KindTraitUse:
+			header[normalized(member.Span().Text(r.source.Src))] = true
 		case ast.KindMethod:
 			r.method(class, ast.Narrow[ast.Method](member))
 		case ast.KindProperty:

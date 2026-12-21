@@ -36,33 +36,43 @@ var frameworkBases = []string{EloquentModel, EloquentBuilder, scripts.ServicePro
 
 const errEdit = "cannot edit %s: %w"
 
-func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
+type Edited struct {
+	Rebuild Rebuild
+	Names   Names
+}
+
+func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	i, ok := x.Position(path)
 	if !ok {
-		return NotASource, nil
+		return Edited{Rebuild: NotASource}, nil
 	}
 	old := x.sources[i]
 	edited, err := parse(path, old.Abs, string(contents), everything)
 	if err != nil {
-		return 0, fmt.Errorf(errEdit, path, err)
+		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}
 	if rebuild := x.rebuild(old, edited.source); rebuild != InPlace {
-		return rebuild, edited.source.Tree.Close()
+		return Edited{Rebuild: rebuild}, edited.source.Tree.Close()
 	}
 	x.symbols.Set(old.Abs, edited.table)
 	x.codebase.Set(old.Abs, edited.source.Scan)
 	x.sources[i] = edited.source
 	if err := old.Tree.Close(); err != nil {
-		return 0, fmt.Errorf(errEdit, path, err)
+		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}
-	return InPlace, nil
+	before, after := map[string]string{}, map[string]string{}
+	old.effects(before)
+	edited.source.effects(after)
+	names := Names{}
+	x.runningAny(altered(before, after), names)
+	return Edited{Rebuild: InPlace, Names: names}, nil
 }
 
 func (x *Index) rebuild(old, edited *Source) Rebuild {
 	switch {
 	case skeleton(old) != skeleton(edited):
 		return Declarations
-	case x.feedsFramework(edited) || declaresModelBodies(old) || declaresModelBodies(edited):
+	case x.extends(edited, frameworkBases) || declaresModelBodies(old) || declaresModelBodies(edited):
 		return FrameworkFacts
 	case !slices.Equal(old.includes, edited.includes) || !scripts.SameLoads(old.Parsed(), edited.Parsed()):
 		return Includes
@@ -70,33 +80,6 @@ func (x *Index) rebuild(old, edited *Source) Rebuild {
 		return Reaches
 	}
 	return InPlace
-}
-
-func (x *Index) DiffersInBodies(other *Index, paths []string) bool {
-	if len(x.read) != len(other.read) || !slices.EqualFunc(x.sources, other.sources, func(a, b *Source) bool { return a.Abs == b.Abs }) {
-		return false
-	}
-	if slices.ContainsFunc(paths, func(path string) bool { _, ok := x.Position(path); return !ok }) {
-		return false
-	}
-	for i, source := range x.sources {
-		if source.Src != other.sources[i].Src && x.rebuild(source, other.sources[i]) != InPlace {
-			return false
-		}
-	}
-	return true
-}
-
-func (x *Index) feedsFramework(s *Source) bool {
-	if slices.Contains(x.followed, s.Abs) {
-		return true
-	}
-	for class := range s.Scan.Classes() {
-		if slices.ContainsFunc(frameworkBases, func(base string) bool { return x.hierarchy.Is(class.Name(), base) }) {
-			return true
-		}
-	}
-	return false
 }
 
 func (x *Index) reachesUnscanned(s *Source) bool {

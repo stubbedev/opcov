@@ -14,8 +14,6 @@ const (
 	eloquentCollection       = `Illuminate\Database\Eloquent\Collection`
 	eloquentAppendsAttribute = `Illuminate\Database\Eloquent\Attributes\Appends`
 	propertyAppends          = "appends"
-	prefixGet                = "get"
-	suffixAttribute          = "Attribute"
 	serializedWord           = "\x00serialized"
 	functionJSONEncode       = "json_encode"
 	attributeSeparators      = "-_"
@@ -171,12 +169,12 @@ func (f *framework) appends(class string) []string {
 }
 
 func studlyBetween(name, prefix string) (string, bool) {
-	if len(name) < len(prefix)+len(suffixAttribute) || !strings.EqualFold(name[:len(prefix)], prefix) {
+	if len(name) < len(prefix)+len(index.SuffixAttribute) || !strings.EqualFold(name[:len(prefix)], prefix) {
 		return "", false
 	}
 	rest := name[len(prefix):]
-	studly := rest[:len(rest)-len(suffixAttribute)]
-	return studly, studly != "" && strings.EqualFold(rest[len(studly):], suffixAttribute)
+	studly := rest[:len(rest)-len(index.SuffixAttribute)]
+	return studly, studly != "" && strings.EqualFold(rest[len(studly):], index.SuffixAttribute)
 }
 
 func returnsAttribute(native types.Type) bool {

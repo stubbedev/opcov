@@ -81,6 +81,8 @@ var familyMethods = [familyCount][]string{
 	familyDumped:       {methodDebugInfo},
 }
 
+var implicitMethods = slices.Concat(impliedMethods, slices.Concat(familyMethods[:]...))
+
 var familyKeywords = [familyCount][]string{
 	familyOffset:   {offsetKeyword, token.TextList},
 	familyIterated: {token.TextForeach, token.TextYield, token.TextEllipsis},
