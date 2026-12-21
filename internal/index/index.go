@@ -115,7 +115,7 @@ func discover(p *Project, files []scanned) (*application.App, error) {
 			sources = append(sources, f.source.Abs)
 		}
 	}
-	app, err := application.Discover(p.FS(), p.Autoload(), sources)
+	app, err := application.Discover(p.FS(), p.Autoload(), sources, Version)
 	if errors.Is(err, laravel.ErrNotLaravel) {
 		return nil, nil
 	}
