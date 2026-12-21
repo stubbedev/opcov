@@ -29,6 +29,24 @@ func awaitEvent(t *testing.T, w *watcher, path string) {
 	}
 }
 
+func startWatcher(t *testing.T) *watcher {
+	t.Helper()
+	w, err := newWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		go func() {
+			for range w.events() {
+			}
+		}()
+		if err := w.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return w
+}
+
 func TestADirectoryWatchedAgainKeepsTheWiderWatch(t *testing.T) {
 	for name, order := range map[string][]bool{
 		"recursively last":  {false, true},
@@ -36,19 +54,7 @@ func TestADirectoryWatchedAgainKeepsTheWiderWatch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			w, err := newWatcher()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				go func() {
-					for range w.events() {
-					}
-				}()
-				if err := w.close(); err != nil {
-					t.Error(err)
-				}
-			})
+			w := startWatcher(t)
 			for _, recursive := range order {
 				if err := w.add(root, recursive); err != nil {
 					t.Fatal(err)
@@ -74,19 +80,7 @@ func TestWatchingAFileReportsItsChanges(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w, err := newWatcher()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		go func() {
-			for range w.events() {
-			}
-		}()
-		if err := w.close(); err != nil {
-			t.Error(err)
-		}
-	})
+	w := startWatcher(t)
 	if err := w.add(path, false); err != nil {
 		t.Fatal(err)
 	}
@@ -101,19 +95,7 @@ func TestANonRecursiveDirectoryIgnoresNestedChanges(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	w, err := newWatcher()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		go func() {
-			for range w.events() {
-			}
-		}()
-		if err := w.close(); err != nil {
-			t.Error(err)
-		}
-	})
+	w := startWatcher(t)
 	if err := w.add(root, false); err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +123,35 @@ func TestANonRecursiveDirectoryIgnoresNestedChanges(t *testing.T) {
 	}
 }
 
-func TestAnOverflowIsReportedWithTheServerMessage(t *testing.T) {
-	err := watchError(errors.Join(errors.New("watch"), fsd.ErrOverflow))
-	if err == nil || err.Error() != errOverflow {
-		t.Fatalf("watchError = %v, want %s", err, errOverflow)
+func TestAnOverflowAsksForARescan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"overflow":       {errors.Join(errors.New("watch"), fsd.ErrOverflow), true},
+		"dropped errors": {&fsd.DroppedErrorsError{Count: 1}, true},
+		"other":          {errors.New("watch"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := overflowed(tc.err); got != tc.want {
+				t.Fatalf("overflowed(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
 	}
+}
+
+func TestAPathWithGlobCharactersIsWatchedLiterally(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app[1]{a,b}*?")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := startWatcher(t)
+	if err := w.add(root, false); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "index.php")
+	if err := os.WriteFile(script, []byte("<?php\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	awaitEvent(t, w, script)
 }

@@ -72,6 +72,7 @@ type server struct {
 	listed   *routes.Routes
 	pendMu   sync.Mutex
 	pending  []string
+	rescan   bool
 	last     atomic.Int64
 	stopping atomic.Bool
 	handlers sync.WaitGroup
@@ -215,8 +216,9 @@ func (s *server) refresh(w *watcher, done chan<- struct{}) {
 	for {
 		select {
 		case err := <-w.errors():
-			s.logf("%v", err)
-			continue
+			if !s.failed(err) {
+				continue
+			}
 		case path, open := <-events:
 			if !open {
 				return
@@ -233,6 +235,8 @@ func (s *server) refresh(w *watcher, done chan<- struct{}) {
 				}
 				s.queue(path)
 				timer.Reset(quiet)
+			case err := <-w.errors():
+				s.failed(err)
 			case <-timer.C:
 				settled = true
 			}
@@ -241,6 +245,17 @@ func (s *server) refresh(w *watcher, done chan<- struct{}) {
 			s.logf("%v", err)
 		}
 	}
+}
+
+func (s *server) failed(err error) bool {
+	if !overflowed(err) {
+		s.logf("%v", err)
+		return false
+	}
+	s.pendMu.Lock()
+	s.rescan = true
+	s.pendMu.Unlock()
+	return true
 }
 
 func (s *server) queue(path string) {
@@ -266,7 +281,12 @@ func (s *server) sync(extra []string) error {
 	s.pendMu.Lock()
 	paths := slices.Concat(s.pending, extra)
 	s.pending = nil
+	rescan := s.rescan
+	s.rescan = false
 	s.pendMu.Unlock()
+	if rescan {
+		return s.rescanAll()
+	}
 	paths = slices.DeleteFunc(paths, func(path string) bool { return !live.Relevant(s.root, path) })
 	if len(paths) == 0 {
 		return nil
@@ -280,10 +300,7 @@ func (s *server) sync(extra []string) error {
 			return err
 		}
 		if rebuild, ok := refreshed.(live.Rebuild); ok {
-			err := s.tested.Close()
-			s.tested = nil
-			s.logf(logDropped, rebuild.Reason)
-			if err != nil {
+			if err := s.dropTestedLocked(rebuild.Reason); err != nil {
 				return err
 			}
 		}
@@ -296,18 +313,52 @@ func (s *server) sync(extra []string) error {
 	case live.Updated:
 		s.logf(logUpdated, strings.Join(r.Files, updatedJoiner), elapsed(started))
 	case live.Rebuild:
-		rebuilt, err := s.open(live.Autoloaded)
-		if err != nil {
-			return err
-		}
-		old := s.main
-		s.main = rebuilt
-		s.logf(logRebuilt, elapsed(started), r.Reason)
-		if err := errors.Join(old.Close(), s.watchAll(s.scriptTargets())); err != nil {
-			return err
-		}
-		s.warm()
+		return s.rebuildLocked(started, r.Reason)
 	}
+	return nil
+}
+
+func (s *server) rescanAll() error {
+	started := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.rescanLocked(started)
+	if err != nil {
+		s.pendMu.Lock()
+		s.rescan = true
+		s.pendMu.Unlock()
+	}
+	return err
+}
+
+func (s *server) rescanLocked(started time.Time) error {
+	if s.tested != nil {
+		if err := s.dropTestedLocked(errOverflow); err != nil {
+			return err
+		}
+	}
+	return s.rebuildLocked(started, errOverflow)
+}
+
+func (s *server) dropTestedLocked(reason string) error {
+	err := s.tested.Close()
+	s.tested = nil
+	s.logf(logDropped, reason)
+	return err
+}
+
+func (s *server) rebuildLocked(started time.Time, reason string) error {
+	rebuilt, err := s.open(live.Autoloaded)
+	if err != nil {
+		return err
+	}
+	old := s.main
+	s.main = rebuilt
+	s.logf(logRebuilt, elapsed(started), reason)
+	if err := errors.Join(old.Close(), s.watchAll(s.scriptTargets())); err != nil {
+		return err
+	}
+	s.warm()
 	return nil
 }
 
