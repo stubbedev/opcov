@@ -33,6 +33,11 @@ type frame struct {
 	inTrait bool
 }
 
+type sites struct {
+	found      []located
+	registered registered
+}
+
 type collector struct {
 	source  *index.Source
 	h       *index.Hierarchy
@@ -46,6 +51,9 @@ type collector struct {
 	usages  map[ast.NodeID]usage
 	vias    map[ast.Span]pipeVia
 	found   []located
+	runs    runner
+
+	registered registered
 
 	recipients map[uint32]recipient
 	contained  map[uint32]bool
@@ -53,7 +61,7 @@ type collector struct {
 	declaredFunctions map[uint32]codex.Member
 }
 
-func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result) []located {
+func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result) sites {
 	c := &collector{
 		source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{},
 		usages:            map[ast.NodeID]usage{},
@@ -76,7 +84,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 	c.frames = []frame{{}}
 	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
 	c.walk(source.Tree.Program().Node())
-	return append(c.found, c.probes()...)
+	return sites{found: append(c.found, c.probes()...), registered: c.registered}
 }
 
 func (c *collector) types(id ast.NodeID) Classes {
@@ -149,12 +157,14 @@ func (c *collector) walk(root ast.Node) {
 			name := c.text(method.Name().Node())
 			invoked := methodInvocation(c.h, c.frame().class, name)
 			c.resolvedParameters(method.Params(), invoked.resolved)
-			c.enter(n, c.methodBody(method), enclosing{method: name, static: staticMethod(method), response: invoked.responded})
+			c.running(runner{class: c.frame().class, member: name}, func() {
+				c.enter(n, c.methodBody(method), enclosing{method: name, static: staticMethod(method), response: invoked.responded})
+			})
 			return false
 		case ast.KindFunctionDecl:
 			function := ast.Narrow[ast.FunctionDecl](n)
 			c.resolvedParameters(function.Params(), functionInvocation.resolved)
-			c.enter(n, c.functionBody(function), enclosing{})
+			c.running(c.functionRunner(n), func() { c.enter(n, c.functionBody(function), enclosing{}) })
 			return false
 		case ast.KindClosure:
 			closure := ast.Narrow[ast.Closure](n)
@@ -195,6 +205,20 @@ func (c *collector) walk(root ast.Node) {
 		}
 		return true
 	})
+}
+
+func (c *collector) running(r runner, walk func()) {
+	within := c.runs
+	c.runs = r
+	walk()
+	c.runs = within
+}
+
+func (c *collector) functionRunner(n ast.Node) runner {
+	if function, ok := c.declaredFunctions[n.Span().Start]; ok {
+		return runner{member: function.Name()}
+	}
+	return c.runs
 }
 
 func (c *collector) classLike(n ast.Node) {
@@ -304,6 +328,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
 		Argument: c.argument(call.Args()),
 	})
+	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
 	c.pushAll(call.Node(), c.methodAttributes(call.Object(), member, call.Args()))
@@ -327,6 +352,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
+	c.registers(member, registeringCall{receivers: class.classes, args: call.Args()})
 	c.pushAll(call.Node(), c.staticAttributes(class.classes, member, call.Args()))
 	if c.answering(call.Node()) {
 		runsAs := c.runsAs(call.Class(), class.classes)

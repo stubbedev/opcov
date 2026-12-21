@@ -165,6 +165,8 @@ func receiversUnknown(reference Reference) bool {
 		return len(r.Receivers.Known) == 0
 	case HandedUse:
 		return len(r.Classes.Known) == 0
+	case ServedUse:
+		return len(r.Servers.Known) == 0
 	case SerializedUse:
 		return len(r.Models.Known) == 0
 	}

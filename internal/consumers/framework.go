@@ -42,13 +42,15 @@ type framework struct {
 	queue          queue
 	extensions     []extension
 	providers      map[memberRef][]providerReach
+	registry       registry
+	servers        map[string]primitives
 	relative       func(abs string) string
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 	f := &framework{
 		h: h, observers: map[string][]string{}, closures: map[memberRef][]string{}, commands: map[string]command{}, listeners: map[string]bool{},
-		creatorMethods: map[string][]string{}, gate: mergeGates(all), queue: mergeQueues(all),
+		creatorMethods: map[string][]string{}, gate: mergeGates(all), queue: mergeQueues(all), registry: newRegistry(),
 	}
 	for _, c := range creators {
 		f.creatorMethods[c.used] = f.methodsOf(c.used)
@@ -93,6 +95,7 @@ func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 			}
 		}
 	}
+	f.servers = f.primitivesOf(all)
 	return f
 }
 

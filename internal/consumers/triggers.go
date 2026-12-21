@@ -423,6 +423,7 @@ func (f *framework) triggers(t target.Target) []trigger {
 	found = append(found, f.ruleExtensions(class, method)...)
 	found = append(found, f.serializedHooks(class, method)...)
 	found = append(found, f.attributeHooks(class, method)...)
+	found = append(found, f.served(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)
 	found = append(found, f.middleware(class, method)...)

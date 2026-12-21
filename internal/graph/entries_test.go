@@ -149,10 +149,11 @@ func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) 
 const (
 	scriptsFixture       = "../../crates/opcov-php/tests/fixtures/scripts"
 	registrationsFixture = "../../crates/opcov-php/tests/fixtures/registrations"
+	packagesFixture      = "../../crates/opcov-php/tests/fixtures/packages"
 	providersFixture     = "../../crates/opcov-php/tests/fixtures/providers"
 )
 
-func rootEntries(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) map[string]string {
+func walkedFixture(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) graph.Graph {
 	t.Helper()
 	p, err := index.Open(fixture)
 	if err != nil {
@@ -172,8 +173,13 @@ func rootEntries(t *testing.T, fixture string, overlay map[string]index.Overlaid
 	if err != nil {
 		t.Fatal(err)
 	}
+	return walked
+}
+
+func rootEntries(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) map[string]string {
+	t.Helper()
 	found := map[string]string{}
-	for _, n := range walked.Nodes {
+	for _, n := range walkedFixture(t, fixture, overlay, edited...).Nodes {
 		if n.Depth == 0 {
 			found[n.ID.String()] = encoded(t, n.Entries)
 		}
@@ -259,6 +265,120 @@ func TestAConditionallyRegisteredProviderSaysSo(t *testing.T) {
 	for member, entries := range want {
 		if found[member] != entries {
 			t.Errorf("%s: got %s, want %s", member, found[member], entries)
+		}
+	}
+}
+
+func nodesEntered(t *testing.T, g graph.Graph) []string {
+	t.Helper()
+	var entered []string
+	for _, n := range g.Nodes {
+		if len(n.Entries) > 0 {
+			entered = append(entered, n.ID.String()+" "+encoded(t, n.Entries))
+		}
+	}
+	return entered
+}
+
+func TestEachRegistrationIsAnEntryPoint(t *testing.T) {
+	got := nodesEntered(t, walkedFixture(t, registrationsFixture, nil,
+		"app/Providers/AppServiceProvider.php", "app/Providers/LazyProvider.php", "app/Providers/UnlistedProvider.php", "app/Exceptions/Handler.php",
+		"app/Support/StrMixin.php", "app/Logging/Tapper.php", "app/Listeners/WarmCaches.php", "app/Support/QuotaPage.php"))
+	want := []string{
+		`method App\Exceptions\Handler::register [{"kind":"exception_handler","handles":"reported","exceptions":["App\\Exceptions\\PaymentFailed"]}]`,
+		`method App\Listeners\WarmCaches::handle [{"kind":"listener","events":["Laravel\\Octane\\Events\\WorkerStarting"]}]`,
+		`method App\Logging\Tapper::__invoke [{"kind":"configured","key":"logging.channels.daily.tap"}]`,
+		`method App\Providers\AppServiceProvider::boot [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"},{"kind":"macro","classes":["Carbon\\Traits\\Macro"],"name":"quarterName"},{"kind":"macro","classes":["Illuminate\\Database\\Eloquent\\Builder"],"name":"whereActive"},{"kind":"macro","classes":["Illuminate\\Database\\Query\\Builder"],"name":"explainPlan"},{"kind":"macro","classes":["Illuminate\\Http\\Request"],"name":"tenant"},{"kind":"macro","classes":["Illuminate\\Support\\Collection"],"name":"evens"},{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"handleize"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"ldap"},{"kind":"driver","manager":"Illuminate\\Auth\\AuthManager","driver":"token"},{"kind":"driver","manager":"Illuminate\\Cache\\CacheManager","driver":"mongo"},{"kind":"driver","manager":"Illuminate\\Filesystem\\FilesystemManager","driver":"dropbox"},{"kind":"driver","manager":"Illuminate\\Log\\LogManager","driver":"graylog"}]`,
+		`method App\Providers\AppServiceProvider::register [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"register"}]`,
+		`method App\Providers\AppServiceProvider::warm [{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"boot"}]`,
+		`method App\Providers\LazyProvider::register [{"kind":"provider","provider":"App\\Providers\\LazyProvider","phase":"register","load":{"deferred":{"services":["App\\Services\\Lazy"],"events":["App\\Events\\CachesWarmed"]}}}]`,
+		`method App\Support\StrMixin::slugish [{"kind":"macro","classes":["Illuminate\\Support\\Str"],"name":"slugish"}]`,
+		`script bootstrap/app.php [{"kind":"exception_handler","handles":"rendered","exceptions":["App\\Exceptions\\QuotaExceeded"]}]`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestARegisteredMCPServerEntersTheGraph(t *testing.T) {
+	const handle = `method App\Mcp\Tools\CurrentWeather::handle`
+	walked := walkedFixture(t, packagesFixture, nil, "app/Mcp/Tools/CurrentWeather.php")
+	entries := nodesEntered(t, walked)
+	want := handle + ` [{"kind":"mcp_server","transport":"web","handle":"/mcp/weather","server":"App\\Mcp\\Servers\\WeatherServer"},` +
+		`{"kind":"mcp_server","transport":"local","handle":"weather","server":"App\\Mcp\\Servers\\WeatherServer"}]`
+	if !slices.Contains(entries, want) {
+		t.Errorf("got\n%s\nwant it to hold\n%s", strings.Join(entries, "\n"), want)
+	}
+	var rendered strings.Builder
+	if err := walked.RenderMarkdown(&rendered, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, described := range []string{
+		"MCP web server `/mcp/weather` (`App\\Mcp\\Servers\\WeatherServer`)",
+		"MCP local server `weather` (`App\\Mcp\\Servers\\WeatherServer`)",
+	} {
+		if !strings.Contains(rendered.String(), described) {
+			t.Errorf("%s is not in\n%s", described, rendered.String())
+		}
+	}
+}
+
+const registeringProvider = "app/Providers/PoolProvider.php"
+
+func registeringBoot(body string) map[string]index.Overlaid {
+	return map[string]index.Overlaid{registeringProvider: index.Contents([]byte("<?php\n\nnamespace App\\Providers;\n\nuse App\\Exceptions\\QuotaExceeded;\nuse App\\Support\\ReportManager;\n" +
+		"use Illuminate\\Foundation\\Configuration\\Exceptions;\nuse Illuminate\\Support\\Facades\\Auth;\nuse Illuminate\\Support\\Facades\\Cache;\nuse Illuminate\\Support\\Str;\n\n" +
+		"class PoolProvider extends \\Illuminate\\Support\\ServiceProvider\n{\n    public function boot(mixed $unknown, Exceptions $exceptions): void\n    {\n        " + body +
+		"\n    }\n\n    public function quota(QuotaExceeded $exceeded)\n    {\n    }\n\n    public static function build(): mixed\n    {\n    }\n}\n"))}
+}
+
+func TestARegistrationReachesWhateverItsCallbackRuns(t *testing.T) {
+	const (
+		boot   = `method App\Providers\PoolProvider::boot`
+		quota  = `method App\Providers\PoolProvider::quota`
+		build  = `method App\Providers\PoolProvider::build`
+		phased = `{"kind":"provider","provider":"App\\Providers\\PoolProvider","phase":"boot"}`
+	)
+	driver := func(manager, name, resolution string) string {
+		return `{"kind":"driver","manager":"Illuminate\\` + manager + `","driver":` + name + resolution + `}`
+	}
+	byName := `,"resolution":"by_name"`
+	quotaRendered := `{"kind":"exception_handler","handles":"rendered","exceptions":["App\\Exceptions\\QuotaExceeded"]}`
+	cases := map[string]struct{ body, member, want string }{
+		"a callable array":                {`Cache::extend('a', [$this, 'build']);`, build, driver(`Cache\\CacheManager`, `"a"`, "")},
+		"a static callable string":        {`Cache::extend('a', 'App\Providers\PoolProvider::build');`, build, driver(`Cache\\CacheManager`, `"a"`, "")},
+		"a first-class callable":          {`Cache::extend('a', $this->build(...));`, build, driver(`Cache\\CacheManager`, `"a"`, "")},
+		"a container key helper":          {`app('cache')->extend('a', fn () => null);`, boot, phased + "," + driver(`Cache\\CacheManager`, `"a"`, "")},
+		"a custom manager":                {`$this->app->make(ReportManager::class)->extend('a', fn () => null);`, boot, phased + "," + driver(`Support\\Manager`, `"a"`, "")},
+		"a name the configuration knows":  {`Cache::extend(config('cache.default'), fn () => null);`, boot, phased + "," + driver(`Cache\\CacheManager`, `null`, "")},
+		"a name the environment decides":  {`Cache::extend(config('logging.default'), fn () => null);`, boot, phased + "," + driver(`Cache\\CacheManager`, `null`, byName)},
+		"a user provider of no auth":      {`Cache::provider('a', fn () => null);`, boot, phased},
+		"a macro on an unknown receiver":  {`$unknown->macro('a', fn () => null);`, boot, phased + `,{"kind":"macro","classes":[],"name":"a"` + byName + `}`},
+		"an exception callback method":    {`$exceptions->render([$this, 'quota']);`, quota, quotaRendered},
+		"an exception callback reference": {`$exceptions->render($this->quota(...));`, quota, quotaRendered},
+		"an untyped exception callback":   {`$exceptions->report(fn ($exception) => null);`, boot, phased + `,{"kind":"exception_handler","handles":"reported","exceptions":[]` + byName + `}`},
+		"a callback for any exception":    {`$exceptions->respond(fn ($response) => null);`, boot, phased + `,{"kind":"exception_handler","handles":"rendered","exceptions":[]}`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := rootEntries(t, registrationsFixture, registeringBoot(c.body), registeringProvider)[c.member]
+			if want := "[" + c.want + "]"; got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+func TestARegistrationOnAnUntypedReceiverIsReported(t *testing.T) {
+	const suffix = " on a receiver opcov cannot type, so the code it registers has no consumers"
+	want := map[string]string{
+		`$unknown->extend('a', fn () => null);`: `App\Providers\PoolProvider::boot registers a driver` + suffix,
+		`Str::mixin($unknown);`:                 `App\Providers\PoolProvider::boot registers a mixin` + suffix,
+	}
+	for body, message := range want {
+		untyped := walkedFixture(t, registrationsFixture, registeringBoot(body), registeringProvider).Untyped.Head
+		if !slices.Contains(untyped, consumers.Untyped{Path: registeringProvider, Error: message}) {
+			t.Errorf("%s: got %v, want %s", body, untyped, message)
 		}
 	}
 }

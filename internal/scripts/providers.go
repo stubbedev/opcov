@@ -1,8 +1,6 @@
 package scripts
 
 import (
-	"errors"
-	"io/fs"
 	"path"
 	"slices"
 
@@ -83,9 +81,13 @@ func (l providerLists) listed() ([]string, error) {
 	return slices.Concat(slices.DeleteFunc(slices.Clone(configured), application), l.packages.Discovered, slices.DeleteFunc(configured, isFramework)), nil
 }
 
+func (a Application) configCache(files Files) string {
+	return laravel.ConfigCachePath(a.base, files.Env)
+}
+
 func (l providerLists) cached() ([]string, bool, error) {
 	var listed []string
-	read, err := l.read(laravel.ConfigCachePath(l.app.base, l.files.Env), func(p Parsed) {
+	read, err := readParsed(l.files, l.app.configCache(l.files), func(p Parsed) {
 		config, _ := consteval.Returned(p.Tree, p.Src, p.Names)
 		app, known := config.Lookup(appKey)
 		if providers, ok := app.Lookup(providersKey); ok {
@@ -119,7 +121,7 @@ func (l providerLists) merged() ([]string, error) {
 		return nil, err
 	}
 	if !known && l.packages.FrameworkConfig != "" {
-		if found, known, err = l.configured(l.packages.FrameworkConfig); err != nil {
+		if found, known, err = l.configured(path.Join(l.packages.FrameworkConfig, AppConfig)); err != nil {
 			return nil, err
 		}
 	}
@@ -144,7 +146,7 @@ func (l providerLists) merged() ([]string, error) {
 func (l providerLists) configured(file string) ([]string, bool, error) {
 	var found []string
 	var listed bool
-	_, err := l.read(file, func(p Parsed) {
+	_, err := readParsed(l.files, file, func(p Parsed) {
 		var value ast.Expr
 		if value, listed = configured(p, providersKey); !listed {
 			return
@@ -160,7 +162,7 @@ func (l providerLists) configured(file string) ([]string, bool, error) {
 
 func (l providerLists) bootstrapped() ([]string, error) {
 	var found []string
-	_, err := l.read(l.app.providers, func(p Parsed) {
+	_, err := readParsed(l.files, l.app.providers, func(p Parsed) {
 		returned, ok := p.Tree.ReturnedArray()
 		if ok {
 			list := reader{src: p.Src, names: p.Names}.location(returned.Expr())
@@ -174,18 +176,6 @@ func (l providerLists) bootstrapped() ([]string, error) {
 		_, exists := l.files.ClassFile(class)
 		return !exists
 	}), err
-}
-
-func (l providerLists) read(file string, inspect func(Parsed)) (bool, error) {
-	p, err := parse(l.files, file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	inspect(p)
-	return true, p.Tree.Close()
 }
 
 type providerList struct {

@@ -32,7 +32,7 @@ var rebuildReasons = [...]string{
 
 func (r Rebuild) String() string { return rebuildReasons[r] }
 
-var frameworkBases = []string{EloquentModel, EloquentBuilder, scripts.ServiceProvider, facade}
+var frameworkBases = []string{EloquentModel, EloquentBuilder, scripts.ServiceProvider, ClassFacade}
 
 const errEdit = "cannot edit %s: %w"
 

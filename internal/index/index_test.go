@@ -252,7 +252,7 @@ func TestACacheOfAnotherBuildIsEmptyAndACorruptOneIsRefused(t *testing.T) {
 }
 
 func TestTheFacadeCountIsTheFacadesTheRuntimeResolves(t *testing.T) {
-	for name, want := range map[string]int{projectName: 1, scriptsName: 0} {
+	for name, want := range map[string]int{projectName: 1, scriptsName: 1} {
 		_, x := loadedBy(t, open(t, filepath.Join(fixtures, name)))
 		if got := x.Stats().Facades; got != want {
 			t.Errorf("%s: Stats().Facades = %d, want %d", name, got, want)

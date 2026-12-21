@@ -60,10 +60,11 @@ type resolved struct {
 }
 
 type facts struct {
-	resolved []resolved
-	words    map[string]bool
-	dynamic  bool
-	untyped  string
+	resolved   []resolved
+	words      map[string]bool
+	dynamic    bool
+	untyped    string
+	registered registered
 }
 
 func (f *facts) mentions(needles map[string]bool, namesMembers bool) bool {
@@ -133,7 +134,37 @@ func (s *Searcher) newFramework() *framework {
 	f.global = routes.Global(configuration.Global, f.h)
 	f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
 	f.providers = f.reachProviders(s.x.Providers(), s.hooks)
+	settings := s.x.Configuration()
+	f.configured(settings)
+	registering := s.registering()
+	parallel.For(len(registering), func(i int) { s.facts(registering[i]) })
+	for _, i := range registering {
+		f.registry.merge(s.x.Sources()[i].Path, s.facts(i).registered, settings)
+	}
 	return f
+}
+
+func (s *Searcher) registering() []int {
+	h := s.x.Hierarchy()
+	var found []int
+	for i, scanned := range s.hooks {
+		if scanned.registers || scanned.handles && handlesExceptions(h, s.x.Sources()[i]) {
+			found = append(found, i)
+		}
+	}
+	return found
+}
+
+func handlesExceptions(h *index.Hierarchy, source *index.Source) bool {
+	if listed(source.References, classExceptions) || listed(source.References, classExceptionHandler) {
+		return true
+	}
+	for class := range source.Scan.Classes() {
+		if h.Exists(classExceptionHandler) && h.Is(class.Name(), classExceptionHandler) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
@@ -159,7 +190,7 @@ func (s *Searcher) facts(i int) *facts {
 }
 
 func (s *Searcher) analyse(source *index.Source) *facts {
-	var sites []located
+	var sites sites
 	f := &facts{words: map[string]bool{}}
 	if len(source.Tree.Errors) > 0 {
 		f.untyped = source.Tree.Errors[0].Message
@@ -174,7 +205,8 @@ func (s *Searcher) analyse(source *index.Source) *facts {
 	lines := index.NewLines(source.Src)
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
-	for _, site := range sites {
+	f.registered = sites.registered
+	for _, site := range sites.found {
 		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference, floor: site.floor, routed: site.routed}
 		if site.inTrait {
 			copies, ok := users[site.class]
@@ -234,12 +266,13 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 }
 
 func (s *Searcher) Uses(request target.Request) Search {
-	m := newMatcher(s.framework(), request.Targets)
+	f := s.framework()
+	m := newMatcher(f, request.Targets)
 	wanted := s.wanted(request, m)
 	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
 	needles := m.needles()
 	var found []Use
-	var untyped []Untyped
+	untyped := slices.Clone(f.registry.untyped)
 	for _, i := range wanted {
 		source, f := s.x.Sources()[i], s.facts(i)
 		if f.untyped != "" {

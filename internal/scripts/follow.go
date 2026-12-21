@@ -69,10 +69,15 @@ type Follower struct {
 	loaded     map[loadSite][]string
 	registered []Provider
 	followed   []string
+	configured Configuration
 }
 
 func Follow(files Files, app Application, packages Packages) (*Follower, []string, error) {
-	f := &Follower{files: files, app: app, resolver: newResolver(files, app), unfollowed: map[Unfollowed]bool{}, loaded: map[loadSite][]string{}}
+	configured, err := loadConfiguration(files, app, packages.FrameworkConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	f := &Follower{files: files, app: app, configured: configured, resolver: newResolver(files, app), unfollowed: map[Unfollowed]bool{}, loaded: map[loadSite][]string{}}
 	for _, line := range app.unresolved {
 		f.unfollowed[Unfollowed{Path: BootstrapScript, Line: line, Cause: UnevaluatedApplicationPath}] = true
 	}
@@ -97,6 +102,8 @@ func Follow(files Files, app Application, packages Packages) (*Follower, []strin
 }
 
 func (f *Follower) Providers() []Provider { return f.registered }
+
+func (f *Follower) Configuration() Configuration { return f.configured }
 
 func (f *Follower) ProviderFiles() []string { return f.followed }
 
@@ -134,7 +141,7 @@ func (f *Follower) provide(registered []Provider) error {
 			if isFramework(s.name) {
 				break
 			}
-			p, err := parse(f.files, s.path)
+			p, err := Parse(f.files, s.path)
 			if err != nil {
 				return err
 			}

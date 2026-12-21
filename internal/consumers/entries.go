@@ -33,6 +33,11 @@ const (
 	entryPestTest
 	entryEveryRequest
 	entryProvider
+	entryMacro
+	entryDriver
+	entryConfigured
+	entryMCPServer
+	entryException
 	entryKindCount
 )
 
@@ -46,6 +51,11 @@ var entryKindNames = [entryKindCount]string{
 	entryPestTest:     "pest_test",
 	entryEveryRequest: "every_request",
 	entryProvider:     "provider",
+	entryMacro:        "macro",
+	entryDriver:       "driver",
+	entryConfigured:   "configured",
+	entryMCPServer:    "mcp_server",
+	entryException:    "exception_handler",
 }
 
 type EntryPoint interface {
@@ -238,7 +248,9 @@ func (s *Searcher) MemberEntries(member target.Target, listed routes.Table) []En
 		heard.Events = sortedSet(heard.Events)
 		entries = append(entries, *heard)
 	}
+	entries = append(entries, f.registry.members[refOf(member.Class, member.Member)]...)
 	if member.Kind == target.Method && member.Class != "" {
+		entries = append(entries, f.mcpEntries(member)...)
 		entries = append(entries, f.providerEntries(member)...)
 		if classes := s.testClasses(member.Class, member.Member); len(classes) > 0 {
 			entries = append(entries, phpunitEntry{kinded: kindOf(entryPHPUnitTest), Classes: classes})
@@ -258,7 +270,7 @@ func (s *Searcher) ScriptEntries(path string) []EntryPoint {
 	if s.pestFile(path) {
 		return []EntryPoint{pestTestEntry{kindOf(entryPestTest)}}
 	}
-	return []EntryPoint{}
+	return sortedEntries(append([]EntryPoint{}, s.framework().registry.scripts[path]...))
 }
 
 func (s *Searcher) testClasses(class, method string) []string {

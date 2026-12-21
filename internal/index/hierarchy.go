@@ -18,7 +18,7 @@ const (
 	EloquentModel   = `Illuminate\Database\Eloquent\Model`
 	EloquentBuilder = `Illuminate\Database\Eloquent\Builder`
 	builderFactory  = "newEloquentBuilder"
-	facade          = `Illuminate\Support\Facades\Facade`
+	ClassFacade     = `Illuminate\Support\Facades\Facade`
 )
 
 type ScopeKind uint8
@@ -58,12 +58,13 @@ type Audience struct {
 type Hierarchy struct {
 	cb          *codex.Codebase
 	app         *application.App
+	bound       map[string]string
 	classes     []string
 	descendants sync.Map
 }
 
-func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
-	h := &Hierarchy{cb: cb, app: app}
+func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App, bound map[string]string) *Hierarchy {
+	h := &Hierarchy{cb: cb, app: app, bound: bound}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
 			h.classes = append(h.classes, class.Name())
@@ -335,6 +336,13 @@ func (h *Hierarchy) FacadeRoot(class string) (string, bool) {
 	}
 	root, ok := h.app.FacadeRoot(k)
 	return root, ok && h.Exists(root)
+}
+
+func (h *Hierarchy) Bound(abstract string) (string, bool) {
+	if facade, ok := h.bound[abstract]; ok {
+		return h.FacadeRoot(facade)
+	}
+	return h.Canonical(abstract), h.Exists(abstract)
 }
 
 func (h *Hierarchy) Builder(model string) (string, bool) {

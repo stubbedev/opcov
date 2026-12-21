@@ -1,0 +1,54 @@
+package index_test
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/scripts"
+)
+
+const (
+	ownLogging       = "config/logging.php"
+	frameworkLogging = "vendor/laravel/framework/config/logging.php"
+	cachedConfig     = "bootstrap/cache/config.php"
+)
+
+func TestTheConfigurationMergesTheFrameworkDefaultsLikeLaravel(t *testing.T) {
+	overlay := map[string]index.Overlaid{
+		ownLogging:       index.Contents([]byte("<?php\n\nreturn ['default' => env('LOG'), 'channels' => ['daily' => ['driver' => 'own']], 'extra' => ['a' => 'own']];\n")),
+		frameworkLogging: index.Contents([]byte("<?php\n\nreturn ['level' => 'debug', 'channels' => ['daily' => ['driver' => 'x', 'tap' => 'T'], 'syslog' => ['driver' => 'syslog']], 'extra' => ['b' => 'x']];\n")),
+	}
+	configuration := func(overlay map[string]index.Overlaid) scripts.Configuration {
+		_, x := loadedBy(t, open(t, filepath.Join(fixtures, "registrations")).Overlaid(overlay))
+		return x.Configuration()
+	}
+	merged := configuration(overlay)
+	for key, want := range map[string]string{
+		"logging.level": "debug", "logging.channels.daily.driver": "own", "logging.channels.syslog.driver": "syslog", "logging.extra.a": "own",
+		"logging.default": "", "logging.channels.daily.tap": "", "logging.extra.b": "", "missing.key": "",
+	} {
+		value, _ := merged.Get(key)
+		if got, _ := value.Text(); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	var channels []string
+	for _, item := range merged.Entries(scripts.LogChannels) {
+		name, _ := item.Key.Text()
+		channels = append(channels, name)
+	}
+	if want := []string{"daily", "syslog"}; !slices.Equal(channels, want) {
+		t.Errorf("channels = %v, want %v", channels, want)
+	}
+	overlay[cachedConfig] = index.Contents([]byte("<?php return ['logging' => ['level' => 'cached']];"))
+	cached := configuration(overlay)
+	level, _ := cached.Get("logging.level")
+	if text, _ := level.Text(); text != "cached" {
+		t.Errorf("logging.level = %q, want the cached configuration", text)
+	}
+	if _, ok := cached.Get("logging.channels.daily"); ok {
+		t.Error("a cached configuration is not merged with the files it was built from")
+	}
+}

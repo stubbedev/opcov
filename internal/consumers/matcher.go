@@ -98,7 +98,7 @@ func (m *matcher) reaches(dispatch Dispatch, kind target.Kind, receiver, class, 
 	if strings.EqualFold(bound, class) {
 		return true
 	}
-	copied, ok := m.traitCopy(receiver, bound)
+	copied, ok := traitUser(m.h, receiver, bound)
 	return ok && strings.EqualFold(copied, class)
 }
 
@@ -130,13 +130,13 @@ func (m *matcher) severalBodies(receiver, member string) bool {
 	return len(sortedSet(bodies)) > 1
 }
 
-func (m *matcher) traitCopy(receiver, used string) (string, bool) {
-	if !m.h.IsTrait(used) {
+func traitUser(h *index.Hierarchy, receiver, used string) (string, bool) {
+	if !h.IsTrait(used) {
 		return "", false
 	}
-	for class, ok := m.h.Class(receiver); ok; class, ok = m.h.Class(class.Decl().Parent()) {
+	for class, ok := h.Class(receiver); ok; class, ok = h.Class(class.Decl().Parent()) {
 		for trait := range class.Decl().Traits() {
-			if strings.EqualFold(trait, used) || m.h.UsesTrait(trait, used) {
+			if strings.EqualFold(trait, used) || h.UsesTrait(trait, used) {
 				return class.Name(), true
 			}
 		}
@@ -244,7 +244,7 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.magicUse(r, scope)
 	case ExpectedUse:
 		return m.memberUse(target.Method, r.Member, r.Mocking.receivers(m.h, r.Receivers), Exact, scope)
-	case PassedUse, RequestUse, HandedUse, SerializedUse, RuledUse, AttributeUse:
+	case PassedUse, RequestUse, HandedUse, SerializedUse, RuledUse, AttributeUse, ServedUse:
 		return nil
 	}
 	panic(reference)

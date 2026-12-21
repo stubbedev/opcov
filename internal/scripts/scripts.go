@@ -124,7 +124,7 @@ func (a Application) migrations() string {
 	return path.Join(a.directory(rootDatabase), migrationsChild)
 }
 
-func parse(files Files, abs string) (Parsed, error) {
+func Parse(files Files, abs string) (Parsed, error) {
 	data, err := files.Read(abs)
 	if err != nil {
 		return Parsed{}, fmt.Errorf(errRead, abs, err)
@@ -252,7 +252,7 @@ func (r reader) wired(list ast.ArgList, line int) *wired {
 
 func ReadApplication(files Files) (Application, bool, error) {
 	bootstrap := path.Join(files.Root(), BootstrapScript)
-	p, err := parse(files, bootstrap)
+	p, err := Parse(files, bootstrap)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Application{}, false, nil
 	}

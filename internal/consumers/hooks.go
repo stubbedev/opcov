@@ -32,7 +32,7 @@ type command struct {
 	from        commandSource
 }
 
-type registration struct{ provider, event, listener string }
+type listenerRegistration struct{ provider, event, listener string }
 
 type subscription struct{ provider, subscriber string }
 
@@ -43,7 +43,7 @@ type hooks struct {
 	closures      []closure
 	dispatched    []dispatchedEvent
 	commands      []command
-	registrations []registration
+	registrations []listenerRegistration
 	subscriptions []subscription
 	subscribed    []subscribed
 	gate          gate
@@ -53,6 +53,9 @@ type hooks struct {
 	extensions    []extension
 	deferrals     []deferral
 	bootings      []booting
+	primitives    []primitivesAdded
+	registers     bool
+	handles       bool
 }
 
 type hookScan struct {
@@ -103,7 +106,7 @@ func (s *hookScan) properties(class codex.ClassLike) {
 				}
 				for _, listener := range shapeItems(listeners) {
 					if named, ok := literalText(listener); ok {
-						s.found.registrations = append(s.found.registrations, registration{provider: class.Name(), event: event, listener: named})
+						s.found.registrations = append(s.found.registrations, listenerRegistration{provider: class.Name(), event: event, listener: named})
 					}
 				}
 			}
@@ -186,14 +189,19 @@ func (s *hookScan) walk(root ast.Node) {
 			s.methodDecl(ast.Narrow[ast.Method](n))
 			return false
 		case ast.KindStaticCall:
-			s.staticCall(ast.Narrow[ast.StaticCall](n))
+			call := ast.Narrow[ast.StaticCall](n)
+			s.registering(call.Name(), call.Args())
+			s.staticCall(call)
 		case ast.KindMethodCall:
 			call := ast.Narrow[ast.MethodCall](n)
+			s.registering(call.Name(), call.Args())
 			s.queueCall(call)
 			s.bootingCallback(call)
 			if name, ok := memberName(call.Name(), s.source.Src); ok && s.validatorReceiver(call.Object()) {
 				s.extension(name, call.Args())
 			}
+		case ast.KindAssign:
+			s.addsPrimitives(ast.Narrow[ast.Assign](n))
 		}
 		return true
 	})
@@ -359,5 +367,26 @@ func (s *hookScan) staticCall(call ast.StaticCall) {
 	}
 	if _, ok := callsOf(name); ok {
 		s.found.closures = append(s.found.closures, closure{owner: s.class, method: s.method, event: name})
+	}
+}
+
+func (s *hookScan) registering(name ast.Expr, args ast.ArgList) {
+	member, ok := memberName(name, s.source.Src)
+	if !ok {
+		return
+	}
+	r, ok := registrars[strings.ToLower(member)]
+	if !ok {
+		return
+	}
+	switch r.kind {
+	case registersMethods:
+		s.found.registers = true
+	case registersExceptions:
+		s.found.handles = true
+	case registersServers:
+		s.found.registers = s.found.registers || listed(s.source.References, classMCPFacade) || listed(s.source.References, classMCPRegistrar)
+	default:
+		s.found.registers = s.found.registers || args.Args().Len() > 1
 	}
 }
