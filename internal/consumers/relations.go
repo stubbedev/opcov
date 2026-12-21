@@ -293,10 +293,14 @@ func (c *collector) factoryRelations(receiver types.Type, member string, args as
 	return relationUses(models, []relationPath{{camel(relation)}})
 }
 
-func camel(name string) string {
-	studly := studly(name)
-	first, size := utf8.DecodeRuneInString(studly)
-	return string(unicode.ToLower(first)) + studly[size:]
+func camel(name string) string { return lowerFirst(studly(name)) }
+
+func lowerFirst(word string) string {
+	first, size := utf8.DecodeRuneInString(word)
+	if size == 0 {
+		return word
+	}
+	return string(unicode.ToLower(first)) + word[size:]
 }
 
 type relationKind uint8

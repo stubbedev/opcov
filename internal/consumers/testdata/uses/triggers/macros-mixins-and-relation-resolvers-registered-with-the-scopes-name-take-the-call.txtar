@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::scopeRecent", "method App\\Models\\Comment::scopePinned", "method App\\Models\\Post::scopeAuthor", "method App\\Models\\Post::scopeMixed", "method App\\Models\\Post::scopeDrafted", "method App\\Models\\Tag::scopeRanked", "method App\\Models\\Post::scopeIncrementEach"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of local scopes called by their name
 -- want --
 app/Uses/Registered.php:16 method App\Models\Comment::scopePinned typed
 app/Uses/Registered.php:17 method App\Models\Comment::scopePinned typed

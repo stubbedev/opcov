@@ -214,12 +214,7 @@ func abilityMethod(ability string) string {
 		first, size := utf8.DecodeRuneInString(word)
 		studly.WriteString(strings.ToUpper(string(first)) + word[size:])
 	}
-	method := studly.String()
-	first, size := utf8.DecodeRuneInString(method)
-	if size == 0 {
-		return method
-	}
-	return strings.ToLower(string(first)) + method[size:]
+	return lowerFirst(studly.String())
 }
 
 func publicMethod(h *index.Hierarchy, class, method string) bool {

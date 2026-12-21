@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::scopePublished"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of local scopes called by their name
 -- want --
 app/Uses/Scopes.php:13 method App\Models\Post::scopePublished by_name
 app/Uses/Scopes.php:14 method App\Models\Post::scopePublished by_name

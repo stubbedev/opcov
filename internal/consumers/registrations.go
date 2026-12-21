@@ -118,6 +118,7 @@ type registered struct {
 	serving []serving
 	macros  []macroClosure
 	mixed   []mixed
+	names   []registeredName
 	untyped []string
 }
 
@@ -152,7 +153,7 @@ func (c *collector) registers(member string, call registeringCall) {
 	call.receivers = c.registrarsOf(call)
 	switch r.kind {
 	case registersMacros:
-		c.registersMacro(call)
+		c.registersMacro(call, named)
 	case registersMethods:
 		c.registersMixin(call, named)
 	case registersDrivers, registersGuards, registersUserProviders:
@@ -285,14 +286,30 @@ func (c *collector) methodRunners(receivers Classes, method string) []runner {
 	return found
 }
 
-func (c *collector) registersMacro(call registeringCall) {
-	name, named := call.argument(0)
+func (c *collector) staticHolders(call registeringCall, named Classes) []string {
+	if !call.static() {
+		return nil
+	}
+	return c.concrete(named).Known
+}
+
+func (c *collector) registersMacro(call registeringCall, named Classes) {
+	name, hasName := call.argument(0)
+	if !hasName {
+		return
+	}
+	literal, isLiteral := c.literal(name)
+	var naming naming = unreadName{}
+	if isLiteral {
+		naming = literalName(literal)
+	}
+	c.registered.names = append(c.registered.names, registeredName{holders: c.staticHolders(call, named), naming: naming})
 	callback, given := call.argument(1)
-	if !named || !given {
+	if !given {
 		return
 	}
 	macro := c.macroOn(call)
-	if literal, ok := c.literal(name); ok {
+	if isLiteral {
 		macro.Name = &literal
 		c.macroClosure(literal, call.receivers, callback)
 	} else {
@@ -352,15 +369,16 @@ func (c *collector) registersMixin(call registeringCall, named Classes) {
 		return
 	}
 	mixedIn := c.concrete(c.classes(mixin.ID()))
+	holders := c.staticHolders(call, named)
 	if mixedIn.Open || len(mixedIn.Known) == 0 {
+		c.registered.names = append(c.registered.names, registeredName{holders: holders, naming: unreadName{}})
 		c.registered.unattributed(c.runs, registersMixin)
 		return
 	}
-	macro := c.macroOn(call)
-	var holders []string
-	if call.static() {
-		holders = c.concrete(named).Known
+	for _, class := range mixedIn.Known {
+		c.registered.names = append(c.registered.names, registeredName{holders: holders, naming: mixinName(class)})
 	}
+	macro := c.macroOn(call)
 	by := rebinding{}
 	if holder, ok := call.receivers.one(); ok {
 		by = rebindsTo(holder)

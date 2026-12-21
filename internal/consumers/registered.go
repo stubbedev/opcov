@@ -167,6 +167,7 @@ type registry struct {
 	mixed   mixedMethods
 	scripts map[string][]EntryPoint
 	serving []serving
+	names   []registeredName
 	untyped []Untyped
 }
 
@@ -196,6 +197,7 @@ func (r *registry) merge(source *index.Source, found registered, s selecting) {
 		r.mixed.add(m.method, m.by)
 	}
 	r.serving = append(r.serving, found.serving...)
+	r.names = append(r.names, found.names...)
 	for _, message := range found.untyped {
 		r.untyped = append(r.untyped, Untyped{Path: source.Path, Error: message})
 	}

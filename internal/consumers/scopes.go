@@ -6,6 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
@@ -150,4 +151,254 @@ func (f *framework) scopeTriggers(class, method string) []trigger {
 		triggers = append(triggers, trigger{occasions: occasions, resolution: scoped.resolution})
 	}
 	return triggers
+}
+
+const (
+	eloquentScopeAttribute = `Illuminate\Database\Eloquent\Attributes\Scope`
+	methodResolveRelation  = "resolveRelationUsing"
+	prefixThrough          = "through"
+)
+
+var countingCalls = []string{
+	"increment", "decrement", "incrementQuietly", "decrementQuietly", "incrementEach", "decrementEach", "incrementEachQuietly", "decrementEachQuietly",
+}
+
+type naming interface {
+	names(h *index.Hierarchy, name string) (target.Resolution, bool)
+}
+
+type literalName string
+
+type mixinName string
+
+type unreadName struct{}
+
+func (l literalName) names(_ *index.Hierarchy, name string) (target.Resolution, bool) {
+	return target.Typed, string(l) == name
+}
+
+func (m mixinName) names(h *index.Hierarchy, name string) (target.Resolution, bool) {
+	found, ok := realMethod(h, string(m), name)
+	return target.Typed, ok && found.Visibility() != symbols.Private
+}
+
+func (unreadName) names(*index.Hierarchy, string) (target.Resolution, bool) {
+	return target.ByName, true
+}
+
+type registeredName struct {
+	holders []string
+	naming  naming
+}
+
+func (s *hookScan) calledClass(class ast.Expr) []string {
+	ref, ok := codex.ClassOf(class, s.src())
+	if !ok || ref.Name == "" {
+		return nil
+	}
+	return []string{ref.Name}
+}
+
+func (s *hookScan) relationResolver(name ast.Expr, holders []string, args ast.ArgList) {
+	member, ok := memberName(name, s.source.Src)
+	if !ok || !strings.EqualFold(member, methodResolveRelation) {
+		return
+	}
+	var named naming = unreadName{}
+	if values := args.Args(); values.Len() > 0 {
+		if text, ok := ast.StringValue(values.At(0).Value(), s.source.Src); ok {
+			named = literalName(text)
+		}
+	}
+	s.found.resolvers = append(s.found.resolvers, registeredName{holders: holders, naming: named})
+}
+
+type shadow uint8
+
+const (
+	unshadowed shadow = iota
+	possiblyShadowed
+	certainlyShadowed
+)
+
+func (s shadow) past() (target.Resolution, bool) {
+	switch s {
+	case unshadowed:
+		return target.Typed, true
+	case possiblyShadowed:
+		return target.ByName, true
+	}
+	return 0, false
+}
+
+type heldShadow struct {
+	holders []string
+	shadow  shadow
+}
+
+func shadowsNaming(h *index.Hierarchy, names []registeredName, name string) []heldShadow {
+	var found []heldShadow
+	for _, n := range names {
+		sure, ok := n.naming.names(h, name)
+		if !ok {
+			continue
+		}
+		s := possiblyShadowed
+		if len(n.holders) > 0 && sure == target.Typed {
+			s = certainlyShadowed
+		}
+		found = append(found, heldShadow{holders: n.holders, shadow: s})
+	}
+	return found
+}
+
+func strongest(shadows []heldShadow, applies func(holder string) bool) shadow {
+	found := unshadowed
+	for _, s := range shadows {
+		if len(s.holders) == 0 || slices.ContainsFunc(s.holders, applies) {
+			found = max(found, s.shadow)
+		}
+	}
+	return found
+}
+
+type scopeDeclared uint8
+
+const (
+	prefixedScope scopeDeclared = iota
+	attributedScope
+)
+
+type scopeCall struct {
+	owner, name string
+	declared    scopeDeclared
+	builder     shadow
+	relation    shadow
+	resolvers   []heldShadow
+}
+
+func (s scopeCall) needles(*framework) []string { return []string{s.name} }
+
+func (s scopeCall) reached(f *framework, o occurrence) (target.Resolution, bool) {
+	at, ok := o.(called)
+	if !ok || !strings.EqualFold(at.member, s.name) {
+		return 0, false
+	}
+	return at.receivers.resolving(func(receiver string) (target.Resolution, bool) { return s.through(f.h, receiver, at) })
+}
+
+func (s scopeCall) handled(h *index.Hierarchy, class string, scope index.Scope) bool {
+	return h.Serves(target.Method, class, s.name, index.Reading, scope)
+}
+
+func (s scopeCall) builderCall(h *index.Hierarchy, builder string, scope index.Scope) (target.Resolution, bool) {
+	if s.handled(h, builder, scope) {
+		return 0, false
+	}
+	return s.builder.past()
+}
+
+func (s scopeCall) modelQuery(h *index.Hierarchy, model, caller string) (target.Resolution, bool) {
+	builder, ok := h.Builder(model)
+	if !ok {
+		return 0, false
+	}
+	return s.builderCall(h, builder, index.ScopeOf(caller))
+}
+
+func (s scopeCall) modelCall(h *index.Hierarchy, model string) (target.Resolution, bool) {
+	if listed(countingCalls, s.name) {
+		return 0, false
+	}
+	resolved, ok := strongest(s.resolvers, func(holder string) bool { return h.Exists(holder) && h.Is(model, holder) }).past()
+	if !ok {
+		return 0, false
+	}
+	if relation, through := strings.CutPrefix(s.name, prefixThrough); through && relation != "" {
+		if _, ok := realMethod(h, model, lowerFirst(relation)); ok {
+			return 0, false
+		}
+	}
+	queried, ok := s.modelQuery(h, model, index.EloquentModel)
+	return queried.Max(resolved), ok
+}
+
+func (s scopeCall) modelReceives(h *index.Hierarchy, model string, at called) (target.Resolution, bool) {
+	if !declares(h, model, s.owner, "") || s.handled(h, model, at.scope) {
+		return 0, false
+	}
+	if at.calling == onClass {
+		if s.declared == attributedScope {
+			return s.modelQuery(h, model, index.EloquentModel)
+		}
+		if s.handled(h, model, index.ScopeOf(index.EloquentModel)) {
+			return 0, false
+		}
+	}
+	return s.modelCall(h, model)
+}
+
+func (s scopeCall) through(h *index.Hierarchy, receiver string, at called) (target.Resolution, bool) {
+	switch {
+	case !h.Exists(receiver):
+		return 0, false
+	case h.Is(receiver, index.EloquentModel):
+		return s.modelReceives(h, receiver, at)
+	case at.calling == onClass:
+		return 0, false
+	case h.Is(receiver, index.EloquentBuilder):
+		called, ok := s.builderCall(h, receiver, at.scope)
+		if !ok {
+			return 0, false
+		}
+		return at.query.resolving(func(model string) (target.Resolution, bool) { return called, declares(h, model, s.owner, "") })
+	case h.Is(receiver, classRelation):
+		if s.handled(h, receiver, at.scope) {
+			return 0, false
+		}
+		related, ok := s.relation.past()
+		if !ok {
+			return 0, false
+		}
+		return at.query.resolving(func(model string) (target.Resolution, bool) {
+			if !declares(h, model, s.owner, "") {
+				return 0, false
+			}
+			queried, ok := s.modelQuery(h, model, classRelation)
+			return queried.Max(related), ok
+		})
+	}
+	return 0, false
+}
+
+func localScope(look codex.Lookup) (string, scopeDeclared, bool) {
+	for attribute := range look.Member().Attributes() {
+		if strings.EqualFold(attribute.Name(), eloquentScopeAttribute) {
+			return look.Name(), attributedScope, true
+		}
+	}
+	name, ok := strings.CutPrefix(look.Name(), index.PrefixScope)
+	return lowerFirst(name), prefixedScope, ok && name != ""
+}
+
+func (f *framework) localScopeTriggers(class, method string) []trigger {
+	if !f.h.Is(class, index.EloquentModel) && !f.h.IsTrait(class) {
+		return nil
+	}
+	look, ok := f.h.Lookup(target.Method, class, method)
+	if !ok {
+		return nil
+	}
+	name, declared, ok := localScope(look)
+	if !ok {
+		return nil
+	}
+	macros := shadowsNaming(f.h, f.registry.names, name)
+	on := func(family string) shadow {
+		return strongest(macros, func(holder string) bool { return f.h.Exists(holder) && f.h.Is(holder, family) })
+	}
+	return []trigger{{occasions: []occasion{scopeCall{
+		owner: class, name: name, declared: declared,
+		builder: on(index.EloquentBuilder), relation: on(classRelation), resolvers: shadowsNaming(f.h, f.resolvers, name),
+	}}, resolution: target.Typed}}
 }

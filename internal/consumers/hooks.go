@@ -52,6 +52,7 @@ type hooks struct {
 	queued        queued
 	extensions    []ruleExtension
 	scopes        []globalScope
+	resolvers     []registeredName
 	deferrals     []deferral
 	managers      []declaredManager
 	bootings      []booting
@@ -221,10 +222,12 @@ func (s *hookScan) walk(root ast.Node) {
 		case ast.KindStaticCall:
 			call := ast.Narrow[ast.StaticCall](n)
 			s.registering(call.Name(), call.Args())
+			s.relationResolver(call.Name(), s.calledClass(call.Class()), call.Args())
 			s.staticCall(call)
 		case ast.KindMethodCall:
 			call := ast.Narrow[ast.MethodCall](n)
 			s.registering(call.Name(), call.Args())
+			s.relationResolver(call.Name(), nil, call.Args())
 			s.queueCall(call)
 			s.bootingCallback(call)
 			if name, ok := memberName(call.Name(), s.source.Src); ok && s.validatorReceiver(call.Object()) {

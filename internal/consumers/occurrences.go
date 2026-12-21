@@ -16,12 +16,12 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 	case NewUse:
 		return []occurrence{created{classes: r.Classes.Known}}
 	case StaticUse:
-		found := []occurrence{called{member: r.Member, calling: onClass, receivers: r.Receivers, query: r.Receivers}}
+		found := []occurrence{called{member: r.Member, calling: onClass, receivers: r.Receivers, query: r.Receivers, scope: scope}}
 		found = append(found, f.namedByMethod(r.Member, r.Receivers, r.Argument)...)
 		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument)...)
 		return append(found, f.creations(r.Member, r.Receivers)...)
 	case MethodUse:
-		found := []occurrence{called{member: r.Member, calling: onObject, receivers: r.Receivers, query: r.Query}}
+		found := []occurrence{called{member: r.Member, calling: onObject, receivers: r.Receivers, query: r.Query, scope: scope}}
 		found = append(found, f.namedByMethod(r.Member, r.Receivers, r.Argument)...)
 		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument)...)
 		if !listed(relationDefinitions, r.Member) {

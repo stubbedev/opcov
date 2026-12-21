@@ -44,6 +44,7 @@ type framework struct {
 	queue          queue
 	extensions     []ruleExtension
 	scopes         []globalScope
+	resolvers      []registeredName
 	providers      map[memberRef][]providerReach
 	registry       registry
 	through        sync.Map
@@ -82,6 +83,7 @@ func newFramework(h *index.Hierarchy, catalog *views.Catalog, all []*hooks) *fra
 		}
 		f.extensions = append(f.extensions, found.extensions...)
 		f.scopes = append(f.scopes, found.scopes...)
+		f.resolvers = append(f.resolvers, found.resolvers...)
 		for _, c := range found.commands {
 			key := strings.ToLower(c.class)
 			if kept, ok := f.commands[key]; !ok || c.from < kept.from {

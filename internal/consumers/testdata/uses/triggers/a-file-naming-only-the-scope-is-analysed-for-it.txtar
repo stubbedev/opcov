@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Comment::scopeVisible"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of local scopes called by their name
 -- want --
 app/Uses/Scopes.php:17 method App\Models\Comment::scopeVisible typed
 app/Uses/Scopes.php:18 method App\Models\Comment::scopeVisible typed

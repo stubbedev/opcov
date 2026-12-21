@@ -126,6 +126,7 @@ type called struct {
 	calling   calling
 	receivers Classes
 	query     Classes
+	scope     index.Scope
 }
 
 type named struct {
@@ -512,6 +513,7 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	found = append(found, f.factoryTriggers(class, method)...)
 	found = append(found, f.relationTriggers(class, method)...)
 	found = append(found, f.scopeTriggers(class, method)...)
+	found = append(found, f.localScopeTriggers(class, method)...)
 	found = append(found, f.pruneTriggers(class, method)...)
 	found = append(found, f.served(class, method)...)
 	found = append(found, f.jobs(class, method)...)
