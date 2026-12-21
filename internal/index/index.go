@@ -65,6 +65,7 @@ type Index struct {
 	unfollowed []scripts.Unfollowed
 	loaded     []scripts.Loaded
 	scriptDirs []string
+	providers  []string
 }
 
 type reach uint8
@@ -136,7 +137,7 @@ func assemble(p *Project, walked walk) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, app), unfollowed: walked.unfollowed, loaded: walked.loaded}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
@@ -160,6 +161,7 @@ type walk struct {
 	unfollowed  []scripts.Unfollowed
 	loaded      []scripts.Loaded
 	directories []string
+	providers   []string
 }
 
 type walker struct {
@@ -285,18 +287,18 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	}
 	var unfollowed []scripts.Unfollowed
 	var loaded []scripts.Loaded
-	var directories []string
+	var directories, providers []string
 	if follower != nil {
 		if err := w.settle(); err != nil {
 			return walk{}, err
 		}
-		unfollowed, loaded, directories = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories()
+		unfollowed, loaded, directories, providers = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories(), follower.Providers()
 	}
 	slices.SortFunc(w.files, func(a, b scanned) int {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories}, nil
+	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers}, nil
 }
 
 func follow(p *Project) (*scripts.Follower, []string, error) {
@@ -472,6 +474,8 @@ func (x *Index) Unfollowed() []scripts.Unfollowed { return x.unfollowed }
 func (x *Index) Loaded() []scripts.Loaded { return x.loaded }
 
 func (x *Index) ScriptDirectories() []string { return x.scriptDirs }
+
+func (x *Index) Providers() []string { return x.providers }
 
 func (x *Index) Close() error {
 	errs := make([]error, len(x.sources))

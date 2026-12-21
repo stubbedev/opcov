@@ -67,6 +67,7 @@ type Follower struct {
 	provided   []provided
 	unfollowed map[Unfollowed]bool
 	loaded     map[loadSite][]string
+	registered []string
 }
 
 func Follow(files Files, app Application, discovered []string) (*Follower, []string, error) {
@@ -78,6 +79,7 @@ func Follow(files Files, app Application, discovered []string) (*Follower, []str
 	if err != nil {
 		return nil, nil, err
 	}
+	f.registered = registered
 	if err := f.provide(registered); err != nil {
 		return nil, nil, err
 	}
@@ -87,6 +89,8 @@ func Follow(files Files, app Application, discovered []string) (*Follower, []str
 	}
 	return f, loaded, nil
 }
+
+func (f *Follower) Providers() []string { return f.registered }
 
 func (f *Follower) Directories() []string {
 	return []string{f.app.config, f.app.bootstrap, f.app.migrations()}

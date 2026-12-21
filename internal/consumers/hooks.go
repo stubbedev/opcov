@@ -51,6 +51,8 @@ type hooks struct {
 	pest          []pestBinding
 	queued        queued
 	extensions    []extension
+	deferrals     []deferral
+	bootings      []booting
 }
 
 type hookScan struct {
@@ -188,6 +190,7 @@ func (s *hookScan) walk(root ast.Node) {
 		case ast.KindMethodCall:
 			call := ast.Narrow[ast.MethodCall](n)
 			s.queueCall(call)
+			s.bootingCallback(call)
 			if name, ok := memberName(call.Name(), s.source.Src); ok && s.validatorReceiver(call.Object()) {
 				s.extension(name, call.Args())
 			}
@@ -246,6 +249,7 @@ func (s *hookScan) methodDecl(m ast.Method) {
 		s.subscribe(m.Body())
 	}
 	s.queueMethod(m)
+	s.providerMethod(m)
 	ast.Children(m.Node(), s.walk)
 	s.method = enclosing
 }

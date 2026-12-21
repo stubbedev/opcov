@@ -32,6 +32,7 @@ const (
 	entryPHPUnitTest
 	entryPestTest
 	entryEveryRequest
+	entryProvider
 	entryKindCount
 )
 
@@ -44,6 +45,7 @@ var entryKindNames = [entryKindCount]string{
 	entryPHPUnitTest:  "phpunit_test",
 	entryPestTest:     "pest_test",
 	entryEveryRequest: "every_request",
+	entryProvider:     "provider",
 }
 
 type EntryPoint interface {
@@ -237,6 +239,7 @@ func (s *Searcher) MemberEntries(member target.Target, listed routes.Table) []En
 		entries = append(entries, *heard)
 	}
 	if member.Kind == target.Method && member.Class != "" {
+		entries = append(entries, f.providerEntries(member)...)
 		if classes := s.testClasses(member.Class, member.Member); len(classes) > 0 {
 			entries = append(entries, phpunitEntry{kinded: kindOf(entryPHPUnitTest), Classes: classes})
 		}

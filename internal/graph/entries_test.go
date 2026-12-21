@@ -146,11 +146,14 @@ func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) 
 	}
 }
 
-const scriptsFixture = "../../crates/opcov-php/tests/fixtures/scripts"
+const (
+	scriptsFixture       = "../../crates/opcov-php/tests/fixtures/scripts"
+	registrationsFixture = "../../crates/opcov-php/tests/fixtures/registrations"
+)
 
-func rootEntries(t *testing.T, overlay map[string]index.Overlaid, edited ...string) map[string]string {
+func rootEntries(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) map[string]string {
 	t.Helper()
-	p, err := index.Open(scriptsFixture)
+	p, err := index.Open(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +200,7 @@ func TestGlobalMiddlewareEntersEveryRequestAndGroupMiddlewareDoesNot(t *testing.
 		`method App\Http\Middleware\Trim::handle`:         everyRequest(`App\Http\Middleware\Trim`),
 		`method App\Http\Middleware\WebOnly::handle`:      `[]`,
 	}
-	if got := rootEntries(t, nil, paths...); !maps.Equal(got, want) {
+	if got := rootEntries(t, scriptsFixture, nil, paths...); !maps.Equal(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }
@@ -208,11 +211,36 @@ func TestAKernelListsTheGlobalMiddlewareWhenTheApplicationDoesNot(t *testing.T) 
 		"app/Http/Kernel.php": index.Contents([]byte("<?php\n\nnamespace App\\Http;\n\nuse App\\Http\\Middleware\\KernelOnly;\n\n" +
 			"final class Kernel extends \\Illuminate\\Foundation\\Http\\Kernel\n{\n    protected $middleware = [KernelOnly::class];\n}\n")),
 	}
-	found := rootEntries(t, overlay, "app/Http/Middleware/KernelOnly.php", "app/Http/Middleware/Measure.php")
+	found := rootEntries(t, scriptsFixture, overlay, "app/Http/Middleware/KernelOnly.php", "app/Http/Middleware/Measure.php")
 	if got, want := found[`method App\Http\Middleware\KernelOnly::handle`], everyRequest(`App\Http\Middleware\KernelOnly`); got != want {
 		t.Errorf("KernelOnly: got %s, want %s", got, want)
 	}
 	if got := found[`method App\Http\Middleware\Measure::handle`]; got != `[]` {
 		t.Errorf("Measure: got %s, want []", got)
+	}
+}
+
+func TestARegisteredProviderEntersThroughRegisterAndBoot(t *testing.T) {
+	found := rootEntries(t, registrationsFixture, nil,
+		"app/Providers/AppServiceProvider.php", "app/Providers/LazyProvider.php", "app/Providers/UnlistedProvider.php")
+	app := func(phase string) string {
+		return `{"kind":"provider","provider":"App\\Providers\\AppServiceProvider","phase":"` + phase + `"}`
+	}
+	want := map[string]string{
+		`method App\Providers\AppServiceProvider::register`: app("register"),
+		`method App\Providers\AppServiceProvider::boot`:     app("boot"),
+		`method App\Providers\AppServiceProvider::warm`:     app("boot"),
+		`method App\Providers\LazyProvider::register`: `{"kind":"provider","provider":"App\\Providers\\LazyProvider","phase":"register",` +
+			`"load":{"deferred":{"services":["App\\Services\\Lazy"],"events":["App\\Events\\CachesWarmed"]}}}`,
+	}
+	for member, entry := range want {
+		if !strings.Contains(found[member], entry) {
+			t.Errorf("%s: got %s, want it to hold %s", member, found[member], entry)
+		}
+	}
+	for member, entries := range found {
+		if strings.Contains(member, "UnlistedProvider") && entries != `[]` {
+			t.Errorf("UnlistedProvider is never registered, yet %s has %s", member, entries)
+		}
 	}
 }

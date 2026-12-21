@@ -132,6 +132,7 @@ func (s *Searcher) newFramework() *framework {
 	f.routes = routes.DeclaredTable(declared, f.h, s.x.Project(), Gate{h: f.h, g: &f.gate})
 	f.global = routes.Global(configuration.Global, f.h)
 	f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
+	f.providers = f.reachProviders(s.x.Providers(), s.hooks)
 	return f
 }
 

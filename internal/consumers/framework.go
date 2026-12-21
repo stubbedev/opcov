@@ -41,6 +41,7 @@ type framework struct {
 	pest           map[string][]pestBinding
 	queue          queue
 	extensions     []extension
+	providers      map[memberRef][]providerReach
 	relative       func(abs string) string
 }
 
