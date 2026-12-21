@@ -1,5 +1,3 @@
 {"targets": ["method App\\Policies\\Blog\\ArticlePolicy::view"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:23 method App\Policies\Blog\ArticlePolicy::view typed

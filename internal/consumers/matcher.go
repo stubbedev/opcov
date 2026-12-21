@@ -191,12 +191,12 @@ func (m *matcher) globalUse(kind target.Kind, candidates []string) []match {
 	return nil
 }
 
-func (m *matcher) triggered(reference Reference) []match {
+func (m *matcher) triggered(reference Reference, scope string) []match {
 	if len(m.armed) == 0 {
 		return nil
 	}
 	var found []match
-	for _, o := range m.f.occurrences(reference) {
+	for _, o := range m.f.occurrences(reference, scope) {
 		for _, a := range m.armed {
 			if r, ok := a.reached(m.f, o); ok {
 				found = append(found, match{target: a.target, resolution: r})
@@ -207,7 +207,7 @@ func (m *matcher) triggered(reference Reference) []match {
 }
 
 func (m *matcher) matches(reference Reference, scope index.Scope) []match {
-	return append(m.memberMatches(reference, scope), m.triggered(reference)...)
+	return append(m.memberMatches(reference, scope), m.triggered(reference, scope.Class)...)
 }
 
 func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match {
@@ -231,6 +231,8 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.memberUse(target.Property, r.Member, r.Receivers, r.Dispatch, scope)
 	case AnyUse:
 		return m.anyUse(r.Kind, r.Receivers, r.Dispatch, scope)
+	case PassedUse:
+		return nil
 	}
 	panic(reference)
 }

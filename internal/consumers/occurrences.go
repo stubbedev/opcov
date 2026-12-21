@@ -7,8 +7,10 @@ import (
 	"github.com/stubbedev/opcov/internal/target"
 )
 
-func (f *framework) occurrences(r Reference) []occurrence {
+func (f *framework) occurrences(r Reference, scope string) []occurrence {
 	switch r := r.(type) {
+	case PassedUse:
+		return []occurrence{passes{member: r.Member, calling: r.Calling, receivers: r.Receivers, arguments: r.Arguments, within: r.Within, scope: scope}}
 	case NewUse:
 		return []occurrence{created{classes: r.Classes.Known}}
 	case StaticUse:

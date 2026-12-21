@@ -45,6 +45,7 @@ type hooks struct {
 	registrations []registration
 	subscriptions []subscription
 	subscribed    []subscribed
+	gate          gate
 }
 
 type hookScan struct {
@@ -62,6 +63,7 @@ func scanHooks(source *index.Source) *hooks {
 		s.properties(class)
 	}
 	s.walk(source.Tree.Program().Node())
+	s.found.gate = scanGate(source, s.scanned)
 	return &s.found
 }
 

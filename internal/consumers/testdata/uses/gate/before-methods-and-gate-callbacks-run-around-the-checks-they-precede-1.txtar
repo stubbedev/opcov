@@ -1,6 +1,4 @@
 {"targets": ["method App\\Policies\\PostPolicy::before"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:20 method App\Policies\PostPolicy::before typed
 app/Uses/Checks.php:21 method App\Policies\PostPolicy::before typed

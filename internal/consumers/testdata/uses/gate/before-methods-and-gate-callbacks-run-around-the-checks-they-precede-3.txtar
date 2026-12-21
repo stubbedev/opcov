@@ -1,6 +1,4 @@
 {"targets": ["method App\\Auth\\Audit::inspect"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:20 method App\Auth\Audit::inspect typed
 app/Uses/Checks.php:21 method App\Auth\Audit::inspect typed

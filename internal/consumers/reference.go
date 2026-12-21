@@ -70,6 +70,14 @@ type PropertyUse struct {
 	Key       EntryKey
 }
 
+type PassedUse struct {
+	Member    string
+	Receivers Classes
+	Calling   calling
+	Arguments []passed
+	Within    string
+}
+
 type AnyUse struct {
 	Kind      target.Kind
 	Receivers Classes
@@ -97,6 +105,7 @@ func (r StaticUse) word() string        { return strings.ToLower(r.Member) }
 func (NewUse) word() string             { return newWord }
 func (r ClassConstantUse) word() string { return strings.ToLower(r.Member) }
 func (r PropertyUse) word() string      { return strings.ToLower(r.Member) }
+func (r PassedUse) word() string        { return strings.ToLower(r.Member) }
 func (AnyUse) word() string             { return "" }
 
 func (r FunctionUse) forCopy(string, string) Reference { return r }
@@ -125,6 +134,16 @@ func (r ClassConstantUse) forCopy(user, parent string) Reference {
 
 func (r PropertyUse) forCopy(user, parent string) Reference {
 	r.Receivers = r.Receivers.forCopy(user, parent)
+	return r
+}
+
+func (r PassedUse) forCopy(user, parent string) Reference {
+	r.Receivers = r.Receivers.forCopy(user, parent)
+	arguments := make([]passed, len(r.Arguments))
+	for i, argument := range r.Arguments {
+		arguments[i] = argument.forCopy(user, parent)
+	}
+	r.Arguments = arguments
 	return r
 }
 

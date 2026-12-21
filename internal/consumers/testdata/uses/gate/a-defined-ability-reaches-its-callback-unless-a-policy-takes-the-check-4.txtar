@@ -1,6 +1,6 @@
 {"targets": ["method App\\Policies\\ReportPolicy::__invoke"], "within": ["app/Uses"]}
 -- skip --
-needs the Go port of the gate and policy rules
+needs the Go port of values placed where a callable is taken: an object or unknown value passed to a callable or untyped parameter reaches __invoke
 -- want --
 app/Uses/Checks.php:29 method App\Policies\ReportPolicy::__invoke unresolved_name
 app/Uses/Checks.php:30 method App\Policies\ReportPolicy::__invoke unresolved_receiver

@@ -386,6 +386,7 @@ func (f *framework) triggers(t target.Target) []trigger {
 	found := heardEvents(listens)
 	found = append(found, f.modelHooks(class, method, !private, listens)...)
 	found = append(found, f.boots(class, method)...)
+	found = append(found, f.abilities(class, method)...)
 	if private {
 		return found
 	}

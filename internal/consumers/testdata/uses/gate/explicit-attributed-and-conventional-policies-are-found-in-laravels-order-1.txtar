@@ -1,6 +1,4 @@
 {"targets": ["method App\\Policies\\CommentRules::update"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:22 method App\Policies\CommentRules::update typed
 app/Uses/Checks.php:27 method App\Policies\CommentRules::update typed

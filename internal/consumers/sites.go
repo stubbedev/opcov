@@ -38,6 +38,7 @@ type collector struct {
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
 	bodies  []body
+	within  []enclosing
 	keys    map[ast.NodeID]EntryKey
 	found   []located
 
@@ -117,20 +118,21 @@ func (c *collector) walk(root ast.Node) {
 		case ast.KindStaticPropertyFetch:
 			c.staticProperty(ast.Narrow[ast.StaticPropertyFetch](n))
 		case ast.KindMethod:
-			c.enter(n, c.methodBody(ast.Narrow[ast.Method](n)))
+			method := ast.Narrow[ast.Method](n)
+			c.enter(n, c.methodBody(method), c.enclosingMethod(method))
 			return false
 		case ast.KindFunctionDecl:
-			c.enter(n, c.functionBody(ast.Narrow[ast.FunctionDecl](n)))
+			c.enter(n, c.functionBody(ast.Narrow[ast.FunctionDecl](n)), enclosing{})
 			return false
 		case ast.KindClosure:
 			closure := ast.Narrow[ast.Closure](n)
-			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()))
+			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{})
 			return false
 		case ast.KindArrowFunction:
 			arrow := ast.Narrow[ast.ArrowFunction](n)
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
 			c.place(arrow.Body(), func() (target.Resolution, bool) { return b.returns().certain() })
-			c.enter(n, b)
+			c.enter(n, b, enclosing{})
 			return false
 		case ast.KindReturn:
 			c.returned(ast.Narrow[ast.Return](n).Value())
@@ -236,6 +238,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
 		Argument: c.argument(call.Args()),
 	})
+	c.passing(call.Node(), member, receivers, onObject, call.Args())
 }
 
 func (c *collector) staticCall(call ast.StaticCall) {
@@ -247,6 +250,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
+	c.passing(call.Node(), member, class.classes, onClass, call.Args())
 }
 
 func (c *collector) created(created ast.New) {
@@ -255,12 +259,14 @@ func (c *collector) created(created ast.New) {
 		if ok {
 			c.arguments(created.Args(), c.constructors(knownClasses(declared.Name())))
 			c.push(created.Node(), NewUse{Classes: knownClasses(declared.Name()), Dispatch: Exact})
+			c.passing(created.Node(), constructor, knownClasses(declared.Name()), onClass, created.Args())
 		}
 		return
 	}
 	class := c.classReference(created.Class())
 	c.arguments(created.Args(), c.constructors(class.classes))
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
+	c.passing(created.Node(), constructor, class.classes, onClass, created.Args())
 }
 
 func (c *collector) candidates(name ast.Name, symbol names.Symbol) ([]string, bool) {
@@ -389,4 +395,93 @@ func namesDynamically(source *index.Source) bool {
 		return true
 	})
 	return dynamic
+}
+
+type enclosing struct {
+	method string
+	static bool
+}
+
+func (c *collector) enclosingMethod(method ast.Method) enclosing {
+	e := enclosing{method: c.text(method.Name().Node())}
+	for _, m := range method.Modifiers().All() {
+		e.static = e.static || m.Token() == token.Static
+	}
+	return e
+}
+
+func (c *collector) enclosing() enclosing {
+	if len(c.within) == 0 {
+		return enclosing{}
+	}
+	return c.within[len(c.within)-1]
+}
+
+func (c *collector) passing(n ast.Node, member string, receivers Classes, on calling, args ast.ArgList) {
+	if !passedTo(member) {
+		return
+	}
+	var arguments []passed
+	for _, arg := range args.Args().All() {
+		if arg.Unpack() || !arg.Name().IsNil() {
+			break
+		}
+		arguments = append(arguments, c.passed(arg.Value()))
+	}
+	c.push(n, PassedUse{Member: member, Receivers: receivers, Calling: on, Arguments: arguments, Within: c.enclosing().method})
+}
+
+func (c *collector) returnedPassing(value ast.Expr) {
+	e := c.enclosing()
+	if !e.static || !returnsPassed(e.method) {
+		return
+	}
+	c.push(value.Node(), PassedUse{Member: e.method, Receivers: c.own(c.frame()), Calling: onClass, Arguments: []passed{c.passed(value)}, Within: e.method})
+}
+
+func (c *collector) passed(e ast.Expr) passed {
+	t := c.typeOf(e.ID())
+	if t.IsNil() {
+		return passed{classes: unknownClasses(), first: unknownClasses()}
+	}
+	var found passed
+	var first []types.Type
+	for atom := range t.Atoms() {
+		if text, ok := literalText(atom); ok {
+			found.strings = append(found.strings, text)
+		}
+		switch atom.Kind() {
+		case types.KindShape:
+			for item := range atom.Elems() {
+				if key := item.Key(); !key.IsNil() && key.Kind() == types.KindIntLit && key.IntValue() == 0 {
+					first = append(first, item.Value())
+				}
+				c.literalStrings(&found, item.Value())
+			}
+		case types.KindList, types.KindArray:
+			first = append(first, atom.Value())
+			c.literalStrings(&found, atom.Value())
+		case types.KindEnumCase:
+			if value, ok := caseValue(c.h, atom.Class(), atom.Name()); ok {
+				found.strings = append(found.strings, value)
+			}
+		}
+	}
+	found.strings = sortedSet(found.strings)
+	found.classes = classesOf(t, c.this(), readClassNames)
+	for _, item := range first {
+		found.first = union(found.first, classesOf(item, c.this(), readClassNames))
+	}
+	return found
+}
+
+func (c *collector) literalStrings(found *passed, t types.Type) {
+	if t.IsNil() {
+		return
+	}
+	for atom := range t.Atoms() {
+		if text, ok := literalText(atom); ok {
+			found.strings = append(found.strings, text)
+		}
+	}
 }

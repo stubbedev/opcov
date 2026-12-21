@@ -76,6 +76,8 @@ func (h *Hierarchy) Codebase() *codex.Codebase { return h.cb }
 
 func (h *Hierarchy) Class(name string) (codex.Class, bool) { return h.cb.Class(name) }
 
+func (h *Hierarchy) Classes() []string { return h.classes }
+
 func (h *Hierarchy) Exists(class string) bool {
 	_, ok := h.cb.Class(class)
 	return ok

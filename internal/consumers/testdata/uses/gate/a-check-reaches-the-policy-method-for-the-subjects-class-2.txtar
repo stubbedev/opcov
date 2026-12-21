@@ -1,6 +1,4 @@
 {"targets": ["method App\\Policies\\PostPolicy::publishDraft"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:21 method App\Policies\PostPolicy::publishDraft typed
 app/Uses/Checks.php:29 method App\Policies\PostPolicy::publishDraft unresolved_name

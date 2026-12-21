@@ -1,5 +1,3 @@
 {"targets": ["method App\\Policies\\SongPolicy::export"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:32 method App\Policies\SongPolicy::export typed

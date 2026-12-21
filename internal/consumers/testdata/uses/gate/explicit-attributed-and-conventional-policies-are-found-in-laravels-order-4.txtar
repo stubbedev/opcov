@@ -1,6 +1,4 @@
 {"targets": ["method App\\Policies\\VideoRules::update"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:25 method App\Policies\VideoRules::update typed
 app/Uses/Checks.php:30 method App\Policies\VideoRules::update unresolved_receiver

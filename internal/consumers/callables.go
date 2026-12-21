@@ -462,6 +462,7 @@ func (a acceptance) certain() (target.Resolution, bool) { return certainty([]acc
 func (c *collector) returned(value ast.Expr) {
 	if b, ok := c.body(); ok && !value.IsNil() {
 		c.place(value, func() (target.Resolution, bool) { return b.returns().certain() })
+		c.returnedPassing(value)
 	}
 }
 
@@ -472,10 +473,12 @@ func (c *collector) defaulted(param ast.Param) {
 	}
 }
 
-func (c *collector) enter(n ast.Node, b body) {
+func (c *collector) enter(n ast.Node, b body, e enclosing) {
 	c.bodies = append(c.bodies, b)
+	c.within = append(c.within, e)
 	ast.Children(n, c.walk)
 	c.bodies = c.bodies[:len(c.bodies)-1]
+	c.within = c.within[:len(c.within)-1]
 }
 
 func (c *collector) methodBody(method ast.Method) body {

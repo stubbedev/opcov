@@ -1,6 +1,4 @@
 {"targets": ["method App\\Policies\\PostPolicy::create"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the gate and policy rules
 -- want --
 app/Uses/Checks.php:29 method App\Policies\PostPolicy::create unresolved_name
 app/Uses/Checks.php:36 method App\Policies\PostPolicy::create typed

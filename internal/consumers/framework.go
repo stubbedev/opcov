@@ -33,10 +33,14 @@ type framework struct {
 	handlers       []handler
 	listeners      map[string]bool
 	creatorMethods map[string][]string
+	gate           gate
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {
-	f := &framework{h: h, observers: map[string][]string{}, closures: map[memberRef][]string{}, commands: map[string]command{}, listeners: map[string]bool{}, creatorMethods: map[string][]string{}}
+	f := &framework{
+		h: h, observers: map[string][]string{}, closures: map[memberRef][]string{}, commands: map[string]command{}, listeners: map[string]bool{},
+		creatorMethods: map[string][]string{}, gate: mergeGates(all),
+	}
 	for _, c := range creators {
 		f.creatorMethods[c.used] = f.methodsOf(c.used)
 	}
