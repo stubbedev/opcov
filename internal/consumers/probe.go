@@ -531,14 +531,14 @@ func (c *collector) sentRead() read {
 				break
 			}
 			if _, resolved := pestFunction(c.source.Names, fetch, c.src()); fromPestPlugin(resolved) {
-				if sent, ok := sentURI(shortName(resolved), argumentValues(call.Args())); ok {
+				if sent, ok := sentURI(shortName(resolved), nonSpreadValues(call.Args())); ok {
 					r.add(c, sent)
 				}
 			}
 		case ast.KindMethodCall:
 			call := ast.Narrow[ast.MethodCall](n)
 			if member, ok := identifierName(call.Name(), c.src()); ok {
-				if sent, ok := sentURI(member, argumentValues(call.Args())); ok {
+				if sent, ok := sentURI(member, nonSpreadValues(call.Args())); ok {
 					r.add(c, sent)
 				}
 			}
@@ -728,7 +728,7 @@ func (p *prober) literalName(e ast.Expr) (string, bool) {
 }
 
 func (p *prober) generated(method string, args ast.ArgList) (uri, bool) {
-	values := argumentValues(args)
+	values := nonSpreadValues(args)
 	if len(values) == 0 {
 		return nil, false
 	}
@@ -891,7 +891,7 @@ func (p *prober) functionFactory(call ast.Call) (mocked, []ast.Expr, bool) {
 		return nil, nil, false
 	}
 	written, _ := pestFunction(p.c.source.Names, fetch, p.c.src())
-	values := argumentValues(call.Args())
+	values := nonSpreadValues(call.Args())
 	switch {
 	case listed(functionMocks, written):
 		return p.targets(values), values, true
@@ -906,7 +906,7 @@ func (p *prober) staticFactory(call ast.StaticCall) (mocked, []ast.Expr, bool) {
 	if !ok || !p.namedClass(call.Class(), classMockery) || !listed(mockeryMocks, method) {
 		return nil, nil, false
 	}
-	values := argumentValues(call.Args())
+	values := nonSpreadValues(call.Args())
 	classes := values
 	if strings.EqualFold(method, methodNamedMock) {
 		classes = values[min(1, len(values)):]
@@ -919,7 +919,7 @@ func (p *prober) methodFactory(call ast.MethodCall) (mocked, []ast.Expr, bool) {
 	if !ok || !codex.IsThis(call.Object(), p.c.src()) || !listed(containerMocks, method) && !listed(phpunitMocks, method) {
 		return nil, nil, false
 	}
-	values := argumentValues(call.Args())
+	values := nonSpreadValues(call.Args())
 	return p.targets(values[:min(1, len(values))]), values, true
 }
 
@@ -950,7 +950,7 @@ func (p *prober) mockSource(e ast.Expr) (mocked, bool) {
 			return nil, false
 		}
 		if codex.IsThis(call.Object(), p.c.src()) && strings.EqualFold(method, methodInstance) {
-			values := argumentValues(call.Args())
+			values := nonSpreadValues(call.Args())
 			if len(values) < 2 {
 				return nil, false
 			}
@@ -1064,7 +1064,7 @@ func (p *prober) functionCall(call ast.Call) {
 		return
 	}
 	written, resolved := pestFunction(p.c.source.Names, fetch, p.c.src())
-	values := argumentValues(call.Args())
+	values := nonSpreadValues(call.Args())
 	if listed(pestHooks, written) {
 		if len(values) > 0 && isCallback(values[len(values)-1]) {
 			p.pestCallbacks[values[len(values)-1].Span().Start] = written
@@ -1089,7 +1089,7 @@ func (p *prober) methodCall(call ast.MethodCall) {
 	if !ok {
 		return
 	}
-	values := argumentValues(call.Args())
+	values := nonSpreadValues(call.Args())
 	if m, ok := p.higherOrder(call.Object()); ok {
 		p.push(expectedProbe{mocked: m, names: []string{member}}, offset)
 		return
@@ -1126,4 +1126,14 @@ func (p *prober) methodCall(call ast.MethodCall) {
 		}
 	}
 	p.request(p.sender(call.Object()), member, values, offset)
+}
+
+func nonSpreadValues(args ast.ArgList) []ast.Expr {
+	values := make([]ast.Expr, 0, args.Args().Len())
+	for _, arg := range args.Args().All() {
+		if !arg.Unpack() {
+			values = append(values, arg.Value())
+		}
+	}
+	return values
 }

@@ -1,0 +1,19 @@
+{"targets": ["method App\\Http\\Controllers\\OrderController::index", "method App\\Http\\Controllers\\ReportController::__invoke"], "within": ["tests/Feature/SpreadTest.php"]}
+-- tests/Feature/SpreadTest.php --
+<?php
+
+namespace Tests\Feature;
+
+use Tests\TestCase;
+
+class SpreadTest extends TestCase
+{
+    public function test_spread(array $request): void
+    {
+        $this->get(...$request);
+        $this->json(...$request);
+        $this->call('GET', ...$request);
+    }
+}
+-- want --
+-- tests --
