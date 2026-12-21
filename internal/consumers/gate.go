@@ -15,7 +15,6 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
-	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -717,16 +716,16 @@ func (s *gateScan) ability(e ast.Expr) abilityName {
 	return abilityName{kind: abilityCase, class: s.resolvedName(holder.Name()), name: member}
 }
 
-func textCallback(text string, named invocation) (callback, bool) {
-	text = lexer.TrimLeadingSeparator(text)
-	if class, method, ok := strings.Cut(text, routes.ActionSeparator); ok {
-		return callback{class: class, method: method, invocation: invokedAsPolicy}, true
-	}
-	if class, method, ok := strings.Cut(text, token.TextDoubleColon); ok {
-		return callback{class: class, method: method, invocation: invokedDirectly}, true
+func gateCallback(text string, named invocation) (callback, bool) {
+	parsed := parseCallback(text)
+	switch parsed.form {
+	case namesInstance:
+		return callback{class: parsed.class, method: parsed.name, invocation: invokedAsPolicy}, true
+	case namesStatic:
+		return callback{class: parsed.class, method: parsed.name, invocation: invokedDirectly}, true
 	}
 	if named == invokedAsPolicy {
-		return callback{class: text, method: token.TextInvoke, invocation: invokedAsPolicy}, true
+		return callback{class: parsed.name, method: token.TextInvoke, invocation: invokedAsPolicy}, true
 	}
 	return callback{}, false
 }
@@ -769,7 +768,7 @@ func (s *gateScan) callback(e ast.Expr, named invocation) (callback, bool) {
 		return callback{class: class, method: method, invocation: invokedDirectly}, literal && named
 	}
 	if class := s.classOf(e); class.known {
-		return textCallback(class.class, named)
+		return gateCallback(class.class, named)
 	}
 	return callback{}, false
 }

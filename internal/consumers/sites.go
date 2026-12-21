@@ -179,8 +179,12 @@ func (c *collector) named(name ast.Name) classReference {
 	if resolved, ok := c.source.Names.Lookup(name.ID()); ok {
 		return classReference{classes: knownClasses(resolved.Name), dispatch: Exact}
 	}
+	return c.textClass(c.text(name.Node()))
+}
+
+func (c *collector) textClass(text string) classReference {
 	f := c.frame()
-	switch strings.ToLower(c.text(name.Node())) {
+	switch strings.ToLower(text) {
 	case token.TextSelf:
 		return classReference{classes: c.own(f), dispatch: Exact}
 	case token.TextStatic:
@@ -194,7 +198,7 @@ func (c *collector) named(name ast.Name) classReference {
 		}
 		return classReference{classes: knownClasses(f.parent), dispatch: Exact}
 	}
-	return classReference{classes: knownClasses(lexer.TrimLeadingSeparator(c.text(name.Node()))), dispatch: Exact}
+	return classReference{classes: knownClasses(lexer.TrimLeadingSeparator(text)), dispatch: Exact}
 }
 
 func (c *collector) own(f frame) Classes {

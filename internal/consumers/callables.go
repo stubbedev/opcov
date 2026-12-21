@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -77,7 +78,10 @@ func callableAtom(t types.Type) bool {
 	return false
 }
 
-func callableShape(t types.Type) bool {
+func shapePair(t types.Type) (types.Type, types.Type, bool) {
+	if t.Kind() != types.KindShape {
+		return types.Type{}, types.Type{}, false
+	}
 	var holder, method types.Type
 	for item := range t.Elems() {
 		if key := item.Key(); key.Kind() == types.KindIntLit {
@@ -89,7 +93,12 @@ func callableShape(t types.Type) bool {
 			}
 		}
 	}
-	return anyAtom(holder, func(atom types.Type) bool {
+	return holder, method, !holder.IsNil() && !method.IsNil()
+}
+
+func callableShape(t types.Type) bool {
+	holder, method, ok := shapePair(t)
+	return ok && anyAtom(holder, func(atom types.Type) bool {
 		switch atom.Kind() {
 		case types.KindNamed, types.KindObject, types.KindClassString, types.KindClassStringLit:
 			return true
@@ -244,29 +253,99 @@ func callablePair(e ast.Expr, src string) (ast.Expr, ast.Expr, bool) {
 }
 
 func (c *collector) place(value ast.Expr, accepted func() (target.Resolution, bool)) {
-	reference, ok := c.callable(value)
-	if !ok {
+	references := c.callable(value)
+	if len(references) == 0 {
 		return
 	}
 	floor, placed := accepted()
 	if !placed {
 		return
 	}
-	c.pushFloored(value.Node(), reference, floor)
+	for _, reference := range references {
+		c.pushFloored(value.Node(), reference, floor)
+	}
 }
 
-func (c *collector) callable(value ast.Expr) (Reference, bool) {
+func (c *collector) callable(value ast.Expr) []Reference {
 	if holder, method, ok := callablePair(value, c.source.Src); ok {
-		return c.pairUse(holder, method), true
+		return []Reference{c.pairUse(holder, method)}
+	}
+	if value.Kind() == ast.KindLiteral {
+		if text, ok := ast.StringValue(value, c.source.Src); ok {
+			return c.textCallable(text)
+		}
 	}
 	if !holdsValue(value) {
-		return nil, false
+		return nil
 	}
-	receivers := invokedClasses(c.typeOf(value.ID()), c.this())
-	if len(receivers.Known) == 0 && !receivers.Open {
-		return nil, false
+	return c.valueCallable(c.typeOf(value.ID()))
+}
+
+type callbackForm uint8
+
+const (
+	namesFunction callbackForm = iota
+	namesStatic
+	namesInstance
+)
+
+type textCallback struct {
+	form  callbackForm
+	class string
+	name  string
+}
+
+func parseCallback(text string) textCallback {
+	text = lexer.TrimLeadingSeparator(text)
+	if class, method, ok := strings.Cut(text, routes.ActionSeparator); ok {
+		return textCallback{form: namesInstance, class: class, name: method}
 	}
-	return MethodUse{Member: token.TextInvoke, Receivers: receivers, Dispatch: Late}, true
+	if class, method, ok := strings.Cut(text, token.TextDoubleColon); ok {
+		return textCallback{form: namesStatic, class: class, name: method}
+	}
+	return textCallback{form: namesFunction, name: text}
+}
+
+func (c *collector) textCallable(text string) []Reference {
+	parsed := parseCallback(text)
+	switch parsed.form {
+	case namesInstance:
+		return []Reference{MethodUse{Member: parsed.name, Receivers: knownClasses(parsed.class), Dispatch: Late}}
+	case namesStatic:
+		class := c.textClass(parsed.class)
+		return []Reference{StaticUse{Member: parsed.name, Receivers: class.classes, Dispatch: class.dispatch}}
+	}
+	return []Reference{FunctionUse{Candidates: []string{parsed.name}}}
+}
+
+func (c *collector) valueCallable(t types.Type) []Reference {
+	var found []Reference
+	if receivers := invokedClasses(t, c.this()); len(receivers.Known) > 0 || receivers.Open {
+		found = append(found, MethodUse{Member: token.TextInvoke, Receivers: receivers, Dispatch: Late})
+	}
+	for atom := range t.Atoms() {
+		if text, ok := literalText(atom); ok {
+			found = append(found, c.textCallable(text)...)
+			continue
+		}
+		if holder, method, ok := shapePair(atom); ok {
+			found = append(found, c.typedPair(holder, method)...)
+		}
+	}
+	return found
+}
+
+func (c *collector) typedPair(holder, method types.Type) []Reference {
+	receivers := classesOf(holder, c.this(), readClassNames)
+	var found []Reference
+	for atom := range method.Atoms() {
+		member, ok := literalText(atom)
+		if !ok {
+			return []Reference{AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}}
+		}
+		found = append(found, MethodUse{Member: member, Receivers: receivers, Dispatch: Late})
+	}
+	return found
 }
 
 func holdsValue(e ast.Expr) bool {
@@ -336,7 +415,7 @@ func (c *collector) heldClass(holder ast.Expr) (classReference, bool) {
 		}
 	}
 	if class, ok := ast.StringValue(holder, c.source.Src); ok {
-		return classReference{classes: knownClasses(lexer.TrimLeadingSeparator(class)), dispatch: Exact}, true
+		return c.textClass(class), true
 	}
 	return classReference{}, false
 }

@@ -1,0 +1,53 @@
+{"targets": ["method App\\Implicit\\Uses\\Relative::own", "method App\\Implicit\\Base::base", "function App\\Implicit\\helper"], "within": ["app/Implicit/Uses"]}
+-- app/Implicit/Uses/Relative.php --
+<?php
+
+namespace App\Implicit\Uses;
+
+use App\Implicit\Base;
+
+final class Relative extends Base
+{
+    public function run(): void
+    {
+        call_user_func('self::own');
+        call_user_func('parent::base');
+        call_user_func(['parent', 'base']);
+        call_user_func([self::class, 'own']);
+    }
+
+    public static function own(): void
+    {
+    }
+
+    public function defaults(array|callable $handler = [self::class, 'own'], array $list = [self::class, 'own']): void
+    {
+    }
+
+    /** @param callable $handler */
+    public function documented($handler = 'App\Implicit\helper'): void
+    {
+    }
+}
+-- app/Implicit/Subjects.php --
+<?php
+
+namespace App\Implicit;
+
+class Base
+{
+    public static function base(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- want --
+app/Implicit/Uses/Relative.php:11 method App\Implicit\Uses\Relative::own typed
+app/Implicit/Uses/Relative.php:12 method App\Implicit\Base::base typed
+app/Implicit/Uses/Relative.php:13 method App\Implicit\Base::base typed
+app/Implicit/Uses/Relative.php:14 method App\Implicit\Uses\Relative::own typed
+app/Implicit/Uses/Relative.php:21 method App\Implicit\Uses\Relative::own typed
+app/Implicit/Uses/Relative.php:26 function App\Implicit\helper typed
