@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/gate"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/serve"
@@ -121,6 +122,7 @@ type projectProver struct {
 	paths   report.PathBase
 	base    string
 	version string
+	store   live.Store
 }
 
 func (p projectProver) root() (string, error) {
@@ -177,7 +179,7 @@ func (p projectProver) typed(root string, files map[string]outcomes.Sites) (type
 	if err != nil {
 		return nil, fmt.Errorf(errUntyped, root, err)
 	}
-	x, err := index.Build(project)
+	x, err := p.store.Build(project, live.Autoloaded)
 	if err != nil {
 		return nil, fmt.Errorf(errUntyped, root, err)
 	}
@@ -198,8 +200,13 @@ func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, 
 	if failed != nil {
 		return failure.Clean, failed
 	}
+	identity, failed := buildIdentity(version)
+	if failed != nil {
+		return failure.Clean, failed
+	}
 	input := gate.Input{Report: matches.Value(argReport), Header: header, Changes: changed, Base: base}
-	result, failed := gate.Evaluate(input, projectProver{paths: header.Paths, base: base, version: version})
+	prover := projectProver{paths: header.Paths, base: base, version: version, store: live.Store{Identity: identity, Notices: s.err}}
+	result, failed := gate.Evaluate(input, prover)
 	if failed != nil {
 		return failure.Clean, failed
 	}

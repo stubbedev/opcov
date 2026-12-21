@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stubbedev/opcov/internal/live"
 )
 
 const sheetsSource = `<?php
@@ -111,6 +114,28 @@ func TestARunningServerTypesTheLoopsLikeAnIndexBuiltInProcess(t *testing.T) {
 	}
 	result := gateResult(t, served)
 	result.expect("the server types l1 by its inherited return", result.function(buildKey)["loops_non_empty"].([]any)[0].(map[string]any)["because"], `{"by":"type","type":"non-empty-list<string>"}`)
+}
+
+func TestGateTypesTheLoopsFromTheIndexCacheItWrites(t *testing.T) {
+	isolateRuntime(t)
+	directory, reportPath := builderProject(t)
+	composerProject(t, directory)
+	cold := runGate(t, directory, reportPath, "--files", builderEntry, "--format", "json")
+	expectCode(t, cold, 1)
+	before, err := os.Stat(live.CachePath(directory))
+	if err != nil {
+		t.Fatalf("the gate wrote no index cache: %v", err)
+	}
+	if warm := runGate(t, directory, reportPath, "--files", builderEntry, "--format", "json"); warm != cold {
+		t.Errorf("from the cache:\n%+v\nbuilt cold:\n%+v", warm, cold)
+	}
+	after, err := os.Stat(live.CachePath(directory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("an unchanged project rewrote the index cache")
+	}
 }
 
 func TestGateDoesNotTypeAForeachWithoutAComposerProject(t *testing.T) {
