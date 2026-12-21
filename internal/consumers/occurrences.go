@@ -31,9 +31,10 @@ func (f *framework) occurrences(r Reference, scope string) []occurrence {
 		}
 		return found
 	case FunctionUse:
-		return f.named(r.Argument, func(c caller) (target.Resolution, bool) {
+		found := f.named(r.Argument, func(c caller) (target.Resolution, bool) {
 			return target.Typed, c.function != "" && listed(r.Candidates, c.function)
 		})
+		return append(found, f.handedByFunction(r.Candidates)...)
 	case PropertyUse:
 		if len(r.Fetched.Known) > 0 || r.Fetched.Open {
 			return []occurrence{fetched{classes: r.Fetched}}

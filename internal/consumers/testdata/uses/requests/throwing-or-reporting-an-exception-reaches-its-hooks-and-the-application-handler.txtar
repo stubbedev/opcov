@@ -1,6 +1,4 @@
 {"targets": ["method App\\Exceptions\\Failed::report", "method App\\Exceptions\\Failed::context", "method App\\Exceptions\\Failed::render", "method App\\Exceptions\\Handler::report", "method App\\Exceptions\\Handler::render", "method App\\Exceptions\\Handler::register"], "within": ["app"]}
--- skip --
-needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
 -- want --
 app/Providers/TableResponseProvider.php:20 method App\Exceptions\Handler::render typed
 app/Providers/TableResponseProvider.php:20 method App\Exceptions\Handler::report typed
