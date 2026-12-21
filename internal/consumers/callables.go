@@ -244,7 +244,7 @@ func callablePair(e ast.Expr, src string) (ast.Expr, ast.Expr, bool) {
 }
 
 func (c *collector) place(value ast.Expr, accepted func() (target.Resolution, bool)) {
-	holder, method, ok := callablePair(value, c.source.Src)
+	reference, ok := c.callable(value)
 	if !ok {
 		return
 	}
@@ -252,7 +252,66 @@ func (c *collector) place(value ast.Expr, accepted func() (target.Resolution, bo
 	if !placed {
 		return
 	}
-	c.pushFloored(value.Node(), c.pairUse(holder, method), floor)
+	c.pushFloored(value.Node(), reference, floor)
+}
+
+func (c *collector) callable(value ast.Expr) (Reference, bool) {
+	if holder, method, ok := callablePair(value, c.source.Src); ok {
+		return c.pairUse(holder, method), true
+	}
+	if !holdsValue(value) {
+		return nil, false
+	}
+	receivers := invokedClasses(c.typeOf(value.ID()), c.this())
+	if len(receivers.Known) == 0 && !receivers.Open {
+		return nil, false
+	}
+	return MethodUse{Member: methodInvoke, Receivers: receivers, Dispatch: Late}, true
+}
+
+func holdsValue(e ast.Expr) bool {
+	switch e.Kind() {
+	case ast.KindLiteral, ast.KindArray, ast.KindList, ast.KindClosure, ast.KindArrowFunction:
+		return false
+	}
+	return !partiallyApplied(e)
+}
+
+func partiallyApplied(e ast.Expr) bool {
+	var args ast.ArgList
+	switch e.Kind() {
+	case ast.KindCall:
+		args = ast.Narrow[ast.Call](e).Args()
+	case ast.KindMethodCall:
+		args = ast.Narrow[ast.MethodCall](e).Args()
+	case ast.KindStaticCall:
+		args = ast.Narrow[ast.StaticCall](e).Args()
+	default:
+		return false
+	}
+	if args.RestPlaceholder() {
+		return true
+	}
+	for _, arg := range args.Args().All() {
+		if arg.Placeholder() {
+			return true
+		}
+	}
+	return false
+}
+
+func invokedClasses(t types.Type, this string) Classes {
+	if t.IsNil() {
+		return unknownClasses()
+	}
+	var found collected
+	for atom := range t.Atoms() {
+		if atom.Kind() == types.KindCallable && atom.Form() == types.Closure {
+			continue
+		}
+		found.atom(atom, this, readObjects)
+	}
+	return Classes{Known: sortedSet(found.classes), Open: found.unknown}
 }
 
 func (c *collector) pairUse(holder, method ast.Expr) Reference {

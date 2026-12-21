@@ -207,6 +207,7 @@ func (s *Searcher) copies(h *index.Hierarchy, trait string) []copyOf {
 func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 	needles := m.needles()
 	namesMembers := m.namesMembers()
+	everywhere := m.implied()
 	var wanted []int
 	for i, source := range s.x.Sources() {
 		if !request.Searches(source.Path) {
@@ -218,7 +219,7 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 			}
 			continue
 		}
-		if mentions(s.lowered[i], needles) || namesMembers && s.dynamic[i]() {
+		if everywhere || mentions(s.lowered[i], needles) || namesMembers && s.dynamic[i]() {
 			wanted = append(wanted, i)
 		}
 	}

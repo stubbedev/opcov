@@ -1,0 +1,88 @@
+{"targets": ["method App\\Calls\\Service::__invoke"], "within": ["app/Calls"]}
+-- app/Calls/Invokes.php --
+<?php
+
+namespace App\Calls;
+
+final class Invokes
+{
+    public function run(Service $service, array $items, $untyped, string $text): void
+    {
+        $service();
+        array_map(new Service(), $items);
+        $untyped();
+        strlen($service::class);
+        $text();
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- want --
+app/Calls/Invokes.php:9 method App\Calls\Service::__invoke typed
+app/Calls/Invokes.php:10 method App\Calls\Service::__invoke typed
+app/Calls/Invokes.php:11 method App\Calls\Service::__invoke unresolved_receiver

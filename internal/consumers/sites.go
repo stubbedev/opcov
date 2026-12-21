@@ -283,12 +283,22 @@ func (c *collector) candidates(name ast.Name, symbol names.Symbol) ([]string, bo
 func (c *collector) functionCall(call ast.Call) {
 	fetch, ok := ast.As[ast.ConstFetch](call.Callee())
 	if !ok {
+		c.invoked(call)
 		return
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		c.arguments(call.Args(), c.functions(candidates))
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
+}
+
+func (c *collector) invoked(call ast.Call) {
+	c.place(call.Callee(), func() (target.Resolution, bool) { return target.Typed, true })
+	if partiallyApplied(call.Expr()) {
+		return
+	}
+	receivers, _ := c.receiver(call.Callee())
+	c.arguments(call.Args(), c.methods(receivers, methodInvoke, true))
 }
 
 func (c *collector) constant(fetch ast.ConstFetch) {
