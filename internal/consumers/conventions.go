@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	laravelContainers          = []string{`Illuminate\Container\Container`, `Illuminate\Contracts\Container\Container`}
+	laravelContainers          = []string{`Illuminate\Container\Container`, laravelContainer}
 	laravelGates               = []string{`Illuminate\Auth\Access\Gate`, `Illuminate\Contracts\Auth\Access\Gate`}
 	laravelValidationFactories = []string{`Illuminate\Validation\Factory`, `Illuminate\Contracts\Validation\Factory`}
 	laravelViewFactories       = []string{`Illuminate\View\Factory`, `Illuminate\Contracts\View\Factory`}

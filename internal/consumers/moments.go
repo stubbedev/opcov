@@ -7,15 +7,21 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
 const (
-	methodToResponse        = "toResponse"
-	phpThrowable            = "Throwable"
-	laravelExceptionHandler = `Illuminate\Contracts\Debug\ExceptionHandler`
-	laravelHandler          = `Illuminate\Foundation\Exceptions\Handler`
+	methodToResponse         = "toResponse"
+	phpThrowable             = "Throwable"
+	laravelExceptionHandler  = `Illuminate\Contracts\Debug\ExceptionHandler`
+	laravelHandler           = `Illuminate\Foundation\Exceptions\Handler`
+	laravelFormRequest       = `Illuminate\Foundation\Http\FormRequest`
+	laravelValidatesResolved = `Illuminate\Contracts\Validation\ValidatesWhenResolved`
+	laravelValidatesTrait    = `Illuminate\Validation\ValidatesWhenResolvedTrait`
+	laravelAppFacade         = `Illuminate\Support\Facades\App`
+	laravelContainer         = `Illuminate\Contracts\Container\Container`
 )
 
 var (
@@ -39,6 +45,18 @@ var (
 		`Symfony\Component\HttpKernel\Exception\NotFoundHttpException`,
 		`Illuminate\Http\Exceptions\HttpResponseException`,
 	}
+	validated = []string{"validateResolved"}
+	validates = []string{
+		"prepareForValidation", "passesAuthorization", "authorize", "failedAuthorization", "getValidatorInstance", "validator",
+		"isPrecognitive", "failedValidation", "passedValidation",
+	}
+	formRequestHooks = []string{
+		"setContainer", "setRedirector", "configureFromAttributes", "nearestClassWithAttribute", "withValidator", "after",
+		"shouldFailOnUnknownFields", "validateNoUnknownFields", "setValidator", "createDefaultValidator", "validationRules", "rules",
+		"validationData", "messages", "attributes", "filterPrecognitiveRules", "getRedirectUrl",
+	}
+	resolvers       = []string{"make", "makeWith", "get"}
+	onResolve       = []moment{momentResolved}
 	onThrowOrReport = []moment{momentThrown, momentReported}
 	onThrow         = []moment{momentThrown}
 )
@@ -46,7 +64,8 @@ var (
 type moment uint8
 
 const (
-	momentThrown moment = iota
+	momentResolved moment = iota
+	momentThrown
 	momentReported
 	momentResponded
 	momentCount
@@ -58,7 +77,7 @@ var momentWords = [momentCount][]string{
 	momentResponded: {token.TextReturn, token.TextFn, "abort", "abort_if", "abort_unless"},
 }
 
-var momentReadings = [momentCount]reading{momentThrown: readClassNames, momentReported: readClassNames, momentResponded: readObjects}
+var momentReadings = [momentCount]reading{momentResolved: readObjects, momentThrown: readClassNames, momentReported: readClassNames, momentResponded: readObjects}
 
 type handing struct {
 	function  string
@@ -96,6 +115,9 @@ func onMoments(requires string, members []string, moments []moment, s subject) m
 }
 
 var momentHooks = []momentHook{
+	onMoments(laravelValidatesResolved, validated, onResolve, ownInstance),
+	onMoments(laravelValidatesTrait, validates, onResolve, ownInstance),
+	onMoments(laravelFormRequest, formRequestHooks, onResolve, ownInstance),
 	onMoments(phpThrowable, exceptionReports, onThrowOrReport, ownInstance),
 	onMoments(phpThrowable, exceptionRenders, onThrow, ownInstance),
 	onMoments(laravelResponsable, []string{methodToResponse}, []moment{momentResponded, momentThrown}, ownInstance),
@@ -105,23 +127,62 @@ var momentHooks = []momentHook{
 	onMoments(laravelExceptionHandler, handledRenders, onThrow, anyInstance),
 }
 
+type handedClasses func(argument) []string
+
+func fixed(classes []string) handedClasses { return func(argument) []string { return classes } }
+
+func argumentNames(a argument) []string { return a.names }
+
 type functionHand struct {
 	function string
 	moment   moment
-	classes  []string
+	classes  handedClasses
 }
 
 var functionHands = []functionHand{
-	{function: "abort", moment: momentThrown, classes: aborted},
-	{function: "abort_if", moment: momentThrown, classes: aborted},
-	{function: "abort_unless", moment: momentThrown, classes: aborted},
+	{function: "app", moment: momentResolved, classes: argumentNames},
+	{function: "resolve", moment: momentResolved, classes: argumentNames},
+	{function: "abort", moment: momentThrown, classes: fixed(aborted)},
+	{function: "abort_if", moment: momentThrown, classes: fixed(aborted)},
+	{function: "abort_unless", moment: momentThrown, classes: fixed(aborted)},
 }
 
-func (f *framework) handedByFunction(candidates []string) []occurrence {
+type methodHand struct {
+	class   string
+	methods []string
+	moment  moment
+}
+
+var methodHands = []methodHand{
+	{class: laravelContainer, methods: resolvers, moment: momentResolved},
+	{class: laravelAppFacade, methods: resolvers, moment: momentResolved},
+}
+
+func handedMet(m moment, classes []string, r target.Resolution) []occurrence {
+	if len(classes) == 0 {
+		return nil
+	}
+	return []occurrence{met{moment: m, classes: knownClasses(classes...), resolution: r}}
+}
+
+func (f *framework) handedByFunction(candidates []string, arg argument) []occurrence {
 	var found []occurrence
 	for _, h := range functionHands {
-		if slices.ContainsFunc(candidates, func(c string) bool { return strings.EqualFold(c, h.function) }) {
-			found = append(found, met{moment: h.moment, classes: knownClasses(h.classes...)})
+		if listed(candidates, h.function) {
+			found = append(found, handedMet(h.moment, h.classes(arg), target.Typed)...)
+		}
+	}
+	return found
+}
+
+func (f *framework) handedByMethod(member string, receivers Classes, arg argument) []occurrence {
+	var found []occurrence
+	for _, h := range methodHands {
+		if !listed(h.methods, member) {
+			continue
+		}
+		if r, ok := anyIs(f.h, receivers, h.class); ok {
+			found = append(found, handedMet(h.moment, arg.names, r)...)
 		}
 	}
 	return found
@@ -132,7 +193,12 @@ type HandedUse struct {
 	Classes Classes
 }
 
-func (r HandedUse) word() string { return momentWords[r.Moment][0] }
+func (r HandedUse) word() string {
+	if words := momentWords[r.Moment]; len(words) > 0 {
+		return words[0]
+	}
+	return firstShortName(r.Classes.Known)
+}
 
 func (r HandedUse) forCopy(user, parent string) Reference {
 	r.Classes = r.Classes.forCopy(user, parent)
@@ -140,8 +206,9 @@ func (r HandedUse) forCopy(user, parent string) Reference {
 }
 
 type met struct {
-	moment  moment
-	classes Classes
+	moment     moment
+	classes    Classes
+	resolution target.Resolution
 }
 
 func (met) occurs() {}
@@ -158,12 +225,13 @@ func (m meets) reached(f *framework, o occurrence) (target.Resolution, bool) {
 		return 0, false
 	}
 	if m.subject == anyInstance {
-		return target.Typed, true
+		return at.resolution, true
 	}
-	return at.classes.matching(func(class string) bool { return f.h.Exists(class) && m.runs.creates(f.h, class) })
+	r, ok := at.classes.matching(func(class string) bool { return f.h.Exists(class) && m.runs.creates(f.h, class) })
+	return r.Max(at.resolution), ok
 }
 
-func (m meets) needles(*framework) []string {
+func (m meets) needles(f *framework) []string {
 	needles := slices.Clone(momentWords[m.moment])
 	for _, h := range handings {
 		if h.moment == m.moment {
@@ -173,6 +241,16 @@ func (m meets) needles(*framework) []string {
 	for _, h := range functionHands {
 		if h.moment == m.moment {
 			needles = append(needles, h.function)
+		}
+	}
+	for _, h := range methodHands {
+		if h.moment == m.moment {
+			needles = append(needles, h.methods...)
+		}
+	}
+	if m.moment == momentResolved && m.subject == ownInstance {
+		for _, class := range append([]string{m.runs.class}, f.h.Descendants(m.runs.class)...) {
+			needles = append(needles, index.ShortName(class))
 		}
 	}
 	return needles

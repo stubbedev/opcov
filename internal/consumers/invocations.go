@@ -30,6 +30,12 @@ func (r response) proven() bool { return r.routed == nil && r.certainty == targe
 
 type recipient interface {
 	closureResponse(h *index.Hierarchy) *response
+	closureResolution(h *index.Hierarchy) *response
+}
+
+type invoking struct {
+	responded *response
+	resolved  *response
 }
 
 type functionRecipient struct{ declared bool }
@@ -47,28 +53,65 @@ func (r functionRecipient) closureResponse(*index.Hierarchy) *response {
 	return &response{certainty: target.ByName}
 }
 
-func (r callRecipient) closureResponse(h *index.Hierarchy) *response {
-	routed := slices.ContainsFunc(laravelRouters, func(router string) bool {
-		return h.Exists(router) && slices.ContainsFunc(r.classes.Known, func(known string) bool {
-			return h.Exists(known) && h.Is(known, router)
+func (r functionRecipient) closureResolution(h *index.Hierarchy) *response {
+	return r.closureResponse(h)
+}
+
+func (r callRecipient) calls(h *index.Hierarchy, classes, members []string) bool {
+	return slices.ContainsFunc(classes, func(class string) bool {
+		return h.Exists(class) && slices.ContainsFunc(r.classes.Known, func(known string) bool {
+			return h.Exists(known) && h.Is(known, class)
 		})
-	}) && (!r.named || listed(routeActions, r.member))
+	}) && (!r.named || listed(members, r.member))
+}
+
+func (r callRecipient) certainty(reached bool) *response {
 	switch {
-	case routed && r.named:
+	case reached && r.named:
 		return &response{certainty: target.Typed}
-	case routed || r.classes.Open:
+	case reached || r.classes.Open:
 		return &response{certainty: target.ByName}
 	}
 	return nil
 }
 
-func methodResponse(h *index.Hierarchy, class, method string) *response {
+func (r callRecipient) closureResponse(h *index.Hierarchy) *response {
+	return r.certainty(r.calls(h, laravelRouters, routeActions))
+}
+
+func (r callRecipient) closureResolution(h *index.Hierarchy) *response {
+	return r.certainty(r.calls(h, laravelRouters, routeActions) || r.calls(h, []string{laravelContainer, laravelAppFacade}, []string{methodCall}))
+}
+
+func public(h *index.Hierarchy, class, method string) bool {
 	lookup, ok := h.Lookup(target.Method, class, method)
-	if !ok || lookup.Visibility() != symbols.Public || strings.EqualFold(method, token.TextConstructor) {
-		return nil
-	}
+	return ok && lookup.Visibility() == symbols.Public
+}
+
+func routedResponse(class, method string) *response {
 	return &response{certainty: target.Typed, routed: &routes.Action{Class: class, Method: method}}
 }
+
+func handlesItself(h *index.Hierarchy, class, method string) bool {
+	return listed([]string{methodHandle, token.TextInvoke}, method) &&
+		(h.Is(class, classCommand) || h.UsesTrait(class, classBusDispatchable) || h.Exists(classShouldQueue) && h.Is(class, classShouldQueue))
+}
+
+func methodInvocation(h *index.Hierarchy, class, method string) invoking {
+	if !public(h, class, method) {
+		return invoking{}
+	}
+	resolved := routedResponse(class, method)
+	if handlesItself(h, class, method) {
+		resolved = &response{certainty: target.Typed}
+	}
+	if strings.EqualFold(method, token.TextConstructor) {
+		return invoking{resolved: resolved}
+	}
+	return invoking{responded: routedResponse(class, method), resolved: resolved}
+}
+
+var functionInvocation = invoking{resolved: &response{certainty: target.ByName}}
 
 func (c *collector) handTo(args ast.ArgList, to recipient) {
 	for _, value := range scripts.ArgumentValues(args) {
@@ -79,13 +122,26 @@ func (c *collector) handTo(args ast.ArgList, to recipient) {
 	}
 }
 
-func (c *collector) closureResponse(n ast.Node) *response {
+func (c *collector) closureInvocation(n ast.Node) invoking {
 	to, handed := c.recipients[n.Span().Start]
 	if !handed {
-		return &response{certainty: target.ByName}
+		return invoking{responded: &response{certainty: target.ByName}, resolved: &response{certainty: target.ByName}}
 	}
 	delete(c.recipients, n.Span().Start)
-	return to.closureResponse(c.h)
+	return invoking{responded: to.closureResponse(c.h), resolved: to.closureResolution(c.h)}
+}
+
+func (c *collector) resolvedParameters(params ast.Nodes[ast.Param], r *response) {
+	if r == nil {
+		return
+	}
+	for _, param := range params.All() {
+		classes := classesOf(c.nativeType(param.Type()), c.this(), readObjects)
+		if len(classes.Known) == 0 {
+			continue
+		}
+		c.found = append(c.found, c.locate(param.Node(), HandedUse{Moment: momentResolved, Classes: knownClasses(classes.Known...)}, r.certainty, r.routed))
+	}
 }
 
 func (c *collector) respond(value ast.Expr, r *response) {
@@ -122,7 +178,11 @@ func (m *matcher) entered(action routes.Action, using string) target.Resolution 
 	}
 	for _, a := range actions {
 		member := target.Target{Kind: target.Method, Class: a.Class, Member: a.Method}
-		if slices.ContainsFunc(m.f.routes.Entering(member), func(e routes.Entry) bool { return e.Runs.Kind == routes.RunsAction }) {
+		wanted := routes.RunsAction
+		if strings.EqualFold(a.Method, token.TextConstructor) {
+			wanted = routes.RunsController
+		}
+		if slices.ContainsFunc(m.f.routes.Entering(member), func(e routes.Entry) bool { return e.Runs.Kind == wanted }) {
 			return target.Typed
 		}
 	}

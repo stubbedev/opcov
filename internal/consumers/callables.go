@@ -698,9 +698,13 @@ func (c *collector) functionBody(function ast.FunctionDecl) body {
 }
 
 func (c *collector) closureBody(n ast.Node, params ast.Nodes[ast.Param], returnType ast.Type) body {
-	var native types.Type
-	if !returnType.IsNil() {
-		native, _ = codex.NativeType(c.dst, returnType, codex.Source{Text: c.source.Src, Names: c.source.Names})
+	return closureBody{cb: c.h.Codebase(), dst: c.dst, callable: c.typeOf(n.ID()), native: c.nativeType(returnType), params: params, src: c.source.Src}
+}
+
+func (c *collector) nativeType(hint ast.Type) types.Type {
+	if hint.IsNil() {
+		return types.Type{}
 	}
-	return closureBody{cb: c.h.Codebase(), dst: c.dst, callable: c.typeOf(n.ID()), native: native, params: params, src: c.source.Src}
+	native, _ := codex.NativeType(c.dst, hint, codex.Source{Text: c.source.Src, Names: c.source.Names})
+	return native
 }

@@ -129,7 +129,7 @@ func listed(list []string, wanted string) bool {
 }
 
 func (f *framework) basedOn(class, ancestor string) bool {
-	return f.h.Exists(ancestor) && f.h.Is(class, ancestor)
+	return f.h.Exists(ancestor) && (f.h.Is(class, ancestor) || f.h.UsesTrait(class, ancestor))
 }
 
 func (f *framework) hooked(hooks []hooked, class, method string) bool {

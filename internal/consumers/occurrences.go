@@ -16,10 +16,12 @@ func (f *framework) occurrences(r Reference, scope string) []occurrence {
 	case StaticUse:
 		found := []occurrence{called{member: r.Member, calling: onClass, receivers: r.Receivers, query: r.Receivers}}
 		found = append(found, f.namedByMethod(r.Member, r.Receivers, r.Argument)...)
+		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument)...)
 		return append(found, f.creations(r.Member, r.Receivers)...)
 	case MethodUse:
 		found := []occurrence{called{member: r.Member, calling: onObject, receivers: r.Receivers, query: r.Query}}
 		found = append(found, f.namedByMethod(r.Member, r.Receivers, r.Argument)...)
+		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument)...)
 		if !listed(relationDefinitions, r.Member) {
 			return found
 		}
@@ -34,7 +36,7 @@ func (f *framework) occurrences(r Reference, scope string) []occurrence {
 		found := f.named(r.Argument, func(c caller) (target.Resolution, bool) {
 			return target.Typed, c.function != "" && listed(r.Candidates, c.function)
 		})
-		return append(found, f.handedByFunction(r.Candidates)...)
+		return append(found, f.handedByFunction(r.Candidates, r.Argument)...)
 	case PropertyUse:
 		if len(r.Fetched.Known) > 0 || r.Fetched.Open {
 			return []occurrence{fetched{classes: r.Fetched}}

@@ -146,19 +146,28 @@ func (c *collector) walk(root ast.Node) {
 			c.staticProperty(ast.Narrow[ast.StaticPropertyFetch](n))
 		case ast.KindMethod:
 			method := ast.Narrow[ast.Method](n)
-			c.enter(n, c.methodBody(method), c.enclosingMethod(method))
+			name := c.text(method.Name().Node())
+			invoked := methodInvocation(c.h, c.frame().class, name)
+			c.resolvedParameters(method.Params(), invoked.resolved)
+			c.enter(n, c.methodBody(method), enclosing{method: name, static: staticMethod(method), response: invoked.responded})
 			return false
 		case ast.KindFunctionDecl:
-			c.enter(n, c.functionBody(ast.Narrow[ast.FunctionDecl](n)), enclosing{})
+			function := ast.Narrow[ast.FunctionDecl](n)
+			c.resolvedParameters(function.Params(), functionInvocation.resolved)
+			c.enter(n, c.functionBody(function), enclosing{})
 			return false
 		case ast.KindClosure:
 			closure := ast.Narrow[ast.Closure](n)
-			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: c.closureResponse(n), contained: c.contained[n.Span().Start]})
+			invoked := c.closureInvocation(n)
+			c.resolvedParameters(closure.Params(), invoked.resolved)
+			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: invoked.responded, contained: c.contained[n.Span().Start]})
 			return false
 		case ast.KindArrowFunction:
 			arrow := ast.Narrow[ast.ArrowFunction](n)
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
-			e := enclosing{response: c.closureResponse(n), answering: []ast.Span{arrow.Body().Span()}, contained: c.contained[n.Span().Start]}
+			invoked := c.closureInvocation(n)
+			c.resolvedParameters(arrow.Params(), invoked.resolved)
+			e := enclosing{response: invoked.responded, answering: []ast.Span{arrow.Body().Span()}, contained: c.contained[n.Span().Start]}
 			c.coerce(arrow.Body(), returnPosition{b})
 			if !e.contained {
 				c.place(arrow.Body(), returnPosition{b})
@@ -487,11 +496,6 @@ type enclosing struct {
 	response  *response
 	answering []ast.Span
 	contained bool
-}
-
-func (c *collector) enclosingMethod(method ast.Method) enclosing {
-	name := c.text(method.Name().Node())
-	return enclosing{method: name, static: staticMethod(method), response: methodResponse(c.h, c.frame().class, name)}
 }
 
 func staticMethod(method ast.Method) bool {
