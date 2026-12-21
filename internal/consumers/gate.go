@@ -436,6 +436,61 @@ func (g *gate) resourceAbilities(h *index.Hierarchy, controller string) ([]abili
 	return nil, false
 }
 
+type Gate struct {
+	h *index.Hierarchy
+	g *gate
+}
+
+func (s *Searcher) Gate() Gate { return Gate{h: s.x.Hierarchy(), g: &s.framework().gate} }
+
+func (g Gate) Bound(class, method, parameter string) (string, bool) {
+	return boundParameter(g.h, class, method, parameter)
+}
+
+func (g Gate) Checked(ability, subject string) []target.Target {
+	h := g.h
+	reached := make([]target.Target, 0, len(g.g.callbacks))
+	enter := func(class, method string) {
+		reached = append(reached, target.Target{Kind: target.Method, Class: class, Member: method})
+	}
+	before := func(class string) {
+		if publicMethod(h, class, methodBefore) {
+			enter(class, methodBefore)
+		}
+	}
+	for _, c := range g.g.callbacks {
+		enter(c.class, c.method)
+	}
+	method := abilityMethod(ability)
+	var policies []string
+	if subject != "" && h.Exists(subject) {
+		for _, f := range g.g.policiesFor(h, subject) {
+			if f.policy.kind == policyOf && f.resolution == target.Typed && publicMethod(h, f.policy.class, method) {
+				policies = append(policies, f.policy.class)
+			}
+		}
+	}
+	for _, p := range policies {
+		enter(p, method)
+		before(p)
+	}
+	if len(policies) == 0 {
+		for _, d := range g.g.defined {
+			if name, ok := d.ability.resolved(h); !ok || name != ability {
+				continue
+			}
+			enter(d.callback.class, d.callback.method)
+			if d.callback.invocation == invokedAsPolicy {
+				before(d.callback.class)
+			}
+		}
+	}
+	slices.SortFunc(reached, func(a, b target.Target) int {
+		return cmp.Or(cmp.Compare(a.Class, b.Class), cmp.Compare(a.Member, b.Member))
+	})
+	return slices.Compact(reached)
+}
+
 func snake(name string) string {
 	var snaked strings.Builder
 	for i, r := range name {

@@ -23,6 +23,7 @@ const (
 	handle             = "handle"
 	construct          = "__construct"
 	terminate          = "terminate"
+	authorize          = `Illuminate\Auth\Middleware\Authorize`
 
 	errRoutes  = "cannot read the routes %s: %w"
 	errJSON    = "the routes are not the JSON array `php artisan route:list --json` writes: %w"
@@ -65,15 +66,17 @@ const (
 	RunsAction RunsKind = iota
 	RunsController
 	RunsMiddleware
+	RunsAbility
 )
 
-var runsNames = [...]string{RunsAction: "action", RunsController: "controller", RunsMiddleware: "middleware"}
+var runsNames = [...]string{RunsAction: "action", RunsController: "controller", RunsMiddleware: "middleware", RunsAbility: "ability"}
 
 func (k RunsKind) String() string { return runsNames[k] }
 
 type Runs struct {
 	Kind       RunsKind
 	Parameters []string
+	Ability    string
 }
 
 func (r Runs) String() string {
@@ -85,12 +88,14 @@ func (r Runs) String() string {
 			return r.Kind.String()
 		}
 		return r.Kind.String() + " with " + strings.Join(r.Parameters, parametersJoiner)
+	case RunsAbility:
+		return r.Kind.String() + " " + r.Ability
 	}
 	return r.Kind.String()
 }
 
 func (r Runs) compare(other Runs) int {
-	return cmp.Or(cmp.Compare(r.Kind, other.Kind), slices.Compare(r.Parameters, other.Parameters))
+	return cmp.Or(cmp.Compare(r.Kind, other.Kind), slices.Compare(r.Parameters, other.Parameters), cmp.Compare(r.Ability, other.Ability))
 }
 
 type Entry struct {
@@ -109,13 +114,17 @@ type entryJSON struct {
 	Domain     *string   `json:"domain"`
 	As         string    `json:"as"`
 	Parameters *[]string `json:"parameters,omitempty"`
+	Ability    *string   `json:"ability,omitempty"`
 }
 
 func (e Entry) MarshalJSON() ([]byte, error) {
 	out := entryJSON{Methods: e.Route.Methods, URI: e.Route.URI, Name: e.Route.Name, Domain: e.Route.Domain, As: e.Runs.Kind.String()}
-	if e.Runs.Kind == RunsMiddleware {
+	switch e.Runs.Kind {
+	case RunsMiddleware:
 		parameters := append([]string{}, e.Runs.Parameters...)
 		out.Parameters = &parameters
+	case RunsAbility:
+		out.Ability = &e.Runs.Ability
 	}
 	var b bytes.Buffer
 	encoder := json.NewEncoder(&b)
@@ -211,6 +220,11 @@ type Places interface {
 	ClassFile(class string) (string, bool)
 }
 
+type Gate interface {
+	Checked(ability, subject string) []target.Target
+	Bound(class, method, parameter string) (string, bool)
+}
+
 type methodKey struct {
 	class  string
 	method string
@@ -222,6 +236,7 @@ type Table struct {
 
 type builder struct {
 	classes Classes
+	gate    Gate
 	table   Table
 }
 
@@ -254,6 +269,32 @@ func (b *builder) middleware(route Route, m Middleware) {
 	}
 }
 
+func (b *builder) subject(action *Action, models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	model := strings.TrimSpace(models[0])
+	if strings.Contains(model, classSeparator) {
+		return className(model)
+	}
+	if action == nil {
+		return ""
+	}
+	bound, _ := b.gate.Bound(action.Class, action.Method, model)
+	return bound
+}
+
+func (b *builder) abilities(route Route, action *Action, m Middleware) {
+	if !strings.EqualFold(m.Class, authorize) || len(m.Parameters) == 0 {
+		return
+	}
+	ability := m.Parameters[0]
+	runs := Runs{Kind: RunsAbility, Ability: ability}
+	for _, reached := range b.gate.Checked(ability, b.subject(action, m.Parameters[1:])) {
+		b.enterDeclared(reached.Class, reached.Member, route, runs)
+	}
+}
+
 func check(routes Routes, classes Classes, places Places) error {
 	for _, d := range routes.Declared {
 		for _, m := range d.Middleware {
@@ -269,17 +310,18 @@ func check(routes Routes, classes Classes, places Places) error {
 	return nil
 }
 
-func NewTable(routes Routes, classes Classes, places Places) (Table, error) {
+func NewTable(routes Routes, classes Classes, places Places, gate Gate) (Table, error) {
 	if err := check(routes, classes, places); err != nil {
 		return Table{}, err
 	}
-	b := builder{classes: classes, table: Table{byMethod: map[methodKey][]Entry{}}}
+	b := builder{classes: classes, gate: gate, table: Table{byMethod: map[methodKey][]Entry{}}}
 	for _, d := range routes.Declared {
 		if d.Action != nil {
 			b.action(d.Route, *d.Action)
 		}
 		for _, m := range d.Middleware {
 			b.middleware(d.Route, m)
+			b.abilities(d.Route, d.Action, m)
 		}
 	}
 	for key, entries := range b.table.byMethod {

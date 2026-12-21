@@ -87,7 +87,7 @@ func (l *Live) Warm() int {
 }
 
 func (w *Live) Answer(q consumers.Query, declared routes.Routes) (Answer, error) {
-	table, err := routes.NewTable(declared, w.index.Hierarchy(), w.project)
+	table, err := routes.NewTable(declared, w.index.Hierarchy(), w.project, w.searcher.Gate())
 	if err != nil {
 		return Answer{}, err
 	}
