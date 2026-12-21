@@ -1,6 +1,4 @@
 {"targets": ["method App\\Implicit\\Bag::offsetGet", "method App\\Implicit\\Bag::offsetSet", "method App\\Implicit\\Bag::offsetExists", "method App\\Implicit\\Bag::offsetUnset"], "within": ["app/Implicit/Uses"]}
--- skip --
-needs phpkit to type the container of an offset write: Inspect records no type for $bag in $bag['a'] = 1 or $bag[] = 2, so offsetSet there is an unresolved use and $plain['a'] = ... one more
 -- app/Implicit/Subjects.php --
 <?php
 

@@ -154,7 +154,7 @@ func (c *collector) accessed(n ast.Node) {
 		assign := ast.Narrow[ast.Assign](n)
 		c.mark(assign.Target(), assignedUsage(assign.Op()))
 		if assign.Op() == token.Equals {
-			c.destructured(assign.Target(), c.typeOf(assign.Value().ID()))
+			c.destructured(assign.Target())
 		}
 	case ast.KindUnary:
 		unary := ast.Narrow[ast.Unary](n)
