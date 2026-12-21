@@ -1,2 +1,1 @@
 # case reason: cases that wait on phpkit; each one fails the run once it passes, so it is taken off this list
-held `the elements of a foreach over an IteratorAggregate (Shelf::getIterator) carry every doubt, so $type?->value on a mutation-free holder stays undecided`

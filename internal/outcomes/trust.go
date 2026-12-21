@@ -315,7 +315,7 @@ func (f *file) reference(e ast.Expr, s *scope) {
 }
 
 func (f *file) escape(e ast.Expr, s *scope) {
-	if e.IsNil() {
+	if e.IsNil() || f.inert(f.result.TypeOf(e.ID())) {
 		return
 	}
 	if v, found := base(e); found {
@@ -709,6 +709,32 @@ func (f *file) immutable(t types.Type) bool {
 		}
 		if _, enum := f.enumCases(atom.Class()); atom.Kind() != types.KindNamed || !enum {
 			return false
+		}
+	}
+	return len(found) > 0
+}
+
+func (f *file) inert(t types.Type) bool {
+	found := atoms(t)
+	for _, atom := range found {
+		switch atom.Kind() {
+		case types.KindArray, types.KindList:
+			if !f.inert(atom.Value()) {
+				return false
+			}
+		case types.KindShape:
+			for item := range atom.Elems() {
+				if !f.inert(item.Value()) {
+					return false
+				}
+			}
+			if atom.Unsealed() && !f.inert(atom.Value()) {
+				return false
+			}
+		default:
+			if !f.immutable(atom) {
+				return false
+			}
 		}
 	}
 	return len(found) > 0
