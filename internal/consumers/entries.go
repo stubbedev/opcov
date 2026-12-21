@@ -19,7 +19,7 @@ const (
 	prefixTestMethod = "test"
 )
 
-var pestTestFunctions = []string{"test", "it", "describe"}
+var pestTestFunctions = []string{pestTest, pestIt, pestDescribe}
 
 type entryKind uint8
 
@@ -345,7 +345,7 @@ func (s *Searcher) pestFile(path string) bool {
 		}
 		written, resolved := pestFunction(source.Names, fetch, source.Src)
 		for _, name := range []string{resolved, written} {
-			if slices.ContainsFunc(pestTestFunctions, func(test string) bool { return strings.EqualFold(test, name) }) && f.declaredByPest(name) {
+			if slices.ContainsFunc(pestTestFunctions, func(test string) bool { return strings.EqualFold(test, name) }) && f.pest.declares(name) {
 				return true
 			}
 		}

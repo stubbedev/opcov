@@ -114,10 +114,16 @@ type registration struct {
 	configKey string
 }
 
+type mixed struct {
+	method memberRef
+	by     rebinding
+}
+
 type registered struct {
 	entries []registration
 	serving []serving
 	macros  []macroClosure
+	mixed   []mixed
 	untyped []string
 }
 
@@ -133,8 +139,10 @@ type registeringCall struct {
 
 func (r registeringCall) static() bool { return r.object.IsNil() }
 
-func (r registeringCall) argument(at int) (ast.Expr, bool) {
-	args := r.args.Args()
+func (r registeringCall) argument(at int) (ast.Expr, bool) { return argumentAt(r.args, at) }
+
+func argumentAt(list ast.ArgList, at int) (ast.Expr, bool) {
+	args := list.Args()
 	if at >= args.Len() || args.At(at).Placeholder() || args.At(at).Unpack() {
 		return ast.Expr{}, false
 	}
@@ -343,13 +351,17 @@ func (c *collector) registersMixin(call registeringCall) {
 	if !ok {
 		return
 	}
-	mixed := c.concrete(c.classes(mixin.ID()))
-	if mixed.Open || len(mixed.Known) == 0 {
+	mixedIn := c.concrete(c.classes(mixin.ID()))
+	if mixedIn.Open || len(mixedIn.Known) == 0 {
 		c.registered.unattributed(c.runs, registersMixin)
 		return
 	}
 	macro := c.macroOn(call)
-	for _, class := range mixed.Known {
+	by := rebinding{}
+	if holder, ok := call.receivers.one(); ok {
+		by = rebindsTo(holder)
+	}
+	for _, class := range mixedIn.Known {
 		k, ok := c.h.Class(class)
 		if !ok {
 			continue
@@ -359,6 +371,7 @@ func (c *collector) registersMixin(call registeringCall) {
 				continue
 			}
 			name := m.Name()
+			c.registered.mixed = append(c.registered.mixed, mixed{method: refOf(m.Declaring().Name(), name), by: by})
 			macro.Name = &name
 			c.registered.entries = append(c.registered.entries, registration{runs: runner{class: m.Declaring().Name(), member: name}, entry: macro})
 		}

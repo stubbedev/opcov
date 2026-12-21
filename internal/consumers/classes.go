@@ -36,6 +36,13 @@ func sortedSet(items []string) []string {
 	return slices.Compact(sorted)
 }
 
+func (c Classes) one() (string, bool) {
+	if c.Open || len(c.Known) != 1 {
+		return "", false
+	}
+	return c.Known[0], true
+}
+
 func (c Classes) with(classes []string) Classes {
 	return Classes{Known: sortedSet(classes), Open: c.Open}
 }

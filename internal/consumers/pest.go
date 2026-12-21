@@ -153,32 +153,48 @@ func (b pestBinding) covers(file string) bool {
 	return false
 }
 
-func (f *framework) boundCase(b pestBinding) (string, bool) {
+type pestCases struct {
+	h        *index.Hierarchy
+	relative func(abs string) string
+	bound    map[string][]pestBinding
+}
+
+func newPestCases(x *index.Index, all []*hooks) *pestCases {
+	p := &pestCases{h: x.Hierarchy(), relative: x.Project().Relative, bound: map[string][]pestBinding{}}
+	for i, source := range x.Sources() {
+		if found := all[i].pest; len(found) > 0 {
+			p.bound[source.Path] = found
+		}
+	}
+	return p
+}
+
+func (p *pestCases) boundCase(b pestBinding) (string, bool) {
 	for _, class := range b.classes {
-		if k, ok := f.h.Class(class); ok && !f.h.IsTrait(class) {
+		if k, ok := p.h.Class(class); ok && !p.h.IsTrait(class) {
 			return k.Name(), true
 		}
 	}
 	return "", false
 }
 
-func (f *framework) testCase(file string) string {
-	for _, b := range f.pest[file] {
-		if bound, ok := f.boundCase(b); ok && !b.scoped {
+func (p *pestCases) testCase(file string) string {
+	for _, b := range p.bound[file] {
+		if bound, ok := p.boundCase(b); ok && !b.scoped {
 			return bound
 		}
 	}
-	for _, b := range f.pest[pestConfiguration] {
-		if bound, ok := f.boundCase(b); ok && b.scoped && b.covers(file) {
+	for _, b := range p.bound[pestConfiguration] {
+		if bound, ok := p.boundCase(b); ok && b.scoped && b.covers(file) {
 			return bound
 		}
 	}
 	return classPHPUnitCase
 }
 
-func (f *framework) declaredByPest(function string) bool {
-	declared, ok := f.h.Codebase().Function(function)
-	return ok && path.Clean(f.relative(declared.File().Path())) == pestFunctions
+func (p *pestCases) declares(function string) bool {
+	declared, ok := p.h.Codebase().Function(function)
+	return ok && path.Clean(p.relative(declared.File().Path())) == pestFunctions
 }
 
 func pestFunction(table *names.Table, fetch ast.ConstFetch, src string) (written, resolved string) {
@@ -188,14 +204,4 @@ func pestFunction(table *names.Table, fetch ast.ConstFetch, src string) (written
 		resolved = found.Name
 	}
 	return written, resolved
-}
-
-func pestBindings(x *index.Index, all []*hooks) map[string][]pestBinding {
-	bindings := map[string][]pestBinding{}
-	for i, source := range x.Sources() {
-		if found := all[i].pest; len(found) > 0 {
-			bindings[source.Path] = found
-		}
-	}
-	return bindings
 }

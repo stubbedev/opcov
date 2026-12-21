@@ -27,8 +27,8 @@ func (s objectSender) forCopy(user, parent string) sender {
 }
 
 func (s pestSender) sentBy(f *framework) Classes {
-	if fromPestPlugin(s.function) || f.declaredByPest(s.function) {
-		return knownClasses(f.testCase(s.file))
+	if fromPestPlugin(s.function) || f.pest.declares(s.function) {
+		return knownClasses(f.pest.testCase(s.file))
 	}
 	return unknownClasses()
 }

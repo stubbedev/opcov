@@ -133,13 +133,14 @@ func (e exceptionEntry) Describe() string {
 
 type registry struct {
 	members map[memberRef][]EntryPoint
+	mixed   mixedMethods
 	scripts map[string][]EntryPoint
 	serving []serving
 	untyped []Untyped
 }
 
 func newRegistry() registry {
-	return registry{members: map[memberRef][]EntryPoint{}, scripts: map[string][]EntryPoint{}}
+	return registry{members: map[memberRef][]EntryPoint{}, mixed: mixedMethods{}, scripts: map[string][]EntryPoint{}}
 }
 
 func (r *registry) add(path string, runs runner, entry EntryPoint) {
@@ -161,6 +162,9 @@ func (r *registry) merge(path string, found registered, configuration scripts.Co
 			}
 		}
 		r.add(path, n.runs, entry)
+	}
+	for _, m := range found.mixed {
+		r.mixed.add(m.method, m.by)
 	}
 	r.serving = append(r.serving, found.serving...)
 	for _, message := range found.untyped {

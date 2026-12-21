@@ -175,20 +175,52 @@ func (m macroParameters) ClosureParams(c analyzer.Call, arg int) ([]types.Type, 
 	return params, true
 }
 
-func (s *Searcher) narrowed(registering []int) map[int]*facts {
+func (s *Searcher) narrowed(registering []int, mixed mixedMethods) map[int]*facts {
+	narrowed := map[int]*facts{}
+	analyzers := s.analyzers
+	if parameters := s.macroParameters(registering); len(parameters.supplied) > 0 {
+		analyzers = s.analyzersWith(parameters.plugin)
+		for at := range parameters.supplied {
+			if i, ok := s.holding(at.path); ok {
+				narrowed[i] = nil
+			}
+		}
+	}
+	for method := range mixed {
+		class, ok := s.x.Hierarchy().Class(method.class)
+		if !ok {
+			continue
+		}
+		if i, ok := s.holding(class.Decl().File().Path()); ok {
+			narrowed[i] = nil
+		}
+	}
+	files := slices.Sorted(maps.Keys(narrowed))
+	found := make([]*facts, len(files))
+	parallel.For(len(files), func(at int) { found[at] = s.analyse(s.x.Sources()[files[at]], analyzers, mixed) })
+	for at, i := range files {
+		narrowed[i] = found[at]
+	}
+	return narrowed
+}
+
+func (s *Searcher) holding(abs string) (int, bool) {
+	return s.x.Position(s.x.Project().Relative(abs))
+}
+
+func (s *Searcher) macroParameters(registering []int) macroParameters {
 	wanted := map[string]bool{}
 	for _, i := range registering {
 		for _, m := range s.facts(i).registered.macros {
 			wanted[m.name] = true
 		}
 	}
-	if len(wanted) == 0 {
-		return nil
-	}
 	parameters := macroParameters{arena: types.NewArena(), supplied: map[closureKey][]types.Type{}}
+	if len(wanted) == 0 {
+		return parameters
+	}
 	calls := s.macroCalls(parameters.arena, wanted)
 	callees := map[analyzer.Callee]bool{}
-	narrowed := map[int]*facts{}
 	for _, i := range registering {
 		for _, m := range s.facts(i).registered.macros {
 			supplied := make([]types.Type, len(m.untyped))
@@ -204,19 +236,11 @@ func (s *Searcher) narrowed(registering []int) map[int]*facts {
 			for _, class := range m.receivers {
 				callees[analyzer.Callee{Class: class, Name: methodMacro}] = true
 			}
-			narrowed[i] = nil
 		}
 	}
 	parameters.arena.Freeze()
 	parameters.callees = slices.Collect(maps.Keys(callees))
-	files := slices.Sorted(maps.Keys(narrowed))
-	analyzers := s.analyzersWith(parameters.plugin)
-	found := make([]*facts, len(files))
-	parallel.For(len(files), func(at int) { found[at] = s.analyse(s.x.Sources()[files[at]], analyzers) })
-	for at, i := range files {
-		narrowed[i] = found[at]
-	}
-	return narrowed
+	return parameters
 }
 
 func (s *Searcher) macroCalls(arena *types.Arena, wanted map[string]bool) map[string]observed {

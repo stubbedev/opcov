@@ -20,7 +20,7 @@ import (
 
 type located struct {
 	offset    uint32
-	class     string
+	scope     index.Scope
 	inTrait   bool
 	reference Reference
 	floor     target.Resolution
@@ -29,8 +29,16 @@ type located struct {
 
 type frame struct {
 	class   string
+	self    string
 	parent  string
+	scope   index.Scope
 	inTrait bool
+	floor   target.Resolution
+}
+
+func declaredFrame(declared codex.ClassLike) frame {
+	class := declared.Name()
+	return frame{class: class, self: class, parent: declared.Parent(), scope: index.ScopeOf(class), inTrait: declared.Kind() == symbols.Trait}
 }
 
 type sites struct {
@@ -55,6 +63,8 @@ type collector struct {
 	runs    runner
 
 	registered registered
+	rebound    rebindings
+	derived    map[ast.NodeID]types.Type
 
 	recipients map[uint32]recipient
 	contained  map[uint32]bool
@@ -62,13 +72,14 @@ type collector struct {
 	declaredFunctions map[uint32]codex.Member
 }
 
-func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result) sites {
+func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result, around surroundings) sites {
 	c := &collector{
 		source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{},
 		usages:            map[ast.NodeID]usage{},
 		vias:              map[ast.Span]pipeVia{},
 		recipients:        map[uint32]recipient{},
 		declaredFunctions: map[uint32]codex.Member{},
+		derived:           map[ast.NodeID]types.Type{},
 	}
 	for class := range source.Scan.Classes() {
 		c.scanned[class.Span().Start] = class
@@ -77,6 +88,9 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		c.declaredFunctions[function.Span().Start] = function
 	}
 	c.typeOf = func(id ast.NodeID) types.Type {
+		if derived, ok := c.derived[id]; ok {
+			return derived
+		}
 		if result == nil {
 			return types.Type{}
 		}
@@ -90,6 +104,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		return paths
 	}
 	c.frames = []frame{{}}
+	c.rebound = c.rebindings(around)
 	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
 	c.walk(source.Tree.Program().Node())
 	return sites{found: append(c.found, c.probes()...), registered: c.registered}
@@ -126,7 +141,7 @@ func (c *collector) pushFloored(n ast.Node, reference Reference, floor target.Re
 
 func (c *collector) locate(n ast.Node, reference Reference, floor target.Resolution, routed *routes.Action) located {
 	f := c.frame()
-	return located{offset: n.Span().Start, class: f.class, inTrait: f.inTrait, reference: reference, floor: floor, routed: routed}
+	return located{offset: n.Span().Start, scope: f.scope, inTrait: f.inTrait, reference: reference, floor: floor.Max(f.floor), routed: routed}
 }
 
 func (c *collector) text(n ast.Node) string { return n.Span().Text(c.source.Src) }
@@ -175,23 +190,10 @@ func (c *collector) walk(root ast.Node) {
 			c.running(c.functionRunner(n), func() { c.enter(n, c.functionBody(function), enclosing{body: n}) })
 			return false
 		case ast.KindClosure:
-			closure := ast.Narrow[ast.Closure](n)
-			invoked := c.closureInvocation(n)
-			c.resolvedParameters(closure.Params(), invoked.resolved)
-			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: invoked.responded, contained: c.contained[n.Span().Start]})
+			c.inClosure(n, func() { c.closure(ast.Narrow[ast.Closure](n)) })
 			return false
 		case ast.KindArrowFunction:
-			arrow := ast.Narrow[ast.ArrowFunction](n)
-			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
-			invoked := c.closureInvocation(n)
-			c.resolvedParameters(arrow.Params(), invoked.resolved)
-			e := enclosing{response: invoked.responded, arrowBody: arrow.Body().Span(), contained: c.contained[n.Span().Start]}
-			c.coerce(arrow.Body(), returnPosition{b})
-			if !e.contained {
-				c.place(arrow.Body(), returnPosition{b})
-			}
-			c.respond(arrow.Body(), e.response)
-			c.enter(n, b, e)
+			c.inClosure(n, func() { c.arrowFunction(ast.Narrow[ast.ArrowFunction](n)) })
 			return false
 		case ast.KindThrow:
 			c.hand(momentThrown, ast.Narrow[ast.Throw](n).Operand())
@@ -215,6 +217,27 @@ func (c *collector) walk(root ast.Node) {
 	})
 }
 
+func (c *collector) closure(closure ast.Closure) {
+	n := closure.Node()
+	invoked := c.closureInvocation(n)
+	c.resolvedParameters(closure.Params(), invoked.resolved)
+	c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: invoked.responded, contained: c.contained[n.Span().Start]})
+}
+
+func (c *collector) arrowFunction(arrow ast.ArrowFunction) {
+	n := arrow.Node()
+	b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
+	invoked := c.closureInvocation(n)
+	c.resolvedParameters(arrow.Params(), invoked.resolved)
+	e := enclosing{response: invoked.responded, arrowBody: arrow.Body().Span(), contained: c.contained[n.Span().Start]}
+	c.coerce(arrow.Body(), returnPosition{b})
+	if !e.contained {
+		c.place(arrow.Body(), returnPosition{b})
+	}
+	c.respond(arrow.Body(), e.response)
+	c.enter(n, b, e)
+}
+
 func (c *collector) running(r runner, walk func()) {
 	within := c.runs
 	c.runs = r
@@ -230,13 +253,21 @@ func (c *collector) functionRunner(n ast.Node) runner {
 }
 
 func (c *collector) classLike(n ast.Node) {
+	c.inClassLike(n, func() { ast.Children(n, c.walk) })
+}
+
+func (c *collector) inClassLike(n ast.Node, walk func()) {
 	declared, ok := c.scanned[n.Span().Start]
 	if !ok {
-		ast.Children(n, c.walk)
+		walk()
 		return
 	}
-	c.frames = append(c.frames, frame{class: declared.Name(), parent: declared.Parent(), inTrait: declared.Kind() == symbols.Trait})
-	ast.Children(n, c.walk)
+	c.inFrame(declaredFrame(declared), walk)
+}
+
+func (c *collector) inFrame(f frame, walk func()) {
+	c.frames = append(c.frames, f)
+	walk()
 	c.frames = c.frames[:len(c.frames)-1]
 }
 
@@ -267,7 +298,7 @@ func (c *collector) textClass(text string) classReference {
 	f := c.frame()
 	switch strings.ToLower(text) {
 	case token.TextSelf:
-		return classReference{classes: c.own(f), dispatch: Exact}
+		return classReference{classes: c.scopeClass(f), dispatch: Exact}
 	case token.TextStatic:
 		return classReference{classes: c.own(f), dispatch: Late}
 	case token.TextParent:
@@ -289,14 +320,18 @@ func (c *collector) runsAs(class ast.Expr, named Classes) Classes {
 	return named
 }
 
-func (c *collector) own(f frame) Classes {
+func (c *collector) own(f frame) Classes { return frameClass(f, f.class) }
+
+func (c *collector) scopeClass(f frame) Classes { return frameClass(f, f.self) }
+
+func frameClass(f frame, class string) Classes {
 	switch {
 	case f.inTrait:
 		return knownClasses(usingClass)
-	case f.class == "":
+	case class == "":
 		return unknownClasses()
 	}
-	return knownClasses(f.class)
+	return knownClasses(class)
 }
 
 func (c *collector) receiver(e ast.Expr) (Classes, bool) {

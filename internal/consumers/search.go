@@ -91,6 +91,7 @@ type Searcher struct {
 	dynamic   []func() bool
 	hooks     []*hooks
 	listed    *routes.Routes
+	pest      func() *pestCases
 	framework func() *framework
 	plugins   []analyzer.Plugin
 	analyzers *sync.Pool
@@ -120,15 +121,21 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.lowered[i] = strings.ToLower(source.Src)
 	s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
 	s.hooks[i] = nil
+	s.pest = sync.OnceValue(s.newPestCases)
 	s.framework = sync.OnceValue(s.newFramework)
 }
 
-func (s *Searcher) newFramework() *framework {
+func (s *Searcher) newPestCases() *pestCases {
 	parallel.For(len(s.hooks), func(i int) {
 		if s.hooks[i] == nil {
 			s.hooks[i] = scanHooks(s.x.Sources()[i])
 		}
 	})
+	return newPestCases(s.x, s.hooks)
+}
+
+func (s *Searcher) newFramework() *framework {
+	pest := s.pest()
 	f := newFramework(s.x.Hierarchy(), s.hooks)
 	configuration := middlewareConfiguration(s.x)
 	declared := declaredRoutes(s.x, s.hooks, configuration.Names)
@@ -137,7 +144,7 @@ func (s *Searcher) newFramework() *framework {
 	}
 	f.routes = routes.DeclaredTable(declared, f.h, s.x.Project(), Gate{h: f.h, g: &f.gate})
 	f.global = routes.Global(configuration.Global, f.h)
-	f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
+	f.pest = pest
 	f.providers = f.reachProviders(s.x.Providers(), s.hooks)
 	settings := s.x.Configuration()
 	f.configured(settings)
@@ -146,7 +153,7 @@ func (s *Searcher) newFramework() *framework {
 	for _, i := range registering {
 		f.registry.merge(s.x.Sources()[i].Path, s.facts(i).registered, settings)
 	}
-	f.narrowed = s.narrowed(registering)
+	f.narrowed = s.narrowed(registering, f.registry.mixed)
 	return f
 }
 
@@ -205,7 +212,7 @@ func (s *Searcher) Warm() {
 
 func (s *Searcher) facts(i int) *facts {
 	m := s.memos[i]
-	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers)) })
+	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers, nil)) })
 	return m.facts.Load()
 }
 
@@ -227,28 +234,28 @@ func (s *Searcher) inspect(source *index.Source, analyzers *sync.Pool) (*types.A
 	return dst, &result
 }
 
-func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool) *facts {
+func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mixedMethods) *facts {
 	f := &facts{words: map[string]bool{}}
 	if len(source.Tree.Errors) > 0 {
 		f.untyped = source.Tree.Errors[0].Message
 	}
 	dst, result := s.inspect(source, analyzers)
-	sites := collectSites(s.x.Hierarchy(), dst, source, result)
+	sites := collectSites(s.x.Hierarchy(), dst, source, result, surroundings{pest: s.pest(), mixed: mixed})
 	lines := index.NewLines(source.Src)
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
 	f.registered = sites.registered
 	for _, site := range sites.found {
-		entry := resolved{line: lines.Line(site.offset), scope: index.ScopeOf(site.class), reference: site.reference, floor: site.floor, routed: site.routed}
+		entry := resolved{line: lines.Line(site.offset), scope: site.scope, reference: site.reference, floor: site.floor, routed: site.routed}
 		if site.inTrait {
-			copies, ok := users[site.class]
+			copies, ok := users[site.scope.Class]
 			if !ok {
-				copies = s.copies(h, site.class)
-				users[site.class] = copies
+				copies = s.copies(h, site.scope.Class)
+				users[site.scope.Class] = copies
 			}
 			entry.copies = copies
 			if len(copies) == 0 {
-				entry.reference = site.reference.forCopy(site.class, "")
+				entry.reference = site.reference.forCopy(site.scope.Class, "")
 			}
 		}
 		word := site.reference.word()

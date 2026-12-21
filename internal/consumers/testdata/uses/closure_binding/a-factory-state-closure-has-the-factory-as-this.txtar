@@ -1,6 +1,4 @@
 {"targets": ["method Database\\Factories\\UserFactory::definition"], "within": ["app", "database", "routes", "tests"]}
--- skip --
-needs the Go port of bound closures: macros, manager drivers, factory states, filesystem callbacks, Pest closures and Closure::bind run as the object they are bound to
 -- want --
 app/Uses/Seeds.php:12 method Database\Factories\UserFactory::definition typed
 -- tests --

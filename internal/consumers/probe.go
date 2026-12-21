@@ -8,7 +8,6 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/index"
@@ -35,6 +34,10 @@ const (
 	phpunitMethod           = "method"
 	phpunitExpects          = "expects"
 	pestTest                = "test"
+	pestIt                  = "it"
+	pestDescribe            = "describe"
+	pestBeforeEach          = "beforeeach"
+	pestAfterEach           = "aftereach"
 
 	demeter         = "->"
 	mockAlias       = "alias:"
@@ -56,7 +59,7 @@ var (
 	containerMocks     = []string{"mock", "partialmock", "spy"}
 	phpunitMocks       = []string{"createmock", "createstub", methodCreatePartialMock, "createconfiguredmock", "getmockbuilder"}
 	listedMethods      = []string{methodCreatePartialMock, "onlymethods"}
-	pestHooks          = []string{pestTest, "it", "describe", "beforeeach", "aftereach"}
+	pestHooks          = []string{pestTest, pestIt, pestDescribe, pestBeforeEach, pestAfterEach}
 	staysMock          = []string{
 		"makepartial", "shouldignoremissing", "shouldallowmockingprotectedmethods", "shouldallowmockingmethod",
 		"shoulddefermissing", "onlymethods", "addmethods", "disableoriginalconstructor", "enableoriginalconstructor",
@@ -430,7 +433,7 @@ type probeFrame struct{ properties map[string][]binding }
 type probed struct {
 	probe  probe
 	offset uint32
-	class  string
+	scope  index.Scope
 	trait  bool
 	owner  int
 }
@@ -455,7 +458,7 @@ func (c *collector) probes() []located {
 	var found []located
 	for _, at := range p.found {
 		for _, reference := range at.probe.references() {
-			found = append(found, located{offset: at.offset, class: at.class, inTrait: at.trait, reference: reference, floor: target.Typed})
+			found = append(found, located{offset: at.offset, scope: at.scope, inTrait: at.trait, reference: reference, floor: target.Typed})
 		}
 	}
 	return found
@@ -569,7 +572,7 @@ func (c *collector) sentRead() read {
 
 func (p *prober) push(pr probe, offset uint32) {
 	f := p.c.frame()
-	p.found = append(p.found, probed{probe: pr, offset: offset, class: f.class, trait: f.inTrait, owner: len(p.frames)})
+	p.found = append(p.found, probed{probe: pr, offset: offset, scope: f.scope, trait: f.inTrait, owner: len(p.frames)})
 }
 
 func (p *prober) bindings(name string) []binding { return p.scopes[len(p.scopes)-1][name] }
@@ -582,14 +585,8 @@ func (p *prober) property(name string) []binding {
 }
 
 func (p *prober) classLike(n ast.Node) {
-	var declaring frame
-	if declared, ok := p.c.scanned[n.Span().Start]; ok {
-		declaring = frame{class: declared.Name(), parent: declared.Parent(), inTrait: declared.Kind() == symbols.Trait}
-	}
-	p.c.frames = append(p.c.frames, declaring)
 	p.frames = append(p.frames, probeFrame{properties: map[string][]binding{}})
-	ast.Children(n, p.walk)
-	p.c.frames = p.c.frames[:len(p.c.frames)-1]
+	p.c.inClassLike(n, func() { ast.Children(n, p.walk) })
 	depth := len(p.frames)
 	left := p.frames[depth-1]
 	p.frames = p.frames[:depth-1]
@@ -616,7 +613,7 @@ func (p *prober) scope(n ast.Node, inherited map[string][]binding, params ast.No
 	}
 	p.scopes = append(p.scopes, inherited)
 	p.pest = append(p.pest, function)
-	ast.Children(n, p.walk)
+	p.c.inClosure(n, func() { ast.Children(n, p.walk) })
 	p.scopes = p.scopes[:len(p.scopes)-1]
 	p.pest = p.pest[:len(p.pest)-1]
 }

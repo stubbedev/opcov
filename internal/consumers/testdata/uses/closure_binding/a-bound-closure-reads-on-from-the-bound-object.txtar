@@ -1,0 +1,87 @@
+{"targets": ["method App\\Support\\Helper::name"], "within": ["app/Bound"]}
+-- app/Bound/Chains.php --
+<?php
+
+namespace App\Bound;
+
+use App\Support\Helper;
+
+class Chains
+{
+    public Other $helper;
+
+    public function run(Holder $holder): void
+    {
+        (function () {
+            $this->helper->name();
+            $this->held()->name();
+            $this->self()->helper->name();
+        })->call($holder);
+    }
+}
+-- app/Bound/Holder.php --
+<?php
+
+namespace App\Bound;
+
+use App\Support\Helper;
+
+class Holder
+{
+    public Helper $helper;
+
+    public function held(): Helper
+    {
+        return $this->helper;
+    }
+
+    public function self(): static
+    {
+        return $this;
+    }
+}
+-- app/Bound/Keeps.php --
+<?php
+
+namespace App\Bound;
+
+trait Keeps
+{
+    public function bound(): mixed
+    {
+        $fn = function () {
+            return $this->name();
+        };
+
+        return $fn->bindTo($this, static::class);
+    }
+}
+-- app/Bound/Keeper.php --
+<?php
+
+namespace App\Bound;
+
+use App\Support\Helper;
+
+class Keeper extends Helper
+{
+    use Keeps;
+}
+-- app/Bound/Other.php --
+<?php
+
+namespace App\Bound;
+
+class Other
+{
+    public function name(): string
+    {
+        return '';
+    }
+}
+-- want --
+app/Bound/Chains.php:14 method App\Support\Helper::name typed
+app/Bound/Chains.php:15 method App\Support\Helper::name typed
+app/Bound/Chains.php:16 method App\Support\Helper::name typed
+app/Bound/Keeps.php:10 method App\Support\Helper::name via App\Bound\Keeper typed
+-- tests --

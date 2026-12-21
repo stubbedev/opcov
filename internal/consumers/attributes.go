@@ -281,7 +281,7 @@ func (c *collector) propertyAttributes(fetch ast.PropertyFetch, member string, n
 }
 
 func (c *collector) unserved(models Classes, key string, access attributeAccess) Classes {
-	scope := index.ScopeOf(c.frame().class)
+	scope := c.frame().scope
 	return models.with(slices.DeleteFunc(slices.Clone(models.Known), func(model string) bool {
 		return !slices.ContainsFunc(access.magics(), func(m magic) bool {
 			return !c.h.Serves(m.kind(), model, key, m.access(), scope)

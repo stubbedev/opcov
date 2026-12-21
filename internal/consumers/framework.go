@@ -38,14 +38,13 @@ type framework struct {
 	gate           gate
 	routes         routes.Table
 	global         routes.GlobalMiddleware
-	pest           map[string][]pestBinding
+	pest           *pestCases
 	queue          queue
 	extensions     []extension
 	providers      map[memberRef][]providerReach
 	registry       registry
 	servers        map[string]primitives
 	narrowed       map[int]*facts
-	relative       func(abs string) string
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {
