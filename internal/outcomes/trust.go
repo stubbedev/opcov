@@ -93,7 +93,6 @@ type scope struct {
 	parent     *scope
 	arrow      bool
 	params     map[string]ast.Param
-	paramDocs  map[string]paramDoc
 	captured   map[string]bool
 	defs       map[string][]definition
 	writes     map[string][]func() taint
@@ -107,15 +106,10 @@ type scope struct {
 
 func newScope(parent *scope) *scope {
 	return &scope{
-		parent: parent, params: map[string]ast.Param{}, paramDocs: map[string]paramDoc{}, captured: map[string]bool{},
+		parent: parent, params: map[string]ast.Param{}, captured: map[string]bool{},
 		defs: map[string][]definition{}, writes: map[string][]func() taint{}, referenced: map[string]bool{},
 		escapes: map[string][]uint32{}, statics: map[string]bool{},
 	}
-}
-
-type paramDoc struct {
-	documented bool
-	native     types.Type
 }
 
 type body struct {
@@ -154,22 +148,18 @@ func newFile(x *index.Index, source *index.Source, result analyzer.Result) *file
 
 func (f *file) name(v ast.Variable) string { return ast.VariableName(f.source.Src, v) }
 
-func (f *file) enter(n ast.Node, parent *scope, params ast.Nodes[ast.Param], member codex.Member, documented bool) *scope {
+func (f *file) enter(n ast.Node, parent *scope, params ast.Nodes[ast.Param]) *scope {
 	s := newScope(parent)
 	s.function = n.ID()
 	f.functions[n.ID()] = s
 	for _, param := range params.All() {
-		name := f.name(param.Var())
-		s.params[name] = param
-		if documented {
-			s.paramDocs[name] = paramDocOf(member, name)
-		}
+		s.params[f.name(param.Var())] = param
 	}
 	return s
 }
 
-func (f *file) body(n ast.Node, parent *scope, params ast.Nodes[ast.Param], member codex.Member, documented bool) *scope {
-	s := f.enter(n, parent, params, member, documented)
+func (f *file) body(n ast.Node, parent *scope, params ast.Nodes[ast.Param]) *scope {
+	s := f.enter(n, parent, params)
 	f.bodies = append(f.bodies, body{span: n.Span(), scope: s})
 	return s
 }
@@ -184,35 +174,6 @@ func (f *file) bodyOf(member codex.Member) (*scope, bool) {
 	return nil, false
 }
 
-func paramDocOf(member codex.Member, name string) paramDoc {
-	for param := range member.Params() {
-		if param.Name() == name {
-			return paramDoc{documented: !param.DocType().IsNil(), native: param.Native()}
-		}
-	}
-	return paramDoc{}
-}
-
-func (f *file) declared(n ast.Node, name string) (codex.Member, bool) {
-	span := n.Span()
-	within := func(m codex.Member) bool {
-		return m.Name() == name && m.Span().Start <= span.Start && span.End <= m.Span().End
-	}
-	for class := range f.source.Scan.Classes() {
-		for member := range class.Members() {
-			if member.Kind() == symbols.Method && within(member) {
-				return member, true
-			}
-		}
-	}
-	for function := range f.source.Scan.Functions() {
-		if within(function) {
-			return function, true
-		}
-	}
-	return codex.Member{}, false
-}
-
 func (f *file) collectWithin(n ast.Node, s *scope) {
 	ast.Children(n, func(child ast.Node) { f.collect(child, s) })
 }
@@ -220,14 +181,10 @@ func (f *file) collectWithin(n ast.Node, s *scope) {
 func (f *file) collect(n ast.Node, s *scope) {
 	switch n.Kind() {
 	case ast.KindFunctionDecl:
-		function := ast.Narrow[ast.FunctionDecl](n)
-		member, found := f.declared(n, function.Name().Span().Text(f.source.Src))
-		f.collectWithin(n, f.body(n, s, function.Params(), member, found))
+		f.collectWithin(n, f.body(n, s, ast.Narrow[ast.FunctionDecl](n).Params()))
 		return
 	case ast.KindMethod:
-		method := ast.Narrow[ast.Method](n)
-		member, found := f.declared(n, method.Name().Span().Text(f.source.Src))
-		f.collectWithin(n, f.body(n, s, method.Params(), member, found))
+		f.collectWithin(n, f.body(n, s, ast.Narrow[ast.Method](n).Params()))
 		return
 	case ast.KindPropertyHook:
 		f.collectWithin(n, f.hook(ast.Narrow[ast.PropertyHook](n), s))
@@ -240,7 +197,7 @@ func (f *file) collect(n ast.Node, s *scope) {
 		return
 	case ast.KindArrowFunction:
 		arrow := ast.Narrow[ast.ArrowFunction](n)
-		inner := f.enter(n, s, arrow.Params(), codex.Member{}, false)
+		inner := f.enter(n, s, arrow.Params())
 		inner.arrow = true
 		inner.returns = append(inner.returns, arrow.Body())
 		f.collectWithin(n, inner)
@@ -282,7 +239,7 @@ func (f *file) collect(n ast.Node, s *scope) {
 }
 
 func (f *file) closure(closure ast.Closure, s *scope) {
-	inner := f.enter(closure.Node(), s, closure.Params(), codex.Member{}, false)
+	inner := f.enter(closure.Node(), s, closure.Params())
 	for _, use := range closure.Uses().All() {
 		name := f.name(use.Var())
 		if use.ByRef() {
@@ -310,7 +267,7 @@ func (f *file) property(property ast.Property, s *scope) {
 }
 
 func (f *file) hook(hook ast.PropertyHook, s *scope) *scope {
-	return f.enter(hook.Node(), s, hook.Params(), codex.Member{}, false)
+	return f.enter(hook.Node(), s, hook.Params())
 }
 
 func (f *file) static(static ast.StaticVar, s *scope) {
@@ -467,8 +424,8 @@ func (c callee) builtin(f *file) bool {
 	return c.all(func(m codex.Member) bool { return f.x.Codebase().Builtin(m.File()) })
 }
 
-func (c callee) pure() bool {
-	return c.all(func(m codex.Member) bool { return m.Doc()&codex.Pure != 0 })
+func (c callee) mutationFree() bool {
+	return c.all(func(m codex.Member) bool { return m.Doc()&(codex.Pure|codex.MutationFree) != 0 })
 }
 
 func paramAt(member codex.Member, position int, arg ast.Arg, src string) (codex.Param, bool) {
@@ -522,11 +479,11 @@ func (f *file) call(n ast.Node, s *scope) {
 			f.byRefArgument(n, value, position, arg, target, s)
 			continue
 		}
-		if !target.builtin(f) {
+		if !target.builtin(f) && !target.mutationFree() {
 			f.escape(value, s)
 		}
 	}
-	if n.Kind() != ast.KindMethodCall || target.pure() {
+	if n.Kind() != ast.KindMethodCall || target.mutationFree() {
 		return
 	}
 	receiver := ast.Narrow[ast.MethodCall](n).Object()
@@ -930,41 +887,23 @@ func (f *file) param(param ast.Param, s *scope) taint {
 		}
 		return feed()
 	}
-	if doc := s.paramDocs[f.name(param.Var())]; doc.documented && !kindsOnly(doc.native, containerKinds) {
-		return opened.or(taint{self: documentedOnly})
+	if f.result.Enforced(param.ID()) || f.nativeContainer(param.Type()) {
+		return opened
 	}
-	return opened
+	return opened.or(taint{self: documentedOnly})
+}
+
+func (f *file) nativeContainer(hint ast.Type) bool {
+	native, ok := codex.NativeType(f.arena, hint, codex.Source{Text: f.source.Src, Names: f.source.Names})
+	return ok && kindsOnly(native, containerKinds)
 }
 
 func (f *file) lookup(fetch ast.ArrayDimFetch) taint {
 	found := f.taint(fetch.Array()).element()
-	if !f.requiredKey(fetch) {
+	if !f.result.OffsetExists(fetch.ID()) {
 		found.self |= missedLookup
 	}
 	return found
-}
-
-func (f *file) requiredKey(fetch ast.ArrayDimFetch) bool {
-	dim := fetch.Dim()
-	if dim.IsNil() {
-		return false
-	}
-	key := f.result.TypeOf(dim.ID())
-	container := f.result.TypeOf(fetch.Array().ID())
-	if key.IsNil() || container.IsNil() || key.NumAtoms() != 1 || container.NumAtoms() != 1 {
-		return false
-	}
-	shape := container.Atom(0)
-	if shape.Kind() != types.KindShape {
-		return false
-	}
-	wanted := key.Atom(0).String()
-	for item := range shape.Elems() {
-		if !item.Optional() && item.Key().String() == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func (f *file) propertyMembers(fetch ast.PropertyFetch) ([]codex.Member, bool) {
@@ -1000,14 +939,8 @@ func (f *file) propertyTaint(fetch ast.PropertyFetch) taint {
 	if f.immutable(f.result.TypeOf(object.ID())) {
 		return clean
 	}
-	members, resolved := f.propertyMembers(fetch)
-	if !resolved {
+	if !f.result.Enforced(fetch.ID()) {
 		return tainted
-	}
-	for _, member := range members {
-		if member.Native().IsNil() || !member.DocType().IsNil() {
-			return tainted
-		}
 	}
 	return opened
 }
@@ -1042,11 +975,13 @@ func (f *file) returned(n ast.Node) taint {
 		return tainted
 	}
 	found := opened
+	if f.result.Enforced(n.ID()) {
+		return found
+	}
 	returnType := f.result.TypeOf(n.ID())
 	container := kindsOnly(returnType, containerKinds) && !f.immutable(returnType)
 	for _, member := range target.members {
 		switch {
-		case !member.Native().IsNil() && member.DocType().IsNil():
 		case f.project(member):
 			found.self |= documentedOnly
 		case container:
