@@ -39,10 +39,6 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 			return target.Typed, c.function != "" && listed(r.Candidates, c.function)
 		})
 		return append(found, f.handedByFunction(r.Candidates, r.Argument)...)
-	case PropertyUse:
-		if len(r.Fetched.Known) > 0 || r.Fetched.Open {
-			return []occurrence{fetched{classes: r.Fetched}}
-		}
 	case RequestUse:
 		return f.requestedRoutes(r)
 	case HandedUse:
@@ -51,6 +47,8 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 		return []occurrence{ruled{name: r.Name}}
 	case SerializedUse:
 		return []occurrence{serialized{models: r.Models}}
+	case RelationUse:
+		return []occurrence{relationNamed{models: r.Models, path: r.Path}}
 	case ServedUse:
 		return []occurrence{served{servers: r.Servers}}
 	case AttributeUse:

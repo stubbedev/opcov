@@ -207,14 +207,6 @@ func (f *framework) static(class, method string) (string, bool) {
 	return look.Name(), look.Member().Flags()&symbols.Static != 0
 }
 
-func relatedModels(h *index.Hierarchy, dst *types.Arena, model, relation string) Classes {
-	look, ok := h.Lookup(target.Method, model, relation)
-	if !ok {
-		return Classes{}
-	}
-	return queriedModels(h, dst, look.Type(dst), model)
-}
-
 func queriedModels(h *index.Hierarchy, dst *types.Arena, t types.Type, this string) Classes {
 	if t.IsNil() {
 		return unknownClasses()

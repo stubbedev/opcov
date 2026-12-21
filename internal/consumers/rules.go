@@ -185,7 +185,7 @@ func (f *framework) ruleExtensions(class, method string) []trigger {
 
 type RuledUse struct{ Name string }
 
-func (r RuledUse) word() string { return r.Name }
+func (r RuledUse) words() []string { return []string{r.Name} }
 
 func (r RuledUse) forCopy(string, string) Reference { return r }
 

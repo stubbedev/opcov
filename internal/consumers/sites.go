@@ -375,6 +375,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
 	c.pushAll(call.Node(), c.methodAttributes(call.Object(), member, call.Args()))
+	c.pushAll(call.Node(), c.methodRelations(call.Object(), member, call.Args()))
 	if c.answering(call.Node()) {
 		c.pushAll(call.Node(), c.resourceTransforms(call.Object(), member, call.Args()))
 	}
@@ -398,6 +399,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
 	c.registers(member, registeringCall{receivers: class.classes, args: call.Args()})
 	c.pushAll(call.Node(), c.staticAttributes(class.classes, member, call.Args()))
+	c.pushAll(call.Node(), c.staticRelations(class.classes, member, call.Args()))
 	if c.answering(call.Node()) {
 		runsAs := c.runsAs(call.Class(), class.classes)
 		c.pushAll(call.Node(), c.collectionFactory(runsAs, member))
@@ -511,23 +513,11 @@ func (c *collector) property(fetch ast.PropertyFetch) {
 		return
 	}
 	c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
-	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Fetched: c.fetched(receivers, member), Dispatch: Late, Key: c.keys[fetch.ID()]})
+	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()]})
 }
 
 func (c *collector) query(object ast.Expr) Classes {
 	return queriedModels(c.h, c.dst, c.typeOf(object.ID()), c.this())
-}
-
-func (c *collector) fetched(receivers Classes, relation string) Classes {
-	var found Classes
-	for _, model := range receivers.Known {
-		if !c.h.Exists(model) || !c.h.Is(model, index.EloquentModel) {
-			continue
-		}
-		related := relatedModels(c.h, c.dst, model, relation)
-		found = Classes{Known: append(found.Known, related.Known...), Open: found.Open || related.Open}
-	}
-	return found.with(found.Known)
 }
 
 func (c *collector) argument(args ast.ArgList) argument {

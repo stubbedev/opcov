@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
@@ -71,11 +72,11 @@ type attributeKey struct {
 
 func namedAttribute(name string) attributeKey { return attributeKey{name: name, named: true} }
 
-func (k attributeKey) word() string {
+func (k attributeKey) words() []string {
 	if !k.named {
-		return unknownAttribute
+		return []string{unknownAttribute}
 	}
-	return folded(k.name)
+	return []string{strings.ToLower(k.name), folded(k.name)}
 }
 
 type AttributeUse struct {
@@ -84,7 +85,7 @@ type AttributeUse struct {
 	Access attributeAccess
 }
 
-func (r AttributeUse) word() string { return r.Key.word() }
+func (r AttributeUse) words() []string { return r.Key.words() }
 
 func (r AttributeUse) forCopy(user, parent string) Reference {
 	r.Models = r.Models.forCopy(user, parent)
@@ -173,6 +174,12 @@ func (f *framework) attributeHooks(class, method string) []trigger {
 		return nil
 	}
 	return []trigger{{occasions: occasions, resolution: target.Typed}}
+}
+
+func accessorNamed(look codex.Lookup) bool {
+	_, gets := studlyBetween(look.Name(), index.PrefixGet)
+	_, sets := studlyBetween(look.Name(), index.PrefixSet)
+	return gets || sets || returnsAttribute(look.Member().Native())
 }
 
 func (f *framework) accessors(class, method string) []occasion {
@@ -309,7 +316,7 @@ func (c *collector) methodAttributes(object ast.Expr, member string, args ast.Ar
 	if !ok {
 		return nil
 	}
-	return c.written(c.typeOf(object.ID()), modelInstances, c.namedKeys(args), access)
+	return c.written(c.typeOf(object.ID()), modelInstances, c.namedKeys(args, 0, attributeKeyParameters), access)
 }
 
 func (c *collector) staticAttributes(classes Classes, member string, args ast.ArgList) []Reference {
@@ -361,21 +368,29 @@ const (
 
 func (c *collector) writtenKeys(args ast.ArgList, wanted positions) []attributeKey {
 	var keys []attributeKey
+	for _, t := range c.argumentTypes(args, attributeValueParameters, wanted) {
+		keys = append(keys, attributeKeys(t)...)
+	}
+	return sortedKeys(keys)
+}
+
+func (c *collector) argumentTypes(args ast.ArgList, named []string, wanted positions) []types.Type {
+	var found []types.Type
 	for at, arg := range args.Args().All() {
 		switch {
 		case !arg.Name().IsNil():
-			if !listed(attributeValueParameters, arg.Name().Span().Text(c.source.Src)) {
+			if !listed(named, arg.Name().Span().Text(c.source.Src)) {
 				continue
 			}
 		case arg.Unpack():
-			keys = append(keys, attributeKey{})
+			found = append(found, types.Type{})
 			continue
 		case wanted == firstPosition && at > 0:
 			continue
 		}
-		keys = append(keys, attributeKeys(c.typeOf(arg.Value().ID()))...)
+		found = append(found, c.typeOf(arg.Value().ID()))
 	}
-	return sortedKeys(keys)
+	return found
 }
 
 func attributeKeys(t types.Type) []attributeKey {
@@ -406,9 +421,9 @@ func attributeKeys(t types.Type) []attributeKey {
 	return keys
 }
 
-func (c *collector) namedKeys(args ast.ArgList) []attributeKey {
-	for _, parameter := range attributeKeyParameters {
-		if value, given := scripts.Argument(args, c.source.Src, 0, parameter); given {
+func (c *collector) namedKeys(args ast.ArgList, position int, parameters []string) []attributeKey {
+	for _, parameter := range parameters {
+		if value, given := scripts.Argument(args, c.source.Src, position, parameter); given {
 			return c.literalKeys(value)
 		}
 	}

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/symbols"
-	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/index"
@@ -135,8 +134,6 @@ type named struct {
 
 type instantiates struct{ classes Classes }
 
-type fetched struct{ classes Classes }
-
 type forwarded struct {
 	member    string
 	calling   calling
@@ -147,7 +144,6 @@ func (created) occurs()      {}
 func (called) occurs()       {}
 func (named) occurs()        {}
 func (instantiates) occurs() {}
-func (fetched) occurs()      {}
 func (forwarded) occurs()    {}
 
 type occasion interface {
@@ -348,15 +344,10 @@ func (i instantiated) reached(f *framework, o occurrence) (target.Resolution, bo
 		if at.calling == onClass {
 			return instantiating(at.receivers)
 		}
-		if listed(retrieving, at.member) {
-			return instantiating(at.query)
-		}
 	case instantiates:
 		return instantiating(at.classes)
-	case fetched:
-		return instantiating(at.classes)
 	}
-	return 0, false
+	return fetchedModels(f, o, retrieving, instantiating)
 }
 
 func (i instantiated) needles(f *framework) []string {
@@ -440,6 +431,7 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	found = append(found, f.serializedHooks(class, method)...)
 	found = append(found, f.attributeHooks(class, method)...)
 	found = append(found, f.factoryTriggers(class, method)...)
+	found = append(found, f.relationTriggers(class, method)...)
 	found = append(found, f.served(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)
@@ -529,24 +521,11 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 	}
 	var found []trigger
 	for _, m := range hooked {
-		var instance, query []string
-		for _, name := range m.events {
-			calls, _ := callsOf(name)
-			for _, c := range calls {
-				instance = append(instance, c.instance...)
-				query = append(query, c.query...)
-			}
+		occasions := modelCallsOn(m.model, m.events)
+		if slices.ContainsFunc(occasions, func(o occasion) bool { return callsMember(o, instanceSide, methodTouch) }) {
+			occasions = append(occasions, f.touchingChildren(m.model)...)
 		}
-		var occasions []occasion
-		for _, s := range []struct {
-			side    side
-			members []string
-		}{{instanceSide, sortedSet(instance)}, {querySide, sortedSet(query)}} {
-			if len(s.members) > 0 {
-				occasions = append(occasions, call{side: s.side, class: m.model, members: s.members})
-			}
-		}
-		if slices.Contains(query, methodCreate) {
+		if slices.ContainsFunc(occasions, func(o occasion) bool { return callsMember(o, querySide, methodCreate) }) {
 			occasions = append(occasions, f.factoryCreates(m.model)...)
 		}
 		if len(occasions) > 0 {
@@ -554,6 +533,32 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 		}
 	}
 	return found
+}
+
+func callsMember(o occasion, on side, member string) bool {
+	c, ok := o.(call)
+	return ok && c.side == on && slices.Contains(c.members, member)
+}
+
+func modelCallsOn(model string, events []string) []occasion {
+	var instance, query []string
+	for _, name := range events {
+		calls, _ := callsOf(name)
+		for _, c := range calls {
+			instance = append(instance, c.instance...)
+			query = append(query, c.query...)
+		}
+	}
+	var occasions []occasion
+	for _, s := range []struct {
+		side    side
+		members []string
+	}{{instanceSide, sortedSet(instance)}, {querySide, sortedSet(query)}} {
+		if len(s.members) > 0 {
+			occasions = append(occasions, call{side: s.side, class: model, members: s.members})
+		}
+	}
+	return occasions
 }
 
 func (f *framework) boots(class, method string) []trigger {
@@ -576,22 +581,17 @@ func (f *framework) boots(class, method string) []trigger {
 		}
 		i.basename = initialized
 	}
-	i.relations = f.fetchingRelations(class)
+	i.relations = f.fetchingRelations(func(related string) bool { return declares(f.h, related, class, "") })
 	return []trigger{{occasions: append(f.factoryMakes(class), i), resolution: target.Typed}}
 }
 
-func (f *framework) fetchingRelations(owner string) []string {
-	dst := types.NewArena()
+func (f *framework) fetchingRelations(fetched func(model string) bool) []string {
 	var found []string
 	for _, model := range f.h.Descendants(index.EloquentModel) {
 		k, _ := f.h.Class(model)
-		for m := range k.Members() {
-			if m.Member().Kind() != symbols.Method {
-				continue
-			}
-			related := relatedModels(f.h, dst, model, m.Name())
-			if slices.ContainsFunc(related.Known, func(r string) bool { return declares(f.h, r, owner, "") }) {
-				found = append(found, m.Name())
+		for look := range k.Members() {
+			if slices.ContainsFunc(relationshipOf(f.h, look).related, fetched) {
+				found = append(found, look.Name())
 			}
 		}
 	}

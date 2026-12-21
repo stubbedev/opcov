@@ -13,7 +13,7 @@ const (
 )
 
 type Reference interface {
-	word() string
+	words() []string
 	forCopy(user, parent string) Reference
 }
 
@@ -66,7 +66,6 @@ type EntryKey struct {
 type PropertyUse struct {
 	Member    string
 	Receivers Classes
-	Fetched   Classes
 	Dispatch  Dispatch
 	Key       EntryKey
 }
@@ -93,15 +92,15 @@ func firstShortName(candidates []string) string {
 	return strings.ToLower(index.ShortName(candidates[0]))
 }
 
-func (r FunctionUse) word() string      { return firstShortName(r.Candidates) }
-func (r ConstantUse) word() string      { return firstShortName(r.Candidates) }
-func (r MethodUse) word() string        { return strings.ToLower(r.Member) }
-func (r StaticUse) word() string        { return strings.ToLower(r.Member) }
-func (NewUse) word() string             { return newWord }
-func (r ClassConstantUse) word() string { return strings.ToLower(r.Member) }
-func (r PropertyUse) word() string      { return strings.ToLower(r.Member) }
-func (r PassedUse) word() string        { return strings.ToLower(r.Member) }
-func (AnyUse) word() string             { return "" }
+func (r FunctionUse) words() []string      { return []string{firstShortName(r.Candidates)} }
+func (r ConstantUse) words() []string      { return []string{firstShortName(r.Candidates)} }
+func (r MethodUse) words() []string        { return []string{strings.ToLower(r.Member)} }
+func (r StaticUse) words() []string        { return []string{strings.ToLower(r.Member)} }
+func (NewUse) words() []string             { return []string{newWord} }
+func (r ClassConstantUse) words() []string { return []string{strings.ToLower(r.Member)} }
+func (r PropertyUse) words() []string      { return []string{strings.ToLower(r.Member)} }
+func (r PassedUse) words() []string        { return []string{strings.ToLower(r.Member)} }
+func (AnyUse) words() []string             { return []string{""} }
 
 func (r FunctionUse) forCopy(string, string) Reference { return r }
 func (r ConstantUse) forCopy(string, string) Reference { return r }

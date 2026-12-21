@@ -1,6 +1,7 @@
 package consumers
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -102,7 +103,7 @@ var (
 		query:    []string{methodCreate, "forceCreate", "firstOrCreate", "updateOrCreate", "createOrFirst", "createMany", "save", "saveMany"},
 	}
 	updating = modelCalls{
-		instance: []string{"save", "saveOrFail", "update", "updateOrFail", "push", "touch", "increment", "decrement"},
+		instance: []string{"save", "saveOrFail", "update", "updateOrFail", "push", methodTouch, "increment", "decrement"},
 		query:    []string{"updateOrCreate", "save", "saveMany"},
 	}
 	deleting      = modelCalls{instance: []string{"delete", "deleteOrFail", "forceDelete"}, query: []string{"destroy"}}
@@ -136,10 +137,7 @@ var (
 		"simplePaginate", "cursorPaginate", "getModels", "getResults",
 	}
 
-	relationDefinitions = []string{
-		"hasOne", "hasMany", "belongsTo", "belongsToMany", "morphOne", "morphMany", "morphToMany", "morphedByMany",
-		"hasOneThrough", "hasManyThrough",
-	}
+	relationDefinitions = slices.Concat(index.RelationsToOne, index.RelationsToMany)
 
 	modelBooting = []string{"boot", "booting", "booted"}
 

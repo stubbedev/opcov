@@ -36,7 +36,7 @@ var (
 
 type SerializedUse struct{ Models Classes }
 
-func (SerializedUse) word() string { return serializedWord }
+func (SerializedUse) words() []string { return []string{serializedWord} }
 
 func (r SerializedUse) forCopy(user, parent string) Reference {
 	r.Models = r.Models.forCopy(user, parent)
@@ -162,18 +162,22 @@ func (f *framework) serializedHooks(class, method string) []trigger {
 }
 
 func (f *framework) appends(class string) []string {
-	var appends []string
-	if property, ok := f.h.Lookup(target.Property, class, propertyAppends); ok {
-		appends = listedStrings(property.Member().Value())
+	return f.listedOn(class, propertyAppends, eloquentAppendsAttribute)
+}
+
+func (f *framework) listedOn(class, property, attribute string) []string {
+	var found []string
+	if declared, ok := f.h.Lookup(target.Property, class, property); ok {
+		found = listedStrings(declared.Member().Value())
 	}
-	attribute, ok := inheritedAttribute(f.h, class, eloquentAppendsAttribute)
+	inherited, ok := inheritedAttribute(f.h, class, attribute)
 	if !ok {
-		return appends
+		return found
 	}
-	for _, argument := range shapeItems(attribute.Args()) {
-		appends = append(appends, listedStrings(argument)...)
+	for _, argument := range shapeItems(inherited.Args()) {
+		found = append(found, listedStrings(argument)...)
 	}
-	return appends
+	return found
 }
 
 func studlyBetween(name, prefix string) (string, bool) {

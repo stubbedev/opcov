@@ -274,13 +274,9 @@ func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mix
 				entry.reference = site.reference.forCopy(site.scope.Class, "")
 			}
 		}
-		word := site.reference.word()
-		f.words[word] = true
-		if _, forwards := site.reference.(ForwardedUse); forwards {
-			f.words[forwardedWord] = true
-		}
-		if word == "" {
-			f.dynamic = true
+		for _, word := range site.reference.words() {
+			f.words[word] = true
+			f.dynamic = f.dynamic || word == ""
 		}
 		f.resolved = append(f.resolved, entry)
 	}

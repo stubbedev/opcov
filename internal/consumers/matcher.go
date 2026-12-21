@@ -244,7 +244,7 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.magicUse(r, scope)
 	case ExpectedUse:
 		return m.memberUse(target.Method, r.Member, r.Mocking.receivers(m.h, r.Receivers), Exact, scope)
-	case PassedUse, RequestUse, HandedUse, SerializedUse, RuledUse, AttributeUse, ServedUse, ForwardedUse:
+	case PassedUse, RequestUse, HandedUse, SerializedUse, RuledUse, AttributeUse, RelationUse, ServedUse, ForwardedUse:
 		return nil
 	}
 	panic(reference)
@@ -273,12 +273,7 @@ func (m *matcher) implied() bool {
 }
 
 func (m *matcher) wants(reference Reference, needles map[string]bool) bool {
-	word := reference.word()
-	if word == "" || needles[word] {
-		return true
-	}
-	_, forwards := reference.(ForwardedUse)
-	return forwards && needles[forwardedWord]
+	return slices.ContainsFunc(reference.words(), func(word string) bool { return word == "" || needles[word] })
 }
 
 func (m *matcher) needles() map[string]bool {

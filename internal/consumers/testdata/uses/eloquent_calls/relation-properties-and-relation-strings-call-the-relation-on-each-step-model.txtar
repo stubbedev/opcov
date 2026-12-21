@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::comments", "method App\\Models\\Post::author", "method App\\Models\\Author::posts"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the implicit Eloquent calls: accessors, mutators, casts, global scopes, factories, boot and initialize methods, relation strings, observers, prune and serialisation
 -- want --
 app/Uses/Lifecycle.php:18 method App\Models\Author::posts typed
 app/Uses/More.php:15 method App\Models\Post::comments typed

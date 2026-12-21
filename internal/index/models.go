@@ -1,11 +1,13 @@
 package index
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/consteval"
+	"github.com/stubbedev/phpkit/token"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 	CastArgumentSeparator = ","
 	attributeMake         = "make"
 	attributeGet          = "get"
+	relatedParameter      = "related"
 )
 
 type Cast struct{ Key, Cast string }
@@ -34,9 +37,26 @@ func methodKeyOf(class, method string) methodKey {
 	return methodKey{class: strings.ToLower(class), method: strings.ToLower(method)}
 }
 
+type Relation struct {
+	Model string
+	Many  bool
+}
+
 type modelBodies struct {
-	casts   map[string]MethodCasts
-	getters map[methodKey]string
+	casts     map[string]MethodCasts
+	getters   map[methodKey]string
+	relations map[methodKey]Relation
+}
+
+var (
+	modelBodyWords  = []string{CastsMethod, ShortName(EloquentAttribute), `Eloquent\Relations`}
+	RelationsToOne  = []string{"hasOne", "belongsTo", "morphOne", "hasOneThrough"}
+	RelationsToMany = []string{"hasMany", "belongsToMany", "morphMany", "morphToMany", "morphedByMany", "hasManyThrough"}
+)
+
+func (h *Hierarchy) Related(declaring, method string) (Relation, bool) {
+	relation, ok := h.bodies.relations[methodKeyOf(declaring, method)]
+	return relation, ok
 }
 
 func (h *Hierarchy) MethodCasts(declaring string) (MethodCasts, bool) {
@@ -50,7 +70,7 @@ func (h *Hierarchy) AttributeGetter(declaring, method string) (string, bool) {
 }
 
 func newModelBodies() modelBodies {
-	return modelBodies{casts: map[string]MethodCasts{}, getters: map[methodKey]string{}}
+	return modelBodies{casts: map[string]MethodCasts{}, getters: map[methodKey]string{}, relations: map[methodKey]Relation{}}
 }
 
 func readModelBodies(files []scanned) modelBodies {
@@ -66,11 +86,11 @@ func readModelBodies(files []scanned) modelBodies {
 func declaresModelBodies(s *Source) bool {
 	b := newModelBodies()
 	b.read(s)
-	return len(b.casts)+len(b.getters) > 0
+	return len(b.casts)+len(b.getters)+len(b.relations) > 0
 }
 
 func (b modelBodies) read(s *Source) {
-	if !strings.Contains(s.Src, CastsMethod) && !strings.Contains(s.Src, ShortName(EloquentAttribute)) {
+	if !slices.ContainsFunc(modelBodyWords, func(word string) bool { return strings.Contains(s.Src, word) }) {
 		return
 	}
 	r := bodyReader{s: s, in: consteval.New(s.Src, s.Names, consteval.Options{})}
@@ -95,6 +115,10 @@ func (b modelBodies) read(s *Source) {
 				return
 			}
 			if len(returned) != 1 {
+				return
+			}
+			if relation, ok := r.relation(returned[0]); ok {
+				b.relations[methodKeyOf(class.Name(), name)] = relation
 				return
 			}
 			if getter, ok := r.getter(returned[0]); ok {
@@ -204,6 +228,25 @@ func (r *bodyReader) class(e ast.Expr) (string, bool) {
 func (r *bodyReader) named(name ast.Name) (string, bool) {
 	resolved, ok := r.s.Names.Lookup(name.ID())
 	return resolved.Name, ok
+}
+
+func (r *bodyReader) relation(returned ast.Expr) (Relation, bool) {
+	call, ok := ast.As[ast.MethodCall](returned)
+	if !ok {
+		return Relation{}, false
+	}
+	if receiver, ok := ast.As[ast.Variable](call.Object()); !ok || receiver.Span().Text(r.s.Src) != variableSigil+token.TextThis {
+		return r.relation(call.Object())
+	}
+	name := call.Name().Span().Text(r.s.Src)
+	one := slices.ContainsFunc(RelationsToOne, func(method string) bool { return strings.EqualFold(method, name) })
+	many := slices.ContainsFunc(RelationsToMany, func(method string) bool { return strings.EqualFold(method, name) })
+	related, given := call.Args().Find(0, relatedParameter, r.s.Src)
+	if !given || !one && !many {
+		return Relation{}, false
+	}
+	model, ok := r.in.Eval(related).Text()
+	return Relation{Model: strings.Clone(model), Many: many}, ok
 }
 
 func (r *bodyReader) getter(returned ast.Expr) (string, bool) {

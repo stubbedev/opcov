@@ -42,6 +42,9 @@ func (a attributeTypes) Property(dst *types.Arena, x analyzer.MemberAccess) (typ
 	if getter, isAccessor := model.accessor(x.Name); isAccessor {
 		return getter, !getter.IsNil()
 	}
+	if related := model.related(x.Name); !related.IsNil() {
+		return related, true
+	}
 	t := model.attribute(x.Name)
 	if t.IsNil() {
 		return types.Type{}, false
@@ -67,6 +70,22 @@ func (m castModel) accessor(name string) (types.Type, bool) {
 		return m.dst.Class(getter), true
 	}
 	return types.Type{}, false
+}
+
+func (m castModel) related(name string) types.Type {
+	look, ok := m.class.Method(name)
+	if !ok {
+		return types.Type{}
+	}
+	relation, ok := m.h.Related(look.Declaring().Name(), look.Name())
+	if !ok || !m.h.Exists(relation.Model) || relationshipOf(m.h, look).kind != typedRelation {
+		return types.Type{}
+	}
+	model := m.dst.Class(m.h.Canonical(relation.Model))
+	if relation.Many {
+		return m.dst.Named(eloquentCollection, types.Exact, m.dst.Int(), model)
+	}
+	return m.dst.Union(model, m.dst.Null())
 }
 
 func (m castModel) attribute(name string) types.Type {

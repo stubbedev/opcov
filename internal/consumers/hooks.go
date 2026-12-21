@@ -153,6 +153,23 @@ func shapeItems(t types.Type) func(yield func(types.Type, types.Type) bool) {
 	}
 }
 
+func arrayItems(t types.Type) func(yield func(types.Type, types.Type) bool) {
+	if t.Kind() == types.KindShape {
+		return shapeItems(t)
+	}
+	return func(yield func(types.Type, types.Type) bool) {
+		if t.Kind() == types.KindList {
+			yield(types.Type{}, t.Value())
+			return
+		}
+		for key := range t.Key().Atoms() {
+			if !yield(key, t.Value()) {
+				return
+			}
+		}
+	}
+}
+
 func literalTexts(t types.Type) []string {
 	var texts []string
 	for atom := range t.Atoms() {

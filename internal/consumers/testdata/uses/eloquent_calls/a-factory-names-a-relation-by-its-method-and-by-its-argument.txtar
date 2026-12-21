@@ -1,0 +1,31 @@
+{"targets": ["method App\\Models\\Post::comments", "method App\\Models\\Post::author", "method App\\Models\\Comment::post"], "within": ["app/Uses/Made.php"]}
+-- app/Uses/Made.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Post;
+use Database\Factories\PostFactory;
+
+class Made
+{
+    public function run(PostFactory $posts, string $relation): void
+    {
+        $posts->hasComments(2);
+        $posts->forAuthor();
+        $posts->has(Post::factory(), 'comments');
+        $posts->has(Post::factory(), relationship: 'author');
+        $posts->has(Post::factory());
+        $posts->has(Post::factory(), $relation);
+        $posts->drafted();
+    }
+}
+-- want --
+app/Uses/Made.php:12 method App\Models\Post::comments typed
+app/Uses/Made.php:13 method App\Models\Post::author typed
+app/Uses/Made.php:14 method App\Models\Post::comments typed
+app/Uses/Made.php:15 method App\Models\Post::author typed
+app/Uses/Made.php:16 method App\Models\Post::author unresolved_name
+app/Uses/Made.php:16 method App\Models\Post::comments unresolved_name
+app/Uses/Made.php:17 method App\Models\Post::author unresolved_name
+app/Uses/Made.php:17 method App\Models\Post::comments unresolved_name

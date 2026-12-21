@@ -2,8 +2,8 @@
 -- want --
 app/Uses/Reads.php:24 method App\Models\PostCollection::featured typed
 app/Uses/Reads.php:25 method App\Models\PostCollection::featured typed
-app/Uses/Reads.php:26 method App\Models\CommentCollection::pending unresolved_receiver
+app/Uses/Reads.php:26 method App\Models\CommentCollection::pending typed
 app/Uses/Reads.php:27 method App\Models\CommentCollection::pending typed
 app/Uses/Reads.php:28 method App\Models\TagCollection::trending typed
 app/Uses/Reads.php:29 method App\Models\AuthorCollection::ranked typed
-app/Uses/Reads.php:56 method App\Models\CommentCollection::pending unresolved_receiver
+app/Uses/Reads.php:56 method App\Models\CommentCollection::pending typed

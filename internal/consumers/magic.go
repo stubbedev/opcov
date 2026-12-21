@@ -93,7 +93,7 @@ type MagicUse struct {
 	Dispatch  Dispatch
 }
 
-func (r MagicUse) word() string { return strings.ToLower(r.Magic.method()) }
+func (r MagicUse) words() []string { return []string{strings.ToLower(r.Magic.method())} }
 
 func (r MagicUse) forCopy(user, parent string) Reference {
 	r.Receivers = r.Receivers.forCopy(user, parent)
@@ -108,7 +108,7 @@ type ForwardedUse struct {
 	Receivers Classes
 }
 
-func (r ForwardedUse) word() string { return strings.ToLower(r.Member) }
+func (r ForwardedUse) words() []string { return []string{strings.ToLower(r.Member), forwardedWord} }
 
 func (r ForwardedUse) forCopy(user, parent string) Reference {
 	r.Receivers = r.Receivers.forCopy(user, parent)
