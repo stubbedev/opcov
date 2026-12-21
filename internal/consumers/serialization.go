@@ -70,6 +70,7 @@ const (
 	modelInstances modelKinds = 1 << iota
 	modelQueries
 	modelCollections
+	modelFactories
 )
 
 type templatedKind struct {
@@ -81,6 +82,7 @@ var templatedKinds = []templatedKind{
 	{modelQueries, builderModels},
 	{modelQueries, relationModels},
 	{modelCollections, queried{ancestor: eloquentCollection, template: templateModel}},
+	{modelFactories, factoryModels},
 }
 
 func (c *collector) eloquentModels(t types.Type, kinds modelKinds) (Classes, bool) {
@@ -106,6 +108,12 @@ func (c *collector) eloquentModels(t types.Type, kinds modelKinds) (Classes, boo
 				continue
 			}
 			eloquent = true
+			if templated.kind == modelFactories {
+				if model, ok := factoryModel(c.h, k.Name()); ok {
+					models = append(models, model)
+					continue
+				}
+			}
 			found, ok := templatedModels(c.h, c.dst, k, atom, templated.queried, c.this())
 			open = open || !ok || found.Open
 			models = append(models, found.Known...)

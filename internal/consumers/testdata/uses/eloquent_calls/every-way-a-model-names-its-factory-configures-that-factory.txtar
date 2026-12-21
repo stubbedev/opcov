@@ -1,0 +1,104 @@
+{"targets": ["method App\\Factories\\Maker::configure"], "within": ["app/Uses/Named.php"]}
+-- app/Factories/Maker.php --
+<?php
+
+namespace App\Factories;
+
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+class Maker extends Factory
+{
+    public function definition()
+    {
+        return [];
+    }
+
+    public function configure()
+    {
+        return $this;
+    }
+}
+-- app/Named/Declared.php --
+<?php
+
+namespace App\Named;
+
+use App\Factories\Maker;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Declared extends Model
+{
+    use HasFactory;
+
+    protected static function newFactory(): Maker
+    {
+        return new Maker();
+    }
+}
+-- app/Named/Held.php --
+<?php
+
+namespace App\Named;
+
+use App\Factories\Maker;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Held extends Model
+{
+    use HasFactory;
+
+    protected static $factory = Maker::class;
+}
+-- app/Named/Attributed.php --
+<?php
+
+namespace App\Named;
+
+use App\Factories\Maker;
+use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+#[UseFactory(Maker::class)]
+class Attributed extends Model
+{
+    use HasFactory;
+}
+-- app/Named/Bare.php --
+<?php
+
+namespace App\Named;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Bare extends Model
+{
+    use HasFactory;
+}
+-- app/Uses/Named.php --
+<?php
+
+namespace App\Uses;
+
+use App\Named\Attributed;
+use App\Named\Bare;
+use App\Named\Declared;
+use App\Named\Held;
+
+class Named
+{
+    public function run(): void
+    {
+        Declared::factory();
+        Held::factory();
+        Attributed::factory();
+        Bare::factory();
+    }
+}
+-- want --
+app/Uses/Named.php:14 method App\Factories\Maker::configure typed
+app/Uses/Named.php:15 method App\Factories\Maker::configure typed
+app/Uses/Named.php:16 method App\Factories\Maker::configure typed

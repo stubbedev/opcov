@@ -73,7 +73,7 @@ type validationCall struct {
 	position      int
 }
 
-type extension struct{ rule, class, method string }
+type ruleExtension struct{ rule, class, method string }
 
 func ruleSpellings(rule string) []string {
 	return []string{rule, studly(rule), strings.ReplaceAll(rule, snakeSeparator, kebabSeparator)}
@@ -142,7 +142,7 @@ func (s *hookScan) extension(member string, args ast.ArgList) {
 		class, classed := s.text(pair.Items().At(0).Value())
 		named, isNamed := ast.StringValue(pair.Items().At(1).Value(), s.source.Src)
 		if classed && isNamed {
-			s.found.extensions = append(s.found.extensions, extension{rule: snake(rule), class: strings.TrimPrefix(class, `\`), method: named})
+			s.found.extensions = append(s.found.extensions, ruleExtension{rule: snake(rule), class: strings.TrimPrefix(class, `\`), method: named})
 		}
 		return
 	}
@@ -154,7 +154,7 @@ func (s *hookScan) extension(member string, args ast.ArgList) {
 	if !callback {
 		named = method
 	}
-	s.found.extensions = append(s.found.extensions, extension{rule: snake(rule), class: class, method: named})
+	s.found.extensions = append(s.found.extensions, ruleExtension{rule: snake(rule), class: class, method: named})
 }
 
 type extended struct{ rule string }

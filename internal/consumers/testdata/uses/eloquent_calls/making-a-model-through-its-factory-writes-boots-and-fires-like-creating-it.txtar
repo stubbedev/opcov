@@ -1,0 +1,76 @@
+{"targets": ["method App\\Models\\Draft::setTitleAttribute", "method App\\Models\\Draft::booted", "method App\\Observers\\DraftObserver::created"], "within": ["app/Uses/Drafts.php"]}
+-- app/Models/Draft.php --
+<?php
+
+namespace App\Models;
+
+use App\Factories\DraftMaker;
+use App\Observers\DraftObserver;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Draft extends Model
+{
+    use HasFactory;
+
+    protected static $factory = DraftMaker::class;
+
+    public function setTitleAttribute(string $title): void
+    {
+    }
+
+    protected static function booted(): void
+    {
+        static::observe(DraftObserver::class);
+    }
+}
+-- app/Observers/DraftObserver.php --
+<?php
+
+namespace App\Observers;
+
+class DraftObserver
+{
+    public function created(): void
+    {
+    }
+}
+-- app/Factories/DraftMaker.php --
+<?php
+
+namespace App\Factories;
+
+use App\Models\Draft;
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+class DraftMaker extends Factory
+{
+    protected $model = Draft::class;
+
+    public function definition()
+    {
+        return [];
+    }
+}
+-- app/Uses/Drafts.php --
+<?php
+
+namespace App\Uses;
+
+use App\Factories\DraftMaker;
+
+class Drafts
+{
+    public function run(DraftMaker $drafts): void
+    {
+        $drafts->make(['title' => 'made']);
+        $drafts->create();
+        $drafts->count(2);
+    }
+}
+-- want --
+app/Uses/Drafts.php:11 method App\Models\Draft::booted typed
+app/Uses/Drafts.php:11 method App\Models\Draft::setTitleAttribute typed
+app/Uses/Drafts.php:12 method App\Models\Draft::booted typed
+app/Uses/Drafts.php:12 method App\Observers\DraftObserver::created typed

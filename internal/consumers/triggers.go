@@ -439,6 +439,7 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	found = append(found, f.ruleExtensions(class, method)...)
 	found = append(found, f.serializedHooks(class, method)...)
 	found = append(found, f.attributeHooks(class, method)...)
+	found = append(found, f.factoryTriggers(class, method)...)
 	found = append(found, f.served(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)
@@ -545,6 +546,9 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 				occasions = append(occasions, call{side: s.side, class: m.model, members: s.members})
 			}
 		}
+		if slices.Contains(query, methodCreate) {
+			occasions = append(occasions, f.factoryCreates(m.model)...)
+		}
 		if len(occasions) > 0 {
 			found = append(found, trigger{cause: modelHookCause{model: m.model}, occasions: occasions, resolution: m.resolution})
 		}
@@ -573,7 +577,7 @@ func (f *framework) boots(class, method string) []trigger {
 		i.basename = initialized
 	}
 	i.relations = f.fetchingRelations(class)
-	return []trigger{{occasions: []occasion{i}, resolution: target.Typed}}
+	return []trigger{{occasions: append(f.factoryMakes(class), i), resolution: target.Typed}}
 }
 
 func (f *framework) fetchingRelations(owner string) []string {

@@ -41,7 +41,7 @@ type framework struct {
 	global         routes.GlobalMiddleware
 	pest           *pestCases
 	queue          queue
-	extensions     []extension
+	extensions     []ruleExtension
 	providers      map[memberRef][]providerReach
 	registry       registry
 	through        sync.Map

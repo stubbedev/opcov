@@ -31,7 +31,7 @@ var (
 		"setattribute": attributeSet, "getattribute": attributeGet, "getattributevalue": attributeGet,
 		"increment": attributeGetSet, "decrement": attributeGetSet, "incrementquietly": attributeGetSet, "decrementquietly": attributeGetSet,
 	}
-	writerModels = [...]modelKinds{instanceSide: modelInstances, querySide: modelInstances | modelQueries}
+	writerModels = [...]modelKinds{instanceSide: modelInstances, querySide: modelInstances | modelQueries | modelFactories}
 )
 
 type attributeAccess uint8

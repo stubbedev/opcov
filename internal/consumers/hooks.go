@@ -50,7 +50,7 @@ type hooks struct {
 	routes        routes.Script
 	pest          []pestBinding
 	queued        queued
-	extensions    []extension
+	extensions    []ruleExtension
 	deferrals     []deferral
 	managers      []declaredManager
 	bootings      []booting

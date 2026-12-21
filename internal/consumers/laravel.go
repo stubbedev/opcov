@@ -99,7 +99,7 @@ var (
 
 	creating = modelCalls{
 		instance: []string{"save", "saveOrFail", "push"},
-		query:    []string{"create", "forceCreate", "firstOrCreate", "updateOrCreate", "createOrFirst", "createMany", "save", "saveMany"},
+		query:    []string{methodCreate, "forceCreate", "firstOrCreate", "updateOrCreate", "createOrFirst", "createMany", "save", "saveMany"},
 	}
 	updating = modelCalls{
 		instance: []string{"save", "saveOrFail", "update", "updateOrFail", "push", "touch", "increment", "decrement"},
