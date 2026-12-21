@@ -228,14 +228,6 @@ func (c *collector) entries(value ast.Expr) (Entries, bool) {
 	return entries, true
 }
 
-func ArgumentValues(args ast.ArgList) []ast.Expr {
-	values := make([]ast.Expr, 0, args.Args().Len())
-	for _, arg := range args.Args().All() {
-		values = append(values, arg.Value())
-	}
-	return values
-}
-
 func LiteralKey(e ast.Expr, src string) (string, bool) {
 	if literal, ok := ast.As[ast.Literal](e); ok && literal.Token() == token.IntegerLiteral {
 		value, err := strconv.ParseInt(strings.ReplaceAll(literal.Span().Text(src), digitSeparator, ""), 0, 64)

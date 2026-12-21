@@ -335,18 +335,7 @@ func firstClasses(pairs []keyedNames) []alias {
 }
 
 func (c *configurer) argument(args ast.ArgList, position int, name string) (ast.Expr, bool) {
-	for at, arg := range args.Args().All() {
-		if !arg.Name().IsNil() {
-			if arg.Name().Span().Text(c.src.Text) == name {
-				return arg.Value(), true
-			}
-			continue
-		}
-		if at == position {
-			return arg.Value(), true
-		}
-	}
-	return ast.Expr{}, false
+	return scripts.Argument(args, c.src.Text, position, name)
 }
 
 func (c *configurer) text(args ast.ArgList, position int, name string) (string, bool) {

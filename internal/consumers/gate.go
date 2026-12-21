@@ -15,6 +15,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -794,7 +795,7 @@ func textPairs(e ast.Expr, src string) ([]abilityPair, bool) {
 }
 
 func (s *gateScan) register(method string, args ast.ArgList) {
-	values := index.ArgumentValues(args)
+	values := scripts.ArgumentValues(args)
 	switch {
 	case strings.EqualFold(method, methodDefine) && len(values) >= 2:
 		if c, ok := s.callback(values[1], invokedAsPolicy); ok {

@@ -185,9 +185,13 @@ type reader struct {
 }
 
 func (r reader) argument(list ast.ArgList, position int, name string) (ast.Expr, bool) {
+	return Argument(list, r.src, position, name)
+}
+
+func Argument(list ast.ArgList, src string, position int, name string) (ast.Expr, bool) {
 	for at, arg := range list.Args().All() {
 		if !arg.Name().IsNil() {
-			if r.text(arg.Name().Node()) == name {
+			if arg.Name().Span().Text(src) == name {
 				return arg.Value(), true
 			}
 			continue
@@ -197,6 +201,14 @@ func (r reader) argument(list ast.ArgList, position int, name string) (ast.Expr,
 		}
 	}
 	return ast.Expr{}, false
+}
+
+func ArgumentValues(list ast.ArgList) []ast.Expr {
+	values := make([]ast.Expr, 0, list.Args().Len())
+	for _, arg := range list.Args().All() {
+		values = append(values, arg.Value())
+	}
+	return values
 }
 
 func lower(s string) string { return strings.ToLower(s) }

@@ -9,7 +9,6 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
 
-	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
@@ -229,18 +228,7 @@ func (c *collector) identifier(e ast.Expr) (string, bool) {
 }
 
 func (c *collector) argument(args ast.ArgList, position int, name string) (ast.Expr, bool) {
-	for _, arg := range args.Args().All() {
-		if !arg.Name().IsNil() && strings.EqualFold(arg.Name().Span().Text(c.src.Text), name) {
-			return arg.Value(), true
-		}
-	}
-	if position >= args.Args().Len() {
-		return ast.Expr{}, false
-	}
-	if arg := args.Args().At(position); arg.Name().IsNil() {
-		return arg.Value(), true
-	}
-	return ast.Expr{}, false
+	return scripts.Argument(args, c.src.Text, position, name)
 }
 
 func isCallback(e ast.Expr) bool {
@@ -318,7 +306,7 @@ func (c *collector) texts(e ast.Expr) []text {
 }
 
 func (c *collector) spreadTexts(args ast.ArgList) []text {
-	values := index.ArgumentValues(args)
+	values := scripts.ArgumentValues(args)
 	if len(values) == 1 {
 		return c.texts(values[0])
 	}
@@ -737,7 +725,7 @@ func (c *collector) statement(e ast.Expr) {
 	var registrar group
 	for i, l := range links {
 		if l.method == groupMethod {
-			values := index.ArgumentValues(l.args)
+			values := scripts.ArgumentValues(l.args)
 			switch {
 			case len(values) == 1:
 				c.grouped(registrar, values[0], offset)
