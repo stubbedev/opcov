@@ -324,6 +324,10 @@ func (c *collector) valueCallable(t types.Type) []Reference {
 		found = append(found, MethodUse{Member: token.TextInvoke, Receivers: receivers, Dispatch: Late})
 	}
 	for atom := range t.Atoms() {
+		if origin, ok := atom.Origin(); ok {
+			found = append(found, originUse(origin))
+			continue
+		}
 		if text, ok := literalText(atom); ok {
 			found = append(found, c.textCallable(text)...)
 			continue
@@ -333,6 +337,13 @@ func (c *collector) valueCallable(t types.Type) []Reference {
 		}
 	}
 	return found
+}
+
+func originUse(origin types.CallableOrigin) Reference {
+	if origin.Class == "" {
+		return FunctionUse{Candidates: []string{origin.Function}}
+	}
+	return MethodUse{Member: origin.Function, Receivers: knownClasses(origin.Class), Dispatch: Late}
 }
 
 func (c *collector) typedPair(holder, method types.Type) []Reference {
