@@ -20,7 +20,10 @@ const (
 	deferredService           = "a service it defers"
 )
 
-var bootingCallbacks = []string{"booting", "booted"}
+var (
+	bootingCallbacks = []string{"booting", "booted"}
+	deferralMethods  = []string{methodProvides, methodWhen}
+)
 
 type phase uint8
 
@@ -72,7 +75,7 @@ func (e providerEntry) Describe() string {
 	return when + ", as service provider " + markdown.Code(e.Provider+"::"+phaseMethods[e.Phase])
 }
 
-type booting struct{ owner, class memberRef }
+type booting struct{ owner, runs memberRef }
 
 type deferral struct {
 	class  string
@@ -81,17 +84,36 @@ type deferral struct {
 }
 
 func (s *hookScan) providerMethod(m ast.Method) {
-	if s.class == "" || m.Body().IsNil() || !listed([]string{methodProvides, methodWhen}, s.method) {
+	if s.class == "" || m.Body().IsNil() || !listed(deferralMethods, s.method) {
 		return
 	}
 	for _, stmt := range m.Body().Stmts().All() {
 		if ret, ok := ast.As[ast.Return](stmt); ok && !ret.Value().IsNil() {
-			if _, isArray := ast.As[ast.Array](ret.Value()); isArray {
-				s.found.deferrals = append(s.found.deferrals, deferral{class: s.class, method: s.method, listed: s.classes(ret.Value())})
+			if names, ok := s.listedNames(ret.Value()); ok {
+				s.found.deferrals = append(s.found.deferrals, deferral{class: s.class, method: s.method, listed: names})
 			}
 			return
 		}
 	}
+}
+
+func (s *hookScan) listedNames(e ast.Expr) ([]string, bool) {
+	list, ok := ast.As[ast.Array](e)
+	if !ok {
+		return nil, false
+	}
+	names := make([]string, 0, list.Items().Len())
+	for _, item := range list.Items().All() {
+		if item.IsNil() || !item.Key().IsNil() || item.Unpack() {
+			return nil, false
+		}
+		name, ok := s.text(item.Value())
+		if !ok {
+			return nil, false
+		}
+		names = append(names, name)
+	}
+	return names, true
 }
 
 func (s *hookScan) bootingCallback(call ast.MethodCall) {
@@ -104,7 +126,7 @@ func (s *hookScan) bootingCallback(call ast.MethodCall) {
 		return
 	}
 	if method, ok := ast.StringValue(pair.Items().At(1).Value(), s.source.Src); ok {
-		s.found.bootings = append(s.found.bootings, booting{owner: refOf(s.class, s.method), class: refOf(s.class, method)})
+		s.found.bootings = append(s.found.bootings, booting{owner: refOf(s.class, s.method), runs: refOf(s.class, method)})
 	}
 }
 
@@ -139,7 +161,7 @@ func (f *framework) reachProviders(registered []string, all []*hooks) map[member
 		}
 	}
 	for _, b := range bootings {
-		reached[b.class] = append(reached[b.class], reached[b.owner]...)
+		reached[b.runs] = append(reached[b.runs], reached[b.owner]...)
 	}
 	return reached
 }
