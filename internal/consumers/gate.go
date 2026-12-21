@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -488,17 +487,6 @@ func (g Gate) Checked(ability, subject string) []target.Target {
 		return cmp.Or(cmp.Compare(a.Class, b.Class), cmp.Compare(a.Member, b.Member))
 	})
 	return slices.Compact(reached)
-}
-
-func snake(name string) string {
-	var snaked strings.Builder
-	for i, r := range name {
-		if i > 0 && unicode.IsUpper(r) {
-			snaked.WriteByte('_')
-		}
-		snaked.WriteRune(unicode.ToLower(r))
-	}
-	return snaked.String()
 }
 
 func boundParameter(h *index.Hierarchy, class, method, model string) (string, bool) {

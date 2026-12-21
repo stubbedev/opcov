@@ -50,6 +50,7 @@ type hooks struct {
 	routes        routes.Script
 	pest          []pestBinding
 	queued        queued
+	extensions    []extension
 }
 
 type hookScan struct {
@@ -175,7 +176,11 @@ func (s *hookScan) walk(root ast.Node) {
 		case ast.KindStaticCall:
 			s.staticCall(ast.Narrow[ast.StaticCall](n))
 		case ast.KindMethodCall:
-			s.queueCall(ast.Narrow[ast.MethodCall](n))
+			call := ast.Narrow[ast.MethodCall](n)
+			s.queueCall(call)
+			if name, ok := memberName(call.Name(), s.source.Src); ok && s.validatorReceiver(call.Object()) {
+				s.extension(name, call.Args())
+			}
 		}
 		return true
 	})
@@ -321,6 +326,10 @@ func (s *hookScan) staticCall(call ast.StaticCall) {
 	}
 	ref, ok := codex.ClassOf(call.Class(), s.src())
 	if !ok || ref.Name == "" {
+		return
+	}
+	if strings.EqualFold(ref.Name, laravelValidatorFacade) {
+		s.extension(name, call.Args())
 		return
 	}
 	if strings.EqualFold(name, methodObserve) {

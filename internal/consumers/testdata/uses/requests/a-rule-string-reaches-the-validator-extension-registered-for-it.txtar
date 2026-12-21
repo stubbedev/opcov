@@ -1,6 +1,4 @@
 {"targets": ["method App\\Validation\\NameRule::check", "method App\\Validation\\NameRule::replace", "method App\\Validation\\NameRule::validate", "method App\\Validation\\FlagRule::present", "method App\\Validation\\DependentRule::validate"], "within": ["app"]}
--- skip --
-needs the Go port of the request rules: form requests, API resources, responsables, validation rules and exception hooks
 -- want --
 app/Http/Requests/StoreUser.php:18 method App\Validation\NameRule::check typed
 app/Http/Requests/StoreUser.php:18 method App\Validation\NameRule::replace typed

@@ -420,6 +420,7 @@ func (f *framework) triggers(t target.Target) []trigger {
 	}
 	found = append(found, f.metHooks(class, method)...)
 	found = append(found, f.ruleCreations(class, method)...)
+	found = append(found, f.ruleExtensions(class, method)...)
 	found = append(found, f.serializedHooks(class, method)...)
 	found = append(found, f.jobs(class, method)...)
 	found = append(found, f.queuedListeners(class, method)...)

@@ -40,6 +40,7 @@ type framework struct {
 	global         routes.GlobalMiddleware
 	pest           map[string][]pestBinding
 	queue          queue
+	extensions     []extension
 	relative       func(abs string) string
 }
 
@@ -62,6 +63,7 @@ func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 			f.closures[key] = append(f.closures[key], c.event)
 		}
 		f.dispatched = append(f.dispatched, found.dispatched...)
+		f.extensions = append(f.extensions, found.extensions...)
 		for _, c := range found.commands {
 			key := strings.ToLower(c.class)
 			if kept, ok := f.commands[key]; !ok || c.from < kept.from {

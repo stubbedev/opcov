@@ -180,6 +180,7 @@ func (c *collector) walk(root ast.Node) {
 		case ast.KindReturn:
 			value := ast.Narrow[ast.Return](n).Value()
 			c.returned(value)
+			c.returnedRules(value)
 			if e := c.enclosing(); !value.IsNil() {
 				e.answering = append(e.answering, value.Span())
 				c.respond(value, e.response)
@@ -286,6 +287,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.markVia(call)
 	c.conventional(call.Node(), conventionCall{receivers: receivers.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees, via: c.pipedVia(call, member)})
 	c.arguments(call.Args(), callees)
+	c.validatedByMethod(member, receivers.withFacadeRoots(c.h), call.Args())
 	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late})
@@ -307,6 +309,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	c.handTo(call.Args(), callRecipient{classes: class.classes.withFacadeRoots(c.h), member: member, named: ok})
 	c.conventional(call.Node(), conventionCall{receivers: class.classes.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees})
 	c.arguments(call.Args(), callees)
+	c.validatedByMethod(member, class.classes.withFacadeRoots(c.h), call.Args())
 	c.magic(call.Node(), c.staticMagic(call.Class(), class.classes), member, ok, class.classes, class.dispatch)
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch})
@@ -364,6 +367,7 @@ func (c *collector) functionCall(call ast.Call) {
 		c.handTo(call.Args(), functionRecipient{declared: declared})
 		c.conventional(call.Node(), conventionCall{function: candidates, args: call.Args(), callees: functions})
 		c.arguments(call.Args(), functions)
+		c.validatedByFunction(candidates, call.Args())
 		if declared {
 			c.implicitFunction(call.Node(), function, call.Args())
 			c.handedArguments(function, call.Args())

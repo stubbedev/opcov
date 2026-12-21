@@ -1,6 +1,12 @@
 package consumers
 
-import "github.com/stubbedev/opcov/internal/index"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/stubbedev/opcov/internal/index"
+)
 
 const (
 	classShouldQueue         = `Illuminate\Contracts\Queue\ShouldQueue`
@@ -140,3 +146,38 @@ var (
 
 	queriedTemplates = []queried{{ancestor: index.EloquentBuilder, template: templateModel}, {ancestor: classRelation, template: templateRelated}}
 )
+
+const (
+	wordSeparators = " \t\n\r_-"
+	snakeSeparator = "_"
+)
+
+func studly(name string) string {
+	var b strings.Builder
+	for word := range strings.FieldsFuncSeq(name, func(r rune) bool { return strings.ContainsRune(wordSeparators, r) }) {
+		first, size := utf8.DecodeRuneInString(word)
+		b.WriteRune(unicode.ToUpper(first))
+		b.WriteString(word[size:])
+	}
+	return b.String()
+}
+
+func snake(name string) string {
+	if strings.IndexFunc(name, func(r rune) bool { return r < 'a' || r > 'z' }) < 0 {
+		return name
+	}
+	var words strings.Builder
+	for word := range strings.FieldsSeq(name) {
+		first, size := utf8.DecodeRuneInString(word)
+		words.WriteRune(unicode.ToUpper(first))
+		words.WriteString(word[size:])
+	}
+	var b strings.Builder
+	for i, r := range []rune(words.String()) {
+		if i > 0 && unicode.IsUpper(r) {
+			b.WriteString(snakeSeparator)
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
