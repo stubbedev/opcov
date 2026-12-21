@@ -47,11 +47,11 @@ func gateTable(t *testing.T) routes.Table {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := routes.NewTable(declared, x.Hierarchy(), project, consumers.New(x, plugins).Gate())
-	if err != nil {
+	searcher := consumers.New(x, plugins)
+	if err := searcher.Route(declared); err != nil {
 		t.Fatal(err)
 	}
-	return table
+	return searcher.Routes()
 }
 
 func TestTheRouteTableEntersWhatTheAuthorizeMiddlewareChecks(t *testing.T) {

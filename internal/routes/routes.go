@@ -309,7 +309,7 @@ func (b *builder) abilities(route Route, action *Action, m Middleware) {
 	}
 }
 
-func check(routes Routes, classes Classes, places Places) error {
+func Check(routes Routes, classes Classes, places Places) error {
 	for _, d := range routes.Declared {
 		for _, m := range d.Middleware {
 			if classes.Exists(m.Class) || places.PlacesInSources(m.Class) {
@@ -322,13 +322,6 @@ func check(routes Routes, classes Classes, places Places) error {
 		}
 	}
 	return nil
-}
-
-func NewTable(routes Routes, classes Classes, places Places, gate Gate) (Table, error) {
-	if err := check(routes, classes, places); err != nil {
-		return Table{}, err
-	}
-	return DeclaredTable(routes.Declared, classes, gate), nil
 }
 
 func DeclaredTable(declared []Declared, classes Classes, gate Gate) Table {

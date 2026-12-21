@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/outcomes"
+	"github.com/stubbedev/opcov/internal/routes"
 )
 
 const (
@@ -37,6 +39,7 @@ const (
 	logDropped     = "dropped the index of the autoload-dev sources: %s"
 	logIdle        = "stopping after %s without a query"
 	logTyped       = "typed the outcomes of %d file(s) in %s"
+	logRouted      = "read the routes %s in %s"
 	errRunning     = "opcov serve is already running on %s"
 	errStale       = "cannot remove the stale socket %s: %w"
 	errListen      = "cannot listen on %s: %w"
@@ -52,6 +55,7 @@ type Options struct {
 	Identity []byte
 	Idle     time.Duration
 	Log      io.Writer
+	Routes   *routes.Routes
 }
 
 type server struct {
@@ -63,6 +67,7 @@ type server struct {
 	mu       sync.RWMutex
 	main     *live.Live
 	tested   *live.Live
+	listed   *routes.Routes
 	pendMu   sync.Mutex
 	pending  []string
 	last     atomic.Int64
@@ -124,9 +129,9 @@ func Serve(options Options) error {
 	if err != nil {
 		return err
 	}
-	s := &server{options: options, root: root, socket: socket, listener: listener}
+	s := &server{options: options, root: root, socket: socket, listener: listener, listed: options.Routes}
 	started := time.Now()
-	s.main, err = live.Open(root, live.Autoloaded, s.store())
+	s.main, err = s.open(live.Autoloaded)
 	if err != nil {
 		return errors.Join(err, listener.Close())
 	}
@@ -280,7 +285,7 @@ func (s *server) sync(extra []string) error {
 	case live.Updated:
 		s.logf(logUpdated, strings.Join(r.Files, updatedJoiner), elapsed(started))
 	case live.Rebuild:
-		rebuilt, err := live.Open(s.root, live.Autoloaded, s.store())
+		rebuilt, err := s.open(live.Autoloaded)
 		if err != nil {
 			return err
 		}
@@ -308,7 +313,7 @@ func (s *server) develop() error {
 	if s.tested != nil {
 		return nil
 	}
-	tested, err := live.Open(s.root, live.WithTests, s.store())
+	tested, err := s.open(live.WithTests)
 	if err != nil {
 		return err
 	}
@@ -419,6 +424,43 @@ func (s *server) outcomes(wanted map[string]outcomes.Sites) reply {
 	return reply{Kind: outcomesReply, Outcomes: typed}
 }
 
+func (s *server) open(sources live.Sources) (*live.Live, error) {
+	opened, err := live.Open(s.root, sources, s.store())
+	if err != nil || s.listed == nil {
+		return opened, err
+	}
+	if err := opened.Route(*s.listed); err != nil {
+		return nil, errors.Join(err, opened.Close())
+	}
+	return opened, nil
+}
+
+func (s *server) route(listed *routes.Routes) error {
+	if listed == nil {
+		return nil
+	}
+	s.mu.RLock()
+	same := reflect.DeepEqual(s.listed, listed)
+	s.mu.RUnlock()
+	if same {
+		return nil
+	}
+	started := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range []*live.Live{s.main, s.tested} {
+		if l == nil {
+			continue
+		}
+		if err := l.Route(*listed); err != nil {
+			return err
+		}
+	}
+	s.listed = listed
+	s.logf(logRouted, listed.Source, elapsed(started))
+	return nil
+}
+
 func (s *server) query(m message) reply {
 	if m.Sources == live.WithTests {
 		if err := s.develop(); err != nil {
@@ -432,6 +474,9 @@ func (s *server) query(m message) reply {
 	if err := s.sync(changed); err != nil {
 		return failed(err)
 	}
+	if err := s.route(m.Routes); err != nil {
+		return failed(err)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	answering := s.main
@@ -441,7 +486,7 @@ func (s *server) query(m message) reply {
 	if answering == nil {
 		return failed(errors.New(errTestedGone))
 	}
-	answer, err := answering.Answer(m.Query, m.Routes)
+	answer, err := answering.Answer(m.Query)
 	if err != nil {
 		return failed(err)
 	}

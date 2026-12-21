@@ -272,28 +272,33 @@ func consumersReport(matches *cli.Matches, s streams, version string) (failure.V
 	return failure.Clean, renderFound(s, formatOf(matches), found{answer: answer})
 }
 
-func routesOf(matches *cli.Matches) (routes.Routes, *failure.Failure) {
+func routesOf(matches *cli.Matches) (*routes.Routes, *failure.Failure) {
 	if !matches.Has(argRoutes) {
-		return routes.Routes{}, nil
+		return nil, nil
 	}
 	path := matches.Value(argRoutes)
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
-		return routes.Routes{}, failure.IO(readAction, path, err)
+		return nil, failure.IO(readAction, path, err)
 	}
 	declared, err := routes.Parse(path, data)
 	if err != nil {
-		return routes.Routes{}, failure.NewFailed(err.Error())
+		return nil, failure.NewFailed(err.Error())
 	}
-	return declared, nil
+	return &declared, nil
 }
 
-func answerInProcess(root string, query consumers.Query, declared routes.Routes, sources live.Sources, store live.Store) (live.Answer, error) {
+func answerInProcess(root string, query consumers.Query, declared *routes.Routes, sources live.Sources, store live.Store) (live.Answer, error) {
 	l, err := live.Open(root, sources, store)
 	if err != nil {
 		return live.Answer{}, err
 	}
-	answer, err := l.Answer(query, declared)
+	if declared != nil {
+		if err := l.Route(*declared); err != nil {
+			return live.Answer{}, errors.Join(err, l.Close())
+		}
+	}
+	answer, err := l.Answer(query)
 	return answer, errors.Join(err, l.Close())
 }
 

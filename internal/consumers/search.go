@@ -85,6 +85,7 @@ type Searcher struct {
 	lowered   []string
 	dynamic   []func() bool
 	hooks     []*hooks
+	listed    *routes.Routes
 	framework func() *framework
 	analyzers sync.Pool
 }
@@ -109,17 +110,23 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.lowered[i] = strings.ToLower(source.Src)
 	s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
 	s.hooks[i] = nil
-	s.framework = sync.OnceValue(func() *framework {
-		parallel.For(len(s.hooks), func(i int) {
-			if s.hooks[i] == nil {
-				s.hooks[i] = scanHooks(s.x.Sources()[i])
-			}
-		})
-		f := newFramework(s.x.Hierarchy(), s.hooks)
-		f.routes = routes.DeclaredTable(declaredRoutes(s.x, s.hooks), f.h, Gate{h: f.h, g: &f.gate})
-		f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
-		return f
+	s.framework = sync.OnceValue(s.newFramework)
+}
+
+func (s *Searcher) newFramework() *framework {
+	parallel.For(len(s.hooks), func(i int) {
+		if s.hooks[i] == nil {
+			s.hooks[i] = scanHooks(s.x.Sources()[i])
+		}
 	})
+	f := newFramework(s.x.Hierarchy(), s.hooks)
+	declared := declaredRoutes(s.x, s.hooks)
+	if s.listed != nil {
+		declared = s.listed.Declared
+	}
+	f.routes = routes.DeclaredTable(declared, f.h, Gate{h: f.h, g: &f.gate})
+	f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
+	return f
 }
 
 func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {

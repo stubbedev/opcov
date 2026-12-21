@@ -85,13 +85,13 @@ type server struct {
 	done chan struct{}
 }
 
-func startServe(t *testing.T, root string) server {
+func startServe(t *testing.T, root string, extra ...string) server {
 	t.Helper()
 	runtime := os.Getenv(runtimeVariable)
 	s := server{log: &syncBuffer{}, code: new(int), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
-		*s.code = run([]string{serveName, "--root", root}, testVersion, streams{in: strings.NewReader(""), out: &bytes.Buffer{}, err: s.log})
+		*s.code = run(append([]string{serveName, "--root", root}, extra...), testVersion, streams{in: strings.NewReader(""), out: &bytes.Buffer{}, err: s.log})
 	}()
 	deadline := time.Now().Add(serveStartup)
 	for !strings.Contains(s.log.String(), analysedLog) {
@@ -344,6 +344,29 @@ func TestARunningServerListsTheRoutesThatEnterEachConsumerLikeASearchInProcess(t
 		"  method App\\Http\\Middleware\\Authenticate::terminate\tPUT posts/{post} (middleware with sanctum)\n"
 	if text.code != exitOK || !strings.Contains(text.stdout, wantText) {
 		t.Errorf("exit %d, stdout:\n%s\nstderr: %s", text.code, text.stdout, text.stderr)
+	}
+}
+
+func TestAServerStartedWithRoutesListsThemForAQueryThatPassesNone(t *testing.T) {
+	isolateRuntime(t)
+	root := filepath.Join(t.TempDir(), filepath.Base(routedFixture))
+	copyProject(t, routedFixture, root)
+	startServe(t, root, "--"+argRoutes, filepath.Join(root, routesFile))
+	search := []string{consumersName, "--root", root, "--target", auditTarget}
+	served := searchJSON(t, search...)
+	if served[servedKey] != true {
+		t.Fatalf("the server does not answer: %v", served)
+	}
+	want := []string{
+		`method App\Http\Controllers\PostController::update PUT posts/{post} as action null`,
+		`method App\Http\Middleware\Authenticate::terminate GET posts/{post} as middleware []`,
+		`method App\Http\Middleware\Authenticate::terminate PUT posts/{post} as middleware ["sanctum"]`,
+	}
+	if got := enteredRoutes(t, served); !slices.Equal(got, want) {
+		t.Errorf("entered by\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if alone := searchJSON(t, append(search, "--"+argNoServe)...); len(enteredRoutes(t, alone)) > 0 {
+		t.Errorf("a search in process without routes lists %v", enteredRoutes(t, alone))
 	}
 }
 

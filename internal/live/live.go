@@ -86,17 +86,19 @@ func (l *Live) Warm() int {
 	return l.searcher.Analysed()
 }
 
-func (w *Live) Answer(q consumers.Query, declared routes.Routes) (Answer, error) {
-	table, err := routes.NewTable(declared, w.index.Hierarchy(), w.project, w.searcher.Gate())
-	if err != nil {
-		return Answer{}, err
-	}
+func (w *Live) Route(listed routes.Routes) error { return w.searcher.Route(listed) }
+
+func (w *Live) Answer(q consumers.Query) (Answer, error) {
 	tree := w.searcher.Answer(q)
 	members, err := tree.Members()
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{Tree: tree, Index: w.index.Stats(), Unfollowed: w.index.Unfollowed(), Routes: table.Entered(members)}, nil
+	answer := Answer{Tree: tree, Index: w.index.Stats(), Unfollowed: w.index.Unfollowed()}
+	if w.searcher.Listed() != nil {
+		answer.Routes = w.searcher.Routes().Entered(members)
+	}
+	return answer, nil
 }
 
 func (w *Live) Outcomes(wanted map[string]outcomes.Sites) (map[string]outcomes.Outcomes, error) {

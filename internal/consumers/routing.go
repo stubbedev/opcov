@@ -3,6 +3,7 @@ package consumers
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
@@ -49,3 +50,14 @@ func middlewareNames(x *index.Index) routes.MiddlewareNames {
 }
 
 func (s *Searcher) Routes() routes.Table { return s.framework().routes }
+
+func (s *Searcher) Listed() *routes.Routes { return s.listed }
+
+func (s *Searcher) Route(listed routes.Routes) error {
+	if err := routes.Check(listed, s.x.Hierarchy(), s.x.Project()); err != nil {
+		return err
+	}
+	s.listed = &listed
+	s.framework = sync.OnceValue(s.newFramework)
+	return nil
+}

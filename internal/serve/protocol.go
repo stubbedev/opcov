@@ -54,7 +54,7 @@ const (
 type message struct {
 	Kind    messageKind
 	Query   consumers.Query
-	Routes  routes.Routes
+	Routes  *routes.Routes
 	Sources live.Sources
 	Wanted  map[string]outcomes.Sites
 }
@@ -153,7 +153,7 @@ func send(root, version string, m message, want replyKind, unexpected string) (r
 	return r, true, nil
 }
 
-func Ask(root, version string, query consumers.Query, declared routes.Routes, sources live.Sources) (live.Answer, bool, error) {
+func Ask(root, version string, query consumers.Query, declared *routes.Routes, sources live.Sources) (live.Answer, bool, error) {
 	m := message{Kind: queryMessage, Query: query, Routes: declared, Sources: sources}
 	r, served, err := send(root, version, m, answerReply, errNotAnswered)
 	return r.Answer, served, err
