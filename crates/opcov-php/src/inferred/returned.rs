@@ -42,15 +42,15 @@ fn refinable(codebase: &CodebaseMetadata, function: &FunctionLikeMetadata) -> bo
         && declared(function).is_none_or(|declared| {
             return !declared.inferred
                 && (lacks_type_arguments(codebase, &declared.type_union)
-                    || vanilla_array(&declared.type_union));
+                    || may_be_empty_array(&declared.type_union));
         });
 }
 
-fn vanilla_array(declared: &TUnion) -> bool {
+fn may_be_empty_array(declared: &TUnion) -> bool {
     return declared
         .types
         .iter()
-        .any(|atomic| return matches!(atomic, TAtomic::Array(array) if array.is_vanilla()));
+        .any(|atomic| return matches!(atomic, TAtomic::Array(array) if !array.is_truthy()));
 }
 
 fn returns_values(function: &FunctionLikeMetadata, file: &File) -> bool {

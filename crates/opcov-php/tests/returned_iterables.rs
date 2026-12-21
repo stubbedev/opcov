@@ -113,6 +113,17 @@ mod returned_iterables {
     }
 
     #[test]
+    fn a_loop_over_a_constant_list_a_method_returns_cannot_run_zero_times() {
+        let targets = ["$choice", "$field"];
+        assert_eq!(
+            proven(&iterations("app/Sheets/UserTools.php", &targets)),
+            all(&targets, true),
+            "a method whose docblock declares a list that may be empty is typed by its returns when they fit it: \
+             a literal list of enum cases, and array_keys of a non-empty class constant"
+        );
+    }
+
+    #[test]
     fn a_return_that_may_be_empty_leaves_the_loop_unproven() {
         let targets = [
             "$filtered",
