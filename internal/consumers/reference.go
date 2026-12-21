@@ -36,8 +36,8 @@ type MethodUse struct {
 	Dispatch    Dispatch
 	ThroughThis bool
 	Argument    argument
-	Held        propertySlot
-	State       heldState
+	Held        heldRead
+	State       receiverState
 }
 
 type StaticUse struct {

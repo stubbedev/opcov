@@ -49,7 +49,7 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 	if skeleton(old) != skeleton(edited.source) {
 		return Declarations, edited.source.Tree.Close()
 	}
-	if x.feedsFramework(edited.source) {
+	if x.feedsFramework(edited.source) || declaresModelBodies(old) || declaresModelBodies(edited.source) {
 		return FrameworkFacts, edited.source.Tree.Close()
 	}
 	if !slices.Equal(old.includes, edited.source.includes) || !scripts.SameLoads(old.Parsed(), edited.source.Parsed()) {

@@ -45,17 +45,30 @@ func (h *Hierarchy) AttributeGetter(declaring, method string) (string, bool) {
 	return class, ok
 }
 
+func newModelBodies() modelBodies {
+	return modelBodies{casts: map[string]MethodCasts{}, getters: map[methodKey]string{}}
+}
+
 func readModelBodies(files []scanned) modelBodies {
-	b := modelBodies{casts: map[string]MethodCasts{}, getters: map[methodKey]string{}}
+	b := newModelBodies()
 	for _, f := range files {
-		if f.reach == everything && (strings.Contains(f.source.Src, CastsMethod) || strings.Contains(f.source.Src, ShortName(EloquentAttribute))) {
+		if f.reach == everything {
 			b.read(f.source)
 		}
 	}
 	return b
 }
 
+func declaresModelBodies(s *Source) bool {
+	b := newModelBodies()
+	b.read(s)
+	return len(b.casts)+len(b.getters) > 0
+}
+
 func (b modelBodies) read(s *Source) {
+	if !strings.Contains(s.Src, CastsMethod) && !strings.Contains(s.Src, ShortName(EloquentAttribute)) {
+		return
+	}
 	r := bodyReader{s: s, in: consteval.New(s.Src, s.Names, consteval.Options{})}
 	declared := map[uint32]codex.ClassLike{}
 	for class := range s.Scan.Classes() {

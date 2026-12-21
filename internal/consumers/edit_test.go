@@ -3,8 +3,13 @@ package consumers_test
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/stubbedev/opcov/internal/consumers"
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -47,4 +52,45 @@ func TestEdit(t *testing.T) {
 		}
 		return got
 	})
+}
+
+func TestAnEditedBodyDecidesAgainWhatACallerNarrowed(t *testing.T) {
+	const (
+		contextPath = "app/Edited/Context.php"
+		contextCode = "<?php\n\nnamespace App\\Edited;\n\nfinal class Context\n{\n    public ?Store $store = null;\n\n    public function save(): int\n    {\n        return $this->store->write();\n    }\n\n    public function size(): int\n    {\n        return 1;\n    }\n}\n"
+		storeCode   = "<?php\n\nnamespace App\\Edited;\n\ninterface Store\n{\n    public function write(): int;\n}\n"
+		cloudCode   = "<?php\n\nnamespace App\\Edited;\n\nfinal class CloudStore implements Store\n{\n    public function write(): int\n    {\n        return 1;\n    }\n}\n"
+		callerCode  = "<?php\n\nnamespace App\\Edited;\n\nfinal class Caller\n{\n    public function run(Context $context): void\n    {\n        $context->store = new CloudStore();\n        $context->size();\n        $context->save();\n    }\n}\n"
+		caller      = `method App\Edited\Caller::run`
+	)
+	project, err := index.Open(filepath.Join(fixtures, "project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := searcher(t, project.Overlaid(map[string]index.Overlaid{
+		contextPath:                 index.Contents([]byte(contextCode)),
+		"app/Edited/Store.php":      index.Contents([]byte(storeCode)),
+		"app/Edited/CloudStore.php": index.Contents([]byte(cloudCode)),
+		"app/Edited/FileStore.php":  index.Contents([]byte(strings.Replace(cloudCode, "CloudStore", "FileStore", 1))),
+		"app/Edited/Caller.php":     index.Contents([]byte(callerCode)),
+	}))
+	wanted, err := target.Parse(`method App\Edited\FileStore::write`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached := func() bool {
+		tree := s.Answer(consumers.Query{Request: target.Request{Targets: []target.Target{wanted}}, Depth: 2})
+		return slices.ContainsFunc(tree.Consumers, func(c consumers.Consumer) bool { return c.Member == caller })
+	}
+	if reached() {
+		t.Errorf("%s narrowed the store to CloudStore, but reaches %s", caller, wanted)
+	}
+	edited := strings.Replace(contextCode, "return 1;", "$this->store = new FileStore();\n\n        return 1;", 1)
+	rebuild, err := s.Edit(contextPath, []byte(edited))
+	if err != nil || rebuild != index.InPlace {
+		t.Fatalf("edit %s: %v, %v", contextPath, rebuild, err)
+	}
+	if !reached() {
+		t.Errorf("Context::size now sets a FileStore, but %s does not reach %s", caller, wanted)
+	}
 }

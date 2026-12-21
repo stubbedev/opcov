@@ -334,7 +334,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	}
 	c.push(call.Node(), MethodUse{
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
-		Argument: c.argument(call.Args()), Held: c.heldSlot(call, receivers), State: c.heldState(call, receivers),
+		Argument: c.argument(call.Args()), Held: c.heldRead(call, receivers), State: c.receiverState(call, receivers),
 	})
 	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)

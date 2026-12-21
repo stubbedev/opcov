@@ -353,9 +353,9 @@ func uses(m *matcher, path string, entry resolved, using string) []Use {
 	case PropertyUse:
 		key = r.Key
 	case MethodUse:
-		call = dispatchedCall{receivers: r.Receivers, throughThis: r.ThroughThis, state: r.State}
-		if r.Held != (propertySlot{}) {
-			call.held = &heldUse{slot: r.Held, reference: r, scope: entry.scope, floor: floor}
+		call = dispatchedCall{receivers: r.Receivers, throughThis: r.ThroughThis, state: r.State.kept(m.h)}
+		if r.Held.kept(m.h) {
+			call.held = &heldUse{slot: r.Held.slot, reference: r, scope: entry.scope, floor: floor}
 		}
 	}
 	found := make([]Use, len(matches))

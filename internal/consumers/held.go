@@ -28,6 +28,35 @@ type heldUse struct {
 
 type heldState map[propertySlot][]string
 
+type receiverState struct {
+	class  string
+	called []string
+	held   heldState
+}
+
+func (r receiverState) kept(h *index.Hierarchy) heldState {
+	kept := heldState{}
+	for slot, classes := range r.held {
+		if !slices.ContainsFunc(r.called, func(member string) bool { return !keepsProperty(h, r.class, member, slot.property) }) {
+			kept[slot] = classes
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
+type heldRead struct {
+	slot   propertySlot
+	class  string
+	method string
+}
+
+func (r heldRead) kept(h *index.Hierarchy) bool {
+	return r != heldRead{} && keepsProperty(h, r.class, r.method, r.slot.property)
+}
+
 func keepsProperty(h *index.Hierarchy, class, method, property string) bool {
 	for _, runtime := range append(h.Descendants(class), class) {
 		if h.Instantiable(runtime) && !keptRunning(h, runtime, method, property) {
@@ -170,17 +199,17 @@ func pathKey(variable, property string) string {
 	return variable + token.TextObjectOperator + property
 }
 
-func (c *collector) heldState(call ast.MethodCall, receivers Classes) heldState {
+func (c *collector) receiverState(call ast.MethodCall, receivers Classes) receiverState {
 	e := c.enclosing()
 	object, ok := ast.As[ast.Variable](call.Object())
 	if !ok || e.body.IsNil() || c.frame().inTrait || receivers.Open || len(receivers.Known) != 1 {
-		return nil
+		return receiverState{}
 	}
 	f := c.flowOf(e)
 	name := ast.VariableName(c.source.Src, object)
 	statement, ok := f.innermost(call.Span())
 	if !ok || f.escaped[name] || loops(statement) {
-		return nil
+		return receiverState{}
 	}
 	class := receivers.Known[0]
 	state := heldState{}
@@ -195,34 +224,30 @@ func (c *collector) heldState(call ast.MethodCall, receivers Classes) heldState 
 			continue
 		}
 		writtenHere := slices.ContainsFunc(f.writes[path.Name], func(write ast.Span) bool { return spanned(statement.Span(), write) })
-		if writtenHere || slices.ContainsFunc(f.calls[name], func(member string) bool { return !keepsProperty(c.h, class, member, property) }) {
-			continue
+		if !writtenHere {
+			state[slot] = narrowed.Known
 		}
-		state[slot] = narrowed.Known
 	}
-	if len(state) == 0 {
-		return nil
-	}
-	return state
+	return receiverState{class: class, called: f.calls[name], held: state}
 }
 
-func (c *collector) heldSlot(call ast.MethodCall, receivers Classes) propertySlot {
+func (c *collector) heldRead(call ast.MethodCall, receivers Classes) heldRead {
 	fetch, ok := ast.As[ast.PropertyFetch](call.Object())
 	e := c.enclosing()
 	if !ok || e.body.IsNil() || e.method == "" || c.frame().inTrait || !codex.IsThis(fetch.Object(), c.source.Src) {
-		return propertySlot{}
+		return heldRead{}
 	}
 	property, named := c.memberName(fetch.Name())
 	if !named {
-		return propertySlot{}
+		return heldRead{}
 	}
 	class := c.frame().class
 	found, ok := c.h.Lookup(target.Property, class, property)
-	if !ok || !slices.Equal(classesOf(found.Type(c.dst), class, readObjects).Known, receivers.Known) || !keepsProperty(c.h, class, e.method, property) {
-		return propertySlot{}
+	if !ok || !slices.Equal(classesOf(found.Type(c.dst), class, readObjects).Known, receivers.Known) {
+		return heldRead{}
 	}
 	slot, _ := slotOf(c.h, class, property)
-	return slot
+	return heldRead{slot: slot, class: class, method: e.method}
 }
 
 func (s *settling) admits(l chainLink) bool {
