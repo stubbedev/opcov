@@ -19,6 +19,9 @@ import (
 const (
 	outcomesFixture = "../../crates/opcov-php/tests/fixtures/outcomes"
 	projectFixture  = "../../crates/opcov-php/tests/fixtures/project"
+	chunksFixture   = "../../crates/opcov-php/tests/fixtures/chunk_callbacks"
+	exporterPath    = "app/Exports/Exporter.php"
+	chunkCases      = "chunks.cases"
 	loopsDir        = "testdata/loops"
 	loopsTarget     = "app/Loops"
 	outcomesDir     = "testdata/outcomes"
@@ -72,6 +75,7 @@ type fixture struct {
 var (
 	outcomesProject = &fixture{root: outcomesFixture, overlay: outcomesDir, target: outcomesTarget, runtime: withoutExtensions}
 	loopsProject    = &fixture{root: projectFixture, overlay: loopsDir, target: loopsTarget, runtime: consumers.Runtime}
+	chunksProject   = &fixture{root: chunksFixture, runtime: consumers.Runtime}
 )
 
 func withoutExtensions(*index.Index) []analyzer.Plugin { return nil }
@@ -86,11 +90,11 @@ func (f *fixture) open(tb testing.TB) *Prover {
 }
 
 func (f *fixture) build() (*Prover, error) {
+	overlay := map[string]index.Overlaid{}
 	entries, err := os.ReadDir(f.overlay)
-	if err != nil {
+	if f.overlay != "" && err != nil {
 		return nil, err
 	}
-	overlay := make(map[string]index.Overlaid, len(entries))
 	for _, entry := range entries {
 		contents, err := os.ReadFile(filepath.Join(f.overlay, entry.Name()))
 		if err != nil {
@@ -250,6 +254,20 @@ func TestALoopIsEnteredOnlyWhenItsSubjectOrFirstCheckProvesIt(t *testing.T) {
 			found := prove(t, p, path, Sites{Loops: []uint32{loopAt(t, source, kind, target)}})
 			got := found.Loops[0].Iteration
 			expect(t, waiting, target, answer(got) == want, func() { t.Errorf(errAnswer, target, got, want) })
+		})
+	}
+}
+
+func TestALoopOverTheRowsABuilderChunksIsEnteredOnlyWhileNothingChangesThem(t *testing.T) {
+	p := chunksProject.open(t)
+	source := chunksProject.source(t, exporterPath)
+	for _, c := range casefile.Fixed(t, chunkCases, 2) {
+		target, want := c[0], c[1]
+		t.Run(target, func(t *testing.T) {
+			got := prove(t, p, exporterPath, Sites{Loops: []uint32{loopAt(t, source, foreachLoop, target)}}).Loops[0].Iteration
+			if answer(got) != want {
+				t.Errorf(errAnswer, target, got, want)
+			}
 		})
 	}
 }

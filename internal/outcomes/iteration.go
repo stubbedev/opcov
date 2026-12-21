@@ -51,6 +51,9 @@ func (f *file) iteration(loop ast.Stmt) Iteration {
 
 func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 	subject := foreach.Subject()
+	if f.chunkOf(subject, foreach.Span().Start) {
+		return NonEmpty{Type: chunkRows}
+	}
 	typed := f.result.TypeOf(subject.ID())
 	if typed.IsNil() {
 		return MaybeEmpty{}

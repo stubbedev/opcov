@@ -130,6 +130,7 @@ type file struct {
 	scopes    map[ast.NodeID]*scope
 	functions map[ast.NodeID]*scope
 	feeds     map[ast.NodeID]func() taint
+	chunks    map[ast.NodeID]chunked
 	bodies    []body
 	loops     []ast.Span
 	memo      map[varKey]taint
@@ -140,7 +141,7 @@ type file struct {
 func newFile(x *index.Index, source *index.Source, result analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
 	f := &file{
 		x: x, source: source, result: result, declaring: declaring, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
-		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
+		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
 	}
 	root := newScope(nil)
 	ast.Children(source.Tree.Program().Node(), func(n ast.Node) { f.collect(n, root) })
@@ -474,6 +475,7 @@ func (f *file) call(n ast.Node, s *scope) {
 		value := arg.Value()
 		switch value.Kind() {
 		case ast.KindClosure, ast.KindArrowFunction:
+			f.chunking(n, position, arg, value)
 			f.feed(n, value, target)
 			continue
 		}
