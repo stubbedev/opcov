@@ -81,10 +81,7 @@ func (w *watcher) add(path string, recursive bool) error {
 }
 
 func (w *watcher) watch(path string, entry watched) error {
-	w.mu.Lock()
-	_, known := w.byPath[path]
-	w.mu.Unlock()
-	if known {
+	if w.widened(path, entry.recursive) {
 		return nil
 	}
 	fd, err := unix.Open(path, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
@@ -102,6 +99,18 @@ func (w *watcher) watch(path string, entry watched) error {
 	w.byPath[path] = fd
 	w.mu.Unlock()
 	return nil
+}
+
+func (w *watcher) widened(path string, recursive bool) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	fd, known := w.byPath[path]
+	if known {
+		entry := w.byFD[fd]
+		entry.recursive = entry.recursive || recursive
+		w.byFD[fd] = entry
+	}
+	return known
 }
 
 func (w *watcher) forget(fd int, path string) {
