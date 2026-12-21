@@ -619,7 +619,9 @@ func (a acceptance) certain() (target.Resolution, bool) { return certainty([]acc
 func (c *collector) returned(value ast.Expr) {
 	if b, ok := c.body(); ok && !value.IsNil() {
 		c.coerce(value, returnPosition{b})
-		c.place(value, returnPosition{b})
+		if !c.enclosing().contained {
+			c.place(value, returnPosition{b})
+		}
 		c.returnedPassing(value)
 	}
 }

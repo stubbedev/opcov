@@ -1,0 +1,52 @@
+{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::check"], "within": ["app/Calls/Contained.php"]}
+-- app/Calls/Contained.php --
+<?php
+
+namespace App\Calls;
+
+final class Contained
+{
+    public function run(Service $service): void
+    {
+        $local = function () use ($service): callable {
+            return [$service, 'run'];
+        };
+        $local();
+        $arrow = fn (): callable => [$service, 'run'];
+        [$first] = $arrow();
+        $passed = fn (): callable => [$service, 'check'];
+        $this->take($passed);
+    }
+
+    public function exposed(Service $service): array
+    {
+        $kept = function () use ($service): callable {
+            return [$service, 'check'];
+        };
+        $kept();
+
+        return compact('kept');
+    }
+
+    private function take(\Closure $closure): void
+    {
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+}
+-- want --
+app/Calls/Contained.php:15 method App\Calls\Service::check typed
+app/Calls/Contained.php:22 method App\Calls\Service::check typed

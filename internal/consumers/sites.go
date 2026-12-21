@@ -48,6 +48,7 @@ type collector struct {
 	found   []located
 
 	recipients map[uint32]recipient
+	contained  map[uint32]bool
 
 	declaredFunctions map[uint32]codex.Member
 }
@@ -73,6 +74,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		return result.TypeOf(id)
 	}
 	c.frames = []frame{{}}
+	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
 	c.walk(source.Tree.Program().Node())
 	return append(c.found, c.probes()...)
 }
@@ -151,14 +153,16 @@ func (c *collector) walk(root ast.Node) {
 			return false
 		case ast.KindClosure:
 			closure := ast.Narrow[ast.Closure](n)
-			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: c.closureResponse(n)})
+			c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: c.closureResponse(n), contained: c.contained[n.Span().Start]})
 			return false
 		case ast.KindArrowFunction:
 			arrow := ast.Narrow[ast.ArrowFunction](n)
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
+			e := enclosing{response: c.closureResponse(n), answering: []ast.Span{arrow.Body().Span()}, contained: c.contained[n.Span().Start]}
 			c.coerce(arrow.Body(), returnPosition{b})
-			c.place(arrow.Body(), returnPosition{b})
-			e := enclosing{response: c.closureResponse(n), answering: []ast.Span{arrow.Body().Span()}}
+			if !e.contained {
+				c.place(arrow.Body(), returnPosition{b})
+			}
 			c.respond(arrow.Body(), e.response)
 			c.enter(n, b, e)
 			return false
@@ -482,6 +486,7 @@ type enclosing struct {
 	static    bool
 	response  *response
 	answering []ast.Span
+	contained bool
 }
 
 func (c *collector) enclosingMethod(method ast.Method) enclosing {
