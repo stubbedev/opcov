@@ -244,7 +244,7 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.magicUse(r, scope)
 	case ExpectedUse:
 		return m.memberUse(target.Method, r.Member, r.Mocking.receivers(m.h, r.Receivers), Exact, scope)
-	case PassedUse, RequestUse:
+	case PassedUse, RequestUse, HandedUse:
 		return nil
 	}
 	panic(reference)

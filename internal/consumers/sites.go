@@ -155,6 +155,8 @@ func (c *collector) walk(root ast.Node) {
 			c.respond(arrow.Body(), e.response)
 			c.enter(n, b, e)
 			return false
+		case ast.KindThrow:
+			c.hand(momentThrown, ast.Narrow[ast.Throw](n).Operand())
 		case ast.KindReturn:
 			value := ast.Narrow[ast.Return](n).Value()
 			c.returned(value)
@@ -328,11 +330,14 @@ func (c *collector) functionCall(call ast.Call) {
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		functions := c.functions(candidates)
-		_, undeclared := functions()
-		c.handTo(call.Args(), functionRecipient{declared: !undeclared})
+		function, _, declared := c.declaredFunction(candidates)
+		c.handTo(call.Args(), functionRecipient{declared: declared})
 		c.conventional(call.Node(), conventionCall{function: candidates, args: call.Args(), callees: functions})
 		c.arguments(call.Args(), functions)
-		c.implicitFunction(call.Node(), candidates, call.Args())
+		if declared {
+			c.implicitFunction(call.Node(), function, call.Args())
+			c.handedArguments(function, call.Args())
+		}
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
 }

@@ -19,10 +19,7 @@ const (
 	laravelRouteFacade    = `Illuminate\Support\Facades\Route`
 )
 
-var (
-	laravelRouters = []string{laravelRouter, laravelRouteRegistrar, laravelRouteFacade}
-	respondedWords = []string{token.TextReturn, token.TextFn}
-)
+var laravelRouters = []string{laravelRouter, laravelRouteRegistrar, laravelRouteFacade}
 
 type response struct {
 	certainty target.Resolution
@@ -95,6 +92,9 @@ func (c *collector) respond(value ast.Expr, r *response) {
 	if r == nil || value.IsNil() {
 		return
 	}
+	if handed, ok := c.handed(momentResponded, value); ok && (r.certainty != target.ByName || len(handed.Classes.Known) > 0) {
+		c.found = append(c.found, c.locate(value.Node(), handed, r.certainty, r.routed))
+	}
 	for _, reference := range c.encoded(value, encodingRoute) {
 		if !r.proven() && receiversUnknown(reference) {
 			continue
@@ -104,8 +104,11 @@ func (c *collector) respond(value ast.Expr, r *response) {
 }
 
 func receiversUnknown(reference Reference) bool {
-	if r, ok := reference.(MethodUse); ok {
+	switch r := reference.(type) {
+	case MethodUse:
 		return len(r.Receivers.Known) == 0
+	case HandedUse:
+		return len(r.Classes.Known) == 0
 	}
 	return false
 }

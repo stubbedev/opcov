@@ -558,12 +558,19 @@ func (c *collector) constructors(classes Classes) func() ([]codex.Member, bool) 
 	}
 }
 
+func (c *collector) declaredFunction(candidates []string) (string, codex.Member, bool) {
+	for _, candidate := range candidates {
+		if function, ok := c.h.Codebase().Function(candidate); ok {
+			return candidate, function, true
+		}
+	}
+	return "", codex.Member{}, false
+}
+
 func (c *collector) functions(candidates []string) func() ([]codex.Member, bool) {
 	return func() ([]codex.Member, bool) {
-		for _, candidate := range candidates {
-			if function, ok := c.h.Codebase().Function(candidate); ok {
-				return []codex.Member{function}, false
-			}
+		if _, function, ok := c.declaredFunction(candidates); ok {
+			return []codex.Member{function}, false
 		}
 		return nil, true
 	}

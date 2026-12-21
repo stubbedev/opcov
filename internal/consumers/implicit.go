@@ -156,20 +156,14 @@ var impliedWords = func() map[string][]string {
 	}
 	for _, serialiser := range serialisers {
 		lowered := strings.ToLower(serialiser)
-		words[lowered] = append(words[lowered], respondedWords...)
+		words[lowered] = append(words[lowered], momentWords[momentResponded]...)
 	}
 	return words
 }()
 
-func (c *collector) implicitFunction(call ast.Node, candidates []string, args ast.ArgList) {
-	for _, candidate := range candidates {
-		if _, declared := c.h.Codebase().Function(candidate); !declared {
-			continue
-		}
-		if function, ok := implicitFunctions[strings.ToLower(candidate)]; ok {
-			function.use(c, call, args)
-		}
-		return
+func (c *collector) implicitFunction(call ast.Node, function string, args ast.ArgList) {
+	if implicit, ok := implicitFunctions[strings.ToLower(function)]; ok {
+		implicit.use(c, call, args)
 	}
 }
 
