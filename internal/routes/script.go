@@ -6,7 +6,6 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
 
@@ -300,7 +299,7 @@ func (c *collector) interpolated(s ast.InterpolatedString) text {
 		if part.Kind() != ast.KindStringPart {
 			return unknownText
 		}
-		value, ok := lexer.Unquote(string(token.CharDoubleQuote) + part.Span().Text(c.src.Text) + string(token.CharDoubleQuote))
+		value, ok := scripts.StringPart(part, c.src.Text)
 		if !ok {
 			return unknownText
 		}

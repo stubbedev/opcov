@@ -390,13 +390,17 @@ func (r reader) interpolated(s ast.InterpolatedString) Location {
 			parts = append(parts, r.location(part))
 			continue
 		}
-		value, ok := lexer.Unquote(string(token.CharDoubleQuote) + r.text(part.Node()) + string(token.CharDoubleQuote))
+		value, ok := StringPart(part, r.src)
 		if !ok {
 			return unknown{}
 		}
 		parts = append(parts, text(value))
 	}
 	return parts
+}
+
+func StringPart(part ast.Expr, src string) (string, bool) {
+	return lexer.Unquote(string(token.CharDoubleQuote) + part.Span().Text(src) + string(token.CharDoubleQuote))
 }
 
 func (r reader) variable(name string) Location {
