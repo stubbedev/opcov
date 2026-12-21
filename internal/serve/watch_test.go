@@ -1,10 +1,13 @@
 package serve
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stubbedev/fsd"
 )
 
 const watchTimeout = 10 * time.Second
@@ -62,5 +65,85 @@ func TestADirectoryWatchedAgainKeepsTheWiderWatch(t *testing.T) {
 			}
 			awaitEvent(t, w, script)
 		})
+	}
+}
+
+func TestWatchingAFileReportsItsChanges(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "composer.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		go func() {
+			for range w.events() {
+			}
+		}()
+		if err := w.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := w.add(path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"name":"app"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	awaitEvent(t, w, path)
+}
+
+func TestANonRecursiveDirectoryIgnoresNestedChanges(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		go func() {
+			for range w.events() {
+			}
+		}()
+		if err := w.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := w.add(root, false); err != nil {
+		t.Fatal(err)
+	}
+	direct := filepath.Join(root, "direct.php")
+	if err := os.WriteFile(direct, []byte("<?php\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	awaitEvent(t, w, direct)
+	nested := filepath.Join(root, "nested", "ignored.php")
+	if err := os.WriteFile(nested, []byte("<?php\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expired := time.After(200 * time.Millisecond)
+	for {
+		select {
+		case got := <-w.events():
+			if got == nested {
+				t.Fatalf("reported nested path %s", nested)
+			}
+		case err := <-w.errors():
+			t.Fatal(err)
+		case <-expired:
+			return
+		}
+	}
+}
+
+func TestAnOverflowIsReportedWithTheServerMessage(t *testing.T) {
+	err := watchError(errors.Join(errors.New("watch"), fsd.ErrOverflow))
+	if err == nil || err.Error() != errOverflow {
+		t.Fatalf("watchError = %v, want %s", err, errOverflow)
 	}
 }

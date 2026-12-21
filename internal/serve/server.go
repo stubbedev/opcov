@@ -197,11 +197,9 @@ func (s *server) scriptTargets() []watchTarget {
 
 func (s *server) watchAll(targets []watchTarget) error {
 	for _, t := range targets {
-		info, err := os.Stat(t.path)
-		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
+		if _, err := os.Stat(t.path); errors.Is(err, fs.ErrNotExist) {
 			continue
-		}
-		if err != nil {
+		} else if err != nil {
 			return err
 		}
 		if err := s.watcher.add(t.path, t.recursive); err != nil {
