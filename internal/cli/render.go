@@ -63,6 +63,8 @@ func (a *Arg) spec() string {
 		return valueOpen + a.ValueName + valueClose + a.repetition()
 	case a.Positional:
 		return optionalOpen + a.ValueName + optionalClose + a.repetition()
+	case a.takesValue() && a.Variadic:
+		return longPrefix + a.Long + space + valueOpen + a.ValueName + valueClose + repeated
 	case a.takesValue():
 		return longPrefix + a.Long + space + valueOpen + a.ValueName + valueClose
 	}

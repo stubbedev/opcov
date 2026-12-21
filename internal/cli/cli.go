@@ -32,6 +32,7 @@ type Arg struct {
 	Help       string
 	Positional bool
 	Multiple   bool
+	Variadic   bool
 	Required   bool
 	Values     []string
 }
@@ -337,7 +338,16 @@ func (p *parser) assignNext(arg *Arg) *Exit {
 	next := p.tokens[p.next]
 	if !flagLike(next) {
 		p.next++
-		return p.assign(arg, next)
+		if exit := p.assign(arg, next); exit != nil || !arg.Variadic {
+			return exit
+		}
+		for p.next < len(p.tokens) && !flagLike(p.tokens[p.next]) {
+			if exit := p.assign(arg, p.tokens[p.next]); exit != nil {
+				return exit
+			}
+			p.next++
+		}
+		return nil
 	}
 	if known := p.knownFlag(next); !known {
 		p.next++
@@ -369,7 +379,7 @@ func (p *parser) knownFlag(token string) bool {
 }
 
 func (p *parser) assign(arg *Arg, value string) *Exit {
-	if _, present := p.values[arg.ID]; present && !arg.Multiple {
+	if _, present := p.values[arg.ID]; present && !arg.Multiple && !arg.Variadic {
 		return p.repeatedError(arg)
 	}
 	if len(value) == 0 {
