@@ -15,6 +15,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -37,8 +38,6 @@ const (
 	methodGuess           = "guessPolicyNamesUsing"
 	methodResourceMap     = "resourceAbilityMap"
 	propertyPolicies      = "policies"
-	laravelCallback       = "@"
-	staticCallback        = "::"
 	resourceSeparator     = "."
 	segmentModels         = `\Models\`
 	segmentPolicies       = `\Policies\`
@@ -720,14 +719,14 @@ func (s *gateScan) ability(e ast.Expr) abilityName {
 
 func textCallback(text string, named invocation) (callback, bool) {
 	text = lexer.TrimLeadingSeparator(text)
-	if class, method, ok := strings.Cut(text, laravelCallback); ok {
+	if class, method, ok := strings.Cut(text, routes.ActionSeparator); ok {
 		return callback{class: class, method: method, invocation: invokedAsPolicy}, true
 	}
-	if class, method, ok := strings.Cut(text, staticCallback); ok {
+	if class, method, ok := strings.Cut(text, token.TextDoubleColon); ok {
 		return callback{class: class, method: method, invocation: invokedDirectly}, true
 	}
 	if named == invokedAsPolicy {
-		return callback{class: text, method: methodInvoke, invocation: invokedAsPolicy}, true
+		return callback{class: text, method: token.TextInvoke, invocation: invokedAsPolicy}, true
 	}
 	return callback{}, false
 }
@@ -755,7 +754,7 @@ func (s *gateScan) callback(e ast.Expr, named invocation) (callback, bool) {
 	}
 	if created, ok := ast.As[ast.New](e); ok {
 		class, ok := s.className(created.Class())
-		return callback{class: class, method: methodInvoke, invocation: invokedDirectly}, ok
+		return callback{class: class, method: token.TextInvoke, invocation: invokedDirectly}, ok
 	}
 	if call, ok := ast.As[ast.MethodCall](e); ok && call.Args().RestPlaceholder() {
 		method, literal := memberName(call.Name(), s.source.Src)
@@ -773,14 +772,6 @@ func (s *gateScan) callback(e ast.Expr, named invocation) (callback, bool) {
 		return textCallback(class.class, named)
 	}
 	return callback{}, false
-}
-
-func argumentValues(args ast.ArgList) []ast.Expr {
-	values := make([]ast.Expr, 0, args.Args().Len())
-	for _, arg := range args.Args().All() {
-		values = append(values, arg.Value())
-	}
-	return values
 }
 
 func textPairs(e ast.Expr, src string) ([]abilityPair, bool) {
@@ -804,7 +795,7 @@ func textPairs(e ast.Expr, src string) ([]abilityPair, bool) {
 }
 
 func (s *gateScan) register(method string, args ast.ArgList) {
-	values := argumentValues(args)
+	values := index.ArgumentValues(args)
 	switch {
 	case strings.EqualFold(method, methodDefine) && len(values) >= 2:
 		if c, ok := s.callback(values[1], invokedAsPolicy); ok {

@@ -9,19 +9,20 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/token"
+
 	"github.com/stubbedev/opcov/internal/target"
 )
 
+const ActionSeparator = "@"
+
 const (
 	closureAction      = "Closure"
-	actionSeparator    = "@"
 	methodSeparator    = "|"
 	parameterSeparator = ":"
 	parametersJoiner   = ","
 	classSeparator     = `\`
-	invoke             = "__invoke"
 	handle             = "handle"
-	construct          = "__construct"
 	terminate          = "terminate"
 	authorize          = `Illuminate\Auth\Middleware\Authorize`
 
@@ -82,7 +83,7 @@ type Runs struct {
 func (r Runs) String() string {
 	switch r.Kind {
 	case RunsController:
-		return "controller constructor"
+		return "controller token.TextConstructor"
 	case RunsMiddleware:
 		if len(r.Parameters) == 0 {
 			return r.Kind.String()
@@ -175,9 +176,9 @@ type listed struct {
 func className(written string) string { return strings.TrimLeft(written, classSeparator) }
 
 func CalledAction(written string) Action {
-	class, method, ok := strings.Cut(written, actionSeparator)
+	class, method, ok := strings.Cut(written, ActionSeparator)
 	if !ok {
-		method = invoke
+		method = token.TextInvoke
 	}
 	return Action{Class: className(class), Method: method}
 }
@@ -267,18 +268,18 @@ func (b *builder) enterDeclared(class, method string, route Route, runs Runs) {
 
 func (b *builder) action(route Route, action Action) {
 	b.enterDeclared(action.Class, action.Method, route, Runs{Kind: RunsAction})
-	b.enterDeclared(action.Class, construct, route, Runs{Kind: RunsController})
+	b.enterDeclared(action.Class, token.TextConstructor, route, Runs{Kind: RunsController})
 }
 
 func (b *builder) middleware(route Route, m Middleware) {
 	runs := Runs{Kind: RunsMiddleware, Parameters: m.Parameters}
-	for _, method := range []string{handle, invoke} {
+	for _, method := range []string{handle, token.TextInvoke} {
 		if declaring, ok := b.classes.Declaring(target.Method, m.Class, method); ok {
 			b.enter(declaring, method, route, runs)
 			break
 		}
 	}
-	for _, method := range []string{construct, terminate} {
+	for _, method := range []string{token.TextConstructor, terminate} {
 		b.enterDeclared(m.Class, method, route, runs)
 	}
 }

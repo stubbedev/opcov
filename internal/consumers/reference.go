@@ -7,8 +7,6 @@ import (
 )
 
 const (
-	constructor = "__construct"
-	destructor  = "__destruct"
 	newWord     = "new"
 	nsSeparator = `\`
 )

@@ -2,13 +2,14 @@ package consumers
 
 import (
 	"strings"
+
+	"github.com/stubbedev/phpkit/token"
 )
 
 const (
-	variableSigil   = '$'
-	staticSeparator = "::"
-	nameByteFloor   = 0x80
-	whitespace      = " \t\r\n\f\v"
+	variableSigil = '$'
+	nameByteFloor = 0x80
+	whitespace    = " \t\r\n\f\v"
 )
 
 func isNameByte(b byte) bool {
@@ -17,7 +18,7 @@ func isNameByte(b byte) bool {
 
 func isVariable(preceding string) bool {
 	sigil, ok := strings.CutSuffix(preceding, string(variableSigil))
-	return ok && !strings.HasSuffix(strings.TrimRight(sigil, whitespace), staticSeparator)
+	return ok && !strings.HasSuffix(strings.TrimRight(sigil, whitespace), token.TextDoubleColon)
 }
 
 func mentions(lowered string, needles map[string]bool) bool {

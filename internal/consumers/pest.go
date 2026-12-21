@@ -66,7 +66,7 @@ func pestBound(src codex.Source, e ast.Expr) (pestBinding, bool) {
 				found.classes = append(found.classes, boundClasses(src, call.Args())...)
 			case strings.EqualFold(method, pestIn):
 				found.scoped = true
-				for _, value := range argumentValues(call.Args()) {
+				for _, value := range index.ArgumentValues(call.Args()) {
 					if directory, ok := pestDirectory(src.Text, value); ok {
 						found.within = append(found.within, directory)
 					}
@@ -95,7 +95,7 @@ func pestBound(src codex.Source, e ast.Expr) (pestBinding, bool) {
 
 func boundClasses(src codex.Source, args ast.ArgList) []string {
 	var found []string
-	for _, value := range argumentValues(args) {
+	for _, value := range index.ArgumentValues(args) {
 		if class, ok := classConstant(src, value); ok {
 			found = append(found, class)
 		}

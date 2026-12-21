@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
@@ -227,14 +228,6 @@ func (c *collector) identifier(e ast.Expr) (string, bool) {
 	return strings.ToLower(e.Span().Text(c.src.Text)), true
 }
 
-func argumentValues(args ast.ArgList) []ast.Expr {
-	values := make([]ast.Expr, 0, args.Args().Len())
-	for _, arg := range args.Args().All() {
-		values = append(values, arg.Value())
-	}
-	return values
-}
-
 func (c *collector) argument(args ast.ArgList, position int, name string) (ast.Expr, bool) {
 	for _, arg := range args.Args().All() {
 		if !arg.Name().IsNil() && strings.EqualFold(arg.Name().Span().Text(c.src.Text), name) {
@@ -325,7 +318,7 @@ func (c *collector) texts(e ast.Expr) []text {
 }
 
 func (c *collector) spreadTexts(args ast.ArgList) []text {
-	values := argumentValues(args)
+	values := index.ArgumentValues(args)
 	if len(values) == 1 {
 		return c.texts(values[0])
 	}
@@ -744,7 +737,7 @@ func (c *collector) statement(e ast.Expr) {
 	var registrar group
 	for i, l := range links {
 		if l.method == groupMethod {
-			values := argumentValues(l.args)
+			values := index.ArgumentValues(l.args)
 			switch {
 			case len(values) == 1:
 				c.grouped(registrar, values[0], offset)

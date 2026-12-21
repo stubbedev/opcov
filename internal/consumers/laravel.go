@@ -30,7 +30,6 @@ const (
 	templateRelated = "TRelatedModel"
 
 	methodHandle    = "handle"
-	methodInvoke    = "__invoke"
 	methodSubscribe = "subscribe"
 	methodObserve   = "observe"
 	methodListen    = "listen"
@@ -46,7 +45,6 @@ const (
 	prefixBoot       = "boot"
 	prefixInitialize = "initialize"
 	prefixScope      = "scope"
-	handlerSeparator = "@"
 	eventWildcard    = "*"
 	signatureEnd     = "{"
 )

@@ -259,14 +259,14 @@ func (c *collector) created(created ast.New) {
 		if ok {
 			c.arguments(created.Args(), c.constructors(knownClasses(declared.Name())))
 			c.push(created.Node(), NewUse{Classes: knownClasses(declared.Name()), Dispatch: Exact})
-			c.passing(created.Node(), constructor, knownClasses(declared.Name()), onClass, created.Args())
+			c.passing(created.Node(), token.TextConstructor, knownClasses(declared.Name()), onClass, created.Args())
 		}
 		return
 	}
 	class := c.classReference(created.Class())
 	c.arguments(created.Args(), c.constructors(class.classes))
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
-	c.passing(created.Node(), constructor, class.classes, onClass, created.Args())
+	c.passing(created.Node(), token.TextConstructor, class.classes, onClass, created.Args())
 }
 
 func (c *collector) candidates(name ast.Name, symbol names.Symbol) ([]string, bool) {
@@ -298,7 +298,7 @@ func (c *collector) invoked(call ast.Call) {
 		return
 	}
 	receivers, _ := c.receiver(call.Callee())
-	c.arguments(call.Args(), c.methods(receivers, methodInvoke, true))
+	c.arguments(call.Args(), c.methods(receivers, token.TextInvoke, true))
 }
 
 func (c *collector) constant(fetch ast.ConstFetch) {

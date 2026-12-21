@@ -6,6 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
@@ -67,7 +68,7 @@ func newFramework(h *index.Hierarchy, all []*hooks) *framework {
 		}
 		for _, r := range found.registrations {
 			if h.Is(r.provider, classEventProvider) {
-				class, method, ok := strings.Cut(r.listener, handlerSeparator)
+				class, method, ok := strings.Cut(r.listener, routes.ActionSeparator)
 				if !ok {
 					method = f.entryMethod(class, methodHandle)
 				}
@@ -98,8 +99,8 @@ func (f *framework) listen(class, method, event string) {
 func (f *framework) entryMethod(class, method string) string {
 	if strings.EqualFold(method, methodHandle) {
 		if _, ok := f.h.Declaring(target.Method, class, methodHandle); !ok {
-			if _, invoked := f.h.Declaring(target.Method, class, methodInvoke); invoked {
-				return methodInvoke
+			if _, invoked := f.h.Declaring(target.Method, class, token.TextInvoke); invoked {
+				return token.TextInvoke
 			}
 		}
 	}
@@ -107,7 +108,7 @@ func (f *framework) entryMethod(class, method string) string {
 }
 
 func (f *framework) hookName(class, method string) string {
-	if !strings.EqualFold(method, methodInvoke) {
+	if !strings.EqualFold(method, token.TextInvoke) {
 		return method
 	}
 	if _, ok := f.h.Declaring(target.Method, class, methodHandle); ok {

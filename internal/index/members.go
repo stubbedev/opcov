@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	constructor       = "__construct"
 	variableSigil     = "$"
 	digitSeparator    = "_"
 	anonymousTemplate = "{anonymous-class:%s:%d:%d}"
@@ -166,7 +165,7 @@ func (c *collector) classLike(class string, members ast.Nodes[ast.Member]) {
 			method := ast.Narrow[ast.Method](member)
 			name := method.Name().Span().Text(c.source.Src)
 			c.push(target.Method, class, name, method.Span())
-			if strings.EqualFold(name, constructor) {
+			if strings.EqualFold(name, token.TextConstructor) {
 				c.promoted(class, method)
 			}
 			c.walk(method.Node(), class)
@@ -227,6 +226,14 @@ func (c *collector) entries(value ast.Expr) (Entries, bool) {
 		entries = append(entries, entry{key: key, first: c.lines.Line(item.Span().Start), last: c.lines.Line(item.Span().End)})
 	}
 	return entries, true
+}
+
+func ArgumentValues(args ast.ArgList) []ast.Expr {
+	values := make([]ast.Expr, 0, args.Args().Len())
+	for _, arg := range args.Args().All() {
+		values = append(values, arg.Value())
+	}
+	return values
 }
 
 func LiteralKey(e ast.Expr, src string) (string, bool) {

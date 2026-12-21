@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/token"
+
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -35,7 +37,7 @@ var (
 	authorizeAll     = []string{"authorizeResource"}
 	routeCan         = []string{"can"}
 	middlewareCalls  = []string{"middleware"}
-	constructorCalls = []string{constructor}
+	constructorCalls = []string{token.TextConstructor}
 	unambiguous      = []string{"allows", "denies", "authorize", "authorizeForUser", "authorizeResource", "canAny", "cannot", "cant"}
 	returnedChecks   = middlewareCalls
 )

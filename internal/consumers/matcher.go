@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/token"
+
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -222,8 +224,8 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope)
 	case NewUse:
 		return slices.Concat(
-			m.memberUse(target.Method, constructor, r.Classes, r.Dispatch, scope),
-			m.memberUse(target.Method, destructor, r.Classes, r.Dispatch, scope),
+			m.memberUse(target.Method, token.TextConstructor, r.Classes, r.Dispatch, scope),
+			m.memberUse(target.Method, token.TextDestructor, r.Classes, r.Dispatch, scope),
 		)
 	case ClassConstantUse:
 		return m.memberUse(target.Constant, r.Member, r.Classes, r.Dispatch, scope)
@@ -241,7 +243,7 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 
 func (m *matcher) namesMembers() bool { return len(m.members) > 0 }
 
-var impliedMethods = []string{methodInvoke}
+var impliedMethods = []string{token.TextInvoke}
 
 func isImplied(name string) bool {
 	return slices.ContainsFunc(impliedMethods, func(method string) bool { return strings.EqualFold(method, name) })
@@ -267,7 +269,7 @@ func (m *matcher) needles() map[string]bool {
 	needles := map[string]bool{}
 	for key := range m.members {
 		needles[strings.ToLower(shortName(key.member))] = true
-		if key.kind == target.Method && key.member == constructor {
+		if key.kind == target.Method && key.member == token.TextConstructor {
 			needles[newWord] = true
 		}
 	}

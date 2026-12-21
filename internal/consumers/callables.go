@@ -266,7 +266,7 @@ func (c *collector) callable(value ast.Expr) (Reference, bool) {
 	if len(receivers.Known) == 0 && !receivers.Open {
 		return nil, false
 	}
-	return MethodUse{Member: methodInvoke, Receivers: receivers, Dispatch: Late}, true
+	return MethodUse{Member: token.TextInvoke, Receivers: receivers, Dispatch: Late}, true
 }
 
 func holdsValue(e ast.Expr) bool {
@@ -452,7 +452,7 @@ func (c *collector) constructors(classes Classes) func() ([]codex.Member, bool) 
 		concrete := c.concrete(classes)
 		var found []codex.Member
 		for _, class := range concrete.Known {
-			if lookup, ok := c.h.Lookup(target.Method, class, constructor); ok {
+			if lookup, ok := c.h.Lookup(target.Method, class, token.TextConstructor); ok {
 				found = append(found, lookup.Member())
 			}
 		}

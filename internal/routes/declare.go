@@ -220,7 +220,7 @@ func (r resource) defined(name, action string) defined {
 	}
 	h := handler{kind: handlerUnknown}
 	if !r.controller.unknown {
-		h = handler{kind: handlerText, named: known(r.controller.value + actionSeparator + action)}
+		h = handler{kind: handlerText, named: known(r.controller.value + ActionSeparator + action)}
 	}
 	return defined{
 		methods: methods,
@@ -469,11 +469,11 @@ func (b *building) action(h handler, g group) (Action, bool) {
 	default:
 		return Action{}, false
 	}
-	if g.controller.set && !b.Classes.Exists(className(written)) && !strings.Contains(written, actionSeparator) {
+	if g.controller.set && !b.Classes.Exists(className(written)) && !strings.Contains(written, ActionSeparator) {
 		if g.controller.unknown {
 			return Action{}, false
 		}
-		written = g.controller.value + actionSeparator + written
+		written = g.controller.value + ActionSeparator + written
 	}
 	if g.namespace.set {
 		if g.namespace.unknown {
@@ -483,9 +483,9 @@ func (b *building) action(h handler, g group) (Action, bool) {
 			written = g.namespace.value + classSeparator + written
 		}
 	}
-	class, method, ok := strings.Cut(written, actionSeparator)
+	class, method, ok := strings.Cut(written, ActionSeparator)
 	if !ok {
-		method = invoke
+		method = token.TextInvoke
 	}
 	return Action{Class: className(class), Method: method}, true
 }
