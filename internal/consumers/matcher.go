@@ -233,6 +233,8 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 		return m.memberUse(target.Property, r.Member, r.Receivers, r.Dispatch, scope)
 	case AnyUse:
 		return m.anyUse(r.Kind, r.Receivers, r.Dispatch, scope)
+	case MagicUse:
+		return m.magicUse(r, scope)
 	case ExpectedUse:
 		return m.memberUse(target.Method, r.Member, r.Receivers, Exact, scope)
 	case PassedUse, RequestUse:
@@ -242,8 +244,6 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 }
 
 func (m *matcher) namesMembers() bool { return len(m.members) > 0 }
-
-var impliedMethods = []string{token.TextInvoke}
 
 func isImplied(name string) bool {
 	return slices.ContainsFunc(impliedMethods, func(method string) bool { return strings.EqualFold(method, name) })

@@ -40,6 +40,7 @@ type collector struct {
 	bodies  []body
 	within  []enclosing
 	keys    map[ast.NodeID]EntryKey
+	usages  map[ast.NodeID]usage
 	found   []located
 
 	declaredFunctions map[uint32]codex.Member
@@ -48,6 +49,7 @@ type collector struct {
 func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, result *analyzer.Result) []located {
 	c := &collector{
 		source: source, h: h, dst: dst, scanned: map[uint32]codex.ClassLike{}, keys: map[ast.NodeID]EntryKey{},
+		usages:            map[ast.NodeID]usage{},
 		declaredFunctions: map[uint32]codex.Member{},
 	}
 	for class := range source.Scan.Classes() {
@@ -95,6 +97,8 @@ func (c *collector) text(n ast.Node) string { return n.Span().Text(c.source.Src)
 
 func (c *collector) walk(root ast.Node) {
 	ast.Walk(root, func(n ast.Node) bool {
+		c.accessed(n)
+		c.converts(n)
 		switch n.Kind() {
 		case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
 			c.classLike(n)
@@ -234,6 +238,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
 	member, ok := c.memberName(call.Name())
 	c.arguments(call.Args(), c.methods(receivers, member, ok))
+	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late})
 		return
@@ -249,6 +254,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	class := c.classReference(call.Class())
 	member, ok := c.memberName(call.Name())
 	c.arguments(call.Args(), c.methods(class.classes, member, ok))
+	c.magic(call.Node(), c.staticMagic(call.Class(), class.classes), member, ok, class.classes, class.dispatch)
 	if !ok {
 		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch})
 		return
@@ -292,6 +298,7 @@ func (c *collector) functionCall(call ast.Call) {
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		c.arguments(call.Args(), c.functions(candidates))
+		c.convertedArgument(candidates, call.Args())
 		c.push(call.Node(), FunctionUse{Candidates: candidates, Argument: c.argument(call.Args())})
 	}
 }
@@ -336,6 +343,9 @@ func (c *collector) keyed(fetch ast.ArrayDimFetch) {
 func (c *collector) property(fetch ast.PropertyFetch) {
 	receivers, _ := c.receiver(fetch.Object())
 	member, ok := c.memberName(fetch.Name())
+	for _, m := range usageMagics[c.usages[fetch.ID()]] {
+		c.magic(fetch.Node(), m, member, ok, receivers, Late)
+	}
 	if !ok {
 		c.push(fetch.Node(), AnyUse{Kind: target.Property, Receivers: receivers, Dispatch: Late})
 		return

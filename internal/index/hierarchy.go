@@ -190,6 +190,29 @@ func (h *Hierarchy) Audience(kind target.Kind, class, member string) Audience {
 	if !ok {
 		return Audience{Kind: Everyone}
 	}
+	return h.audience(kind, class, member, visibility, declaring)
+}
+
+type Access uint8
+
+const (
+	Reading Access = iota
+	Writing
+)
+
+func (h *Hierarchy) Serves(kind target.Kind, class, member string, access Access, scope Scope) bool {
+	found, ok := h.Lookup(kind, class, member)
+	if !ok || found.Member().Origin() != codex.Declared {
+		return false
+	}
+	visibility := found.Visibility()
+	if access == Writing {
+		visibility = found.Member().SetVisibility()
+	}
+	return h.Sees(scope, h.audience(kind, class, member, visibility, found.Declaring().Name()))
+}
+
+func (h *Hierarchy) audience(kind target.Kind, class, member string, visibility symbols.Visibility, declaring string) Audience {
 	switch visibility {
 	case symbols.Private:
 		return Audience{Kind: Own, Classes: []string{declaring}}
