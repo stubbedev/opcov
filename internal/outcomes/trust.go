@@ -134,11 +134,12 @@ type file struct {
 	loops     []ast.Span
 	memo      map[varKey]taint
 	visiting  map[varKey]bool
+	declaring func(codex.Member) (*file, bool)
 }
 
-func newFile(x *index.Index, source *index.Source, result analyzer.Result) *file {
+func newFile(x *index.Index, source *index.Source, result analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
 	f := &file{
-		x: x, source: source, result: result, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
+		x: x, source: source, result: result, declaring: declaring, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
 		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
 	}
 	root := newScope(nil)
@@ -457,7 +458,8 @@ func (c callee) byRef(position int, arg ast.Arg, src string) bool {
 }
 
 func sealed(class codex.Class, method codex.Member) bool {
-	return class.Decl().Flags()&symbols.Final != 0 || method.Flags()&symbols.Final != 0 || method.Visibility() == symbols.Private
+	declared := class.Decl()
+	return declared.Kind() == symbols.Enum || declared.Flags()&symbols.Final != 0 || method.Flags()&symbols.Final != 0 || method.Visibility() == symbols.Private
 }
 
 func (f *file) call(n ast.Node, s *scope) {

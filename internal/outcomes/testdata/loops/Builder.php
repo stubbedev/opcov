@@ -5,6 +5,7 @@ namespace App\Loops;
 final class Builder extends Sheets
 {
     use Counted;
+    use RecordFields;
 
     private const int MAX_SWEEPS = 3;
     private const START = 5;
@@ -260,6 +261,26 @@ final class Builder extends Sheets
     /** @return array{id?: int} */
     private function optional(): array
     {
+        return [];
+    }
+
+    public function choices(Sheets $sheets): void
+    {
+        foreach (Choice::manualChoices() as $choice) {
+        }
+        foreach ($this->recordFieldParams() as $field) {
+        }
+        foreach ($this->someChoices(true) as $someChoice) {
+        }
+        foreach ($sheets->sheetNames() as $sheetName) {
+        }
+    }
+
+    private function someChoices(bool $all): array
+    {
+        if ($all) {
+            return Choice::manualChoices();
+        }
         return [];
     }
 }

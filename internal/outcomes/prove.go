@@ -8,6 +8,7 @@ import (
 
 	"github.com/stubbedev/phpkit/analyzer"
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
@@ -33,16 +34,35 @@ func (p *Prover) Outcomes(path string, sites Sites) (Outcomes, bool, error) {
 		return Outcomes{}, false, nil
 	}
 	source := p.x.Sources()[position]
-	a := p.analyzers.Get().(*analyzer.Analyzer)
-	dst := types.NewArena()
-	result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, dst)
-	p.analyzers.Put(a)
-	f := newFile(p.x, source, result)
+	f := p.analysed(source)
 	found := locate(source, sites)
 	if err := found.complete(path, sites); err != nil {
 		return Outcomes{}, true, err
 	}
 	return found.prove(f), true, nil
+}
+
+func (p *Prover) analysed(source *index.Source) *file {
+	return p.analysedSharing(source, map[string]*file{})
+}
+
+func (p *Prover) analysedSharing(source *index.Source, declaring map[string]*file) *file {
+	a := p.analyzers.Get().(*analyzer.Analyzer)
+	result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
+	p.analyzers.Put(a)
+	return newFile(p.x, source, result, func(member codex.Member) (*file, bool) {
+		path := p.x.Project().Relative(member.File().Path())
+		if known, analysed := declaring[path]; analysed {
+			return known, true
+		}
+		declared, indexed := p.x.Source(path)
+		if !indexed {
+			return nil, false
+		}
+		found := p.analysedSharing(declared, declaring)
+		declaring[path] = found
+		return found, true
+	})
 }
 
 func (p *Prover) Typed(wanted map[string]Sites) (map[string]Outcomes, error) {

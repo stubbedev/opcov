@@ -20,6 +20,8 @@ foreach chunkedAssignedConstant non_empty
 foreach mappedValue non_empty
 foreach assignedMappedValue non_empty
 foreach literalOfLookups non_empty
+foreach choice non_empty
+foreach field non_empty
 foreach maybe maybe_empty
 foreach optionalShape maybe_empty
 foreach undocumented maybe_empty
@@ -37,6 +39,8 @@ foreach chunkedZero maybe_empty
 foreach chunkedZeroConstant maybe_empty
 foreach chunkedMaybeEmpty maybe_empty
 foreach reloopedId maybe_empty
+foreach someChoice maybe_empty
+foreach sheetName maybe_empty
 for sweep `1 <= 3`
 for code `0 < 4`
 for down `0 < 3`

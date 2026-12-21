@@ -1,7 +1,11 @@
 package outcomes
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -16,6 +20,8 @@ var comparisons = map[token.Kind]Comparison{
 	token.IsIdentical:      Identical,
 	token.IsNotIdentical:   NotIdentical,
 }
+
+const typeUnion = "|"
 
 var nonEmptyKinds = map[types.Kind]bool{types.KindArray: true, types.KindList: true, types.KindShape: true}
 
@@ -49,10 +55,61 @@ func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 	if typed.IsNil() {
 		return MaybeEmpty{}
 	}
-	if f.trusted(subject, missedLookup) && nonEmpty(typed) {
+	if !f.trusted(subject, missedLookup) {
+		return MaybeEmpty{Type: typed.String(), Typed: true}
+	}
+	if nonEmpty(typed) {
 		return NonEmpty{Type: typed.String()}
 	}
+	if returned, proven := f.returnedNonEmpty(subject); proven {
+		return NonEmpty{Type: returned}
+	}
 	return MaybeEmpty{Type: typed.String(), Typed: true}
+}
+
+func (f *file) returnedNonEmpty(call ast.Expr) (string, bool) {
+	switch call.Kind() {
+	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
+	default:
+		return "", false
+	}
+	target := f.callees(call.Node())
+	if !target.resolved || !target.sealed {
+		return "", false
+	}
+	var returned []string
+	for _, member := range target.members {
+		if !f.project(member) || !kindsOnly(member.Native(), nonEmptyKinds) {
+			return "", false
+		}
+		declaring, indexed := f.declaring(member)
+		if !indexed {
+			return "", false
+		}
+		found, proven := declaring.nonEmptyReturns(member)
+		if !proven {
+			return "", false
+		}
+		returned = append(returned, found...)
+	}
+	slices.Sort(returned)
+	return strings.Join(slices.Compact(returned), typeUnion), true
+}
+
+func (f *file) nonEmptyReturns(member codex.Member) ([]string, bool) {
+	s, found := f.bodyOf(member)
+	if !found || len(s.returns) == 0 {
+		return nil, false
+	}
+	returned := make([]string, 0, len(s.returns))
+	for _, value := range s.returns {
+		typed := f.result.TypeOf(value.ID())
+		if typed.IsNil() || !nonEmpty(typed) || !f.trusted(value, missedLookup) {
+			return nil, false
+		}
+		returned = append(returned, typed.String())
+	}
+	return returned, true
 }
 
 func (f *file) variableName(e ast.Expr) (string, bool) {

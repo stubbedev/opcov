@@ -15,4 +15,9 @@ abstract class Sheets
     {
         return [];
     }
+
+    public function sheetNames(): array
+    {
+        return ['a'];
+    }
 }
