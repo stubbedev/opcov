@@ -59,12 +59,13 @@ type Hierarchy struct {
 	cb          *codex.Codebase
 	app         *application.App
 	bound       map[string]string
+	bodies      modelBodies
 	classes     []string
 	descendants sync.Map
 }
 
 func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App, bound map[string]string) *Hierarchy {
-	h := &Hierarchy{cb: cb, app: app, bound: bound}
+	h := &Hierarchy{cb: cb, app: app, bound: bound, bodies: readModelBodies(files)}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
 			h.classes = append(h.classes, class.Name())

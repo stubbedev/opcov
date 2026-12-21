@@ -12,7 +12,6 @@ import (
 
 const (
 	eloquentCollection       = `Illuminate\Database\Eloquent\Collection`
-	eloquentAttribute        = `Illuminate\Database\Eloquent\Casts\Attribute`
 	eloquentAppendsAttribute = `Illuminate\Database\Eloquent\Attributes\Appends`
 	propertyAppends          = "appends"
 	prefixGet                = "get"
@@ -182,7 +181,7 @@ func studlyBetween(name, prefix string) (string, bool) {
 
 func returnsAttribute(native types.Type) bool {
 	return anyAtom(native, func(atom types.Type) bool {
-		return atom.Kind() == types.KindNamed && strings.EqualFold(atom.Class(), eloquentAttribute)
+		return atom.Kind() == types.KindNamed && strings.EqualFold(atom.Class(), index.EloquentAttribute)
 	})
 }
 

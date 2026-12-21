@@ -12,5 +12,5 @@ func Runtime(x *index.Index) []analyzer.Plugin {
 	if !ok {
 		return nil
 	}
-	return []analyzer.Plugin{laravel.Plugin(x.Codebase(), app)}
+	return []analyzer.Plugin{laravel.Plugin(x.Codebase(), app), attributeTypes{h: x.Hierarchy()}.plugin}
 }

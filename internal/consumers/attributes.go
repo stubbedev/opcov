@@ -236,13 +236,13 @@ func (f *framework) casters(class, method string) []occasion {
 	}
 	var occasions []occasion
 	for _, model := range f.h.Descendants(index.EloquentModel) {
-		for _, cast := range castsOf(f.h, model) {
-			if !slices.ContainsFunc(casterClasses(f.h, cast.cast), func(caster string) bool { return f.h.Is(caster, class) }) {
+		for _, cast := range castsOf(f.h, model).casts {
+			if !slices.ContainsFunc(casterClasses(f.h, cast.Cast), func(caster string) bool { return f.h.Is(caster, class) }) {
 				continue
 			}
 			for _, hook := range hooks {
 				occasions = append(occasions, modelAttribute{
-					owner: model, name: attributeName{text: cast.key, exact: true}, access: hook.access,
+					owner: model, name: attributeName{text: cast.Key, exact: true}, access: hook.access,
 					serialized: serializedAs{sure: target.ByName, serialized: hook.serialized},
 				})
 			}

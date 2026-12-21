@@ -1,0 +1,50 @@
+{"targets": ["method App\\Casts\\MoneyCast::get", "method App\\Values\\Badge::shine", "method App\\Values\\Tone::label"], "within": ["app/Uses/Ledgers.php"]}
+-- app/Models/Ledger.php --
+<?php
+
+namespace App\Models;
+
+use App\Casts\MoneyCast;
+use App\Values\Tone;
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Model;
+
+class Ledger extends Model
+{
+    protected $casts = ['tone' => Tone::class];
+
+    protected function casts(): array
+    {
+        return [...$this->shared(), 'amount' => MoneyCast::class];
+    }
+
+    private function shared(): array
+    {
+        return ['tone' => 'string'];
+    }
+
+    protected function badge(): Attribute
+    {
+        return new Attribute(set: fn (mixed $value) => $value);
+    }
+}
+-- app/Uses/Ledgers.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Ledger;
+
+class Ledgers
+{
+    public function read(Ledger $ledger): void
+    {
+        echo $ledger->amount;
+        $ledger->tone->label();
+        $ledger->badge->shine();
+    }
+}
+-- want --
+app/Uses/Ledgers.php:11 method App\Casts\MoneyCast::get typed
+app/Uses/Ledgers.php:12 method App\Values\Tone::label unresolved_receiver
+app/Uses/Ledgers.php:13 method App\Values\Badge::shine unresolved_receiver
