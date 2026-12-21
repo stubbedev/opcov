@@ -34,7 +34,10 @@ var entryFiles = map[string]string{
 const entryRouteTable = `[
     {"domain": null, "method": "GET|HEAD", "uri": "ping", "name": "ping.show", "action": "App\\Http\\Controllers\\PingController@show", "middleware": []},
     {"domain": null, "method": "POST", "uri": "invoked", "name": null, "action": "App\\Http\\Controllers\\Invoked", "middleware": []},
-    {"domain": null, "method": "GET|HEAD", "uri": "up", "name": null, "action": "Closure", "middleware": []}
+    {"domain": null, "method": "DELETE", "uri": "gone", "name": null, "action": "App\\Http\\Controllers\\PingController@gone", "middleware": []},
+    {"domain": null, "method": "GET|HEAD", "uri": "up", "name": null, "action": "Closure", "middleware": []},
+    {"domain": null, "method": "POST", "uri": "login", "name": null, "action": "Laravel\\Fortify\\Http\\Controllers\\AuthenticatedSessionController@store", "middleware": []},
+    {"domain": null, "method": "GET|HEAD", "uri": "deleted", "name": null, "action": "App\\Http\\Controllers\\DeletedController@index", "middleware": []}
 ]`
 
 func fixtureCopy(t *testing.T, written map[string]string) string {
@@ -117,6 +120,11 @@ func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) 
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("a route lands on the method that runs it, inherited or invoked; SecondTest overrides testShared, so only FirstTest runs AbstractCase's; helper is no test; the closure route has no method:\ngot  %q\nwant %q", got, want)
+	}
+	broken := `[{"route":{"methods":["DELETE"],"uri":"gone","name":null,"domain":null},"as":"action","method":"App\\Http\\Controllers\\PingController@gone"},` +
+		`{"route":{"methods":["GET","HEAD"],"uri":"deleted","name":null,"domain":null},"as":"action","method":"App\\Http\\Controllers\\DeletedController@index"}]`
+	if got := encoded(t, walked.Risks.BrokenRoutes); got != broken {
+		t.Errorf("PingController has no gone method and the autoload maps put the missing DeletedController in app/; the Fortify controller is vendor code the index never read, so nothing says it is gone:\ngot  %s\nwant %s", got, broken)
 	}
 }
 

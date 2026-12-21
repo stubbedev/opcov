@@ -301,3 +301,50 @@ func TestGraphTakesEitherADiffOrABase(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphRefusesARouteTableThatIsNotRouteListJSON(t *testing.T) {
+	root := consumersProject(t)
+	patch := graphBranch(t, root)
+	listed := filepath.Join(root, "routes.json")
+	writeFile(t, listed, `{"routes": []}`)
+	got := runOpcovWith("", graphName, "--root", root, "--diff", patch, "--"+argRoutes, listed)
+	want := "cannot read the routes " + listed + ": the routes are not the JSON array `php artisan route:list --json` writes"
+	if got.code == exitOK || !strings.Contains(got.stderr, want) {
+		t.Errorf("exit %d\nstdout:\n%s\nstderr:\n%s\nwant stderr holding %q", got.code, got.stdout, got.stderr, want)
+	}
+}
+
+func TestGraphListsTheRoutesOfARouteTableAndTheOnesThatAreGone(t *testing.T) {
+	root := consumersProject(t)
+	patch := graphBranch(t, root)
+	listed := filepath.Join(root, "routes.json")
+	writeFile(t, listed, `[{"domain": null, "method": "GET|HEAD", "uri": "report", "name": "report", "action": "App\\Services\\Report@render", "middleware": []},`+
+		`{"domain": null, "method": "GET|HEAD", "uri": "gone", "name": null, "action": "App\\Services\\Report@gone", "middleware": []}]`)
+	got := runOpcovWith("", graphName, "--root", root, "--diff", patch, "--"+argRoutes, listed)
+	if got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	var document struct {
+		Risks struct {
+			BrokenRoutes json.RawMessage `json:"broken_routes"`
+		} `json:"risks"`
+		Nodes []struct {
+			ID      string          `json:"id"`
+			Entries json.RawMessage `json:"entries"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &document); err != nil {
+		t.Fatal(err)
+	}
+	if want := `[{"route":{"methods":["GET","HEAD"],"uri":"gone","name":null,"domain":null},"as":"action","method":"App\\Services\\Report@gone"}]`; string(document.Risks.BrokenRoutes) != want {
+		t.Errorf("broken routes: got %s, want %s", document.Risks.BrokenRoutes, want)
+	}
+	for _, n := range document.Nodes {
+		if n.ID != `method App\Services\Report::render` {
+			continue
+		}
+		if want := `[{"kind":"route","methods":["GET","HEAD"],"uri":"report","name":"report","domain":null,"as":"action"}]`; string(n.Entries) != want {
+			t.Errorf("render's entries: got %s, want %s", n.Entries, want)
+		}
+	}
+}

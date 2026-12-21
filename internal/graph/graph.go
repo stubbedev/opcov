@@ -665,7 +665,7 @@ func Walk(base, head Revision, listed routes.Table, within []string, depth uint3
 	return Graph{
 		Version:        version,
 		Depth:          depth,
-		Risks:          risksOf(nodes, edges, headSide.unresolvedOf(f, roots)),
+		Risks:          risksOf(nodes, edges, headSide.unresolvedOf(f, roots), listed.Broken()),
 		Nodes:          nodes,
 		Edges:          edges,
 		Untyped:        Sides[[]consumers.Untyped]{Base: consumers.SortedUntyped(baseSide.untyped), Head: consumers.SortedUntyped(headSide.untyped)},

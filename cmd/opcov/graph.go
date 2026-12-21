@@ -25,6 +25,7 @@ const (
 	graphTestsHelp  = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
 	graphBaseHelp   = "Git revision the change merges into, instead of --diff: the change is git's diff from the merge base to --head"
 	graphHeadHelp   = "Git revision to describe instead of the working tree, read from git without a checkout [default: the working tree]"
+	graphRoutesHelp = "Laravel's route table at the head, as `php artisan route:list --json -vv` writes it: each route is listed on the methods it runs (its action, its controller's constructor and its middleware), and a route whose method is gone is a risk"
 	graphReportHelp = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
 	graphDepth      = 2
 	argHead         = "head"
@@ -44,6 +45,7 @@ func graphCommand() subcommand {
 				{ID: argStrip, Long: argStrip, ValueName: numberName, Help: stripHelp},
 				{ID: argPath, Long: argPath, ValueName: pathValue, Help: pathHelp, Multiple: true},
 				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: graphDepthHelp},
+				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: graphRoutesHelp},
 				{ID: argTests, Long: argTests, Help: graphTestsHelp},
 				{ID: argReport, Long: argReport, ValueName: reportValue, Help: graphReportHelp},
 			},
@@ -59,6 +61,7 @@ type graphRequest struct {
 	depth  uint32
 	tests  bool
 	report string
+	routes *routes.Routes
 	head   map[string]index.Overlaid
 }
 
@@ -71,7 +74,11 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if failed != nil {
 		return graphRequest{}, failed
 	}
-	request := graphRequest{root: root, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests), head: map[string]index.Overlaid{}}
+	listed, failed := routesOf(matches)
+	if failed != nil {
+		return graphRequest{}, failed
+	}
+	request := graphRequest{root: root, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests), routes: listed, head: map[string]index.Overlaid{}}
 	if !matches.Has(argBase) {
 		request.patch, failed = readPatch(matches, s.in)
 		if failed != nil {
@@ -164,7 +171,14 @@ func walkGraph(request graphRequest) (graph.Graph, error) {
 	case headErr != nil:
 		return graph.Graph{}, errors.Join(headErr, base.err)
 	}
-	walked, err := graph.Walk(base.revision, head, routes.Table{}, request.within, request.depth)
+	var listed routes.Table
+	if request.routes != nil {
+		if err := head.Searcher.Route(*request.routes); err != nil {
+			return graph.Graph{}, errors.Join(err, base.revision.Index.Close(), head.Index.Close())
+		}
+		listed = head.Searcher.Routes()
+	}
+	walked, err := graph.Walk(base.revision, head, listed, request.within, request.depth)
 	if err := errors.Join(err, base.revision.Index.Close(), head.Index.Close()); err != nil || request.report == "" {
 		return walked, err
 	}

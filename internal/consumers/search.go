@@ -129,7 +129,7 @@ func (s *Searcher) newFramework() *framework {
 	if s.listed != nil {
 		declared = s.listed.Declared
 	}
-	f.routes = routes.DeclaredTable(declared, f.h, Gate{h: f.h, g: &f.gate})
+	f.routes = routes.DeclaredTable(declared, f.h, s.x.Project(), Gate{h: f.h, g: &f.gate})
 	f.global = routes.Global(configuration.Global, f.h)
 	f.pest, f.relative = pestBindings(s.x, s.hooks), s.x.Project().Relative
 	return f

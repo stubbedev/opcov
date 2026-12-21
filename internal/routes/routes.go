@@ -32,10 +32,10 @@ const (
 )
 
 type Route struct {
-	Methods []string
-	URI     string
-	Name    *string
-	Domain  *string
+	Methods []string `json:"methods"`
+	URI     string   `json:"uri"`
+	Name    *string  `json:"name"`
+	Domain  *string  `json:"domain"`
 }
 
 func (r Route) String() string { return strings.Join(r.Methods, methodSeparator) + " " + r.URI }
@@ -108,33 +108,59 @@ func (e Entry) Compare(other Entry) int {
 	return cmp.Or(e.Route.Compare(other.Route), e.Runs.compare(other.Runs))
 }
 
-type EntryJSON struct {
-	Methods    []string  `json:"methods"`
-	URI        string    `json:"uri"`
-	Name       *string   `json:"name"`
-	Domain     *string   `json:"domain"`
+type RunsJSON struct {
 	As         string    `json:"as"`
 	Parameters *[]string `json:"parameters,omitempty"`
 	Ability    *string   `json:"ability,omitempty"`
 }
 
-func (e Entry) JSON() EntryJSON {
-	out := EntryJSON{Methods: e.Route.Methods, URI: e.Route.URI, Name: e.Route.Name, Domain: e.Route.Domain, As: e.Runs.Kind.String()}
-	switch e.Runs.Kind {
+func (r Runs) JSON() RunsJSON {
+	out := RunsJSON{As: r.Kind.String()}
+	switch r.Kind {
 	case RunsMiddleware:
-		parameters := append([]string{}, e.Runs.Parameters...)
+		parameters := append([]string{}, r.Parameters...)
 		out.Parameters = &parameters
 	case RunsAbility:
-		out.Ability = &e.Runs.Ability
+		ability := r.Ability
+		out.Ability = &ability
 	}
 	return out
 }
 
-func (e Entry) MarshalJSON() ([]byte, error) {
+type EntryJSON struct {
+	Route
+	RunsJSON
+}
+
+func (e Entry) JSON() EntryJSON { return EntryJSON{Route: e.Route, RunsJSON: e.Runs.JSON()} }
+
+type BrokenRoute struct {
+	Route  Route
+	Runs   Runs
+	Method string
+}
+
+func (b BrokenRoute) compare(other BrokenRoute) int {
+	return cmp.Or(b.Route.Compare(other.Route), b.Runs.compare(other.Runs), cmp.Compare(b.Method, other.Method))
+}
+
+type brokenJSON struct {
+	Route Route `json:"route"`
+	RunsJSON
+	Method string `json:"method"`
+}
+
+func (b BrokenRoute) MarshalJSON() ([]byte, error) {
+	return encodeJSON(brokenJSON{Route: b.Route, RunsJSON: b.Runs.JSON(), Method: b.Method})
+}
+
+func (e Entry) MarshalJSON() ([]byte, error) { return encodeJSON(e.JSON()) }
+
+func encodeJSON(value any) ([]byte, error) {
 	var b bytes.Buffer
 	encoder := json.NewEncoder(&b)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(e.JSON()); err != nil {
+	if err := encoder.Encode(value); err != nil {
 		return nil, err
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
@@ -232,8 +258,12 @@ type Classes interface {
 	Declaring(kind target.Kind, class, member string) (string, bool)
 }
 
-type Places interface {
+type InSources interface {
 	PlacesInSources(class string) bool
+}
+
+type Places interface {
+	InSources
 	ClassFile(class string) (string, bool)
 }
 
@@ -249,14 +279,23 @@ type methodKey struct {
 
 type Table struct {
 	byMethod map[methodKey][]Entry
+	broken   []BrokenRoute
 	declared []Declared
 	names    map[string][]int
 }
 
 type builder struct {
 	classes Classes
+	sources InSources
 	gate    Gate
 	table   Table
+}
+
+func (b *builder) brokenRoute(class, method string, route Route, runs Runs) {
+	if !b.classes.Exists(class) && !b.sources.PlacesInSources(class) {
+		return
+	}
+	b.table.broken = append(b.table.broken, BrokenRoute{Route: route, Runs: runs, Method: class + ActionSeparator + method})
 }
 
 func (b *builder) enter(declaring, method string, route Route, runs Runs) {
@@ -271,20 +310,28 @@ func (b *builder) enterDeclared(class, method string, route Route, runs Runs) {
 }
 
 func (b *builder) action(route Route, action Action) {
-	b.enterDeclared(action.Class, action.Method, route, Runs{Kind: RunsAction})
+	runs := Runs{Kind: RunsAction}
+	if declaring, ok := b.classes.Declaring(target.Method, action.Class, action.Method); ok {
+		b.enter(declaring, action.Method, route, runs)
+	} else {
+		b.brokenRoute(action.Class, action.Method, route, runs)
+	}
 	b.enterDeclared(action.Class, token.TextConstructor, route, Runs{Kind: RunsController})
 }
 
 type declaredMethod struct{ declaring, method string }
 
-func middlewareMethods(classes Classes, class string) []declaredMethod {
-	var methods []declaredMethod
+func middlewareHandler(classes Classes, class string) (declaredMethod, bool) {
 	for _, method := range []string{handle, token.TextInvoke} {
 		if declaring, ok := classes.Declaring(target.Method, class, method); ok {
-			methods = append(methods, declaredMethod{declaring, method})
-			break
+			return declaredMethod{declaring, method}, true
 		}
 	}
+	return declaredMethod{}, false
+}
+
+func middlewareLifecycle(classes Classes, class string) []declaredMethod {
+	var methods []declaredMethod
 	for _, method := range []string{token.TextConstructor, terminate} {
 		if declaring, ok := classes.Declaring(target.Method, class, method); ok {
 			methods = append(methods, declaredMethod{declaring, method})
@@ -293,9 +340,22 @@ func middlewareMethods(classes Classes, class string) []declaredMethod {
 	return methods
 }
 
+func middlewareMethods(classes Classes, class string) []declaredMethod {
+	methods := middlewareLifecycle(classes, class)
+	if handler, ok := middlewareHandler(classes, class); ok {
+		return append([]declaredMethod{handler}, methods...)
+	}
+	return methods
+}
+
 func (b *builder) middleware(route Route, m Middleware) {
 	runs := Runs{Kind: RunsMiddleware, Parameters: m.Parameters}
-	for _, found := range middlewareMethods(b.classes, m.Class) {
+	if handler, ok := middlewareHandler(b.classes, m.Class); ok {
+		b.enter(handler.declaring, handler.method, route, runs)
+	} else {
+		b.brokenRoute(m.Class, handle, route, runs)
+	}
+	for _, found := range middlewareLifecycle(b.classes, m.Class) {
 		b.enter(found.declaring, found.method, route, runs)
 	}
 }
@@ -341,8 +401,8 @@ func Check(routes Routes, classes Classes, places Places) error {
 	return nil
 }
 
-func DeclaredTable(declared []Declared, classes Classes, gate Gate) Table {
-	b := builder{classes: classes, gate: gate, table: Table{byMethod: map[methodKey][]Entry{}, declared: declared, names: map[string][]int{}}}
+func DeclaredTable(declared []Declared, classes Classes, sources InSources, gate Gate) Table {
+	b := builder{classes: classes, sources: sources, gate: gate, table: Table{byMethod: map[methodKey][]Entry{}, declared: declared, names: map[string][]int{}}}
 	for position, d := range declared {
 		if d.Action != nil {
 			b.action(d.Route, *d.Action)
@@ -359,10 +419,14 @@ func DeclaredTable(declared []Declared, classes Classes, gate Gate) Table {
 		slices.SortFunc(entries, Entry.Compare)
 		b.table.byMethod[key] = slices.CompactFunc(entries, func(a, b Entry) bool { return a.Compare(b) == 0 })
 	}
+	slices.SortFunc(b.table.broken, BrokenRoute.compare)
+	b.table.broken = slices.CompactFunc(b.table.broken, func(a, b BrokenRoute) bool { return a.compare(b) == 0 })
 	return b.table
 }
 
 func (t Table) Declared() []Declared { return t.declared }
+
+func (t Table) Broken() []BrokenRoute { return t.broken }
 
 func (t Table) Named(name string) []Declared {
 	positions := t.names[name]

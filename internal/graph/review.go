@@ -2,6 +2,7 @@ package graph
 
 import (
 	"github.com/stubbedev/opcov/internal/consumers"
+	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -19,15 +20,16 @@ type Risks struct {
 	UntouchedSignatureCallers []Link                    `json:"untouched_signature_callers"`
 	UnprovenUses              []Link                    `json:"unproven_uses"`
 	UntypedUses               []consumers.UnresolvedUse `json:"untyped_uses"`
+	BrokenRoutes              []routes.BrokenRoute      `json:"broken_routes"`
 	Untested                  *[]NodeID                 `json:"untested"`
 }
 
-func risksOf(nodes []Node, edges []Edge, untypedUses []consumers.UnresolvedUse) Risks {
+func risksOf(nodes []Node, edges []Edge, untypedUses []consumers.UnresolvedUse, broken []routes.BrokenRoute) Risks {
 	byID := make(map[NodeID]Node, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
 	}
-	risks := Risks{StopsResolving: []Link{}, StartsResolving: []Link{}, UntouchedSignatureCallers: []Link{}, UnprovenUses: []Link{}, UntypedUses: untypedUses}
+	risks := Risks{StopsResolving: []Link{}, StartsResolving: []Link{}, UntouchedSignatureCallers: []Link{}, UnprovenUses: []Link{}, UntypedUses: untypedUses, BrokenRoutes: append([]routes.BrokenRoute{}, broken...)}
 	for _, e := range edges {
 		link := linkOf(e)
 		switch e.Change {
