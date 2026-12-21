@@ -36,6 +36,16 @@ func (r GraphRequest) ChangedPaths() []string {
 	return paths
 }
 
+func (r GraphRequest) paths() []string {
+	paths := r.ChangedPaths()
+	for _, file := range r.Patch {
+		if file.Old != "" {
+			paths = append(paths, file.Old)
+		}
+	}
+	return paths
+}
+
 type head struct {
 	revision graph.Revision
 	close    func() error
@@ -74,6 +84,7 @@ func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Ov
 	}
 	h.revision.Changes = graph.HeadChanges(r.Patch)
 	base := graph.Revision{Index: b.index, Searcher: consumers.New(b.index, consumers.Runtime(b.index)), Changes: graph.BaseChanges(r.Patch)}
+	base.Searcher.ShareUnaffected(h.revision.Searcher, r.paths())
 	var listed routes.Table
 	if h.revision.Searcher.Listed() != nil {
 		listed = h.revision.Searcher.Routes()

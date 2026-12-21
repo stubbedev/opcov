@@ -184,6 +184,20 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 	return rebuild, nil
 }
 
+func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) int {
+	if !s.x.DiffersInBodies(donor.x, changed) {
+		return 0
+	}
+	shared := 0
+	for i, source := range s.x.Sources() {
+		if source.Src == donor.x.Sources()[i].Src {
+			s.memos[i] = donor.memos[i]
+			shared++
+		}
+	}
+	return shared
+}
+
 func (s *Searcher) Warm() {
 	s.framework()
 	parallel.For(len(s.memos), func(i int) { s.facts(i) })

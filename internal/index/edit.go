@@ -46,17 +46,8 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 	if err != nil {
 		return 0, fmt.Errorf(errEdit, path, err)
 	}
-	if skeleton(old) != skeleton(edited.source) {
-		return Declarations, edited.source.Tree.Close()
-	}
-	if x.feedsFramework(edited.source) || declaresModelBodies(old) || declaresModelBodies(edited.source) {
-		return FrameworkFacts, edited.source.Tree.Close()
-	}
-	if !slices.Equal(old.includes, edited.source.includes) || !scripts.SameLoads(old.Parsed(), edited.source.Parsed()) {
-		return Includes, edited.source.Tree.Close()
-	}
-	if x.reachesUnscanned(edited.source) {
-		return Reaches, edited.source.Tree.Close()
+	if rebuild := x.rebuild(old, edited.source); rebuild != InPlace {
+		return rebuild, edited.source.Tree.Close()
 	}
 	x.symbols.Set(old.Abs, edited.table)
 	x.codebase.Set(old.Abs, edited.source.Scan)
@@ -65,6 +56,35 @@ func (x *Index) Edit(path string, contents []byte) (Rebuild, error) {
 		return 0, fmt.Errorf(errEdit, path, err)
 	}
 	return InPlace, nil
+}
+
+func (x *Index) rebuild(old, edited *Source) Rebuild {
+	switch {
+	case skeleton(old) != skeleton(edited):
+		return Declarations
+	case x.feedsFramework(edited) || declaresModelBodies(old) || declaresModelBodies(edited):
+		return FrameworkFacts
+	case !slices.Equal(old.includes, edited.includes) || !scripts.SameLoads(old.Parsed(), edited.Parsed()):
+		return Includes
+	case x.reachesUnscanned(edited):
+		return Reaches
+	}
+	return InPlace
+}
+
+func (x *Index) DiffersInBodies(other *Index, paths []string) bool {
+	if len(x.read) != len(other.read) || !slices.EqualFunc(x.sources, other.sources, func(a, b *Source) bool { return a.Abs == b.Abs }) {
+		return false
+	}
+	if slices.ContainsFunc(paths, func(path string) bool { _, ok := x.Position(path); return !ok }) {
+		return false
+	}
+	for i, source := range x.sources {
+		if source.Src != other.sources[i].Src && x.rebuild(source, other.sources[i]) != InPlace {
+			return false
+		}
+	}
+	return true
 }
 
 func (x *Index) feedsFramework(s *Source) bool {

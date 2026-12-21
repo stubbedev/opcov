@@ -516,3 +516,54 @@ The unchanged members and scripts that use the change, per namespace, with how m
 		t.Errorf("each risk is its own list, the changed members are a table, and the one unchanged caller folds into its namespace:\ngot\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestABaseThatDiffersInBodiesSharesTheHeadsFacts(t *testing.T) {
+	const (
+		maker  = "app/Shared/Maker.php"
+		runner = "app/Shared/Runner.php"
+	)
+	made := func(returns, body string) string {
+		return "<?php\n\nnamespace App\\Shared;\n\nfinal class Maker\n{\n    public function make(): " + returns + "\n    {\n        " + body + "\n    }\n}\n"
+	}
+	runs := "<?php\n\nnamespace App\\Shared;\n\nfinal class Runner\n{\n    public function run(Maker $maker): mixed\n    {\n        return $maker->make();\n    }\n}\n"
+	changed := []changes.File{parts(maker, []changes.LineRange{{First: 9, Last: 9}})}
+	head := map[string]index.Overlaid{maker: index.Contents([]byte(made("int", "return 1;"))), runner: index.Contents([]byte(runs))}
+	for _, c := range []struct {
+		name, base string
+		paths      []string
+		shares     bool
+	}{
+		{"a body", made("int", "return 2;"), []string{maker}, true},
+		{"a signature", made("string", "return '';"), []string{maker}, false},
+		{"a file that is no source", made("int", "return 2;"), []string{maker, "composer.lock"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := maps.Clone(head)
+			base[maker] = index.Contents([]byte(c.base))
+			walk := func(share bool) (string, int) {
+				before, after := revision(t, base, changed), revision(t, head, changed)
+				shared := 0
+				if share {
+					shared = before.Searcher.ShareUnaffected(after.Searcher, c.paths)
+				}
+				walked, err := graph.Walk(before, after, routes.Table{}, nil, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				document, err := json.Marshal(walked)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(document), shared
+			}
+			alone, _ := walk(false)
+			together, shared := walk(true)
+			if together != alone {
+				t.Errorf("with shared facts the graph is\n%s\nwithout\n%s", together, alone)
+			}
+			if shared > 0 != c.shares {
+				t.Errorf("shared the facts of %d files, want any: %v", shared, c.shares)
+			}
+		})
+	}
+}
