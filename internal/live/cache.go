@@ -51,3 +51,21 @@ func write(path string, c *index.Cache) error {
 	}
 	return output.WriteAtomically(path, func(w *bufio.Writer) error { return c.Encode(w) })
 }
+
+func (s Store) Build(p *index.Project, sources Sources) (*index.Index, error) {
+	cachePath := CachePath(p.Root())
+	previous, err := s.read(cachePath)
+	if err != nil {
+		return nil, err
+	}
+	built, err := index.BuildCached(p, previous)
+	if err != nil {
+		return nil, err
+	}
+	if built.Changed && sources.persisted() {
+		if err := write(cachePath, built.Cache); err != nil {
+			return nil, errors.Join(err, built.Index.Close())
+		}
+	}
+	return built.Index, nil
+}

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/opcov/internal/live"
 )
 
 const (
@@ -392,6 +394,27 @@ func TestGraphListsTheRoutesOfARouteTableAndTheOnesThatAreGone(t *testing.T) {
 		}
 		if want := `[{"kind":"route","methods":["GET","HEAD"],"uri":"report","name":"report","domain":null,"as":"action"}]`; string(n.Entries) != want {
 			t.Errorf("render's entries: got %s, want %s", n.Entries, want)
+		}
+	}
+}
+
+func TestGraphCachesTheHeadIndexAsASearchOfTheHeadWould(t *testing.T) {
+	root := consumersProject(t)
+	patch := graphBranch(t, root)
+	if got := runOpcovWith("", graphName, "--root", root, "--diff", patch); got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	cache := live.CachePath(root)
+	written := readText(t, cache)
+	for _, args := range [][]string{
+		{consumersName, "--root", root, "--target", `method App\Services\Report::render`, "--" + argNoServe},
+		{graphName, "--root", root, "--diff", patch, "--" + argTests},
+	} {
+		if got := runOpcovWith("", args...); got.code != exitOK {
+			t.Fatalf("%v: exit %d: %s", args, got.code, got.stderr)
+		}
+		if readText(t, cache) != written {
+			t.Errorf("%v: the cache holds the head's scans, not the base's or the tests', so it is left unchanged", args)
 		}
 	}
 }

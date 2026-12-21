@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/graph"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/routes"
 )
 
@@ -38,7 +39,7 @@ const (
 	revisionValue   = "REVISION"
 )
 
-func graphCommand() subcommand {
+func graphCommand(version string) subcommand {
 	return subcommand{
 		spec: cli.Command{
 			Name:  graphName,
@@ -58,23 +59,25 @@ func graphCommand() subcommand {
 				{ID: argLinkTemplate, Long: argLinkTemplate, ValueName: urlValue, Help: graphLinkHelp, Requires: argBase},
 			},
 		},
-		run: graphReport,
+		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
+			return graphReport(matches, s, version)
+		},
 	}
 }
 
 var graphFormats = []string{formatJSON, formatMarkdown}
 
 type graphRequest struct {
-	root   string
-	patch  changes.Patch
-	within []string
-	depth  uint32
-	tests  bool
-	report string
-	routes *routes.Routes
-	head   map[string]index.Overlaid
-	format string
-	links  *graph.Links
+	root    string
+	patch   changes.Patch
+	within  []string
+	depth   uint32
+	sources live.Sources
+	report  string
+	routes  *routes.Routes
+	head    map[string]index.Overlaid
+	format  string
+	links   *graph.Links
 }
 
 func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Failure) {
@@ -91,7 +94,7 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 		return graphRequest{}, failed
 	}
 	request := graphRequest{
-		root: root, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests), routes: listed, head: map[string]index.Overlaid{},
+		root: root, within: matches.Values(argPath), depth: depth, sources: sourcesOf(matches), routes: listed, head: map[string]index.Overlaid{},
 		format: formatJSON,
 	}
 	if matches.Has(argFormat) {
@@ -127,12 +130,16 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	return request, nil
 }
 
-func graphReport(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
+func graphReport(matches *cli.Matches, s streams, version string) (failure.Verdict, *failure.Failure) {
 	request, failed := graphRequestOf(matches, s)
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	walked, err := walkGraph(request)
+	identity, failed := buildIdentity(version)
+	if failed != nil {
+		return failure.Clean, failed
+	}
+	walked, err := walkGraph(request, live.Store{Identity: identity, Notices: s.err})
 	if err != nil {
 		return failure.Clean, failure.Of(err)
 	}
@@ -152,23 +159,25 @@ func renderGraph(w io.Writer, walked graph.Graph, request graphRequest) error {
 	return errors.Join(encoder.Encode(walked), out.Flush())
 }
 
-func openRevision(p *index.Project, changed []changes.File) (graph.Revision, error) {
-	x, err := index.Build(p)
+func openRevision(p *index.Project, build func(*index.Project) (*index.Index, error), changed []changes.File) (graph.Revision, error) {
+	x, err := build(p)
 	if err != nil {
 		return graph.Revision{}, err
 	}
 	return graph.Revision{Index: x, Searcher: consumers.New(x, consumers.Runtime(x)), Changes: changed}, nil
 }
 
-func walkGraph(request graphRequest) (graph.Graph, error) {
+func walkGraph(request graphRequest, store live.Store) (graph.Graph, error) {
 	p, err := index.Open(request.root)
 	if err != nil {
 		return graph.Graph{}, err
 	}
-	if request.tests {
-		p = p.WithDevelopment()
+	p = request.sources.Scoped(p)
+	buildHead := func(p *index.Project) (*index.Index, error) { return store.Build(p, request.sources) }
+	if len(request.head) > 0 {
+		buildHead = index.Build
+		p = p.Overlaid(request.head)
 	}
-	p = p.Overlaid(request.head)
 	overlay, err := graph.BaseOverlay(request.patch, request.head, func(path string) ([]byte, error) {
 		disk := filepath.Join(p.Root(), path)
 		contents, err := os.ReadFile(disk) //nolint:gosec
@@ -186,10 +195,10 @@ func walkGraph(request graphRequest) (graph.Graph, error) {
 	}
 	baseOpened := make(chan opened, 1)
 	go func() {
-		base, err := openRevision(p.Overlaid(overlay), graph.BaseChanges(request.patch))
+		base, err := openRevision(p.Overlaid(overlay), index.Build, graph.BaseChanges(request.patch))
 		baseOpened <- opened{revision: base, err: err}
 	}()
-	head, headErr := openRevision(p, graph.HeadChanges(request.patch))
+	head, headErr := openRevision(p, buildHead, graph.HeadChanges(request.patch))
 	base := <-baseOpened
 	switch {
 	case headErr != nil && base.err == nil:

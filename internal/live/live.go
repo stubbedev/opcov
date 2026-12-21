@@ -1,8 +1,6 @@
 package live
 
 import (
-	"errors"
-
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/outcomes"
@@ -17,7 +15,7 @@ const (
 	WithTests
 )
 
-func (s Sources) scoped(p *index.Project) *index.Project {
+func (s Sources) Scoped(p *index.Project) *index.Project {
 	if s == WithTests {
 		return p.WithDevelopment()
 	}
@@ -50,21 +48,10 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
-	cachePath := CachePath(p.Root())
-	previous, err := store.read(cachePath)
+	p = sources.Scoped(p)
+	x, err := store.Build(p, sources)
 	if err != nil {
 		return nil, err
-	}
-	p = sources.scoped(p)
-	built, err := index.BuildCached(p, previous)
-	if err != nil {
-		return nil, err
-	}
-	x := built.Index
-	if built.Changed && sources.persisted() {
-		if err := write(cachePath, built.Cache); err != nil {
-			return nil, errors.Join(err, x.Close())
-		}
 	}
 	plugins := consumers.Runtime(x)
 	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), prover: outcomes.New(x, plugins), inputs: read}, nil
