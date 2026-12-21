@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	cacheName     = "index.cache"
+	cacheName     = "index-go.cache"
 	noticeRebuild = "opcov: rebuilding the index cache %s, because %v\n"
 	errCacheRead  = "cannot read %s: %w"
 	errNotice     = "cannot write a notice: %w"
@@ -24,6 +24,8 @@ type Store struct {
 	Identity []byte
 	Notices  io.Writer
 }
+
+func CachePath(root string) string { return local.Path(root, cacheName) }
 
 func (s Store) read(path string) (*index.Cache, error) {
 	data, err := os.ReadFile(path) //nolint:gosec

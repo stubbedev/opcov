@@ -8,11 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/opcov/internal/live"
+	"github.com/stubbedev/opcov/internal/local"
 )
 
 const (
 	consumersFixture = "../../crates/opcov-php/tests/fixtures/project"
 	renderTarget     = `method App\Services\Report::render`
+	rustCacheName    = "index.cache"
+	rustCache        = "opcov scan cache 1\n"
 	renderDiff       = "diff --git a/app/Services/Report.php b/app/Services/Report.php\n--- a/app/Services/Report.php\n+++ b/app/Services/Report.php\n@@ -21 +21 @@\n-    {\n+    {\n"
 )
 
@@ -97,7 +102,7 @@ func TestConsumersRefusesInputItCannotRead(t *testing.T) {
 
 func TestConsumersReusesItsIndexCacheAndRebuildsACorruptOne(t *testing.T) {
 	root := consumersProject(t)
-	cache := filepath.Join(root, ".opcov", "index.cache")
+	cache := live.CachePath(root)
 	search := []string{consumersName, "--root", root, "--target", renderTarget, "--format", "json", "--no-serve"}
 	cold := runOpcov(search...)
 	if cold.code != exitOK {
@@ -146,13 +151,32 @@ func TestConsumersReusesItsIndexCacheAndRebuildsACorruptOne(t *testing.T) {
 	})
 }
 
+func TestConsumersLeavesTheRustIndexCacheAlone(t *testing.T) {
+	root := consumersProject(t)
+	rust := local.Path(root, rustCacheName)
+	if err := local.CreateParent(rust); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, rust, rustCache)
+	got := runOpcov(consumersName, "--root", root, "--target", renderTarget, "--no-serve")
+	if got.code != exitOK || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", got.code, got.stderr)
+	}
+	if kept, err := os.ReadFile(rust); err != nil || string(kept) != rustCache {
+		t.Errorf("the Rust index cache was replaced with %q (%v)", kept, err)
+	}
+	if _, err := os.Stat(live.CachePath(root)); err != nil {
+		t.Errorf("no index cache was written: %v", err)
+	}
+}
+
 func TestConsumersWithTestsLeavesTheIndexCacheUnwritten(t *testing.T) {
 	root := consumersProject(t)
 	got := runOpcov(consumersName, "--root", root, "--target", renderTarget, "--tests", "--no-serve")
 	if got.code != exitOK {
 		t.Fatalf("exit %d: %s", got.code, got.stderr)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".opcov", "index.cache")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(live.CachePath(root)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("--tests wrote the index cache: %v", err)
 	}
 }

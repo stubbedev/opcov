@@ -5,7 +5,6 @@ import (
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
-	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
@@ -47,7 +46,7 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
-	cachePath := local.Path(p.Root(), cacheName)
+	cachePath := CachePath(p.Root())
 	previous, err := store.read(cachePath)
 	if err != nil {
 		return nil, err
