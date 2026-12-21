@@ -22,8 +22,8 @@ import (
 
 const (
 	runtimeDirectory = "XDG_RUNTIME_DIR"
-	localSocket      = "serve.sock"
-	socketPattern    = "opcov-%s.sock"
+	localSocket      = "serve-go.sock"
+	socketPattern    = "opcov-go-%s.sock"
 	digestBytes      = 8
 	maxSocketLinux   = 107
 	maxSocketDarwin  = 103

@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stubbedev/opcov/internal/local"
 )
 
 const (
@@ -49,6 +54,11 @@ const (
 	asKey            = "as"
 	parametersKey    = "parameters"
 	unexpandedRoutes = `[{"domain": null, "method": "GET|HEAD", "uri": "feed", "name": null, "action": "Closure", "middleware": ["web"]}]`
+	rustSocketName   = "serve.sock"
+	rustSocketPrefix = "opcov-"
+	rustSocketSuffix = ".sock"
+	rustDigestBytes  = 8
+	rustReply        = "{\"error\":\"not a Go client\"}\n"
 	devManifest      = "{\"autoload\": {\"psr-4\": {\"App\\\\\": \"app/\"}}, \"autoload-dev\": {\"psr-4\": {\"Tests\\\\\": \"tests/\"}}}\n"
 )
 
@@ -346,5 +356,84 @@ func TestConsumersRefusesRoutesWhoseMiddlewareNamesNoClass(t *testing.T) {
 	want := "cannot read the routes " + routes + ": the route GET|HEAD feed runs the middleware \"web\", which names no class"
 	if got.code != exitFailed || !strings.HasPrefix(got.stderr, want) {
 		t.Errorf("exit %d, stderr %q; want it to start with %q", got.code, got.stderr, want)
+	}
+}
+
+func shortProject(t *testing.T) string {
+	t.Helper()
+	parent, err := os.MkdirTemp("", runtimePattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(parent); err != nil {
+			t.Error(err)
+		}
+	})
+	root := filepath.Join(parent, filepath.Base(consumersFixture))
+	copyProject(t, consumersFixture, root)
+	return root
+}
+
+func rustSocketPath(t *testing.T, root string) string {
+	t.Helper()
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := os.Getenv(runtimeVariable)
+	if runtime == "" {
+		return local.Path(canonical, rustSocketName)
+	}
+	digest := sha256.Sum256([]byte(canonical))
+	return filepath.Join(runtime, rustSocketPrefix+hex.EncodeToString(digest[:rustDigestBytes])+rustSocketSuffix)
+}
+
+func TestAGoClientLeavesARustServerAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		runtime bool
+	}{{"runtime directory", true}, {"project directory", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateRuntime(t)
+			root := shortProject(t)
+			if !tc.runtime {
+				t.Setenv(runtimeVariable, "")
+			}
+			socket := rustSocketPath(t, root)
+			if err := local.CreateParent(socket); err != nil {
+				t.Fatal(err)
+			}
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var accepted sync.WaitGroup
+			connections := 0
+			accepted.Go(func() {
+				for {
+					conn, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					connections++
+					_, _ = conn.Write([]byte(rustReply))
+					_ = conn.Close()
+				}
+			})
+			if answer := consumersJSON(t, root); answer[servedKey] != false {
+				t.Errorf("the Go client was answered by the Rust socket: %v", answer)
+			}
+			if got := runOpcov(serveName, "--root", root, "--stop"); got.code != exitOK || got.stdout != notRunningOutput {
+				t.Errorf("serve --stop beside a Rust server: exit %d, %q, %q", got.code, got.stdout, got.stderr)
+			}
+			if err := listener.Close(); err != nil {
+				t.Fatal(err)
+			}
+			accepted.Wait()
+			if connections != 0 {
+				t.Errorf("the Go client connected to the Rust socket %d times", connections)
+			}
+		})
 	}
 }
