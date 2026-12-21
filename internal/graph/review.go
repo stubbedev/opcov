@@ -19,6 +19,7 @@ type Risks struct {
 	UntouchedSignatureCallers []Link                    `json:"untouched_signature_callers"`
 	UnprovenUses              []Link                    `json:"unproven_uses"`
 	UntypedUses               []consumers.UnresolvedUse `json:"untyped_uses"`
+	Untested                  *[]NodeID                 `json:"untested"`
 }
 
 func risksOf(nodes []Node, edges []Edge, untypedUses []consumers.UnresolvedUse) Risks {

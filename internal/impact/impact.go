@@ -27,7 +27,7 @@ const (
 	testSeparator    = "::"
 	pathSeparator    = string(filepath.Separator)
 	readVerb         = "read"
-	errStaleBase     = "%s: the diff's base has sha256 %s, the baseline records %s"
+	ErrStaleBase     = "%s: the diff's base has sha256 %s, the baseline records %s"
 	errStaleFile     = "%s: the file has sha256 %s, the baseline records %s, and the diff does not change it"
 	errStaleMissing  = "%s: the file does not exist, and the diff does not delete it"
 	errStale         = "the baseline %s was not built from the diff's base; diff against the commit the baseline was built from:\n  %s"
@@ -285,7 +285,7 @@ func checkEntry(header report.Header, p *plan, path report.SourcePath, file repo
 	}
 	if m, found := p.measured[path]; found {
 		if m.baseSha != file.Sha256 {
-			return checked{path: path, stale: fmt.Sprintf(errStaleBase, path, m.baseSha, file.Sha256)}, nil
+			return checked{path: path, stale: fmt.Sprintf(ErrStaleBase, path, m.baseSha, file.Sha256)}, nil
 		}
 		return checked{path: path, index: m.index, changed: true, effect: measuredEffect(header, m, file), fileTests: whole}, nil
 	}
@@ -313,13 +313,6 @@ func StaleFailure(reportPath string, stale []string) *failure.Failure {
 		message += fmt.Sprintf(errStaleMore, more)
 	}
 	return failure.NewFailed(message)
-}
-
-func asFailure(err error) *failure.Failure {
-	if failed, isFailure := errors.AsType[*failure.Failure](err); isFailure {
-		return failed
-	}
-	return failure.NewFailed(err.Error())
 }
 
 func Evaluate(input Input) (Result, *failure.Failure) {
@@ -385,7 +378,7 @@ func Evaluate(input Input) (Result, *failure.Failure) {
 			return nil
 		})
 	if err != nil {
-		return Result{}, asFailure(err)
+		return Result{}, failure.Of(err)
 	}
 	if len(stale) > 0 {
 		return Result{}, StaleFailure(input.Report, stale)

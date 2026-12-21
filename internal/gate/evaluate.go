@@ -385,10 +385,7 @@ func Evaluate(input Input, prover Prover) (Result, *failure.Failure) {
 			return nil
 		})
 	if err != nil {
-		if failed, isFailure := errors.AsType[*failure.Failure](err); isFailure {
-			return Result{}, failed
-		}
-		return Result{}, failure.NewFailed(err.Error())
+		return Result{}, failure.Of(err)
 	}
 	typed, failed := typedFiles(files, prover)
 	if failed != nil {

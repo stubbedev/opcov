@@ -369,6 +369,7 @@ type Node struct {
 	Resolution target.Resolution       `json:"resolution"`
 	Depth      uint32                  `json:"depth"`
 	Impact     *Impact                 `json:"impact"`
+	Coverage   NodeCoverage            `json:"coverage"`
 	Changed    Sides[*consumers.Hunks] `json:"changed"`
 	Base       *Location               `json:"base"`
 	Head       *Location               `json:"head"`

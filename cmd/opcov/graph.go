@@ -16,13 +16,14 @@ import (
 )
 
 const (
-	graphName      = "graph"
-	graphAbout     = "Describe a PHP change as a graph of its changed members and their consumers on both sides of the diff, as JSON for review tools"
-	graphRootHelp  = "Project root, the directory holding composer.json and vendor/, checked out at the head of the change [default: the current directory]"
-	graphDiffHelp  = "Unified diff from the base to the working tree, relative to the root (`git diff $(git merge-base origin/main HEAD)`), or `-` for standard input"
-	graphDepthHelp = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth) [default: 2]"
-	graphTestsHelp = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
-	graphDepth     = 2
+	graphName       = "graph"
+	graphAbout      = "Describe a PHP change as a graph of its changed members and their consumers on both sides of the diff, as JSON for review tools"
+	graphRootHelp   = "Project root, the directory holding composer.json and vendor/, checked out at the head of the change [default: the current directory]"
+	graphDiffHelp   = "Unified diff from the base to the working tree, relative to the root (`git diff $(git merge-base origin/main HEAD)`), or `-` for standard input"
+	graphDepthHelp  = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth) [default: 2]"
+	graphTestsHelp  = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
+	graphReportHelp = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
+	graphDepth      = 2
 )
 
 func graphCommand() subcommand {
@@ -37,6 +38,7 @@ func graphCommand() subcommand {
 				{ID: argPath, Long: argPath, ValueName: pathValue, Help: pathHelp, Multiple: true},
 				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: graphDepthHelp},
 				{ID: argTests, Long: argTests, Help: graphTestsHelp},
+				{ID: argReport, Long: argReport, ValueName: reportValue, Help: graphReportHelp},
 			},
 		},
 		run: graphReport,
@@ -49,6 +51,7 @@ type graphRequest struct {
 	within []string
 	depth  uint32
 	tests  bool
+	report string
 }
 
 func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Failure) {
@@ -64,7 +67,11 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if failed != nil {
 		return graphRequest{}, failed
 	}
-	return graphRequest{root: root, patch: patch, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests)}, nil
+	request := graphRequest{root: root, patch: patch, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests)}
+	if matches.Has(argReport) {
+		request.report = matches.Value(argReport)
+	}
+	return request, nil
 }
 
 func graphReport(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
@@ -74,7 +81,7 @@ func graphReport(matches *cli.Matches, s streams) (failure.Verdict, *failure.Fai
 	}
 	walked, err := walkGraph(request)
 	if err != nil {
-		return failure.Clean, failure.NewFailed(err.Error())
+		return failure.Clean, failure.Of(err)
 	}
 	out := bufio.NewWriter(s.out)
 	encoder := json.NewEncoder(out)
@@ -132,5 +139,13 @@ func walkGraph(request graphRequest) (graph.Graph, error) {
 		return graph.Graph{}, errors.Join(headErr, base.err)
 	}
 	walked, err := graph.Walk(base.revision, head, request.within, request.depth)
-	return walked, errors.Join(err, base.revision.Index.Close(), head.Index.Close())
+	if err := errors.Join(err, base.revision.Index.Close(), head.Index.Close()); err != nil || request.report == "" {
+		return walked, err
+	}
+	covered, failed := graph.Measure(request.report, p.Root(), overlay, &walked)
+	if failed != nil {
+		return graph.Graph{}, failed
+	}
+	walked.Cover(covered)
+	return walked, nil
 }

@@ -1,6 +1,7 @@
 package failure
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/stubbedev/opcov/internal/oserror"
@@ -54,6 +55,13 @@ func (f *Failure) Error() string {
 
 func NewFailed(message string) *Failure {
 	return &Failure{Severity: Failed, Message: message}
+}
+
+func Of(err error) *Failure {
+	if failed, isFailure := errors.AsType[*Failure](err); isFailure {
+		return failed
+	}
+	return NewFailed(err.Error())
 }
 
 func NewRefused(message string) *Failure {

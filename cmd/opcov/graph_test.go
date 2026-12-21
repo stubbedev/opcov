@@ -180,3 +180,62 @@ func TestGraphRefusesADiffItCannotReverse(t *testing.T) {
 		})
 	}
 }
+
+const (
+	graphFooCaller       = "app/Uses/FooCaller.php"
+	graphFooCallerSource = "<?php\n\nnamespace App\\Uses;\n\nuse App\\Foo;\n\nfinal class FooCaller\n{\n    public function run(Foo $foo): string\n    {\n        return $foo->bar(null, null);\n    }\n}\n"
+	graphBaseline        = "baseline.json"
+)
+
+func coveredBranch(t *testing.T, recorded func(base string) []byte) (string, string, string) {
+	t.Helper()
+	root := consumersProject(t)
+	base := readText(t, filepath.Join(fixtureDir, fixtureSource))
+	writeFile(t, filepath.Join(root, fixtureSource), base)
+	writeFile(t, filepath.Join(root, graphFooCaller), graphFooCallerSource)
+	baseline := filepath.Join(root, graphBaseline)
+	writeFile(t, baseline, fooReport(root, digest(recorded(base)), extras{}))
+	head := replacedIn(t, base, "        return $label;\n    }\n\n    public function baz", "        return $label . '!';\n    }\n\n    public function baz")
+	patch := filepath.Join(root, "branch.diff")
+	writeFile(t, patch, changeFile(t, root, fixtureSource, &head))
+	return root, patch, baseline
+}
+
+func TestGraphGivesEachBaseMemberItsBaselineCoverageAndTests(t *testing.T) {
+	root, patch, baseline := coveredBranch(t, func(base string) []byte { return []byte(base) })
+	got := runOpcov(graphName, "--root", root, "--diff", patch, "--report", baseline)
+	if got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	var document struct {
+		Risks struct {
+			Untested json.RawMessage `json:"untested"`
+		} `json:"risks"`
+		Nodes []struct {
+			ID       string          `json:"id"`
+			Coverage json.RawMessage `json:"coverage"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &document); err != nil {
+		t.Fatalf("%v: %s", err, got.stdout)
+	}
+	var coverage []string
+	for _, n := range document.Nodes {
+		coverage = append(coverage, n.ID+" "+string(n.Coverage))
+	}
+	want := []string{
+		`method App\Foo::bar {"state":"measured","lines":{"covered":6,"total":6},"outcomes":{"covered":5,"total":6},"tests":["T\\A::one","T\\B::two"]}`,
+		`method App\Uses\FooCaller::run {"state":"never_loaded"}`,
+	}
+	if !slices.Equal(coverage, want) || string(document.Risks.Untested) != `["method App\\Uses\\FooCaller::run"]` {
+		t.Errorf("got\n%s\nuntested %s\nwant\n%s", strings.Join(coverage, "\n"), document.Risks.Untested, strings.Join(want, "\n"))
+	}
+}
+
+func TestGraphRefusesABaselineOfAnotherBase(t *testing.T) {
+	root, patch, baseline := coveredBranch(t, func(string) []byte { return []byte("<?php\n") })
+	got := runOpcov(graphName, "--root", root, "--diff", patch, "--report", baseline)
+	if got.code == exitOK || !strings.Contains(got.stderr, "was not built from the diff's base") || !strings.Contains(got.stderr, "app/Foo.php: the diff's base has sha256") {
+		t.Errorf("exit %d\nstdout:\n%s\nstderr:\n%s", got.code, got.stdout, got.stderr)
+	}
+}

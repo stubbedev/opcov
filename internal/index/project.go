@@ -41,6 +41,8 @@ func Absent() Overlaid { return Overlaid{} }
 
 func Contents(contents []byte) Overlaid { return Overlaid{contents: contents, present: true} }
 
+func (o Overlaid) Read() ([]byte, bool) { return o.contents, o.present }
+
 type Project struct {
 	root        string
 	autoload    *composer.Autoload
