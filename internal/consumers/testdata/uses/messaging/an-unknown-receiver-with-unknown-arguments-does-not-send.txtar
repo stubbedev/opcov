@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\User::routeNotificationForMail", "method App\\Models\\User::preferredLocale", "method App\\Models\\Customer::preferredLocale"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the mail, notification and broadcast rules
 -- want --
 app/Uses/Sends.php:24 method App\Models\User::preferredLocale typed
 app/Uses/Sends.php:25 method App\Models\User::preferredLocale typed

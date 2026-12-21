@@ -322,6 +322,70 @@ func (c call) reached(f *framework, o occurrence) (target.Resolution, bool) {
 
 func (c call) needles(*framework) []string { return c.members }
 
+type items uint8
+
+const (
+	itemValue items = iota
+	itemEach
+)
+
+type passedSlot interface {
+	classes(p passes) (Classes, bool)
+}
+
+type argumentSlot struct {
+	position int
+	items    items
+}
+
+type originSlot struct{}
+
+func (a argumentSlot) classes(p passes) (Classes, bool) {
+	if a.position >= len(p.arguments) {
+		return Classes{}, false
+	}
+	if a.items == itemEach {
+		return p.arguments[a.position].each, true
+	}
+	return p.arguments[a.position].classes, true
+}
+
+func (originSlot) classes(p passes) (Classes, bool) { return p.origin, true }
+
+type passing struct {
+	class   string
+	edge    edge
+	members []string
+	at      passedSlot
+	passed  string
+}
+
+func (p passing) reached(f *framework, o occurrence) (target.Resolution, bool) {
+	at, ok := o.(passes)
+	if !ok || !p.edge.opens(at.calling) || !listed(p.members, at.member) {
+		return 0, false
+	}
+	called, ok := anyIs(f.h, at.receivers, p.class)
+	if !ok {
+		return 0, false
+	}
+	classes, ok := p.at.classes(at)
+	if !ok {
+		return 0, false
+	}
+	reached, ok := anyIs(f.h, classes, p.passed)
+	if !ok {
+		return 0, false
+	}
+	_, calledUnknown := called.Unknown()
+	if _, reachedUnknown := reached.Unknown(); calledUnknown && reachedUnknown {
+		return 0, false
+	}
+	return reached.Max(called), true
+}
+
+func (p passing) needles(*framework) []string { return p.members }
+
 func (i instantiated) instantiates(h *index.Hierarchy, candidate string) bool {
 	if !h.Is(candidate, index.EloquentModel) || !declares(h, candidate, i.owner, i.method) {
 		return false
@@ -454,6 +518,7 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	found = append(found, f.queuedListeners(class, method)...)
 	found = append(found, f.middleware(class, method)...)
 	found = append(found, f.passedThrough(class, method)...)
+	found = append(found, f.messages(class, method)...)
 	return append(found, f.commandRuns(class, method)...)
 }
 

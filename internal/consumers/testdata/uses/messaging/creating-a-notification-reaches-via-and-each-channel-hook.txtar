@@ -1,6 +1,4 @@
 {"targets": ["method App\\Notifications\\InvoicePaid::via", "method App\\Notifications\\InvoicePaid::toMail", "method App\\Notifications\\InvoicePaid::toArray", "method App\\Notifications\\InvoicePaid::toSlack", "method App\\Notifications\\InvoicePaid::shouldSend", "method App\\Notifications\\InvoicePaid::toInternal", "method App\\Notifications\\InvoicePaid::total", "method App\\Notifications\\InvoicePaid::topic"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the mail, notification and broadcast rules
 -- want --
 app/Uses/Sends.php:25 method App\Notifications\InvoicePaid::shouldSend typed
 app/Uses/Sends.php:25 method App\Notifications\InvoicePaid::toArray typed

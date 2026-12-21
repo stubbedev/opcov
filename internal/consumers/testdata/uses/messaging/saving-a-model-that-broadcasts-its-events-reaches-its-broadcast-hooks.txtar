@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Order::broadcastOn", "method App\\Models\\Order::broadcastWith", "method App\\Models\\Track::broadcastAs", "method App\\Models\\Track::broadcastTrashed"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the mail, notification and broadcast rules
 -- want --
 app/Uses/Sends.php:32 method App\Models\Order::broadcastOn typed
 app/Uses/Sends.php:32 method App\Models\Order::broadcastWith typed

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Events\\ShipmentMoved::dontBroadcastToCurrentUser", "method App\\Events\\ShipmentMoved::broadcastVia", "method App\\Events\\SeatTaken::dontBroadcastToCurrentUser"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the mail, notification and broadcast rules
 -- want --
 app/Uses/Pending.php:12 method App\Events\ShipmentMoved::dontBroadcastToCurrentUser typed
 app/Uses/Pending.php:13 method App\Events\ShipmentMoved::broadcastVia typed

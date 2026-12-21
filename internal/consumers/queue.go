@@ -261,37 +261,11 @@ func (f *framework) passedThrough(class, method string) []trigger {
 	if !slices.ContainsFunc(f.queue.through, func(l listedClass) bool { return f.runsListed(l, r) }) {
 		return nil
 	}
-	return []trigger{{cause: jobCause{}, occasions: []occasion{throughPassed{class: class}}, resolution: target.Typed}}
-}
-
-type throughPassed struct{ class string }
-
-func (t throughPassed) reached(f *framework, o occurrence) (target.Resolution, bool) {
-	p, ok := o.(passes)
-	if !ok || p.calling != onObject || !listed(throughCalls, p.member) || len(p.arguments) == 0 {
-		return 0, false
-	}
-	best, found := target.Resolution(0), false
+	var occasions []occasion
 	for _, holder := range throughHolders {
-		called, ok := anyIs(f.h, p.receivers, holder)
-		if !ok {
-			continue
-		}
-		_, calledUnknown := called.Unknown()
-		for _, classes := range []Classes{p.arguments[0].classes, p.arguments[0].each} {
-			reached, ok := anyIs(f.h, classes, t.class)
-			if !ok {
-				continue
-			}
-			if _, unknown := reached.Unknown(); unknown && calledUnknown {
-				continue
-			}
-			if r := reached.Max(called); !found || r < best {
-				best, found = r, true
-			}
+		for _, each := range []items{itemEach, itemValue} {
+			occasions = append(occasions, passing{class: holder, edge: objectEdge, members: throughCalls, at: argumentSlot{position: 0, items: each}, passed: class})
 		}
 	}
-	return best, found
+	return []trigger{{cause: jobCause{}, occasions: occasions, resolution: target.Typed}}
 }
-
-func (throughPassed) needles(*framework) []string { return slices.Clone(throughCalls) }

@@ -76,6 +76,7 @@ type PassedUse struct {
 	Member    string
 	Receivers Classes
 	Calling   calling
+	Origin    Classes
 	Arguments []passed
 	Open      bool
 	Within    string
@@ -135,6 +136,7 @@ func (r PropertyUse) forCopy(user, parent string) Reference {
 
 func (r PassedUse) forCopy(user, parent string) Reference {
 	r.Receivers = r.Receivers.forCopy(user, parent)
+	r.Origin = r.Origin.forCopy(user, parent)
 	arguments := make([]passed, len(r.Arguments))
 	for i, argument := range r.Arguments {
 		arguments[i] = argument.forCopy(user, parent)

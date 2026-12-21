@@ -389,7 +389,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	if c.answering(call.Node()) {
 		c.pushAll(call.Node(), c.resourceTransforms(call.Object(), member, call.Args()))
 	}
-	c.passing(call.Node(), member, receivers, onObject, call.Args())
+	c.passing(call.Node(), member, receiving{classes: receivers, calling: onObject, origin: c.origin(call.Object())}, call.Args())
 	c.forwards(call.Node(), member, onObject, receivers)
 }
 
@@ -420,7 +420,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		c.pushAll(call.Node(), c.collectionFactory(runsAs, member))
 		c.pushAll(call.Node(), c.resourceFactory(runsAs, member))
 	}
-	c.passing(call.Node(), member, class.classes, onClass, call.Args())
+	c.passing(call.Node(), member, receiving{classes: class.classes, calling: onClass, origin: unknownClasses()}, call.Args())
 	c.forwards(call.Node(), member, onClass, class.classes)
 }
 
@@ -430,7 +430,7 @@ func (c *collector) created(created ast.New) {
 		if ok {
 			c.arguments(created.Args(), c.constructors(knownClasses(declared.Name())))
 			c.push(created.Node(), NewUse{Classes: knownClasses(declared.Name()), Dispatch: Exact})
-			c.passing(created.Node(), token.TextConstructor, knownClasses(declared.Name()), onClass, created.Args())
+			c.passing(created.Node(), token.TextConstructor, receiving{classes: knownClasses(declared.Name()), calling: onClass, origin: unknownClasses()}, created.Args())
 		}
 		return
 	}
@@ -446,7 +446,7 @@ func (c *collector) created(created ast.New) {
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
 	c.pushAll(created.Node(), c.createdAttributes(class.classes, created.Args()))
 	c.pushAll(created.Node(), c.renderedByArguments(class.classes, created.Args(), contentSlots))
-	c.passing(created.Node(), token.TextConstructor, class.classes, onClass, created.Args())
+	c.passing(created.Node(), token.TextConstructor, receiving{classes: class.classes, calling: onClass, origin: unknownClasses()}, created.Args())
 }
 
 func (c *collector) candidates(name ast.Name, symbol names.Symbol) ([]string, bool) {
@@ -626,7 +626,28 @@ func (c *collector) answering(n ast.Node) bool {
 	})
 }
 
-func (c *collector) passing(n ast.Node, member string, receivers Classes, on calling, args ast.ArgList) {
+type receiving struct {
+	classes Classes
+	calling calling
+	origin  Classes
+}
+
+func (c *collector) origin(object ast.Expr) Classes {
+	if call, ok := ast.As[ast.StaticCall](object); ok {
+		return c.classReference(call.Class()).classes
+	}
+	call, ok := ast.As[ast.Call](object)
+	if !ok || call.Args().Args().Len() == 0 {
+		return unknownClasses()
+	}
+	first := call.Args().Args().At(0)
+	if first.Unpack() || !first.Name().IsNil() {
+		return unknownClasses()
+	}
+	return c.passed(first.Value()).classes
+}
+
+func (c *collector) passing(n ast.Node, member string, on receiving, args ast.ArgList) {
 	if !passedTo(member) {
 		return
 	}
@@ -639,7 +660,7 @@ func (c *collector) passing(n ast.Node, member string, receivers Classes, on cal
 		}
 		arguments = append(arguments, c.passed(arg.Value()))
 	}
-	c.push(n, PassedUse{Member: member, Receivers: receivers, Calling: on, Arguments: arguments, Open: open, Within: c.enclosing().method})
+	c.push(n, PassedUse{Member: member, Receivers: on.classes, Calling: on.calling, Origin: on.origin, Arguments: arguments, Open: open, Within: c.enclosing().method})
 }
 
 func (c *collector) returnedPassing(value ast.Expr) {
@@ -647,7 +668,7 @@ func (c *collector) returnedPassing(value ast.Expr) {
 	if !e.static || !returnsPassed(e.method) {
 		return
 	}
-	c.push(value.Node(), PassedUse{Member: e.method, Receivers: c.own(c.frame()), Calling: onClass, Arguments: []passed{c.passed(value)}, Within: e.method})
+	c.push(value.Node(), PassedUse{Member: e.method, Receivers: c.own(c.frame()), Calling: onClass, Origin: unknownClasses(), Arguments: []passed{c.passed(value)}, Within: e.method})
 }
 
 func (c *collector) passed(e ast.Expr) passed {

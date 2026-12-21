@@ -109,7 +109,7 @@ var (
 )
 
 func passedTo(member string) bool {
-	return listed(throughCalls, member) || listed(selectorMembers, member) || strings.EqualFold(member, methodMixin) || slices.ContainsFunc(checks, func(c check) bool { return listed(c.members, member) })
+	return listed(throughCalls, member) || listed(messagingPassed, member) || listed(selectorMembers, member) || strings.EqualFold(member, methodMixin) || slices.ContainsFunc(checks, func(c check) bool { return listed(c.members, member) })
 }
 
 func returnsPassed(method string) bool { return listed(returnedChecks, method) }
@@ -138,6 +138,7 @@ type passes struct {
 	member    string
 	calling   calling
 	receivers Classes
+	origin    Classes
 	arguments []passed
 	open      bool
 	within    string

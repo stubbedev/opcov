@@ -10,7 +10,7 @@ import (
 func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 	switch r := r.(type) {
 	case PassedUse:
-		return []occurrence{passes{member: r.Member, calling: r.Calling, receivers: r.Receivers, arguments: r.Arguments, open: r.Open, within: r.Within, scope: scope.Class}}
+		return []occurrence{passes{member: r.Member, calling: r.Calling, receivers: r.Receivers, origin: r.Origin, arguments: r.Arguments, open: r.Open, within: r.Within, scope: scope.Class}}
 	case ForwardedUse:
 		return []occurrence{r.forwarded(f.h, scope)}
 	case NewUse:

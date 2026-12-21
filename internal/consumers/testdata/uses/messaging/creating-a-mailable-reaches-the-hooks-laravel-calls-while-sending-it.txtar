@@ -1,6 +1,4 @@
 {"targets": ["method App\\Mail\\OrderShipped::build", "method App\\Mail\\OrderShipped::envelope", "method App\\Mail\\OrderShipped::content", "method App\\Mail\\OrderShipped::attachments", "method App\\Mail\\OrderShipped::failed", "method App\\Mail\\OrderShipped::backoff", "method App\\Mail\\OrderShipped::summary", "method App\\Mail\\Lookalike::build"], "within": ["app/Uses"]}
--- skip --
-needs the Go port of the mail, notification and broadcast rules
 -- want --
 app/Uses/Sends.php:24 method App\Mail\OrderShipped::backoff typed
 app/Uses/Sends.php:24 method App\Mail\OrderShipped::build typed
