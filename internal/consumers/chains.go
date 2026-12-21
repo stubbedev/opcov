@@ -59,6 +59,13 @@ func (r reaching) meet(other reaching, h *index.Hierarchy) reaching {
 	return reaching{classes: sortedSet(met)}
 }
 
+func (r reaching) retain(keep func(class string) bool) reaching {
+	if r.any {
+		return r
+	}
+	return reaching{classes: slices.DeleteFunc(slices.Clone(r.classes), func(class string) bool { return !keep(class) })}
+}
+
 func (r reaching) join(other reaching, h *index.Hierarchy) reaching {
 	if r.any || other.any {
 		return reachingAny
@@ -78,6 +85,19 @@ func (r reaching) equal(other reaching) bool {
 	return r.any == other.any && slices.EqualFunc(r.classes, other.classes, strings.EqualFold)
 }
 
+type methodBody struct {
+	class  string
+	method string
+}
+
+func methodBodyOf(owner string) *methodBody {
+	t, err := target.Parse(owner)
+	if err != nil || t.Kind != target.Method || t.Class == "" {
+		return nil
+	}
+	return &methodBody{class: t.Class, method: t.Member}
+}
+
 type chainLink struct {
 	used       string
 	label      string
@@ -85,6 +105,15 @@ type chainLink struct {
 	resolution target.Resolution
 	runtime    reaching
 	through    bool
+	body       *methodBody
+}
+
+func (l chainLink) entered(guard reaching, h *index.Hierarchy) reaching {
+	met := l.runtime.meet(guard, h)
+	if !l.through || l.body == nil {
+		return met
+	}
+	return met.retain(func(runtime string) bool { return h.Runs(runtime, l.body.class, l.body.method) })
 }
 
 type Chains struct {
@@ -108,7 +137,7 @@ func (c *Chains) Root(key string) { c.roots[key] = true }
 func (c *Chains) Link(owner, used string, u Use, level uint32) {
 	c.links[owner] = append(c.links[owner], chainLink{
 		used: used, label: u.Target, level: level, resolution: u.Resolution,
-		runtime: runtimeReaching(c.h, u.call.receivers), through: u.call.throughThis,
+		runtime: runtimeReaching(c.h, u.call.receivers), through: u.call.throughThis, body: methodBodyOf(owner),
 	})
 }
 
@@ -129,7 +158,7 @@ func (c *Chains) guards() map[string]reaching {
 			for _, l := range links {
 				reached := whole
 				if l.through {
-					reached = l.runtime.meet(seen[l.used], c.h)
+					reached = l.entered(seen[l.used], c.h)
 				}
 				guard = guard.join(reached, c.h)
 			}
@@ -149,7 +178,7 @@ type settling struct {
 }
 
 func (s *settling) effective(l chainLink) (target.Resolution, bool) {
-	if guard, ok := s.guards[l.used]; ok && l.runtime.meet(guard, s.c.h).empty() {
+	if guard, ok := s.guards[l.used]; ok && l.entered(guard, s.c.h).empty() {
 		return 0, false
 	}
 	if s.c.roots[l.used] {

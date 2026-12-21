@@ -292,9 +292,13 @@ impl Index {
     }
 }
 
-fn linked(chains: &mut Chains<String>, found: &Use, key: &str, level: u32) {
+fn linked(chains: &mut Chains<String>, found: &Use, owner: Option<&Member>, key: &str, level: u32) {
     let (used, _) = split_via(&found.target);
-    let call = Call::new(found.runtime.clone(), found.through_this);
+    let call = Call::new(
+        found.runtime.clone(),
+        found.through_this,
+        owner.map(|member| return &member.target),
+    );
     let contexts = found
         .contexts
         .iter()
@@ -535,7 +539,7 @@ impl Index {
                     });
                     continue;
                 }
-                linked(&mut chains, &found, &key, level);
+                linked(&mut chains, &found, owner.as_ref(), &key, level);
                 consumers
                     .entry((found.path.clone(), key))
                     .or_insert_with(|| return consumer_at(&found.path, found.line, owner));

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::facts::Reference;
 use crate::hierarchy::{Hierarchy, Reaching, Scoped};
 use crate::narrowing::{Narrowed, Slot};
-use crate::target::Resolution;
+use crate::target::{Kind, Resolution, Target};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Held {
@@ -30,17 +30,55 @@ struct Link<K> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct Body {
+    class: String,
+    method: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Receiver {
+    Held,
+    This(Option<Body>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Call {
     runtime: Reaching,
-    through_this: bool,
+    receiver: Receiver,
 }
 
 impl Call {
-    pub(crate) const fn new(runtime: Reaching, through_this: bool) -> Self {
+    pub(crate) fn new(runtime: Reaching, through_this: bool, owner: Option<&Target>) -> Self {
+        if !through_this {
+            return Self {
+                runtime,
+                receiver: Receiver::Held,
+            };
+        }
+        let body = owner
+            .filter(|owner| return owner.kind == Kind::Method)
+            .and_then(|owner| {
+                return Some(Body {
+                    class: owner.class.clone()?,
+                    method: owner.member.clone(),
+                });
+            });
         return Self {
             runtime,
-            through_this,
+            receiver: Receiver::This(body),
         };
+    }
+
+    const fn through_this(&self) -> bool {
+        return matches!(self.receiver, Receiver::This(_));
+    }
+
+    fn entered(&self, guard: &Reaching, hierarchy: Hierarchy<'_>) -> Reaching {
+        let mut met = self.runtime.meet(guard, hierarchy);
+        if let Receiver::This(Some(body)) = &self.receiver {
+            met.retain(|runtime| return hierarchy.runs(runtime, &body.class, &body.method));
+        }
+        return met;
     }
 }
 
@@ -119,7 +157,7 @@ impl<K: Ord + Clone, F: FnMut(&Held, &[String], &K) -> Option<Resolution>> Resol
         let Some(guard) = self.guards.get(&link.used) else {
             return true;
         };
-        return !link.call.runtime.meet(guard, self.hierarchy).is_empty();
+        return !link.call.entered(guard, self.hierarchy).is_empty();
     }
 
     fn effective(&mut self, link: &Link<K>) -> Option<Resolution> {
@@ -184,10 +222,10 @@ impl<K: Ord + Clone> Chains<K> {
                 let whole = Reaching::whole(class_of(owner).as_deref(), hierarchy);
                 let mut guard = Reaching::nothing();
                 for link in links {
-                    let reached = if link.call.through_this {
+                    let reached = if link.call.through_this() {
                         seen.get(&link.used).map_or_else(
                             || return Reaching::any(),
-                            |guard| return link.call.runtime.meet(guard, hierarchy),
+                            |guard| return link.call.entered(guard, hierarchy),
                         )
                     } else {
                         whole.clone()

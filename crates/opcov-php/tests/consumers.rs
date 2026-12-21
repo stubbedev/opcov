@@ -1094,6 +1094,58 @@ mod tree {
     }
 
     #[test]
+    fn an_inherited_method_the_changed_class_overrides_is_no_consumer() {
+        let index = written(
+            "tree-overridden-caller",
+            "app/Convert",
+            &[
+                (
+                    "ConvertCommon.php",
+                    "<?php\n\nnamespace App\\Convert;\n\nclass ConvertCommon\n{\n    public function convert(string $s): string\n    {\n        return $this->convertSource($s);\n    }\n\n    public function convertSource(string $s): string\n    {\n        return $s;\n    }\n}\n",
+                ),
+                (
+                    "Embroidery.php",
+                    "<?php\n\nnamespace App\\Convert;\n\nclass Embroidery extends ConvertCommon\n{\n    public function convert(string $s): string\n    {\n        return $this->convertTwoStep($s);\n    }\n\n    public function convertSource(string $s): string\n    {\n        return 'svg';\n    }\n\n    private function convertTwoStep(string $s): string\n    {\n        return $s;\n    }\n}\n",
+                ),
+                (
+                    "Stitched.php",
+                    "<?php\n\nnamespace App\\Convert;\n\nfinal class Stitched extends Embroidery\n{\n}\n",
+                ),
+                (
+                    "Plain.php",
+                    "<?php\n\nnamespace App\\Convert;\n\nclass Plain extends ConvertCommon\n{\n    public function convertSource(string $s): string\n    {\n        return 'plain';\n    }\n}\n",
+                ),
+                (
+                    "Service.php",
+                    "<?php\n\nnamespace App\\Convert;\n\nfinal class Service\n{\n    public function run(ConvertCommon $driver): string\n    {\n        return $driver->convert('a');\n    }\n}\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            resolved_consumers(
+                &index,
+                "method App\\Convert\\Embroidery::convertSource",
+                "app/Convert"
+            ),
+            Vec::<String>::new(),
+            "Embroidery and every class below it override convert, so ConvertCommon::convert never runs \
+             as one and neither it nor Service::run consumes Embroidery::convertSource"
+        );
+        assert_eq!(
+            resolved_consumers(
+                &index,
+                "method App\\Convert\\Plain::convertSource",
+                "app/Convert"
+            ),
+            [
+                "1 method App\\Convert\\ConvertCommon::convert Typed uses method App\\Convert\\Plain::convertSource",
+                "2 method App\\Convert\\Service::run Typed uses method App\\Convert\\ConvertCommon::convert",
+            ],
+            "Plain inherits convert, so the inherited body still reaches Plain's override"
+        );
+    }
+
+    #[test]
     fn a_call_on_an_unknown_receiver_is_an_unresolved_use_not_a_consumer() {
         let index = written(
             "tree-by-name-call",

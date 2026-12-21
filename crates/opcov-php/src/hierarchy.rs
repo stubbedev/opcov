@@ -149,6 +149,12 @@ impl Reaching {
         return Self::Classes(met);
     }
 
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        if let Self::Classes(classes) = self {
+            classes.retain(|class| return keep(class));
+        }
+    }
+
     pub(crate) fn join(&mut self, other: &Self, hierarchy: Hierarchy<'_>) {
         let Self::Classes(kept) = self else {
             return;
@@ -203,6 +209,20 @@ impl<'c> Hierarchy<'c> {
                     return self.0.class_uses_trait(parent.as_bytes(), used.as_bytes());
                 });
             });
+    }
+
+    pub(crate) fn runs(self, runtime: &str, class: &str, method: &str) -> bool {
+        if self.is_trait(class) {
+            return true;
+        }
+        let declaring = |class: &str| {
+            return self
+                .0
+                .get_declaring_method_class(class.as_bytes(), method.as_bytes());
+        };
+        return declaring(class).is_none_or(|body| {
+            return declaring(runtime).is_some_and(|runs| return runs == body);
+        });
     }
 
     fn declared(self, kind: Kind, class: &str, member: &str) -> Option<(Visibility, String)> {

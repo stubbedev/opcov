@@ -1,0 +1,73 @@
+{"targets": ["method App\\Convert\\Embroidery::convertSource"], "within": ["app/Convert"], "depth": 2}
+-- want --
+-- app/Convert/ConvertCommon.php --
+<?php
+
+namespace App\Convert;
+
+class ConvertCommon
+{
+    public function convert(string $s): string
+    {
+        return $this->convertSource($s);
+    }
+
+    public function convertSource(string $s): string
+    {
+        return $s;
+    }
+}
+-- app/Convert/Embroidery.php --
+<?php
+
+namespace App\Convert;
+
+class Embroidery extends ConvertCommon
+{
+    public function convert(string $s): string
+    {
+        return $this->convertTwoStep($s);
+    }
+
+    public function convertSource(string $s): string
+    {
+        return 'svg';
+    }
+
+    private function convertTwoStep(string $s): string
+    {
+        return $s;
+    }
+}
+-- app/Convert/Stitched.php --
+<?php
+
+namespace App\Convert;
+
+final class Stitched extends Embroidery
+{
+}
+-- app/Convert/Plain.php --
+<?php
+
+namespace App\Convert;
+
+class Plain extends ConvertCommon
+{
+    public function convertSource(string $s): string
+    {
+        return 'plain';
+    }
+}
+-- app/Convert/Service.php --
+<?php
+
+namespace App\Convert;
+
+final class Service
+{
+    public function run(ConvertCommon $driver): string
+    {
+        return $driver->convert('a');
+    }
+}

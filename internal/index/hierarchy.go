@@ -179,6 +179,18 @@ func (h *Hierarchy) Declaring(kind target.Kind, class, member string) (string, b
 	return found.Declaring().Name(), true
 }
 
+func (h *Hierarchy) Runs(runtime, class, method string) bool {
+	if h.IsTrait(class) {
+		return true
+	}
+	declaring, ok := h.Declaring(target.Method, class, method)
+	if !ok {
+		return true
+	}
+	runs, ok := h.Declaring(target.Method, runtime, method)
+	return ok && strings.EqualFold(runs, declaring)
+}
+
 func (h *Hierarchy) declared(kind target.Kind, class, member string) (symbols.Visibility, string, bool) {
 	found, ok := h.Lookup(kind, class, member)
 	if !ok {

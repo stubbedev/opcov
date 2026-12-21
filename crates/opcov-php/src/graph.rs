@@ -306,7 +306,11 @@ impl Side {
             |member| return NodeId::Member(member.target.clone()),
         );
         let resolution = found.resolution;
-        let call = Call::new(found.runtime.clone(), found.through_this);
+        let call = Call::new(
+            found.runtime.clone(),
+            found.through_this,
+            owner.as_ref().map(|member| return &member.target),
+        );
         let key = EdgeKey {
             from: from.clone(),
             to: to.clone(),
