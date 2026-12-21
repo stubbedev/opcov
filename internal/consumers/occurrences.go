@@ -49,6 +49,8 @@ func (f *framework) occurrences(r Reference, scope string) []occurrence {
 		return []occurrence{ruled{name: r.Name}}
 	case SerializedUse:
 		return []occurrence{serialized{models: r.Models}}
+	case AttributeUse:
+		return []occurrence{accessedAttribute{models: r.Models, key: r.Key, access: r.Access}}
 	}
 	return nil
 }

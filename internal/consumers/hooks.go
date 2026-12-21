@@ -147,6 +147,16 @@ func shapeItems(t types.Type) func(yield func(types.Type, types.Type) bool) {
 	}
 }
 
+func literalTexts(t types.Type) []string {
+	var texts []string
+	for atom := range t.Atoms() {
+		if text, ok := literalText(atom); ok {
+			texts = append(texts, text)
+		}
+	}
+	return texts
+}
+
 func literalText(t types.Type) (string, bool) {
 	if t.IsNil() {
 		return "", false

@@ -299,6 +299,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
+	c.pushAll(call.Node(), c.methodAttributes(call.Object(), member, call.Args()))
 	c.passing(call.Node(), member, receivers, onObject, call.Args())
 }
 
@@ -316,6 +317,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
+	c.pushAll(call.Node(), c.staticAttributes(class.classes, member, call.Args()))
 	if c.answering(call.Node()) {
 		c.pushAll(call.Node(), c.collectionFactory(class.classes, member))
 	}
@@ -341,6 +343,7 @@ func (c *collector) created(created ast.New) {
 		c.pushAll(created.Node(), c.collectedResources(class.classes))
 	}
 	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
+	c.pushAll(created.Node(), c.createdAttributes(class.classes, created.Args()))
 	c.passing(created.Node(), token.TextConstructor, class.classes, onClass, created.Args())
 }
 
@@ -420,9 +423,11 @@ func (c *collector) property(fetch ast.PropertyFetch) {
 		c.magic(fetch.Node(), m, member, ok, receivers, Late)
 	}
 	if !ok {
+		c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
 		c.push(fetch.Node(), AnyUse{Kind: target.Property, Receivers: receivers, Dispatch: Late})
 		return
 	}
+	c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
 	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Fetched: c.fetched(receivers, member), Dispatch: Late, Key: c.keys[fetch.ID()]})
 }
 

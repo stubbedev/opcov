@@ -67,25 +67,52 @@ func (m modelSerialized) reached(f *framework, o occurrence) (target.Resolution,
 
 func (modelSerialized) needles(*framework) []string { return serializedNeedles }
 
-func serializedModels(h *index.Hierarchy, dst *types.Arena, t types.Type, this string) (Classes, bool) {
-	receivers := classesOf(t, this, readObjects)
+type modelKinds uint8
+
+const (
+	modelInstances modelKinds = 1 << iota
+	modelQueries
+	modelCollections
+)
+
+type templatedKind struct {
+	kind    modelKinds
+	queried queried
+}
+
+var templatedKinds = []templatedKind{
+	{modelQueries, builderModels},
+	{modelQueries, relationModels},
+	{modelCollections, queried{ancestor: eloquentCollection, template: templateModel}},
+}
+
+func (c *collector) eloquentModels(t types.Type, kinds modelKinds) (Classes, bool) {
+	if t.IsNil() {
+		return unknownClasses(), true
+	}
+	receivers := classesOf(t, c.this(), readObjects)
 	open, eloquent := receivers.Open, false
 	var models []string
 	for _, class := range receivers.Known {
-		if class == usingClass || class == usingParent || h.Exists(class) && h.Is(class, index.EloquentModel) {
+		if kinds&modelInstances != 0 && (class == usingClass || class == usingParent || c.h.Exists(class) && c.h.Is(class, index.EloquentModel)) {
 			models = append(models, class)
 			eloquent = true
 		}
 	}
 	for atom := range t.Atoms() {
-		if atom.Kind() != types.KindNamed || !h.Exists(atom.Class()) || !h.Is(atom.Class(), eloquentCollection) {
+		if atom.Kind() != types.KindNamed || !c.h.Exists(atom.Class()) {
 			continue
 		}
-		eloquent = true
-		k, _ := h.Class(atom.Class())
-		found, ok := templatedModels(h, dst, k, atom, queried{ancestor: eloquentCollection, template: templateModel}, this)
-		open = open || !ok || found.Open
-		models = append(models, found.Known...)
+		k, _ := c.h.Class(atom.Class())
+		for _, templated := range templatedKinds {
+			if kinds&templated.kind == 0 || !c.h.Exists(templated.queried.ancestor) || !c.h.Is(atom.Class(), templated.queried.ancestor) {
+				continue
+			}
+			eloquent = true
+			found, ok := templatedModels(c.h, c.dst, k, atom, templated.queried, c.this())
+			open = open || !ok || found.Open
+			models = append(models, found.Known...)
+		}
 	}
 	if !eloquent && !open {
 		return Classes{}, false
@@ -98,7 +125,7 @@ func (c *collector) serializedValue(t types.Type) []Reference {
 	if t.IsNil() || len(atoms) == 0 {
 		return nil
 	}
-	if models, ok := serializedModels(c.h, c.dst, c.dst.Union(atoms...), c.this()); ok {
+	if models, ok := c.eloquentModels(c.dst.Union(atoms...), modelInstances|modelCollections); ok {
 		return []Reference{SerializedUse{Models: models}}
 	}
 	return nil
@@ -108,10 +135,7 @@ func (c *collector) serializedCall(t types.Type, member string) []Reference {
 	if !listed(serializingMethods, member) {
 		return nil
 	}
-	if t.IsNil() {
-		return []Reference{SerializedUse{Models: unknownClasses()}}
-	}
-	if models, ok := serializedModels(c.h, c.dst, t, c.this()); ok {
+	if models, ok := c.eloquentModels(t, modelInstances|modelCollections); ok {
 		return []Reference{SerializedUse{Models: models}}
 	}
 	return nil
@@ -126,39 +150,10 @@ func (f *framework) serializedHooks(class, method string) []trigger {
 			}
 		}
 	}
-	if accessor, ok := f.accessor(class, method); ok {
-		occasions = append(occasions, accessor)
-	}
-	occasions = append(occasions, f.castSerialized(class, method)...)
 	if len(occasions) == 0 {
 		return nil
 	}
 	return []trigger{{occasions: occasions, resolution: target.Typed}}
-}
-
-func (f *framework) accessor(class, method string) (modelSerialized, bool) {
-	if !f.basedOn(class, index.EloquentModel) && !f.h.IsTrait(class) {
-		return modelSerialized{}, false
-	}
-	lookup, ok := f.h.Lookup(target.Method, class, method)
-	if !ok {
-		return modelSerialized{}, false
-	}
-	name := lookup.Name()
-	attribute, getter := studlyBetween(name, prefixGet)
-	if !getter {
-		if !returnsAttribute(lookup.Member().Native()) {
-			return modelSerialized{}, false
-		}
-		attribute = name
-	}
-	sure := target.ByName
-	for _, appended := range f.appends(class) {
-		if folded(appended) == folded(attribute) {
-			sure = target.Typed
-		}
-	}
-	return modelSerialized{owner: class, method: name, sure: sure}, true
 }
 
 func (f *framework) appends(class string) []string {

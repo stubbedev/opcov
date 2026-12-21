@@ -144,7 +144,9 @@ var (
 
 	modelBooting = []string{"boot", "booting", "booted"}
 
-	queriedTemplates = []queried{{ancestor: index.EloquentBuilder, template: templateModel}, {ancestor: classRelation, template: templateRelated}}
+	builderModels    = queried{ancestor: index.EloquentBuilder, template: templateModel}
+	relationModels   = queried{ancestor: classRelation, template: templateRelated}
+	queriedTemplates = []queried{builderModels, relationModels}
 )
 
 const (

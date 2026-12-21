@@ -1,7 +1,6 @@
 package consumers
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/types"
@@ -24,40 +23,18 @@ const (
 	eloquentSerializesCast = `Illuminate\Contracts\Database\Eloquent\SerializesCastableAttributes`
 )
 
-type castHook struct{ method, contract string }
+type keyedCast struct{ key, cast string }
 
-var castSerializers = []castHook{
-	{methodCasterGet, eloquentCastsAttribute},
-	{methodCastUsing, eloquentCastable},
-	{methodCasterSerialize, eloquentSerializesCast},
-}
-
-func (f *framework) castSerialized(class, method string) []occasion {
-	if !slices.ContainsFunc(castSerializers, func(hook castHook) bool {
-		return strings.EqualFold(hook.method, method) && f.basedOn(class, hook.contract)
-	}) {
-		return nil
-	}
-	var occasions []occasion
-	for _, model := range f.h.Descendants(index.EloquentModel) {
-		if slices.ContainsFunc(castsOf(f.h, model), func(cast string) bool {
-			return slices.ContainsFunc(casterClasses(f.h, cast), func(caster string) bool { return f.h.Is(caster, class) })
-		}) {
-			occasions = append(occasions, modelSerialized{owner: model, sure: target.ByName})
-		}
-	}
-	return occasions
-}
-
-func castsOf(h *index.Hierarchy, model string) []string {
-	var casts []string
+func castsOf(h *index.Hierarchy, model string) []keyedCast {
+	var casts []keyedCast
 	for _, table := range castTables(h, model) {
 		for key, value := range shapeItems(table) {
-			if _, named := literalText(key); !named {
+			name, named := literalText(key)
+			if !named {
 				continue
 			}
 			if cast, ok := writtenCast(value); ok {
-				casts = append(casts, cast)
+				casts = append(casts, keyedCast{key: name, cast: cast})
 			}
 		}
 	}
