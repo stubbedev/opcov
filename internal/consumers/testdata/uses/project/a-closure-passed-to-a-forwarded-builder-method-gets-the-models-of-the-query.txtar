@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Comment::publish", "method App\\Models\\Post::publish", "method App\\Chunks\\Press::publish"], "within": ["app/Chunks/Republish.php"]}
--- skip --
-stubbedev/phpkit#80: the closure parameters of a builder method forwarded from the model (Comment::chunk) are untyped
 -- want --
 app/Chunks/Republish.php:13 method App\Models\Comment::publish typed
 -- app/Chunks/Press.php --

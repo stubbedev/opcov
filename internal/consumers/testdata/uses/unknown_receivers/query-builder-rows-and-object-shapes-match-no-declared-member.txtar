@@ -1,4 +1,2 @@
 {"targets": ["method Illuminate\\Database\\Eloquent\\Model::update", "method App\\Models\\Task::owner", "method App\\Models\\Owner::account", "method App\\Services\\Ledger::update", "method App\\Http\\Controllers\\TaskController::update", "property App\\Data\\AccountData::account", "property App\\Jobs\\ImportFile::fileId"], "within": ["app/Uses/Rows.php"]}
--- skip --
-a property read on a query builder row (stdClass) is an unresolved use instead of no use
 -- want --
