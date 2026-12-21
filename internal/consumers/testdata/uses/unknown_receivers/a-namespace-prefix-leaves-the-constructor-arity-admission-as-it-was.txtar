@@ -1,6 +1,6 @@
 {"targets": ["method App\\Uses\\BareMeta::__construct", "method App\\Uses\\DeepMeta::__construct"], "within": ["app/Uses/Dynamic.php"]}
 -- skip --
-a dynamic new is not narrowed by the namespace its class name is built from or by the arity of the constructor
+phpkit types a class name built by concatenation, sprintf or __NAMESPACE__ (through a variable or a static method's return) as a plain string, so a dynamic new is not narrowed to the namespace prefix the name is built from
 -- want --
 app/Uses/Dynamic.php:18 method App\Uses\BareMeta::__construct unresolved_receiver
 app/Uses/Dynamic.php:18 method App\Uses\DeepMeta::__construct unresolved_receiver

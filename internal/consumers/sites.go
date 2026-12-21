@@ -429,13 +429,14 @@ func (c *collector) created(created ast.New) {
 		declared, ok := c.scanned[anonymous.Span().Start]
 		if ok {
 			c.arguments(created.Args(), c.constructors(knownClasses(declared.Name())))
-			c.push(created.Node(), NewUse{Classes: knownClasses(declared.Name()), Dispatch: Exact})
+			c.push(created.Node(), NewUse{Classes: knownClasses(declared.Name()), Dispatch: Exact, Supplied: c.supplied(created.Args())})
 			c.passing(created.Node(), token.TextConstructor, receiving{classes: knownClasses(declared.Name()), calling: onClass, origin: unknownClasses()}, created.Args())
 		}
 		return
 	}
 	class := c.classReference(created.Class())
-	c.createsDynamic(created, class.classes)
+	given := c.supplied(created.Args())
+	c.createsDynamic(created, class.classes, given)
 	constructors := c.constructors(class.classes)
 	c.handTo(created.Args(), callRecipient{classes: class.classes, member: token.TextConstructor, named: true})
 	c.conventional(created.Node(), conventionCall{receivers: class.classes, member: token.TextConstructor, args: created.Args(), callees: constructors})
@@ -443,7 +444,7 @@ func (c *collector) created(created ast.New) {
 	if c.answering(created.Node()) {
 		c.pushAll(created.Node(), c.collectedResources(class.classes))
 	}
-	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch})
+	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch, Supplied: given})
 	c.pushAll(created.Node(), c.createdAttributes(class.classes, created.Args()))
 	c.pushAll(created.Node(), c.renderedByArguments(class.classes, created.Args(), contentSlots))
 	c.passing(created.Node(), token.TextConstructor, receiving{classes: class.classes, calling: onClass, origin: unknownClasses()}, created.Args())

@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/target"
 )
 
 const (
@@ -31,13 +32,17 @@ var (
 	}
 )
 
-type making struct {
-	class     string
-	below     bool
+type supplied struct {
 	arguments int
 	objects   []Classes
-	names     []string
-	partial   bool
+}
+
+type making struct {
+	supplied
+	class   string
+	below   bool
+	names   []string
+	partial bool
 }
 
 func (m making) builds(h *index.Hierarchy, runtime string) bool {
@@ -54,14 +59,14 @@ func (m making) gives(h *index.Hierarchy, constructor codex.Member, at int) bool
 	return m.class != "" || m.fits(h, constructor)
 }
 
-func (m making) fits(h *index.Hierarchy, constructor codex.Member) bool {
+func (s supplied) fits(h *index.Hierarchy, constructor codex.Member) bool {
 	i := 0
 	for param := range constructor.Params() {
 		optional := param.Flags()&(symbols.Optional|symbols.Variadic) != 0
-		if m.arguments != anyNumber && i >= m.arguments && !optional {
+		if s.arguments != anyNumber && i >= s.arguments && !optional {
 			return false
 		}
-		if i < len(m.objects) && !accepts(h, param.Type(), m.objects[i]) {
+		if i < len(s.objects) && !accepts(h, param.Type(), s.objects[i]) {
 			return false
 		}
 		i++
@@ -69,9 +74,33 @@ func (m making) fits(h *index.Hierarchy, constructor codex.Member) bool {
 	return true
 }
 
+func (s supplied) forCopy(user, parent string) supplied {
+	objects := make([]Classes, len(s.objects))
+	for i, object := range s.objects {
+		objects[i] = object.forCopy(user, parent)
+	}
+	s.objects = objects
+	return s
+}
+
+func (s supplied) constructs(h *index.Hierarchy, class string) bool {
+	constructor, ok := h.Lookup(target.Method, class, token.TextConstructor)
+	return !ok || s.fits(h, constructor.Member())
+}
+
+func (c *collector) supplied(args ast.ArgList) supplied {
+	s := supplied{arguments: argumentCount(args)}
+	for _, arg := range args.Args().All() {
+		if arg.Unpack() || !arg.Name().IsNil() {
+			break
+		}
+		s.objects = append(s.objects, c.types(arg.Value().ID()))
+	}
+	return s
+}
+
 func accepts(h *index.Hierarchy, declared types.Type, given Classes) bool {
-	wanted := classesOf(declared, "", readObjects)
-	if given.Open || wanted.Open || len(wanted.Known) == 0 {
+	if declared.IsNil() || given.Open {
 		return true
 	}
 	if len(given.Known) == 0 {
@@ -83,9 +112,36 @@ func accepts(h *index.Hierarchy, declared types.Type, given Classes) bool {
 		return false
 	}
 	return slices.ContainsFunc(given.Known, func(class string) bool {
-		return slices.ContainsFunc(h.Runtimes(class), func(runtime string) bool {
-			return slices.ContainsFunc(wanted.Known, func(accepted string) bool { return h.Is(runtime, accepted) || h.Is(accepted, runtime) })
-		})
+		for atom := range declared.Atoms() {
+			if acceptsObject(h, atom, class) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func acceptsObject(h *index.Hierarchy, atom types.Type, given string) bool {
+	switch atom.Kind() {
+	case types.KindNamed:
+		return mayBe(h, given, atom.Class())
+	case types.KindString, types.KindStringLit, types.KindClassString, types.KindClassStringLit, types.KindScalar, types.KindNumeric, types.KindArrayKey:
+		return stringable(h, given)
+	case types.KindBool, types.KindTrue, types.KindFalse, types.KindInt, types.KindIntLit, types.KindFloat, types.KindFloatLit,
+		types.KindArray, types.KindList, types.KindShape, types.KindNull, types.KindResource, types.KindNever, types.KindVoid:
+		return false
+	}
+	return true
+}
+
+func mayBe(h *index.Hierarchy, given, wanted string) bool {
+	return slices.ContainsFunc(h.Runtimes(given), func(runtime string) bool { return h.Is(runtime, wanted) }) || h.Is(wanted, given)
+}
+
+func stringable(h *index.Hierarchy, class string) bool {
+	return slices.ContainsFunc(h.Runtimes(class), func(runtime string) bool {
+		_, ok := h.Declaring(target.Method, runtime, token.TextToString)
+		return ok
 	})
 }
 
@@ -618,18 +674,11 @@ func (c *collector) makesDynamic(classes Classes, m making) {
 	}
 }
 
-func (c *collector) createsDynamic(created ast.New, classes Classes) {
+func (c *collector) createsDynamic(created ast.New, classes Classes, given supplied) {
 	if namesClass(created.Class()) {
 		return
 	}
-	m := making{arguments: argumentCount(created.Args())}
-	for _, arg := range created.Args().Args().All() {
-		if arg.Unpack() || !arg.Name().IsNil() {
-			break
-		}
-		m.objects = append(m.objects, c.types(arg.Value().ID()))
-	}
-	c.makesDynamic(classes, m)
+	c.makesDynamic(classes, making{supplied: given})
 }
 
 func (c *collector) makesWith(args ast.ArgList) {

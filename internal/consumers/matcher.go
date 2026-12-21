@@ -151,6 +151,10 @@ func traitUser(h *index.Hierarchy, receiver, used string) (string, bool) {
 }
 
 func (m *matcher) memberUse(kind target.Kind, member string, receivers Classes, dispatch Dispatch, scope index.Scope) []match {
+	return m.memberUseAdmitting(kind, member, receivers, dispatch, scope, func(string) bool { return true })
+}
+
+func (m *matcher) memberUseAdmitting(kind target.Kind, member string, receivers Classes, dispatch Dispatch, scope index.Scope, admits func(class string) bool) []match {
 	var found []match
 	for _, d := range m.members[memberKey{kind, kind.MemberKey(member)}] {
 		if !m.h.Sees(scope, d.audience) {
@@ -159,9 +163,13 @@ func (m *matcher) memberUse(kind target.Kind, member string, receivers Classes, 
 		resolution, ok := receivers.resolving(func(receiver string) (target.Resolution, bool) {
 			return m.resolution(dispatch, kind, receiver, d.target.Class, member)
 		})
-		if ok {
-			found = append(found, match{target: d.named, resolution: resolution})
+		if !ok {
+			continue
 		}
+		if _, unresolved := resolution.Unknown(); unresolved && !admits(d.target.Class) {
+			continue
+		}
+		found = append(found, match{target: d.named, resolution: resolution})
 	}
 	return found
 }
@@ -229,9 +237,10 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 			m.memberUse(target.Method, r.Member, r.Receivers.facadeRoots(m.h), Late, scope),
 		)
 	case NewUse:
+		admits := func(class string) bool { return r.Supplied.constructs(m.h, class) }
 		return slices.Concat(
-			m.memberUse(target.Method, token.TextConstructor, r.Classes, r.Dispatch, scope),
-			m.memberUse(target.Method, token.TextDestructor, r.Classes, r.Dispatch, scope),
+			m.memberUseAdmitting(target.Method, token.TextConstructor, r.Classes, r.Dispatch, scope, admits),
+			m.memberUseAdmitting(target.Method, token.TextDestructor, r.Classes, r.Dispatch, scope, admits),
 		)
 	case ClassConstantUse:
 		return m.memberUse(target.Constant, r.Member, r.Classes, r.Dispatch, scope)

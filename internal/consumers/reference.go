@@ -51,6 +51,7 @@ type StaticUse struct {
 type NewUse struct {
 	Classes  Classes
 	Dispatch Dispatch
+	Supplied supplied
 }
 
 type ClassConstantUse struct {
@@ -121,6 +122,7 @@ func (r StaticUse) forCopy(user, parent string) Reference {
 
 func (r NewUse) forCopy(user, parent string) Reference {
 	r.Classes = r.Classes.forCopy(user, parent)
+	r.Supplied = r.Supplied.forCopy(user, parent)
 	return r
 }
 
