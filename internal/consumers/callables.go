@@ -281,7 +281,7 @@ func (c *collector) place(value ast.Expr, p position) {
 
 func (c *collector) callable(value ast.Expr) []Reference {
 	if holder, method, ok := callablePair(value, c.source.Src); ok {
-		return []Reference{c.pairUse(holder, method)}
+		return c.pairUse(holder, method)
 	}
 	if value.Kind() == ast.KindLiteral {
 		if text, ok := ast.StringValue(value, c.source.Src); ok {
@@ -417,19 +417,59 @@ func invokedClasses(t types.Type, this string) Classes {
 	return Classes{Known: sortedSet(found.classes), Open: found.unknown}
 }
 
-func (c *collector) pairUse(holder, method ast.Expr) Reference {
-	member, named := c.memberName(method)
+func (c *collector) pairUse(holder, method ast.Expr) []Reference {
+	members, named := c.members(method)
 	if class, ok := c.heldClass(holder); ok {
+		m := magicCallStatic
 		if !named {
-			return AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch}
+			return []Reference{AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch}, MagicUse{Magic: m, Receivers: class.classes, Dispatch: class.dispatch}}
 		}
-		return StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch}
+		var found []Reference
+		for _, member := range members {
+			found = append(found, MagicUse{Magic: m, Member: member, Named: true, Receivers: class.classes, Dispatch: class.dispatch}, StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch})
+		}
+		return found
 	}
 	receivers, throughThis := c.holders(holder)
 	if !named {
-		return AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}
+		return []Reference{AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}, MagicUse{Magic: magicCall, Receivers: receivers, Dispatch: Late}}
 	}
-	return MethodUse{Member: member, Receivers: receivers, Query: c.query(holder), Dispatch: Late, ThroughThis: throughThis}
+	var found []Reference
+	for _, member := range members {
+		found = append(found, MagicUse{Magic: magicCall, Member: member, Named: true, Receivers: receivers, Dispatch: Late}, MethodUse{Member: member, Receivers: receivers, Query: c.query(holder), Dispatch: Late, ThroughThis: throughThis})
+	}
+	return found
+}
+
+func (c *collector) members(name ast.Expr) ([]string, bool) {
+	if member, ok := c.memberName(name); ok {
+		return []string{member}, true
+	}
+	t := c.typeOf(name.ID())
+	if t.IsNil() {
+		return nil, false
+	}
+	var members []string
+	for atom := range t.Atoms() {
+		if text, ok := literalText(atom); ok {
+			members = append(members, text)
+			continue
+		}
+		if mayBeTextAtom(atom) {
+			return nil, false
+		}
+	}
+	return sortedSet(members), true
+}
+
+func mayBeTextAtom(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindString, types.KindClassString, types.KindScalar, types.KindArrayKey, types.KindMixed:
+		return true
+	case types.KindTemplate:
+		return anyAtom(atom.Bound(), mayBeTextAtom)
+	}
+	return false
 }
 
 func (c *collector) heldClass(holder ast.Expr) (classReference, bool) {

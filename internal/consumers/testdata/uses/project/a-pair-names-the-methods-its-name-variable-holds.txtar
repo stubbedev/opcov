@@ -1,0 +1,58 @@
+{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::check", "method App\\Calls\\Service::build", "method App\\Calls\\Magic::__call"], "within": ["app/Calls/Named.php"]}
+-- app/Calls/Named.php --
+<?php
+
+namespace App\Calls;
+
+final class Named
+{
+    public function run(Service $service, Magic $magic, bool $flag, int $count, string $any): void
+    {
+        $name = $flag ? 'run' : 'check';
+        call_user_func([$service, $name]);
+        $static = 'build';
+        call_user_func([Service::class, $static]);
+        call_user_func([$service, $count]);
+        call_user_func([$magic, $name]);
+        call_user_func([$service, $any]);
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+}
+-- app/Calls/Magic.php --
+<?php
+
+namespace App\Calls;
+
+class Magic
+{
+    public function __call(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+}
+-- want --
+app/Calls/Named.php:10 method App\Calls\Service::check typed
+app/Calls/Named.php:10 method App\Calls\Service::run typed
+app/Calls/Named.php:12 method App\Calls\Service::build typed
+app/Calls/Named.php:14 method App\Calls\Magic::__call typed
+app/Calls/Named.php:15 method App\Calls\Service::build unresolved_name
+app/Calls/Named.php:15 method App\Calls\Service::check unresolved_name
+app/Calls/Named.php:15 method App\Calls\Service::run unresolved_name
