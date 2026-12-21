@@ -1,4 +1,2 @@
 {"targets": ["method App\\Logins\\EntraIDLoginService::handleLogin"], "within": ["app/Logins/GoogleController.php"]}
--- skip --
-a base property typed as an abstract class is not narrowed to what each final subclass constructor writes into it
 -- want --

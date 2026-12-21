@@ -1,0 +1,373 @@
+{"targets": ["method App\\Stores\\DiskStore::put"], "within": ["app/Stores"]}
+-- want --
+app/Stores/AttributedUser.php:13 method App\Stores\DiskStore::put dispatched
+app/Stores/ConditionalUser.php:13 method App\Stores\DiskStore::put dispatched
+app/Stores/ParametrisedUser.php:13 method App\Stores\DiskStore::put dispatched
+app/Stores/ReflectedUser.php:13 method App\Stores\DiskStore::put dispatched
+app/Stores/SwappedUser.php:13 method App\Stores\DiskStore::put dispatched
+app/Stores/TwiceUser.php:13 method App\Stores\DiskStore::put dispatched
+-- app/Stores/Store.php --
+<?php
+
+namespace App\Stores;
+
+interface Store
+{
+    public function put(string $name): void;
+}
+-- app/Stores/ClosureBoundStore.php --
+<?php
+
+namespace App\Stores;
+
+interface ClosureBoundStore extends Store
+{
+}
+-- app/Stores/AliasedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface AliasedStore extends Store
+{
+}
+-- app/Stores/ListedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface ListedStore extends Store
+{
+}
+-- app/Stores/NestedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface NestedStore extends Store
+{
+}
+-- app/Stores/OtherParameterStore.php --
+<?php
+
+namespace App\Stores;
+
+interface OtherParameterStore extends Store
+{
+}
+-- app/Stores/TwiceStore.php --
+<?php
+
+namespace App\Stores;
+
+interface TwiceStore extends Store
+{
+}
+-- app/Stores/ConditionalStore.php --
+<?php
+
+namespace App\Stores;
+
+interface ConditionalStore extends Store
+{
+}
+-- app/Stores/ParametrisedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface ParametrisedStore extends Store
+{
+}
+-- app/Stores/AttributedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface AttributedStore extends Store
+{
+}
+-- app/Stores/SwappedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface SwappedStore extends Store
+{
+}
+-- app/Stores/ReflectedStore.php --
+<?php
+
+namespace App\Stores;
+
+interface ReflectedStore extends Store
+{
+}
+-- app/Stores/DiskStore.php --
+<?php
+
+namespace App\Stores;
+
+final class DiskStore implements ClosureBoundStore, AliasedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
+{
+    public function put(string $name): void
+    {
+    }
+}
+-- app/Stores/MemoryStore.php --
+<?php
+
+namespace App\Stores;
+
+final class MemoryStore implements ClosureBoundStore, AliasedStore, ListedStore, NestedStore, OtherParameterStore, TwiceStore, ConditionalStore, ParametrisedStore, AttributedStore, SwappedStore, ReflectedStore
+{
+    public function put(string $name): void
+    {
+    }
+}
+-- app/Stores/ClosureBoundUser.php --
+<?php
+
+namespace App\Stores;
+
+final class ClosureBoundUser
+{
+    public function __construct(private readonly ClosureBoundStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/AliasedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class AliasedUser
+{
+    public function __construct(private readonly AliasedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/ListedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class ListedUser
+{
+    public function __construct(private readonly ListedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/NestedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class NestedUser
+{
+    public function __construct(private readonly NestedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        array_map(fn (string $name) => $this->store->put($name), ['a']);
+    }
+}
+-- app/Stores/OtherParameterUser.php --
+<?php
+
+namespace App\Stores;
+
+final class OtherParameterUser
+{
+    public function __construct(private readonly OtherParameterStore $store, private readonly int $limit = 1)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/TwiceUser.php --
+<?php
+
+namespace App\Stores;
+
+final class TwiceUser
+{
+    public function __construct(private readonly TwiceStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/ConditionalUser.php --
+<?php
+
+namespace App\Stores;
+
+final class ConditionalUser
+{
+    public function __construct(private readonly ConditionalStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/ParametrisedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class ParametrisedUser
+{
+    public function __construct(private readonly ParametrisedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/AttributedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class AttributedUser
+{
+    public function __construct(#[Pooled] private readonly AttributedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/SwappedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class SwappedUser
+{
+    public function __construct(private readonly SwappedStore $swappable)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->swappable->put('a');
+    }
+
+    public static function swap(self $user, SwappedStore $store): self
+    {
+        return clone($user, ['swappable' => $store]);
+    }
+}
+-- app/Stores/ReflectedUser.php --
+<?php
+
+namespace App\Stores;
+
+final class ReflectedUser
+{
+    public function __construct(private readonly bool $loud, private readonly ReflectedStore $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put('a');
+    }
+}
+-- app/Stores/Pooled.php --
+<?php
+
+namespace App\Stores;
+
+#[\Attribute(\Attribute::TARGET_PARAMETER)]
+final class Pooled
+{
+}
+-- app/Stores/Making.php --
+<?php
+
+namespace App\Stores;
+
+final class Making
+{
+    public function make(DiskStore $store): void
+    {
+        app(ParametrisedUser::class, ['store' => $store]);
+        app(OtherParameterUser::class, ['limit' => 2]);
+    }
+
+    public function reflected(string $class, DiskStore $store): void
+    {
+        new ($class)(true, $store);
+    }
+}
+-- app/Providers/StoreServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Stores\ClosureBoundStore;
+use App\Stores\AliasedStore;
+use App\Stores\ListedStore;
+use App\Stores\NestedStore;
+use App\Stores\OtherParameterStore;
+use App\Stores\TwiceStore;
+use App\Stores\ConditionalStore;
+use App\Stores\ParametrisedStore;
+use App\Stores\AttributedStore;
+use App\Stores\SwappedStore;
+use App\Stores\ReflectedStore;
+use App\Stores\DiskStore;
+use App\Stores\MemoryStore;
+use Illuminate\Support\ServiceProvider;
+
+class StoreServiceProvider extends ServiceProvider
+{
+    public array $bindings = [ListedStore::class => MemoryStore::class];
+
+    public function register(): void
+    {
+        $this->app->bind(ClosureBoundStore::class, fn () => new MemoryStore());
+        $this->app->alias(MemoryStore::class, AliasedStore::class);
+        $this->app->singleton(NestedStore::class, MemoryStore::class);
+        $this->app->bind(OtherParameterStore::class, MemoryStore::class);
+        $this->app->bind(TwiceStore::class, MemoryStore::class); $this->app->bind(TwiceStore::class, DiskStore::class);
+        if ($this->app->runningUnitTests()) { $this->app->bind(ConditionalStore::class, MemoryStore::class); }
+        $this->app->bind(ParametrisedStore::class, MemoryStore::class);
+        $this->app->bind(AttributedStore::class, MemoryStore::class);
+        $this->app->bind(SwappedStore::class, MemoryStore::class);
+        $this->app->bind(ReflectedStore::class, MemoryStore::class);
+    }
+}

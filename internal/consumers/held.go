@@ -35,9 +35,14 @@ type receiverState struct {
 	elsewhere []memberCall
 	alongside []memberCall
 	held      heldState
+	property  propertyRead
 }
 
-func (r receiverState) kept(h *index.Hierarchy) heldState {
+func (r receiverState) kept(f *framework) heldState {
+	if r.property != (propertyRead{}) {
+		return f.supply().state(r.property)
+	}
+	h := f.h
 	kept := heldState{}
 	for slot, classes := range r.held {
 		spoils := func(called memberCall) bool { return !keepsProperty(h, r.class, called.member, slot.property) }
@@ -55,13 +60,12 @@ func (r receiverState) kept(h *index.Hierarchy) heldState {
 }
 
 type heldRead struct {
-	slot   propertySlot
-	class  string
+	read   propertyRead
 	method string
 }
 
 func (r heldRead) kept(h *index.Hierarchy) bool {
-	return r != heldRead{} && keepsProperty(h, r.class, r.method, r.slot.property)
+	return r.method != "" && keepsProperty(h, r.read.class, r.method, r.read.slot.property)
 }
 
 func keepsProperty(h *index.Hierarchy, class, method, property string) bool {
@@ -272,6 +276,11 @@ func pathKey(variable, property string) string {
 }
 
 func (c *collector) receiverState(call ast.MethodCall, receivers Classes) receiverState {
+	if class, ok := receivers.one(); ok {
+		if read, ok := c.ownRead(call.Object()); ok {
+			return receiverState{class: class, property: read}
+		}
+	}
 	e := c.enclosing()
 	object, ok := ast.As[ast.Variable](call.Object())
 	if !ok || e.body.IsNil() || c.frame().inTrait || receivers.Open || len(receivers.Known) != 1 {
@@ -311,23 +320,39 @@ func (c *collector) receiverState(call ast.MethodCall, receivers Classes) receiv
 	return found
 }
 
-func (c *collector) heldRead(call ast.MethodCall, receivers Classes) heldRead {
-	fetch, ok := ast.As[ast.PropertyFetch](call.Object())
-	e := c.enclosing()
-	if !ok || e.body.IsNil() || e.method == "" || c.frame().inTrait || !codex.IsThis(fetch.Object(), c.source.Src) {
-		return heldRead{}
-	}
-	property, named := c.memberName(fetch.Name())
-	if !named {
-		return heldRead{}
-	}
+func (c *collector) ownRead(e ast.Expr) (propertyRead, bool) {
+	property, ok := ownProperty(e, c.source.Src)
 	class := c.frame().class
-	found, ok := c.h.Lookup(target.Property, class, property)
-	if !ok || !slices.Equal(classesOf(found.Type(c.dst), class, readObjects).Known, receivers.Known) {
+	if !ok || class == "" || c.frame().inTrait {
+		return propertyRead{}, false
+	}
+	slot, ok := slotOf(c.h, class, property)
+	return propertyRead{slot: slot, class: class}, ok
+}
+
+func (c *collector) heldRead(call ast.MethodCall, receivers Classes) heldRead {
+	read, ok := c.ownRead(call.Object())
+	if !ok {
 		return heldRead{}
 	}
-	slot, _ := slotOf(c.h, class, property)
-	return heldRead{slot: slot, class: class, method: e.method}
+	found, _ := c.h.Lookup(target.Property, read.class, read.slot.property)
+	if !slices.Equal(classesOf(found.Type(c.dst), read.class, readObjects).Known, receivers.Known) {
+		return heldRead{}
+	}
+	return heldRead{read: read, method: c.enclosing().method}
+}
+
+func (c *collector) gotten(call ast.MethodCall) gotten {
+	inner, ok := ast.As[ast.MethodCall](call.Object())
+	if !ok {
+		return gotten{}
+	}
+	method, named := c.memberName(inner.Name())
+	receivers, _ := c.receiver(inner.Object())
+	if state := c.receiverState(inner, receivers); named && state.class != "" {
+		return gotten{state: state, method: method}
+	}
+	return gotten{}
 }
 
 func (s *settling) admits(l chainLink) bool {

@@ -1,0 +1,8 @@
+{"targets": ["method App\\Files\\ExtendedDavService::createFile"], "depth": 2}
+-- want --
+consumer 1 app/Files/AnonymousCreate.php:17-20 method App\Files\AnonymousCreate::handle typed uses method App\Files\ExtendedDavService::createFile
+consumer 1 app/Files/ExplicitCreate.php:16-19 method App\Files\ExplicitCreate::handle typed uses method App\Files\ExtendedDavService::createFile
+consumer 1 app/Files/ExtendedCreate.php:11-14 method App\Files\ExtendedCreate::handle typed uses method App\Files\ExtendedDavService::createFile
+consumer 1 app/Files/ForwardedCreate.php:11-14 method App\Files\ForwardedCreate::handle typed uses method App\Files\ExtendedDavService::createFile
+consumer 1 app/Files/ParentCreate.php:11-14 method App\Files\ParentCreate::handle typed uses method App\Files\ExtendedDavService::createFile
+consumer 1 app/Files/WritableCreate.php:11-14 method App\Files\WritableCreate::handle typed uses method App\Files\ExtendedDavService::createFile

@@ -44,6 +44,7 @@ func declaredFrame(declared codex.ClassLike) frame {
 type sites struct {
 	found      []located
 	registered registered
+	wired      wired
 }
 
 type collector struct {
@@ -63,6 +64,8 @@ type collector struct {
 	runs    runner
 
 	registered registered
+	wired      wired
+	accesses   map[ast.NodeID]accessedBy
 	rebound    rebindings
 	derived    map[ast.NodeID]types.Type
 
@@ -80,6 +83,8 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		recipients:        map[uint32]recipient{},
 		declaredFunctions: map[uint32]codex.Member{},
 		derived:           map[ast.NodeID]types.Type{},
+		accesses:          map[ast.NodeID]accessedBy{},
+		wired:             wired{delegates: map[string]bool{}},
 	}
 	for class := range source.Scan.Classes() {
 		c.scanned[class.Span().Start] = class
@@ -107,7 +112,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 	c.rebound = c.rebindings(around)
 	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
 	c.walk(source.Tree.Program().Node())
-	return sites{found: append(c.found, c.probes()...), registered: c.registered}
+	return sites{found: append(c.found, c.probes()...), registered: c.registered, wired: c.wired}
 }
 
 func (c *collector) types(id ast.NodeID) Classes {
@@ -369,8 +374,10 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	}
 	c.push(call.Node(), MethodUse{
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
-		Argument: c.argument(call.Args()), Held: c.heldRead(call, receivers), State: c.receiverState(call, receivers),
+		Argument: c.argument(call.Args()), Held: c.heldRead(call, receivers), State: c.receiverState(call, receivers), Got: c.gotten(call),
 	})
+	c.accesses[call.Object().ID()] = accessedBy{method: member, configuring: c.configures(call, member)}
+	c.makesThrough(member, receivers, call.Args())
 	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
@@ -397,6 +404,8 @@ func (c *collector) staticCall(call ast.StaticCall) {
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
+	c.delegatesConstruction(call, member)
+	c.makesThrough(member, class.classes, call.Args())
 	c.registers(member, registeringCall{receivers: class.classes, args: call.Args()})
 	c.pushAll(call.Node(), c.staticAttributes(class.classes, member, call.Args()))
 	c.pushAll(call.Node(), c.staticRelations(class.classes, member, call.Args()))
@@ -420,6 +429,7 @@ func (c *collector) created(created ast.New) {
 		return
 	}
 	class := c.classReference(created.Class())
+	c.createsDynamic(created, class.classes)
 	constructors := c.constructors(class.classes)
 	c.handTo(created.Args(), callRecipient{classes: class.classes, member: token.TextConstructor, named: true})
 	c.conventional(created.Node(), conventionCall{receivers: class.classes, member: token.TextConstructor, args: created.Args(), callees: constructors})
@@ -451,6 +461,9 @@ func (c *collector) functionCall(call ast.Call) {
 	}
 	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
 		functions := c.functions(candidates)
+		if slices.ContainsFunc(makingFunctions, func(function string) bool { return listed(candidates, function) }) {
+			c.makesWith(call.Args())
+		}
 		function, _, declared := c.declaredFunction(candidates)
 		c.handTo(call.Args(), functionRecipient{declared: declared})
 		c.conventional(call.Node(), conventionCall{function: candidates, args: call.Args(), callees: functions})
@@ -513,7 +526,7 @@ func (c *collector) property(fetch ast.PropertyFetch) {
 		return
 	}
 	c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
-	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()]})
+	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()], Called: c.accesses[fetch.ID()]})
 }
 
 func (c *collector) query(object ast.Expr) Classes {

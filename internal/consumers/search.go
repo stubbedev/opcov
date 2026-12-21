@@ -65,6 +65,7 @@ type facts struct {
 	dynamic    bool
 	untyped    string
 	registered registered
+	wired      wired
 }
 
 func (f *facts) mentions(needles map[string]bool, namesMembers bool) bool {
@@ -90,6 +91,7 @@ type Searcher struct {
 	lowered   []string
 	dynamic   []func() bool
 	hooks     []*hooks
+	wirings   []*wiring
 	listed    *routes.Routes
 	pest      func() *pestCases
 	framework func() *framework
@@ -101,7 +103,7 @@ func New(x *index.Index, plugins []analyzer.Plugin) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
-		hooks: make([]*hooks, len(sources)), plugins: plugins,
+		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: plugins,
 	}
 	for i, source := range sources {
 		s.reset(i, source)
@@ -121,6 +123,7 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.lowered[i] = strings.ToLower(source.Src)
 	s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
 	s.hooks[i] = nil
+	s.wirings[i] = nil
 	s.pest = sync.OnceValue(s.newPestCases)
 	s.framework = sync.OnceValue(s.newFramework)
 }
@@ -145,6 +148,7 @@ func (s *Searcher) newFramework() *framework {
 	f.routes = routes.DeclaredTable(declared, f.h, s.x.Project(), Gate{h: f.h, g: &f.gate})
 	f.global = routes.Global(configuration.Global, f.h)
 	f.pest = pest
+	f.supply = sync.OnceValue(s.newSupply)
 	f.providers = f.reachProviders(s.x.Providers(), s.hooks)
 	settings := s.x.Configuration()
 	chosen := selecting{h: f.h, configuration: settings, methods: declaredManagers(s.hooks)}
@@ -260,7 +264,7 @@ func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mix
 	lines := index.NewLines(source.Src)
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
-	f.registered = sites.registered
+	f.registered, f.wired = sites.registered, sites.wired
 	for _, site := range sites.found {
 		entry := resolved{line: lines.Line(site.offset), scope: site.scope, reference: site.reference, floor: site.floor, routed: site.routed}
 		if site.inTrait {
@@ -376,6 +380,9 @@ func (s *Searcher) matched(m *matcher, path string, entry resolved) []Use {
 
 func uses(m *matcher, path string, entry resolved, using string) []Use {
 	reference := entry.reference
+	if call, ok := reference.(MethodUse); ok {
+		reference = m.f.narrow(call)
+	}
 	floor := entry.floor
 	if entry.routed != nil {
 		entered := m.entered(*entry.routed, using)
@@ -385,15 +392,18 @@ func uses(m *matcher, path string, entry resolved, using string) []Use {
 		floor = floor.Max(entered)
 	}
 	matches := m.matches(reference, entry.scope)
+	if len(matches) == 0 {
+		return nil
+	}
 	var key EntryKey
 	call := dispatchedCall{receivers: unknownClasses()}
 	switch r := reference.(type) {
 	case PropertyUse:
 		key = r.Key
 	case MethodUse:
-		call = dispatchedCall{receivers: r.Receivers, throughThis: r.ThroughThis, state: r.State.kept(m.h)}
+		call = dispatchedCall{receivers: r.Receivers, throughThis: r.ThroughThis, state: r.State.kept(m.f)}
 		if r.Held.kept(m.h) {
-			call.held = &heldUse{slot: r.Held.slot, reference: r, scope: entry.scope, floor: floor}
+			call.held = &heldUse{slot: r.Held.read.slot, reference: r, scope: entry.scope, floor: floor}
 		}
 	}
 	found := make([]Use, len(matches))

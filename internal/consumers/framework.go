@@ -47,6 +47,7 @@ type framework struct {
 	through        sync.Map
 	servers        map[string]primitives
 	narrowed       map[int]*facts
+	supply         func() *supply
 }
 
 func newFramework(h *index.Hierarchy, all []*hooks) *framework {

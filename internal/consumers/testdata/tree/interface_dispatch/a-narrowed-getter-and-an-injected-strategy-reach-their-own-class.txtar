@@ -1,6 +1,4 @@
 {"targets": ["method App\\Search\\QdrantIndexStrategy::buildDocument"], "depth": 2}
--- skip --
-phpkit records no property path for what a setter writes, and Go does not follow classes held from construction or bound in the container yet; #259
 -- want --
 consumer 1 app/Actions/HeldAction.php:7-12 method App\Actions\HeldAction::handle typed uses method App\Search\IndexContext::addDocument, method App\Search\QdrantIndexStrategy::buildDocument
 consumer 1 app/Jobs/QdrantJob.php:10-17 method App\Jobs\QdrantJob::handle typed uses method App\Search\IndexContext::addDocument, method App\Search\QdrantIndexStrategy::buildDocument

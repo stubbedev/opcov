@@ -38,6 +38,7 @@ type MethodUse struct {
 	Argument    argument
 	Held        heldRead
 	State       receiverState
+	Got         gotten
 }
 
 type StaticUse struct {
@@ -68,6 +69,7 @@ type PropertyUse struct {
 	Receivers Classes
 	Dispatch  Dispatch
 	Key       EntryKey
+	Called    accessedBy
 }
 
 type PassedUse struct {

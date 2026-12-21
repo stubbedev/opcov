@@ -1,0 +1,66 @@
+{"targets": ["method App\\Edited\\CloudStore::put"], "edit": "app/Edited/Registry.php"}
+-- want --
+rebuild: edited in place
+app/Edited/StoreUser.php:13 method App\Edited\CloudStore::put typed
+-- app/Edited/Registry.php --
+<?php
+
+namespace App\Edited;
+
+final class Registry
+{
+    public function user(): ?StoreUser
+    {
+        return null;
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edited;
+
+final class Registry
+{
+    public function user(): ?StoreUser
+    {
+        return new StoreUser(new CloudStore());
+    }
+}
+-- app/Edited/Store.php --
+<?php
+
+namespace App\Edited;
+
+class Store
+{
+    public function put(): void
+    {
+    }
+}
+-- app/Edited/CloudStore.php --
+<?php
+
+namespace App\Edited;
+
+final class CloudStore extends Store
+{
+    public function put(): void
+    {
+    }
+}
+-- app/Edited/StoreUser.php --
+<?php
+
+namespace App\Edited;
+
+final class StoreUser
+{
+    public function __construct(private readonly Store $store)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->store->put();
+    }
+}

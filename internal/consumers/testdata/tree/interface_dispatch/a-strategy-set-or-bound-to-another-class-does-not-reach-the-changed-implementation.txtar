@@ -1,6 +1,4 @@
 {"targets": ["method App\\Search\\FileIndexStrategy::buildDocument"], "depth": 2}
--- skip --
-phpkit records no property path for what a setter writes, and Go does not follow classes held from construction or bound in the container yet; #259
 -- want --
 consumer 1 app/Search/AbstractContext.php:39-42 method App\Search\AbstractContext::addDocument dispatched uses method App\Search\FileIndexStrategy::buildDocument
 consumer 1 app/Search/ContextualIndexer.php:14-17 method App\Search\ContextualIndexer::index typed uses method App\Search\FileIndexStrategy::buildDocument

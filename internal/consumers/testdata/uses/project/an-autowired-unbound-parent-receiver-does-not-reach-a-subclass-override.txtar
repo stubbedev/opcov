@@ -1,6 +1,4 @@
 {"targets": ["method App\\Files\\WebDavFilesystemService::createFile"], "within": ["app/Files"]}
--- skip --
-#172: a call on a constructor-injected receiver typed as the unbound parent still reaches the subclass override
 -- want --
 -- app/Files/FilesystemService.php --
 <?php

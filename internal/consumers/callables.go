@@ -628,6 +628,7 @@ func (c *collector) assigned(assign ast.Assign) {
 		if !ok {
 			return
 		}
+		c.storesInConstructor(assign)
 		owners, _ := c.receiver(fetch.Object())
 		p := c.declared(owners, member)
 		c.coerce(assign.Value(), p)
