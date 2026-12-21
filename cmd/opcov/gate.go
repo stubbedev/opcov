@@ -89,18 +89,9 @@ func readChanges(matches *cli.Matches, in io.Reader) ([]changes.File, *failure.F
 		return nil, failure.NewFailed(fmt.Sprintf(errOneChange, argDiff, argFiles))
 	}
 	if matches.Has(argDiff) {
-		strip, failed := unsigned(matches, argStrip, defaultStrip)
+		patch, failed := readPatch(matches, in)
 		if failed != nil {
 			return nil, failed
-		}
-		path := matches.Value(argDiff)
-		data, failed := readInput(path, in)
-		if failed != nil {
-			return nil, failed
-		}
-		patch, err := changes.Parse(describeInput(path), data, int(strip))
-		if err != nil {
-			return nil, failure.NewFailed(err.Error())
 		}
 		return changes.OfPatch(patch), nil
 	}

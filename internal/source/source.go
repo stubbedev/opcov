@@ -4,13 +4,15 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/oserror"
 	"github.com/stubbedev/opcov/internal/report"
 )
 
 const (
-	errRead  = "cannot read source %s: %s"
-	errStale = "source %s changed since the report was written: the report records sha256 %s, the file has %s"
+	errKeyFile = "cannot use %s as a function key file: %v"
+	errRead    = "cannot read source %s: %s"
+	errStale   = "source %s changed since the report was written: the report records sha256 %s, the file has %s"
 )
 
 type ReadError struct {
@@ -46,4 +48,12 @@ func ReadVerified(paths report.PathBase, path report.SourcePath, file report.Fil
 		return nil, &StaleError{Path: disk, Recorded: file.Sha256, Found: found}
 	}
 	return content, nil
+}
+
+func KeyFile(path report.SourcePath) (cfg.FilePath, error) {
+	key, err := cfg.ParseFilePath(path.String())
+	if err != nil {
+		return cfg.FilePath{}, fmt.Errorf(errKeyFile, path, err)
+	}
+	return key, nil
 }

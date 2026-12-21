@@ -36,7 +36,7 @@ func lineWithin(first, line, last uint32) bool {
 	return first <= line && line <= last
 }
 
-func ownerOfLine(functions []syntax.FunctionSource, line uint32) (int, bool) {
+func OwnerOfLine(functions []syntax.FunctionSource, line uint32) (int, bool) {
 	return innermost(functions, func(_ int, function *syntax.FunctionSource) bool {
 		span := function.Span()
 		return lineWithin(span.Start.Line.Get(), line, span.End.Line.Get())
@@ -55,7 +55,7 @@ func attributeOnly(function *syntax.FunctionSource, line uint32) bool {
 }
 
 func selectedLine(functions []syntax.FunctionSource, line uint32) (int, bool) {
-	index, owned := ownerOfLine(functions, line)
+	index, owned := OwnerOfLine(functions, line)
 	return index, owned && !attributeOnly(&functions[index], line)
 }
 
@@ -108,7 +108,7 @@ func directlyChanged(functions []syntax.FunctionSource, change changes.File) map
 	return selected
 }
 
-func changedFunctions(functions []syntax.FunctionSource, changed []changes.File) []int {
+func ChangedFunctions(functions []syntax.FunctionSource, changed []changes.File) []int {
 	selected := map[int]bool{}
 	for _, change := range changed {
 		for index := range directlyChanged(functions, change) {

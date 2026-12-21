@@ -32,7 +32,7 @@ type subcommand struct {
 }
 
 func subcommands(version string) []subcommand {
-	return []subcommand{mergeCommand(), convertCommand(version), gateCommand(version), consumersCommand(version), serveCommand(version)}
+	return []subcommand{mergeCommand(), convertCommand(version), gateCommand(version), impactCommand(), consumersCommand(version), serveCommand(version)}
 }
 
 func emit(out io.Writer, text string) error {

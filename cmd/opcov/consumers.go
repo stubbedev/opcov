@@ -206,24 +206,15 @@ func consumersRequest(matches *cli.Matches, in io.Reader, hasDiff bool) (target.
 
 func consumersQuery(matches *cli.Matches, in io.Reader) (consumers.Query, *failure.Failure) {
 	var query consumers.Query
-	strip, failed := unsigned(matches, argStrip, defaultStrip)
-	if failed != nil {
-		return query, failed
-	}
 	depth, failed := unsigned(matches, argDepth, defaultDepth)
 	if failed != nil {
 		return query, failed
 	}
 	query.Depth = depth
 	if matches.Has(argDiff) {
-		path := matches.Value(argDiff)
-		data, failed := readInput(path, in)
+		patch, failed := readPatch(matches, in)
 		if failed != nil {
 			return query, failed
-		}
-		patch, err := changes.Parse(describeInput(path), data, int(strip))
-		if err != nil {
-			return query, failure.NewFailed(err.Error())
 		}
 		query.Changes = changes.OfPatch(patch)
 	}

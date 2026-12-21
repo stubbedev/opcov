@@ -22,7 +22,6 @@ import (
 const (
 	PHPExtension = ".php"
 
-	errKeyFile      = "cannot use %s as a function key file: %v"
 	errSelection    = "cannot rebuild the report's file selection relative to %s: %v"
 	errNeeded       = "%v; the analyzer's types were needed to decide %s%s"
 	neededMore      = " and %d more"
@@ -30,8 +29,8 @@ const (
 	needLoop        = "loop %s (%s, line %s) of %s"
 	needEnd         = "whether line %s of %s can run"
 	resolveVerb     = "resolve"
-	outsideRoot     = "outside the report's root"
-	notPHP          = "not a " + PHPExtension + " file"
+	OutsideRoot     = "outside the report's root"
+	NotPHP          = "not a " + PHPExtension + " file"
 	missingFile     = "does not exist"
 	patternUnproven = "the report's opcov.exclude_pattern may exclude it, and the gate cannot evaluate PCRE patterns"
 	pathSeparator   = string(filepath.Separator)
@@ -98,9 +97,9 @@ func load(paths report.PathBase, path report.SourcePath, file report.FileCoverag
 	if err != nil {
 		return nil, err
 	}
-	key, err := cfg.ParseFilePath(path.String())
+	key, err := source.KeyFile(path)
 	if err != nil {
-		return nil, fmt.Errorf(errKeyFile, path, err)
+		return nil, err
 	}
 	return syntax.Parse(key, string(content))
 }
@@ -138,7 +137,7 @@ func (c *fileContext) evaluate(index int) evaluated {
 		if line.Get() > last {
 			break
 		}
-		if owner, owned := ownerOfLine(c.functions, line.Get()); !owned || owner != index {
+		if owner, owned := OwnerOfLine(c.functions, line.Get()); !owned || owner != index {
 			continue
 		}
 		hits := c.coverage.Lines[line]
@@ -157,7 +156,7 @@ func (c *fileContext) evaluate(index int) evaluated {
 		}
 	}
 	for _, stray := range c.source.StrayMarkers() {
-		if owner, owned := ownerOfLine(c.functions, stray.Line.Get()); owned && owner == index {
+		if owner, owned := OwnerOfLine(c.functions, stray.Line.Get()); owned && owner == index {
 			result.StrayMarkers = append(result.StrayMarkers, strayFinding(stray))
 		}
 	}
@@ -185,7 +184,7 @@ func evaluateFile(header report.Header, path report.SourcePath, file report.File
 		return evaluatedFile{}, failure.NewFailed(err.Error())
 	}
 	c := &fileContext{tests: header.Tests, coverage: file, lines: sortedLines(file.Lines), source: parsed, functions: parsed.Functions()}
-	selected := changedFunctions(c.functions, changed)
+	selected := ChangedFunctions(c.functions, changed)
 	functions := make([]evaluated, len(selected))
 	for position, index := range selected {
 		functions[position] = c.evaluate(index)
@@ -236,7 +235,7 @@ func realpath(base string) filter.Realpath {
 	}
 }
 
-func selection(settings report.Settings, base string) (filter.Selection, *failure.Failure) {
+func Selection(settings report.Settings, base string) (filter.Selection, *failure.Failure) {
 	selected, err := filter.SelectionFromEntries(settings.CollectPaths.Items(), settings.ExcludePaths.Items()).Resolve(realpath(base), filter.HostCase())
 	if err != nil {
 		return filter.Selection{}, failure.NewFailed(fmt.Sprintf(errSelection, base, err))
@@ -244,7 +243,17 @@ func selection(settings report.Settings, base string) (filter.Selection, *failur
 	return selected, nil
 }
 
-func isPHP(path string) bool {
+func Unmeasurable(settings report.Settings, selected filter.Selection, disk string) (string, bool) {
+	if reason, skipped := selected.Decide(filter.ResolvedFile(disk), filter.Unmatched); skipped {
+		return reason.String(), true
+	}
+	if settings.ExcludePattern != nil {
+		return patternUnproven, true
+	}
+	return "", false
+}
+
+func IsPHP(path string) bool {
 	name := filepath.Base(path)
 	return filepath.Ext(name) == PHPExtension && len(name) > len(PHPExtension)
 }
@@ -281,8 +290,8 @@ func splitUnloaded(header report.Header, base string, missing []target) ([]Unloa
 	var unmeasured []Unmeasured
 	var candidates []candidate
 	for _, t := range missing {
-		if !isPHP(t.path.String()) {
-			unmeasured = append(unmeasured, Unmeasured{Path: t.path.String(), Reason: notPHP})
+		if !IsPHP(t.path.String()) {
+			unmeasured = append(unmeasured, Unmeasured{Path: t.path.String(), Reason: NotPHP})
 			continue
 		}
 		disk := header.Paths.DiskPath(t.path)
@@ -299,18 +308,14 @@ func splitUnloaded(header report.Header, base string, missing []target) ([]Unloa
 	if len(candidates) == 0 {
 		return nil, unmeasured, nil
 	}
-	selected, failed := selection(header.Settings, base)
+	selected, failed := Selection(header.Settings, base)
 	if failed != nil {
 		return nil, nil, failed
 	}
 	var unloaded []UnloadedFile
 	for _, c := range candidates {
-		if reason, skipped := selected.Decide(filter.ResolvedFile(c.disk), filter.Unmatched); skipped {
-			unmeasured = append(unmeasured, Unmeasured{Path: c.path.String(), Reason: reason.String()})
-			continue
-		}
-		if header.Settings.ExcludePattern != nil {
-			unmeasured = append(unmeasured, Unmeasured{Path: c.path.String(), Reason: patternUnproven})
+		if reason, unmeasurable := Unmeasurable(header.Settings, selected, c.disk); unmeasurable {
+			unmeasured = append(unmeasured, Unmeasured{Path: c.path.String(), Reason: reason})
 			continue
 		}
 		unloaded = append(unloaded, UnloadedFile{Path: c.path, Parts: changedParts(c.changed)})
@@ -324,7 +329,7 @@ func targetsOf(input Input) ([]target, []Unmeasured) {
 	for _, change := range input.Changes {
 		path, inside := Resolve(input.Header.Paths, input.Base, change.Path)
 		if !inside {
-			outside = append(outside, Unmeasured{Path: change.Path, Reason: outsideRoot})
+			outside = append(outside, Unmeasured{Path: change.Path, Reason: OutsideRoot})
 			continue
 		}
 		byPath[path] = append(byPath[path], change)

@@ -75,7 +75,7 @@ func documentedResult(t *testing.T) Result {
 			}},
 		}},
 		Unloaded:   []UnloadedFile{{Path: must(report.NewSourcePath("app/New.php")), Parts: &ChangedParts{Lines: []uint32{3, 4, 5}, RemovedBefore: []uint32{9}}}},
-		Unmeasured: []Unmeasured{{Path: "README.md", Reason: notPHP}},
+		Unmeasured: []Unmeasured{{Path: "README.md", Reason: NotPHP}},
 	}
 }
 

@@ -221,7 +221,7 @@ func pathBase(mode PathMode, root *string) (PathBase, error) {
 	return RelativeTo(parsed), nil
 }
 
-func encodeSubject(e *strictjson.Encoder, subject Subject) {
+func EncodeSubject(e *strictjson.Encoder, subject Subject) {
 	bucket, isBucket := subject.(Bucket)
 	if !isBucket {
 		e.String(subject.String())
@@ -264,7 +264,7 @@ func decodeSubject(d *strictjson.Decoder) (Subject, error) {
 }
 
 func encodeTests(e *strictjson.Encoder, tests TestTable) {
-	strictjson.EncodeSlice(e, tests.subjects, encodeSubject)
+	strictjson.EncodeSlice(e, tests.subjects, EncodeSubject)
 }
 
 func decodeTests(d *strictjson.Decoder) (TestTable, error) {
