@@ -167,7 +167,7 @@ func (c *collector) walk(root ast.Node) {
 			b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
 			invoked := c.closureInvocation(n)
 			c.resolvedParameters(arrow.Params(), invoked.resolved)
-			e := enclosing{response: invoked.responded, answering: []ast.Span{arrow.Body().Span()}, contained: c.contained[n.Span().Start]}
+			e := enclosing{response: invoked.responded, arrowBody: arrow.Body().Span(), contained: c.contained[n.Span().Start]}
 			c.coerce(arrow.Body(), returnPosition{b})
 			if !e.contained {
 				c.place(arrow.Body(), returnPosition{b})
@@ -250,6 +250,13 @@ func (c *collector) textClass(text string) classReference {
 	return classReference{classes: knownClasses(lexer.TrimLeadingSeparator(text)), dispatch: Exact}
 }
 
+func (c *collector) runsAs(class ast.Expr, named Classes) Classes {
+	if c.relative(class) {
+		return c.own(c.frame())
+	}
+	return named
+}
+
 func (c *collector) own(f frame) Classes {
 	switch {
 	case f.inTrait:
@@ -300,6 +307,9 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
 	c.pushAll(call.Node(), c.methodAttributes(call.Object(), member, call.Args()))
+	if c.answering(call.Node()) {
+		c.pushAll(call.Node(), c.resourceTransforms(call.Object(), member, call.Args()))
+	}
 	c.passing(call.Node(), member, receivers, onObject, call.Args())
 }
 
@@ -319,7 +329,9 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
 	c.pushAll(call.Node(), c.staticAttributes(class.classes, member, call.Args()))
 	if c.answering(call.Node()) {
-		c.pushAll(call.Node(), c.collectionFactory(class.classes, member))
+		runsAs := c.runsAs(call.Class(), class.classes)
+		c.pushAll(call.Node(), c.collectionFactory(runsAs, member))
+		c.pushAll(call.Node(), c.resourceFactory(runsAs, member))
 	}
 	c.passing(call.Node(), member, class.classes, onClass, call.Args())
 }
@@ -504,6 +516,7 @@ type enclosing struct {
 	static    bool
 	response  *response
 	answering []ast.Span
+	arrowBody ast.Span
 	contained bool
 }
 
@@ -524,8 +537,8 @@ func (c *collector) enclosing() *enclosing {
 }
 
 func (c *collector) answering(n ast.Node) bool {
-	at := n.Span()
-	return slices.ContainsFunc(c.enclosing().answering, func(answer ast.Span) bool {
+	at, e := n.Span(), c.enclosing()
+	return at == e.arrowBody || slices.ContainsFunc(e.answering, func(answer ast.Span) bool {
 		return answer.Start <= at.Start && at.End <= answer.End
 	})
 }

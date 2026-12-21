@@ -1,6 +1,6 @@
 {"targets": ["method App\\Http\\Resources\\TagResource::toArray", "method Illuminate\\Http\\Resources\\Json\\ResourceCollection::toArray", "method Illuminate\\Pagination\\LengthAwarePaginator::toArray"], "within": ["app"]}
 -- skip --
-needs the Go port of the API resource rules: JsonResource hooks, the Collected moment and guessed resources, and Rust's narrowed receivers, which keep a value narrowed by instanceof from reaching every resource (#259)
+#259: the tableFrontend and tableUnwrapped macros only ever get resource collections, but without Rust's narrowed receivers $data->toArray() in TableResponseProvider.php:18-19 reaches every resource and the paginator
 -- want --
 app/Http/Controllers/Tables/TableController.php:42 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name
 app/Http/Controllers/Tables/TableController.php:47 method Illuminate\Http\Resources\Json\ResourceCollection::toArray by_name

@@ -55,6 +55,10 @@ var (
 		"shouldFailOnUnknownFields", "validateNoUnknownFields", "setValidator", "createDefaultValidator", "validationRules", "rules",
 		"validationData", "messages", "attributes", "filterPrecognitiveRules", "getRedirectUrl",
 	}
+	resourceHooks = []string{
+		methodToArray, "toAttributes", "resolveResourceData", "resolve", "with", "withResponse", "jsonOptions",
+		"paginationInformation", methodToResponse, methodJSONSerialize,
+	}
 	resolvers       = []string{"make", "makeWith", "get"}
 	onResolve       = []moment{momentResolved}
 	onThrowOrReport = []moment{momentThrown, momentReported}
@@ -121,6 +125,7 @@ var momentHooks = []momentHook{
 	onMoments(phpThrowable, exceptionReports, onThrowOrReport, ownInstance),
 	onMoments(phpThrowable, exceptionRenders, onThrow, ownInstance),
 	onMoments(laravelResponsable, []string{methodToResponse}, []moment{momentResponded, momentThrown}, ownInstance),
+	onMoments(laravelJSONResource, resourceHooks, []moment{momentResponded}, ownInstance),
 	onMoments(laravelHandler, handlerReports, onThrowOrReport, anyInstance),
 	onMoments(laravelHandler, handlerRenders, onThrow, anyInstance),
 	onMoments(laravelExceptionHandler, handledReports, onThrowOrReport, anyInstance),

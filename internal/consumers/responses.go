@@ -37,9 +37,17 @@ const (
 	suffixCollection          = "Collection"
 	suffixResource            = "Resource"
 	methodCollection          = "collection"
+	methodToResource          = "toResource"
+	methodToResourceList      = "toResourceCollection"
+	laravelUseResource        = `Illuminate\Database\Eloquent\Attributes\UseResource`
+	laravelUseResourceList    = `Illuminate\Database\Eloquent\Attributes\UseResourceCollection`
+	laravelToResource         = `Illuminate\Database\Eloquent\Concerns\TransformsToResource`
+	laravelToResourceList     = `Illuminate\Support\Traits\TransformsToResourceCollection`
+	segmentResources          = `\Http\Resources\`
 )
 
 var (
+	enumerableValues    = queried{ancestor: laravelEnumerable, template: templateValue}
 	resourceItemCalls   = []string{"resolve", "resolveResourceData", "toAttributes", methodToArray}
 	resourceSerialisers = []string{methodToArray, methodToJSON, methodToPrettyJSON, methodJSONSerialize, methodToResponse, "resolve", "response"}
 )
@@ -275,7 +283,7 @@ func (c *collector) items(atom types.Type, members []string) []Reference {
 	if !ok {
 		return nil
 	}
-	values, ok := templateArgument(c.h, c.dst, k, atom, queried{ancestor: laravelEnumerable, template: templateValue})
+	values, ok := templateArgument(c.h, c.dst, k, atom, enumerableValues)
 	if !ok {
 		return nil
 	}
@@ -388,4 +396,158 @@ func firstArgument(attribute codex.Attribute) (types.Type, bool) {
 		return value, true
 	}
 	return types.Type{}, false
+}
+
+func (c *collector) resourceFactory(classes Classes, member string) []Reference {
+	if !strings.EqualFold(member, methodMake) || !c.anyResource(classes) {
+		return nil
+	}
+	return []Reference{HandedUse{Moment: momentResponded, Classes: knownClasses(classes.Known...)}}
+}
+
+func (c *collector) anyResource(classes Classes) bool {
+	return c.h.Exists(laravelJSONResource) && slices.ContainsFunc(classes.Known, func(class string) bool {
+		return c.h.Exists(class) && c.h.Is(class, laravelJSONResource)
+	})
+}
+
+func (c *collector) resourceTransforms(object ast.Expr, member string, args ast.ArgList) []Reference {
+	receivers := c.types(object.ID())
+	named := c.argument(args).names
+	switch {
+	case strings.EqualFold(member, methodToResource) && c.anyBasedOn(receivers, laravelToResource):
+		if len(named) == 0 {
+			named = c.guessed(receivers.Known, c.guessedResource)
+		}
+		if len(named) == 0 {
+			return nil
+		}
+		return []Reference{HandedUse{Moment: momentResponded, Classes: knownClasses(named...)}}
+	case strings.EqualFold(member, methodToResourceList) && c.anyBasedOn(receivers, laravelToResourceList):
+		if args.Args().Len() > 0 {
+			return mappedItems(c.resources(named))
+		}
+		return c.guessedCollections(c.elements(c.typeOf(object.ID())))
+	}
+	return nil
+}
+
+func (c *collector) anyBasedOn(classes Classes, ancestor string) bool {
+	return c.h.Exists(ancestor) && slices.ContainsFunc(classes.Known, func(class string) bool {
+		return c.h.Exists(class) && (c.h.Is(class, ancestor) || c.h.UsesTrait(class, ancestor))
+	})
+}
+
+func (c *collector) resources(classes []string) []string {
+	return slices.DeleteFunc(slices.Clone(classes), func(class string) bool { return !c.anyResource(knownClasses(class)) })
+}
+
+func (c *collector) guessedCollections(models []string) []Reference {
+	var collections, resources []string
+	for _, guessed := range c.guessed(models, c.guessedCollection) {
+		if c.h.Is(guessed, laravelResourceCollection) {
+			collections = append(collections, guessed)
+			continue
+		}
+		resources = append(resources, guessed)
+	}
+	found := mappedItems(slices.Concat(resources, c.collectedBy(collections)))
+	if len(collections) > 0 {
+		found = append(found, HandedUse{Moment: momentResponded, Classes: knownClasses(collections...)})
+	}
+	return found
+}
+
+func (c *collector) collectedBy(collections []string) []string {
+	var collected []string
+	for _, collection := range collections {
+		collected = append(collected, collects(c.h, collection)...)
+	}
+	return collected
+}
+
+func (c *collector) elements(t types.Type) []string {
+	var models []string
+	for atom := range t.Atoms() {
+		if atom.Kind() != types.KindNamed || !c.h.Exists(laravelEnumerable) || !c.h.Exists(atom.Class()) || !c.h.Is(atom.Class(), laravelEnumerable) {
+			continue
+		}
+		k, _ := c.h.Class(atom.Class())
+		if values, ok := templateArgument(c.h, c.dst, k, atom, enumerableValues); ok {
+			models = append(models, classesOf(values, c.this(), readObjects).Known...)
+		}
+	}
+	return sortedSet(models)
+}
+
+func (c *collector) guessed(models []string, guess func(string) (string, bool)) []string {
+	var found []string
+	for _, model := range models {
+		if guessed, ok := guess(model); ok {
+			found = append(found, guessed)
+		}
+	}
+	return sortedSet(found)
+}
+
+func (c *collector) guessedResource(model string) (string, bool) {
+	if resource, ok := c.attributedClass(model, laravelUseResource); ok {
+		return resource, true
+	}
+	return c.existing(resourceNames(model))
+}
+
+func (c *collector) guessedCollection(model string) (string, bool) {
+	for _, attribute := range []string{laravelUseResourceList, laravelUseResource} {
+		if collection, ok := c.attributedClass(model, attribute); ok {
+			return collection, true
+		}
+	}
+	names := resourceNames(model)
+	listed := make([]string, len(names))
+	for i, name := range names {
+		listed[i] = name + suffixCollection
+	}
+	if collection, ok := c.existing(listed); ok {
+		return collection, true
+	}
+	return c.existing(names)
+}
+
+func (c *collector) attributedClass(class, attribute string) (string, bool) {
+	k, ok := c.h.Class(class)
+	if !ok {
+		return "", false
+	}
+	found, ok := firstAttribute(k.Decl(), attribute)
+	if !ok {
+		return "", false
+	}
+	argument, ok := firstArgument(found)
+	if !ok {
+		return "", false
+	}
+	texts := literalTexts(argument)
+	if len(texts) == 0 {
+		return "", false
+	}
+	return c.existing(texts[:1])
+}
+
+func (c *collector) existing(candidates []string) (string, bool) {
+	for _, candidate := range candidates {
+		if k, ok := c.h.Class(candidate); ok {
+			return k.Name(), true
+		}
+	}
+	return "", false
+}
+
+func resourceNames(model string) []string {
+	root, relative, ok := strings.Cut(model, segmentModels)
+	if !ok {
+		return nil
+	}
+	potential := root + segmentResources + relative
+	return []string{potential + suffixResource, potential}
 }
