@@ -197,28 +197,20 @@ func compareMembers(a, b index.Member) int {
 		cmp.Compare(a.Target.Kind, b.Target.Kind), cmp.Compare(a.Target.Class, b.Target.Class), cmp.Compare(a.Target.Member, b.Target.Member))
 }
 
-type link struct {
-	used       string
-	resolution target.Resolution
-	held       held
-}
-
 type found struct {
+	key      string
 	consumer Consumer
 	callable *index.Member
-	level    uint32
-	uses     map[string]bool
-	links    []link
 }
 
 func (s *Searcher) Answer(q Query) Tree {
 	changed := s.changed(q.Changes)
-	roots := map[string]bool{}
+	chain := newChains()
 	searched := map[string]bool{}
 	var frontier []target.Target
 	for _, t := range slices.Concat(memberTargets(changed.members), q.Request.Targets) {
 		name := t.String()
-		roots[name] = true
+		chain.root(name)
 		if !searched[name] {
 			searched[name] = true
 			frontier = append(frontier, t)
@@ -229,7 +221,8 @@ func (s *Searcher) Answer(q Query) Tree {
 	var order []string
 	var untyped []Untyped
 	unresolved := map[UnresolvedUse]bool{}
-	resolutions := map[string]target.Resolution{}
+	runs := newMatcher(s.framework(), nil).runs
+	resolutions := map[string]chained{}
 	for level := uint32(1); level <= q.Depth && len(frontier) > 0; level++ {
 		search := s.Uses(target.Request{Targets: frontier, Within: q.Request.Within})
 		frontier = nil
@@ -255,7 +248,7 @@ func (s *Searcher) Answer(q Query) Tree {
 				key = owner.Target.String()
 			}
 			slot := use.Path + "\x00" + key
-			if owned && roots[key] && consumers[slot] == nil {
+			if owned && chain.roots[key] && consumers[slot] == nil {
 				continue
 			}
 			if reason, ok := use.Resolution.Unknown(); ok {
@@ -266,20 +259,17 @@ func (s *Searcher) Answer(q Query) Tree {
 				unresolved[u] = true
 				continue
 			}
-			entry := consumers[slot]
-			if entry == nil {
-				entry = consumerAt(use.Path, use.Line, owner, owned, level)
-				consumers[slot] = entry
+			if consumers[slot] == nil {
+				consumers[slot] = consumerAt(key, use.Path, use.Line, owner, owned)
 				order = append(order, slot)
 			}
-			entry.uses[use.Target] = true
-			entry.links = append(entry.links, link{used: used, resolution: use.Resolution, held: use.held})
+			chain.link(key, chainLink{used: used, label: use.Target, level: level, resolution: use.Resolution, held: use.held})
 		}
-		resolutions = s.settle(consumers, roots)
+		resolutions = chain.resolve(runs)
 		for _, slot := range order {
 			entry := consumers[slot]
-			resolution, ok := resolutions[slot]
-			if !ok || entry.callable == nil || resolution.ByName() {
+			reached, ok := resolutions[entry.key]
+			if !ok || entry.callable == nil || reached.resolution.ByName() {
 				continue
 			}
 			if name := entry.callable.Target.String(); !searched[name] {
@@ -305,12 +295,8 @@ func memberTargets(members []index.Member) []target.Target {
 	return targets
 }
 
-func consumerAt(path string, line uint32, owner index.Member, owned bool, level uint32) *found {
-	entry := &found{
-		consumer: Consumer{Path: path, First: line, Last: line, Resolution: target.ByName},
-		level:    level,
-		uses:     map[string]bool{},
-	}
+func consumerAt(key, path string, line uint32, owner index.Member, owned bool) *found {
+	entry := &found{key: key, consumer: Consumer{Path: path, First: line, Last: line, Resolution: target.ByName}}
 	if !owned {
 		return entry
 	}
@@ -321,7 +307,7 @@ func consumerAt(path string, line uint32, owner index.Member, owned bool, level 
 	return entry
 }
 
-func (s *Searcher) runs(m *matcher, caller held, inner link) bool {
+func (m *matcher) runs(caller held, inner chainLink) bool {
 	if !inner.held.throughThis || caller.receivers.Open {
 		return true
 	}
@@ -334,57 +320,17 @@ func (s *Searcher) runs(m *matcher, caller held, inner link) bool {
 	})
 }
 
-func (s *Searcher) settle(consumers map[string]*found, roots map[string]bool) map[string]target.Resolution {
-	m := newMatcher(s.framework(), nil)
-	byMember := map[string]string{}
-	for slot, entry := range consumers {
-		if entry.consumer.Member != "" {
-			byMember[entry.consumer.Member] = slot
-		}
-	}
-	reached := map[string]target.Resolution{}
-	through := func(l link) (target.Resolution, bool) {
-		if roots[l.used] {
-			return target.Typed, true
-		}
-		used, ok := byMember[l.used]
-		if !ok {
-			return 0, false
-		}
-		resolution, ok := reached[used]
-		runs := slices.ContainsFunc(consumers[used].links, func(inner link) bool { return s.runs(m, l.held, inner) })
-		return resolution, ok && runs
-	}
-	for changed := true; changed; {
-		changed = false
-		for slot, entry := range consumers {
-			for _, l := range entry.links {
-				via, ok := through(l)
-				if !ok {
-					continue
-				}
-				r := l.resolution.Max(via)
-				if best, seen := reached[slot]; !seen || r < best {
-					reached[slot] = r
-					changed = true
-				}
-			}
-		}
-	}
-	return reached
-}
-
-func ranked(consumers map[string]*found, resolutions map[string]target.Resolution) []Consumer {
+func ranked(consumers map[string]*found, resolutions map[string]chained) []Consumer {
 	ranked := make([]Consumer, 0, len(consumers))
-	for slot, entry := range consumers {
-		resolution, ok := resolutions[slot]
+	for _, entry := range consumers {
+		reached, ok := resolutions[entry.key]
 		if !ok {
 			continue
 		}
 		c := entry.consumer
-		c.Depth = entry.level
-		c.Uses = slices.Sorted(maps.Keys(entry.uses))
-		c.Resolution = resolution
+		c.Depth = reached.level
+		c.Uses = reached.uses
+		c.Resolution = reached.resolution
 		ranked = append(ranked, c)
 	}
 	slices.SortFunc(ranked, func(a, b Consumer) int {
