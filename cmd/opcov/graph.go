@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -27,7 +28,12 @@ const (
 	graphHeadHelp   = "Git revision to describe instead of the working tree, read from git without a checkout [default: the working tree]"
 	graphRoutesHelp = "Laravel's route table at the head, as `php artisan route:list --json -vv` writes it: each route is listed on the methods it runs (its action, its controller's constructor and its middleware), and a route whose method is gone is a risk"
 	graphReportHelp = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
+	graphFormatHelp = "Output format: json, the whole graph for review tools, or markdown, a summary of its risks, changed members, entry points and namespaces for a pull request comment [default: json]"
+	graphLinkHelp   = "Link each member in the markdown to its lines: {commit}, {path}, {first} and {last} are filled in, e.g. https://github.com/OWNER/REPO/blob/{commit}/{path}#L{first}-L{last}"
 	graphDepth      = 2
+	formatMarkdown  = "markdown"
+	argLinkTemplate = "link-template"
+	urlValue        = "URL"
 	argHead         = "head"
 	revisionValue   = "REVISION"
 )
@@ -48,11 +54,15 @@ func graphCommand() subcommand {
 				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: graphRoutesHelp},
 				{ID: argTests, Long: argTests, Help: graphTestsHelp},
 				{ID: argReport, Long: argReport, ValueName: reportValue, Help: graphReportHelp},
+				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: graphFormatHelp, Values: graphFormats},
+				{ID: argLinkTemplate, Long: argLinkTemplate, ValueName: urlValue, Help: graphLinkHelp, Requires: argBase},
 			},
 		},
 		run: graphReport,
 	}
 }
+
+var graphFormats = []string{formatJSON, formatMarkdown}
 
 type graphRequest struct {
 	root   string
@@ -63,6 +73,8 @@ type graphRequest struct {
 	report string
 	routes *routes.Routes
 	head   map[string]index.Overlaid
+	format string
+	links  *graph.Links
 }
 
 func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Failure) {
@@ -78,7 +90,13 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if failed != nil {
 		return graphRequest{}, failed
 	}
-	request := graphRequest{root: root, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests), routes: listed, head: map[string]index.Overlaid{}}
+	request := graphRequest{
+		root: root, within: matches.Values(argPath), depth: depth, tests: matches.Has(argTests), routes: listed, head: map[string]index.Overlaid{},
+		format: formatJSON,
+	}
+	if matches.Has(argFormat) {
+		request.format = matches.Value(argFormat)
+	}
 	if !matches.Has(argBase) {
 		request.patch, failed = readPatch(matches, s.in)
 		if failed != nil {
@@ -99,6 +117,9 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 			return graphRequest{}, failure.NewFailed(err.Error())
 		}
 		request.patch, request.head = patch, read.head
+		if matches.Has(argLinkTemplate) {
+			request.links = &graph.Links{Template: matches.Value(argLinkTemplate), Base: read.baseCommit, Head: read.headCommit}
+		}
 	}
 	if matches.Has(argReport) {
 		request.report = matches.Value(argReport)
@@ -115,13 +136,20 @@ func graphReport(matches *cli.Matches, s streams) (failure.Verdict, *failure.Fai
 	if err != nil {
 		return failure.Clean, failure.Of(err)
 	}
-	out := bufio.NewWriter(s.out)
-	encoder := json.NewEncoder(out)
-	encoder.SetEscapeHTML(false)
-	if err := errors.Join(encoder.Encode(walked), out.Flush()); err != nil {
+	if err := renderGraph(s.out, walked, request); err != nil {
 		return failure.Clean, failure.IO(writeVerb, standardOutput, err)
 	}
 	return failure.Clean, nil
+}
+
+func renderGraph(w io.Writer, walked graph.Graph, request graphRequest) error {
+	if request.format == formatMarkdown {
+		return walked.RenderMarkdown(w, request.links)
+	}
+	out := bufio.NewWriter(w)
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	return errors.Join(encoder.Encode(walked), out.Flush())
 }
 
 func openRevision(p *index.Project, changed []changes.File) (graph.Revision, error) {

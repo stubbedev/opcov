@@ -63,7 +63,7 @@ func revision(t *testing.T, overlay map[string]index.Overlaid, changed []changes
 	return graph.Revision{Index: x, Searcher: consumers.New(x, plugins), Changes: changed}
 }
 
-func (s sides) walk(t *testing.T) map[string]any {
+func (s sides) graph(t *testing.T) graph.Graph {
 	t.Helper()
 	head := map[string]index.Overlaid{}
 	for path, contents := range s.head {
@@ -81,7 +81,12 @@ func (s sides) walk(t *testing.T) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(walked)
+	return walked
+}
+
+func (s sides) walk(t *testing.T) map[string]any {
+	t.Helper()
+	data, err := json.Marshal(s.graph(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,5 +457,62 @@ func TestTheRisksNameUntouchedCodeAChangeReachesDifferently(t *testing.T) {
 	}
 	if got := risks(document); !slices.Equal(got, want) {
 		t.Errorf("Chain is outside the diff and its run call moved from First to Second: got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestTheMarkdownSummaryListsEachRiskAndFoldsCallersByNamespace(t *testing.T) {
+	changed := []changes.File{whole(makerPath), whole(firstPath), whole(secondPath)}
+	walked := sides{
+		head:        map[string]string{makerPath: maker("Second"), firstPath: runner("First"), secondPath: runner("Second"), chainPath: chainSource},
+		base:        files{makerPath: new(maker("First"))},
+		baseChanges: changed,
+		headChanges: changed,
+		depth:       1,
+	}.graph(t)
+	var rendered strings.Builder
+	if err := walked.RenderMarkdown(&rendered, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := `## Change review
+
+3 changed members (2 formatting only, 1 signature changed); 1 unchanged members and scripts use them within depth 1.
+
+### Risks
+
+#### Untouched code that stops reaching a member (1)
+
+These callers are outside the diff, and their call resolved on the base but not on the head.
+
+- ` + "`method App\\Sharing\\Chain::go` → `method App\\Sharing\\First::run`" + `
+
+#### Untouched code that now reaches a member (1)
+
+These callers are outside the diff, and their call resolves to this member only on the head.
+
+- ` + "`method App\\Sharing\\Chain::go` → `method App\\Sharing\\Second::run`" + `
+
+#### Untouched callers of changed signatures (1)
+
+These callers are outside the diff and call a member whose declaration changed.
+
+- ` + "`method App\\Sharing\\Chain::go` → `method App\\Sharing\\Maker::make`" + `
+
+### Changed members, by impact
+
+| Member | Change | Callers (proven) | Entry points |
+| --- | --- | --- | --- |
+| ` + "`method App\\Sharing\\First::run`" + ` | formatting only | 1 (1) | 0 |
+| ` + "`method App\\Sharing\\Maker::make`" + ` | signature changed | 1 (1) | 0 |
+| ` + "`method App\\Sharing\\Second::run`" + ` | formatting only | 1 (1) | 0 |
+
+### Unchanged callers by namespace (1)
+
+The unchanged members and scripts that use the change, per namespace, with how many a chain of typed calls connects to it.
+
+- ` + "`App\\Sharing`" + `: 1 (1 proven)
+
+`
+	if got := rendered.String(); got != want {
+		t.Errorf("each risk is its own list, the changed members are a table, and the one unchanged caller folds into its namespace:\ngot\n%s\nwant\n%s", got, want)
 	}
 }

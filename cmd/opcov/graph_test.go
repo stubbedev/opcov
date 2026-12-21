@@ -284,6 +284,53 @@ func TestGraphReadsRevisionsFromGitWithoutACheckout(t *testing.T) {
 	if got := graphWith(t, root, "--base", "main", "--head", "feature"); got != reference {
 		t.Errorf("the head comes from git, not from the working tree checked out at main with an untracked file and an edit\ngot\n%s\nwant\n%s", got, reference)
 	}
+	markdown := graphWith(t, root, "--base", "main", "--head", "feature", "--"+formatLong, formatMarkdown,
+		"--"+argLinkTemplate, "https://example.invalid/blob/{commit}/{path}#L{first}-L{last}")
+	main, feature := strings.TrimSpace(gitIn(t, root, "rev-parse", "main")), strings.TrimSpace(gitIn(t, root, "rev-parse", "feature"))
+	for _, want := range []string{
+		"[`method App\\Services\\Report::summary`](https://example.invalid/blob/" + feature + "/app/Services/Report.php#L23-L26)",
+		"[`method App\\Uses\\Lookalike::run`](https://example.invalid/blob/" + main + "/app/Uses/Lookalike.php#L9-L14)",
+	} {
+		if !strings.Contains(markdown, want) {
+			t.Errorf("a head member links to the head commit and a removed one to the base:\n%s\nnot in\n%s", want, markdown)
+		}
+	}
+}
+
+func TestGraphSummarisesTheChangeInMarkdownForAPullRequest(t *testing.T) {
+	root := consumersProject(t)
+	got := runOpcovWith("", graphName, "--root", root, "--diff", graphBranch(t, root), "--"+formatLong, formatMarkdown)
+	if got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	want := "## Change review\n\n" +
+		"8 changed members (2 added, 2 body changed, 2 formatting only, 2 removed); 0 unchanged members and scripts use them within depth 2.\n\n" +
+		"### Risks\n\n" +
+		"#### Uses opcov could not type (1)\n\n" +
+		"Their receiver's type or member's name is unknown, so these uses of a changed member's name are no consumers.\n\n" +
+		"- `app/Uses/Receivers.php:21` in `method App\\Uses\\Receivers::run` uses `method App\\Services\\Report::render`: the receiver's type is unknown\n\n" +
+		"### Changed members, by impact\n\n" +
+		"| Member | Change | Callers (proven) | Entry points |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| `method App\\Services\\Report::summary` | added | 3 (3) | 0 |\n" +
+		"| `method App\\Services\\Report::__construct` | formatting only | 1 (1) | 0 |\n" +
+		"| `method App\\Services\\Report::render` | body changed | 1 (1) | 0 |\n" +
+		"| `constant App\\Services\\Report::LIMIT` | removed | 1 (1) | 0 |\n" +
+		"| `property App\\Services\\Report::title` | formatting only | 1 (1) | 0 |\n" +
+		"| `method App\\Services\\Calendar::today` | added | 0 (0) | 0 |\n" +
+		"| `method App\\Uses\\Lookalike::run` | removed | 0 (0) | 0 |\n" +
+		"| `method App\\Uses\\Receivers::run` | body changed | 0 (0) | 0 |\n\n"
+	if got.stdout != want {
+		t.Errorf("the members are ranked by entry points, then proven and all callers; no report leaves out the coverage columns:\ngot\n%s\nwant\n%s", got.stdout, want)
+	}
+}
+
+func TestGraphLinksMembersOnlyBetweenGitRevisions(t *testing.T) {
+	root := consumersProject(t)
+	got := runOpcovWith("", graphName, "--root", root, "--diff", graphBranch(t, root), "--"+argLinkTemplate, "https://example.invalid/{commit}")
+	if want := "--base <REVISION>"; got.code == exitOK || !strings.Contains(got.stderr, want) {
+		t.Errorf("exit %d\nstderr:\n%s\nwant stderr holding %q", got.code, got.stderr, want)
+	}
 }
 
 func TestGraphTakesEitherADiffOrABase(t *testing.T) {

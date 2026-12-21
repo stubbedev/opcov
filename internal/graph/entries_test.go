@@ -126,6 +126,24 @@ func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) 
 	if got := encoded(t, walked.Risks.BrokenRoutes); got != broken {
 		t.Errorf("PingController has no gone method and the autoload maps put the missing DeletedController in app/; the Fortify controller is vendor code the index never read, so nothing says it is gone:\ngot  %s\nwant %s", got, broken)
 	}
+	var rendered strings.Builder
+	if err := walked.RenderMarkdown(&rendered, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"- DELETE `gone` → `App\\Http\\Controllers\\PingController@gone` (action)",
+		"- route GET, HEAD `ping` (action) at `method App\\Http\\Controllers\\BaseController::show` (depth 0)",
+		"- command `app:reindex` at `method App\\Console\\Reindex::handle` (depth 0)",
+		"- queued job at `method App\\Jobs\\SendDigest::handle` (depth 0)",
+		"- listener of `App\\Events\\CommentCreated` at `method App\\Listeners\\CommentSubscriber::onCreated` (depth 0)",
+		"- model hook of `App\\Models\\Post` at `method App\\Observers\\PostObserver::created` (depth 0)",
+		"- PHPUnit test in `Tests\\Unit\\FirstTest` at `method Tests\\Unit\\AbstractCase::testShared` (depth 0)",
+		"- Pest test file at `script tests/Pest/PingPest.php` (depth 1)",
+	} {
+		if !strings.Contains(rendered.String(), line+"\n") {
+			t.Errorf("the markdown names each entry point and broken route:\n%s\nnot in\n%s", line, rendered.String())
+		}
+	}
 }
 
 const scriptsFixture = "../../crates/opcov-php/tests/fixtures/scripts"

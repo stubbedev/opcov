@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/stubbedev/opcov/internal/failure"
@@ -13,6 +14,7 @@ import (
 	"github.com/stubbedev/opcov/internal/gate"
 	"github.com/stubbedev/opcov/internal/impact"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/markdown"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/source"
 	"github.com/stubbedev/opcov/internal/stream"
@@ -40,6 +42,7 @@ func ratioOf(c impact.Coverage) Ratio { return Ratio{Covered: c.Covered, Total: 
 type NodeCoverage interface {
 	json.Marshaler
 	untested() bool
+	shown() (coverage, tests string)
 }
 
 type Measured struct {
@@ -55,6 +58,16 @@ type Unmeasured struct{ Reason string }
 func (m Measured) untested() bool  { return len(m.Tests) == 0 }
 func (NeverLoaded) untested() bool { return true }
 func (Unmeasured) untested() bool  { return false }
+
+func (r Ratio) String() string { return strconv.Itoa(r.Covered) + "/" + strconv.Itoa(r.Total) }
+
+func (m Measured) shown() (string, string) {
+	return "lines " + m.Lines.String() + ", branches " + m.Outcomes.String(), strconv.Itoa(len(m.Tests))
+}
+
+func (NeverLoaded) shown() (string, string) { return "never loaded", "0" }
+
+func (u Unmeasured) shown() (string, string) { return markdown.Cell(u.Reason), unknownCell }
 
 func (m Measured) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {

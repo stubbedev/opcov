@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/symbols"
 
+	"github.com/stubbedev/opcov/internal/markdown"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -48,6 +49,19 @@ var entryKindNames = [entryKindCount]string{
 type EntryPoint interface {
 	kind() entryKind
 	compareSame(other EntryPoint) int
+	Describe() string
+}
+
+const (
+	possiblePrefix   = "possible "
+	unresolvedEvents = "events opcov cannot resolve"
+)
+
+func possibly(r target.Resolution, kind string) string {
+	if r == target.Typed {
+		return kind
+	}
+	return possiblePrefix + kind
 }
 
 func compareEntryPoints(a, b EntryPoint) int {
@@ -75,6 +89,10 @@ func (e routeEntry) compareSame(other EntryPoint) int {
 	return e.entry.Compare(other.(routeEntry).entry)
 }
 
+func (e routeEntry) Describe() string {
+	return "route " + markdown.List(e.entry.Route.Methods) + " " + markdown.Code(e.entry.Route.URI) + " (" + e.entry.Runs.String() + ")"
+}
+
 type commandEntry struct {
 	kinded
 	Name string `json:"name"`
@@ -86,10 +104,13 @@ func (e commandEntry) compareSame(other EntryPoint) int {
 	return cmp.Compare(e.Name, other.(commandEntry).Name)
 }
 
+func (e commandEntry) Describe() string { return "command " + markdown.Code(e.Name) }
+
 type jobEntry struct{ kinded }
 
 func (jobEntry) kind() entryKind            { return entryJob }
 func (jobEntry) compareSame(EntryPoint) int { return 0 }
+func (jobEntry) Describe() string           { return "queued job" }
 
 type listenerEntry struct {
 	kinded
@@ -102,6 +123,14 @@ func (listenerEntry) kind() entryKind { return entryListener }
 func (e listenerEntry) compareSame(other EntryPoint) int {
 	o := other.(listenerEntry)
 	return cmp.Or(slices.Compare(e.Events, o.Events), cmp.Compare(e.Resolution, o.Resolution))
+}
+
+func (e listenerEntry) Describe() string {
+	heard := unresolvedEvents
+	if len(e.Events) > 0 {
+		heard = markdown.Codes(e.Events)
+	}
+	return possibly(e.Resolution, "listener") + " of " + heard
 }
 
 type modelHookEntry struct {
@@ -120,6 +149,10 @@ func (e modelHookEntry) compareSame(other EntryPoint) int {
 		cmp.Compare(e.Resolution, o.Resolution))
 }
 
+func (e modelHookEntry) Describe() string {
+	return possibly(e.Resolution, "model hook") + " of " + markdown.Code(e.Model)
+}
+
 type phpunitEntry struct {
 	kinded
 	Classes []string `json:"classes"`
@@ -131,10 +164,13 @@ func (e phpunitEntry) compareSame(other EntryPoint) int {
 	return slices.Compare(e.Classes, other.(phpunitEntry).Classes)
 }
 
+func (e phpunitEntry) Describe() string { return "PHPUnit test in " + markdown.Codes(e.Classes) }
+
 type pestTestEntry struct{ kinded }
 
 func (pestTestEntry) kind() entryKind            { return entryPestTest }
 func (pestTestEntry) compareSame(EntryPoint) int { return 0 }
+func (pestTestEntry) Describe() string           { return "Pest test file" }
 
 type everyRequestEntry struct {
 	kinded
@@ -147,6 +183,10 @@ func (everyRequestEntry) kind() entryKind { return entryEveryRequest }
 func (e everyRequestEntry) compareSame(other EntryPoint) int {
 	o := other.(everyRequestEntry)
 	return cmp.Or(cmp.Compare(e.Middleware, o.Middleware), cmp.Compare(e.Resolution, o.Resolution))
+}
+
+func (e everyRequestEntry) Describe() string {
+	return "every request, as " + possibly(e.Resolution, "global middleware") + " " + markdown.Code(e.Middleware)
 }
 
 func sortedEntries(entries []EntryPoint) []EntryPoint {
