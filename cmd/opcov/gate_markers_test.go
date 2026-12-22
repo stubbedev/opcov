@@ -310,3 +310,65 @@ func TestGateMarkersAcknowledgeLoopsOnlyFactsAboutTheDataMakeNonEmpty(t *testing
 		result.expect(function.key, found["stray_markers"], `[]`)
 	}
 }
+
+const joinedSource = `<?php
+
+namespace App;
+
+final class Joined
+{
+    public function marked(File $file): ?string
+    {
+        return $file->provenance()?->label(); // opcov: impossible NullsafeNull the inner join selects only files with a provenance
+    }
+
+    public function unmarked(File $file): ?string
+    {
+        return $file->provenance()?->label();
+    }
+}
+`
+
+const joinedFile = `<?php
+
+namespace App;
+
+final class File
+{
+    public function __construct(private ?Provenance $provenance)
+    {
+    }
+
+    public function provenance(): ?Provenance
+    {
+        return $this->provenance;
+    }
+}
+`
+
+const joinedProvenance = `<?php
+
+namespace App;
+
+final class Provenance
+{
+    public function label(): string
+    {
+        return 'generated';
+    }
+}
+`
+
+func TestGateMarkerRulesOutTheNullSideOfANullsafeCallOnlyTheQueryRulesOut(t *testing.T) {
+	const nullsafe = `"App\\Joined::%s":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":"NullsafeValue","line":%d,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"NullsafeNull","line":%d,"span":null,"hits":[]}],"loops":[]}`
+	functions := fmt.Sprintf(nullsafe, "marked", 9, 9) + "," + fmt.Sprintf(nullsafe, "unmarked", 14, 14)
+	directory, reportPath := typedProject(t, gateSource{"app/File.php", joinedFile, ""}, gateSource{"app/Joined.php", joinedSource, functions}, gateSource{"app/Provenance.php", joinedProvenance, ""})
+	got := runGate(t, directory, reportPath, "--files", "app/Joined.php", "--format", "json")
+	expectCode(t, got, 1)
+	result := gateResult(t, got)
+	marked := result.function(`App\Joined::marked`)
+	result.expect("the marker answers for what the query guarantees", marked["impossible_outcomes"], `[{"id":"o2","kind":"NullsafeNull","line":9,"span":null,"by":"marker","reason":"the inner join selects only files with a provenance"}]`)
+	result.expect("the return type is nullable, so the marker is not redundant", marked["stray_markers"], `[]`)
+	result.expect("without the marker the null side is still asked for", result.function(`App\Joined::unmarked`)["unseen_outcomes"], `[{"id":"o2","kind":"NullsafeNull","line":14,"span":null}]`)
+	result.expect("findings", result.value["findings"], `1`)
+}

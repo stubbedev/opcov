@@ -591,7 +591,7 @@ func TestGateCountsTheNoArmOutcomeOfAMatchOnACastThatMayReadNull(t *testing.T) {
 }
 
 func TestGateTypesAMatchSubjectThroughAnEloquentCast(t *testing.T) {
-	t.Skip("phpkit types an enum cast as the non-null enum, so opcov cannot trust it to prove a match with a null arm exhaustive")
+	t.Skip("phpkit types the cast App\\Enums\\Kind|null, but PHP does not enforce a cast (mergeCasts can replace it), so the prover does not trust the type")
 	result := castProject(t)
 	result.expect("findings", result.value["findings"], `1`)
 	result.expect("`$metric->type` is typed through its cast", result.function(`App\Report::hueOrNone`)["impossible_outcomes"], `[{"id":"o3","kind":"MatchNoArm","line":19,"span":null,"by":"type","type":"App\\Enums\\Kind|null","is":"exhaustive"}]`)
