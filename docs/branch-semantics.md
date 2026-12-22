@@ -263,6 +263,28 @@ condition carries the line of the last sub-expression PHP compiled before it
 (the right end of a multi-line left operand, the last argument of a call), so
 each construct claims those lines and no others.
 
+The Go mapper (`internal/syntax`) also follows the compiler where it moves or
+drops an opcode:
+
+- A constant expression is evaluated while compiling: `'\\' ===
+  \DIRECTORY_SEPARATOR || $a` has no short-circuit. Such a construct is matched
+  only when the line has as many opcodes as constructs with it counted; an
+  operand that folds only if its constant is known (`Foo::BAR && $a`) is tried
+  next, and constructs that always compile come last.
+- Constants inside an array literal carry the line on which the array starts,
+  and those in the conditions of a `match` the line of its subject, so a
+  condition ending in `=== null` does too.
+- When the last argument of a call is a plain variable, the line is that of the
+  first argument, unless PHP already knows the function while compiling. An
+  assignment to a variable carries the line of the variable, and a closure the
+  line it ends on.
+- A `match` compiled to a jump table has one opcode on the line of its subject;
+  any other has one on the line of each condition, for that arm only.
+- The entry of a `finally` after an exception carries the line of its first
+  statement, and a `for` without a condition that of its last increment.
+
+A line that still allows two readings stays unmatched.
+
 Measured on the scale corpus of [scale.md](scale.md) (symfony, laravel,
 drupal, doctrine/orm, doctrine/dbal and phpunit, 34,607 files compiled with
 every file selected, PHP 8.5.13), with `write_report()` and `opcov doctor
@@ -274,8 +296,26 @@ every file selected, PHP 8.5.13), with `write_report()` and `opcov doctor
 | after | 381,982 | 33,508 | 348,474 | 348,195 (99.92 %) |
 | loops around `try`/`catch` | 381,982 | 33,508 | 348,474 | **348,251 (99.94 %)** |
 
+Those rows are the Rust mapper on the corpus cloned on 23 November 2026. The Go
+mapper was measured on newer clones of the same repositories, whose commits
+are listed in [scale.md](scale.md#source-mapping), with the Rust mapper reading
+the same report:
+
+| 32,726 files | outcomes | `Engine` | source outcomes | with a span |
+|---|---|---|---|---|
+| Rust | 339,240 | 29,584 | 309,656 | 309,434 (99.928 %) |
+| Go | 339,240 | 29,584 | 309,656 | **309,647 (99.997 %)** |
+
+The Go mapper gives each of the 309,434 outcomes the same construct and span as
+before the rules above, and maps 213 more. The 9 left are:
+
+| Outcomes | Cause |
+|---|---|
+| 5 | `MatchArm` of a `match` that is the body of an outer arm on the same line, where class constants of another class decide whether either is a jump table. |
+| 4 | `IfTrue`/`IfFalse` on the test of a `for` and a `while (true)` whose body always returns or throws. |
+
 `Engine` outcomes (the fallback edge of a frameless call) have no source
-construct by design and are left out. What changed:
+construct by design and are left out. What changed in the Rust mapper:
 
 - `isset` with several arguments: each added argument is a short-circuit of
   its own (above) and had no construct.
@@ -298,7 +338,7 @@ construct by design and are left out. What changed:
   edge from every block of a `try` to its `catch` and `finally`; this mapped
   56 of the 60 unmatched outcomes on loop tests.
 
-The 223 outcomes still without a span:
+The 223 outcomes the Rust mapper left without a span:
 
 | Outcomes | Cause |
 |---|---|

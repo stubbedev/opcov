@@ -71,6 +71,28 @@ What was changed, each measured on the corpus before and after:
   of once per function, and closures and anonymous classes are ranked only
   when a compilation has a selected function.
 
+### Source mapping
+
+The share of outcomes mapped to a construct with an exact span
+([branch-semantics.md](branch-semantics.md#source-mapping-coverage)) is measured
+the same way: the driver compiles the copy with every file selected and calls
+`write_report()`, and `opcov doctor --report` lists what it cannot map. The Go
+mapper was measured on clones made on 22 December 2026, each at the last commit
+of its default branch before 24 November 2026:
+
+| Repository | Commit | Date |
+|---|---|---|
+| symfony/symfony (8.3) | `e9b64eb3a3dd` | 2026-11-23 |
+| laravel/framework (13.x) | `817f2fc80be4` | 2026-11-23 |
+| drupal/core (11.x) | `0fe9ddd8f01e` | 2026-11-20 |
+| doctrine/orm (3.8.x) | `73bb4882e13d` | 2026-11-23 |
+| doctrine/dbal (4.6.x) | `ca298a6f875e` | 2026-11-23 |
+| sebastianbergmann/phpunit (main) | `ceb945e501d5` | 2026-11-23 |
+
+That is 32,747 PHP files and 5,152,770 lines, 21 of the files left out as above.
+Of 309,656 source outcomes the Go mapper maps **309,647 (99.997 %)**, the Rust
+mapper 309,434 (99.928 %).
+
 ### Hashing, path resolution and handler resets
 
 A second round, measured the same way (minimum of five interleaved runs,

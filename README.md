@@ -43,8 +43,8 @@ runs, PHP 8.5.13. opcov collects lines, outcomes and loops; PCOV lines only.
 
 Gating a real branch (symfony/string, 2,932 tests), the coverage run takes 314
 times as long under Xdebug path coverage as under opcov
-([gate.md](docs/gate.md)). On a 4.97-million-line corpus (Symfony, Laravel,
-Drupal, Doctrine, PHPUnit) 99.94% of source outcomes map to a source construct
+([gate.md](docs/gate.md)). On a 5.15-million-line corpus (Symfony, Laravel,
+Drupal, Doctrine, PHPUnit) 99.997% of source outcomes map to a source construct
 with an exact span ([scale.md](docs/scale.md),
 [branch-semantics.md](docs/branch-semantics.md)). Full tables, method and
 profiles: [benchmarks.md](docs/benchmarks.md).
