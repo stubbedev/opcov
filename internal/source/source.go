@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/oserror"
 	"github.com/stubbedev/opcov/internal/report"
+	"github.com/stubbedev/opcov/internal/syntax"
 )
 
 const (
@@ -56,4 +57,25 @@ func KeyFile(path report.SourcePath) (cfg.FilePath, error) {
 		return cfg.FilePath{}, fmt.Errorf(errKeyFile, path, err)
 	}
 	return key, nil
+}
+
+func Load(paths report.PathBase, path report.SourcePath, file report.FileCoverage) (*syntax.SourceFile, error) {
+	content, err := ReadVerified(paths, path, file)
+	if err != nil {
+		return nil, err
+	}
+	key, err := KeyFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return syntax.Parse(key, string(content))
+}
+
+func MatchOutcomes(function *syntax.FunctionSource, outcomes []report.Outcome) syntax.Matching {
+	refs := make([]syntax.OutcomeRef, len(outcomes))
+	for index, outcome := range outcomes {
+		probe := outcome.Probe()
+		refs[index] = syntax.OutcomeRef{Site: probe.Site, Kind: probe.Kind.Get(), Line: probe.Line}
+	}
+	return function.MatchOutcomes(refs)
 }

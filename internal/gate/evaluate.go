@@ -91,18 +91,6 @@ func (f *evaluatedFile) finish(typed *answered) FileResult {
 	return FileResult{Path: f.path, Functions: functions}
 }
 
-func load(paths report.PathBase, path report.SourcePath, file report.FileCoverage) (*syntax.SourceFile, error) {
-	content, err := source.ReadVerified(paths, path, file)
-	if err != nil {
-		return nil, err
-	}
-	key, err := source.KeyFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return syntax.Parse(key, string(content))
-}
-
 func sortedLines(lines map[cfg.Line]report.HitSet) []cfg.Line {
 	sorted := make([]cfg.Line, 0, len(lines))
 	for line := range lines {
@@ -178,7 +166,7 @@ func (c *fileContext) evaluate(index int) evaluated {
 }
 
 func evaluateFile(header report.Header, path report.SourcePath, file report.FileCoverage, changed []changes.File) (evaluatedFile, error) {
-	parsed, err := load(header.Paths, path, file)
+	parsed, err := source.Load(header.Paths, path, file)
 	if err != nil {
 		return evaluatedFile{}, failure.NewFailed(err.Error())
 	}

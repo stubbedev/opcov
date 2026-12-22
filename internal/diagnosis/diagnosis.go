@@ -56,18 +56,6 @@ type diagnosed struct {
 	outcomes int
 }
 
-func parse(paths report.PathBase, path report.SourcePath, file report.FileCoverage) (*syntax.SourceFile, error) {
-	content, err := source.ReadVerified(paths, path, file)
-	if err != nil {
-		return nil, err
-	}
-	key, err := source.KeyFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return syntax.Parse(key, string(content))
-}
-
 func diagnose(path report.SourcePath, coverage report.FileCoverage, parsed *syntax.SourceFile) diagnosed {
 	found := diagnosed{file: File{Path: path}}
 	for _, key := range slices.SortedFunc(maps.Keys(coverage.Functions), cfg.CompareFunctionKeys) {
@@ -78,12 +66,7 @@ func diagnose(path report.SourcePath, coverage report.FileCoverage, parsed *synt
 			found.file.Missing = append(found.file.Missing, MissingFunction{Function: key, Reason: err.Error()})
 			continue
 		}
-		refs := make([]syntax.OutcomeRef, len(outcomes))
-		for index, outcome := range outcomes {
-			probe := outcome.Probe()
-			refs[index] = syntax.OutcomeRef{Site: probe.Site, Kind: probe.Kind.Get(), Line: probe.Line}
-		}
-		matching := located.MatchOutcomes(refs)
+		matching := source.MatchOutcomes(located, outcomes)
 		for index, matched := range matching.Outcomes() {
 			if _, reason := matched.Location(); reason != nil {
 				found.file.Outcomes = append(found.file.Outcomes, UnmatchedOutcome{
@@ -111,7 +94,7 @@ func Of(reportPath string) (Diagnosis, *failure.Failure) {
 			return checked
 		},
 		func(_ int, path report.SourcePath, file report.FileCoverage) (diagnosed, error) {
-			parsed, err := parse(header.Paths, path, file)
+			parsed, err := source.Load(header.Paths, path, file)
 			if err != nil {
 				return diagnosed{}, failure.NewFailed(err.Error())
 			}

@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/opcov/internal/kind"
 	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/report"
+	"github.com/stubbedev/opcov/internal/source"
 	"github.com/stubbedev/opcov/internal/syntax"
 )
 
@@ -195,12 +196,7 @@ func (m *matched) construct(site cfg.OpIndex, edge kind.EdgeKind) (*syntax.Const
 }
 
 func (f *function) matched() *matched {
-	refs := make([]syntax.OutcomeRef, len(f.outcomes))
-	for index, outcome := range f.outcomes {
-		probe := outcome.Probe()
-		refs[index] = syntax.OutcomeRef{Site: probe.Site, Kind: probe.Kind.Get(), Line: probe.Line}
-	}
-	return &matched{source: f.source, matching: f.source.MatchOutcomes(refs)}
+	return &matched{source: f.source, matching: source.MatchOutcomes(f.source, f.outcomes)}
 }
 
 func (f *function) staleOutcomeMarkers(m *matched) []MarkerFinding {
