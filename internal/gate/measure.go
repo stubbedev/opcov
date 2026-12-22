@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/kind"
 	"github.com/stubbedev/opcov/internal/outcomes"
+	"github.com/stubbedev/opcov/internal/paths"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/source"
 	"github.com/stubbedev/opcov/internal/syntax"
@@ -41,6 +42,7 @@ type evaluated struct {
 	outcomes []outcomeCandidate
 	analysed []analysedCandidate
 	end      *endCandidate
+	paths    *paths.Function
 }
 
 type measured struct {

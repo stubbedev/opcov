@@ -110,6 +110,7 @@ func renderFunction(out *strings.Builder, function *FunctionResult) {
 	for _, marker := range function.StrayMarkers {
 		fmt.Fprintf(out, markerText, marker.Line, marker.Problem)
 	}
+	function.Paths.renderText(out)
 	renderOutside(out, function)
 }
 
@@ -302,6 +303,7 @@ func encodeFunction(e *strictjson.Encoder, function FunctionResult) {
 	if len(function.LoopsOutsideTests) > 0 {
 		encodeList(e, fieldLoopsOutside, function.LoopsOutsideTests, encodeLoopOutside)
 	}
+	function.Paths.encode(e)
 	encodeList(e, fieldLines, function.Lines, encodeLineTests)
 	e.EndObject()
 }

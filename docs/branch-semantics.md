@@ -481,10 +481,12 @@ coverage on everything both can express; these are the differences by design:
 
 - **`??`, `?:` and `?->` are split.** Xdebug does not report the two sides of
   these operators as separate branches; opcov reports both outcomes of each.
-- **Outcomes, not paths.** Xdebug's path coverage enumerates the paths through
-  a function, whose number grows exponentially with its branches. opcov
-  reports every outcome (edge) and never enumerates paths; the PHPUnit driver
-  refuses path coverage instead of inventing paths
+- **Paths are counted, not enumerated.** Xdebug's path coverage lists the paths
+  through a function, whose number grows exponentially with its branches. opcov
+  records the paths calls took (`opcov.path_coverage=1`) beside a graph of the
+  possible ones, and `opcov gate --paths` counts the feasible ones on that graph
+  ([gate.md](gate.md#paths-no-test-took)). The PHPUnit driver refuses
+  `--path-coverage`, since php-code-coverage expects the list
   ([phpunit.md](phpunit.md#phpunit-133-the-opcov-driver)).
 - **Loops run zero and two or more times.** Xdebug cannot express either;
   opcov reports both per loop.

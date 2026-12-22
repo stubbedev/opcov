@@ -94,7 +94,7 @@ func Of(reportPath string) (Diagnosis, *failure.Failure) {
 			return checked
 		},
 		func(_ int, path report.SourcePath, file report.FileCoverage) (diagnosed, error) {
-			parsed, err := source.Load(header.Paths, path, file)
+			parsed, _, err := source.Load(header.Paths, path, file)
 			if err != nil {
 				return diagnosed{}, failure.NewFailed(err.Error())
 			}

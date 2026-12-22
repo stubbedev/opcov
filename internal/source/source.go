@@ -59,16 +59,18 @@ func KeyFile(path report.SourcePath) (cfg.FilePath, error) {
 	return key, nil
 }
 
-func Load(paths report.PathBase, path report.SourcePath, file report.FileCoverage) (*syntax.SourceFile, error) {
+func Load(paths report.PathBase, path report.SourcePath, file report.FileCoverage) (*syntax.SourceFile, string, error) {
 	content, err := ReadVerified(paths, path, file)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	key, err := KeyFile(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return syntax.Parse(key, string(content))
+	text := string(content)
+	parsed, err := syntax.Parse(key, text)
+	return parsed, text, err
 }
 
 func MatchOutcomes(function *syntax.FunctionSource, outcomes []report.Outcome) syntax.Matching {

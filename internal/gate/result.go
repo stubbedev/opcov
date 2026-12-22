@@ -344,10 +344,11 @@ type FunctionResult struct {
 	OutcomesOutsideTests []OutcomeOutside
 	LoopsOutsideTests    []LoopOutside
 	Lines                []LineTests
+	Paths                *PathCoverage
 }
 
 func (f *FunctionResult) findings() int {
-	return len(f.UncoveredLines) + len(f.UnseenOutcomes) + len(f.LoopsNeverZero) + len(f.LoopsNeverTwice) + len(f.StrayMarkers)
+	return len(f.UncoveredLines) + len(f.UnseenOutcomes) + len(f.LoopsNeverZero) + len(f.LoopsNeverTwice) + len(f.StrayMarkers) + f.Paths.findings()
 }
 
 type FileResult struct {

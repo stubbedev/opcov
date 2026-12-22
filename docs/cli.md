@@ -349,8 +349,7 @@ scripts that has to follow each of its releases.
 Left out, with the reason:
 
 - **Path coverage** (`--path-coverage`, the `Paths:` lines and path counts):
-  opcov records outcomes and loop iterations, not paths through a function,
-  so there is nothing to report.
+  not converted, also when the report holds paths (`opcov.path_coverage=1`).
 - **Coverage targeting of Pest tests** (`covers()`, `mutates()`): Pest declares
   them by calling functions, not in attributes, and generates the test classes
   while it runs, so there is no class to read and `--coverage-targeting` fails
@@ -373,6 +372,7 @@ opcov gate --report out.json --files app/Foo.php:10-20,31 app/Bar.php
 | `--files <ENTRY>...` | Changed files as `path[:start-end[,start-end...]]`, or `@listfile` with one entry per line; `@-` reads the list from standard input. A bare path means the whole file; `:N` means line `N`. |
 | `--strip <N>` | Leading path components to remove from diff paths, as `patch -p` (default 1, which removes git's `a/` and `b/`). |
 | `--base <DIR>` | The directory changed paths are relative to (default: the current directory). They are resolved lexically against it and then made relative to the report's `paths.root`. |
+| `--paths <PERCENT>` | Also require this share, 1 to 100, of the feasible paths of every changed function ([gate.md](gate.md#paths-no-test-took)). Needs a report from a run with `opcov.path_coverage=1`. Without the option paths are neither checked nor shown. |
 | `--format <text\|json>` | Output format (default `text`). `text` lists the findings per changed file and function and ends with a summary line; `json` writes the same result as one object on one line. Both are shown below. |
 
 Exactly one of `--diff` and `--files` is required.
@@ -403,6 +403,9 @@ Exactly one of `--diff` and `--files` is required.
 | loops never zero | loops no test or bucket ran zero times (never a loop whose `zero` is `null`) |
 | loops never twice | loops no test or bucket ran two or more times |
 | stray markers | `opcov:` markers that acknowledge no single outcome, that the analyzer's types make redundant, or that a test contradicts ([gate.md](gate.md#markers-for-facts-about-the-data)) |
+
+With `--paths`, a changed function whose tests took less than the given share of
+its feasible paths is one more finding.
 
 A bucket is what ran outside every test: the bootstrap, the data providers of
 a test class, its class setup, or between tests (a destructor the garbage
@@ -513,6 +516,26 @@ not (a `for`, `while` or `do` loop, no Composer project, or an expression it
 could not type).
 An `unloaded` file's `changed` is `"whole_file"` or `parts`:
 its changed lines, and the lines that runs of removed lines stood before.
+
+With `--paths 80` each function also has its paths. Text:
+
+```
+    paths: 1 of 2 feasible taken (50%), below 80%
+    untaken path: o1 IfFalse at line 9 -> o3 IfFalse at line 12
+```
+
+JSON, a member of the function:
+
+```json
+"paths":{"taken":1,"feasible":"2","exact":true,"threshold":80,"gaps":[],
+  "untaken":[[{"id":"o1","kind":"IfFalse","line":9,"span":null},
+    {"id":"o3","kind":"IfFalse","line":12,"span":null}]]}
+```
+
+`feasible` is a decimal string, since the number can exceed 64 bits, and `null`
+when the paths could not be counted, which is a finding. `exact` is `false` when it
+is an upper bound (text: "at most"). `untaken` lists up to 20 paths, each as the
+outcomes that define it. `gaps` says why `taken` may be incomplete.
 
 ### Diff input
 

@@ -39,6 +39,10 @@ const (
 	errNoBase        = "cannot type the changed outcomes: the base %s does not exist"
 	errUntyped       = "cannot type the changed outcomes in %s: %v"
 	rootSeparator    = "/"
+	argPaths         = "paths"
+	percentValue     = "PERCENT"
+	gatePathsHelp    = "Also require this share (1 to 100) of the feasible paths of every changed function, from a run with opcov.path_coverage=1"
+	errPercent       = "--%s takes a percentage from 1 to 100, not %d"
 )
 
 var reportFormats = []string{formatText, formatJSON}
@@ -54,6 +58,7 @@ func gateCommand(version string) subcommand {
 				{ID: argFiles, Long: argFiles, ValueName: entryValue, Help: filesHelp, Variadic: true, Accepts: cli.AnyText},
 				stripArg(),
 				{ID: argBase, Long: argBase, ValueName: rootValue, Help: baseHelp},
+				{ID: argPaths, Long: argPaths, ValueName: percentValue, Help: gatePathsHelp, Accepts: cli.Uint64},
 				reportFormatArg(),
 			},
 			Groups: []cli.ExactlyOne{{ID: changesGroup, Args: []string{argDiff, argFiles}}},
@@ -189,6 +194,17 @@ func (p projectProver) typed(root string, files map[string]outcomes.Sites) (type
 	return outcomes.New(x, consumers.Runtime(x)).Typed(files)
 }
 
+func pathThreshold(matches *cli.Matches) (uint8, *failure.Failure) {
+	if !matches.Has(argPaths) {
+		return 0, nil
+	}
+	percent := matches.Number(argPaths)
+	if percent < 1 || percent > gate.FullPercent {
+		return 0, failure.NewFailed(fmt.Sprintf(errPercent, argPaths, percent))
+	}
+	return uint8(percent), nil
+}
+
 func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, *failure.Failure) {
 	header, failed := stream.Header(matches.Value(argReport))
 	if failed != nil {
@@ -202,11 +218,15 @@ func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, 
 	if failed != nil {
 		return failure.Clean, failed
 	}
+	threshold, failed := pathThreshold(matches)
+	if failed != nil {
+		return failure.Clean, failed
+	}
 	identity, failed := buildIdentity(version)
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	input := gate.Input{Report: matches.Value(argReport), Header: header, Changes: changed, Base: base}
+	input := gate.Input{Report: matches.Value(argReport), Header: header, Changes: changed, Base: base, Paths: threshold}
 	prover := projectProver{paths: header.Paths, base: base, version: version, store: live.Store{Identity: identity, Notices: s.err}}
 	result, failed := gate.Evaluate(input, prover)
 	if failed != nil {

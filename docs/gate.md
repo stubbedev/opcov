@@ -370,6 +370,48 @@ is not one of the project's autoloaded sources, the loop is not typed and
 counts. A Composer project that cannot be indexed (missing autoload maps, an
 unreadable file) is an error (exit code 2).
 
+### Paths no test took
+
+Every outcome can be covered while a combination of them is not: with
+`$a ? 'a' : '-'` followed by `$b ? 'b' : '-'`, two tests cover all four outcomes and
+two of the four paths. `opcov gate --paths <PERCENT>` holds every changed function
+to a share of its feasible paths and lists the ones no test took, each by the
+decisions that define it. The run needs
+[`opcov.path_coverage=1`](configuration.md#opcovpath_coverage); a report without
+paths is an error (exit code 2).
+
+A path is the sequence of outcomes one call takes, with each loop run zero, one,
+or two or more times ([how-it-works.md](how-it-works.md#paths)). The gate counts
+them on the function's graph without listing them, so millions of paths in one
+function are counted too.
+
+A path is left out only when it is impossible:
+
+- it takes an outcome the gate lists as "cannot be taken", or skips a loop it lists
+  as "cannot run zero times", by type or by marker;
+- it goes on after a call the analyzer types `never`, where the block of a
+  decision ends with that call as a statement;
+- it needs two answers from one variable that did not change in between:
+  `$s === null` and later `is_string($s)` for a `?string $s`, `$a && $b` and later
+  `!$a`, or `$k === 3` after the `match` arm for `1`
+  (when every arm of the `match` is a distinct literal).
+
+The last rule covers comparisons with literals and class constants, truth
+tests, `is_*()`, `isset`, `empty`, `??`, `instanceof` and `match` on a local
+variable or parameter. It ignores a variable that is bound by reference, static or
+global, written inside a loop, `switch` or `match`, or passed to a call whose
+signature is not in the same class or PHP itself.
+
+The gate does not follow assigned values, properties, array elements, `switch`
+cases or `match (true)`, so some listed paths cannot happen (`$found = false`
+followed by `if ($found)`). They count against the threshold, so 100% is not
+always reachable. A path a test took that these rules call impossible stops the
+gate with an error: a type or docblock the gate relied on is wrong, or the rule is.
+
+When the combinations of variable states to follow exceed 65536, the function's
+count is an upper bound, shown as "at most". The percentage is then too low, never
+too high.
+
 ### Markers for facts about the data
 
 Some outcomes cannot be taken only because of a fact about the data that no
@@ -644,17 +686,37 @@ What the run shows:
   count lines only the fallback has
   ([how-it-works.md](how-it-works.md#compiling-a-file)), so those findings and
   their three explanations are gone and no row needs an opcov-defect entry.
-- **Paths.** Xdebug enumerated thousands of paths through the changed
-  functions and almost all of them were never taken; a path threshold on this
-  branch would not be reachable.
+- **Paths.** Xdebug enumerated 14839 paths through the changed functions, 14699
+  never taken. `opcov gate --paths 100` on the same branch, in a separate run,
+  measured the 32 changed functions that have code. 11 of them have every feasible
+  path taken. 28 have at most 50 feasible paths each, 339 together, of which 133
+  were taken. The other four have 114, 1598, 2952 and, for
+  `AbstractUnicodeString::wcswidth`, 26754157, so no path threshold is reachable
+  for `wcswidth`.
+
+### Cost of recording paths
+
+The symfony/string suite above, on an Intel Core Ultra 7 258V with PHP 8.5.13:
+
+| run | user-space instructions, median of 7 | x no coverage |
+|---|---|---|
+| no coverage | 4926 M | 1.000 |
+| opcov | 5390 M | 1.094 |
+| opcov, `opcov.path_coverage=1` | 5473 M | 1.111 |
+
+The table counts instructions because other work kept the machine at a load of
+about 20, which moved wall-clock times by more than the difference; the counts of
+one run differ by less than 0.02% between repetitions. The report grew from 834 to
+975 kB. The gate took 0.73 s of CPU time without `--paths` and 0.79 s with it
+(median of 15).
 
 ## Migration notes
 
 A traditional gate on Xdebug coverage combines a coverage threshold on the
 changed code (lines, often branches, sometimes paths) with mutation testing
 (Infection) for what coverage cannot see. With opcov, some of the mutation
-rules become coverage rules, the coverage rules get stricter, and the paths
-go away.
+rules become coverage rules, the coverage rules get stricter, and paths are
+counted without the impossible ones.
 
 ### Rules that become plain coverage checks
 
@@ -667,13 +729,11 @@ go away.
 | The implicit `else` of an `if` ran | php-code-coverage counts blocks: the block after the `if` runs whenever the condition is true too, so it is taken without the condition ever being false. Path coverage showed the missing path. | unseen `IfFalse` |
 | `&&`/`||` short-circuited and evaluated | The join block after the condition runs on both outcomes, so block coverage cannot tell which one happened. | unseen `ShortCircuit` / `Evaluate` |
 
-A path-coverage threshold has no opcov counterpart: opcov reports every
-outcome (edge) and loop finding and never enumerates paths. Paths grow
-exponentially with the decisions of a function (the comparison above shows
-functions with thousands of paths), so a path threshold is rarely reachable;
-the edges and loop findings above are the parts of it a test can be written
-for. Replace a path threshold by "no unseen outcome and no loop finding in the
-changed functions".
+A path-coverage threshold becomes [`--paths`](#paths-no-test-took), but not at the
+same number: opcov leaves impossible paths out and counts loop iterations
+differently. Paths grow exponentially with the decisions of a function, so a high
+threshold holds only for small functions. "No unseen outcome and no loop finding
+in the changed functions" is the rule to start with.
 
 The executable lines differ in two documented places
 ([branch-semantics.md](branch-semantics.md#executable-lines)): a line that

@@ -145,6 +145,7 @@ fn function(
         .ok(),
         outcomes: IdSorted::new(outcomes)?,
         loops: IdSorted::default(),
+        paths: None,
     });
 }
 

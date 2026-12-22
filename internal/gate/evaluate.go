@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/filter"
+	"github.com/stubbedev/opcov/internal/paths"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/source"
@@ -40,6 +41,7 @@ type Input struct {
 	Header  report.Header
 	Changes []changes.File
 	Base    string
+	Paths   uint8
 }
 
 type evaluatedFile struct {
@@ -59,6 +61,11 @@ func (f *evaluatedFile) sites() *siteSet {
 		}
 		if function.end != nil {
 			sites.ends[function.end.offset] = true
+		}
+		if function.paths != nil {
+			for _, end := range function.paths.Ends() {
+				sites.ends[end] = true
+			}
 		}
 	}
 	return sites
@@ -101,11 +108,13 @@ func sortedLines(lines map[cfg.Line]report.HitSet) []cfg.Line {
 }
 
 type fileContext struct {
-	tests     report.TestTable
-	coverage  report.FileCoverage
-	lines     []cfg.Line
-	source    *syntax.SourceFile
-	functions []syntax.FunctionSource
+	tests      report.TestTable
+	coverage   report.FileCoverage
+	lines      []cfg.Line
+	source     *syntax.SourceFile
+	functions  []syntax.FunctionSource
+	path       report.SourcePath
+	conditions *paths.File
 }
 
 func (c *fileContext) evaluate(index int) evaluated {
@@ -165,16 +174,26 @@ func (c *fileContext) evaluate(index int) evaluated {
 	return evaluated{result: result, outcomes: measuredFunction.outcomes, analysed: measuredFunction.analysed, end: end}
 }
 
-func evaluateFile(header report.Header, path report.SourcePath, file report.FileCoverage, changed []changes.File) (evaluatedFile, error) {
-	parsed, err := source.Load(header.Paths, path, file)
+func evaluateFile(input Input, path report.SourcePath, file report.FileCoverage, changed []changes.File) (result evaluatedFile, err error) {
+	header := input.Header
+	parsed, src, err := source.Load(header.Paths, path, file)
 	if err != nil {
 		return evaluatedFile{}, failure.NewFailed(err.Error())
 	}
-	c := &fileContext{tests: header.Tests, coverage: file, lines: sortedLines(file.Lines), source: parsed, functions: parsed.Functions()}
+	c := &fileContext{tests: header.Tests, coverage: file, lines: sortedLines(file.Lines), source: parsed, functions: parsed.Functions(), path: path}
+	if input.Paths > 0 {
+		if c.conditions, err = paths.Read(path.String(), src); err != nil {
+			return evaluatedFile{}, failure.NewFailed(err.Error())
+		}
+		defer func() { err = errors.Join(err, c.conditions.Close()) }()
+	}
 	selected := ChangedFunctions(c.functions, changed)
 	functions := make([]evaluated, len(selected))
 	for position, index := range selected {
 		functions[position] = c.evaluate(index)
+		if err := c.planPaths(&functions[position], index); err != nil {
+			return evaluatedFile{}, err
+		}
 	}
 	return evaluatedFile{path: path, functions: functions}, nil
 }
@@ -366,7 +385,7 @@ func Evaluate(input Input, prover Prover) (Result, *failure.Failure) {
 	err := stream.Entries(input.Report, input.Header,
 		func(path report.SourcePath) bool { _, wanted := byPath[path]; return wanted },
 		func(_ int, path report.SourcePath, file report.FileCoverage) (evaluatedFile, error) {
-			return evaluateFile(input.Header, path, file, byPath[path])
+			return evaluateFile(input, path, file, byPath[path])
 		},
 		func(file evaluatedFile) error {
 			files = append(files, file)
@@ -383,6 +402,9 @@ func Evaluate(input Input, prover Prover) (Result, *failure.Failure) {
 	measuredPaths := make(map[report.SourcePath]bool, len(files))
 	for index := range files {
 		result.Files[index] = files[index].finish(typed[files[index].path])
+		if failed := files[index].judgePaths(&result.Files[index], typed[files[index].path], input.Paths); failed != nil {
+			return Result{}, failed
+		}
 		measuredPaths[files[index].path] = true
 	}
 	var missing []target
