@@ -234,6 +234,10 @@ mod plan {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "unrolls past the 4,096 node limit, which miri's interpreter cannot do in useful time"
+    )]
     fn a_function_too_large_to_unroll_has_no_graph() {
         let count: u32 = 5_000;
         let mut blocks: Vec<BlockInput> = (0..count)
