@@ -14,6 +14,7 @@ const (
 	and
 	or
 	tested
+	recalled
 )
 
 type condition struct {
@@ -61,6 +62,7 @@ type effect struct {
 	enters   int
 	requires int
 	asserts  []assertion
+	moves    []move
 }
 
 type state struct {
@@ -119,6 +121,11 @@ func (s state) truth(initial subjects, c *condition) truth {
 		return s.conjunction(initial, c, fails)
 	case or:
 		return s.conjunction(initial, c, holds)
+	case recalled:
+		if known := s.truth(initial, c.left); known != unknown {
+			return known
+		}
+		return s.truth(initial, c.right)
 	case tested:
 		current := s.value(initial, c.subject)
 		_, maybe := c.test.assert(current, true)
@@ -157,6 +164,12 @@ func (s state) assert(initial subjects, c *condition, value bool) (state, bool) 
 		return s.assertPair(initial, c, value, true)
 	case or:
 		return s.assertPair(initial, c, value, false)
+	case recalled:
+		next, possible := s.assert(initial, c.left, value)
+		if !possible {
+			return s, false
+		}
+		return next.assert(initial, c.right, value)
 	case tested:
 		next, possible := c.test.assert(s.value(initial, c.subject), value)
 		if !possible {
@@ -204,6 +217,9 @@ func (s state) after(initial subjects, e effect) (state, bool) {
 	if e.iterates {
 		s.decided = nil
 	}
+	for _, moved := range e.moves {
+		s = s.with(moved.to, moved.source.moved(s, initial))
+	}
 	return s, true
 }
 
@@ -229,6 +245,9 @@ func (l live) reads(e effect) {
 	}
 	for _, asserted := range e.asserts {
 		l.condition(asserted.condition)
+	}
+	for _, moved := range e.moves {
+		moved.source.reads(l)
 	}
 }
 

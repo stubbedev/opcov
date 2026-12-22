@@ -19,13 +19,17 @@ const (
 	fieldFeasible    = "feasible"
 	fieldExact       = "exact"
 	fieldThreshold   = "threshold"
+	fieldLimit       = "limit"
+	fieldHeld        = "held"
 	fieldGaps        = "gaps"
 	fieldUntaken     = "untaken"
 	errNoPaths       = "%s: the report records no paths for %s: run the tests with opcov.path_coverage=1"
-	pathsText        = "    paths: %d of %s%s feasible taken (%s%%), %s %d%%\n"
+	pathsText        = "    paths: %d of %s%s feasible taken (%s%%), %s %d%%"
 	atMostText       = "at most "
 	belowText        = "below"
 	reachedText      = "at least"
+	notHeldText      = "not held to"
+	overLimitText    = ": over the limit of %s"
 	unmeasuredPaths  = "    paths: not measured\n"
 	pathGapsText     = "    paths are recorded incompletely: %s\n"
 	untakenText      = "    untaken path: %s\n"
@@ -36,13 +40,22 @@ const (
 	morePathsText    = "    and %s more untaken path(s)\n"
 )
 
+type PathRule struct {
+	Threshold uint8
+	Limit     *big.Int
+}
+
 type PathCoverage struct {
 	paths.Coverage
-	Threshold uint8
+	PathRule
+}
+
+func (c *PathCoverage) overLimit() bool {
+	return c.Limit != nil && c.Feasible != nil && c.Feasible.Cmp(c.Limit) > 0
 }
 
 func (c *PathCoverage) below() bool {
-	if c == nil {
+	if c == nil || c.overLimit() {
 		return false
 	}
 	if c.Feasible == nil {
@@ -82,7 +95,7 @@ func (c *fileContext) planPaths(function *evaluated, index int) error {
 	return err
 }
 
-func (e *evaluated) judgePaths(result *FunctionResult, typed *answered, threshold uint8) error {
+func (e *evaluated) judgePaths(result *FunctionResult, typed *answered, rule PathRule) error {
 	if e.paths == nil {
 		return nil
 	}
@@ -102,13 +115,13 @@ func (e *evaluated) judgePaths(result *FunctionResult, typed *answered, threshol
 	if err != nil {
 		return err
 	}
-	result.Paths = &PathCoverage{Coverage: coverage, Threshold: threshold}
+	result.Paths = &PathCoverage{Coverage: coverage, PathRule: rule}
 	return nil
 }
 
-func (f *evaluatedFile) judgePaths(result *FileResult, typed *answered, threshold uint8) *failure.Failure {
+func (f *evaluatedFile) judgePaths(result *FileResult, typed *answered, rule PathRule) *failure.Failure {
 	for index := range f.functions {
-		if err := f.functions[index].judgePaths(&result.Functions[index], typed, threshold); err != nil {
+		if err := f.functions[index].judgePaths(&result.Functions[index], typed, rule); err != nil {
 			return failure.NewFailed(fmt.Errorf(filedError, f.path, result.Functions[index].Key, err).Error())
 		}
 	}
@@ -142,10 +155,17 @@ func (c *PathCoverage) renderText(out *strings.Builder) {
 		if c.Exact {
 			bound = ""
 		}
-		if c.below() {
+		switch {
+		case c.overLimit():
+			verdict = notHeldText
+		case c.below():
 			verdict = belowText
 		}
 		fmt.Fprintf(out, pathsText, c.Taken, bound, c.Feasible, c.percent(), verdict, c.Threshold)
+		if c.overLimit() {
+			fmt.Fprintf(out, overLimitText, c.Limit)
+		}
+		out.WriteString(lineEnd)
 	}
 	if len(c.Gaps) > 0 {
 		gaps := make([]string, len(c.Gaps))
@@ -187,6 +207,12 @@ func (c *PathCoverage) encode(e *strictjson.Encoder) {
 	e.Bool(c.Exact)
 	e.Key(fieldThreshold)
 	e.Uint(uint64(c.Threshold))
+	if c.Limit != nil {
+		e.Key(fieldLimit)
+		e.String(c.Limit.String())
+		e.Key(fieldHeld)
+		e.Bool(!c.overLimit())
+	}
 	encodeList(e, fieldGaps, c.Gaps, func(e *strictjson.Encoder, gap report.PathGap) { e.String(gap.String()) })
 	encodeList(e, fieldUntaken, c.Untaken, func(e *strictjson.Encoder, path []report.OutcomeProbe) {
 		strictjson.EncodeSlice(e, path, func(e *strictjson.Encoder, probe report.OutcomeProbe) { encodeOutcome(e, probeFinding(probe)) })

@@ -70,6 +70,8 @@ type scope struct {
 	volatile   map[string]bool
 	unreliable bool
 	repeated   []ast.Span
+	guarded    []ast.Span
+	settled    map[written]ast.Expr
 }
 
 func paramsOf(n ast.Node) ast.Nodes[ast.Param] {
@@ -112,6 +114,11 @@ func newScope(file *File, declared declaration) *scope {
 		}
 	}
 	walkBody(declared.node, s.collect)
+	ast.Children(declared.node, func(child ast.Node) {
+		if child.Kind() == ast.KindBlock {
+			s.settled = s.unconditional(child)
+		}
+	})
 	for name, writes := range s.writes {
 		slices.Sort(writes)
 		if slices.ContainsFunc(writes, s.repeats) {
@@ -121,8 +128,24 @@ func newScope(file *File, declared declaration) *scope {
 	return s
 }
 
-func (s *scope) repeats(written uint32) bool {
-	return slices.ContainsFunc(s.repeated, func(span ast.Span) bool { return span.Start < written && written <= span.End })
+func within(spans []ast.Span, at uint32) bool {
+	return slices.ContainsFunc(spans, func(span ast.Span) bool { return span.Start < at && at <= span.End })
+}
+
+func (s *scope) repeats(at uint32) bool {
+	return within(s.repeated, at)
+}
+
+func (s *scope) interruptible(at uint32) bool {
+	return within(s.guarded, at)
+}
+
+func (s *scope) given(name string, segment int) (ast.Expr, bool) {
+	if segment == 0 {
+		return ast.Expr{}, false
+	}
+	value, settled := s.settled[written{name: name, at: s.writes[name][segment-1]}]
+	return value, settled
 }
 
 func (s *scope) name(v ast.Variable) string {
@@ -186,6 +209,10 @@ func (s *scope) collect(n ast.Node) {
 		s.repeated = append(s.repeated, n.Span())
 		if n.Kind() == ast.KindForeach {
 			s.foreach(ast.Narrow[ast.Foreach](n), end)
+		}
+	case ast.KindTry:
+		if !ast.Narrow[ast.Try](n).Finally().IsNil() {
+			s.guarded = append(s.guarded, n.Span())
 		}
 	case ast.KindStaticVar:
 		s.volatile[s.name(ast.Narrow[ast.StaticVar](n).Var())] = true

@@ -4,6 +4,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/kind"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/syntax"
@@ -20,7 +21,9 @@ type constructKey struct {
 type decided struct {
 	condition *condition
 	match     ast.Match
+	arms      []arm
 	enters    [2]region
+	moves     [2][]move
 }
 
 type region struct {
@@ -56,7 +59,10 @@ func outcomeValue(construct syntax.ConstructKind, edge kind.EdgeKind) (bool, boo
 func newDecisions(s *scope, body ast.Node) *decisions {
 	d := &decisions{conditions: newConditions(s), constructs: map[constructKey]decided{}}
 	walkBody(body, d.collect)
-	ast.Children(body, func(child ast.Node) { d.descend(child, region{exits: true}) })
+	ast.Children(body, func(child ast.Node) {
+		d.descend(child, region{exits: true})
+		d.flow(child, nil)
+	})
 	return d
 }
 
@@ -84,9 +90,9 @@ func (d *decisions) collect(n ast.Node) {
 	switch n.Kind() {
 	case ast.KindIf:
 		statement := ast.Narrow[ast.If](n)
-		d.put(statement.Cond().Span(), syntax.If, decided{condition: c.truthy(statement.Cond())})
+		d.put(statement.Cond().OuterSpan(), syntax.If, decided{condition: c.truthy(statement.Cond())})
 		for _, clause := range statement.ElseIfs().All() {
-			d.put(clause.Cond().Span(), syntax.ElseIf, decided{condition: c.truthy(clause.Cond())})
+			d.put(clause.Cond().OuterSpan(), syntax.ElseIf, decided{condition: c.truthy(clause.Cond())})
 		}
 	case ast.KindTernary:
 		ternary := ast.Narrow[ast.Ternary](n)
@@ -110,7 +116,10 @@ func (d *decisions) collect(n ast.Node) {
 			d.put(n.Span(), syntax.NullsafeMethodCall, decided{condition: c.present(call.Object())})
 		}
 	case ast.KindMatch:
-		d.put(n.Span(), syntax.Match, decided{match: ast.Narrow[ast.Match](n)})
+		match := ast.Narrow[ast.Match](n)
+		d.put(n.Span(), syntax.Match, decided{match: match, arms: c.matchArms(match)})
+	case ast.KindSwitch:
+		d.put(n.Span(), syntax.Switch, decided{arms: c.switchArms(ast.Narrow[ast.Switch](n))})
 	case ast.KindWhile:
 		d.put(n.Span(), syntax.While, decided{condition: c.truthy(ast.Narrow[ast.While](n).Cond())})
 	case ast.KindDoWhile:
@@ -201,36 +210,27 @@ func (d *decisions) through(statement ast.Stmt, rest region) region {
 
 func (d *decisions) branches(branch ast.If, rest region) {
 	cond, construct := branch.Cond(), syntax.If
-	d.enter(cond.Span(), construct, true, d.through(branch.Then(), rest))
+	d.enter(cond.OuterSpan(), construct, true, d.through(branch.Then(), rest))
 	d.descend(branch.Then().Node(), rest)
 	for _, clause := range branch.ElseIfs().All() {
 		cond, construct = clause.Cond(), syntax.ElseIf
-		d.enter(cond.Span(), construct, true, d.through(clause.Body(), rest))
+		d.enter(cond.OuterSpan(), construct, true, d.through(clause.Body(), rest))
 		d.descend(clause.Body().Node(), rest)
 	}
-	d.enter(cond.Span(), construct, false, d.through(branch.Else(), rest))
+	d.enter(cond.OuterSpan(), construct, false, d.through(branch.Else(), rest))
 	if otherwise := branch.Else(); !otherwise.IsNil() {
 		d.descend(otherwise.Node(), rest)
 	}
 }
 
 func (d *decisions) find(construct *syntax.Construct) (decided, bool) {
-	if found, exact := d.constructs[constructKey{start: construct.Offset(), end: construct.EndOffset(), kind: construct.Kind()}]; exact {
-		return found, true
-	}
-	var widest decided
-	width, found := uint32(0), false
-	for key, candidate := range d.constructs {
-		within := construct.Offset() <= key.start && key.end <= construct.EndOffset()
-		if within && key.kind == construct.Kind() && (!found || key.end-key.start > width) {
-			widest, width, found = candidate, key.end-key.start, true
-		}
-	}
-	return widest, found
+	found, known := d.constructs[constructKey{start: construct.Offset(), end: construct.EndOffset(), kind: construct.Kind()}]
+	return found, known
 }
 
 type judged struct {
 	outcome   report.OutcomeID
+	site      cfg.OpIndex
 	edge      kind.EdgeKind
 	construct *syntax.Construct
 }
@@ -240,13 +240,6 @@ func (d *decisions) asserts(j judged) []assertion {
 	if !known {
 		return nil
 	}
-	if j.construct.Kind() == syntax.Match {
-		arm, numbered := j.edge.Arm()
-		if !numbered {
-			return d.conditions.arm(found.match, noArm)
-		}
-		return d.conditions.arm(found.match, int(arm))
-	}
 	value, decides := outcomeValue(j.construct.Kind(), j.edge)
 	if !decides || found.condition == nil {
 		return nil
@@ -254,11 +247,11 @@ func (d *decisions) asserts(j judged) []assertion {
 	return []assertion{{condition: found.condition, value: value}}
 }
 
-func (d *decisions) region(j judged) region {
+func (d *decisions) follows(j judged) (region, []move) {
 	value, decides := outcomeValue(j.construct.Kind(), j.edge)
 	found, known := d.find(j.construct)
 	if !decides || !known {
-		return region{}
+		return region{}, nil
 	}
-	return found.enters[side(value)]
+	return found.enters[side(value)], found.moves[side(value)]
 }

@@ -27,12 +27,13 @@ final class Guard
 `
 
 const (
-	guardPath     = "app/Guard.php"
-	guardOutcomes = `"span":null,"outcomes":[{"id":"o0","site":2,"kind":"IfTrue","line":9,"span":null,"hits":[]},{"id":"o1","site":2,"kind":"IfFalse","line":9,"span":null,"hits":[0]},{"id":"o2","site":5,"kind":"IfTrue","line":12,"span":null,"hits":[0]},{"id":"o3","site":5,"kind":"IfFalse","line":12,"span":null,"hits":[1]}],"loops":[]`
-	guardGraph    = `"graph":{"nodes":[{"ends":false,"next":{"o0":1,"o1":1}},{"ends":false,"next":{"o2":2,"o3":2}},{"ends":true,"next":{}}],"entries":[0]}`
-	guardTaken    = `"taken":[{"entry":0,"outcomes":["o1","o2"],"hits":[0]}]`
-	checkRange    = guardPath + ":7-13"
-	pathsOption   = "--paths"
+	guardPath       = "app/Guard.php"
+	guardOutcomes   = `"span":null,"outcomes":[{"id":"o0","site":2,"kind":"IfTrue","line":9,"span":null,"hits":[]},{"id":"o1","site":2,"kind":"IfFalse","line":9,"span":null,"hits":[0]},{"id":"o2","site":5,"kind":"IfTrue","line":12,"span":null,"hits":[0]},{"id":"o3","site":5,"kind":"IfFalse","line":12,"span":null,"hits":[1]}],"loops":[]`
+	guardGraph      = `"graph":{"nodes":[{"ends":false,"next":{"o0":1,"o1":1}},{"ends":false,"next":{"o2":2,"o3":2}},{"ends":true,"next":{}}],"entries":[0]}`
+	guardTaken      = `"taken":[{"entry":0,"outcomes":["o1","o2"],"hits":[0]}]`
+	checkRange      = guardPath + ":7-13"
+	pathsOption     = "--paths"
+	pathLimitOption = "--path-limit"
 )
 
 func guardProject(t *testing.T, paths string) (string, string) {
@@ -74,6 +75,38 @@ func TestGateFindsAFunctionWhosePathsCouldNotBeDrawn(t *testing.T) {
 	got := runGate(t, directory, reportPath, "--files", checkRange, pathsOption, "1")
 	expectCode(t, got, 1)
 	expectText(t, got.stdout, "paths: not measured", "paths are recorded incompletely: irreducible_loop", "gate: 2 finding(s)")
+}
+
+func TestGateNamesAFunctionOverThePathLimitWithoutHoldingItToTheThreshold(t *testing.T) {
+	directory, reportPath := guardProject(t, recordedPaths(guardGraph, guardTaken, ""))
+	for _, c := range []struct {
+		limit string
+		text  string
+		found string
+		json  string
+	}{
+		{"1", "paths: 1 of 2 feasible taken (50%), not held to 100%: over the limit of 1", "gate: 1 finding(s)", `"feasible":"2","exact":true,"threshold":100,"limit":"1","held":false`},
+		{"2", "paths: 1 of 2 feasible taken (50%), below 100%", "gate: 2 finding(s)", `"feasible":"2","exact":true,"threshold":100,"limit":"2","held":true`},
+	} {
+		arguments := []string{"--files", checkRange, pathsOption, "100", pathLimitOption, c.limit}
+		expectText(t, runGate(t, directory, reportPath, arguments...).stdout, c.text, "untaken path: o1 IfFalse at line 9 -> o3 IfFalse at line 12", c.found)
+		expectText(t, runGate(t, directory, reportPath, append(arguments, "--format", "json")...).stdout, c.json)
+	}
+}
+
+func TestGateRefusesAPathLimitItCannotApply(t *testing.T) {
+	directory, reportPath := guardProject(t, recordedPaths(guardGraph, guardTaken, ""))
+	for _, c := range []struct {
+		arguments []string
+		message   string
+	}{
+		{[]string{pathsOption, "100", pathLimitOption, "0"}, "--path-limit takes a number of paths from 1, not 0"},
+		{[]string{pathLimitOption, "5"}, "--paths <PERCENT>"},
+	} {
+		got := runGate(t, directory, reportPath, append([]string{"--files", checkRange}, c.arguments...)...)
+		expectCode(t, got, 2, c.arguments...)
+		expectText(t, got.stderr, c.message)
+	}
 }
 
 func TestGateIgnoresPathsUnlessAsked(t *testing.T) {

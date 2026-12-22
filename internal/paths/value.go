@@ -34,7 +34,7 @@ const (
 	anyArray   = classEmptyArray | classArray
 	falsy      = classNull | classFalse | classZero | classFloatZero | classEmptyString | classStringZero | classEmptyArray | classObject
 	truthy     = classTrue | classInt | classFloat | classString | classArray | classObject | classResource
-	singletons = classNull | anyBool | classZero | classEmptyString | classStringZero
+	singletons = classNull | anyBool | classZero | classEmptyString | classStringZero | classEmptyArray
 )
 
 type literal struct {
@@ -110,6 +110,27 @@ func (t literalTest) among(v value) (value, bool) {
 	v.only = slices.Compact(only)
 	v.classes &= classes
 	return v, len(only) > 0
+}
+
+type looseTest struct {
+	literal literal
+	alike   class
+	answer  answerTest
+}
+
+func (t looseTest) assert(v value, holds bool) (value, bool) {
+	same := literalTest{literals: []literal{t.literal}}
+	if v.classes&^t.alike == 0 {
+		return same.assert(v, holds)
+	}
+	if !holds {
+		different, possible := same.assert(v, false)
+		if !possible {
+			return v, false
+		}
+		v = different
+	}
+	return t.answer.assert(v, holds)
 }
 
 type answerTest struct {

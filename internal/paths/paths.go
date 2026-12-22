@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"maps"
 	"math/big"
 
 	"github.com/stubbedev/opcov/internal/kind"
@@ -56,6 +57,8 @@ func (f *File) Function(source *syntax.FunctionSource, coverage report.Function)
 	}
 	known := newDecisions(newScope(f, declared), declared.node)
 	matching := source.MatchOutcomes(refs)
+	var asked []judged
+	selecting := map[*syntax.Construct][]judged{}
 	for index, matched := range matching.Outcomes() {
 		id, edge := outcomes[index].Probe().ID, matched.Outcome.Kind
 		if edge.IsLoop() {
@@ -63,17 +66,30 @@ func (f *File) Function(source *syntax.FunctionSource, coverage report.Function)
 				function.loops[id] = loop
 			}
 		}
-		result := effect{iterates: edge.IsLoop()}
+		function.effects[id] = effect{iterates: edge.IsLoop()}
 		if location, unmatched := matched.Location(); unmatched == nil {
 			if construct, found := source.Construct(location); found {
-				asked := judged{outcome: id, edge: edge, construct: construct}
-				result.asserts = known.asserts(asked)
-				if entered := known.region(asked); entered.ends > 0 && !entered.exits {
-					function.regions[id] = entered.ends
+				each := judged{outcome: id, site: matched.Outcome.Site, edge: edge, construct: construct}
+				asked = append(asked, each)
+				if construct.Kind() == syntax.Match || construct.Kind() == syntax.Switch {
+					selecting[construct] = append(selecting[construct], each)
 				}
 			}
 		}
-		function.effects[id] = result
+	}
+	selected := map[report.OutcomeID][]assertion{}
+	for construct, among := range selecting {
+		maps.Copy(selected, known.selected(construct, among))
+	}
+	for _, each := range asked {
+		result := function.effects[each.outcome]
+		result.asserts = append(selected[each.outcome], known.asserts(each)...)
+		var entered region
+		entered, result.moves = known.follows(each)
+		if entered.ends > 0 && !entered.exits {
+			function.regions[each.outcome] = entered.ends
+		}
+		function.effects[each.outcome] = result
 	}
 	function.initial = known.conditions.initial
 	return function, nil

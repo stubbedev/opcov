@@ -9,6 +9,7 @@ Options:
       --strip <N>         Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]
       --base <DIR>        Directory that changed paths are relative to [default: the current directory]
       --paths <PERCENT>   Also require this share (1 to 100) of the feasible paths of every changed function, from a run with opcov.path_coverage=1
+      --path-limit <N>    Do not hold a function with more feasible paths than this to --paths; it is still named with its path count
       --format <FORMAT>   Output format [default: text] [possible values: text, json]
   -h, --help              Print help
 

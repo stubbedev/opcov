@@ -393,24 +393,38 @@ A path is left out only when it is impossible:
   decision ends with that call as a statement;
 - it needs two answers from one variable that did not change in between:
   `$s === null` and later `is_string($s)` for a `?string $s`, `$a && $b` and later
-  `!$a`, or `$k === 3` after the `match` arm for `1`
-  (when every arm of the `match` is a distinct literal).
+  `!$a`, or `$k === 3` after the `match` arm for `1`;
+- it needs an answer that the value assigned to the variable rules out:
+  `if ($found)` when `$found = false` ran and the `if` around `$found = true` was not
+  entered, or `if ($first)` after `$first = $k === 1` when `$k` was `2`.
 
-The last rule covers comparisons with literals and class constants, truth
-tests, `is_*()`, `isset`, `empty`, `??`, `instanceof` and `match` on a local
-variable or parameter. It ignores a variable that is bound by reference, static or
-global, written inside a loop, `switch` or `match`, or passed to a call whose
-signature is not in the same class or PHP itself.
+The last two rules cover comparisons with literals and class constants, truth
+tests, `is_*()`, `isset`, `empty`, `??`, `instanceof`, `match` and `switch` on a
+local variable or parameter, and the conditions of `match (true)`, `match (false)`,
+`switch (true)` and `switch (false)`. A value is followed from a statement that
+assigns it, at the top of the function or of a branch of an `if`: a literal, a
+condition, `new`, a closure, a cast or an array gives what is known about it. The
+rules ignore a variable that is bound by reference, static or global, written
+inside a loop, `switch` or `match`, or passed to a call whose signature is not in the
+same class or PHP itself.
 
-The gate does not follow assigned values, properties, array elements, `switch`
-cases or `match (true)`, so some listed paths cannot happen (`$found = false`
-followed by `if ($found)`). They count against the threshold, so 100% is not
-always reachable. A path a test took that these rules call impossible stops the
+Properties, array elements, what a call returns and a value assigned by a `?:` or
+`??` are not followed, so some listed paths cannot happen (`$id = $map[$key] ?? null`
+falling back, followed by `if ($id)`). They count against the threshold, so 100% is
+not always reachable. A path a test took that these rules call impossible stops the
 gate with an error: a type or docblock the gate relied on is wrong, or the rule is.
 
 When the combinations of variable states to follow exceed 65536, the function's
 count is an upper bound, shown as "at most". The percentage is then too low, never
 too high.
+
+A function with thousands of paths fails every threshold. `--path-limit <N>`
+exempts a changed function with more than `N` feasible paths from `--paths`. The
+gate still names it with its path count and the limit, in text and JSON, and it
+still counts for every other finding. For a count shown as "at most", the
+bound is compared with the limit. A function whose paths could not be drawn has no
+count and stays a finding. There is no default: choose the limit for your code
+([an example](#results)).
 
 ### Markers for facts about the data
 
@@ -689,10 +703,27 @@ What the run shows:
 - **Paths.** Xdebug enumerated 14839 paths through the changed functions, 14699
   never taken. `opcov gate --paths 100` on the same branch, in a separate run,
   measured the 32 changed functions that have code. 11 of them have every feasible
-  path taken. 28 have at most 50 feasible paths each, 339 together, of which 133
-  were taken. The other four have 114, 1598, 2952 and, for
-  `AbstractUnicodeString::wcswidth`, 26754157, so no path threshold is reachable
-  for `wcswidth`.
+  path taken. With `--path-limit 50` four are named and not held:
+  `UnicodeString::indexOfLast` (114 paths), `AbstractString::wordwrap` (1598),
+  `AsciiSlugger::slug` (2088) and `AbstractUnicodeString::wcswidth` (26754157). The
+  other 28 have 345 feasible paths, of which the suite took 133:
+
+  | `--paths` | functions below it | untaken paths to test |
+  |---|---|---|
+  | 25 | 4 | 12 |
+  | 50 | 10 | 69 |
+  | 75 | 14 | 142 |
+  | 100 | 17 | 212 |
+
+  The tests for 25 can be written: calls with random strings, offsets and locales
+  bring all 28 functions above it. Those for 50 cannot all be written. Every string of
+  up to 7 characters over `.`, `a`, `b` and `c` takes 13 of the 43 paths of
+  `quoteCharRanges`, which looks at most 3 characters ahead, so 30% is its
+  maximum: the gate does not know that `$i + 3 < $n` means `$chars[$i + 1]` exists.
+  `AsciiSlugger::createTransliterator` can take at most 7 of 19, because
+  `$id = self::LOCALE_TO_TRANSLITERATOR_ID[$locale] ?? null` is followed by `if ($id)`. Use
+  `--paths 25 --path-limit 50` here and read the listed paths; a higher share
+  asks for tests that cannot exist.
 
 ### Cost of recording paths
 
@@ -732,7 +763,7 @@ counted without the impossible ones.
 A path-coverage threshold becomes [`--paths`](#paths-no-test-took), but not at the
 same number: opcov leaves impossible paths out and counts loop iterations
 differently. Paths grow exponentially with the decisions of a function, so a high
-threshold holds only for small functions. "No unseen outcome and no loop finding
+threshold holds only for small functions; `--path-limit` exempts the others. "No unseen outcome and no loop finding
 in the changed functions" is the rule to start with.
 
 The executable lines differ in two documented places

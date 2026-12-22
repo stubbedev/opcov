@@ -18,7 +18,9 @@ const (
 	rightOperand   = "right"
 	intText        = "int:"
 	stringText     = "string:"
+	emptyArray     = "array:"
 	zeroString     = "0"
+	numericStart   = " \t\n\r\v\f0123456789+-."
 	decimalBase    = 10
 )
 
@@ -51,6 +53,18 @@ var namedClasses = map[string]class{
 	token.TextCallable: anyArray | anyString | classObject,
 	token.TextMixed:    anyClass,
 }
+
+var booleanOperators = map[token.Kind]bool{
+	token.BooleanAnd: true, token.And: true, token.BooleanOr: true, token.Or: true, token.Xor: true,
+	token.IsIdentical: true, token.IsNotIdentical: true, token.IsEqual: true, token.IsNotEqual: true,
+	token.LessThan: true, token.IsSmallerOrEqual: true, token.GreaterThan: true, token.IsGreaterOrEqual: true,
+}
+
+var castClasses = map[token.Kind]class{
+	token.IntCast: anyInt, token.FloatCast: anyFloat, token.StringCast: anyString, token.ArrayCast: anyArray, token.ObjectCast: classObject,
+}
+
+var truthTest = classTest{yes: truthy, no: falsy}
 
 type conditions struct {
 	scope    *scope
@@ -97,9 +111,19 @@ func (c *conditions) declared(t ast.Type) class {
 	return anyClass
 }
 
-func (c *conditions) start(name string, segment int) class {
+func (c *conditions) start(name string, segment int) value {
+	if given, settled := c.scope.given(name, segment); settled {
+		return c.result(given)
+	}
+	if segment > 0 {
+		return value{classes: anyClass}
+	}
+	return value{classes: c.accepted(name)}
+}
+
+func (c *conditions) accepted(name string) class {
 	param, isParam := c.scope.params[name]
-	if segment > 0 || !isParam || param.Variadic() || param.Type().IsNil() {
+	if !isParam || param.Variadic() || param.Type().IsNil() {
 		return anyClass
 	}
 	classes := c.declared(param.Type())
@@ -113,10 +137,7 @@ func (c *conditions) start(name string, segment int) class {
 
 func (c *conditions) subject(e ast.Expr) (int, bool) {
 	at := e.Span().Start
-	if assign, isAssign := ast.As[ast.Assign](e); isAssign {
-		if assign.ByRef() || assign.Op() != token.Equals {
-			return 0, false
-		}
+	if assign, plain := plainAssign(e); plain {
 		e, at = assign.Target(), assign.Span().End
 	}
 	variable, isVariable := ast.As[ast.Variable](e)
@@ -128,14 +149,19 @@ func (c *conditions) subject(e ast.Expr) (int, bool) {
 	if !stable {
 		return 0, false
 	}
+	return c.at(name, segment), true
+}
+
+func (c *conditions) at(name string, segment int) int {
 	key := fmt.Sprintf(subjectFormat, name, segment)
 	known, found := c.subjects[key]
 	if !found {
 		known = len(c.initial)
 		c.subjects[key] = known
-		c.initial = append(c.initial, value{classes: c.start(name, segment)})
+		c.initial = append(c.initial, value{})
+		c.initial[known] = c.start(name, segment)
 	}
-	return known, true
+	return known
 }
 
 func (c *conditions) literal(e ast.Expr) (literal, bool) {
@@ -147,6 +173,8 @@ func (c *conditions) literal(e ast.Expr) (literal, bool) {
 			return literal{class: known, text: name}, true
 		}
 		return literal{}, false
+	case ast.KindArray:
+		return literal{class: classEmptyArray, text: emptyArray}, ast.Narrow[ast.Array](e).Items().Len() == 0
 	case ast.KindLiteral:
 	case ast.KindUnary:
 		if ast.Narrow[ast.Unary](e).Operand().Kind() != ast.KindLiteral {
@@ -188,7 +216,11 @@ func (c *conditions) truthy(e ast.Expr) *condition {
 
 func (c *conditions) make(e ast.Expr) *condition {
 	if subject, stable := c.subject(e); stable {
-		return c.check(subject, classTest{yes: truthy, no: falsy})
+		read := c.check(subject, truthTest)
+		if given, known := c.origin(e); known && c.boolean(given) {
+			return c.node(recalled, c.truthy(given), read)
+		}
+		return read
 	}
 	switch e.Kind() {
 	case ast.KindUnary:
@@ -269,25 +301,60 @@ func (c *conditions) equality(e ast.Binary) *condition {
 	if !stable {
 		return c.node(opaque, nil, nil)
 	}
-	strict := e.Op() == token.IsIdentical || e.Op() == token.IsNotIdentical
-	text := other.Span().Text(c.scope.file.src)
-	found, isLiteral := c.literal(other)
-	var asked test
-	switch {
-	case strict && isLiteral:
-		asked = literalTest{literals: []literal{found}}
-	case strict && (other.Kind() == ast.KindConstFetch || other.Kind() == ast.KindClassConstFetch && ast.Narrow[ast.ClassConstFetch](other).Class().Kind() == ast.KindConstFetch):
-		asked = answerTest{question: fmt.Sprintf(questionFormat, token.TextIsIdentical, text), unstable: anyArray}
-	case !strict && isLiteral:
-		asked = answerTest{question: fmt.Sprintf(questionFormat, token.TextIsEqual, found.text), unstable: classObject}
-	default:
+	how := loose
+	if e.Op() == token.IsIdentical || e.Op() == token.IsNotIdentical {
+		how = strict
+	}
+	made := c.compares(subject, other, how)
+	if made == nil {
 		return c.node(opaque, nil, nil)
 	}
-	made := c.check(subject, asked)
 	if e.Op() == token.IsNotIdentical || e.Op() == token.IsNotEqual {
 		return c.node(not, made, nil)
 	}
 	return made
+}
+
+func (c *conditions) compares(subject int, other ast.Expr, how comparison) *condition {
+	text := other.Span().Text(c.scope.file.src)
+	found, isLiteral := c.literal(other)
+	switch {
+	case how == strict && isLiteral:
+		return c.check(subject, literalTest{literals: []literal{found}})
+	case how == strict && (other.Kind() == ast.KindConstFetch || other.Kind() == ast.KindClassConstFetch && ast.Narrow[ast.ClassConstFetch](other).Class().Kind() == ast.KindConstFetch):
+		return c.check(subject, answerTest{question: fmt.Sprintf(questionFormat, token.TextIsIdentical, text), unstable: anyArray})
+	case how == loose && isLiteral:
+		return c.check(subject, equals(found))
+	}
+	return nil
+}
+
+func equals(l literal) test {
+	switch l.class {
+	case classTrue:
+		return truthTest
+	case classFalse:
+		return classTest{yes: truthTest.no, no: truthTest.yes}
+	case classNull:
+		return classTest{yes: falsy &^ classStringZero, no: truthy | classStringZero}
+	}
+	return looseTest{literal: l, alike: alike(l), answer: answerTest{question: fmt.Sprintf(questionFormat, token.TextIsEqual, l.text), unstable: classObject}}
+}
+
+func alike(l literal) class {
+	switch l.class {
+	case classInt:
+		return anyInt | classNull
+	case classZero:
+		return anyInt
+	case classEmptyString:
+		return anyInt | anyString
+	case classString:
+		if !strings.ContainsRune(numericStart, rune(strings.TrimPrefix(l.text, stringText)[0])) {
+			return anyInt | anyString | classNull
+		}
+	}
+	return 0
 }
 
 func (c *conditions) ordering(e ast.Binary) *condition {
@@ -354,4 +421,63 @@ func (c *conditions) literals(conds ast.Nodes[ast.Expr]) []literal {
 		}
 	}
 	return found
+}
+
+func (c *conditions) origin(e ast.Expr) (ast.Expr, bool) {
+	if assign, plain := plainAssign(e); plain {
+		return assign.Value(), true
+	}
+	variable, isVariable := ast.As[ast.Variable](e)
+	if !isVariable {
+		return ast.Expr{}, false
+	}
+	name := c.scope.name(variable)
+	segment, _ := c.scope.segment(name, e.Span().Start)
+	return c.scope.given(name, segment)
+}
+
+func (c *conditions) boolean(e ast.Expr) bool {
+	switch e.Kind() {
+	case ast.KindInstanceOf, ast.KindIsset, ast.KindEmpty:
+		return true
+	case ast.KindUnary:
+		return ast.Narrow[ast.Unary](e).Op() == token.Bang
+	case ast.KindBinary:
+		return booleanOperators[ast.Narrow[ast.Binary](e).Op()]
+	case ast.KindCast:
+		return ast.Narrow[ast.Cast](e).Token() == token.BoolCast
+	case ast.KindCall:
+		name, named := c.scope.file.builtin(ast.Narrow[ast.Call](e))
+		_, isCheck := typeChecks[name]
+		return named && isCheck
+	case ast.KindAssign:
+		assign, plain := plainAssign(e)
+		return plain && c.boolean(assign.Value())
+	}
+	return false
+}
+
+func (c *conditions) result(e ast.Expr) value {
+	if assign, plain := plainAssign(e); plain {
+		return c.result(assign.Value())
+	}
+	if found, isLiteral := c.literal(e); isLiteral {
+		return value{classes: found.class, only: []string{found.text}}
+	}
+	if c.boolean(e) {
+		return value{classes: anyBool}
+	}
+	switch e.Kind() {
+	case ast.KindNew, ast.KindClosure, ast.KindArrowFunction:
+		return value{classes: classObject}
+	case ast.KindInterpolatedString:
+		return value{classes: anyString}
+	case ast.KindArray:
+		return value{classes: anyArray}
+	case ast.KindCast:
+		if classes, known := castClasses[ast.Narrow[ast.Cast](e).Token()]; known {
+			return value{classes: classes}
+		}
+	}
+	return value{classes: anyClass}
 }

@@ -126,6 +126,110 @@ function alternates(): bool
     return $last = !$last;
 }
 
+function assignedAnew(bool $a): int
+{
+    $n = $a ? 1 : 2;
+    $a = alternates();
+    return $a ? $n : -$n;
+}
+
+function assignedInOneBranch(int $k): int
+{
+    $found = false;
+    if ($k === 1) {
+        $found = true;
+    }
+    return $found ? 1 : 2;
+}
+
+function assignedInEveryBranch(int $k): string
+{
+    if ($k === 1) {
+        $name = 'one';
+    } elseif ($k === 2) {
+        if (alternates()) {
+            $name = null;
+        } else {
+            $name = 'two';
+        }
+    } else {
+        $name = null;
+    }
+    return $name ?? '-';
+}
+
+function assignedACondition(int $k): int
+{
+    $first = $k === 1;
+    $n = $first ? 1 : 2;
+    return $k === 1 ? $n : -$n;
+}
+
+function leftThroughFinally(bool $a, bool $b): int
+{
+    $v = 1;
+    try {
+        if ($a) {
+            if ($b) {
+                return 1;
+            }
+            $v = null;
+        }
+    } finally {
+        $n = $v ? 1 : 2;
+    }
+    return $n;
+}
+
+function matchesTrue(int $k, ?string $s): int
+{
+    $n = match (true) {
+        $k === 1, $s === null => 1,
+        $k === 2 => 2,
+        default => 3,
+    };
+    return $k === 2 ? $n : -$n;
+}
+
+function switchesOverLiterals(int $k): int
+{
+    $n = 0;
+    switch ($k) {
+        case 1:
+        case 2:
+            $n = 1;
+            break;
+        case 3:
+            $n = 2;
+    }
+    return $k === 2 ? $n : -$n;
+}
+
+function switchesOnTrue(?string $s): int
+{
+    $n = 0;
+    switch (true) {
+        case is_string($s):
+            $n = 1;
+            break;
+        default:
+            $n = 2;
+    }
+    return $s === null ? $n : -$n;
+}
+
+function numericStrings(string $s): int
+{
+    $n = $s == '1' ? 1 : 2;
+    return $s === '1' ? $n : -$n;
+}
+
+function matchBesideASwitch(string $a, int $k): int
+{
+    $n = match ($a) { $a => 0, }; switch (true) { case $k === 1: $n = 1; break; }
+    return $n;
+}
+
 function exercise(): void
 {
     unionOfEdges(true, true);
@@ -158,4 +262,29 @@ function exercise(): void
     instance(new ArrayObject());
     instance(new stdClass());
     repeatedCall();
+    assignedAnew(true);
+    assignedInOneBranch(1);
+    assignedInOneBranch(2);
+    assignedInEveryBranch(1);
+    assignedInEveryBranch(3);
+    assignedACondition(1);
+    assignedACondition(2);
+    leftThroughFinally(true, true);
+    leftThroughFinally(true, false);
+    leftThroughFinally(false, false);
+    matchesTrue(1, 'a');
+    matchesTrue(2, null);
+    matchesTrue(2, 'a');
+    matchesTrue(3, 'a');
+    switchesOverLiterals(1);
+    switchesOverLiterals(2);
+    switchesOverLiterals(3);
+    switchesOverLiterals(4);
+    switchesOnTrue('a');
+    switchesOnTrue(null);
+    numericStrings('1');
+    numericStrings('1.0');
+    numericStrings('a');
+    matchBesideASwitch('a', 1);
+    matchBesideASwitch('a', 2);
 }

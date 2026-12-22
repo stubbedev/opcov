@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -42,6 +43,9 @@ const (
 	argPaths         = "paths"
 	percentValue     = "PERCENT"
 	gatePathsHelp    = "Also require this share (1 to 100) of the feasible paths of every changed function, from a run with opcov.path_coverage=1"
+	argPathLimit     = "path-limit"
+	pathLimitHelp    = "Do not hold a function with more feasible paths than this to --paths; it is still named with its path count"
+	errPathLimit     = "--%s takes a number of paths from 1, not %d"
 	errPercent       = "--%s takes a percentage from 1 to 100, not %d"
 )
 
@@ -59,6 +63,7 @@ func gateCommand(version string) subcommand {
 				stripArg(),
 				{ID: argBase, Long: argBase, ValueName: rootValue, Help: baseHelp},
 				{ID: argPaths, Long: argPaths, ValueName: percentValue, Help: gatePathsHelp, Accepts: cli.Uint64},
+				{ID: argPathLimit, Long: argPathLimit, ValueName: numberName, Help: pathLimitHelp, Accepts: cli.Uint64, Requires: argPaths},
 				reportFormatArg(),
 			},
 			Groups: []cli.ExactlyOne{{ID: changesGroup, Args: []string{argDiff, argFiles}}},
@@ -194,15 +199,23 @@ func (p projectProver) typed(root string, files map[string]outcomes.Sites) (type
 	return outcomes.New(x, consumers.Runtime(x)).Typed(files)
 }
 
-func pathThreshold(matches *cli.Matches) (uint8, *failure.Failure) {
+func pathRule(matches *cli.Matches) (*gate.PathRule, *failure.Failure) {
 	if !matches.Has(argPaths) {
-		return 0, nil
+		return nil, nil
 	}
 	percent := matches.Number(argPaths)
 	if percent < 1 || percent > gate.FullPercent {
-		return 0, failure.NewFailed(fmt.Sprintf(errPercent, argPaths, percent))
+		return nil, failure.NewFailed(fmt.Sprintf(errPercent, argPaths, percent))
 	}
-	return uint8(percent), nil
+	rule := &gate.PathRule{Threshold: uint8(percent)}
+	if matches.Has(argPathLimit) {
+		limit := matches.Number(argPathLimit)
+		if limit < 1 {
+			return nil, failure.NewFailed(fmt.Sprintf(errPathLimit, argPathLimit, limit))
+		}
+		rule.Limit = new(big.Int).SetUint64(limit)
+	}
+	return rule, nil
 }
 
 func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, *failure.Failure) {
@@ -218,7 +231,7 @@ func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, 
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	threshold, failed := pathThreshold(matches)
+	rule, failed := pathRule(matches)
 	if failed != nil {
 		return failure.Clean, failed
 	}
@@ -226,7 +239,7 @@ func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, 
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	input := gate.Input{Report: matches.Value(argReport), Header: header, Changes: changed, Base: base, Paths: threshold}
+	input := gate.Input{Report: matches.Value(argReport), Header: header, Changes: changed, Base: base, Paths: rule}
 	prover := projectProver{paths: header.Paths, base: base, version: version, store: live.Store{Identity: identity, Notices: s.err}}
 	result, failed := gate.Evaluate(input, prover)
 	if failed != nil {

@@ -41,7 +41,7 @@ type Input struct {
 	Header  report.Header
 	Changes []changes.File
 	Base    string
-	Paths   uint8
+	Paths   *PathRule
 }
 
 type evaluatedFile struct {
@@ -181,7 +181,7 @@ func evaluateFile(input Input, path report.SourcePath, file report.FileCoverage,
 		return evaluatedFile{}, failure.NewFailed(err.Error())
 	}
 	c := &fileContext{tests: header.Tests, coverage: file, lines: sortedLines(file.Lines), source: parsed, functions: parsed.Functions(), path: path}
-	if input.Paths > 0 {
+	if input.Paths != nil {
 		if c.conditions, err = paths.Read(path.String(), src); err != nil {
 			return evaluatedFile{}, failure.NewFailed(err.Error())
 		}
@@ -402,8 +402,10 @@ func Evaluate(input Input, prover Prover) (Result, *failure.Failure) {
 	measuredPaths := make(map[report.SourcePath]bool, len(files))
 	for index := range files {
 		result.Files[index] = files[index].finish(typed[files[index].path])
-		if failed := files[index].judgePaths(&result.Files[index], typed[files[index].path], input.Paths); failed != nil {
-			return Result{}, failed
+		if input.Paths != nil {
+			if failed := files[index].judgePaths(&result.Files[index], typed[files[index].path], *input.Paths); failed != nil {
+				return Result{}, failed
+			}
 		}
 		measuredPaths[files[index].path] = true
 	}
