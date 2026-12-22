@@ -198,7 +198,7 @@ func (u dataUse) reached(f *framework, o occurrence) (target.Resolution, bool) {
 }
 
 func (u dataUse) needles(f *framework) []string {
-	needles := slices.Concat(dataCreates, dataValidates, dataTransforms, []string{methodFactory}, momentWords[momentResponded])
+	needles := slices.Concat(dataCreates, dataValidates, dataTransforms, []string{methodFactory}, momentResolved.needles(), momentResponded.needles())
 	for _, class := range f.h.Runtimes(u.data) {
 		needles = append(needles, index.ShortName(class))
 	}

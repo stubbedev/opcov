@@ -48,6 +48,8 @@ class Calls
         $class::from([]);
         $data->toArray();
         app(Team::class);
+        resolve(Team::class);
+        app()->make(Team::class);
         throw new \RuntimeException('x');
     }
 
@@ -229,13 +231,22 @@ app/Extra/Calls.php:46 method App\Extra\EveryCast::cast unresolved_receiver
 app/Extra/Calls.php:46 method App\Extra\Member::rules unresolved_receiver
 app/Extra/Calls.php:46 method App\Extra\Money::dataCastUsing unresolved_receiver
 app/Extra/Calls.php:47 method App\Data\AddressData::with unresolved_receiver
-app/Extra/Calls.php:54 method App\Extra\EveryCast::cast by_name
-app/Extra/Calls.php:54 method App\Extra\Member::fromKey by_name
-app/Extra/Calls.php:54 method App\Extra\Member::fromPair by_name
-app/Extra/Calls.php:54 method App\Extra\Member::rules by_name
-app/Extra/Calls.php:54 method App\Extra\Money::dataCastUsing by_name
-app/Extra/Calls.php:55 method App\Extra\Member::fromKey typed
-app/Extra/Calls.php:56 method App\Extra\Member::rules typed
+app/Extra/Calls.php:48 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:48 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:48 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:49 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:49 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:49 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:50 method App\Extra\EveryCast::cast unresolved_receiver
+app/Extra/Calls.php:50 method App\Extra\Member::rules unresolved_receiver
+app/Extra/Calls.php:50 method App\Extra\Money::dataCastUsing unresolved_receiver
+app/Extra/Calls.php:56 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:56 method App\Extra\Member::fromKey by_name
+app/Extra/Calls.php:56 method App\Extra\Member::fromPair by_name
+app/Extra/Calls.php:56 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:56 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:57 method App\Extra\Member::fromKey typed
+app/Extra/Calls.php:58 method App\Extra\Member::rules typed
 app/Extra/Team.php:17 method App\Extra\EveryCast::cast by_name
 app/Extra/Team.php:17 method App\Extra\Member::rules by_name
 app/Extra/Team.php:17 method App\Extra\Money::dataCastUsing by_name

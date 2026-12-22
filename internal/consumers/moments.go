@@ -243,23 +243,28 @@ func (m meets) reached(f *framework, o occurrence) (target.Resolution, bool) {
 	return r.Max(at.resolution), ok
 }
 
-func (m meets) needles(f *framework) []string {
-	needles := slices.Clone(momentWords[m.moment])
+func (m moment) needles() []string {
+	needles := slices.Clone(momentWords[m])
 	for _, h := range handings {
-		if h.moment == m.moment {
+		if h.moment == m {
 			needles = append(needles, h.function)
 		}
 	}
 	for _, h := range functionHands {
-		if h.moment == m.moment {
+		if h.moment == m {
 			needles = append(needles, h.function)
 		}
 	}
 	for _, h := range methodHands {
-		if h.moment == m.moment {
+		if h.moment == m {
 			needles = append(needles, h.methods...)
 		}
 	}
+	return needles
+}
+
+func (m meets) needles(f *framework) []string {
+	needles := m.moment.needles()
 	if m.moment == momentResolved && m.subject != anyInstance {
 		for _, class := range f.h.Runtimes(m.runs.class) {
 			needles = append(needles, index.ShortName(class))
