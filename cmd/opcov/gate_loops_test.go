@@ -376,3 +376,47 @@ func TestGateHoldsAForeachOverAQueryOnTheRowsAChunkPointsAt(t *testing.T) {
 		}
 	}
 }
+
+const optionsSource = `<?php
+
+namespace App;
+
+use App\Models\Client;
+
+final class Options
+{
+    public function first(Client $element): ?string
+    {
+        foreach ($element->options as $option) {
+            return $option->name;
+        }
+        return null;
+    }
+}
+`
+
+const optionsLoop = `"App\\Options::first":{"span":null,"outcomes":[{"id":"o1","site":4,"kind":"LoopEnter","line":11,"span":null,"hits":[%s]},{"id":"o2","site":4,"kind":"LoopSkip","line":11,"span":null,"hits":[%s]}],"loops":[{"id":"l1","site":4,"kind":"Foreach","line":11,"zero":[%s],"second":[]}]}`
+
+func TestGateOverAMergedReportKeepsTheZeroRunOneOfItsPartsRecords(t *testing.T) {
+	const optionsKey = `App\Options::first`
+	directory, reportPath := sourcesProject(t, gateSource{"app/Options.php", optionsSource, fmt.Sprintf(optionsLoop, "0", "", "")})
+	laravelProject(t, directory)
+	writeIn(t, directory, "app/Models/Client.php", fmt.Sprintf(modelSource, "Client"))
+	emptyRun, whole := filepath.Join(directory, firstName), filepath.Join(directory, outName)
+	writeFile(t, emptyRun, readFile(t, reportPath))
+	editReport(t, emptyRun, fmt.Sprintf(optionsLoop, "0", "", ""), fmt.Sprintf(optionsLoop, "", "1", "1"))
+	loopsNeverZero := func(path string) (gateJSON, any) {
+		result := gateResult(t, runGate(t, directory, path, "--files", "app/Options.php:11", "--format", "json"))
+		return result, result.function(optionsKey)["loops_never_zero"]
+	}
+	result, entered := loopsNeverZero(reportPath)
+	result.expect("the run whose element has options never iterates zero times", entered.([]any)[0].(map[string]any)["id"], `"l1"`)
+	for _, parts := range [][]string{{reportPath, emptyRun}, {emptyRun, reportPath}} {
+		if got := runMerge(append(parts, outputFlag, whole)...); got.code != exitOK {
+			t.Fatalf(errExit, got.code, exitOK, got.stderr)
+		}
+		result, zero := loopsNeverZero(whole)
+		result.expect("the run whose element has none is kept", zero, `[]`)
+		result.expect("both sides of the loop were taken", result.function(optionsKey)["unseen_outcomes"], `[]`)
+	}
+}
