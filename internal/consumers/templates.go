@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
@@ -81,17 +82,23 @@ func soleClass(t types.Type) (string, bool) {
 	return atom.Class(), atom.Kind() == types.KindNamed
 }
 
-func publicProperties(h *index.Hierarchy, dst *types.Arena, class string) []publicProperty {
+func publicPropertyLookups(h *index.Hierarchy, class string) []codex.Lookup {
 	k, ok := h.Class(class)
 	if !ok {
 		return nil
 	}
-	var found []publicProperty
+	var found []codex.Lookup
 	for look := range k.Members() {
-		m := look.Member()
-		if m.Kind() != symbols.Property || look.Visibility() != symbols.Public || m.Flags()&symbols.Static != 0 {
-			continue
+		if m := look.Member(); m.Kind() == symbols.Property && look.Visibility() == symbols.Public && m.Flags()&symbols.Static == 0 {
+			found = append(found, look)
 		}
+	}
+	return found
+}
+
+func publicProperties(h *index.Hierarchy, dst *types.Arena, class string) []publicProperty {
+	var found []publicProperty
+	for _, look := range publicPropertyLookups(h, class) {
 		p := publicProperty{name: strings.TrimPrefix(look.Name(), token.TextVariablePrefix), typ: look.Type(dst), declaring: look.Declaring().Name()}
 		p.declared, _ = docblockType(p.typ)
 		p.class, _ = soleClass(p.typ)

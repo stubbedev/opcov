@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	laravelRequest            = `Illuminate\Http\Request`
 	laravelValidationRule     = `Illuminate\Contracts\Validation\ValidationRule`
 	laravelInvokableRule      = `Illuminate\Contracts\Validation\InvokableRule`
 	laravelRule               = `Illuminate\Contracts\Validation\Rule`
@@ -57,8 +58,8 @@ var (
 	applicationFunctions = []string{"app", "resolve"}
 	validating           = []string{"validate", "validateWithBag", "validateWith", "make", validatorFunction}
 	validations          = []validationCall{
-		{class: `Illuminate\Http\Request`, method: "validate", position: 0},
-		{class: `Illuminate\Http\Request`, method: "validateWithBag", position: 1},
+		{class: laravelRequest, method: "validate", position: 0},
+		{class: laravelRequest, method: "validateWithBag", position: 1},
 		{class: `Illuminate\Foundation\Validation\ValidatesRequests`, method: "validate", position: 1},
 		{class: `Illuminate\Foundation\Validation\ValidatesRequests`, method: "validateWithBag", position: 2},
 		{class: laravelValidationFactory, method: "make", position: 1},

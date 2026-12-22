@@ -11,6 +11,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 	"github.com/stubbedev/opcov/internal/views"
 )
@@ -53,6 +54,9 @@ type framework struct {
 	supply         func() *supply
 	views          *views.Catalog
 	listening      map[string]listening
+	configuration  scripts.Configuration
+	data           func() []dataClass
+	checkers       sync.Pool
 }
 
 func newFramework(h *index.Hierarchy, catalog *views.Catalog, all []*hooks) *framework {
@@ -113,6 +117,8 @@ func newFramework(h *index.Hierarchy, catalog *views.Catalog, all []*hooks) *fra
 		}
 	}
 	f.servers = f.primitivesOf(all)
+	f.data = sync.OnceValue(f.dataClasses)
+	f.checkers.New = func() any { return types.NewChecker(h.Codebase()) }
 	return f
 }
 

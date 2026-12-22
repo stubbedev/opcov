@@ -109,7 +109,7 @@ var (
 )
 
 func passedTo(member string) bool {
-	return listed(throughCalls, member) || listed(messagingPassed, member) || listed(selectorMembers, member) || strings.EqualFold(member, methodMixin) || slices.ContainsFunc(checks, func(c check) bool { return listed(c.members, member) })
+	return listed(throughCalls, member) || listed(messagingPassed, member) || listed(dataCreates, member) || listed(selectorMembers, member) || strings.EqualFold(member, methodMixin) || slices.ContainsFunc(checks, func(c check) bool { return listed(c.members, member) })
 }
 
 func returnsPassed(method string) bool { return listed(returnedChecks, method) }
@@ -119,6 +119,7 @@ type passed struct {
 	classes Classes
 	first   Classes
 	each    Classes
+	payload payload
 }
 
 func (p passed) forCopy(user, parent string) passed {

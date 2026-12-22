@@ -1,6 +1,4 @@
 {"targets": ["method App\\Data\\Casts\\AmountCast::cast", "method App\\Data\\Transformers\\AmountText::transform"], "within": ["app", "routes"]}
--- skip --
-needs the Go port of the laravel-data and laravel/mcp rules
 -- want --
 app/Uses/Orders.php:12 method App\Data\Casts\AmountCast::cast typed
 app/Uses/Orders.php:12 method App\Data\Transformers\AmountText::transform by_name

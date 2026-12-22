@@ -1,6 +1,4 @@
 {"targets": ["method App\\Data\\UserData::fromModel", "method App\\Data\\UserData::fromRequest", "method App\\Data\\UserData::fromName"], "within": ["app", "routes"]}
--- skip --
-needs the Go port of the laravel-data and laravel/mcp rules
 -- want --
 app/Http/Controllers/UserController.php:10 method App\Data\UserData::fromRequest typed
 app/Uses/Data.php:13 method App\Data\UserData::fromModel typed

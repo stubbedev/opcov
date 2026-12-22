@@ -1,0 +1,242 @@
+{"targets": ["method App\\Extra\\Member::fromPair", "method App\\Extra\\Member::fromKey", "method App\\Extra\\Member::fromHidden", "method App\\Extra\\Member::collectText", "method App\\Extra\\Member::collectUntyped", "method App\\Extra\\Senior::fromWords", "method App\\Extra\\Money::dataCastUsing", "method App\\Extra\\EveryCast::cast", "method App\\Extra\\Member::rules", "method App\\Data\\AddressData::with"], "within": ["app/Extra"]}
+-- app/Extra/Calls.php --
+<?php
+
+namespace App\Extra;
+
+use App\Models\User;
+use Illuminate\Http\Request;
+
+class Calls
+{
+    public function pair(): void
+    {
+        Member::from('Ann', 3);
+    }
+
+    public function key(int|string $key, ?User $user): void
+    {
+        Member::from($key);
+        Member::from($user);
+        Member::from(3.5);
+        Member::from();
+    }
+
+    public function senior(): void
+    {
+        Senior::from('Ann');
+        Senior::from(3);
+    }
+
+    public function team(Request $request): Team
+    {
+        Team::from($request);
+
+        return Team::from([]);
+    }
+
+    /** @param list<string> $texts */
+    public function collect(array $texts): void
+    {
+        Member::collect('text');
+        Member::collect($texts, 'array');
+        Member::collect('text', 'array');
+    }
+
+    public function unknown($class, $data): void
+    {
+        $class::from([]);
+        $data->toArray();
+        app(Team::class);
+        throw new \RuntimeException('x');
+    }
+
+    public function named(): void
+    {
+        Member::from(payloads: 3);
+        Member::optional(3);
+        Member::getValidationRules([]);
+    }
+}
+-- app/Extra/EveryCast.php --
+<?php
+
+namespace App\Extra;
+
+use Spatie\LaravelData\Casts\Cast;
+use Spatie\LaravelData\Support\Creation\CreationContext;
+use Spatie\LaravelData\Support\DataProperty;
+
+class EveryCast implements Cast
+{
+    public function cast(DataProperty $property, mixed $value, array $properties, CreationContext $context): mixed
+    {
+        return $value;
+    }
+}
+-- app/Extra/Member.php --
+<?php
+
+namespace App\Extra;
+
+use App\Data\AddressData;
+use App\Models\User;
+use Spatie\LaravelData\Attributes\DataCollectionOf;
+use Spatie\LaravelData\Attributes\WithCastable;
+use Spatie\LaravelData\Data;
+use Spatie\LaravelData\Support\Creation\CreationContext;
+
+class Member extends Data
+{
+    /** @var list<AddressData> */
+    public array $addresses;
+
+    #[WithCastable(Money::class)]
+    public Money $money;
+
+    public static function fromPair(string $name, int $age, CreationContext $context): static
+    {
+        return new static();
+    }
+
+    public static function fromKey(int|User $key): static
+    {
+        return new static();
+    }
+
+    public static function collectText(string $text): array
+    {
+        return [];
+    }
+
+    public static function collectUntyped($text)
+    {
+        return [];
+    }
+
+    public static function rules(): array
+    {
+        return [];
+    }
+
+    protected static function fromHidden(array $payload): static
+    {
+        return new static();
+    }
+}
+-- app/Extra/Money.php --
+<?php
+
+namespace App\Extra;
+
+use Spatie\LaravelData\Casts\Cast;
+use Spatie\LaravelData\Casts\Castable;
+
+class Money implements Castable
+{
+    public static function dataCastUsing(array $arguments): Cast
+    {
+        return new EveryCast();
+    }
+}
+-- app/Extra/Senior.php --
+<?php
+
+namespace App\Extra;
+
+class Senior extends Member
+{
+    public static function fromWords(string $words): static
+    {
+        return new static();
+    }
+}
+-- app/Extra/Team.php --
+<?php
+
+namespace App\Extra;
+
+use Spatie\LaravelData\Attributes\DataCollectionOf;
+use Spatie\LaravelData\Data;
+
+class Team extends Data
+{
+    #[DataCollectionOf(Member::class)]
+    public array $members;
+
+    public ?Team $parent;
+
+    public function describe(self $other): array
+    {
+        self::from(['members' => []]);
+
+        return $other->toArray();
+    }
+}
+-- config/data.php --
+<?php
+
+use App\Data\Casts\AmountCast;
+use App\Data\Transformers\AmountText;
+use App\Values\Amount;
+
+return [
+    'casts' => [
+        Amount::class => AmountCast::class,
+        \App\Extra\EveryCast::class,
+    ],
+    'transformers' => [
+        Amount::class => AmountText::class,
+    ],
+];
+-- want --
+app/Extra/Calls.php:12 method App\Extra\Member::fromPair typed
+app/Extra/Calls.php:17 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:17 method App\Extra\Member::fromKey by_name
+app/Extra/Calls.php:17 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:17 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:18 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:18 method App\Extra\Member::fromKey by_name
+app/Extra/Calls.php:18 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:18 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:19 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:19 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:19 method App\Extra\Money::dataCastUsing typed
+app/Extra/Calls.php:20 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:20 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:20 method App\Extra\Money::dataCastUsing typed
+app/Extra/Calls.php:25 method App\Extra\Senior::fromWords typed
+app/Extra/Calls.php:26 method App\Extra\Member::fromKey typed
+app/Extra/Calls.php:31 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:31 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:31 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:33 method App\Data\AddressData::with by_name
+app/Extra/Calls.php:33 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:33 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:33 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:39 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:39 method App\Extra\Member::collectText typed
+app/Extra/Calls.php:39 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:39 method App\Extra\Money::dataCastUsing typed
+app/Extra/Calls.php:40 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:40 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:40 method App\Extra\Money::dataCastUsing typed
+app/Extra/Calls.php:41 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:41 method App\Extra\Member::collectText by_name
+app/Extra/Calls.php:41 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:41 method App\Extra\Money::dataCastUsing typed
+app/Extra/Calls.php:46 method App\Extra\EveryCast::cast unresolved_receiver
+app/Extra/Calls.php:46 method App\Extra\Member::rules unresolved_receiver
+app/Extra/Calls.php:46 method App\Extra\Money::dataCastUsing unresolved_receiver
+app/Extra/Calls.php:47 method App\Data\AddressData::with unresolved_receiver
+app/Extra/Calls.php:54 method App\Extra\EveryCast::cast by_name
+app/Extra/Calls.php:54 method App\Extra\Member::fromKey by_name
+app/Extra/Calls.php:54 method App\Extra\Member::fromPair by_name
+app/Extra/Calls.php:54 method App\Extra\Member::rules by_name
+app/Extra/Calls.php:54 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Calls.php:55 method App\Extra\Member::fromKey typed
+app/Extra/Calls.php:56 method App\Extra\Member::rules typed
+app/Extra/Team.php:17 method App\Extra\EveryCast::cast by_name
+app/Extra/Team.php:17 method App\Extra\Member::rules by_name
+app/Extra/Team.php:17 method App\Extra\Money::dataCastUsing by_name
+app/Extra/Team.php:19 method App\Data\AddressData::with by_name

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Data\\UserData::with", "method App\\Data\\UserData::includeProperties", "method App\\Data\\UserData::allowedRequestIncludes", "method App\\Data\\UserData::rules", "method App\\Data\\UserData::prepareForPipeline", "method App\\Data\\Transformers\\Shout::transform", "method App\\Data\\AddressData::rules", "method App\\Data\\AddressData::authorize", "method App\\Data\\AddressData::with"], "within": ["app", "routes"]}
--- skip --
-needs the Go port of the laravel-data and laravel/mcp rules
 -- want --
 app/Http/Controllers/UserController.php:10 method App\Data\AddressData::rules by_name
 app/Http/Controllers/UserController.php:10 method App\Data\UserData::prepareForPipeline typed

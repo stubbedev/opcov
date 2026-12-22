@@ -18,12 +18,12 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 	case StaticUse:
 		found := []occurrence{called{member: r.Member, calling: onClass, receivers: r.Receivers, query: r.Receivers, scope: scope}}
 		found = append(found, f.namedByMethod(r.Member, r.Receivers, r.Argument)...)
-		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument)...)
+		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument, scope)...)
 		return append(found, f.creations(r.Member, r.Receivers)...)
 	case MethodUse:
 		found := []occurrence{called{member: r.Member, calling: onObject, receivers: r.Receivers, query: r.Query, scope: scope}}
 		found = append(found, f.namedByMethod(r.Member, r.Receivers, r.Argument)...)
-		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument)...)
+		found = append(found, f.handedByMethod(r.Member, r.Receivers, r.Argument, scope)...)
 		if !listed(relationDefinitions, r.Member) {
 			return found
 		}
@@ -38,11 +38,11 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 		found := f.named(r.Argument, func(c caller) (target.Resolution, bool) {
 			return target.Typed, c.function != "" && listed(r.Candidates, c.function)
 		})
-		return append(found, f.handedByFunction(r.Candidates, r.Argument)...)
+		return append(found, f.handedByFunction(r.Candidates, r.Argument, scope)...)
 	case RequestUse:
 		return f.requestedRoutes(r)
 	case HandedUse:
-		return []occurrence{met{moment: r.Moment, classes: r.Classes}}
+		return []occurrence{met{moment: r.Moment, classes: r.Classes, scope: scope}}
 	case RuledUse:
 		return []occurrence{ruled{name: r.Name}}
 	case SerializedUse:

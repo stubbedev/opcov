@@ -24,6 +24,9 @@ const (
 const (
 	LogChannels     = loggingConfig + keySeparator + channelsKey
 	OctaneListeners = "octane.listeners"
+
+	DataCasts        = "data.casts"
+	DataTransformers = "data.transformers"
 )
 
 var mergedOptions = map[string][]string{

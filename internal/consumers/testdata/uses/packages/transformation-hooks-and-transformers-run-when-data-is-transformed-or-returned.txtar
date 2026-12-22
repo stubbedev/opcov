@@ -1,6 +1,4 @@
 {"targets": ["method App\\Data\\UserData::with", "method App\\Data\\UserData::allowedRequestIncludes", "method App\\Data\\Transformers\\Shout::transform"], "within": ["app", "routes"]}
--- skip --
-needs the Go port of the laravel-data and laravel/mcp rules
 -- want --
 app/Http/Controllers/UserController.php:12 method App\Data\Transformers\Shout::transform typed
 app/Http/Controllers/UserController.php:12 method App\Data\UserData::allowedRequestIncludes typed

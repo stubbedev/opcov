@@ -1,6 +1,4 @@
 {"targets": ["method App\\Data\\UserData::authorize", "method App\\Data\\UserData::rules"], "within": ["app", "routes"]}
--- skip --
-needs the Go port of the laravel-data and laravel/mcp rules
 -- want --
 app/Http/Controllers/UserController.php:10 method App\Data\UserData::authorize typed
 app/Http/Controllers/UserController.php:10 method App\Data\UserData::rules typed

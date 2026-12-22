@@ -659,7 +659,11 @@ func (c *collector) passing(n ast.Node, member string, on receiving, args ast.Ar
 			open = true
 			break
 		}
-		arguments = append(arguments, c.passed(arg.Value()))
+		argument := c.passed(arg.Value())
+		if on.calling == onClass && listed(dataCreates, member) {
+			argument.payload = c.payload(arg.Value())
+		}
+		arguments = append(arguments, argument)
 	}
 	c.push(n, PassedUse{Member: member, Receivers: on.classes, Calling: on.calling, Origin: on.origin, Arguments: arguments, Open: open, Within: c.enclosing().method})
 }

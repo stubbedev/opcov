@@ -1,6 +1,4 @@
 {"targets": ["method App\\Data\\AddressData::__construct"], "within": ["app", "routes"]}
--- skip --
-needs the Go port of the laravel-data and laravel/mcp rules
 -- want --
 app/Uses/Data.php:18 method App\Data\AddressData::__construct by_name
 app/Uses/Data.php:28 method App\Data\AddressData::__construct by_name

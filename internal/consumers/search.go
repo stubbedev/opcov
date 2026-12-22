@@ -202,8 +202,8 @@ func (s *Searcher) newFramework() *framework {
 	f.pest = pest
 	f.supply = sync.OnceValue(s.newSupply)
 	f.providers = f.reachProviders(s.x.Providers(), s.hooks)
-	settings := s.x.Configuration()
-	chosen := selecting{h: f.h, configuration: settings, methods: declaredManagers(s.hooks)}
+	f.configuration = s.x.Configuration()
+	chosen := selecting{h: f.h, configuration: f.configuration, methods: declaredManagers(s.hooks)}
 	f.configured(chosen)
 	registering := s.registering()
 	parallel.For(len(registering), func(i int) { s.facts(registering[i]) })

@@ -164,31 +164,31 @@ var methodHands = []methodHand{
 	{class: laravelAppFacade, methods: resolvers, moment: momentResolved},
 }
 
-func handedMet(m moment, classes []string, r target.Resolution) []occurrence {
+func handedMet(m moment, classes []string, r target.Resolution, scope index.Scope) []occurrence {
 	if len(classes) == 0 {
 		return nil
 	}
-	return []occurrence{met{moment: m, classes: knownClasses(classes...), resolution: r}}
+	return []occurrence{met{moment: m, classes: knownClasses(classes...), resolution: r, scope: scope}}
 }
 
-func (f *framework) handedByFunction(candidates []string, arg argument) []occurrence {
+func (f *framework) handedByFunction(candidates []string, arg argument, scope index.Scope) []occurrence {
 	var found []occurrence
 	for _, h := range functionHands {
 		if listed(candidates, h.function) {
-			found = append(found, handedMet(h.moment, h.classes(arg), target.Typed)...)
+			found = append(found, handedMet(h.moment, h.classes(arg), target.Typed, scope)...)
 		}
 	}
 	return found
 }
 
-func (f *framework) handedByMethod(member string, receivers Classes, arg argument) []occurrence {
+func (f *framework) handedByMethod(member string, receivers Classes, arg argument, scope index.Scope) []occurrence {
 	var found []occurrence
 	for _, h := range methodHands {
 		if !listed(h.methods, member) {
 			continue
 		}
 		if r, ok := anyIs(f.h, receivers, h.class); ok {
-			found = append(found, handedMet(h.moment, arg.names, r)...)
+			found = append(found, handedMet(h.moment, arg.names, r, scope)...)
 		}
 	}
 	return found
@@ -215,6 +215,7 @@ type met struct {
 	moment     moment
 	classes    Classes
 	resolution target.Resolution
+	scope      index.Scope
 }
 
 func (met) occurs() {}
