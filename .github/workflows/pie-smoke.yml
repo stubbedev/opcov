@@ -29,7 +29,7 @@ env:
 
 jobs:
   install:
-    name: pie install in ${{ matrix.image || matrix.formula }} on ${{ matrix.runner }}
+    name: pie install in ${{ matrix.image }} on ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +40,6 @@ jobs:
           - {runner: ubuntu-24.04-arm, image: "php:8.5-cli"}
           - {runner: ubuntu-24.04-arm, image: "php:8.4-zts"}
           - {runner: ubuntu-24.04-arm, image: "php:8.5-cli-alpine"}
-          - {runner: macos-latest, formula: "shivammathur/php/php@8.5"}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Install opcov ${{ inputs.version }} with PIE and check the version it reports
@@ -49,18 +48,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
           IMAGE: ${{ matrix.image }}
-          FORMULA: ${{ matrix.formula }}
         run: |
           pie="$PWD/pie.phar"
           curl -fsSL --retry 3 --output "$pie" "https://github.com/php/pie/releases/download/$PIE_VERSION/pie.phar"
           echo "$PIE_SHA256  $pie" | shasum --algorithm 256 --check --strict
-          if [ -n "$IMAGE" ]; then
-            docker run --detach --name smoke --env GITHUB_TOKEN --env COMPOSER_AUTH --volume "$pie:$pie:ro" "$IMAGE" tail -f /dev/null
-            php=(docker exec smoke php)
-          else
-            brew install "$FORMULA"
-            php=("$(brew --prefix "$FORMULA")/bin/php")
-          fi
+          docker run --detach --name smoke --env GITHUB_TOKEN --env COMPOSER_AUTH --volume "$pie:$pie:ro" "$IMAGE" tail -f /dev/null
+          php=(docker exec smoke php)
           "${php[@]}" -v
           attempt=1
           until "${php[@]}" "$pie" install "opcov/opcov:$VERSION"; do

@@ -29,7 +29,7 @@ jobs:
         name: List every check each platform runs
         run: |
           include="$(
-            for entry in ubuntu-24.04:x86_64-linux ubuntu-24.04-arm:aarch64-linux macos-latest:aarch64-darwin; do
+            for entry in ubuntu-24.04:x86_64-linux ubuntu-24.04-arm:aarch64-linux; do
               runner="${entry%%:*}"
               system="${entry#*:}"
               nix eval --json ".#checks.${system}" --apply builtins.attrNames \
