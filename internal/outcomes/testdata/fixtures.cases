@@ -1,16 +1,16 @@
 # fixture path line site text expected waits, the reason a case waits for or `-`; from the Rust tests of the fixtures
 # a collection guard holds when no subclass overrides what it relies on
-chunk_callbacks app/Exports/Exporter.php 291 loop `foreach ($this->headingsOf($columns) as $heading)` non_empty `a guard on a collection does not make it a non-empty collection`
+chunk_callbacks app/Exports/Exporter.php 291 loop `foreach ($this->headingsOf($columns) as $heading)` non_empty -
 # a write a call an element unset or a by reference binding forgets a guard
 chunk_callbacks app/Exports/Exporter.php 329 loop `foreach ($pastAWrite as $pastAWriteRow)` maybe_empty -
 chunk_callbacks app/Exports/Exporter.php 339 loop `foreach ($pastACall as $pastACallRow)` maybe_empty -
 chunk_callbacks app/Exports/Exporter.php 350 loop `foreach ($pastAReference as $pastAReferenceRow)` maybe_empty -
 chunk_callbacks app/Exports/Exporter.php 389 loop `foreach ($kept as $pastAnArrayAccessUnsetRow)` maybe_empty -
 # what neither runs code nor writes the collection keeps a guard
-chunk_callbacks app/Exports/Exporter.php 319 loop `foreach ($pastAnUnset as $pastAnUnsetRow)` non_empty `a guard on a collection does not make it a non-empty collection`
-chunk_callbacks app/Exports/Exporter.php 361 loop `foreach ($rereadGuarded as $rereadGuardedRow)` non_empty `a guard on a collection does not make it a non-empty collection`
-chunk_callbacks app/Exports/Exporter.php 373 loop `foreach ($passes as $beforeArrayUnset)` non_empty `a guard on a collection does not make it a non-empty collection`
-chunk_callbacks app/Exports/Exporter.php 376 loop `foreach ($passes as $pastAnArrayUnsetRow)` non_empty `a guard on a collection does not make it a non-empty collection`
+chunk_callbacks app/Exports/Exporter.php 319 loop `foreach ($pastAnUnset as $pastAnUnsetRow)` non_empty -
+chunk_callbacks app/Exports/Exporter.php 361 loop `foreach ($rereadGuarded as $rereadGuardedRow)` non_empty -
+chunk_callbacks app/Exports/Exporter.php 373 loop `foreach ($passes as $beforeArrayUnset)` non_empty -
+chunk_callbacks app/Exports/Exporter.php 376 loop `foreach ($passes as $pastAnArrayUnsetRow)` non_empty -
 # a query on the rows a foreign key of the chunk points at is held
 foreign_keys app/Jobs/Exporter.php 31 loop `foreach (Client::query()->forClients($clientIds)->get() as $client)` maybe_empty -
 foreign_keys app/Jobs/Exporter.php 40 loop `foreach (Client::whereIn('id', $files->pluck('client_id')->all())->get() as $owner)` maybe_empty -
@@ -72,10 +72,10 @@ returned_iterables app/Sheets/Exporter.php 186 loop `foreach ($this->identicalGu
 returned_iterables app/Sheets/Exporter.php 192 loop `foreach ($this->ternary($rows) as $ternary)` non_empty -
 returned_iterables app/Sheets/Exporter.php 194 loop `foreach (self::matched($kind) as $matched)` non_empty -
 # a loop over a variable assigned from a proven method is non empty
-returned_iterables app/Sheets/Exporter.php 275 loop `foreach ($passes as $pass)` non_empty `a loop over an array a method returns is proven only when the call is the loop's own expression`
-returned_iterables app/Sheets/Exporter.php 329 loop `foreach ($passes as $copiedPass)` non_empty `a loop over an array a method returns is proven only when the call is the loop's own expression`
-returned_iterables app/Sheets/Exporter.php 333 loop `foreach ($passes as $thumbnailedPass)` non_empty `a loop over an array a method returns is proven only when the call is the loop's own expression`
-returned_iterables app/Sheets/Exporter.php 342 loop `foreach ($passes as $writtenPass)` non_empty `a loop over an array a method returns is proven only when the call is the loop's own expression`
+returned_iterables app/Sheets/Exporter.php 275 loop `foreach ($passes as $pass)` non_empty -
+returned_iterables app/Sheets/Exporter.php 329 loop `foreach ($passes as $copiedPass)` non_empty -
+returned_iterables app/Sheets/Exporter.php 333 loop `foreach ($passes as $thumbnailedPass)` non_empty -
+returned_iterables app/Sheets/Exporter.php 342 loop `foreach ($passes as $writtenPass)` non_empty -
 # a return that may be empty leaves the loop unproven
 returned_iterables app/Sheets/Exporter.php 175 loop `foreach ($this->sheetsFor($upload, $single, $mappings) as [$sheet, $title])` maybe_empty -
 returned_iterables app/Sheets/Exporter.php 188 loop `foreach ($this->notEmptyBranch($items) as $notEmptyBranch)` maybe_empty -
@@ -91,22 +91,22 @@ returned_iterables app/Sheets/Exporter.php 210 loop `foreach ($this->generated()
 # a write between the loops still forgets the non empty fact
 returned_iterables app/Sheets/Exporter.php 345 loop `foreach ($passes as $afterWrite)` maybe_empty -
 # an abstract method is proven through every concrete implementation
-returned_iterables app/Sheets/Report.php 11 loop `foreach ($this->sections() as $section)` non_empty `an overridable method is not proven through each of its implementations`
+returned_iterables app/Sheets/Report.php 11 loop `foreach ($this->sections() as $section)` non_empty -
 returned_iterables app/Sheets/Report.php 13 loop `foreach ($this->undefined() as $undefined)` maybe_empty -
 # an overridable method needs every override to return non empty
 returned_iterables app/Sheets/Columns.php 19 loop `foreach ($this->columns() as $column)` maybe_empty -
-returned_iterables app/Sheets/Columns.php 21 loop `foreach ($this->headings() as $heading)` non_empty `an overridable method is not proven through each of its implementations`
+returned_iterables app/Sheets/Columns.php 21 loop `foreach ($this->headings() as $heading)` non_empty -
 # a chunk of a non empty collection has non empty chunks
-stubs app/Facts/Chunks.php 17 If $chunks->isEmpty() falsy `a guard on a collection does not make it a non-empty collection`
-stubs app/Facts/Chunks.php 21 If !$chunk->first() falsy `a guard on a collection does not make it a non-empty collection`
+stubs app/Facts/Chunks.php 17 If $chunks->isEmpty() falsy -
+stubs app/Facts/Chunks.php 21 If !$chunk->first() falsy -
 stubs app/Facts/Chunks.php 34 If $chunks->isEmpty() - -
 # a column plucked from an integer not null column is an integer
-stubs app/Facts/Plucked.php 16 If is_numeric($clientId) truthy `the values pluck() reads are not typed from the column`
+stubs app/Facts/Plucked.php 16 If is_numeric($clientId) truthy `phpkit's laravel.Migrations skips raw SQL and table names it cannot read, so no column is known to be an integer`
 stubs app/Facts/Plucked.php 21 If is_numeric($folderId) - -
 stubs app/Facts/Plucked.php 26 If is_numeric($name) - -
 stubs app/Facts/Plucked.php 31 If is_numeric($joined) - -
-stubs app/Facts/Plucked.php 43 If is_numeric($ownerId) truthy `the values pluck() reads are not typed from the column`
-stubs app/Facts/Plucked.php 55 If is_numeric($asIs) truthy `the values pluck() reads are not typed from the column`
+stubs app/Facts/Plucked.php 43 If is_numeric($ownerId) truthy `phpkit's laravel.Migrations skips raw SQL and table names it cannot read, so no column is known to be an integer`
+stubs app/Facts/Plucked.php 55 If is_numeric($asIs) truthy `phpkit's laravel.Migrations skips raw SQL and table names it cannot read, so no column is known to be an integer`
 stubs app/Facts/Plucked.php 60 If is_numeric($rawAlias) - -
 stubs app/Facts/Plucked.php 65 If is_numeric($alias) - -
 stubs app/Facts/Plucked.php 70 If is_numeric($added) - -
@@ -114,61 +114,87 @@ stubs app/Facts/Plucked.php 75 If is_numeric($unselected) - -
 stubs app/Facts/Plucked.php 80 If is_numeric($otherTable) - -
 stubs app/Facts/Plucked.php 95 If is_numeric($fromVariable) - -
 stubs app/Facts/Plucked.php 100 If is_numeric($fromRepository) - -
-# a guard on a final collection class proves nothing
+# the elements of a documented collection are not proven to be what its tag says
 stubs app/Facts/FinalCollections.php 12 If $clients->isEmpty() - -
 stubs app/Facts/FinalCollections.php 15 If `$clients->first() === null` - -
 stubs app/Facts/FinalCollections.php 23 If $clients->isNotEmpty() - -
 stubs app/Facts/FinalCollections.php 35 end } - -
-stubs app/Facts/FinalCollections.php 43 loop `foreach ($clients->all() as $client)` maybe_empty -
+# the Rust analyzer could not mark a final class as non empty the guard holds all the same
+stubs app/Facts/FinalCollections.php 43 loop `foreach ($clients->all() as $client)` non_empty -
 # an is empty guard proves the collection non empty until something may empty it
-stubs app/Facts/Guards.php 23 If `$clients->first() === null` falsy `a guard on a collection does not make it a non-empty collection`
+stubs app/Facts/Guards.php 23 If `$clients->first() === null` falsy -
 stubs app/Facts/Guards.php 37 If `$clients->first() === null` - -
-stubs app/Facts/Guards.php 50 If `$clients->first() === null` falsy `a guard on a collection does not make it a non-empty collection`
-stubs app/Facts/Guards.php 62 If !$files->last() falsy `a guard on a collection does not make it a non-empty collection`
+stubs app/Facts/Guards.php 50 If `$clients->first() === null` falsy -
+stubs app/Facts/Guards.php 62 If !$files->last() falsy -
 stubs app/Facts/Guards.php 70 If $files->isEmpty() - -
 stubs app/Facts/Guards.php 82 If $files->isEmpty() - -
 stubs app/Facts/Guards.php 94 If !$kept->first() - -
 # array chunk of a non empty array with a positive length is non empty
-stubs app/Facts/ArrayChunks.php 11 If `$chunks === []` falsy `array_chunk() and lazy chunk() keys are not typed as non-empty`
-stubs app/Facts/ArrayChunks.php 15 If `$sized === []` - -
+stubs app/Facts/ArrayChunks.php 11 If `$chunks === []` falsy -
+# array_chunk throws on a length below one so what it returns has the chunks
+stubs app/Facts/ArrayChunks.php 15 If `$sized === []` falsy -
 # issue 168 a loop over array chunk of an empty guarded array past a second guard
 stubs app/Issues/LinkedFileContentPrefetcher.php 28 loop `foreach (array_chunk($fileIds, self::MAX_FILES_PER_FETCH) as $batch)` non_empty -
 # issue 169 a loop over chunk of an is empty guarded collection
-stubs app/Issues/FileExtractedText.php 22 loop `foreach ($fileIds->chunk(self::MAX_IDS_PER_QUERY) as $fileIdChunk)` non_empty `a guard on a collection does not make it a non-empty collection`
+stubs app/Issues/FileExtractedText.php 22 loop `foreach ($fileIds->chunk(self::MAX_IDS_PER_QUERY) as $fileIdChunk)` non_empty -
 stubs app/Issues/FileExtractedText.php 23 loop `foreach ($this->fetchRawContentRows($clientId, $fileIdChunk) as $row)` maybe_empty -
 # issue 174 a loop over a trait method whose default and override return non empty
-stubs app/Issues/ChunksTargets.php 14 loop `foreach ($this->writtenCategoryIds($automation) as $categoryId)` non_empty `a trait method is not proven through each of its implementations`
+stubs app/Issues/ChunksTargets.php 14 loop `foreach ($this->writtenCategoryIds($automation) as $categoryId)` non_empty -
 # issue 175 a loop over a group created by writing an entry into it
 stubs app/Issues/MetadataValues.php 15 loop `foreach ($categoryMappings as $mappingIndex => [$mapping, $element])` maybe_empty -
 stubs app/Issues/MetadataValues.php 25 loop `foreach ($valuesByTargetId[$targetId] as $writtenIndex => $writtenValues)` maybe_empty -
-stubs app/Issues/MetadataValues.php 41 loop `foreach ($categoryMappings as $groupedMapping)` non_empty `an entry written two levels deep in an empty array does not make the inner array non-empty`
+stubs app/Issues/MetadataValues.php 41 loop `foreach ($categoryMappings as $groupedMapping)` non_empty -
 stubs app/Issues/MetadataValues.php 52 loop `foreach ($map[$key] as $missingValue)` maybe_empty -
 stubs app/Issues/MetadataValues.php 63 loop `foreach ($copied as $copiedValue)` maybe_empty -
 stubs app/Issues/MetadataValues.php 66 loop `foreach ($this->lookup($map, $key) as $returnedValue)` maybe_empty -
 # issue 178 a loop over the collection a builder chunk passes its callback
-stubs app/Issues/ChunkVersions.php 18 loop `foreach ($versions as $version)` non_empty `the collection a chunk callback is passed is not typed as non-empty outside a loop over it`
-stubs app/Issues/ChunkVersions.php 30 loop `foreach ($versions as $preparedVersion)` maybe_empty -
+stubs app/Issues/ChunkVersions.php 18 loop `foreach ($versions as $version)` non_empty -
+# Rust let any call forget the chunk nothing but the callback holds this one
+stubs app/Issues/ChunkVersions.php 30 loop `foreach ($versions as $preparedVersion)` non_empty -
 # issue 179 a loop over an is empty guarded collection past unrelated assignments
-stubs app/Issues/TagBackupSkip.php 24 loop `foreach ($clients as $client)` non_empty `a guard on a collection does not make it a non-empty collection`
+stubs app/Issues/TagBackupSkip.php 24 loop `foreach ($clients as $client)` non_empty -
 stubs app/Issues/TagBackupSkip.php 41 loop `foreach ($clients as $calledClient)` maybe_empty -
 # the collection a chunk callback is passed is never empty
-stubs app/Facts/ChunkCallbacks.php 15 If !$lastFile falsy `the collection a chunk callback is passed is not typed as non-empty outside a loop over it`
-stubs app/Facts/ChunkCallbacks.php 25 If !$firstFile falsy `the collection a chunk callback is passed is not typed as non-empty outside a loop over it`
-stubs app/Facts/ChunkCallbacks.php 34 If $files->isEmpty() falsy `the collection a chunk callback is passed is not typed as non-empty outside a loop over it`
-stubs app/Facts/ChunkCallbacks.php 44 If $versions->isEmpty() falsy `the collection a chunk callback is passed is not typed as non-empty outside a loop over it`
+stubs app/Facts/ChunkCallbacks.php 15 If !$lastFile falsy -
+stubs app/Facts/ChunkCallbacks.php 25 If !$firstFile falsy -
+stubs app/Facts/ChunkCallbacks.php 34 If $files->isEmpty() falsy -
+stubs app/Facts/ChunkCallbacks.php 44 If $versions->isEmpty() falsy -
 stubs app/Facts/ChunkCallbacks.php 53 If `!$files->first(fn (File $file): bool => $file->exists)` - -
 # the keys of a lazy chunk are never empty
-stubs app/Facts/LazyChunks.php 17 If `$keys === []` falsy `array_chunk() and lazy chunk() keys are not typed as non-empty`
+stubs app/Facts/LazyChunks.php 17 If `$keys === []` falsy -
 stubs app/Facts/LazyChunks.php 21 loop `foreach ($keys as $key)` non_empty -
 # what keeps every item keeps a non empty collection non empty
-stubs app/Facts/PassThroughs.php 17 loop `foreach ($files->map(fn (File $file): int => 1) as $one)` non_empty `a non-empty collection loses its promise in the methods that keep every item`
-stubs app/Facts/PassThroughs.php 18 If `$one === 1` truthy `a non-empty collection loses its promise in the methods that keep every item`
-stubs app/Facts/PassThroughs.php 22 loop `foreach ($files->values() as $value)` non_empty `a non-empty collection loses its promise in the methods that keep every item`
-stubs app/Facts/PassThroughs.php 24 loop `foreach ($files->keyBy('id') as $keyed)` non_empty `a non-empty collection loses its promise in the methods that keep every item`
-stubs app/Facts/PassThroughs.php 26 loop `foreach ($files->toArray() as $listed)` non_empty `a non-empty collection loses its promise in the methods that keep every item`
-stubs app/Facts/PassThroughs.php 28 loop `foreach ($files->groupBy('client_id') as $grouped)` non_empty `a non-empty collection loses its promise in the methods that keep every item`
+stubs app/Facts/PassThroughs.php 17 loop `foreach ($files->map(fn (File $file): int => 1) as $one)` non_empty -
+stubs app/Facts/PassThroughs.php 18 If `$one === 1` truthy -
+stubs app/Facts/PassThroughs.php 22 loop `foreach ($files->values() as $value)` non_empty -
+stubs app/Facts/PassThroughs.php 24 loop `foreach ($files->keyBy('id') as $keyed)` non_empty -
+stubs app/Facts/PassThroughs.php 26 loop `foreach ($files->toArray() as $listed)` non_empty -
+stubs app/Facts/PassThroughs.php 28 loop `foreach ($files->groupBy('client_id') as $grouped)` non_empty -
 stubs app/Facts/PassThroughs.php 30 loop `foreach ($files->groupBy('client.name') as $nested)` maybe_empty -
 stubs app/Facts/PassThroughs.php 32 loop `foreach ($files->filter(fn (File $file): bool => $file->exists) as $filtered)` maybe_empty -
 stubs app/Facts/PassThroughs.php 42 loop `foreach ($tagged->groupBy('tags') as $byTag)` maybe_empty -
-stubs app/Facts/PassThroughs.php 44 loop `foreach ($tagged->groupBy('label') as $byLabel)` non_empty `a non-empty collection loses its promise in the methods that keep every item`
+stubs app/Facts/PassThroughs.php 44 loop `foreach ($tagged->groupBy('label') as $byLabel)` non_empty -
 stubs app/Facts/PassThroughs.php 54 loop `foreach ($rows->groupBy('tags') as $byDecodedTag)` maybe_empty -
+# the elements of a collection are proven only when the framework or a trusted closure made them
+stubs app/Overlaid/Written.php 131 If `$files->last() === null` - -
+stubs app/Overlaid/Written.php 135 If `$mapped->first() === null` - -
+stubs app/Overlaid/Written.php 148 If `$found->first() === null` - -
+stubs app/Overlaid/Written.php 151 If `$files->first(null, null) === null` - -
+stubs app/Overlaid/Written.php 165 If `$rows->first() instanceof File` truthy -
+# a guarded collection counts at least one row
+stubs app/Overlaid/Written.php 154 If `$files->count() === 0` falsy -
+stubs app/Overlaid/Written.php 157 If $files->isNotEmpty() truthy -
+# what $this is in a trait depends on the class that uses it
+stubs app/Overlaid/Traits.php 9 If $this->flag() - -
+stubs app/Overlaid/Traits.php 12 If $this->agreed() truthy -
+stubs app/Overlaid/Traits.php 15 If `self::LIMIT > 1` - -
+stubs app/Overlaid/Traits.php 19 If $self->flag() - -
+# a class that extends this one may replace the constant
+stubs app/Overlaid/Overridden.php 11 If `static::SIZE > 1` - -
+stubs app/Overlaid/Overridden.php 14 If `$this::SIZE > 1` - -
+# a generator closure returns a generator, not what it returns, and get() of a project class is only documented
+stubs app/Overlaid/Kept.php 178 If `$generated->first() === null` - -
+stubs app/Overlaid/Kept.php 185 If `$found->first() === null` - -
+stubs app/Overlaid/Kept.php 189 If `$row === [null]` - -
+stubs app/Overlaid/Kept.php 192 If `$row === []` falsy -
+stubs app/Overlaid/Traits.php 22 If $this->guessed() - -

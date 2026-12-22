@@ -2,6 +2,7 @@ package outcomes
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,7 +56,7 @@ func decided(tb testing.TB, p *Prover, path, site, text string, at uint32) strin
 }
 
 func TestTheSitesOfEachFixtureAreDecidedOnlyWhenItsTypesProveThem(t *testing.T) {
-	projects := map[string]*fixture{}
+	projects := maps.Clone(chunksProjects)
 	for _, c := range casefile.Fixed(t, fixtureCases, 7) {
 		name, path, line, site, text, want, reason := c[0], c[1], c[2], c[3], c[4], c[5], c[6]
 		project, opened := projects[name]

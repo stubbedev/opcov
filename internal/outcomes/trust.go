@@ -14,6 +14,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/target"
 )
 
 const (
@@ -123,6 +124,11 @@ type body struct {
 	scope *scope
 }
 
+type block struct {
+	scope *scope
+	stmts ast.Block
+}
+
 type varKey struct {
 	scope *scope
 	name  string
@@ -139,8 +145,14 @@ type file struct {
 	chunks    map[ast.NodeID]chunked
 	bodies    []body
 	loops     []ast.Span
+	blocks    []block
+	promises  map[ast.NodeID]promise
+	receivers map[ast.NodeID]received
+	returns   map[ast.NodeID]returnTypes
+	assigned  map[varKey]analyzer.Result
 	memo      map[varKey]taint
 	visiting  map[varKey]bool
+	following map[varKey]bool
 	retyped   func(analyzer.Extender) analyzer.Result
 	declaring func(codex.Member) (*file, bool)
 }
@@ -148,10 +160,16 @@ type file struct {
 func newFile(x *index.Index, source *index.Source, result analyzer.Result, retyped func(analyzer.Extender) analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
 	f := &file{
 		x: x, source: source, result: result, retyped: retyped, declaring: declaring, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
-		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
+		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{},
+		visiting: map[varKey]bool{}, following: map[varKey]bool{}, promises: map[ast.NodeID]promise{}, receivers: map[ast.NodeID]received{},
+		returns: map[ast.NodeID]returnTypes{}, assigned: map[varKey]analyzer.Result{},
 	}
 	root := newScope(nil)
 	ast.Children(source.Tree.Program().Node(), func(n ast.Node) { f.collect(n, root) })
+	for _, body := range f.blocks {
+		f.follow(body.scope, body.stmts)
+	}
+	clear(f.memo)
 	return f
 }
 
@@ -167,8 +185,9 @@ func (f *file) enter(n ast.Node, parent *scope, params ast.Nodes[ast.Param]) *sc
 	return s
 }
 
-func (f *file) body(n ast.Node, parent *scope, params ast.Nodes[ast.Param]) *scope {
+func (f *file) body(n ast.Node, parent *scope, params ast.Nodes[ast.Param], stmts ast.Block) *scope {
 	s := f.enter(n, parent, params)
+	f.blocks = append(f.blocks, block{scope: s, stmts: stmts})
 	f.bodies = append(f.bodies, body{span: n.Span(), scope: s})
 	return s
 }
@@ -190,10 +209,12 @@ func (f *file) collectWithin(n ast.Node, s *scope) {
 func (f *file) collect(n ast.Node, s *scope) {
 	switch n.Kind() {
 	case ast.KindFunctionDecl:
-		f.collectWithin(n, f.body(n, s, ast.Narrow[ast.FunctionDecl](n).Params()))
+		function := ast.Narrow[ast.FunctionDecl](n)
+		f.collectWithin(n, f.body(n, s, function.Params(), function.Body()))
 		return
 	case ast.KindMethod:
-		f.collectWithin(n, f.body(n, s, ast.Narrow[ast.Method](n).Params()))
+		method := ast.Narrow[ast.Method](n)
+		f.collectWithin(n, f.body(n, s, method.Params(), method.Body()))
 		return
 	case ast.KindPropertyHook:
 		f.collectWithin(n, f.hook(ast.Narrow[ast.PropertyHook](n), s))
@@ -256,6 +277,7 @@ func (f *file) collect(n ast.Node, s *scope) {
 
 func (f *file) closure(closure ast.Closure, s *scope) {
 	inner := f.enter(closure.Node(), s, closure.Params())
+	f.blocks = append(f.blocks, block{scope: inner, stmts: closure.Body()})
 	for _, use := range closure.Uses().All() {
 		name := f.name(use.Var())
 		if use.ByRef() {
@@ -386,7 +408,27 @@ func (f *file) write(target ast.Expr, s *scope, written func() taint) {
 		s.writes[name] = append(s.writes[name], written)
 		return
 	}
-	s.writes[name] = append(s.writes[name], func() taint { return spread(written().whole()) })
+	depth, plain := dims(target)
+	if !plain {
+		s.writes[name] = append(s.writes[name], func() taint { return spread(written().whole()) })
+		return
+	}
+	s.writes[name] = append(s.writes[name], func() taint {
+		found := written()
+		for range depth {
+			found = found.held()
+		}
+		return found
+	})
+}
+
+func dims(target ast.Expr) (int, bool) {
+	depth := 0
+	for target.Kind() == ast.KindArrayDimFetch {
+		target = ast.Narrow[ast.ArrayDimFetch](target).Array()
+		depth++
+	}
+	return depth, target.Kind() == ast.KindVariable
 }
 
 func (f *file) destructure(target ast.Expr, s *scope) {
@@ -421,7 +463,7 @@ func (f *file) define(target ast.Expr, def definition, s *scope) {
 			f.write(target, s, func() taint { return tainted })
 			return
 		}
-		f.write(target, s, func() taint { return f.taint(def.expr).held() })
+		f.write(target, s, func() taint { return f.taint(def.expr) })
 	case ast.KindArray, ast.KindList:
 		f.destructure(target, s)
 	}
@@ -813,9 +855,19 @@ func (f *file) compared(e ast.Expr) doubt {
 	return found.self
 }
 
+func (f *file) noElements(e ast.Expr) bool {
+	array, isArray := ast.As[ast.Array](e)
+	return isArray && array.Items().Len() == 0
+}
+
 func (f *file) raw(e ast.Expr) taint {
 	switch e.Kind() {
-	case ast.KindLiteral, ast.KindMagicConst, ast.KindConstFetch, ast.KindClassConstFetch, ast.KindInterpolatedString,
+	case ast.KindClassConstFetch:
+		if f.differsByUser(e, target.Constant) {
+			return tainted
+		}
+		return clean
+	case ast.KindLiteral, ast.KindMagicConst, ast.KindConstFetch, ast.KindInterpolatedString,
 		ast.KindClosure, ast.KindArrowFunction, ast.KindThrow, ast.KindExit, ast.KindIsset, ast.KindEmpty:
 		return clean
 	case ast.KindNew:
@@ -840,6 +892,9 @@ func (f *file) raw(e ast.Expr) taint {
 		return chosen.or(f.taint(ternary.Cond()))
 	case ast.KindBinary:
 		binary := ast.Narrow[ast.Binary](e)
+		if f.noElements(binary.Left()) || f.noElements(binary.Right()) {
+			return taint{self: f.taint(binary.Left()).self | f.taint(binary.Right()).self}
+		}
 		return taint{self: f.compared(binary.Left()) | f.compared(binary.Right())}
 	case ast.KindUnary:
 		return taint{self: f.taint(ast.Narrow[ast.Unary](e).Operand()).self}
@@ -961,6 +1016,9 @@ func (f *file) definition(def definition) taint {
 	case assigned:
 		return f.taint(def.expr)
 	case element:
+		if held := f.promises[def.expr.ID()]; held.typed || held.items {
+			return opened
+		}
 		return f.taint(def.expr).element()
 	case enforced:
 		return opened
@@ -1027,7 +1085,7 @@ func (f *file) propertyMembers(fetch ast.PropertyFetch) ([]codex.Member, bool) {
 
 func (f *file) propertyTaint(fetch ast.PropertyFetch) taint {
 	object := fetch.Object()
-	if f.taint(object).self != 0 {
+	if f.taint(object).self != 0 || f.differsByUser(fetch.Expr(), target.Property) {
 		return tainted
 	}
 	if f.immutable(f.result.TypeOf(object.ID())) {
@@ -1093,26 +1151,32 @@ func (f *file) inputs(n ast.Node) doubt {
 }
 
 func (f *file) returned(n ast.Node) taint {
+	if f.promisesResult(n) {
+		return opened
+	}
+	if f.differsByUser(ast.Narrow[ast.Expr](n), target.Method) {
+		return tainted
+	}
 	if n.Kind() == ast.KindCall {
 		call := ast.Narrow[ast.Call](n)
 		if name, named := f.functionName(call); named && untrustedFunctions[strings.ToLower(name)] || f.comparesUnknown(call) {
 			return tainted
 		}
 	}
-	target := f.callees(n)
-	if !target.resolved {
+	called := f.callees(n)
+	if !called.resolved {
 		return tainted
 	}
 	found := opened
 	returnType := f.result.TypeOf(n.ID())
-	if sized(returnType) && !target.nonEmpty(f) {
-		found.self |= f.sizing(n, target)
+	if sized(returnType) && !called.nonEmpty(f) {
+		found.self |= f.sizing(n, called)
 	}
 	if f.result.Enforced(n.ID()) {
 		return found
 	}
 	container := kindsOnly(returnType, containerKinds) && !f.immutable(returnType)
-	for _, member := range target.members {
+	for _, member := range called.members {
 		switch {
 		case f.project(member):
 			found.self |= documentedOnly

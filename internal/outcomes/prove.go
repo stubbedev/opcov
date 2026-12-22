@@ -32,9 +32,9 @@ func inspect(a *analyzer.Analyzer, source *index.Source) analyzer.Result {
 	return a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
 }
 
-func (p *Prover) retyped(source *index.Source, retyping analyzer.Extender) analyzer.Result {
+func (p *Prover) retyped(source *index.Source, retyping ...analyzer.Extender) analyzer.Result {
 	cfg := p.cfg
-	cfg.Extenders = append([]analyzer.Extender{retyping}, p.cfg.Extenders...)
+	cfg.Extenders = slices.Concat(retyping, p.cfg.Extenders)
 	return inspect(analyzer.New(p.x.Codebase(), cfg), source)
 }
 
@@ -60,8 +60,22 @@ func (p *Prover) analysedSharing(source *index.Source, declaring map[string]*fil
 	a := p.analyzers.Get().(*analyzer.Analyzer)
 	result := inspect(a, source)
 	p.analyzers.Put(a)
-	retyped := func(retyping analyzer.Extender) analyzer.Result { return p.retyped(source, retyping) }
-	return newFile(p.x, source, result, retyped, func(member codex.Member) (*file, bool) {
+	read := func(result analyzer.Result, refined ...analyzer.Extender) *file {
+		retyped := func(retyping analyzer.Extender) analyzer.Result {
+			return p.retyped(source, append([]analyzer.Extender{retyping}, refined...)...)
+		}
+		return newFile(p.x, source, result, retyped, p.declaring(declaring))
+	}
+	f := read(result)
+	if refined := f.refinements(); len(refined) > 0 {
+		f = read(p.retyped(source, refined.plugin), refined.plugin)
+	}
+	declaring[source.Path] = f
+	return f
+}
+
+func (p *Prover) declaring(declaring map[string]*file) func(codex.Member) (*file, bool) {
+	return func(member codex.Member) (*file, bool) {
 		path := p.x.Project().Relative(member.File().Path())
 		if known, analysed := declaring[path]; analysed {
 			return known, true
@@ -71,9 +85,8 @@ func (p *Prover) analysedSharing(source *index.Source, declaring map[string]*fil
 			return nil, false
 		}
 		found := p.analysedSharing(declared, declaring)
-		declaring[path] = found
 		return found, true
-	})
+	}
 }
 
 func (p *Prover) Typed(wanted map[string]Sites) (map[string]Outcomes, error) {

@@ -183,9 +183,13 @@ or pipeline stage registered with vendor code keeps only its own native types.
 What `unserialize()` or `igbinary_unserialize()` returns proves nothing at
 any depth, whatever a `@var` tag says.
 
-A builtin whose arguments decide whether its array is empty (`array_pad`,
-`array_slice`, `array_fill`, `range`) proves nothing about it once one of them
-may be null or coerced.
+A builtin's array is not proven non-empty when an argument may be null or
+coerced to a value that makes it empty: the count of `array_fill`, the length of
+`array_pad` or `array_slice`, the string of `str_split`, the limit of `explode`.
+An argument that cannot empty the array does not matter to a `foreach` over it:
+the string of `explode`, the bounds and step of `range`, the length of
+`array_chunk` (PHP throws below one) or the array of `array_pad` with a non-zero
+length.
 
 A vendor API is trusted as its stubs type it only while nothing that may be
 null reaches it. A vendor call given such a value, or a callback that may
@@ -281,36 +285,39 @@ be indexed, for example because `vendor/composer` is missing, the gate fails
 with exit code 2 instead of guessing, and the error names the outcome that
 needed typing and why the analyzer could not be run.
 
-What the analyzer knows about Laravel and the PHP standard library beyond
-their own declarations comes from stubs opcov ships in
-`crates/opcov-php/stubs`, one file per class, and adding a fact means adding a
-stub line and a fixture, not a gate rule:
+The gate also follows whether a Laravel collection or an array has rows:
 
-| Fact | Type |
+| Code | What is proven |
 |---|---|
-| `Collection::isEmpty()` returned false, or `isNotEmpty()` true | the collection is a `NonEmptyCollection` (a `LazyCollection` a `NonEmptyLazyCollection`), unless its class is `final` |
-| the collection `chunk`, `chunkById`, `chunkByIdDesc` and `orderedChunkById` of a query builder pass their callback | a `NonEmptyCollection`, also for a parameter declared `Collection` or Eloquent's `Collection` |
-| `LazyCollection::chunk()` | yields `NonEmptyLazyCollection` chunks |
-| on a non-empty collection | `isEmpty()` is `false`, `isNotEmpty()` `true`, `count()` positive, `first()` and `last()` without arguments its value type, `all()` and `toArray()` non-empty arrays, `keys()`, `values()`, `map()`, `keyBy()` and `chunk()` with a positive size non-empty collections, and `groupBy('column')` a non-empty collection when the items are models whose attribute (in every subclass) is a raw column or cast to a scalar or object |
-| `array_chunk()` of a non-empty array with a positive length | a non-empty list (`array_keys()` and `array_values()` keep non-emptiness in the analyzer's own stubs) |
-| `array_map($callback, $array)` of a non-empty array | a non-empty array |
-| `array_slice($array, $offset, $length)` with a literal or class-constant offset `>= 0` and length | non-empty when the array's known element count (a shape's required keys, a list's literal elements) is more than `$offset`, plus `\|$length\|` for a negative length |
-| `Model::query()->...->pluck('column')` | the column's cast or accessor type, or `int` for an integer column the migrations declare `NOT NULL` (`int\|null` when nullable), when the chain starts at `query()` or `newModelQuery()` on a model with no global scope that builds its queries the framework's way, calls only filters, orderings and limits, and selects nothing or selects the real column under its own name; a column of another table, a select alias, a builder held in a variable or returned by another method is not typed |
+| `Collection::isEmpty()` returned false, or `isNotEmpty()` true | the collection in that variable has at least one row, also when its class is `final` |
+| the parameter of the closure that `chunk`, `chunkById`, `chunkByIdDesc` or `orderedChunkById` of a query builder or relation calls | a collection with at least one row |
+| `chunk()` of a collection or a `LazyCollection` | each chunk has at least one row |
+| on a collection with rows | `isEmpty()` is false and `isNotEmpty()` true, `count()` is at least 1, `all()` and `toArray()` return non-empty arrays, and `keys()`, `values()`, `map()`, `keyBy()`, `chunk()` with a size known to be positive and `groupBy('column')` return collections with rows; for `groupBy()` the items must be models whose attribute, in every subclass, never reads as an array |
+| `first()` and `last()` without arguments on a collection with rows | a value of the item type, when the rows come from a query builder's `get()` or `chunk()`, are chunks or groups, or were made by `map()` with a closure whose result is trusted |
+| `array_chunk()`, `array_map()`, `array_keys()` and `array_values()` of a non-empty array | a non-empty array |
+| `array_slice($array, $offset, $length)` | non-empty when the known elements of the array reach past `$offset` and `$length` leaves one |
+| `$rows[$key][] = $value` into an array that starts empty | every inner array is non-empty, until one is overwritten, popped or unset |
+| a loop over what a method of the project returns, called in the loop or assigned to a variable first | non-empty when every implementation the call can reach returns a non-empty array: each override in a subclass, and in a trait each class that uses it |
 
-Any other method called on a non-empty collection, such as `filter()`, returns
-a collection that may be empty. When a class in the project overrides
-`isEmpty()` or `isNotEmpty()` of a collection class, no guard on that class is
-trusted, since the override may answer differently, and a method a subclass
-overrides keeps no promise. A collection is an object another reference may
-empty, so a variable keeps the promise only until code runs that could: any
-call or `new` other than a framework collection method the promise declares or
-a pure function given no callable, a write to anything but a local array, or an
-`unset()` of anything but a local array element. A `Relation::macro()` named
-like a chunk method runs instead of the builder's, so such a macro drops the
-chunk callback's promise. A stub that does not fit
-the installed Laravel version, for example because a method's parameters
-changed, is left out and listed with the reason among the uses opcov could not
-type.
+A guard on a `LazyCollection` proves nothing, because every iteration runs its
+source again. `pluck('column')` gives values of no known type: the migrations do
+not tell what raw SQL did to the column. Any other method on a collection with
+rows, such as `filter()`, returns one that may be empty.
+
+A collection is an object that other code may empty, so a variable keeps its rows
+only until code runs that could reach it: a call or `new` other than the methods
+above or a side-effect-free PHP function, a write to anything but a local
+variable or array, a property read through `__get` or a hook, or reading
+attributes of items whose class runs project code. A collection the function made
+itself, with `get()` or one of the methods above, or that a query builder handed
+to its closure, and that has not been assigned, passed or captured since, keeps
+them across such code. Branches, loops, `switch`, `try` and `finally` keep only
+what holds on every path that reaches a line.
+
+A method of a collection class that the project overrides proves nothing on any
+collection that may be of that class. A builder's chunk method proves nothing
+when the project overrides it, when a macro may have replaced it, or when a scope
+in the call chain is not declared to return a builder.
 
 An arm that lists several conditions, on one line or across several, is one
 arm: it counts as taken when any of its condition lines ran, and an untaken
@@ -332,11 +339,11 @@ with the reason in `because`) instead of counting it, when
 - or the analyzer's narrowed type of the expression a `foreach` iterates
   cannot be empty (`"by": "type"`): every part of it is a non-empty array
   (`non-empty-list`, `non-empty-array`, a shape with a required key) or a
-  collection the stubs above promise non-empty. The type is the one at the
+  collection proven to have rows as above. The type is the one at the
   loop, after every guard above it, so `if (empty($ids)) { return; }`,
   `$c->isEmpty()`, a chunk callback, a method whose every implementation
-  returns a non-empty value, and the stubbed APIs all prove a loop through the
-  same rule. A method declared only `array` is typed by its `return`
+  returns a non-empty value, and the calls in the table above all prove a loop
+  through the same rule. A method declared only `array` is typed by its `return`
   statements when every implementation is in the project and none takes a
   reference. A `foreach` over a variable the function takes a reference to
   (`&$items`, also in a closure's `use`) still counts, and so does a lookup
@@ -356,8 +363,9 @@ What the types cannot say still counts: a guard on a related value (an array
 mapped from the iterated one, a difference of two guarded integers), that
 every caller passes a parameter non-empty, or that a query finds a row. Those
 need the marker. A loop that is not proven lists the iterated type, when there
-is one, as `iterates` in JSON. `non-empty-string` does not count: `foreach`
-over a string runs zero times.
+is one, as `iterates` in JSON, without the `non-empty` a type claims but the gate
+does not trust. `non-empty-string` does not count: `foreach` over a string runs
+zero times.
 
 Typing a loop needs the project's index, so the gate builds it only when a
 changed function has a `foreach` or `for` loop that no test ran zero times,
@@ -459,7 +467,7 @@ $owner = $file->owner ?? $this->fallbackOwner(); // opcov: impossible CoalesceFa
 When proving an outcome impossible needs reasoning about the database, a
 second query or a runtime invariant, the answer is a marker, not a new gate
 rule: the gate's own facts are only those true of a type or an API contract,
-and they live in the stubs above. The foreign-key `whereIn` rule, which read
+listed in the table above. The foreign-key `whereIn` rule, which read
 the schema to prove that a query on the ids a chunk holds finds a row, is gone
 for this reason; such a loop takes a marker.
 

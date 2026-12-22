@@ -25,6 +25,10 @@ const (
 	exportsTarget   = "app/Exports"
 	ledgerDir       = "testdata/ledger"
 	ledgerTarget    = "app/Ledger"
+	stubsFixture    = "../../crates/opcov-php/tests/fixtures/stubs"
+	stubsDir        = "testdata/stubs"
+	stubsTarget     = "app/Overlaid"
+	iteratedDir     = "testdata/iterated"
 	chunkCases      = "chunks.cases"
 	loopsDir        = "testdata/loops"
 	loopsTarget     = "app/Loops"
@@ -80,8 +84,10 @@ var (
 	outcomesProject = &fixture{root: outcomesFixture, overlay: outcomesDir, target: outcomesTarget, runtime: withoutExtensions}
 	loopsProject    = &fixture{root: projectFixture, overlay: loopsDir, target: loopsTarget, runtime: consumers.Runtime}
 	chunksProjects  = map[string]*fixture{
-		"exports": {root: chunksFixture, overlay: exportsDir, target: exportsTarget, runtime: consumers.Runtime},
-		"ledger":  {root: ledgerFixture, overlay: ledgerDir, target: ledgerTarget, runtime: consumers.Runtime},
+		"exports":  {root: chunksFixture, overlay: exportsDir, target: exportsTarget, runtime: consumers.Runtime},
+		"ledger":   {root: ledgerFixture, overlay: ledgerDir, target: ledgerTarget, runtime: consumers.Runtime},
+		"stubs":    {root: stubsFixture, overlay: stubsDir, target: stubsTarget, runtime: consumers.Runtime},
+		"iterated": {root: stubsFixture, overlay: iteratedDir, target: stubsTarget, runtime: consumers.Runtime},
 	}
 )
 
@@ -264,6 +270,27 @@ func TestALoopIsEnteredOnlyWhenItsSubjectOrFirstCheckProvesIt(t *testing.T) {
 			found := prove(t, p, path, Sites{Loops: []uint32{loopAt(t, source, kind, target)}})
 			got := found.Loops[0].Iteration
 			expect(t, waiting, target, answer(got) == want, func() { t.Errorf(errAnswer, target, got, want) })
+		})
+	}
+}
+
+func TestALoopThatMayBeEmptyNamesNoNonEmptyType(t *testing.T) {
+	p := loopsProject.open(t)
+	path := filepath.Join(loopsTarget, builderFile)
+	source := loopsProject.source(t, path)
+	for target, want := range map[string]string{
+		"splitLookup":      "list<non-empty-string>",
+		"explodedByLookup": "list<lowercase-string>",
+		"offsetByLookup":   "list<2>",
+		"besidesKey":       "array<'b', 1>",
+		"character":        "string",
+		"nulled":           "non-empty-list<int>|null",
+	} {
+		t.Run(target, func(t *testing.T) {
+			got := prove(t, p, path, Sites{Loops: []uint32{loopAt(t, source, foreachLoop, target)}}).Loops[0].Iteration
+			if found, isEmpty := got.(MaybeEmpty); !isEmpty || found.Type != want {
+				t.Errorf(errAnswer, target, got, want)
+			}
 		})
 	}
 }

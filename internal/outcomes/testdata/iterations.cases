@@ -40,7 +40,8 @@ foreach chunkedZeroConstant maybe_empty
 foreach chunkedMaybeEmpty maybe_empty
 foreach reloopedId maybe_empty
 foreach someChoice maybe_empty
-foreach sheetName maybe_empty
+# no class of the project overrides the method
+foreach sheetName non_empty
 for sweep `1 <= 3`
 for code `0 < 4`
 for down `0 < 3`
@@ -78,7 +79,7 @@ foreach repeatedField maybe_empty
 foreach removedField maybe_empty
 foreach lookedUpField maybe_empty
 foreach labelledField maybe_empty
-# a builtin sizes its array by its arguments, so one that may be null or coerced proves nothing; a value it only carries does not matter
+# an argument that may be null or coerced matters when a value it could take makes the array of a builtin empty
 foreach paddedLiterally non_empty
 foreach filledLiterally non_empty
 foreach filledKeys non_empty
@@ -95,14 +96,31 @@ foreach offsetByLookup maybe_empty
 foreach lengthByLookup maybe_empty
 foreach offsetByName maybe_empty
 foreach filledByLookup maybe_empty
-foreach rangedByLookup maybe_empty
+foreach rangedByLookup non_empty
 foreach splitLookup maybe_empty
 foreach splitCharacters maybe_empty
-foreach explodedLookup maybe_empty
-foreach chunkedByLookup maybe_empty
+foreach explodedLookup non_empty
+foreach chunkedByLookup non_empty
 foreach columnOfLookup maybe_empty
 foreach mergedPad maybe_empty
 foreach spreadPad maybe_empty
 foreach intersectedByKey maybe_empty
 foreach besidesKey maybe_empty
 foreach leftBySplice maybe_empty
+foreach explodedNamed non_empty
+foreach explodedLine non_empty
+foreach splitByLookup non_empty
+foreach filledFromLookup non_empty
+foreach paddedBefore non_empty
+foreach paddedDoubt non_empty
+foreach steppedByLookup non_empty
+foreach piece non_empty
+foreach explodedByLookup maybe_empty
+foreach explodedToLookup maybe_empty
+foreach explodedByName maybe_empty
+foreach explodedShort maybe_empty
+foreach explodedSpread maybe_empty
+foreach paddedToNothing maybe_empty
+# preg_split() also returns false, so any doubtful argument leaves it unproven
+foreach limitedPiece maybe_empty
+foreach flaggedPiece maybe_empty

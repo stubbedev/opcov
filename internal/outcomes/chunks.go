@@ -8,40 +8,19 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
-	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
 const (
-	buildsQueries       = `Illuminate\Database\Concerns\BuildsQueries`
-	supportCollection   = `Illuminate\Support\Collection`
-	enumeratesValues    = `Illuminate\Support\Traits\EnumeratesValues`
-	chunkCallback       = 1
-	callbackName        = "callback"
-	chunkRows           = "chunk rows"
-	collectionTemplates = 2
-	nestedKeyMarks      = ".*"
+	buildsQueries = `Illuminate\Database\Concerns\BuildsQueries`
+	chunkCallback = 1
+	callbackName  = "callback"
 )
 
-var chunkingMethods = map[string]bool{"chunk": true, "chunkbyid": true, "chunkbyiddesc": true, "orderedchunkbyid": true}
+var forwarders = []string{index.EloquentBuilder, index.EloquentRelation, queryBuilder}
 
-type retention uint8
-
-const (
-	readsRows retention = iota + 1
-	keepsRows
-	mapsRows
-	groupsRows
-)
-
-var collectionMethods = map[string]retention{
-	"isempty": readsRows, "isnotempty": readsRows, "count": readsRows, "first": readsRows, "last": readsRows,
-	"all": keepsRows, "keys": keepsRows, "values": keepsRows, "keyby": keepsRows,
-	"map": mapsRows, "groupby": groupsRows,
-}
-
-var collectionClasses = []string{supportCollection, index.EloquentCollection, enumeratesValues}
+var chunkingMethods = map[string]bool{chunkMethod: true, "chunkbyid": true, "chunkbyiddesc": true, "orderedchunkbyid": true}
 
 type chunked struct {
 	call    ast.MethodCall
@@ -66,118 +45,124 @@ func (f *file) chunkArgument(position int, arg ast.Arg) bool {
 	return position == chunkCallback && !arg.Unpack()
 }
 
-func (f *file) collectionCall(call ast.MethodCall) retention {
-	if ast.ArgsOf(call.Node()).RestPlaceholder() {
-		return 0
-	}
-	name := strings.ToLower(ast.MethodName(f.source.Src, call.Expr()))
-	retained := collectionMethods[name]
-	if retained == 0 || !f.collection(call.Object()) || !f.laravelDeclares(name) {
-		return 0
-	}
-	return retained
-}
-
-func (f *file) collection(object ast.Expr) bool {
-	classes, typed := f.objectClasses(object)
-	return typed && !slices.ContainsFunc(classes, func(class string) bool { return !f.x.Hierarchy().Is(class, supportCollection) })
-}
-
-func (f *file) laravelDeclares(method string) bool {
-	hierarchy := f.x.Hierarchy()
-	return !slices.ContainsFunc(hierarchy.Runtimes(supportCollection), func(runtime string) bool {
-		declaring, declared := hierarchy.Declaring(target.Method, runtime, method)
-		return !declared || !slices.ContainsFunc(collectionClasses, func(class string) bool { return strings.EqualFold(class, declaring) })
-	})
-}
-
-func (f *file) chunkOf(subject ast.Expr) bool {
-	at := subject.Span().End
-	grouped := false
-	for subject.Kind() == ast.KindMethodCall {
-		call := ast.Narrow[ast.MethodCall](subject)
-		switch f.collectionCall(call) {
-		case keepsRows:
-		case mapsRows:
-			if grouped {
-				return false
-			}
-		case groupsRows:
-			if grouped || !f.groupsEveryRow(call) {
-				return false
-			}
-			grouped = true
-		default:
-			return false
-		}
-		subject = call.Object()
-	}
-	variable, isVariable := ast.As[ast.Variable](subject)
-	if !isVariable {
-		return false
-	}
-	s := f.scopes[variable.ID()]
-	if s == nil {
-		return false
-	}
+func (f *file) chunkRows(s *scope) (string, promise) {
 	found, isChunked := f.chunks[s.function]
-	if !isChunked || found.closure.Params().Len() == 0 {
-		return false
+	if !isChunked || found.closure.Params().Len() == 0 || !f.buildsQueries(found.call) {
+		return "", promise{}
 	}
 	rows := found.closure.Params().At(0)
-	name := f.name(variable)
-	if rows.ByRef() || rows.Variadic() || f.name(rows.Var()) != name {
-		return false
+	if rows.ByRef() || rows.Variadic() {
+		return "", promise{}
 	}
-	if s.poisoned || s.referenced[name] || len(s.defs[name]) > 0 || f.escapedBefore(s.touches[name], at) {
-		return false
-	}
-	return f.buildsQueries(found.call)
-}
-
-func (f *file) groupsEveryRow(call ast.MethodCall) bool {
-	args := call.Args().Args()
-	if args.Len() == 0 || !args.At(0).Name().IsNil() {
-		return false
-	}
-	key := f.result.TypeOf(args.At(0).Value().ID())
-	if key.IsNil() || key.Kind() != types.KindStringLit || key.Literal() == "" || strings.ContainsAny(key.Literal(), nestedKeyMarks) {
-		return false
-	}
-	models, typed := f.items(call.Object())
-	return typed && !slices.ContainsFunc(models, func(model string) bool {
-		return !consumers.NeverReadsArray(f.x.Hierarchy(), model, key.Literal())
-	})
-}
-
-func (f *file) items(collection ast.Expr) ([]string, bool) {
-	var classes []string
-	for _, atom := range atoms(f.result.TypeOf(collection.ID())) {
-		if atom.Kind() != types.KindNamed || atom.Len() != collectionTemplates {
-			return nil, false
-		}
-		item := atom.At(collectionTemplates - 1)
-		if item.Kind() == types.KindTemplate {
-			item = item.Bound()
-		}
-		for _, held := range atoms(item) {
-			if held.Kind() != types.KindNamed {
-				return nil, false
-			}
-			classes = append(classes, held.Class())
-		}
-	}
-	return classes, len(classes) > 0
+	return f.name(rows.Var()), promise{rows: true, typed: true, fresh: true}
 }
 
 func (f *file) buildsQueries(call ast.MethodCall) bool {
-	classes, typed := f.objectClasses(call.Object())
-	if !typed {
+	name := ast.MethodName(f.source.Src, call.Expr())
+	return f.everyBuilder(call.Object(), func(class string) bool {
+		return f.everyRuntimeDeclares(class, name, buildsQueries) || f.forwardsToBuilder(class, name)
+	})
+}
+
+func (f *file) everyBuilder(object ast.Expr, holds func(class string) bool) bool {
+	builders := atoms(f.builder(object))
+	return len(builders) > 0 && !slices.ContainsFunc(builders, func(atom types.Type) bool {
+		return atom.Kind() != types.KindNamed || !holds(atom.Class())
+	})
+}
+
+func (f *file) builder(object ast.Expr) types.Type {
+	receiver, method, static := ast.MemberAccess(object.Node())
+	if receiver.IsNil() || f.callees(object.Node()).resolved {
+		if !f.trusted(object, missedLookup) && !f.assignedBuilder(object) {
+			return types.Type{}
+		}
+		return f.result.TypeOf(object.ID())
+	}
+	if method.Kind() != ast.KindIdentifierExpr {
+		return types.Type{}
+	}
+	name := method.Span().Text(f.source.Src)
+	if static {
+		model, named := f.className(receiver)
+		if !named || f.holdsMacro(name) || !f.x.Hierarchy().Is(model, index.EloquentModel) || !f.scopesBuild(model, name) {
+			return types.Type{}
+		}
+		return f.result.TypeOf(object.ID())
+	}
+	built := f.builder(receiver)
+	if !f.forwardsToQuery(built, name) {
+		return types.Type{}
+	}
+	return built
+}
+
+func (f *file) assignedBuilder(object ast.Expr) bool {
+	variable, isVariable := ast.As[ast.Variable](object)
+	if !isVariable {
 		return false
 	}
-	name := ast.MethodName(f.source.Src, call.Expr())
-	return !slices.ContainsFunc(classes, func(class string) bool {
-		return !f.everyRuntimeDeclares(class, name, buildsQueries) && !f.forwardsToBuilder(class, name)
+	s, name := f.scopes[variable.ID()], f.name(variable)
+	key := varKey{scope: s, name: name}
+	if s == nil || s.poisoned || s.referenced[name] || s.captured[name] || f.following[key] {
+		return false
+	}
+	if _, isParam := s.params[name]; isParam || s.arrow || len(s.defs[name]) == 0 {
+		return false
+	}
+	f.following[key] = true
+	defer delete(f.following, key)
+	return !slices.ContainsFunc(s.defs[name], func(def definition) bool {
+		return def.kind != assigned || f.builder(def.expr).IsNil()
+	})
+}
+
+func (f *file) holdsMacro(name string) bool {
+	return slices.ContainsFunc(forwarders, func(class string) bool { return f.x.Hierarchy().MayHoldMacro(class, name) })
+}
+
+func (f *file) scopesBuild(model, name string) bool {
+	hierarchy := f.x.Hierarchy()
+	return !slices.ContainsFunc(hierarchy.Runtimes(model), func(runtime string) bool {
+		return slices.ContainsFunc([]string{name, index.PrefixScope + name}, func(method string) bool {
+			scope, declared := hierarchy.Lookup(target.Method, runtime, method)
+			return declared && !f.returnsBuilder(scope.Member().Native())
+		})
+	})
+}
+
+func (f *file) returnsBuilder(returned types.Type) bool {
+	builders := atoms(returned)
+	return len(builders) > 0 && !slices.ContainsFunc(builders, func(atom types.Type) bool {
+		return atom.Kind() != types.KindVoid && (atom.Kind() != types.KindNamed || !f.x.Hierarchy().Is(atom.Class(), index.EloquentBuilder))
+	})
+}
+
+func (f *file) forwardsToQuery(builder types.Type, name string) bool {
+	builders := atoms(builder)
+	return len(builders) > 0 && !f.holdsMacro(name) && !slices.ContainsFunc(builders, func(atom types.Type) bool {
+		if atom.Kind() != types.KindNamed || !f.everyRuntimeForwards(atom.Class()) || f.declaredBelow(atom.Class(), name) {
+			return true
+		}
+		models := []string{index.EloquentModel}
+		if atom.Len() > 0 {
+			if queried, typed := f.classesIn(atom.At(0)); typed {
+				models = queried
+			}
+		}
+		return slices.ContainsFunc(models, func(model string) bool { return !f.scopesBuild(model, name) })
+	})
+}
+
+func (f *file) everyRuntimeForwards(class string) bool {
+	return f.everyRuntimeDeclares(class, token.TextCall, index.EloquentBuilder) || f.everyRuntimeDeclares(class, token.TextCall, index.EloquentRelation)
+}
+
+func (f *file) declaredBelow(class, method string) bool {
+	hierarchy := f.x.Hierarchy()
+	return slices.ContainsFunc(hierarchy.Runtimes(class), func(runtime string) bool {
+		_, declared := hierarchy.Declaring(target.Method, runtime, method)
+		return declared
 	})
 }
 
@@ -194,10 +179,6 @@ func (f *file) forwardsToBuilder(class, method string) bool {
 	if !hierarchy.Is(class, index.EloquentRelation) || hierarchy.MayHoldMacro(index.EloquentRelation, method) {
 		return false
 	}
-	redeclared := slices.ContainsFunc(hierarchy.Runtimes(class), func(runtime string) bool {
-		_, declared := hierarchy.Declaring(target.Method, runtime, method)
-		return declared
-	})
-	return !redeclared && f.everyRuntimeDeclares(class, token.TextCall, index.EloquentRelation) &&
+	return !f.declaredBelow(class, method) && f.everyRuntimeDeclares(class, token.TextCall, index.EloquentRelation) &&
 		f.everyRuntimeDeclares(index.EloquentBuilder, method, buildsQueries)
 }

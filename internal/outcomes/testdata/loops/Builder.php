@@ -453,6 +453,51 @@ final class SizedCalls
         }
         foreach (array_diff_key(['b' => 1], [$texts['x'] => 1]) as $besidesKey) {
         }
+        foreach (explode($texts['x'], 'a') as $explodedByLookup) {
+        }
+        foreach (explode(',', 'a', $sizes['x']) as $explodedToLookup) {
+        }
+        foreach (explode(',', $texts['x'], -1) as $explodedShort) {
+        }
+        foreach (explode(',', limit: $sizes['x'], string: 'a') as $explodedByName) {
+        }
+        foreach (explode(',', string: $texts['x']) as $explodedNamed) {
+        }
+        foreach (explode(',', ...[$texts['x']]) as $explodedSpread) {
+        }
+        foreach (str_split('ab', $sizes['x']) as $splitByLookup) {
+        }
+        foreach (array_fill($sizes['x'], 1, 'a') as $filledFromLookup) {
+        }
+        foreach (array_pad([$sizes['x']], -2, 'a') as $paddedBefore) {
+        }
+        foreach (array_pad(explode(',', $texts['x'], -1), 2, 'a') as $paddedDoubt) {
+        }
+        foreach (array_pad(array_pad([], $sizes['x'], 'a'), 0, 'a') as $paddedToNothing) {
+        }
+        foreach (range(1, 3, $sizes['x']) as $steppedByLookup) {
+        }
+        $lines = explode("\n", $texts['x']);
+        foreach ($lines as $explodedLine) {
+        }
+        $pieces = preg_split('/,/', 'a');
+        if ($pieces === false) {
+            return;
+        }
+        foreach ($pieces as $piece) {
+        }
+        $limited = preg_split('/,/', 'a', $sizes['x']);
+        if ($limited === false) {
+            return;
+        }
+        foreach ($limited as $limitedPiece) {
+        }
+        $flagged = preg_split('/a/', 'a', -1, $sizes['x']);
+        if ($flagged === false) {
+            return;
+        }
+        foreach ($flagged as $flaggedPiece) {
+        }
         $spliced = [1, 2];
         array_splice($spliced, $sizes['x']);
         foreach ($spliced as $leftBySplice) {

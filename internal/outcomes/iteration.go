@@ -6,8 +6,11 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
+
+	"github.com/stubbedev/opcov/internal/target"
 )
 
 var comparisons = map[token.Kind]Comparison{
@@ -21,7 +24,10 @@ var comparisons = map[token.Kind]Comparison{
 	token.IsNotIdentical:   NotIdentical,
 }
 
-const typeUnion = "|"
+const (
+	typeUnion      = "|"
+	nonEmptyPrefix = "non-empty "
+)
 
 var nonEmptyKinds = map[types.Kind]bool{types.KindArray: true, types.KindList: true, types.KindShape: true}
 
@@ -51,29 +57,36 @@ func (f *file) iteration(loop ast.Stmt) Iteration {
 
 func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 	subject := foreach.Subject()
-	if f.chunkOf(subject) {
-		return NonEmpty{Type: chunkRows}
-	}
 	typed := f.result.TypeOf(subject.ID())
 	if typed.IsNil() {
 		return MaybeEmpty{}
 	}
-	if fed := f.fed(subject); nonEmpty(fed) {
-		return NonEmpty{Type: display(fed)}
+	if f.promises[subject.ID()].rows && f.iterates(subject) {
+		return NonEmpty{Type: nonEmptyPrefix + display(typed)}
 	}
-	if !f.trusted(subject, missedLookup) {
-		return MaybeEmpty{Type: display(typed), Typed: true}
+	if filled, proven := f.filledArray(subject); proven {
+		return NonEmpty{Type: filled}
 	}
-	if nonEmpty(typed) {
-		return NonEmpty{Type: display(typed)}
+	if returned, resolved := f.returnTypes(subject); resolved && f.trusted(subject, missedLookup) {
+		return MaybeEmpty{Type: returned.possiblyEmpty(), Typed: true}
 	}
-	if returned, resolved := f.returnTypes(subject); resolved {
-		if returned.nonEmpty {
-			return NonEmpty{Type: returned.String()}
-		}
-		return MaybeEmpty{Type: returned.String(), Typed: true}
+	return MaybeEmpty{Type: returnTypes{types: []types.Type{typed}}.possiblyEmpty(), Typed: true}
+}
+
+func (f *file) filledArray(e ast.Expr) (string, bool) {
+	if fed := f.fed(e); nonEmpty(fed) {
+		return display(fed), true
 	}
-	return MaybeEmpty{Type: display(typed), Typed: true}
+	if !f.trusted(e, missedLookup) {
+		return "", false
+	}
+	if typed := f.result.TypeOf(e.ID()); nonEmpty(typed) {
+		return display(typed), true
+	}
+	if returned, resolved := f.returnTypes(e); resolved && returned.nonEmpty {
+		return returned.String(), true
+	}
+	return f.assignedReturn(e)
 }
 
 func display(t types.Type) string {
@@ -102,34 +115,114 @@ func (r returnTypes) String() string {
 	return strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), typeUnion)
 }
 
+func (r returnTypes) possiblyEmpty() string {
+	if slices.ContainsFunc(r.types, func(t types.Type) bool {
+		return slices.ContainsFunc(atoms(t), func(atom types.Type) bool { return !atom.NonEmpty() })
+	}) {
+		return r.String()
+	}
+	loosened := make([]types.Type, len(r.types))
+	for i, returned := range r.types {
+		loosened[i] = withoutSize(returned)
+	}
+	return returnTypes{types: loosened}.String()
+}
+
+func withoutSize(sized types.Type) types.Type {
+	arena := types.NewArena()
+	var sizeless []types.Type
+	for _, atom := range atoms(sized) {
+		if !nonEmptyKinds[atom.Kind()] {
+			sizeless = append(sizeless, arena.String(0))
+			continue
+		}
+		var keys, values []types.Type
+		hold := func(key, value types.Type) {
+			if !key.IsNil() {
+				keys = append(keys, arena.Import(key))
+			}
+			if !value.IsNil() {
+				values = append(values, arena.Import(value))
+			}
+		}
+		hold(atom.Key(), atom.Value())
+		if atom.Kind() == types.KindShape {
+			for item := range atom.Elems() {
+				hold(item.Key(), item.Value())
+			}
+		}
+		if atom.IsList() {
+			sizeless = append(sizeless, arena.List(arena.Union(values...), types.MaybeEmpty))
+			continue
+		}
+		sizeless = append(sizeless, arena.Array(arena.Union(keys...), arena.Union(values...), types.MaybeEmpty))
+	}
+	return arena.Union(sizeless...)
+}
+
+func (f *file) implementations(call ast.Expr) []codex.Member {
+	users := f.traitUsers(call)
+	called := f.callees(call.Node())
+	if !called.resolved || called.sealed && len(users) == 0 {
+		return called.members
+	}
+	receiver, method := f.accessed(call.Node())
+	if len(users) == 0 {
+		if call.Kind() != ast.KindMethodCall {
+			return nil
+		}
+		users, _ = f.objectClasses(receiver)
+	}
+	hierarchy := f.x.Hierarchy()
+	var found []codex.Member
+	for _, class := range users {
+		for _, runtime := range hierarchy.Runtimes(class) {
+			declared, exists := hierarchy.Lookup(target.Method, runtime, method.Span().Text(f.source.Src))
+			if !exists {
+				return nil
+			}
+			if !hierarchy.Interface(declared.Declaring().Name()) && declared.Member().Flags()&symbols.Abstract == 0 {
+				found = append(found, declared.Member())
+			}
+		}
+	}
+	return found
+}
+
 func (f *file) returnTypes(call ast.Expr) (returnTypes, bool) {
 	switch call.Kind() {
 	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
 	default:
 		return returnTypes{}, false
 	}
-	target := f.callees(call.Node())
-	if !target.resolved || !target.sealed {
-		return returnTypes{}, false
+	known, asked := f.returns[call.ID()]
+	if !asked {
+		f.returns[call.ID()] = returnTypes{}
+		known = f.returnedBy(f.implementations(call))
+		f.returns[call.ID()] = known
 	}
+	return known, len(known.types) > 0
+}
+
+func (f *file) returnedBy(members []codex.Member) returnTypes {
 	returned := returnTypes{nonEmpty: true, known: true}
-	for _, member := range target.members {
+	for _, member := range members {
 		if !f.project(member) || !kindsOnly(member.Native(), nonEmptyKinds) {
-			return returnTypes{}, false
+			return returnTypes{}
 		}
 		declaring, indexed := f.declaring(member)
 		if !indexed {
-			return returnTypes{}, false
+			return returnTypes{}
 		}
 		found, typed := declaring.returnsIn(member)
 		if !typed {
-			return returnTypes{}, false
+			return returnTypes{}
 		}
 		returned.types = append(returned.types, found.types...)
 		returned.nonEmpty = returned.nonEmpty && found.nonEmpty
 		returned.known = returned.known && found.known
 	}
-	return returned, true
+	return returned
 }
 
 func (f *file) returnsIn(member codex.Member) (returnTypes, bool) {
@@ -143,8 +236,9 @@ func (f *file) returnsIn(member codex.Member) (returnTypes, bool) {
 		if typed.IsNil() {
 			return returnTypes{}, false
 		}
+		_, filled := f.filledArray(value)
 		returned.types = append(returned.types, typed)
-		returned.nonEmpty = returned.nonEmpty && nonEmpty(typed) && f.trusted(value, missedLookup)
+		returned.nonEmpty = returned.nonEmpty && filled
 		returned.known = returned.known && f.known(value)
 	}
 	return returned, true

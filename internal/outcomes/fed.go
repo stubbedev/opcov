@@ -73,6 +73,37 @@ func (f *file) fed(e ast.Expr) types.Type {
 	return f.retyped(inferred.plugin).TypeOf(e.ID())
 }
 
+func (f *file) assignedReturn(e ast.Expr) (string, bool) {
+	variable, isVariable := ast.As[ast.Variable](e)
+	if !isVariable {
+		return "", false
+	}
+	key := varKey{scope: f.scopes[variable.ID()], name: f.name(variable)}
+	result, retyped := f.assigned[key]
+	if !retyped {
+		result = f.assigning(key)
+		f.assigned[key] = result
+	}
+	typed := result.TypeOf(e.ID())
+	return display(typed), nonEmpty(typed)
+}
+
+func (f *file) assigning(key varKey) analyzer.Result {
+	inferred := inferredReturns{}
+	for _, def := range key.scope.defs[key.name] {
+		if def.kind != assigned {
+			continue
+		}
+		if returned, resolved := f.returnTypes(def.expr); resolved && returned.nonEmpty {
+			inferred[def.expr.Span()] = inferredReturn{callees: f.result.Callees(def.expr.ID()), returned: returned.types}
+		}
+	}
+	if len(inferred) == 0 {
+		return f.result
+	}
+	return f.retyped(inferred.plugin)
+}
+
 func (f *file) known(e ast.Expr) bool {
 	if call, isCall := ast.As[ast.Call](e); isCall {
 		args := call.Args().Args()
