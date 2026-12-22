@@ -276,5 +276,12 @@ the platforms that have one and the source-build command.
 
 **Without Composer.** Download the asset and verify it as in
 [Verifying an archive](#verifying-an-archive), or use the flake's `opcov-cli`
-package ([Nix](#nix)), or build it from source:
-`cargo install --locked --git https://github.com/stubbedev/opcov opcov-cli`.
+package ([Nix](#nix)).
+
+**From source.** Building it needs the Go version `go.mod` names and no Rust or
+PHP. In a checkout, `just go-build opcov` writes a static binary to `./opcov`.
+Without one, pass the version, since a binary built without it refuses to run:
+
+```sh
+CGO_ENABLED=0 go install -ldflags "-X main.version=<version>" github.com/stubbedev/opcov/cmd/opcov@v<version>
+```

@@ -1,5 +1,6 @@
 {
   crane,
+  devtools,
   rust-overlay,
 }: pkgs: let
   inherit (pkgs) lib;
@@ -101,19 +102,30 @@
           };
       });
 
-  cli = craneLib.buildPackage (commonArgs
-    // {
-      pname = "opcov-cli";
-      inherit cargoArtifacts;
-      cargoExtraArgs = "--locked --package opcov-cli";
-      doCheck = false;
-      meta =
-        meta
-        // {
-          inherit description;
-          mainProgram = "opcov";
-        };
-    });
+  inherit (devtools.packages.${hostPlatform.system}) go;
+
+  cli = pkgs.buildGoModule.override {inherit go;} {
+    pname = "opcov-cli";
+    inherit version;
+    src = lib.fileset.toSource {
+      root = ../.;
+      fileset =
+        lib.fileset.difference
+        (lib.fileset.unions [../go.mod ../go.sum ../cmd ../internal])
+        (lib.fileset.fileFilter (file: lib.hasSuffix "_test.go" file.name) ../.);
+    };
+    vendorHash = "sha256-kqDV/cE5YjGfbAHMqkY0DTHB+q18WdpdGCtXGSAiB+I=";
+    subPackages = ["cmd/opcov"];
+    env.CGO_ENABLED = "0";
+    ldflags = ["-s" "-w" "-X main.version=${version}"];
+    doCheck = false;
+    meta =
+      meta
+      // {
+        inherit description;
+        mainProgram = "opcov";
+      };
+  };
 in {
-  inherit cargoArtifacts cargoEnv cli commonArgs craneLib extension phpEnv phptEnv repository rustToolchain sources version;
+  inherit cargoArtifacts cargoEnv cli commonArgs craneLib extension go phpEnv phptEnv repository rustToolchain sources version;
 }

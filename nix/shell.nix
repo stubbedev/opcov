@@ -1,7 +1,6 @@
 {
   perSystem = {
     config,
-    inputs',
     lib,
     opcov,
     phpAsan,
@@ -42,7 +41,7 @@
             git
             gh
             mago
-            inputs'.devtools.packages.go
+            opcov.go
             gopls
             golangci-lint
             rustPlatform.bindgenHook
@@ -80,7 +79,7 @@
               "--leak-check=full"
               "--track-origins=yes"
               "--keep-debuginfo=yes"
-              "--trace-children-skip=/bin/*,/sbin/*,/usr/*"
+              "--trace-children-skip=/bin/*,/sbin/*,/usr/*,*/${opcov.cli.meta.mainProgram}"
               "--suppressions=${pkgs.writeText "opcov-valgrind.supp" ''
                 # std keeps a thread's handle in a TLS slot (pointing past the Arc header) until a pthread key destructor runs, which never happens for the main thread; report::digests creates the handle through std::thread::scope.
                 {
@@ -91,7 +90,7 @@
                    ...
                    fun:_RNvNtNtCs*_3std6thread7current12init_current
                 }
-                # glibc caches the stacks of joined threads for reuse, and a cached thread's TLS vector is referenced only from its thread control block in that stack; the opcov CLI joins every thread it spawns.
+                # glibc caches the stacks of joined threads for reuse, and a cached thread's TLS vector is referenced only from its thread control block in that stack; report::digests joins every thread it spawns.
                 {
                    glibc-cached-thread-tls-vector
                    Memcheck:Leak

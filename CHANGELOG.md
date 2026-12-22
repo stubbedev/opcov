@@ -13,6 +13,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Added
 
+- `opcov convert` writes php-code-coverage's other formats: `text`, `crap4j`,
+  `openclover`, `phpunit-xml`, `jsonl` and `php`, with the options PHPUnit has
+  for them ([docs/cli.md](docs/cli.md#opcov-convert)).
 - `opcov convert --coverage-targeting <DIR>` limits what each test covers to the
   code its `#[CoversClass]`, `#[CoversMethod]` and other coverage attributes
   name, and `--strict-coverage` leaves out tests that run anything else, as
@@ -22,6 +25,20 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
+- The `opcov` command is written in Go instead of Rust. Its asset names,
+  checksums, attestations and version are what they were; on Linux it is still
+  one static binary. Building it from source takes Go instead of
+  `cargo install` ([docs/install.md](docs/install.md#the-opcov-command), #236).
+  What differs in its behaviour:
+  - `opcov graph --diff` with `--head` or `--link-template` is refused, since
+    both only apply with `--base`; they were ignored before.
+  - A PHP syntax error is worded as PHP words it (`syntax error, unexpected end
+    of file, expected ')'`), and the position is that of the unexpected token.
+  - A loop finding of the gate names an array without known keys or values
+    `array` instead of `array<array-key, mixed>`.
+  - A project whose `vendor/composer/autoload_real.php` is missing is refused
+    like one without Composer's other generated files; run
+    `composer dump-autoload`.
 - `opcov/phpunit` is a plain Composer library instead of a Composer plugin, so
   Composer no longer asks whether to trust it. An `allow-plugins` entry for
   `opcov/phpunit` no longer does anything and can be removed (#270).

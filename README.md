@@ -187,8 +187,8 @@ nix develop
 just check
 ```
 
-`just check` runs formatting, lints, dependency checks, the Rust tests, the
-build and the `.phpt` suite. Dev shells per PHP version, sanitizers, the
+`just check` runs formatting, lints, dependency checks, the Rust and Go tests,
+the build and the `.phpt` suite. Dev shells per PHP version, sanitizers, the
 parity suite and commit conventions are in
 [contributing.md](docs/contributing.md).
 

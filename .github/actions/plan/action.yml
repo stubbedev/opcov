@@ -1,5 +1,5 @@
 name: "plan"
-description: "Evaluate the workspace version, the rustup toolchain and the release image matrix from the flake"
+description: "Evaluate the workspace version, the rustup toolchain, the Go version and the release image matrix from the flake"
 
 outputs:
   version:
@@ -8,6 +8,9 @@ outputs:
   rust-toolchain:
     description: "The flake's nightly as a rustup toolchain name"
     value: ${{ steps.plan.outputs.rust-toolchain }}
+  go-version:
+    description: "The flake's Go version, which names the official golang image"
+    value: ${{ steps.plan.outputs.go-version }}
   images:
     description: "The release image matrix as JSON: attr, tag, debian and alpine per PHP build"
     value: ${{ steps.plan.outputs.images }}
@@ -21,9 +24,11 @@ runs:
       run: |
         version="$(nix eval --raw .#opcov-cli.version)"
         rust_toolchain="$(nix eval --raw .#legacyPackages.x86_64-linux.rustupToolchain)"
+        go_version="$(nix eval --raw .#legacyPackages.x86_64-linux.goVersion)"
         images="$(nix eval --json .#legacyPackages.x86_64-linux.releaseImages)"
         {
           echo "version=$version"
           echo "rust-toolchain=$rust_toolchain"
+          echo "go-version=$go_version"
           echo "images=$images"
         } >> "$GITHUB_OUTPUT"

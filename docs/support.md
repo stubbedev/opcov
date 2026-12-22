@@ -7,7 +7,7 @@ opcov has two version numbers, each following
 
 | Artifact | Version | Where it is defined |
 |---|---|---|
-| The extension (`opcov.so`), the `opcov` CLI and the PHP package `opcov/phpunit` | `<major>.<minor>.<patch>`, one number for all three | `[workspace.package] version` in `Cargo.toml`; a release is the tag `v<version>`; the PHP package's version constant is checked against it by its own tests |
+| The extension (`opcov.so`), the `opcov` CLI and the PHP package `opcov/phpunit` | `<major>.<minor>.<patch>`, one number for all three | `[workspace.package] version` in `Cargo.toml`, which every build of the Go CLI stamps into it (`just version` prints it); a release is the tag `v<version>`; the PHP package's version constant is checked against it by its own tests |
 | The report schema | `opcov-report/<major>` | `docs/report-schema.md`, section "Version policy" |
 
 For the extension and the CLI, a major version changes when an existing user

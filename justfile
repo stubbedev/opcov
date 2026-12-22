@@ -4,13 +4,14 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 set script-interpreter := ["bash", "-euo", "pipefail"]
 
 php_config := env("PHP_CONFIG", "php-config")
+opcov_cli := justfile_directory() / "target/go/opcov"
 
 # List all recipes with their descriptions.
 default:
     @just --list
 
-# Run every release gate in order: fmt-check, lint, deny, shear, test, build, phpt.
-check: fmt-check lint deny shear test build phpt
+# Run every release gate in order: fmt-check, lint, deny, shear, test, build, go-check, phpt.
+check: fmt-check lint deny shear test build go-check phpt
 
 # Fail when any file is not formatted per nix/treefmt.nix.
 fmt-check:
@@ -49,11 +50,10 @@ fuzz target seconds:
 
 # Build the extension with its engine self-test and the opcov CLI, and run the whole .phpt suite against php-config's PHP.
 [script]
-phpt:
-    artifacts="$(cargo build --locked --package opcov-ext --features engine-selftest --package opcov-cli --message-format=json-render-diagnostics)"
+phpt: go-build
+    artifacts="$(cargo build --locked --package opcov-ext --features engine-selftest --message-format=json-render-diagnostics)"
     extension="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "opcov_ext") | .filenames[]' <<<"$artifacts")"
-    OPCOV_CLI="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "opcov") | .executable' <<<"$artifacts")"
-    export OPCOV_CLI
+    export OPCOV_CLI="{{ opcov_cli }}"
     just phpt-run "$extension" tests/phpt
 
 # Run the .phpt tests under `paths` with php-src's run-tests.php, loading the extension at `extension`.
@@ -126,7 +126,7 @@ parity *args:
 bench *args:
     tools/measure/bench {{ args }}
 
-# Vet, lint and test the Go port; it lives beside the Rust crates until it replaces them.
+# Vet, lint and test the Go packages.
 go-check: go-vet go-lint go-test
 
 # Vet the Go packages.
@@ -141,9 +141,12 @@ go-lint:
 go-test:
     go test ./...
 
-# Build the Go opcov CLI into `out`, stamped with the workspace version from Cargo.toml.
-go-build out="target/go/opcov":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "opcov-cli") | .version')"
-    go build -trimpath -ldflags "-X main.version=$version" -o "{{ out }}" ./cmd/opcov
+# Print the version every opcov artifact carries: the workspace version in Cargo.toml.
+version:
+    @awk -F '"' '/^\[/ { section = $0 } section == "[workspace.package]" && $1 == "version = " { print $2; found = 1 } END { if (!found) { print "version: Cargo.toml has no [workspace.package] version" > "/dev/stderr"; exit 1 } }' Cargo.toml
+
+# Build the opcov CLI into `out` as a static binary, stamped with `just version`.
+[script]
+go-build out=opcov_cli:
+    version="$(just version)"
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "{{ out }}" ./cmd/opcov

@@ -4,7 +4,7 @@
   ...
 }: {
   flake.overlays.default = final: _: let
-    opcov = import ./build.nix {inherit (inputs) crane rust-overlay;} final;
+    opcov = import ./build.nix {inherit (inputs) crane devtools rust-overlay;} final;
   in {
     opcov-cli = opcov.cli;
     mkOpcovExtension = php: opcov.extension php [];
@@ -242,6 +242,7 @@
           alpine = "php:${base}-alpine";
         })
         phpOfficialImages;
+      goVersion = opcov.go.version;
       rustupToolchain = lib.head (builtins.match "[0-9.]+-(nightly-[0-9]{4}-[0-9]{2}-[0-9]{2})" opcov.rustToolchain.version);
       phptForPhpSrc = src: let
         phptUnreleased = name: php: phptWith {OPCOV_ALLOW_UNRELEASED_PHP = "1";} name php true;

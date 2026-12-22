@@ -80,7 +80,7 @@ jobs:
       - uses: ./.github/actions/setup-nix
         with:
           xilo-token: ${{ secrets.XILO_TOKEN }}
-      - name: Vet, lint and test the Go port
+      - name: Vet, lint and test the Go packages
         run: nix develop -c just go-check
 
   miri:
@@ -100,6 +100,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       rust-toolchain: ${{ steps.plan.outputs.rust-toolchain }}
+      go-version: ${{ steps.plan.outputs.go-version }}
       images: ${{ steps.plan.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,6 +118,7 @@ jobs:
     with:
       images: ${{ needs.plan.outputs.images }}
       rust-toolchain: ${{ needs.plan.outputs.rust-toolchain }}
+      go-version: ${{ needs.plan.outputs.go-version }}
 
   parity:
     strategy:

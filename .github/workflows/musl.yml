@@ -11,6 +11,10 @@ on:
         description: "The rustup toolchain to build with, from the plan action"
         required: true
         type: string
+      go-version:
+        description: "The Go version to build the opcov CLI with, from the plan action"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -65,10 +69,10 @@ jobs:
           persist-credentials: false
       - name: Build the static opcov CLI and run it in a clean Debian image
         env:
-          RUST_TOOLCHAIN: ${{ inputs.rust-toolchain }}
+          GO_VERSION: ${{ inputs.go-version }}
         run: |
           docker build --file docker/cli-musl.Dockerfile \
-            --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
+            --build-arg "GO_VERSION=$GO_VERSION" \
             --output type=local,dest=dist .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
