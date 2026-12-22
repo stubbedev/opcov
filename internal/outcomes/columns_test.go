@@ -33,6 +33,8 @@ func TestAColumnIsAnIntegerOnlyWhenEveryMigrationThatNamesItIsRead(t *testing.T)
 		{after: "a column definition in a variable", up: "Schema::table('files', function (Blueprint $table) { $column = $table->string('client_id'); $column->change(); }); } };"},
 		{after: "a string column", up: "Schema::table('files', function (Blueprint $table) { $table->string('client_id')->change(); }); } };"},
 		{after: "a dropped column", up: "Schema::table('files', function (Blueprint $table) { $table->dropColumn('client_id'); }); } };"},
+		{after: "several dropped columns", up: "Schema::table('files', function (Blueprint $table) { $table->dropColumn('name', 'client_id'); }); } };"},
+		{after: "a macro of the blueprint", up: "Schema::table('files', function (Blueprint $table) { $table->owned('client_id'); }); } };"},
 		{after: "another table", up: "Schema::create('b', function (Blueprint $table) { $table->unsignedBigInteger('client_id'); }); } };", integer: true},
 		{after: "another column", up: "Schema::table('files', function (Blueprint $table) { $table->string('old_client_id'); }); } };", integer: true},
 		{after: "a nullable change", up: "Schema::table('files', function (Blueprint $table) { $table->unsignedBigInteger('client_id')->nullable()->change(); }); } };", nullable: true, integer: true},

@@ -323,12 +323,13 @@ source again. Any other method on a collection with rows, such as `filter()`, re
 one that may be empty.
 
 `pluck('column')` on `Model::query()` gives integers or numeric strings (or
-`null` for a nullable column) when every migration that names the column defines
-it in a plain `Schema::create()` or `Schema::table()` closure as an integer. The
-query may only filter, order or select literal columns, and the model must read
-the column as it is stored: no cast, accessor, global scope, other connection or
-overridden query method. Any other `pluck()` gives values of no known type, as
-does one in a project that loads migrations from another directory.
+`null` for a nullable column) when the migrations make the column an integer and
+none of them alters its table in a way that cannot be read, such as a table name
+in a variable. The query may only filter, order or select literal columns, and
+the model must read the column as it is stored: no cast, accessor, global scope,
+other connection or overridden query method. Any other `pluck()` gives values of
+no known type, as does one in a project that loads migrations from another
+directory.
 
 A collection is an object that other code may empty, so a variable keeps its rows
 only until code runs that could reach it: a call or `new` other than the methods
