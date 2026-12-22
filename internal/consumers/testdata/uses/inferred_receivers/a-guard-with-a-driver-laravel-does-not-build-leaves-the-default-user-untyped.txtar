@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
--- skip --
-opcov on Go types the user of a guard whose driver Laravel does not build
 -- want --
 app/Uses/Authenticated.php:12 method App\Models\Admin::rename dispatched
 app/Uses/Authenticated.php:12 method App\Models\User::rename dispatched

@@ -110,13 +110,30 @@ func (s *Searcher) readGuards() guardedUsers {
 	return found
 }
 
-func (s *Searcher) authDrivers() []registeredDriver {
+func (s *Searcher) namesDriver(i int) bool {
+	if _, template := s.x.Views().Template(s.x.Sources()[i].Path); template {
+		return false
+	}
+	text := s.lowered[i]
+	return strings.Contains(text, functionAuth) && slices.ContainsFunc(driverRegistrars, func(name string) bool { return strings.Contains(text, name) })
+}
+
+func (s *Searcher) namingDrivers() []int {
 	var naming []int
-	for i, text := range s.lowered {
-		if strings.Contains(text, functionAuth) && slices.ContainsFunc(driverRegistrars, func(name string) bool { return strings.Contains(text, name) }) {
+	for i := range s.lowered {
+		if s.namesDriver(i) {
 			naming = append(naming, i)
 		}
 	}
+	return naming
+}
+
+func (s *Searcher) mayMoveGuards(edited int, names index.Names) bool {
+	return slices.ContainsFunc(s.namingDrivers(), func(i int) bool { return i == edited || names.MentionedIn(s.x.Sources()[i].Src) })
+}
+
+func (s *Searcher) authDrivers() []registeredDriver {
+	naming := s.namingDrivers()
 	analyzers := s.pool(slices.Concat([]analyzer.Extender{s.containerTypes}, s.plugins))
 	drivers := make([][]registeredDriver, len(naming))
 	parallel.For(len(naming), func(i int) {

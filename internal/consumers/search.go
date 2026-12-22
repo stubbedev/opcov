@@ -277,7 +277,11 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 		return edited.Rebuild, err
 	}
 	i, _ := s.x.Position(path)
+	guards, named := s.guards, s.namesDriver(i)
 	s.reset(i, s.x.Sources()[i])
+	if !named && !s.mayMoveGuards(i, edited.Names) {
+		s.guards = guards
+	}
 	s.reinferReturns(func(source *index.Source) bool {
 		return source.Path == path || edited.Names.MentionedIn(source.Src)
 	}, edited.Names)

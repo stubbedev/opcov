@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
--- skip --
-opcov on Go does not read the guards from bootstrap/cache/config.php
 -- want --
 app/Uses/Authenticated.php:12 method App\Models\Admin::rename dispatched
 app/Uses/Authenticated.php:12 method App\Models\User::rename dispatched
