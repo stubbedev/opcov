@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,7 +54,7 @@ type Project struct {
 	developed   bool
 	overlay     map[string]Overlaid
 	fsys        fs.FS
-	env         func(name string) (string, bool)
+	env         composer.Environment
 }
 
 type autoloadRules struct {
@@ -75,7 +74,7 @@ func Open(root string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf(errManifest, root, err)
 	}
-	p := &Project{root: root, fsys: hostfs.OS(), env: os.LookupEnv}
+	p := &Project{root: root, fsys: hostfs.OS(), env: composer.OSHost().Environ}
 	if err := p.load(p.fsys); err != nil {
 		return nil, err
 	}
@@ -190,7 +189,7 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 	return &overlaid, nil
 }
 
-func (p *Project) WithEnv(env func(name string) (string, bool)) *Project {
+func (p *Project) WithEnv(env composer.Environment) *Project {
 	given := *p
 	given.env = env
 	return &given
@@ -202,7 +201,7 @@ func (p *Project) FS() fs.FS { return p.fsys }
 
 func (p *Project) Autoload() *composer.Autoload { return p.autoload }
 
-func (p *Project) Env(name string) (string, bool) { return p.env(name) }
+func (p *Project) Env(name string) (string, bool) { return p.env.Lookup(name) }
 
 func (p *Project) Relative(abs string) string {
 	relative, err := filepath.Rel(p.root, abs)

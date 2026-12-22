@@ -1,2 +1,1 @@
 # case reason: cases that wait on phpkit; each one fails the run once it passes, so it is taken off this list
-remainingKind "phpkit b5e094024ae4 types array_diff of two constant lists array<int<0,max>, ...>, which may be empty; the next pin computes the entries that survive"

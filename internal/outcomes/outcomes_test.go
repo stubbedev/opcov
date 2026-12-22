@@ -64,7 +64,7 @@ var testsByName = map[string]Test{
 	"If": If, "Ternary": Ternary, "ShortTernary": ShortTernary, "And": And, "Or": Or, "Coalesce": Coalesce, "Nullsafe": Nullsafe,
 }
 
-type runtime func(*index.Index) []analyzer.Plugin
+type runtime func(*index.Index) []analyzer.Extender
 
 type fixture struct {
 	once    sync.Once
@@ -85,7 +85,7 @@ var (
 	}
 )
 
-func withoutExtensions(*index.Index) []analyzer.Plugin { return nil }
+func withoutExtensions(*index.Index) []analyzer.Extender { return nil }
 
 func (f *fixture) open(tb testing.TB) *Prover {
 	tb.Helper()

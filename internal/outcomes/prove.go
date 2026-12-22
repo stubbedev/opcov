@@ -21,9 +21,9 @@ type Prover struct {
 	analyzers sync.Pool
 }
 
-func New(x *index.Index, plugins []analyzer.Plugin) *Prover {
+func New(x *index.Index, plugins []analyzer.Extender) *Prover {
 	p := &Prover{x: x, cfg: analyzer.Configure(analyzer.DefaultLevel)}
-	p.cfg.Plugins = plugins
+	p.cfg.Extenders = plugins
 	p.analyzers.New = func() any { return analyzer.New(x.Codebase(), p.cfg) }
 	return p
 }
@@ -32,9 +32,9 @@ func inspect(a *analyzer.Analyzer, source *index.Source) analyzer.Result {
 	return a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
 }
 
-func (p *Prover) retyped(source *index.Source, retyping analyzer.Plugin) analyzer.Result {
+func (p *Prover) retyped(source *index.Source, retyping analyzer.Extender) analyzer.Result {
 	cfg := p.cfg
-	cfg.Plugins = append([]analyzer.Plugin{retyping}, p.cfg.Plugins...)
+	cfg.Extenders = append([]analyzer.Extender{retyping}, p.cfg.Extenders...)
 	return inspect(analyzer.New(p.x.Codebase(), cfg), source)
 }
 
@@ -60,7 +60,7 @@ func (p *Prover) analysedSharing(source *index.Source, declaring map[string]*fil
 	a := p.analyzers.Get().(*analyzer.Analyzer)
 	result := inspect(a, source)
 	p.analyzers.Put(a)
-	retyped := func(retyping analyzer.Plugin) analyzer.Result { return p.retyped(source, retyping) }
+	retyped := func(retyping analyzer.Extender) analyzer.Result { return p.retyped(source, retyping) }
 	return newFile(p.x, source, result, retyped, func(member codex.Member) (*file, bool) {
 		path := p.x.Project().Relative(member.File().Path())
 		if known, analysed := declaring[path]; analysed {

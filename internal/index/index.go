@@ -19,6 +19,7 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/phpdoc"
+	"github.com/stubbedev/phpkit/plugins"
 	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/project"
 	"github.com/stubbedev/phpkit/symbols"
@@ -35,6 +36,7 @@ const (
 	errRead      = "cannot read %s: %w"
 	errAliases   = "cannot discover the Laravel aliases of %s: %w"
 	errPackages  = "cannot read the installed packages of %s: %w"
+	errInstalled = "cannot locate the Laravel installation of %s: %w"
 	errParse     = "cannot parse %s: %w"
 	errProviders = "cannot discover the Laravel providers of %s: %w"
 	errRuntime   = "cannot discover the Laravel runtime of %s: %w"
@@ -119,7 +121,7 @@ func BuildCached(p *Project, previous *Cache) (Cached, error) {
 	return Cached{Index: x, Cache: next, Changed: changed}, nil
 }
 
-func discover(p *Project, files []scanned, providers []scripts.Provider) (*application.App, error) {
+func discover(p *Project, packages []composer.Package, files []scanned, providers []scripts.Provider) (*application.App, error) {
 	sources := make([]string, 0, len(files)+len(providers))
 	for _, f := range files {
 		if f.source.Abs != laravel.Path {
@@ -131,10 +133,7 @@ func discover(p *Project, files []scanned, providers []scripts.Provider) (*appli
 			sources = append(sources, abs)
 		}
 	}
-	app, err := application.Discover(p.FS(), p.Autoload(), sources, Version)
-	if errors.Is(err, laravel.ErrNotLaravel) {
-		return nil, nil
-	}
+	app, err := application.Discover(plugins.Project{Host: composer.Host{FS: p.FS(), Environ: p.env}, Autoload: p.Autoload(), Packages: packages, Sources: sources, Version: Version})
 	if err != nil {
 		return nil, fmt.Errorf(errRuntime, p.Root(), err)
 	}
@@ -296,7 +295,12 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	if err != nil {
 		return walk{}, fmt.Errorf(errPackages, p.Root(), err)
 	}
-	follower, scriptFiles, err := follow(p, packages)
+	from := laravel.Project{FS: p.FS(), Autoload: p.Autoload(), Env: p.Env, Packages: packages}
+	installed, err := installation(from)
+	if err != nil {
+		return walk{}, fmt.Errorf(errInstalled, p.Root(), err)
+	}
+	follower, scriptFiles, err := follow(p, from, installed)
 	if err != nil {
 		return walk{}, err
 	}
@@ -304,13 +308,13 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	for _, abs := range scriptFiles {
 		w.claim(abs, everything)
 	}
-	aliased, err := aliases(p, packages)
-	if err != nil {
-		return walk{}, err
-	}
-	for _, f := range aliased {
-		w.files = append(w.files, f)
-		w.lookup(f)
+	if installed != nil {
+		aliased, err := aliases(p, installed)
+		if err != nil {
+			return walk{}, err
+		}
+		w.files = append(w.files, aliased)
+		w.lookup(aliased)
 	}
 	if err := w.drain(); err != nil {
 		return walk{}, err
@@ -331,11 +335,11 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 			return walk{}, err
 		}
 	}
-	app, err := discover(p, w.files, providers)
-	if err != nil {
-		return walk{}, err
-	}
-	if app != nil {
+	var app *application.App
+	if installed != nil {
+		if app, err = discover(p, packages, w.files, providers); err != nil {
+			return walk{}, err
+		}
 		if err := w.facadeRoots(app); err != nil {
 			return walk{}, err
 		}
@@ -347,26 +351,33 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, app: app, views: catalog, untyped: untyped}, nil
 }
 
-func follow(p *Project, packages []composer.Package) (*scripts.Follower, []string, error) {
+func installation(from laravel.Project) (*laravel.Installation, error) {
+	installed, err := from.Installation()
+	if errors.Is(err, laravel.ErrNotLaravel) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &installed, nil
+}
+
+func follow(p *Project, from laravel.Project, installed *laravel.Installation) (*scripts.Follower, []string, error) {
 	app, ok, err := scripts.ReadApplication(p)
 	if err != nil || !ok {
 		return nil, nil, err
 	}
-	discovered, err := laravel.ProvidersWith(p.FS(), p.Autoload(), p.Env, packages)
+	discovered, err := from.Providers()
 	if err != nil {
 		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
 	}
-	defaults, err := laravel.DefaultProviders(p.FS(), p.Autoload())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
-	}
-	known := scripts.Packages{Discovered: discovered, Defaults: defaults}
-	framework, err := laravel.FrameworkDir(packages)
-	switch {
-	case err == nil:
-		known.FrameworkConfig = filepath.Dir(laravel.ConfigPaths(p.Autoload(), framework, scripts.AppConfig)[1])
-	case !errors.Is(err, laravel.ErrNotLaravel):
-		return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
+	known := scripts.Packages{Discovered: discovered}
+	if installed != nil {
+		known.Defaults, err = installed.DefaultProviders()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, fmt.Errorf(errProviders, p.Root(), err)
+		}
+		known.FrameworkConfig = filepath.Dir(installed.ConfigPaths(scripts.AppConfig)[1])
 	}
 	return scripts.Follow(p, app, known)
 }
@@ -375,20 +386,17 @@ func (s *Source) Parsed() scripts.Parsed {
 	return scripts.Parsed{Abs: s.Abs, Src: s.Src, Tree: s.Tree, Names: s.Names}
 }
 
-func aliases(p *Project, packages []composer.Package) ([]scanned, error) {
-	found, err := laravel.DiscoverWith(p.FS(), p.Autoload(), p.Env, packages)
-	if errors.Is(err, laravel.ErrNotLaravel) {
-		return nil, nil
-	}
+func aliases(p *Project, installed *laravel.Installation) (scanned, error) {
+	found, err := installed.Aliases()
 	if err != nil {
-		return nil, fmt.Errorf(errAliases, p.Root(), err)
+		return scanned{}, fmt.Errorf(errAliases, p.Root(), err)
 	}
 	f, err := parse(laravel.Path, laravel.Path, found.Source(), declarations)
 	if err != nil {
-		return nil, err
+		return scanned{}, err
 	}
 	f.source.References = slices.Sorted(maps.Values(found))
-	return []scanned{f}, nil
+	return f, nil
 }
 
 func scan(p *Project, v visit, previous *Cache) (scanned, error) {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/phpkit/composer"
+
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
@@ -52,7 +54,7 @@ var loadedScripts = []string{
 	"vendor/acme/package/routes/acme.php",
 }
 
-func noEnvironment(string) (string, bool) { return "", false }
+var noEnvironment = composer.Environ(nil)
 
 func scriptsProject(t *testing.T, contents map[string]*string) *index.Project {
 	t.Helper()
@@ -140,7 +142,7 @@ func TestTheApplicationBasePathFollowsAppBasePath(t *testing.T) {
 	bootstrap := edited(t, scripts.BootstrapScript, "configure(basePath: dirname(__DIR__))", "configure(basePath: $_ENV['APP_BASE_PATH'] ?? dirname(__DIR__))")
 	p := scriptsProject(t, map[string]*string{scripts.BootstrapScript: bootstrap, "alternate/config/queue.php": new(queueConfig)})
 	alternate := filepath.Join(p.Root(), "alternate")
-	found, _ := loadedBy(t, p.WithEnv(func(name string) (string, bool) { return alternate, name == "APP_BASE_PATH" }))
+	found, _ := loadedBy(t, p.WithEnv(composer.Environ([]string{"APP_BASE_PATH=" + alternate})))
 	if !slices.Contains(found, "alternate/config/queue.php") || slices.Contains(found, "config/app.php") {
 		t.Errorf("the config directory follows the environment's base path: %q", found)
 	}

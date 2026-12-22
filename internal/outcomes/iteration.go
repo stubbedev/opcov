@@ -59,13 +59,13 @@ func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 		return MaybeEmpty{}
 	}
 	if fed := f.fed(subject); nonEmpty(fed) {
-		return NonEmpty{Type: fed.String()}
+		return NonEmpty{Type: display(fed)}
 	}
 	if !f.trusted(subject, missedLookup) {
-		return MaybeEmpty{Type: typed.String(), Typed: true}
+		return MaybeEmpty{Type: display(typed), Typed: true}
 	}
 	if nonEmpty(typed) {
-		return NonEmpty{Type: typed.String()}
+		return NonEmpty{Type: display(typed)}
 	}
 	if returned, resolved := f.returnTypes(subject); resolved {
 		if returned.nonEmpty {
@@ -73,7 +73,19 @@ func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 		}
 		return MaybeEmpty{Type: returned.String(), Typed: true}
 	}
-	return MaybeEmpty{Type: typed.String(), Typed: true}
+	return MaybeEmpty{Type: display(typed), Typed: true}
+}
+
+func display(t types.Type) string {
+	if !t.Benevolent() {
+		return t.String()
+	}
+	arena := types.NewArena()
+	plain := make([]types.Type, 0, t.NumAtoms())
+	for atom := range t.Atoms() {
+		plain = append(plain, arena.Import(atom))
+	}
+	return arena.Union(plain...).String()
 }
 
 type returnTypes struct {
@@ -85,7 +97,7 @@ type returnTypes struct {
 func (r returnTypes) String() string {
 	names := make([]string, len(r.types))
 	for i, returned := range r.types {
-		names[i] = returned.String()
+		names[i] = display(returned)
 	}
 	return strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), typeUnion)
 }

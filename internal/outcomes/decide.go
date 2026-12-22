@@ -76,13 +76,13 @@ func (f *file) decide(test Test, operand ast.Expr) (Always, string, bool) {
 	}
 	if !test.asksNull() {
 		always, decided := truthiness(typed)
-		return always, typed.String(), decided
+		return always, display(typed), decided
 	}
 	always, decided := nullness(typed)
 	if !decided || always == NonNull && f.mayBeUnset(operand) {
 		return 0, "", false
 	}
-	return always, typed.String(), true
+	return always, display(typed), true
 }
 
 func (f *file) enumCases(class string) ([]string, bool) {
@@ -167,7 +167,7 @@ func (f *file) exhaustive(match ast.Match) (string, bool) {
 			}
 		}
 	}
-	return typed.String(), len(values) == 0
+	return display(typed), len(values) == 0
 }
 
 func (f *file) neverEnding(block ast.Block) (string, bool) {
@@ -183,5 +183,5 @@ func (f *file) neverEnding(block ast.Block) (string, bool) {
 	if typed.IsNil() || typed.Kind() != types.KindNever {
 		return "", false
 	}
-	return typed.String(), true
+	return display(typed), true
 }

@@ -103,11 +103,11 @@ type Searcher struct {
 	framework func() *framework
 	viewData  func() viewData
 	implied   func() map[int]*facts
-	plugins   []analyzer.Plugin
+	plugins   []analyzer.Extender
 	analyzers *sync.Pool
 }
 
-func New(x *index.Index, plugins []analyzer.Plugin) *Searcher {
+func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
@@ -120,9 +120,9 @@ func New(x *index.Index, plugins []analyzer.Plugin) *Searcher {
 	return s
 }
 
-func (s *Searcher) analyzersWith(plugins ...analyzer.Plugin) *sync.Pool {
+func (s *Searcher) analyzersWith(plugins ...analyzer.Extender) *sync.Pool {
 	cfg := analyzer.Configure(analyzer.DefaultLevel)
-	cfg.Plugins = slices.Concat(s.plugins, plugins)
+	cfg.Extenders = slices.Concat(s.plugins, plugins)
 	return &sync.Pool{New: func() any { return analyzer.New(s.x.Codebase(), cfg) }}
 }
 

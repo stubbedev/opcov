@@ -141,11 +141,11 @@ type file struct {
 	loops     []ast.Span
 	memo      map[varKey]taint
 	visiting  map[varKey]bool
-	retyped   func(analyzer.Plugin) analyzer.Result
+	retyped   func(analyzer.Extender) analyzer.Result
 	declaring func(codex.Member) (*file, bool)
 }
 
-func newFile(x *index.Index, source *index.Source, result analyzer.Result, retyped func(analyzer.Plugin) analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
+func newFile(x *index.Index, source *index.Source, result analyzer.Result, retyped func(analyzer.Extender) analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
 	f := &file{
 		x: x, source: source, result: result, retyped: retyped, declaring: declaring, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
 		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
