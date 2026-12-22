@@ -38,8 +38,8 @@ final readonly class Platform
 
         if ($name === null || !in_array($name, self::SUPPORTED, strict: true)) {
             throw new RuntimeException(sprintf(
-                'no prebuilt opcov CLI for %s on %s; prebuilt binaries exist for %s. Build it from source with '
-                . '`cargo install --locked --git https://github.com/stubbedev/opcov opcov-cli`',
+                'no prebuilt opcov CLI for %s on %s; prebuilt binaries exist for %s. To build it from source, see '
+                . 'https://github.com/stubbedev/opcov/blob/main/docs/install.md#the-opcov-command',
                 $family,
                 $machine,
                 implode(', ', self::SUPPORTED),

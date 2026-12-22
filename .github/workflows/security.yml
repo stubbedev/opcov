@@ -20,7 +20,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ["rust", "actions"]
+        include:
+          - language: "rust"
+            build-mode: "none"
+          - language: "actions"
+            build-mode: "none"
+          - language: "go"
+            build-mode: "autobuild"
     permissions:
       actions: read
       contents: read
@@ -33,7 +39,7 @@ jobs:
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.build-mode }}
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   grype:

@@ -19,9 +19,10 @@ if [[ -n "${OPCOV_EXTENSION:-}" && -n "${OPCOV_CLI:-}" ]]; then
 else
     target="$cache/cargo-$php_attribute"
     nix develop "$root" --command env PHP_CONFIG="$environment/bin/php-config" CARGO_TARGET_DIR="$target" \
-        cargo build --locked --release --package opcov-ext --package opcov-cli
+        cargo build --locked --release --package opcov-ext
     extension="$target/release/libopcov_ext.so"
-    cli="$target/release/opcov"
+    cli="$cache/opcov"
+    nix develop "$root" --command just --justfile "$root/justfile" go-build "$cli"
 fi
 
 command="$1"

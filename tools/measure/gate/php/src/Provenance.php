@@ -9,11 +9,13 @@ use Opcov\Measure\Toolchain;
 
 final class Provenance
 {
+    private const array SOURCES = ['Cargo.lock', 'Cargo.toml', 'cmd', 'crates', 'go.mod', 'go.sum', 'internal'];
+
     public static function opcovCommit(Toolchain $toolchain): string
     {
         $commit = trim(self::git($toolchain, ['rev-parse', '--short=12', 'HEAD']));
-        $changes = trim(self::git($toolchain, ['status', '--porcelain', '--untracked-files=no', '--', 'crates']));
-        return $changes === '' ? $commit : "$commit with uncommitted changes to crates/";
+        $changes = trim(self::git($toolchain, ['status', '--porcelain', '--untracked-files=no', '--', ...self::SOURCES]));
+        return $changes === '' ? $commit : "$commit with uncommitted changes to opcov's sources";
     }
 
     /** @param list<string> $arguments */
