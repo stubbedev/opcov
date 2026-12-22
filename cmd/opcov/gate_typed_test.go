@@ -886,3 +886,33 @@ func removeIn(t *testing.T, directory, relative string) {
 		t.Fatal(err)
 	}
 }
+
+const parenthesizedSource = `<?php
+
+namespace App;
+
+final class Wrapped
+{
+    public function chosen(bool $flag): ?self
+    {
+        if ((($made = $this->made()))) {
+            return $made;
+        } elseif (( ($other = $this->made()) )) {
+            return $other;
+        }
+        return null;
+    }
+
+    private function made(): self
+    {
+        return $this;
+    }
+}
+`
+
+func TestGateTypesAConditionInExtraParentheses(t *testing.T) {
+	directory, reportPath := typedProject(t, gateSource{"app/Wrapped.php", parenthesizedSource, `"App\\Wrapped::chosen":{"span":null,"outcomes":[{"id":"o0","site":4,"kind":"IfTrue","line":9,"span":null,"hits":[0]},{"id":"o1","site":4,"kind":"IfFalse","line":9,"span":null,"hits":[]},{"id":"o2","site":10,"kind":"IfTrue","line":11,"span":null,"hits":[0]},{"id":"o3","site":10,"kind":"IfFalse","line":11,"span":null,"hits":[]}],"loops":[]}`})
+	got := runGate(t, directory, reportPath, "--files", "app/Wrapped.php:7-15")
+	expectCode(t, got, 0)
+	expectText(t, got.stdout, "outcome o1 IfFalse at line 9 cannot be taken", "outcome o3 IfFalse at line 11 cannot be taken")
+}

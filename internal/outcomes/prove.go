@@ -97,10 +97,6 @@ type located struct {
 	loops    map[uint32]ast.Stmt
 }
 
-func spans(e ast.Expr) []ast.Span {
-	return []ast.Span{e.Span()}
-}
-
 func (l *located) ask(asked map[Branch]bool, at []ast.Span, test Test, operand ast.Expr) {
 	for _, span := range at {
 		if branch := (Branch{Start: span.Start, End: span.End, Test: test}); asked[branch] {
@@ -132,9 +128,9 @@ func locate(source *index.Source, sites Sites) *located {
 		switch n.Kind() {
 		case ast.KindIf:
 			statement := ast.Narrow[ast.If](n)
-			l.ask(asked, spans(statement.Cond()), If, statement.Cond())
+			l.ask(asked, []ast.Span{statement.Cond().OuterSpan()}, If, statement.Cond())
 			for _, elseIf := range statement.ElseIfs().All() {
-				l.ask(asked, spans(elseIf.Cond()), If, elseIf.Cond())
+				l.ask(asked, []ast.Span{elseIf.Cond().OuterSpan()}, If, elseIf.Cond())
 			}
 		case ast.KindTernary:
 			ternary := ast.Narrow[ast.Ternary](n)

@@ -534,26 +534,9 @@ func (c *collector) replacedByOperand(condition ast.Expr) folding {
 	return c.folds(condition)
 }
 
-func (c *collector) condition(introducer string, statement ast.Span, condition ast.Expr, branch ConstructKind) {
+func (c *collector) condition(condition ast.Expr, branch ConstructKind) {
 	c.expression(condition)
-	c.branch(c.parenthesized(introducer, statement, condition), branch, conditionSite, condition)
-}
-
-func (c *collector) parenthesized(introducer string, statement ast.Span, condition ast.Expr) ast.Span {
-	span := condition.Span()
-	if !condition.Parenthesized() {
-		return span
-	}
-	opening := nextToken(c.src, nextToken(c.src, statement.Start+uint32(len(introducer)))+1)
-	levels := 0
-	for at := opening; at < span.Start && c.src[at] == token.CharLeftParen; at = nextToken(c.src, at+1) {
-		levels++
-	}
-	end := span.End
-	for range levels {
-		end = nextToken(c.src, end) + 1
-	}
-	return ast.Span{Start: opening, End: end}
+	c.branch(condition.OuterSpan(), branch, conditionSite, condition)
 }
 
 func (c *collector) looped(walk func()) {
@@ -605,10 +588,10 @@ func (c *collector) loop(span ast.Span, loop kind.LoopKind, claim ast.Span) {
 }
 
 func (c *collector) ifStatement(statement ast.If) {
-	c.condition(token.TextIf, statement.Span(), statement.Cond(), If)
+	c.condition(statement.Cond(), If)
 	c.node(statement.Then().Node())
 	for _, clause := range statement.ElseIfs().All() {
-		c.condition(token.TextElseIf, clause.Span(), clause.Cond(), ElseIf)
+		c.condition(clause.Cond(), ElseIf)
 		c.node(clause.Body().Node())
 	}
 	if otherwise := statement.Else(); !otherwise.IsNil() {
