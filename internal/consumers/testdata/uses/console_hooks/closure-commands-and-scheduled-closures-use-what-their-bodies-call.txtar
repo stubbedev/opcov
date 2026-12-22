@@ -1,7 +1,5 @@
 {"targets": ["method App\\Services\\Report::run", "method App\\Services\\Report::stats"], "within": ["routes", "app/Uses", "tests"]}
 -- tests --
--- skip --
-opcov on Go reports a use inside a command closure by name although its receiver is typed
 -- want --
 routes/console.php:10 method App\Services\Report::run typed
 routes/console.php:13 method App\Services\Report::stats typed

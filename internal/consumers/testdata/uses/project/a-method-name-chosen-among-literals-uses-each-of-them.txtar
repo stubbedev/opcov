@@ -1,0 +1,39 @@
+{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::check", "method App\\Calls\\Service::build"], "within": ["app/Calls/Chosen.php"]}
+-- want --
+app/Calls/Chosen.php:10 method App\Calls\Service::check typed
+app/Calls/Chosen.php:10 method App\Calls\Service::run typed
+app/Calls/Chosen.php:12 method App\Calls\Service::build typed
+-- app/Calls/Chosen.php --
+<?php
+
+namespace App\Calls;
+
+final class Chosen
+{
+    public function run(Service $service, bool $checking): void
+    {
+        $method = $checking ? 'check' : 'run';
+        $service->$method();
+        $builder = 'build';
+        Service::$builder();
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+}

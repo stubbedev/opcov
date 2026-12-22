@@ -1,8 +1,6 @@
 {"targets": ["method App\\Calls\\Service::__invoke"], "within": ["app/Calls"]}
--- skip --
-opcov on Go reports an untyped value passed to a mixed parameter as a possible call of __invoke()
 -- want --
--- app/Calls/Mixed.php --
+-- app/Calls/TakesMixed.php --
 <?php
 
 namespace App\Calls;
@@ -10,7 +8,7 @@ namespace App\Calls;
 use Illuminate\Auth\Access\Gate as Access;
 use Illuminate\Support\Facades\Gate;
 
-final class Mixed
+final class TakesMixed
 {
     public function run(Access $gate, $unknown, mixed $anything): void
     {

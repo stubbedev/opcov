@@ -13,6 +13,13 @@ import (
 	"github.com/stubbedev/opcov/internal/target"
 )
 
+const (
+	methodSetStaticPropertyValue = "setStaticPropertyValue"
+	ReflectionProperty           = "ReflectionProperty"
+	MethodSetValue               = "setvalue"
+	staticAccess                 = token.TextDoubleColon + variableSigil
+)
+
 type StaticProperty struct {
 	Class codex.ClassRef
 	Name  string
@@ -83,6 +90,27 @@ func (r *writeReader) static(fetch ast.StaticPropertyFetch, value ast.Expr) {
 	r.found.statics = append(r.found.statics, w)
 }
 
+func (r *writeReader) reflectedStatic(n ast.Node) {
+	if n.Kind() != ast.KindMethodCall {
+		return
+	}
+	call := ast.Narrow[ast.MethodCall](n)
+	switch method := ast.MethodName(r.source.Src, call.Expr()); {
+	case strings.EqualFold(method, methodSetStaticPropertyValue):
+		var name string
+		if call.Args().Args().Len() > 0 {
+			name, _ = ast.StringValue(call.Args().Args().At(0).Value(), r.source.Src)
+		}
+		r.found.statics = append(r.found.statics, staticWrite{property: StaticProperty{Name: strings.Clone(name)}})
+	case strings.EqualFold(method, MethodSetValue) && strings.Contains(r.source.Src, ReflectionProperty):
+		r.found.statics = append(r.found.statics, staticWrite{})
+	}
+}
+
+func (s *Source) mayWriteStatics() bool {
+	return slices.ContainsFunc([]string{staticAccess, methodSetStaticPropertyValue, ReflectionProperty}, func(word string) bool { return strings.Contains(s.Src, word) })
+}
+
 func (x *Index) StaticTexts(p StaticProperty) (initial types.Type, written []string, ok bool) {
 	h := x.hierarchy
 	found, ok := h.Lookup(target.Property, p.Class.Name, p.Name)
@@ -97,7 +125,7 @@ func (x *Index) StaticTexts(p StaticProperty) (initial types.Type, written []str
 		return types.Type{}, nil, false
 	}
 	for _, source := range x.parsedSources() {
-		if !strings.Contains(source.Src, token.TextDoubleColon+variableSigil) {
+		if !source.mayWriteStatics() {
 			continue
 		}
 		for _, w := range x.propertyWrites(source).statics {
@@ -120,7 +148,7 @@ func (x *Index) rekeys(before, after []staticWrite) bool {
 		return false
 	}
 	return slices.ContainsFunc(slices.Concat(before, after), func(w staticWrite) bool {
-		access := token.TextDoubleColon + variableSigil + w.property.Name
+		access := staticAccess + w.property.Name
 		return slices.ContainsFunc(x.parsedSources(), func(source *Source) bool {
 			return strings.Contains(source.Src, access) && slices.ContainsFunc(source.registrations(), func(call string) bool { return strings.Contains(call, access) })
 		})

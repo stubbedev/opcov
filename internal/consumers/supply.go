@@ -28,20 +28,23 @@ type propertyRead struct {
 }
 
 type supply struct {
-	h          *index.Hierarchy
-	container  *container
-	makings    []making
-	writes     map[string]*propertyWrites
-	everywhere propertyWrites
-	getters    map[memberRef]string
-	attributed map[parameterRef][]parameterAttribute
-	uses       map[parameterRef]parameterUse
-	forwarded  map[string][]string
-	wiredOf    func(class string) wired
-	accesses   func(property string) []propertyAccess
-	resolvedBy map[string]Classes
-	filled     sync.Map
-	configured sync.Map
+	h            *index.Hierarchy
+	container    *container
+	makings      []making
+	writes       map[string]*propertyWrites
+	everywhere   propertyWrites
+	restored     map[string]bool
+	through      func() *propertyWrites
+	disturbances func() *disturbances
+	getters      map[memberRef]string
+	attributed   map[parameterRef][]parameterAttribute
+	uses         map[parameterRef]parameterUse
+	forwarded    map[string][]string
+	wiredOf      func(class string) wired
+	accesses     func(property string) []propertyAccess
+	resolvedBy   map[string]Classes
+	filled       sync.Map
+	configured   sync.Map
 }
 
 type propertyAccess struct {
@@ -52,27 +55,29 @@ type propertyAccess struct {
 func (s *Searcher) newSupply() *supply {
 	sources := s.x.Sources()
 	wirings := s.wired()
+	declared := map[string]int{}
+	found := &supply{
+		h: s.x.Hierarchy(), writes: map[string]*propertyWrites{}, everywhere: *newPropertyWrites(), restored: map[string]bool{}, getters: map[memberRef]string{},
+		attributed: map[parameterRef][]parameterAttribute{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
+	}
+	for i, w := range wirings {
+		found.merge(w)
+		for class := range w.writes {
+			declared[class] = i
+		}
+	}
 	parallel.For(len(sources), func(i int) {
 		if wirings[i].typed {
 			s.facts(i)
 		}
 	})
-	declared := map[string]int{}
-	found := &supply{
-		h: s.x.Hierarchy(), writes: map[string]*propertyWrites{}, everywhere: *newPropertyWrites(), getters: map[memberRef]string{},
-		attributed: map[parameterRef][]parameterAttribute{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
-	}
 	for i, w := range wirings {
-		found.merge(w)
 		if w.typed {
-			typed := s.facts(i).wired
-			found.makings = append(found.makings, typed.makings...)
-			found.everywhere.any = found.everywhere.any || typed.reflects
-		}
-		for class := range w.writes {
-			declared[class] = i
+			found.makings = append(found.makings, s.facts(i).wired.makings...)
 		}
 	}
+	found.disturbances = sync.OnceValue(func() *disturbances { return s.disturbances(wirings, found) })
+	found.through = sync.OnceValue(func() *propertyWrites { return s.writtenThrough(wirings) })
 	found.container = s.container()
 	found.wiredOf = func(class string) wired {
 		if i, ok := declared[strings.ToLower(class)]; ok {
@@ -130,6 +135,9 @@ func (s *supply) merge(w *wiring) {
 	for name := range w.everywhere.names {
 		s.everywhere.names[name] = true
 	}
+	for _, class := range w.restored {
+		s.restored[class] = true
+	}
 	maps.Copy(s.getters, w.getters)
 	maps.Copy(s.attributed, w.attributed)
 	maps.Copy(s.uses, w.uses)
@@ -155,7 +163,7 @@ func (s *supply) fills(r propertyRead) []heldClass {
 		return nil
 	}
 	runtimes := s.runtimes(r.class)
-	if s.rewritten(property, runtimes) {
+	if s.rewritten(property, r.class, runtimes) {
 		return nil
 	}
 	private := property.Member().SetVisibility() == symbols.Private
@@ -185,7 +193,7 @@ func isReadonly(property codex.Lookup) bool {
 	return (property.Member().Flags()|property.Declaring().Flags())&symbols.Readonly != 0
 }
 
-func (s *supply) rewritten(property codex.Lookup, runtimes []string) bool {
+func (s *supply) rewritten(property codex.Lookup, class string, runtimes []string) bool {
 	name, m := bareName(property.Name()), property.Member()
 	if s.everywhere.covers(name) || m.SetVisibility() == symbols.Public && !isReadonly(property) {
 		return true
@@ -207,7 +215,7 @@ func (s *supply) rewritten(property codex.Lookup, runtimes []string) bool {
 			return true
 		}
 	}
-	return false
+	return s.disturbed(property, class, runtimes)
 }
 
 func (s *supply) withTraits(class codex.ClassLike, scopes map[string]bool) {

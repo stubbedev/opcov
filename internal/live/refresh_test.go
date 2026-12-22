@@ -29,8 +29,6 @@ const (
 	leftAlone        = "left alone"
 	fileMode         = 0o600
 	directoryMode    = 0o755
-	inferredWait     = "opcov on Go does not infer the return type of a method that declares none from its bodies"
-	viewsWait        = "opcov on Go edits a component in place although the view it renders changed, so the served index keeps typing the old template with it"
 
 	receiversPath   = "app/Uses/Receivers.php"
 	commentPath     = "app/Models/Comment.php"
@@ -213,7 +211,6 @@ func TestAnEditedFileLeavesTheServedIndexAnsweringLikeAFreshBuild(t *testing.T) 
 		added   map[string]string
 		steps   []step
 		moves   bool
-		waits   string
 	}{
 		{name: "bodies of two files", fixture: projectFixture, targets: projectTargets, steps: []step{edits(
 			change{receiversPath, "        $report->render();\n", "        $comment = fn (Report $again) => $again->render();\n        $report->render();\n        $report->render();\n"},
@@ -241,9 +238,9 @@ func TestAnEditedFileLeavesTheServedIndexAnsweringLikeAFreshBuild(t *testing.T) 
 			edits(change{"app/Search/ResetsStrategy.php", "    public function reset(): void\n    {\n", "    public function reset(): void\n    {\n        $this->strategy = new FileIndexStrategy();\n"}),
 		}},
 		{name: "a constructor the container narrows", fixture: derivedFixture, targets: derivedTargets, moves: true, steps: []step{edits(change{"app/Search/InjectedIndexer.php", "        $this->strategy = $strategy;\n", "        $this->strategy = $strategy;\n        $this->strategy = new FileIndexStrategy();\n"})}},
-		{name: "a method whose return another infers", fixture: derivedFixture, targets: derivedTargets, moves: true, waits: inferredWait, steps: []step{edits(change{"app/Assembly/Parts.php", "        return new Report();", `        return new \App\Reports\Summary();`})}},
+		{name: "a method whose return another infers", fixture: derivedFixture, targets: derivedTargets, moves: true, steps: []step{edits(change{"app/Assembly/Parts.php", "        return new Report();", `        return new \App\Reports\Summary();`})}},
 		{name: "the listeners of a component", fixture: viewsFixture, targets: livewireTargets, moves: true, steps: []step{edits(change{"app/Livewire/Inbox.php", "return ['saved' => 'reload', 'archived' => 'reload'];", "return ['archived' => 'reload'];"})}},
-		{name: "the view a component renders", fixture: viewsFixture, targets: livewireTargets, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Livewire/Counter.php", "return view('livewire.counter');", "return view('livewire.search');"})}, waits: viewsWait},
+		{name: "the view a component renders", fixture: viewsFixture, targets: livewireTargets, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Livewire/Counter.php", "return view('livewire.counter');", "return view('livewire.search');"})}},
 		{name: "a facade's accessor", fixture: containerApp, targets: containerTargets, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Facades/Billing.php", "return 'billing';", `return \App\Services\Ledger::class;`})}},
 		{name: "a contextual attribute", fixture: containerApp, targets: containerTargets, moves: true, steps: []step{edits(change{"app/Attributes/CurrentTenant.php", "return $container->make('tenant');", `return $container->make(\App\Services\OtherTenant::class);`})}},
 		{name: "a static property that names a container key", fixture: providersFixture, targets: aliasedTargets, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Support/Reconfigures.php", "AliasingProvider::$changed = 'elsewhere';", "AliasingProvider::$kept = 'elsewhere';"})}},
@@ -265,9 +262,6 @@ func TestAnEditedFileLeavesTheServedIndexAnsweringLikeAFreshBuild(t *testing.T) 
 		{name: "a class that names a file the application loads", fixture: scriptsFixture, targets: ledgerTargets, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Providers/BaseModule.php", "'/late.php'", "'/routes.php'"})}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if c.waits != "" {
-				t.Skip(c.waits)
-			}
 			s := start(t, c.fixture, c.targets, c.added)
 			answers := s.answers(s.live)
 			for _, taken := range c.steps {

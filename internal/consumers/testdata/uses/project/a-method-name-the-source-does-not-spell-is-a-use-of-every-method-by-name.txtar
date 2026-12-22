@@ -1,6 +1,4 @@
 {"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::check"], "within": ["app/Calls"]}
--- skip --
-opcov on Go does not resolve a method name held in a variable that was assigned a literal
 -- want --
 app/Calls/Dynamic.php:9 method App\Calls\Service::check unresolved_name
 app/Calls/Dynamic.php:9 method App\Calls\Service::run unresolved_name

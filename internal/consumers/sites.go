@@ -33,7 +33,6 @@ type frame struct {
 	parent  string
 	scope   index.Scope
 	inTrait bool
-	floor   target.Resolution
 }
 
 func declaredFrame(declared codex.ClassLike) frame {
@@ -55,6 +54,8 @@ type collector struct {
 	native  func(ast.NodeID) types.Type
 	alone   func(ast.NodeID) types.Type
 	macros  passedTypes
+	takers  *nameTakers
+	wrote   func(ast.Expr)
 	paths   func(ast.NodeID) []analyzer.Variable
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
@@ -90,6 +91,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		narrowed:          map[ast.NodeID]Classes{},
 		accesses:          map[ast.NodeID]accessedBy{},
 		macros:            around.macros,
+		takers:            around.takers,
 		wired:             wired{delegates: map[string]bool{}},
 	}
 	for class := range source.Scan.Classes() {
@@ -126,6 +128,7 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		paths, _ := result.Paths(id)
 		return paths
 	}
+	c.wrote = c.writtenThrough
 	c.frames = []frame{around.lexical}
 	c.rebound = c.rebindings(around)
 	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
@@ -167,7 +170,7 @@ func (c *collector) pushFloored(n ast.Node, reference Reference, floor target.Re
 
 func (c *collector) locate(n ast.Node, reference Reference, floor target.Resolution, routed *routes.Action) located {
 	f := c.frame()
-	return located{offset: n.Span().Start, scope: f.scope, inTrait: f.inTrait, reference: reference, floor: floor.Max(f.floor), routed: routed}
+	return located{offset: n.Span().Start, scope: f.scope, inTrait: f.inTrait, reference: reference, floor: floor, routed: routed}
 }
 
 func (c *collector) text(n ast.Node) string { return n.Span().Text(c.source.Src) }
@@ -177,6 +180,7 @@ func (c *collector) walk(root ast.Node) {
 		c.accessed(n)
 		c.converts(n)
 		c.implicitCalls(n)
+		c.disturbing(n)
 		switch n.Kind() {
 		case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
 			c.classLike(n)
@@ -418,9 +422,29 @@ func memberName(name ast.Expr, src string) (string, bool) {
 	return ast.StringValue(name, src)
 }
 
+func (c *collector) calledMember(name ast.Expr) (string, bool) {
+	members, named := c.members(name)
+	if !named || len(members) != 1 {
+		return "", false
+	}
+	return members[0], true
+}
+
+func (c *collector) oneOf(name ast.Expr, unnamed AnyUse, use func(member string) Reference) []Reference {
+	members, named := c.members(name)
+	if !named || len(members) == 0 {
+		return []Reference{unnamed}
+	}
+	uses := make([]Reference, len(members))
+	for i, member := range members {
+		uses[i] = use(member)
+	}
+	return uses
+}
+
 func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
-	member, ok := c.memberName(call.Name())
+	member, ok := c.calledMember(call.Name())
 	callees := c.methods(receivers, member, ok)
 	c.handTo(call.Args(), callRecipient{classes: receivers.withFacadeRoots(c.h), member: member, named: ok})
 	c.markVia(call)
@@ -429,7 +453,9 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.validatedByMethod(member, receivers.withFacadeRoots(c.h), call.Args())
 	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	if !ok {
-		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late})
+		c.pushAll(call.Node(), c.oneOf(call.Name(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}, func(member string) Reference {
+			return MethodUse{Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis}
+		}))
 		return
 	}
 	c.push(call.Node(), MethodUse{
@@ -443,7 +469,6 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.makesThrough(member, receivers, call.Args())
 	c.rebindsThrough(member, receivers, call.Args())
 	c.givesThrough(call, member, receivers)
-	c.setsReflected(member, receivers)
 	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
@@ -458,7 +483,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 
 func (c *collector) staticCall(call ast.StaticCall) {
 	class := c.classReference(call.Class())
-	member, ok := c.memberName(call.Name())
+	member, ok := c.calledMember(call.Name())
 	callees := c.methods(class.classes, member, ok)
 	c.handTo(call.Args(), callRecipient{classes: class.classes.withFacadeRoots(c.h), member: member, named: ok})
 	c.conventional(call.Node(), conventionCall{receivers: class.classes.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees})
@@ -466,7 +491,9 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	c.validatedByMethod(member, class.classes.withFacadeRoots(c.h), call.Args())
 	c.magic(call.Node(), c.staticMagic(call.Class(), class.classes), member, ok, class.classes, class.dispatch)
 	if !ok {
-		c.push(call.Node(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch})
+		c.pushAll(call.Node(), c.oneOf(call.Name(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch}, func(member string) Reference {
+			return StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch}
+		}))
 		return
 	}
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})

@@ -64,7 +64,8 @@ type Hierarchy struct {
 	bodies      modelBodies
 	classes     []string
 	declaredIn  map[string]string
-	descendants sync.Map
+	owned       map[string]bool
+	descendants func() map[string][]string
 	apart       sync.Map
 	consults    atomic.Bool
 
@@ -72,8 +73,9 @@ type Hierarchy struct {
 }
 
 func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
-	h := &Hierarchy{cb: cb, app: app, bodies: readModelBodies(files), declaredIn: map[string]string{}}
+	h := &Hierarchy{cb: cb, app: app, bodies: readModelBodies(files), declaredIn: map[string]string{}, owned: map[string]bool{}}
 	for _, f := range files {
+		h.owned[f.source.Abs] = f.reach == everything
 		for class := range f.source.Scan.Classes() {
 			h.classes = append(h.classes, class.Name())
 			if f.reach == everything {
@@ -83,6 +85,7 @@ func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hi
 	}
 	slices.Sort(h.classes)
 	h.classes = slices.Compact(h.classes)
+	h.descendants = sync.OnceValue(h.readDescendants)
 	h.lendingMethods = sync.OnceValue(h.readLendingMethods)
 	return h
 }
@@ -132,6 +135,8 @@ func (h *Hierarchy) Declares(class string) bool {
 	_, declared := h.declaredIn[strings.ToLower(h.Canonical(class))]
 	return declared
 }
+
+func (h *Hierarchy) Owns(m codex.Member) bool { return h.owned[m.File().Path()] }
 
 func (h *Hierarchy) Canonical(class string) string {
 	trimmed := strings.TrimLeft(class, token.TextNamespaceSeparator)
@@ -187,22 +192,43 @@ func (h *Hierarchy) Instantiable(class string) bool {
 }
 
 func (h *Hierarchy) Descendants(class string) []string {
-	key := strings.ToLower(class)
-	if found, ok := h.descendants.Load(key); ok {
-		return found.([]string)
-	}
-	var found []string
-	for _, candidate := range h.classes {
-		if !strings.EqualFold(candidate, class) && h.cb.Extends(candidate, class) {
-			found = append(found, candidate)
+	return h.descendants()[strings.ToLower(class)]
+}
+
+func (h *Hierarchy) readDescendants() map[string][]string {
+	descendants := map[string][]string{}
+	for _, name := range h.classes {
+		class, ok := h.cb.Class(name)
+		if !ok {
+			continue
+		}
+		for ancestor := range class.Ancestors() {
+			at := strings.ToLower(ancestor.Name())
+			descendants[at] = append(descendants[at], name)
 		}
 	}
-	h.descendants.Store(key, found)
-	return found
+	return descendants
 }
 
 func (h *Hierarchy) Runtimes(class string) []string {
 	return append([]string{class}, h.Descendants(class)...)
+}
+
+func (h *Hierarchy) Implementations(class, method string) ([]codex.Lookup, bool) {
+	var found []codex.Lookup
+	for _, runtime := range h.Runtimes(class) {
+		run, ok := h.Lookup(target.Method, runtime, method)
+		if !ok {
+			return nil, false
+		}
+		declaring := run.Declaring()
+		if run.Member().Flags()&symbols.Abstract != 0 || declaring.Kind() == symbols.Interface ||
+			slices.ContainsFunc(found, func(known codex.Lookup) bool { return known.Declaring().Name() == declaring.Name() }) {
+			continue
+		}
+		found = append(found, run)
+	}
+	return found, true
 }
 
 func (h *Hierarchy) TraitUsers(trait string) []string {

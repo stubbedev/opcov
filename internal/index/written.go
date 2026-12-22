@@ -16,7 +16,18 @@ import (
 	"github.com/stubbedev/opcov/internal/target"
 )
 
-var scopeWriters = []string{token.TextExtract, token.TextParseStr}
+const (
+	MethodExchangeArray = "exchangeArray"
+
+	walkedArgument = "array"
+)
+
+var (
+	ArrayWalkers  = []string{"array_walk", "array_walk_recursive"}
+	arrayStorages = []string{"ArrayObject", "ArrayIterator"}
+
+	scopeWriters = []string{token.TextExtract, token.TextParseStr}
+)
 
 func Rewrites(n ast.Node, rewritten func(ast.Expr)) {
 	switch n.Kind() {
@@ -47,7 +58,85 @@ func Rewrites(n ast.Node, rewritten func(ast.Expr)) {
 		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
 			rewrittenBy(item.Value(), rewritten)
 		}
+	case ast.KindMethod:
+		if method := ast.Narrow[ast.Method](n); method.ByRef() && !method.Body().IsNil() {
+			lentByReturning(method.Body().Node(), rewritten)
+		}
+	case ast.KindFunctionDecl:
+		if function := ast.Narrow[ast.FunctionDecl](n); function.ByRef() {
+			lentByReturning(function.Body().Node(), rewritten)
+		}
+	case ast.KindClosure:
+		if closure := ast.Narrow[ast.Closure](n); closure.ByRef() {
+			lentByReturning(closure.Body().Node(), rewritten)
+		}
+	case ast.KindArrowFunction:
+		if arrow := ast.Narrow[ast.ArrowFunction](n); arrow.ByRef() {
+			rewrittenBy(arrow.Body(), rewritten)
+		}
+	case ast.KindPropertyHook:
+		hook := ast.Narrow[ast.PropertyHook](n)
+		if !hook.ByRef() || hook.Body().IsNil() {
+			return
+		}
+		if value, ok := ast.As[ast.Expr](hook.Body()); ok {
+			rewrittenBy(value, rewritten)
+			return
+		}
+		lentByReturning(hook.Body(), rewritten)
 	}
+}
+
+func lentByReturning(body ast.Node, rewritten func(ast.Expr)) {
+	codex.WalkOwnCode(body, func(n ast.Node) bool {
+		switch n.Kind() {
+		case ast.KindClosure, ast.KindArrowFunction:
+			return false
+		case ast.KindReturn:
+			rewrittenBy(ast.Narrow[ast.Return](n).Value(), rewritten)
+		case ast.KindYield:
+			rewrittenBy(ast.Narrow[ast.Yield](n).Value(), rewritten)
+		}
+		return true
+	})
+}
+
+func RewritesOrLends(n ast.Node, rewritten func(ast.Expr)) {
+	Rewrites(n, rewritten)
+	if args := ast.ArgsOf(n); !args.IsNil() {
+		for _, arg := range args.Args().All() {
+			rewrittenBy(arg.Value(), rewritten)
+		}
+	}
+}
+
+func (s *Source) WalkedByReference(n ast.Node) (ast.Expr, bool) {
+	switch n.Kind() {
+	case ast.KindForeach:
+		loop := ast.Narrow[ast.Foreach](n)
+		return loop.Subject(), loop.ByRef()
+	case ast.KindCall:
+		call := ast.Narrow[ast.Call](n)
+		if fetch, ok := ast.As[ast.ConstFetch](call.Callee()); ok && s.namesFunction(fetch.Name(), ArrayWalkers) {
+			return call.Args().Find(0, walkedArgument, s.Src)
+		}
+	}
+	return ast.Expr{}, false
+}
+
+func (s *Source) namesFunction(name ast.Name, functions []string) bool {
+	candidates, _ := s.Candidates(name, names.Function)
+	return slices.ContainsFunc(candidates, func(candidate string) bool { return slices.Contains(functions, strings.ToLower(candidate)) })
+}
+
+func (h *Hierarchy) StoresArrays(class string) bool {
+	return slices.ContainsFunc(arrayStorages, func(storage string) bool { return h.Is(class, storage) })
+}
+
+func (h *Hierarchy) MayStoreArrays(class string) bool {
+	return !h.Exists(class) || h.StoresArrays(class) || slices.ContainsFunc(arrayStorages, func(storage string) bool {
+		return h.Is(storage, class) || slices.ContainsFunc(h.Descendants(storage), func(below string) bool { return h.Is(below, class) })
+	})
 }
 
 func rewrittenBy(target ast.Expr, rewritten func(ast.Expr)) {
@@ -57,6 +146,7 @@ func rewrittenBy(target ast.Expr, rewritten func(ast.Expr)) {
 	var items ast.Nodes[ast.ArrayItem]
 	switch target.Kind() {
 	case ast.KindArrayDimFetch:
+		rewritten(target)
 		rewrittenBy(ast.Narrow[ast.ArrayDimFetch](target).Array(), rewritten)
 		return
 	case ast.KindArray:
@@ -236,6 +326,7 @@ type writeScope struct {
 
 type writeReader struct {
 	source  *Source
+	h       *Hierarchy
 	lending func(ast.Node) bool
 	scanned map[uint32]codex.ClassLike
 	scope   *writeScope
@@ -264,14 +355,14 @@ func (x *Index) writtenTypes(s *Source) map[classMember]string {
 func (x *Index) writtenOtherwise(before, after map[classMember]string, names Names) {
 	for property := range differing(before, after) {
 		if property.name != "" {
-			names.add(property.name)
+			names.Add(property.name)
 			continue
 		}
 		for _, name := range x.hierarchy.classes {
 			if class, ok := x.hierarchy.Class(name); ok {
 				for m := range class.Decl().Members() {
 					if m.Kind() == symbols.Property && leavesTypeOpen(m) {
-						names.add(m.Name())
+						names.Add(m.Name())
 					}
 				}
 			}
@@ -280,7 +371,7 @@ func (x *Index) writtenOtherwise(before, after map[classMember]string, names Nam
 }
 
 func (x *Index) readPropertyWrites(s *Source) *propertyWrites {
-	r := &writeReader{source: s, lending: x.lending(s), scanned: map[uint32]codex.ClassLike{}, scope: &writeScope{}, found: &propertyWrites{named: map[classMember][]written{}, unnamed: map[string]bool{}}}
+	r := &writeReader{source: s, h: x.hierarchy, lending: x.lending(s), scanned: map[uint32]codex.ClassLike{}, scope: &writeScope{}, found: &propertyWrites{named: map[classMember][]written{}, unnamed: map[string]bool{}}}
 	for class := range s.Scan.Classes() {
 		r.scanned[class.Span().Start] = class
 	}
@@ -340,6 +431,7 @@ func takesReference(m codex.Member) bool {
 func (r *writeReader) within(scope *writeScope, n ast.Node) {
 	outer := r.scope
 	r.scope = scope
+	Rewrites(n, r.rewritten)
 	ast.Children(n, r.visit)
 	r.scope = outer
 }
@@ -357,6 +449,7 @@ func (r *writeReader) visit(n ast.Node) {
 		nested := r.scope.nested
 		r.scope.nested = true
 		r.captured(n)
+		Rewrites(n, r.rewritten)
 		ast.Children(n, r.visit)
 		r.scope.nested = nested
 		return
@@ -381,8 +474,43 @@ func (r *writeReader) visit(n ast.Node) {
 	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
 		r.called(n)
 	}
+	r.exposed(n)
+	r.reflectedStatic(n)
 	Rewrites(n, r.rewritten)
 	ast.Children(n, r.visit)
+}
+
+func (r *writeReader) exposed(n ast.Node) {
+	if walked, ok := r.source.WalkedByReference(n); ok && codex.IsThis(walked, r.source.Src) || r.storesThis(n) {
+		r.unnamed()
+	}
+}
+
+func (r *writeReader) storesThis(n ast.Node) bool {
+	if !passesThis(ast.ArgsOf(n), r.source.Src) {
+		return false
+	}
+	created, ok := ast.As[ast.New](n)
+	if !ok {
+		return strings.EqualFold(ast.MethodName(r.source.Src, ast.Narrow[ast.Expr](n)), MethodExchangeArray)
+	}
+	if anonymous := created.Anonymous(); !anonymous.IsNil() {
+		return r.h.StoresArrays(r.scanned[anonymous.Span().Start].Name())
+	}
+	ref, ok := codex.ClassOf(created.Class(), codex.Source{Text: r.source.Src, Names: r.source.Names, In: r.scope.in})
+	return !ok || r.h.StoresArrays(ref.Name)
+}
+
+func passesThis(args ast.ArgList, src string) bool {
+	if args.IsNil() {
+		return false
+	}
+	for _, arg := range args.Args().All() {
+		if codex.IsThis(arg.Value(), src) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *writeReader) method(m ast.Method) {

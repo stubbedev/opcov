@@ -36,7 +36,7 @@ func configuresModel(member string) bool {
 
 type Names map[string]bool
 
-func (n Names) add(member string) {
+func (n Names) Add(member string) {
 	member = foldedName(member)
 	n[member] = true
 	for _, affix := range [...]struct{ before, after string }{{PrefixScope, ""}, {PrefixGet, SuffixAttribute}, {PrefixSet, SuffixAttribute}} {
@@ -234,7 +234,7 @@ func (r revisions) declarations(changed []string, absent map[string]bool) bool {
 	gone := map[string]bool{}
 	for class := range absent {
 		gone[ShortName(class)] = true
-		r.found.Names.add(ShortName(class))
+		r.found.Names.Add(ShortName(class))
 	}
 	declared := [2]map[string]bool{{}, {}}
 	for _, path := range changed {
@@ -256,7 +256,7 @@ func (r revisions) declarations(changed []string, absent map[string]bool) bool {
 			}
 			for constant := range source.Scan.Constants() {
 				if !r.sameConstant(constant) {
-					r.found.Names.add(ShortName(constant.Name()))
+					r.found.Names.Add(ShortName(constant.Name()))
 				}
 			}
 		}
@@ -335,13 +335,13 @@ func (r revisions) member(key signatureKey) bool {
 		return false
 	}
 	if key.kind != target.Method || !strings.EqualFold(key.member, token.TextConstructor) {
-		r.found.Names.add(key.member)
+		r.found.Names.Add(key.member)
 		return true
 	}
-	r.found.Names.add(ShortName(key.class))
+	r.found.Names.Add(ShortName(key.class))
 	for _, x := range []*Index{r.base, r.head} {
 		for _, class := range x.hierarchy.Descendants(key.class) {
-			r.found.Names.add(ShortName(class))
+			r.found.Names.Add(ShortName(class))
 		}
 	}
 	return true
@@ -371,7 +371,7 @@ func (r revisions) bodies(changed []string) {
 			before, after := r.base.Signatures([]string{path}), r.head.Signatures([]string{path})
 			for key := range before.bodies {
 				if !maps.Equal(before.bodies[key], after.bodies[key]) {
-					r.found.Names.add(key.member)
+					r.found.Names.Add(key.member)
 				}
 			}
 		}
@@ -433,7 +433,7 @@ func (x *Index) runningAny(moved map[string]bool, names Names) {
 		if !reached[method] {
 			reached[method] = true
 			pending = append(pending, method)
-			names.add(method)
+			names.Add(method)
 		}
 	}
 	for method := range moved {

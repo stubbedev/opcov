@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+
+	"github.com/stubbedev/opcov/internal/views"
 )
 
 const (
@@ -65,11 +67,12 @@ func (s *Source) registrations() []string {
 func (r revisions) registrationsDiffer(changed []string) bool {
 	return slices.ContainsFunc(changed, func(path string) bool {
 		var found [2][]string
+		var hooks [2]views.Hooks
 		for i, x := range []*Index{r.base, r.head} {
 			if source, ok := x.Source(path); ok {
-				found[i] = source.registrations()
+				found[i], hooks[i] = source.registrations(), source.viewHooks()
 			}
 		}
-		return !slices.Equal(found[0], found[1])
+		return !slices.Equal(found[0], found[1]) || !hooks[0].Same(hooks[1])
 	})
 }

@@ -181,8 +181,12 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 	}
 	fsys := overlayFS{base: hostfs.OS(), overlay: overlaid.overlay, files: files}
 	overlaid.fsys = fsys
-	if entry, changed := overlay[RootManifest]; changed {
-		if err := overlaid.load(fsys.withManifest(filepath.Join(p.root, RootManifest), entry)); err != nil {
+	manifest := filepath.Join(p.root, RootManifest)
+	if slices.ContainsFunc(append(p.autoload.Layout().Inputs(), manifest), func(input string) bool {
+		_, changed := overlaid.overlay[input]
+		return changed
+	}) {
+		if err := overlaid.load(fsys.withManifest(manifest)); err != nil {
 			return nil, err
 		}
 	}
@@ -318,8 +322,8 @@ type overlayFS struct {
 	files   fstest.MapFS
 }
 
-func (o overlayFS) withManifest(abs string, entry Overlaid) overlayFS {
-	if entry.present {
+func (o overlayFS) withManifest(abs string) overlayFS {
+	if entry, overlaid := o.overlay[abs]; !overlaid || entry.present {
 		return o
 	}
 	o.overlay, o.files = maps.Clone(o.overlay), maps.Clone(o.files)

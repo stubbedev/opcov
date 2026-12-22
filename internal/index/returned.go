@@ -37,23 +37,22 @@ func leavesClassOpen(m codex.Member) bool {
 }
 
 func (x *Index) ReturnedClasses(class, method string) ([]string, bool) {
-	var classes, read []string
-	for _, runtime := range x.hierarchy.Runtimes(class) {
-		found, ok := x.hierarchy.Lookup(target.Method, runtime, method)
-		if !ok || !leavesClassOpen(found.Member()) {
-			return nil, false
-		}
-		declaring := found.Declaring().Name()
-		if found.Member().Flags()&symbols.Abstract != 0 || slices.Contains(read, declaring) {
-			continue
-		}
-		read = append(read, declaring)
+	if found, ok := x.hierarchy.Lookup(target.Method, class, method); !ok || !leavesClassOpen(found.Member()) {
+		return nil, false
+	}
+	implementations, ok := x.hierarchy.Implementations(class, method)
+	if !ok {
+		return nil, false
+	}
+	var classes []string
+	for _, run := range implementations {
+		declaring := run.Declaring().Name()
 		path, declared := x.hierarchy.declaredIn[strings.ToLower(declaring)]
 		source, ok := x.Source(path)
-		if !declared || !ok {
+		if !declared || !ok || !leavesClassOpen(run.Member()) {
 			return nil, false
 		}
-		returned, ok := source.returnedClasses(declaring, found.Member())
+		returned, ok := source.returnedClasses(declaring, run.Member())
 		if !ok {
 			return nil, false
 		}

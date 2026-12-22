@@ -1,6 +1,7 @@
 package views
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -139,6 +140,8 @@ func (h *Hooks) Extend(other Hooks) {
 	h.livewire = append(h.livewire, other.livewire...)
 	h.renders = append(h.renders, other.renders...)
 }
+
+func (h Hooks) Same(other Hooks) bool { return reflect.DeepEqual(h, other) }
 
 func (h Hooks) Composers() []Composer { return h.composers }
 

@@ -1,0 +1,130 @@
+{"targets": ["method App\\Inferred\\Repo::fetch", "method App\\Inferred\\OtherRepo::fetch"], "within": ["app/Inferred/Caller.php"]}
+-- want --
+app/Inferred/Caller.php:9 method App\Inferred\Repo::fetch typed
+app/Inferred/Caller.php:10 method App\Inferred\Repo::fetch typed
+app/Inferred/Caller.php:11 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Caller.php:11 method App\Inferred\Repo::fetch unresolved_receiver
+app/Inferred/Caller.php:12 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Caller.php:12 method App\Inferred\Repo::fetch unresolved_receiver
+app/Inferred/Caller.php:13 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Caller.php:13 method App\Inferred\Repo::fetch unresolved_receiver
+app/Inferred/Caller.php:14 method App\Inferred\OtherRepo::fetch unresolved_receiver
+app/Inferred/Caller.php:14 method App\Inferred\Repo::fetch unresolved_receiver
+app/Inferred/Caller.php:15 method App\Inferred\OtherRepo::fetch typed
+app/Inferred/Caller.php:15 method App\Inferred\Repo::fetch typed
+app/Inferred/Caller.php:16 method App\Inferred\OtherRepo::fetch typed
+app/Inferred/Caller.php:17 method App\Inferred\OtherRepo::fetch typed
+-- app/Inferred/Repo.php --
+<?php
+
+namespace App\Inferred;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Inferred/OtherRepo.php --
+<?php
+
+namespace App\Inferred;
+
+class OtherRepo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Inferred/Source.php --
+<?php
+
+namespace App\Inferred;
+
+function made()
+{
+    return new Repo();
+}
+
+class Source
+{
+    public function self(mixed $given = null)
+    {
+        return $this;
+    }
+
+    public function made(mixed $given = null)
+    {
+        return new Repo();
+    }
+
+    public function lazy(mixed $given = null)
+    {
+        yield new Repo();
+
+        return new Repo();
+    }
+
+    public function aliased(mixed $given = null)
+    {
+        $repo = new Repo();
+        $alias = &$repo;
+        $alias = $given;
+
+        return $repo;
+    }
+
+    public function ping(mixed $given = null)
+    {
+        return $given ? $this->pong() : new Repo();
+    }
+
+    public function pong(mixed $given = null)
+    {
+        return $given ? $this->ping() : new OtherRepo();
+    }
+
+    public function opaque(mixed $given = null)
+    {
+        return $given;
+    }
+
+    public function varied(mixed $given = null)
+    {
+        return new Repo();
+    }
+}
+-- app/Inferred/ChildSource.php --
+<?php
+
+namespace App\Inferred;
+
+class ChildSource extends Source
+{
+    public function varied(mixed $given = null)
+    {
+        return new OtherRepo();
+    }
+}
+-- app/Inferred/Caller.php --
+<?php
+
+namespace App\Inferred;
+
+class Caller
+{
+    public function run(Source $source, ChildSource $child): void
+    {
+        made()->fetch();
+        $source->self()->made()->fetch();
+        $source->lazy()->fetch();
+        $source->aliased()->fetch();
+        $source->ping()->fetch();
+        $source->opaque()->fetch();
+        $source->varied()->fetch();
+        $child->varied()->fetch();
+        $child->self()->varied()->fetch();
+    }
+}

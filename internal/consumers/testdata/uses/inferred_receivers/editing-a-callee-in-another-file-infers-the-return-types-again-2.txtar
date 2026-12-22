@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
--- skip --
-opcov on Go does not infer the return type of a method that declares none from its bodies, nor every guard's user model
 -- want --
 app/Uses/Authenticated.php:12 method App\Models\Admin::rename typed
 app/Uses/Authenticated.php:12 method App\Models\User::rename typed

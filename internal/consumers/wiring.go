@@ -18,21 +18,15 @@ import (
 const (
 	methodMakeWith = "makewith"
 	parametersName = "parameters"
-	methodSetValue = "setValue"
-
-	reflectionProperty = "ReflectionProperty"
 
 	anyNumber = -1
 )
 
 var (
-	makers            = []string{methodMake, methodMakeWith, functionMake}
-	makingFunctions   = []string{functionApp, functionMake}
-	containerFacades  = []string{laravelAppFacade, laravelAppAlias, `Illuminate\Container\Container`}
-	reflectiveWriters = []string{
-		"newinstancewithoutconstructor", "newlazyghost", "newlazyproxy", "resetaslazyghost", "resetaslazyproxy", "setrawvalue", "setrawvaluewithoutlazyinitialization",
-	}
-	branching = []ast.Kind{
+	makers           = []string{methodMake, methodMakeWith, functionMake}
+	makingFunctions  = []string{functionApp, functionMake}
+	containerFacades = []string{laravelAppFacade, laravelAppAlias, `Illuminate\Container\Container`}
+	branching        = []ast.Kind{
 		ast.KindIf, ast.KindTernary, ast.KindSwitch, ast.KindMatch, ast.KindWhile, ast.KindDoWhile, ast.KindFor, ast.KindForeach, ast.KindClosure, ast.KindArrowFunction,
 	}
 )
@@ -187,6 +181,11 @@ type parameterUse struct {
 type wiring struct {
 	makings    []making
 	typed      bool
+	disturbs   bool
+	reaches    bool
+	opened     openings
+	through    propertyWrites
+	restored   []string
 	writes     map[string]*propertyWrites
 	everywhere *propertyWrites
 	getters    map[memberRef]string
@@ -199,6 +198,8 @@ type wiring struct {
 
 type wiringScan struct {
 	source      *index.Source
+	h           *index.Hierarchy
+	takers      *nameTakers
 	scanned     map[uint32]codex.ClassLike
 	class       codex.ClassLike
 	in          codex.Enclosing
@@ -214,8 +215,8 @@ type wiringScan struct {
 	found       wiring
 }
 
-func scanWiring(source *index.Source) *wiring {
-	s := &wiringScan{source: source, root: source.Tree.Program().Node(), flow: &classFlow{}, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
+func scanWiring(source *index.Source, h *index.Hierarchy, takers *nameTakers) *wiring {
+	s := &wiringScan{source: source, h: h, takers: takers, root: source.Tree.Program().Node(), flow: &classFlow{}, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
 		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef][]parameterAttribute{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{}, given: map[uint32]bool{},
 	}}
 	for class := range source.Scan.Classes() {
@@ -240,6 +241,7 @@ func (s *wiringScan) src() codex.Source {
 
 func (s *wiringScan) visit(n ast.Node) {
 	outer := *s
+	s.disturbs(n)
 	switch n.Kind() {
 	case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
 		s.classLike(n)
@@ -247,12 +249,13 @@ func (s *wiringScan) visit(n ast.Node) {
 		s.method(ast.Narrow[ast.Method](n))
 	case ast.KindClosure, ast.KindArrowFunction:
 		s.nested = true
+		index.Rewrites(n, s.rewritten)
 	case ast.KindNew:
 		s.created(ast.Narrow[ast.New](n))
 	case ast.KindCall:
 		s.call(ast.Narrow[ast.Call](n))
 	case ast.KindClone:
-		s.cloned(ast.Narrow[ast.Clone](n).Args().Args())
+		s.cloned(ast.Narrow[ast.Clone](n).Args())
 	case ast.KindMethodCall:
 		s.methodCall(ast.Narrow[ast.MethodCall](n))
 	case ast.KindStaticCall:
@@ -300,6 +303,7 @@ func (s *wiringScan) method(m ast.Method) {
 	if property, ok := s.returnedProperty(m.Body()); ok {
 		s.found.getters[refOf(s.in.Self, name)] = property
 	}
+	index.Rewrites(m.Node(), s.rewritten)
 	if !s.constructor {
 		return
 	}
@@ -393,8 +397,10 @@ func (s *wiringScan) assign(assign ast.Assign) {
 func (s *wiringScan) rewritten(target ast.Expr) {
 	fetch, ok := ast.As[ast.PropertyFetch](target)
 	if !ok {
+		s.found.reaches = s.found.reaches || target.Kind() == ast.KindArrayDimFetch
 		return
 	}
+	s.found.reaches = s.found.reaches || !codex.IsThis(fetch.Object(), s.source.Src)
 	if name, ok := memberName(fetch.Name(), s.source.Src); ok {
 		s.writes().names[name] = true
 	} else {
@@ -402,8 +408,12 @@ func (s *wiringScan) rewritten(target ast.Expr) {
 	}
 }
 
-func (s *wiringScan) cloned(args ast.Nodes[ast.Arg]) {
-	for i, arg := range args.All() {
+func (s *wiringScan) cloned(args ast.ArgList) {
+	if args.IsNil() {
+		return
+	}
+	s.found.everywhere.any = s.found.everywhere.any || args.CreatesClosure()
+	for i, arg := range args.Args().All() {
 		if i == 0 && !arg.Unpack() {
 			continue
 		}
@@ -510,10 +520,6 @@ func (s *wiringScan) methodCall(call ast.MethodCall) {
 	switch {
 	case listed(makers, name):
 		s.makes(call.Args())
-	case strings.EqualFold(name, methodSetValue):
-		s.found.typed = true
-	case listed(reflectiveWriters, name):
-		s.found.everywhere.any = true
 	case strings.EqualFold(name, methodBindTo), strings.EqualFold(name, methodCall):
 		s.rebinds = true
 	}
@@ -588,7 +594,10 @@ type configuring struct {
 
 type wired struct {
 	bindings
-	reflects   bool
+	opened     openings
+	rewrites   bool
+	reached    []memberCallee
+	through    *propertyWrites
 	builders   []uint32
 	makings    []making
 	stores     []constructorStore
@@ -738,9 +747,4 @@ func (c *collector) givesThrough(call ast.MethodCall, member string, receivers C
 	if _, builds := receivers.matching(func(class string) bool { return c.isA(class, contextualBuilderContract) }); builds {
 		c.wired.builders = append(c.wired.builders, call.Span().Start)
 	}
-}
-
-func (c *collector) setsReflected(member string, receivers Classes) {
-	c.wired.reflects = c.wired.reflects || strings.EqualFold(member, methodSetValue) &&
-		(receivers.Open || slices.ContainsFunc(receivers.Known, func(class string) bool { return c.isA(class, reflectionProperty) }))
 }

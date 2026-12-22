@@ -1,0 +1,147 @@
+{"targets": ["method App\\Exposed\\Repo::fetch", "method App\\Exposed\\OtherRepo::fetch"], "within": ["app/Exposed"]}
+-- want --
+app/Exposed/Iterated.php:11 method App\Exposed\OtherRepo::fetch unresolved_receiver
+app/Exposed/Iterated.php:11 method App\Exposed\Repo::fetch unresolved_receiver
+app/Exposed/Read.php:11 method App\Exposed\Repo::fetch typed
+app/Exposed/Returned.php:11 method App\Exposed\OtherRepo::fetch unresolved_receiver
+app/Exposed/Returned.php:11 method App\Exposed\Repo::fetch unresolved_receiver
+app/Exposed/Stored.php:11 method App\Exposed\OtherRepo::fetch unresolved_receiver
+app/Exposed/Stored.php:11 method App\Exposed\Repo::fetch unresolved_receiver
+app/Exposed/Walked.php:11 method App\Exposed\OtherRepo::fetch unresolved_receiver
+app/Exposed/Walked.php:11 method App\Exposed\Repo::fetch unresolved_receiver
+-- app/Exposed/Repo.php --
+<?php
+
+namespace App\Exposed;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Exposed/OtherRepo.php --
+<?php
+
+namespace App\Exposed;
+
+class OtherRepo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Exposed/Iterated.php --
+<?php
+
+namespace App\Exposed;
+
+class Iterated
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function reset(array $all, Repo $repo): mixed
+    {
+        $this->repo = $repo;
+        foreach ($this as $name => &$held) {
+            $held = $all[$name];
+        }
+
+        return null;
+    }
+}
+-- app/Exposed/Read.php --
+<?php
+
+namespace App\Exposed;
+
+class Read
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function reset(array $all, Repo $repo): mixed
+    {
+        $this->repo = $repo;
+        foreach ($this as $held) {
+            $all[] = $held;
+        }
+
+        return $all;
+    }
+}
+-- app/Exposed/Stored.php --
+<?php
+
+namespace App\Exposed;
+
+class Stored
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function reset(array $all, Repo $repo): mixed
+    {
+        $this->repo = $repo;
+        return new \ArrayObject($this);
+    }
+}
+-- app/Exposed/Walked.php --
+<?php
+
+namespace App\Exposed;
+
+class Walked
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function reset(array $all, Repo $repo): mixed
+    {
+        $this->repo = $repo;
+        array_walk($this, function (&$held) use ($all) {
+            $held = $all[0];
+        });
+
+        return null;
+    }
+}
+-- app/Exposed/Returned.php --
+<?php
+
+namespace App\Exposed;
+
+class Returned
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function &reset(array $all, Repo $repo): mixed
+    {
+        $this->repo = $repo;
+        return $this->repo;
+    }
+}

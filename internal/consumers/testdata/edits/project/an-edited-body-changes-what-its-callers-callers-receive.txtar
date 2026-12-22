@@ -1,0 +1,76 @@
+{"targets": ["method App\\Edited\\Repo::fetch", "method App\\Edited\\OtherRepo::fetch"], "edit": "app/Edited/Source.php"}
+-- want --
+rebuild: edited in place
+app/Edited/Caller.php:9 method App\Edited\OtherRepo::fetch typed
+-- app/Edited/Repo.php --
+<?php
+
+namespace App\Edited;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Edited/OtherRepo.php --
+<?php
+
+namespace App\Edited;
+
+class OtherRepo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Edited/Source.php --
+<?php
+
+namespace App\Edited;
+
+class Source
+{
+    public function make()
+    {
+        return new Repo();
+    }
+}
+-- app/Edited/Relay.php --
+<?php
+
+namespace App\Edited;
+
+class Relay
+{
+    public function pass(Source $source)
+    {
+        return $source->make();
+    }
+}
+-- app/Edited/Caller.php --
+<?php
+
+namespace App\Edited;
+
+class Caller
+{
+    public function run(Relay $relay, Source $source): int
+    {
+        return $relay->pass($source)->fetch();
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edited;
+
+class Source
+{
+    public function make()
+    {
+        return new OtherRepo();
+    }
+}

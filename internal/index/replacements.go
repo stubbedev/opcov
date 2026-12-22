@@ -56,13 +56,7 @@ func (r *replacements) read(in *bodyReader) {
 			text, ok := ast.StringValue(ast.Narrow[ast.Literal](n).Expr(), src)
 			r.casts = r.casts || ok && recasting(text)
 		}
-		Rewrites(n, recasts)
-		switch n.Kind() {
-		case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
-			for _, arg := range ast.ArgsOf(n).Args().All() {
-				rewrittenBy(arg.Value(), recasts)
-			}
-		}
+		RewritesOrLends(n, recasts)
 		return true
 	})
 }

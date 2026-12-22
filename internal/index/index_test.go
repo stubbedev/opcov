@@ -306,3 +306,17 @@ func TestAnOverlaidManifestReplacesTheAutoloadScope(t *testing.T) {
 		})
 	}
 }
+
+func TestOverlaidGeneratedAutoloadMapsReplaceTheClassmap(t *testing.T) {
+	const vendored = "vendor/acme/Overlaid.php"
+	plain := open(t, filepath.Join(fixtures, projectName))
+	overlaid := overlay(t, plain, map[string]index.Overlaid{
+		vendored:                                index.Contents([]byte("<?php\n\nnamespace Acme;\n\nclass Overlaid\n{\n}\n")),
+		"vendor/composer/autoload_classmap.php": index.Contents([]byte("<?php\n\nreturn array(\n    'Acme\\\\Overlaid' => dirname(__DIR__) . '/acme/Overlaid.php',\n);\n")),
+		"app/Uses/Overlaying.php":               index.Contents([]byte("<?php\n\nnamespace App\\Uses;\n\nclass Overlaying extends \\Acme\\Overlaid\n{\n}\n")),
+	})
+	_, x := loadedBy(t, overlaid)
+	if _, ok := x.Hierarchy().Class(`Acme\Overlaid`); !ok {
+		t.Errorf("the overlaid classmap names %s, but the index does not hold its class", vendored)
+	}
+}

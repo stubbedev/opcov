@@ -102,6 +102,7 @@ var pestRebinders = map[string]pestRebinder{
 
 type surroundings struct {
 	pest    *pestCases
+	takers  *nameTakers
 	mixed   mixedMethods
 	macros  passedTypes
 	alone   *analyzer.Result
@@ -112,7 +113,7 @@ func (r rebinding) frame(h *index.Hierarchy, lexical frame) frame {
 	bound := frame{class: r.this}
 	switch r.kind {
 	case bindsUnknown:
-		return frame{scope: index.Scope{Kind: index.Unbound}, floor: target.ByName}
+		return frame{scope: index.Scope{Kind: index.Unbound}}
 	case bindsThisOnly:
 		bound.self, bound.parent, bound.scope = lexical.self, lexical.parent, lexical.scope
 	case bindsClassScope:

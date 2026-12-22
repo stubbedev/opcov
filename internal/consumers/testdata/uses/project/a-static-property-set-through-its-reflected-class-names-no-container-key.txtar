@@ -1,0 +1,72 @@
+{"targets": ["method App\\Keyed\\Repo::fetch"], "within": ["app/Keyed"]}
+-- want --
+app/Keyed/Caller.php:9 method App\Keyed\Repo::fetch unresolved_receiver
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\KeyedServiceProvider::class,
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+];
+-- app/Keyed/Repo.php --
+<?php
+
+namespace App\Keyed;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Keyed/Keys.php --
+<?php
+
+namespace App\Keyed;
+
+class Keys
+{
+    public static $repo = 'keyed.repo';
+}
+-- app/Providers/KeyedServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Keyed\Keys;
+use App\Keyed\Repo;
+use Illuminate\Support\ServiceProvider;
+
+class KeyedServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->singleton(Keys::$repo, Repo::class);
+    }
+}
+-- app/Keyed/Caller.php --
+<?php
+
+namespace App\Keyed;
+
+class Caller
+{
+    public function run(): int
+    {
+        return app('keyed.repo')->fetch();
+    }
+}
+-- app/Keyed/Writer.php --
+<?php
+
+namespace App\Keyed;
+
+class Writer
+{
+    public function write(\ReflectionClass $class, string $given): void
+    {
+        $class->setStaticPropertyValue('repo', $given);
+    }
+}

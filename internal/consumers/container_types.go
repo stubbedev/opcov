@@ -33,10 +33,10 @@ var (
 )
 
 func (s *Searcher) scanWirings() []*wiring {
-	sources := s.x.Sources()
+	sources, h, takers := s.x.Sources(), s.x.Hierarchy(), s.takers()
 	parallel.For(len(sources), func(i int) {
 		if s.wirings[i] == nil {
-			s.wirings[i] = scanWiring(sources[i])
+			s.wirings[i] = scanWiring(sources[i], h, takers)
 		}
 	})
 	return s.wirings
@@ -144,9 +144,9 @@ func (s *Searcher) keyed(b bindings) bindings {
 }
 
 func (s *Searcher) scanProvided() []*wiring {
-	sources := s.x.ProviderSources()
+	sources, takers := s.x.ProviderSources(), s.takers()
 	wirings := make([]*wiring, len(sources))
-	parallel.For(len(sources), func(i int) { wirings[i] = scanWiring(sources[i]) })
+	parallel.For(len(sources), func(i int) { wirings[i] = scanWiring(sources[i], s.x.Hierarchy(), takers) })
 	return wirings
 }
 

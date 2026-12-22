@@ -593,6 +593,19 @@ func functionBodies(tree *ast.File) []ast.Span {
 	return bodies
 }
 
+func (s *Source) Isolated(declaration ast.Span) string {
+	isolated := []byte(s.Src)
+	for _, body := range functionBodies(s.Tree) {
+		if body.Start < declaration.End && declaration.Start < body.End {
+			continue
+		}
+		for at := body.Start + 1; at+1 < body.End; at++ {
+			isolated[at] = ' '
+		}
+	}
+	return string(isolated)
+}
+
 func (x *Index) Project() *Project { return x.project }
 
 func (x *Index) Codebase() *codex.Codebase { return x.codebase }

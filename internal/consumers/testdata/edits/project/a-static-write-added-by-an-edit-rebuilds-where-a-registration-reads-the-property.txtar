@@ -1,0 +1,80 @@
+{"targets": ["method App\\Edited\\Repo::fetch"], "edit": "app/Edited/Keys.php"}
+-- want --
+rebuild: its body feeds the framework facts
+app/Edited/Caller.php:9 method App\Edited\Repo::fetch typed
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\EditedServiceProvider::class,
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+];
+-- app/Edited/Repo.php --
+<?php
+
+namespace App\Edited;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Edited/Keys.php --
+<?php
+
+namespace App\Edited;
+
+class Keys
+{
+    public static $repo = 'edited.repo';
+
+    public static function reset(string $given): void
+    {
+        strlen($given);
+    }
+}
+-- app/Providers/EditedServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Edited\Keys;
+use App\Edited\Repo;
+use Illuminate\Support\ServiceProvider;
+
+class EditedServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->singleton(Keys::$repo, Repo::class);
+    }
+}
+-- app/Edited/Caller.php --
+<?php
+
+namespace App\Edited;
+
+class Caller
+{
+    public function run(): int
+    {
+        return app('edited.repo')->fetch();
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edited;
+
+class Keys
+{
+    public static $repo = 'edited.repo';
+
+    public static function reset(string $given): void
+    {
+        self::$repo = $given;
+    }
+}

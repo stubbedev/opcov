@@ -106,8 +106,10 @@ type Searcher struct {
 	attributes func() (map[string]Classes, []Untyped)
 	listed     *routes.Routes
 	pest       func() *pestCases
+	takers     func() *nameTakers
 	framework  func() *framework
 	viewData   func() viewData
+	returned   func() *inferredReturns
 	implied    func() map[int]*facts
 	plugins    []analyzer.Extender
 	analyzers  *sync.Pool
@@ -118,25 +120,35 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
 		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: plugins,
+		takers: sync.OnceValue(func() *nameTakers { return readNameTakers(x.Hierarchy()) }),
 	}
 	for i, source := range sources {
 		s.reset(i, source)
 	}
 	s.provided = sync.OnceValue(s.scanProvided)
+	s.returned = sync.OnceValue(s.inferReturns)
 	s.analyzers = s.analyzersWith()
 	return s
 }
 
 func (s *Searcher) analyzersWith(plugins ...analyzer.Extender) *sync.Pool {
-	return s.pool(slices.Concat([]analyzer.Extender{s.containerTypes, s.guardTypes}, s.plugins, plugins))
+	return s.pool(slices.Concat(s.extenders(s.returnedTypes), plugins))
+}
+
+func (s *Searcher) extenders(returned analyzer.Extender) []analyzer.Extender {
+	return slices.Concat([]analyzer.Extender{s.containerTypes, s.guardTypes}, s.plugins, []analyzer.Extender{returned})
 }
 
 func (s *Searcher) plainAnalyzers() *sync.Pool { return s.pool(s.plugins) }
 
 func (s *Searcher) pool(extenders []analyzer.Extender) *sync.Pool {
+	return &sync.Pool{New: func() any { return s.analyzerWith(extenders) }}
+}
+
+func (s *Searcher) analyzerWith(extenders []analyzer.Extender) *analyzer.Analyzer {
 	cfg := analyzer.Configure(analyzer.DefaultLevel)
 	cfg.Extenders = extenders
-	return &sync.Pool{New: func() any { return analyzer.New(s.x.Codebase(), cfg) }}
+	return analyzer.New(s.x.Codebase(), cfg)
 }
 
 func (s *Searcher) reset(i int, source *index.Source) {
@@ -266,6 +278,9 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 	}
 	i, _ := s.x.Position(path)
 	s.reset(i, s.x.Sources()[i])
+	s.reinferReturns(func(source *index.Source) bool {
+		return source.Path == path || edited.Names.MentionedIn(source.Src)
+	}, edited.Names)
 	parallel.For(len(s.memos), func(i int) {
 		if edited.Names.MentionedIn(s.x.Sources()[i].Src) {
 			s.memos[i] = &memo{}
@@ -280,11 +295,26 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 	if !ok || !s.pest().same(donor.pest()) {
 		return nil
 	}
+	touched := func(source *index.Source) bool {
+		sources := [2]string{}
+		for i, x := range []*index.Index{s.x, donor.x} {
+			held, ok := x.Source(source.Path)
+			if !ok {
+				return true
+			}
+			sources[i] = held.Src
+		}
+		return sources[0] != sources[1] || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src)
+	}
+	moved := s.shareReturns(donor, touched, affected.Names)
 	shared := make([]bool, len(s.memos))
 	parallel.For(len(s.memos), func(i int) {
 		source := s.x.Sources()[i]
-		from, ok := donor.x.Position(source.Path)
-		if !ok || donor.x.Sources()[from].Src != source.Src || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src) {
+		if touched(source) {
+			return
+		}
+		from, _ := donor.x.Position(source.Path)
+		if donor.memos[from].facts.Load() == nil && moved.MentionedIn(source.Src) {
 			return
 		}
 		s.memos[i] = donor.memos[from]
@@ -318,18 +348,22 @@ func (s *Searcher) settled(f *framework, i int) *facts {
 }
 
 func (s *Searcher) inspect(source *index.Source, analyzers *sync.Pool) (*types.Arena, *analyzer.Result) {
+	a := analyzers.Get().(*analyzer.Analyzer)
+	defer analyzers.Put(a)
+	return inspectWith(source, a)
+}
+
+func inspectWith(source *index.Source, a *analyzer.Analyzer) (*types.Arena, *analyzer.Result) {
 	dst := types.NewArena()
 	if len(source.Tree.Errors) > 0 {
 		return dst, nil
 	}
-	a := analyzers.Get().(*analyzer.Analyzer)
-	defer analyzers.Put(a)
 	result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, dst)
 	return dst, &result
 }
 
 func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, around surroundings) *facts {
-	around.pest = s.pest()
+	around.pest, around.takers = s.pest(), s.takers()
 	template, ok := s.x.Views().Template(source.Path)
 	if !ok {
 		lines := index.NewLines(source.Src)
@@ -482,6 +516,7 @@ func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Sea
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Target, b.Target), cmp.Compare(a.Resolution, b.Resolution))
 	})
 	found = merged(found)
+	untyped = append(untyped, s.returned().failures()...)
 	slices.SortFunc(untyped, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
 	return Search{Uses: found, Analysed: len(wanted), Untyped: slices.Compact(untyped)}
 }

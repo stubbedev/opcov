@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -596,8 +597,12 @@ func (c *collector) constructors(classes Classes) func() ([]codex.Member, bool) 
 }
 
 func (c *collector) declaredFunction(candidates []string) (string, codex.Member, bool) {
+	return functionAmong(c.h, candidates)
+}
+
+func functionAmong(h *index.Hierarchy, candidates []string) (string, codex.Member, bool) {
 	for _, candidate := range candidates {
-		if function, ok := c.h.Codebase().Function(candidate); ok {
+		if function, ok := h.Codebase().Function(candidate); ok {
 			return candidate, function, true
 		}
 	}
