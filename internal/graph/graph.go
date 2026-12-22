@@ -171,10 +171,7 @@ func (s *side) membersOf(path string) index.Members {
 	if members, ok := s.files[path]; ok {
 		return members
 	}
-	var members index.Members
-	if source, ok := s.revision.Index.Source(path); ok {
-		members = source.Members()
-	}
+	members := s.revision.Index.Members(path)
 	s.files[path] = members
 	return members
 }
@@ -204,11 +201,11 @@ func (s *side) seed(change changes.File, f *frontier) {
 		}
 		f.search(m.Target, id)
 	}
-	source, ok := s.revision.Index.Source(change.Path)
+	lines, ok := s.revision.Index.LineCount(change.Path)
 	if !ok {
 		return
 	}
-	if outside := consumers.Outside(change, callables, source.LineCount()); !outside.Empty() {
+	if outside := consumers.Outside(change, callables, lines); !outside.Empty() {
 		s.hunks[scriptNode(change.Path)] = outside
 	}
 }

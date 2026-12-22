@@ -107,11 +107,7 @@ type touched struct {
 func (s *Searcher) changed(changed []changes.File) touched {
 	t := touched{keys: map[string]*Keys{}, lines: ChangedLines{}}
 	for _, change := range changed {
-		source, ok := s.x.Source(change.Path)
-		if !ok {
-			continue
-		}
-		declared := source.Members()
+		declared := s.x.Members(change.Path)
 		for _, m := range declared.Found {
 			if !Touches(change, m) {
 				continue
@@ -174,9 +170,7 @@ func (s *Searcher) Answer(q Query) Tree {
 			}
 			inFile, ok := members[use.Path]
 			if !ok {
-				if source, isSource := s.x.Source(use.Path); isSource {
-					inFile = source.Members().Found
-				}
+				inFile = s.x.Members(use.Path).Found
 				members[use.Path] = inFile
 			}
 			owner, owned := index.Innermost(inFile, use.Line)

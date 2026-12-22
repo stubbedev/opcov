@@ -1,6 +1,7 @@
 package graph_test
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -151,6 +152,7 @@ const (
 	registrationsFixture = "../../crates/opcov-php/tests/fixtures/registrations"
 	packagesFixture      = "../../crates/opcov-php/tests/fixtures/packages"
 	providersFixture     = "../../crates/opcov-php/tests/fixtures/providers"
+	viewsFixture         = "../../crates/opcov-php/tests/fixtures/views"
 )
 
 func walkedFixture(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) graph.Graph {
@@ -177,6 +179,21 @@ func walkedFixture(t *testing.T, fixture string, overlay map[string]index.Overla
 		t.Fatal(err)
 	}
 	return walked
+}
+
+func TestAChangedTemplateIsANodeCoveringItsWholeFile(t *testing.T) {
+	const post = "resources/views/partials/post.blade.php"
+	var got []string
+	for _, n := range walkedFixture(t, viewsFixture, nil, post).Nodes {
+		got = append(got, fmt.Sprintf("%d %s %s:%d-%d", n.Depth, n.ID, n.Head.Path, n.Head.First, n.Head.Last))
+	}
+	want := []string{
+		"0 view partials.post " + post + ":1-2",
+		"1 view profile resources/views/profile.blade.php:1-14",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
 
 func rootEntries(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) map[string]string {

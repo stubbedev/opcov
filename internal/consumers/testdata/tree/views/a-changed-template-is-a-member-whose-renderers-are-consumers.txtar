@@ -1,6 +1,4 @@
 {"changes": [{"path": "resources/views/partials/post.blade.php", "ranges": [[1, 9999]]}], "depth": 2}
--- skip --
-opcov on Go has no view members, so a changed template has no consumers
 -- want --
 changed resources/views/partials/post.blade.php:1-2 view partials.post
 consumer 1 resources/views/profile.blade.php:1-14 view profile typed uses view partials.post
