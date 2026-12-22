@@ -112,13 +112,18 @@ final class BinaryTest extends TestCase
         $this->binary()->ensure();
     }
 
-    public function testRefusesAMissingRelease(): void
+    public function testRefusesAMissingReleaseAndLeavesNoScratchFile(): void
     {
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageIsOrContains(
-            'cannot download file://' . $this->directory->path . '/release/SHA256SUMS',
-        );
+        try {
+            $this->binary()->ensure();
+            self::fail('a missing release was accepted');
+        } catch (RuntimeException $failure) {
+            self::assertStringContainsString(
+                'cannot download file://' . $this->directory->path . '/release/SHA256SUMS',
+                $failure->getMessage(),
+            );
+        }
 
-        $this->binary()->ensure();
+        self::assertSame(['.', '..'], scandir($this->directory->path . '/cache'));
     }
 }

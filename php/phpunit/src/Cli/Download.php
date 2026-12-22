@@ -25,9 +25,8 @@ final class Download
 
     public static function toString(string $url, string $scratch): string
     {
-        self::toFile($url, $scratch);
-
         try {
+            self::toFile($url, $scratch);
             $contents = file_get_contents($scratch);
 
             if ($contents === false) {
@@ -36,7 +35,9 @@ final class Download
 
             return $contents;
         } finally {
-            unlink($scratch);
+            if (is_file($scratch)) {
+                unlink($scratch);
+            }
         }
     }
 
