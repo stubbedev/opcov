@@ -391,10 +391,10 @@ func encodeSha256(e *strictjson.Encoder, sum Sha256) {
 	e.String(sum.String())
 }
 
-func mergeSorted[T identified](left, right []T, both func(a, b T) (T, *clash)) ([]T, *clash) {
+func mergeSorted[T any](left, right []T, compare func(a, b T) int, both func(a, b T) (T, *clash)) ([]T, *clash) {
 	merged := make([]T, 0, len(left)+len(right))
 	for len(left) > 0 && len(right) > 0 {
-		switch order := compareIdentities(left[0], right[0]); {
+		switch order := compare(left[0], right[0]); {
 		case order < 0:
 			merged, left = append(merged, left[0]), left[1:]
 		case order > 0:
@@ -468,19 +468,23 @@ func unionFunctions(key cfg.FunctionKey, left, right Function) (Function, *clash
 	if conflict := clashIf(spanOption(left.Span), spanOption(right.Span), encodeSpanOption, spanSite); conflict != nil {
 		return Function{}, conflict
 	}
-	outcomes, conflict := mergeSorted(left.Outcomes.items, right.Outcomes.items, func(a, b Outcome) (Outcome, *clash) {
+	outcomes, conflict := mergeSorted(left.Outcomes.items, right.Outcomes.items, compareIdentities[Outcome], func(a, b Outcome) (Outcome, *clash) {
 		return unionOutcomes(key, a, b)
 	})
 	if conflict != nil {
 		return Function{}, conflict
 	}
-	loops, conflict := mergeSorted(left.Loops.items, right.Loops.items, func(a, b Loop) (Loop, *clash) {
+	loops, conflict := mergeSorted(left.Loops.items, right.Loops.items, compareIdentities[Loop], func(a, b Loop) (Loop, *clash) {
 		return unionLoops(key, a, b)
 	})
 	if conflict != nil {
 		return Function{}, conflict
 	}
-	return Function{Span: left.Span, Outcomes: IDSorted[Outcome]{items: outcomes}, Loops: IDSorted[Loop]{items: loops}}, nil
+	paths, conflict := unionPaths(key, left.Paths, right.Paths)
+	if conflict != nil {
+		return Function{}, conflict
+	}
+	return Function{Span: left.Span, Outcomes: IDSorted[Outcome]{items: outcomes}, Loops: IDSorted[Loop]{items: loops}, Paths: paths}, nil
 }
 
 func unionFiles(left, right FileCoverage) (FileCoverage, *clash) {

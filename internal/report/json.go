@@ -60,7 +60,7 @@ var (
 	pathsSpec     = strictjson.Struct{Name: structPaths, Fields: []strictjson.Field{{Name: fieldMode}, {Name: fieldRoot, Optional: true}}, DenyUnknown: true}
 	bucketSpec    = strictjson.Struct{Name: structBucket, Fields: []strictjson.Field{{Name: fieldBucket}, {Name: fieldClass, Optional: true}}, DenyUnknown: true}
 	fileSpec      = strictjson.Struct{Name: structFile, Fields: strictjson.Fields(fieldSha256, fieldLines, fieldFunctions), DenyUnknown: true}
-	functionSpec  = strictjson.Struct{Name: structFunction, Fields: strictjson.Fields(fieldSpan, fieldOutcomes, fieldLoops), DenyUnknown: true}
+	functionSpec  = strictjson.Struct{Name: structFunction, Fields: append(strictjson.Fields(fieldSpan, fieldOutcomes, fieldLoops), strictjson.Field{Name: fieldPaths, Optional: true}), DenyUnknown: true}
 	outcomeSpec   = strictjson.Struct{Name: structOutcome, Fields: strictjson.Fields(fieldID, fieldSite, fieldKind, fieldLine, fieldSpan, fieldHits), DenyUnknown: true}
 	loopSpec      = strictjson.Struct{Name: structLoop, Fields: strictjson.Fields(fieldID, fieldSite, fieldKind, fieldLine, fieldZero, fieldSecond), DenyUnknown: true}
 	linesExpected = fmt.Sprintf(expectUniqueKeysForm, CollectionLines)
@@ -449,6 +449,10 @@ func encodeFunction(e *strictjson.Encoder, function Function) {
 	strictjson.EncodeSlice(e, function.Outcomes.items, encodeOutcome)
 	e.Key(fieldLoops)
 	strictjson.EncodeSlice(e, function.Loops.items, encodeLoop)
+	if function.Paths != nil {
+		e.Key(fieldPaths)
+		encodeFunctionPaths(e, function.Paths)
+	}
 	e.EndObject()
 }
 
@@ -460,8 +464,10 @@ func decodeFunction(d *strictjson.Decoder) (Function, error) {
 			function.Span, err = decodeOptional(d, decodeSpan)
 		case 1:
 			function.Outcomes, err = decodeIDSorted(d, decodeOutcome)
-		default:
+		case 2:
 			function.Loops, err = decodeIDSorted(d, decodeLoop)
+		default:
+			function.Paths, err = decodeFunctionPaths(d)
 		}
 		return err
 	})

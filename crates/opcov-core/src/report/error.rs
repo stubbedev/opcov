@@ -5,6 +5,7 @@ use std::io;
 use super::model::{
     BucketKind, LoopId, OutcomeId, PathMode, Root, SourcePath, Span, TestIndex, schema_id,
 };
+use super::paths::{PathError, PathKey};
 use super::scan::Found;
 use crate::cfg::{FunctionKey, KeyError, Line};
 use crate::encoding::NotCanonical;
@@ -20,6 +21,8 @@ pub enum Collection {
     Functions,
     Outcomes,
     Loops,
+    TakenPaths,
+    PathGaps,
 }
 
 impl fmt::Display for Collection {
@@ -33,6 +36,8 @@ impl fmt::Display for Collection {
             Self::Functions => "functions",
             Self::Outcomes => "outcomes",
             Self::Loops => "loops",
+            Self::TakenPaths => "taken paths",
+            Self::PathGaps => "path gaps",
         });
     }
 }
@@ -52,6 +57,19 @@ pub enum HitSite {
         function: FunctionKey,
         id: LoopId,
     },
+    Path {
+        function: FunctionKey,
+        path: String,
+    },
+}
+
+impl HitSite {
+    pub(super) fn path(function: &FunctionKey, path: &PathKey) -> Self {
+        return Self::Path {
+            function: function.clone(),
+            path: path.to_string(),
+        };
+    }
 }
 
 impl fmt::Display for HitSite {
@@ -65,6 +83,7 @@ impl fmt::Display for HitSite {
             Self::LoopSecond { function, id } => {
                 write!(formatter, "second list of loop {id} of `{function}`")
             }
+            Self::Path { function, path } => write!(formatter, "path {path} of `{function}`"),
         };
     }
 }
@@ -147,6 +166,7 @@ pub enum ModelError {
         line: Line,
         test: TestIndex,
     },
+    Paths(PathError),
 }
 
 impl fmt::Display for ModelError {
@@ -247,6 +267,7 @@ impl fmt::Display for ModelError {
                 formatter,
                 "test {test} hit line {line}, which is not an executable line of its file"
             ),
+            Self::Paths(error) => write!(formatter, "{error}"),
         };
     }
 }

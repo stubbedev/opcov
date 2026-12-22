@@ -1,0 +1,16 @@
+# mutations of the paths member the parser rejects: name, from, to
+"unknown gap"                      `too_many_paths`                                 `bored`
+"unknown member"                   `"entries":[0]`                                  `"entries":[0],"x":1`
+"no entry"                         `"entries":[0]`                                  `"entries":[]`
+"a loop id as a decision"          `"o7":1`                                         `"l7":1`
+"missing gaps"                     `,"gaps":["not_recorded","too_many_paths"]`      ""
+"an edge backwards"                `"next":{"o8":2}`                                `"next":{"o8":0}`
+"an edge to nowhere"               `"o7":1,"o8":2`                                  `"o7":1,"o8":9`
+"decisions out of order"           `"o7":1,"o8":2`                                  `"o8":2,"o7":1`
+"an entry outside the graph"       `"entries":[0]`                                  `"entries":[3]`
+"a path that does not end"         `{"ends":true,"next":{"o8":2}}`                  `{"ends":false,"next":{"o8":2}}`
+"a path from an unknown entry"     `{"entry":0,"outcomes":["o7","o8"]`              `{"entry":1,"outcomes":["o7","o8"]`
+"paths out of order"               `"outcomes":["o7"],`                             `"outcomes":["o8"],`
+"gaps out of order"                `"not_recorded","too_many_paths"`                `"too_many_paths","not_recorded"`
+"a path no test took"              `"hits":[1]`                                     `"hits":[]`
+"an unknown test"                  `"hits":[1]`                                     `"hits":[7]`

@@ -90,6 +90,7 @@ pub(crate) fn configure() -> Request {
         selection: None,
         settings: None,
         pattern: None,
+        path_coverage: ini::switched_on(ini::PATH_COVERAGE),
         decisions: BTreeMap::new(),
         directories: Directories::default(),
         problem: None,

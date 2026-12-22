@@ -32,6 +32,21 @@ mod schema {
         "\n"
     );
 
+    const PATHS: &str = concat!(
+        r#","paths":{"graph":{"nodes":["#,
+        r#"{"ends":false,"next":{"o7":1,"o8":2}},{"ends":true,"next":{"o8":2}},{"ends":true,"next":{}}],"entries":[0]},"#,
+        r#""taken":[{"entry":0,"outcomes":["o7"],"hits":[0]},{"entry":0,"outcomes":["o7","o8"],"hits":[1]}],"#,
+        r#""gaps":["not_recorded","too_many_paths"]}"#
+    );
+
+    fn with_paths(from: &str, to: &str) -> String {
+        assert!(PATHS.contains(from), "the paths contain {from:?}");
+        return mutate(
+            "\"second\":[]}]}",
+            &format!("\"second\":[]}}]{}}}", PATHS.replacen(from, to, 1)),
+        );
+    }
+
     fn validator() -> jsonschema::Validator {
         let schema: Value = serde_json::from_str(SCHEMA).unwrap();
         jsonschema::draft202012::meta::validate(&schema).unwrap();
@@ -132,6 +147,101 @@ mod schema {
             document,
             "round trip is byte-identical"
         );
+    }
+
+    #[test]
+    fn a_function_may_record_the_paths_its_tests_took() {
+        let without_graph = with_paths(
+            PATHS,
+            r#","paths":{"graph":null,"taken":[],"gaps":["graph_too_large"]}"#,
+        );
+        for document in [with_paths("", ""), without_graph] {
+            assert!(schema_accepts(&document), "the schema accepts {document}");
+            let report = Report::read(document.as_bytes()).unwrap();
+            assert_eq!(String::from_utf8(bytes(&report)).unwrap(), document);
+        }
+    }
+
+    #[test]
+    fn malformed_paths_are_rejected() {
+        let by_both = [
+            ("unknown gap", with_paths("too_many_paths", "bored")),
+            (
+                "unknown member",
+                with_paths(r#""entries":[0]"#, r#""entries":[0],"x":1"#),
+            ),
+            (
+                "no entry",
+                with_paths(r#""entries":[0]"#, r#""entries":[]"#),
+            ),
+            (
+                "a loop id as a decision",
+                with_paths(r#""o7":1"#, r#""l7":1"#),
+            ),
+            (
+                "missing gaps",
+                with_paths(r#","gaps":["not_recorded","too_many_paths"]"#, ""),
+            ),
+        ];
+        let by_the_parser = [
+            (
+                "an edge backwards",
+                with_paths(r#""next":{"o8":2}"#, r#""next":{"o8":0}"#),
+            ),
+            (
+                "an edge to nowhere",
+                with_paths(r#""o7":1,"o8":2"#, r#""o7":1,"o8":9"#),
+            ),
+            (
+                "an entry outside the graph",
+                with_paths(r#""entries":[0]"#, r#""entries":[3]"#),
+            ),
+            (
+                "a path that does not end",
+                with_paths(
+                    r#"{"ends":true,"next":{"o8":2}}"#,
+                    r#"{"ends":false,"next":{"o8":2}}"#,
+                ),
+            ),
+            (
+                "a path from an unknown entry",
+                with_paths(
+                    r#"{"entry":0,"outcomes":["o7","o8"]"#,
+                    r#"{"entry":1,"outcomes":["o7","o8"]"#,
+                ),
+            ),
+            (
+                "paths out of order",
+                with_paths(r#""outcomes":["o7"],"#, r#""outcomes":["o8"],"#),
+            ),
+            (
+                "gaps out of order",
+                with_paths(
+                    r#""not_recorded","too_many_paths""#,
+                    r#""too_many_paths","not_recorded""#,
+                ),
+            ),
+            (
+                "no graph and no reason",
+                with_paths(PATHS, r#","paths":{"graph":null,"taken":[],"gaps":[]}"#),
+            ),
+            (
+                "a path no test took",
+                with_paths(r#""hits":[1]"#, r#""hits":[]"#),
+            ),
+            (
+                "an unknown test",
+                with_paths(r#""hits":[1]"#, r#""hits":[7]"#),
+            ),
+        ];
+        for (name, document) in by_both {
+            assert!(!schema_accepts(&document), "the schema rejects: {name}");
+            assert_parser_rejects(name, &document);
+        }
+        for (name, document) in by_the_parser {
+            assert!(schema_accepts(&document), "beyond the schema: {name}");
+            assert_parser_rejects(name, &document);
+        }
     }
 
     #[test]

@@ -163,6 +163,7 @@ type Function struct {
 	Span     *Span
 	Outcomes IDSorted[Outcome]
 	Loops    IDSorted[Loop]
+	Paths    *Paths
 }
 
 func (f Function) sites(key cfg.FunctionKey) iter.Seq2[HitSite, HitSet] {
@@ -177,6 +178,14 @@ func (f Function) sites(key cfg.FunctionKey) iter.Seq2[HitSite, HitSet] {
 				return
 			}
 			if !yield(LoopSecondSite{Function: key, ID: looped.probe.ID}, looped.second) {
+				return
+			}
+		}
+		if f.Paths == nil {
+			return
+		}
+		for _, path := range f.Paths.taken {
+			if !yield(path.site(key), path.Hits) {
 				return
 			}
 		}
@@ -215,7 +224,11 @@ func (f Function) resolveTests(key cfg.FunctionKey, refs testRefs) (Function, *b
 		resolved.second = second
 		loops[index] = resolved
 	}
-	return Function{Span: f.Span, Outcomes: IDSorted[Outcome]{items: outcomes}, Loops: IDSorted[Loop]{items: loops}}, nil
+	paths, bad := f.Paths.resolveTests(key, refs)
+	if bad != nil {
+		return Function{}, bad
+	}
+	return Function{Span: f.Span, Outcomes: IDSorted[Outcome]{items: outcomes}, Loops: IDSorted[Loop]{items: loops}, Paths: paths}, nil
 }
 
 func (f Function) Lines(key cfg.FunctionKey) *cfg.LineSpan {
@@ -259,6 +272,7 @@ func (f FileCoverage) ExcludingLines(excluded func(cfg.Line) bool) FileCoverage 
 			Span:     function.Span,
 			Outcomes: keptProbes(function.Outcomes, excluded),
 			Loops:    keptProbes(function.Loops, excluded),
+			Paths:    function.Paths,
 		}
 	}
 	return FileCoverage{Sha256: f.Sha256, Lines: lines, Functions: functions}

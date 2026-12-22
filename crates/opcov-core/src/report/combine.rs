@@ -12,6 +12,7 @@ use super::model::{
     FileCoverage, Function, Generator, Header, HitSet, IdSorted, Identified, Loop, LoopId, Outcome,
     OutcomeId, Report, Resolved, Settings, SourcePath, Subject, TestIndex, TestRefs, TestTable,
 };
+use super::paths::{PathGap, Paths, TakenPath};
 use crate::cfg::FunctionKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -94,6 +95,9 @@ pub enum ConflictSite {
         id: LoopId,
         field: LoopField,
     },
+    PathGraph {
+        function: FunctionKey,
+    },
 }
 
 impl fmt::Display for ConflictSite {
@@ -129,6 +133,9 @@ impl fmt::Display for ConflictSite {
                     LoopField::Zero => "zero",
                 };
                 write!(formatter, "{field} of loop {id} in function `{function}`")
+            }
+            Self::PathGraph { function } => {
+                write!(formatter, "path graph of function `{function}`")
             }
         };
     }
@@ -524,6 +531,41 @@ fn union_loops(function: &FunctionKey, left: Loop, right: Loop) -> Result<Loop, 
     });
 }
 
+fn union_paths(
+    function: &FunctionKey,
+    left: Option<Paths>,
+    right: Option<Paths>,
+) -> Result<Option<Paths>, Box<Clash>> {
+    let (left, right) = match (left, right) {
+        (Some(left), Some(right)) => (left, right),
+        (Some(only), None) | (None, Some(only)) => {
+            return Ok(Some(only.with_gap(PathGap::NotRecorded)));
+        }
+        (None, None) => return Ok(None),
+    };
+    clash_if(&left.graph, &right.graph, || {
+        return ConflictSite::PathGraph {
+            function: function.clone(),
+        };
+    })?;
+    let Ok(taken) = merge_sorted(
+        left.taken,
+        right.taken,
+        |path| return path.key.clone(),
+        |kept, other| {
+            return Ok::<_, Infallible>(TakenPath {
+                hits: union_hits(kept.hits, other.hits),
+                key: kept.key,
+            });
+        },
+    );
+    return Ok(Some(Paths {
+        graph: left.graph,
+        taken,
+        gaps: left.gaps.into_iter().chain(right.gaps).collect(),
+    }));
+}
+
 fn union_functions(
     key: &FunctionKey,
     left: Function,
@@ -550,6 +592,7 @@ fn union_functions(
         span: left.span,
         outcomes: IdSorted(outcomes),
         loops: IdSorted(loops),
+        paths: union_paths(key, left.paths, right.paths)?,
     });
 }
 

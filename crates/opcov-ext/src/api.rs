@@ -208,6 +208,7 @@ unsafe extern "C" fn start(execute_data: *mut zend_execute_data, _return_value: 
                 return false;
             }
             engine.attribute_strays(Bucket::BetweenTests);
+            engine.paths.cut_all();
             engine.collecting = true;
             return true;
         });
@@ -299,10 +300,13 @@ unsafe extern "C" fn stop(execute_data: *mut zend_execute_data, return_value: *m
             engine.completed_cycles = engine.completed_cycles.saturating_add(1);
             engine.drop_pending();
             engine.collect_hits();
-            if let Some(test) = test {
+            let subject = test.map(|test| return Subject::Test(test.to_owned()));
+            engine.paths.close_window(subject.clone());
+            engine.paths.cut_all();
+            if let Some(subject) = subject {
                 engine
                     .attribution
-                    .attribute(Subject::Test(test.to_owned()), &engine.scratch.covered);
+                    .attribute(subject, &engine.scratch.covered);
             }
             let Engine {
                 hits,
@@ -461,7 +465,7 @@ impl Engine {
             .files
             .get(file)
             .ok_or_else(|| return format!("file {file:?} is not recorded"))?;
-        return report::entry(&self.files, record, &record.path, &[])
+        return report::entry(&self.files, record, &record.path, &[], None)
             .map(|entry| return (&record.path, entry))
             .map_err(|error| return format!("{}: {error}", record.path));
     }
@@ -735,6 +739,9 @@ impl Engine {
         }
         if finally.is_some() {
             roles.insert(Role::FinallyEntry);
+        }
+        for role in unit.path_roles(number) {
+            roles.insert(role);
         }
         let source_outcomes: Vec<String> = probe
             .source

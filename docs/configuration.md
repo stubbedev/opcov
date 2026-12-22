@@ -1,6 +1,6 @@
 # Configuration
 
-opcov is configured with four INI settings. All of them are
+opcov is configured with five INI settings. All of them are
 `PHP_INI_SYSTEM | PHP_INI_PERDIR`: set them in `php.ini`, with `-d` on the
 command line, or per directory where the SAPI supports it. `ini_set()` at run
 time is refused (it returns `false`), because the file selection is decided
@@ -12,6 +12,7 @@ when PHP compiles a file.
 | `opcov.collect_paths` | empty | Files and directories to measure. Required when enabled. |
 | `opcov.exclude_paths` | empty | Files and directories removed from the selection. |
 | `opcov.exclude_pattern` | empty | A PCRE that removes matching files from the selection. |
+| `opcov.path_coverage` | `0` | `1` also records the path each call took through its function. |
 
 ## `opcov.enabled`
 
@@ -79,6 +80,22 @@ path of the file that called `eval()`).
   `opcov.exclude_pattern is not a valid PCRE pattern with delimiters: <pattern>`.
 - A matching error at run time (backtracking or JIT stack limit) turns
   collection off with `opcov.exclude_pattern failed to match against <path>`.
+
+## `opcov.path_coverage`
+
+With `1`, the report also holds, for every measured function, the paths its
+calls took and the tests that took them
+([report-schema.md](report-schema.md#paths-of-a-function)), which
+[`opcov gate --paths`](gate.md#paths-no-test-took) reads.
+
+It is off by default because it keeps more probes armed: an outcome's probe
+normally disarms once every outcome of its construct was seen, and a path needs
+every decision of every call. The cost on a real test suite is in
+[gate.md](gate.md#cost-of-recording-paths).
+
+The `opcov-phpunit` launcher refuses `-d opcov.*` settings, so with it the
+setting goes into an INI file PHP loads, such as `php.ini` or one in
+`PHP_INI_SCAN_DIR`.
 
 ## When the decision is made
 

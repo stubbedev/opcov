@@ -24,6 +24,7 @@ mod info;
 mod ini;
 mod lines;
 mod ordinals;
+mod paths;
 mod php;
 mod probes;
 mod report;

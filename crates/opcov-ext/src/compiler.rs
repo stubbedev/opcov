@@ -6,22 +6,22 @@ use core::{
 use std::{fs, ops::Range, sync::OnceLock};
 
 use opcov_core::{
-    cfg::{FilePath, FunctionFlag, FunctionKey, Line, LineSpan, Plan},
-    report::Sha256,
+    cfg::{FilePath, Function, FunctionFlag, FunctionKey, Line, LineSpan, PathPlan, Plan},
+    report::{PathGap, Sha256},
 };
 use opcov_sys::{
     ZEND_ACC_DONE_PASS_TWO, ZEND_COMPILE_NO_JUMPTABLES, ZEND_PROPERTY_HOOK_COUNT,
     opcov_compile_file, opcov_compile_string, opcov_is_user_class, opcov_string_release,
     zend_class_entry, zend_compile_file, zend_compile_position, zend_compile_string,
-    zend_file_handle, zend_function, zend_object, zend_op_array, zend_property_info,
+    zend_file_handle, zend_function, zend_object, zend_op, zend_op_array, zend_property_info,
     zend_resolve_path, zend_string, zend_throw_exception_hook,
 };
 
 use crate::{
     branches::{self, Layout},
     engine::{
-        Content, Engine, FileId, FileRecord, Fingerprint, FunctionRecord, Reserved, Unit, Verdict,
-        with_engine,
+        Content, Engine, FileId, FileRecord, Fingerprint, FunctionId, FunctionRecord, Reserved,
+        Unit, Verdict, with_engine,
     },
     guard::{self, COLLECTION, EntryPoint, guard},
     lines,
@@ -333,6 +333,19 @@ unsafe fn gather_class(
     }
 }
 
+unsafe fn prepare_producers(unit: &mut Unit, opcodes: *mut zend_op) {
+    let producers = unit.producer_ops();
+    if producers.is_empty() {
+        return;
+    }
+    // SAFETY: forwarded from the caller.
+    match unsafe { probes::plain_handlers(opcodes, &producers) } {
+        // SAFETY: as above.
+        Some(handlers) => unsafe { unit.prepare_producers(&handlers) },
+        None => unit.drop_producers(),
+    }
+}
+
 impl Engine {
     unsafe fn reset_window(&self, start: usize) -> bool {
         let pending = self.scratch.op_arrays.get(start..).unwrap_or_default();
@@ -354,6 +367,28 @@ impl Engine {
             }
         })
         .is_some();
+    }
+
+    fn plan_paths(&self, cfg: &Function, plan: &Plan) -> Option<Result<PathPlan, PathGap>> {
+        return self
+            .request
+            .as_ref()
+            .filter(|request| return request.path_coverage)
+            .map(|_| return PathPlan::of(cfg, plan));
+    }
+
+    fn replan_paths(&mut self, function: FunctionId, paths: Option<Result<PathPlan, PathGap>>) {
+        let planned = self
+            .files
+            .function(function)
+            .is_some_and(|record| return record.paths.is_some());
+        if planned == paths.is_some() {
+            return;
+        }
+        self.paths.gap(function, PathGap::NotRecorded);
+        if let Some(paths) = paths {
+            self.files.plan_paths(function, paths);
+        }
     }
 
     unsafe fn install_unit(
@@ -384,6 +419,9 @@ impl Engine {
         let zero_possible = branches::zero_possible(&plan, cfg, opcodes);
         let declarations_only =
             matches!(key, FunctionKey::Main { .. }) && lines::declarations_only(&instrs);
+        let paths = (!declarations_only && !abstract_function)
+            .then(|| return self.plan_paths(cfg, &plan))
+            .flatten();
         let placement = if declarations_only {
             lines::Placement::default()
         } else {
@@ -397,6 +435,7 @@ impl Engine {
                 last,
                 function: cfg,
                 plan: &plan,
+                paths: paths.as_ref().and_then(|paths| return paths.as_ref().ok()),
                 zero_possible: &zero_possible,
                 lines: &placement.probes,
                 instrs: &instrs,
@@ -405,7 +444,10 @@ impl Engine {
         };
         let outcomes = plan.outcomes().len();
         let function = match self.files.find_function(file, &key) {
-            Some(function) => Some(function),
+            Some(function) => {
+                self.replan_paths(function, paths);
+                Some(function)
+            }
             None => self.files.add_function(FunctionRecord {
                 file,
                 key,
@@ -413,6 +455,7 @@ impl Engine {
                 #[cfg(feature = "engine-selftest")]
                 input,
                 plan,
+                paths,
                 zero_possible,
                 name: OnceCell::new(),
             }),
@@ -441,19 +484,13 @@ impl Engine {
             twins: built.twins,
             entries: built.entries,
             finals: built.finals,
+            paths: built.paths,
             seen: vec![false; outcomes].into_boxed_slice(),
             loops: built.loops,
             pending: 0,
         };
-        let producers = unit.producer_ops();
-        if !producers.is_empty() {
-            // SAFETY: the op array is live and its producers lie below `last`.
-            match unsafe { probes::plain_handlers(opcodes, &producers) } {
-                // SAFETY: as above.
-                Some(handlers) => unsafe { unit.prepare_producers(&handlers) },
-                None => unit.drop_producers(),
-            }
-        }
+        // SAFETY: the op array is live and the unit's producers lie below `last`.
+        unsafe { prepare_producers(&mut unit, opcodes) };
         // SAFETY: the op array is live; the unit's probes lie below `last`.
         unsafe { unit.arm_everything(label) };
         self.counters.probes_installed = self

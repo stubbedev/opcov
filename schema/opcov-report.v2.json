@@ -175,7 +175,80 @@
         "loops": {
           "type": "array",
           "items": { "$ref": "#/$defs/loop" }
+        },
+        "paths": { "$ref": "#/$defs/functionPaths" }
+      }
+    },
+    "outcomeId": { "type": "string", "pattern": "^o(0|[1-9][0-9]*)$" },
+    "nodeId": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "functionPaths": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["graph", "taken", "gaps"],
+      "properties": {
+        "graph": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pathGraph" }] },
+        "taken": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/takenPath" }
+        },
+        "gaps": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "ambiguous_outcomes",
+              "entry_in_loop",
+              "graph_too_large",
+              "irreducible_loop",
+              "not_recorded",
+              "too_many_activations",
+              "too_many_paths",
+              "unresolved_outcome"
+            ]
+          }
         }
+      }
+    },
+    "pathGraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "entries"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/pathNode" }
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/nodeId" }
+        }
+      }
+    },
+    "pathNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ends", "next"],
+      "properties": {
+        "ends": { "type": "boolean" },
+        "next": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/outcomeId" },
+          "additionalProperties": { "$ref": "#/$defs/nodeId" }
+        }
+      }
+    },
+    "takenPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "outcomes", "hits"],
+      "properties": {
+        "entry": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "outcomes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/outcomeId" }
+        },
+        "hits": { "$ref": "#/$defs/hits" }
       }
     },
     "outcome": {
@@ -183,7 +256,7 @@
       "additionalProperties": false,
       "required": ["id", "site", "kind", "line", "span", "hits"],
       "properties": {
-        "id": { "type": "string", "pattern": "^o(0|[1-9][0-9]*)$" },
+        "id": { "$ref": "#/$defs/outcomeId" },
         "site": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "kind": { "$ref": "#/$defs/outcomeKind" },
         "line": { "$ref": "#/$defs/line" },

@@ -3,6 +3,7 @@ mod key;
 mod loops;
 mod model;
 mod opcode;
+mod paths;
 mod plan;
 
 pub use classify::{Diagnostic, Successor, opcode_edge_kind};
@@ -16,4 +17,5 @@ pub use model::{
     OpIndex, SnapshotError,
 };
 pub use opcode::{Opcode, PhpVersion};
+pub use paths::{PathPlan, PathStart, StartKind, Step};
 pub use plan::{Branch, LoopSite, LoopTest, OpSpan, Origin, OutcomeSite, Plan};

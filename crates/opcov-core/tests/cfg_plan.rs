@@ -4,19 +4,249 @@ mod plan {
     use std::path::Path;
 
     use opcov_core::cfg::{
-        Analysis, BlockFlag, BlockFlags, BlockId, BlockInput, FunctionFlags, FunctionInput, Line,
-        LoopShape, LoopTest, Op, Opcode, Origin, Plan,
+        Analysis, BlockFlag, BlockFlags, BlockId, BlockInput, Function, FunctionFlags,
+        FunctionInput, Line, LoopShape, LoopTest, Op, Opcode, Origin, PathPlan, Plan, StartKind,
+        Step,
     };
     use opcov_core::kind::EdgeKind;
+    use opcov_core::report::{NodeId, OutcomeId, PathGap, PathGraph};
 
-    fn plan(name: &str) -> Plan {
+    fn function(name: &str) -> Function {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/golden/cfg")
             .join(format!("{name}.json"));
         let text = fs::read_to_string(&path).unwrap();
         let golden: serde_json::Value = serde_json::from_str(&text).unwrap();
         let analysis: Analysis = serde_json::from_value(golden["expected"].clone()).unwrap();
-        return Plan::of(&analysis.function);
+        return analysis.function;
+    }
+
+    fn plan(name: &str) -> Plan {
+        return Plan::of(&function(name));
+    }
+
+    fn path_plan(name: &str) -> PathPlan {
+        let function = function(name);
+        return PathPlan::of(&function, &Plan::of(&function)).unwrap();
+    }
+
+    fn paths_from(graph: &PathGraph, node: NodeId, prefix: &str, plan: &Plan) -> Vec<String> {
+        let found = graph.node(node).unwrap();
+        let mut paths = Vec::new();
+        if found.ends {
+            paths.push(prefix.trim_end().to_owned());
+        }
+        for (&outcome, &next) in &found.next {
+            let kind = plan.outcome(outcome).unwrap().kind;
+            paths.extend(paths_from(
+                graph,
+                next,
+                &format!("{prefix}{outcome}{kind:?} "),
+                plan,
+            ));
+        }
+        return paths;
+    }
+
+    #[test]
+    fn paths_take_each_loop_zero_one_or_more_times_and_start_at_the_function_or_a_handler() {
+        let cases: [(&str, &[&[&str]]); 9] = [
+            (
+                "and_or",
+                &[&[
+                    "o0Evaluate o2Evaluate o4IfTrue o6Evaluate",
+                    "o0Evaluate o2Evaluate o4IfTrue o7ShortCircuit",
+                    "o0Evaluate o2Evaluate o5IfFalse o6Evaluate",
+                    "o0Evaluate o2Evaluate o5IfFalse o7ShortCircuit",
+                    "o0Evaluate o3ShortCircuit o4IfTrue o6Evaluate",
+                    "o0Evaluate o3ShortCircuit o4IfTrue o7ShortCircuit",
+                    "o0Evaluate o3ShortCircuit o5IfFalse o6Evaluate",
+                    "o0Evaluate o3ShortCircuit o5IfFalse o7ShortCircuit",
+                    "o1ShortCircuit o4IfTrue o6Evaluate",
+                    "o1ShortCircuit o4IfTrue o7ShortCircuit",
+                    "o1ShortCircuit o5IfFalse o6Evaluate",
+                    "o1ShortCircuit o5IfFalse o7ShortCircuit",
+                ]],
+            ),
+            (
+                "foreach",
+                &[&[
+                    "o2LoopBack o2LoopBack o3LoopExit",
+                    "o2LoopBack o3LoopExit",
+                    "o3LoopExit",
+                ]],
+            ),
+            (
+                "while",
+                &[&[
+                    "o0LoopBack o0LoopBack o1LoopExit",
+                    "o0LoopBack o1LoopExit",
+                    "o1LoopExit",
+                ]],
+            ),
+            ("do_while", &[&["o0LoopBack o1LoopExit", "o1LoopExit"]]),
+            (
+                "switch_fallthrough",
+                &[&["o0SwitchCase(0)", "o1SwitchCase(1)", "o2SwitchDefault"]],
+            ),
+            (
+                "try_catch_finally",
+                &[
+                    &["o2Finally"],
+                    &["o0Catch o2Finally", "o1Catch o2Finally"],
+                    &["o3FinallyException"],
+                ],
+            ),
+            (
+                "return_in_finally",
+                &[
+                    &[
+                        "o0IfTrue o2Finally o5IfTrue",
+                        "o0IfTrue o2Finally o6IfFalse",
+                        "o1IfFalse o3Finally o5IfTrue",
+                        "o1IfFalse o3Finally o6IfFalse",
+                    ],
+                    &[
+                        "o4FinallyException o5IfTrue",
+                        "o4FinallyException o6IfFalse",
+                    ],
+                ],
+            ),
+            (
+                "foreach_try_catch_finally",
+                &[
+                    &[
+                        "o2LoopBack o5Finally o2LoopBack o3LoopExit",
+                        "o2LoopBack o5Finally o3LoopExit",
+                        "o3LoopExit",
+                    ],
+                    &[
+                        "o4Catch o5Finally o2LoopBack o5Finally o2LoopBack o3LoopExit",
+                        "o4Catch o5Finally o2LoopBack o5Finally o3LoopExit",
+                        "o4Catch o5Finally o3LoopExit",
+                    ],
+                    &["o6FinallyException"],
+                ],
+            ),
+            (
+                "generator",
+                &[&[
+                    "o2LoopBack o4IfTrue o2LoopBack o3LoopExit",
+                    "o2LoopBack o4IfTrue o3LoopExit",
+                    "o2LoopBack o5IfFalse o2LoopBack o3LoopExit",
+                    "o2LoopBack o5IfFalse o3LoopExit",
+                    "o3LoopExit",
+                ]],
+            ),
+        ];
+        for (name, expected) in cases {
+            let plan = plan(name);
+            let paths = path_plan(name);
+            let found: Vec<Vec<String>> = paths
+                .graph()
+                .entries()
+                .iter()
+                .map(|&entry| return paths_from(paths.graph(), entry, "", &plan))
+                .collect();
+            assert_eq!(found, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn paths_start_at_the_entry_and_each_handler_and_end_where_the_function_is_left() {
+        type Starts<'a> = &'a [(u32, StartKind)];
+        let entry = StartKind::Function { heads_loop: false };
+        let finally = |raised| {
+            return StartKind::Finally {
+                raised: OutcomeId::new(raised),
+            };
+        };
+        let cases: [(&str, Starts<'_>, &[u32]); 4] = [
+            ("foreach", &[(1, entry)], &[8]),
+            (
+                "try_catch_finally",
+                &[(1, entry), (4, StartKind::Catch), (11, finally(3))],
+                &[12, 13],
+            ),
+            (
+                "return_in_finally",
+                &[(1, entry), (6, finally(4))],
+                &[3, 9, 10, 11],
+            ),
+            ("generator", &[(2, entry)], &[8]),
+        ];
+        for (name, starts, exits) in cases {
+            let paths = path_plan(name);
+            let found: Vec<_> = paths
+                .starts()
+                .iter()
+                .map(|start| return (start.op.get(), start.kind))
+                .collect();
+            assert_eq!(found, starts, "{name}");
+            let left: Vec<_> = paths.exits().iter().map(|op| return op.get()).collect();
+            assert_eq!(left, exits, "{name}");
+            assert_eq!(paths.reentered_at(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_function_whose_first_block_is_a_loop_head_is_reentered_there() {
+        let function = analysed(vec![
+            block(true, &[Opcode::Jmpnz], &[0, 1]),
+            block(false, &[Opcode::Return], &[]),
+        ]);
+        let paths = PathPlan::of(&function, &Plan::of(&function)).unwrap();
+        assert_eq!(paths.reentered_at(), Some(paths.starts()[0].op));
+    }
+
+    fn follow(paths: &PathPlan, outcomes: &[u32]) -> Option<NodeId> {
+        return outcomes
+            .iter()
+            .try_fold(paths.graph().entries()[0], |node, &outcome| {
+                match paths.step(node, paths.label(OutcomeId::new(outcome))) {
+                    Step::To(next) => return Some(next),
+                    Step::Ignored => return Some(node),
+                    Step::Lost => return None,
+                }
+            });
+    }
+
+    #[test]
+    fn iterations_beyond_the_second_and_engine_edges_leave_the_path_unchanged() {
+        let paths = path_plan("foreach");
+        let twice = follow(&paths, &[0, 2, 2, 3]).unwrap();
+        assert!(paths.ends(twice), "the loop was left");
+        assert_eq!(
+            follow(&paths, &[0, 2, 2, 2, 2, 2, 3]),
+            Some(twice),
+            "five iterations take the path of two"
+        );
+        assert_eq!(
+            follow(&paths, &[1]),
+            follow(&paths, &[0, 3]),
+            "skipping an empty array and leaving at once are both zero iterations"
+        );
+        assert_eq!(
+            follow(&paths, &[3, 3]),
+            None,
+            "a loop that was not entered again cannot be left again"
+        );
+    }
+
+    #[test]
+    fn a_function_too_large_to_unroll_has_no_graph() {
+        let count: u32 = 5_000;
+        let mut blocks: Vec<BlockInput> = (0..count)
+            .map(|index| {
+                return block(index == 0, &[Opcode::Coalesce], &[index + 1, index + 1]);
+            })
+            .collect();
+        blocks.push(block(false, &[Opcode::Return], &[]));
+        let function = analysed(blocks);
+        assert_eq!(
+            PathPlan::of(&function, &Plan::of(&function)),
+            Err(PathGap::GraphTooLarge)
+        );
     }
 
     #[test]
@@ -123,6 +353,20 @@ mod plan {
         };
     }
 
+    fn analysed(blocks: Vec<BlockInput>) -> Function {
+        return Analysis::try_from(FunctionInput {
+            key: "f".parse().unwrap(),
+            file: "/app/f.php".parse().unwrap(),
+            line_start: Line::new(2).unwrap(),
+            line_end: Line::new(9).unwrap(),
+            flags: FunctionFlags::empty(),
+            blocks,
+            handlers: Vec::new(),
+        })
+        .unwrap()
+        .function;
+    }
+
     #[test]
     #[cfg_attr(
         miri,
@@ -142,17 +386,7 @@ mod plan {
             ));
         }
         blocks.push(block(false, &[Opcode::Return], &[]));
-        let analysis = Analysis::try_from(FunctionInput {
-            key: "f".parse().unwrap(),
-            file: "/app/f.php".parse().unwrap(),
-            line_start: Line::new(2).unwrap(),
-            line_end: Line::new(9).unwrap(),
-            flags: FunctionFlags::empty(),
-            blocks,
-            handlers: Vec::new(),
-        })
-        .unwrap();
-        let plan = Plan::of(&analysis.function);
+        let plan = Plan::of(&analysed(blocks));
         assert_eq!(plan.loops().len(), 20_000, "every loop is planned");
         for (index, planned) in (0..).zip(plan.loops()) {
             let LoopTest::PreTest {
@@ -175,40 +409,41 @@ mod plan {
         }
     }
 
-    fn frameless_coalesce() -> Plan {
+    fn frameless_coalesce() -> Function {
         use Opcode as O;
         let mut unreachable = block(false, &[O::VerifyReturnType, O::Return], &[]);
         unreachable.flags = BlockFlags::empty();
-        let analysis = Analysis::try_from(FunctionInput {
-            key: "N\\f".parse().unwrap(),
-            file: "/app/f.php".parse().unwrap(),
-            line_start: Line::new(3).unwrap(),
-            line_end: Line::new(3).unwrap(),
-            flags: FunctionFlags::empty(),
-            blocks: vec![
-                block(true, &[O::Recv, O::JmpFrameless], &[4, 1]),
-                block(
-                    false,
-                    &[O::InitNsFcallByName, O::SendValEx, O::Coalesce],
-                    &[3, 2],
-                ),
-                block(false, &[O::QmAssign], &[3]),
-                block(false, &[O::SendValEx, O::DoFcallByName, O::Jmp], &[7]),
-                block(false, &[O::Coalesce], &[6, 5]),
-                block(false, &[O::QmAssign], &[6]),
-                block(false, &[O::FramelessIcall2], &[7]),
-                block(false, &[O::VerifyReturnType, O::Return], &[]),
-                unreachable,
-            ],
-            handlers: Vec::new(),
-        })
-        .unwrap();
-        return Plan::of(&analysis.function);
+        return analysed(vec![
+            block(true, &[O::Recv, O::JmpFrameless], &[4, 1]),
+            block(
+                false,
+                &[O::InitNsFcallByName, O::SendValEx, O::Coalesce],
+                &[3, 2],
+            ),
+            block(false, &[O::QmAssign], &[3]),
+            block(false, &[O::SendValEx, O::DoFcallByName, O::Jmp], &[7]),
+            block(false, &[O::Coalesce], &[6, 5]),
+            block(false, &[O::QmAssign], &[6]),
+            block(false, &[O::FramelessIcall2], &[7]),
+            block(false, &[O::VerifyReturnType, O::Return], &[]),
+            unreachable,
+        ]);
+    }
+
+    #[test]
+    fn both_copies_of_a_frameless_call_take_the_same_paths() {
+        let function = frameless_coalesce();
+        let plan = Plan::of(&function);
+        let paths = PathPlan::of(&function, &plan).unwrap();
+        assert_eq!(
+            paths_from(paths.graph(), paths.graph().entries()[0], "", &plan),
+            ["o2CoalesceFallback", "o3CoalesceValue"]
+        );
     }
 
     #[test]
     fn the_fallback_copy_of_a_frameless_call_records_into_the_frameless_outcomes() {
-        let plan = frameless_coalesce();
+        let plan = Plan::of(&frameless_coalesce());
         let planned: Vec<_> = plan
             .outcomes()
             .iter()

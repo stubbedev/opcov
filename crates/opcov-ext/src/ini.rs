@@ -9,14 +9,16 @@ pub(crate) const ENABLED: &CStr = c"opcov.enabled";
 pub(crate) const COLLECT_PATHS: &CStr = c"opcov.collect_paths";
 pub(crate) const EXCLUDE_PATHS: &CStr = c"opcov.exclude_paths";
 pub(crate) const EXCLUDE_PATTERN: &CStr = c"opcov.exclude_pattern";
+pub(crate) const PATH_COVERAGE: &CStr = c"opcov.path_coverage";
 
 const STARTUP_OR_DIRECTORY: u8 = ZEND_INI_SYSTEM | ZEND_INI_PERDIR;
 
-static ENTRIES: IniTable<4> = IniTable::new([
+static ENTRIES: IniTable<5> = IniTable::new([
     ini_entry(ENABLED, c"0", STARTUP_OR_DIRECTORY),
     ini_entry(COLLECT_PATHS, c"", STARTUP_OR_DIRECTORY),
     ini_entry(EXCLUDE_PATHS, c"", STARTUP_OR_DIRECTORY),
     ini_entry(EXCLUDE_PATTERN, c"", STARTUP_OR_DIRECTORY),
+    ini_entry(PATH_COVERAGE, c"0", STARTUP_OR_DIRECTORY),
 ]);
 
 pub(crate) fn register(module_type: ModuleType, module_number: c_int) -> bool {
@@ -32,9 +34,13 @@ pub(crate) fn unregister(module_type: ModuleType, module_number: c_int) {
     unsafe { zend_unregister_ini_entries_ex(module_number, module_type) };
 }
 
-pub(crate) fn enabled() -> bool {
+pub(crate) fn switched_on(name: &'static CStr) -> bool {
     // SAFETY: reads a registered INI entry by its NUL-terminated name and length.
-    return unsafe { opcov_ini_long(ENABLED.as_ptr(), ENABLED.count_bytes()) } != 0;
+    return unsafe { opcov_ini_long(name.as_ptr(), name.count_bytes()) } != 0;
+}
+
+pub(crate) fn enabled() -> bool {
+    return switched_on(ENABLED);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

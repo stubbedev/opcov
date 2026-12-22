@@ -228,6 +228,7 @@ declares only classes, functions and constants has no executable line (see
 | `span` | span or `null` | Source range of the function, or `null` when it is not known. The extension writes `null`: it sees compiled code, which has no columns. Spans come from parsing the source (`opcov-syntax`) when a report is consumed, matched by function key. |
 | `outcomes` | array | Branch outcomes of the function, sorted by id. |
 | `loops` | array | Loops of the function, sorted by id. |
+| `paths` | object, optional | The paths through the function ([below](#paths-of-a-function)). Present only when the run had `opcov.path_coverage=1`, and then for every function that has code to run. |
 
 ### Outcome
 
@@ -291,6 +292,25 @@ another call of the function or a later entry into the loop starts a new one,
 and a generator's activation spans its resumptions. A `foreach` counts its
 iterations from the iterator's position, so iterating an `Iterator` never
 calls one of its methods on opcov's behalf.
+
+### Paths of a function
+
+| Member | Type | Meaning |
+|---|---|---|
+| `graph` | object or `null` | Every path the compiled code allows, as a graph without cycles, or `null` when it could not be drawn (`gaps` says why). |
+| `graph.nodes` | array | The nodes. `next` maps an outcome id to the index of the node it leads to, always a later one; `ends` is `true` when a path can end at the node. |
+| `graph.entries` | array | The nodes paths start at: the function's entry first, then its `catch` and `finally` handlers. |
+| `taken` | array | The distinct paths calls took: `entry` is an index into `graph.entries`, `outcomes` the ids of the outcomes in the order they were taken, and `hits` the tests that took the path. |
+| `gaps` | array | Why `taken` may be incomplete, sorted; empty when it is complete. The values are listed in [how-it-works.md](how-it-works.md#paths). |
+
+A loop appears in a path as one `LoopExit` (zero iterations), a `LoopBack` and a
+`LoopExit` (one), or two `LoopBack`s and a `LoopExit` (two or more). Outcomes
+taken from the second iteration on are not part of the path. A `foreach` that
+took `LoopSkip` counts as `LoopExit`.
+
+The graph is what the code allows, not what can happen: it holds the path that
+takes `$a === null` and later `$a !== null`. `opcov gate --paths` rules such paths
+out.
 
 ### Span
 
@@ -370,6 +390,8 @@ readers check and producers must emit:
   encoding;
 - outcomes and loops strictly ascending by the number in their id (opcov
   numbers outcomes by `site`, so their sites never decrease);
+- a function's taken paths strictly ascending by `entry`, then `outcomes`; each
+  one follows the graph from its entry to a node that ends, and has a hit;
 - every test index within the test table;
 - every `files` key relative in `relative` mode and absolute in `absolute` mode;
 - an outcome's `line` within its `span`.
@@ -424,12 +446,14 @@ for example one `<out>.<TEST_TOKEN>.json` per paratest worker:
   several inputs (every paratest worker runs the bootstrap) is one entry
   holding the union of their hits.
 - Files, lines, functions, outcomes, loops and hit lists are united.
+- Taken paths and gaps of a function are united. When only some inputs that hold
+  the function recorded paths, the merged function has the gap `not_recorded`.
 - The output is canonical, so it is byte-for-byte the same for any order of the
   inputs; merging is commutative, associative and idempotent.
 - The merge refuses, with exit code 1: reports whose `generator`, `settings` or
   `paths` differ, naming the field and both values; a file whose `sha256`
   differs between inputs, naming the path; a function, outcome or loop whose
-  model (span; site, kind, line; or for a loop site, kind, line or whether `zero` is `null`) differs between
+  model (span; site, kind, line; or for a loop site, kind, line or whether `zero` is `null`; or the path graph) differs between
   inputs; an unknown schema version.
 - Invalid input, unreadable inputs and write errors exit with code 2. The
   output is written to a temporary file next to it and renamed into place, so a

@@ -14,9 +14,9 @@ use std::{
 use foldhash::fast::FixedState;
 
 use opcov_core::{
-    cfg::{Analysis, FilePath, FunctionKey, Line, Plan},
+    cfg::{Analysis, FilePath, FunctionKey, Line, PathPlan, Plan},
     filter::{Selection, SkipReason, eval_source},
-    report::{Bucket, Settings, Sha256, Subject},
+    report::{Bucket, PathGap, Settings, Sha256, Subject},
 };
 use opcov_sys::{ZTS, zend_op, zend_op_array, zend_string};
 
@@ -26,6 +26,7 @@ use crate::{
     conflicts::{Conflicts, Environment},
     guard::{COLLECTION, Disabled},
     hits::Hits,
+    paths::{PathProbes, PathRecorder},
     php::Key,
     select::{Directories, Pattern},
     threads,
@@ -183,6 +184,8 @@ pub(crate) enum Role {
     Watch,
     LoopEntry,
     FinallyEntry,
+    PathEntry,
+    PathExit,
 }
 
 impl Role {
@@ -193,6 +196,8 @@ impl Role {
             Self::Watch => 4,
             Self::LoopEntry => 8,
             Self::FinallyEntry => 16,
+            Self::PathEntry => 32,
+            Self::PathExit => 64,
         };
     }
 
@@ -203,15 +208,19 @@ impl Role {
             Self::Watch => "Watch",
             Self::LoopEntry => "LoopEntry",
             Self::FinallyEntry => "FinallyEntry",
+            Self::PathEntry => "PathEntry",
+            Self::PathExit => "PathExit",
         };
     }
 
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Line,
         Self::Source,
         Self::Watch,
         Self::LoopEntry,
         Self::FinallyEntry,
+        Self::PathEntry,
+        Self::PathExit,
     ];
 }
 
@@ -299,6 +308,7 @@ pub(crate) struct Unit {
     pub(crate) twins: Box<[(u32, u32)]>,
     pub(crate) entries: Box<[LoopEntry]>,
     pub(crate) finals: Box<[FinallyProbe]>,
+    pub(crate) paths: PathProbes,
     pub(crate) seen: Box<[bool]>,
     pub(crate) loops: Box<[LoopState]>,
     pub(crate) pending: usize,
@@ -607,6 +617,7 @@ pub(crate) struct FunctionRecord {
     #[cfg(feature = "engine-selftest")]
     pub(crate) input: opcov_core::cfg::FunctionInput,
     pub(crate) plan: Plan,
+    pub(crate) paths: Option<Result<PathPlan, PathGap>>,
     pub(crate) zero_possible: Box<[bool]>,
     pub(crate) name: OnceCell<Key>,
 }
@@ -695,6 +706,12 @@ impl Files {
         return Some(cell.get_or_init(|| return name).get());
     }
 
+    pub(crate) fn plan_paths(&mut self, id: FunctionId, paths: Result<PathPlan, PathGap>) {
+        if let Some(record) = self.functions.get_mut(slot_of(id.0)) {
+            record.paths = Some(paths);
+        }
+    }
+
     pub(crate) fn find_function(&self, file: FileId, key: &FunctionKey) -> Option<FunctionId> {
         return self.get(file)?.functions.get(key).copied();
     }
@@ -776,25 +793,35 @@ impl Covered {
 #[derive(Debug)]
 struct AttributedSubject {
     subject: Subject,
-    covered: Range<usize>,
+    items: Range<usize>,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Attribution {
+#[derive(Debug)]
+pub(crate) struct Attribution<T> {
     subjects: Vec<AttributedSubject>,
     by_subject: Map<Subject, usize>,
-    covered: Vec<Covered>,
+    items: Vec<T>,
 }
 
-impl Attribution {
-    pub(crate) fn attribute(&mut self, subject: Subject, covered: &[Covered]) {
+impl<T> Default for Attribution<T> {
+    fn default() -> Self {
+        return Self {
+            subjects: Vec::new(),
+            by_subject: Map::default(),
+            items: Vec::new(),
+        };
+    }
+}
+
+impl<T: Copy + Ord> Attribution<T> {
+    pub(crate) fn attribute(&mut self, subject: Subject, items: &[T]) {
         let position = if let Some(&position) = self.by_subject.get(&subject) {
             position
         } else {
             let position = self.subjects.len();
             self.subjects.push(AttributedSubject {
                 subject: subject.clone(),
-                covered: 0..0,
+                items: 0..0,
             });
             self.by_subject.insert(subject, position);
             position
@@ -802,30 +829,28 @@ impl Attribution {
         let Some(attributed) = self.subjects.get_mut(position) else {
             return;
         };
-        let start = self.covered.len();
-        if attributed.covered.is_empty() {
-            self.covered.extend_from_slice(covered);
+        let start = self.items.len();
+        if attributed.items.is_empty() {
+            self.items.extend_from_slice(items);
         } else {
             let mut merged = self
-                .covered
-                .get(attributed.covered.clone())
+                .items
+                .get(attributed.items.clone())
                 .unwrap_or_default()
                 .to_vec();
-            merged.extend_from_slice(covered);
+            merged.extend_from_slice(items);
             merged.sort_unstable();
             merged.dedup();
-            self.covered.append(&mut merged);
+            self.items.append(&mut merged);
         }
-        attributed.covered = start..self.covered.len();
+        attributed.items = start..self.items.len();
     }
 
-    pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, &[Covered])> {
+    pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, &[T])> {
         return self.subjects.iter().map(|attributed| {
             return (
                 &attributed.subject,
-                self.covered
-                    .get(attributed.covered.clone())
-                    .unwrap_or_default(),
+                self.items.get(attributed.items.clone()).unwrap_or_default(),
             );
         });
     }
@@ -845,6 +870,7 @@ pub(crate) struct Request {
     pub(crate) selection: Option<Selection>,
     pub(crate) settings: Option<Settings>,
     pub(crate) pattern: Option<Pattern>,
+    pub(crate) path_coverage: bool,
     pub(crate) decisions: BTreeMap<String, Verdict>,
     pub(crate) directories: Directories,
     pub(crate) problem: Option<OffReason>,
@@ -883,7 +909,8 @@ pub(crate) struct Engine {
     pub(crate) request: Option<Request>,
     pub(crate) units: Units,
     pub(crate) files: Files,
-    pub(crate) attribution: Attribution,
+    pub(crate) attribution: Attribution<Covered>,
+    pub(crate) paths: PathRecorder,
     pub(crate) fired: Fired,
     pub(crate) pending: Vec<Pending>,
     pub(crate) activations: Activations,
@@ -903,6 +930,7 @@ impl Engine {
             units: Units::default(),
             files: Files::default(),
             attribution: Attribution::default(),
+            paths: PathRecorder::default(),
             fired: Fired::default(),
             pending: Vec::new(),
             activations: Activations::default(),
@@ -941,6 +969,7 @@ impl Engine {
     }
 
     pub(crate) fn attribute_strays(&mut self, bucket: Bucket) {
+        self.attribute_paths(bucket.clone());
         let Self {
             units,
             fired,
@@ -998,6 +1027,7 @@ impl Engine {
     pub(crate) fn rearm_all(&mut self) {
         self.drop_pending();
         self.activations.clear();
+        self.paths.cut_all();
         self.rearm(FiredList::Hits);
         self.rearm(FiredList::Strays);
         self.rearm(FiredList::Stopped);
@@ -1043,6 +1073,7 @@ impl Engine {
     pub(crate) fn restore_every_probe(&mut self) {
         self.pending.clear();
         self.activations.clear();
+        self.paths.clear();
         for unit in self.units.live_mut() {
             let Some(opcodes) = unit.opcodes else {
                 continue;

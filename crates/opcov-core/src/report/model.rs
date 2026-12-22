@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest as _, Sha256 as Hasher};
 
 use super::error::{Collection, HitSite, ModelError, SchemaError};
+use super::paths::{Paths, TakenPath};
 use crate::cfg::{FunctionKey, Line, LoopShape, OpIndex};
 use crate::encoding;
 use crate::kind::EdgeKind;
@@ -72,7 +73,7 @@ pub(super) fn ensure_ascending<T>(
     return Ok(());
 }
 
-fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(super) fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -95,7 +96,7 @@ where
     return Ok(items.into_iter().collect());
 }
 
-trait MapKey: Ord + fmt::Display + Sized {
+pub(super) trait MapKey: Ord + fmt::Display + Sized {
     const COLLECTION: Collection;
     const ASCENDING: bool;
     fn parse_key(raw: String) -> Result<Self, ModelError>;
@@ -137,7 +138,7 @@ impl<'de, K: MapKey, V: Deserialize<'de>> Visitor<'de> for AscendingMap<K, V> {
     }
 }
 
-fn ascending_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+pub(super) fn ascending_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
 where
     D: Deserializer<'de>,
     K: MapKey,
@@ -1020,6 +1021,15 @@ pub struct Id<const PREFIX: char>(u32);
 pub type OutcomeId = Id<'o'>;
 pub type LoopId = Id<'l'>;
 
+impl MapKey for OutcomeId {
+    const COLLECTION: Collection = Collection::Outcomes;
+    const ASCENDING: bool = true;
+
+    fn parse_key(raw: String) -> Result<Self, ModelError> {
+        return Self::parse(&raw);
+    }
+}
+
 impl<const PREFIX: char> Id<PREFIX> {
     #[must_use]
     pub const fn new(number: u32) -> Self {
@@ -1340,6 +1350,8 @@ pub struct Function {
     pub span: Option<Span>,
     pub outcomes: IdSorted<Outcome>,
     pub loops: IdSorted<Loop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Paths>,
 }
 
 impl Function {
@@ -1368,6 +1380,10 @@ impl Function {
                 };
             })?;
         }
+        for path in self.paths.iter().flat_map(|paths| return &paths.taken) {
+            path.hits
+                .check(tests, || return HitSite::path(key, &path.key))?;
+        }
         return Ok(());
     }
 
@@ -1376,6 +1392,7 @@ impl Function {
             span,
             outcomes,
             loops,
+            paths,
         } = self;
         let outcomes = outcomes
             .0
@@ -1420,10 +1437,27 @@ impl Function {
                 });
             })
             .collect::<Result<Vec<_>, BadTestRef>>()?;
+        let paths = paths
+            .map(|paths| {
+                let taken = paths
+                    .taken
+                    .into_iter()
+                    .map(|TakenPath { key: path, hits }| {
+                        let hits = hits.resolve(refs, || return HitSite::path(key, &path))?;
+                        return Ok(TakenPath { key: path, hits });
+                    })
+                    .filter(|path| {
+                        return !path.as_ref().is_ok_and(|path| return path.hits.is_empty());
+                    })
+                    .collect::<Result<Vec<_>, BadTestRef>>()?;
+                return Ok(Paths { taken, ..paths });
+            })
+            .transpose()?;
         return Ok(Self {
             span,
             outcomes: IdSorted(outcomes),
             loops: IdSorted(loops),
+            paths,
         });
     }
 }
@@ -1451,7 +1485,14 @@ impl FileCoverage {
                     .map(|outcome| return &outcome.hits)
                     .chain(function.loops.0.iter().flat_map(|looped| {
                         return looped.zero.iter().chain(std::iter::once(&looped.second));
-                    }));
+                    }))
+                    .chain(
+                        function
+                            .paths
+                            .iter()
+                            .flat_map(|paths| return &paths.taken)
+                            .map(|path| return &path.hits),
+                    );
             }));
     }
 

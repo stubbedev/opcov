@@ -8,6 +8,7 @@ mod decode;
 mod encode;
 mod error;
 mod model;
+mod paths;
 mod scan;
 mod stitch;
 mod streaming;
@@ -25,6 +26,7 @@ pub use model::{
     Settings, Sha256, SourcePath, Span, Subject, TestIndex, TestTable, VmKind, line_hits,
     schema_id,
 };
+pub use paths::{NodeId, PathError, PathGap, PathGraph, PathKey, PathNode, Paths, TakenPath};
 pub use scan::Found;
 pub use stitch::stitch_streams;
 pub use streaming::{StreamMergeError, merge_streams};

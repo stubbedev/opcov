@@ -9,8 +9,9 @@ use opcov_core::cfg::{FunctionKey, Line, LoopShape, OpIndex};
 use opcov_core::kind::EdgeKind;
 use opcov_core::report::{
     Bucket, FileCoverage, Function, Generator, Header, HitSet, IdSorted, Loop, LoopId,
-    MeasuredShape, Outcome, OutcomeId, OutcomeKind, PathBase, Report, Root, Settings, Sha256,
-    SourcePath, Span, Subject, TestIndex, TestTable, VmKind,
+    MeasuredShape, NodeId, Outcome, OutcomeId, OutcomeKind, PathBase, PathGap, PathGraph, PathKey,
+    PathNode, Paths, Report, Root, Settings, Sha256, SourcePath, Span, Subject, TakenPath,
+    TestIndex, TestTable, VmKind,
 };
 use proptest::prelude::*;
 
@@ -45,6 +46,13 @@ struct FunctionModel {
     span: Option<Span>,
     outcomes: BTreeMap<u32, (OutcomeKind, Line, Option<Span>)>,
     loops: BTreeMap<u32, (MeasuredShape, Line, bool)>,
+    paths: Option<PathModel>,
+}
+
+#[derive(Debug, Clone)]
+struct PathModel {
+    decisions: u32,
+    gaps: BTreeSet<PathGap>,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +104,75 @@ fn line_and_span() -> impl Strategy<Value = (Line, Option<Span>)> {
     });
 }
 
+fn path_model() -> impl Strategy<Value = PathModel> {
+    let gap = prop::sample::select(vec![PathGap::TooManyPaths, PathGap::UnresolvedOutcome]);
+    return (0_u32..4, prop::collection::btree_set(gap, 0..=2))
+        .prop_map(|(decisions, gaps)| return PathModel { decisions, gaps });
+}
+
+const fn both_ways(node: u32) -> [OutcomeId; 2] {
+    let first = node.saturating_mul(2);
+    return [
+        OutcomeId::new(first),
+        OutcomeId::new(first.saturating_add(1)),
+    ];
+}
+
+impl PathModel {
+    fn graph(&self) -> PathGraph {
+        let nodes = (0..self.decisions)
+            .map(|node| {
+                let next = NodeId::new(node.saturating_add(1));
+                return PathNode {
+                    ends: false,
+                    next: both_ways(node).map(|outcome| return (outcome, next)).into(),
+                };
+            })
+            .chain([PathNode {
+                ends: true,
+                next: BTreeMap::new(),
+            }])
+            .collect();
+        return PathGraph::new(nodes, vec![NodeId::new(0)]).unwrap();
+    }
+
+    fn keys(&self) -> Vec<PathKey> {
+        return (0..self.decisions).fold(
+            vec![PathKey {
+                entry: 0,
+                outcomes: Vec::new(),
+            }],
+            |keys, node| {
+                return keys
+                    .into_iter()
+                    .flat_map(|key| {
+                        return both_ways(node).map(|outcome| {
+                            let mut longer = key.clone();
+                            longer.outcomes.push(outcome);
+                            return longer;
+                        });
+                    })
+                    .collect();
+            },
+        );
+    }
+
+    fn paths(&self, hits: &mut Hits<'_>) -> Paths {
+        let taken = self
+            .keys()
+            .into_iter()
+            .map(|key| {
+                return TakenPath {
+                    key,
+                    hits: hits.draw(),
+                };
+            })
+            .filter(|path| return !path.hits.is_empty())
+            .collect();
+        return Paths::new(Some(self.graph()), taken, self.gaps.clone()).unwrap();
+    }
+}
+
 fn function_model() -> impl Strategy<Value = FunctionModel> {
     let outcome = (outcome_kind(), line_and_span())
         .prop_map(|(kind, (line, span))| return (kind, line, span));
@@ -109,12 +186,14 @@ fn function_model() -> impl Strategy<Value = FunctionModel> {
         prop::option::of((1_u32..300).prop_flat_map(span_at)),
         prop::collection::btree_map(0_u32..20, outcome, 0..5),
         prop::collection::btree_map(0_u32..5, looped, 0..3),
+        prop::option::of(path_model()),
     )
-        .prop_map(|(span, outcomes, loops)| {
+        .prop_map(|(span, outcomes, loops, paths)| {
             return FunctionModel {
                 span,
                 outcomes,
                 loops,
+                paths,
             };
         });
 }
@@ -297,6 +376,10 @@ impl Universe {
                         span: function.span,
                         outcomes: IdSorted::new(outcomes).unwrap(),
                         loops: IdSorted::new(loops).unwrap(),
+                        paths: function
+                            .paths
+                            .as_ref()
+                            .map(|model| return model.paths(&mut hits)),
                     };
                     return (key.parse::<FunctionKey>().unwrap(), function);
                 })

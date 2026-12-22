@@ -83,6 +83,7 @@ const (
 	checkStale          = "a changed file run by a test that is not rerun is refused"
 	prettySeparator     = "\n\t "
 	unitOutcomeKindList = 21
+	maxDecisions        = 3
 )
 
 var (
@@ -109,7 +110,14 @@ type loopModel struct {
 	zeroPossible bool
 }
 
+type pathModel struct {
+	decisions int
+	taken     int
+	gaps      []PathGap
+}
+
 type functionModel struct {
+	paths    *pathModel
 	span     *Span
 	outcomes map[uint32]outcomeModel
 	loops    map[uint32]loopModel
@@ -201,6 +209,50 @@ func (g *generator) optionalSpanAt(line uint32) *Span {
 	return &span
 }
 
+func (g *generator) pathModel() *pathModel {
+	if !g.coin() {
+		return nil
+	}
+	model := pathModel{decisions: g.between(1, maxDecisions)}
+	model.taken = g.random.IntN(1<<model.decisions + 1)
+	if g.coin() {
+		model.gaps = []PathGap{GapTooManyPaths}
+	}
+	return &model
+}
+
+func (m *pathModel) build(tb testing.TB, hits *hitDraw) *Paths {
+	tb.Helper()
+	if m == nil {
+		return nil
+	}
+	nodes := make([]PathNode, m.decisions+1)
+	for index := range m.decisions {
+		next := NodeID(index + 1)
+		nodes[index].Next = map[OutcomeID]NodeID{OutcomeID(2 * index): next, OutcomeID(2*index + 1): next}
+	}
+	nodes[m.decisions].Ends = true
+	graph, err := NewPathGraph(nodes, []NodeID{0})
+	if err != nil {
+		tb.Fatalf(errFixture, err)
+	}
+	var taken []TakenPath
+	for number := range m.taken {
+		key := PathKey{Outcomes: make([]OutcomeID, m.decisions)}
+		for index := range key.Outcomes {
+			key.Outcomes[index] = OutcomeID(2*index + number>>(m.decisions-1-index)&1)
+		}
+		if drawn := hits.draw(); !drawn.IsEmpty() {
+			taken = append(taken, TakenPath{Key: key, Hits: drawn})
+		}
+	}
+	paths, err := NewPaths(graph, taken, m.gaps)
+	if err != nil {
+		tb.Fatalf(errFixture, err)
+	}
+	return paths
+}
+
 func (g *generator) functionModel() functionModel {
 	model := functionModel{
 		span:     g.optionalSpanAt(uint32(g.between(1, maxLine))),
@@ -216,6 +268,7 @@ func (g *generator) functionModel() functionModel {
 		g.must(err)
 		model.loops[uint32(g.random.IntN(maxLoopID))] = loopModel{shape: shape, line: g.line(1, maxLine), zeroPossible: g.coin()}
 	}
+	model.paths = g.pathModel()
 	return model
 }
 
@@ -400,7 +453,7 @@ func (universe) function(tb testing.TB, model functionModel, hits *hitDraw) Func
 	if err != nil {
 		tb.Fatalf(errFixture, err)
 	}
-	return Function{Span: model.span, Outcomes: sortedOutcomes, Loops: sortedLoops}
+	return Function{Span: model.span, Outcomes: sortedOutcomes, Loops: sortedLoops, Paths: model.paths.build(tb, hits)}
 }
 
 func encoded(tb testing.TB, report Report) []byte {

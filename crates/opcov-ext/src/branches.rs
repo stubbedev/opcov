@@ -1,5 +1,8 @@
 use opcov_core::{
-    cfg::{BlockId, Branch, Function, LoopShape, LoopTest, Opcode, Origin, OutcomeSite, Plan},
+    cfg::{
+        BlockId, Branch, Function, LoopShape, LoopTest, OpIndex, Opcode, Origin, OutcomeSite,
+        PathPlan, Plan,
+    },
     report::OutcomeId,
 };
 use opcov_sys::{
@@ -14,6 +17,7 @@ use crate::{
         Unit, UnitId,
     },
     lines::{Instr, ProbeSite},
+    paths::{PathEntry, PathExit, PathProbes},
 };
 
 #[cfg(feature = "engine-selftest")]
@@ -247,6 +251,7 @@ pub(crate) struct Built {
     pub(crate) twins: Box<[(u32, u32)]>,
     pub(crate) entries: Box<[LoopEntry]>,
     pub(crate) finals: Box<[FinallyProbe]>,
+    pub(crate) paths: PathProbes,
     pub(crate) loops: Box<[LoopState]>,
 }
 
@@ -256,6 +261,7 @@ pub(crate) struct Layout<'a> {
     pub(crate) last: usize,
     pub(crate) function: &'a Function,
     pub(crate) plan: &'a Plan,
+    pub(crate) paths: Option<&'a PathPlan>,
     pub(crate) zero_possible: &'a [bool],
     pub(crate) lines: &'a [ProbeSite],
     pub(crate) instrs: &'a [Instr],
@@ -263,6 +269,10 @@ pub(crate) struct Layout<'a> {
 
 fn position(number: u32) -> usize {
     return usize::try_from(number).unwrap_or(usize::MAX);
+}
+
+fn op_position(op: OpIndex) -> usize {
+    return position(op.get());
 }
 
 fn set_owner(owners: &mut [Option<Owner>], outcome: u32, owner: Owner) {
@@ -458,6 +468,52 @@ impl Layout<'_> {
         return entry_ops;
     }
 
+    fn path_ops(&self) -> impl Iterator<Item = usize> {
+        return self.paths.into_iter().flat_map(|paths| {
+            return paths
+                .starts()
+                .iter()
+                .map(|start| return start.op)
+                .chain(paths.exits().iter().copied())
+                .map(op_position);
+        });
+    }
+
+    fn path_probes(&self, index: &ProbeIndex) -> PathProbes {
+        let Some(paths) = self.paths else {
+            return PathProbes::default();
+        };
+        let entries = (0..)
+            .zip(paths.starts())
+            .filter_map(|(entry, start)| {
+                return index.of(op_position(start.op)).map(|probe| {
+                    return PathEntry {
+                        probe,
+                        entry,
+                        kind: start.kind,
+                    };
+                });
+            })
+            .collect();
+        let exits = paths
+            .exits()
+            .iter()
+            .filter_map(|&exit| {
+                let op = op_position(exit);
+                return index.of(op).map(|probe| {
+                    return PathExit {
+                        probe,
+                        returns_from_finally: self
+                            .instrs
+                            .get(op)
+                            .is_some_and(|instr| return instr.opcode == Opcode::FastRet),
+                    };
+                });
+            })
+            .collect();
+        return PathProbes { entries, exits };
+    }
+
     fn source(&self, draft: &Draft, index: &ProbeIndex) -> Option<SourceProbe> {
         let probe = index.of(draft.site)?;
         let successors = draft
@@ -573,6 +629,9 @@ impl Layout<'_> {
         // SAFETY: forwarded from the caller.
         let (drafts, finals) = unsafe { self.drafts(&mut slots) };
         let entry_ops = self.entries(&mut slots);
+        for op in self.path_ops() {
+            slots.at(op);
+        }
         let (index, ops, mut probes) = slots.finish();
         let mut owners = vec![None; self.plan.outcomes().len()];
         let mut twins = Vec::new();
@@ -612,6 +671,7 @@ impl Layout<'_> {
             twins: twins.into_boxed_slice(),
             entries: entries.into_boxed_slice(),
             finals,
+            paths: self.path_probes(&index),
             loops,
         };
     }
@@ -801,6 +861,10 @@ impl Unit {
                 unsafe { self.arm(probe, Role::FinallyEntry, label) };
             }
         }
+        for (probe, role) in self.path_probes() {
+            // SAFETY: forwarded from the caller.
+            unsafe { self.arm(position(probe), role, label) };
+        }
         let count = u32::try_from(self.sources.len()).unwrap_or(u32::MAX);
         for source in 0..count {
             // SAFETY: forwarded from the caller.
@@ -874,7 +938,7 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    fn key(self) -> usize {
+    pub(crate) fn key(self) -> usize {
         return self.execute_data.addr();
     }
 }
@@ -916,6 +980,7 @@ impl Engine {
             self.unwatch(pending);
         }
         self.activations.forget_unit(id);
+        self.paths.forget_unit(id);
     }
 
     fn unwatch(&mut self, pending: Pending) {
@@ -1030,6 +1095,9 @@ impl Engine {
         successor: Successor,
         started: Option<bool>,
     ) {
+        if recording {
+            self.path_takes(id, frame, &[successor]);
+        }
         let newly_seen = self.take_outcome(recording, id, successor.outcome);
         let role = self
             .units
@@ -1071,7 +1139,7 @@ impl Engine {
         let saturated = self
             .units
             .get(id)
-            .is_none_or(|unit| return unit.source_saturated(source));
+            .is_none_or(|unit| return !unit.records_paths() && unit.source_saturated(source));
         if saturated && let Some(unit) = self.units.get_mut(id) {
             // SAFETY: the unit is alive while its probes fire.
             unsafe { unit.disarm_source(source) };
@@ -1088,29 +1156,27 @@ impl Engine {
         };
         let pending = self.pending.swap_remove(position);
         self.unwatch(pending);
-        let only = self
+        let reached: Vec<Successor> = self
             .units
             .get(id)
             .and_then(|unit| return get(&unit.sources, pending.source))
-            .and_then(|found| {
-                let mut matching = found
-                    .successors
-                    .iter()
-                    .filter(|successor| return successor.start == op);
-                return match (matching.next(), matching.next()) {
-                    (Some(successor), None) => Some(*successor),
-                    (None | Some(_), _) => None,
-                };
-            });
-        if let Some(successor) = only {
-            self.taken(
+            .into_iter()
+            .flat_map(|found| return &found.successors)
+            .filter(|successor| return successor.start == op)
+            .copied()
+            .collect();
+        match reached.as_slice() {
+            [] => {}
+            &[successor] => self.taken(
                 recording,
                 id,
                 frame,
                 pending.source,
                 successor,
                 pending.started,
-            );
+            ),
+            several if recording => self.path_takes(id, frame, several),
+            _ => {}
         }
         return true;
     }
@@ -1222,6 +1288,9 @@ impl Engine {
                 self.activations.enter(frame.key(), id, looped);
             }
         }
+        if recording && armed.contains(Role::PathEntry) {
+            self.path_begins(id, number, frame);
+        }
         if armed.contains(Role::FinallyEntry)
             && let Some(entry) = self
                 .units
@@ -1233,11 +1302,18 @@ impl Engine {
             let threw = unsafe { opcov_fast_call_threw(frame.execute_data, entry.fast_call) };
             if threw {
                 self.take_outcome(recording, id, entry.outcome);
-                if let Some(unit) = self.units.get_mut(id) {
+                if let Some(unit) = self
+                    .units
+                    .get_mut(id)
+                    .filter(|unit| return !unit.records_paths())
+                {
                     // SAFETY: as above.
                     unsafe { unit.disarm(probe, Role::FinallyEntry) };
                 }
             }
+        }
+        if recording && armed.contains(Role::PathExit) {
+            self.path_ends(id, number, frame);
         }
         if armed.contains(Role::Source)
             && let Some(number) = source

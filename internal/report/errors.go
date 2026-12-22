@@ -19,11 +19,14 @@ const (
 	collectionFunctionsName = "functions"
 	collectionOutcomesName  = "outcomes"
 	collectionLoopsName     = "loops"
+	collectionTakenName     = "taken paths"
+	collectionGapsName      = "path gaps"
 
 	siteLineFormat       = "line %s"
 	siteOutcomeFormat    = "outcome %s of `%s`"
 	siteLoopZeroFormat   = "zero list of loop %s of `%s`"
 	siteLoopSecondFormat = "second list of loop %s of `%s`"
+	sitePathFormat       = "path %s of `%s`"
 
 	errNotAscending          = "%s must be strictly ascending and unique, but %s follows %s"
 	errDuplicateKey          = "%s has the key %s more than once"
@@ -75,17 +78,21 @@ const (
 	CollectionFunctions
 	CollectionOutcomes
 	CollectionLoops
+	CollectionTakenPaths
+	CollectionPathGaps
 )
 
 var collectionNames = [...]string{
-	CollectionTests:     collectionTestsName,
-	CollectionHits:      collectionHitsName,
-	CollectionPathList:  collectionPathListName,
-	CollectionFiles:     collectionFilesName,
-	CollectionLines:     collectionLinesName,
-	CollectionFunctions: collectionFunctionsName,
-	CollectionOutcomes:  collectionOutcomesName,
-	CollectionLoops:     collectionLoopsName,
+	CollectionTests:      collectionTestsName,
+	CollectionHits:       collectionHitsName,
+	CollectionPathList:   collectionPathListName,
+	CollectionFiles:      collectionFilesName,
+	CollectionLines:      collectionLinesName,
+	CollectionFunctions:  collectionFunctionsName,
+	CollectionOutcomes:   collectionOutcomesName,
+	CollectionLoops:      collectionLoopsName,
+	CollectionTakenPaths: collectionTakenName,
+	CollectionPathGaps:   collectionGapsName,
 }
 
 func (c Collection) String() string {

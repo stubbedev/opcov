@@ -17,8 +17,8 @@ use opcov_core::{
     output::{AtomicWriteError, WriteFailure},
     report::{
         FileCoverage, Function, Generator, Header, HitSet, IdSorted, Loop, LoopId, MeasuredShape,
-        ModelError, Outcome, OutcomeKind, PathBase, ReportWriter, Sha256, SourcePath, Subject,
-        TestIndex, TestTable, VmKind, WriteError, line_hits,
+        ModelError, Outcome, OutcomeKind, PathBase, Paths, ReportWriter, Sha256, SourcePath,
+        Subject, TakenPath, TestIndex, TestTable, VmKind, WriteError, line_hits,
     },
 };
 use opcov_sys::{ZTS, opcov_php_version, zend_vm_kind};
@@ -29,6 +29,7 @@ use crate::{
         Attribution, Content, Covered, Engine, FileId, FileRecord, Files, Fingerprint, FunctionId,
         FunctionRecord, Source,
     },
+    paths::{PathRecorder, Taken},
 };
 
 #[derive(Debug)]
@@ -122,6 +123,7 @@ fn loop_site(record: &FunctionRecord, planned: &LoopSite) -> Result<OpIndex, Rep
 fn function_model(
     record: &FunctionRecord,
     mut tests: FunctionTests,
+    paths: Option<Paths>,
 ) -> Result<Function, ReportError> {
     let outcomes = record
         .plan
@@ -166,7 +168,59 @@ fn function_model(
         span: None,
         outcomes: IdSorted::new(outcomes)?,
         loops: IdSorted::new(loops)?,
+        paths,
     });
+}
+
+pub(crate) struct RecordedPaths<'e> {
+    recorder: &'e PathRecorder,
+    taken: BTreeMap<Taken, Vec<TestIndex>>,
+}
+
+impl<'e> RecordedPaths<'e> {
+    fn of(recorder: &'e PathRecorder, index: impl Fn(&Subject) -> Option<TestIndex>) -> Self {
+        let mut taken: BTreeMap<Taken, Vec<TestIndex>> = BTreeMap::new();
+        for (subject, paths) in recorder.subjects() {
+            let Some(index) = index(subject) else {
+                continue;
+            };
+            for &path in paths {
+                taken.entry(path).or_default().push(index);
+            }
+        }
+        return Self { recorder, taken };
+    }
+
+    fn of_function(
+        &self,
+        id: FunctionId,
+        record: &FunctionRecord,
+    ) -> Result<Option<Paths>, ModelError> {
+        let Some(planned) = &record.paths else {
+            return Ok(None);
+        };
+        let mut taken = self
+            .taken
+            .range(Taken::of(id))
+            .filter_map(|(&path, tests)| return Some((self.recorder.key(path)?, tests)))
+            .map(|(key, tests)| {
+                return Ok(TakenPath {
+                    key,
+                    hits: hit_set(tests.clone())?,
+                });
+            })
+            .collect::<Result<Vec<_>, ModelError>>()?;
+        taken.sort_unstable_by(|left, right| return left.key.cmp(&right.key));
+        let mut gaps = self.recorder.gaps(id);
+        let graph = match planned {
+            Ok(plan) => Some(plan.graph().clone()),
+            Err(gap) => {
+                gaps.insert(*gap);
+                None
+            }
+        };
+        return Paths::new(graph, taken, gaps).map(Some);
+    }
 }
 
 pub(crate) fn entry(
@@ -174,6 +228,7 @@ pub(crate) fn entry(
     record: &FileRecord,
     key_file: &FilePath,
     hits: &[(Covered, TestIndex)],
+    paths: Option<&RecordedPaths<'_>>,
 ) -> Result<Entry, ReportError> {
     let mut by_function: BTreeMap<FunctionId, FunctionTests> = BTreeMap::new();
     let mut lines = Vec::new();
@@ -209,7 +264,14 @@ pub(crate) fn entry(
             continue;
         };
         let tests = by_function.remove(&id).unwrap_or_default();
-        functions.insert(key.in_file(key_file), function_model(function, tests)?);
+        let paths = match paths {
+            Some(paths) => paths.of_function(id, function)?,
+            None => None,
+        };
+        functions.insert(
+            key.in_file(key_file),
+            function_model(function, tests, paths)?,
+        );
     }
     return Ok(Entry {
         lines: line_hits(record.lines.iter().copied(), lines)?,
@@ -331,7 +393,7 @@ const BATCH_HITS: usize = 1 << 24;
 struct Attributed<'e> {
     files: &'e Files,
     ids: Vec<FileId>,
-    tests: &'e Attribution,
+    tests: &'e Attribution<Covered>,
     indexes: Vec<TestIndex>,
 }
 
@@ -491,6 +553,10 @@ impl Engine {
             .map(|(subject, _)| return subject.clone())
             .collect();
         let (table, indexes) = TestTable::from_unordered(&subjects)?;
+        let index: BTreeMap<&Subject, TestIndex> =
+            subjects.iter().zip(indexes.iter().copied()).collect();
+        let recorded = RecordedPaths::of(&self.paths, |subject| return index.get(subject).copied());
+        drop(index);
         drop(subjects);
         let attributed = Attributed {
             files: &self.files,
@@ -518,8 +584,13 @@ impl Engine {
             rest = remaining;
             let buckets = attributed.gather(batch, &counts);
             for ((file, hits), sha256) in batch.iter().zip(buckets).zip(sha256s.by_ref()) {
-                let Entry { lines, functions } =
-                    entry(&self.files, file.record, &file.key_file, &hits)?;
+                let Entry { lines, functions } = entry(
+                    &self.files,
+                    file.record,
+                    &file.key_file,
+                    &hits,
+                    Some(&recorded),
+                )?;
                 drop(hits);
                 writer.entry(
                     &file.path,

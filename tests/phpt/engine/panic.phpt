@@ -24,3 +24,4 @@ opcov.enabled => 0 => 0
 opcov.collect_paths => no value => no value
 opcov.exclude_paths => no value => no value
 opcov.exclude_pattern => no value => no value
+opcov.path_coverage => 0 => 0

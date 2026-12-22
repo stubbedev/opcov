@@ -185,6 +185,8 @@ label while any role is armed:
 | `Watch` | the first opcode of a successor block, temporarily | resolve the outcome of a pending source |
 | `LoopEntry` | the jump that enters a `for`/`while` from outside | start a loop activation |
 | `FinallyEntry` | the first opcode of a `finally` block | detect entry by exception |
+| `PathEntry` | the opcode a path starts at, with `opcov.path_coverage=1` | start the frame's path; never disarms |
+| `PathExit` | the opcodes that leave the function, with `opcov.path_coverage=1` | record the frame's path; never disarms |
 
 `\opcov\get_debug_info($file)` lists every probe with its armed roles.
 
@@ -274,6 +276,44 @@ stores `NULL`. A non-null value records `FinallyException`.
 
 A loop's probes stay armed until "zero" (when possible), "two or more" and
 every outcome of its test were seen since the last reset.
+
+### Paths
+
+With `opcov.path_coverage=1` opcov plans a **path graph** per function when the
+file is compiled: a graph without cycles whose edges are the outcomes a call can
+take one after the other. A loop is unrolled to zero, one, and two or more
+iterations; what happens from the second iteration on does not change the path.
+`Engine` and `LoopEnter` outcomes are not decisions and are left out. A `finally`
+block appears once per way into it, so a path leaves it where it came from.
+
+`Source` probes then stay armed, and every outcome moves the frame's position in
+the graph:
+
+- **Activations** are keyed by frame and unit, so recursive calls, and generators
+  and fibers that are resumed between other calls, each have their own position.
+- **Exceptions.** A call an exception leaves takes no path. One that catches it
+  starts a new path at the `catch`, or at the `finally` the exception entered.
+- **Test boundaries.** A call still running at `start()` or `stop()` takes no
+  path: no one test ran all of it.
+
+The sequence is stored as a number in a per-function prefix tree, so a call that
+repeats a path stores nothing new, and a path is attributed once per test.
+
+What cannot be recorded is named in the report as a gap of the function, never
+left out silently:
+
+| Gap | Meaning |
+|---|---|
+| `graph_too_large` | the graph has more than 4096 nodes |
+| `irreducible_loop` | a `goto` enters a loop other than through its head |
+| `entry_in_loop` | a path would start inside a loop |
+| `ambiguous_outcomes` | one outcome would lead to two places |
+| `unresolved_outcome` | a call took an outcome the graph does not have there |
+| `too_many_paths` | the calls took more than 16384 distinct path prefixes |
+| `too_many_activations` | more than 65536 calls were open at once |
+| `not_recorded` | a merged report comes from a run that did not record paths |
+
+The first four leave the function without a graph.
 
 ## Units and their lifetime
 

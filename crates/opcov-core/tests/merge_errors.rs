@@ -175,6 +175,51 @@ mod refusals {
         );
     }
 
+    fn with_paths(graph: &str, taken: &str) -> String {
+        return variant(
+            r#""loops":[]"#,
+            &format!(r#""loops":[],"paths":{{"graph":{graph},"taken":{taken},"gaps":[]}}"#),
+        );
+    }
+
+    const TWO_WAYS: &str = r#"{"nodes":[{"ends":false,"next":{"o0":1,"o1":1}},{"ends":true,"next":{}}],"entries":[0]}"#;
+
+    #[test]
+    fn differing_path_graphs_are_refused() {
+        let straight = r#"{"nodes":[{"ends":true,"next":{}}],"entries":[0]}"#;
+        let error = merge(&[
+            report(&with_paths(TWO_WAYS, "[]")),
+            report(&with_paths(straight, "[]")),
+        ])
+        .unwrap_err();
+        let MergeError::Conflict(conflict) = &error else {
+            panic!("expected a conflict, got {error}");
+        };
+        assert!(
+            matches!(conflict.site, ConflictSite::PathGraph { .. }),
+            "the path graph is named, got {error}"
+        );
+    }
+
+    #[test]
+    fn taken_paths_are_united_and_an_input_without_paths_leaves_a_gap() {
+        let left = with_paths(TWO_WAYS, r#"[{"entry":0,"outcomes":["o0"],"hits":[0]}]"#);
+        let right = with_paths(TWO_WAYS, r#"[{"entry":0,"outcomes":["o1"],"hits":[0]}]"#);
+        let merged = |inputs: &[&str]| {
+            let reports: Vec<Report> = inputs.iter().map(|input| return report(input)).collect();
+            let bytes = merge(&reports).unwrap().write(Vec::new()).unwrap();
+            return String::from_utf8(bytes).unwrap();
+        };
+        let both = r#""taken":[{"entry":0,"outcomes":["o0"],"hits":[0]},{"entry":0,"outcomes":["o1"],"hits":[0]}],"gaps":"#;
+        let complete = merged(&[&left, &right]);
+        assert!(complete.contains(&format!("{both}[]")), "{complete}");
+        let partial = merged(&[&left, BASE, &right]);
+        assert!(
+            partial.contains(&format!(r#"{both}["not_recorded"]"#)),
+            "{partial}"
+        );
+    }
+
     #[test]
     fn no_inputs_is_an_error() {
         let error = merge(&[]).unwrap_err();
