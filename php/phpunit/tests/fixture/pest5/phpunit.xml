@@ -16,6 +16,7 @@
         <bootstrap class="OpCov\PHPUnit\Extension">
             <parameter name="output" value="build/opcov.json"/>
             <parameter name="root" value=".."/>
+            <parameter name="path_coverage" value="true"/>
         </bootstrap>
     </extensions>
 </phpunit>

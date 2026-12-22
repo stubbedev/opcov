@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpCov\PHPUnit\Tests\Unit\Launcher;
 
 use InvalidArgumentException;
+use OpCov\PHPUnit\Launcher\Configuration;
 use OpCov\PHPUnit\Launcher\SourcePaths;
 use OpCov\PHPUnit\Tests\Unit\TemporaryDirectory;
 use Override;
@@ -48,7 +49,7 @@ final class SourcePathsTest extends TestCase
             </phpunit>
             XML);
 
-        $paths = SourcePaths::fromConfiguration($configuration);
+        $paths = SourcePaths::fromConfiguration(Configuration::load($configuration));
 
         $root = $this->directory->path;
         self::assertSame(
@@ -69,7 +70,7 @@ final class SourcePathsTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains('filters files by prefix or suffix');
 
-        SourcePaths::fromConfiguration($configuration);
+        SourcePaths::fromConfiguration(Configuration::load($configuration));
     }
 
     public function testAMissingIncludeIsRefused(): void
@@ -82,7 +83,7 @@ final class SourcePathsTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains('<source><include><directory>missing</directory>');
 
-        SourcePaths::fromConfiguration($configuration);
+        SourcePaths::fromConfiguration(Configuration::load($configuration));
     }
 
     public function testAConfigurationWithoutSourceIsRefused(): void
@@ -92,6 +93,6 @@ final class SourcePathsTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains('has no <source><include> entry');
 
-        SourcePaths::fromConfiguration($configuration);
+        SourcePaths::fromConfiguration(Configuration::load($configuration));
     }
 }

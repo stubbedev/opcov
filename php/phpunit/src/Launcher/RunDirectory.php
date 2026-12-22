@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpCov\PHPUnit\Launcher;
 
 use OpCov\PHPUnit\AtomicFile;
+use OpCov\PHPUnit\Settings;
 use RuntimeException;
 
 final readonly class RunDirectory
@@ -26,12 +27,15 @@ final readonly class RunDirectory
     /**
      * @param list<IniSetting> $phpSettings
      */
-    public function writeSettings(SourcePaths $source, array $phpSettings): void
+    public function writeSettings(Configuration $configuration, array $phpSettings): void
     {
+        $source = SourcePaths::fromConfiguration($configuration);
+
         AtomicFile::write(
             $this->path . '/opcov.ini',
             implode('', array_map(static fn(IniSetting $setting): string => $setting->toLine(), $phpSettings))
                 . IniSetting::line('opcov.enabled', '1')
+                . IniSetting::line(Settings::PATH_COVERAGE_INI, $configuration->recordsPaths() ? '1' : '0')
                 . IniSetting::line('opcov.collect_paths', $this->listfile('collect_paths', $source->include))
                 . IniSetting::line('opcov.exclude_paths', $this->listfile('exclude_paths', $source->exclude)),
         );

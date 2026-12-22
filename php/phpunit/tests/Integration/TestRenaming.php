@@ -42,7 +42,24 @@ final readonly class TestRenaming
         $function['outcomes'] = array_map($this->outcome(...), Json::list($function['outcomes'] ?? null, 'outcomes'));
         $function['loops'] = array_map($this->loop(...), Json::list($function['loops'] ?? null, 'loops'));
 
+        if (array_key_exists('paths', $function)) {
+            $paths = Json::object($function['paths'], 'paths');
+            $paths['taken'] = array_map($this->path(...), Json::list($paths['taken'] ?? null, 'taken'));
+            $function['paths'] = $paths;
+        }
+
         return $function;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function path(mixed $path): array
+    {
+        $path = Json::object($path, 'path');
+        $path['hits'] = $this->hits($path['hits'] ?? null);
+
+        return $path;
     }
 
     /**

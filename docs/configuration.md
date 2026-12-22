@@ -93,9 +93,8 @@ normally disarms once every outcome of its construct was seen, and a path needs
 every decision of every call. The cost on a real test suite is in
 [gate.md](gate.md#cost-of-recording-paths).
 
-The `opcov-phpunit` launcher refuses `-d opcov.*` settings, so with it the
-setting goes into an INI file PHP loads, such as `php.ini` or one in
-`PHP_INI_SCAN_DIR`.
+With the `opcov-phpunit` launcher, turn it on with the extension's
+`path_coverage` parameter ([phpunit.md](phpunit.md#register-the-extension)).
 
 ## When the decision is made
 

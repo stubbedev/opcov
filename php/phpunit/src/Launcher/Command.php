@@ -43,7 +43,7 @@ final class Command
                 ...array_map(static fn(IniSetting $setting): string => $setting->toLine(), $parsed->phpSettings),
             ]);
             $directory = RunDirectory::forRun(sys_get_temp_dir(), posix_geteuid(), $identity);
-            $directory->writeSettings(SourcePaths::fromConfiguration($configuration), $parsed->phpSettings);
+            $directory->writeSettings(Configuration::load($configuration), $parsed->phpSettings);
             $environment['PHP_INI_SCAN_DIR'] = self::scanDirectories(
                 $environment['PHP_INI_SCAN_DIR'] ?? null,
                 $directory->path,

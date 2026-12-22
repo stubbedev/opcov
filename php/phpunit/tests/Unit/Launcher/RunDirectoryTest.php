@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace OpCov\PHPUnit\Tests\Unit\Launcher;
 
+use OpCov\PHPUnit\Launcher\Configuration;
 use OpCov\PHPUnit\Launcher\IniSetting;
 use OpCov\PHPUnit\Launcher\RunDirectory;
-use OpCov\PHPUnit\Launcher\SourcePaths;
 use OpCov\PHPUnit\Tests\Unit\TemporaryDirectory;
 use Override;
 use PHPUnit\Framework\TestCase;
@@ -37,13 +37,13 @@ final class RunDirectoryTest extends TestCase
         );
         mkdir($this->directory->path . '/tmp');
         $run = RunDirectory::forRun($this->directory->path . '/tmp', posix_geteuid(), $configuration);
-        $run->writeSettings(SourcePaths::fromConfiguration($configuration), [IniSetting::parse('memory_limit=1G')]);
+        $run->writeSettings(Configuration::load($configuration), [IniSetting::parse('memory_limit=1G')]);
 
         self::assertSame(0o700, fileperms($run->path) & 0o777);
         self::assertSame($this->directory->path . "/src\n", file_get_contents($run->path . '/collect_paths.txt'));
         self::assertSame(
             sprintf(
-                "memory_limit='1G'\nopcov.enabled='1'\nopcov.collect_paths='@%s/collect_paths.txt'\nopcov.exclude_paths=''\n",
+                "memory_limit='1G'\nopcov.enabled='1'\nopcov.path_coverage='0'\nopcov.collect_paths='@%s/collect_paths.txt'\nopcov.exclude_paths=''\n",
                 $run->path,
             ),
             file_get_contents($run->path . '/opcov.ini'),
@@ -52,11 +52,36 @@ final class RunDirectoryTest extends TestCase
             [
                 'memory_limit' => '1G',
                 'opcov.enabled' => '1',
+                'opcov.path_coverage' => '0',
                 'opcov.collect_paths' => '@' . $run->path . '/collect_paths.txt',
                 'opcov.exclude_paths' => '',
             ],
             parse_ini_file($run->path . '/opcov.ini'),
         );
+    }
+
+    public function testThePathCoverageParameterTurnsRecordingOn(): void
+    {
+        $this->directory->write('src/A.php', '<?php');
+        $configuration = $this->directory->write('phpunit.xml', <<<'XML'
+            <phpunit>
+                <source><include><directory>src</directory></include></source>
+                <extensions>
+                    <bootstrap class="Other\Extension"><parameter name="path_coverage" value="maybe"/></bootstrap>
+                    <bootstrap class="OpCov\PHPUnit\Extension">
+                        <parameter name="output" value="opcov.json"/>
+                        <parameter name="path_coverage" value="true"/>
+                    </bootstrap>
+                </extensions>
+            </phpunit>
+            XML);
+        mkdir($this->directory->path . '/tmp');
+        $run = RunDirectory::forRun($this->directory->path . '/tmp', posix_geteuid(), $configuration);
+        $run->writeSettings(Configuration::load($configuration), []);
+
+        $settings = parse_ini_file($run->path . '/opcov.ini');
+        self::assertIsArray($settings);
+        self::assertSame('1', $settings['opcov.path_coverage'] ?? null);
     }
 
     public function testARunDirectoryOthersCanReadIsRefused(): void

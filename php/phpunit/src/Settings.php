@@ -9,10 +9,15 @@ use PHPUnit\Runner\Extension\ParameterCollection;
 
 final readonly class Settings
 {
+    public const string PATH_COVERAGE = 'path_coverage';
+
+    public const string PATH_COVERAGE_INI = 'opcov.' . self::PATH_COVERAGE;
+
     private function __construct(
         public OutputPath $output,
         public ?string $root,
         public bool $absolutePaths,
+        private bool $pathCoverage,
     ) {}
 
     public static function fromParameters(ParameterCollection $parameters, string $baseDirectory): self
@@ -41,7 +46,29 @@ final readonly class Settings
             );
         }
 
-        return new self(OutputPath::parse($parameters->get('output'), $baseDirectory), $root, $absolutePaths);
+        $pathCoverage =
+            $parameters->has(self::PATH_COVERAGE)
+            && self::boolean(self::PATH_COVERAGE, $parameters->get(self::PATH_COVERAGE));
+
+        return new self(
+            OutputPath::parse($parameters->get('output'), $baseDirectory),
+            $root,
+            $absolutePaths,
+            $pathCoverage,
+        );
+    }
+
+    public function verifyPathCoverage(string|false $setting): void
+    {
+        if (!$this->pathCoverage || filter_var($setting, FILTER_VALIDATE_BOOL)) {
+            return;
+        }
+
+        throw new InvalidArgumentException(sprintf(
+            'the "%s" parameter is "true" but %s is off, so the report would have no paths: start the tests with opcov-phpunit, or set %2$s=1 yourself',
+            self::PATH_COVERAGE,
+            self::PATH_COVERAGE_INI,
+        ));
     }
 
     /**
@@ -75,7 +102,7 @@ final readonly class Settings
         return $resolved;
     }
 
-    private static function boolean(string $name, string $value): bool
+    public static function boolean(string $name, string $value): bool
     {
         return match ($value) {
             'true' => true,

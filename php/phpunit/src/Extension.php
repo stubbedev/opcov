@@ -20,6 +20,7 @@ final class Extension implements PHPUnitExtension
             $settings = Settings::fromParameters($parameters, self::baseDirectory($configuration));
             Handshake::verifyLoadedExtension();
             \opcov\ensure_can_collect();
+            $settings->verifyPathCoverage(ini_get(Settings::PATH_COVERAGE_INI));
         } catch (Throwable $cause) {
             Abort::because('starting opcov', $cause);
         }

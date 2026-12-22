@@ -64,6 +64,32 @@ final class SettingsTest extends TestCase
         ]), __DIR__);
     }
 
+    public function testPathCoverageNeedsTheExtensionToRecordPaths(): void
+    {
+        $settings = Settings::fromParameters(ParameterCollection::fromArray([
+            'output' => 'o.json',
+            'path_coverage' => 'true',
+        ]), __DIR__);
+        $settings->verifyPathCoverage('1');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIsOrContains(
+            'the "path_coverage" parameter is "true" but opcov.path_coverage is off',
+        );
+
+        $settings->verifyPathCoverage('0');
+    }
+
+    public function testWithoutTheParameterPathsMayBeRecordedOrNot(): void
+    {
+        $settings = Settings::fromParameters(ParameterCollection::fromArray(['output' => 'o.json']), __DIR__);
+
+        $this->expectNotToPerformAssertions();
+
+        $settings->verifyPathCoverage('0');
+        $settings->verifyPathCoverage('1');
+    }
+
     public function testRootMustExist(): void
     {
         $this->expectException(InvalidArgumentException::class);
