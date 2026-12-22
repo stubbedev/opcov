@@ -549,7 +549,7 @@ func (f *file) call(n ast.Node, s *scope) {
 
 func (f *file) byRefArgument(n ast.Node, value ast.Expr, position int, arg ast.Arg, target callee, s *scope) {
 	if target.builtin(f) {
-		f.write(value, s, func() taint { return spread(f.stored(n).whole()) })
+		f.write(value, s, func() taint { return spread(f.stored(n).whole()).or(taint{self: f.sizing(n, target)}) })
 		return
 	}
 	if written, known := f.writtenBack(target, position, arg); known {
@@ -865,6 +865,8 @@ func (f *file) raw(e ast.Expr) taint {
 
 func (f *file) arrayTaint(array ast.Array) taint {
 	found := clean
+	var spreadOnly doubt
+	holds := false
 	for _, item := range array.Items().All() {
 		if item.IsNil() || item.Value().IsNil() {
 			continue
@@ -874,9 +876,18 @@ func (f *file) arrayTaint(array ast.Array) taint {
 		}
 		value := f.taint(item.Value())
 		if item.Unpack() {
-			value = value.element()
+			spreadOnly |= value.self
+			found = found.or(value.element().held())
+			continue
+		}
+		holds = true
+		if key := item.Key(); !key.IsNil() {
+			found.deep |= f.taint(key).self
 		}
 		found = found.or(value.held())
+	}
+	if !holds {
+		found.self |= spreadOnly
 	}
 	return found
 }
@@ -1093,10 +1104,13 @@ func (f *file) returned(n ast.Node) taint {
 		return tainted
 	}
 	found := opened
+	returnType := f.result.TypeOf(n.ID())
+	if sized(returnType) && !target.nonEmpty(f) {
+		found.self |= f.sizing(n, target)
+	}
 	if f.result.Enforced(n.ID()) {
 		return found
 	}
-	returnType := f.result.TypeOf(n.ID())
 	container := kindsOnly(returnType, containerKinds) && !f.immutable(returnType)
 	for _, member := range target.members {
 		switch {

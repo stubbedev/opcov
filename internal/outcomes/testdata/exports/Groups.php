@@ -24,6 +24,8 @@ final class Groups
             }
             foreach ($rows->groupBy(...['client_id']) as $byUnpacked) {
             }
+            foreach ($rows->groupBy(preserveKeys: 'client_id', groupBy: fn ($row) => []) as $byNamed) {
+            }
             foreach ($rows->map(fn ($row): Invoice => $row)->groupBy('client_id') as $byMapped) {
             }
             foreach ($rows->groupBy('client_id')->groupBy('client_id') as $byGroup) {

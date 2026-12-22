@@ -183,6 +183,10 @@ or pipeline stage registered with vendor code keeps only its own native types.
 What `unserialize()` or `igbinary_unserialize()` returns proves nothing at
 any depth, whatever a `@var` tag says.
 
+A builtin whose arguments decide whether its array is empty (`array_pad`,
+`array_slice`, `array_fill`, `range`) proves nothing about it once one of them
+may be null or coerced.
+
 A vendor API is trusted as its stubs type it only while nothing that may be
 null reaches it. A vendor call given such a value, or a callback that may
 return one (a closure, or a first-class callable `$this->find(...)` of a

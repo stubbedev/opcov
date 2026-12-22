@@ -20,7 +20,6 @@ const (
 	chunkCallback       = 1
 	callbackName        = "callback"
 	chunkRows           = "chunk rows"
-	groupByParameters   = 2
 	collectionTemplates = 2
 	nestedKeyMarks      = ".*"
 )
@@ -138,13 +137,8 @@ func (f *file) chunkOf(subject ast.Expr) bool {
 
 func (f *file) groupsEveryRow(call ast.MethodCall) bool {
 	args := call.Args().Args()
-	if args.Len() == 0 || args.Len() > groupByParameters {
+	if args.Len() == 0 || !args.At(0).Name().IsNil() {
 		return false
-	}
-	for _, arg := range args.All() {
-		if arg.Unpack() || !arg.Name().IsNil() {
-			return false
-		}
 	}
 	key := f.result.TypeOf(args.At(0).Value().ID())
 	if key.IsNil() || key.Kind() != types.KindStringLit || key.Literal() == "" || strings.ContainsAny(key.Literal(), nestedKeyMarks) {

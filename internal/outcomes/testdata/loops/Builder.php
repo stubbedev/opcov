@@ -396,6 +396,78 @@ final class FedFields
     }
 }
 
+final class SizedCalls
+{
+    /**
+     * @param array<string, 1> $sizes
+     * @param array<string, 'a'> $texts
+     * @param 1 $tagged
+     */
+    public function build(array $sizes, array $texts, int $tagged): void
+    {
+        foreach (array_pad([], 1, $texts['x']) as $paddedLiterally) {
+        }
+        foreach (array_fill(0, 1, $texts['x']) as $filledLiterally) {
+        }
+        foreach (array_fill_keys(['a'], $texts['x']) as $filledKeys) {
+        }
+        foreach (str_getcsv($texts['x'], ',', '"', '') as $csvField) {
+        }
+        foreach (array_unique([$texts['x']]) as $uniqueLookup) {
+        }
+        foreach (array_intersect_key(['a' => 1], ['a' => $texts['x']]) as $sharedKey) {
+        }
+        foreach ([...array_pad([], $sizes['x'], 'a'), 'b'] as $spreadBesides) {
+        }
+        foreach (array_chunk([1, 2], 2) as $chunkedLiterally) {
+        }
+        foreach (array_pad([], $sizes['x'], 'a') as $paddedByLookup) {
+        }
+        foreach (array_pad([], $tagged, 'a') as $paddedByTag) {
+        }
+        foreach (array_slice([1, 2], $sizes['x']) as $offsetByLookup) {
+        }
+        foreach (array_slice([1, 2], 0, $sizes['x']) as $lengthByLookup) {
+        }
+        foreach (array_slice([1, 2], offset: $sizes['x']) as $offsetByName) {
+        }
+        foreach (array_fill(0, $sizes['x'], 'a') as $filledByLookup) {
+        }
+        foreach (range(1, $sizes['x']) as $rangedByLookup) {
+        }
+        foreach (str_split($texts['x']) as $splitLookup) {
+        }
+        foreach (mb_str_split($texts['x']) as $splitCharacters) {
+        }
+        foreach (explode(',', $texts['x']) as $explodedLookup) {
+        }
+        foreach (array_chunk([1, 2], $sizes['x']) as $chunkedByLookup) {
+        }
+        foreach (array_column([['a' => 1]], $texts['x']) as $columnOfLookup) {
+        }
+        foreach (array_merge([], array_pad([], $sizes['x'], 'a')) as $mergedPad) {
+        }
+        foreach ([...array_pad([], $sizes['x'], 'a')] as $spreadPad) {
+        }
+        foreach (array_intersect_key(['a' => 1], [$texts['x'] => 1]) as $intersectedByKey) {
+        }
+        foreach (array_diff_key(['b' => 1], [$texts['x'] => 1]) as $besidesKey) {
+        }
+        $spliced = [1, 2];
+        array_splice($spliced, $sizes['x']);
+        foreach ($spliced as $leftBySplice) {
+        }
+        $kept = [1, 2];
+        array_splice($kept, 1);
+        foreach ($kept as $leftByLiteral) {
+        }
+        $pushed = [];
+        array_push($pushed, $texts['x']);
+        foreach ($pushed as $pushedLookup) {
+        }
+    }
+}
+
 /** @return non-empty-list<int> */
 function helper(): array
 {

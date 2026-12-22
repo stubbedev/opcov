@@ -57,6 +57,7 @@ exports app/Exports/Groups.php byVariable maybe_empty
 exports app/Exports/Groups.php byNothing maybe_empty
 exports app/Exports/Groups.php byCallback maybe_empty
 exports app/Exports/Groups.php byUnpacked maybe_empty
+exports app/Exports/Groups.php byNamed maybe_empty
 exports app/Exports/Groups.php byMapped maybe_empty
 exports app/Exports/Groups.php byGroup maybe_empty
 exports app/Exports/Groups.php relationRow non_empty

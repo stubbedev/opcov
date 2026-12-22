@@ -11,8 +11,17 @@ import (
 
 const arrayKeysFunction = "array_keys"
 
-var valueComparers = map[string]bool{
-	"array_diff": true, "array_diff_assoc": true, "array_intersect": true, "array_intersect_assoc": true, "array_filter": true,
+type comparison uint8
+
+const (
+	byValue comparison = iota + 1
+	byKey
+)
+
+var comparers = map[string]comparison{
+	"array_diff": byValue, "array_diff_assoc": byValue, "array_diff_key": byKey,
+	"array_intersect": byValue, "array_intersect_assoc": byValue, "array_intersect_key": byKey,
+	"array_filter": byValue,
 }
 
 type inferredReturn struct {
@@ -74,13 +83,31 @@ func (f *file) known(e ast.Expr) bool {
 	return f.taint(e).whole() == 0
 }
 
+func (f *file) keysKnown(e ast.Expr) bool {
+	array, isArray := ast.As[ast.Array](e)
+	if !isArray {
+		return false
+	}
+	for _, item := range array.Items().All() {
+		if item.Unpack() || !item.Key().IsNil() && !f.known(item.Key()) {
+			return false
+		}
+	}
+	return true
+}
+
 func (f *file) comparesUnknown(call ast.Call) bool {
 	name, named := f.functionName(call)
-	if !named || !valueComparers[strings.ToLower(name)] {
+	if !named {
+		return false
+	}
+	compared := comparers[strings.ToLower(name)]
+	if compared == 0 {
 		return false
 	}
 	for _, arg := range call.Args().Args().All() {
-		if !f.known(arg.Value()) {
+		value := arg.Value()
+		if !f.known(value) && (compared != byKey || !f.keysKnown(value)) {
 			return true
 		}
 	}
