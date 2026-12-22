@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\Reports::run"], "within": ["app/Uses/Resolutions.php"]}
--- skip --
-opcov on Go does not port this part of the container yet and answers with every possible consumer: Container::get(), alias(), a key bound through another key, $app->key and a closure with an untyped $app stay by name
 -- want --
 app/Uses/Resolutions.php:26 method App\Services\Reports::run typed
 app/Uses/Resolutions.php:27 method App\Services\Reports::run typed

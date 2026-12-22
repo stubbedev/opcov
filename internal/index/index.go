@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -283,6 +284,42 @@ func (w *walker) facadeRoots(app *application.App) error {
 	return w.drain()
 }
 
+func (w *walker) containerKeys(app *application.App) error {
+	looked := map[string]bool{}
+	for _, f := range w.files {
+		if f.source.Tree == nil {
+			continue
+		}
+		for key := range f.source.words() {
+			if looked[key] {
+				continue
+			}
+			looked[key] = true
+			if concrete, ok := app.Concrete(key); ok {
+				if abs, ok := w.p.ClassFile(concrete); ok {
+					w.claim(abs, declarations)
+				}
+			}
+		}
+	}
+	return w.drain()
+}
+
+func (s *Source) words() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for id := range s.Tree.NumNodes() {
+			literal, ok := ast.As[ast.Literal](s.Tree.Node(ast.NodeID(id)))
+			if !ok {
+				continue
+			}
+			text, ok := ast.StringValue(literal.Expr(), s.Src)
+			if ok && !strings.Contains(text, token.TextNamespaceSeparator) && !yield(text) {
+				return
+			}
+		}
+	}
+}
+
 func reachable(p *Project, previous *Cache) (walk, error) {
 	w := &walker{p: p, previous: previous, seen: map[string]reach{}, looked: map[string]bool{}}
 	for _, abs := range p.SourceFiles() {
@@ -341,6 +378,9 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 			return walk{}, err
 		}
 		if err := w.facadeRoots(app); err != nil {
+			return walk{}, err
+		}
+		if err := w.containerKeys(app); err != nil {
 			return walk{}, err
 		}
 	}

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\S3Filesystem::upload", "method App\\Services\\LocalFilesystem::upload", "method App\\Services\\DailyReport::render", "method App\\Services\\WeeklyReport::render", "method App\\Services\\AcmeTenant::identify", "method App\\Services\\OtherTenant::identify", "method App\\Services\\FakeConnection::getDriverName", "method Illuminate\\Database\\Connection::getDriverName"], "within": ["app/Http"]}
--- skip --
-opcov on Go does not port this part of the container yet and answers with every possible consumer: #[Tag], giveTagged() and an attribute resolved by its resolve() method keep the declared type
 -- want --
 app/Http/ArchiveController.php:15 method App\Services\S3Filesystem::upload typed
 app/Http/AudioController.php:15 method App\Services\S3Filesystem::upload typed

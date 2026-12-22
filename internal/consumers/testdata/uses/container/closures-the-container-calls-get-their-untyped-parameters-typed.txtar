@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\Journal::journalOnly", "method App\\Services\\Reports::run"], "within": ["app/Providers"]}
--- skip --
-opcov on Go does not port this part of the container yet and answers with every possible consumer: the untyped parameters of extend() and resolving() closures stay by name
 -- want --
 app/Providers/ContainerServiceProvider.php:89 method App\Services\Journal::journalOnly typed
 app/Providers/ContainerServiceProvider.php:94 method App\Services\Reports::run typed

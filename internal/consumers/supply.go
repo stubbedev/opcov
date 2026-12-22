@@ -34,11 +34,12 @@ type supply struct {
 	writes     map[string]*propertyWrites
 	everywhere propertyWrites
 	getters    map[memberRef]string
-	attributed map[parameterRef]attribution
+	attributed map[parameterRef][]parameterAttribute
 	uses       map[parameterRef]parameterUse
 	forwarded  map[string][]string
 	wiredOf    func(class string) wired
 	accesses   func(property string) []propertyAccess
+	resolvedBy map[string]Classes
 	filled     sync.Map
 	configured sync.Map
 }
@@ -50,34 +51,29 @@ type propertyAccess struct {
 
 func (s *Searcher) newSupply() *supply {
 	sources := s.x.Sources()
+	wirings := s.wired()
 	parallel.For(len(sources), func(i int) {
-		if s.wirings[i] == nil {
-			s.wirings[i] = scanWiring(sources[i])
-		}
-		if s.wirings[i].typed {
+		if wirings[i].typed {
 			s.facts(i)
 		}
 	})
 	declared := map[string]int{}
 	found := &supply{
 		h: s.x.Hierarchy(), writes: map[string]*propertyWrites{}, everywhere: *newPropertyWrites(), getters: map[memberRef]string{},
-		attributed: map[parameterRef]attribution{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
+		attributed: map[parameterRef][]parameterAttribute{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
 	}
-	var bound []bindings
-	for i, w := range s.wirings {
+	for i, w := range wirings {
 		found.merge(w)
-		bound = append(bound, w.bindings)
 		if w.typed {
 			typed := s.facts(i).wired
 			found.makings = append(found.makings, typed.makings...)
 			found.everywhere.any = found.everywhere.any || typed.reflects
-			bound = append(bound, typed.bindings)
 		}
 		for class := range w.writes {
 			declared[class] = i
 		}
 	}
-	found.container = newContainer(found.h, bound)
+	found.container = s.container()
 	found.wiredOf = func(class string) wired {
 		if i, ok := declared[strings.ToLower(class)]; ok {
 			return s.facts(i).wired
@@ -85,6 +81,7 @@ func (s *Searcher) newSupply() *supply {
 		return wired{}
 	}
 	found.accesses = s.accesses
+	found.resolvedBy = s.resolvedBy()
 	return found
 }
 
@@ -170,7 +167,7 @@ func (s *supply) fills(r propertyRead) []heldClass {
 		if !ok {
 			continue
 		}
-		held, ok := f.by(constructor, func(at int) (heldClass, bool) { return s.injected(runtime, constructor, at) })
+		held, ok := f.by(constructor, func(at int) ([]heldClass, bool) { return s.injected(runtime, constructor, at) })
 		if !ok {
 			return nil
 		}
@@ -242,7 +239,7 @@ func (s *supply) rewrites(class, property string) bool {
 	return false
 }
 
-type given func(at int) (heldClass, bool)
+type given func(at int) ([]heldClass, bool)
 
 type filling struct {
 	s       *supply
@@ -267,19 +264,15 @@ func (f filling) by(constructor codex.Lookup, passed given) ([]heldClass, bool) 
 		found = written
 	}
 	if parent, handed, calls := f.s.parentConstructor(declaring); calls {
-		above, ok := f.by(parent, func(at int) (heldClass, bool) {
+		above, ok := f.by(parent, func(at int) ([]heldClass, bool) {
 			if at >= len(handed) || f.s.uses[parameterOf(declaring.Name(), handed[at])].read {
-				return heldClass{}, false
+				return nil, false
 			}
 			position := positionOf(m, handed[at])
 			if position < 0 {
-				return heldClass{}, false
+				return nil, false
 			}
-			held, ok := value(position)
-			if !ok || len(held) != 1 {
-				return heldClass{}, false
-			}
-			return held[0], true
+			return value(position)
 		})
 		if !ok {
 			return nil, false
@@ -350,34 +343,83 @@ func heldClasses(classes Classes) []heldClass {
 func (s *supply) value(class string, constructor codex.Member, at int, passed given) ([]heldClass, bool) {
 	param := constructor.Param(at)
 	if held, ok := passed(at); ok {
-		held.fresh = held.fresh && s.uses[parameterOf(class, bareName(param.Name()))] == (parameterUse{handed: 1})
-		return []heldClass{held}, true
+		handedOnce := s.uses[parameterOf(class, bareName(param.Name()))] == (parameterUse{handed: 1})
+		kept := make([]heldClass, len(held))
+		for i, h := range held {
+			h.fresh = h.fresh && handedOnce
+			kept[i] = h
+		}
+		return kept, true
 	}
 	declared := classesOf(param.Type(), class, readObjects)
 	return heldClasses(declared), !declared.Open
 }
 
-func (s *supply) injected(runtime string, constructor codex.Lookup, at int) (heldClass, bool) {
+func (s *supply) injected(runtime string, constructor codex.Lookup, at int) ([]heldClass, bool) {
+	t := constructor.Member().Param(at).Type()
+	if t.IsNil() || t.Kind() != types.KindNamed || t.Late() != types.Exact {
+		return nil, false
+	}
+	found, decided := s.decided(runtime, constructor, at)
+	needs := s.h.Canonical(t.Class())
+	switch {
+	case found.listed || !s.container.within(found.classes, needs):
+		return nil, false
+	case len(found.classes) > 0:
+		held := make([]heldClass, len(found.classes))
+		for i, class := range found.classes {
+			held[i] = heldClass{class: class}
+		}
+		return held, true
+	case decided || !s.container.builds(needs):
+		return nil, false
+	}
+	return []heldClass{{class: needs, exact: true, fresh: !s.container.shares(needs)}}, true
+}
+
+func (s *supply) decided(runtime string, constructor codex.Lookup, at int) (resolution, bool) {
 	m := constructor.Member()
 	param := m.Param(at)
-	t := param.Type()
-	if t.IsNil() || t.Kind() != types.KindNamed || t.Late() != types.Exact || param.Flags()&symbols.Variadic != 0 ||
+	name, t := bareName(param.Name()), param.Type()
+	if param.Flags()&symbols.Variadic != 0 ||
 		slices.ContainsFunc(s.makings, func(made making) bool { return made.builds(s.h, runtime) && made.gives(s.h, m, at) }) {
-		return heldClass{}, false
+		return resolution{}, true
 	}
-	needs := s.h.Canonical(t.Class())
-	if attribute := s.attributed[parameterOf(constructor.Declaring().Name(), bareName(param.Name()))]; attribute.resolves {
-		class, ok := s.container.given(attribute.gives)
-		return heldClass{class: class}, ok && s.h.Is(class, needs)
+	for _, attribute := range s.attributed[parameterOf(constructor.Declaring().Name(), name)] {
+		if !s.h.Exists(attribute.class) || s.h.Is(attribute.class, contextualAttribute) {
+			found, _ := s.attributes(attribute)
+			return found, true
+		}
 	}
-	if s.container.binds(runtime, needs) {
-		class, ok := s.container.received(runtime, needs)
-		return heldClass{class: class}, ok && s.h.Is(class, needs)
+	needs := token.TextVariablePrefix + name
+	if !t.IsNil() && t.Kind() == types.KindNamed && t.Late() == types.Exact {
+		needs = s.h.Canonical(t.Class())
 	}
-	if !s.container.builds(needs) {
-		return heldClass{}, false
+	if !s.container.binds(runtime, needs) {
+		return resolution{}, false
 	}
-	return heldClass{class: needs, exact: true, fresh: !s.container.shares(needs)}, true
+	found, ok := s.container.received(runtime, needs)
+	if !ok {
+		return resolution{}, true
+	}
+	return found, true
+}
+
+func (s *supply) attributes(attribute parameterAttribute) (resolution, bool) {
+	if found, handled, ok := s.container.handles(attribute.class); handled {
+		return found, ok
+	}
+	switch {
+	case strings.EqualFold(attribute.class, attributeGive):
+		if attribute.text == "" {
+			return resolution{}, false
+		}
+		return s.container.made(attribute.text, nil)
+	case strings.EqualFold(attribute.class, attributeTag):
+		return s.container.produces("", product{tag: attribute.text}, nil)
+	}
+	resolved, read := s.resolvedBy[strings.ToLower(attribute.class)]
+	return resolution{classes: resolved.Known}, read && !resolved.Open
 }
 
 func (s *supply) narrowed(r propertyRead) (Classes, Dispatch, bool) {

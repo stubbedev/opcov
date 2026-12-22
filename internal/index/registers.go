@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -14,16 +15,29 @@ const (
 	MethodExtend   = "extend"
 	MethodGive     = "give"
 	MethodMacro    = "macro"
+	MethodTag      = "tag"
+	MethodHandles  = "whenhasattribute"
+	MethodWhen     = "when"
+	MethodNeeds    = "needs"
+	MethodTagged   = "givetagged"
+	MethodConfig   = "giveconfig"
 )
 
 var Binders = map[string]bool{
 	MethodBind: false, "bindif": false, "singleton": true, "singletonif": true, "scoped": true, "scopedif": true, MethodInstance: true, MethodAlias: false,
 }
 
+var PairBinders = map[string]bool{"withbindings": false, "withsingletons": true, "withscopedsingletons": true}
+
+var registering = slices.Concat(
+	[]string{MethodExtend, MethodGive, MethodMacro, MethodTag, MethodHandles, MethodWhen, MethodNeeds, MethodTagged, MethodConfig},
+	slices.Collect(maps.Keys(PairBinders)),
+)
+
 func registersInRuntime(member string) bool {
 	member = strings.ToLower(member)
 	_, binds := Binders[member]
-	return binds || member == MethodExtend || member == MethodGive || member == MethodMacro
+	return binds || slices.Contains(registering, member)
 }
 
 func (s *Source) registrations() []string {

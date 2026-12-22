@@ -1,0 +1,85 @@
+{"targets": ["method App\\Vaults\\SteelVault::weld", "method App\\Vaults\\Unrelated::weld"], "within": ["app/Uses/Welding.php"]}
+-- want --
+app/Uses/Welding.php:11 method App\Vaults\SteelVault::weld typed
+-- app/Vaults/Vault.php --
+<?php
+
+namespace App\Vaults;
+
+class Vault
+{
+}
+-- app/Vaults/SteelVault.php --
+<?php
+
+namespace App\Vaults;
+
+class SteelVault extends Vault
+{
+    public function weld(): void
+    {
+    }
+}
+-- app/Vaults/Unrelated.php --
+<?php
+
+namespace App\Vaults;
+
+class Unrelated
+{
+    public function weld(): void
+    {
+    }
+}
+-- app/Facades/Vaults.php --
+<?php
+
+namespace App\Facades;
+
+use App\Vaults\Vault;
+use Illuminate\Support\Facades\Facade;
+
+class Vaults extends Facade
+{
+    protected static function getFacadeAccessor()
+    {
+        return Vault::class;
+    }
+}
+-- app/Providers/VaultServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Vaults\SteelVault;
+use App\Vaults\Unrelated;
+use Illuminate\Support\ServiceProvider;
+
+class VaultServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->bind(config('vault.key'), fn () => new SteelVault());
+        $this->app->bind(config('vault.other'), Unrelated::class);
+    }
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\VaultServiceProvider::class,
+];
+-- app/Uses/Welding.php --
+<?php
+
+namespace App\Uses;
+
+use App\Facades\Vaults;
+
+class Welding
+{
+    public function run(): void
+    {
+        Vaults::weld();
+    }
+}

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\DailyReport::render", "method App\\Services\\WeeklyReport::render"], "within": ["app/Uses/Resolutions.php"]}
--- skip --
-opcov on Go does not port this part of the container yet and answers with every possible consumer: tagged() stays by name
 -- want --
 app/Uses/Resolutions.php:64 method App\Services\DailyReport::render typed
 app/Uses/Resolutions.php:64 method App\Services\WeeklyReport::render typed

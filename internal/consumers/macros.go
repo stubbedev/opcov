@@ -222,8 +222,11 @@ func (m macroParameters) ClosureParams(c analyzer.Call, arg int) ([]types.Type, 
 	return params, true
 }
 
-func (s *Searcher) narrowed(registering []int, mixed mixedMethods) map[int]*facts {
+func (s *Searcher) narrowed(registering []int, mixed mixedMethods, given map[int][]givenParameter) map[int]*facts {
 	narrowed := map[int]*facts{}
+	for i := range given {
+		narrowed[i] = nil
+	}
 	analyzers := s.analyzers
 	parameters := s.macroParameters(registering)
 	if len(parameters.supplied) > 0 {
@@ -247,7 +250,12 @@ func (s *Searcher) narrowed(registering []int, mixed mixedMethods) map[int]*fact
 	found := make([]*facts, len(files))
 	parallel.For(len(files), func(at int) {
 		source := s.x.Sources()[files[at]]
-		found[at] = s.analyse(source, analyzers, surroundings{mixed: mixed, macros: parameters.supplied[source.Abs]})
+		around := surroundings{mixed: mixed, macros: parameters.supplied[source.Abs]}
+		if parameters, ok := given[files[at]]; ok {
+			found[at] = reparsedFacts(source, declaring(source, parameters), func(reparsed *index.Source) *facts { return s.analyse(reparsed, analyzers, around) })
+			return
+		}
+		found[at] = s.analyse(source, analyzers, around)
 	})
 	for at, i := range files {
 		narrowed[i] = found[at]

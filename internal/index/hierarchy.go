@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/stubbedev/phpkit/codex"
 	application "github.com/stubbedev/phpkit/plugins/laravel"
@@ -64,6 +65,8 @@ type Hierarchy struct {
 	classes     []string
 	declaredIn  map[string]string
 	descendants sync.Map
+	apart       sync.Map
+	consults    atomic.Bool
 
 	lendingMethods func() map[string]bool
 }
@@ -86,7 +89,42 @@ func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hi
 
 func (h *Hierarchy) Codebase() *codex.Codebase { return h.cb }
 
-func (h *Hierarchy) Class(name string) (codex.Class, bool) { return h.cb.Class(name) }
+func (h *Hierarchy) Class(name string) (codex.Class, bool) {
+	if k, ok := h.cb.Class(name); ok {
+		return k, true
+	}
+	if apart, ok := h.consulted(name); ok {
+		return apart.Class(name)
+	}
+	return codex.Class{}, false
+}
+
+func (h *Hierarchy) consulted(class string) (*codex.Codebase, bool) {
+	if !h.consults.Load() {
+		return nil, false
+	}
+	apart, ok := h.apart.Load(strings.ToLower(strings.TrimLeft(class, token.TextNamespaceSeparator)))
+	if !ok {
+		return nil, false
+	}
+	return apart.(*codex.Codebase), true
+}
+
+func (h *Hierarchy) consult(apart *codex.Codebase, unscanned []string) {
+	for _, name := range unscanned {
+		if _, scanned := h.cb.Class(name); !scanned {
+			h.apart.LoadOrStore(strings.ToLower(name), apart)
+		}
+	}
+	h.consults.Store(true)
+}
+
+func (h *Hierarchy) declaring(class string) *codex.Codebase {
+	if apart, ok := h.consulted(class); ok {
+		return apart
+	}
+	return h.cb
+}
 
 func (h *Hierarchy) Classes() []string { return h.classes }
 
@@ -97,14 +135,14 @@ func (h *Hierarchy) Declares(class string) bool {
 
 func (h *Hierarchy) Canonical(class string) string {
 	trimmed := strings.TrimLeft(class, token.TextNamespaceSeparator)
-	if k, ok := h.cb.Class(trimmed); ok {
+	if k, ok := h.Class(trimmed); ok {
 		return k.Name()
 	}
 	return trimmed
 }
 
 func (h *Hierarchy) Exists(class string) bool {
-	_, ok := h.cb.Class(class)
+	_, ok := h.Class(class)
 	return ok
 }
 
@@ -114,7 +152,7 @@ func (h *Hierarchy) Interface(class string) bool {
 }
 
 func (h *Hierarchy) kind(class string) (symbols.ClassKind, bool) {
-	k, ok := h.cb.Class(class)
+	k, ok := h.Class(class)
 	if !ok {
 		return 0, false
 	}
@@ -127,15 +165,15 @@ func (h *Hierarchy) IsTrait(class string) bool {
 }
 
 func (h *Hierarchy) Is(child, parent string) bool {
-	return strings.EqualFold(child, parent) || (!h.IsTrait(parent) && h.cb.Extends(child, parent))
+	return strings.EqualFold(child, parent) || (!h.IsTrait(parent) && h.declaring(child).Extends(child, parent))
 }
 
 func (h *Hierarchy) UsesTrait(class, trait string) bool {
-	return h.IsTrait(trait) && !strings.EqualFold(class, trait) && h.cb.Extends(class, trait)
+	return h.IsTrait(trait) && !strings.EqualFold(class, trait) && h.declaring(class).Extends(class, trait)
 }
 
 func (h *Hierarchy) Instantiable(class string) bool {
-	k, ok := h.cb.Class(class)
+	k, ok := h.Class(class)
 	if !ok {
 		return false
 	}
@@ -177,7 +215,7 @@ func (h *Hierarchy) TraitUsers(trait string) []string {
 }
 
 func (h *Hierarchy) Lookup(kind target.Kind, class, member string) (codex.Lookup, bool) {
-	k, ok := h.cb.Class(class)
+	k, ok := h.Class(class)
 	if !ok {
 		return codex.Lookup{}, false
 	}
@@ -221,7 +259,7 @@ func (h *Hierarchy) declared(kind target.Kind, class, member string) (symbols.Vi
 		return 0, "", false
 	}
 	if kind == target.Constant {
-		k, _ := h.cb.Class(class)
+		k, _ := h.Class(class)
 		return found.Visibility(), k.Name(), true
 	}
 	return found.Visibility(), found.Declaring().Name(), true
@@ -290,7 +328,7 @@ func (h *Hierarchy) family(kind target.Kind, class, member, declaring string) []
 }
 
 func (h *Hierarchy) root(kind target.Kind, class, member string) string {
-	k, ok := h.cb.Class(class)
+	k, ok := h.Class(class)
 	if !ok {
 		return class
 	}
@@ -312,7 +350,7 @@ func (h *Hierarchy) root(kind target.Kind, class, member string) string {
 
 func (h *Hierarchy) depth(class string) int {
 	depth := 0
-	for k, ok := h.cb.Class(class); ok && k.Decl().Parent() != ""; k, ok = h.cb.Class(k.Decl().Parent()) {
+	for k, ok := h.Class(class); ok && k.Decl().Parent() != ""; k, ok = h.Class(k.Decl().Parent()) {
 		depth++
 	}
 	return depth
@@ -353,7 +391,7 @@ func (h *Hierarchy) Facades() []string {
 }
 
 func (h *Hierarchy) FacadeRoot(class string) (string, bool) {
-	k, ok := h.cb.Class(class)
+	k, ok := h.Class(class)
 	if !ok {
 		root, realTime := strings.CutPrefix(strings.TrimPrefix(class, token.TextNamespaceSeparator), realTimeFacades)
 		return h.Canonical(root), realTime && h.Exists(root)

@@ -1,0 +1,189 @@
+{"targets": ["method App\\Vaults\\SteelVault::seal", "method App\\Vaults\\PaperVault::seal"], "within": ["app/Uses"]}
+-- want --
+app/Uses/Annotated.php:12 method App\Vaults\SteelVault::seal typed
+app/Uses/Bound.php:10 method App\Vaults\SteelVault::seal typed
+app/Uses/Created.php:10 method App\Vaults\PaperVault::seal dispatched
+app/Uses/Created.php:10 method App\Vaults\SteelVault::seal dispatched
+app/Uses/Forwarded.php:10 method App\Vaults\PaperVault::seal dispatched
+app/Uses/Forwarded.php:10 method App\Vaults\SteelVault::seal dispatched
+app/Uses/Given.php:12 method App\Vaults\PaperVault::seal typed
+app/Uses/Handled.php:12 method App\Vaults\PaperVault::seal typed
+-- app/Vaults/Vault.php --
+<?php
+
+namespace App\Vaults;
+
+interface Vault
+{
+    public function seal(): void;
+}
+-- app/Vaults/SteelVault.php --
+<?php
+
+namespace App\Vaults;
+
+final class SteelVault implements Vault
+{
+    public function seal(): void
+    {
+    }
+}
+-- app/Vaults/PaperVault.php --
+<?php
+
+namespace App\Vaults;
+
+final class PaperVault implements Vault
+{
+    public function seal(): void
+    {
+    }
+}
+-- app/Vaults/Noted.php --
+<?php
+
+namespace App\Vaults;
+
+#[\Attribute(\Attribute::TARGET_PARAMETER)]
+final class Noted
+{
+}
+-- app/Vaults/Paper.php --
+<?php
+
+namespace App\Vaults;
+
+use Illuminate\Contracts\Container\ContextualAttribute;
+
+#[\Attribute(\Attribute::TARGET_PARAMETER)]
+final class Paper implements ContextualAttribute
+{
+}
+-- app/Providers/VaultServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Uses\Created;
+use App\Uses\Given;
+use App\Vaults\Paper;
+use App\Vaults\PaperVault;
+use App\Vaults\SteelVault;
+use App\Vaults\Vault;
+use Illuminate\Support\ServiceProvider;
+
+class VaultServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->bind(Vault::class, SteelVault::class);
+        $this->app->when(Given::class)->needs('$spare')->give(fn () => new PaperVault());
+        $this->app->whenHasAttribute(Paper::class, fn (Paper $attribute) => new PaperVault());
+        new Created(new PaperVault());
+    }
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\VaultServiceProvider::class,
+];
+-- app/Uses/Bound.php --
+<?php
+
+namespace App\Uses;
+
+use App\Vaults\Vault;
+
+class Bound
+{
+    public function __construct(Vault $vault) {
+        $vault->seal();
+    }
+}
+-- app/Uses/Annotated.php --
+<?php
+
+namespace App\Uses;
+
+use App\Vaults\Noted;
+use App\Vaults\Vault;
+
+class Annotated
+{
+    public function __construct(#[Noted] Vault $vault)
+    {
+        $vault->seal();
+    }
+}
+-- app/Uses/Given.php --
+<?php
+
+namespace App\Uses;
+
+class Given
+{
+    public function __construct(
+        $spare,
+    ) {
+        if ($spare) {
+
+            $spare->seal();
+        }
+    }
+}
+-- app/Uses/Handled.php --
+<?php
+
+namespace App\Uses;
+
+use App\Vaults\Paper;
+use App\Vaults\Vault;
+
+class Handled
+{
+    public function __construct(#[Paper] Vault $vault)
+    {
+        array_map(fn () => $vault->seal(), [1]);
+    }
+}
+-- app/Uses/Created.php --
+<?php
+
+namespace App\Uses;
+
+use App\Vaults\Vault;
+
+class Created
+{
+    public function __construct(Vault $vault) {
+        $vault->seal();
+    }
+}
+-- app/Uses/Forwarded.php --
+<?php
+
+namespace App\Uses;
+
+use App\Vaults\{PaperVault, Vault};
+
+class Forwarded
+{
+    public function __construct(Vault $vault) {
+        $vault->seal();
+    }
+}
+-- app/Uses/Forwarding.php --
+<?php
+
+namespace App\Uses;
+
+use App\Vaults\PaperVault;
+
+class Forwarding extends Forwarded
+{
+    public function __construct()
+    {
+        parent::__construct(new PaperVault());
+    }
+}

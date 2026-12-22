@@ -392,7 +392,7 @@ final class LentUser
 namespace App\Stores;
 
 #[\Attribute(\Attribute::TARGET_PARAMETER)]
-final class Pooled
+final class Pooled implements \Illuminate\Contracts\Container\ContextualAttribute
 {
 }
 -- app/Stores/Making.php --
@@ -459,3 +459,10 @@ class StoreServiceProvider extends ServiceProvider
         $this->app->bind(ReflectedStore::class, MemoryStore::class);
     }
 }
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\SearchServiceProvider::class,
+    App\Providers\StoreServiceProvider::class,
+];

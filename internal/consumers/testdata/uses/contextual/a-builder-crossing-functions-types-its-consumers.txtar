@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\S3Filesystem::upload", "method App\\Services\\LocalFilesystem::upload", "method App\\Services\\FtpFilesystem::upload", "method App\\Services\\MemoryFilesystem::upload"], "within": ["app/Http"]}
--- skip --
-opcov on Go does not port this part of the container yet and answers with every possible consumer: a contextual builder passed to or returned from another function binds nothing
 -- want --
 app/Http/ArchiveController.php:15 method App\Services\S3Filesystem::upload typed
 app/Http/AudioController.php:15 method App\Services\FtpFilesystem::upload typed

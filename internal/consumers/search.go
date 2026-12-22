@@ -92,19 +92,23 @@ type memo struct {
 }
 
 type Searcher struct {
-	x         *index.Index
-	memos     []*memo
-	lowered   []string
-	dynamic   []func() bool
-	hooks     []*hooks
-	wirings   []*wiring
-	listed    *routes.Routes
-	pest      func() *pestCases
-	framework func() *framework
-	viewData  func() viewData
-	implied   func() map[int]*facts
-	plugins   []analyzer.Extender
-	analyzers *sync.Pool
+	x          *index.Index
+	memos      []*memo
+	lowered    []string
+	dynamic    []func() bool
+	hooks      []*hooks
+	wirings    []*wiring
+	wired      func() []*wiring
+	bindings   func() []bindings
+	container  func() *container
+	attributes func() (map[string]Classes, []Untyped)
+	listed     *routes.Routes
+	pest       func() *pestCases
+	framework  func() *framework
+	viewData   func() viewData
+	implied    func() map[int]*facts
+	plugins    []analyzer.Extender
+	analyzers  *sync.Pool
 }
 
 func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
@@ -121,8 +125,14 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 }
 
 func (s *Searcher) analyzersWith(plugins ...analyzer.Extender) *sync.Pool {
+	return s.pool(slices.Concat([]analyzer.Extender{s.containerTypes}, s.plugins, plugins))
+}
+
+func (s *Searcher) plainAnalyzers() *sync.Pool { return s.pool(s.plugins) }
+
+func (s *Searcher) pool(extenders []analyzer.Extender) *sync.Pool {
 	cfg := analyzer.Configure(analyzer.DefaultLevel)
-	cfg.Extenders = slices.Concat(s.plugins, plugins)
+	cfg.Extenders = extenders
 	return &sync.Pool{New: func() any { return analyzer.New(s.x.Codebase(), cfg) }}
 }
 
@@ -133,6 +143,10 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.hooks[i] = nil
 	s.wirings[i] = nil
 	s.pest = sync.OnceValue(s.newPestCases)
+	s.wired = sync.OnceValue(s.scanWirings)
+	s.bindings = sync.OnceValue(s.readBindings)
+	s.container = sync.OnceValue(s.newContainer)
+	s.attributes = sync.OnceValues(s.readAttributes)
 	s.framework = sync.OnceValue(s.newFramework)
 	s.viewData = sync.OnceValue(s.newViewData)
 	s.implied = sync.OnceValue(s.newImplied)
@@ -210,7 +224,9 @@ func (s *Searcher) newFramework() *framework {
 	for _, i := range registering {
 		f.registry.merge(s.x.Sources()[i], s.facts(i).registered, chosen)
 	}
-	f.narrowed = s.narrowed(registering, f.registry.mixed)
+	f.narrowed = s.narrowed(registering, f.registry.mixed, s.givenParameters(f.supply()))
+	_, unread := s.attributes()
+	f.registry.untyped = slices.Concat(f.registry.untyped, unread, s.unnamedBindings())
 	return f
 }
 
@@ -326,11 +342,15 @@ func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, around su
 
 func (s *Searcher) templateFacts(source *index.Source, template *views.Template, data viewData, analyse func(*prepared, *index.Source) *facts) *facts {
 	p := prepare(s.x.Hierarchy(), template, source.Src, data)
-	reparsed, err := index.Reparse(source, p.src)
+	return reparsedFacts(source, p.src, func(reparsed *index.Source) *facts { return analyse(p, reparsed) })
+}
+
+func reparsedFacts(source *index.Source, src string, analyse func(*index.Source) *facts) *facts {
+	reparsed, err := index.Reparse(source, src)
 	if err != nil {
 		return &facts{words: map[string]bool{}, untyped: err.Error()}
 	}
-	f := analyse(p, reparsed)
+	f := analyse(reparsed)
 	if err := reparsed.Tree.Close(); err != nil {
 		f.untyped = err.Error()
 	}
@@ -434,12 +454,12 @@ func (s *Searcher) Uses(request target.Request) Search { return s.ChangedUses(re
 
 func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Search {
 	f := s.framework()
+	untyped := append(slices.Clone(f.registry.untyped), s.consult(request.Targets)...)
 	m := newMatcher(f, request.Targets, changed)
 	wanted := s.wanted(request, m)
 	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
 	needles := m.needles()
 	var found []Use
-	untyped := slices.Clone(f.registry.untyped)
 	for _, i := range wanted {
 		source, known := s.x.Sources()[i], s.settled(f, i)
 		if known.untyped != "" {
@@ -458,6 +478,19 @@ func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Sea
 	found = merged(found)
 	slices.SortFunc(untyped, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
 	return Search{Uses: found, Analysed: len(wanted), Untyped: slices.Compact(untyped)}
+}
+
+func (s *Searcher) consult(targets []target.Target) []Untyped {
+	var unread []Untyped
+	for _, t := range targets {
+		if t.Kind.Global() {
+			continue
+		}
+		if err := s.x.Consult(t.Class); err != nil {
+			unread = append(unread, Untyped{Path: t.Class, Error: err.Error()})
+		}
+	}
+	return unread
 }
 
 func merged(found []Use) []Use {

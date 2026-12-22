@@ -6,6 +6,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 
+	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/markdown"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -14,7 +15,7 @@ import (
 const (
 	laravelDeferrableProvider = `Illuminate\Contracts\Support\DeferrableProvider`
 	methodProvides            = "provides"
-	methodWhen                = "when"
+	methodWhen                = index.MethodWhen
 	methodRegister            = "register"
 	methodBoot                = "boot"
 	everyRequestAndCommand    = "every request and command"

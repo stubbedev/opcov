@@ -168,6 +168,41 @@ func searcher(t *testing.T, project *index.Project) *consumers.Searcher {
 	return consumers.New(x, plugins)
 }
 
+func TestUntypedTargetsAndBindings(t *testing.T) {
+	const provider = "app/Providers/UnreadServiceProvider.php"
+	project, err := index.Open(filepath.Join(fixtures, "container"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err = project.Overlaid(map[string]index.Overlaid{provider: index.Contents([]byte(`<?php
+
+namespace App\Providers;
+
+class UnreadServiceProvider extends \Illuminate\Support\ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->bind(config('unread.key'), config('unread.concrete'));
+    }
+}
+`))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := target.Parse(`method App\Missing::run`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := searcher(t, project).Uses(target.Request{Targets: []target.Target{missing}}).Untyped
+	want := []consumers.Untyped{
+		{Path: `App\Missing`, Error: `cannot read the class App\Missing: no autoloaded file declares it`},
+		{Path: provider, Error: "line 9 binds a container key opcov cannot read to a class it cannot read, so a facade call may reach a class not listed"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func eachArchive(t *testing.T, dir string, check func(t *testing.T, a archive) []string) {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(dir, caseGlob))

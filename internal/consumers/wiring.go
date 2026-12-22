@@ -174,9 +174,9 @@ func parameterOf(class, parameter string) parameterRef {
 	return parameterRef{class: strings.ToLower(class), parameter: parameter}
 }
 
-type attribution struct {
-	resolves bool
-	gives    string
+type parameterAttribute struct {
+	class string
+	text  string
 }
 
 type parameterUse struct {
@@ -190,9 +190,10 @@ type wiring struct {
 	writes     map[string]*propertyWrites
 	everywhere *propertyWrites
 	getters    map[memberRef]string
-	attributed map[parameterRef]attribution
+	attributed map[parameterRef][]parameterAttribute
 	uses       map[parameterRef]parameterUse
 	forwarded  map[string][]string
+	given      map[uint32]bool
 	bindings
 }
 
@@ -202,18 +203,20 @@ type wiringScan struct {
 	class       codex.ClassLike
 	in          codex.Enclosing
 	constructor bool
+	within      string
 	nested      bool
 	conditional bool
 	parameters  map[string]bool
 	free        map[ast.NodeID]bool
-	builders    map[string]ast.Expr
+	root        ast.Node
+	flow        *classFlow
 	rebinds     bool
 	found       wiring
 }
 
 func scanWiring(source *index.Source) *wiring {
-	s := &wiringScan{source: source, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, builders: map[string]ast.Expr{}, found: wiring{
-		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef]attribution{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
+	s := &wiringScan{source: source, root: source.Tree.Program().Node(), flow: &classFlow{}, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
+		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef][]parameterAttribute{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{}, given: map[uint32]bool{},
 	}}
 	for class := range source.Scan.Classes() {
 		s.scanned[class.Span().Start] = class
@@ -274,10 +277,13 @@ func (s *wiringScan) classLike(n ast.Node) {
 	if !ok {
 		return
 	}
-	s.class, s.constructor, s.nested, s.conditional, s.parameters = declared, false, false, false, nil
+	s.class, s.constructor, s.nested, s.conditional, s.parameters, s.root, s.flow = declared, false, false, false, nil, n, &classFlow{}
 	s.in = codex.Enclosing{Self: declared.Name(), Parent: declared.Parent(), Kind: declared.Kind()}
-	if decl, ok := ast.As[ast.ClassDecl](n); ok {
-		s.classAttributes(decl.Attrs())
+	switch n.Kind() {
+	case ast.KindClassDecl:
+		s.classAttributes(ast.Narrow[ast.ClassDecl](n).Attrs())
+	case ast.KindInterfaceDecl:
+		s.classAttributes(ast.Narrow[ast.InterfaceDecl](n).Attrs())
 	}
 }
 
@@ -290,7 +296,7 @@ func (s *wiringScan) writes() *propertyWrites {
 
 func (s *wiringScan) method(m ast.Method) {
 	name := m.Name().Span().Text(s.source.Src)
-	s.constructor, s.parameters, s.builders = strings.EqualFold(name, token.TextConstructor), map[string]bool{}, map[string]ast.Expr{}
+	s.constructor, s.within, s.parameters = strings.EqualFold(name, token.TextConstructor), strings.ToLower(name), map[string]bool{}
 	if property, ok := s.returnedProperty(m.Body()); ok {
 		s.found.getters[refOf(s.in.Self, name)] = property
 	}
@@ -380,8 +386,7 @@ func (s *wiringScan) assign(assign ast.Assign) {
 		s.hands(assign.Value())
 		return
 	}
-	s.keepsBuilder(assign)
-	s.bindsKey(assign.Target())
+	s.bindsKey(assign)
 	index.Rewrites(assign.Node(), s.rewritten)
 }
 
@@ -520,7 +525,13 @@ func (s *wiringScan) methodCall(call ast.MethodCall) {
 	case strings.EqualFold(name, methodBindTo), strings.EqualFold(name, methodCall):
 		s.rebinds = true
 	}
-	s.contextual(call, name)
+	switch strings.ToLower(name) {
+	case methodTag:
+		s.tags(call.Args())
+	case methodHandles:
+		s.handles(call.Args())
+	}
+	s.gives(call, name)
 	s.binding(name, call.Args(), s.containerExpr(call.Object()))
 }
 
@@ -545,6 +556,9 @@ func (s *wiringScan) staticCall(call ast.StaticCall) {
 	}
 	if listed(makers, name) {
 		s.makes(call.Args())
+	}
+	if strings.EqualFold(name, methodTag) {
+		s.tags(call.Args())
 	}
 	s.binding(name, call.Args(), true)
 }
@@ -583,6 +597,7 @@ type configuring struct {
 type wired struct {
 	bindings
 	reflects   bool
+	builders   []uint32
 	makings    []making
 	stores     []constructorStore
 	configures []configuring
@@ -687,10 +702,33 @@ func (c *collector) rebindsThrough(member string, receivers Classes, args ast.Ar
 		return
 	}
 	classes := c.classes(abstract.ID())
-	c.wired.opaque = c.wired.opaque || classes.Open
+	if classes.Open {
+		c.wired.opaque = true
+		c.wired.unnamed = append(c.wired.unnamed, unnamedBinding{concrete: c.boundConcrete(member, args), at: abstract.Span().Start})
+	}
 	for _, class := range classes.Known {
 		c.wired.altered = append(c.wired.altered, c.h.Runtimes(class)...)
 	}
+}
+
+func (c *collector) boundConcrete(member string, args ast.ArgList) Classes {
+	at := 1
+	if strings.EqualFold(member, methodAlias) {
+		at = 0
+	}
+	if args.Args().Len() <= at {
+		return unknownClasses()
+	}
+	value := args.Args().At(at).Value()
+	_, returned := callbackReturns(value)
+	if len(returned) == 0 {
+		return c.classes(value.ID())
+	}
+	found := Classes{}
+	for _, value := range returned {
+		found = found.and(c.types(value.ID()))
+	}
+	return found
 }
 
 func (c *collector) givesThrough(call ast.MethodCall, member string, receivers Classes) {
@@ -702,8 +740,9 @@ func (c *collector) givesThrough(call ast.MethodCall, member string, receivers C
 			return
 		}
 	}
-	_, builds := receivers.matching(func(class string) bool { return c.isA(class, contextualBuilder) })
-	c.wired.opaque = c.wired.opaque || builds
+	if _, builds := receivers.matching(func(class string) bool { return c.isA(class, contextualBuilderContract) }); builds {
+		c.wired.builders = append(c.wired.builders, call.Span().Start)
+	}
 }
 
 func (c *collector) setsReflected(member string, receivers Classes) {

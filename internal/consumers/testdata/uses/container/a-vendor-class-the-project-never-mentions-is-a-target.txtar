@@ -1,0 +1,63 @@
+{"targets": ["method Illuminate\\Queue\\SyncQueue::push", "method Illuminate\\Queue\\SyncQueue::driverName", "method Illuminate\\Queue\\Queue::later"], "within": ["app/Uses/Queueing.php"]}
+-- want --
+app/Uses/Queueing.php:11 method Illuminate\Queue\SyncQueue::push typed
+app/Uses/Queueing.php:12 method Illuminate\Queue\SyncQueue::driverName typed
+app/Uses/Queueing.php:13 method Illuminate\Queue\Queue::later typed
+-- app/Uses/Queueing.php --
+<?php
+
+namespace App\Uses;
+
+use Illuminate\Contracts\Queue\Queue;
+
+class Queueing
+{
+    public function run(Queue $queue): void
+    {
+        $queue->push('job');
+        $queue->driverName();
+        $queue->later(5, 'job');
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Contracts/Queue/Queue.php --
+<?php
+
+namespace Illuminate\Contracts\Queue;
+
+interface Queue
+{
+    public function push($job);
+
+    public function later($delay, $job);
+}
+-- vendor/laravel/framework/src/Illuminate/Queue/Queue.php --
+<?php
+
+namespace Illuminate\Queue;
+
+use Illuminate\Contracts\Queue\Queue as QueueContract;
+
+abstract class Queue implements QueueContract
+{
+    public function later($delay, $job)
+    {
+        return $this->push($job);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Queue/SyncQueue.php --
+<?php
+
+namespace Illuminate\Queue;
+
+class SyncQueue extends Queue
+{
+    public function push($job)
+    {
+        return 0;
+    }
+
+    public function driverName()
+    {
+        return 'sync';
+    }
+}
