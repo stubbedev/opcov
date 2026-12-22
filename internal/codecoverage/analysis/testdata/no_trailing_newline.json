@@ -13,6 +13,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 2,
             "Comments": 1,
@@ -42,6 +43,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 2,
             "Comments": 1,
@@ -71,6 +73,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 2,
             "Comments": 1,

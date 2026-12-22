@@ -7,6 +7,9 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 61,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "__construct",
@@ -62,6 +65,9 @@
                 "Signature": "z()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "I"
         ],
         "Lines": {
             "Lines": 89,
@@ -289,6 +295,9 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 61,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "__construct",
@@ -344,6 +353,9 @@
                 "Signature": "z()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "I"
         ],
         "Lines": {
             "Lines": 89,
@@ -571,6 +583,9 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 61,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "__construct",
@@ -626,6 +641,9 @@
                 "Signature": "z()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "I"
         ],
         "Lines": {
             "Lines": 89,

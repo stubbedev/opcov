@@ -25,9 +25,10 @@ const (
 )
 
 type codeUnits struct {
-	classes   keyed[Unit]
-	traits    keyed[Unit]
-	functions keyed[Function]
+	classes    keyed[Unit]
+	traits     keyed[Unit]
+	functions  keyed[Function]
+	interfaces []string
 }
 
 type keyed[T any] struct {
@@ -74,14 +75,16 @@ func (f *unitFinder) enter(n ast.Node) bool {
 	case ast.KindClassDecl:
 		class := ast.Narrow[ast.ClassDecl](n)
 		if !class.Name().IsNil() {
-			f.err = f.unit(&f.units.classes, n, class.Name(), class.Members())
+			f.err = f.unit(&f.units.classes, classLike{node: n, name: class.Name(), members: class.Members(), parent: class.Extends(), interfaces: class.Implements()})
 		}
 	case ast.KindEnumDecl:
 		enum := ast.Narrow[ast.EnumDecl](n)
-		f.err = f.unit(&f.units.classes, n, enum.Name(), enum.Members())
+		f.err = f.unit(&f.units.classes, classLike{node: n, name: enum.Name(), members: enum.Members()})
 	case ast.KindTraitDecl:
 		trait := ast.Narrow[ast.TraitDecl](n)
-		f.err = f.unit(&f.units.traits, n, trait.Name(), trait.Members())
+		f.err = f.unit(&f.units.traits, classLike{node: n, name: trait.Name(), members: trait.Members()})
+	case ast.KindInterfaceDecl:
+		f.err = f.interfaceName(n)
 	case ast.KindFunctionDecl:
 		f.err = f.function(ast.Narrow[ast.FunctionDecl](n))
 	}
@@ -115,14 +118,64 @@ func (f *unitFinder) declaration(n ast.Node, name ast.Identifier) (declaration, 
 	}, nil
 }
 
-func (f *unitFinder) unit(into *keyed[Unit], n ast.Node, name ast.Identifier, members ast.Nodes[ast.Member]) error {
-	d, err := f.declaration(n, name)
+type classLike struct {
+	node       ast.Node
+	name       ast.Identifier
+	members    ast.Nodes[ast.Member]
+	parent     ast.Name
+	interfaces ast.Nodes[ast.Name]
+}
+
+func (f *unitFinder) interfaceName(n ast.Node) error {
+	d, err := f.declaration(n, ast.Narrow[ast.InterfaceDecl](n).Name())
+	if err != nil {
+		return err
+	}
+	f.units.interfaces = append(f.units.interfaces, d.namespacedName)
+	return nil
+}
+
+func (f *unitFinder) className(name ast.Name) (string, error) {
+	resolved, err := f.resolvedName(name)
+	return resolved.text, err
+}
+
+func (f *unitFinder) classNames(names ast.Nodes[ast.Name]) ([]string, error) {
+	var resolved []string
+	for _, name := range names.All() {
+		class, err := f.className(name)
+		if err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, class)
+	}
+	return resolved, nil
+}
+
+func (f *unitFinder) unit(into *keyed[Unit], class classLike) error {
+	d, err := f.declaration(class.node, class.name)
 	if err != nil {
 		return err
 	}
 	unit := Unit{Name: d.name, NamespacedName: d.namespacedName, Namespace: d.namespace, StartLine: d.startLine, EndLine: d.endLine}
+	if !class.parent.IsNil() {
+		if unit.Parent, err = f.className(class.parent); err != nil {
+			return err
+		}
+	}
+	if unit.Interfaces, err = f.classNames(class.interfaces); err != nil {
+		return err
+	}
 	var methods keyed[Method]
-	for _, member := range members.All() {
+	for _, member := range class.members.All() {
+		if use, ok := ast.As[ast.TraitUse](member); ok {
+			traits, err := f.classNames(use.Traits())
+			if err != nil {
+				return err
+			}
+			unit.Traits = append(unit.Traits, traits...)
+			continue
+		}
 		method, ok := ast.As[ast.Method](member)
 		if !ok {
 			continue

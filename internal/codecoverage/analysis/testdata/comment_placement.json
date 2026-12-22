@@ -7,6 +7,9 @@
                 "Namespace": "C",
                 "StartLine": 45,
                 "EndLine": 56,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "m",
@@ -31,6 +34,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 69,
             "Comments": 22,
@@ -165,6 +169,9 @@
                 "Namespace": "C",
                 "StartLine": 45,
                 "EndLine": 56,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "m",
@@ -189,6 +196,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 69,
             "Comments": 22,
@@ -323,6 +331,9 @@
                 "Namespace": "C",
                 "StartLine": 45,
                 "EndLine": 56,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "m",
@@ -347,6 +358,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 69,
             "Comments": 22,

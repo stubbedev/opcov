@@ -1,0 +1,107 @@
+{
+    "honour": {
+        "ExecutableLines": [
+            {
+                "Line": 4,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 18,
+                "Branch": 4
+            },
+            {
+                "Line": 21,
+                "Branch": 5
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            }
+        ],
+        "Ignored": [
+            9
+        ]
+    },
+    "ignoreDeprecated": {
+        "ExecutableLines": [
+            {
+                "Line": 4,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 18,
+                "Branch": 4
+            },
+            {
+                "Line": 21,
+                "Branch": 5
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            }
+        ],
+        "Ignored": [
+            9
+        ]
+    },
+    "disregard": {
+        "ExecutableLines": [
+            {
+                "Line": 4,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 18,
+                "Branch": 4
+            },
+            {
+                "Line": 21,
+                "Branch": 5
+            },
+            {
+                "Line": 24,
+                "Branch": 6
+            },
+            {
+                "Line": 26,
+                "Branch": 7
+            },
+            {
+                "Line": 31,
+                "Branch": 8
+            }
+        ],
+        "Ignored": [
+            9
+        ]
+    }
+}

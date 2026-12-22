@@ -1,0 +1,270 @@
+{
+    "honour": {
+        "ExecutableLines": [
+            {
+                "Line": 5,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 7,
+                "Branch": 3
+            },
+            {
+                "Line": 8,
+                "Branch": 4
+            },
+            {
+                "Line": 9,
+                "Branch": 5
+            },
+            {
+                "Line": 10,
+                "Branch": 6
+            },
+            {
+                "Line": 11,
+                "Branch": 7
+            },
+            {
+                "Line": 13,
+                "Branch": 8
+            },
+            {
+                "Line": 15,
+                "Branch": 10
+            },
+            {
+                "Line": 16,
+                "Branch": 12
+            },
+            {
+                "Line": 17,
+                "Branch": 13
+            },
+            {
+                "Line": 20,
+                "Branch": 14
+            },
+            {
+                "Line": 21,
+                "Branch": 15
+            },
+            {
+                "Line": 41,
+                "Branch": 19
+            },
+            {
+                "Line": 43,
+                "Branch": 23
+            },
+            {
+                "Line": 44,
+                "Branch": 24
+            },
+            {
+                "Line": 46,
+                "Branch": 25
+            }
+        ],
+        "Ignored": [
+            12,
+            13,
+            14,
+            19,
+            20,
+            21,
+            22,
+            24,
+            27,
+            28,
+            32,
+            34,
+            35,
+            36,
+            37,
+            39,
+            40,
+            41
+        ]
+    },
+    "ignoreDeprecated": {
+        "ExecutableLines": [
+            {
+                "Line": 5,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 7,
+                "Branch": 3
+            },
+            {
+                "Line": 8,
+                "Branch": 4
+            },
+            {
+                "Line": 9,
+                "Branch": 5
+            },
+            {
+                "Line": 10,
+                "Branch": 6
+            },
+            {
+                "Line": 11,
+                "Branch": 7
+            },
+            {
+                "Line": 13,
+                "Branch": 8
+            },
+            {
+                "Line": 15,
+                "Branch": 10
+            },
+            {
+                "Line": 16,
+                "Branch": 12
+            },
+            {
+                "Line": 17,
+                "Branch": 13
+            },
+            {
+                "Line": 20,
+                "Branch": 14
+            },
+            {
+                "Line": 21,
+                "Branch": 15
+            },
+            {
+                "Line": 41,
+                "Branch": 19
+            },
+            {
+                "Line": 43,
+                "Branch": 23
+            },
+            {
+                "Line": 44,
+                "Branch": 24
+            },
+            {
+                "Line": 46,
+                "Branch": 25
+            }
+        ],
+        "Ignored": [
+            12,
+            13,
+            14,
+            19,
+            20,
+            21,
+            22,
+            24,
+            27,
+            28,
+            32,
+            34,
+            35,
+            36,
+            37,
+            39,
+            40,
+            41
+        ]
+    },
+    "disregard": {
+        "ExecutableLines": [
+            {
+                "Line": 5,
+                "Branch": 1
+            },
+            {
+                "Line": 6,
+                "Branch": 2
+            },
+            {
+                "Line": 7,
+                "Branch": 3
+            },
+            {
+                "Line": 8,
+                "Branch": 4
+            },
+            {
+                "Line": 9,
+                "Branch": 5
+            },
+            {
+                "Line": 10,
+                "Branch": 6
+            },
+            {
+                "Line": 11,
+                "Branch": 7
+            },
+            {
+                "Line": 13,
+                "Branch": 8
+            },
+            {
+                "Line": 15,
+                "Branch": 10
+            },
+            {
+                "Line": 16,
+                "Branch": 12
+            },
+            {
+                "Line": 17,
+                "Branch": 13
+            },
+            {
+                "Line": 20,
+                "Branch": 14
+            },
+            {
+                "Line": 21,
+                "Branch": 15
+            },
+            {
+                "Line": 41,
+                "Branch": 19
+            },
+            {
+                "Line": 43,
+                "Branch": 23
+            },
+            {
+                "Line": 44,
+                "Branch": 24
+            },
+            {
+                "Line": 46,
+                "Branch": 25
+            }
+        ],
+        "Ignored": [
+            12,
+            14,
+            19,
+            20,
+            21,
+            22,
+            27,
+            32,
+            34,
+            39
+        ]
+    }
+}

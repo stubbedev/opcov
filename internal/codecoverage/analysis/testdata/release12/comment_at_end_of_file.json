@@ -1,0 +1,20 @@
+{
+    "honour": {
+        "ExecutableLines": [],
+        "Ignored": [
+            2
+        ]
+    },
+    "ignoreDeprecated": {
+        "ExecutableLines": [],
+        "Ignored": [
+            2
+        ]
+    },
+    "disregard": {
+        "ExecutableLines": [],
+        "Ignored": [
+            2
+        ]
+    }
+}

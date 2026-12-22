@@ -18,6 +18,7 @@ type CodeCoverageOptions struct {
 	Text            codecoverage.TextOptions
 	Crap4JThreshold int
 	Source          codecoverage.SourceInclusion
+	Targeting       Targeting
 }
 
 func DefaultCodeCoverageOptions() CodeCoverageOptions {
@@ -27,6 +28,15 @@ func DefaultCodeCoverageOptions() CodeCoverageOptions {
 	}
 }
 
+func (c *context) analysisOptions() analysis.Options {
+	return analysis.Options{Annotations: c.Annotations, Deprecated: c.CodeCoverage.Deprecated, Release: c.release}
+}
+
+type loaded struct {
+	path      string
+	processed *codecoverage.Processed
+}
+
 func buildModel(c *context) (*codecoverage.Model, error) {
 	version, err := token.ParseVersion(c.Header.Generator.PHP)
 	if err != nil {
@@ -34,29 +44,38 @@ func buildModel(c *context) (*codecoverage.Model, error) {
 	}
 	paths := c.Header.Paths
 	var processed []codecoverage.Processed
-	options := analysis.Options{Annotations: c.Annotations, Deprecated: c.CodeCoverage.Deprecated}
+	var disk []string
+	options := c.analysisOptions()
 	err = entries(c,
-		func(_ int, path report.SourcePath, coverage report.FileCoverage) (*codecoverage.Processed, error) {
+		func(_ int, path report.SourcePath, coverage report.FileCoverage) (loaded, error) {
+			file := loaded{path: paths.DiskPath(path)}
 			if !codecoverage.Reported(coverage) {
-				return nil, nil
+				return file, nil
 			}
 			content, err := source.ReadVerified(paths, path, coverage)
 			if err != nil {
-				return nil, err
+				return file, err
 			}
-			found, err := codecoverage.Process(c.Header.Tests, version, options, paths.DiskPath(path), coverage, content)
-			return &found, err
+			found, err := codecoverage.Process(c.Header.Tests, version, options, file.path, coverage, content)
+			file.processed = &found
+			return file, err
 		},
-		func(found *codecoverage.Processed) error {
-			if found != nil {
-				processed = append(processed, *found)
+		func(file loaded) error {
+			disk = append(disk, file.path)
+			if file.processed != nil {
+				processed = append(processed, *file.processed)
 			}
 			return nil
 		})
 	if err != nil {
 		return nil, err
 	}
-	model := codecoverage.NewModel(processed, c.Header.Tests)
+	if c.CodeCoverage.Targeting.enabled() {
+		if processed, err = c.attribute(processed, version, options); err != nil {
+			return nil, err
+		}
+	}
+	model := codecoverage.NewModel(processed, disk, c.Header.Tests)
 	return &model, nil
 }
 
@@ -99,6 +118,9 @@ var (
 	writePHP = reportText(func(m *codecoverage.Model, c *context) string {
 		return codecoverage.Cov(m, c.Header.Generator)
 	})
+	writePHP12 = reportText(func(m *codecoverage.Model, c *context) string {
+		return codecoverage.Cov12(m, c.analysisOptions(), c.CodeCoverage.Targeting.Unlisted)
+	})
 	writePHPUnitXML = reportDirectory(func(m *codecoverage.Model, c *context) []codecoverage.Document {
 		return codecoverage.PHPUnitXML(m, c.CodeCoverage.Source)
 	})
@@ -108,6 +130,7 @@ var (
 )
 
 type Sink interface {
+	Warn(message string)
 	WriteFile(write func(*bufio.Writer) error) error
 	WriteDirectory(files []output.File) error
 }

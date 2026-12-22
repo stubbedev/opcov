@@ -96,6 +96,6 @@ func (w *serialWriter) object(class string, size int, body func()) {
 	w.out.WriteString(serialClose)
 }
 
-func processedDataProperty(name string) string {
-	return privateMarker + processedData + privateMarker + name
+func privateProperty(class, name string) string {
+	return privateMarker + class + privateMarker + name
 }

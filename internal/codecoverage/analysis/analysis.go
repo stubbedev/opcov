@@ -47,6 +47,9 @@ type Unit struct {
 	Namespace      string
 	StartLine      int
 	EndLine        int
+	Parent         string
+	Interfaces     []string
+	Traits         []string
 	Methods        []Method
 }
 
@@ -80,9 +83,17 @@ const (
 	IgnoreDeprecated
 )
 
+type Release uint8
+
+const (
+	Release14 Release = iota
+	Release12
+)
+
 type Options struct {
 	Annotations Annotations
 	Deprecated  Deprecated
+	Release     Release
 }
 
 type ExecutableLine struct {
@@ -94,11 +105,22 @@ type Result struct {
 	Classes             []Unit
 	Traits              []Unit
 	Functions           []Function
+	Interfaces          []string
 	Lines               LinesOfCode
 	Ignored             []int
 	ExecutableLines     []ExecutableLine
 	BranchOperatorLines []int
 	DeadLines           []int
+}
+
+type SyntaxError struct {
+	Version token.Version
+	Line    int
+	Message string
+}
+
+func (e *SyntaxError) Error() string {
+	return fmt.Sprintf(errSyntax, e.Version, e.Line, e.Message)
 }
 
 func inspect[T any](text string, version token.Version, analyse func(*ast.File, source) (T, error)) (T, error) {
@@ -107,7 +129,7 @@ func inspect[T any](text string, version token.Version, analyse func(*ast.File, 
 	if err := parser.Inspect(text, version, func(file *ast.File) {
 		src := newSource(text, version)
 		if problems := slices.Concat(file.Errors, file.Warnings); len(problems) > 0 {
-			analyseErr = fmt.Errorf(errSyntax, file.Version, src.startLine(problems[0].Span), problems[0].Message)
+			analyseErr = &SyntaxError{Version: file.Version, Line: src.startLine(problems[0].Span), Message: problems[0].Message}
 			return
 		}
 		result, analyseErr = analyse(file, src)
@@ -152,15 +174,21 @@ func analyse(file *ast.File, src source, options Options) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf(errIgnored, err)
 	}
+	result := Result{
+		Classes:    units.classes.list(),
+		Traits:     units.traits.list(),
+		Functions:  units.functions.list(),
+		Interfaces: units.interfaces,
+		Lines:      linesOfCode(src, built.comments),
+		Ignored:    ignored.all(),
+	}
+	if options.Release == Release12 {
+		result.ExecutableLines = findExecutableLines12(built.nodes, src).list()
+		return result, nil
+	}
 	executable := findExecutableLines(built.nodes, src)
-	return Result{
-		Classes:             units.classes.list(),
-		Traits:              units.traits.list(),
-		Functions:           units.functions.list(),
-		Lines:               linesOfCode(src, built.comments),
-		Ignored:             ignored.all(),
-		ExecutableLines:     executable.list(),
-		BranchOperatorLines: executable.branchOperatorLines(),
-		DeadLines:           executable.restrict(findDeadLines(built.nodes)),
-	}, nil
+	result.ExecutableLines = executable.list()
+	result.BranchOperatorLines = executable.branchOperatorLines()
+	result.DeadLines = executable.restrict(findDeadLines(built.nodes))
+	return result, nil
 }

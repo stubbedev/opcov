@@ -1,0 +1,242 @@
+{
+    "honour": {
+        "ExecutableLines": [
+            {
+                "Line": 15,
+                "Branch": 1
+            },
+            {
+                "Line": 26,
+                "Branch": 2
+            },
+            {
+                "Line": 34,
+                "Branch": 3
+            },
+            {
+                "Line": 41,
+                "Branch": 4
+            },
+            {
+                "Line": 46,
+                "Branch": 5
+            },
+            {
+                "Line": 48,
+                "Branch": 6
+            },
+            {
+                "Line": 49,
+                "Branch": 7
+            },
+            {
+                "Line": 54,
+                "Branch": 8
+            },
+            {
+                "Line": 58,
+                "Branch": 9
+            },
+            {
+                "Line": 63,
+                "Branch": 10
+            },
+            {
+                "Line": 86,
+                "Branch": 11
+            },
+            {
+                "Line": 91,
+                "Branch": 12
+            }
+        ],
+        "Ignored": [
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            24,
+            25,
+            26,
+            27,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            67,
+            77,
+            84,
+            85,
+            86
+        ]
+    },
+    "ignoreDeprecated": {
+        "ExecutableLines": [
+            {
+                "Line": 15,
+                "Branch": 1
+            },
+            {
+                "Line": 26,
+                "Branch": 2
+            },
+            {
+                "Line": 34,
+                "Branch": 3
+            },
+            {
+                "Line": 41,
+                "Branch": 4
+            },
+            {
+                "Line": 46,
+                "Branch": 5
+            },
+            {
+                "Line": 48,
+                "Branch": 6
+            },
+            {
+                "Line": 49,
+                "Branch": 7
+            },
+            {
+                "Line": 54,
+                "Branch": 8
+            },
+            {
+                "Line": 58,
+                "Branch": 9
+            },
+            {
+                "Line": 63,
+                "Branch": 10
+            },
+            {
+                "Line": 86,
+                "Branch": 11
+            },
+            {
+                "Line": 91,
+                "Branch": 12
+            }
+        ],
+        "Ignored": [
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            19,
+            24,
+            25,
+            26,
+            27,
+            32,
+            33,
+            34,
+            35,
+            39,
+            40,
+            41,
+            42,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            67,
+            68,
+            69,
+            72,
+            73,
+            74,
+            77,
+            84,
+            85,
+            86,
+            89,
+            90,
+            91
+        ]
+    },
+    "disregard": {
+        "ExecutableLines": [
+            {
+                "Line": 15,
+                "Branch": 1
+            },
+            {
+                "Line": 26,
+                "Branch": 2
+            },
+            {
+                "Line": 34,
+                "Branch": 3
+            },
+            {
+                "Line": 41,
+                "Branch": 4
+            },
+            {
+                "Line": 46,
+                "Branch": 5
+            },
+            {
+                "Line": 48,
+                "Branch": 6
+            },
+            {
+                "Line": 49,
+                "Branch": 7
+            },
+            {
+                "Line": 54,
+                "Branch": 8
+            },
+            {
+                "Line": 58,
+                "Branch": 9
+            },
+            {
+                "Line": 63,
+                "Branch": 10
+            },
+            {
+                "Line": 86,
+                "Branch": 11
+            },
+            {
+                "Line": 91,
+                "Branch": 12
+            }
+        ],
+        "Ignored": [
+            11,
+            19,
+            67,
+            77
+        ]
+    }
+}

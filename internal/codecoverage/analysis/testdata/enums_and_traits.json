@@ -7,6 +7,11 @@
                 "Namespace": "E",
                 "StartLine": 4,
                 "EndLine": 23,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper"
+                ],
                 "Methods": [
                     {
                         "Name": "color",
@@ -32,6 +37,12 @@
                 "Namespace": "E",
                 "StartLine": 36,
                 "EndLine": 54,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper",
+                    "E\\Second"
+                ],
                 "Methods": [
                     {
                         "Name": "f",
@@ -51,6 +62,9 @@
                 "Namespace": "E",
                 "StartLine": 25,
                 "EndLine": 32,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -100,10 +114,16 @@
                 "Namespace": "E",
                 "StartLine": 34,
                 "EndLine": 34,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper"
+                ],
                 "Methods": []
             }
         ],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 55,
             "Comments": 0,
@@ -210,6 +230,11 @@
                 "Namespace": "E",
                 "StartLine": 4,
                 "EndLine": 23,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper"
+                ],
                 "Methods": [
                     {
                         "Name": "color",
@@ -235,6 +260,12 @@
                 "Namespace": "E",
                 "StartLine": 36,
                 "EndLine": 54,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper",
+                    "E\\Second"
+                ],
                 "Methods": [
                     {
                         "Name": "f",
@@ -254,6 +285,9 @@
                 "Namespace": "E",
                 "StartLine": 25,
                 "EndLine": 32,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -303,10 +337,16 @@
                 "Namespace": "E",
                 "StartLine": 34,
                 "EndLine": 34,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper"
+                ],
                 "Methods": []
             }
         ],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 55,
             "Comments": 0,
@@ -413,6 +453,11 @@
                 "Namespace": "E",
                 "StartLine": 4,
                 "EndLine": 23,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper"
+                ],
                 "Methods": [
                     {
                         "Name": "color",
@@ -438,6 +483,12 @@
                 "Namespace": "E",
                 "StartLine": 36,
                 "EndLine": 54,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper",
+                    "E\\Second"
+                ],
                 "Methods": [
                     {
                         "Name": "f",
@@ -457,6 +508,9 @@
                 "Namespace": "E",
                 "StartLine": 25,
                 "EndLine": 32,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -506,10 +560,16 @@
                 "Namespace": "E",
                 "StartLine": 34,
                 "EndLine": 34,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "E\\Helper"
+                ],
                 "Methods": []
             }
         ],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 55,
             "Comments": 0,

@@ -1,14 +1,13 @@
 package codecoverage
 
 import (
-	"strings"
-
+	"github.com/stubbedev/opcov/internal/codecoverage/analysis"
 	"github.com/stubbedev/opcov/internal/report"
 )
 
 const (
-	phpLineComment         = "\x2f\x2f"
-	covHeader              = "<?php " + phpLineComment + " phpunit/php-code-coverage serialization format 4\nreturn \\unserialize(<<<'END_OF_COVERAGE_SERIALIZATION'\n"
+	covHeader              = "<?php " + analysis.LineComment + " phpunit/php-code-coverage serialization format 4" + covOpening
+	covOpening             = "\nreturn \\unserialize(<<<'END_OF_COVERAGE_SERIALIZATION'\n"
 	covFooter              = "\nEND_OF_COVERAGE_SERIALIZATION\n);"
 	covSerializationFormat = 4
 	covTimestamp           = "Thu Jan 1 0:00:00 UTC 1970"
@@ -72,6 +71,33 @@ func (p pccIndexes) hits(w *serialWriter, hits Hits) {
 	})
 }
 
+type hitsWriter interface {
+	hits(w *serialWriter, hits Hits)
+}
+
+func (m *Model) branched() []*Entry {
+	var branched []*Entry
+	for _, entry := range m.Tree.Ordered {
+		if len(m.Files[entry.Index].Data.Functions) > 0 {
+			branched = append(branched, entry)
+		}
+	}
+	return branched
+}
+
+func writeLines(w *serialWriter, tests hitsWriter, lines []Line) {
+	w.array(len(lines), func() {
+		for _, line := range lines {
+			w.integer(line.Number)
+			if line.Dead {
+				w.null()
+				continue
+			}
+			tests.hits(w, line.Hits)
+		}
+	})
+}
+
 func (w *serialWriter) pair(key string, value func()) {
 	w.text(key)
 	value()
@@ -86,12 +112,7 @@ func Cov(m *Model, generator report.Generator) string {
 	if len(m.Tree.Ordered) == 0 {
 		root = ""
 	}
-	var branched []*Entry
-	for _, entry := range m.Tree.Ordered {
-		if len(m.Files[entry.Index].Data.Functions) > 0 {
-			branched = append(branched, entry)
-		}
-	}
+	branched := m.branched()
 	renamed := len(m.Tree.Ordered) > 0
 	w := &serialWriter{}
 	w.array(covEntries, func() {
@@ -99,25 +120,15 @@ func Cov(m *Model, generator report.Generator) string {
 		w.pair(keyBasePath, func() { w.text(root) })
 		w.pair(keyCodeCoverage, func() {
 			w.object(processedData, processedProperties, func() {
-				w.pair(processedDataProperty(propLineCoverage), func() {
+				w.pair(privateProperty(processedData, propLineCoverage), func() {
 					w.array(len(m.Tree.Ordered), func() {
 						for _, entry := range m.Tree.Ordered {
 							w.key(entry.Relative)
-							lines := m.Files[entry.Index].Data.Lines
-							w.array(len(lines), func() {
-								for _, line := range lines {
-									w.integer(line.Number)
-									if line.Dead {
-										w.null()
-										continue
-									}
-									indexes.hits(w, line.Hits)
-								}
-							})
+							writeLines(w, indexes, m.Files[entry.Index].Data.Lines)
 						}
 					})
 				})
-				w.pair(processedDataProperty(propTestIDToIndex), func() {
+				w.pair(privateProperty(processedData, propTestIDToIndex), func() {
 					w.array(len(m.Tests.Ran), func() {
 						for position, test := range m.Tests.Ran {
 							w.key(m.Tests.Names[test])
@@ -125,8 +136,8 @@ func Cov(m *Model, generator report.Generator) string {
 						}
 					})
 				})
-				w.pair(processedDataProperty(propNextTestIndex), func() { w.integer(len(m.Tests.Ran)) })
-				w.pair(processedDataProperty(propFunctionCoverage), func() {
+				w.pair(privateProperty(processedData, propNextTestIndex), func() { w.integer(len(m.Tests.Ran)) })
+				w.pair(privateProperty(processedData, propFunctionCoverage), func() {
 					w.array(len(branched), func() {
 						for _, entry := range branched {
 							w.key(entry.Relative)
@@ -134,30 +145,34 @@ func Cov(m *Model, generator report.Generator) string {
 						}
 					})
 				})
-				w.pair(processedDataProperty(propSeeded), func() { w.array(0, func() {}) })
-				w.pair(processedDataProperty(propCollectsHitCounts), func() { w.boolean(false) })
-				w.pair(processedDataProperty(propLineSorted), func() { w.boolean(!renamed) })
-				w.pair(processedDataProperty(propFunctionSorted), func() { w.boolean(!renamed) })
+				w.pair(privateProperty(processedData, propSeeded), func() { w.array(0, func() {}) })
+				w.pair(privateProperty(processedData, propCollectsHitCounts), func() { w.boolean(false) })
+				w.pair(privateProperty(processedData, propLineSorted), func() { w.boolean(!renamed) })
+				w.pair(privateProperty(processedData, propFunctionSorted), func() { w.boolean(!renamed) })
 			})
 		})
 		w.pair(keyTestResults, func() {
-			w.array(len(m.Tests.Ran), func() {
-				for _, test := range m.Tests.Ran {
-					w.key(m.Tests.Names[test])
-					w.array(testResultEntries, func() {
-						w.pair(keySize, func() { w.text(unknownTestValue) })
-						w.pair(keyStatus, func() { w.text(unknownTestValue) })
-						w.pair(keyTime, w.zeroFloat)
-					})
-				}
-			})
+			testResults(w, m.Tests)
 		})
 	})
-	var out strings.Builder
-	out.WriteString(covHeader)
-	out.WriteString(w.out.String())
-	out.WriteString(covFooter)
-	return out.String()
+	return w.document(covHeader)
+}
+
+func testResults(w *serialWriter, tests Tests) {
+	w.array(len(tests.Ran), func() {
+		for _, test := range tests.Ran {
+			w.key(tests.Names[test])
+			w.array(testResultEntries, func() {
+				w.pair(keySize, func() { w.text(unknownTestValue) })
+				w.pair(keyStatus, func() { w.text(unknownTestValue) })
+				w.pair(keyTime, w.zeroFloat)
+			})
+		}
+	})
+}
+
+func (w *serialWriter) document(header string) string {
+	return header + w.out.String() + covFooter
 }
 
 func buildInformation(w *serialWriter, generator report.Generator) {
@@ -185,7 +200,7 @@ func buildInformation(w *serialWriter, generator report.Generator) {
 	})
 }
 
-func functionCoverage(w *serialWriter, indexes pccIndexes, functions []FunctionCoverage) {
+func functionCoverage(w *serialWriter, tests hitsWriter, functions []FunctionCoverage) {
 	w.array(len(functions), func() {
 		for _, function := range functions {
 			w.key(function.Name)
@@ -199,7 +214,7 @@ func functionCoverage(w *serialWriter, indexes pccIndexes, functions []FunctionC
 								w.pair(propOpEnd, func() { w.integer(branch.Site) })
 								w.pair(propLineStart, func() { w.integer(branch.Line) })
 								w.pair(propLineEnd, func() { w.integer(branch.Line) })
-								w.pair(propHit, func() { indexes.hits(w, branch.Hits) })
+								w.pair(propHit, func() { tests.hits(w, branch.Hits) })
 								w.pair(propOut, func() { w.array(0, func() {}) })
 								w.pair(propOutHit, func() { w.array(0, func() {}) })
 							})

@@ -1,0 +1,108 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <project source="@ROOT@/src">
+    <tests>
+      <test name="Tests\AChildTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\BInheritingTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\DirectoryTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\ExtendingTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\FileTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\FunctionTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\ImplementingTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\LargeTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\MethodTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\NamespaceTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\OnlyForeignTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\PartlyTest::testShared" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\PartlyTest::testWith#0" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\PartlyTest::testWith#a::b (1)" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\RecursiveTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\SmallTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\StrictMethodTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\StrictTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\TraitTest::testIt" size="unknown" status="unknown" time="0.000000"/>
+      <test name="tests/a.phpt" size="unknown" status="unknown" time="0.000000"/>
+    </tests>
+    <directory name="/">
+      <totals>
+        <lines total="107" comments="0" code="107" executable="15" executed="15" percent="100.00"/>
+        <methods count="7" tested="7" percent="100.00"/>
+        <functions count="1" tested="0" percent="0.00"/>
+        <classes count="4" tested="4" percent="100.00"/>
+        <traits count="2" tested="2" percent="100.00"/>
+      </totals>
+      <directory name="Sub">
+        <totals>
+          <lines total="14" comments="0" code="14" executable="1" executed="1" percent="100.00"/>
+          <methods count="1" tested="1" percent="100.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="1" tested="1" percent="100.00"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+        <file name="Deep.php" href="Sub/Deep.php.xml" hash="7e6ad9efde19cbe3c4fd733f5dcc1dfb4d33b48b">
+          <totals>
+            <lines total="14" comments="0" code="14" executable="1" executed="1" percent="100.00"/>
+            <methods count="1" tested="1" percent="100.00"/>
+            <functions count="0" tested="0" percent="0"/>
+            <classes count="1" tested="1" percent="100.00"/>
+            <traits count="0" tested="0" percent="0"/>
+          </totals>
+        </file>
+      </directory>
+      <file name="Base.php" href="Base.php.xml" hash="0f912f244ace4f3f6485095f5f083de5793cf610">
+        <totals>
+          <lines total="16" comments="0" code="16" executable="3" executed="3" percent="100.00"/>
+          <methods count="1" tested="1" percent="100.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="1" tested="1" percent="100.00"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+      </file>
+      <file name="Child.php" href="Child.php.xml" hash="f6134331a9e1deb1d9b0f21343aa427bd2ac6f13">
+        <totals>
+          <lines total="20" comments="0" code="20" executable="3" executed="3" percent="100.00"/>
+          <methods count="2" tested="2" percent="100.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="1" tested="1" percent="100.00"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+      </file>
+      <file name="Greets.php" href="Greets.php.xml" hash="0ad172ff443426f4b45f53ba412748414aee11a8">
+        <totals>
+          <lines total="14" comments="0" code="14" executable="1" executed="1" percent="100.00"/>
+          <methods count="1" tested="1" percent="100.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="0" tested="0" percent="0"/>
+          <traits count="1" tested="1" percent="100.00"/>
+        </totals>
+      </file>
+      <file name="NumberComparator.php" href="NumberComparator.php.xml" hash="90d0ce2b91d30b1acfd13d2829d36ad17c61b9d3">
+        <totals>
+          <lines total="14" comments="0" code="14" executable="1" executed="1" percent="100.00"/>
+          <methods count="1" tested="1" percent="100.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="1" tested="1" percent="100.00"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+      </file>
+      <file name="Whispers.php" href="Whispers.php.xml" hash="a7728a5d141c4f58b35074b4e02d500390cfd681">
+        <totals>
+          <lines total="12" comments="0" code="12" executable="1" executed="1" percent="100.00"/>
+          <methods count="1" tested="1" percent="100.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="0" tested="0" percent="0"/>
+          <traits count="1" tested="1" percent="100.00"/>
+        </totals>
+      </file>
+      <file name="functions.php" href="functions.php.xml" hash="5f1f593c03def8474f20d117b858331ef88c2733">
+        <totals>
+          <lines total="17" comments="0" code="17" executable="5" executed="5" percent="100.00"/>
+          <methods count="0" tested="0" percent="0"/>
+          <functions count="1" tested="0" percent="0.00"/>
+          <classes count="0" tested="0" percent="0"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+      </file>
+    </directory>
+  </project>
+</phpunit>

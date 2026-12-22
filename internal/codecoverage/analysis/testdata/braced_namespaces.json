@@ -7,6 +7,9 @@
                 "Namespace": "A",
                 "StartLine": 4,
                 "EndLine": 4,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             },
             {
@@ -15,6 +18,9 @@
                 "Namespace": "",
                 "StartLine": 8,
                 "EndLine": 8,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -30,6 +36,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 13,
             "Comments": 3,
@@ -58,6 +65,9 @@
                 "Namespace": "A",
                 "StartLine": 4,
                 "EndLine": 4,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             },
             {
@@ -66,6 +76,9 @@
                 "Namespace": "",
                 "StartLine": 8,
                 "EndLine": 8,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -81,6 +94,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 13,
             "Comments": 3,
@@ -109,6 +123,9 @@
                 "Namespace": "A",
                 "StartLine": 4,
                 "EndLine": 4,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             },
             {
@@ -117,6 +134,9 @@
                 "Namespace": "",
                 "StartLine": 8,
                 "EndLine": 8,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -132,6 +152,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 13,
             "Comments": 3,

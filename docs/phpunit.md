@@ -362,6 +362,11 @@ version's own writer, so the file is what that PHPUnit would write with
 | 12.5 | 12, Pest 4 | `Report\PHP::process()` | `<?php return \unserialize(...)` of the `CodeCoverage` object (its `__serialize()`: filter, settings, processed data, tests) |
 | 14.x | 13, Pest 5 | `Serialization\Serializer::serialize()` | serialization format 4: `buildInformation`, `basePath`, `codeCoverage` (processed data), `testResults` |
 
+`opcov convert` writes both without PHP: `--format php-12` is the first,
+`--format php` the second ([cli.md](cli.md#php-code-coverages-reports)). It can
+also apply `#[CoversClass]` and the other coverage attributes, which this
+converter does not.
+
 How the data goes in:
 
 - each report file is resolved against `paths.root` (or used as is in absolute

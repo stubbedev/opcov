@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -52,7 +53,13 @@ const (
 	crap4jThresholdHelp   = "CRAP index from which a method counts as crappy"
 	argExcludeSource      = "exclude-source-from-xml-coverage"
 	excludeSourceHelp     = "Leave the source code out of the phpunit-xml report"
+	argTargeting          = "coverage-targeting"
+	targetingHelp         = "Limit each test to what its #[Covers...] attributes name, read from the test classes in this directory (repeatable)"
+	argStrict             = "strict-coverage"
+	strictHelp            = "Leave out tests that run code their attributes do not name"
 	errOptionFormats      = "--%s applies only to --format %s"
+	errNeeds              = "--%s needs --%s"
+	warningPrefix         = "opcov: "
 	errBounds             = "--%s %d is larger than --%s %d"
 	errFilterPath         = "cannot resolve --%s %s: %v"
 	formatListSeparator   = " or "
@@ -60,7 +67,7 @@ const (
 )
 
 var (
-	codeCoverageFormats = []convert.Format{convert.Text, convert.Crap4J, convert.OpenClover, convert.PHPUnitXML, convert.JSONL, convert.PHP}
+	codeCoverageFormats = []convert.Format{convert.Text, convert.Crap4J, convert.OpenClover, convert.PHPUnitXML, convert.JSONL, convert.PHP, convert.PHP12}
 	textFormat          = []convert.Format{convert.Text}
 	optionFormats       = map[string][]convert.Format{
 		argIgnoreDeprecated: codeCoverageFormats,
@@ -71,6 +78,8 @@ var (
 		argHighLowerBound:   textFormat,
 		argCrap4JThreshold:  {convert.Crap4J},
 		argExcludeSource:    {convert.PHPUnitXML},
+		argTargeting:        codeCoverageFormats,
+		argStrict:           codeCoverageFormats,
 	}
 )
 
@@ -94,10 +103,12 @@ func convertCommand(version string) subcommand {
 				thresholdArg(argHighLowerBound, highLowerBoundHelp, defaults.Text.Thresholds.HighLower),
 				thresholdArg(argCrap4JThreshold, crap4jThresholdHelp, defaults.Crap4JThreshold),
 				{ID: argExcludeSource, Long: argExcludeSource, Help: excludeSourceHelp},
+				{ID: argTargeting, Long: argTargeting, ValueName: directoryName, Help: targetingHelp, Multiple: true},
+				{ID: argStrict, Long: argStrict, Help: strictHelp},
 			},
 		},
-		run: func(matches *cli.Matches, _ streams) (failure.Verdict, *failure.Failure) {
-			return failure.Clean, convertReport(matches, version)
+		run: func(matches *cli.Matches, out streams) (failure.Verdict, *failure.Failure) {
+			return failure.Clean, convertReport(matches, version, out.err)
 		},
 	}
 }
@@ -143,6 +154,13 @@ func codeCoverageOptions(matches *cli.Matches) (convert.CodeCoverageOptions, *fa
 	if matches.Has(argExcludeSource) {
 		options.Source = codecoverage.ExcludeSource
 	}
+	if matches.Has(argStrict) {
+		if !matches.Has(argTargeting) {
+			return options, failure.NewFailed(fmt.Sprintf(errNeeds, argStrict, argTargeting))
+		}
+		options.Targeting.Unlisted = codecoverage.RefuseUnlistedCode
+	}
+	options.Targeting.Tests = matches.Values(argTargeting)
 	low, high := int(matches.Number(argLowUpperBound)), int(matches.Number(argHighLowerBound))
 	if low > high {
 		return options, failure.NewFailed(fmt.Sprintf(errBounds, argLowUpperBound, low, argHighLowerBound, high))
@@ -165,7 +183,12 @@ func coverageFilter(matches *cli.Matches) (convert.Filter, *failure.Failure) {
 }
 
 type pathSink struct {
-	target string
+	target   string
+	warnings io.Writer
+}
+
+func (s pathSink) Warn(message string) {
+	fmt.Fprintln(s.warnings, warningPrefix+message)
 }
 
 func (s pathSink) WriteFile(write func(*bufio.Writer) error) error {
@@ -182,7 +205,7 @@ func (s pathSink) WriteDirectory(files []output.File) error {
 	return nil
 }
 
-func convertReport(matches *cli.Matches, version string) *failure.Failure {
+func convertReport(matches *cli.Matches, version string, warnings io.Writer) *failure.Failure {
 	path := matches.Value(argReport)
 	format, _ := convert.ParseFormat(matches.Value(argFormat))
 	if failed := checkOptionFormats(matches, format); failed != nil {
@@ -205,5 +228,5 @@ func convertReport(matches *cli.Matches, version string) *failure.Failure {
 		annotations = analysis.DisregardAnnotations
 	}
 	input := convert.Input{Report: path, Header: header, Format: format, Version: version, Filter: filter, Annotations: annotations, CodeCoverage: options}
-	return convert.Convert(input, pathSink{target: matches.Value(argOutput)})
+	return convert.Convert(input, pathSink{target: matches.Value(argOutput), warnings: warnings})
 }

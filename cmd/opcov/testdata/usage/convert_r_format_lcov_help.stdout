@@ -6,7 +6,7 @@ Arguments:
   <REPORT>  opcov report to convert
 
 Options:
-      --format <FORMAT>                   Format to write [possible values: clover, cobertura, lcov, html, text, crap4j, openclover, phpunit-xml, jsonl, php]
+      --format <FORMAT>                   Format to write [possible values: clover, cobertura, lcov, html, text, crap4j, openclover, phpunit-xml, jsonl, php, php-12]
   -o, --output <OUT>                      File to write, or directory for phpunit-xml and jsonl
       --coverage-filter <DIR>             Only convert files in this directory (repeatable)
       --disable-coverage-ignore           Disregard @codeCoverageIgnore annotations
@@ -18,5 +18,7 @@ Options:
       --high-lower-bound <N>              Lowest percentage colored as high in the text report [default: 90]
       --crap4j-threshold <N>              CRAP index from which a method counts as crappy [default: 30]
       --exclude-source-from-xml-coverage  Leave the source code out of the phpunit-xml report
+      --coverage-targeting <DIR>          Limit each test to what its #[Covers...] attributes name, read from the test classes in this directory (repeatable)
+      --strict-coverage                   Leave out tests that run code their attributes do not name
   -h, --help                              Print help
 

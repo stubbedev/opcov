@@ -29,6 +29,12 @@ const (
 	errRefusal           = "convert %v exits %d with %q, want exit code 2 and %q"
 	errWrote             = "convert %v wrote %s"
 	treeFixture          = "tree"
+	targetsFixture       = "targets"
+	targetsTests         = "tests"
+	targetingFlag        = "--coverage-targeting"
+	strictFlag           = "--strict-coverage"
+	php12Format          = "php-12"
+	errWarnings          = "convert %v warns\n%s\nwant\n%s"
 )
 
 var (
@@ -55,6 +61,27 @@ var conversions = []conversion{
 	{"coverage.cov", []string{formatFlag, "php"}},
 	{"disable-ignore/openclover.xml", []string{formatFlag, "openclover", disableIgnoreFlag}},
 	{"ignore-deprecated/openclover.xml", []string{formatFlag, "openclover", "--ignore-deprecated-code"}},
+	{"coverage-12.cov", []string{formatFlag, php12Format}},
+	{"disregard/coverage-12.cov", []string{formatFlag, php12Format, disableIgnoreFlag, "--ignore-deprecated-code"}},
+	{"targeting/coverage.cov", targeted("php")},
+	{"targeting/coverage-12.cov", targeted(php12Format)},
+	{"targeting/openclover.xml", targeted("openclover")},
+	{"targeting/xml", targeted("phpunit-xml")},
+	{"strict/coverage.cov", targeted("php", strictFlag)},
+	{"strict/coverage-12.cov", targeted(php12Format, strictFlag)},
+	{"strict/openclover.xml", targeted("openclover", strictFlag)},
+}
+
+func targeted(format string, extra ...string) []string {
+	return append([]string{formatFlag, format, targetingFlag, rootToken + pathSeparator + targetsTests}, extra...)
+}
+
+func located(args []string, root string) []string {
+	resolved := make([]string, len(args))
+	for index, arg := range args {
+		resolved[index] = strings.ReplaceAll(arg, rootToken, root)
+	}
+	return resolved
 }
 
 func copyProject(t *testing.T, from, to string) {
@@ -139,7 +166,7 @@ func TestCodeCoverageFormatsMatchPHPCodeCoverage(t *testing.T) {
 			}
 			t.Run(fixture.Name()+pathSeparator+each.golden, func(t *testing.T) {
 				out := filepath.Join(t.TempDir(), convertedName)
-				args := append([]string{convertCommandName, report, outputFlag, out}, each.args...)
+				args := append([]string{convertCommandName, report, outputFlag, out}, located(each.args, root)...)
 				if got := runOpcov(args...); got.code != exitOK {
 					t.Fatalf(errConverts, each.golden, got.code, got.stderr)
 				}
@@ -166,7 +193,12 @@ func TestCodeCoverageFormatsMatchPHPCodeCoverage(t *testing.T) {
 
 func treeProject(t *testing.T) (string, string) {
 	t.Helper()
-	base := filepath.Join(codeCoverageFixtures, treeFixture)
+	return codeCoverageProject(t, treeFixture)
+}
+
+func codeCoverageProject(t *testing.T, fixture string) (string, string) {
+	t.Helper()
+	base := filepath.Join(codeCoverageFixtures, fixture)
 	root := t.TempDir()
 	copyProject(t, filepath.Join(base, fixtureProject), root)
 	return root, instantiateReport(t, filepath.Join(base, fixtureReport), root)
@@ -183,6 +215,10 @@ func TestCodeCoverageOptionsRefuseFormatsTheyDoNotApplyTo(t *testing.T) {
 		{[]string{formatFlag, "clover", "--ignore-deprecated-code"}, "--ignore-deprecated-code applies only to --format a php-code-coverage format"},
 		{[]string{formatFlag, "text", "--low-upper-bound", "high"}, "invalid value 'high' for '--low-upper-bound <N>': invalid digit found in string"},
 		{[]string{formatFlag, "text", "--low-upper-bound", "95"}, "--low-upper-bound 95 is larger than --high-lower-bound 90"},
+		{[]string{formatFlag, "lcov", targetingFlag, root}, "--coverage-targeting applies only to --format a php-code-coverage format"},
+		{[]string{formatFlag, "php", strictFlag}, "--strict-coverage needs --coverage-targeting"},
+		{[]string{formatFlag, "php", targetingFlag, filepath.Join(root, "absent")}, "absent: it does not exist"},
+		{[]string{formatFlag, "php", targetingFlag, root}, `cannot find the class of test T\CafeTest::testPrix: no PHP file in the directories of the tests declares T\CafeTest`},
 	} {
 		out := filepath.Join(root, convertedName)
 		got := runOpcov(append([]string{convertCommandName, report, outputFlag, out}, each.args...)...)
@@ -217,4 +253,37 @@ func TestCoverageFilterKeepsOnlyTheFilesUnderItsDirectories(t *testing.T) {
 	}
 	expectContains(t, "text", readFile(t, out), "App\\Model\\User", "App\\Model\\HasName")
 	expectLacks(t, "text", readFile(t, out), "App\\Service\\Mailer", "App\\Café\\Menü")
+}
+
+func TestCoverageTargetingWarnsAboutTheTestsItLeavesOut(t *testing.T) {
+	root, report := codeCoverageProject(t, targetsFixture)
+	for _, each := range []struct {
+		golden string
+		args   []string
+	}{
+		{"targeting/warnings.txt", targeted("php")},
+		{"targeting/warnings-12.txt", targeted(php12Format)},
+		{"strict/warnings.txt", targeted("php", strictFlag)},
+		{"strict/warnings-12.txt", targeted(php12Format, strictFlag)},
+	} {
+		args := append([]string{convertCommandName, report, outputFlag, filepath.Join(t.TempDir(), convertedName)}, located(each.args, root)...)
+		got := runOpcov(args...)
+		want := readFile(t, filepath.Join(codeCoverageFixtures, targetsFixture, fixtureGolden, filepath.FromSlash(each.golden)))
+		if warned := strings.ReplaceAll(got.stderr, root, rootToken); got.code != exitOK || warned != want {
+			t.Errorf(errWarnings, each.args, warned, want)
+		}
+	}
+}
+
+func TestCoverageTargetingTakesACollectedFileThatDoesNotParse(t *testing.T) {
+	root, report := codeCoverageProject(t, targetsFixture)
+	writeFile(t, filepath.Join(root, "src", "Broken.php"), brokenSource)
+	out := filepath.Join(root, convertedName)
+	if got := runOpcov(append([]string{convertCommandName, report, outputFlag, out}, located(targeted("openclover"), root)...)...); got.code != exitOK {
+		t.Fatalf(errConverts, "openclover", got.code, got.stderr)
+	}
+	want := readFile(t, filepath.Join(codeCoverageFixtures, targetsFixture, fixtureGolden, "targeting", "openclover.xml"))
+	if got := normalised(readFile(t, out), root); got != want {
+		t.Errorf(errGolden, targetsFixture, "openclover", out, got, want)
+	}
 }

@@ -1,0 +1,35 @@
+{
+    "honour": {
+        "ExecutableLines": [
+            {
+                "Line": 12,
+                "Branch": 1
+            }
+        ],
+        "Ignored": [
+            5
+        ]
+    },
+    "ignoreDeprecated": {
+        "ExecutableLines": [
+            {
+                "Line": 12,
+                "Branch": 1
+            }
+        ],
+        "Ignored": [
+            5
+        ]
+    },
+    "disregard": {
+        "ExecutableLines": [
+            {
+                "Line": 12,
+                "Branch": 1
+            }
+        ],
+        "Ignored": [
+            5
+        ]
+    }
+}

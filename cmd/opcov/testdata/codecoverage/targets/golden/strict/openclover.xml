@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<coverage clover="14.5.2" generated="0">
+  <project timestamp="0" name="OpenClover Coverage">
+    <metrics files="7" loc="107" ncloc="107" classes="6" complexity="10" elements="28" coveredelements="27" conditionals="6" coveredconditionals="5" statements="15" coveredstatements="15" methods="7" coveredmethods="7"/>
+    <package name="App">
+      <metrics complexity="7" elements="17" coveredelements="17" conditionals="2" coveredconditionals="2" statements="9" coveredstatements="9" methods="6" coveredmethods="6"/>
+      <file name="Base.php" path="@ROOT@/src/Base.php">
+        <metrics loc="16" ncloc="16" classes="1" complexity="2" elements="6" coveredelements="6" conditionals="2" coveredconditionals="2" statements="3" coveredstatements="3" methods="1" coveredmethods="1"/>
+        <class name="Base">
+          <metrics complexity="2" elements="6" coveredelements="6" conditionals="2" coveredconditionals="2" statements="3" coveredstatements="3" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="7" type="method" complexity="2" count="7" signature="base(bool $loud): string" visibility="public"/>
+        <line num="9" type="stmt" count="7"/>
+        <line num="10" type="stmt" count="5"/>
+        <line num="13" type="stmt" count="2"/>
+      </file>
+      <file name="Child.php" path="@ROOT@/src/Child.php">
+        <metrics loc="20" ncloc="20" classes="1" complexity="2" elements="5" coveredelements="5" conditionals="0" coveredconditionals="0" statements="3" coveredstatements="3" methods="2" coveredmethods="2"/>
+        <class name="Child">
+          <metrics complexity="2" elements="5" coveredelements="5" conditionals="0" coveredconditionals="0" statements="3" coveredstatements="3" methods="2" coveredmethods="2"/>
+        </class>
+        <line num="9" type="method" complexity="1" count="5" signature="run(int $times): string" visibility="public"/>
+        <line num="11" type="stmt" count="5"/>
+        <line num="12" type="stmt" count="5"/>
+        <line num="15" type="method" complexity="1" count="3" signature="idle(): int" visibility="public"/>
+        <line num="17" type="stmt" count="3"/>
+      </file>
+      <file name="Greets.php" path="@ROOT@/src/Greets.php">
+        <metrics loc="14" ncloc="14" classes="1" complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        <class name="Greets">
+          <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="9" type="method" complexity="1" count="3" signature="greet(): string" visibility="public"/>
+        <line num="11" type="stmt" count="3"/>
+      </file>
+      <file name="NumberComparator.php" path="@ROOT@/src/NumberComparator.php">
+        <metrics loc="14" ncloc="14" classes="1" complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        <class name="NumberComparator">
+          <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="9" type="method" complexity="1" count="3" signature="weight(): int" visibility="public"/>
+        <line num="11" type="stmt" count="3"/>
+      </file>
+      <file name="Whispers.php" path="@ROOT@/src/Whispers.php">
+        <metrics loc="12" ncloc="12" classes="1" complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        <class name="Whispers">
+          <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="7" type="method" complexity="1" count="3" signature="whisper(): string" visibility="public"/>
+        <line num="9" type="stmt" count="3"/>
+      </file>
+    </package>
+    <package name="App\Sub">
+      <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+      <file name="Deep.php" path="@ROOT@/src/Sub/Deep.php">
+        <metrics loc="14" ncloc="14" classes="1" complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        <class name="Deep">
+          <metrics complexity="1" elements="2" coveredelements="2" conditionals="0" coveredconditionals="0" statements="1" coveredstatements="1" methods="1" coveredmethods="1"/>
+        </class>
+        <line num="9" type="method" complexity="1" count="4" signature="deep(): int" visibility="public"/>
+        <line num="11" type="stmt" count="4"/>
+      </file>
+    </package>
+    <package name="global">
+      <metrics complexity="2" elements="9" coveredelements="8" conditionals="4" coveredconditionals="3" statements="5" coveredstatements="5" methods="0" coveredmethods="0"/>
+      <file name="functions.php" path="@ROOT@/src/functions.php">
+        <metrics loc="17" ncloc="17" classes="0" complexity="2" elements="9" coveredelements="8" conditionals="4" coveredconditionals="3" statements="5" coveredstatements="5" methods="0" coveredmethods="0"/>
+        <line num="7" type="stmt" count="3"/>
+        <line num="9" type="stmt" count="3"/>
+        <line num="10" type="stmt" count="3"/>
+        <line num="13" type="stmt" count="3"/>
+        <line num="16" type="stmt" count="3"/>
+      </file>
+    </package>
+  </project>
+</coverage>

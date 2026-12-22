@@ -11,6 +11,15 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Added
+
+- `opcov convert --coverage-targeting <DIR>` limits what each test covers to the
+  code its `#[CoversClass]`, `#[CoversMethod]` and other coverage attributes
+  name, and `--strict-coverage` leaves out tests that run anything else, as
+  PHPUnit does. Both apply to php-code-coverage's formats (#242).
+- `opcov convert --format php-12` writes the `.cov` of php-code-coverage 12, for
+  PHPUnit 12, Pest 4 and phpcov 11 (#242).
+
 ### Changed
 
 - `opcov/phpunit` is a plain Composer library instead of a Composer plugin, so

@@ -43,6 +43,8 @@ const (
 	jsonlDebug      = "JSONL"
 	phpName         = "php"
 	phpDebug        = "PHP"
+	php12Name       = "php-12"
+	php12Debug      = "PHP (php-code-coverage 12)"
 	pathSeparator   = "/"
 )
 
@@ -59,6 +61,7 @@ const (
 	PHPUnitXML
 	JSONL
 	PHP
+	PHP12
 )
 
 type target interface {
@@ -87,9 +90,10 @@ func (render directoryTarget) emit(c *context, sink Sink) error {
 }
 
 type formatInfo struct {
-	name   string
-	debug  string
-	target target
+	name    string
+	debug   string
+	target  target
+	release analysis.Release
 }
 
 var formats = [...]formatInfo{
@@ -103,6 +107,7 @@ var formats = [...]formatInfo{
 	PHPUnitXML: {name: phpunitXMLName, debug: phpunitXMLDebug, target: directoryTarget(writePHPUnitXML)},
 	JSONL:      {name: jsonlName, debug: jsonlDebug, target: directoryTarget(writeJSONL)},
 	PHP:        {name: phpName, debug: phpDebug, target: fileTarget(writePHP)},
+	PHP12:      {name: php12Name, debug: php12Debug, target: fileTarget(writePHP12), release: analysis.Release12},
 }
 
 func FormatNames() []string {
@@ -143,7 +148,9 @@ func (f Filter) admits(disk string) bool {
 type context struct {
 	Input
 	debug    string
+	release  analysis.Release
 	excluded exclusion
+	warn     func(string)
 }
 
 func (c *context) fail(err error) *failure.Failure {
@@ -193,7 +200,7 @@ func each[T any](c *context, work func(int, *view.FileView, report.FileCoverage)
 
 func Convert(input Input, sink Sink) *failure.Failure {
 	format := formats[input.Format]
-	c := &context{Input: input, debug: format.debug}
+	c := &context{Input: input, debug: format.debug, release: format.release, warn: sink.Warn}
 	excluded, err := exclusionOf(input)
 	if err != nil {
 		return c.fail(err)

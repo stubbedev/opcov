@@ -7,6 +7,11 @@
                 "Namespace": "N",
                 "StartLine": 5,
                 "EndLine": 5,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "N\\T"
+                ],
                 "Methods": []
             },
             {
@@ -15,6 +20,9 @@
                 "Namespace": "N",
                 "StartLine": 7,
                 "EndLine": 7,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "__construct",
@@ -38,6 +46,9 @@
                 "Signature": "&h(): ?N\\Z",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "N\\I"
         ],
         "Lines": {
             "Lines": 14,
@@ -77,6 +88,11 @@
                 "Namespace": "N",
                 "StartLine": 5,
                 "EndLine": 5,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "N\\T"
+                ],
                 "Methods": []
             },
             {
@@ -85,6 +101,9 @@
                 "Namespace": "N",
                 "StartLine": 7,
                 "EndLine": 7,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "__construct",
@@ -108,6 +127,9 @@
                 "Signature": "&h(): ?N\\Z",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "N\\I"
         ],
         "Lines": {
             "Lines": 14,
@@ -147,6 +169,11 @@
                 "Namespace": "N",
                 "StartLine": 5,
                 "EndLine": 5,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": [
+                    "N\\T"
+                ],
                 "Methods": []
             },
             {
@@ -155,6 +182,9 @@
                 "Namespace": "N",
                 "StartLine": 7,
                 "EndLine": 7,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "__construct",
@@ -178,6 +208,9 @@
                 "Signature": "&h(): ?N\\Z",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "N\\I"
         ],
         "Lines": {
             "Lines": 14,

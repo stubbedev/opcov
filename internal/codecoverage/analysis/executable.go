@@ -58,8 +58,8 @@ func (e executable) restrict(lines lineSet) []int {
 	return kept
 }
 
-func findExecutableLines(nodes []*node, src source) executable {
-	f := &executableFinder{
+func newExecutableFinder(src source) *executableFinder {
+	return &executableFinder{
 		src:             src,
 		lines:           newOrderedLines[int](),
 		operators:       newOrderedLines[struct{}](),
@@ -70,18 +70,26 @@ func findExecutableLines(nodes []*node, src source) executable {
 		commentsToCheck: map[int]string{},
 		arrayItemValues: map[*node]bool{},
 	}
+}
+
+func findExecutableLines(nodes []*node, src source) executable {
+	f := newExecutableFinder(src)
 	walkTree(nodes, f.enter, f.leave)
 	f.stripBlankAndCommentOnlyLines()
 	f.markMatchBoundaryLinesWithoutOtherCode()
-	for line := range f.unsets {
-		f.lines.unset(line)
-	}
+	f.unsetMarked()
 	f.operators.each(func(line int, _ struct{}) {
 		if !f.lines.has(line) {
 			f.operators.unset(line)
 		}
 	})
 	return executable{lines: f.lines, operators: f.operators}
+}
+
+func (f *executableFinder) unsetMarked() {
+	for line := range f.unsets {
+		f.lines.unset(line)
+	}
 }
 
 func (f *executableFinder) enter(n *node) {
@@ -98,31 +106,36 @@ func (f *executableFinder) enter(n *node) {
 	f.collectComments(n)
 	switch {
 	case n.is(kindString, kindStringPart):
-		for line := n.start.line + 1; line < n.end.line; line++ {
-			f.lines.unset(line)
-		}
+		f.stripMultilineStringInterior(n)
 	case n.is(kindInterface, kindAttribute):
 		f.unsets.addRange(n.start.line, n.end.line)
 	case n.is(alwaysIgnoredKinds[:]...):
 	case n.kind == kindMatch:
 		f.enterMatch(n)
-	case n.kind == kindExpression && n.operand.kind == kindThrow:
-		line := n.operand.operand.end.line
-		f.setLineBranch(line, line, f.branch())
 	case n.kind == kindExpression && sideEffectFree(n.operand):
 	case n.is(kindEnum, kindFunction, kindClass, kindClassMethod, kindClosure, kindTrait):
 		f.enterCallableOrClassLike(n)
 	case n.kind == kindPropertyHook:
 		f.enterPropertyHook(n)
+	case n.kind == kindTernary:
+		f.enterTernary(n)
+	case n.kind == kindCoalesce:
+		f.enterCoalesce(n)
+	default:
+		f.enterStatement(n)
+	}
+}
+
+func (f *executableFinder) enterStatement(n *node) {
+	switch {
+	case n.kind == kindExpression && n.operand.kind == kindThrow:
+		line := n.operand.operand.end.line
+		f.setLineBranch(line, line, f.branch())
 	case n.kind == kindArrowFunction:
 		start := max(n.start.line+1, n.operand.start.line)
 		if n.operand.end.line >= start {
 			f.setLineBranch(start, n.operand.end.line, f.branch())
 		}
-	case n.kind == kindTernary:
-		f.enterTernary(n)
-	case n.kind == kindCoalesce:
-		f.enterCoalesce(n)
 	case n.is(kindIf, kindElseIf):
 		f.setLineBranch(n.cond.start.line, n.cond.start.line, f.branch())
 	case n.kind == kindCase:
@@ -187,10 +200,20 @@ func (f *executableFinder) collectComments(n *node) {
 	}
 }
 
-func (f *executableFinder) enterMatch(n *node) {
+func (f *executableFinder) stripMultilineStringInterior(n *node) {
+	for line := n.start.line + 1; line < n.end.line; line++ {
+		f.lines.unset(line)
+	}
+}
+
+func (f *executableFinder) enterMatchArms(n *node) {
 	for _, arm := range n.branches {
 		f.setLineBranch(arm.operand.start.line, arm.operand.end.line, f.branch())
 	}
+}
+
+func (f *executableFinder) enterMatch(n *node) {
+	f.enterMatchArms(n)
 	if len(n.branches) == 0 {
 		return
 	}
@@ -259,7 +282,7 @@ func (f *executableFinder) enterCallableOrClassLike(n *node) {
 	if n.is(kindFunction, kindClassMethod) {
 		f.unsetParameterLines(n)
 	}
-	concrete := n.is(kindEnum, kindClass, kindTrait)
+	concrete := n.isConcreteClassLike()
 	for _, stmt := range n.stmts {
 		if stmt.kind == kindNop {
 			continue
@@ -276,7 +299,13 @@ func (f *executableFinder) enterCallableOrClassLike(n *node) {
 			}
 		}
 	}
-	if concrete || !emptyBody(n) {
+	if !concrete {
+		f.enterEmptyBody(n)
+	}
+}
+
+func (f *executableFinder) enterEmptyBody(n *node) {
+	if !emptyBody(n) {
 		return
 	}
 	if n.end.line == n.start.line && f.lines.has(n.start.line) {
@@ -332,6 +361,10 @@ func (f *executableFinder) enterTernary(n *node) {
 		f.arrayItemValues[n.otherwise] = true
 		return
 	}
+	f.enterTernaryBranches(n)
+}
+
+func (f *executableFinder) enterTernaryBranches(n *node) {
 	if n.then != nil && n.start.line != n.then.end.line {
 		f.setLineBranch(n.then.start.line, n.then.end.line, f.branch())
 	}

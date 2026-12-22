@@ -42,19 +42,33 @@ func (r *rawLines) keep(admitted func(int) bool) {
 	r.order = kept
 }
 
+type rawLine struct {
+	number int
+	status lineStatus
+}
+
+func (r *rawLines) snapshot() []rawLine {
+	lines := make([]rawLine, len(r.order))
+	for index, line := range r.order {
+		lines[index] = rawLine{number: line, status: r.status[line]}
+	}
+	return lines
+}
+
 type lineFilter struct {
 	blank    map[int]bool
 	ignored  Ignored
 	found    *analysis.Result
 	branchOf map[int]int
+	release  analysis.Release
 }
 
-func newLineFilter(source string, ignored Ignored, found *analysis.Result) lineFilter {
+func newLineFilter(source string, ignored Ignored, found *analysis.Result, release analysis.Release) lineFilter {
 	branchOf := make(map[int]int, len(found.ExecutableLines))
 	for _, each := range found.ExecutableLines {
 		branchOf[each.Line] = each.Branch
 	}
-	return lineFilter{blank: blankLines(source), ignored: ignored, found: found, branchOf: branchOf}
+	return lineFilter{blank: blankLines(source), ignored: ignored, found: found, branchOf: branchOf, release: release}
 }
 
 func (f lineFilter) apply(raw *rawLines) {
@@ -68,7 +82,11 @@ func (f lineFilter) apply(raw *rawLines) {
 			raw.set(line, notExecuted)
 		}
 	}
-	f.markByBranch(raw)
+	if f.release == analysis.Release12 {
+		f.markByBranch12(raw)
+	} else {
+		f.markByBranch(raw)
+	}
 	for _, line := range f.found.DeadLines {
 		raw.set(line, notExecutable)
 	}
@@ -96,5 +114,24 @@ func (f lineFilter) markByBranch(raw *rawLines) {
 			continue
 		}
 		raw.set(each.Line, status)
+	}
+}
+
+func (f lineFilter) markByBranch12(raw *rawLines) {
+	linesOf := make(map[int][]int)
+	for _, each := range f.found.ExecutableLines {
+		linesOf[each.Branch] = append(linesOf[each.Branch], each.Line)
+	}
+	for _, line := range raw.snapshot() {
+		branch, mapped := f.branchOf[line.number]
+		if !mapped {
+			continue
+		}
+		for _, sibling := range linesOf[branch] {
+			raw.set(sibling, line.status)
+		}
+		if line.status == executed {
+			delete(linesOf, branch)
+		}
 	}
 }

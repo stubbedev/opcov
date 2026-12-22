@@ -7,6 +7,11 @@
                 "Namespace": "App\\Model",
                 "StartLine": 13,
                 "EndLine": 31,
+                "Parent": "App\\Model\\Root",
+                "Interfaces": [
+                    "App\\Model\\Shape"
+                ],
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "make",
@@ -72,6 +77,9 @@
                 "Signature": "noTypes($a, $b, $c)",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "App\\Model\\Shape"
         ],
         "Lines": {
             "Lines": 41,
@@ -125,6 +133,11 @@
                 "Namespace": "App\\Model",
                 "StartLine": 13,
                 "EndLine": 31,
+                "Parent": "App\\Model\\Root",
+                "Interfaces": [
+                    "App\\Model\\Shape"
+                ],
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "make",
@@ -190,6 +203,9 @@
                 "Signature": "noTypes($a, $b, $c)",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "App\\Model\\Shape"
         ],
         "Lines": {
             "Lines": 41,
@@ -243,6 +259,11 @@
                 "Namespace": "App\\Model",
                 "StartLine": 13,
                 "EndLine": 31,
+                "Parent": "App\\Model\\Root",
+                "Interfaces": [
+                    "App\\Model\\Shape"
+                ],
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "make",
@@ -308,6 +329,9 @@
                 "Signature": "noTypes($a, $b, $c)",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "App\\Model\\Shape"
         ],
         "Lines": {
             "Lines": 41,

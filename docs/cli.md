@@ -92,7 +92,7 @@ opcov convert out.json --format phpunit-xml -o coverage-xml
 | Flag | Meaning |
 |---|---|
 | `<REPORT>` | The opcov report to read. |
-| `--format <FORMAT>` | The format to write: `clover`, `cobertura`, `lcov`, `html`, or php-code-coverage's `text`, `crap4j`, `openclover`, `phpunit-xml`, `jsonl` or `php`. |
+| `--format <FORMAT>` | The format to write: `clover`, `cobertura`, `lcov`, `html`, or php-code-coverage's `text`, `crap4j`, `openclover`, `phpunit-xml`, `jsonl`, `php` or `php-12`. |
 | `-o, --output <OUT>` | The file to write; a directory for `phpunit-xml` and `jsonl`. |
 | `--coverage-filter <DIR>` | Convert only the files under this directory. Repeatable; every format. |
 | `--disable-coverage-ignore` | Disregard `@codeCoverageIgnore`, `@codeCoverageIgnoreStart`/`End` and the `#[CodeCoverageIgnore]` attribute. Every format. |
@@ -266,35 +266,97 @@ opcov's outcomes and loop branches numbered as the PHP driver numbers them,
 so the branch counts are the ones PHPUnit shows with opcov; the buckets are
 not tests.
 
+`php-12` is the `.cov` of php-code-coverage 12.5.8, which PHPUnit 12 and Pest 4
+use: the serialized `CodeCoverage` object, computed with that version's
+rules for executable and ignored lines, as `vendor/bin/opcov-cov` writes it next
+to PHPUnit 12. Choose it by the version of phpcov or PHPUnit that will read the
+file; the report does not say which one that is.
+
 | Flag | Formats | Meaning |
 |---|---|---|
-| `--ignore-deprecated-code` | all six | Leave out code marked `@deprecated`. |
+| `--ignore-deprecated-code` | all seven | Leave out code marked `@deprecated`. |
 | `--only-summary-for-coverage-text` | `text` | Write only the summary. |
 | `--show-uncovered-for-coverage-text` | `text` | Also list classes no test executed. |
 | `--colors` | `text` | Colour the report. |
 | `--low-upper-bound <N>`, `--high-lower-bound <N>` | `text` | Colour thresholds, 50 and 90 by default as in PHPUnit. |
 | `--crap4j-threshold <N>` | `crap4j` | CRAP index from which a method counts as crappy, 30 by default. |
 | `--exclude-source-from-xml-coverage` | `phpunit-xml` | Leave the tokenised source out of the per-file reports. |
+| `--coverage-targeting <DIR>` | all seven | Count for each test only the code its attributes name. `<DIR>` holds the test classes. Repeatable. See [Coverage targeting](#coverage-targeting). |
+| `--strict-coverage` | all seven | Leave out the tests that run code their attributes do not name. Needs `--coverage-targeting`. |
 
 The time a report was generated is written as the Unix epoch (`1970-01-01
 00:00:00` UTC, timestamp `0`), so a conversion is reproducible; the tests carry
 size and status `unknown` and time `0`, because the report records neither.
 OpenClover's project is named `OpenClover Coverage` as PHPUnit names it.
 
+#### Coverage targeting
+
+PHPUnit limits what a test covers to the code its class names in
+`#[CoversClass]`, `#[CoversMethod]`, `#[CoversFunction]`, `#[CoversTrait]`,
+`#[CoversNamespace]`, `#[CoversClassesThatExtendClass]`,
+`#[CoversClassesThatImplementInterface]`, `#[CoversFile]`, `#[CoversDirectory]`
+and `#[CoversDirectoryRecursively]`. The report holds everything each test ran,
+so by default a conversion equals PHPUnit's `--disable-coverage-targeting`. With
+`--coverage-targeting` the conversion applies the attributes as PHPUnit does:
+
+```sh
+opcov convert out.json --format openclover -o openclover.xml --coverage-targeting tests
+```
+
+- The attributes are read from the PHP files under `<DIR>`, as they are now: the
+  report does not record the test files, so convert with the tests that ran. An
+  argument must be a string, `Foo::class`, or a concatenation of those with
+  `__DIR__`, `__FILE__` and `DIRECTORY_SEPARATOR`.
+- Every test in the report named `Class::method` needs its class, and the trait
+  or parent that declares the method, under one of the directories; otherwise
+  the conversion fails and names the test. A PHPT test has no attributes and is
+  counted in full.
+- `#[CoversNothing]` on the class or the method leaves the test out.
+- A test that names code which does not exist is left out, as PHPUnit leaves it
+  out, with PHPUnit's message on standard error. `#[CoversFile]` and the
+  directory attributes are ignored, with a message, when they point outside the
+  collected code.
+- The code that can be named is every PHP file under the report's
+  `collect_paths`, less `exclude_paths`, whether or not a test loaded it, and
+  every file in the report. `exclude_pattern` is not applied: a file it excludes
+  can still be named.
+- `--strict-coverage` is PHPUnit's option: a test with `#[Covers...]` attributes
+  that runs code neither they nor its `#[Uses...]` attributes name is left out,
+  and the code is listed on standard error. Tests marked `#[Medium]` or
+  `#[Large]` are exempt, as are subclasses of `sebastian/comparator`'s
+  `Comparator`.
+- `php-12` follows PHPUnit 12, which has no file and directory attributes.
+
+The exit code stays 0 when tests are left out. PHPUnit's
+`--require-coverage-metadata` and `--require-coverage-contribution` mark tests as
+risky while they run and do not change what a conversion writes.
+
+#### php-code-coverage's HTML report
+
+`--format html` is opcov's own page. php-code-coverage's HTML report comes from
+the `.cov`, rendered by php-code-coverage itself:
+
+```sh
+opcov convert out.json --format php -o cov/opcov.cov
+phpcov merge --html coverage-html cov
+```
+
+phpcov 13.1.1 to 13.2.1 read `php`, phpcov 11 reads `php-12`. The result is the
+report php-code-coverage renders from the same data, so `opcov convert` has no format of
+its own for it: it would be a copy of php-code-coverage's templates, styles and
+scripts that has to follow each of its releases.
+
 Left out, with the reason:
 
 - **Path coverage** (`--path-coverage`, the `Paths:` lines and path counts):
   opcov records outcomes and loop iterations, not paths through a function,
   so there is nothing to report.
-- **`#[CoversClass]`/`#[UsesClass]` targeting and strict coverage**
-  (`--strict-coverage`, unintentionally covered code): the report holds what
-  each test ran, not what it declares to cover; PHPUnit applies these while
-  the tests run, with opcov as its driver.
-- **php-code-coverage's HTML report**: `--format html` is opcov's own page.
+- **Coverage targeting of Pest tests** (`covers()`, `mutates()`): Pest declares
+  them by calling functions, not in attributes, and generates the test classes
+  while it runs, so there is no class to read and `--coverage-targeting` fails
+  on a report with such tests.
 - **Test sizes and results** (the size columns and `status` attributes): not
   in the report.
-- **`.cov` for PHPUnit 12** (php-code-coverage 12): its serialization format
-  differs; write it with the PHP package (`opcov/phpunit`).
 
 ## `opcov gate`
 

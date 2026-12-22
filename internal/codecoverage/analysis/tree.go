@@ -108,6 +108,10 @@ func (n *node) is(kinds ...nodeKind) bool {
 	return slices.Contains(kinds, n.kind)
 }
 
+func (n *node) isConcreteClassLike() bool {
+	return n.is(kindEnum, kindClass, kindTrait)
+}
+
 func walkTree(nodes []*node, enter func(*node), leave func(*node)) {
 	for _, n := range nodes {
 		enter(n)

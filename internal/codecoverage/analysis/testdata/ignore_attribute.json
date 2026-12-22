@@ -7,6 +7,9 @@
                 "Namespace": "Tests",
                 "StartLine": 8,
                 "EndLine": 14,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -24,6 +27,9 @@
                 "Namespace": "Tests",
                 "StartLine": 16,
                 "EndLine": 57,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "ignored",
@@ -65,6 +71,9 @@
                 "Namespace": "Tests",
                 "StartLine": 66,
                 "EndLine": 66,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -75,6 +84,9 @@
                 "Namespace": "Tests",
                 "StartLine": 69,
                 "EndLine": 69,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -106,6 +118,9 @@
                 "Signature": "docBeforeAttribute()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "Tests\\I"
         ],
         "Lines": {
             "Lines": 85,
@@ -232,6 +247,9 @@
                 "Namespace": "Tests",
                 "StartLine": 8,
                 "EndLine": 14,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -249,6 +267,9 @@
                 "Namespace": "Tests",
                 "StartLine": 16,
                 "EndLine": 57,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "ignored",
@@ -290,6 +311,9 @@
                 "Namespace": "Tests",
                 "StartLine": 66,
                 "EndLine": 66,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -300,6 +324,9 @@
                 "Namespace": "Tests",
                 "StartLine": 69,
                 "EndLine": 69,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -331,6 +358,9 @@
                 "Signature": "docBeforeAttribute()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "Tests\\I"
         ],
         "Lines": {
             "Lines": 85,
@@ -457,6 +487,9 @@
                 "Namespace": "Tests",
                 "StartLine": 8,
                 "EndLine": 14,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -474,6 +507,9 @@
                 "Namespace": "Tests",
                 "StartLine": 16,
                 "EndLine": 57,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "ignored",
@@ -515,6 +551,9 @@
                 "Namespace": "Tests",
                 "StartLine": 66,
                 "EndLine": 66,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -525,6 +564,9 @@
                 "Namespace": "Tests",
                 "StartLine": 69,
                 "EndLine": 69,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
@@ -556,6 +598,9 @@
                 "Signature": "docBeforeAttribute()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "Tests\\I"
         ],
         "Lines": {
             "Lines": 85,

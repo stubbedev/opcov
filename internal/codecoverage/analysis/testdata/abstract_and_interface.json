@@ -7,6 +7,9 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 2,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -32,6 +35,11 @@
                 "Namespace": "",
                 "StartLine": 4,
                 "EndLine": 13,
+                "Parent": "Abs",
+                "Interfaces": [
+                    "Ifc"
+                ],
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -103,6 +111,9 @@
                 "Signature": "g()",
                 "Complexity": 2
             }
+        ],
+        "Interfaces": [
+            "Ifc"
         ],
         "Lines": {
             "Lines": 18,
@@ -174,6 +185,9 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 2,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -199,6 +213,11 @@
                 "Namespace": "",
                 "StartLine": 4,
                 "EndLine": 13,
+                "Parent": "Abs",
+                "Interfaces": [
+                    "Ifc"
+                ],
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -270,6 +289,9 @@
                 "Signature": "g()",
                 "Complexity": 2
             }
+        ],
+        "Interfaces": [
+            "Ifc"
         ],
         "Lines": {
             "Lines": 18,
@@ -341,6 +363,9 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 2,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -366,6 +391,11 @@
                 "Namespace": "",
                 "StartLine": 4,
                 "EndLine": 13,
+                "Parent": "Abs",
+                "Interfaces": [
+                    "Ifc"
+                ],
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -437,6 +467,9 @@
                 "Signature": "g()",
                 "Complexity": 2
             }
+        ],
+        "Interfaces": [
+            "Ifc"
         ],
         "Lines": {
             "Lines": 18,

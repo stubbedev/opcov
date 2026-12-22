@@ -53,6 +53,43 @@ type Data struct {
 	Tests     []report.TestIndex
 }
 
+type Admits func(line int) bool
+
+type Scope func(test report.TestIndex, path string) (Admits, bool)
+
+func (d Data) Within(scope Scope) Data {
+	admitted := make(map[report.TestIndex]Admits, len(d.Tests))
+	scoped := Data{Path: d.Path, Lines: make([]Line, len(d.Lines)), Functions: make([]FunctionCoverage, len(d.Functions))}
+	for _, test := range d.Tests {
+		if admits, recorded := scope(test, d.Path); recorded {
+			admitted[test] = admits
+			scoped.Tests = append(scoped.Tests, test)
+		}
+	}
+	keep := func(hits Hits, line int) Hits {
+		var kept Hits
+		for _, test := range hits {
+			if admits, recorded := admitted[test]; recorded && admits(line) {
+				kept = append(kept, test)
+			}
+		}
+		return kept
+	}
+	for index, line := range d.Lines {
+		line.Hits = keep(line.Hits, line.Number)
+		scoped.Lines[index] = line
+	}
+	for index, function := range d.Functions {
+		branches := make([]Branch, len(function.Branches))
+		for position, branch := range function.Branches {
+			branch.Hits = keep(branch.Hits, branch.Line)
+			branches[position] = branch
+		}
+		scoped.Functions[index] = FunctionCoverage{Name: function.Name, Branches: branches}
+	}
+	return scoped
+}
+
 func ordinal(number uint32) string {
 	if number == 0 {
 		return ""

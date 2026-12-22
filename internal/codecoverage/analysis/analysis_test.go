@@ -20,6 +20,7 @@ const (
 	expectedSuffix       = ".json"
 	testdataDir          = "testdata"
 	invalidDir           = "invalid"
+	release12Dir         = "release12"
 	minimumSources       = 20
 	errList              = "list %s: %v"
 	errRead              = "read %s: %v"
@@ -62,11 +63,11 @@ func read(t *testing.T, path string) []byte {
 	return data
 }
 
-func expected(t *testing.T, path string) map[string]analysis.Result {
+func expected[T any](t *testing.T, path string) map[string]T {
 	t.Helper()
 	decoder := json.NewDecoder(bytes.NewReader(read(t, path)))
 	decoder.DisallowUnknownFields()
-	var want map[string]analysis.Result
+	var want map[string]T
 	if err := decoder.Decode(&want); err != nil {
 		t.Fatalf(errDecode, path, err)
 	}
@@ -84,7 +85,7 @@ func TestAnalyseMatchesPHPCodeCoverage(t *testing.T) {
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			source := string(read(t, path))
-			want := expected(t, strings.TrimSuffix(path, filepath.Ext(path))+expectedSuffix)
+			want := expected[analysis.Result](t, strings.TrimSuffix(path, filepath.Ext(path))+expectedSuffix)
 			for mode, options := range modes {
 				t.Run(mode, func(t *testing.T) {
 					got, err := analysis.Analyse(source, version, options)
@@ -92,6 +93,31 @@ func TestAnalyseMatchesPHPCodeCoverage(t *testing.T) {
 						t.Fatalf(errAnalyse, err)
 					}
 					if !reflect.DeepEqual(got, want[mode]) {
+						t.Errorf(errResult, got, want[mode])
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestAnalyseMatchesTheLinesOfPHPCodeCoverage12(t *testing.T) {
+	type lines struct {
+		ExecutableLines []analysis.ExecutableLine
+		Ignored         []int
+	}
+	for _, path := range sources(t, testdataDir) {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			source := string(read(t, path))
+			want := expected[lines](t, filepath.Join(testdataDir, release12Dir, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))+expectedSuffix))
+			for mode, options := range modes {
+				t.Run(mode, func(t *testing.T) {
+					options.Release = analysis.Release12
+					result, err := analysis.Analyse(source, version, options)
+					if err != nil {
+						t.Fatalf(errAnalyse, err)
+					}
+					if got := (lines{ExecutableLines: result.ExecutableLines, Ignored: result.Ignored}); !reflect.DeepEqual(got, want[mode]) {
 						t.Errorf(errResult, got, want[mode])
 					}
 				})
@@ -137,7 +163,7 @@ func TestIgnoredByAnnotationsLeavesOutTheLinesIgnoredWithoutAnnotations(t *testi
 func TestIgnoredByAnnotationsAreWhatHonouringAnnotationsAddsToTheIgnoredLines(t *testing.T) {
 	for _, path := range sources(t, testdataDir) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			want := expected(t, strings.TrimSuffix(path, filepath.Ext(path))+expectedSuffix)
+			want := expected[analysis.Result](t, strings.TrimSuffix(path, filepath.Ext(path))+expectedSuffix)
 			got, err := analysis.IgnoredByAnnotations(string(read(t, path)), version)
 			if err != nil {
 				t.Fatalf(errAnalyse, err)

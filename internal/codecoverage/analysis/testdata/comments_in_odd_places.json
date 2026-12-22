@@ -7,6 +7,9 @@
                 "Namespace": "T",
                 "StartLine": 21,
                 "EndLine": 21,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "second",
@@ -24,6 +27,9 @@
                 "Namespace": "T",
                 "StartLine": 20,
                 "EndLine": 20,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "m",
@@ -41,6 +47,9 @@
                 "Namespace": "T",
                 "StartLine": 20,
                 "EndLine": 20,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "n",
@@ -58,6 +67,9 @@
                 "Namespace": "T",
                 "StartLine": 26,
                 "EndLine": 31,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             },
             {
@@ -66,6 +78,9 @@
                 "Namespace": "T",
                 "StartLine": 32,
                 "EndLine": 42,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "p",
@@ -116,6 +131,9 @@
                 "Signature": "nf()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "T\\WithDoc"
         ],
         "Lines": {
             "Lines": 47,
@@ -242,6 +260,9 @@
                 "Namespace": "T",
                 "StartLine": 21,
                 "EndLine": 21,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "second",
@@ -259,6 +280,9 @@
                 "Namespace": "T",
                 "StartLine": 20,
                 "EndLine": 20,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "m",
@@ -276,6 +300,9 @@
                 "Namespace": "T",
                 "StartLine": 20,
                 "EndLine": 20,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "n",
@@ -293,6 +320,9 @@
                 "Namespace": "T",
                 "StartLine": 26,
                 "EndLine": 31,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             },
             {
@@ -301,6 +331,9 @@
                 "Namespace": "T",
                 "StartLine": 32,
                 "EndLine": 42,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "p",
@@ -351,6 +384,9 @@
                 "Signature": "nf()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "T\\WithDoc"
         ],
         "Lines": {
             "Lines": 47,
@@ -477,6 +513,9 @@
                 "Namespace": "T",
                 "StartLine": 21,
                 "EndLine": 21,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "second",
@@ -494,6 +533,9 @@
                 "Namespace": "T",
                 "StartLine": 20,
                 "EndLine": 20,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "m",
@@ -511,6 +553,9 @@
                 "Namespace": "T",
                 "StartLine": 20,
                 "EndLine": 20,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "n",
@@ -528,6 +573,9 @@
                 "Namespace": "T",
                 "StartLine": 26,
                 "EndLine": 31,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             },
             {
@@ -536,6 +584,9 @@
                 "Namespace": "T",
                 "StartLine": 32,
                 "EndLine": 42,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "p",
@@ -586,6 +637,9 @@
                 "Signature": "nf()",
                 "Complexity": 1
             }
+        ],
+        "Interfaces": [
+            "T\\WithDoc"
         ],
         "Lines": {
             "Lines": 47,

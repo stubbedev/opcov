@@ -17,6 +17,7 @@ const (
 	ignoreStartAnnotation = ignoreAnnotation + "Start"
 	ignoreEndAnnotation   = ignoreAnnotation + "End"
 	deprecatedAnnotation  = "@deprecated"
+	LineComment           = "\x2f\x2f"
 	annotationTrimmed     = token.TextPathSeparator + phpTrimmed
 )
 
@@ -72,7 +73,7 @@ func (v *ignorer) lineAnnotations() {
 			continue
 		}
 		line := v.src.tokenLine(t)
-		switch strings.Trim(v.src.tokenText(t), annotationTrimmed) {
+		switch v.annotation(t) {
 		case ignoreAnnotation:
 			v.annotated.add(line)
 		case ignoreStartAnnotation:
@@ -84,6 +85,18 @@ func (v *ignorer) lineAnnotations() {
 			v.annotated.addRange(start, line)
 		}
 	}
+}
+
+func (v *ignorer) annotation(t int) string {
+	text := v.src.tokenText(t)
+	if v.options.Release != Release12 {
+		return strings.Trim(text, annotationTrimmed)
+	}
+	annotation, isLineComment := strings.CutPrefix(strings.Trim(text, phpTrimmed), LineComment)
+	if !isLineComment {
+		return ""
+	}
+	return strings.TrimPrefix(annotation, " ")
 }
 
 func (v *ignorer) walk(n, parent ast.Node) {
@@ -101,6 +114,10 @@ func (v *ignorer) walk(n, parent ast.Node) {
 func (v *ignorer) declaration(n ast.Node) {
 	switch n.Kind() {
 	case ast.KindInterfaceDecl:
+		if v.options.Release == Release12 {
+			v.headLines(n.Span(), ast.Narrow[ast.InterfaceDecl](n).Name().Span())
+			return
+		}
 		v.structural.addRange(v.src.startLine(n.Span()), v.src.endLine(n.Span()))
 	case ast.KindClassDecl:
 		name := ast.Narrow[ast.ClassDecl](n).Name()

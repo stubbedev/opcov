@@ -7,11 +7,15 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 2,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
         "Traits": [],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 3,
             "Comments": 1,
@@ -32,11 +36,15 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 2,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
         "Traits": [],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 3,
             "Comments": 1,
@@ -57,11 +65,15 @@
                 "Namespace": "",
                 "StartLine": 2,
                 "EndLine": 2,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": []
             }
         ],
         "Traits": [],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 3,
             "Comments": 1,

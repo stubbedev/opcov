@@ -7,6 +7,9 @@
                 "Namespace": "",
                 "StartLine": 5,
                 "EndLine": 14,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -21,6 +24,7 @@
         ],
         "Traits": [],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 15,
             "Comments": 6,
@@ -46,6 +50,9 @@
                 "Namespace": "",
                 "StartLine": 5,
                 "EndLine": 14,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -60,6 +67,7 @@
         ],
         "Traits": [],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 15,
             "Comments": 6,
@@ -85,6 +93,9 @@
                 "Namespace": "",
                 "StartLine": 5,
                 "EndLine": 14,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "a",
@@ -99,6 +110,7 @@
         ],
         "Traits": [],
         "Functions": [],
+        "Interfaces": null,
         "Lines": {
             "Lines": 15,
             "Comments": 6,

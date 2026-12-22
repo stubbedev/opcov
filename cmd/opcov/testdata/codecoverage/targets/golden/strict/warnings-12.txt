@@ -1,0 +1,70 @@
+opcov: Tests\ExtendingTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Base
+- App\Greets
+- App\Whispers
+- App\helper
+opcov: Tests\ForeignTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Sub\Deep
+- App\helper
+opcov: Tests\FunctionTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Base
+- App\Child
+- App\Greets
+- App\Sub\Deep
+- App\Whispers
+opcov: Tests\ImplementingTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Base
+- App\Greets
+- App\Sub\Deep
+- App\Whispers
+- App\helper
+opcov: Tests\InvalidTest::testIt: Class App\Missing is not a valid target for code coverage
+Method App\Child::absent is not a valid target for code coverage
+opcov: Tests\InvalidTest::testIt: Function nowhere is not a valid target for code coverage
+opcov: Tests\PartlyTest::testShared: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Child
+- App\Greets
+- App\Sub\Deep
+- App\Whispers
+- App\helper
+opcov: Tests\PartlyTest::testWith#0: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Child
+- App\Greets
+- App\Sub\Deep
+- App\Whispers
+- App\helper
+opcov: Tests\PartlyTest::testWith#a::b (1): This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Child
+- App\Greets
+- App\Sub\Deep
+- App\Whispers
+- App\helper
+opcov: Tests\StrictMethodTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Child
+opcov: Tests\StrictTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Child
+- App\Greets
+- App\helper
+opcov: Tests\TraitTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Base
+- App\Child
+- App\Sub\Deep
+- App\helper
+opcov: Tests\UnloadedTest::testIt: This test executed code that is not listed as code to be covered or used:
+- @ROOT@/src/functions.php:16
+- App\Base
+- App\Child
+- App\Greets
+- App\Sub\Deep
+- App\Whispers
+- App\helper

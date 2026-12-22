@@ -7,6 +7,9 @@
                 "Namespace": "Ünï\\Cödé",
                 "StartLine": 4,
                 "EndLine": 4,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "möthod",
@@ -31,6 +34,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 6,
             "Comments": 1,
@@ -63,6 +67,9 @@
                 "Namespace": "Ünï\\Cödé",
                 "StartLine": 4,
                 "EndLine": 4,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "möthod",
@@ -87,6 +94,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 6,
             "Comments": 1,
@@ -119,6 +127,9 @@
                 "Namespace": "Ünï\\Cödé",
                 "StartLine": 4,
                 "EndLine": 4,
+                "Parent": "",
+                "Interfaces": null,
+                "Traits": null,
                 "Methods": [
                     {
                         "Name": "möthod",
@@ -143,6 +154,7 @@
                 "Complexity": 1
             }
         ],
+        "Interfaces": null,
         "Lines": {
             "Lines": 6,
             "Comments": 1,

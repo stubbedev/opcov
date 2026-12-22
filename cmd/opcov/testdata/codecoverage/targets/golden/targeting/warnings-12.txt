@@ -1,0 +1,3 @@
+opcov: Tests\InvalidTest::testIt: Class App\Missing is not a valid target for code coverage
+Method App\Child::absent is not a valid target for code coverage
+opcov: Tests\InvalidTest::testIt: Function nowhere is not a valid target for code coverage

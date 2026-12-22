@@ -9,6 +9,7 @@ use OpCov\PHPUnit\RawCoverage;
 use RuntimeException;
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Filter;
+use SebastianBergmann\Comparator\Comparator;
 
 final class Converter
 {
@@ -24,6 +25,7 @@ final class Converter
         $filter = new Filter();
         $filter->includeFiles(array_keys($files));
         $coverage = new CodeCoverage(new Driver($report->recordedBy), $filter);
+        $coverage->excludeSubclassesOfThisClassFromUnintentionallyCoveredCodeCheck(Comparator::class);
         $executable = new RawCoverage(branches: true);
         $linesByTest = [];
         $takenByTest = [];

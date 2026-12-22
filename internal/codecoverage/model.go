@@ -10,6 +10,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/codecoverage/analysis"
+	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/report"
 )
 
@@ -17,7 +18,8 @@ const errAnalyse = "cannot analyse %s: %w"
 
 type Processed struct {
 	Path   string
-	File   File
+	Data   Data
+	Found  analysis.Result
 	Source Source
 }
 
@@ -36,10 +38,11 @@ func Process(tests report.TestTable, version token.Version, options analysis.Opt
 	if options.Annotations == analysis.HonourAnnotations {
 		ignored = IgnoredLines(found.Ignored)
 	}
-	data := Collect(tests, disk, coverage, newLineFilter(text, ignored, &found))
+	data := Collect(tests, disk, coverage, newLineFilter(text, ignored, &found, options.Release))
 	return Processed{
 		Path:   disk,
-		File:   NewFile(data, found),
+		Data:   data,
+		Found:  found,
 		Source: Source{Text: text, Version: version, SHA1: hex.EncodeToString(digest[:])},
 	}, nil
 }
@@ -49,17 +52,21 @@ type Model struct {
 	Files   []*File
 	Sources []Source
 	Tests   Tests
+	Loaded  []string
 }
 
-func NewModel(processed []Processed, tests report.TestTable) Model {
+func NewModel(processed []Processed, loaded []string, tests report.TestTable) Model {
 	paths := make([]string, len(processed))
-	model := Model{Files: make([]*File, len(processed)), Sources: make([]Source, len(processed))}
+	model := Model{Files: make([]*File, len(processed)), Sources: make([]Source, len(processed)), Loaded: loaded}
+	parallel.For(len(processed), func(index int) {
+		file := NewFile(processed[index].Data, processed[index].Found)
+		model.Files[index] = &file
+	})
 	ran := make(map[report.TestIndex]bool)
 	for index := range processed {
 		paths[index] = processed[index].Path
-		model.Files[index] = &processed[index].File
 		model.Sources[index] = processed[index].Source
-		for _, test := range processed[index].File.Data.Tests {
+		for _, test := range processed[index].Data.Tests {
 			ran[test] = true
 		}
 	}
