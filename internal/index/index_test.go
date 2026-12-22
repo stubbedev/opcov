@@ -51,9 +51,10 @@ const (
 	errFixtures = "glob %s: %v"
 	sourceFiles = "SourceFiles()"
 	allFiles    = "AllFiles()"
+	filesMap    = "autoload_files.php"
 )
 
-var generatedMaps = []string{"autoload_classmap.php", "autoload_files.php", "autoload_namespaces.php", "autoload_psr4.php", "autoload_real.php"}
+var alwaysGenerated = []string{"autoload_classmap.php", "autoload_namespaces.php", "autoload_psr4.php", "autoload_real.php"}
 
 func write(t *testing.T, path, contents string) {
 	t.Helper()
@@ -85,9 +86,22 @@ func overlay(t *testing.T, p *index.Project, contents map[string]index.Overlaid)
 
 func TestEmptyAutoloadMapsAreEmptyAndAutoloadDevCountsAsProjectCode(t *testing.T) {
 	root := t.TempDir()
-	for _, generated := range generatedMaps {
+	for _, generated := range append(slices.Clone(alwaysGenerated), filesMap) {
 		write(t, filepath.Join(root, composerDir, generated), emptyMap)
 	}
+	expectAutoloadScope(t, root)
+}
+
+func TestAProjectThatAutoloadsNoFilesNeedsNoFilesMap(t *testing.T) {
+	root := t.TempDir()
+	for _, generated := range alwaysGenerated {
+		write(t, filepath.Join(root, composerDir, generated), emptyMap)
+	}
+	expectAutoloadScope(t, root)
+}
+
+func expectAutoloadScope(t *testing.T, root string) {
+	t.Helper()
 	write(t, filepath.Join(root, calc), emptyPHP)
 	write(t, filepath.Join(root, calcTest), emptyPHP)
 	write(t, filepath.Join(root, manifestName), manifest)

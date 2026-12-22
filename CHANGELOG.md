@@ -69,6 +69,8 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov gate` types an `if` or `elseif` condition written in extra parentheses,
   as in `if ((($row = $this->find($id))))`, instead of failing with "cannot type
   the if condition".
+- `opcov` accepts a project without `vendor/composer/autoload_files.php`, which
+  Composer leaves out when no package autoloads files.
 
 ## [0.7.0] - 2026-12-12
 
