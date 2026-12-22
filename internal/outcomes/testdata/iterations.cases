@@ -53,3 +53,12 @@ for stepped maybe_skipped
 for compound maybe_skipped
 for open maybe_skipped
 for reboundStep maybe_skipped
+# a nullable non-empty list after a null guard that throws, from #189
+foreach guardedMapping non_empty
+foreach unguardedMapping maybe_empty
+foreach emptiedMapping maybe_empty
+foreach listedMapping maybe_empty
+# array_keys of a constant a sealed method returns, from #235; a subclass may redeclare what static:: reads
+foreach undocumentedField non_empty
+foreach ownKind non_empty
+foreach lateKind maybe_empty

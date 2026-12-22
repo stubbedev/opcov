@@ -98,17 +98,22 @@ type scope struct {
 	writes     map[string][]func() taint
 	referenced map[string]bool
 	escapes    map[string][]uint32
+	touches    map[string][]uint32
 	statics    map[string]bool
 	returns    []ast.Expr
 	function   ast.NodeID
 	poisoned   bool
 }
 
+func (s *scope) touch(name string, at uint32) {
+	s.touches[name] = append(s.touches[name], at)
+}
+
 func newScope(parent *scope) *scope {
 	return &scope{
 		parent: parent, params: map[string]ast.Param{}, captured: map[string]bool{},
 		defs: map[string][]definition{}, writes: map[string][]func() taint{}, referenced: map[string]bool{},
-		escapes: map[string][]uint32{}, statics: map[string]bool{},
+		escapes: map[string][]uint32{}, touches: map[string][]uint32{}, statics: map[string]bool{},
 	}
 }
 
@@ -209,6 +214,13 @@ func (f *file) collect(n ast.Node, s *scope) {
 		return
 	case ast.KindVariable:
 		f.scopes[n.ID()] = s
+		f.share(ast.Narrow[ast.Variable](n), s)
+	case ast.KindUnset:
+		for _, target := range ast.Narrow[ast.Unset](n).Vars().All() {
+			if v, found := base(target); found {
+				s.touch(f.name(v), v.Span().Start)
+			}
+		}
 	case ast.KindVariableVariable, ast.KindGlobal:
 		s.poisoned = true
 	case ast.KindReturn:
@@ -250,8 +262,20 @@ func (f *file) closure(closure ast.Closure, s *scope) {
 			continue
 		}
 		inner.captured[name] = true
+		s.touch(name, use.Var().Span().Start)
 	}
 	f.collectWithin(closure.Node(), inner)
+}
+
+func (f *file) share(v ast.Variable, s *scope) {
+	name := f.name(v)
+	for s.arrow {
+		if _, isParam := s.params[name]; isParam {
+			return
+		}
+		s = s.parent
+		s.touch(name, v.Span().Start)
+	}
 }
 
 func (f *file) property(property ast.Property, s *scope) {
@@ -320,9 +344,32 @@ func (f *file) escape(e ast.Expr, s *scope) {
 	if e.IsNil() || f.inert(f.result.TypeOf(e.ID())) {
 		return
 	}
+	switch e.Kind() {
+	case ast.KindTernary:
+		ternary := ast.Narrow[ast.Ternary](e)
+		chosen := ternary.Then()
+		if chosen.IsNil() {
+			chosen = ternary.Cond()
+		}
+		f.escape(chosen, s)
+		f.escape(ternary.Else(), s)
+		return
+	case ast.KindBinary:
+		if binary := ast.Narrow[ast.Binary](e); binary.Op() == token.Coalesce {
+			f.escape(binary.Left(), s)
+			f.escape(binary.Right(), s)
+		}
+		return
+	case ast.KindMatch:
+		for _, arm := range ast.Narrow[ast.Match](e).Arms().All() {
+			f.escape(arm.Body(), s)
+		}
+		return
+	}
 	if v, found := base(e); found {
 		name := f.name(v)
 		s.escapes[name] = append(s.escapes[name], e.Span().Start)
+		s.touch(name, e.Span().Start)
 	}
 }
 
@@ -332,6 +379,7 @@ func (f *file) write(target ast.Expr, s *scope, written func() taint) {
 		return
 	}
 	name := f.name(v)
+	s.touch(name, v.Span().Start)
 	if target.Kind() == ast.KindVariable {
 		s.writes[name] = append(s.writes[name], written)
 		return
@@ -490,8 +538,11 @@ func (f *file) call(n ast.Node, s *scope) {
 	if n.Kind() != ast.KindMethodCall || target.mutationFree() {
 		return
 	}
-	receiver := ast.Narrow[ast.MethodCall](n).Object()
-	f.write(receiver, s, func() taint { return f.stored(n) })
+	call := ast.Narrow[ast.MethodCall](n)
+	if f.collectionCall(call) != 0 {
+		return
+	}
+	f.write(call.Object(), s, func() taint { return f.stored(n) })
 }
 
 func (f *file) byRefArgument(n ast.Node, value ast.Expr, position int, arg ast.Arg, target callee, s *scope) {

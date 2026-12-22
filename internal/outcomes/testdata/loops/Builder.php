@@ -276,6 +276,33 @@ final class Builder extends Sheets
         }
     }
 
+    public function mappings(Settings $settings): void
+    {
+        $mappings = $settings->mappings();
+        if ($mappings === null) {
+            throw new \RuntimeException('no mappings');
+        }
+        foreach ($mappings as $guardedMapping) {
+        }
+        $unguarded = $settings->mappings();
+        foreach ($unguarded as $unguardedMapping) {
+        }
+        $emptied = $settings->mappings();
+        if ($emptied === null) {
+            $emptied = [];
+        }
+        foreach ($emptied as $emptiedMapping) {
+        }
+        $listed = $settings->list();
+        if ($listed === null) {
+            throw new \RuntimeException('no list');
+        }
+        foreach ($listed as $listedMapping) {
+        }
+        foreach ($this->recordFieldNames() as $undocumentedField) {
+        }
+    }
+
     private function someChoices(bool $all): array
     {
         if ($all) {
@@ -289,4 +316,32 @@ final class Builder extends Sheets
 function helper(): array
 {
     return [1];
+}
+
+class LateFields
+{
+    protected const array KINDS = ['name' => 'string'];
+
+    public function loop(): void
+    {
+        foreach ($this->ownKinds() as $ownKind) {
+        }
+        foreach ($this->lateKinds() as $lateKind) {
+        }
+    }
+
+    private function ownKinds(): array
+    {
+        return array_keys(self::KINDS);
+    }
+
+    private function lateKinds(): array
+    {
+        return array_keys(static::KINDS);
+    }
+}
+
+final class NoFields extends LateFields
+{
+    protected const array KINDS = [];
 }

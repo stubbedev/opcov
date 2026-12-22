@@ -51,7 +51,7 @@ func (f *file) iteration(loop ast.Stmt) Iteration {
 
 func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 	subject := foreach.Subject()
-	if f.chunkOf(subject, foreach.Span().Start) {
+	if f.chunkOf(subject) {
 		return NonEmpty{Type: chunkRows}
 	}
 	typed := f.result.TypeOf(subject.ID())
@@ -64,53 +64,67 @@ func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 	if nonEmpty(typed) {
 		return NonEmpty{Type: typed.String()}
 	}
-	if returned, proven := f.returnedNonEmpty(subject); proven {
-		return NonEmpty{Type: returned}
+	returned, resolved := f.returnTypes(subject)
+	switch {
+	case !resolved:
+		return MaybeEmpty{Type: typed.String(), Typed: true}
+	case returned.nonEmpty:
+		return NonEmpty{Type: returned.String()}
 	}
-	return MaybeEmpty{Type: typed.String(), Typed: true}
+	return MaybeEmpty{Type: returned.String(), Typed: true}
 }
 
-func (f *file) returnedNonEmpty(call ast.Expr) (string, bool) {
+type returnTypes struct {
+	names    []string
+	nonEmpty bool
+}
+
+func (r returnTypes) String() string {
+	return strings.Join(slices.Compact(slices.Sorted(slices.Values(r.names))), typeUnion)
+}
+
+func (f *file) returnTypes(call ast.Expr) (returnTypes, bool) {
 	switch call.Kind() {
 	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
 	default:
-		return "", false
+		return returnTypes{}, false
 	}
 	target := f.callees(call.Node())
 	if !target.resolved || !target.sealed {
-		return "", false
+		return returnTypes{}, false
 	}
-	var returned []string
+	returned := returnTypes{nonEmpty: true}
 	for _, member := range target.members {
 		if !f.project(member) || !kindsOnly(member.Native(), nonEmptyKinds) {
-			return "", false
+			return returnTypes{}, false
 		}
 		declaring, indexed := f.declaring(member)
 		if !indexed {
-			return "", false
+			return returnTypes{}, false
 		}
-		found, proven := declaring.nonEmptyReturns(member)
-		if !proven {
-			return "", false
+		found, typed := declaring.returnsIn(member)
+		if !typed {
+			return returnTypes{}, false
 		}
-		returned = append(returned, found...)
+		returned.names = append(returned.names, found.names...)
+		returned.nonEmpty = returned.nonEmpty && found.nonEmpty
 	}
-	slices.Sort(returned)
-	return strings.Join(slices.Compact(returned), typeUnion), true
+	return returned, true
 }
 
-func (f *file) nonEmptyReturns(member codex.Member) ([]string, bool) {
+func (f *file) returnsIn(member codex.Member) (returnTypes, bool) {
 	s, found := f.bodyOf(member)
 	if !found || len(s.returns) == 0 {
-		return nil, false
+		return returnTypes{}, false
 	}
-	returned := make([]string, 0, len(s.returns))
+	returned := returnTypes{names: make([]string, 0, len(s.returns)), nonEmpty: true}
 	for _, value := range s.returns {
 		typed := f.result.TypeOf(value.ID())
-		if typed.IsNil() || !nonEmpty(typed) || !f.trusted(value, missedLookup) {
-			return nil, false
+		if typed.IsNil() {
+			return returnTypes{}, false
 		}
-		returned = append(returned, typed.String())
+		returned.names = append(returned.names, typed.String())
+		returned.nonEmpty = returned.nonEmpty && nonEmpty(typed) && f.trusted(value, missedLookup)
 	}
 	return returned, true
 }

@@ -170,7 +170,6 @@ func TestGateNeedsNoProjectForAFunctionWhoseLoopsRanZeroTimes(t *testing.T) {
 }
 
 func TestGateTypesAForeachOverAMethodByItsReturns(t *testing.T) {
-	t.Skip("phpkit types a method by its declaration, not its returns (declined in stubbedev/phpkit#81), and opcov infers only returned class constants")
 	directory, reportPath := returningProject(t, "        if ($file === '') {\n            return ['default'];\n        }\n        return [$file];\n")
 	result := gateResult(t, runGate(t, directory, reportPath, "--files", builderEntry, "--format", "json"))
 	iterated := result.function(buildKey)["loops_non_empty"].([]any)[0].(map[string]any)
@@ -288,7 +287,6 @@ final class Exporter
 const exporterFunctions = `"{closure}@app/Exporter.php:12-19":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":"LoopBack","line":13,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"LoopExit","line":13,"span":null,"hits":[0]},{"id":"o3","site":8,"kind":"LoopBack","line":16,"span":null,"hits":[0]},{"id":"o4","site":8,"kind":"LoopExit","line":16,"span":null,"hits":[0]}],"loops":[{"id":"l1","site":3,"kind":"Foreach","line":13,"zero":[],"second":[0]},{"id":"l2","site":8,"kind":"Foreach","line":16,"zero":[],"second":[0]}]}`
 
 func TestGateListsAForeachOverTheChunkAQueryBuilderPassesItsCallback(t *testing.T) {
-	t.Skip("phpkit's Laravel plugin does not type the chunk a query builder passes its callback as non-empty")
 	directory, reportPath := sourcesProject(t, gateSource{"app/Exporter.php", exporterSource, exporterFunctions})
 	laravelProject(t, directory)
 	got := runGate(t, directory, reportPath, "--files", "app/Exporter.php:13", "--format", "json")

@@ -11,4 +11,9 @@ trait RecordFields
     {
         return array_keys(self::USER_FIELD_KINDS);
     }
+
+    protected function recordFieldNames(): array
+    {
+        return array_keys(self::USER_FIELD_KINDS);
+    }
 }
