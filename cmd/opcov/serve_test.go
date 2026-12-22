@@ -37,6 +37,11 @@ const (
 	consumersKey     = "consumers"
 	pathKey          = "path"
 	receivers        = "app/Uses/Receivers.php"
+	ledgerTarget     = `method App\Services\Ledger::record`
+	ordersTarget     = `method App\Http\Controllers\OrderController::index`
+	unresolvedKey    = "unresolved"
+	viewsFixture     = "../../crates/opcov-php/tests/fixtures/views"
+	testingFixture   = "../../crates/opcov-php/tests/fixtures/testing_edges"
 	renderCall       = "        $report->render();\n"
 	composerFile     = "composer.json"
 	otherVersion     = "0.0.0-other"
@@ -302,6 +307,61 @@ func TestAServerWatchesTheScriptDirectoriesARebuildFinds(t *testing.T) {
 	s.waitFor(t, "extra/web.php")
 }
 
+func copiedServed(t *testing.T, fixture string) string {
+	t.Helper()
+	isolateRuntime(t)
+	root := filepath.Join(t.TempDir(), filepath.Base(fixture))
+	copyProject(t, fixture, root)
+	return root
+}
+
+func TestAServerListsUnresolvedLoadsAndRebuildsForANewScriptInADirectoryItLoads(t *testing.T) {
+	root := copiedServed(t, scriptsFixture)
+	search := []string{consumersName, "--root", root, "--target", ledgerTarget}
+	s := startServe(t, root)
+	served, alone := searchJSON(t, search...), searchJSON(t, append(search, "--"+argNoServe)...)
+	if served[servedKey] != true || !reflect.DeepEqual(withoutOrigin(served), withoutOrigin(alone)) {
+		t.Errorf("served %v\nin process %v", served, alone)
+	}
+	if second := alone[unresolvedKey].([]any)[1].(map[string]any); second[pathKey] != "routes/web.php" {
+		t.Errorf("unresolved loads: %v", alone[unresolvedKey])
+	}
+	writeFile(t, filepath.Join(root, "routes", "modules", "gamma.php"), "<?php\n\nApp\\Services\\Ledger::record('gamma');\n")
+	s.waitFor(t, rebuiltLog)
+	expectText(t, runOpcov(search...).stdout, "routes/modules/gamma.php:3-3")
+}
+
+func TestAServerRebuildsForANewTemplateInANewViewDirectory(t *testing.T) {
+	root := copiedServed(t, viewsFixture)
+	s := startServe(t, root)
+	template := filepath.Join("resources", "views", "fresh", "added.blade.php")
+	path := filepath.Join(root, template)
+	if err := os.MkdirAll(filepath.Dir(path), directoryMode); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "<div></div>\n")
+	s.waitFor(t, filepath.ToSlash(template)+" is not an indexed project source")
+}
+
+func TestAServerReadsTheRouteTableOfAQueryInPlaceOfTheRouteScripts(t *testing.T) {
+	root := copiedServed(t, testingFixture)
+	manifest := filepath.Join(root, composerFile)
+	writeFile(t, manifest, replacedIn(t, readFile(t, manifest), `"App\\": "app/"`, `"App\\": "app/", "Tests\\": "tests/"`))
+	search := []string{consumersName, "--root", root, "--target", ordersTarget}
+	routed := append(slices.Clone(search), "--"+argRoutes, filepath.Join(root, routesFile))
+	startServe(t, root)
+	served := searchJSON(t, routed...)
+	if served[servedKey] != true {
+		t.Fatalf("the server does not answer: %v", served)
+	}
+	if alone := searchJSON(t, append(routed, "--"+argNoServe)...); !reflect.DeepEqual(withoutOrigin(served), withoutOrigin(alone)) {
+		t.Errorf("served %v\nin process %v", served, alone)
+	}
+	if scripted := searchJSON(t, append(search, "--"+argNoServe)...); reflect.DeepEqual(scripted[consumersKey], served[consumersKey]) {
+		t.Errorf("the listed routes name no route orders.index, so only the scripts connect the test that requests it: %v", served[consumersKey])
+	}
+}
+
 func TestAServerRefusesAClientOfAnotherVersion(t *testing.T) {
 	root := servedProject(t)
 	startServe(t, root)
@@ -331,9 +391,7 @@ func enteredRoutes(t *testing.T, answer map[string]any) []string {
 }
 
 func TestARunningServerListsTheRoutesThatEnterEachConsumerLikeASearchInProcess(t *testing.T) {
-	isolateRuntime(t)
-	root := filepath.Join(t.TempDir(), filepath.Base(routedFixture))
-	copyProject(t, routedFixture, root)
+	root := copiedServed(t, routedFixture)
 	startServe(t, root)
 	search := []string{consumersName, "--root", root, "--target", auditTarget, "--" + argRoutes, filepath.Join(root, routesFile)}
 	served := searchJSON(t, search...)
@@ -363,9 +421,7 @@ func TestARunningServerListsTheRoutesThatEnterEachConsumerLikeASearchInProcess(t
 }
 
 func TestAServerStartedWithRoutesListsThemForAQueryThatPassesNone(t *testing.T) {
-	isolateRuntime(t)
-	root := filepath.Join(t.TempDir(), filepath.Base(routedFixture))
-	copyProject(t, routedFixture, root)
+	root := copiedServed(t, routedFixture)
 	startServe(t, root, "--"+argRoutes, filepath.Join(root, routesFile))
 	search := []string{consumersName, "--root", root, "--target", auditTarget}
 	served := searchJSON(t, search...)

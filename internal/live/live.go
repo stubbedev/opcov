@@ -62,6 +62,8 @@ func (l *Live) WatchedWithTests() []string { return l.project.WithDevelopment().
 
 func (l *Live) ScriptDirectories() []string { return l.index.ScriptDirectories() }
 
+func (l *Live) ViewDirectories() []string { return l.index.Views().Directories() }
+
 func (l *Live) Scanned() int { return l.index.Stats().Scanned }
 
 func (l *Live) Warm() int {

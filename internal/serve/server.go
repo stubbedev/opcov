@@ -185,13 +185,16 @@ func (s *server) watch() error {
 	for _, entry := range s.main.WatchedWithTests() {
 		targets = append(targets, watchTarget{entry, true})
 	}
-	return s.watchAll(append(targets, s.scriptTargets()...))
+	return s.watchAll(append(targets, s.foundTargets()...))
 }
 
-func (s *server) scriptTargets() []watchTarget {
+func (s *server) foundTargets() []watchTarget {
 	var targets []watchTarget
 	for _, directory := range s.main.ScriptDirectories() {
 		targets = append(targets, watchTarget{directory, false})
+	}
+	for _, directory := range s.main.ViewDirectories() {
+		targets = append(targets, watchTarget{directory, true})
 	}
 	return targets
 }
@@ -355,7 +358,7 @@ func (s *server) rebuildLocked(started time.Time, reason string) error {
 	old := s.main
 	s.main = rebuilt
 	s.logf(logRebuilt, elapsed(started), reason)
-	if err := errors.Join(old.Close(), s.watchAll(s.scriptTargets())); err != nil {
+	if err := errors.Join(old.Close(), s.watchAll(s.foundTargets())); err != nil {
 		return err
 	}
 	s.warm()
