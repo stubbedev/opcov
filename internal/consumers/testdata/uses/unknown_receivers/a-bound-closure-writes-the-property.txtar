@@ -1,0 +1,17 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+app/Logins/EntraIDController.php:14 method App\Logins\GoogleLoginService::handleLogin dispatched
+-- app/Logins/Bound.php --
+<?php
+
+namespace App\Logins;
+
+final class Bound
+{
+    public function run(EntraIDController $controller): void
+    {
+        \Closure::bind(function (): void {
+            $this->loginService = new GoogleLoginService();
+        }, $controller, ProviderController::class)();
+    }
+}

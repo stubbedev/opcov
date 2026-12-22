@@ -1,0 +1,4 @@
+{"targets": ["method App\\Console\\Commands\\Invoked::__invoke"], "within": ["routes", "app/Uses", "tests"]}
+-- tests --
+-- want --
+routes/console.php:16 method App\Console\Commands\Invoked::__invoke typed

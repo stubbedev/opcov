@@ -1,0 +1,41 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/EntraIDController.php --
+<?php
+
+namespace App\Logins;
+
+final class EntraIDController extends ProviderController
+{
+    private LoginService $loginService; public function __construct(EntraIDLoginService $loginService)
+    {
+        $this->loginService = $loginService;
+    }
+
+    public function validateProviderLogin(): void
+    {
+        $this->loginService->handleLogin();
+    }
+}
+-- app/Logins/OutsidePrivate.php --
+<?php
+
+namespace App\Logins;
+
+final class OutsidePrivate
+{
+    public function run(EntraIDController $controller): void
+    {
+        foreach ($controller as &$service) {
+            $service = new GoogleLoginService();
+        }
+    }
+}
+-- app/Logins/ProviderController.php --
+<?php
+
+namespace App\Logins;
+
+abstract class ProviderController
+{
+}

@@ -1,0 +1,31 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/Invoker.php --
+<?php
+
+namespace App\Logins;
+
+final class Invoker
+{
+    public function invoke(object $target, mixed ...$arguments): void
+    {
+    }
+
+    public function invokeArgs(object $target, array $arguments): void
+    {
+    }
+}
+-- app/Logins/Runner.php --
+<?php
+
+namespace App\Logins;
+
+final class Runner
+{
+    public function run(EntraIDController $controller, Invoker $invoker): void
+    {
+        $storage = new \ArrayObject();
+        $invoker->invoke($storage, $controller);
+        $invoker->invokeArgs($storage, [$controller]);
+    }
+}

@@ -1,0 +1,86 @@
+{"targets": ["method App\\Shop\\MappedSubscriber::placed", "method App\\Shop\\MappedSubscriber::any"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go registers a subscriber only from the $subscribe property, not from a subscribe() call
+-- want --
+app/Shop/Creates.php:7 method App\Shop\MappedSubscriber::placed typed
+app/Shop/Creates.php:8 method App\Shop\MappedSubscriber::any typed
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function archived(): void { new OrderArchived(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/MappedSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class MappedSubscriber
+{
+    public function subscribe(): array
+    {
+        return [OrderPlaced::class => 'placed', OrderEvent::class => 'any'];
+    }
+
+    public function placed(): void {}
+    public function any(): void {}
+}
+-- app/Shop/Registers.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Support\Facades\Event;
+
+final class Registers
+{
+    public function boot(Dispatcher $events): void
+    {
+        $events->subscribe(new MappedSubscriber());
+    }
+}

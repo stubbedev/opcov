@@ -1,0 +1,94 @@
+{"targets": ["method App\\Calls\\Service::run", "method App\\Calls\\Service::check"], "within": ["app/Calls"]}
+-- skip --
+opcov on Go does not resolve a method name held in a variable that was assigned a literal
+-- want --
+app/Calls/Dynamic.php:9 method App\Calls\Service::check unresolved_name
+app/Calls/Dynamic.php:9 method App\Calls\Service::run unresolved_name
+app/Calls/Dynamic.php:10 method App\Calls\Service::check unresolved_name
+app/Calls/Dynamic.php:10 method App\Calls\Service::run unresolved_name
+app/Calls/Dynamic.php:12 method App\Calls\Service::check typed
+app/Calls/Dynamic.php:13 method App\Calls\Service::check unresolved_name
+app/Calls/Dynamic.php:13 method App\Calls\Service::run unresolved_name
+-- app/Calls/Dynamic.php --
+<?php
+
+namespace App\Calls;
+
+final class Dynamic
+{
+    public function run(Service $service, string $name, mixed $anything): void
+    {
+        call_user_func([$service, $name]);
+        $service->$name();
+        $method = 'check';
+        $service->$method();
+        $anything->$name();
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}

@@ -1,0 +1,4 @@
+{"targets": ["method App\\Mail\\AcceptedMail::__construct", "method App\\Mail\\CancelledMail::__construct", "method App\\Mail\\DeclinedMail::__construct", "method App\\Mail\\DefaultMail::__construct", "method App\\Mail\\PdfMail::__construct", "method App\\Mail\\ReminderMail::__construct", "method App\\Mail\\UnrelatedMail::__construct"], "within": ["app/Exports/Export.php"]}
+-- want --
+app/Exports/Export.php:17 method App\Mail\DefaultMail::__construct typed
+app/Exports/Export.php:17 method App\Mail\PdfMail::__construct typed

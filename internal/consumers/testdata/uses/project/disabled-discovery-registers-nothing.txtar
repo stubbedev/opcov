@@ -1,0 +1,70 @@
+{"targets": ["method App\\Listeners\\OrderListener::handle"], "within": ["app/Shop"]}
+-- want --
+-- app/Listeners/OrderListener.php --
+<?php
+
+namespace App\Listeners;
+
+use App\Shop\OrderPlaced;
+
+final class OrderListener
+{
+    public function handle(OrderPlaced $event): void {}
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- bootstrap/app.php --
+<?php
+
+use Illuminate\Foundation\Application;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withEvents(false)
+    ->create();

@@ -1,0 +1,39 @@
+{"targets": ["method App\\Clones\\RemoteDisk::write"], "depth": 1}
+-- want --
+consumer 1 app/Clones/AliasedWrite.php:17-20 method App\Clones\AliasedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/ClonedWithWrite.php:16-19 method App\Clones\ClonedWithWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/DeepCopiedWrite.php:18-21 method App\Clones\DeepCopiedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/InheritedWrite.php:13-16 method App\Clones\InheritedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/PublicSetWrite.php:11-14 method App\Clones\PublicSetWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/ReinitialisedWrite.php:16-19 method App\Clones\ReinitialisedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/TraitedWrite.php:15-18 method App\Clones\TraitedWrite::handle typed uses method App\Clones\RemoteDisk::write
+-- app/Disablers/SpelledHandlers.php --
+<?php
+
+namespace App\Disablers;
+
+final class SpelledHandlers
+{
+    /**
+     * @param list<string> $values
+     */
+    public function install(array $values): void
+    {
+        set_error_handler($this->report(...));
+        register_shutdown_function(static fn (): null => null);
+        usort($values, 'strcmp');
+        array_udiff($values, $values, 'strcmp');
+        array_uintersect_uassoc($values, $values, 'strcmp', $this->compare(...));
+        spl_autoload_register(null);
+    }
+
+    private function report(int $level, string $message): bool
+    {
+        return $level > 0 && $message !== '';
+    }
+
+    private function compare(string $left, string $right): int
+    {
+        return $left <=> $right;
+    }
+}

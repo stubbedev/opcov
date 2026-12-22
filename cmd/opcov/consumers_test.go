@@ -15,6 +15,7 @@ import (
 
 const (
 	consumersFixture = "../../crates/opcov-php/tests/fixtures/project"
+	scriptsFixture   = "../../crates/opcov-php/tests/fixtures/scripts"
 	renderTarget     = `method App\Services\Report::render`
 	rustCacheName    = "index.cache"
 	rustCache        = "opcov scan cache 1\n"
@@ -177,5 +178,16 @@ func TestConsumersWithTestsLeavesTheIndexCacheUnwritten(t *testing.T) {
 	}
 	if _, err := os.Stat(live.CachePath(root)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("--tests wrote the index cache: %v", err)
+	}
+}
+
+func TestConsumersListsTheLoadsItCannotFollowApartFromAnalysisFailures(t *testing.T) {
+	root := filepath.Join(t.TempDir(), filepath.Base(scriptsFixture))
+	copyProject(t, scriptsFixture, root)
+	got := runOpcov(consumersName, "--root", root, "--target", ledgerTarget, "--"+argNoServe)
+	expectCode(t, got, exitOK)
+	expectText(t, got.stdout, unfollowedHead+"  routes/api.php\tline 8 loads a file whose path opcov cannot evaluate")
+	if strings.Contains(got.stdout, untypedHead) {
+		t.Errorf("an unresolved load is listed as an analysis failure:\n%s", got.stdout)
 	}
 }

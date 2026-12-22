@@ -1,0 +1,8 @@
+{"targets": ["method App\\Data\\AddressData::__construct"], "within": ["app"], "depth": 2}
+-- want --
+consumer 1 app/Uses/Data.php:16-19 method App\Uses\Data::fromArray by_name uses method App\Data\AddressData::__construct
+consumer 1 app/Uses/Data.php:26-29 method App\Uses\Data::validated by_name uses method App\Data\AddressData::__construct
+consumer 1 app/Uses/Data.php:31-34 method App\Uses\Data::unknown by_name uses method App\Data\AddressData::__construct
+consumer 1 app/Uses/Data.php:64-67 method App\Uses\Data::factory by_name uses method App\Data\AddressData::__construct
+consumer 1 app/Uses/Data.php:69-72 method App\Uses\Data::spread by_name uses method App\Data\AddressData::__construct
+consumer 1 app/Uses/Orders.php:20-23 method App\Uses\Orders::user by_name uses method App\Data\AddressData::__construct

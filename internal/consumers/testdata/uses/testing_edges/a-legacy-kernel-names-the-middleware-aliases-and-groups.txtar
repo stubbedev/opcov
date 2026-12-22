@@ -1,0 +1,59 @@
+{"targets": ["method App\\Http\\Middleware\\Audit::handle", "method App\\Http\\Middleware\\Tracked::handle"], "within": ["tests/Feature/ReportTest.php"]}
+-- tests --
+-- want --
+tests/Feature/ReportTest.php:13 method App\Http\Middleware\Audit::handle typed
+tests/Feature/ReportTest.php:13 method App\Http\Middleware\Tracked::handle typed
+tests/Feature/ReportTest.php:18 method App\Http\Middleware\Tracked::handle typed
+-- app/Http/Kernel.php --
+<?php
+
+namespace App\Http;
+
+use App\Http\Middleware\Audit;
+use App\Http\Middleware\Tracked;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
+
+class Kernel extends HttpKernel
+{
+    protected $middlewareGroups = [
+        'web' => [Tracked::class],
+        'reporting' => ['audited'],
+    ];
+
+    protected $middlewareAliases = [
+        'audited' => Audit::class,
+    ];
+}
+-- bootstrap/app.php --
+<?php
+
+use App\Http\Controllers\ProfileController;
+use App\Http\Middleware\Audit;
+use App\Http\Middleware\Tracked;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Support\Facades\Route;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__ . '/../routes/web.php',
+        api: __DIR__ . '/../routes/api.php',
+        then: function () {
+            Route::get('/up-check', [ProfileController::class, 'check'])->name('up.check');
+            Route::prefix('back')
+                ->name('back.')
+                ->group(base_path('routes/back.php'));
+        },
+    )
+    ->create();
+-- vendor/laravel/framework/src/Illuminate/Foundation/Http/Kernel.php --
+<?php
+
+namespace Illuminate\Foundation\Http;
+
+class Kernel
+{
+    protected $middlewareGroups = [];
+
+    protected $middlewareAliases = [];
+}

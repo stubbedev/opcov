@@ -1,0 +1,7 @@
+{"changes": [{"path": "resources/views/components/⚡poll.blade.php", "ranges": [[11, 11]]}], "depth": 1}
+-- skip --
+opcov on Go has no view members, so the use inside a template belongs to no member
+-- want --
+changed resources/views/components/⚡poll.blade.php:1-19 view components.⚡poll
+changed resources/views/components/⚡poll.blade.php:9-12 method {anonymous-class:resources/views/components/⚡poll.blade.php:6:1}::vote
+unresolved resources/views/profile.blade.php:10 view profile method {anonymous-class:resources/views/components/⚡poll.blade.php:6:1}::vote name

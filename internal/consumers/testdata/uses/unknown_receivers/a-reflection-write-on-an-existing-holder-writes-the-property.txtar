@@ -1,0 +1,15 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+app/Logins/EntraIDController.php:14 method App\Logins\GoogleLoginService::handleLogin dispatched
+-- app/Logins/Reflected.php --
+<?php
+
+namespace App\Logins;
+
+final class Reflected
+{
+    public function run(EntraIDController $controller): void
+    {
+        (new \ReflectionProperty(ProviderController::class, 'loginService'))->setValue($controller, new GoogleLoginService());
+    }
+}

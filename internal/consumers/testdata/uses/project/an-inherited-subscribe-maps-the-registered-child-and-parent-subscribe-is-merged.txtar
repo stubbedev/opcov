@@ -1,0 +1,120 @@
+{"targets": ["method App\\Shop\\BaseSubscriber::placed", "method App\\Shop\\BaseSubscriber::shipped", "method App\\Shop\\OverridingSubscriber::placed", "method App\\Shop\\OverridingSubscriber::paid"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go does not follow an inherited subscribe() or a parent::subscribe() merge
+-- want --
+app/Shop/BaseSubscriber.php:9 method App\Shop\BaseSubscriber::shipped by_name
+app/Shop/Creates.php:7 method App\Shop\BaseSubscriber::placed typed
+app/Shop/Creates.php:7 method App\Shop\OverridingSubscriber::placed typed
+app/Shop/Creates.php:8 method App\Shop\BaseSubscriber::shipped typed
+app/Shop/Creates.php:9 method App\Shop\OverridingSubscriber::paid typed
+-- app/Shop/BaseSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+abstract class BaseSubscriber
+{
+    public function subscribe($events): array
+    {
+        $events->listen(OrderShipped::class, [static::class, 'shipped']);
+        return [OrderPlaced::class => 'placed'];
+    }
+
+    public function placed(): void {}
+    public function shipped(): void {}
+}
+-- app/Shop/ChildSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class ChildSubscriber extends BaseSubscriber
+{
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function shipped(): void { new OrderShipped(); }
+    public function paid(): void { new OrderPaid(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/OverridingSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class OverridingSubscriber extends BaseSubscriber
+{
+    public function subscribe($events): array
+    {
+        return array_merge(parent::subscribe($events), [OrderPaid::class => 'paid']);
+    }
+
+    public function placed(): void {}
+    public function paid(): void {}
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [ChildSubscriber::class, OverridingSubscriber::class];
+
+    protected $listen = [];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

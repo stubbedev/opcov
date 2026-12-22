@@ -1,0 +1,4 @@
+{"changes": [{"path": "app/Providers/AppServiceProvider.php", "ranges": [[32, 32]]}], "within": ["app/Uses/Calls.php"], "depth": 2}
+-- want --
+changed app/Providers/AppServiceProvider.php:29-74 method App\Providers\AppServiceProvider::boot
+consumer 1 app/Uses/Calls.php:17-24 method App\Uses\Calls::macros typed uses method App\Providers\AppServiceProvider::boot

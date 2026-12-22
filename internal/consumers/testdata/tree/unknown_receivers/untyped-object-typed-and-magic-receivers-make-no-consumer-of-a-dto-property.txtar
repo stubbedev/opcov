@@ -1,0 +1,5 @@
+{"targets": ["property App\\Data\\Handoff::id"], "within": ["app/Uses/Ids.php", "app/Http/Requests/HostRequest.php"], "depth": 2}
+-- want --
+unresolved app/Http/Requests/HostRequest.php:11 method App\Http\Requests\HostRequest::rules property App\Data\Handoff::id receiver
+unresolved app/Uses/Ids.php:12 method App\Uses\Ids::rename property App\Data\Handoff::id receiver
+unresolved app/Uses/Ids.php:18 method App\Uses\Ids::fromRow property App\Data\Handoff::id receiver

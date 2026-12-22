@@ -1,0 +1,4 @@
+{"targets": ["method App\\Jobs\\Nightly::handle"], "within": ["routes", "app/Uses", "tests"]}
+-- tests --
+-- want --
+routes/console.php:14 method App\Jobs\Nightly::handle typed

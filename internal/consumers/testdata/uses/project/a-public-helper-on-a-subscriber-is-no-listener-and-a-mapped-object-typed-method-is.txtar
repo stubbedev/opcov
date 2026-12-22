@@ -1,0 +1,113 @@
+{"targets": ["method App\\Shop\\FilterDisplaySubscriber::onSaved", "method App\\Shop\\FilterDisplaySubscriber::cleanup", "method App\\Shop\\NotASubscriber::check"], "within": ["app/Shop"]}
+-- want --
+app/Shop/Creates.php:10 method App\Shop\FilterDisplaySubscriber::onSaved typed
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function run(): void
+    {
+        new Client();
+        new FilterSaved();
+    }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/FilterDisplaySubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class FilterDisplaySubscriber
+{
+    public function subscribe(): array
+    {
+        return [FilterSaved::class => 'onSaved'];
+    }
+
+    public function onSaved(object $event): void
+    {
+    }
+
+    public function cleanup(Client $client): void
+    {
+    }
+}
+-- app/Shop/NotASubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class NotASubscriber
+{
+    public function check(Client $client): void
+    {
+        $this->subscribe(1);
+    }
+
+    private function subscribe(int $mode): void
+    {
+    }
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [FilterDisplaySubscriber::class];
+
+    protected $listen = [];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

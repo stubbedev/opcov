@@ -1,0 +1,22 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/Bag.php --
+<?php
+
+namespace App\Logins;
+
+final class Bag extends \ArrayObject
+{
+}
+-- app/Logins/Maker.php --
+<?php
+
+namespace App\Logins;
+
+final class Maker
+{
+    public function make(EntraIDController $controller): \Closure
+    {
+        return \Closure::bind(static fn (): GoogleLoginService => new GoogleLoginService($controller), null, Bag::class);
+    }
+}

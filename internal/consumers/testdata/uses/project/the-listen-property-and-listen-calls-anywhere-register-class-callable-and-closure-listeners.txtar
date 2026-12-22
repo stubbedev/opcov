@@ -1,0 +1,131 @@
+{"targets": ["method App\\Shop\\PlacedListener::handle", "method App\\Shop\\PlacedListener::audit", "method App\\Shop\\PlacedListener::notify", "method App\\Shop\\PlacedListener::unrelated", "method App\\Shop\\InvokedListener::__invoke", "method App\\Shop\\InvokedListener::paid", "method App\\Shop\\Booting::boot"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go does not register the listeners of listen() calls given a callable, an invokable class or a closure
+-- want --
+app/Shop/Booting.php:15 method App\Shop\InvokedListener::paid typed
+app/Shop/Creates.php:7 method App\Shop\PlacedListener::audit typed
+app/Shop/Creates.php:7 method App\Shop\PlacedListener::handle typed
+app/Shop/Creates.php:7 method App\Shop\PlacedListener::notify typed
+app/Shop/Creates.php:8 method App\Shop\InvokedListener::__invoke typed
+app/Shop/Creates.php:9 method App\Shop\InvokedListener::paid typed
+app/Shop/Creates.php:10 method App\Shop\Booting::boot typed
+app/Shop/Creates.php:11 method App\Shop\Booting::boot typed
+-- app/Shop/Booting.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\ServiceProvider;
+
+use function Illuminate\Events\queueable;
+
+final class Booting extends ServiceProvider
+{
+    public function boot(Dispatcher $events): void
+    {
+        Event::listen(OrderPaid::class, [InvokedListener::class, 'paid']);
+        $events->listen(function (OrderRefunded|OrderArchived $event): void {
+        });
+        app('events')->listen(queueable(function (FilterSaved $event): void {
+        }));
+    }
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function shipped(): void { new OrderShipped(); }
+    public function paid(): void { new OrderPaid(); }
+    public function refunded(): void { new OrderRefunded(); }
+    public function saved(): void { new FilterSaved(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/InvokedListener.php --
+<?php
+
+namespace App\Shop;
+
+final class InvokedListener
+{
+    public function __invoke(OrderShipped $event): void {}
+    public function paid(OrderPaid $event): void {}
+}
+-- app/Shop/PlacedListener.php --
+<?php
+
+namespace App\Shop;
+
+final class PlacedListener
+{
+    public function handle(OrderPlaced $event): void {}
+    public function audit(OrderPlaced $event): void {}
+    public function notify(OrderPlaced $event): void {}
+    public function unrelated(OrderPlaced $event): void {}
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [];
+
+    protected $listen = [OrderPlaced::class => [PlacedListener::class, 'App\\Shop\\PlacedListener@audit', [PlacedListener::class, 'notify']], OrderShipped::class => [InvokedListener::class]];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+    App\Shop\Booting::class,
+];

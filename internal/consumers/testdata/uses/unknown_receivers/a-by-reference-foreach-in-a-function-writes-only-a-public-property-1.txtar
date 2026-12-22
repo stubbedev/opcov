@@ -1,0 +1,13 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/swap.php --
+<?php
+
+namespace App\Logins;
+
+function swap(EntraIDController $controller): void
+{
+        foreach ($controller as &$service) {
+            $service = new GoogleLoginService();
+        }
+}

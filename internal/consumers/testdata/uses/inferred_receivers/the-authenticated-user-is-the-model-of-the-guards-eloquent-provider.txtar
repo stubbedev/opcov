@@ -1,0 +1,18 @@
+{"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- skip --
+opcov on Go does not infer the return type of a method that declares none from its bodies
+-- want --
+app/Uses/Authenticated.php:12 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:12 method App\Models\User::rename typed
+app/Uses/Authenticated.php:17 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:17 method App\Models\User::rename typed
+app/Uses/Authenticated.php:22 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:22 method App\Models\User::rename typed
+app/Uses/Authenticated.php:23 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:28 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:29 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:29 method App\Models\User::rename typed
+app/Uses/Authenticated.php:30 method App\Models\User::rename typed
+app/Uses/Authenticated.php:31 method App\Models\User::rename typed
+app/Uses/Authenticated.php:36 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:36 method App\Models\User::rename typed

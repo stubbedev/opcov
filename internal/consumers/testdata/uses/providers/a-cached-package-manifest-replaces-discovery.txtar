@@ -1,0 +1,15 @@
+{"targets": ["method Acme\\Toolkit\\Client::deliver", "method Shelved\\Kit\\Shelf::put"], "within": ["app/Uses/Resolutions.php"]}
+-- want --
+app/Uses/Resolutions.php:26 method Acme\Toolkit\Client::deliver unresolved_receiver
+app/Uses/Resolutions.php:27 method Shelved\Kit\Shelf::put typed
+app/Uses/Resolutions.php:35 method Acme\Toolkit\Client::deliver unresolved_receiver
+-- bootstrap/cache/packages.php --
+<?php return array (
+  'shelved/kit' => 
+  array (
+    'providers' => 
+    array (
+      0 => 'Shelved\\Kit\\KitServiceProvider',
+    ),
+  ),
+);

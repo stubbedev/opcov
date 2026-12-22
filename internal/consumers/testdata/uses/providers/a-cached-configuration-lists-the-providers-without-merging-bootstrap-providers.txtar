@@ -1,0 +1,19 @@
+{"targets": ["method App\\Services\\ListedService::listed", "method App\\Services\\ConfiguredService::configured", "method Acme\\Toolkit\\Client::deliver"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go applies the bindings of providers the application does not register, and none of a vendor provider
+-- want --
+app/Uses/Resolutions.php:12 method App\Services\ListedService::listed unresolved_receiver
+app/Uses/Resolutions.php:14 method App\Services\ConfiguredService::configured typed
+app/Uses/Resolutions.php:26 method Acme\Toolkit\Client::deliver typed
+app/Uses/Resolutions.php:35 method Acme\Toolkit\Client::deliver typed
+app/Uses/Resolutions.php:36 method Acme\Toolkit\Client::deliver typed
+-- bootstrap/cache/config.php --
+<?php return array (
+  'app' => 
+  array (
+    'providers' => 
+    array (
+      0 => 'App\\Providers\\ConfiguredProvider',
+    ),
+  ),
+);

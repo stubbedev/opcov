@@ -1,0 +1,5 @@
+{"targets": ["method App\\Services\\LocalMailer::send", "method App\\Services\\SmtpMailer::send"], "within": ["app/Uses/Resolutions.php"]}
+-- want --
+app/Uses/Resolutions.php:23 method App\Services\LocalMailer::send typed
+app/Uses/Resolutions.php:24 method App\Services\LocalMailer::send dispatched
+app/Uses/Resolutions.php:24 method App\Services\SmtpMailer::send dispatched

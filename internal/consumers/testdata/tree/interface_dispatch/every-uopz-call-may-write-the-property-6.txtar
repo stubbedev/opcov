@@ -1,0 +1,25 @@
+{"targets": ["method App\\Clones\\RemoteDisk::write"], "depth": 1}
+-- skip --
+opcov on Go keeps a readonly property at the types its constructors write although other code here may set it (a clone with properties, or a callable or vendor call that may do so), so it misses these consumers
+-- want --
+consumer 1 app/Clones/AliasedWrite.php:17-20 method App\Clones\AliasedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/ClonedWithWrite.php:16-19 method App\Clones\ClonedWithWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/DeepCopiedWrite.php:18-21 method App\Clones\DeepCopiedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/InheritedWrite.php:13-16 method App\Clones\InheritedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/PrivatelyInheritedWrite.php:13-16 method App\Clones\PrivatelyInheritedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/PublicSetWrite.php:11-14 method App\Clones\PublicSetWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/ReinitialisedWrite.php:16-19 method App\Clones\ReinitialisedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/RelabelledWrite.php:23-26 method App\Clones\RelabelledWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/TraitedWrite.php:15-18 method App\Clones\TraitedWrite::handle typed uses method App\Clones\RemoteDisk::write
+-- app/Disablers/Uopzuopzextend.php --
+<?php
+
+namespace App\Disablers;
+
+final class Uopzuopzextend
+{
+    public function run(mixed $value): void
+    {
+        uopz_extend(\App\Clones\RelabelledWrite::class, 'disk', $value);
+    }
+}

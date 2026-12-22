@@ -1,0 +1,54 @@
+{"targets": ["method App\\Shop\\OpaqueSubscriber::configured"], "within": ["app/Shop/Fires.php"]}
+-- skip --
+opcov on Go leaves out a listener whose event or method it cannot evaluate in place of reporting it by name
+-- want --
+app/Shop/Fires.php:9 method App\Shop\OpaqueSubscriber::configured by_name
+-- app/Shop/Fires.php --
+<?php
+
+namespace App\Shop;
+
+final class Fires
+{
+    public function run(): void
+    {
+        event('order.placed');
+        \App\Jobs\SendDigest::dispatch();
+    }
+}
+-- app/Shop/OpaqueSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class OpaqueSubscriber
+{
+    public function subscribe($events): void
+    {
+        $events->listen($this->configured(), [self::class, 'configured']);
+    }
+
+    public function configured(): mixed
+    {
+        return getenv('ORDER_EVENTS');
+    }
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [OpaqueSubscriber::class];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

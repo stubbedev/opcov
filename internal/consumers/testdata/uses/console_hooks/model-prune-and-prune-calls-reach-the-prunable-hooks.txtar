@@ -1,0 +1,10 @@
+{"targets": ["method App\\Models\\Post::prunable", "method App\\Models\\Post::pruning", "method App\\Models\\Visit::prunable", "method App\\Models\\Visit::pruning"], "within": ["routes", "app/Uses", "tests"]}
+-- tests --
+-- want --
+app/Uses/Prunes.php:12 method App\Models\Post::prunable typed
+app/Uses/Prunes.php:12 method App\Models\Post::pruning typed
+app/Uses/Prunes.php:13 method App\Models\Visit::prunable typed
+app/Uses/Prunes.php:14 method App\Models\Post::pruning typed
+routes/console.php:15 method App\Models\Post::prunable typed
+routes/console.php:15 method App\Models\Post::pruning typed
+routes/console.php:15 method App\Models\Visit::prunable typed

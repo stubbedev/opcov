@@ -1,0 +1,53 @@
+{"changes": [{"path": "app/Models/Usergroup.php", "ranges": [[8, 10]]}], "depth": 1}
+-- want --
+changed app/Models/Usergroup.php:7-11 property App\Models\Usergroup::attributes
+consumer 1 app/Models/Usergroup.php:15-18 method App\Models\Usergroup::getShowBrandSectionAttribute typed uses property App\Models\Usergroup::attributes
+consumer 1 app/Models/Usergroup.php:20-23 method App\Models\Usergroup::getDirectLoginTokenAttribute typed uses property App\Models\Usergroup::attributes
+consumer 1 app/Models/Usergroup.php:25-28 method App\Models\Usergroup::getAllowAiAssistantAttribute typed uses property App\Models\Usergroup::attributes
+consumer 1 app/Models/Usergroup.php:30-33 method App\Models\Usergroup::getAllAttributes typed uses property App\Models\Usergroup::attributes
+consumer 1 app/Models/Usergroup.php:35-38 method App\Models\Usergroup::getByKeyAttribute typed uses property App\Models\Usergroup::attributes
+-- app/Models/Usergroup.php --
+<?php
+
+namespace App\Models;
+
+class Usergroup
+{
+    protected $attributes = [
+        'show_brand_section' => false,
+        'direct_login_token' => null,
+        'allow_ai_assistant' => false,
+    ];
+
+    protected string $connection = 'mysql';
+
+    public function getShowBrandSectionAttribute(): bool
+    {
+        return $this->attributes['show_brand_section'] ?? false;
+    }
+
+    public function getDirectLoginTokenAttribute(): ?string
+    {
+        return $this->attributes['direct_login_token'] ?? null;
+    }
+
+    public function getAllowAiAssistantAttribute(): bool
+    {
+        return $this->attributes['allow_ai_assistant'] ?? false;
+    }
+
+    public function getAllAttributes(): array
+    {
+        return $this->attributes;
+    }
+
+    public function getByKeyAttribute(string $key): mixed
+    {
+        return $this->attributes[$key] ?? null;
+    }
+
+    public function getConnectionAttribute(): string
+    {
+        return $this->connection;
+    }
+}

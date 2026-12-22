@@ -1,0 +1,141 @@
+{"targets": ["method App\\Calls\\Bag::__get", "method App\\Calls\\Bag::__set", "method App\\Calls\\Bag::__isset", "method App\\Calls\\Bag::__unset", "method App\\Calls\\Bag::__call", "method App\\Calls\\Bag::__callStatic"], "within": ["app/Calls"]}
+-- want --
+app/Calls/Bag.php:41 method App\Calls\Bag::__call typed
+app/Calls/Magic.php:9 method App\Calls\Bag::__get typed
+app/Calls/Magic.php:10 method App\Calls\Bag::__set typed
+app/Calls/Magic.php:11 method App\Calls\Bag::__isset typed
+app/Calls/Magic.php:12 method App\Calls\Bag::__unset typed
+app/Calls/Magic.php:13 method App\Calls\Bag::__set typed
+app/Calls/Magic.php:14 method App\Calls\Bag::__call typed
+app/Calls/Magic.php:16 method App\Calls\Bag::__callStatic typed
+-- app/Calls/Bag.php --
+<?php
+
+namespace App\Calls;
+
+class Bag
+{
+    public int $declared = 0;
+
+    private int $hidden = 0;
+
+    public function __get(string $name): mixed
+    {
+        return null;
+    }
+
+    public function __set(string $name, mixed $value): void
+    {
+    }
+
+    public function __isset(string $name): bool
+    {
+        return false;
+    }
+
+    public function __unset(string $name): void
+    {
+    }
+
+    public function __call(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+
+    public static function __callStatic(string $name, array $arguments): mixed
+    {
+        return null;
+    }
+
+    public function real(): void
+    {
+        $this->hidden = $this->missing();
+    }
+}
+-- app/Calls/Magic.php --
+<?php
+
+namespace App\Calls;
+
+final class Magic
+{
+    public function run(Bag $bag): void
+    {
+        $read = $bag->loose;
+        $bag->loose = $bag->declared;
+        isset($bag->loose);
+        unset($bag->loose);
+        $bag->hidden = 1;
+        $bag->absent();
+        $bag->real();
+        Bag::absent();
+        $bag->declared++;
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}

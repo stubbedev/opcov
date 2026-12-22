@@ -1,0 +1,129 @@
+{"targets": ["method App\\Shop\\Found\\Kept::__invoke", "method App\\Shop\\Found\\Opted::handle", "method App\\Listeners\\DefaultListener::handle"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go does not discover the listeners of a provider that names its own directories
+-- want --
+app/Shop/Creates.php:7 method App\Shop\Found\Kept::__invoke typed
+-- app/Listeners/Default.php --
+<?php
+
+namespace App\Listeners;
+
+use App\Shop\OrderPlaced;
+
+final class DefaultListener
+{
+    public function handle(OrderPlaced $event): void {}
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function archived(): void { new OrderArchived(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/Found/Kept.php --
+<?php
+
+namespace App\Shop\Found;
+
+use App\Shop\OrderPlaced;
+
+final class Kept
+{
+    public function __invoke(OrderPlaced $event): void {}
+}
+-- app/Shop/Found/Opted.php --
+<?php
+
+namespace App\Shop\Found;
+
+use App\Shop\OrderPlaced;
+use Illuminate\Contracts\Events\ShouldBeDiscovered;
+
+final class Opted implements ShouldBeDiscovered
+{
+    public static function shouldBeDiscovered(): bool
+    {
+        return false;
+    }
+
+    public function handle(OrderPlaced $event): void {}
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    public function shouldDiscoverEvents()
+    {
+        return true;
+    }
+
+    protected function discoverEventsWithin()
+    {
+        return [app_path('Shop/Found')];
+    }
+}
+-- bootstrap/app.php --
+<?php
+
+use Illuminate\Foundation\Application;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withEvents(false)
+    ->create();
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

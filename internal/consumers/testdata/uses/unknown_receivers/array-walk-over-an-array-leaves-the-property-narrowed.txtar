@@ -1,0 +1,20 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/Lister.php --
+<?php
+
+namespace App\Logins;
+
+final class Lister
+{
+    public function run(EntraIDController $controller): void
+    {
+        $names = ['a', 'b'];
+        array_walk($names, function (&$name): void {
+            $name = strtoupper($name);
+        });
+        foreach ($names as &$name) {
+            $name = trim($name);
+        }
+    }
+}

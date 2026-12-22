@@ -1,0 +1,11 @@
+{"targets": ["method App\\Console\\Commands\\Lifecycle::handle", "method App\\Console\\Commands\\Lifecycle::isHidden", "method App\\Console\\Commands\\Lifecycle::initialize", "method App\\Console\\Commands\\Lifecycle::interact", "method App\\Console\\Commands\\Lifecycle::isolatableId", "method App\\Console\\Commands\\Lifecycle::isolationLockExpiresAt", "method App\\Console\\Commands\\Lifecycle::promptForMissingArgumentsUsing", "method App\\Console\\Commands\\Lifecycle::afterPromptingForMissingArguments", "method App\\Console\\Commands\\Lifecycle::__invoke", "method App\\Console\\Commands\\Lifecycle::summary"], "within": ["routes", "app/Uses", "tests"]}
+-- tests --
+-- want --
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::afterPromptingForMissingArguments typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::handle typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::initialize typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::interact typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::isHidden typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::isolatableId typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::isolationLockExpiresAt typed
+tests/Feature/CommandsTest.php:11 method App\Console\Commands\Lifecycle::promptForMissingArgumentsUsing typed

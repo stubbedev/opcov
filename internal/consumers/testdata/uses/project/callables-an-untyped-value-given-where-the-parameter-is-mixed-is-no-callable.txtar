@@ -1,0 +1,122 @@
+{"targets": ["method App\\Calls\\Service::__invoke"], "within": ["app/Calls"]}
+-- skip --
+opcov on Go reports an untyped value passed to a mixed parameter as a possible call of __invoke()
+-- want --
+-- app/Calls/Mixed.php --
+<?php
+
+namespace App\Calls;
+
+use Illuminate\Auth\Access\Gate as Access;
+use Illuminate\Support\Facades\Gate;
+
+final class Mixed
+{
+    public function run(Access $gate, $unknown, mixed $anything): void
+    {
+        Gate::allows('update', $unknown);
+        $gate->allows('update', $unknown);
+        $this->takes($anything);
+    }
+
+    private function takes(mixed $value): void
+    {
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- vendor/laravel/framework/src/Illuminate/Auth/Access/Gate.php --
+<?php
+
+namespace Illuminate\Auth\Access;
+
+class Gate
+{
+    /**
+     * @param  iterable|\UnitEnum|string  $ability
+     * @param  array|mixed  $arguments
+     * @return bool
+     */
+    public function allows($ability, $arguments = [])
+    {
+        return true;
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Gate.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static bool allows(iterable|\UnitEnum|string $ability, array|mixed $arguments = [])
+ *
+ * @see \Illuminate\Auth\Access\Gate
+ */
+class Gate extends Facade
+{
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}

@@ -1,0 +1,34 @@
+{"targets": ["method App\\Models\\Task::owner", "method App\\Models\\Owner::account"], "within": ["app/Uses/Relayed.php"]}
+-- skip --
+opcov on Go does not infer the return type of a method that declares none from its bodies, nor every guard's user model
+-- want --
+app/Uses/Relayed.php:11 method App\Models\Task::owner typed
+-- app/Uses/Relay.php --
+<?php
+
+namespace App\Uses;
+
+use App\Repositories\TaskRepository;
+
+class Relay
+{
+    public function relay(TaskRepository $tasks)
+    {
+        return $tasks->make();
+    }
+}
+-- app/Uses/Relayed.php --
+<?php
+
+namespace App\Uses;
+
+use App\Repositories\TaskRepository;
+
+class Relayed
+{
+    public function run(Relay $relay, TaskRepository $tasks): void
+    {
+        $relay->relay($tasks)->owner();
+        $relay->relay($tasks)->account();
+    }
+}

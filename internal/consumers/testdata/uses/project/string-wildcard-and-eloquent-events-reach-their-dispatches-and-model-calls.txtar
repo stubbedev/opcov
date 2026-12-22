@@ -1,0 +1,113 @@
+{"targets": ["method App\\Shop\\NamedSubscriber::cancelled", "method App\\Shop\\NamedSubscriber::anyOrder", "method App\\Shop\\NamedSubscriber::postSaved", "method App\\Shop\\NamedSubscriber::deleting"], "within": ["app/Shop"]}
+-- want --
+app/Shop/Fires.php:13 method App\Shop\NamedSubscriber::cancelled typed
+app/Shop/Fires.php:14 method App\Shop\NamedSubscriber::cancelled typed
+app/Shop/Fires.php:16 method App\Shop\NamedSubscriber::anyOrder typed
+app/Shop/Fires.php:18 method App\Shop\NamedSubscriber::postSaved typed
+app/Shop/Fires.php:20 method App\Shop\NamedSubscriber::deleting typed
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/Fires.php --
+<?php
+
+namespace App\Shop;
+
+use App\Models\Comment;
+use App\Models\Post;
+use Illuminate\Support\Facades\Event;
+
+final class Fires
+{
+    public function run(Post $post, Comment $comment): void
+    {
+        event('order.cancelled');
+        Event::dispatch('order.cancelled');
+        event('order.other');
+        new OrderShipped();
+        new FilterSaved();
+        $post->save();
+        $comment->save();
+        $comment->delete();
+    }
+}
+-- app/Shop/NamedSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class NamedSubscriber
+{
+    public function subscribe(): array
+    {
+        return [
+            'order.cancelled' => 'cancelled',
+            'App\\Shop\\Order*' => 'anyOrder',
+            'eloquent.saved: App\\Models\\Post' => 'postSaved',
+            'eloquent.delet*: App\\Models\\*' => 'deleting',
+        ];
+    }
+
+    public function cancelled(): void {}
+    public function anyOrder(): void {}
+    public function postSaved(): void {}
+    public function deleting(): void {}
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [NamedSubscriber::class];
+
+    protected $listen = [];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

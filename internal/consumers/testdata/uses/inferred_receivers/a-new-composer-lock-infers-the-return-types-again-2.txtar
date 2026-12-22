@@ -1,0 +1,49 @@
+{"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- skip --
+opcov on Go does not infer the return type of a method that declares none from its bodies, nor every guard's user model
+-- want --
+app/Uses/Authenticated.php:12 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:12 method App\Models\User::rename typed
+app/Uses/Authenticated.php:17 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:17 method App\Models\User::rename typed
+app/Uses/Authenticated.php:22 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:22 method App\Models\User::rename typed
+app/Uses/Authenticated.php:23 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:28 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:29 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:29 method App\Models\User::rename typed
+app/Uses/Authenticated.php:30 method App\Models\User::rename typed
+app/Uses/Authenticated.php:31 method App\Models\User::rename typed
+app/Uses/Authenticated.php:36 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:36 method App\Models\User::rename typed
+-- app/Uses/Relay.php --
+<?php
+
+namespace App\Uses;
+
+use App\Repositories\TaskRepository;
+
+class Relay
+{
+    public function relay(TaskRepository $tasks)
+    {
+        return $tasks->make();
+    }
+}
+-- app/Uses/Relayed.php --
+<?php
+
+namespace App\Uses;
+
+use App\Repositories\TaskRepository;
+
+class Relayed
+{
+    public function run(Relay $relay, TaskRepository $tasks): void
+    {
+        $relay->relay($tasks)->owner();
+        $relay->relay($tasks)->account();
+    }
+}
+-- composer.lock --
+{"packages": [], "content-hash": "1"}

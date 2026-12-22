@@ -1,0 +1,20 @@
+{"targets": ["method App\\Services\\Report::render"], "within": ["app/Empty/Encoded.php"]}
+-- want --
+app/Empty/Encoded.php:13 method App\Services\Report::render typed
+-- app/Empty/Encoded.php --
+<?php
+
+namespace App\Empty;
+
+use App\Services\Report;
+
+class Encoded
+{
+    public function encode(): string
+    {
+        $encoded = json_encode([]);
+        $listed = json_encode([[], []]);
+        (new Report())->render();
+        return $encoded . $listed;
+    }
+}

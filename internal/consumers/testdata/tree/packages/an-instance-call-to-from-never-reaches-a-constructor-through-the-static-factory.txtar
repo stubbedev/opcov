@@ -1,0 +1,18 @@
+{"targets": ["method App\\Data\\AddressData::__construct", "method App\\Data\\UserData::__construct"], "within": ["app"], "depth": 2}
+-- want --
+consumer 1 app/Data/UserData.php:30-33 method App\Data\UserData::fromModel typed uses method App\Data\UserData::__construct
+consumer 1 app/Data/UserData.php:35-38 method App\Data\UserData::fromRequest typed uses method App\Data\UserData::__construct
+consumer 1 app/Data/UserData.php:40-43 method App\Data\UserData::fromName typed uses method App\Data\UserData::__construct
+consumer 1 app/Uses/Data.php:16-19 method App\Uses\Data::fromArray typed uses method App\Data\AddressData::__construct, method App\Data\UserData::__construct
+consumer 1 app/Uses/Data.php:26-29 method App\Uses\Data::validated typed uses method App\Data\AddressData::__construct, method App\Data\UserData::__construct
+consumer 1 app/Uses/Data.php:31-34 method App\Uses\Data::unknown by_name uses method App\Data\AddressData::__construct, method App\Data\UserData::__construct, method App\Data\UserData::fromModel, method App\Data\UserData::fromName, method App\Data\UserData::fromRequest
+consumer 1 app/Uses/Data.php:64-67 method App\Uses\Data::factory by_name uses method App\Data\AddressData::__construct, method App\Data\UserData::__construct, method App\Data\UserData::fromModel, method App\Data\UserData::fromName, method App\Data\UserData::fromRequest
+consumer 1 app/Uses/Data.php:69-72 method App\Uses\Data::spread by_name uses method App\Data\AddressData::__construct, method App\Data\UserData::__construct, method App\Data\UserData::fromModel, method App\Data\UserData::fromName, method App\Data\UserData::fromRequest
+consumer 1 app/Uses/Orders.php:20-23 method App\Uses\Orders::user typed uses method App\Data\AddressData::__construct, method App\Data\UserData::__construct
+consumer 2 app/Http/Controllers/UserController.php:10-13 method App\Http\Controllers\UserController::store typed uses method App\Data\UserData::fromRequest
+consumer 2 app/Uses/Data.php:11-14 method App\Uses\Data::fromModel typed uses method App\Data\UserData::fromModel
+consumer 2 app/Uses/Data.php:21-24 method App\Uses\Data::fromName typed uses method App\Data\UserData::fromName
+consumer 2 app/Uses/Data.php:44-47 method App\Uses\Data::collected typed uses method App\Data\UserData::fromModel
+consumer 2 app/Uses/Data.php:49-52 method App\Uses\Data::transformed by_name uses method App\Data\UserData::fromRequest
+consumer 2 app/Uses/Data.php:54-57 method App\Uses\Data::responded by_name uses method App\Data\UserData::fromRequest
+consumer 2 app/Uses/Data.php:59-62 method App\Uses\Data::encoded by_name uses method App\Data\UserData::fromRequest

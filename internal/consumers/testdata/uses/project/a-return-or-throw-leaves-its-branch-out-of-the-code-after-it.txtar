@@ -1,0 +1,66 @@
+{"targets": ["method App\\Flow\\Audit::handle"], "within": ["app/Flow/Events.php"]}
+-- skip --
+opcov on Go reads the $listen default and does not evaluate the statements of register() that change it
+-- want --
+app/Flow/Events.php:24 method App\Flow\Audit::handle typed
+-- app/Flow/Events.php --
+<?php
+
+namespace App\Flow;
+
+class First
+{
+}
+
+class Second
+{
+}
+
+class Third
+{
+}
+
+final class Audit
+{
+    public function handle(object $event): void {}
+}
+
+final class Creates
+{
+    public function first(): void { new First(); }
+    public function second(): void { new Second(); }
+    public function third(): void { new Third(); }
+}
+-- app/Flow/Wiring.php --
+<?php
+
+namespace App\Flow;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+use Illuminate\Support\Facades\Event;
+
+final class Wiring extends EventServiceProvider
+{
+    protected $listen = [];
+
+    public function boot(): void
+    {
+        $events = [First::class];
+        if (app()->isLocal()) {
+            $events = [Second::class];
+            return;
+        }
+        if (app()->runningUnitTests()) {
+            $events = [Third::class];
+            throw new \RuntimeException();
+        }
+        Event::listen($events, Audit::class);
+    }
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Flow\Wiring::class,
+];

@@ -1,0 +1,12 @@
+{"targets": ["method App\\Services\\ListedService::listed", "method App\\Services\\ConfiguredService::configured"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go applies the bindings of providers the application does not register
+-- want --
+app/Uses/Resolutions.php:12 method App\Services\ListedService::listed unresolved_receiver
+app/Uses/Resolutions.php:14 method App\Services\ConfiguredService::configured typed
+-- bootstrap/app.php --
+<?php
+
+$app = new Illuminate\Foundation\Application(dirname(__DIR__));
+
+return $app;

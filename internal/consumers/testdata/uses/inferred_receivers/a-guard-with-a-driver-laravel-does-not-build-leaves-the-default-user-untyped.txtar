@@ -1,0 +1,59 @@
+{"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- skip --
+opcov on Go types the user of a guard whose driver Laravel does not build
+-- want --
+app/Uses/Authenticated.php:12 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:12 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:17 method App\Models\Admin::rename unresolved_receiver
+app/Uses/Authenticated.php:17 method App\Models\User::rename unresolved_receiver
+app/Uses/Authenticated.php:22 method App\Models\Admin::rename unresolved_receiver
+app/Uses/Authenticated.php:22 method App\Models\User::rename unresolved_receiver
+app/Uses/Authenticated.php:23 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:28 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:29 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:29 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:30 method App\Models\User::rename typed
+app/Uses/Authenticated.php:31 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:31 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:36 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:36 method App\Models\User::rename dispatched
+-- config/auth.php --
+<?php
+
+use App\Models\Admin;
+use App\Models\User;
+
+return [
+
+    'defaults' => [
+        'guard' => 'web',
+        'provider' => 'users',
+    ],
+
+    'guards' => [
+        'web' => [
+            'driver' => 'session',
+            'provider' => 'users',
+        ],
+        'admin' => [
+            'driver' => 'session',
+            'provider' => 'admins',
+        ],
+        'api' => [
+            'driver' => 'passport',
+            'provider' => 'users',
+        ],
+    ],
+
+    'providers' => [
+        'users' => [
+            'driver' => 'eloquent',
+            'model' => User::class,
+        ],
+        'admins' => [
+            'driver' => 'eloquent',
+            'model' => Admin::class,
+        ],
+    ],
+
+];

@@ -1,0 +1,14 @@
+{"targets": ["method App\\Models\\Task::owner", "method App\\Models\\Owner::account"], "within": ["app/Uses/Returned.php"]}
+-- skip --
+opcov on Go does not infer the return type of a method that declares none from its bodies
+-- want --
+app/Uses/Returned.php:12 method App\Models\Task::owner typed
+app/Uses/Returned.php:13 method App\Models\Task::owner typed
+app/Uses/Returned.php:14 method App\Models\Task::owner typed
+app/Uses/Returned.php:15 method App\Models\Task::owner typed
+app/Uses/Returned.php:16 method App\Models\Task::owner unresolved_receiver
+app/Uses/Returned.php:17 method App\Models\Task::owner typed
+app/Uses/Returned.php:18 method App\Models\Owner::account typed
+app/Uses/Returned.php:19 method App\Models\Task::owner typed
+app/Uses/Returned.php:20 method App\Models\Task::owner typed
+app/Uses/Returned.php:21 method App\Models\Owner::account typed

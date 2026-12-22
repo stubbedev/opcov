@@ -1,0 +1,4 @@
+{"targets": ["method App\\Services\\ListedService::listed"], "within": ["app/Uses/Resolutions.php"]}
+-- want --
+app/Uses/Resolutions.php:12 method App\Services\ListedService::listed typed
+app/Uses/Resolutions.php:25 method App\Services\ListedService::listed typed

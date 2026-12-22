@@ -1,0 +1,11 @@
+{"targets": ["method App\\Services\\ListedService::listed", "method App\\Services\\BuiltService::built", "method App\\Services\\ConfiguredService::configured", "method App\\Services\\ReplacementService::replacement", "method App\\Services\\ChildService::child", "method App\\Services\\BootedService::booted", "method App\\Services\\BundledService::bundled", "method App\\Services\\LazyService::deferred"], "within": ["app/Uses/Resolutions.php"]}
+-- want --
+app/Uses/Resolutions.php:12 method App\Services\ListedService::listed typed
+app/Uses/Resolutions.php:13 method App\Services\BuiltService::built typed
+app/Uses/Resolutions.php:14 method App\Services\ConfiguredService::configured typed
+app/Uses/Resolutions.php:16 method App\Services\ReplacementService::replacement typed
+app/Uses/Resolutions.php:19 method App\Services\ChildService::child typed
+app/Uses/Resolutions.php:20 method App\Services\BootedService::booted typed
+app/Uses/Resolutions.php:21 method App\Services\BundledService::bundled typed
+app/Uses/Resolutions.php:22 method App\Services\LazyService::deferred typed
+app/Uses/Resolutions.php:25 method App\Services\ListedService::listed typed

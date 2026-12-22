@@ -1,0 +1,12 @@
+{"targets": ["method Acme\\Toolkit\\Client::deliver", "method Shelved\\Kit\\Shelf::put", "method Illuminate\\Cache\\CacheManager::store", "method Illuminate\\Filesystem\\Filesystem::exists", "method Illuminate\\Events\\Dispatcher::dispatch", "method Illuminate\\Foundation\\Events\\DiscoverEvents::within"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go does not apply the bindings of vendor providers
+-- want --
+app/Uses/Resolutions.php:26 method Acme\Toolkit\Client::deliver typed
+app/Uses/Resolutions.php:27 method Shelved\Kit\Shelf::put unresolved_receiver
+app/Uses/Resolutions.php:28 method Illuminate\Cache\CacheManager::store typed
+app/Uses/Resolutions.php:29 method Illuminate\Filesystem\Filesystem::exists unresolved_receiver
+app/Uses/Resolutions.php:30 method Illuminate\Events\Dispatcher::dispatch typed
+app/Uses/Resolutions.php:31 method Illuminate\Foundation\Events\DiscoverEvents::within typed
+app/Uses/Resolutions.php:35 method Acme\Toolkit\Client::deliver typed
+app/Uses/Resolutions.php:36 method Acme\Toolkit\Client::deliver typed

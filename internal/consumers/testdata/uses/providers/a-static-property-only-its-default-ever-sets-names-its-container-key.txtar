@@ -1,0 +1,7 @@
+{"targets": ["method App\\Services\\AliasedService::aliased"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go does not resolve a container key held in a static property that only its default sets
+-- want --
+app/Uses/Resolutions.php:32 method App\Services\AliasedService::aliased typed
+app/Uses/Resolutions.php:33 method App\Services\AliasedService::aliased unresolved_receiver
+app/Uses/Resolutions.php:34 method App\Services\AliasedService::aliased typed

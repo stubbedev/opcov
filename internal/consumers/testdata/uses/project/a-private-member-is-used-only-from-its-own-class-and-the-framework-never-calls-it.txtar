@@ -1,0 +1,107 @@
+{"targets": ["method App\\Hidden\\Subscriber::sweep", "method App\\Hidden\\Subscriber::onShipped", "constant App\\Hidden\\Subscriber::LIMIT", "property App\\Hidden\\Subscriber::count", "method App\\Hidden\\Sweeps::tidy"], "within": ["app/Hidden"]}
+-- want --
+app/Hidden/Outsider.php:9 method App\Hidden\Subscriber::onShipped typed
+app/Hidden/Subscriber.php:20 method App\Hidden\Subscriber::sweep typed
+app/Hidden/Subscriber.php:21 constant App\Hidden\Subscriber::LIMIT typed
+app/Hidden/Subscriber.php:21 property App\Hidden\Subscriber::count typed
+app/Hidden/Subscriber.php:22 method App\Hidden\Sweeps::tidy typed
+app/Hidden/Sweeps.php:9 method App\Hidden\Sweeps::tidy via App\Hidden\Subscriber typed
+-- app/Hidden/Account.php --
+<?php
+
+namespace App\Hidden;
+
+final class Account
+{
+}
+-- app/Hidden/Events.php --
+<?php
+
+namespace App\Hidden;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class Events extends EventServiceProvider
+{
+    protected $subscribe = [Subscriber::class];
+}
+-- app/Hidden/Outsider.php --
+<?php
+
+namespace App\Hidden;
+
+final class Outsider
+{
+    public function run(Subscriber $subscriber, mixed $any): void
+    {
+        new Shipped(new Account());
+        $subscriber->sweep(new Account());
+        $any->sweep(new Account());
+        $any->tidy();
+        echo Subscriber::LIMIT, $subscriber->count;
+    }
+}
+-- app/Hidden/Shipped.php --
+<?php
+
+namespace App\Hidden;
+
+final class Shipped
+{
+    public function __construct(public Account $account)
+    {
+    }
+}
+-- app/Hidden/Subscriber.php --
+<?php
+
+namespace App\Hidden;
+
+final class Subscriber
+{
+    use Sweeps;
+
+    private const LIMIT = 3;
+
+    private int $count = 0;
+
+    public function subscribe(): array
+    {
+        return [Shipped::class => 'onShipped'];
+    }
+
+    public function onShipped(Shipped $event): void
+    {
+        $this->sweep($event->account);
+        $this->count = self::LIMIT;
+        $this->tidy();
+    }
+
+    private function sweep(Account $account): void
+    {
+    }
+}
+-- app/Hidden/Sweeps.php --
+<?php
+
+namespace App\Hidden;
+
+trait Sweeps
+{
+    public function again(): void
+    {
+        $this->tidy();
+    }
+
+    private function tidy(): void
+    {
+    }
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Hidden\Events::class,
+];

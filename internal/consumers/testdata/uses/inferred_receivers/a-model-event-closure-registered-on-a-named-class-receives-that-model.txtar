@@ -1,0 +1,7 @@
+{"targets": ["method App\\Models\\Task::owner", "method App\\Models\\Owner::account"], "within": ["app/Providers"]}
+-- skip --
+opcov on Go does not type the parameter of a model event closure
+-- want --
+app/Providers/EventProvider.php:14 method App\Models\Task::owner typed
+app/Providers/EventProvider.php:16 method App\Models\Owner::account typed
+app/Providers/EventProvider.php:18 method App\Models\Task::owner unresolved_receiver

@@ -1,0 +1,29 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- skip --
+opcov on Go does not count a by-reference foreach, array_walk, or an array storage or reflected constructor over the holder as a write of its property, so it keeps the narrowed type and misses this use
+-- want --
+app/Logins/EntraIDController.php:14 method App\Logins\GoogleLoginService::handleLogin dispatched
+-- app/Logins/EntraIDController.php --
+<?php
+
+namespace App\Logins;
+
+final class EntraIDController extends ProviderController
+{
+    public function __construct(EntraIDLoginService $loginService)
+    {
+        $this->loginService = $loginService;
+    }
+
+    public function validateProviderLogin(): void
+    {
+        $this->loginService->handleLogin();
+    }
+
+    public function swap(GoogleLoginService $google): void
+    {
+        array_walk($this, function (&$service) use ($google): void {
+            $service = $google;
+        });
+    }
+}

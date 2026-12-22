@@ -1,0 +1,20 @@
+{"targets": ["method App\\Services\\LocalMailer::send", "method App\\Services\\SmtpMailer::send"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go takes a provider registered in a branch as conditional although another provider registers it unconditionally
+-- want --
+app/Uses/Resolutions.php:23 method App\Services\LocalMailer::send typed
+app/Uses/Resolutions.php:24 method App\Services\LocalMailer::send typed
+-- app/Providers/GateProvider.php --
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\ServiceProvider;
+
+class GateProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->register(LocalMailProvider::class);
+    }
+}

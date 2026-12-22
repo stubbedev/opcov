@@ -1,0 +1,15 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/ReflectedPlain.php --
+<?php
+
+namespace App\Logins;
+
+final class ReflectedPlain
+{
+    public function run(EntraIDController $controller, string $class, array $arguments): void
+    {
+        $built = (new \ReflectionClass(GoogleLoginService::class))->newInstanceArgs([$controller]);
+        $built['loginService'] = new GoogleLoginService();
+    }
+}

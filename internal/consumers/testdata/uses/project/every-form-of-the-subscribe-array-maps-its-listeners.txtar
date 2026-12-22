@@ -1,0 +1,117 @@
+{"targets": ["method App\\Shop\\ArraySubscriber::first", "method App\\Shop\\ArraySubscriber::second", "method App\\Shop\\ArraySubscriber::third", "method App\\Shop\\ArraySubscriber::fourth", "method App\\Shop\\ArraySubscriber::fifth", "method App\\Shop\\ArraySubscriber::sixth", "method App\\Shop\\ArraySubscriber::seventh", "method App\\Shop\\ArraySubscriber::subscribe", "method App\\Shop\\ArraySubscriber::__invoke"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go registers a subscriber only from the $subscribe property, not from a subscribe() call
+-- want --
+app/Shop/Creates.php:7 method App\Shop\ArraySubscriber::first typed
+app/Shop/Creates.php:7 method App\Shop\ArraySubscriber::second typed
+app/Shop/Creates.php:8 method App\Shop\ArraySubscriber::fifth typed
+app/Shop/Creates.php:8 method App\Shop\ArraySubscriber::fourth typed
+app/Shop/Creates.php:8 method App\Shop\ArraySubscriber::third typed
+app/Shop/Creates.php:9 method App\Shop\ArraySubscriber::sixth typed
+app/Shop/Creates.php:10 method App\Shop\ArraySubscriber::__invoke typed
+app/Shop/Creates.php:10 method App\Shop\ArraySubscriber::seventh typed
+app/Shop/Creates.php:11 method App\Shop\ArraySubscriber::subscribe typed
+-- app/Shop/ArraySubscriber.php --
+<?php
+
+namespace App\Shop;
+
+final class ArraySubscriber
+{
+    public function subscribe($events): array
+    {
+        return array(
+            OrderPlaced::class => ['first', 'second'],
+            OrderShipped::class => [[self::class, 'third'], [static::class, 'fourth'], [__CLASS__, 'fifth']],
+            OrderPaid::class => ArraySubscriber::class . '@sixth',
+            OrderRefunded::class => [ArraySubscriber::class, 'seventh'],
+            OrderArchived::class => function (OrderArchived $event) {
+                $this->eighth();
+            },
+        );
+    }
+
+    public function first(): void {}
+    public function second(): void {}
+    public function third(): void {}
+    public function fourth(): void {}
+    public function fifth(): void {}
+    public function sixth(): void {}
+    public function seventh(): void {}
+    public function eighth(): void {}
+    public function __invoke(): void {}
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function shipped(): void { new OrderShipped(); }
+    public function paid(): void { new OrderPaid(); }
+    public function refunded(): void { new OrderRefunded(); }
+    public function archived(): void { new OrderArchived(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [ArraySubscriber::class];
+
+    protected $listen = [];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

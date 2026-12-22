@@ -1,0 +1,15 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/SpreadElsewhere.php --
+<?php
+
+namespace App\Logins;
+
+final class SpreadElsewhere
+{
+    public function run(EntraIDController $controller, string $class, array $arguments): void
+    {
+        $storage = new $class(...$arguments);
+        $storage['other'] = new GoogleLoginService();
+    }
+}

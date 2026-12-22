@@ -1,0 +1,189 @@
+{"targets": ["method App\\Shop\\PostObserver::archived", "method App\\Shop\\PostObserver::featured", "method App\\Shop\\PostObserver::published"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go does not read a model's custom observable events
+-- want --
+app/Shop/Archiver.php:9 method App\Shop\PostObserver::archived typed
+app/Shop/Archiver.php:10 method App\Shop\PostObserver::featured typed
+-- app/Providers/AppServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Shop\Post;
+use App\Shop\PostObserver;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        Post::observe(PostObserver::class);
+    }
+}
+-- app/Shop/Archiver.php --
+<?php
+
+namespace App\Shop;
+
+final class Archiver
+{
+    public function run(Post $post): void
+    {
+        $post->archive();
+        $post->feature();
+        $post->publish();
+    }
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function shipped(): void { new OrderShipped(); }
+    public function paid(): void { new OrderPaid(); }
+    public function refunded(): void { new OrderRefunded(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+-- app/Shop/Listeners.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Contracts\Events\Dispatcher;
+
+final class PlacedListener
+{
+    public function handle(OrderPlaced $event): void {}
+}
+
+final class ShippedListener
+{
+    public function handle(OrderShipped $event): void {}
+}
+
+final class RefundedListener
+{
+    public function handle(OrderRefunded $event): void {}
+}
+
+final class LateListener
+{
+    public function handle(OrderPaid $event): void {}
+}
+
+final class CachedListener
+{
+    public function handle(OrderPlaced $event): void {}
+}
+
+final class PaidSubscriber
+{
+    public function onPaid(OrderPaid $event): void {}
+
+    public function subscribe(Dispatcher $events): array
+    {
+        return [OrderPaid::class => 'onPaid'];
+    }
+}
+-- app/Shop/Post.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Post extends Model
+{
+    protected $observables = ['archived'];
+
+    public function __construct(array $attributes = [])
+    {
+        $this->addObservableEvents('featured');
+    }
+
+    public function archive(): void
+    {
+        $this->fireModelEvent('archived', false);
+    }
+
+    public function feature(): void
+    {
+        $this->fireModelEvent('featured');
+    }
+
+    public function publish(): void
+    {
+        $this->fireModelEvent('published');
+    }
+}
+-- app/Shop/PostObserver.php --
+<?php
+
+namespace App\Shop;
+
+final class PostObserver
+{
+    public function archived(Post $post): void {}
+    public function featured(Post $post): void {}
+    public function published(Post $post): void {}
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $listen = [OrderPlaced::class => [PlacedListener::class]];
+
+    protected $subscribe = [];
+
+    public function register(): void
+    {
+        parent::register();
+        $this->listen[OrderShipped::class] = [ShippedListener::class];
+        $this->subscribe[] = PaidSubscriber::class;
+        $this->refunds();
+    }
+
+    public function boot(): void
+    {
+        $this->listen[OrderPaid::class] = [LateListener::class];
+    }
+
+    private function refunds(): void
+    {
+        $this->listen[OrderRefunded::class][] = RefundedListener::class;
+    }
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

@@ -1,0 +1,108 @@
+{"targets": ["method App\\Calls\\Money::__toString", "method App\\Calls\\Money::jsonSerialize"], "within": ["app/Calls"]}
+-- want --
+app/Calls/Converts.php:9 method App\Calls\Money::__toString typed
+app/Calls/Converts.php:10 method App\Calls\Money::__toString typed
+app/Calls/Converts.php:11 method App\Calls\Money::__toString typed
+app/Calls/Converts.php:12 method App\Calls\Money::jsonSerialize typed
+app/Calls/Converts.php:14 method App\Calls\Money::__toString unresolved_receiver
+-- app/Calls/Converts.php --
+<?php
+
+namespace App\Calls;
+
+final class Converts
+{
+    public function run(Money $money, int $count, $untyped): string
+    {
+        echo $money;
+        $text = (string) $money . "{$money}";
+        $text .= $money;
+        json_encode(['price' => $money]);
+        $plain = (string) $count . $count;
+        return $plain . (string) $untyped;
+    }
+}
+-- app/Calls/Money.php --
+<?php
+
+namespace App\Calls;
+
+final class Money implements \JsonSerializable
+{
+    public function __toString(): string
+    {
+        return '';
+    }
+
+    public function jsonSerialize(): mixed
+    {
+        return [];
+    }
+}
+-- app/Calls/Service.php --
+<?php
+
+namespace App\Calls;
+
+class Service
+{
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function check(): void
+    {
+    }
+
+    public function __invoke(): void
+    {
+    }
+
+    public function other(): void
+    {
+    }
+}
+
+function helper(): void
+{
+}
+-- vendor/laravel/framework/src/Illuminate/Routing/Router.php --
+<?php
+
+namespace Illuminate\Routing;
+
+class Router
+{
+    /**
+     * @param  string  $uri
+     * @param  array|string|callable|null  $action
+     * @return void
+     */
+    public function get($uri, $action = null)
+    {
+    }
+
+    /**
+     * @param  array  $methods
+     * @param  string  $uri
+     * @return void
+     */
+    public function only($methods, $uri)
+    {
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Facades/Route.php --
+<?php
+
+namespace Illuminate\Support\Facades;
+
+/**
+ * @method static void get(string $uri, array|string|callable|null $action = null)
+ */
+class Route extends Facade
+{
+}

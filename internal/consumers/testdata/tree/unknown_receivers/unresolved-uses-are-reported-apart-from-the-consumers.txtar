@@ -1,0 +1,14 @@
+{"targets": ["method Illuminate\\Database\\Eloquent\\Model::update", "method App\\Models\\Task::owner", "method App\\Models\\Owner::account", "method App\\Services\\Ledger::update", "method App\\Http\\Controllers\\TaskController::update", "property App\\Data\\AccountData::account", "property App\\Jobs\\ImportFile::fileId"], "within": ["app/Uses"], "depth": 2}
+-- want --
+consumer 1 app/Uses/Ids.php:21-24 method App\Uses\Ids::owner typed uses method App\Models\Task::owner
+consumer 1 app/Uses/Owners.php:11-18 method App\Uses\Owners::accounts typed uses method App\Models\Owner::account, method App\Models\Task::owner
+consumer 1 app/Uses/Owners.php:20-23 method App\Uses\Owners::arrow typed uses method Illuminate\Database\Eloquent\Model::update
+consumer 1 app/Uses/Owners.php:25-32 method App\Uses\Owners::untyped typed uses method Illuminate\Database\Eloquent\Model::update
+consumer 1 app/Uses/Reorder.php:10-15 method App\Uses\Reorder::byQuery typed uses method Illuminate\Database\Eloquent\Model::update
+consumer 1 app/Uses/Reorder.php:17-22 method App\Uses\Reorder::byRelation typed uses method Illuminate\Database\Eloquent\Model::update
+consumer 1 app/Uses/Reorder.php:24-30 method App\Uses\Reorder::mapped typed uses method Illuminate\Database\Eloquent\Model::update
+unresolved app/Uses/Unknown.php:11 method App\Uses\Unknown::call method App\Http\Controllers\TaskController::update receiver
+unresolved app/Uses/Unknown.php:11 method App\Uses\Unknown::call method App\Services\Ledger::update receiver
+unresolved app/Uses/Unknown.php:11 method App\Uses\Unknown::call method Illuminate\Database\Eloquent\Model::update receiver
+unresolved app/Uses/Unknown.php:16 method App\Uses\Unknown::read property App\Jobs\ImportFile::fileId receiver
+unresolved app/Uses/Unknown.php:21 method App\Uses\Unknown::named method App\Services\Ledger::update name

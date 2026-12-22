@@ -1,0 +1,65 @@
+{"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- skip --
+opcov on Go does not read the guards from bootstrap/cache/config.php
+-- want --
+app/Uses/Authenticated.php:12 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:12 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:17 method App\Models\Admin::rename unresolved_receiver
+app/Uses/Authenticated.php:17 method App\Models\User::rename unresolved_receiver
+app/Uses/Authenticated.php:22 method App\Models\Admin::rename unresolved_receiver
+app/Uses/Authenticated.php:22 method App\Models\User::rename unresolved_receiver
+app/Uses/Authenticated.php:23 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:28 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:29 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:29 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:30 method App\Models\User::rename typed
+app/Uses/Authenticated.php:31 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:31 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:36 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:36 method App\Models\User::rename dispatched
+-- app/Uses/Relay.php --
+<?php
+
+namespace App\Uses;
+
+use App\Repositories\TaskRepository;
+
+class Relay
+{
+    public function relay(TaskRepository $tasks)
+    {
+        return $tasks->make();
+    }
+}
+-- app/Uses/Relayed.php --
+<?php
+
+namespace App\Uses;
+
+use App\Repositories\TaskRepository;
+
+class Relayed
+{
+    public function run(Relay $relay, TaskRepository $tasks): void
+    {
+        $relay->relay($tasks)->owner();
+        $relay->relay($tasks)->account();
+    }
+}
+-- bootstrap/cache/config.php --
+<?php
+
+return [
+    'auth' => [
+        'defaults' => ['guard' => 'web', 'provider' => 'users'],
+        'guards' => [
+            'web' => ['driver' => 'session', 'provider' => 'users'],
+            'admin' => ['driver' => 'session', 'provider' => 'admins'],
+            'api' => ['driver' => 'passport', 'provider' => 'users'],
+        ],
+        'providers' => [
+            'users' => ['driver' => 'eloquent', 'model' => 'App\\Models\\User'],
+            'admins' => ['driver' => 'eloquent', 'model' => 'App\\Models\\Admin'],
+        ],
+    ],
+];

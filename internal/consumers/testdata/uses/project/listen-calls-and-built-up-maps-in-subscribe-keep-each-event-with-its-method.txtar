@@ -1,0 +1,131 @@
+{"targets": ["method App\\Shop\\BuiltSubscriber::placed", "method App\\Shop\\BuiltSubscriber::shipped", "method App\\Shop\\BuiltSubscriber::money", "method App\\Shop\\BuiltSubscriber::both", "method App\\Shop\\BuiltSubscriber::looped", "method App\\Shop\\BuiltSubscriber::branch", "method App\\Shop\\BuiltSubscriber::spread"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go does not evaluate listen() calls and maps built up inside subscribe()
+-- want --
+app/Shop/BuiltSubscriber.php:16 method App\Shop\BuiltSubscriber::placed typed
+app/Shop/BuiltSubscriber.php:16 method App\Shop\BuiltSubscriber::shipped typed
+app/Shop/BuiltSubscriber.php:19 method App\Shop\BuiltSubscriber::money typed
+app/Shop/BuiltSubscriber.php:21 method App\Shop\BuiltSubscriber::both typed
+app/Shop/Creates.php:7 method App\Shop\BuiltSubscriber::both typed
+app/Shop/Creates.php:7 method App\Shop\BuiltSubscriber::placed typed
+app/Shop/Creates.php:8 method App\Shop\BuiltSubscriber::shipped typed
+app/Shop/Creates.php:9 method App\Shop\BuiltSubscriber::looped typed
+app/Shop/Creates.php:9 method App\Shop\BuiltSubscriber::money typed
+app/Shop/Creates.php:10 method App\Shop\BuiltSubscriber::both typed
+app/Shop/Creates.php:10 method App\Shop\BuiltSubscriber::spread typed
+app/Shop/Creates.php:11 method App\Shop\BuiltSubscriber::branch typed
+-- app/Shop/BuiltSubscriber.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Contracts\Events\Dispatcher;
+
+final class BuiltSubscriber
+{
+    private const PAIRS = [OrderPlaced::class => 'placed', OrderShipped::class => 'shipped'];
+
+    private const ALL = [OrderPaid::class, OrderRefunded::class];
+
+    public function subscribe(Dispatcher $events): array
+    {
+        foreach (self::PAIRS as $event => $method) {
+            $events->listen($event, [self::class, $method]);
+        }
+        foreach (self::ALL as $event) {
+            $events->listen($event, $this->money(...));
+        }
+        $events->listen([OrderPlaced::class, OrderArchived::class], 'App\\Shop\\BuiltSubscriber@both');
+        $map = [];
+        for ($i = 0; $i < count(self::ALL); $i++) {
+            $map[self::ALL[$i]][] = 'looped';
+        }
+        if (random_int(0, 1) === 1) {
+            $map[SubOrderPlaced::class] = 'branch';
+        }
+        $map[] = 'ignored';
+        return array_merge($map, [...['App\\Shop\\OrderArchived' => 'spread']]);
+    }
+
+    public function placed(): void {}
+    public function shipped(): void {}
+    public function money(): void {}
+    public function both(): void {}
+    public function looped(): void {}
+    public function branch(): void {}
+    public function spread(): void {}
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function shipped(): void { new OrderShipped(); }
+    public function paid(): void { new OrderPaid(); }
+    public function archived(): void { new OrderArchived(); }
+    public function sub(): void { new SubOrderPlaced(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class Client
+{
+}
+
+class FilterSaved
+{
+}
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+
+interface OrderEvent
+{
+}
+
+class OrderArchived implements OrderEvent
+{
+}
+
+class SubOrderPlaced extends OrderPlaced
+{
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $subscribe = [BuiltSubscriber::class];
+
+    protected $listen = [];
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Providers\EventServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

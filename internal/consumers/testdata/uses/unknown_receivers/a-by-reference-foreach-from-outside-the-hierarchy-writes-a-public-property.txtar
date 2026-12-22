@@ -1,0 +1,26 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+app/Logins/EntraIDController.php:14 method App\Logins\GoogleLoginService::handleLogin dispatched
+-- app/Logins/OutsidePublic.php --
+<?php
+
+namespace App\Logins;
+
+final class OutsidePublic
+{
+    public function run(EntraIDController $controller): void
+    {
+        foreach ($controller as &$service) {
+            $service = new GoogleLoginService();
+        }
+    }
+}
+-- app/Logins/ProviderController.php --
+<?php
+
+namespace App\Logins;
+
+abstract class ProviderController
+{
+    public LoginService $loginService;
+}

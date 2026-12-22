@@ -1,0 +1,23 @@
+{"targets": ["method App\\Logins\\GoogleLoginService::handleLogin"], "within": ["app/Logins/EntraIDController.php"]}
+-- want --
+-- app/Logins/Job.php --
+<?php
+
+namespace App\Logins;
+
+final class Job
+{
+    use Makes;
+}
+-- app/Logins/Makes.php --
+<?php
+
+namespace App\Logins;
+
+trait Makes
+{
+    public static function make(...$arguments): static
+    {
+        return new static(...$arguments);
+    }
+}

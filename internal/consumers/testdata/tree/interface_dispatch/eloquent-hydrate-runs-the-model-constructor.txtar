@@ -1,0 +1,195 @@
+{"targets": ["method App\\Clones\\RemoteDisk::write"], "depth": 1}
+-- want --
+consumer 1 app/Clones/AliasedWrite.php:17-20 method App\Clones\AliasedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/ClonedWithWrite.php:16-19 method App\Clones\ClonedWithWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/DeepCopiedWrite.php:18-21 method App\Clones\DeepCopiedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/InheritedWrite.php:13-16 method App\Clones\InheritedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/PublicSetWrite.php:11-14 method App\Clones\PublicSetWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/ReinitialisedWrite.php:16-19 method App\Clones\ReinitialisedWrite::handle typed uses method App\Clones\RemoteDisk::write
+consumer 1 app/Clones/TraitedWrite.php:15-18 method App\Clones\TraitedWrite::handle typed uses method App\Clones\RemoteDisk::write
+-- app/Disablers/HydratedModel.php --
+<?php
+
+namespace App\Disablers;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
+final class HydratedModel extends Model
+{
+    public static function restore(array $rows): mixed
+    {
+        return static::hydrate($rows);
+    }
+
+    public function fromQuery(Builder $query, array $rows): mixed
+    {
+        return $query->hydrate($rows);
+    }
+}
+-- vendor/acme/kit/src/RawModel.php --
+<?php
+
+namespace Acme\Kit;
+
+trait RawModel
+{
+    public function newFromBuilder($attributes = [], $connection = null)
+    {
+        return (new \ReflectionClass(static::class))->newInstanceWithoutConstructor();
+    }
+}
+-- vendor/acme/kit/src/functions.php --
+<?php
+
+namespace Acme\Kit;
+
+function retry(callable $operation): mixed
+{
+    return $operation();
+}
+-- vendor/composer/autoload_files.php --
+<?php
+
+$vendorDir = dirname(__DIR__);
+$baseDir = dirname($vendorDir);
+
+return array(
+    'helpers' => $vendorDir . '/laravel/framework/src/Illuminate/Foundation/helpers.php',
+    'acme' => $vendorDir . '/acme/kit/src/functions.php',
+);
+-- vendor/composer/autoload_psr4.php --
+<?php
+
+$vendorDir = dirname(__DIR__);
+$baseDir = dirname($vendorDir);
+
+return array(
+    'Illuminate\\' => array($vendorDir . '/laravel/framework/src/Illuminate'),
+    'Acme\\Kit\\' => array($vendorDir . '/acme/kit/src'),
+);
+-- vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php --
+<?php
+
+namespace Illuminate\Database\Eloquent;
+
+class Builder
+{
+    protected $model;
+
+    public function __construct(protected $query)
+    {
+    }
+
+    public function setModel(Model $model)
+    {
+        $this->model = $model;
+
+        return $this;
+    }
+
+    public function newModelInstance($attributes = [])
+    {
+        return $this->model->newInstance($attributes);
+    }
+
+    public function hydrate(array $items)
+    {
+        $instance = $this->newModelInstance();
+
+        return array_map(function ($item) use ($instance) {
+            return $instance->newFromBuilder($item);
+        }, $items);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Database/Eloquent/Model.php --
+<?php
+
+namespace Illuminate\Database\Eloquent;
+
+abstract class Model
+{
+    protected static string $builder = Builder::class;
+
+    public $exists = false;
+
+    protected $attributes = [];
+
+    public function newInstance($attributes = [], $exists = false)
+    {
+        $model = new static;
+
+        $model->exists = $exists;
+
+        return $model;
+    }
+
+    public function newFromBuilder($attributes = [], $connection = null)
+    {
+        $model = $this->newInstance([], true);
+
+        $model->attributes = (array) $attributes;
+
+        return $model;
+    }
+
+    public function newQuery()
+    {
+        return $this->newQueryWithoutScopes();
+    }
+
+    public function newQueryWithoutScopes()
+    {
+        return $this->newModelQuery();
+    }
+
+    public function newModelQuery()
+    {
+        return $this->newEloquentBuilder(null)->setModel($this);
+    }
+
+    public function newEloquentBuilder($query)
+    {
+        return new static::$builder($query);
+    }
+
+    public function __call($method, $parameters)
+    {
+        return $this->newQuery()->$method(...$parameters);
+    }
+
+    public static function __callStatic($method, $parameters)
+    {
+        return (new static)->$method(...$parameters);
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Support/Collection.php --
+<?php
+
+namespace Illuminate\Support;
+
+class Collection
+{
+    public function __construct(protected array $items = [])
+    {
+    }
+
+    public function each(callable $callback)
+    {
+        foreach ($this->items as $key => $item) {
+            if ($callback($item, $key) === false) {
+                break;
+            }
+        }
+
+        return $this;
+    }
+
+    /**
+     * @param  callable|string|null  $key
+     */
+    public function where($key, $operator = null, $value = null)
+    {
+        return $this;
+    }
+}

@@ -1,0 +1,155 @@
+{"targets": ["function App\\Shop\\notify_placed", "function App\\Shop\\wire_shipping", "function App\\Shop\\unrelated"], "within": ["app/Shop"]}
+-- skip --
+opcov on Go registers no function as a listener
+-- want --
+app/Shop/Creates.php:7 function App\Shop\notify_placed typed
+app/Shop/Creates.php:8 function App\Shop\wire_shipping typed
+-- app/Providers/AppServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Shop\OrderPlaced;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\ServiceProvider;
+
+use function App\Shop\notify_placed;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        Event::listen(OrderPlaced::class, notify_placed(...));
+    }
+}
+-- app/Shop/Creates.php --
+<?php
+
+namespace App\Shop;
+
+final class Creates
+{
+    public function placed(): void { new OrderPlaced(); }
+    public function shipped(): void { new OrderShipped(); }
+    public function paid(): void { new OrderPaid(); }
+    public function refunded(): void { new OrderRefunded(); }
+}
+-- app/Shop/Events.php --
+<?php
+
+namespace App\Shop;
+
+class OrderPlaced
+{
+}
+
+class OrderShipped
+{
+}
+
+class OrderPaid
+{
+}
+
+class OrderRefunded
+{
+}
+-- app/Shop/Listeners.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Contracts\Events\Dispatcher;
+
+final class PlacedListener
+{
+    public function handle(OrderPlaced $event): void {}
+}
+
+final class ShippedListener
+{
+    public function handle(OrderShipped $event): void {}
+}
+
+final class RefundedListener
+{
+    public function handle(OrderRefunded $event): void {}
+}
+
+final class LateListener
+{
+    public function handle(OrderPaid $event): void {}
+}
+
+final class CachedListener
+{
+    public function handle(OrderPlaced $event): void {}
+}
+
+final class PaidSubscriber
+{
+    public function onPaid(OrderPaid $event): void {}
+
+    public function subscribe(Dispatcher $events): array
+    {
+        return [OrderPaid::class => 'onPaid'];
+    }
+}
+-- app/Shop/ShopEvents.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Foundation\Support\Providers\EventServiceProvider;
+
+final class ShopEvents extends EventServiceProvider
+{
+    protected $listen = [OrderPlaced::class => [PlacedListener::class]];
+
+    protected $subscribe = [];
+
+    public function register(): void
+    {
+        parent::register();
+        $this->listen[OrderShipped::class] = [ShippedListener::class];
+        $this->subscribe[] = PaidSubscriber::class;
+        $this->refunds();
+    }
+
+    public function boot(): void
+    {
+        $this->listen[OrderPaid::class] = [LateListener::class];
+    }
+
+    private function refunds(): void
+    {
+        $this->listen[OrderRefunded::class][] = RefundedListener::class;
+    }
+}
+-- app/Shop/functions.php --
+<?php
+
+namespace App\Shop;
+
+use Illuminate\Support\Facades\Event;
+
+function notify_placed(OrderPlaced $event): void
+{
+}
+
+function wire_shipping(): void
+{
+    Event::listen(function (OrderShipped $event): void {
+    });
+}
+
+function unrelated(OrderPaid $event): void
+{
+}
+-- bootstrap/providers.php --
+<?php
+
+return [
+    App\Providers\AppServiceProvider::class,
+    App\Shop\ShopEvents::class,
+];

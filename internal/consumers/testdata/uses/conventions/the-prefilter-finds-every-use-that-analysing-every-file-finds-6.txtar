@@ -1,0 +1,307 @@
+{"targets": ["method App\\Pre\\Items::count"], "within": ["app/Pre/Uses"]}
+-- want --
+app/Pre/Uses/Iterates.php:14 method App\Pre\Items::count typed
+app/Pre/Uses/OpenDynamic.php:9 method App\Pre\Items::count unresolved_name
+app/Pre/Uses/OpenDynamic.php:10 method App\Pre\Items::count unresolved_name
+app/Pre/Uses/OpenDynamic.php:12 method App\Pre\Items::count unresolved_name
+-- app/Pre/Subjects.php --
+<?php
+
+namespace App\Pre;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Target
+{
+    public const KIND = 'target';
+
+    public static int $shared = 0;
+
+    public int $value = 0;
+
+    public function run(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+}
+
+class Child extends Target
+{
+}
+
+class Unrelated
+{
+    public function run(): void
+    {
+    }
+}
+
+final class Items implements \IteratorAggregate, \Countable, \ArrayAccess
+{
+    public function getIterator(): \ArrayIterator
+    {
+        return new \ArrayIterator([]);
+    }
+
+    public function count(): int
+    {
+        return 0;
+    }
+
+    public function offsetExists(mixed $offset): bool
+    {
+        return false;
+    }
+
+    public function offsetGet(mixed $offset): mixed
+    {
+        return null;
+    }
+
+    public function offsetSet(mixed $offset, mixed $value): void
+    {
+    }
+
+    public function offsetUnset(mixed $offset): void
+    {
+    }
+}
+
+class Resource
+{
+    public function __clone()
+    {
+    }
+
+    public function __destruct()
+    {
+    }
+
+    public function __serialize(): array
+    {
+        return [];
+    }
+
+    public function __unserialize(array $data): void
+    {
+    }
+
+    public function __debugInfo(): array
+    {
+        return [];
+    }
+
+    public static function __set_state(array $properties): object
+    {
+        return new self();
+    }
+}
+
+final class Rule
+{
+    public function validate(): bool
+    {
+        return true;
+    }
+}
+
+final class Account extends Model
+{
+    public function toArray()
+    {
+        return parent::toArray();
+    }
+}
+-- app/Pre/Uses/Creates.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Resource;
+
+final class Creates
+{
+    public function go(): Resource
+    {
+        return new Resource();
+    }
+}
+-- app/Pre/Uses/Elsewhere.php --
+<?php
+
+namespace App\Pre\Uses;
+
+final class Elsewhere
+{
+    private function go(array $values): array
+    {
+        return array_values($values);
+    }
+}
+-- app/Pre/Uses/ForeignDynamic.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Unrelated;
+
+final class ForeignDynamic
+{
+    public function go(string $method, string $property, array $rows): void
+    {
+        $this->$method();
+        $this->{$property} = 1;
+        Unrelated::$method();
+        call_user_func([$this, $method]);
+        call_user_func([Unrelated::class, $method]);
+        [$first, $second] = explode(',', $method);
+        foreach ($rows as [$left, $right]) {
+        }
+    }
+}
+-- app/Pre/Uses/Iterates.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Items;
+
+final class Iterates
+{
+    public function go(Items $items): int
+    {
+        foreach ($items as $item) {
+        }
+        $items['key'] = 1;
+        return count($items) + sizeof([...$items]);
+    }
+}
+-- app/Pre/Uses/Lifecycle.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Resource;
+
+final class Lifecycle
+{
+    public function go(Resource $resource, string $data): void
+    {
+        $copy = clone $resource;
+        serialize($resource);
+        unserialize($data);
+        var_export($resource);
+        var_dump($resource);
+    }
+}
+-- app/Pre/Uses/OpenDynamic.php --
+<?php
+
+namespace App\Pre\Uses;
+
+final class OpenDynamic
+{
+    public function go(object $receiver, string $method, string $class): void
+    {
+        $receiver->$method();
+        $class::$method();
+        $pair = [$receiver, $method];
+        call_user_func($pair);
+    }
+}
+-- app/Pre/Uses/OpenLiteral.php --
+<?php
+
+namespace App\Pre\Uses;
+
+final class OpenLiteral
+{
+    public function go(object $receiver, string $class): void
+    {
+        $receiver->{'other'}();
+        $receiver->{('other')}();
+        $receiver->{('other')};
+        $class::{'OTHER'};
+        $class::{('OTHER')};
+    }
+}
+-- app/Pre/Uses/OwnDynamic.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Target;
+
+final class OwnDynamic extends Target
+{
+    public function go(string $method, string $property, string $constant): void
+    {
+        $this->$method();
+        $this->$property = 1;
+        static::$method();
+        self::{$constant};
+        parent::$$property = 2;
+    }
+}
+-- app/Pre/Uses/Plain.php --
+<?php
+
+namespace App\Pre\Uses;
+
+final class Plain
+{
+    public function go(array $values): int
+    {
+        return array_sum($values);
+    }
+}
+-- app/Pre/Uses/Registers.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Rule;
+use Illuminate\Validation\Factory;
+
+final class Registers
+{
+    public function go(Factory $validator): void
+    {
+        $validator->extend('rule', Rule::class);
+    }
+}
+-- app/Pre/Uses/Responds.php --
+<?php
+
+namespace App\Pre\Uses;
+
+use App\Pre\Account;
+use Illuminate\Routing\ResponseFactory;
+
+final class Responds
+{
+    private function go(ResponseFactory $responses, Account $account): void
+    {
+        $responses->json($account);
+    }
+}
+-- app/Pre/Uses/TraitDynamic.php --
+<?php
+
+namespace App\Pre\Uses;
+
+trait TraitDynamic
+{
+    public function go(string $method): void
+    {
+        $this->$method();
+    }
+}
+
+final class UsesTraitDynamic extends \App\Pre\Target
+{
+    use TraitDynamic;
+}

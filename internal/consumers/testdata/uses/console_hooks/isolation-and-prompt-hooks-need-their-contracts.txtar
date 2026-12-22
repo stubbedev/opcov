@@ -1,0 +1,4 @@
+{"targets": ["method App\\Console\\Commands\\Plain::handle", "method App\\Console\\Commands\\Plain::isolatableId", "method App\\Console\\Commands\\Plain::promptForMissingArgumentsUsing"], "within": ["routes", "app/Uses", "tests"]}
+-- tests --
+-- want --
+tests/Feature/CommandsTest.php:12 method App\Console\Commands\Plain::handle typed
