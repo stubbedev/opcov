@@ -20,7 +20,7 @@ edge by the opcode that ends the block it leaves (`EdgeKind`,
   outcomes of one site are the outcomes of one source construct, so several
   constructs on one line (`$a ?? 1, $b ?? 2`) stay apart.
 - An outcome's `line` is the line of its opcode. Spans (columns) are added
-  from the source when a report is read (`opcov-syntax`; see
+  from the source when a report is read (`internal/syntax`; see
   [cli.md](cli.md#opcov-doctor)).
 - Measured files are compiled without `switch` jump tables, so every `case`
   is a comparison and a jump ([configuration.md](configuration.md#jump-tables)).
@@ -255,7 +255,7 @@ unmatched outcomes that count ([cli.md](cli.md)).
 
 ## Source mapping coverage
 
-A report's outcomes carry the line of their opcode only; `opcov-syntax` adds
+A report's outcomes carry the line of their opcode only; `internal/syntax` adds
 the construct and its exact span when a report is read, and `opcov doctor
 --report` lists every outcome it cannot map. It matches by line, construct
 kind and compilation order: the opcode of an `&&`, `||`, `??`, `?:`, `?->` or
@@ -263,8 +263,7 @@ condition carries the line of the last sub-expression PHP compiled before it
 (the right end of a multi-line left operand, the last argument of a call), so
 each construct claims those lines and no others.
 
-The Go mapper (`internal/syntax`) also follows the compiler where it moves or
-drops an opcode:
+The mapper also follows the compiler where it moves or drops an opcode:
 
 - A constant expression is evaluated while compiling: `'\\' ===
   \DIRECTORY_SEPARATOR || $a` has no short-circuit. Such a construct is matched
@@ -285,69 +284,22 @@ drops an opcode:
 
 A line that still allows two readings stays unmatched.
 
-Measured on the scale corpus of [scale.md](scale.md) (symfony, laravel,
-drupal, doctrine/orm, doctrine/dbal and phpunit, 34,607 files compiled with
-every file selected, PHP 8.5.13), with `write_report()` and `opcov doctor
+Measured on the corpus of [scale.md](scale.md#source-mapping) (symfony,
+laravel, drupal, doctrine/orm, doctrine/dbal and phpunit, 32,726 files compiled
+with every file selected, PHP 8.5.13), with `write_report()` and `opcov doctor
 --report`:
 
-| | outcomes | `Engine` | source outcomes | with a span |
-|---|---|---|---|---|
-| before | 381,982 | 33,508 | 348,474 | 344,827 (98.95 %) |
-| after | 381,982 | 33,508 | 348,474 | 348,195 (99.92 %) |
-| loops around `try`/`catch` | 381,982 | 33,508 | 348,474 | **348,251 (99.94 %)** |
+| Outcomes | `Engine` | Source outcomes | With a span |
+|---|---|---|---|
+| 339,240 | 29,584 | 309,656 | 309,647 (99.997 %) |
 
-Those rows are the Rust mapper on the corpus cloned on 23 November 2026. The Go
-mapper was measured on newer clones of the same repositories, whose commits
-are listed in [scale.md](scale.md#source-mapping), with the Rust mapper reading
-the same report:
-
-| 32,726 files | outcomes | `Engine` | source outcomes | with a span |
-|---|---|---|---|---|
-| Rust | 339,240 | 29,584 | 309,656 | 309,434 (99.928 %) |
-| Go | 339,240 | 29,584 | 309,656 | **309,647 (99.997 %)** |
-
-The Go mapper gives each of the 309,434 outcomes the same construct and span as
-before the rules above, and maps 213 more. The 9 left are:
+`Engine` outcomes (the fallback edge of a frameless call) have no source
+construct by design and are left out. The 9 source outcomes without a span are:
 
 | Outcomes | Cause |
 |---|---|
 | 5 | `MatchArm` of a `match` that is the body of an outer arm on the same line, where class constants of another class decide whether either is a jump table. |
-| 4 | `IfTrue`/`IfFalse` on the test of a `for` and a `while (true)` whose body always returns or throws. |
-
-`Engine` outcomes (the fallback edge of a frameless call) have no source
-construct by design and are left out. What changed in the Rust mapper:
-
-- `isset` with several arguments: each added argument is a short-circuit of
-  its own (above) and had no construct.
-- `&&`/`||` chains written one operand per line: the outer operator claimed
-  every line of its left operand, overlapping the inner one, so both were
-  ambiguous; claims now cover only the lines of the last compiled
-  sub-expression.
-
-  Together these two mapped 3,392 of the 3,442 unmatched `ShortCircuit` and
-  `Evaluate` outcomes.
-- Closures passed to a frameless function (`implode(',', array_map(fn ...))`
-  in a namespace) are compiled twice; the copies were not recognised as one
-  closure when they differed only in the unused operand bits of a call on
-  `$this`, or when the closure was nested in such a copy, which left an extra
-  `#1` key that the source does not declare.
-- Loops around `try`/`catch`: PHP's own loop analysis ignores blocks reached
-  only by an exception, so a loop continued only through its `catch` (a retry
-  loop whose `try` returns) and a loop inside a `catch` were no loops, and
-  their tests were `IfTrue`/`IfFalse`. opcov now finds loops itself, with an
-  edge from every block of a `try` to its `catch` and `finally`; this mapped
-  56 of the 60 unmatched outcomes on loop tests.
-
-The 223 outcomes the Rust mapper left without a span:
-
-| Outcomes | Cause |
-|---|---|
-| 70 | `IfTrue`/`IfFalse` on a line without a condition of its own: an `if` condition or a ternary written across several lines, whose conditional jump carries the line of an inner array element or argument (44); a ternary sharing a line with another condition, inside an arm or an argument list (16); a condition PHP folds at compile time (10). |
-| 50 | `&&`/`\|\|` with an operand PHP folds at compile time: `\DIRECTORY_SEPARATOR`, `\PHP_SAPI` and `PHP_VERSION_ID` are substituted, so `'\\' === \DIRECTORY_SEPARATOR` is a constant and its short-circuit disappears, leaving fewer opcodes than constructs on the line. |
-| 49 | `MatchArm`/`MatchNoArm` of a `match` that is the body of an outer arm on the same line: the outer arm's comparison and the inner `match` claim one line. Ambiguous by design. |
-| 46 | `??` on lines with several `??` where PHP emits a different number of `COALESCE` opcodes than the source shows. |
-| 4 | `IfTrue`/`IfFalse` on the test of a `for` and a `while (true)` whose body always returns or throws: no path reaches a second iteration, so the CFG has no loop, while the source has one. |
-| 4 | A `finally` entered from two places on one line, and one loop test. |
+| 4 | `IfTrue`/`IfFalse` on the test of a `for` and a `while (true)` whose body always returns or throws: no path reaches a second iteration, so the compiled code has no loop, while the source has one. |
 
 ## Loop findings
 

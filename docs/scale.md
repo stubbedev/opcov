@@ -76,9 +76,9 @@ What was changed, each measured on the corpus before and after:
 The share of outcomes mapped to a construct with an exact span
 ([branch-semantics.md](branch-semantics.md#source-mapping-coverage)) is measured
 the same way: the driver compiles the copy with every file selected and calls
-`write_report()`, and `opcov doctor --report` lists what it cannot map. The Go
-mapper was measured on clones made on 22 December 2026, each at the last commit
-of its default branch before 24 November 2026:
+`write_report()`, and `opcov doctor --report` lists what it cannot map. It was
+measured on clones made on 22 December 2026, each at the last commit of its
+default branch before 24 November 2026:
 
 | Repository | Commit | Date |
 |---|---|---|
@@ -90,8 +90,7 @@ of its default branch before 24 November 2026:
 | sebastianbergmann/phpunit (main) | `ceb945e501d5` | 2026-11-23 |
 
 That is 32,747 PHP files and 5,152,770 lines, 21 of the files left out as above.
-Of 309,656 source outcomes the Go mapper maps **309,647 (99.997 %)**, the Rust
-mapper 309,434 (99.928 %).
+Of 309,656 source outcomes **309,647 (99.997 %)** are mapped.
 
 ### Hashing, path resolution and handler resets
 
