@@ -17,15 +17,25 @@ import (
 
 type Prover struct {
 	x         *index.Index
+	cfg       analyzer.Config
 	analyzers sync.Pool
 }
 
 func New(x *index.Index, plugins []analyzer.Plugin) *Prover {
-	p := &Prover{x: x}
-	cfg := analyzer.Configure(analyzer.DefaultLevel)
-	cfg.Plugins = plugins
-	p.analyzers.New = func() any { return analyzer.New(x.Codebase(), cfg) }
+	p := &Prover{x: x, cfg: analyzer.Configure(analyzer.DefaultLevel)}
+	p.cfg.Plugins = plugins
+	p.analyzers.New = func() any { return analyzer.New(x.Codebase(), p.cfg) }
 	return p
+}
+
+func inspect(a *analyzer.Analyzer, source *index.Source) analyzer.Result {
+	return a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
+}
+
+func (p *Prover) retyped(source *index.Source, retyping analyzer.Plugin) analyzer.Result {
+	cfg := p.cfg
+	cfg.Plugins = append([]analyzer.Plugin{retyping}, p.cfg.Plugins...)
+	return inspect(analyzer.New(p.x.Codebase(), cfg), source)
 }
 
 func (p *Prover) Outcomes(path string, sites Sites) (Outcomes, bool, error) {
@@ -48,9 +58,10 @@ func (p *Prover) analysed(source *index.Source) *file {
 
 func (p *Prover) analysedSharing(source *index.Source, declaring map[string]*file) *file {
 	a := p.analyzers.Get().(*analyzer.Analyzer)
-	result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
+	result := inspect(a, source)
 	p.analyzers.Put(a)
-	return newFile(p.x, source, result, func(member codex.Member) (*file, bool) {
+	retyped := func(retyping analyzer.Plugin) analyzer.Result { return p.retyped(source, retyping) }
+	return newFile(p.x, source, result, retyped, func(member codex.Member) (*file, bool) {
 		path := p.x.Project().Relative(member.File().Path())
 		if known, analysed := declaring[path]; analysed {
 			return known, true

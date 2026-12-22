@@ -138,7 +138,9 @@ A nullable `bool` subject has three values, `null`, `true` and `false`; a
 nullable enum has `null` and each case; `Enum::from()` returns the enum and
 `Enum::tryFrom()` the enum or `null`. An object is always truthy. An Eloquent
 attribute is typed by the model's casts and accessors, so an enum cast reads
-as the enum or `null`.
+as the enum or `null`. The cast is assumed to hold at runtime, unless the
+project calls `mergeCasts()` or `withCasts()` or writes to `$casts` anywhere,
+or the model or a subclass declares an accessor for the attribute.
 
 `??` is never proven for a value that may be unset at that point: an array
 offset that may be missing, a `static` local, a static property, or a typed

@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 )
 
@@ -140,12 +141,13 @@ type file struct {
 	loops     []ast.Span
 	memo      map[varKey]taint
 	visiting  map[varKey]bool
+	retyped   func(analyzer.Plugin) analyzer.Result
 	declaring func(codex.Member) (*file, bool)
 }
 
-func newFile(x *index.Index, source *index.Source, result analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
+func newFile(x *index.Index, source *index.Source, result analyzer.Result, retyped func(analyzer.Plugin) analyzer.Result, declaring func(codex.Member) (*file, bool)) *file {
 	f := &file{
-		x: x, source: source, result: result, declaring: declaring, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
+		x: x, source: source, result: result, retyped: retyped, declaring: declaring, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
 		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{}, visiting: map[varKey]bool{},
 	}
 	root := newScope(nil)
@@ -1020,10 +1022,44 @@ func (f *file) propertyTaint(fetch ast.PropertyFetch) taint {
 	if f.immutable(f.result.TypeOf(object.ID())) {
 		return clean
 	}
-	if !f.result.Enforced(fetch.ID()) {
+	if !f.result.Enforced(fetch.ID()) && !f.enumCast(fetch) {
 		return tainted
 	}
 	return opened
+}
+
+func (f *file) enumCast(fetch ast.PropertyFetch) bool {
+	identifier, named := ast.As[ast.IdentifierExpr](fetch.Name())
+	if !named {
+		return false
+	}
+	classes, typed := f.objectClasses(fetch.Object())
+	if !typed {
+		return false
+	}
+	attribute := identifier.Span().Text(f.source.Src)
+	enums := make(map[string]bool, len(classes))
+	for _, class := range classes {
+		enum, cast := consumers.EnumCast(f.x.Hierarchy(), class, attribute)
+		if !cast {
+			return false
+		}
+		enums[enum] = true
+	}
+	nullable := false
+	for _, atom := range atoms(f.result.TypeOf(fetch.ID())) {
+		switch atom.Kind() {
+		case types.KindNull:
+			nullable = true
+		case types.KindNamed, types.KindEnumCase:
+			if !enums[f.x.Hierarchy().Canonical(atom.Class())] {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return nullable
 }
 
 func (f *file) returnsOf(s *scope) doubt {
@@ -1047,7 +1083,8 @@ func (f *file) inputs(n ast.Node) doubt {
 
 func (f *file) returned(n ast.Node) taint {
 	if n.Kind() == ast.KindCall {
-		if name, named := f.functionName(ast.Narrow[ast.Call](n)); named && untrustedFunctions[strings.ToLower(name)] {
+		call := ast.Narrow[ast.Call](n)
+		if name, named := f.functionName(call); named && untrustedFunctions[strings.ToLower(name)] || f.comparesUnknown(call) {
 			return tainted
 		}
 	}

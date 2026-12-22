@@ -8,8 +8,10 @@ exports app/Exports/Exporter.php resumedRow non_empty
 # Rust holds these two; the rows still are a non-empty chunk wherever the loop is reached, and nothing they escape to runs first
 exports app/Exports/Exporter.php polledRow non_empty
 exports app/Exports/Exporter.php recovered non_empty
-# keyBy, map and values keep a chunk non-empty; Rust's proofs through groupBy and through a relation are not ported:
-# clientRows, genericClientRows, related
+# keyBy, map and values keep a chunk non-empty; groupBy does when no subclass of the model can read the key as an array
+exports app/Exports/Exporter.php clientRows non_empty
+exports app/Exports/Exporter.php genericClientRows non_empty
+exports app/Exports/Exporter.php related non_empty
 exports app/Exports/Exporter.php number non_empty
 exports app/Exports/Exporter.php keyed non_empty
 exports app/Exports/Exporter.php named non_empty
@@ -48,3 +50,18 @@ ledger app/Ledger/Sweeper.php valued non_empty
 ledger app/Ledger/Sweeper.php accountRows maybe_empty
 ledger app/Ledger/Sweeper.php child maybe_empty
 ledger app/Ledger/Postings.php overridden maybe_empty
+# groupBy drops rows whose key reads an empty array, so only a literal key of a model's own rows is proven
+exports app/Exports/Groups.php byConstant non_empty
+exports app/Exports/Groups.php byNested maybe_empty
+exports app/Exports/Groups.php byVariable maybe_empty
+exports app/Exports/Groups.php byNothing maybe_empty
+exports app/Exports/Groups.php byCallback maybe_empty
+exports app/Exports/Groups.php byUnpacked maybe_empty
+exports app/Exports/Groups.php byMapped maybe_empty
+exports app/Exports/Groups.php byGroup maybe_empty
+exports app/Exports/Groups.php relationRow non_empty
+exports app/Exports/Groups.php relationFiltered maybe_empty
+exports app/Exports/Groups.php notChunked maybe_empty
+# a builder subclass in the project replaces chunkByIdDesc, and any builder may be that one
+ledger app/Ledger/Descending.php replacedRow maybe_empty
+ledger app/Ledger/Descending.php ascendingRow non_empty

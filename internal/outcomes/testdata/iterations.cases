@@ -62,3 +62,19 @@ foreach listedMapping maybe_empty
 foreach undocumentedField non_empty
 foreach ownKind non_empty
 foreach lateKind maybe_empty
+# the return inferred for a sealed method fed into the builtin call around it, from #235
+foreach keptField non_empty
+foreach slicedAway maybe_empty
+foreach keptOfEither maybe_empty
+foreach filteredLookup maybe_empty
+foreach filteredReturn maybe_empty
+foreach filteredField non_empty
+foreach slicedByLookup maybe_empty
+foreach padded non_empty
+foreach remainingKind non_empty
+foreach kindBesidesUnknown maybe_empty
+foreach kindBesidesKeys maybe_empty
+foreach repeatedField maybe_empty
+foreach removedField maybe_empty
+foreach lookedUpField maybe_empty
+foreach labelledField maybe_empty

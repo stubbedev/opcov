@@ -576,13 +576,15 @@ func TestGateTypesAMatchSubjectReadFromAProperty(t *testing.T) {
 	result.expect("`match ($board->suit)` over every case", result.function(`App\Board::hue`)["impossible_outcomes"], `[{"id":"o3","kind":"MatchNoArm","line":11,"span":null,"by":"type","type":"App\\Suit","is":"exhaustive"}]`)
 }
 
-func castProject(t *testing.T) gateJSON {
+func castProject(t *testing.T, changed ...gateSource) gateJSON {
 	t.Helper()
 	functions := `"App\\Report::hue":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":"MatchNoArm","line":12,"span":null,"hits":[]}],"loops":[]},"App\\Report::hueOrNone":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":19,"span":null,"hits":[0]},{"id":"o2","site":3,"kind":{"MatchArm":1},"line":19,"span":null,"hits":[0]},{"id":"o3","site":3,"kind":"MatchNoArm","line":19,"span":null,"hits":[]}],"loops":[]}`
 	directory, reportPath := sourcesProject(t, gateSource{"app/Enums/Kind.php", castKind, ""}, gateSource{"app/Models/Metric.php", castModel, ""}, gateSource{"app/Report.php", castMetric, functions})
 	laravelProject(t, directory)
-	result := gateResult(t, runGate(t, directory, reportPath, "--files", "app/Report.php", "--format", "json"))
-	return result
+	for _, source := range changed {
+		writeIn(t, directory, source.path, source.source)
+	}
+	return gateResult(t, runGate(t, directory, reportPath, "--files", "app/Report.php", "--format", "json"))
 }
 
 func TestGateCountsTheNoArmOutcomeOfAMatchOnACastThatMayReadNull(t *testing.T) {
@@ -591,10 +593,90 @@ func TestGateCountsTheNoArmOutcomeOfAMatchOnACastThatMayReadNull(t *testing.T) {
 }
 
 func TestGateTypesAMatchSubjectThroughAnEloquentCast(t *testing.T) {
-	t.Skip("phpkit types the cast App\\Enums\\Kind|null, but PHP does not enforce a cast (mergeCasts can replace it), so the prover does not trust the type")
 	result := castProject(t)
 	result.expect("findings", result.value["findings"], `1`)
 	result.expect("`$metric->type` is typed through its cast", result.function(`App\Report::hueOrNone`)["impossible_outcomes"], `[{"id":"o3","kind":"MatchNoArm","line":19,"span":null,"by":"type","type":"App\\Enums\\Kind|null","is":"exhaustive"}]`)
+}
+
+const castTuning = `<?php
+
+namespace App;
+
+use App\Models\Metric;
+
+final class Tuning
+{
+    public function tune(Metric $metric): void
+    {
+        %s
+    }
+}
+`
+
+const metricsMigration = `<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('metrics', function (Blueprint $table) {
+            $table->id();
+            $table->string('type');
+        });
+    }
+};
+`
+
+const recastSubclass = `<?php
+
+namespace App\Models;
+
+final class Gauge extends Metric
+{
+    protected $casts = ['type' => 'string'];
+}
+`
+
+func modelBody(replaced, replacement string) gateSource {
+	return gateSource{path: "app/Models/Metric.php", source: strings.Replace(castModel, replaced, replacement, 1)}
+}
+
+func tuning(statement string) gateSource {
+	return gateSource{path: "app/Tuning.php", source: fmt.Sprintf(castTuning, statement)}
+}
+
+func TestGateDoesNotTrustACastTheProjectCanReplace(t *testing.T) {
+	const end = "    ];\n"
+	for name, changed := range map[string][]gateSource{
+		"mergeCasts":             {tuning(`$metric->mergeCasts(['type' => 'string']);`)},
+		"mergeCasts as a string": {tuning(`call_user_func([$metric, 'mergeCasts'], ['type' => 'string']);`)},
+		"withCasts":              {tuning(`Metric::query()->withCasts(['type' => 'string'])->get();`)},
+		"static withCasts":       {tuning(`Metric::withCasts(['type' => 'string'])->get();`)},
+		"an assigned $casts":     {modelBody(end, end+"\n    public function plain(): void\n    {\n        $this->casts = [];\n    }\n")},
+		"an assigned cast":       {modelBody(end, end+"\n    public function plain(): void\n    {\n        $this->casts['type'] = 'string';\n    }\n")},
+		"an unset cast":          {modelBody(end, end+"\n    public function plain(): void\n    {\n        unset($this->casts['type']);\n    }\n")},
+		"a referenced $casts":    {modelBody(end, end+"\n    public function plain(): void\n    {\n        $casts = &$this->casts;\n        $casts = [];\n    }\n")},
+		"a passed $casts":        {modelBody(end, end+"\n    public function plain(): void\n    {\n        array_pop($this->casts);\n    }\n")},
+		"a legacy accessor":      {modelBody(end, end+"\n    public function getTypeAttribute($value)\n    {\n        return $value;\n    }\n")},
+		"an accessor":            {modelBody(end, end+"\n    protected function type(): \\Illuminate\\Database\\Eloquent\\Casts\\Attribute\n    {\n        return \\Illuminate\\Database\\Eloquent\\Casts\\Attribute::make(get: fn ($value) => $value);\n    }\n")},
+		"a declared property":    {modelBody(end, end+"\n    public $type;\n")},
+		"an overridden reader":   {modelBody(end, end+"\n    public function getAttribute($key)\n    {\n        return 'one';\n    }\n")},
+		"a subclass":             {modelBody("final class", "class"), {path: "app/Models/Gauge.php", source: recastSubclass}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := castProject(t, changed...)
+			result.expect("the cast may be replaced", result.function(`App\Report::hueOrNone`)["unseen_outcomes"], `[{"id":"o3","kind":"MatchNoArm","line":19,"span":null}]`)
+		})
+	}
+}
+
+func TestGateCountsTheNoArmOutcomeOfAMatchOnACastOfARequiredColumn(t *testing.T) {
+	result := castProject(t, gateSource{path: "database/migrations/2026_01_01_000000_create_metrics_table.php", source: metricsMigration})
+	result.expect("an unsaved model reads null whatever the column requires", result.function(`App\Report::hue`)["unseen_outcomes"], `[{"id":"o2","kind":"MatchNoArm","line":12,"span":null}]`)
 }
 
 const enumParam = `<?php

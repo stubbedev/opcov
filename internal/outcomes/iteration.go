@@ -58,29 +58,36 @@ func (f *file) foreachIteration(foreach ast.Foreach) Iteration {
 	if typed.IsNil() {
 		return MaybeEmpty{}
 	}
+	if fed := f.fed(subject); nonEmpty(fed) {
+		return NonEmpty{Type: fed.String()}
+	}
 	if !f.trusted(subject, missedLookup) {
 		return MaybeEmpty{Type: typed.String(), Typed: true}
 	}
 	if nonEmpty(typed) {
 		return NonEmpty{Type: typed.String()}
 	}
-	returned, resolved := f.returnTypes(subject)
-	switch {
-	case !resolved:
-		return MaybeEmpty{Type: typed.String(), Typed: true}
-	case returned.nonEmpty:
-		return NonEmpty{Type: returned.String()}
+	if returned, resolved := f.returnTypes(subject); resolved {
+		if returned.nonEmpty {
+			return NonEmpty{Type: returned.String()}
+		}
+		return MaybeEmpty{Type: returned.String(), Typed: true}
 	}
-	return MaybeEmpty{Type: returned.String(), Typed: true}
+	return MaybeEmpty{Type: typed.String(), Typed: true}
 }
 
 type returnTypes struct {
-	names    []string
+	types    []types.Type
 	nonEmpty bool
+	known    bool
 }
 
 func (r returnTypes) String() string {
-	return strings.Join(slices.Compact(slices.Sorted(slices.Values(r.names))), typeUnion)
+	names := make([]string, len(r.types))
+	for i, returned := range r.types {
+		names[i] = returned.String()
+	}
+	return strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), typeUnion)
 }
 
 func (f *file) returnTypes(call ast.Expr) (returnTypes, bool) {
@@ -93,7 +100,7 @@ func (f *file) returnTypes(call ast.Expr) (returnTypes, bool) {
 	if !target.resolved || !target.sealed {
 		return returnTypes{}, false
 	}
-	returned := returnTypes{nonEmpty: true}
+	returned := returnTypes{nonEmpty: true, known: true}
 	for _, member := range target.members {
 		if !f.project(member) || !kindsOnly(member.Native(), nonEmptyKinds) {
 			return returnTypes{}, false
@@ -106,8 +113,9 @@ func (f *file) returnTypes(call ast.Expr) (returnTypes, bool) {
 		if !typed {
 			return returnTypes{}, false
 		}
-		returned.names = append(returned.names, found.names...)
+		returned.types = append(returned.types, found.types...)
 		returned.nonEmpty = returned.nonEmpty && found.nonEmpty
+		returned.known = returned.known && found.known
 	}
 	return returned, true
 }
@@ -117,14 +125,15 @@ func (f *file) returnsIn(member codex.Member) (returnTypes, bool) {
 	if !found || len(s.returns) == 0 {
 		return returnTypes{}, false
 	}
-	returned := returnTypes{names: make([]string, 0, len(s.returns)), nonEmpty: true}
+	returned := returnTypes{types: make([]types.Type, 0, len(s.returns)), nonEmpty: true, known: true}
 	for _, value := range s.returns {
 		typed := f.result.TypeOf(value.ID())
 		if typed.IsNil() {
 			return returnTypes{}, false
 		}
-		returned.names = append(returned.names, typed.String())
+		returned.types = append(returned.types, typed)
 		returned.nonEmpty = returned.nonEmpty && nonEmpty(typed) && f.trusted(value, missedLookup)
+		returned.known = returned.known && f.known(value)
 	}
 	return returned, true
 }

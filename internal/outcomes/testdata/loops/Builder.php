@@ -312,6 +312,90 @@ final class Builder extends Sheets
     }
 }
 
+final class FedFields
+{
+    private const array FIELDS = ['name', 'email', 'phone'];
+    private const array KINDS = ['name' => 'string', 'email' => 'string', 'phone' => 'string'];
+
+    /**
+     * @param array<string, non-falsy-string> $labels
+     * @param array<string, 1> $sizes
+     */
+    public function build(array $labels, array $sizes, array $unknown, string $name): void
+    {
+        foreach (array_slice($this->fields(), 0, -1) as $keptField) {
+        }
+        foreach (array_slice($this->fields(), 0, -3) as $slicedAway) {
+        }
+        foreach (array_slice($this->either($name), 0, -1) as $keptOfEither) {
+        }
+        foreach (array_filter([$labels['name']]) as $filteredLookup) {
+        }
+        foreach (array_filter($this->looked($labels)) as $filteredReturn) {
+        }
+        foreach (array_filter($this->fields()) as $filteredField) {
+        }
+        foreach (array_slice($this->fields(), $sizes['name']) as $slicedByLookup) {
+        }
+        foreach (array_pad($this->none(), 3, 'name') as $padded) {
+        }
+        $attributes = ['name' => $labels['name'], 'email' => $name];
+        foreach (array_diff($this->kinds(), array_keys($attributes)) as $remainingKind) {
+        }
+        foreach (array_diff($this->kinds(), $unknown) as $kindBesidesUnknown) {
+        }
+        foreach (array_diff($this->kinds(), array_keys($unknown)) as $kindBesidesKeys) {
+        }
+        foreach (array_diff($this->repeated(), ['name']) as $repeatedField) {
+        }
+        foreach (array_diff($this->fields(), ['name', 'email', 'phone', 'city']) as $removedField) {
+        }
+        foreach (array_diff([$labels['name'], 'email'], ['email']) as $lookedUpField) {
+        }
+        foreach (array_diff($this->labelled($labels), ['email', 'phone']) as $labelledField) {
+        }
+    }
+
+    private function fields(): array
+    {
+        return self::FIELDS;
+    }
+
+    private function kinds(): array
+    {
+        return array_keys(self::KINDS);
+    }
+
+    private function repeated(): array
+    {
+        return ['name', 'name', 'name'];
+    }
+
+    private function none(): array
+    {
+        return [];
+    }
+
+    /** @param array<string, non-falsy-string> $labels */
+    private function looked(array $labels): array
+    {
+        return [$labels['name']];
+    }
+
+    private function labelled(array $labels): array
+    {
+        return [$labels['name'], 'email', 'phone'];
+    }
+
+    private function either(string $name): array
+    {
+        if ($name === '') {
+            return ['name'];
+        }
+        return self::FIELDS;
+    }
+}
+
 /** @return non-empty-list<int> */
 function helper(): array
 {
