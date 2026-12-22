@@ -1,0 +1,6 @@
+error: the argument '--output <OUT>' cannot be used multiple times
+
+Usage: opcov stitch [OPTIONS] --baseline <REPORT> --partial <REPORT> --diff <DIFF> --output <OUT>
+
+For more information, try '--help'.
+

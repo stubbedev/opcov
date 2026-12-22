@@ -45,15 +45,14 @@ const (
 	argColors             = "colors"
 	colorsHelp            = "Color the text report"
 	argLowUpperBound      = "low-upper-bound"
-	lowUpperBoundHelp     = "Highest percentage colored as low in the text report [default: 50]"
+	lowUpperBoundHelp     = "Highest percentage colored as low in the text report"
 	argHighLowerBound     = "high-lower-bound"
-	highLowerBoundHelp    = "Lowest percentage colored as high in the text report [default: 90]"
+	highLowerBoundHelp    = "Lowest percentage colored as high in the text report"
 	argCrap4JThreshold    = "crap4j-threshold"
-	crap4jThresholdHelp   = "CRAP index from which a method counts as crappy [default: 30]"
+	crap4jThresholdHelp   = "CRAP index from which a method counts as crappy"
 	argExcludeSource      = "exclude-source-from-xml-coverage"
 	excludeSourceHelp     = "Leave the source code out of the phpunit-xml report"
 	errOptionFormats      = "--%s applies only to --format %s"
-	errNotNumber          = "--%s takes a whole number, not %q"
 	errBounds             = "--%s %d is larger than --%s %d"
 	errFilterPath         = "cannot resolve --%s %s: %v"
 	formatListSeparator   = " or "
@@ -76,6 +75,7 @@ var (
 )
 
 func convertCommand(version string) subcommand {
+	defaults := convert.DefaultCodeCoverageOptions()
 	return subcommand{
 		spec: cli.Command{
 			Name:  convertName,
@@ -90,9 +90,9 @@ func convertCommand(version string) subcommand {
 				{ID: argOnlySummary, Long: argOnlySummary, Help: onlySummaryHelp},
 				{ID: argShowUncovered, Long: argShowUncovered, Help: showUncoveredHelp},
 				{ID: argColors, Long: argColors, Help: colorsHelp},
-				{ID: argLowUpperBound, Long: argLowUpperBound, ValueName: numberName, Help: lowUpperBoundHelp},
-				{ID: argHighLowerBound, Long: argHighLowerBound, ValueName: numberName, Help: highLowerBoundHelp},
-				{ID: argCrap4JThreshold, Long: argCrap4JThreshold, ValueName: numberName, Help: crap4jThresholdHelp},
+				thresholdArg(argLowUpperBound, lowUpperBoundHelp, defaults.Text.Thresholds.LowUpper),
+				thresholdArg(argHighLowerBound, highLowerBoundHelp, defaults.Text.Thresholds.HighLower),
+				thresholdArg(argCrap4JThreshold, crap4jThresholdHelp, defaults.Crap4JThreshold),
 				{ID: argExcludeSource, Long: argExcludeSource, Help: excludeSourceHelp},
 			},
 		},
@@ -122,15 +122,8 @@ func checkOptionFormats(matches *cli.Matches, format convert.Format) *failure.Fa
 	return nil
 }
 
-func number(matches *cli.Matches, id string, fallback int) (int, *failure.Failure) {
-	if !matches.Has(id) {
-		return fallback, nil
-	}
-	value, err := strconv.Atoi(matches.Value(id))
-	if err != nil {
-		return 0, failure.NewFailed(fmt.Sprintf(errNotNumber, id, matches.Value(id)))
-	}
-	return value, nil
+func thresholdArg(id, help string, fallback int) cli.Arg {
+	return cli.Arg{ID: id, Long: id, ValueName: numberName, Help: help, Default: strconv.Itoa(fallback), Accepts: cli.Uint32}
 }
 
 func codeCoverageOptions(matches *cli.Matches) (convert.CodeCoverageOptions, *failure.Failure) {
@@ -150,20 +143,13 @@ func codeCoverageOptions(matches *cli.Matches) (convert.CodeCoverageOptions, *fa
 	if matches.Has(argExcludeSource) {
 		options.Source = codecoverage.ExcludeSource
 	}
-	low, failed := number(matches, argLowUpperBound, options.Text.Thresholds.LowUpper)
-	if failed != nil {
-		return options, failed
-	}
-	high, failed := number(matches, argHighLowerBound, options.Text.Thresholds.HighLower)
-	if failed != nil {
-		return options, failed
-	}
+	low, high := int(matches.Number(argLowUpperBound)), int(matches.Number(argHighLowerBound))
 	if low > high {
 		return options, failure.NewFailed(fmt.Sprintf(errBounds, argLowUpperBound, low, argHighLowerBound, high))
 	}
 	options.Text.Thresholds = codecoverage.Thresholds{LowUpper: low, HighLower: high}
-	options.Crap4JThreshold, failed = number(matches, argCrap4JThreshold, options.Crap4JThreshold)
-	return options, failed
+	options.Crap4JThreshold = int(matches.Number(argCrap4JThreshold))
+	return options, nil
 }
 
 func coverageFilter(matches *cli.Matches) (convert.Filter, *failure.Failure) {

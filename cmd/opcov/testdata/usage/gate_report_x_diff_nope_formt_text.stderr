@@ -1,0 +1,8 @@
+error: unexpected argument '--formt' found
+
+  tip: a similar argument exists: '--format'
+
+Usage: opcov gate --report <REPORT> --format <FORMAT> <--diff <DIFF>|--files <ENTRY>...>
+
+For more information, try '--help'.
+

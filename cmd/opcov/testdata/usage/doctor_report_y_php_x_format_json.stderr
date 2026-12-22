@@ -1,0 +1,6 @@
+error: the argument '--report <REPORT>' cannot be used with '--php <BINARY>'
+
+Usage: opcov doctor --report <REPORT> --format <FORMAT>
+
+For more information, try '--help'.
+

@@ -1,0 +1,4 @@
+error: invalid value 'x' for '--strip <N>': invalid digit found in string
+
+For more information, try '--help'.
+

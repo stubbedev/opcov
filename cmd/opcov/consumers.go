@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
+	"path/filepath"
 	"strings"
 
 	"github.com/stubbedev/opcov/internal/changes"
@@ -25,7 +25,7 @@ const (
 	consumersName  = "consumers"
 	consumersAbout = "Find the code that uses changed PHP members: methods, functions, constants, properties and the code the framework calls"
 
-	argRoot    = "root"
+	argRoot    = serve.RootFlag
 	argTarget  = "target"
 	argRequest = "request"
 	argPath    = "path"
@@ -47,24 +47,24 @@ const (
 	requestHelp  = "JSON request with targets and within, or `-` for standard input"
 	pathHelp     = "Search only this directory or file, relative to the root (repeatable) [default: every autoloaded project source]"
 	diffHelp     = "Unified diff of the change, relative to the root (`git diff -U0`), or `-` for standard input: its changed members are targets"
-	stripHelp    = "Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]"
-	depthHelp    = "Call-graph levels to follow: 1 finds the code that uses the targets, 2 also the code that uses the typed consumers [default: 1]"
-	consumerHelp = "Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error) [default: text]"
+	stripHelp    = "Leading path components to strip from diff paths (1 removes git's `a/` and `b/`)"
+	depthHelp    = "Call-graph levels to follow: 1 finds the code that uses the targets, 2 also the code that uses the typed consumers"
+	consumerHelp = "Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error)"
 	testsHelp    = "Also index and search the autoload-dev sources, so the tests that use the targets are consumers"
 	noServeHelp  = "Search in this process even when opcov serve runs for the project"
-	routesHelp   = "Laravel's route table, as `php artisan route:list --json -vv` writes it: each changed member and consumer a route runs lists that route"
+	routesHelp   = "Laravel's route table, as `php artisan route:list --json -vv` writes it: each changed member and consumer a route runs lists that route, as its action, its controller's constructor or its middleware"
 
 	formatText  = "text"
 	formatJSON  = "json"
 	formatFiles = "files"
 
-	defaultStrip   = 1
-	defaultDepth   = 1
+	defaultStrip   = "1"
+	defaultDepth   = "1"
 	stdinName      = "-"
 	stdinShown     = "standard input"
 	currentDir     = "the current directory"
 	readAction     = "read"
-	writeVerb      = "write"
+	writeVerb      = "write to"
 	standardOutput = "standard output"
 	resolveVerb    = "resolve"
 
@@ -114,22 +114,30 @@ func consumersCommand(version string) subcommand {
 			About: consumersAbout,
 			Args: []cli.Arg{
 				{ID: argRoot, Long: argRoot, ValueName: rootValue, Help: rootHelp},
-				{ID: argTarget, Long: argTarget, ValueName: targetValue, Help: targetHelp, Multiple: true},
+				{ID: argTarget, Long: argTarget, ValueName: targetValue, Help: targetHelp, Multiple: true, Accepts: cli.AnyText},
 				{ID: argRequest, Long: argRequest, ValueName: fileValue, Help: requestHelp},
-				{ID: argPath, Long: argPath, ValueName: pathValue, Help: pathHelp, Multiple: true},
+				withinArg(),
 				{ID: argDiff, Long: argDiff, ValueName: diffValue, Help: diffHelp},
-				{ID: argStrip, Long: argStrip, ValueName: numberName, Help: stripHelp},
-				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: depthHelp},
-				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: consumerHelp, Values: consumerFormats},
+				stripArg(),
+				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: depthHelp, Default: defaultDepth, Accepts: cli.Uint32},
+				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: routesHelp},
+				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: consumerHelp, Default: formatText, Values: consumerFormats},
 				{ID: argTests, Long: argTests, Help: testsHelp},
 				{ID: argNoServe, Long: argNoServe, Help: noServeHelp},
-				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: routesHelp},
 			},
 		},
 		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
 			return consumersReport(matches, s, version)
 		},
 	}
+}
+
+func stripArg() cli.Arg {
+	return cli.Arg{ID: argStrip, Long: argStrip, ValueName: numberName, Help: stripHelp, Default: defaultStrip, Accepts: cli.Uint64}
+}
+
+func withinArg() cli.Arg {
+	return cli.Arg{ID: argPath, Long: argPath, ValueName: pathValue, Help: pathHelp, Multiple: true, Accepts: cli.AnyText}
 }
 
 func projectRoot(matches *cli.Matches) (string, *failure.Failure) {
@@ -165,17 +173,6 @@ func readInput(path string, in io.Reader) ([]byte, *failure.Failure) {
 	return data, nil
 }
 
-func unsigned(matches *cli.Matches, id string, fallback uint32) (uint32, *failure.Failure) {
-	if !matches.Has(id) {
-		return fallback, nil
-	}
-	value, err := strconv.ParseUint(matches.Value(id), 10, 32)
-	if err != nil {
-		return 0, failure.NewFailed(fmt.Sprintf(errNotNumber, id, matches.Value(id)))
-	}
-	return uint32(value), nil
-}
-
 func consumersRequest(matches *cli.Matches, in io.Reader, hasDiff bool) (target.Request, *failure.Failure) {
 	var request target.Request
 	if matches.Has(argRequest) {
@@ -205,12 +202,7 @@ func consumersRequest(matches *cli.Matches, in io.Reader, hasDiff bool) (target.
 }
 
 func consumersQuery(matches *cli.Matches, in io.Reader) (consumers.Query, *failure.Failure) {
-	var query consumers.Query
-	depth, failed := unsigned(matches, argDepth, defaultDepth)
-	if failed != nil {
-		return query, failed
-	}
-	query.Depth = depth
+	query := consumers.Query{Depth: uint32(matches.Number(argDepth))}
 	if matches.Has(argDiff) {
 		patch, failed := readPatch(matches, in)
 		if failed != nil {
@@ -218,7 +210,8 @@ func consumersQuery(matches *cli.Matches, in io.Reader) (consumers.Query, *failu
 		}
 		query.Changes = changes.OfPatch(patch)
 	}
-	query.Request, failed = consumersRequest(matches, in, matches.Has(argDiff))
+	request, failed := consumersRequest(matches, in, matches.Has(argDiff))
+	query.Request = request
 	return query, failed
 }
 
@@ -242,32 +235,71 @@ func consumersReport(matches *cli.Matches, s streams, version string) (failure.V
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	sources := sourcesOf(matches)
-	if !matches.Has(argNoServe) {
-		answer, served, err := serve.Ask(root, version, query, declared, sources)
-		if err != nil {
-			return failure.Clean, failure.NewFailed(err.Error())
-		}
-		if served {
-			return failure.Clean, renderFound(s, formatOf(matches), found{answer: answer, served: true})
-		}
-	}
 	identity, failed := buildIdentity(version)
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	answer, err := answerInProcess(root, query, declared, sources, live.Store{Identity: identity, Notices: s.err})
-	if err != nil {
-		return failure.Clean, failure.NewFailed(err.Error())
+	finder := finder{root: root, version: version, store: live.Store{Identity: identity, Notices: s.err}, sources: sourcesOf(matches), routes: declared}
+	find := finder.served
+	if matches.Has(argNoServe) {
+		find = finder.inProcess
 	}
-	return failure.Clean, renderFound(s, formatOf(matches), found{answer: answer})
+	result, failed := find(query)
+	if failed != nil {
+		return failure.Clean, failed
+	}
+	return failure.Clean, renderFound(s, matches.Value(argFormat), result)
+}
+
+type finder struct {
+	root    string
+	version string
+	store   live.Store
+	sources live.Sources
+	routes  *routes.Routes
+}
+
+func (f finder) served(query consumers.Query) (found, *failure.Failure) {
+	answer, served, err := serve.Ask(f.root, f.version, query, f.routes, f.sources)
+	if err != nil {
+		return found{}, failure.NewFailed(err.Error())
+	}
+	if served {
+		return found{answer: answer, served: true}, nil
+	}
+	return f.inProcess(query)
+}
+
+func (f finder) inProcess(query consumers.Query) (found, *failure.Failure) {
+	answer, err := f.search(query)
+	if err != nil {
+		return found{}, failure.NewFailed(err.Error())
+	}
+	return found{answer: answer}, nil
+}
+
+func (f finder) search(query consumers.Query) (answer live.Answer, err error) {
+	l, err := live.Open(f.root, f.sources, f.store)
+	if err != nil {
+		return live.Answer{}, err
+	}
+	defer func() { err = errors.Join(err, l.Close()) }()
+	if f.routes != nil {
+		if err := l.Route(*f.routes); err != nil {
+			return live.Answer{}, err
+		}
+	}
+	return l.Answer(query)
 }
 
 func routesOf(matches *cli.Matches) (*routes.Routes, *failure.Failure) {
 	if !matches.Has(argRoutes) {
 		return nil, nil
 	}
-	path := matches.Value(argRoutes)
+	path, err := filepath.Abs(matches.Value(argRoutes))
+	if err != nil {
+		return nil, failure.IO(resolveVerb, matches.Value(argRoutes), err)
+	}
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
 		return nil, failure.IO(readAction, path, err)
@@ -277,27 +309,6 @@ func routesOf(matches *cli.Matches) (*routes.Routes, *failure.Failure) {
 		return nil, failure.NewFailed(err.Error())
 	}
 	return &declared, nil
-}
-
-func answerInProcess(root string, query consumers.Query, declared *routes.Routes, sources live.Sources, store live.Store) (live.Answer, error) {
-	l, err := live.Open(root, sources, store)
-	if err != nil {
-		return live.Answer{}, err
-	}
-	if declared != nil {
-		if err := l.Route(*declared); err != nil {
-			return live.Answer{}, errors.Join(err, l.Close())
-		}
-	}
-	answer, err := l.Answer(query)
-	return answer, errors.Join(err, l.Close())
-}
-
-func formatOf(matches *cli.Matches) string {
-	if matches.Has(argFormat) {
-		return matches.Value(argFormat)
-	}
-	return formatText
 }
 
 func renderFound(s streams, format string, result found) *failure.Failure {

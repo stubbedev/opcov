@@ -1,0 +1,8 @@
+error: unexpected argument '--wholefiles' found
+
+  tip: a similar argument exists: '--whole-files'
+
+Usage: opcov impact --report <REPORT> --diff <DIFF> --whole-files
+
+For more information, try '--help'.
+

@@ -36,14 +36,14 @@ func WriteDirectoryAtomically(target string, files []File) error {
 	}
 	written := &AtomicWriteError{Failure: failure}
 	if err := os.RemoveAll(temporary); err != nil {
-		written.Cleanup = &IoFailure{Step: Remove, Path: temporary, Err: cause(err)}
+		written.Cleanup = &IoFailure{Step: Remove, Path: temporary, Err: Cause(err)}
 	}
 	return written
 }
 
 func placeDirectory(temporary, target string, files []File) error {
 	failed := func(step Step, path string, err error) *IoFailure {
-		return &IoFailure{Step: step, Path: path, Target: target, Err: cause(err)}
+		return &IoFailure{Step: step, Path: path, Target: target, Err: Cause(err)}
 	}
 	if err := os.Mkdir(temporary, directoryMode); err != nil {
 		return failed(Create, temporary, err)

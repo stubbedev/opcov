@@ -1,0 +1,18 @@
+Find the code that uses changed PHP members: methods, functions, constants, properties and the code the framework calls
+
+Usage: opcov consumers [OPTIONS]
+
+Options:
+      --root <DIR>       Project root, the directory holding composer.json and vendor/ [default: the current directory]
+      --target <TARGET>  A member to find the uses of: `method Class::name`, `constant Class::NAME`, `property Class::name`, `function name` or `global-constant NAME` (repeatable)
+      --request <FILE>   JSON request with targets and within, or `-` for standard input
+      --path <PATH>      Search only this directory or file, relative to the root (repeatable) [default: every autoloaded project source]
+      --diff <DIFF>      Unified diff of the change, relative to the root (`git diff -U0`), or `-` for standard input: its changed members are targets
+      --strip <N>        Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]
+      --depth <N>        Call-graph levels to follow: 1 finds the code that uses the targets, 2 also the code that uses the typed consumers [default: 1]
+      --routes <JSON>    Laravel's route table, as `php artisan route:list --json -vv` writes it: each changed member and consumer a route runs lists that route, as its action, its controller's constructor or its middleware
+      --format <FORMAT>  Output format: text, json, or files (one `path:first-last` per typed consumer, for `opcov gate --files @-`; consumers matched by name only are left out and counted on standard error) [default: text] [possible values: text, json, files]
+      --tests            Also index and search the autoload-dev sources, so the tests that use the targets are consumers
+      --no-serve         Search in this process even when opcov serve runs for the project
+  -h, --help             Print help
+

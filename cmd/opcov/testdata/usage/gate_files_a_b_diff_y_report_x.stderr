@@ -1,0 +1,6 @@
+error: the argument '--files <ENTRY>...' cannot be used with '--diff <DIFF>'
+
+Usage: opcov gate --report <REPORT> <--diff <DIFF>|--files <ENTRY>...>
+
+For more information, try '--help'.
+

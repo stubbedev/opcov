@@ -1,0 +1,7 @@
+error: the following required arguments were not provided:
+  --diff <DIFF>
+
+Usage: opcov impact --report <REPORT> --diff <DIFF>
+
+For more information, try '--help'.
+

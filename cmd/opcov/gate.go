@@ -22,26 +22,26 @@ import (
 )
 
 const (
-	gateName       = "gate"
-	gateAbout      = "Check the changed functions of a change set against a report"
-	argFiles       = "files"
-	argBase        = "base"
-	entryValue     = "ENTRY"
-	gateReportHelp = "opcov report to check"
-	gateDiffHelp   = "Unified diff of the change (`git diff -U0`), or `-` for standard input"
-	filesHelp      = "Changed files as `path[:start-end,...]`, or `@listfile` with one entry per line (`@-` reads standard input)"
-	gateStripHelp  = "Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]"
-	baseHelp       = "Directory that changed paths are relative to [default: the current directory]"
-	gateFormatHelp = "Output format [default: text]"
-	listPrefix     = "@"
-	errOneChange   = "exactly one of --%s and --%s is required"
-	errListUTF8    = "file list %s is not UTF-8"
-	errNoBase      = "cannot type the changed outcomes: the base %s does not exist"
-	errUntyped     = "cannot type the changed outcomes in %s: %v"
-	rootSeparator  = "/"
+	gateName         = "gate"
+	gateAbout        = "Check the changed functions of a change set against a report"
+	argFiles         = "files"
+	argBase          = "base"
+	entryValue       = "ENTRY"
+	changesGroup     = "changes"
+	gateReportHelp   = "opcov report to check"
+	gateDiffHelp     = "Unified diff of the change (`git diff -U0`), or `-` for standard input"
+	filesHelp        = "Changed files as `path[:start-end,...]`, or `@listfile` with one entry per line (`@-` reads standard input)"
+	baseHelp         = "Directory that changed paths are relative to [default: the current directory]"
+	reportFormatHelp = "Output format"
+	listPrefix       = "@"
+	argumentName     = "argument"
+	errListUTF8      = "file list %s is not UTF-8"
+	errNoBase        = "cannot type the changed outcomes: the base %s does not exist"
+	errUntyped       = "cannot type the changed outcomes in %s: %v"
+	rootSeparator    = "/"
 )
 
-var gateFormats = []string{formatText, formatJSON}
+var reportFormats = []string{formatText, formatJSON}
 
 func gateCommand(version string) subcommand {
 	return subcommand{
@@ -51,11 +51,12 @@ func gateCommand(version string) subcommand {
 			Args: []cli.Arg{
 				{ID: argReport, Long: argReport, ValueName: reportValue, Help: gateReportHelp, Required: true},
 				{ID: argDiff, Long: argDiff, ValueName: diffValue, Help: gateDiffHelp},
-				{ID: argFiles, Long: argFiles, ValueName: entryValue, Help: filesHelp, Variadic: true},
-				{ID: argStrip, Long: argStrip, ValueName: numberName, Help: gateStripHelp},
+				{ID: argFiles, Long: argFiles, ValueName: entryValue, Help: filesHelp, Variadic: true, Accepts: cli.AnyText},
+				stripArg(),
 				{ID: argBase, Long: argBase, ValueName: rootValue, Help: baseHelp},
-				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: gateFormatHelp, Values: gateFormats},
+				reportFormatArg(),
 			},
+			Groups: []cli.ExactlyOne{{ID: changesGroup, Args: []string{argDiff, argFiles}}},
 		},
 		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
 			return gateRun(matches, s, version)
@@ -63,10 +64,14 @@ func gateCommand(version string) subcommand {
 	}
 }
 
+func reportFormatArg() cli.Arg {
+	return cli.Arg{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: reportFormatHelp, Default: formatText, Values: reportFormats}
+}
+
 func readList(entry string, in io.Reader) ([]changes.File, *failure.Failure) {
 	listed, isList := strings.CutPrefix(entry, listPrefix)
 	if !isList {
-		return parsedList(changes.ParseList(argFiles, entry))
+		return parsedList(changes.ParseList(argumentName, entry))
 	}
 	data, failed := readInput(listed, in)
 	if failed != nil {
@@ -86,9 +91,6 @@ func parsedList(files []changes.File, err error) ([]changes.File, *failure.Failu
 }
 
 func readChanges(matches *cli.Matches, in io.Reader) ([]changes.File, *failure.Failure) {
-	if matches.Has(argDiff) == matches.Has(argFiles) {
-		return nil, failure.NewFailed(fmt.Sprintf(errOneChange, argDiff, argFiles))
-	}
 	if matches.Has(argDiff) {
 		patch, failed := readPatch(matches, in)
 		if failed != nil {
@@ -211,7 +213,7 @@ func gateRun(matches *cli.Matches, s streams, version string) (failure.Verdict, 
 		return failure.Clean, failed
 	}
 	render := gate.RenderText
-	if matches.Has(argFormat) && matches.Value(argFormat) == formatJSON {
+	if matches.Value(argFormat) == formatJSON {
 		render = gate.RenderJSON
 	}
 	if err := render(s.out, &result); err != nil {

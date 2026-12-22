@@ -1,0 +1,6 @@
+error: the argument '--report <REPORT>' cannot be used multiple times
+
+Usage: opcov gate [OPTIONS] --report <REPORT> <--diff <DIFF>|--files <ENTRY>...>
+
+For more information, try '--help'.
+

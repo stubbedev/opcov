@@ -1,0 +1,4 @@
+error: a value is required for '--php <BINARY>' but none was supplied
+
+For more information, try '--help'.
+

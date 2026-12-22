@@ -1,0 +1,13 @@
+Check the changed functions of a change set against a report
+
+Usage: opcov gate [OPTIONS] --report <REPORT> <--diff <DIFF>|--files <ENTRY>...>
+
+Options:
+      --report <REPORT>   opcov report to check
+      --diff <DIFF>       Unified diff of the change (`git diff -U0`), or `-` for standard input
+      --files <ENTRY>...  Changed files as `path[:start-end,...]`, or `@listfile` with one entry per line (`@-` reads standard input)
+      --strip <N>         Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]
+      --base <DIR>        Directory that changed paths are relative to [default: the current directory]
+      --format <FORMAT>   Output format [default: text] [possible values: text, json]
+  -h, --help              Print help
+

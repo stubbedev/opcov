@@ -1,0 +1,6 @@
+error: unexpected argument 'extra' found
+
+Usage: opcov doctor [OPTIONS]
+
+For more information, try '--help'.
+

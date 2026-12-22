@@ -1,0 +1,6 @@
+error: unexpected argument 'a' found
+
+Usage: opcov consumers [OPTIONS]
+
+For more information, try '--help'.
+

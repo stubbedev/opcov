@@ -1,0 +1,6 @@
+error: unexpected value '1' for '--no-serve' found; no more were expected
+
+Usage: opcov check --report <REPORT> --no-serve -- <COMMAND>...
+
+For more information, try '--help'.
+

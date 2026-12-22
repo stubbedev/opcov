@@ -1,0 +1,9 @@
+error: unexpected argument '--repor' found
+
+  tip: a similar argument exists: '--report'
+  tip: to pass '--repor' as a value, use '-- --repor'
+
+Usage: opcov check --report <REPORT> -- <COMMAND>...
+
+For more information, try '--help'.
+

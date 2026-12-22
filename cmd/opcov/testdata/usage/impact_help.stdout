@@ -1,0 +1,14 @@
+Choose the tests a change can affect from a baseline report, and show the baseline coverage of the changed functions
+
+Usage: opcov impact [OPTIONS] --report <REPORT> --diff <DIFF>
+
+Options:
+      --report <REPORT>  Baseline report: a run of the commit the diff starts from
+      --diff <DIFF>      Unified diff from the baseline's commit to the working tree (`git diff -U0 <commit>`), or `-` for standard input
+      --strip <N>        Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]
+      --base <DIR>       Directory that changed paths are relative to [default: the current directory]
+      --ignore <PATH>    File or directory, relative to the base, whose changes cannot affect a test (repeatable)
+      --whole-files      Also select every test that ran a changed file, as `opcov stitch` needs
+      --format <FORMAT>  Output format: text, json, or a PHPUnit/Pest --filter expression [default: text] [possible values: text, json, filter]
+  -h, --help             Print help
+

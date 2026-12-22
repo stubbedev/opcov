@@ -342,7 +342,7 @@ func TestGraphTakesEitherADiffOrABase(t *testing.T) {
 		stderr string
 	}{
 		{args: []string{"--diff", "-", "--base", "main"}, stderr: "the argument '--diff <DIFF>' cannot be used with '--base <REVISION>'"},
-		{args: []string{"--head", "feature"}, stderr: "the following required arguments were not provided:\n  --diff <DIFF>\n  --base <REVISION>"},
+		{args: []string{"--head", "feature"}, stderr: "the following required arguments were not provided:\n  --base <REVISION>\n  --diff <DIFF>"},
 	} {
 		got := runOpcov(append([]string{graphName, "--root", root}, c.args...)...)
 		if got.code == exitOK || !strings.Contains(got.stderr, c.stderr) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/oserror"
 )
 
@@ -41,6 +42,18 @@ const (
 	Rename
 	Remove
 )
+
+func Failure(err error) *failure.Failure {
+	if err == nil {
+		return nil
+	}
+	written, isWrite := errors.AsType[*AtomicWriteError](err)
+	if !isWrite || written.Cleanup == nil {
+		return failure.Of(err)
+	}
+	content := failure.Of(written.Failure)
+	return &failure.Failure{Severity: content.Severity, Message: written.Error()}
+}
 
 type IoFailure struct {
 	Step   Step
@@ -99,7 +112,7 @@ func WriteAtomically(target string, write func(*bufio.Writer) error) error {
 		return &AtomicWriteError{Failure: &NoFileNameError{Target: target}}
 	}
 	failed := func(step Step, err error) *IoFailure {
-		return &IoFailure{Step: step, Path: temporary, Target: target, Err: cause(err)}
+		return &IoFailure{Step: step, Path: temporary, Target: target, Err: Cause(err)}
 	}
 	file, err := os.OpenFile(temporary, temporaryFlags, temporaryMode) //nolint:gosec
 	if err != nil {
@@ -138,7 +151,7 @@ func fill(file *os.File, write func(*bufio.Writer) error, failed func(Step, erro
 	return nil
 }
 
-func cause(err error) error {
+func Cause(err error) error {
 	if pathError, ok := errors.AsType[*fs.PathError](err); ok {
 		return pathError.Err
 	}

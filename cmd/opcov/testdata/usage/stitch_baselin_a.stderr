@@ -1,0 +1,8 @@
+error: unexpected argument '--baselin' found
+
+  tip: a similar argument exists: '--baseline'
+
+Usage: opcov stitch --baseline <REPORT> --partial <REPORT> --diff <DIFF> --output <OUT>
+
+For more information, try '--help'.
+

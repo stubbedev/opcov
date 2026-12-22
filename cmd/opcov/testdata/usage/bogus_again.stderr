@@ -1,0 +1,6 @@
+error: unexpected argument '--bogus' found
+
+Usage: opcov <COMMAND>
+
+For more information, try '--help'.
+

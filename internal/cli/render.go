@@ -23,9 +23,12 @@ const (
 	commandsHeading   = "Commands:"
 	argumentsHeading  = "Arguments:"
 	optionsHeading    = "Options:"
+	defaultOpen       = " [default: "
 	possibleOpen      = " [possible values: "
 	possibleClose     = "]"
 	listSeparator     = ", "
+	alternative       = "|"
+	explanation       = ": "
 	errorPrefix       = "error: "
 	tipPrefix         = "  tip: "
 	moreInformation   = "For more information, try '--help'."
@@ -39,7 +42,7 @@ const (
 	errNoneSupplied   = " but none was supplied"
 	errRepeatedStart  = "the argument "
 	errRepeatedEnd    = " cannot be used multiple times"
-	errConflictsWith  = " cannot be used with "
+	errConflictsWith  = " cannot be used with"
 	errUnexpectedVal  = "unexpected value "
 	errNoMoreExpected = " found; no more were expected"
 	tipSimilarArg     = "a similar argument exists: "
@@ -90,10 +93,14 @@ func (a *Arg) helpSpec() string {
 }
 
 func (a *Arg) helpText() string {
-	if len(a.Values) == 0 {
-		return a.Help
+	text := a.Help
+	if a.Default != "" {
+		text += defaultOpen + a.Default + possibleClose
 	}
-	return a.Help + possibleOpen + strings.Join(a.Values, listSeparator) + possibleClose
+	if len(a.Values) > 0 {
+		text += possibleOpen + strings.Join(a.Values, listSeparator) + possibleClose
+	}
+	return text
 }
 
 func (l *level) commandPath() string {
@@ -106,25 +113,14 @@ func builtIn(arg *Arg) bool {
 
 func (l *level) usage(used []string) string {
 	parts := []string{l.commandPath()}
-	optional := false
-	var options []string
-	for index := range l.args {
-		arg := &l.args[index]
-		if arg.Positional {
-			continue
-		}
-		switch {
-		case arg.Required || slices.Contains(used, arg.ID):
-			options = append(options, arg.spec())
-		case !builtIn(arg):
-			optional = true
-		}
-	}
-	if optional {
+	if len(used) == 0 && l.hasOptional() {
 		parts = append(parts, optionsMarker)
 	}
-	parts = append(parts, options...)
+	parts = append(parts, l.optionSpecs(append(l.required(), used...))...)
 	for _, arg := range l.positionals() {
+		if arg.Last {
+			parts = append(parts, longPrefix)
+		}
 		parts = append(parts, arg.spec())
 	}
 	if len(l.command.Subcommands) > 0 {
@@ -133,20 +129,59 @@ func (l *level) usage(used []string) string {
 	return strings.Join(parts, space)
 }
 
-func (l *level) required() []*Arg {
-	var options, positionals []*Arg
-	for index := range l.args {
-		arg := &l.args[index]
-		if !arg.Required {
-			continue
+func (l *level) hasOptional() bool {
+	return slices.ContainsFunc(l.args, func(arg Arg) bool {
+		return !arg.Positional && !arg.Required && !builtIn(&arg) && !l.grouped(arg.ID)
+	})
+}
+
+func (l *level) optionSpecs(ids []string) []string {
+	var options, groups []string
+	for _, id := range ids {
+		arg, isArg := l.byID(id)
+		switch {
+		case !isArg:
+			groups = appendNew(groups, l.groupSpec(l.group(id)))
+		case !arg.Positional && !l.covered(ids, id):
+			options = appendNew(options, arg.spec())
 		}
-		if arg.Positional {
-			positionals = append(positionals, arg)
-			continue
-		}
-		options = append(options, arg)
 	}
-	return append(options, positionals...)
+	return append(options, groups...)
+}
+
+func (l *level) covered(ids []string, id string) bool {
+	return slices.ContainsFunc(l.command.Groups, func(group ExactlyOne) bool {
+		return slices.Contains(ids, group.ID) && slices.Contains(group.Args, id)
+	})
+}
+
+func (l *level) groupSpec(group *ExactlyOne) string {
+	members := make([]string, len(group.Args))
+	for index, id := range group.Args {
+		arg, _ := l.byID(id)
+		members[index] = arg.spec()
+	}
+	return valueOpen + strings.Join(members, alternative) + valueClose
+}
+
+func appendNew(items []string, item string) []string {
+	if slices.Contains(items, item) {
+		return items
+	}
+	return append(items, item)
+}
+
+func (l *level) required() []string {
+	var required []string
+	for index := range l.args {
+		if l.args[index].Required {
+			required = append(required, l.args[index].ID)
+		}
+	}
+	for _, group := range l.command.Groups {
+		required = append(required, group.ID)
+	}
+	return required
 }
 
 type row struct {
@@ -189,32 +224,35 @@ func (l *level) help() string {
 	return out.String()
 }
 
-func renderHelpSubcommand(path []string) string {
+func helpLevel(path []string) *level {
 	command := helpSubcommand()
-	helpLevel := &level{
+	return &level{
 		command: &command,
 		path:    append(slices.Clone(path), command.Name),
 		args:    []Arg{{ID: helpCommandArg, ValueName: helpCommandArg, Help: helpCommandText, Positional: true, Multiple: true}},
 	}
-	return helpLevel.help()
 }
 
 func (l *level) version() string {
 	return l.command.Name + space + l.command.Version + newline
 }
 
-func usageError(message, tip, usage string) *Exit {
-	text := errorPrefix + message + newline + newline
-	if len(tip) > 0 {
-		text += tipPrefix + tip + newline + newline
-	}
-	return &Exit{Text: text + usagePrefix + usage + newline + newline + moreInformation + newline, Stream: Stderr}
+func usageError(message string, tips []string, usage string) *Exit {
+	return &Exit{Text: usageText(message, tips, usage) + newline + moreInformation + newline, Stream: Stderr}
 }
 
-func valueError(message string, arg *Arg, tip string) *Exit {
+func usageText(message string, tips []string, usage string) string {
+	text := errorPrefix + message + newline + newline
+	if len(tips) > 0 {
+		text += tipPrefix + strings.Join(tips, newline+tipPrefix) + newline + newline
+	}
+	return text + usagePrefix + usage + newline
+}
+
+func valueError(message string, possible []string, tip string) *Exit {
 	text := errorPrefix + message + newline
-	if len(arg.Values) > 0 {
-		text += possibleLine + strings.Join(arg.Values, listSeparator) + possibleClose + newline
+	if len(possible) > 0 {
+		text += possibleLine + strings.Join(possible, listSeparator) + possibleClose + newline
 	}
 	if len(tip) > 0 {
 		text += newline + tipPrefix + tip + newline
@@ -222,15 +260,15 @@ func valueError(message string, arg *Arg, tip string) *Exit {
 	return &Exit{Text: text + newline + moreInformation + newline, Stream: Stderr}
 }
 
-func (p *parser) unknownError(token, tip string) *Exit {
-	return usageError(unexpectedFound+quoted(token)+found, tip, p.usage(p.used))
+func unknownError(token string, tips []string, usage string) *Exit {
+	return usageError(unexpectedFound+quoted(token)+found, tips, usage)
 }
 
-func (p *parser) trailingTip(token string) string {
-	if p.trailing || len(p.positionals()) == 0 {
-		return ""
+func (l *level) trailingTip(token string) []string {
+	if len(l.positionals()) == 0 {
+		return nil
 	}
-	return tipTrailingStart + quoted(token) + tipTrailingMiddle + quoted(longPrefix+space+token)
+	return []string{tipTrailingStart + quoted(token) + tipTrailingMiddle + quoted(longPrefix+space+token)}
 }
 
 func similarArgumentTip(name string) string {
@@ -246,23 +284,33 @@ func subcommandAfterSeparatorTip(name string) string {
 }
 
 func unrecognizedError(name string, suggestions []string, usage string) *Exit {
-	tip := ""
+	var tips []string
 	switch len(suggestions) {
 	case 0:
 	case 1:
-		tip = tipSimilarCommand + quoted(suggestions[0])
+		tips = []string{tipSimilarCommand + quoted(suggestions[0])}
 	default:
 		names := make([]string, len(suggestions))
 		for index, suggestion := range suggestions {
 			names[index] = quoted(suggestion)
 		}
-		tip = tipSimilarMany + strings.Join(names, listSeparator)
+		tips = []string{tipSimilarMany + strings.Join(names, listSeparator)}
 	}
-	return usageError(errUnrecognized+quoted(name), tip, usage)
+	return usageError(errUnrecognized+quoted(name), tips, usage)
 }
 
-func (p *parser) missingError(missing []string) *Exit {
-	return usageError(errMissing+newline+sectionIndent+strings.Join(missing, newline+sectionIndent), "", p.usage(p.used))
+func (l *level) missingError(missing, used []string) *Exit {
+	specs := l.optionSpecs(missing)
+	for _, arg := range l.positionals() {
+		if slices.Contains(missing, arg.ID) {
+			specs = append(specs, arg.spec())
+		}
+	}
+	return usageError(errMissing+itemized(specs), nil, l.usage(used))
+}
+
+func itemized(specs []string) string {
+	return newline + sectionIndent + strings.Join(specs, newline+sectionIndent)
 }
 
 func invalidValueError(arg *Arg, value string) *Exit {
@@ -270,21 +318,34 @@ func invalidValueError(arg *Arg, value string) *Exit {
 	if suggestion, found := mostSimilar(value, arg.Values); found {
 		tip = tipSimilarValue + quoted(suggestion)
 	}
-	return valueError(errInvalidValue+quoted(value)+errFor+quoted(arg.spec()), arg, tip)
+	return valueError(errInvalidValue+quoted(value)+errFor+quoted(arg.spec()), arg.Values, tip)
 }
 
-func missingValueError(arg *Arg) *Exit {
-	return valueError(errValueRequired+quoted(arg.spec())+errNoneSupplied, arg, "")
+func unparsableError(arg *Arg, value, problem string) *Exit {
+	return valueError(errInvalidValue+quoted(value)+errFor+quoted(arg.spec())+explanation+problem, nil, "")
 }
 
-func (p *parser) conflictError(arg, other *Arg) *Exit {
-	return usageError(errRepeatedStart+quoted(arg.spec())+errConflictsWith+quoted(other.spec()), "", p.usage(p.used))
+func missingValueError(arg *Arg, possible []string) *Exit {
+	return valueError(errValueRequired+quoted(arg.spec())+errNoneSupplied, possible, "")
+}
+
+func (l *level) conflictError(arg *Arg, conflicts []*Arg, used []string) *Exit {
+	message := errRepeatedStart + quoted(arg.spec()) + errConflictsWith
+	if len(conflicts) == 1 {
+		return usageError(message+space+quoted(conflicts[0].spec()), nil, l.usage(used))
+	}
+	specs := make([]string, len(conflicts))
+	for index, conflict := range conflicts {
+		specs[index] = conflict.spec()
+	}
+	return usageError(message+strings.TrimSuffix(explanation, space)+itemized(specs), nil, l.usage(used))
 }
 
 func (p *parser) repeatedError(arg *Arg) *Exit {
-	return usageError(errRepeatedStart+quoted(arg.spec())+errRepeatedEnd, "", p.usage(p.used))
+	return usageError(errRepeatedStart+quoted(arg.spec())+errRepeatedEnd, nil, p.usage(nil))
 }
 
 func (p *parser) unexpectedValueError(value string, arg *Arg) *Exit {
-	return usageError(errUnexpectedVal+quoted(value)+errFor+quoted(arg.spec())+errNoMoreExpected, "", p.usage(p.used))
+	_ = p.resolve()
+	return usageError(errUnexpectedVal+quoted(value)+errFor+quoted(arg.spec())+errNoMoreExpected, nil, p.usage(append(p.matches.given, arg.ID)))
 }

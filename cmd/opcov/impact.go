@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/cli"
@@ -20,7 +21,7 @@ const (
 	impactDiffHelp   = "Unified diff from the baseline's commit to the working tree (`git diff -U0 <commit>`), or `-` for standard input"
 	ignoreHelp       = "File or directory, relative to the base, whose changes cannot affect a test (repeatable)"
 	wholeFilesHelp   = "Also select every test that ran a changed file, as `opcov stitch` needs"
-	impactFormatHelp = "Output format: text, json, or a PHPUnit/Pest --filter expression [default: text]"
+	impactFormatHelp = "Output format: text, json, or a PHPUnit/Pest --filter expression"
 	formatFilter     = "filter"
 	errUnnamedFilter = "impact: run every test, a --filter cannot select %d selected test(s) that are not Class::method, such as %s"
 	standardError    = "standard error"
@@ -36,11 +37,11 @@ func impactCommand() subcommand {
 			Args: []cli.Arg{
 				{ID: argReport, Long: argReport, ValueName: reportValue, Help: impactReportHelp, Required: true},
 				{ID: argDiff, Long: argDiff, ValueName: diffValue, Help: impactDiffHelp, Required: true},
-				{ID: argStrip, Long: argStrip, ValueName: numberName, Help: gateStripHelp},
+				stripArg(),
 				{ID: argBase, Long: argBase, ValueName: rootValue, Help: baseHelp},
 				{ID: argIgnore, Long: argIgnore, ValueName: pathValue, Help: ignoreHelp, Multiple: true},
 				{ID: argWholeFiles, Long: argWholeFiles, Help: wholeFilesHelp},
-				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: impactFormatHelp, Values: impactFormats},
+				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: impactFormatHelp, Default: formatText, Values: impactFormats},
 			},
 		},
 		run: impactRun,
@@ -48,16 +49,12 @@ func impactCommand() subcommand {
 }
 
 func readPatch(matches *cli.Matches, in io.Reader) (changes.Patch, *failure.Failure) {
-	strip, failed := unsigned(matches, argStrip, defaultStrip)
-	if failed != nil {
-		return nil, failed
-	}
 	path := matches.Value(argDiff)
 	data, failed := readInput(path, in)
 	if failed != nil {
 		return nil, failed
 	}
-	patch, err := changes.Parse(describeInput(path), data, int(strip))
+	patch, err := changes.Parse(describeInput(path), data, int(min(matches.Number(argStrip), math.MaxInt)))
 	if err != nil {
 		return nil, failure.NewFailed(err.Error())
 	}
@@ -86,11 +83,7 @@ func impactRun(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failu
 	if failed != nil {
 		return failure.Clean, failed
 	}
-	format := formatText
-	if matches.Has(argFormat) {
-		format = matches.Value(argFormat)
-	}
-	switch format {
+	switch matches.Value(argFormat) {
 	case formatFilter:
 		return emitFilter(&result, s)
 	case formatJSON:

@@ -1,0 +1,6 @@
+error: the argument '--depth <N>' cannot be used multiple times
+
+Usage: opcov check [OPTIONS] --report <REPORT> -- <COMMAND>...
+
+For more information, try '--help'.
+

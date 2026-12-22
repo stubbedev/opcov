@@ -1,0 +1,6 @@
+error: unexpected argument '-5' found
+
+Usage: opcov serve [OPTIONS]
+
+For more information, try '--help'.
+

@@ -1,0 +1,8 @@
+error: unexpected argument '--bogus' found
+
+  tip: a similar argument exists: '--routes'
+
+Usage: opcov consumers --routes <JSON>
+
+For more information, try '--help'.
+

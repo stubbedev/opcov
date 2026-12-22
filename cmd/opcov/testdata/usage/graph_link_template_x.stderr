@@ -1,0 +1,8 @@
+error: the following required arguments were not provided:
+  --base <REVISION>
+  --diff <DIFF>
+
+Usage: opcov graph --base <REVISION> --link-template <URL> --diff <DIFF>
+
+For more information, try '--help'.
+

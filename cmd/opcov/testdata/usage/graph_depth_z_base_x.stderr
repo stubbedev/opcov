@@ -1,0 +1,4 @@
+error: invalid value 'z' for '--depth <N>': invalid digit found in string
+
+For more information, try '--help'.
+

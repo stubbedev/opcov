@@ -1,0 +1,15 @@
+Check a PHP change: run the tests that reach it, keep the report current, and gate the changed code and its consumers
+
+Usage: opcov check [OPTIONS] --report <REPORT> -- <COMMAND>...
+
+Arguments:
+  <COMMAND>...  The test command, run in the root; --filter <expression> is appended to run a selection
+
+Options:
+      --root <DIR>       Project root, the directory holding composer.json and vendor/ [default: the current directory]
+      --report <REPORT>  The report the test command writes, kept as the baseline between checks
+      --depth <N>        Call-graph levels of consumers to gate (see opcov consumers --depth) [default: 2]
+      --ignore <PATH>    A file or directory, relative to the root, whose changes cannot affect a test (repeatable)
+      --no-serve         Search for consumers in this process instead of starting or asking opcov serve
+  -h, --help             Print help
+

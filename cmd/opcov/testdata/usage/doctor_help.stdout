@@ -1,0 +1,10 @@
+Check that PHP can collect coverage with opcov, or with --report diagnose a report
+
+Usage: opcov doctor [OPTIONS]
+
+Options:
+      --report <REPORT>  opcov report to diagnose: list outcomes that match no source construct
+      --php <BINARY>     PHP binary whose INI files and extensions to check [default: php]
+      --format <FORMAT>  Output format [default: text] [possible values: text, json]
+  -h, --help             Print help
+

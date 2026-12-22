@@ -1,0 +1,6 @@
+error: the argument '--php <BINARY>' cannot be used with '--report <REPORT>'
+
+Usage: opcov doctor --php <BINARY>
+
+For more information, try '--help'.
+

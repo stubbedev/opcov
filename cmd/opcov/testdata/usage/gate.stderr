@@ -1,0 +1,8 @@
+error: the following required arguments were not provided:
+  --report <REPORT>
+  <--diff <DIFF>|--files <ENTRY>...>
+
+Usage: opcov gate --report <REPORT> <--diff <DIFF>|--files <ENTRY>...>
+
+For more information, try '--help'.
+

@@ -1,0 +1,8 @@
+error: unexpected argument '--bogus' found
+
+  tip: to pass '--bogus' as a value, use '-- --bogus'
+
+Usage: opcov check --report <REPORT> -- <COMMAND>...
+
+For more information, try '--help'.
+

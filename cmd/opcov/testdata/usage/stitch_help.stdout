@@ -1,0 +1,14 @@
+Lay a run of the tests a change reaches over a baseline report, giving the report of a run of every test
+
+Usage: opcov stitch [OPTIONS] --baseline <REPORT> --partial <REPORT> --diff <DIFF> --output <OUT>
+
+Options:
+      --baseline <REPORT>  Baseline report: a run of every test on the commit the diff starts from
+      --partial <REPORT>   Report of the working tree's run of the tests `opcov impact --whole-files` selects
+      --diff <DIFF>        Unified diff from the baseline's commit to the working tree (`git diff -U0 <commit>`), or `-` for standard input
+      --strip <N>          Leading path components to strip from diff paths (1 removes git's `a/` and `b/`) [default: 1]
+      --base <DIR>         Directory that changed paths are relative to [default: the current directory]
+      --ignore <PATH>      File or directory, relative to the base, whose changes cannot affect a test (repeatable)
+  -o, --output <OUT>       Stitched report to write
+  -h, --help               Print help
+

@@ -1,0 +1,4 @@
+error: a value is required for '--diff <DIFF>' but none was supplied
+
+For more information, try '--help'.
+

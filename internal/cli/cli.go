@@ -1,9 +1,6 @@
 package cli
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 const (
 	longPrefix      = "--"
@@ -24,13 +21,25 @@ const (
 	commandValue    = "COMMAND"
 )
 
+type Accepts uint8
+
+const (
+	NonEmpty Accepts = iota
+	AnyText
+	Uint32
+	Uint64
+)
+
 type Arg struct {
 	ID             string
 	Long           string
 	Short          rune
 	ValueName      string
 	Help           string
+	Default        string
+	Accepts        Accepts
 	Positional     bool
+	Last           bool
 	Multiple       bool
 	Variadic       bool
 	Required       bool
@@ -44,11 +53,21 @@ func (a *Arg) takesValue() bool {
 	return len(a.ValueName) > 0
 }
 
+func (a *Arg) repeatable() bool {
+	return a.Multiple || a.Variadic
+}
+
+type ExactlyOne struct {
+	ID   string
+	Args []string
+}
+
 type Command struct {
 	Name        string
 	About       string
 	Version     string
 	Args        []Arg
+	Groups      []ExactlyOne
 	Subcommands []Command
 }
 
@@ -68,6 +87,8 @@ type Matches struct {
 	Subcommand string
 	Sub        *Matches
 	values     map[string][]string
+	numbers    map[string]uint64
+	given      []string
 }
 
 func (m *Matches) Value(id string) string {
@@ -78,9 +99,12 @@ func (m *Matches) Values(id string) []string {
 	return m.values[id]
 }
 
+func (m *Matches) Number(id string) uint64 {
+	return m.numbers[id]
+}
+
 func (m *Matches) Has(id string) bool {
-	_, present := m.values[id]
-	return present
+	return slices.Contains(m.given, id)
 }
 
 type level struct {
@@ -143,6 +167,22 @@ func (l *level) short(name rune) (*Arg, bool) {
 	return &l.args[index], true
 }
 
+func (l *level) byID(id string) (*Arg, bool) {
+	index := slices.IndexFunc(l.args, func(arg Arg) bool { return arg.ID == id })
+	if index < 0 {
+		return nil, false
+	}
+	return &l.args[index], true
+}
+
+func (l *level) group(id string) *ExactlyOne {
+	return &l.command.Groups[slices.IndexFunc(l.command.Groups, func(group ExactlyOne) bool { return group.ID == id })]
+}
+
+func (l *level) grouped(id string) bool {
+	return slices.ContainsFunc(l.command.Groups, func(group ExactlyOne) bool { return slices.Contains(group.Args, id) })
+}
+
 func (l *level) longs() []string {
 	var names []string
 	for index := range l.args {
@@ -161,290 +201,4 @@ func (l *level) positionals() []*Arg {
 		}
 	}
 	return found
-}
-
-func Parse(root *Command, args []string) (*Matches, *Exit) {
-	return parseLevel(newLevel(root, nil), args)
-}
-
-type parser struct {
-	*level
-	tokens   []string
-	next     int
-	values   map[string][]string
-	used     []string
-	trailing bool
-	filled   int
-}
-
-func parseLevel(l *level, tokens []string) (*Matches, *Exit) {
-	p := &parser{level: l, tokens: tokens, values: make(map[string][]string)}
-	for p.next < len(p.tokens) {
-		token := p.tokens[p.next]
-		p.next++
-		var exit *Exit
-		var sub *Matches
-		switch {
-		case p.trailing:
-			sub, exit = p.operand(token)
-		case token == longPrefix:
-			p.trailing = true
-		case strings.HasPrefix(token, longPrefix):
-			exit = p.longOption(token)
-		case strings.HasPrefix(token, shortPrefix) && len(token) > len(shortPrefix):
-			exit = p.shortOptions(token)
-		default:
-			sub, exit = p.operand(token)
-		}
-		if exit != nil || sub != nil {
-			return sub, exit
-		}
-	}
-	return p.finish()
-}
-
-func (p *parser) finish() (*Matches, *Exit) {
-	if len(p.command.Subcommands) > 0 {
-		return nil, &Exit{Text: p.help(), Stream: Stderr}
-	}
-	for index := range p.args {
-		arg := &p.args[index]
-		if p.present(arg.ID) && arg.ConflictsWith != "" && p.present(arg.ConflictsWith) {
-			return nil, p.conflictError(arg, p.byID(arg.ConflictsWith))
-		}
-	}
-	var missing []string
-	for _, arg := range p.required() {
-		if !p.present(arg.ID) {
-			missing = append(missing, arg.spec())
-		}
-	}
-	for index := range p.args {
-		arg := &p.args[index]
-		if arg.RequiredUnless != "" && !p.present(arg.ID) && !p.present(arg.RequiredUnless) {
-			missing = append(missing, arg.spec())
-		}
-		if arg.Requires != "" && p.present(arg.ID) && !p.present(arg.Requires) {
-			missing = append(missing, p.byID(arg.Requires).spec())
-		}
-	}
-	if len(missing) > 0 {
-		return nil, p.missingError(missing)
-	}
-	return &Matches{values: p.values}, nil
-}
-
-func (p *parser) present(id string) bool {
-	_, present := p.values[id]
-	return present
-}
-
-func (l *level) byID(id string) *Arg {
-	return &l.args[slices.IndexFunc(l.args, func(arg Arg) bool { return arg.ID == id })]
-}
-
-func (p *parser) remaining() []string {
-	return p.tokens[p.next:]
-}
-
-func (p *parser) operand(token string) (*Matches, *Exit) {
-	if len(p.command.Subcommands) > 0 {
-		return p.enter(token)
-	}
-	positionals := p.positionals()
-	if p.filled >= len(positionals) {
-		return nil, p.unknownError(token, "")
-	}
-	arg := positionals[p.filled]
-	if len(token) == 0 {
-		return nil, missingValueError(arg)
-	}
-	p.values[arg.ID] = append(p.values[arg.ID], token)
-	p.used = append(p.used, arg.ID)
-	if !arg.Multiple {
-		p.filled++
-	}
-	return nil, nil
-}
-
-func (p *parser) enter(name string) (*Matches, *Exit) {
-	if p.trailing {
-		tip := ""
-		if _, exists := p.subcommand(name); exists {
-			tip = subcommandAfterSeparatorTip(name)
-		}
-		return nil, p.unknownError(name, tip)
-	}
-	command, exists := p.subcommand(name)
-	if !exists {
-		return nil, unrecognizedError(name, similar(name, p.subcommandNames()), p.usage(p.used))
-	}
-	if command.Name == helpCommand {
-		return nil, p.helpFor(p.remaining())
-	}
-	sub, exit := parseLevel(newLevel(command, p.path), p.remaining())
-	if exit != nil {
-		return nil, exit
-	}
-	return &Matches{Subcommand: command.Name, Sub: sub, values: p.values}, nil
-}
-
-func (p *parser) helpFor(names []string) *Exit {
-	current := p.level
-	for _, name := range names {
-		command, exists := current.subcommand(name)
-		if !exists {
-			return unrecognizedError(name, nil, current.usage(nil))
-		}
-		if command.Name == helpCommand {
-			return &Exit{Text: renderHelpSubcommand(current.path)}
-		}
-		current = newLevel(command, current.path)
-	}
-	return &Exit{Text: current.help()}
-}
-
-func (p *parser) longOption(token string) *Exit {
-	name, inline, hasInline := strings.Cut(strings.TrimPrefix(token, longPrefix), valueSeparator)
-	arg, known := p.long(name)
-	if !known {
-		return p.unknownLong(name)
-	}
-	if !arg.takesValue() {
-		if hasInline {
-			p.used = append(p.used, arg.ID)
-			return p.unexpectedValueError(inline, arg)
-		}
-		return p.flag(arg)
-	}
-	if hasInline {
-		return p.assign(arg, inline)
-	}
-	return p.assignNext(arg)
-}
-
-func (p *parser) shortOptions(token string) *Exit {
-	cluster := []rune(strings.TrimPrefix(token, shortPrefix))
-	for index, name := range cluster {
-		arg, known := p.short(name)
-		if !known {
-			flag := shortPrefix + string(name)
-			return p.unknownError(flag, p.trailingTip(flag))
-		}
-		if !arg.takesValue() {
-			if exit := p.flag(arg); exit != nil {
-				return exit
-			}
-			continue
-		}
-		rest := strings.TrimPrefix(string(cluster[index+1:]), valueSeparator)
-		if len(rest) > 0 || index+1 < len(cluster) {
-			return p.assign(arg, rest)
-		}
-		return p.assignNext(arg)
-	}
-	return nil
-}
-
-func (p *parser) flag(arg *Arg) *Exit {
-	switch arg.ID {
-	case helpID:
-		return &Exit{Text: p.help()}
-	case versionID:
-		return &Exit{Text: p.version()}
-	}
-	p.values[arg.ID] = nil
-	p.used = append(p.used, arg.ID)
-	return nil
-}
-
-func (p *parser) assignNext(arg *Arg) *Exit {
-	if p.next >= len(p.tokens) {
-		return missingValueError(arg)
-	}
-	next := p.tokens[p.next]
-	if !flagLike(next) {
-		p.next++
-		if exit := p.assign(arg, next); exit != nil || !arg.Variadic {
-			return exit
-		}
-		for p.next < len(p.tokens) && !flagLike(p.tokens[p.next]) {
-			if exit := p.assign(arg, p.tokens[p.next]); exit != nil {
-				return exit
-			}
-			p.next++
-		}
-		return nil
-	}
-	if known := p.knownFlag(next); !known {
-		p.next++
-		if long, isLong := strings.CutPrefix(next, longPrefix); isLong {
-			name, _, _ := strings.Cut(long, valueSeparator)
-			return p.unknownLong(name)
-		}
-		flag := shortPrefix + string([]rune(next)[1])
-		return p.unknownError(flag, p.trailingTip(flag))
-	}
-	return missingValueError(arg)
-}
-
-func flagLike(token string) bool {
-	return strings.HasPrefix(token, shortPrefix) && len(token) > len(shortPrefix)
-}
-
-func (p *parser) knownFlag(token string) bool {
-	if token == longPrefix {
-		return true
-	}
-	if long, isLong := strings.CutPrefix(token, longPrefix); isLong {
-		name, _, _ := strings.Cut(long, valueSeparator)
-		_, known := p.long(name)
-		return known
-	}
-	_, known := p.short([]rune(token)[1])
-	return known
-}
-
-func (p *parser) assign(arg *Arg, value string) *Exit {
-	if _, present := p.values[arg.ID]; present && !arg.Multiple && !arg.Variadic {
-		return p.repeatedError(arg)
-	}
-	if len(value) == 0 {
-		return missingValueError(arg)
-	}
-	if len(arg.Values) > 0 && !slices.Contains(arg.Values, value) {
-		return invalidValueError(arg, value)
-	}
-	p.values[arg.ID] = append(p.values[arg.ID], value)
-	p.used = append(p.used, arg.ID)
-	return nil
-}
-
-func (p *parser) unknownLong(name string) *Exit {
-	token := longPrefix + name
-	if suggestion, found := mostSimilar(name, p.longs()); found {
-		arg, _ := p.long(suggestion)
-		p.used = append(p.used, arg.ID)
-		return p.unknownError(token, similarArgumentTip(longPrefix+suggestion))
-	}
-	if tip, found := p.subcommandFlagTip(name); found {
-		return p.unknownError(token, tip)
-	}
-	return p.unknownError(token, p.trailingTip(token))
-}
-
-func (p *parser) subcommandFlagTip(name string) (string, bool) {
-	best, tip := -1, ""
-	for _, command := range p.command.Subcommands {
-		suggestion, found := mostSimilar(name, newLevel(&command, p.path).longs())
-		if !found {
-			continue
-		}
-		position := slices.Index(p.remaining(), command.Name)
-		if position < 0 || (best >= 0 && position >= best) {
-			continue
-		}
-		best, tip = position, subcommandFlagTip(command.Name, longPrefix+suggestion)
-	}
-	return tip, best >= 0
 }

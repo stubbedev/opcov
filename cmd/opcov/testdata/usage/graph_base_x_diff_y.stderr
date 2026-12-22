@@ -1,0 +1,6 @@
+error: the argument '--base <REVISION>' cannot be used with '--diff <DIFF>'
+
+Usage: opcov graph --base <REVISION>
+
+For more information, try '--help'.
+

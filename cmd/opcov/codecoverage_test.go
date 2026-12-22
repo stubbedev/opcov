@@ -181,7 +181,7 @@ func TestCodeCoverageOptionsRefuseFormatsTheyDoNotApplyTo(t *testing.T) {
 		{[]string{formatFlag, "lcov", "--colors"}, "--colors applies only to --format text"},
 		{[]string{formatFlag, "text", "--crap4j-threshold", "5"}, "--crap4j-threshold applies only to --format crap4j"},
 		{[]string{formatFlag, "clover", "--ignore-deprecated-code"}, "--ignore-deprecated-code applies only to --format a php-code-coverage format"},
-		{[]string{formatFlag, "text", "--low-upper-bound", "high"}, `--low-upper-bound takes a whole number, not "high"`},
+		{[]string{formatFlag, "text", "--low-upper-bound", "high"}, "invalid value 'high' for '--low-upper-bound <N>': invalid digit found in string"},
 		{[]string{formatFlag, "text", "--low-upper-bound", "95"}, "--low-upper-bound 95 is larger than --high-lower-bound 90"},
 	} {
 		out := filepath.Join(root, convertedName)

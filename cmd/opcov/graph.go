@@ -19,16 +19,17 @@ const (
 	graphAbout       = "Describe a PHP change as a graph of its changed members and their consumers on both sides of the diff, as JSON for review tools"
 	graphRootHelp    = "Project root, the directory holding composer.json and vendor/, checked out at the head of the change [default: the current directory]"
 	graphDiffHelp    = "Unified diff from the base to the working tree, relative to the root (`git diff $(git merge-base origin/main HEAD)`), or `-` for standard input"
-	graphDepthHelp   = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth) [default: 2]"
-	graphTestsHelp   = "Also index the autoload-dev sources, so the tests that use changed code are nodes"
+	graphDepthHelp   = "Call-graph levels of consumers to follow on each side (see opcov consumers --depth)"
+	graphTestsHelp   = "Also index the autoload-dev sources, so the tests that use changed code are nodes, marked as PHPUnit or Pest tests"
 	graphBaseHelp    = "Git revision the change merges into, instead of --diff: the change is git's diff from the merge base to --head"
 	graphHeadHelp    = "Git revision to describe instead of the working tree, read from git without a checkout [default: the working tree]"
 	graphRoutesHelp  = "Laravel's route table at the head, as `php artisan route:list --json -vv` writes it: each route is listed on the methods it runs (its action, its controller's constructor and its middleware), and a route whose method is gone is a risk"
 	graphReportHelp  = "Baseline opcov report of the base: each member at the base gets its line and branch coverage and the tests that reached it, and untested ones are a risk"
-	graphFormatHelp  = "Output format: json, the whole graph for review tools, or markdown, a summary of its risks, changed members, entry points and namespaces for a pull request comment [default: json]"
+	graphFormatHelp  = "Output format: json, the whole graph for review tools, or markdown, a summary of its risks, changed members, entry points and namespaces for a pull request comment"
 	graphLinkHelp    = "Link each member in the markdown to its lines: {commit}, {path}, {first} and {last} are filled in, e.g. https://github.com/OWNER/REPO/blob/{commit}/{path}#L{first}-L{last}"
 	graphNoServeHelp = "Describe the change in this process even when opcov serve runs for the project"
-	graphDepth       = 2
+	deepDepth        = "2"
+	gitStrip         = 1
 	formatMarkdown   = "markdown"
 	argLinkTemplate  = "link-template"
 	urlValue         = "URL"
@@ -44,17 +45,17 @@ func graphCommand(version string) subcommand {
 			Args: []cli.Arg{
 				{ID: argRoot, Long: argRoot, ValueName: rootValue, Help: graphRootHelp},
 				{ID: argDiff, Long: argDiff, ValueName: diffValue, Help: graphDiffHelp, RequiredUnless: argBase, ConflictsWith: argBase},
-				{ID: argBase, Long: argBase, ValueName: revisionValue, Help: graphBaseHelp},
-				{ID: argHead, Long: argHead, ValueName: revisionValue, Help: graphHeadHelp, Requires: argBase},
-				{ID: argStrip, Long: argStrip, ValueName: numberName, Help: stripHelp},
-				{ID: argPath, Long: argPath, ValueName: pathValue, Help: pathHelp, Multiple: true},
-				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: graphDepthHelp},
+				{ID: argBase, Long: argBase, ValueName: revisionValue, Help: graphBaseHelp, Accepts: cli.AnyText},
+				{ID: argHead, Long: argHead, ValueName: revisionValue, Help: graphHeadHelp, Accepts: cli.AnyText, Requires: argBase},
+				stripArg(),
+				withinArg(),
+				{ID: argDepth, Long: argDepth, ValueName: numberName, Help: graphDepthHelp, Default: deepDepth, Accepts: cli.Uint32},
 				{ID: argRoutes, Long: argRoutes, ValueName: jsonValue, Help: graphRoutesHelp},
 				{ID: argTests, Long: argTests, Help: graphTestsHelp},
 				{ID: argReport, Long: argReport, ValueName: reportValue, Help: graphReportHelp},
-				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: graphFormatHelp, Values: slices.Sorted(maps.Keys(graphFormats))},
-				{ID: argLinkTemplate, Long: argLinkTemplate, ValueName: urlValue, Help: graphLinkHelp, Requires: argBase},
+				{ID: argFormat, Long: formatLong, ValueName: formatValue, Help: graphFormatHelp, Default: formatJSON, Values: slices.Sorted(maps.Keys(graphFormats))},
 				{ID: argNoServe, Long: argNoServe, Help: graphNoServeHelp},
+				{ID: argLinkTemplate, Long: argLinkTemplate, ValueName: urlValue, Help: graphLinkHelp, Accepts: cli.AnyText, Requires: argBase},
 			},
 		},
 		run: func(matches *cli.Matches, s streams) (failure.Verdict, *failure.Failure) {
@@ -78,22 +79,15 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if failed != nil {
 		return graphRequest{}, failed
 	}
-	depth, failed := unsigned(matches, argDepth, graphDepth)
-	if failed != nil {
-		return graphRequest{}, failed
-	}
 	listed, failed := routesOf(matches)
 	if failed != nil {
 		return graphRequest{}, failed
 	}
 	request := graphRequest{
 		root: root, sources: sourcesOf(matches), head: map[string]index.Overlaid{},
-		graph: live.GraphRequest{Within: matches.Values(argPath), Depth: depth, Routes: listed, Format: graph.JSON},
+		graph: live.GraphRequest{Within: matches.Values(argPath), Depth: uint32(matches.Number(argDepth)), Routes: listed, Format: graphFormats[matches.Value(argFormat)]},
 	}
 	request.inServer = !matches.Has(argNoServe) && request.sources == live.Autoloaded && !matches.Has(argHead)
-	if matches.Has(argFormat) {
-		request.graph.Format = graphFormats[matches.Value(argFormat)]
-	}
 	if matches.Has(argReport) {
 		report, err := filepath.Abs(matches.Value(argReport))
 		if err != nil {
@@ -114,7 +108,7 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if failed != nil {
 		return graphRequest{}, failed
 	}
-	patch, err := changes.Parse(read.source, read.diff, defaultStrip)
+	patch, err := changes.Parse(read.source, read.diff, gitStrip)
 	if err != nil {
 		return graphRequest{}, failure.NewFailed(err.Error())
 	}

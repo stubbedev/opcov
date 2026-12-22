@@ -1,0 +1,4 @@
+error: invalid value '99999999999999999999' for '--depth <N>': number too large to fit in target type
+
+For more information, try '--help'.
+

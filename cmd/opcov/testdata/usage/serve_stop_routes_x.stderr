@@ -1,0 +1,6 @@
+error: the argument '--stop' cannot be used with '--routes <JSON>'
+
+Usage: opcov serve --stop
+
+For more information, try '--help'.
+

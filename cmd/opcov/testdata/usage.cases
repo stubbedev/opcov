@@ -86,3 +86,101 @@ help_again 0 --help
 merge_a_empty 2 merge a ""
 convert_empty_format_lcov_o_x 2 convert "" --format lcov -o x
 empty 2 --
+gate_help 0 gate --help
+impact_help 0 impact --help
+consumers_help 0 consumers --help
+graph_help 0 graph --help
+serve_help 0 serve --help
+help_gate 0 help gate
+gate 2 gate
+gate_report 2 gate --report
+gate_report_x 2 gate --report x
+gate_report_x_diff_y_files_z 2 gate --report x --diff y --files z
+gate_files_a_b_diff_y_report_x 2 gate --files a b --diff y --report x
+gate_report_x_files_a_strip_abc 2 gate --report x --files a --strip abc
+gate_report_x_files_a_strip_empty 2 gate --report x --files a --strip ""
+gate_report_x_files_a_strip_1 2 gate --report x --files a --strip -1
+gate_report_x_files_a_strip_1_again 2 gate --report x --files a --strip=-1
+gate_report_x_files_a_strip_99999999999999999999999 2 gate --report x --files a --strip 99999999999999999999999
+gate_report_x_diff_nope_format_yaml 2 gate --report x --diff nope --format yaml
+gate_report_x_diff_nope_format 2 gate --report x --diff nope --format=
+gate_report_x_diff_nope_formt_text 2 gate --report x --diff nope --formt text
+gate_report_x_diff_nope_extra 2 gate --report x --diff nope extra
+gate_report_x_report_y_diff_z 2 gate --report x --report y --diff z
+gate_report_diff_z 2 gate --report= --diff z
+gate_no_serve_no_serve 2 gate --no-serve --no-serve
+gate_no_serve_x 2 gate --no-serve=x
+gate_no_serve_x_report_y 2 gate --no-serve=x --report y
+impact 2 impact
+impact_report_x 2 impact --report x
+impact_report_x_diff 2 impact --report x --diff
+impact_diff_nope_report_nope_format_x 2 impact --diff nope --report nope --format x
+impact_wholefiles 2 impact --wholefiles
+impact_whole_files_report_r 2 impact --whole-files --report r
+consumers_depth_x 2 consumers --depth x
+consumers_depth_4294967296 2 consumers --depth 4294967296
+consumers_depth_1 2 consumers --depth -1
+consumers_depth_1_again 2 consumers --depth=-1
+consumers_depth_3_target 2 consumers --depth +3 --target
+consumers_depth_99999999999999999999 2 consumers --depth 99999999999999999999
+consumers_depth_empty 2 consumers --depth ""
+consumers_target_x_strip_x 2 consumers --target x --strip x
+consumers_a_b_target_x 2 consumers a b --target x
+consumers_bogus 2 consumers --bogus
+consumers_target_x_foo_bar 2 consumers --target x -- --foo --bar
+consumers_base_x 2 consumers --base x
+graph 2 graph
+graph_head_x 2 graph --head x
+graph_base_x_diff_y 2 graph --base x --diff y
+graph_link_template_x 2 graph --link-template x
+graph_base_x_diff_y_head_z 2 graph --base x --diff y --head z
+graph_depth_z_base_x 2 graph --depth z --base x
+graph_format_x 2 graph --format x
+graph_tests_base 2 graph --tests --base
+serve_stop_idle_timeout_3 2 serve --stop --idle-timeout 3
+serve_stop_routes_x 2 serve --stop --routes x
+serve_idle_timeout_x 2 serve --idle-timeout x
+serve_idle_timeout_5 2 serve --idle-timeout -5
+serve_idle_timeout_5_again 2 serve --idle-timeout=-5
+serve_idle_timeout_99999999999999999999999 2 serve --idle-timeout 99999999999999999999999
+serve_stop_stop 2 serve --stop --stop
+serve_extra 2 serve extra
+serve_stop_routes_x_idle_timeout_3 2 serve --stop --routes x --idle-timeout 3
+mrge 2 mrge
+bogus_again 2 --bogus
+help_help_x 2 help help x
+output_x_merge 2 --output x merge
+stitch_help 0 stitch --help
+check_help 0 check --help
+doctor_help 0 doctor --help
+help_check 0 help check
+stitch 2 stitch
+stitch_baseline_a 2 stitch --baseline a
+stitch_baseline_a_partial_b_diff_nope_o_x_o_y 2 stitch --baseline a --partial b --diff nope -o x -o y
+stitch_baselin_a 2 stitch --baselin a
+stitch_strip_x 2 stitch --strip x
+check 2 check
+check_report_r 2 check --report r
+check_report_r_foo 2 check --report r foo
+check_report_r_again 2 check --report r -- 
+check_foo 2 check foo
+check_foo_again 2 check -- foo
+check_report_r_bogus_foo 2 check --report r --bogus -- foo
+check_report_r_repor_x_foo 2 check --report r --repor x -- foo
+check_bogus 2 check --bogus
+check_x 2 check -x
+check_depth_x_report_r_a 2 check --depth x --report r -- a
+check_report_r_no_serve_1_a 2 check --report r --no-serve=1 -- a
+check_report_r_depth_1_depth_2_a 2 check --report r --depth 1 --depth 2 -- a
+check_report_r_ignore_empty_a 2 check --report r --ignore "" -- a
+doctor_extra 2 doctor extra
+doctor_php_x_report_y 2 doctor --php x --report y
+doctor_report_y_php_x 2 doctor --report y --php x
+doctor_report_y_php_x_format_json 2 doctor --report y --php x --format json
+doctor_php_empty 2 doctor --php ""
+doctor_format_x 2 doctor --format x
+doctor_formt_x 2 doctor --formt x
+doctor_bogus 2 doctor --bogus
+gate_help_x 0 gate --help x
+chek 2 chek
+docto 2 docto

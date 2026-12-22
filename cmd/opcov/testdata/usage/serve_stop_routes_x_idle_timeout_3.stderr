@@ -1,0 +1,8 @@
+error: the argument '--stop' cannot be used with:
+  --routes <JSON>
+  --idle-timeout <SECONDS>
+
+Usage: opcov serve --stop
+
+For more information, try '--help'.
+

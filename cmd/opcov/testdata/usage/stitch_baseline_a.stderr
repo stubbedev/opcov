@@ -1,0 +1,9 @@
+error: the following required arguments were not provided:
+  --partial <REPORT>
+  --diff <DIFF>
+  --output <OUT>
+
+Usage: opcov stitch --baseline <REPORT> --partial <REPORT> --diff <DIFF> --output <OUT>
+
+For more information, try '--help'.
+

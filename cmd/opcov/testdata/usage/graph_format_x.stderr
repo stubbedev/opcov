@@ -1,0 +1,5 @@
+error: invalid value 'x' for '--format <FORMAT>'
+  [possible values: json, markdown]
+
+For more information, try '--help'.
+

@@ -1,0 +1,4 @@
+error: invalid value '' for '--depth <N>': cannot parse integer from empty string
+
+For more information, try '--help'.
+

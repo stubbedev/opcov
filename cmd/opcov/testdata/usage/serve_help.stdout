@@ -1,0 +1,11 @@
+Keep the PHP index of a project warm and up to date, so opcov consumers answers in milliseconds
+
+Usage: opcov serve [OPTIONS]
+
+Options:
+      --root <DIR>              Project root, the directory holding composer.json and vendor/ [default: the current directory]
+      --stop                    Stop the opcov serve running for the project
+      --idle-timeout <SECONDS>  Stop after this many seconds without a query [default: run until stopped]
+      --routes <JSON>           Laravel's route table, as `php artisan route:list --json -vv` writes it: the served index reads routes from it instead of from the route scripts (a query that passes another one replaces it)
+  -h, --help                    Print help
+

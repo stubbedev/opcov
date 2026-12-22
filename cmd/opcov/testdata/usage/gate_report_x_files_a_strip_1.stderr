@@ -1,0 +1,6 @@
+error: unexpected argument '-1' found
+
+Usage: opcov gate [OPTIONS] --report <REPORT> <--diff <DIFF>|--files <ENTRY>...>
+
+For more information, try '--help'.
+

@@ -1,0 +1,6 @@
+error: unexpected argument '-1' found
+
+Usage: opcov consumers [OPTIONS]
+
+For more information, try '--help'.
+

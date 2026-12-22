@@ -1,0 +1,6 @@
+error: unexpected argument '--base' found
+
+Usage: opcov consumers [OPTIONS]
+
+For more information, try '--help'.
+
