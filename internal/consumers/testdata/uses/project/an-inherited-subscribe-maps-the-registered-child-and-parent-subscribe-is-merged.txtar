@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\BaseSubscriber::placed", "method App\\Shop\\BaseSubscriber::shipped", "method App\\Shop\\OverridingSubscriber::placed", "method App\\Shop\\OverridingSubscriber::paid"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not follow an inherited subscribe() or a parent::subscribe() merge
 -- want --
 app/Shop/BaseSubscriber.php:9 method App\Shop\BaseSubscriber::shipped by_name
 app/Shop/Creates.php:7 method App\Shop\BaseSubscriber::placed typed

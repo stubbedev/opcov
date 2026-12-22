@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Task::owner", "method Illuminate\\Database\\Eloquent\\Model::update"], "within": ["app/Models"]}
--- skip --
-opcov on Go does not type the parameter of a model event closure
 -- want --
 app/Models/Concerns/Tracked.php:10 method Illuminate\Database\Eloquent\Model::update via App\Models\Task typed
 app/Models/Task.php:15 method App\Models\Task::owner typed

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\MappedSubscriber::placed", "method App\\Shop\\MappedSubscriber::any"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not make every subscriber a listener by name when it cannot evaluate a registration
 -- want --
 app/Shop/Creates.php:7 method App\Shop\MappedSubscriber::placed by_name
 app/Shop/Creates.php:8 method App\Shop\MappedSubscriber::any by_name

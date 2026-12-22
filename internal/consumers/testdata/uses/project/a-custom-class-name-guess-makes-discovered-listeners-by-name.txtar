@@ -1,6 +1,4 @@
 {"targets": ["method App\\Listeners\\DefaultListener::handle"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not read DiscoverEvents::guessClassNamesUsing(), so it discovers no listener by name
 -- want --
 app/Shop/Creates.php:8 method App\Listeners\DefaultListener::handle by_name
 -- app/Listeners/DefaultListener.php --

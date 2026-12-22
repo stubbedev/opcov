@@ -1,6 +1,4 @@
 {"targets": ["method App\\Listeners\\DefaultListener::handle"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not discover the listeners in app/Listeners
 -- want --
 app/Shop/Creates.php:7 method App\Listeners\DefaultListener::handle typed
 -- app/Listeners/DefaultListener.php --

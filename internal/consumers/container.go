@@ -40,7 +40,6 @@ func (r resolution) or(other resolution) resolution {
 type registeredProviders struct {
 	h       *index.Hierarchy
 	classes []scripts.Provider
-	all     bool
 }
 
 type execution uint8
@@ -52,7 +51,7 @@ const (
 )
 
 func (r registeredProviders) execution(class string) execution {
-	if !r.all || class == "" || !r.h.Is(class, scripts.ServiceProvider) {
+	if class == "" || !r.h.Is(class, scripts.ServiceProvider) {
 		return executed
 	}
 	found := unregistered
@@ -66,6 +65,10 @@ func (r registeredProviders) execution(class string) execution {
 		found = mayExecute
 	}
 	return found
+}
+
+func (r registeredProviders) runs(class string) bool {
+	return slices.ContainsFunc(r.classes, func(p scripts.Provider) bool { return r.h.Is(p.Class, class) || r.h.UsesTrait(p.Class, class) })
 }
 
 func (b containerBinding) under(e execution) containerBinding {

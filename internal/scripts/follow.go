@@ -70,6 +70,8 @@ type Follower struct {
 	loaded     map[loadSite][]string
 	registered []Provider
 	followed   []string
+	declaring  []string
+	running    map[string]bool
 	configured Configuration
 	views      []ViewPath
 }
@@ -99,6 +101,7 @@ func Follow(files Files, app Application, packages Packages) (*Follower, []strin
 	}
 	f.registered = registering.found
 	f.followed = slices.Sorted(maps.Keys(registering.files))
+	f.run(registering.found, packages.Defaults)
 	if err := f.provide(registering.found); err != nil {
 		return nil, nil, err
 	}
@@ -114,6 +117,27 @@ func (f *Follower) Providers() []Provider { return f.registered }
 func (f *Follower) Configuration() Configuration { return f.configured }
 
 func (f *Follower) ProviderFiles() []string { return f.followed }
+
+func (f *Follower) ProviderDeclarations() []string { return f.declaring }
+
+func (f *Follower) Runs(provider string) bool { return f.running[classKey(provider)] }
+
+func (f *Follower) run(registered []Provider, defaults []string) {
+	f.running = map[string]bool{}
+	declaring := map[string]bool{}
+	for _, provider := range registered {
+		for class := range f.resolver.inherited(provider.Class) {
+			f.running[classKey(class.name())] = true
+			declaring[class.path] = true
+		}
+	}
+	for _, provider := range defaults {
+		if class, ok := f.resolver.class(provider); ok {
+			declaring[class.path] = true
+		}
+	}
+	f.declaring = slices.Sorted(maps.Keys(declaring))
+}
 
 func (f *Follower) Directories() []string {
 	return []string{f.app.config, f.app.bootstrap, f.app.migrations()}
@@ -146,7 +170,7 @@ func (f *Follower) provide(registered []Provider) error {
 			continue
 		}
 		for position, s := range lineage {
-			if isFramework(s.name) {
+			if IsFramework(s.name) {
 				break
 			}
 			p, err := Parse(f.files, s.path)
@@ -403,7 +427,7 @@ func (f *Follower) Unfollowed(c Codebase) []Unfollowed {
 	})
 }
 
-func isFramework(class string) bool {
+func IsFramework(class string) bool {
 	return strings.HasPrefix(strings.TrimPrefix(class, token.TextNamespaceSeparator), frameworkNamespace)
 }
 

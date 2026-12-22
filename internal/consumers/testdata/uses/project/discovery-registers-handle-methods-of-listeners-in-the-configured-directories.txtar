@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\Discovered\\OrderListener::handle", "method App\\Shop\\Discovered\\OrderListener::handleShipped", "method App\\Shop\\Discovered\\OrderListener::onPaid", "method App\\Shop\\Elsewhere\\OrderListener::handle"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not discover listeners in the directories withEvents() names
 -- want --
 app/Shop/Creates.php:7 method App\Shop\Discovered\OrderListener::handle typed
 app/Shop/Creates.php:8 method App\Shop\Discovered\OrderListener::handleShipped typed

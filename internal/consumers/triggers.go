@@ -485,7 +485,7 @@ func (f *framework) triggers(t target.Target, changed []changes.LineRange) []tri
 	}
 	registered := f.registeredTriggers(t, changed)
 	if t.Class == "" {
-		return registered
+		return append(registered, heardEvents(f.listens(t))...)
 	}
 	return append(registered, f.memberTriggers(t)...)
 }
@@ -493,7 +493,7 @@ func (f *framework) triggers(t target.Target, changed []changes.LineRange) []tri
 func (f *framework) memberTriggers(t target.Target) []trigger {
 	class, method := t.Class, t.Member
 	_, private := f.h.Private(target.Method, class, method)
-	listens := f.listens(class, method)
+	listens := f.listens(t)
 	found := heardEvents(listens)
 	found = append(found, f.modelHooks(class, method, !private, listens)...)
 	found = append(found, f.boots(class, method)...)
@@ -524,14 +524,14 @@ func (f *framework) memberTriggers(t target.Target) []trigger {
 	return append(found, f.commandRuns(class, method)...)
 }
 
-func heardEvents(listens []event) []trigger {
+func heardEvents(listens []heardEvent) []trigger {
 	found := make([]trigger, 0, len(listens))
 	for _, e := range listens {
-		occasions := []occasion{announced{channel: eventChannel, event: e}}
+		occasions := []occasion{announced{channel: eventChannel, event: e.event}}
 		if e.heardOnCreation() {
-			occasions = append([]occasion{heard{event: e}}, occasions...)
+			occasions = append([]occasion{heard{event: e.event}}, occasions...)
 		}
-		found = append(found, trigger{cause: listenerCause{event: e}, occasions: occasions, resolution: target.Typed})
+		found = append(found, trigger{cause: listenerCause{event: e.event}, occasions: occasions, resolution: e.resolution})
 	}
 	return found
 }
@@ -551,21 +551,6 @@ func (f *framework) queuedListeners(class, method string) []trigger {
 		return nil
 	}
 	return heardEvents(f.handledBy(class))
-}
-
-func (f *framework) handledBy(class string) []event {
-	var found []event
-	seen := map[event]bool{}
-	for _, h := range f.handlers {
-		if !strings.EqualFold(h.class, class) {
-			continue
-		}
-		if e := f.classify(h.event); !seen[e] {
-			seen[e] = true
-			found = append(found, e)
-		}
-	}
-	return found
 }
 
 func (f *framework) commandRuns(class, method string) []trigger {
@@ -604,9 +589,10 @@ type hookedModel struct {
 	model      string
 	events     []string
 	resolution target.Resolution
+	fires      []string
 }
 
-func (f *framework) modelHooks(class, method string, shared bool, listens []event) []trigger {
+func (f *framework) modelHooks(class, method string, shared bool, listens []heardEvent) []trigger {
 	var hooked []hookedModel
 	if shared {
 		for _, model := range f.observers[strings.ToLower(class)] {
@@ -615,6 +601,7 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 	}
 	hooked = append(hooked, f.closures[refOf(class, method)]...)
 	hooked = append(hooked, f.listenedModels(listens)...)
+	hooked = append(hooked, f.customEvents(class, method, shared, listens)...)
 	for _, d := range f.dispatched {
 		if r, ok := f.heardAs(listens, d.eventClass); ok {
 			hooked = append(hooked, hookedModel{model: d.model, events: []string{d.event}, resolution: r})
@@ -624,6 +611,9 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 	for _, m := range hooked {
 		calls := modelCallsOn(m.model, m.events)
 		occasions := slices.Clone(calls)
+		if len(m.fires) > 0 {
+			occasions = append(occasions, call{side: instanceSide, class: m.model, members: m.fires})
+		}
 		if slices.ContainsFunc(calls, func(o occasion) bool { return callsMember(o, instanceSide, methodTouch) }) {
 			occasions = append(occasions, f.touchingChildren(m.model)...)
 		}
@@ -637,7 +627,7 @@ func (f *framework) modelHooks(class, method string, shared bool, listens []even
 	return found
 }
 
-func (f *framework) listenedModels(listens []event) []hookedModel {
+func (f *framework) listenedModels(listens []heardEvent) []hookedModel {
 	var hooked []hookedModel
 	for _, e := range listens {
 		switch e.kind {
@@ -651,7 +641,7 @@ func (f *framework) listenedModels(listens []event) []hookedModel {
 			for _, model := range f.h.Descendants(index.EloquentModel) {
 				fired := modelEventNames(func(name string) bool { return e.hears(f.h, eloquentEvent+name+eloquentEventSeparator+model) })
 				if len(fired) > 0 {
-					hooked = append(hooked, hookedModel{model: model, events: fired, resolution: target.Typed})
+					hooked = append(hooked, hookedModel{model: model, events: fired, resolution: e.resolution})
 				}
 			}
 		}

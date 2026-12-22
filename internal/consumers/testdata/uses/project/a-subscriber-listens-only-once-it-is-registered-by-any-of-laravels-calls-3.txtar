@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\MappedSubscriber::placed", "method App\\Shop\\MappedSubscriber::any"], "within": ["app/Shop"]}
--- skip --
-opcov on Go registers a subscriber only from the $subscribe property, not from a subscribe() call
 -- want --
 app/Shop/Creates.php:7 method App\Shop\MappedSubscriber::placed typed
 app/Shop/Creates.php:8 method App\Shop\MappedSubscriber::any typed

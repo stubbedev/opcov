@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\PlacedListener::handle", "method App\\Shop\\ShippedListener::handle", "method App\\Shop\\RefundedListener::handle", "method App\\Shop\\LateListener::handle", "method App\\Shop\\CachedListener::handle", "method App\\Shop\\PaidSubscriber::onPaid"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not read bootstrap/cache/events.php
 -- want --
 app/Shop/Creates.php:7 method App\Shop\CachedListener::handle typed
 app/Shop/Creates.php:9 method App\Shop\PaidSubscriber::onPaid typed

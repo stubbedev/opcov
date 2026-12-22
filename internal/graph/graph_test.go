@@ -536,6 +536,9 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		boots     = "app/Shared/Boots.php"
 		resolving = "app/Shared/Resolving.php"
 		republish = "app/Actions/Republish.php"
+		keyed     = "app/Shared/Keyed.php"
+		rekeying  = "app/Shared/Rekeying.php"
+		locating  = "app/Shared/Locating.php"
 	)
 	running := "    public function run(): string\n    {\n        return '';\n    }\n"
 	made := func(class, body string) index.Overlaid {
@@ -549,7 +552,14 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		return sharedClass("Boots", "", "    public function __construct(private \\Illuminate\\Contracts\\Foundation\\Application $app)\n    {\n    }\n\n"+
 			"    public function boot(): void\n    {\n        $this->app->singleton('runner', "+class+"::class);\n    }\n")
 	}
+	rekeys := func(key string) index.Overlaid {
+		return sharedClass("Rekeying", "", "    public function go(): void\n    {\n        Keyed::$key = '"+key+"';\n    }\n")
+	}
 	head := map[string]index.Overlaid{
+		keyed: sharedClass("Keyed", "", "    public static $key = 'keyed';\n\n    public function __construct(private \\Illuminate\\Contracts\\Foundation\\Application $app)\n    {\n    }\n\n"+
+			"    public function boot(): void\n    {\n        $this->app->singleton(self::$key, First::class);\n    }\n"),
+		rekeying:  rekeys("keyed"),
+		locating:  sharedClass("Locating", "", "    public function go(): string\n    {\n        return app('keyed')->run();\n    }\n"),
 		boots:     binds("First"),
 		resolving: sharedClass("Resolving", "", "    public function go(): string\n    {\n        return app('runner')->run();\n    }\n"),
 		maker:     made("First", "return new First();"), first: sharedClass("First", "", running), second: sharedClass("Second", "", running),
@@ -574,6 +584,7 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 			republish: index.Contents([]byte("<?php\n\nnamespace App\\Actions;\n\nclass Republish\n{\n    use Runs;\n\n    public function handle(): void\n    {\n    }\n}\n")),
 		}, []string{republish}, []string{chain, first}, []string{"app/Actions/Runs.php"}},
 		{"a binding outside a provider", map[string]index.Overlaid{boots: binds("Second")}, []string{boots}, nil, []string{resolving}},
+		{"a static property that names a container key", map[string]index.Overlaid{rekeying: rekeys("other")}, []string{rekeying}, nil, []string{locating}},
 		{"a class header", map[string]index.Overlaid{first: sharedClass("First", "/** @deprecated */\n", running)}, []string{first}, nil, []string{chain, bystander}},
 		{"a class an unchanged file refers to", map[string]index.Overlaid{first: index.Absent()}, []string{first}, nil, []string{chain, bystander}},
 		{"the manifest", nil, []string{index.RootManifest}, nil, []string{chain, bystander}},

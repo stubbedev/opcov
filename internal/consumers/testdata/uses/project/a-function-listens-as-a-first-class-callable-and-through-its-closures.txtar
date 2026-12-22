@@ -1,6 +1,4 @@
 {"targets": ["function App\\Shop\\notify_placed", "function App\\Shop\\wire_shipping", "function App\\Shop\\unrelated"], "within": ["app/Shop"]}
--- skip --
-opcov on Go registers no function as a listener
 -- want --
 app/Shop/Creates.php:7 function App\Shop\notify_placed typed
 app/Shop/Creates.php:8 function App\Shop\wire_shipping typed

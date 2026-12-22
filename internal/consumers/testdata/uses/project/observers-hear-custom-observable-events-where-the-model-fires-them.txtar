@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\PostObserver::archived", "method App\\Shop\\PostObserver::featured", "method App\\Shop\\PostObserver::published"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not read a model's custom observable events
 -- want --
 app/Shop/Archiver.php:9 method App\Shop\PostObserver::archived typed
 app/Shop/Archiver.php:10 method App\Shop\PostObserver::featured typed

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Services\\ReplacedService::replaced", "method App\\Services\\ExceptedService::excepted", "method App\\Services\\UnlistedService::unlisted"], "within": ["app/Uses/Resolutions.php"]}
--- skip --
-opcov on Go applies the bindings of providers the application does not register
 -- want --
 app/Uses/Resolutions.php:15 method App\Services\ReplacedService::replaced unresolved_receiver
 app/Uses/Resolutions.php:17 method App\Services\ExceptedService::excepted unresolved_receiver

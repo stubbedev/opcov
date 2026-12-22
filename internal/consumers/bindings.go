@@ -33,9 +33,10 @@ var (
 )
 
 type product struct {
-	class string
-	built bool
-	tag   string
+	class    string
+	built    bool
+	tag      string
+	returned []ast.Expr
 }
 
 type containerBinding struct {
@@ -83,6 +84,14 @@ type bindings struct {
 	shared     []string
 	opaque     bool
 	unread     bool
+	kept       []keptBinding
+}
+
+type keptBinding struct {
+	containerBinding
+	key     index.StaticProperty
+	extends bool
+	at      uint32
 }
 
 func registersBinding(member string) bool {
@@ -129,11 +138,15 @@ func (s *wiringScan) binding(member string, args ast.ArgList, container bool) {
 	if !ok {
 		return
 	}
-	if b.abstract, ok = s.classText(at); !ok {
+	key, static := index.ReadStaticProperty(at, s.src())
+	if b.abstract, ok = s.classText(at); !ok && !static {
 		s.found.typed, s.found.unread = true, true
 		return
 	}
 	switch {
+	case static && extends:
+		s.found.kept = append(s.found.kept, keptBinding{containerBinding: b, key: key, extends: true, at: at.Span().Start})
+		return
 	case extends:
 		if args.Args().Len() > 1 {
 			s.extends(b, args.Args().At(1).Value())
@@ -147,6 +160,10 @@ func (s *wiringScan) binding(member string, args ast.ArgList, container bool) {
 		b.product = s.instantiated(args.Args().At(1).Value())
 	default:
 		b.product = s.produced(args.Args().At(1).Value())
+	}
+	if static {
+		s.found.kept = append(s.found.kept, keptBinding{containerBinding: b, key: key, at: at.Span().Start})
+		return
 	}
 	s.found.bound = append(s.found.bound, b)
 }
@@ -264,7 +281,7 @@ func (s *wiringScan) produced(e ast.Expr) product {
 	if hinted := s.hinted(e); len(hinted) == 1 {
 		return product{class: hinted[0], built: true}
 	}
-	return product{}
+	return product{returned: returned}
 }
 
 func (s *wiringScan) instantiated(e ast.Expr) product {

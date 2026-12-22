@@ -659,6 +659,22 @@ func (r *resolver) lineage(class string) []shape {
 	return found
 }
 
+func (r *resolver) inherited(class string) iter.Seq[*parsedClass] {
+	return func(yield func(*parsedClass) bool) {
+		for _, s := range r.lineage(class) {
+			declared, ok := r.class(s.name)
+			if !ok {
+				continue
+			}
+			for source := range r.sources(declared) {
+				if !yield(source) {
+					return
+				}
+			}
+		}
+	}
+}
+
 func (r *resolver) glob(pattern string) []string {
 	current := []string{token.TextNone}
 	cleaned := normalized(pattern)

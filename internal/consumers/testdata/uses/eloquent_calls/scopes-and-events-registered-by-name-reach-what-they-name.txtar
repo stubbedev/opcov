@@ -77,6 +77,33 @@ class Registered
         $author->save();
     }
 }
+-- bootstrap/app.php --
+<?php
+
+use Illuminate\Foundation\Application;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->create();
+-- config/app.php --
+<?php
+
+return ['providers' => [App\Providers\EventServiceProvider::class]];
+-- vendor/laravel/framework/src/Illuminate/Foundation/Support/Providers/EventServiceProvider.php --
+<?php
+
+namespace Illuminate\Foundation\Support\Providers;
+
+use Illuminate\Support\ServiceProvider;
+
+class EventServiceProvider extends ServiceProvider
+{
+    protected $listen = [];
+
+    public function listens()
+    {
+        return $this->listen;
+    }
+}
 -- want --
 app/Uses/Registered.php:12 method App\Scopes\Named::apply typed
 app/Uses/Registered.php:14 method App\Listeners\Logged::handle typed

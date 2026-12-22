@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\PlacedListener::handle", "method App\\Shop\\PlacedListener::audit", "method App\\Shop\\PlacedListener::notify", "method App\\Shop\\PlacedListener::unrelated", "method App\\Shop\\InvokedListener::__invoke", "method App\\Shop\\InvokedListener::paid", "method App\\Shop\\Booting::boot"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not register the listeners of listen() calls given a callable, an invokable class or a closure
 -- want --
 app/Shop/Booting.php:15 method App\Shop\InvokedListener::paid typed
 app/Shop/Creates.php:7 method App\Shop\PlacedListener::audit typed

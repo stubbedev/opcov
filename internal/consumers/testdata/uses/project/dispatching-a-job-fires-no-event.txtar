@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\OpaqueSubscriber::configured"], "within": ["app/Shop/Fires.php"]}
--- skip --
-opcov on Go leaves out a listener whose event or method it cannot evaluate in place of reporting it by name
 -- want --
 app/Shop/Fires.php:9 method App\Shop\OpaqueSubscriber::configured by_name
 -- app/Shop/Fires.php --

@@ -500,15 +500,7 @@ func (s *wiringScan) makes(args ast.ArgList) {
 	s.found.makings = append(s.found.makings, m)
 }
 
-func writtenClass(src codex.Source, e ast.Expr) (string, bool) {
-	if text, ok := ast.StringValue(e, src.Text); ok {
-		return strings.TrimPrefix(text, nsSeparator), true
-	}
-	ref, ok := classFetched(src, e)
-	return ref.Name, ok && ref.Late == types.Exact
-}
-
-func (s *wiringScan) classText(e ast.Expr) (string, bool) { return writtenClass(s.src(), e) }
+func (s *wiringScan) classText(e ast.Expr) (string, bool) { return index.WrittenClass(s.src(), e) }
 
 func (s *wiringScan) methodCall(call ast.MethodCall) {
 	name, ok := memberName(call.Name(), s.source.Src)
@@ -673,7 +665,7 @@ func (c *collector) makesWith(args ast.ArgList) {
 	if !ok {
 		return
 	}
-	if _, read := writtenClass(c.codexSource(), class); !read {
+	if _, read := index.WrittenClass(c.codexSource(), class); !read {
 		c.makesDynamic(c.classes(class.ID()), makingOf(parameters, c.source.Src))
 	}
 }
@@ -698,7 +690,10 @@ func (c *collector) rebindsThrough(member string, receivers Classes, args ast.Ar
 	if !ok || isCallback(abstract) {
 		return
 	}
-	if _, read := writtenClass(c.codexSource(), abstract); read {
+	if _, read := index.WrittenClass(c.codexSource(), abstract); read {
+		return
+	}
+	if _, static := index.ReadStaticProperty(abstract, c.codexSource()); static {
 		return
 	}
 	classes := c.classes(abstract.ID())

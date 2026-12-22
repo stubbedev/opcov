@@ -1,0 +1,27 @@
+{"targets": ["method App\\Models\\User::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- want --
+app/Uses/Authenticated.php:11 method App\Models\User::rename typed
+app/Uses/Authenticated.php:12 method App\Models\User::rename typed
+-- config/auth.php --
+<?php
+
+return [
+    'defaults' => ['guard' => 'web'],
+    'guards' => ['web' => ['driver' => 'session', 'provider' => 'users']],
+    'providers' => ['users' => ['driver' => 'eloquent', 'model' => env('AUTH_MODEL', App\Models\User::class)]],
+];
+-- app/Uses/Authenticated.php --
+<?php
+
+namespace App\Uses;
+
+use Illuminate\Support\Facades\Auth;
+
+class Authenticated
+{
+    public function run(): void
+    {
+        Auth::user()->rename('default');
+        Auth::guard('web')->user()->rename('web');
+    }
+}

@@ -107,7 +107,7 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	}
 	changed := r.changed()
 	absent := r.absent()
-	if r.fixed(changed) || r.registrationsDiffer(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || !r.declarations(changed, absent) {
+	if r.fixed(changed) || r.registrationsDiffer(changed) || r.rekeyed(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || !r.declarations(changed, absent) {
 		return Affected{}, false
 	}
 	r.traits()

@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/evaluate"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/scripts"
@@ -22,12 +23,6 @@ func refOf(class, method string) memberRef {
 	return memberRef{strings.ToLower(class), strings.ToLower(method)}
 }
 
-type handler struct {
-	at    memberRef
-	class string
-	event string
-}
-
 type framework struct {
 	h              *index.Hierarchy
 	analysedClass  func(class string) string
@@ -35,8 +30,8 @@ type framework struct {
 	closures       map[memberRef][]hookedModel
 	dispatched     []dispatchedEvent
 	commands       map[string]command
-	handlers       []handler
-	listeners      map[string]bool
+	listeners      listeners
+	fired          fired
 	creatorMethods map[string][]string
 	gate           gate
 	routes         routes.Table
@@ -61,17 +56,16 @@ type framework struct {
 
 func newFramework(h *index.Hierarchy, catalog *views.Catalog, all []*hooks) *framework {
 	f := &framework{
-		h: h, observers: map[string][]string{}, closures: map[memberRef][]hookedModel{}, commands: map[string]command{}, listeners: map[string]bool{},
+		h: h, observers: map[string][]string{}, closures: map[memberRef][]hookedModel{}, commands: map[string]command{},
 		creatorMethods: map[string][]string{}, gate: mergeGates(all), queue: mergeQueues(all), registry: newRegistry(),
 		views: catalog, listening: map[string]listening{},
 	}
 	for _, c := range creators {
 		f.creatorMethods[c.used] = f.methodsOf(c.used)
 	}
-	subscribers := map[string]bool{}
 	for _, found := range all {
 		for _, o := range found.observers {
-			if o.provider != "" && !h.Is(o.provider, classEventProvider) {
+			if o.provider != "" && !h.Is(o.provider, evaluate.ClassEventProvider) {
 				continue
 			}
 			key := strings.ToLower(o.observer)
@@ -94,48 +88,12 @@ func newFramework(h *index.Hierarchy, catalog *views.Catalog, all []*hooks) *fra
 				f.commands[key] = c
 			}
 		}
-		for _, r := range found.registrations {
-			if h.Is(r.provider, classEventProvider) {
-				class, method, ok := strings.Cut(r.listener, routes.ActionSeparator)
-				if !ok {
-					method = f.entryMethod(class, methodHandle)
-				}
-				f.listen(class, method, r.event)
-			}
-		}
-		for _, s := range found.subscriptions {
-			if h.Is(s.provider, classEventProvider) {
-				subscribers[strings.ToLower(s.subscriber)] = true
-			}
-		}
-	}
-	for _, found := range all {
-		for _, s := range found.subscribed {
-			if subscribers[strings.ToLower(s.subscriber)] {
-				f.listen(s.class, s.method, s.event)
-			}
-		}
+		f.fired = f.fired.and(found.fired)
 	}
 	f.servers = f.primitivesOf(all)
 	f.data = sync.OnceValue(f.dataClasses)
 	f.checkers.New = func() any { return types.NewChecker(h.Codebase()) }
 	return f
-}
-
-func (f *framework) listen(class, method, event string) {
-	f.handlers = append(f.handlers, handler{at: refOf(class, method), class: class, event: event})
-	f.listeners[strings.ToLower(class)] = true
-}
-
-func (f *framework) entryMethod(class, method string) string {
-	if strings.EqualFold(method, methodHandle) {
-		if _, ok := f.h.Declaring(target.Method, class, methodHandle); !ok {
-			if _, invoked := f.h.Declaring(target.Method, class, token.TextInvoke); invoked {
-				return token.TextInvoke
-			}
-		}
-	}
-	return method
 }
 
 func (f *framework) hookName(class, method string) string {
@@ -178,38 +136,22 @@ func (f *framework) classify(name string) event {
 	return event{kind: eventNamed, name: name}
 }
 
-func (f *framework) listens(class, method string) []event {
-	var found []event
-	for _, h := range f.handlers {
-		if h.at.method != strings.ToLower(method) {
-			continue
-		}
-		declaring, ok := f.h.Declaring(target.Method, h.class, method)
-		if ok && strings.EqualFold(declaring, class) {
-			found = append(found, f.classify(h.event))
-		}
-	}
-	return found
-}
-
-func (f *framework) listenedAnywhere(class string) bool { return f.listeners[strings.ToLower(class)] }
-
 func (f *framework) busJob(class string) bool {
 	if f.h.UsesTrait(class, classBusDispatchable) || f.queue.scheduled[strings.ToLower(class)] {
 		return true
 	}
 	return f.basedOn(class, classShouldQueue) &&
 		!slices.ContainsFunc(wrappedJobs, func(wrapper string) bool { return f.basedOn(class, wrapper) }) &&
-		!f.listenedAnywhere(class)
+		len(f.handledBy(class)) == 0
 }
 
-func (f *framework) heardAs(listens []event, name string) (target.Resolution, bool) {
+func (f *framework) heardAs(listens []heardEvent, name string) (target.Resolution, bool) {
 	best, found := target.Resolution(0), false
 	for _, e := range listens {
 		if !e.hears(f.h, name) {
 			continue
 		}
-		r := target.Typed
+		r := e.resolution
 		if e.kind == eventAny {
 			r = target.ByName
 		}

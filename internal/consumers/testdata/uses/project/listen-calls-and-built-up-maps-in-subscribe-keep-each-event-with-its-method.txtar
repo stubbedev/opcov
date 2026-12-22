@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\BuiltSubscriber::placed", "method App\\Shop\\BuiltSubscriber::shipped", "method App\\Shop\\BuiltSubscriber::money", "method App\\Shop\\BuiltSubscriber::both", "method App\\Shop\\BuiltSubscriber::looped", "method App\\Shop\\BuiltSubscriber::branch", "method App\\Shop\\BuiltSubscriber::spread"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not evaluate listen() calls and maps built up inside subscribe()
 -- want --
 app/Shop/BuiltSubscriber.php:16 method App\Shop\BuiltSubscriber::placed typed
 app/Shop/BuiltSubscriber.php:16 method App\Shop\BuiltSubscriber::shipped typed

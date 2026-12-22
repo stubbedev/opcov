@@ -51,18 +51,25 @@ func (x *Index) Consult(class string) error {
 }
 
 func (x *Index) Parsed(class string) (source *Source, release func() error, err error) {
-	kept := func() error { return nil }
 	k, ok := x.hierarchy.Class(class)
 	if !ok {
 		return nil, kept, fmt.Errorf(errUnscanned, class, errNoClass)
 	}
-	abs := k.Decl().File().Path()
+	if source, release, err = x.ParsedFile(k.Decl().File().Path()); err != nil {
+		return nil, kept, fmt.Errorf(errUnscanned, class, err)
+	}
+	return source, release, nil
+}
+
+func (x *Index) ParsedFile(abs string) (source *Source, release func() error, err error) {
 	if source, ok := x.Source(x.project.Relative(abs)); ok {
 		return source, kept, nil
 	}
 	f, err := scan(x.project, visit{abs: abs, reach: everything}, nil)
 	if err != nil {
-		return nil, kept, fmt.Errorf(errUnscanned, class, err)
+		return nil, kept, err
 	}
 	return f.source, f.source.Tree.Close, nil
 }
+
+func kept() error { return nil }

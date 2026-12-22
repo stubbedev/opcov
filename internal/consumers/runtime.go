@@ -12,5 +12,5 @@ func Runtime(x *index.Index) []analyzer.Extender {
 	if !ok {
 		return untyped
 	}
-	return append(untyped, app.Extend(x.Codebase()), attributeTypes{h: x.Hierarchy()}.plugin, factoryRelations{}.plugin)
+	return append(untyped, app.Extend(x.Codebase()), attributeTypes{h: x.Hierarchy()}.plugin, factoryRelations{}.plugin, modelClosures{h: x.Hierarchy()}.plugin)
 }

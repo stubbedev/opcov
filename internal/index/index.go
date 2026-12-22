@@ -66,6 +66,7 @@ type Index struct {
 	symbols    *project.Index
 	codebase   *codex.Codebase
 	sources    []*Source
+	providing  []*Source
 	positions  map[string]int
 	scanned    int
 	read       map[string]bool
@@ -76,6 +77,7 @@ type Index struct {
 	providers  []scripts.Provider
 	followed   []string
 	configured scripts.Configuration
+	layout     scripts.Application
 	views      *views.Catalog
 	untyped    []views.Untyped
 	written    sync.Map
@@ -85,8 +87,11 @@ type reach uint8
 
 const (
 	everything reach = iota
+	provides
 	declarations
 )
+
+func (r reach) parsed() bool { return r != declarations }
 
 type visit struct {
 	abs   string
@@ -148,11 +153,14 @@ func assemble(p *Project, walked walk) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, views: walked.views, untyped: walked.untyped}
+	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)
 		x.read[hostfs.Key(f.source.Abs)] = true
+		if f.reach == provides {
+			x.providing = append(x.providing, f.source)
+		}
 		if f.reach != everything {
 			continue
 		}
@@ -175,6 +183,7 @@ type walk struct {
 	providers   []scripts.Provider
 	followed    []string
 	configured  scripts.Configuration
+	layout      scripts.Application
 	app         *application.App
 	views       *views.Catalog
 	untyped     []views.Untyped
@@ -192,7 +201,7 @@ type walker struct {
 
 func (w *walker) claim(abs string, r reach) bool {
 	key := hostfs.Key(abs)
-	if prev, ok := w.seen[key]; ok && (prev == everything || r == declarations) {
+	if prev, ok := w.seen[key]; ok && prev <= r {
 		return false
 	}
 	w.seen[key] = r
@@ -287,7 +296,7 @@ func (w *walker) facadeRoots(app *application.App) error {
 func (w *walker) containerKeys(app *application.App) error {
 	looked := map[string]bool{}
 	for _, f := range w.files {
-		if f.source.Tree == nil {
+		if f.reach != everything {
 			continue
 		}
 		for key := range f.source.words() {
@@ -320,6 +329,43 @@ func (s *Source) words() iter.Seq[string] {
 	}
 }
 
+func (w *walker) running() []scanned {
+	if w.follower == nil {
+		return w.files
+	}
+	parents := map[string]string{}
+	for _, f := range w.files {
+		for class := range f.source.Scan.Classes() {
+			parents[strings.ToLower(class.Name())] = strings.ToLower(class.Parent())
+		}
+	}
+	provider := strings.ToLower(scripts.ServiceProvider)
+	idle := func(class codex.ClassLike) bool {
+		if w.follower.Runs(class.Name()) {
+			return false
+		}
+		seen := map[string]bool{}
+		for at := parents[strings.ToLower(class.Name())]; at != "" && !seen[at]; at = parents[at] {
+			if at == provider {
+				return true
+			}
+			seen[at] = true
+		}
+		return false
+	}
+	return slices.DeleteFunc(slices.Clone(w.files), func(f scanned) bool {
+		if f.reach == provides {
+			return true
+		}
+		for class := range f.source.Scan.Classes() {
+			if idle(class) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func reachable(p *Project, previous *Cache) (walk, error) {
 	w := &walker{p: p, previous: previous, seen: map[string]reach{}, looked: map[string]bool{}}
 	for _, abs := range p.SourceFiles() {
@@ -345,6 +391,11 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	for _, abs := range scriptFiles {
 		w.claim(abs, everything)
 	}
+	if follower != nil {
+		for _, abs := range follower.ProviderDeclarations() {
+			w.claim(abs, provides)
+		}
+	}
 	if installed != nil {
 		aliased, err := aliases(p, installed)
 		if err != nil {
@@ -361,20 +412,21 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 	var directories, followed []string
 	var providers []scripts.Provider
 	var configured scripts.Configuration
+	layout := scripts.Conventional(p.Root())
 	catalog, untyped := &views.Catalog{}, []views.Untyped(nil)
 	if follower != nil {
 		if err := w.settle(); err != nil {
 			return walk{}, err
 		}
 		unfollowed, loaded, directories = follower.Unfollowed(w.codebase()), follower.Loaded(), follower.Directories()
-		providers, followed, configured = follower.Providers(), follower.ProviderFiles(), follower.Configuration()
+		providers, followed, configured, layout = follower.Providers(), follower.ProviderFiles(), follower.Configuration(), follower.Application()
 		if catalog, untyped, err = w.templates(follower, providers); err != nil {
 			return walk{}, err
 		}
 	}
 	var app *application.App
 	if installed != nil {
-		if app, err = discover(p, packages, w.files, providers); err != nil {
+		if app, err = discover(p, packages, w.running(), providers); err != nil {
 			return walk{}, err
 		}
 		if err := w.facadeRoots(app); err != nil {
@@ -388,7 +440,7 @@ func reachable(p *Project, previous *Cache) (walk, error) {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, app: app, views: catalog, untyped: untyped}, nil
+	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, layout: layout, app: app, views: catalog, untyped: untyped}, nil
 }
 
 func installation(from laravel.Project) (*laravel.Installation, error) {
@@ -465,7 +517,7 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 		includes:   included(abs, table),
 	}
 	f := scanned{source: source, table: table, reach: v.reach}
-	if v.reach == everything {
+	if v.reach.parsed() {
 		source.Tree = tree
 		return f, nil
 	}
@@ -553,6 +605,10 @@ func (x *Index) Application() (*application.App, bool) {
 
 func (x *Index) Sources() []*Source { return x.sources }
 
+func (x *Index) ProviderSources() []*Source { return x.providing }
+
+func (x *Index) parsedSources() []*Source { return slices.Concat(x.sources, x.providing) }
+
 func (x *Index) Source(path string) (*Source, bool) {
 	i, ok := x.Position(path)
 	if !ok {
@@ -583,6 +639,8 @@ func (x *Index) ScriptDirectories() []string { return x.scriptDirs }
 
 func (x *Index) Configuration() scripts.Configuration { return x.configured }
 
+func (x *Index) Layout() scripts.Application { return x.layout }
+
 func (x *Index) Providers() []scripts.Provider { return x.providers }
 
 func (x *Index) Views() *views.Catalog { return x.views }
@@ -590,8 +648,9 @@ func (x *Index) Views() *views.Catalog { return x.views }
 func (x *Index) ViewsUntyped() []views.Untyped { return x.untyped }
 
 func (x *Index) Close() error {
-	errs := make([]error, len(x.sources))
-	for i, source := range x.sources {
+	parsed := x.parsedSources()
+	errs := make([]error, len(parsed))
+	for i, source := range parsed {
 		errs[i] = source.Tree.Close()
 	}
 	return errors.Join(errs...)

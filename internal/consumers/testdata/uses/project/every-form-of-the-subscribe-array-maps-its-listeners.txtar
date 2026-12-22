@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\ArraySubscriber::first", "method App\\Shop\\ArraySubscriber::second", "method App\\Shop\\ArraySubscriber::third", "method App\\Shop\\ArraySubscriber::fourth", "method App\\Shop\\ArraySubscriber::fifth", "method App\\Shop\\ArraySubscriber::sixth", "method App\\Shop\\ArraySubscriber::seventh", "method App\\Shop\\ArraySubscriber::subscribe", "method App\\Shop\\ArraySubscriber::__invoke"], "within": ["app/Shop"]}
--- skip --
-opcov on Go registers a subscriber only from the $subscribe property, not from a subscribe() call
 -- want --
 app/Shop/Creates.php:7 method App\Shop\ArraySubscriber::first typed
 app/Shop/Creates.php:7 method App\Shop\ArraySubscriber::second typed

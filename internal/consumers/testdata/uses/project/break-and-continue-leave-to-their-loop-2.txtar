@@ -1,6 +1,4 @@
 {"targets": ["method App\\Flow\\Audit::handle"], "within": ["app/Flow/Events.php"]}
--- skip --
-opcov on Go reads the $listen default and does not evaluate the statements of register() that change it
 -- want --
 app/Flow/Events.php:24 method App\Flow\Audit::handle typed
 -- app/Flow/Events.php --

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
+	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -42,7 +43,7 @@ func (s *Searcher) scanWirings() []*wiring {
 }
 
 func (s *Searcher) providers() registeredProviders {
-	return registeredProviders{h: s.x.Hierarchy(), classes: s.x.Providers(), all: len(s.x.Unfollowed()) == 0}
+	return registeredProviders{h: s.x.Hierarchy(), classes: s.x.Providers()}
 }
 
 func (s *Searcher) newContainer() *container {
@@ -54,9 +55,9 @@ func (s *Searcher) unnamedBindings() []Untyped {
 		return nil
 	}
 	var found []Untyped
-	for i, b := range s.bindings() {
-		source := s.x.Sources()[i]
-		for _, unnamed := range b.unnamed {
+	bound := s.bindings()
+	for i, source := range s.x.Sources() {
+		for _, unnamed := range bound[i].unnamed {
 			if unnamed.concrete.Open {
 				lines := index.NewLines(source.Src)
 				found = append(found, Untyped{Path: source.Path, Error: fmt.Sprintf(errUnnamedBinding, lines.Line(unnamed.at))})
@@ -75,8 +76,78 @@ func (s *Searcher) readBindings() []bindings {
 		if bound[i].unread {
 			bound[i] = bound[i].with(s.typedBindings(i, analyzers))
 		}
+		bound[i] = s.keyed(bound[i])
+	})
+	return slices.Concat(bound, s.providedBindings(analyzers))
+}
+
+func (s *Searcher) providedBindings(analyzers *sync.Pool) []bindings {
+	sources, wirings := s.x.ProviderSources(), s.provided()
+	unbound := newContainer(s.providers(), nil)
+	aliases := containerTypes{table: func() *container { return unbound }}
+	aliased := s.pool(slices.Concat([]analyzer.Extender{aliases.extensions}, s.plugins))
+	bound := make([]bindings, len(sources))
+	parallel.For(len(sources), func(i int) {
+		bound[i] = wirings[i].bindings
+		if bound[i].unread {
+			bound[i].altered = slices.Concat(bound[i].altered, s.analyse(sources[i], analyzers, surroundings{}).wired.altered)
+		}
+		bound[i].bound = s.typedProducts(sources[i], bound[i].bound, aliased)
+		bound[i] = s.keyed(bound[i])
+		bound[i].opaque, bound[i].untagged, bound[i].unnamed = false, false, nil
 	})
 	return bound
+}
+
+func (s *Searcher) typedProducts(source *index.Source, bound []containerBinding, analyzers *sync.Pool) []containerBinding {
+	unread := func(b containerBinding) bool { return len(b.product.returned) > 0 }
+	if !slices.ContainsFunc(bound, unread) {
+		return bound
+	}
+	_, result := s.inspect(source, analyzers)
+	if result == nil {
+		return bound
+	}
+	typed := slices.Clone(bound)
+	for i, b := range typed {
+		var classes Classes
+		for _, value := range b.product.returned {
+			classes = classes.and(classesOf(result.TypeOf(value.ID()), b.owner, readObjects))
+		}
+		if !classes.Open && len(classes.Known) == 1 {
+			typed[i].product = product{class: classes.Known[0], built: true}
+		}
+	}
+	return typed
+}
+
+func (s *Searcher) keyed(b bindings) bindings {
+	for _, kept := range b.kept {
+		initial, keys, ok := s.x.StaticTexts(kept.key)
+		first, literal := literalText(initial)
+		if !ok || !literal {
+			concrete := unknownClasses()
+			if kept.product.class != "" {
+				concrete = knownClasses(kept.product.class)
+			}
+			b.opaque, b.unnamed = true, append(slices.Clone(b.unnamed), unnamedBinding{concrete: concrete, at: kept.at})
+			continue
+		}
+		if keys = sortedSet(append(keys, first)); kept.extends || len(keys) > 1 {
+			b.altered = append(slices.Clone(b.altered), keys...)
+			continue
+		}
+		kept.abstract = first
+		b.bound = append(slices.Clone(b.bound), kept.containerBinding)
+	}
+	return b
+}
+
+func (s *Searcher) scanProvided() []*wiring {
+	sources := s.x.ProviderSources()
+	wirings := make([]*wiring, len(sources))
+	parallel.For(len(sources), func(i int) { wirings[i] = scanWiring(sources[i]) })
+	return wirings
 }
 
 func (s *Searcher) typedBindings(i int, analyzers *sync.Pool) bindings {
@@ -160,7 +231,10 @@ func (s *Searcher) containerTypes() analyzer.Extensions {
 	if !s.x.Hierarchy().Exists(laravelContainer) {
 		return analyzer.Extensions{}
 	}
-	t := containerTypes{table: s.container}
+	return containerTypes{table: s.container}.extensions()
+}
+
+func (t containerTypes) extensions() analyzer.Extensions {
 	on := func(methods ...string) []analyzer.Callee {
 		return slices.Concat(extension.Callees(laravelContainer, methods...), extension.Callees(laravelAppFacade, methods...))
 	}
@@ -267,7 +341,7 @@ func (t containerCallbacks) ClosureParams(c analyzer.Call, arg int) ([]types.Typ
 }
 
 func (t containerCallbacks) application(c analyzer.Call) types.Type {
-	if made, ok := t.table().made(propertyApp, nil); ok {
+	if made, ok := t.table().made(scripts.ApplicationKey, nil); ok {
 		return objectOf(c.Arena, made.classes)
 	}
 	return c.Arena.Named(laravelContainer, types.Exact)

@@ -13,7 +13,7 @@ const (
 	registerMethod     = "register"
 	bootMethod         = "boot"
 	baseProviders      = "registerbaseserviceproviders"
-	applicationBuilder = `Illuminate\Foundation\Configuration\ApplicationBuilder`
+	ApplicationBuilder = `Illuminate\Foundation\Configuration\ApplicationBuilder`
 	appProperty        = "app"
 	appFunction        = "app"
 	providerArgument   = "provider"
@@ -215,7 +215,7 @@ func (s *stepCollector) methodCall(call ast.MethodCall) {
 		return
 	}
 	this := s.isThis(call.Object())
-	application := s.isApplication(call.Object()) || this && sameClass(s.class, applicationClass)
+	application := s.isApplication(call.Object()) || this && sameClass(s.class, ApplicationClass)
 	name := lower(method)
 	if bootingMethods[name] && (application || this) {
 		if callback, ok := s.argument(call.Args(), 0, callbackArgument); ok {
@@ -326,7 +326,7 @@ func (g *registering) enter(p Provider, method string, b branches) {
 
 func (g *registering) build(methods []string) {
 	for _, method := range methods {
-		g.enter(Provider{Class: applicationBuilder}, method, idempotent)
+		g.enter(Provider{Class: ApplicationBuilder}, method, idempotent)
 	}
 }
 

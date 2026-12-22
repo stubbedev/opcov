@@ -78,6 +78,8 @@ func (x *Index) rebuild(old, edited *Source) Rebuild {
 	case x.extends(edited, frameworkBases) || declaresModelBodies(old) || declaresModelBodies(edited) ||
 		!slices.Equal(old.registrations(), edited.registrations()):
 		return FrameworkFacts
+	case x.rekeys(x.propertyWrites(old).statics, x.readPropertyWrites(edited).statics):
+		return FrameworkFacts
 	case !slices.Equal(old.includes, edited.includes) || !scripts.SameLoads(old.Parsed(), edited.Parsed()):
 		return Includes
 	case x.reachesUnscanned(edited):

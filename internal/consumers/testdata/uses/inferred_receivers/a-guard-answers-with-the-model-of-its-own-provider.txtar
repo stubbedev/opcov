@@ -1,0 +1,29 @@
+{"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- want --
+app/Uses/Authenticated.php:12 method App\Models\User::rename typed
+app/Uses/Authenticated.php:13 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:14 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:15 method App\Models\Admin::rename typed
+app/Uses/Authenticated.php:16 method App\Models\User::rename typed
+app/Uses/Authenticated.php:17 method App\Models\Admin::rename unresolved_receiver
+app/Uses/Authenticated.php:17 method App\Models\User::rename unresolved_receiver
+-- app/Uses/Authenticated.php --
+<?php
+
+namespace App\Uses;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+
+class Authenticated
+{
+    public function run(Request $request): void
+    {
+        Auth::guard('web')->user()->rename('web');
+        Auth::guard('admin')->user()->rename('admin');
+        auth('admin')->user()->rename('admin');
+        $request->user('admin')->rename('admin');
+        $request->user('web')->rename('web');
+        $request->user('missing')->rename('unknown');
+    }
+}

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\PostObserver::archived", "method App\\Shop\\PostObserver::shelved"], "within": ["app/Shop"]}
--- skip --
-opcov on Go does not read getObservableEvents()
 -- want --
 app/Shop/Archiver.php:10 method App\Shop\PostObserver::shelved typed
 -- app/Providers/AppServiceProvider.php --

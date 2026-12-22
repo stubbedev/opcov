@@ -105,20 +105,8 @@ func boundClasses(src codex.Source, args ast.ArgList) []string {
 	return found
 }
 
-func classFetched(src codex.Source, e ast.Expr) (codex.ClassRef, bool) {
-	fetch, ok := ast.As[ast.ClassConstFetch](e)
-	if !ok {
-		return codex.ClassRef{}, false
-	}
-	if name, literal := memberName(fetch.Name(), src.Text); !literal || !strings.EqualFold(name, token.TextClass) {
-		return codex.ClassRef{}, false
-	}
-	ref, ok := codex.ClassOf(fetch.Class(), src)
-	return ref, ok && ref.Name != ""
-}
-
 func classConstant(src codex.Source, e ast.Expr) (string, bool) {
-	ref, ok := classFetched(src, e)
+	ref, ok := index.ClassFetched(src, e)
 	return ref.Name, ok
 }
 

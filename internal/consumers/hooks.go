@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/evaluate"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 )
@@ -32,34 +33,27 @@ type command struct {
 	from        commandSource
 }
 
-type listenerRegistration struct{ provider, event, listener string }
-
-type subscription struct{ provider, subscriber string }
-
-type subscribed struct{ subscriber, event, class, method string }
-
 type hooks struct {
-	observers     []observation
-	closures      []closure
-	dispatched    []dispatchedEvent
-	commands      []command
-	registrations []listenerRegistration
-	subscriptions []subscription
-	subscribed    []subscribed
-	gate          gate
-	routes        routes.Script
-	pest          []pestBinding
-	queued        queued
-	extensions    []ruleExtension
-	scopes        []globalScope
-	resolvers     []registeredName
-	deferrals     []deferral
-	managers      []declaredManager
-	bootings      []booting
-	primitives    []primitivesAdded
-	listening     []listening
-	registers     bool
-	handles       bool
+	observers  []observation
+	closures   []closure
+	dispatched []dispatchedEvent
+	commands   []command
+	announces  bool
+	fired      fired
+	gate       gate
+	routes     routes.Script
+	pest       []pestBinding
+	queued     queued
+	extensions []ruleExtension
+	scopes     []globalScope
+	resolvers  []registeredName
+	deferrals  []deferral
+	managers   []declaredManager
+	bootings   []booting
+	primitives []primitivesAdded
+	listening  []listening
+	registers  bool
+	handles    bool
 }
 
 type hookScan struct {
@@ -102,18 +96,6 @@ func (s *hookScan) properties(class codex.ClassLike) {
 			s.command(class.Name(), value, fromSignature)
 		case propertyName:
 			s.command(class.Name(), value, fromName)
-		case propertyListen:
-			for key, listeners := range shapeItems(value) {
-				event, ok := literalText(key)
-				if !ok {
-					continue
-				}
-				for _, listener := range shapeItems(listeners) {
-					if named, ok := literalText(listener); ok {
-						s.found.registrations = append(s.found.registrations, listenerRegistration{provider: class.Name(), event: event, listener: named})
-					}
-				}
-			}
 		case propertyObservers:
 			for key, observers := range shapeItems(value) {
 				model, ok := literalText(key)
@@ -122,12 +104,6 @@ func (s *hookScan) properties(class codex.ClassLike) {
 				}
 				for _, observer := range listedStrings(observers) {
 					s.found.observers = append(s.found.observers, observation{observer: observer, model: model, provider: class.Name()})
-				}
-			}
-		case propertySubscribe:
-			for _, subscriber := range shapeItems(value) {
-				if named, ok := literalText(subscriber); ok {
-					s.found.subscriptions = append(s.found.subscriptions, subscription{provider: class.Name(), subscriber: named})
 				}
 			}
 		}
@@ -230,6 +206,7 @@ func (s *hookScan) walk(root ast.Node) {
 			s.relationResolver(call.Name(), nil, call.Args())
 			s.queueCall(call)
 			s.bootingCallback(call)
+			s.fires(call)
 			if name, ok := memberName(call.Name(), s.source.Src); ok && s.validatorReceiver(call.Object()) {
 				s.extension(name, call.Args())
 			}
@@ -286,59 +263,12 @@ func (s *hookScan) className(name ast.Name) string {
 func (s *hookScan) methodDecl(m ast.Method) {
 	enclosing := s.method
 	s.method = m.Name().Span().Text(s.source.Src)
-	if strings.EqualFold(s.method, methodSubscribe) && s.class != "" && !m.Body().IsNil() {
-		s.subscribe(m.Body())
-	}
 	s.queueMethod(m)
 	s.providerMethod(m)
 	s.managerMethod(m)
 	s.livewireListeners(m)
 	ast.Children(m.Node(), s.walk)
 	s.method = enclosing
-}
-
-func (s *hookScan) subscribe(body ast.Block) {
-	for _, stmt := range body.Stmts().All() {
-		ret, ok := ast.As[ast.Return](stmt)
-		if !ok {
-			continue
-		}
-		returned, ok := ast.As[ast.Array](ret.Value())
-		if !ok {
-			continue
-		}
-		for _, item := range returned.Items().All() {
-			if item.IsNil() || item.Key().IsNil() {
-				continue
-			}
-			event, ok := s.text(item.Key())
-			if !ok {
-				continue
-			}
-			for class, method := range s.handlers(item.Value()) {
-				s.found.subscribed = append(s.found.subscribed, subscribed{subscriber: s.class, event: event, class: class, method: method})
-			}
-		}
-	}
-}
-
-func (s *hookScan) handlers(value ast.Expr) func(yield func(string, string) bool) {
-	return func(yield func(string, string) bool) {
-		if method, ok := ast.StringValue(value, s.source.Src); ok {
-			yield(s.class, method)
-			return
-		}
-		pair, ok := ast.As[ast.Array](value)
-		if !ok || pair.Items().Len() != 2 {
-			return
-		}
-		holder, method := pair.Items().At(0), pair.Items().At(1)
-		classes := s.classes(holder.Value())
-		name, named := ast.StringValue(method.Value(), s.source.Src)
-		if len(classes) == 1 && named {
-			yield(classes[0], name)
-		}
-	}
 }
 
 func (s *hookScan) text(e ast.Expr) (string, bool) {
@@ -411,6 +341,7 @@ func (s *hookScan) registering(name ast.Expr, args ast.ArgList) {
 	if !ok {
 		return
 	}
+	s.found.announces = s.found.announces || evaluate.Registers(member)
 	r, ok := registrars[strings.ToLower(member)]
 	if !ok {
 		return

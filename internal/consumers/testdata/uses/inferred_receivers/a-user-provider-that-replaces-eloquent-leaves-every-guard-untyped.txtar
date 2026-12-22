@@ -1,0 +1,40 @@
+{"targets": ["method App\\Models\\User::rename", "method App\\Models\\Admin::rename"], "within": ["app/Uses/Authenticated.php"]}
+-- want --
+app/Uses/Authenticated.php:11 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:11 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:12 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:12 method App\Models\User::rename dispatched
+app/Uses/Authenticated.php:13 method App\Models\Admin::rename dispatched
+app/Uses/Authenticated.php:13 method App\Models\User::rename dispatched
+-- app/Providers/GuardProvider.php --
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Auth\AuthManager;
+
+class GuardProvider
+{
+    public function boot(AuthManager $auth): void
+    {
+        $auth->provider('eloquent', function () {
+            return null;
+        });
+    }
+}
+-- app/Uses/Authenticated.php --
+<?php
+
+namespace App\Uses;
+
+use Illuminate\Support\Facades\Auth;
+
+class Authenticated
+{
+    public function run(): void
+    {
+        Auth::user()->rename('default');
+        Auth::guard('admin')->user()->rename('admin');
+        auth('api')->user()->rename('api');
+    }
+}

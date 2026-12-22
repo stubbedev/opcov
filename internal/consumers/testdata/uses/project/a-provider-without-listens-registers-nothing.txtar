@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\PlacedListener::handle", "method App\\Shop\\ShippedListener::handle", "method App\\Shop\\LateListener::handle"], "within": ["app/Shop"]}
--- skip --
-opcov on Go registers $listen although the provider overrides listens() to return nothing
 -- want --
 -- app/Shop/Creates.php --
 <?php

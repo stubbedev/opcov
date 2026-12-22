@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/evaluate"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -22,7 +23,7 @@ const (
 	laravelValidatesTrait    = `Illuminate\Validation\ValidatesWhenResolvedTrait`
 	laravelAppFacade         = `Illuminate\Support\Facades\App`
 	laravelAppAlias          = `App`
-	laravelContainer         = `Illuminate\Contracts\Container\Container`
+	laravelContainer         = evaluate.ClassContainer
 )
 
 var (

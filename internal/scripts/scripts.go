@@ -25,7 +25,8 @@ const (
 	providersKey       = "providers"
 	withProviders      = "withproviders"
 	configureMethod    = "configure"
-	applicationClass   = `Illuminate\Foundation\Application`
+	ApplicationClass   = `Illuminate\Foundation\Application`
+	ApplicationKey     = "app"
 	ServiceProvider    = `Illuminate\Support\ServiceProvider`
 	frameworkNamespace = `Illuminate\`
 	parserVersion      = token.Latest
@@ -97,7 +98,7 @@ type builderCall struct {
 	providers Location
 }
 
-func conventional(base string) Application {
+func Conventional(base string) Application {
 	return Application{
 		base:      base,
 		app:       path.Join(base, rootDirectories[rootApp]),
@@ -212,7 +213,7 @@ func (r reader) configures(e ast.Expr) bool {
 		return false
 	}
 	name, ok := r.identifier(call.Name())
-	return ok && strings.EqualFold(name, configureMethod) && r.isClass(call.Class(), applicationClass)
+	return ok && strings.EqualFold(name, configureMethod) && r.isClass(call.Class(), ApplicationClass)
 }
 
 func (r reader) chainedCalls(within ast.Node, lines ast.Lines, isRoot func(ast.Expr) bool) []builderCall {
@@ -264,12 +265,12 @@ func ReadApplication(files Files) (Application, bool, error) {
 	if base, ok := files.Env(appBasePath); ok {
 		inferred = normalized(base)
 	}
-	app := conventional(inferred)
+	app := Conventional(inferred)
 	directory := path.Join(files.Root(), rootDirectories[rootBootstrap])
 	if w.configured && w.base != nil {
 		base, ok := newResolver(files, app).single(w.base, directory)
 		if ok {
-			app = conventional(base)
+			app = Conventional(base)
 		} else {
 			app.unresolved = append(app.unresolved, w.configureLine)
 		}

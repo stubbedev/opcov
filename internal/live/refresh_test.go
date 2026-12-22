@@ -14,21 +14,23 @@ import (
 )
 
 const (
-	fixtures        = "../../crates/opcov-php/tests/fixtures"
-	projectFixture  = "project"
-	derivedFixture  = "live_derived"
-	viewsFixture    = "views"
-	containerApp    = "container"
-	eloquentFixture = "eloquent"
-	scriptsFixture  = "scripts"
-	servedBuild     = "a served build"
-	freshBuild      = "a fresh build"
-	editedInPlace   = "edited in place"
-	leftAlone       = "left alone"
-	fileMode        = 0o600
-	directoryMode   = 0o755
-	inferredWait    = "opcov on Go does not infer the return type of a method that declares none from its bodies"
-	viewsWait       = "opcov on Go edits a component in place although the view it renders changed, so the served index keeps typing the old template with it"
+	fixtures         = "../../crates/opcov-php/tests/fixtures"
+	projectFixture   = "project"
+	derivedFixture   = "live_derived"
+	viewsFixture     = "views"
+	containerApp     = "container"
+	eloquentFixture  = "eloquent"
+	scriptsFixture   = "scripts"
+	guardsFixture    = "inferred_receivers"
+	providersFixture = "providers"
+	servedBuild      = "a served build"
+	freshBuild       = "a fresh build"
+	editedInPlace    = "edited in place"
+	leftAlone        = "left alone"
+	fileMode         = 0o600
+	directoryMode    = 0o755
+	inferredWait     = "opcov on Go does not infer the return type of a method that declares none from its bodies"
+	viewsWait        = "opcov on Go edits a component in place although the view it renders changed, so the served index keeps typing the old template with it"
 
 	receiversPath   = "app/Uses/Receivers.php"
 	commentPath     = "app/Models/Comment.php"
@@ -58,7 +60,19 @@ var (
 	livewireTargets  = []string{`method App\Livewire\Inbox::reload`}
 	containerTargets = []string{`method App\Services\BillingService::invoice`, `method App\Services\AcmeTenant::identify`, `method App\Services\OtherTenant::identify`}
 	eloquentTargets  = []string{`method Carbon\Carbon::format`, `method Carbon\CarbonImmutable::format`, `method App\Models\AuthorBuilder::active`, `method App\Models\RankedMany::ranked`, `method App\Models\RawQuery::raw`}
+	aliasedTargets   = []string{`method App\Services\AliasedService::aliased`}
+	userTargets      = []string{`method App\Models\User::rename`}
+	listenerTargets  = []string{`method App\Listeners\Tally::handle`}
 	ledgerTargets    = []string{`method App\Services\Ledger::record`}
+)
+
+const (
+	guardProviderPath   = "app/Providers/GuardProvider.php"
+	guardProviderSource = "<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Auth\\AuthManager;\n\nclass GuardProvider\n{\n    public function boot(AuthManager $auth): void\n    {\n        $auth->viaRequest('mobile', fn () => null);\n    }\n}\n"
+	listeningPath       = "app/Providers/EventServiceProvider.php"
+	listeningSource     = "<?php\n\nnamespace App\\Providers;\n\nuse App\\Events\\CommentCreated;\nuse App\\Events\\PostPublished;\nuse App\\Listeners\\Tally;\nuse Illuminate\\Foundation\\Support\\Providers\\EventServiceProvider as ServiceProvider;\n\nclass EventServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->listen = [PostPublished::class => [Tally::class]];\n    }\n}\n"
+	listenerPath        = "app/Listeners/Tally.php"
+	listenerSource      = "<?php\n\nnamespace App\\Listeners;\n\nclass Tally\n{\n    public function handle(object $event): void\n    {\n    }\n}\n"
 )
 
 type change struct{ path, from, to string }
@@ -232,6 +246,9 @@ func TestAnEditedFileLeavesTheServedIndexAnsweringLikeAFreshBuild(t *testing.T) 
 		{name: "the view a component renders", fixture: viewsFixture, targets: livewireTargets, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Livewire/Counter.php", "return view('livewire.counter');", "return view('livewire.search');"})}, waits: viewsWait},
 		{name: "a facade's accessor", fixture: containerApp, targets: containerTargets, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Facades/Billing.php", "return 'billing';", `return \App\Services\Ledger::class;`})}},
 		{name: "a contextual attribute", fixture: containerApp, targets: containerTargets, moves: true, steps: []step{edits(change{"app/Attributes/CurrentTenant.php", "return $container->make('tenant');", `return $container->make(\App\Services\OtherTenant::class);`})}},
+		{name: "a static property that names a container key", fixture: providersFixture, targets: aliasedTargets, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Support/Reconfigures.php", "AliasingProvider::$changed = 'elsewhere';", "AliasingProvider::$kept = 'elsewhere';"})}},
+		{name: "the custom driver of a guard", fixture: guardsFixture, targets: userTargets, added: map[string]string{guardProviderPath: guardProviderSource}, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{guardProviderPath, "'mobile'", "'session'"})}},
+		{name: "the listeners a provider registers", fixture: projectFixture, targets: listenerTargets, added: map[string]string{listeningPath: listeningSource, listenerPath: listenerSource}, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{listeningPath, "[PostPublished::class", "[CommentCreated::class"})}},
 		{name: "a service provider", fixture: containerApp, targets: containerTargets, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Providers/ContainerServiceProvider.php", "fn (): AcmeTenant => new AcmeTenant()", `fn (): \App\Services\OtherTenant => new \App\Services\OtherTenant()`})}},
 		{name: "a model's casts", fixture: eloquentFixture, targets: eloquentTargets, moves: true, steps: []step{rebuilds(index.FrameworkFacts, change{"app/Models/Author.php", "return ['born_at' => 'datetime'];", "return ['born_at' => 'immutable_datetime'];"})}},
 		{

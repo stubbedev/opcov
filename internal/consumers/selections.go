@@ -129,12 +129,16 @@ func (s selecting) drivenBy(collection, option string, drivers instanceChoice) i
 func (s selecting) guardsProvidedBy(drivers instanceChoice) instanceChoice {
 	providers := s.drivenBy(userProviders, optionDriver, drivers)
 	return s.instancesBy(authInstances.collection, func(_ string, guard consteval.Value) decision {
-		provider, _ := scripts.Option(guard, optionProvider)
-		if provider.Kind() == consteval.Null {
-			provider = s.configuration.Get(userProvider)
-		}
-		return providers.matching(provider)
+		return providers.matching(s.guardProvider(guard))
 	})
+}
+
+func (s selecting) guardProvider(guard consteval.Value) consteval.Value {
+	provider, given := scripts.Option(guard, optionProvider)
+	if !given || provider.Kind() == consteval.Null {
+		return s.configuration.Get(userProvider)
+	}
+	return provider
 }
 
 func (s selecting) instances(family *managerFamily, manager string, drivers instanceChoice) instanceChoice {

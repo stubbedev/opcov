@@ -1,0 +1,92 @@
+{"targets": ["method Acme\\Toolkit\\Client::deliver", "method Acme\\Toolkit\\Channel::send"], "within": ["app/Uses/Resolutions.php"]}
+-- want --
+app/Uses/Resolutions.php:9 method Acme\Toolkit\Client::deliver typed
+app/Uses/Resolutions.php:10 method Acme\Toolkit\Channel::send typed
+app/Uses/Resolutions.php:11 method Acme\Toolkit\Channel::send unresolved_receiver
+-- app/Uses/Resolutions.php --
+<?php
+
+namespace App\Uses;
+
+final class Resolutions
+{
+    public function run(): void
+    {
+        app('toolkit.kept')->deliver('local');
+        app('toolkit.channel')->send('fetched');
+        app('toolkit.unread')->send('unread');
+    }
+}
+-- vendor/acme/toolkit/src/Channel.php --
+<?php
+
+namespace Acme\Toolkit;
+
+class Channel
+{
+    public function send(string $message): void
+    {
+    }
+}
+-- vendor/acme/toolkit/src/Client.php --
+<?php
+
+namespace Acme\Toolkit;
+
+class Client
+{
+    public function deliver(string $message): void
+    {
+    }
+
+    public function channel(): Channel
+    {
+        return new Channel();
+    }
+}
+-- vendor/laravel/framework/src/Illuminate/Foundation/Application.php --
+<?php
+
+namespace Illuminate\Foundation;
+
+use Illuminate\Container\Container;
+
+class Application extends Container
+{
+    public function registerCoreContainerAliases(): void
+    {
+        foreach ([
+            'app' => [self::class, \Psr\Container\ContainerInterface::class],
+            'toolkit' => [\Acme\Toolkit\Client::class],
+        ] as $key => $aliases) {
+            foreach ($aliases as $alias) {
+                $this->alias($key, $alias);
+            }
+        }
+    }
+}
+-- vendor/acme/toolkit/src/ToolkitServiceProvider.php --
+<?php
+
+namespace Acme\Toolkit;
+
+use Illuminate\Support\ServiceProvider;
+
+class ToolkitServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->singleton('toolkit.kept', function () {
+            $client = new Client();
+            $client->channel();
+
+            return $client;
+        });
+        $this->app->singleton('toolkit.channel', function ($app) {
+            return $app['toolkit']->channel();
+        });
+        $this->app->singleton('toolkit.unread', function ($app) {
+            return $app['toolkit.missing'];
+        });
+    }
+}

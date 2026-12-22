@@ -94,6 +94,7 @@ type written struct {
 type propertyWrites struct {
 	named   map[classMember][]written
 	unnamed map[string]bool
+	statics []staticWrite
 }
 
 func (x *Index) WrittenType(dst *types.Arena, class, property string) (types.Type, bool) {
@@ -441,6 +442,8 @@ func (r *writeReader) rewritten(target ast.Expr) {
 		}
 	case ast.KindPropertyFetch:
 		r.wrote(ast.Narrow[ast.PropertyFetch](target), written{})
+	case ast.KindStaticPropertyFetch:
+		r.static(ast.Narrow[ast.StaticPropertyFetch](target), ast.Expr{})
 	}
 }
 
@@ -455,6 +458,10 @@ func (r *writeReader) wrote(fetch ast.PropertyFetch, w written) {
 }
 
 func (r *writeReader) assigned(assign ast.Assign) bool {
+	if fetch, ok := ast.As[ast.StaticPropertyFetch](assign.Target()); ok && !assign.ByRef() && assign.Op() == token.Equals {
+		r.static(fetch, assign.Value())
+		return true
+	}
 	fetch, ok := ast.As[ast.PropertyFetch](assign.Target())
 	if !ok || assign.ByRef() || assign.Op() != token.Equals {
 		return false

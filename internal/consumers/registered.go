@@ -252,7 +252,7 @@ func (f *framework) configured(s selecting) {
 	for _, listened := range s.configuration.Entries(scripts.OctaneListeners) {
 		event, _ := listened.Key.Text()
 		for _, class := range texts(listened.Value) {
-			f.listen(class, f.entryMethod(class, methodHandle), event)
+			f.listeners.registrations = append(f.listeners.registrations, listenerRegistration{event: f.classify(event), handler: handler{class: class, method: methodHandle}})
 		}
 	}
 }

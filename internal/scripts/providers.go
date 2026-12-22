@@ -34,7 +34,7 @@ type providerLists struct {
 
 func registerProviders(files Files, app Application, r *resolver, packages Packages) (*registering, error) {
 	l := providerLists{registering: newRegistering(r), files: files, app: app, packages: packages}
-	l.enter(Provider{Class: applicationClass}, baseProviders, respected)
+	l.enter(Provider{Class: ApplicationClass}, baseProviders, respected)
 	if app.configured {
 		l.build(l.builderDefaults())
 		for _, call := range app.builder {
@@ -53,7 +53,7 @@ func registerProviders(files Files, app Application, r *resolver, packages Packa
 }
 
 func (l providerLists) builderDefaults() []string {
-	_, declared, ok := l.resolver.methodOf(applicationClass, configureMethod)
+	_, declared, ok := l.resolver.methodOf(ApplicationClass, configureMethod)
 	if !ok {
 		return nil
 	}
@@ -77,12 +77,16 @@ func (l providerLists) listed() ([]string, error) {
 			return nil, err
 		}
 	}
-	application := func(class string) bool { return !isFramework(class) }
-	return slices.Concat(slices.DeleteFunc(slices.Clone(configured), application), l.packages.Discovered, slices.DeleteFunc(configured, isFramework)), nil
+	application := func(class string) bool { return !IsFramework(class) }
+	return slices.Concat(slices.DeleteFunc(slices.Clone(configured), application), l.packages.Discovered, slices.DeleteFunc(configured, IsFramework)), nil
 }
 
 func (a Application) configCache(files Files) string {
 	return laravel.ConfigCachePath(a.base, files.Env)
+}
+
+func (a Application) EventsCache(files Files) string {
+	return laravel.EventsCachePath(a.base, files.Env)
 }
 
 func (l providerLists) cached() ([]string, bool, error) {

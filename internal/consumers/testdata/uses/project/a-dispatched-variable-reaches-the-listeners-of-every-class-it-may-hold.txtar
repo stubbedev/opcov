@@ -1,6 +1,4 @@
 {"targets": ["method App\\Shop\\ShippedListener::handle", "method App\\Shop\\SpecificListener::handle"], "within": ["app/Shop"]}
--- skip --
-opcov on Go registers no listeners from listen() calls outside $listen, so it reaches only those of $listen
 -- want --
 app/Shop/Creates.php:8 method App\Shop\ShippedListener::handle typed
 app/Shop/Fires.php:24 method App\Shop\ShippedListener::handle typed

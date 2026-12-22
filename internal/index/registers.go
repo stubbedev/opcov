@@ -21,6 +21,8 @@ const (
 	MethodNeeds    = "needs"
 	MethodTagged   = "givetagged"
 	MethodConfig   = "giveconfig"
+	MethodRequest  = "viarequest"
+	MethodUsers    = "provider"
 )
 
 var Binders = map[string]bool{
@@ -30,7 +32,7 @@ var Binders = map[string]bool{
 var PairBinders = map[string]bool{"withbindings": false, "withsingletons": true, "withscopedsingletons": true}
 
 var registering = slices.Concat(
-	[]string{MethodExtend, MethodGive, MethodMacro, MethodTag, MethodHandles, MethodWhen, MethodNeeds, MethodTagged, MethodConfig},
+	[]string{MethodExtend, MethodGive, MethodMacro, MethodTag, MethodHandles, MethodWhen, MethodNeeds, MethodTagged, MethodConfig, MethodRequest, MethodUsers},
 	slices.Collect(maps.Keys(PairBinders)),
 )
 

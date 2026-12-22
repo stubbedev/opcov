@@ -174,7 +174,7 @@ func (f cachedFile) decode(path, abs, src string) (scanned, error) {
 		return scanned{}, err
 	}
 	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references, includes: included(abs, table)}
-	if f.reach == everything {
+	if f.reach.parsed() {
 		tree, err := ast.Decode(bytes.NewReader(f.tree), src, Version, sourceMode)
 		if err != nil {
 			return scanned{}, err
@@ -187,7 +187,7 @@ func (f cachedFile) decode(path, abs, src string) (scanned, error) {
 func encodeFile(f scanned, src string) (cachedFile, error) {
 	encoded := cachedFile{reach: f.reach, references: f.source.References}
 	var tree, table, scan bytes.Buffer
-	if f.reach == everything {
+	if f.reach.parsed() {
 		if err := f.source.Tree.Encode(&tree, src); err != nil {
 			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 		}

@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/stubbedev/opcov/internal/evaluate"
 	"github.com/stubbedev/opcov/internal/index"
 )
 
@@ -26,19 +27,14 @@ const (
 	classSchedule            = `Illuminate\Console\Scheduling\Schedule`
 	classConsoleKernel       = `Illuminate\Contracts\Console\Kernel`
 	classInteractsConsole    = `Illuminate\Foundation\Testing\Concerns\InteractsWithConsole`
-	classDispatcher          = `Illuminate\Contracts\Events\Dispatcher`
-	classEventFacade         = `Illuminate\Support\Facades\Event`
-	classEventProvider       = `Illuminate\Foundation\Support\Providers\EventServiceProvider`
 	classObservedBy          = `Illuminate\Database\Eloquent\Attributes\ObservedBy`
 	classAsCommand           = `Symfony\Component\Console\Attribute\AsCommand`
 
 	templateModel   = "TModel"
 	templateRelated = "TRelatedModel"
 
-	methodHandle    = "handle"
-	methodSubscribe = "subscribe"
-	methodObserve   = "observe"
-	methodListen    = "listen"
+	methodHandle  = "handle"
+	methodObserve = "observe"
 
 	propertyDispatchesEvents = "dispatchesEvents"
 	propertySignature        = "signature"
@@ -101,8 +97,8 @@ var (
 		{channel: commandChannel, class: classSchedule, methods: []string{"command"}},
 		{channel: commandChannel, class: classInteractsConsole, methods: []string{"artisan"}},
 		{channel: eventChannel, function: functionEvent},
-		{channel: eventChannel, class: classDispatcher, methods: []string{"dispatch", "until"}},
-		{channel: eventChannel, class: classEventFacade, methods: []string{"dispatch", "until"}},
+		{channel: eventChannel, class: evaluate.ClassDispatcher, methods: []string{"dispatch", "until"}},
+		{channel: eventChannel, class: evaluate.ClassEventFacade, methods: []string{"dispatch", "until"}},
 		{channel: jobChannel, class: classSchedule, methods: []string{"job"}},
 		{channel: jobChannel, class: classScheduleFacade, methods: []string{"job"}},
 	}, viewCallers...)

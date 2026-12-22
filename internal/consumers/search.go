@@ -99,8 +99,10 @@ type Searcher struct {
 	hooks      []*hooks
 	wirings    []*wiring
 	wired      func() []*wiring
+	provided   func() []*wiring
 	bindings   func() []bindings
 	container  func() *container
+	guards     func() guardedUsers
 	attributes func() (map[string]Classes, []Untyped)
 	listed     *routes.Routes
 	pest       func() *pestCases
@@ -120,12 +122,13 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	for i, source := range sources {
 		s.reset(i, source)
 	}
+	s.provided = sync.OnceValue(s.scanProvided)
 	s.analyzers = s.analyzersWith()
 	return s
 }
 
 func (s *Searcher) analyzersWith(plugins ...analyzer.Extender) *sync.Pool {
-	return s.pool(slices.Concat([]analyzer.Extender{s.containerTypes}, s.plugins, plugins))
+	return s.pool(slices.Concat([]analyzer.Extender{s.containerTypes, s.guardTypes}, s.plugins, plugins))
 }
 
 func (s *Searcher) plainAnalyzers() *sync.Pool { return s.pool(s.plugins) }
@@ -146,6 +149,7 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.wired = sync.OnceValue(s.scanWirings)
 	s.bindings = sync.OnceValue(s.readBindings)
 	s.container = sync.OnceValue(s.newContainer)
+	s.guards = sync.OnceValue(s.readGuards)
 	s.attributes = sync.OnceValues(s.readAttributes)
 	s.framework = sync.OnceValue(s.newFramework)
 	s.viewData = sync.OnceValue(s.newViewData)
@@ -206,6 +210,8 @@ func (s *Searcher) newFramework() *framework {
 	pest := s.pest()
 	f := newFramework(s.x.Hierarchy(), s.x.Views(), s.hooks)
 	f.analysedClass = s.x.AnalysedClass
+	announced, unlistened := s.newListeners(f)
+	f.listeners = announced
 	configuration := middlewareConfiguration(s.x)
 	declared := declaredRoutes(s.x, s.hooks, configuration.Names)
 	if s.listed != nil {
@@ -226,7 +232,7 @@ func (s *Searcher) newFramework() *framework {
 	}
 	f.narrowed = s.narrowed(registering, f.registry.mixed, s.givenParameters(f.supply()))
 	_, unread := s.attributes()
-	f.registry.untyped = slices.Concat(f.registry.untyped, unread, s.unnamedBindings())
+	f.registry.untyped = slices.Concat(f.registry.untyped, unread, unlistened, s.unnamedBindings())
 	return f
 }
 
