@@ -22,6 +22,7 @@ const (
 	textSummaryHeading  = " Summary:"
 	textClasses         = "  Classes:  %7s (%d/%d)"
 	textMethods         = "  Methods:  %7s (%d/%d)"
+	textPaths           = "  Paths:    %7s (%d/%d)"
 	textBranches        = "  Branches: %7s (%d/%d)"
 	textLines           = "  Lines:    %7s (%d/%d)"
 	textNoBranchData    = "  * %d %s not loaded during test execution and no branch/path data is available for %s" + textEOL
@@ -33,6 +34,7 @@ const (
 	textSpace           = " "
 	textClassMethods    = "Methods: "
 	textClassBranches   = "Branches: "
+	textClassPaths      = "Paths: "
 	textClassLines      = "Lines: "
 	textCountsOpen      = " ("
 	textCountsSeparator = "/"
@@ -88,6 +90,7 @@ type ClassSummary struct {
 	Methods  view.Tally
 	Lines    view.Tally
 	Branches view.Tally
+	Paths    view.Tally
 }
 
 func classSummary(unit *Unit) ClassSummary {
@@ -99,6 +102,7 @@ func classSummary(unit *Unit) ClassSummary {
 		summary.Methods.Add(method.Tested())
 		summary.Lines.Absorb(method.Lines)
 		summary.Branches.Absorb(method.Branches)
+		summary.Paths.Absorb(method.Paths)
 	}
 	return summary
 }
@@ -215,17 +219,20 @@ func Text(m *Model, options TextOptions) string {
 	totals := m.Tree.Root.Totals
 	classes := m.Classes()
 	w := &textWriter{options: options}
-	hasBranches := totals.Branches.Total > 0
+	hasBranches, hasPaths := totals.Branches.Total > 0, totals.Paths.Total > 0
 	w.out.WriteString(textEOL + textEOL)
 	units := totals.ClassesAndTraits()
 	classesLine := summaryLine(textClasses, units)
 	methodsLine := summaryLine(textMethods, totals.Methods)
 	linesLine := summaryLine(textLines, totals.Lines)
-	branchesLine := ""
+	branchesLine, pathsLine := "", ""
+	if hasPaths {
+		pathsLine = summaryLine(textPaths, totals.Paths)
+	}
 	if hasBranches {
 		branchesLine = summaryLine(textBranches, totals.Branches)
 	}
-	padding := max(len(classesLine), len(methodsLine), len(branchesLine), len(linesLine))
+	padding := max(len(classesLine), len(methodsLine), len(pathsLine), len(branchesLine), len(linesLine))
 	header := w.header()
 	if options.Detail == SummaryOnly {
 		padding = max(padding, len(textSummaryTitle))
@@ -237,6 +244,9 @@ func Text(m *Model, options TextOptions) string {
 	}
 	w.line(w.color(units), padding, classesLine)
 	w.line(w.color(totals.Methods), padding, methodsLine)
+	if hasPaths {
+		w.line(w.color(totals.Paths), padding, pathsLine)
+	}
 	if hasBranches {
 		w.line(w.color(totals.Branches), padding, branchesLine)
 		if missing := totals.WithoutBranchData; missing > 0 {
@@ -254,6 +264,9 @@ func Text(m *Model, options TextOptions) string {
 		reset := w.reset()
 		w.out.WriteString(textEOL + class.Name + textEOL)
 		w.out.WriteString(textIndent + w.color(class.Methods) + textClassMethods + counts(class.Methods, methodCountWidth) + reset + textSpace)
+		if hasPaths {
+			w.out.WriteString(textIndent + w.color(class.Paths) + textClassPaths + counts(class.Paths, lineCountWidth) + reset + textSpace)
+		}
 		if hasBranches {
 			w.out.WriteString(textIndent + w.color(class.Branches) + textClassBranches + counts(class.Branches, lineCountWidth) + reset + textSpace)
 		}

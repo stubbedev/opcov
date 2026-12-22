@@ -1,6 +1,7 @@
 package codecoverage
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -44,6 +45,7 @@ type Branch struct {
 type FunctionCoverage struct {
 	Name     string
 	Branches []Branch
+	Paths    []Path
 }
 
 type Data struct {
@@ -51,6 +53,7 @@ type Data struct {
 	Lines     []Line
 	Functions []FunctionCoverage
 	Tests     []report.TestIndex
+	Notices   []string
 }
 
 type Admits func(line int) bool
@@ -85,9 +88,29 @@ func (d Data) Within(scope Scope) Data {
 			branch.Hits = keep(branch.Hits, branch.Line)
 			branches[position] = branch
 		}
-		scoped.Functions[index] = FunctionCoverage{Name: function.Name, Branches: branches}
+		scoped.Functions[index] = FunctionCoverage{Name: function.Name, Branches: branches, Paths: function.pathsWithin(admitted)}
 	}
 	return scoped
+}
+
+func (f FunctionCoverage) pathsWithin(admitted map[report.TestIndex]Admits) []Path {
+	lines := make(map[int]int, len(f.Branches))
+	for _, branch := range f.Branches {
+		lines[branch.ID] = branch.Line
+	}
+	paths := make([]Path, len(f.Paths))
+	for index, path := range f.Paths {
+		var kept Hits
+		for _, test := range path.Hits {
+			admits, recorded := admitted[test]
+			if recorded && !slices.ContainsFunc(path.Branches, func(id int) bool { return !admits(lines[id]) }) {
+				kept = append(kept, test)
+			}
+		}
+		path.Hits = kept
+		paths[index] = path
+	}
+	return paths
 }
 
 func ordinal(number uint32) string {
@@ -182,7 +205,7 @@ func IgnoredLines(lines []int) Ignored {
 	return ignored
 }
 
-func Collect(tests report.TestTable, disk string, file report.FileCoverage, filter lineFilter) Data {
+func Collect(tests report.TestTable, disk string, file report.FileCoverage, filter lineFilter, detail PathDetail) (Data, error) {
 	hits := testFilter{tests: tests}
 	tested := make(map[report.TestIndex]bool)
 	data := Data{Path: disk}
@@ -229,9 +252,21 @@ func Collect(tests report.TestTable, disk string, file report.FileCoverage, filt
 				tested[test] = true
 			}
 		}
-		kept := slices.DeleteFunc(branches, func(branch Branch) bool { return filter.ignored[branch.Line] })
-		data.Functions = append(data.Functions, FunctionCoverage{Name: functionName(key, disk), Branches: kept})
+		kept := slices.DeleteFunc(slices.Clone(branches), func(branch Branch) bool { return filter.ignored[branch.Line] })
+		function := FunctionCoverage{Name: functionName(key, disk), Branches: kept}
+		if detail == WithPaths {
+			recorded := file.Functions[key].Paths
+			paths, err := pathsOf(place{disk: disk, key: key}, recorded, branches, kept, hits)
+			if err != nil {
+				return Data{}, err
+			}
+			function.Paths = paths
+			if gaps := recorded.Gaps(); len(gaps) > 0 {
+				data.Notices = append(data.Notices, fmt.Sprintf(warnPathsPartial, disk, key, pathGaps(gaps)))
+			}
+		}
+		data.Functions = append(data.Functions, function)
 	}
 	data.Tests = slices.Sorted(maps.Keys(tested))
-	return data
+	return data, nil
 }

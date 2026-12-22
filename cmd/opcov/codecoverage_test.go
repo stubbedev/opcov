@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -32,6 +33,7 @@ const (
 	targetsFixture       = "targets"
 	targetsTests         = "tests"
 	targetingFlag        = "--coverage-targeting"
+	pathCoverageFlag     = "--path-coverage"
 	strictFlag           = "--strict-coverage"
 	php12Format          = "php-12"
 	errWarnings          = "convert %v warns\n%s\nwant\n%s"
@@ -70,6 +72,15 @@ var conversions = []conversion{
 	{"strict/coverage.cov", targeted("php", strictFlag)},
 	{"strict/coverage-12.cov", targeted(php12Format, strictFlag)},
 	{"strict/openclover.xml", targeted("openclover", strictFlag)},
+	{"path-coverage/text.txt", []string{formatFlag, "text", pathCoverageFlag}},
+	{"path-coverage/text-colors.txt", []string{formatFlag, "text", pathCoverageFlag, "--colors", "--low-upper-bound", "40", "--high-lower-bound", "80"}},
+	{"path-coverage/crap4j.xml", []string{formatFlag, "crap4j", pathCoverageFlag}},
+	{"path-coverage/xml", []string{formatFlag, "phpunit-xml", pathCoverageFlag}},
+	{"path-coverage/coverage.cov", []string{formatFlag, "php", pathCoverageFlag}},
+	{"path-coverage/coverage-12.cov", []string{formatFlag, php12Format, pathCoverageFlag}},
+	{"path-coverage/disable-ignore.cov", []string{formatFlag, "php", pathCoverageFlag, disableIgnoreFlag}},
+	{"path-coverage-targeting/coverage.cov", targeted("php", pathCoverageFlag)},
+	{"path-coverage-targeting/coverage-12.cov", targeted(php12Format, pathCoverageFlag)},
 }
 
 func targeted(format string, extra ...string) []string {
@@ -286,4 +297,53 @@ func TestCoverageTargetingTakesACollectedFileThatDoesNotParse(t *testing.T) {
 	if got := normalised(readFile(t, out), root); got != want {
 		t.Errorf(errGolden, targetsFixture, "openclover", out, got, want)
 	}
+}
+
+func lineCoveredFunction(t *testing.T, function string) (string, string) {
+	t.Helper()
+	directory, reportPath := sourcesProject(t, gateSource{"src/f.php", "<?php\nfunction f(): int\n{\n    return 1;\n}\n", `"f":{` + function + `}`})
+	writeFile(t, reportPath, strings.Replace(readFile(t, reportPath), `"lines":{}`, `"lines":{"4":[0]}`, 1))
+	return directory, reportPath
+}
+
+func branchingFunction(decisions int) string {
+	var outcomes, nodes []string
+	for index := range decisions {
+		outcomes = append(outcomes,
+			fmt.Sprintf(`{"id":"o%d","site":%d,"kind":"IfTrue","line":4,"span":null,"hits":[0]}`, 2*index, index),
+			fmt.Sprintf(`{"id":"o%d","site":%d,"kind":"IfFalse","line":4,"span":null,"hits":[]}`, 2*index+1, index))
+		nodes = append(nodes, fmt.Sprintf(`{"ends":false,"next":{"o%d":%d,"o%d":%d}}`, 2*index, index+1, 2*index+1, index+1))
+	}
+	nodes = append(nodes, `{"ends":true,"next":{}}`)
+	return `"span":null,"outcomes":[` + strings.Join(outcomes, ",") + `],"loops":[],"paths":{"graph":{"nodes":[` + strings.Join(nodes, ",") + `],"entries":[0]},"taken":[],"gaps":[]}`
+}
+
+func TestConvertRefusesPathCoverageItCannotWriteInFull(t *testing.T) {
+	const oneDecision = `"span":null,"outcomes":[{"id":"o0","site":0,"kind":"IfTrue","line":4,"span":null,"hits":[0]},{"id":"o1","site":0,"kind":"IfFalse","line":4,"span":null,"hits":[]}],"loops":[]`
+	for _, c := range []struct {
+		name     string
+		format   string
+		function string
+		message  string
+	}{
+		{"unaffected format", "jsonl", oneDecision, "--path-coverage applies only to --format text or crap4j or phpunit-xml or php or php-12"},
+		{"not recorded", "php", oneDecision, "the report records no paths for f: run the tests with opcov.path_coverage=1"},
+		{"no graph", "php", oneDecision + `,"paths":{"graph":null,"taken":[],"gaps":["irreducible_loop"]}`, "the paths of f could not be recorded (irreducible_loop)"},
+		{"too many", "text", branchingFunction(17), "f has 131072 paths, more than the 65536 opcov lists for one function"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			directory, reportPath := lineCoveredFunction(t, c.function)
+			got := runOpcov(convertCommandName, reportPath, formatFlag, c.format, outputFlag, filepath.Join(directory, convertedName), pathCoverageFlag)
+			expectCode(t, got, 2)
+			expectText(t, got.stderr, c.message)
+		})
+	}
+}
+
+func TestConvertSaysWhichTakenPathsMayBeMissing(t *testing.T) {
+	recorded := strings.Replace(branchingFunction(1), `"gaps":[]`, `"gaps":["too_many_activations"]`, 1)
+	directory, reportPath := lineCoveredFunction(t, recorded)
+	got := runOpcov(convertCommandName, reportPath, formatFlag, "text", outputFlag, filepath.Join(directory, convertedName), pathCoverageFlag)
+	expectCode(t, got, exitOK)
+	expectText(t, got.stderr, "some paths of f may be missing as taken: too_many_activations")
 }

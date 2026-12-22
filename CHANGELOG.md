@@ -22,6 +22,19 @@ as the release notes, and refuses to release a version that has no section here.
   PHPUnit does. Both apply to php-code-coverage's formats (#242).
 - `opcov convert --format php-12` writes the `.cov` of php-code-coverage 12, for
   PHPUnit 12, Pest 4 and phpcov 11 (#242).
+- `opcov.path_coverage=1` records the path each call takes through its function:
+  the sequence of its decisions, with a loop run zero, one, or two or more
+  times ([docs/configuration.md](docs/configuration.md#opcovpath_coverage), #241).
+- `opcov gate --paths <PERCENT>` holds every changed function to a share of its
+  feasible paths and lists the paths no test took. Paths that types, literals or
+  assigned values make impossible do not count. `--path-limit <N>` exempts functions
+  with more than `N` feasible paths and still names them
+  ([docs/gate.md](docs/gate.md#paths-no-test-took), #241).
+- `opcov convert --path-coverage` writes path coverage in php-code-coverage's
+  `text`, `crap4j`, `phpunit-xml`, `php` and `php-12` formats
+  ([docs/cli.md](docs/cli.md#path-coverage), #242).
+- The PHPUnit extension has a `path_coverage` parameter, which makes `opcov-phpunit`
+  record paths ([docs/phpunit.md](docs/phpunit.md#register-the-extension)).
 
 ### Changed
 
@@ -50,6 +63,12 @@ as the release notes, and refuses to release a version that has no section here.
   nothing to `vendor/`, which may be read-only.
   `vendor/opcov/phpunit/bin/opcov-<platform>` is gone; the command is still
   `vendor/bin/opcov` (#270).
+
+### Fixed
+
+- `opcov gate` types an `if` or `elseif` condition written in extra parentheses,
+  as in `if ((($row = $this->find($id))))`, instead of failing with "cannot type
+  the if condition".
 
 ## [0.7.0] - 2026-12-12
 

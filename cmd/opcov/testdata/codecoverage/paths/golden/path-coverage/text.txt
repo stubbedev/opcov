@@ -1,0 +1,16 @@
+
+
+Code Coverage Report:
+  1970-01-01 00:00:00
+
+ Summary:
+  Classes:    0.00% (0/2)
+  Methods:   60.00% (3/5)
+  Paths:     19.35% (6/31)
+  Branches:  81.48% (22/27)
+  Lines:     90.47% (19/21)
+
+App\Parcel
+  Methods:  75.00% ( 3/ 4)   Paths:  13.63% (  3/ 22)   Branches:  87.50% ( 14/ 16)   Lines: 100.00% ( 12/ 12)
+App\Retries
+  Methods:   0.00% ( 0/ 1)   Paths:  33.33% (  2/  6)   Branches:  87.50% (  7/  8)   Lines: 100.00% (  5/  5)

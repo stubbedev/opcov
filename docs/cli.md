@@ -281,6 +281,7 @@ file; the report does not say which one that is.
 | `--low-upper-bound <N>`, `--high-lower-bound <N>` | `text` | Colour thresholds, 50 and 90 by default as in PHPUnit. |
 | `--crap4j-threshold <N>` | `crap4j` | CRAP index from which a method counts as crappy, 30 by default. |
 | `--exclude-source-from-xml-coverage` | `phpunit-xml` | Leave the tokenised source out of the per-file reports. |
+| `--path-coverage` | `text`, `crap4j`, `phpunit-xml`, `php`, `php-12` | Also write path coverage, from a run with `opcov.path_coverage=1`. See [Path coverage](#path-coverage). |
 | `--coverage-targeting <DIR>` | all seven | Count for each test only the code its attributes name. `<DIR>` holds the test classes. Repeatable. See [Coverage targeting](#coverage-targeting). |
 | `--strict-coverage` | all seven | Leave out the tests that run code their attributes do not name. Needs `--coverage-targeting`. |
 
@@ -288,6 +289,41 @@ The time a report was generated is written as the Unix epoch (`1970-01-01
 00:00:00` UTC, timestamp `0`), so a conversion is reproducible; the tests carry
 size and status `unknown` and time `0`, because the report records neither.
 OpenClover's project is named `OpenClover Coverage` as PHPUnit names it.
+
+#### Path coverage
+
+With `--path-coverage` a function also gets the paths of its graph
+([report-schema.md](report-schema.md#paths-of-a-function)), each the list of the
+branches it takes, with the tests that took it:
+
+| Format | What changes |
+|---|---|
+| `text` | `Paths:` in the summary and for each class |
+| `crap4j`, `phpunit-xml` | the CRAP index, which php-code-coverage computes from path coverage when a path was taken, else from line coverage |
+| `php`, `php-12` | the paths of every function, for the path pages of phpcov's HTML |
+
+php-code-coverage writes nothing about paths in `openclover` and `jsonl`, so the
+option is refused for them.
+
+Every path is counted, also the ones [`opcov gate --paths`](gate.md#paths-no-test-took)
+rules out as impossible, because Xdebug counts them too. The numbers still differ
+from Xdebug's:
+
+- a path is a sequence of opcov's outcomes, not of Xdebug's opcode blocks;
+- a loop runs zero, one, or two or more times, and a path with the last repeats
+  the loop's branch. Xdebug follows each jump between blocks once;
+- code reached by an exception, a `catch` or `finally`, starts paths of its own;
+- a function without a decision has no branch in opcov and so no path, where
+  Xdebug counts one.
+
+A path through a branch on an ignored line is left out, as php-code-coverage does.
+
+The formats need every path listed, so a function with more than 65536 is an error
+that names it and its count: a shorter list would give a wrong total. Annotate the
+function with `@codeCoverageIgnore`, or convert without the option and use
+`opcov gate --paths`, which counts paths without listing them. A function whose paths could
+not be recorded at all is an error too. When only some taken paths may be missing,
+a message on standard error names the function.
 
 #### Coverage targeting
 
@@ -348,8 +384,6 @@ scripts that has to follow each of its releases.
 
 Left out, with the reason:
 
-- **Path coverage** (`--path-coverage`, the `Paths:` lines and path counts):
-  not converted, also when the report holds paths (`opcov.path_coverage=1`).
 - **Coverage targeting of Pest tests** (`covers()`, `mutates()`): Pest declares
   them by calling functions, not in attributes, and generates the test classes
   while it runs, so there is no class to read and `--coverage-targeting` fails
@@ -373,6 +407,7 @@ opcov gate --report out.json --files app/Foo.php:10-20,31 app/Bar.php
 | `--strip <N>` | Leading path components to remove from diff paths, as `patch -p` (default 1, which removes git's `a/` and `b/`). |
 | `--base <DIR>` | The directory changed paths are relative to (default: the current directory). They are resolved lexically against it and then made relative to the report's `paths.root`. |
 | `--paths <PERCENT>` | Also require this share, 1 to 100, of the feasible paths of every changed function ([gate.md](gate.md#paths-no-test-took)). Needs a report from a run with `opcov.path_coverage=1`. Without the option paths are neither checked nor shown. |
+| `--path-limit <N>` | Do not hold a function with more than `N` feasible paths to `--paths`, which it needs. The function is still named with its path count, and its other findings count. No default. |
 | `--format <text\|json>` | Output format (default `text`). `text` lists the findings per changed file and function and ends with a summary line; `json` writes the same result as one object on one line. Both are shown below. |
 
 Exactly one of `--diff` and `--files` is required.
@@ -405,7 +440,7 @@ Exactly one of `--diff` and `--files` is required.
 | stray markers | `opcov:` markers that acknowledge no single outcome, that the analyzer's types make redundant, or that a test contradicts ([gate.md](gate.md#markers-for-facts-about-the-data)) |
 
 With `--paths`, a changed function whose tests took less than the given share of
-its feasible paths is one more finding.
+its feasible paths is one more finding, unless `--path-limit` exempts it.
 
 A bucket is what ran outside every test: the bootstrap, the data providers of
 a test class, its class setup, or between tests (a destructor the garbage
@@ -536,6 +571,16 @@ JSON, a member of the function:
 when the paths could not be counted, which is a finding. `exact` is `false` when it
 is an upper bound (text: "at most"). `untaken` lists up to 20 paths, each as the
 outcomes that define it. `gaps` says why `taken` may be incomplete.
+
+With `--path-limit 1` as well, the same function is named and not held:
+
+```
+    paths: 1 of 2 feasible taken (50%), not held to 80%: over the limit of 1
+```
+
+In JSON, `"limit":"1","held":false` follow `threshold`. Every function has both
+members when the option is given, with `"held":true` for one within the limit, and
+`limit` is a decimal string like `feasible`.
 
 ### Diff input
 

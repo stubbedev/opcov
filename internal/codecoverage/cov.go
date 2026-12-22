@@ -16,6 +16,7 @@ const (
 	covDriverName          = "opcov"
 	processedData          = `SebastianBergmann\CodeCoverage\Data\ProcessedCodeCoverageData`
 	processedFunction      = `SebastianBergmann\CodeCoverage\Data\ProcessedFunctionCoverageData`
+	processedPath          = `SebastianBergmann\CodeCoverage\Data\ProcessedPathCoverageData`
 	processedBranch        = `SebastianBergmann\CodeCoverage\Data\ProcessedBranchCoverageData`
 	keyBuildInformation    = "buildInformation"
 	keyTimestamp           = "timestamp"
@@ -41,6 +42,7 @@ const (
 	propFunctionSorted     = "functionCoverageSorted"
 	propBranches           = "branches"
 	propPaths              = "paths"
+	propPath               = "path"
 	propOpStart            = "op_start"
 	propOpEnd              = "op_end"
 	propLineStart          = "line_start"
@@ -51,6 +53,7 @@ const (
 	processedProperties    = 8
 	functionProperties     = 2
 	branchProperties       = 7
+	pathProperties         = 2
 	buildEntries           = 3
 	runtimeEntries         = 3
 	coverageEntries        = 3
@@ -221,7 +224,24 @@ func functionCoverage(w *serialWriter, tests hitsWriter, functions []FunctionCov
 						}
 					})
 				})
-				w.pair(propPaths, func() { w.array(0, func() {}) })
+				w.pair(propPaths, func() {
+					w.array(len(function.Paths), func() {
+						for _, path := range function.Paths {
+							w.integer(path.ID)
+							w.object(processedPath, pathProperties, func() {
+								w.pair(propPath, func() {
+									w.array(len(path.Branches), func() {
+										for position, branch := range path.Branches {
+											w.integer(position)
+											w.integer(branch)
+										}
+									})
+								})
+								w.pair(propHit, func() { tests.hits(w, path.Hits) })
+							})
+						}
+					})
+				})
 			})
 		}
 	})

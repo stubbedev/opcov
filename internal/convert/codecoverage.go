@@ -19,6 +19,7 @@ type CodeCoverageOptions struct {
 	Crap4JThreshold int
 	Source          codecoverage.SourceInclusion
 	Targeting       Targeting
+	Paths           codecoverage.PathDetail
 }
 
 func DefaultCodeCoverageOptions() CodeCoverageOptions {
@@ -56,13 +57,16 @@ func buildModel(c *context) (*codecoverage.Model, error) {
 			if err != nil {
 				return file, err
 			}
-			found, err := codecoverage.Process(c.Header.Tests, version, options, file.path, coverage, content)
+			found, err := codecoverage.Process(c.Header.Tests, version, options, file.path, coverage, content, c.CodeCoverage.Paths)
 			file.processed = &found
 			return file, err
 		},
 		func(file loaded) error {
 			disk = append(disk, file.path)
 			if file.processed != nil {
+				for _, notice := range file.processed.Data.Notices {
+					c.warn(notice)
+				}
 				processed = append(processed, *file.processed)
 			}
 			return nil

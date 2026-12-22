@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<crap_result>
+  <project/>
+  <timestamp>1970-01-01 00:00:00</timestamp>
+  <stats>
+    <name>Method Crap Stats</name>
+    <methodCount>5</methodCount>
+    <crapMethodCount>0</crapMethodCount>
+    <crapLoad>0</crapLoad>
+    <totalCrap>42.09</totalCrap>
+    <crapMethodPercent>0</crapMethodPercent>
+  </stats>
+  <methods>
+    <method>
+      <package>App</package>
+      <className>App\Parcel</className>
+      <methodName>__construct</methodName>
+      <methodSignature>__construct(int $weight)</methodSignature>
+      <fullMethod>__construct(int $weight)</fullMethod>
+      <crap>1</crap>
+      <complexity>1</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App</package>
+      <className>App\Parcel</className>
+      <methodName>price</methodName>
+      <methodSignature>price(bool $express, array $extras): int</methodSignature>
+      <fullMethod>price(bool $express, array $extras): int</fullMethod>
+      <crap>23.23</crap>
+      <complexity>5</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App</package>
+      <className>App\Parcel</className>
+      <methodName>label</methodName>
+      <methodSignature>label(?string $city): string</methodSignature>
+      <fullMethod>label(?string $city): string</fullMethod>
+      <crap>8.12</crap>
+      <complexity>5</complexity>
+      <coverage>66.67</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App</package>
+      <className>App\Parcel</className>
+      <methodName>unknown</methodName>
+      <methodSignature>unknown(): string</methodSignature>
+      <fullMethod>unknown(): string</fullMethod>
+      <crap>1</crap>
+      <complexity>1</complexity>
+      <coverage>100</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+    <method>
+      <package>App</package>
+      <className>App\Retries</className>
+      <methodName>retry</methodName>
+      <methodSignature>retry(callable $work, int $times): bool</methodSignature>
+      <fullMethod>retry(callable $work, int $times): bool</fullMethod>
+      <crap>8.74</crap>
+      <complexity>4</complexity>
+      <coverage>87.5</coverage>
+      <crapLoad>0</crapLoad>
+    </method>
+  </methods>
+</crap_result>

@@ -487,7 +487,9 @@ coverage on everything both can express; these are the differences by design:
   possible ones, and `opcov gate --paths` counts the feasible ones on that graph
   ([gate.md](gate.md#paths-no-test-took)). The PHPUnit driver refuses
   `--path-coverage`, since php-code-coverage expects the list
-  ([phpunit.md](phpunit.md#phpunit-133-the-opcov-driver)).
+  ([phpunit.md](phpunit.md#phpunit-133-the-opcov-driver));
+  [`opcov convert --path-coverage`](cli.md#path-coverage) writes the list for functions
+  with up to 65536 paths.
 - **Loops run zero and two or more times.** Xdebug cannot express either;
   opcov reports both per loop.
 - **Outcomes have kinds.** Xdebug reports opcode-level branches with target

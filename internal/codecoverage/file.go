@@ -20,6 +20,7 @@ const (
 type Measured struct {
 	Lines      view.Tally
 	Branches   view.Tally
+	Paths      view.Tally
 	Complexity int
 	Coverage   float64
 	Crap       string
@@ -71,6 +72,7 @@ type File struct {
 	Functions []Function
 	Lines     view.Tally
 	Branches  view.Tally
+	Paths     view.Tally
 	Code      analysis.LinesOfCode
 }
 
@@ -85,11 +87,11 @@ func lineCoverage(lines view.Tally) float64 {
 	return ratio(lines)
 }
 
-func branchCoverage(branches view.Tally) float64 {
-	if branches.Total == 0 {
+func ratioOrNone(tally view.Tally) float64 {
+	if tally.Total == 0 {
 		return 0
 	}
-	return ratio(branches)
+	return ratio(tally)
 }
 
 func cube(value float64) float64 {
@@ -114,18 +116,24 @@ func crapIndex(complexity int, coverage float64) string {
 func (m *Measured) settle() {
 	lines := lineCoverage(m.Lines)
 	m.Coverage = lines
-	if branches := branchCoverage(m.Branches); branches > 0 {
+	if branches := ratioOrNone(m.Branches); branches > 0 {
 		m.Coverage = branches
 	}
-	m.Crap = crapIndex(m.Complexity, lines)
+	crapCoverage := lines
+	if paths := ratioOrNone(m.Paths); paths > 0 {
+		crapCoverage = paths
+	}
+	m.Crap = crapIndex(m.Complexity, crapCoverage)
 }
 
-func branchTally(functions map[string][]Branch, name string) view.Tally {
-	var tally view.Tally
-	for _, branch := range functions[name] {
-		tally.Add(len(branch.Hits) > 0)
+func (f FunctionCoverage) tallies() (branches, paths view.Tally) {
+	for _, branch := range f.Branches {
+		branches.Add(len(branch.Hits) > 0)
 	}
-	return tally
+	for _, path := range f.Paths {
+		paths.Add(len(path.Hits) > 0)
+	}
+	return branches, paths
 }
 
 type lineOwners map[int][]*view.Tally
@@ -136,15 +144,17 @@ func (o lineOwners) claim(start, end int, owners ...*view.Tally) {
 	}
 }
 
-func units(kind UnitKind, found []analysis.Unit, functions map[string][]Branch, owners lineOwners, file *File) []Unit {
+func units(kind UnitKind, found []analysis.Unit, functions map[string]FunctionCoverage, owners lineOwners, file *File) []Unit {
 	measured := make([]Unit, len(found))
 	for index, unit := range found {
 		measured[index] = Unit{Kind: kind, Name: unit.NamespacedName, Namespace: unit.Namespace, StartLine: unit.StartLine, Methods: make([]Method, len(unit.Methods))}
 		for position, method := range unit.Methods {
-			branches := branchTally(functions, unit.NamespacedName+methodArrow+method.Name)
-			measured[index].Methods[position] = Method{Method: method, Measured: Measured{Branches: branches, Complexity: method.Complexity}}
+			branches, paths := functions[unit.NamespacedName+methodArrow+method.Name].tallies()
+			measured[index].Methods[position] = Method{Method: method, Measured: Measured{Branches: branches, Paths: paths, Complexity: method.Complexity}}
 			measured[index].Branches.Absorb(branches)
+			measured[index].Paths.Absorb(paths)
 			file.Branches.Absorb(branches)
+			file.Paths.Absorb(paths)
 		}
 	}
 	for index := range measured {
@@ -157,9 +167,9 @@ func units(kind UnitKind, found []analysis.Unit, functions map[string][]Branch, 
 }
 
 func NewFile(data Data, found analysis.Result) File {
-	functions := make(map[string][]Branch, len(data.Functions))
+	functions := make(map[string]FunctionCoverage, len(data.Functions))
 	for _, function := range data.Functions {
-		functions[function.Name] = function.Branches
+		functions[function.Name] = function
 	}
 	file := File{Data: data, Code: found.Lines}
 	owners := make(lineOwners)
@@ -167,9 +177,10 @@ func NewFile(data Data, found analysis.Result) File {
 	file.Traits = units(TraitUnit, found.Traits, functions, owners, &file)
 	file.Functions = make([]Function, len(found.Functions))
 	for index, function := range found.Functions {
-		branches := branchTally(functions, function.NamespacedName)
-		file.Functions[index] = Function{Function: function, Measured: Measured{Branches: branches, Complexity: function.Complexity}}
+		branches, paths := functions[function.NamespacedName].tallies()
+		file.Functions[index] = Function{Function: function, Measured: Measured{Branches: branches, Paths: paths, Complexity: function.Complexity}}
 		file.Branches.Absorb(branches)
+		file.Paths.Absorb(paths)
 		owners.claim(function.StartLine, function.EndLine, &file.Functions[index].Lines)
 	}
 	for _, line := range data.Lines {
@@ -205,6 +216,7 @@ type Totals struct {
 	Code               analysis.LinesOfCode
 	Lines              view.Tally
 	Branches           view.Tally
+	Paths              view.Tally
 	Classes            view.Tally
 	Traits             view.Tally
 	Methods            view.Tally
@@ -239,6 +251,7 @@ func (f *File) Totals() Totals {
 		Code:               f.Code,
 		Lines:              f.Lines,
 		Branches:           f.Branches,
+		Paths:              f.Paths,
 		Files:              1,
 		classComplexity:    make(map[string]int, len(f.Classes)),
 		traitComplexity:    make(map[string]int, len(f.Traits)),
@@ -263,6 +276,7 @@ func (t *Totals) Absorb(other Totals) {
 	for _, pair := range [][2]*view.Tally{
 		{&t.Lines, &other.Lines},
 		{&t.Branches, &other.Branches},
+		{&t.Paths, &other.Paths},
 		{&t.Classes, &other.Classes},
 		{&t.Traits, &other.Traits},
 		{&t.Methods, &other.Methods},

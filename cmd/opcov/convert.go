@@ -53,6 +53,8 @@ const (
 	crap4jThresholdHelp   = "CRAP index from which a method counts as crappy"
 	argExcludeSource      = "exclude-source-from-xml-coverage"
 	excludeSourceHelp     = "Leave the source code out of the phpunit-xml report"
+	argPathCoverage       = "path-coverage"
+	pathCoverageHelp      = "Also write path coverage, from a run with opcov.path_coverage=1"
 	argTargeting          = "coverage-targeting"
 	targetingHelp         = "Limit each test to what its #[Covers...] attributes name, read from the test classes in this directory (repeatable)"
 	argStrict             = "strict-coverage"
@@ -78,6 +80,7 @@ var (
 		argHighLowerBound:   textFormat,
 		argCrap4JThreshold:  {convert.Crap4J},
 		argExcludeSource:    {convert.PHPUnitXML},
+		argPathCoverage:     {convert.Text, convert.Crap4J, convert.PHPUnitXML, convert.PHP, convert.PHP12},
 		argTargeting:        codeCoverageFormats,
 		argStrict:           codeCoverageFormats,
 	}
@@ -103,6 +106,7 @@ func convertCommand(version string) subcommand {
 				thresholdArg(argHighLowerBound, highLowerBoundHelp, defaults.Text.Thresholds.HighLower),
 				thresholdArg(argCrap4JThreshold, crap4jThresholdHelp, defaults.Crap4JThreshold),
 				{ID: argExcludeSource, Long: argExcludeSource, Help: excludeSourceHelp},
+				{ID: argPathCoverage, Long: argPathCoverage, Help: pathCoverageHelp},
 				{ID: argTargeting, Long: argTargeting, ValueName: directoryName, Help: targetingHelp, Multiple: true},
 				{ID: argStrict, Long: argStrict, Help: strictHelp},
 			},
@@ -153,6 +157,9 @@ func codeCoverageOptions(matches *cli.Matches) (convert.CodeCoverageOptions, *fa
 	}
 	if matches.Has(argExcludeSource) {
 		options.Source = codecoverage.ExcludeSource
+	}
+	if matches.Has(argPathCoverage) {
+		options.Paths = codecoverage.WithPaths
 	}
 	if matches.Has(argStrict) {
 		if !matches.Has(argTargeting) {

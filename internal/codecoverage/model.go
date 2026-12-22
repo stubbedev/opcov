@@ -27,7 +27,7 @@ func Reported(file report.FileCoverage) bool {
 	return len(file.Lines) > 0
 }
 
-func Process(tests report.TestTable, version token.Version, options analysis.Options, disk string, coverage report.FileCoverage, content []byte) (Processed, error) {
+func Process(tests report.TestTable, version token.Version, options analysis.Options, disk string, coverage report.FileCoverage, content []byte, detail PathDetail) (Processed, error) {
 	text := string(content)
 	found, err := analysis.Analyse(text, version, options)
 	if err != nil {
@@ -38,7 +38,10 @@ func Process(tests report.TestTable, version token.Version, options analysis.Opt
 	if options.Annotations == analysis.HonourAnnotations {
 		ignored = IgnoredLines(found.Ignored)
 	}
-	data := Collect(tests, disk, coverage, newLineFilter(text, ignored, &found, options.Release))
+	data, err := Collect(tests, disk, coverage, newLineFilter(text, ignored, &found, options.Release), detail)
+	if err != nil {
+		return Processed{}, err
+	}
 	return Processed{
 		Path:   disk,
 		Data:   data,

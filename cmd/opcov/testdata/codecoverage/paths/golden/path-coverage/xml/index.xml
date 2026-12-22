@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<phpunit xmlns="https://schema.phpunit.de/coverage/1.0">
+  <project source="@ROOT@/src">
+    <tests>
+      <test name="Tests\ParcelTest::testLabel" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\ParcelTest::testPrice" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\RetriesTest::testGivesUp" size="unknown" status="unknown" time="0.000000"/>
+      <test name="Tests\RetriesTest::testRetries" size="unknown" status="unknown" time="0.000000"/>
+    </tests>
+    <directory name="/">
+      <totals>
+        <lines total="74" comments="2" code="72" executable="21" executed="19" percent="90.47"/>
+        <methods count="5" tested="3" percent="60.00"/>
+        <functions count="1" tested="0" percent="0.00"/>
+        <classes count="1" tested="0" percent="0.00"/>
+        <traits count="1" tested="0" percent="0.00"/>
+      </totals>
+      <file name="Parcel.php" href="Parcel.php.xml" hash="137c5e8ecf465f5d8ad075b575df28d53b117103">
+        <totals>
+          <lines total="41" comments="2" code="39" executable="12" executed="12" percent="100.00"/>
+          <methods count="4" tested="3" percent="75.00"/>
+          <functions count="0" tested="0" percent="0"/>
+          <classes count="1" tested="0" percent="0.00"/>
+          <traits count="0" tested="0" percent="0"/>
+        </totals>
+      </file>
+      <file name="Retries.php" href="Retries.php.xml" hash="32ba7f5ae1035ca85ff8b5d451ec57954587c781">
+        <totals>
+          <lines total="33" comments="0" code="33" executable="9" executed="7" percent="77.77"/>
+          <methods count="1" tested="0" percent="0.00"/>
+          <functions count="1" tested="0" percent="0.00"/>
+          <classes count="0" tested="0" percent="0"/>
+          <traits count="1" tested="0" percent="0.00"/>
+        </totals>
+      </file>
+    </directory>
+  </project>
+</phpunit>

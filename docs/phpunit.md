@@ -60,6 +60,7 @@ Pest reads the same `phpunit.xml`, so the same block works for Pest 4 and Pest 5
 | `output` | yes | The report file. Relative paths are relative to the directory of the PHPUnit configuration file. Missing directories are created. May contain `{TEST_TOKEN}` (see [Parallel runs](#parallel-runs-with-paratest)). |
 | `root` | no | The directory that the report's file keys are relative to (`paths.root`), relative to the configuration file's directory; it must exist. Default: the working directory. |
 | `absolute_paths` | no | `true` writes absolute file keys (`paths.mode` `absolute`); `false` (default) writes relative ones. Cannot be combined with `root`. |
+| `path_coverage` | no | `true` records the path of every call ([`opcov.path_coverage`](configuration.md#opcovpath_coverage)), for `opcov gate --paths`. The launcher turns the setting on; started without the launcher, the run fails unless `opcov.path_coverage` is `1`. `false` (default) records none with the launcher, and otherwise leaves the choice to the INI setting. |
 
 The extension fails the run, with exit code 3 and a message on standard error
 starting with `opcov:`, when the extension is not loaded or not compatible, a
@@ -99,7 +100,8 @@ The launcher:
    message: opcov selects whole directories and cannot express such filters;
 3. writes `collect_paths.txt` and `exclude_paths.txt` listfiles and an
    `opcov.ini` with `opcov.enabled=1`, `opcov.collect_paths=@collect_paths.txt`,
-   `opcov.exclude_paths=@exclude_paths.txt` and the `-d` settings given to the
+   `opcov.exclude_paths=@exclude_paths.txt`, `opcov.path_coverage` from the
+   extension's `path_coverage` parameter and the `-d` settings given to the
    launcher, into the private directory
    `<sys_get_temp_dir()>/opcov-<uid>/<sha256 of the configuration path and settings>/`
    (mode 0700; a directory that someone else owns or others can access is
@@ -342,9 +344,10 @@ Path coverage stays refused: the driver keeps `canCollectPathCoverage()` at
 `false`, so `--path-coverage` stops the run with php-code-coverage's
 `opcov X does not support path coverage`. php-code-coverage 14 separates
 `Granularity::LineAndBranch` from `Granularity::LineBranchAndPath`, and branch
-coverage does not read `paths`; opcov never enumerates the paths through a
-function, whose number grows exponentially with its branches, and does not
-invent them.
+coverage does not read `paths`. The driver would have to list every path of every
+function while the tests run. To get path coverage in php-code-coverage's
+formats, record paths with the extension and convert the report with
+[`opcov convert --path-coverage`](cli.md#path-coverage).
 
 ## Converting to php-code-coverage's `.cov`
 
@@ -387,7 +390,8 @@ How the data goes in:
   then under each test that took them, so the `.cov` holds line and branch
   coverage as `--branch-coverage` would write it. With php-code-coverage 12.5,
   which has no branch-only mode, they go through
-  `RawCodeCoverageData::fromXdebugWithPathCoverage()` with no paths. The
+  `RawCodeCoverageData::fromXdebugWithPathCoverage()` with no paths;
+  `opcov convert --path-coverage` writes a `.cov` with them. The
   driver name recorded in the format-4 build information is `opcov` with the version
   from the report's `generator.opcov`.
 
