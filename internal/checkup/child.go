@@ -57,11 +57,8 @@ func required[T, V any](name string, field func(*T) *V, decode func(*strictjson.
 
 func optional[T, V any](name string, field func(*T) **V, decode func(*strictjson.Decoder) (V, error)) member[T] {
 	return member[T]{name: name, optional: true, decode: func(d *strictjson.Decoder, into *T) error {
-		if null, err := d.Null(); err != nil || null {
-			return err
-		}
-		value, err := decode(d)
-		*field(into) = &value
+		value, err := strictjson.Optional(d, decode)
+		*field(into) = value
 		return err
 	}}
 }

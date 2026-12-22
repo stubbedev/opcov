@@ -11,6 +11,7 @@ import (
 
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/strictjson"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -196,12 +197,38 @@ type Routes struct {
 }
 
 type listed struct {
-	Domain     *string  `json:"domain"`
-	Method     string   `json:"method"`
-	URI        string   `json:"uri"`
-	Name       *string  `json:"name"`
-	Action     string   `json:"action"`
-	Middleware []string `json:"middleware"`
+	domain     *string
+	method     string
+	uri        string
+	name       *string
+	action     string
+	middleware []string
+}
+
+var listedSpec = strictjson.Struct{Name: "Listed", Fields: []strictjson.Field{
+	{Name: "domain", Optional: true}, {Name: "method"}, {Name: "uri"}, {Name: "name", Optional: true}, {Name: "action"}, {Name: "middleware"},
+}}
+
+func decodeListed(d *strictjson.Decoder) (listed, error) {
+	var l listed
+	err := d.Struct(listedSpec, func(index int) (err error) {
+		switch index {
+		case 0:
+			l.domain, err = strictjson.Optional(d, (*strictjson.Decoder).String)
+		case 1:
+			l.method, err = d.String()
+		case 2:
+			l.uri, err = d.String()
+		case 3:
+			l.name, err = strictjson.Optional(d, (*strictjson.Decoder).String)
+		case 4:
+			l.action, err = d.String()
+		default:
+			l.middleware, err = strictjson.Slice(d, (*strictjson.Decoder).String)
+		}
+		return err
+	})
+	return l, err
 }
 
 func className(written string) string { return strings.TrimLeft(written, classSeparator) }
@@ -235,16 +262,20 @@ func parseMiddleware(written string) (Middleware, bool) {
 
 func Parse(source string, data []byte) (Routes, error) {
 	var all []listed
-	if err := json.Unmarshal(data, &all); err != nil {
+	err := strictjson.Decode(data, func(d *strictjson.Decoder) (err error) {
+		all, err = strictjson.Slice(d, decodeListed)
+		return err
+	})
+	if err != nil {
 		return Routes{}, fmt.Errorf(errRoutes, source, fmt.Errorf(errJSON, err))
 	}
 	declared := make([]Declared, len(all))
 	for i, l := range all {
 		d := Declared{
-			Route:  Route{Methods: strings.Split(l.Method, methodSeparator), URI: l.URI, Name: l.Name, Domain: l.Domain},
-			Action: parseAction(l.Action),
+			Route:  Route{Methods: strings.Split(l.method, methodSeparator), URI: l.uri, Name: l.name, Domain: l.domain},
+			Action: parseAction(l.action),
 		}
-		for _, written := range l.Middleware {
+		for _, written := range l.middleware {
 			if m, ok := parseMiddleware(written); ok {
 				d.Middleware = append(d.Middleware, m)
 			}

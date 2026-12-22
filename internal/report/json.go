@@ -74,18 +74,6 @@ func custom[T any](d *strictjson.Decoder, value T, err error) (T, error) {
 	return value, nil
 }
 
-func decodeOptional[T any](d *strictjson.Decoder, decode func(*strictjson.Decoder) (T, error)) (*T, error) {
-	null, err := d.Null()
-	if err != nil || null {
-		return nil, err
-	}
-	value, err := decode(d)
-	if err != nil {
-		return nil, err
-	}
-	return &value, nil
-}
-
 func encodeOptional[T any](e *strictjson.Encoder, value *T, encode func(*strictjson.Encoder, T)) {
 	if value == nil {
 		e.Null()
@@ -167,7 +155,7 @@ func decodeSettings(d *strictjson.Decoder) (Settings, error) {
 		case 1:
 			s.ExcludePaths, err = decodePathSet(d)
 		default:
-			s.ExcludePattern, err = decodeOptional(d, decodeString)
+			s.ExcludePattern, err = strictjson.Optional(d, decodeString)
 		}
 		return err
 	})
@@ -195,7 +183,7 @@ func decodePaths(d *strictjson.Decoder) (PathBase, error) {
 			mode = PathMode(variant)
 			return err
 		}
-		root, err = decodeOptional(d, decodeString)
+		root, err = strictjson.Optional(d, decodeString)
 		return err
 	})
 	if err != nil {
@@ -253,7 +241,7 @@ func decodeSubject(d *strictjson.Decoder) (Subject, error) {
 			name, err = d.String()
 			return err
 		}
-		class, err = decodeOptional(d, decodeString)
+		class, err = strictjson.Optional(d, decodeString)
 		return err
 	})
 	if err != nil {
@@ -379,7 +367,7 @@ func decodeOutcome(d *strictjson.Decoder) (Outcome, error) {
 		case 3:
 			probe.Line, err = cfg.DecodeLine(d)
 		case 4:
-			probe.Span, err = decodeOptional(d, decodeSpan)
+			probe.Span, err = strictjson.Optional(d, decodeSpan)
 		default:
 			hits, err = decodeHits(d)
 		}
@@ -423,7 +411,7 @@ func decodeLoop(d *strictjson.Decoder) (Loop, error) {
 		case 3:
 			looped.probe.Line, err = cfg.DecodeLine(d)
 		case 4:
-			looped.zero, err = decodeOptional(d, decodeHits)
+			looped.zero, err = strictjson.Optional(d, decodeHits)
 		default:
 			looped.second, err = decodeHits(d)
 		}
@@ -461,7 +449,7 @@ func decodeFunction(d *strictjson.Decoder) (Function, error) {
 	err := d.Struct(functionSpec, func(index int) (err error) {
 		switch index {
 		case 0:
-			function.Span, err = decodeOptional(d, decodeSpan)
+			function.Span, err = strictjson.Optional(d, decodeSpan)
 		case 1:
 			function.Outcomes, err = decodeIDSorted(d, decodeOutcome)
 		case 2:

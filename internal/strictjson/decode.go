@@ -697,3 +697,15 @@ func Slice[T any](d *Decoder, item func(*Decoder) (T, error)) ([]T, error) {
 	})
 	return items, err
 }
+
+func Optional[T any](d *Decoder, decode func(*Decoder) (T, error)) (*T, error) {
+	null, err := d.Null()
+	if err != nil || null {
+		return nil, err
+	}
+	value, err := decode(d)
+	if err != nil {
+		return nil, err
+	}
+	return &value, nil
+}
