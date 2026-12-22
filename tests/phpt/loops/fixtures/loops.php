@@ -144,3 +144,27 @@ function leave_by_goto(int $n, int $limit)
     done:
     return $i;
 }
+
+final class Collected implements IteratorAggregate
+{
+    public function __construct(private array $values)
+    {
+    }
+
+    public function getIterator(): Iterator
+    {
+        return new ArrayIterator($this->values);
+    }
+}
+
+final class Streamed implements IteratorAggregate
+{
+    public function __construct(private array $values)
+    {
+    }
+
+    public function getIterator(): Iterator
+    {
+        return generated($this->values);
+    }
+}
