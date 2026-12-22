@@ -107,7 +107,7 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	}
 	changed := r.changed()
 	absent := r.absent()
-	if r.fixed(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || !r.declarations(changed, absent) {
+	if r.fixed(changed) || r.registrationsDiffer(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || !r.declarations(changed, absent) {
 		return Affected{}, false
 	}
 	r.traits()
@@ -271,9 +271,9 @@ func (r revisions) declarations(changed []string, absent map[string]bool) bool {
 	return true
 }
 
-func differing(a, b map[string]string) map[string]bool {
-	found := map[string]bool{}
-	for _, side := range [][2]map[string]string{{a, b}, {b, a}} {
+func differing[K comparable](a, b map[K]string) map[K]bool {
+	found := map[K]bool{}
+	for _, side := range [][2]map[K]string{{a, b}, {b, a}} {
 		for key, value := range side[0] {
 			if other, ok := side[1][key]; !ok || other != value {
 				found[key] = true
@@ -350,10 +350,15 @@ func (r revisions) member(key signatureKey) bool {
 func (r revisions) bodies(changed []string) {
 	effects := [2]map[string]string{{}, {}}
 	for _, path := range changed {
+		var written [2]map[classMember]string
 		for i, x := range []*Index{r.base, r.head} {
 			if source, ok := x.Source(path); ok {
 				source.effects(effects[i])
+				written[i] = x.writtenTypes(source)
 			}
+		}
+		for _, x := range []*Index{r.base, r.head} {
+			x.writtenOtherwise(written[0], written[1], r.found.Names)
 		}
 	}
 	moved := altered(effects[0], effects[1])

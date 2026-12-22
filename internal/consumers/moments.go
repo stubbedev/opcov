@@ -21,6 +21,7 @@ const (
 	laravelValidatesResolved = `Illuminate\Contracts\Validation\ValidatesWhenResolved`
 	laravelValidatesTrait    = `Illuminate\Validation\ValidatesWhenResolvedTrait`
 	laravelAppFacade         = `Illuminate\Support\Facades\App`
+	laravelAppAlias          = `App`
 	laravelContainer         = `Illuminate\Contracts\Container\Container`
 )
 

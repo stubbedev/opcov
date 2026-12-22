@@ -1,0 +1,15 @@
+{"targets": ["method App\\Services\\Reports::run"], "within": ["app/Uses/RealTime.php"]}
+-- want --
+app/Uses/RealTime.php:9 method App\Services\Reports::run typed
+-- app/Uses/RealTime.php --
+<?php
+
+namespace App\Uses;
+
+class RealTime
+{
+    public function run(): void
+    {
+        \Facades\App\Services\Reports::run();
+    }
+}

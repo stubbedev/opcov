@@ -1,0 +1,3 @@
+{"targets": ["method App\\Services\\Post::publish"], "within": ["app/Uses/Resolutions.php"]}
+-- want --
+app/Uses/Resolutions.php:56 method App\Services\Post::publish unresolved_receiver

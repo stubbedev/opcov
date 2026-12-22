@@ -23,14 +23,18 @@ type macroClosure struct {
 
 func (c *collector) macroClosure(name string, receivers Classes, callback ast.Expr) {
 	var params ast.Nodes[ast.Param]
+	var body ast.Node
 	switch callback.Kind() {
 	case ast.KindClosure:
-		params = ast.Narrow[ast.Closure](callback).Params()
+		closure := ast.Narrow[ast.Closure](callback)
+		params, body = closure.Params(), closure.Body().Node()
 	case ast.KindArrowFunction:
-		params = ast.Narrow[ast.ArrowFunction](callback).Params()
+		arrow := ast.Narrow[ast.ArrowFunction](callback)
+		params, body = arrow.Params(), arrow.Body().Node()
 	default:
 		return
 	}
+	c.unreachable(params, c.macros[strings.ToLower(name)], body)
 	untyped := make([]bool, params.Len())
 	for i, param := range params.All() {
 		untyped[i] = param.Type().IsNil() && !param.ByRef() && !param.Variadic()
@@ -38,6 +42,51 @@ func (c *collector) macroClosure(name string, receivers Classes, callback ast.Ex
 	if slices.Contains(untyped, true) {
 		c.registered.macros = append(c.registered.macros, macroClosure{name: strings.ToLower(name), receivers: receivers.Known, untyped: untyped})
 	}
+}
+
+func (c *collector) unreachable(params ast.Nodes[ast.Param], passed []types.Type, body ast.Node) {
+	supplied := map[string]Classes{}
+	for i, t := range passed {
+		if !t.IsNil() {
+			supplied[ast.VariableName(c.source.Src, params.At(i).Var())] = classesOf(t, c.this(), readObjects)
+		}
+	}
+	if len(supplied) == 0 {
+		return
+	}
+	ast.Walk(body, func(n ast.Node) bool {
+		e, ok := ast.As[ast.Expr](n)
+		if !ok || c.typeOf(e.ID()).Kind() != types.KindNever {
+			return true
+		}
+		c.derived[e.ID()] = c.alone(e.ID())
+		if name, ok := c.variable(e); ok {
+			if given, ok := supplied[name]; ok {
+				c.narrowed[e.ID()] = c.types(e.ID()).among(c.h, given)
+			}
+		}
+		return true
+	})
+}
+
+func (c Classes) among(h *index.Hierarchy, given Classes) Classes {
+	if c.Open || given.Open {
+		return given
+	}
+	var narrowed []string
+	for _, held := range c.Known {
+		for _, other := range given.Known {
+			switch {
+			case h.Is(other, held):
+				narrowed = append(narrowed, other)
+			case h.Is(held, other):
+				narrowed = append(narrowed, held)
+			case h.Interface(held), h.Interface(other):
+				narrowed = append(narrowed, held, other)
+			}
+		}
+	}
+	return knownClasses(narrowed...)
 }
 
 type observed struct {
@@ -130,19 +179,17 @@ func (m *macroCalls) portable(value ast.Expr) types.Type {
 		return types.Type{}
 	}
 	t := m.result.TypeOf(value.ID())
-	if t.IsNil() || anyAtom(t, func(atom types.Type) bool {
-		return atom.Kind() == types.KindTemplate || atom.Kind() == types.KindNamed && atom.Late() != types.Exact
-	}) {
+	if t.IsNil() || !index.Portable(t) {
 		return types.Type{}
 	}
 	return t
 }
 
-type closureKey struct{ path, name string }
+type passedTypes map[string][]types.Type
 
 type macroParameters struct {
 	arena    *types.Arena
-	supplied map[closureKey][]types.Type
+	supplied map[string]passedTypes
 	callees  []analyzer.Callee
 }
 
@@ -160,7 +207,7 @@ func (m macroParameters) ClosureParams(c analyzer.Call, arg int) ([]types.Type, 
 	if !ok {
 		return nil, false
 	}
-	supplied, ok := m.supplied[closureKey{path: c.File().Scan.Path(), name: strings.ToLower(name)}]
+	supplied, ok := m.supplied[c.File().Scan.Path()][strings.ToLower(name)]
 	if !ok {
 		return nil, false
 	}
@@ -178,10 +225,11 @@ func (m macroParameters) ClosureParams(c analyzer.Call, arg int) ([]types.Type, 
 func (s *Searcher) narrowed(registering []int, mixed mixedMethods) map[int]*facts {
 	narrowed := map[int]*facts{}
 	analyzers := s.analyzers
-	if parameters := s.macroParameters(registering); len(parameters.supplied) > 0 {
+	parameters := s.macroParameters(registering)
+	if len(parameters.supplied) > 0 {
 		analyzers = s.analyzersWith(parameters.plugin)
-		for at := range parameters.supplied {
-			if i, ok := s.holding(at.path); ok {
+		for path := range parameters.supplied {
+			if i, ok := s.holding(path); ok {
 				narrowed[i] = nil
 			}
 		}
@@ -197,7 +245,10 @@ func (s *Searcher) narrowed(registering []int, mixed mixedMethods) map[int]*fact
 	}
 	files := slices.Sorted(maps.Keys(narrowed))
 	found := make([]*facts, len(files))
-	parallel.For(len(files), func(at int) { found[at] = s.analyse(s.x.Sources()[files[at]], analyzers, mixed) })
+	parallel.For(len(files), func(at int) {
+		source := s.x.Sources()[files[at]]
+		found[at] = s.analyse(source, analyzers, surroundings{mixed: mixed, macros: parameters.supplied[source.Abs]})
+	})
 	for at, i := range files {
 		narrowed[i] = found[at]
 	}
@@ -215,7 +266,7 @@ func (s *Searcher) macroParameters(registering []int) macroParameters {
 			wanted[m.name] = true
 		}
 	}
-	parameters := macroParameters{arena: types.NewArena(), supplied: map[closureKey][]types.Type{}}
+	parameters := macroParameters{arena: types.NewArena(), supplied: map[string]passedTypes{}}
 	if len(wanted) == 0 {
 		return parameters
 	}
@@ -232,7 +283,11 @@ func (s *Searcher) macroParameters(registering []int) macroParameters {
 			if !slices.ContainsFunc(supplied, func(t types.Type) bool { return !t.IsNil() }) {
 				continue
 			}
-			parameters.supplied[closureKey{path: s.x.Sources()[i].Abs, name: m.name}] = supplied
+			path := s.x.Sources()[i].Abs
+			if parameters.supplied[path] == nil {
+				parameters.supplied[path] = passedTypes{}
+			}
+			parameters.supplied[path][m.name] = supplied
 			for _, class := range m.receivers {
 				callees[analyzer.Callee{Class: class, Name: methodMacro}] = true
 			}

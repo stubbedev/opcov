@@ -1,0 +1,71 @@
+{"targets": ["method App\\Shared\\Sheet::__construct", "method App\\Shared\\Sheet::__destruct", "method App\\Shared\\Lone::__construct"], "within": ["app/Sheets/Factory.php"]}
+-- want --
+app/Sheets/Factory.php:9 method App\Shared\Sheet::__construct unresolved_receiver
+app/Sheets/Factory.php:9 method App\Shared\Sheet::__destruct unresolved_receiver
+app/Sheets/Factory.php:14 method App\Shared\Sheet::__destruct unresolved_receiver
+-- app/Shared/Sheet.php --
+<?php
+
+namespace App\Shared;
+
+abstract class Sheet
+{
+    public function __construct(string $title)
+    {
+    }
+
+    public function __destruct()
+    {
+    }
+}
+-- app/Shared/Lone.php --
+<?php
+
+namespace App\Shared;
+
+final class Lone
+{
+    public function __construct(string $title)
+    {
+    }
+}
+-- app/Sheets/Totals.php --
+<?php
+
+namespace App\Sheets;
+
+use App\Shared\Sheet;
+
+final class Totals extends Sheet
+{
+}
+-- app/Sheets/Blank.php --
+<?php
+
+namespace App\Sheets;
+
+use App\Shared\Sheet;
+
+final class Blank extends Sheet
+{
+    public function __construct()
+    {
+    }
+}
+-- app/Sheets/Factory.php --
+<?php
+
+namespace App\Sheets;
+
+final class Factory
+{
+    public function titled(string $kind): object
+    {
+        return new ('\app\sheets\\' . $kind)('title');
+    }
+
+    public function blank(string $kind): object
+    {
+        return new ('App\Sheets\\' . $kind)();
+    }
+}

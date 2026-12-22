@@ -21,9 +21,9 @@ const (
 	classExceptionHandler = `Illuminate\Foundation\Exceptions\Handler`
 
 	propertyMacros = "macros"
-	methodMacro    = "macro"
+	methodMacro    = index.MethodMacro
 	methodMixin    = "mixin"
-	methodExtend   = "extend"
+	methodExtend   = index.MethodExtend
 	methodGet      = "get"
 	functionConfig = "config"
 	functionMake   = "resolve"
@@ -226,7 +226,7 @@ func (c *collector) calls(call ast.Call, function string) bool {
 	if !ok {
 		return false
 	}
-	candidates, ok := c.candidates(fetch.Name(), names.Function)
+	candidates, ok := c.source.Candidates(fetch.Name(), names.Function)
 	return ok && listed(candidates, function)
 }
 

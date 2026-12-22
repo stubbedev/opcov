@@ -1,6 +1,4 @@
 {"targets": ["property App\\Data\\Handoff::id"], "within": ["app/Uses/Ids.php", "app/Http/Requests/HostRequest.php"]}
--- skip --
-a property read on an object-typed value is an unresolved use instead of no use
 -- want --
 app/Http/Requests/HostRequest.php:11 property App\Data\Handoff::id unresolved_receiver
 app/Uses/Ids.php:12 property App\Data\Handoff::id unresolved_receiver

@@ -52,6 +52,7 @@ type NewUse struct {
 	Classes  Classes
 	Dispatch Dispatch
 	Supplied supplied
+	Prefix   string
 }
 
 type ClassConstantUse struct {

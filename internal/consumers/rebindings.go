@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/analyzer"
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
@@ -19,7 +20,7 @@ const (
 	classFilesystemAdapter = `Illuminate\Filesystem\FilesystemAdapter`
 	classFactory           = `Illuminate\Database\Eloquent\Factories\Factory`
 	traitRebindsCallbacks  = `Illuminate\Support\RebindsCallbacksToSelf`
-	methodBind             = "bind"
+	methodBind             = index.MethodBind
 	methodBindTo           = "bindTo"
 	methodFromCallable     = "fromCallable"
 )
@@ -102,6 +103,8 @@ var pestRebinders = map[string]pestRebinder{
 type surroundings struct {
 	pest    *pestCases
 	mixed   mixedMethods
+	macros  passedTypes
+	alone   *analyzer.Result
 	lexical frame
 }
 

@@ -47,6 +47,10 @@ func (c Classes) with(classes []string) Classes {
 	return Classes{Known: sortedSet(classes), Open: c.Open}
 }
 
+func (c Classes) and(others Classes) Classes {
+	return Classes{Known: sortedSet(slices.Concat(c.Known, others.Known)), Open: c.Open || others.Open}
+}
+
 func (c Classes) resolving(reaches func(class string) (target.Resolution, bool)) (target.Resolution, bool) {
 	best, found := target.Resolution(0), false
 	for _, class := range c.Known {
@@ -78,7 +82,7 @@ func (c Classes) facadeRoots(h *index.Hierarchy) Classes {
 }
 
 func (c Classes) withFacadeRoots(h *index.Hierarchy) Classes {
-	return c.with(slices.Concat(c.Known, c.facadeRoots(h).Known))
+	return c.and(c.facadeRoots(h))
 }
 
 func (c Classes) forCopy(user, parent string) Classes {

@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\SavedDownloadSourceFolder::toArray", "method App\\Resources\\GuideResource::toArray"], "within": ["app/Uses/DownloadTemplates.php"]}
--- skip --
-an arrow function parameter declared as a union with iterable takes the collection element type instead of its declared class
 -- want --
 app/Uses/DownloadTemplates.php:17 method App\Models\SavedDownloadSourceFolder::toArray typed
 app/Uses/DownloadTemplates.php:18 method App\Models\SavedDownloadSourceFolder::toArray typed

@@ -19,7 +19,7 @@ const (
 	PrefixSet             = "set"
 	SuffixAttribute       = "Attribute"
 	CastArguments         = ":"
-	CastArgumentSeparator = ","
+	castArgumentSeparator = ","
 	attributeMake         = "make"
 	attributeGet          = "get"
 	relatedParameter      = "related"
@@ -51,9 +51,9 @@ type modelBodies struct {
 }
 
 var (
-	modelBodyWords  = append([]string{CastsMethod, CastsProperty, ShortName(EloquentAttribute), `Eloquent\Relations`}, replacementWords...)
 	RelationsToOne  = []string{"hasOne", "belongsTo", "morphOne", "hasOneThrough"}
 	RelationsToMany = []string{"hasMany", "belongsToMany", "morphMany", "morphToMany", "morphedByMany", "hasManyThrough"}
+	modelBodyWords  = slices.Concat([]string{CastsMethod, CastsProperty, ShortName(EloquentAttribute)}, RelationsToOne, RelationsToMany, replacementWords)
 )
 
 func (h *Hierarchy) Related(declaring, method string) (Relation, bool) {
@@ -214,7 +214,7 @@ func JoinCast(parts []string) string {
 	if len(parts) < 2 {
 		return strings.Join(parts, "")
 	}
-	return parts[0] + CastArguments + strings.Join(parts[1:], CastArgumentSeparator)
+	return parts[0] + CastArguments + strings.Join(parts[1:], castArgumentSeparator)
 }
 
 func (r *bodyReader) class(e ast.Expr) (string, bool) {

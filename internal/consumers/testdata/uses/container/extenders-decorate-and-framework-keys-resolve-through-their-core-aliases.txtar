@@ -1,0 +1,9 @@
+{"targets": ["method App\\Services\\CachedLedger::cachedOnly", "method App\\Services\\Journal::journalOnly", "method App\\Services\\Maybe::maybeOnly", "method Illuminate\\Cache\\CacheManager::store", "method Illuminate\\Database\\DatabaseManager::connection"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go does not port this part of the container yet and answers with every possible consumer: an extended key and the framework keys stay by name
+-- want --
+app/Uses/Resolutions.php:53 method App\Services\CachedLedger::cachedOnly typed
+app/Uses/Resolutions.php:54 method App\Services\Journal::journalOnly typed
+app/Uses/Resolutions.php:55 method App\Services\Maybe::maybeOnly typed
+app/Uses/Resolutions.php:61 method Illuminate\Cache\CacheManager::store typed
+app/Uses/Resolutions.php:62 method Illuminate\Database\DatabaseManager::connection typed

@@ -10,14 +10,13 @@ import (
 const (
 	mergeCastsMethod = "mergeCasts"
 	withCastsMethod  = "withCasts"
-	macroMethod      = "macro"
 	mixinMethod      = "mixin"
 	unread           = ""
 )
 
 var (
 	recastingMethods = []string{mergeCastsMethod, withCastsMethod}
-	replacementWords = append([]string{macroMethod, mixinMethod}, recastingMethods...)
+	replacementWords = append([]string{MethodMacro, mixinMethod}, recastingMethods...)
 )
 
 type macro struct{ holder, name string }
@@ -40,6 +39,10 @@ func (h *Hierarchy) MayHoldMacro(class, method string) bool {
 
 func (r *replacements) read(in *bodyReader) {
 	src := in.s.Src
+	recasts := func(target ast.Expr) {
+		fetch, ok := ast.As[ast.PropertyFetch](target)
+		r.casts = r.casts || ok && fetch.Name().Span().Text(src) == CastsProperty
+	}
 	ast.Walk(in.s.Tree.Program().Node(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindMethodCall:
@@ -53,7 +56,13 @@ func (r *replacements) read(in *bodyReader) {
 			text, ok := ast.StringValue(ast.Narrow[ast.Literal](n).Expr(), src)
 			r.casts = r.casts || ok && recasting(text)
 		}
-		r.casts = r.casts || slices.ContainsFunc(written(n), func(target ast.Expr) bool { return holdsCasts(target, src) })
+		Rewrites(n, recasts)
+		switch n.Kind() {
+		case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
+			for _, arg := range ast.ArgsOf(n).Args().All() {
+				rewrittenBy(arg.Value(), recasts)
+			}
+		}
 		return true
 	})
 }
@@ -64,7 +73,7 @@ func (r *replacements) call(in *bodyReader, holder, method string, args ast.ArgL
 		r.casts = true
 	case strings.EqualFold(method, mixinMethod):
 		r.macros = append(r.macros, macro{holder: holder, name: unread})
-	case strings.EqualFold(method, macroMethod):
+	case strings.EqualFold(method, MethodMacro):
 		name := unread
 		if args.Args().Len() > 0 {
 			name, _ = in.in.Eval(args.Args().At(0).Value()).Text()
@@ -75,66 +84,4 @@ func (r *replacements) call(in *bodyReader, holder, method string, args ast.ArgL
 
 func recasting(method string) bool {
 	return slices.ContainsFunc(recastingMethods, func(name string) bool { return strings.EqualFold(name, method) })
-}
-
-func written(n ast.Node) []ast.Expr {
-	switch n.Kind() {
-	case ast.KindAssign:
-		assign := ast.Narrow[ast.Assign](n)
-		if assign.ByRef() {
-			return []ast.Expr{assign.Target(), assign.Value()}
-		}
-		return []ast.Expr{assign.Target()}
-	case ast.KindUnset:
-		vars := ast.Narrow[ast.Unset](n).Vars()
-		removed := make([]ast.Expr, 0, vars.Len())
-		for _, target := range vars.All() {
-			removed = append(removed, target)
-		}
-		return removed
-	case ast.KindForeach:
-		loop := ast.Narrow[ast.Foreach](n)
-		if loop.ByRef() {
-			return []ast.Expr{loop.Key(), loop.Value(), loop.Subject()}
-		}
-		return []ast.Expr{loop.Key(), loop.Value()}
-	case ast.KindArrayItem:
-		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
-			return []ast.Expr{item.Value()}
-		}
-	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
-		args := ast.ArgsOf(n).Args()
-		passed := make([]ast.Expr, 0, args.Len())
-		for _, arg := range args.All() {
-			passed = append(passed, arg.Value())
-		}
-		return passed
-	}
-	return nil
-}
-
-func holdsCasts(e ast.Expr, src string) bool {
-	if e.IsNil() {
-		return false
-	}
-	switch e.Kind() {
-	case ast.KindArrayDimFetch:
-		return holdsCasts(ast.Narrow[ast.ArrayDimFetch](e).Array(), src)
-	case ast.KindPropertyFetch:
-		return ast.Narrow[ast.PropertyFetch](e).Name().Span().Text(src) == CastsProperty
-	case ast.KindArray:
-		return anyHoldsCasts(ast.Narrow[ast.Array](e).Items(), src)
-	case ast.KindList:
-		return anyHoldsCasts(ast.Narrow[ast.List](e).Items(), src)
-	}
-	return false
-}
-
-func anyHoldsCasts(items ast.Nodes[ast.ArrayItem], src string) bool {
-	for _, item := range items.All() {
-		if !item.IsNil() && holdsCasts(item.Value(), src) {
-			return true
-		}
-	}
-	return false
 }

@@ -34,7 +34,7 @@ type supply struct {
 	writes     map[string]*propertyWrites
 	everywhere propertyWrites
 	getters    map[memberRef]string
-	attributed map[parameterRef]bool
+	attributed map[parameterRef]attribution
 	uses       map[parameterRef]parameterUse
 	forwarded  map[string][]string
 	wiredOf    func(class string) wired
@@ -61,17 +61,23 @@ func (s *Searcher) newSupply() *supply {
 	declared := map[string]int{}
 	found := &supply{
 		h: s.x.Hierarchy(), writes: map[string]*propertyWrites{}, everywhere: *newPropertyWrites(), getters: map[memberRef]string{},
-		attributed: map[parameterRef]bool{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{}, container: newContainer(s.x.Hierarchy(), s.wirings),
+		attributed: map[parameterRef]attribution{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
 	}
+	var bound []bindings
 	for i, w := range s.wirings {
 		found.merge(w)
+		bound = append(bound, w.bindings)
 		if w.typed {
-			found.makings = append(found.makings, s.facts(i).wired.makings...)
+			typed := s.facts(i).wired
+			found.makings = append(found.makings, typed.makings...)
+			found.everywhere.any = found.everywhere.any || typed.reflects
+			bound = append(bound, typed.bindings)
 		}
 		for class := range w.writes {
 			declared[class] = i
 		}
 	}
+	found.container = newContainer(found.h, bound)
 	found.wiredOf = func(class string) wired {
 		if i, ok := declared[strings.ToLower(class)]; ok {
 			return s.facts(i).wired
@@ -356,11 +362,14 @@ func (s *supply) injected(runtime string, constructor codex.Lookup, at int) (hel
 	param := m.Param(at)
 	t := param.Type()
 	if t.IsNil() || t.Kind() != types.KindNamed || t.Late() != types.Exact || param.Flags()&symbols.Variadic != 0 ||
-		s.attributed[parameterOf(constructor.Declaring().Name(), bareName(param.Name()))] ||
 		slices.ContainsFunc(s.makings, func(made making) bool { return made.builds(s.h, runtime) && made.gives(s.h, m, at) }) {
 		return heldClass{}, false
 	}
 	needs := s.h.Canonical(t.Class())
+	if attribute := s.attributed[parameterOf(constructor.Declaring().Name(), bareName(param.Name()))]; attribute.resolves {
+		class, ok := s.container.given(attribute.gives)
+		return heldClass{class: class}, ok && s.h.Is(class, needs)
+	}
 	if s.container.binds(runtime, needs) {
 		class, ok := s.container.received(runtime, needs)
 		return heldClass{class: class}, ok && s.h.Is(class, needs)

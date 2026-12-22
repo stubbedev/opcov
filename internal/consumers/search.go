@@ -284,7 +284,7 @@ func (s *Searcher) Warm() {
 
 func (s *Searcher) facts(i int) *facts {
 	m := s.memos[i]
-	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers, nil)) })
+	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers, surroundings{})) })
 	return m.facts.Load()
 }
 
@@ -306,8 +306,8 @@ func (s *Searcher) inspect(source *index.Source, analyzers *sync.Pool) (*types.A
 	return dst, &result
 }
 
-func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, mixed mixedMethods) *facts {
-	around := surroundings{pest: s.pest(), mixed: mixed}
+func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, around surroundings) *facts {
+	around.pest = s.pest()
 	template, ok := s.x.Views().Template(source.Path)
 	if !ok {
 		lines := index.NewLines(source.Src)
@@ -357,6 +357,9 @@ func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around s
 		f.untyped = source.Tree.Errors[0].Message
 	}
 	dst, result := s.inspect(source, analyzers)
+	if len(around.macros) > 0 {
+		_, around.alone = s.inspect(source, s.analyzers)
+	}
 	sites := collectSites(s.x.Hierarchy(), dst, source, result, around)
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}

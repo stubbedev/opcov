@@ -219,6 +219,17 @@ func (m *matcher) triggered(reference Reference, scope index.Scope) []match {
 	return found
 }
 
+func (m *matcher) facadeRoots(receivers Classes) Classes {
+	if len(receivers.facadeRoots(m.h).Known) == 0 {
+		return Classes{}
+	}
+	return m.f.supply().container.facadeRoots(receivers)
+}
+
+func (m *matcher) withFacadeRoots(receivers Classes) Classes {
+	return receivers.and(m.facadeRoots(receivers))
+}
+
 func (m *matcher) matches(reference Reference, scope index.Scope) []match {
 	return append(m.memberMatches(reference, scope), m.triggered(reference, scope)...)
 }
@@ -230,18 +241,19 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 	case ConstantUse:
 		return m.globalUse(target.GlobalConstant, r.Candidates)
 	case MethodUse:
-		return m.memberUse(target.Method, r.Member, r.Receivers.withFacadeRoots(m.h), r.Dispatch, scope)
+		return m.memberUse(target.Method, r.Member, m.withFacadeRoots(r.Receivers), r.Dispatch, scope)
 	case StaticUse:
 		return slices.Concat(
 			m.memberUse(target.Method, r.Member, r.Receivers, r.Dispatch, scope),
-			m.memberUse(target.Method, r.Member, r.Receivers.facadeRoots(m.h), Late, scope),
+			m.memberUse(target.Method, r.Member, m.facadeRoots(r.Receivers), Late, scope),
 		)
 	case NewUse:
-		admits := func(class string) bool { return r.Supplied.constructs(m.h, class) }
-		return slices.Concat(
-			m.memberUseAdmitting(target.Method, token.TextConstructor, r.Classes, r.Dispatch, scope, admits),
-			m.memberUseAdmitting(target.Method, token.TextDestructor, r.Classes, r.Dispatch, scope, admits),
-		)
+		var found []match
+		for _, member := range []string{token.TextConstructor, token.TextDestructor} {
+			admits := func(class string) bool { return r.mayRun(m.h, class, member) }
+			found = append(found, m.memberUseAdmitting(target.Method, member, r.Classes, r.Dispatch, scope, admits)...)
+		}
+		return found
 	case ClassConstantUse:
 		return m.memberUse(target.Constant, r.Member, r.Classes, r.Dispatch, scope)
 	case PropertyUse:
@@ -249,7 +261,7 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 	case AnyUse:
 		receivers := r.Receivers
 		if r.Kind == target.Method {
-			receivers = receivers.withFacadeRoots(m.h)
+			receivers = m.withFacadeRoots(receivers)
 		}
 		return m.anyUse(r.Kind, receivers, r.Dispatch, scope)
 	case MagicUse:

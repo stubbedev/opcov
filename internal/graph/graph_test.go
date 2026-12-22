@@ -533,6 +533,8 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		held      = "app/Shared/Held.php"
 		holding   = "app/Shared/Holding.php"
 		bystander = "app/Shared/Bystander.php"
+		boots     = "app/Shared/Boots.php"
+		resolving = "app/Shared/Resolving.php"
 		republish = "app/Actions/Republish.php"
 	)
 	running := "    public function run(): string\n    {\n        return '';\n    }\n"
@@ -543,8 +545,14 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		return sharedClass("Held", "", "    private First|Second|null $kept = null;\n\n    public function hold(First|Second $given): int\n    {\n        "+body+
 			"\n\n        return 1;\n    }\n\n    public function go(): string\n    {\n        return $this->kept->run();\n    }\n")
 	}
+	binds := func(class string) index.Overlaid {
+		return sharedClass("Boots", "", "    public function __construct(private \\Illuminate\\Contracts\\Foundation\\Application $app)\n    {\n    }\n\n"+
+			"    public function boot(): void\n    {\n        $this->app->singleton('runner', "+class+"::class);\n    }\n")
+	}
 	head := map[string]index.Overlaid{
-		maker: made("First", "return new First();"), first: sharedClass("First", "", running), second: sharedClass("Second", "", running),
+		boots:     binds("First"),
+		resolving: sharedClass("Resolving", "", "    public function go(): string\n    {\n        return app('runner')->run();\n    }\n"),
+		maker:     made("First", "return new First();"), first: sharedClass("First", "", running), second: sharedClass("Second", "", running),
 		chain:     sharedClass("Chain", "", "    public function go(Maker $maker): string\n    {\n        return $maker->make()->run();\n    }\n"),
 		held:      holds("$this->kept = $given;"),
 		holding:   sharedClass("Holding", "", "    public function go(Held $held): string\n    {\n        $held->hold(new Second());\n\n        return $held->go();\n    }\n"),
@@ -565,6 +573,7 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		{"a trait user the head lacks", map[string]index.Overlaid{
 			republish: index.Contents([]byte("<?php\n\nnamespace App\\Actions;\n\nclass Republish\n{\n    use Runs;\n\n    public function handle(): void\n    {\n    }\n}\n")),
 		}, []string{republish}, []string{chain, first}, []string{"app/Actions/Runs.php"}},
+		{"a binding outside a provider", map[string]index.Overlaid{boots: binds("Second")}, []string{boots}, nil, []string{resolving}},
 		{"a class header", map[string]index.Overlaid{first: sharedClass("First", "/** @deprecated */\n", running)}, []string{first}, nil, []string{chain, bystander}},
 		{"a class an unchanged file refers to", map[string]index.Overlaid{first: index.Absent()}, []string{first}, nil, []string{chain, bystander}},
 		{"the manifest", nil, []string{index.RootManifest}, nil, []string{chain, bystander}},

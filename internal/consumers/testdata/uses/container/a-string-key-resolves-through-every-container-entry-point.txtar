@@ -1,0 +1,17 @@
+{"targets": ["method App\\Services\\Reports::run"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go does not port this part of the container yet and answers with every possible consumer: Container::get(), alias(), a key bound through another key, $app->key and a closure with an untyped $app stay by name
+-- want --
+app/Uses/Resolutions.php:26 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:27 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:28 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:29 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:30 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:31 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:32 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:33 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:34 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:35 method App\Services\Reports::run unresolved_receiver
+app/Uses/Resolutions.php:71 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:77 method App\Services\Reports::run typed
+app/Uses/Resolutions.php:78 method App\Services\Reports::run typed

@@ -1,0 +1,61 @@
+{"targets": ["method App\\Vaults\\SteelVault::seal"], "within": ["app/Vaults"]}
+-- want --
+app/Vaults/Guard.php:13 method App\Vaults\SteelVault::seal typed
+-- app/Vaults/Vault.php --
+<?php
+
+namespace App\Vaults;
+
+class Vault
+{
+    public function seal(): void
+    {
+    }
+}
+-- app/Vaults/SteelVault.php --
+<?php
+
+namespace App\Vaults;
+
+final class SteelVault extends Vault
+{
+    public function seal(): void
+    {
+    }
+}
+-- app/Vaults/Guard.php --
+<?php
+
+namespace App\Vaults;
+
+final class Guard
+{
+    public function __construct(private readonly Vault $vault)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->vault->seal();
+    }
+}
+-- app/Providers/VaultServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use App\Vaults\Guard;
+use App\Vaults\SteelVault;
+use App\Vaults\Vault;
+use Illuminate\Support\ServiceProvider;
+
+class VaultServiceProvider extends ServiceProvider
+{
+    private const string ABSTRACT = Vault::class;
+
+    public $bindings = [self::ABSTRACT => SteelVault::class];
+
+    public function register(): void
+    {
+    }
+}

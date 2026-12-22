@@ -1,0 +1,50 @@
+{"targets": ["method App\\Services\\Journal::journalOnly"], "within": ["app/Uses/Extended.php"]}
+-- want --
+app/Uses/Extended.php:11 method App\Services\Journal::journalOnly unresolved_receiver
+-- app/Facades/Ledgers.php --
+<?php
+
+namespace App\Facades;
+
+use Illuminate\Support\Facades\Facade;
+
+class Ledgers extends Facade
+{
+    protected static function getFacadeAccessor()
+    {
+        return 'ledger';
+    }
+}
+-- app/Uses/Extended.php --
+<?php
+
+namespace App\Uses;
+
+use App\Facades\Ledgers;
+
+class Extended
+{
+    public function run(): void
+    {
+        Ledgers::journalOnly();
+    }
+}
+-- app/Providers/WrappingServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\ServiceProvider;
+
+class WrappingServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->extend('ledger', fn ($ledger) => $this->wrap($ledger));
+    }
+
+    private function wrap($ledger)
+    {
+        return config('ledger.wrapper')($ledger);
+    }
+}

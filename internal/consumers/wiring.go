@@ -6,6 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/plugins/extension"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
@@ -17,13 +18,17 @@ import (
 const (
 	methodMakeWith = "makewith"
 	parametersName = "parameters"
-	anyNumber      = -1
+	methodSetValue = "setValue"
+
+	reflectionProperty = "ReflectionProperty"
+
+	anyNumber = -1
 )
 
 var (
 	makers            = []string{methodMake, methodMakeWith, functionMake}
 	makingFunctions   = []string{functionApp, functionMake}
-	containerFacades  = []string{laravelAppFacade, `Illuminate\Container\Container`}
+	containerFacades  = []string{laravelAppFacade, laravelAppAlias, `Illuminate\Container\Container`}
 	reflectiveWriters = []string{
 		"newinstancewithoutconstructor", "newlazyghost", "newlazyproxy", "resetaslazyghost", "resetaslazyproxy", "setrawvalue", "setrawvaluewithoutlazyinitialization",
 	}
@@ -86,6 +91,12 @@ func (s supplied) forCopy(user, parent string) supplied {
 func (s supplied) constructs(h *index.Hierarchy, class string) bool {
 	constructor, ok := h.Lookup(target.Method, class, token.TextConstructor)
 	return !ok || s.fits(h, constructor.Member())
+}
+
+func (r NewUse) mayRun(h *index.Hierarchy, class, method string) bool {
+	return slices.ContainsFunc(h.Runtimes(class), func(runtime string) bool {
+		return extension.HasPrefixFold(runtime, r.Prefix) && h.Runs(runtime, class, method) && r.Supplied.constructs(h, runtime)
+	})
 }
 
 func (c *collector) supplied(args ast.ArgList) supplied {
@@ -163,6 +174,11 @@ func parameterOf(class, parameter string) parameterRef {
 	return parameterRef{class: strings.ToLower(class), parameter: parameter}
 }
 
+type attribution struct {
+	resolves bool
+	gives    string
+}
+
 type parameterUse struct {
 	handed int
 	read   bool
@@ -174,7 +190,7 @@ type wiring struct {
 	writes     map[string]*propertyWrites
 	everywhere *propertyWrites
 	getters    map[memberRef]string
-	attributed map[parameterRef]bool
+	attributed map[parameterRef]attribution
 	uses       map[parameterRef]parameterUse
 	forwarded  map[string][]string
 	bindings
@@ -190,13 +206,14 @@ type wiringScan struct {
 	conditional bool
 	parameters  map[string]bool
 	free        map[ast.NodeID]bool
+	builders    map[string]ast.Expr
 	rebinds     bool
 	found       wiring
 }
 
 func scanWiring(source *index.Source) *wiring {
-	s := &wiringScan{source: source, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
-		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef]bool{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
+	s := &wiringScan{source: source, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, builders: map[string]ast.Expr{}, found: wiring{
+		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef]attribution{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{},
 	}}
 	for class := range source.Scan.Classes() {
 		s.scanned[class.Span().Start] = class
@@ -239,31 +256,12 @@ func (s *wiringScan) visit(n ast.Node) {
 		s.staticCall(ast.Narrow[ast.StaticCall](n))
 	case ast.KindAssign:
 		s.assign(ast.Narrow[ast.Assign](n))
-	case ast.KindPostfix:
-		s.rewrites(ast.Narrow[ast.Postfix](n).Operand())
-	case ast.KindUnary:
-		if unary := ast.Narrow[ast.Unary](n); unary.Op() == token.Increment || unary.Op() == token.Decrement {
-			s.rewrites(unary.Operand())
-		}
-	case ast.KindUnset:
-		for _, removed := range ast.Narrow[ast.Unset](n).Vars().All() {
-			s.rewrites(removed)
-		}
-	case ast.KindForeach:
-		loop := ast.Narrow[ast.Foreach](n)
-		s.rewrites(loop.Key())
-		s.rewrites(loop.Value())
-		if loop.ByRef() {
-			s.rewrites(loop.Subject())
-		}
-	case ast.KindArrayItem:
-		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
-			s.rewrites(item.Value())
-		}
 	case ast.KindProperty:
 		s.property(ast.Narrow[ast.Property](n))
 	case ast.KindVariable:
 		s.variable(ast.Narrow[ast.Variable](n))
+	default:
+		index.Rewrites(n, s.rewritten)
 	}
 	s.conditional = s.conditional || slices.Contains(branching, n.Kind())
 	ast.Children(n, s.visit)
@@ -292,7 +290,7 @@ func (s *wiringScan) writes() *propertyWrites {
 
 func (s *wiringScan) method(m ast.Method) {
 	name := m.Name().Span().Text(s.source.Src)
-	s.constructor, s.parameters = strings.EqualFold(name, token.TextConstructor), map[string]bool{}
+	s.constructor, s.parameters, s.builders = strings.EqualFold(name, token.TextConstructor), map[string]bool{}, map[string]ast.Expr{}
 	if property, ok := s.returnedProperty(m.Body()); ok {
 		s.found.getters[refOf(s.in.Self, name)] = property
 	}
@@ -304,7 +302,7 @@ func (s *wiringScan) method(m ast.Method) {
 		s.free[param.Var().ID()] = true
 		s.parameters[parameter] = true
 		at := parameterOf(s.in.Self, parameter)
-		s.found.attributed[at] = param.Attrs().Len() > 0
+		s.found.attributed[at] = s.attribution(param.Attrs())
 		if param.Modifiers().Len() > 0 {
 			s.hand(at)
 			s.modifiers(parameter, param.Modifiers())
@@ -377,42 +375,25 @@ func (s *wiringScan) hands(e ast.Expr) string {
 }
 
 func (s *wiringScan) assign(assign ast.Assign) {
-	if assign.ByRef() {
-		s.rewrites(assign.Value())
-	}
 	if property, ok := ownProperty(assign.Target(), s.source.Src); ok && s.constructor && !s.nested && !assign.ByRef() && assign.Op() == token.Equals {
 		s.writes().constructed[property]++
 		s.hands(assign.Value())
 		return
 	}
-	s.rewrites(assign.Target())
+	s.keepsBuilder(assign)
+	s.bindsKey(assign.Target())
+	index.Rewrites(assign.Node(), s.rewritten)
 }
 
-func (s *wiringScan) rewrites(written ast.Expr) {
-	if written.IsNil() {
+func (s *wiringScan) rewritten(target ast.Expr) {
+	fetch, ok := ast.As[ast.PropertyFetch](target)
+	if !ok {
 		return
 	}
-	switch written.Kind() {
-	case ast.KindPropertyFetch:
-		if name, ok := memberName(ast.Narrow[ast.PropertyFetch](written).Name(), s.source.Src); ok {
-			s.writes().names[name] = true
-		} else {
-			s.writes().any = true
-		}
-	case ast.KindArrayDimFetch:
-		s.rewrites(ast.Narrow[ast.ArrayDimFetch](written).Array())
-	case ast.KindArray:
-		s.destructures(ast.Narrow[ast.Array](written).Items())
-	case ast.KindList:
-		s.destructures(ast.Narrow[ast.List](written).Items())
-	}
-}
-
-func (s *wiringScan) destructures(items ast.Nodes[ast.ArrayItem]) {
-	for _, item := range items.All() {
-		if !item.IsNil() {
-			s.rewrites(item.Value())
-		}
+	if name, ok := memberName(fetch.Name(), s.source.Src); ok {
+		s.writes().names[name] = true
+	} else {
+		s.writes().any = true
 	}
 }
 
@@ -514,28 +495,15 @@ func (s *wiringScan) makes(args ast.ArgList) {
 	s.found.makings = append(s.found.makings, m)
 }
 
-func namesClassText(e ast.Expr, src string) bool {
-	if _, ok := ast.StringValue(e, src); ok {
-		return true
-	}
-	fetch, ok := ast.As[ast.ClassConstFetch](e)
-	return ok && namesClass(fetch.Class())
-}
-
-func (s *wiringScan) classText(e ast.Expr) (string, bool) {
-	if text, ok := ast.StringValue(e, s.source.Src); ok {
+func writtenClass(src codex.Source, e ast.Expr) (string, bool) {
+	if text, ok := ast.StringValue(e, src.Text); ok {
 		return strings.TrimPrefix(text, nsSeparator), true
 	}
-	fetch, ok := ast.As[ast.ClassConstFetch](e)
-	if !ok {
-		return "", false
-	}
-	if name, literal := memberName(fetch.Name(), s.source.Src); !literal || !strings.EqualFold(name, token.TextClass) {
-		return "", false
-	}
-	ref, ok := codex.ClassOf(fetch.Class(), s.src())
-	return ref.Name, ok && ref.Late == types.Exact && ref.Name != ""
+	ref, ok := classFetched(src, e)
+	return ref.Name, ok && ref.Late == types.Exact
 }
+
+func (s *wiringScan) classText(e ast.Expr) (string, bool) { return writtenClass(s.src(), e) }
 
 func (s *wiringScan) methodCall(call ast.MethodCall) {
 	name, ok := memberName(call.Name(), s.source.Src)
@@ -545,6 +513,8 @@ func (s *wiringScan) methodCall(call ast.MethodCall) {
 	switch {
 	case listed(makers, name):
 		s.makes(call.Args())
+	case strings.EqualFold(name, methodSetValue):
+		s.found.typed = true
 	case listed(reflectiveWriters, name):
 		s.found.everywhere.any = true
 	case strings.EqualFold(name, methodBindTo), strings.EqualFold(name, methodCall):
@@ -611,6 +581,8 @@ type configuring struct {
 }
 
 type wired struct {
+	bindings
+	reflects   bool
 	makings    []making
 	stores     []constructorStore
 	configures []configuring
@@ -682,19 +654,59 @@ func (c *collector) createsDynamic(created ast.New, classes Classes, given suppl
 }
 
 func (c *collector) makesWith(args ast.ArgList) {
-	if class, parameters, ok := madeWith(args, c.source.Src); ok && !namesClassText(class, c.source.Src) {
+	class, parameters, ok := madeWith(args, c.source.Src)
+	if !ok {
+		return
+	}
+	if _, read := writtenClass(c.codexSource(), class); !read {
 		c.makesDynamic(c.classes(class.ID()), makingOf(parameters, c.source.Src))
 	}
 }
 
 func (c *collector) makesThrough(member string, receivers Classes, args ast.ArgList) {
-	if !listed(makers, member) {
-		return
-	}
-	contains := func(class string) bool {
-		return c.isA(class, laravelContainer) || listed(containerFacades, class)
-	}
-	if receivers.Open || slices.ContainsFunc(receivers.Known, contains) {
+	if listed(makers, member) && c.mayContain(receivers) {
 		c.makesWith(args)
 	}
+}
+
+func (c *collector) mayContain(receivers Classes) bool {
+	return receivers.Open || slices.ContainsFunc(receivers.Known, func(class string) bool {
+		return c.isA(class, laravelContainer) || listed(containerFacades, class)
+	})
+}
+
+func (c *collector) rebindsThrough(member string, receivers Classes, args ast.ArgList) {
+	if !registersBinding(member) || !c.mayContain(receivers) {
+		return
+	}
+	abstract, ok := abstractOf(member, args)
+	if !ok || isCallback(abstract) {
+		return
+	}
+	if _, read := writtenClass(c.codexSource(), abstract); read {
+		return
+	}
+	classes := c.classes(abstract.ID())
+	c.wired.opaque = c.wired.opaque || classes.Open
+	for _, class := range classes.Known {
+		c.wired.altered = append(c.wired.altered, c.h.Runtimes(class)...)
+	}
+}
+
+func (c *collector) givesThrough(call ast.MethodCall, member string, receivers Classes) {
+	if !listed(giving, member) {
+		return
+	}
+	if needs, ok := ast.As[ast.MethodCall](call.Object()); ok {
+		if name, ok := c.memberName(needs.Name()); ok && strings.EqualFold(name, methodNeeds) {
+			return
+		}
+	}
+	_, builds := receivers.matching(func(class string) bool { return c.isA(class, contextualBuilder) })
+	c.wired.opaque = c.wired.opaque || builds
+}
+
+func (c *collector) setsReflected(member string, receivers Classes) {
+	c.wired.reflects = c.wired.reflects || strings.EqualFold(member, methodSetValue) &&
+		(receivers.Open || slices.ContainsFunc(receivers.Known, func(class string) bool { return c.isA(class, reflectionProperty) }))
 }

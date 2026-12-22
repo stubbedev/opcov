@@ -45,8 +45,7 @@ func (e event) hears(h *index.Hierarchy, name string) bool {
 		if strings.EqualFold(name, e.name) {
 			return true
 		}
-		k, ok := h.Class(e.name)
-		return ok && k.Decl().Kind() == symbols.Interface && h.Exists(name) && h.Is(name, e.name)
+		return h.Interface(e.name) && h.Exists(name) && h.Is(name, e.name)
 	case eventNamed:
 		return e.name == name
 	case eventPattern:

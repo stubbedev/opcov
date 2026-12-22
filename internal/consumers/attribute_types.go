@@ -137,9 +137,9 @@ func (m castModel) returned(method string) types.Type {
 }
 
 func (m castModel) cast(cast string) types.Type {
-	name, arguments, _ := strings.Cut(cast, index.CastArguments)
+	name, _, _ := strings.Cut(cast, index.CastArguments)
 	if class, ok := m.h.Class(name); ok && class.Extends(eloquentCastable) {
-		return m.castBy(class, arguments)
+		return m.castBy(cast)
 	}
 	t := laravel.CastType(m.dst, m.h.Codebase(), cast, discovery.Column{})
 	if t.IsNil() || t.Kind() == types.KindMixed {
@@ -148,61 +148,20 @@ func (m castModel) cast(cast string) types.Type {
 	return t
 }
 
-func (m castModel) castBy(castable codex.Class, arguments string) types.Type {
-	using, ok := castable.Method(methodCastUsing)
+func (m castModel) castBy(cast string) types.Type {
+	casters, ok := laravel.Caster(m.dst, m.h.Codebase(), cast)
 	if !ok {
 		return types.Type{}
 	}
 	var got []types.Type
-	for caster := range m.bound(using, strings.Split(arguments, index.CastArgumentSeparator)).Atoms() {
-		t := m.got(casterObject(m.dst, caster))
+	for caster := range casters.Atoms() {
+		t := m.got(caster)
 		if t.IsNil() {
 			return types.Type{}
 		}
 		got = append(got, t)
 	}
-	if len(got) == 0 {
-		return types.Type{}
-	}
 	return m.dst.Union(got...)
-}
-
-func casterObject(dst *types.Arena, caster types.Type) types.Type {
-	switch caster.Kind() {
-	case types.KindNamed:
-		return caster
-	case types.KindClassStringLit:
-		return dst.Class(caster.Class())
-	case types.KindClassString:
-		return caster.Of()
-	}
-	return types.Type{}
-}
-
-func (m castModel) bound(using codex.Lookup, arguments []string) types.Type {
-	given := map[string]types.Type{}
-	for param := range using.Params() {
-		for atom := range param.Type().Atoms() {
-			if atom.Kind() != types.KindShape {
-				break
-			}
-			for key, value := range shapeItems(atom) {
-				at := int(key.IntValue())
-				if value.Kind() != types.KindClassString || value.Of().IsNil() || value.Of().Kind() != types.KindTemplate || at >= len(arguments) || !m.h.Exists(arguments[at]) {
-					continue
-				}
-				given[value.Of().Name()] = m.dst.Class(m.h.Canonical(arguments[at]))
-			}
-		}
-		break
-	}
-	return m.dst.Map(using.Type(m.dst), func(atom types.Type) (types.Type, bool) {
-		if atom.Kind() != types.KindTemplate {
-			return types.Type{}, false
-		}
-		t, ok := given[atom.Name()]
-		return t, ok
-	})
 }
 
 func (m castModel) got(caster types.Type) types.Type {

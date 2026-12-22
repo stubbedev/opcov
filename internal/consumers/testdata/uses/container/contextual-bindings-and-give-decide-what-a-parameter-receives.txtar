@@ -1,0 +1,11 @@
+{"targets": ["method App\\Services\\S3Filesystem::upload"], "within": ["app/Http"]}
+-- want --
+app/Http/ArchiveController.php:15 method App\Services\S3Filesystem::upload typed
+app/Http/AudioController.php:15 method App\Services\S3Filesystem::upload typed
+app/Http/AvatarUploader.php:9 method App\Services\S3Filesystem::upload typed
+app/Http/BannerUploader.php:9 method App\Services\S3Filesystem::upload dispatched
+app/Http/ExportController.php:15 method App\Services\S3Filesystem::upload typed
+app/Http/Gifts.php:17 method App\Services\S3Filesystem::upload typed
+app/Http/ImportController.php:15 method App\Services\S3Filesystem::upload typed
+app/Http/PhotoController.php:15 method App\Services\S3Filesystem::upload typed
+app/Http/VideoController.php:15 method App\Services\S3Filesystem::upload dispatched

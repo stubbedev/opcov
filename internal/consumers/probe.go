@@ -30,7 +30,7 @@ const (
 	methodNamedMock         = "namedmock"
 	methodShouldReceive     = "shouldreceive"
 	methodCreatePartialMock = "createpartialmock"
-	methodInstance          = "instance"
+	methodInstance          = index.MethodInstance
 	phpunitMethod           = "method"
 	phpunitExpects          = "expects"
 	pestTest                = "test"

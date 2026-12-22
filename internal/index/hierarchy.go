@@ -9,7 +9,6 @@ import (
 	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
-	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -19,8 +18,9 @@ const (
 	EloquentBuilder    = `Illuminate\Database\Eloquent\Builder`
 	EloquentCollection = `Illuminate\Database\Eloquent\Collection`
 	EloquentRelation   = `Illuminate\Database\Eloquent\Relations\Relation`
-	builderFactory     = "newEloquentBuilder"
 	ClassFacade        = `Illuminate\Support\Facades\Facade`
+
+	realTimeFacades = `Facades\`
 )
 
 type ScopeKind uint8
@@ -64,6 +64,8 @@ type Hierarchy struct {
 	classes     []string
 	declaredIn  map[string]string
 	descendants sync.Map
+
+	lendingMethods func() map[string]bool
 }
 
 func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
@@ -78,6 +80,7 @@ func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hi
 	}
 	slices.Sort(h.classes)
 	h.classes = slices.Compact(h.classes)
+	h.lendingMethods = sync.OnceValue(h.readLendingMethods)
 	return h
 }
 
@@ -103,6 +106,11 @@ func (h *Hierarchy) Canonical(class string) string {
 func (h *Hierarchy) Exists(class string) bool {
 	_, ok := h.cb.Class(class)
 	return ok
+}
+
+func (h *Hierarchy) Interface(class string) bool {
+	kind, ok := h.kind(class)
+	return ok && kind == symbols.Interface
 }
 
 func (h *Hierarchy) kind(class string) (symbols.ClassKind, bool) {
@@ -346,7 +354,11 @@ func (h *Hierarchy) Facades() []string {
 
 func (h *Hierarchy) FacadeRoot(class string) (string, bool) {
 	k, ok := h.cb.Class(class)
-	if !ok || h.app == nil {
+	if !ok {
+		root, realTime := strings.CutPrefix(strings.TrimPrefix(class, token.TextNamespaceSeparator), realTimeFacades)
+		return h.Canonical(root), realTime && h.Exists(root)
+	}
+	if h.app == nil {
 		return "", false
 	}
 	root, ok := h.app.FacadeRoot(k)
@@ -363,14 +375,6 @@ func (h *Hierarchy) Bound(abstract string) (string, bool) {
 }
 
 func (h *Hierarchy) Builder(model string) (string, bool) {
-	if strings.EqualFold(model, EloquentModel) || !h.Is(model, EloquentModel) {
-		return "", false
-	}
-	k, _ := h.cb.Class(model)
-	if found, ok := k.Method(builderFactory); ok && !strings.EqualFold(found.Declaring().Name(), EloquentModel) {
-		if t := found.Member().Type(); t.Kind() == types.KindNamed && h.Is(t.Class(), EloquentBuilder) {
-			return t.Class(), true
-		}
-	}
-	return EloquentBuilder, h.Exists(EloquentBuilder)
+	builder, ok := application.BuilderOf(h.cb, model)
+	return builder, ok && h.Exists(builder)
 }

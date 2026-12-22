@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -74,6 +75,7 @@ type Index struct {
 	configured scripts.Configuration
 	views      *views.Catalog
 	untyped    []views.Untyped
+	written    sync.Map
 }
 
 type reach uint8
@@ -553,4 +555,15 @@ func Reparse(source *Source, src string) (*Source, error) {
 		return nil, err
 	}
 	return f.source, nil
+}
+
+func (s *Source) Candidates(name ast.Name, symbol names.Symbol) ([]string, bool) {
+	resolved, ok := s.Names.Lookup(name.ID())
+	if !ok || resolved.Symbol != symbol {
+		return nil, false
+	}
+	if resolved.Fallback {
+		return []string{resolved.Name, resolved.Global()}, true
+	}
+	return []string{resolved.Name}, true
 }

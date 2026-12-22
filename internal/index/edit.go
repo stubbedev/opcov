@@ -56,15 +56,18 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	}
 	before, after := map[string]string{}, map[string]string{}
 	old.effects(before)
+	written := x.writtenTypes(old)
 	x.symbols.Set(old.Abs, edited.table)
 	x.codebase.Set(old.Abs, edited.source.Scan)
 	x.sources[i] = edited.source
+	x.written.Delete(path)
 	if err := old.Tree.Close(); err != nil {
 		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}
 	edited.source.effects(after)
 	names := Names{}
 	x.runningAny(altered(before, after), names)
+	x.writtenOtherwise(written, x.writtenTypes(edited.source), names)
 	return Edited{Rebuild: InPlace, Names: names}, nil
 }
 
@@ -72,7 +75,8 @@ func (x *Index) rebuild(old, edited *Source) Rebuild {
 	switch {
 	case skeleton(old) != skeleton(edited):
 		return Declarations
-	case x.extends(edited, frameworkBases) || declaresModelBodies(old) || declaresModelBodies(edited):
+	case x.extends(edited, frameworkBases) || declaresModelBodies(old) || declaresModelBodies(edited) ||
+		!slices.Equal(old.registrations(), edited.registrations()):
 		return FrameworkFacts
 	case !slices.Equal(old.includes, edited.includes) || !scripts.SameLoads(old.Parsed(), edited.Parsed()):
 		return Includes

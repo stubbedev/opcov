@@ -1,6 +1,4 @@
 {"targets": ["method App\\Models\\Post::scopeWhere", "method App\\Models\\Post::scopeFeatured", "method App\\Models\\Post::scopeArchived", "method App\\Models\\Post::scopeTrending", "method App\\Models\\Post::scopeThroughComments", "method App\\Models\\Post::scopeIncrement", "method App\\Models\\Comment::scopeGet"], "within": ["app/Uses"]}
--- skip --
-phpkit picks a model's builder only from newEloquentBuilder, so Post::query() is not typed PostBuilder from static $builder (nor #[UseEloquentBuilder] or HasBuilder's $builderClass) and PostBuilder::trending does not take the call
 -- want --
 app/Uses/Shadowed.php:16 method App\Models\Post::scopeFeatured typed
 app/Uses/Shadowed.php:17 method App\Models\Post::scopeArchived typed

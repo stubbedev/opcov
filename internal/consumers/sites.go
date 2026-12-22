@@ -52,6 +52,9 @@ type collector struct {
 	h       *index.Hierarchy
 	dst     *types.Arena
 	typeOf  func(ast.NodeID) types.Type
+	native  func(ast.NodeID) types.Type
+	alone   func(ast.NodeID) types.Type
+	macros  passedTypes
 	paths   func(ast.NodeID) []analyzer.Variable
 	scanned map[uint32]codex.ClassLike
 	frames  []frame
@@ -68,6 +71,7 @@ type collector struct {
 	accesses   map[ast.NodeID]accessedBy
 	rebound    rebindings
 	derived    map[ast.NodeID]types.Type
+	narrowed   map[ast.NodeID]Classes
 
 	recipients map[uint32]recipient
 	contained  map[uint32]bool
@@ -83,7 +87,9 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		recipients:        map[uint32]recipient{},
 		declaredFunctions: map[uint32]codex.Member{},
 		derived:           map[ast.NodeID]types.Type{},
+		narrowed:          map[ast.NodeID]Classes{},
 		accesses:          map[ast.NodeID]accessedBy{},
+		macros:            around.macros,
 		wired:             wired{delegates: map[string]bool{}},
 	}
 	for class := range source.Scan.Classes() {
@@ -101,6 +107,18 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 		}
 		return result.TypeOf(id)
 	}
+	c.native = func(id ast.NodeID) types.Type {
+		if result == nil {
+			return types.Type{}
+		}
+		return result.NativeTypeOf(id)
+	}
+	c.alone = func(id ast.NodeID) types.Type {
+		if around.alone == nil {
+			return types.Type{}
+		}
+		return dst.Import(around.alone.TypeOf(id))
+	}
 	c.paths = func(id ast.NodeID) []analyzer.Variable {
 		if result == nil {
 			return nil
@@ -116,6 +134,9 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 }
 
 func (c *collector) types(id ast.NodeID) Classes {
+	if narrowed, ok := c.narrowed[id]; ok {
+		return narrowed
+	}
 	return classesOf(c.typeOf(id), c.this(), readObjects)
 }
 
@@ -224,6 +245,7 @@ func (c *collector) walk(root ast.Node) {
 
 func (c *collector) closure(closure ast.Closure) {
 	n := closure.Node()
+	c.hinted(closure.Params(), closure.Body().Node())
 	invoked := c.closureInvocation(n)
 	c.resolvedParameters(closure.Params(), invoked.resolved)
 	c.enter(n, c.closureBody(n, closure.Params(), closure.ReturnType()), enclosing{response: invoked.responded, contained: c.contained[n.Span().Start]})
@@ -231,6 +253,7 @@ func (c *collector) closure(closure ast.Closure) {
 
 func (c *collector) arrowFunction(arrow ast.ArrowFunction) {
 	n := arrow.Node()
+	c.hinted(arrow.Params(), arrow.Body().Node())
 	b := c.closureBody(n, arrow.Params(), arrow.ReturnType())
 	invoked := c.closureInvocation(n)
 	c.resolvedParameters(arrow.Params(), invoked.resolved)
@@ -241,6 +264,43 @@ func (c *collector) arrowFunction(arrow ast.ArrowFunction) {
 	}
 	c.respond(arrow.Body(), e.response)
 	c.enter(n, b, e)
+}
+
+func (c *collector) hinted(params ast.Nodes[ast.Param], body ast.Node) {
+	var alternatives []string
+	for _, param := range params.All() {
+		if param.Type().Kind() == ast.KindUnionType {
+			alternatives = append(alternatives, ast.VariableName(c.source.Src, param.Var()))
+		}
+	}
+	if len(alternatives) == 0 {
+		return
+	}
+	ast.Walk(body, func(n ast.Node) bool {
+		variable, ok := ast.As[ast.Variable](n)
+		if !ok || !slices.Contains(alternatives, ast.VariableName(c.source.Src, variable)) {
+			return true
+		}
+		if hint := c.withTraversable(c.native(n.ID())); c.drops(c.types(n.ID()), classesOf(hint, c.this(), readObjects)) {
+			c.derived[n.ID()] = hint
+		}
+		return true
+	})
+}
+
+func (c *collector) drops(inferred, hinted Classes) bool {
+	return !inferred.Open && slices.ContainsFunc(hinted.Known, func(hint string) bool {
+		return !slices.ContainsFunc(inferred.Known, func(class string) bool { return c.h.Is(class, hint) })
+	})
+}
+
+func (c *collector) withTraversable(t types.Type) types.Type {
+	return c.dst.Map(t, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindIterable {
+			return types.Type{}, false
+		}
+		return c.dst.Union(c.dst.Array(atom.Key(), atom.Value(), types.MaybeEmpty), c.dst.Named(interfaceTraversable, types.Exact, atom.Key(), atom.Value())), true
+	})
 }
 
 func (c *collector) running(r runner, walk func()) {
@@ -381,6 +441,9 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		c.pushAll(call.Node(), c.renderedByArguments(receivers, call.Args(), routeSlots))
 	}
 	c.makesThrough(member, receivers, call.Args())
+	c.rebindsThrough(member, receivers, call.Args())
+	c.givesThrough(call, member, receivers)
+	c.setsReflected(member, receivers)
 	c.registers(member, registeringCall{object: call.Object(), receivers: receivers, args: call.Args()})
 	c.collected(call.Node(), c.typeOf(call.Object().ID()), member)
 	c.pushAll(call.Node(), c.serializedCall(c.typeOf(call.Object().ID()), member))
@@ -412,6 +475,7 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	}
 	c.delegatesConstruction(call, member)
 	c.makesThrough(member, class.classes, call.Args())
+	c.rebindsThrough(member, class.classes, call.Args())
 	c.registers(member, registeringCall{receivers: class.classes, args: call.Args()})
 	c.pushAll(call.Node(), c.staticAttributes(class.classes, member, call.Args()))
 	c.pushAll(call.Node(), c.staticRelations(class.classes, member, call.Args()))
@@ -444,21 +508,18 @@ func (c *collector) created(created ast.New) {
 	if c.answering(created.Node()) {
 		c.pushAll(created.Node(), c.collectedResources(class.classes))
 	}
-	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch, Supplied: given})
+	c.push(created.Node(), NewUse{Classes: class.classes, Dispatch: class.dispatch, Supplied: given, Prefix: c.classPrefix(created.Class())})
 	c.pushAll(created.Node(), c.createdAttributes(class.classes, created.Args()))
 	c.pushAll(created.Node(), c.renderedByArguments(class.classes, created.Args(), contentSlots))
 	c.passing(created.Node(), token.TextConstructor, receiving{classes: class.classes, calling: onClass, origin: unknownClasses()}, created.Args())
 }
 
-func (c *collector) candidates(name ast.Name, symbol names.Symbol) ([]string, bool) {
-	resolved, ok := c.source.Names.Lookup(name.ID())
-	if !ok || resolved.Symbol != symbol {
-		return nil, false
+func (c *collector) classPrefix(class ast.Expr) string {
+	if namesClass(class) {
+		return ""
 	}
-	if resolved.Fallback {
-		return []string{resolved.Name, resolved.Global()}, true
-	}
-	return []string{resolved.Name}, true
+	prefix, _ := c.typeOf(class.ID()).Prefix()
+	return lexer.TrimLeadingSeparator(prefix)
 }
 
 func (c *collector) functionCall(call ast.Call) {
@@ -467,7 +528,7 @@ func (c *collector) functionCall(call ast.Call) {
 		c.invoked(call)
 		return
 	}
-	if candidates, ok := c.candidates(fetch.Name(), names.Function); ok {
+	if candidates, ok := c.source.Candidates(fetch.Name(), names.Function); ok {
 		functions := c.functions(candidates)
 		if slices.ContainsFunc(makingFunctions, func(function string) bool { return listed(candidates, function) }) {
 			c.makesWith(call.Args())
@@ -495,7 +556,7 @@ func (c *collector) invoked(call ast.Call) {
 }
 
 func (c *collector) constant(fetch ast.ConstFetch) {
-	if candidates, ok := c.candidates(fetch.Name(), names.Constant); ok {
+	if candidates, ok := c.source.Candidates(fetch.Name(), names.Constant); ok {
 		c.push(fetch.Node(), ConstantUse{Candidates: candidates})
 	}
 }

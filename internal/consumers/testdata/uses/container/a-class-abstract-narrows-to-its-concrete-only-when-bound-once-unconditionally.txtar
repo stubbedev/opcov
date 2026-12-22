@@ -1,0 +1,12 @@
+{"targets": ["method App\\Services\\StripeGateway::refund", "method App\\Services\\PaypalGateway::refund", "method App\\Services\\Dhl::track", "method App\\Services\\Ups::track", "method App\\Services\\FileStore::put", "method App\\Services\\RedisStore::put", "method App\\Services\\SyncQueue::push", "method App\\Services\\RedisQueue::push", "method App\\Services\\SmtpMailer::send", "method App\\Services\\LogMailer::send"], "within": ["app/Uses/Resolutions.php"]}
+-- skip --
+opcov on Go does not port this part of the container yet and answers with every possible consumer: a call that resolves #[Bind], a closure bound by its return type or Container::get() keeps the type of the abstract
+-- want --
+app/Uses/Resolutions.php:40 method App\Services\StripeGateway::refund typed
+app/Uses/Resolutions.php:41 method App\Services\Dhl::track dispatched
+app/Uses/Resolutions.php:41 method App\Services\Ups::track dispatched
+app/Uses/Resolutions.php:45 method App\Services\FileStore::put typed
+app/Uses/Resolutions.php:46 method App\Services\RedisQueue::push dispatched
+app/Uses/Resolutions.php:46 method App\Services\SyncQueue::push dispatched
+app/Uses/Resolutions.php:48 method App\Services\SmtpMailer::send typed
+app/Uses/Resolutions.php:76 method App\Services\StripeGateway::refund typed

@@ -1,0 +1,27 @@
+{"targets": ["method App\\Models\\SavedDownloadSourceFolder::toArray", "method App\\Resources\\GuideResource::toArray"], "within": ["app/Uses/Hinted.php"]}
+-- want --
+app/Uses/Hinted.php:16 method App\Resources\GuideResource::toArray typed
+app/Uses/Hinted.php:19 method App\Models\SavedDownloadSourceFolder::toArray typed
+app/Uses/Hinted.php:19 method App\Resources\GuideResource::toArray typed
+-- app/Uses/Hinted.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\SavedDownloadSourceFolder;
+use App\Resources\GuideResource;
+use Illuminate\Support\Collection;
+
+final class Hinted
+{
+    /** @param  Collection<int, GuideResource>  $guides */
+    public function each(Collection $guides): void
+    {
+        $guides->each(function (SavedDownloadSourceFolder|GuideResource $either): void {
+            if ($either instanceof GuideResource) {
+                $either->toArray();
+            }
+        });
+        $guides->each(fn (SavedDownloadSourceFolder|GuideResource $either) => $either->toArray());
+    }
+}

@@ -1,0 +1,67 @@
+{"targets": ["method App\\Vaults\\SteelVault::seal"], "within": ["app/Vaults"]}
+-- want --
+-- app/Vaults/Vault.php --
+<?php
+
+namespace App\Vaults;
+
+class Vault
+{
+    public function seal(): void
+    {
+    }
+}
+-- app/Vaults/SteelVault.php --
+<?php
+
+namespace App\Vaults;
+
+final class SteelVault extends Vault
+{
+    public function seal(): void
+    {
+    }
+}
+-- app/Vaults/Guard.php --
+<?php
+
+namespace App\Vaults;
+
+final class Guard
+{
+    public function __construct(private readonly Vault $vault)
+    {
+    }
+
+    public function handle(): void
+    {
+        $this->vault->seal();
+    }
+}
+-- app/Vaults/Labelling.php --
+<?php
+
+namespace App\Vaults;
+
+final class Labelling
+{
+    public function __construct(private Label $label)
+    {
+    }
+
+    public function label(): void
+    {
+        $this->label->setValue('front');
+    }
+}
+-- app/Vaults/Label.php --
+<?php
+
+namespace App\Vaults;
+
+final class Label
+{
+    public function setValue(string $value): void
+    {
+    }
+}

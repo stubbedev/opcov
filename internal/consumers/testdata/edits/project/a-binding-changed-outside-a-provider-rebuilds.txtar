@@ -1,0 +1,71 @@
+{"targets": ["method App\\Edited\\OtherRepo::fetch"], "edit": "app/Edited/Boots.php"}
+-- want --
+rebuild: its body feeds the framework facts
+-- app/Edited/Repo.php --
+<?php
+
+namespace App\Edited;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Edited/OtherRepo.php --
+<?php
+
+namespace App\Edited;
+
+class OtherRepo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Edited/Runs.php --
+<?php
+
+namespace App\Edited;
+
+class Runs
+{
+    public function run(): int
+    {
+        return app('repo')->fetch();
+    }
+}
+-- app/Edited/Boots.php --
+<?php
+
+namespace App\Edited;
+
+final class Boots
+{
+    public function __construct(private \Illuminate\Contracts\Foundation\Application $app)
+    {
+    }
+
+    public function boot(): void
+    {
+        $this->app->singleton('repo', Repo::class);
+    }
+}
+-- edited --
+<?php
+
+namespace App\Edited;
+
+final class Boots
+{
+    public function __construct(private \Illuminate\Contracts\Foundation\Application $app)
+    {
+    }
+
+    public function boot(): void
+    {
+        $this->app->singleton('repo', OtherRepo::class);
+    }
+}

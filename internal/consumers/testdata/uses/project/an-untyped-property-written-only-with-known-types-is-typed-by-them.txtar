@@ -1,6 +1,4 @@
 {"targets": ["method App\\Inferred\\Repo::fetch", "method App\\Inferred\\OtherRepo::fetch"], "within": ["app/Inferred"]}
--- skip --
-phpkit leaves an untyped property unknown (declined in stubbedev/phpkit#81), and opcov does not type it by the values written to it
 -- want --
 app/Inferred/Dynamic.php:16 method App\Inferred\OtherRepo::fetch unresolved_receiver
 app/Inferred/Dynamic.php:16 method App\Inferred\Repo::fetch unresolved_receiver

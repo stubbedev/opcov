@@ -1,0 +1,342 @@
+{"targets": ["method App\\Written\\Repo::fetch", "method App\\Written\\OtherRepo::fetch"], "within": ["app/Written"]}
+-- want --
+app/Written/Captured.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Captured.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Coalesced.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Coalesced.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Copied.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Copied.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Destructured.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Destructured.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Extracted.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Extracted.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Inherited.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Inherited.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Lent.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Lent.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/LentParameter.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/LentParameter.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Looped.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Looped.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Referenced.php:11 method App\Written\OtherRepo::fetch unresolved_receiver
+app/Written/Referenced.php:11 method App\Written\Repo::fetch unresolved_receiver
+app/Written/Reset.php:11 method App\Written\OtherRepo::fetch typed
+app/Written/Reset.php:11 method App\Written\Repo::fetch typed
+app/Written/Reset.php:16 method App\Written\Repo::fetch typed
+app/Written/Traited.php:11 method App\Written\Repo::fetch typed
+-- app/Written/Repo.php --
+<?php
+
+namespace App\Written;
+
+class Repo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Written/OtherRepo.php --
+<?php
+
+namespace App\Written;
+
+class OtherRepo
+{
+    public function fetch(): int
+    {
+        return 1;
+    }
+}
+-- app/Written/Destructured.php --
+<?php
+
+namespace App\Written;
+
+class Destructured
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(array $all, Repo $repo): void
+    {
+        $this->repo = $repo;
+        [$this->repo] = $all;
+    }
+}
+-- app/Written/Looped.php --
+<?php
+
+namespace App\Written;
+
+class Looped
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(array $all, Repo $repo): void
+    {
+        $this->repo = $repo;
+        foreach ($all as $this->repo) {
+        }
+    }
+}
+-- app/Written/Referenced.php --
+<?php
+
+namespace App\Written;
+
+class Referenced
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        $this->repo = $repo;
+        $held = &$this->repo;
+        $held = other();
+    }
+}
+-- app/Written/Lent.php --
+<?php
+
+namespace App\Written;
+
+class Lent
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        $this->repo = $repo;
+        $this->fill($this->repo);
+    }
+
+    public function fill(&$repo): void
+    {
+        $repo = other();
+    }
+}
+-- app/Written/LentParameter.php --
+<?php
+
+namespace App\Written;
+
+class LentParameter
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        $this->fill($repo);
+        $this->repo = $repo;
+    }
+
+    public function fill(&$repo): void
+    {
+        $repo = other();
+    }
+}
+-- app/Written/Captured.php --
+<?php
+
+namespace App\Written;
+
+class Captured
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        (function () use (&$repo) { $repo = other(); })();
+        $this->repo = $repo;
+    }
+}
+-- app/Written/Extracted.php --
+<?php
+
+namespace App\Written;
+
+class Extracted
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo, array $all): void
+    {
+        extract($all);
+        $this->repo = $repo;
+    }
+}
+-- app/Written/Coalesced.php --
+<?php
+
+namespace App\Written;
+
+class Coalesced
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        $this->repo = $repo;
+        $this->repo ??= other();
+    }
+}
+-- app/Written/Copied.php --
+<?php
+
+namespace App\Written;
+
+class Copied
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function with($other): void
+    {
+        $copy = clone $this;
+        $copy->repo = $other;
+    }
+
+    public function set(Repo $repo): void
+    {
+        $this->repo = $repo;
+    }
+}
+-- app/Written/Reset.php --
+<?php
+
+namespace App\Written;
+
+class Reset
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        if ($repo->fetch() > 0) {
+            $this->repo = $repo;
+        }
+    }
+
+    public function reset(): void
+    {
+        $this->repo = null;
+    }
+
+    public function swap(): void
+    {
+        $this->repo = new OtherRepo();
+    }
+}
+-- app/Written/Traited.php --
+<?php
+
+namespace App\Written;
+
+class Traited
+{
+    private $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    use Fills;
+}
+-- app/Written/Fills.php --
+<?php
+
+namespace App\Written;
+
+trait Fills
+{
+    public function one(Repo $repo): void
+    {
+        $this->repo = $repo;
+    }
+
+    public function two(): void
+    {
+        $this->repo = null;
+    }
+}
+-- app/Written/Inherited.php --
+<?php
+
+namespace App\Written;
+
+class Inherited extends Hydrated
+{
+    protected $repo = null;
+
+    public function run(): int
+    {
+        return $this->repo->fetch();
+    }
+
+    public function set(Repo $repo): void
+    {
+        $this->repo = $repo;
+    }
+}
+-- app/Written/Hydrated.php --
+<?php
+
+namespace App\Written;
+
+abstract class Hydrated
+{
+    public function hydrate($repo): void
+    {
+        $this->repo = $repo;
+    }
+}

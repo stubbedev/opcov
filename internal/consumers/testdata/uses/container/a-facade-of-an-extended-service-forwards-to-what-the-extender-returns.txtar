@@ -1,0 +1,31 @@
+{"targets": ["method App\\Services\\CachedLedger::cachedOnly"], "within": ["app/Uses/Extended.php"]}
+-- want --
+app/Uses/Extended.php:11 method App\Services\CachedLedger::cachedOnly typed
+-- app/Facades/Ledgers.php --
+<?php
+
+namespace App\Facades;
+
+use Illuminate\Support\Facades\Facade;
+
+class Ledgers extends Facade
+{
+    protected static function getFacadeAccessor()
+    {
+        return 'ledger';
+    }
+}
+-- app/Uses/Extended.php --
+<?php
+
+namespace App\Uses;
+
+use App\Facades\Ledgers;
+
+class Extended
+{
+    public function run(): void
+    {
+        Ledgers::cachedOnly();
+    }
+}
