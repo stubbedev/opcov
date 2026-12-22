@@ -352,7 +352,7 @@ func (s scopeCall) through(h *index.Hierarchy, receiver string, at called) (targ
 			return 0, false
 		}
 		return at.query.resolving(func(model string) (target.Resolution, bool) { return called, declares(h, model, s.owner, "") })
-	case h.Is(receiver, classRelation):
+	case h.Is(receiver, index.EloquentRelation):
 		if s.handled(h, receiver, at.scope) {
 			return 0, false
 		}
@@ -364,7 +364,7 @@ func (s scopeCall) through(h *index.Hierarchy, receiver string, at called) (targ
 			if !declares(h, model, s.owner, "") {
 				return 0, false
 			}
-			queried, ok := s.modelQuery(h, model, classRelation)
+			queried, ok := s.modelQuery(h, model, index.EloquentRelation)
 			return queried.Max(related), ok
 		})
 	}
@@ -399,6 +399,6 @@ func (f *framework) localScopeTriggers(class, method string) []trigger {
 	}
 	return []trigger{{occasions: []occasion{scopeCall{
 		owner: class, name: name, declared: declared,
-		builder: on(index.EloquentBuilder), relation: on(classRelation), resolvers: shadowsNaming(f.h, f.resolvers, name),
+		builder: on(index.EloquentBuilder), relation: on(index.EloquentRelation), resolvers: shadowsNaming(f.h, f.resolvers, name),
 	}}, resolution: target.Typed}}
 }

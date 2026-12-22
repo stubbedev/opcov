@@ -330,7 +330,7 @@ func relationshipOf(h *index.Hierarchy, look codex.Lookup) relationship {
 	if !declared.IsNil() {
 		for atom := range declared.Atoms() {
 			k, ok := h.Class(atom.Class())
-			if atom.Kind() != types.KindNamed || !ok || !h.Exists(classRelation) || !h.Is(atom.Class(), classRelation) {
+			if atom.Kind() != types.KindNamed || !ok || !h.Exists(index.EloquentRelation) || !h.Is(atom.Class(), index.EloquentRelation) {
 				continue
 			}
 			if named, ok := templatedModels(h, dst, k, atom, relationModels, ""); ok && len(named.Known) > 0 {

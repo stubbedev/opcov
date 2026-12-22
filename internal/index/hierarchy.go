@@ -15,10 +15,12 @@ import (
 )
 
 const (
-	EloquentModel   = `Illuminate\Database\Eloquent\Model`
-	EloquentBuilder = `Illuminate\Database\Eloquent\Builder`
-	builderFactory  = "newEloquentBuilder"
-	ClassFacade     = `Illuminate\Support\Facades\Facade`
+	EloquentModel      = `Illuminate\Database\Eloquent\Model`
+	EloquentBuilder    = `Illuminate\Database\Eloquent\Builder`
+	EloquentCollection = `Illuminate\Database\Eloquent\Collection`
+	EloquentRelation   = `Illuminate\Database\Eloquent\Relations\Relation`
+	builderFactory     = "newEloquentBuilder"
+	ClassFacade        = `Illuminate\Support\Facades\Facade`
 )
 
 type ScopeKind uint8

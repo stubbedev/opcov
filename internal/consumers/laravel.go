@@ -29,7 +29,6 @@ const (
 	classDispatcher          = `Illuminate\Contracts\Events\Dispatcher`
 	classEventFacade         = `Illuminate\Support\Facades\Event`
 	classEventProvider       = `Illuminate\Foundation\Support\Providers\EventServiceProvider`
-	classRelation            = `Illuminate\Database\Eloquent\Relations\Relation`
 	classObservedBy          = `Illuminate\Database\Eloquent\Attributes\ObservedBy`
 	classAsCommand           = `Symfony\Component\Console\Attribute\AsCommand`
 
@@ -152,7 +151,7 @@ var (
 	modelBooting = []string{"boot", "booting", "booted"}
 
 	builderModels    = queried{ancestor: index.EloquentBuilder, template: templateModel}
-	relationModels   = queried{ancestor: classRelation, template: templateRelated}
+	relationModels   = queried{ancestor: index.EloquentRelation, template: templateRelated}
 	queriedTemplates = []queried{builderModels, relationModels}
 )
 

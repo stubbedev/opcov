@@ -83,7 +83,7 @@ func (m castModel) related(name string) types.Type {
 	}
 	model := m.dst.Class(m.h.Canonical(relation.Model))
 	if relation.Many {
-		return m.dst.Named(eloquentCollection, types.Exact, m.dst.Int(), model)
+		return m.dst.Named(index.EloquentCollection, types.Exact, m.dst.Int(), model)
 	}
 	return m.dst.Union(model, m.dst.Null())
 }

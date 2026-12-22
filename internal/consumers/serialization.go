@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	eloquentCollection       = `Illuminate\Database\Eloquent\Collection`
 	eloquentAppendsAttribute = `Illuminate\Database\Eloquent\Attributes\Appends`
 	propertyAppends          = "appends"
 	serializedWord           = "\x00serialized"
@@ -81,7 +80,7 @@ type templatedKind struct {
 var templatedKinds = []templatedKind{
 	{modelQueries, builderModels},
 	{modelQueries, relationModels},
-	{modelCollections, queried{ancestor: eloquentCollection, template: templateModel}},
+	{modelCollections, queried{ancestor: index.EloquentCollection, template: templateModel}},
 	{modelFactories, factoryModels},
 }
 

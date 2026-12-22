@@ -151,3 +151,62 @@ func TestEditingATraitAProviderRegistersThroughRebuildsTheFrameworkFacts(t *test
 		t.Errorf("Edit(%s) = %s, want %s", registers, edited.Rebuild, index.FrameworkFacts)
 	}
 }
+
+func TestAMacroMayReplaceTheMethodOfAClassThatSharesItsHolder(t *testing.T) {
+	const (
+		macros   = "app/Support/Macros.php"
+		provider = `Illuminate\Support\ServiceProvider`
+		child    = `App\Providers\LocalMailProvider`
+	)
+	for name, c := range map[string]struct {
+		statement string
+		want      bool
+	}{
+		"on the class":        {statement: `\Illuminate\Support\ServiceProvider::macro('Chunk', fn () => 1);`, want: true},
+		"on a subclass":       {statement: `\App\Providers\LocalMailProvider::macro('chunk', fn () => 1);`, want: true},
+		"by an unread name":   {statement: `\Illuminate\Support\ServiceProvider::macro($name, fn () => 1);`, want: true},
+		"through a mixin":     {statement: `\Illuminate\Support\ServiceProvider::mixin($name);`, want: true},
+		"on an unread class":  {statement: `$name::macro('chunk', fn () => 1);`, want: true},
+		"on the class itself": {statement: `self::macro('chunk', fn () => 1);`, want: true},
+		"under another name":  {statement: `\Illuminate\Support\ServiceProvider::macro('each', fn () => 1);`},
+		"on an unrelated one": {statement: `\Illuminate\Support\Collection::macro('chunk', fn () => 1);`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := providersOf(t, map[string]index.Overlaid{macros: index.Contents([]byte("<?php\n\nnamespace App\\Support;\n\nfinal class Macros\n{\n    public function add($name): void\n    {\n        " + c.statement + "\n    }\n}\n"))})
+			for _, class := range []string{provider, child} {
+				if got := x.Hierarchy().MayHoldMacro(class, "chunk"); got != c.want {
+					t.Errorf("MayHoldMacro(%s) = %v, want %v", class, got, c.want)
+				}
+			}
+		})
+	}
+}
+
+func TestEditingInACastReplacementRebuildsTheFrameworkFacts(t *testing.T) {
+	const tuning = "app/Support/Tuning.php"
+	tune := func(statement string) []byte {
+		return []byte("<?php\n\nnamespace App\\Support;\n\nfinal class Tuning\n{\n    public function tune($model): void\n    {\n        " + statement + "\n    }\n}\n")
+	}
+	replaces := tune("$model->mergeCasts(['type' => 'string']);")
+	for name, c := range map[string]struct {
+		before, after []byte
+		recasts       bool
+	}{
+		"added":   {before: tune(""), after: replaces, recasts: false},
+		"removed": {before: replaces, after: tune(""), recasts: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := providersOf(t, map[string]index.Overlaid{tuning: index.Contents(c.before)})
+			if got := x.Hierarchy().RecastsAtRuntime(); got != c.recasts {
+				t.Errorf("RecastsAtRuntime() = %v, want %v", got, c.recasts)
+			}
+			edited, err := x.Edit(tuning, c.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if edited.Rebuild != index.FrameworkFacts {
+				t.Errorf("Edit(%s) = %s, want %s", tuning, edited.Rebuild, index.FrameworkFacts)
+			}
+		})
+	}
+}

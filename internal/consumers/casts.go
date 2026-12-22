@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	propertyCasts          = "casts"
 	methodCastUsing        = "castUsing"
 	methodCasterGet        = "get"
 	methodCasterSerialize  = "serialize"
@@ -34,7 +33,7 @@ func (t *castTable) overlay(casts []index.Cast) {
 
 func castsOf(h *index.Hierarchy, model string) castTable {
 	table := castTable{complete: true}
-	if property, ok := h.Lookup(target.Property, model, propertyCasts); ok {
+	if property, ok := h.Lookup(target.Property, model, index.CastsProperty); ok {
 		table.overlayType(property.Member().Value())
 	}
 	method, ok := h.Lookup(target.Method, model, index.CastsMethod)

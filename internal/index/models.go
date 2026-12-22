@@ -13,6 +13,7 @@ import (
 const (
 	EloquentAttribute     = `Illuminate\Database\Eloquent\Casts\Attribute`
 	CastsMethod           = "casts"
+	CastsProperty         = "casts"
 	PrefixScope           = "scope"
 	PrefixGet             = "get"
 	PrefixSet             = "set"
@@ -46,10 +47,11 @@ type modelBodies struct {
 	casts     map[string]MethodCasts
 	getters   map[methodKey]string
 	relations map[methodKey]Relation
+	replaces  replacements
 }
 
 var (
-	modelBodyWords  = []string{CastsMethod, ShortName(EloquentAttribute), `Eloquent\Relations`}
+	modelBodyWords  = append([]string{CastsMethod, CastsProperty, ShortName(EloquentAttribute), `Eloquent\Relations`}, replacementWords...)
 	RelationsToOne  = []string{"hasOne", "belongsTo", "morphOne", "hasOneThrough"}
 	RelationsToMany = []string{"hasMany", "belongsToMany", "morphMany", "morphToMany", "morphedByMany", "hasManyThrough"}
 )
@@ -86,14 +88,15 @@ func readModelBodies(files []scanned) modelBodies {
 func declaresModelBodies(s *Source) bool {
 	b := newModelBodies()
 	b.read(s)
-	return len(b.casts)+len(b.getters)+len(b.relations) > 0
+	return len(b.casts)+len(b.getters)+len(b.relations) > 0 || b.replaces.any()
 }
 
-func (b modelBodies) read(s *Source) {
+func (b *modelBodies) read(s *Source) {
 	if !slices.ContainsFunc(modelBodyWords, func(word string) bool { return strings.Contains(s.Src, word) }) {
 		return
 	}
 	r := bodyReader{s: s, in: consteval.New(s.Src, s.Names, consteval.Options{})}
+	b.replaces.read(&r)
 	declared := map[uint32]codex.ClassLike{}
 	for class := range s.Scan.Classes() {
 		declared[class.Span().Start] = class
