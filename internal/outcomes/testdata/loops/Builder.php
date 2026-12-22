@@ -498,6 +498,12 @@ final class SizedCalls
         }
         foreach ($flagged as $flaggedPiece) {
         }
+        $dropped = preg_split('/a/', 'a', -1, PREG_SPLIT_NO_EMPTY);
+        if ($dropped === false) {
+            return;
+        }
+        foreach ($dropped as $droppedPiece) {
+        }
         $spliced = [1, 2];
         array_splice($spliced, $sizes['x']);
         foreach ($spliced as $leftBySplice) {

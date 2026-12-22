@@ -11,7 +11,6 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -409,9 +408,6 @@ func (h *Hierarchy) Bound(abstract string) (string, bool) {
 		if concrete, ok := h.app.Concrete(abstract); ok {
 			return h.Canonical(concrete), h.Exists(concrete)
 		}
-	}
-	if abstract == scripts.ApplicationKey {
-		return scripts.ApplicationClass, h.Exists(scripts.ApplicationClass)
 	}
 	return h.Canonical(abstract), h.Exists(abstract)
 }

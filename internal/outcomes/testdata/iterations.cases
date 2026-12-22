@@ -121,6 +121,8 @@ foreach explodedByName maybe_empty
 foreach explodedShort maybe_empty
 foreach explodedSpread maybe_empty
 foreach paddedToNothing maybe_empty
+# PREG_SPLIT_NO_EMPTY leaves nothing of a text that is all separators
+foreach droppedPiece maybe_empty
 # preg_split() also returns false, so any doubtful argument leaves it unproven
 foreach limitedPiece maybe_empty
 foreach flaggedPiece maybe_empty
