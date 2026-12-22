@@ -1,12 +1,15 @@
 package syntax
 
 import (
+	"math/bits"
 	"slices"
 
 	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/kind"
 	"github.com/stubbedev/opcov/internal/plan"
 )
+
+const maxWeighedCandidates = 12
 
 type siteClass uint8
 
@@ -70,6 +73,7 @@ type site struct {
 	edges     []kind.EdgeKind
 	construct constructID
 	detail    detail
+	operand   constructID
 }
 
 func (s *site) claimed(line cfg.Line) (presence, bool) {
@@ -79,6 +83,10 @@ func (s *site) claimed(line cfg.Line) (presence, bool) {
 		}
 	}
 	return 0, false
+}
+
+func (s *site) claimsOnly(line cfg.Line) bool {
+	return len(s.claims) == 1 && s.claims[0].lines == lineRange{first: line, last: line}
 }
 
 type OutcomeRef struct {
@@ -155,6 +163,47 @@ func present(found []candidate, sources int) ([]candidate, bool) {
 	return nil, false
 }
 
+func onlyConsistent(sites []site, found []candidate, line cfg.Line, sources int) ([]candidate, bool) {
+	found = slices.DeleteFunc(slices.Clone(found), func(c candidate) bool { return c.presence == optimizedAway })
+	elsewhere := func(c candidate) bool { return !sites[c.site].claimsOnly(line) }
+	if len(found) > maxWeighedCandidates || slices.ContainsFunc(found, elsewhere) {
+		return nil, false
+	}
+	var only []candidate
+	for chosen := range uint(1) << len(found) {
+		if bits.OnesCount(chosen) != sources || !consistent(sites, found, chosen) {
+			continue
+		}
+		if only != nil {
+			return nil, false
+		}
+		for index, each := range found {
+			if chosen>>index&1 == 1 {
+				only = append(only, each)
+			}
+		}
+	}
+	return only, only != nil
+}
+
+func consistent(sites []site, found []candidate, chosen uint) bool {
+	for outer, each := range found {
+		if chosen>>outer&1 == 1 {
+			continue
+		}
+		absent := &sites[each.site]
+		if each.presence == emitted {
+			return false
+		}
+		for inner, other := range found {
+			if chosen>>inner&1 == 1 && absent.operand == sites[other.site].construct {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func shortfall(sources, found int) Unmatched {
 	if found == 0 {
 		return NoConstruct{}
@@ -175,13 +224,33 @@ func groupOrdinals(outcomes []OutcomeRef) map[groupKey][]cfg.OpIndex {
 	return groups
 }
 
+func repeatedLoops(sites []site, groups map[groupKey][]cfg.OpIndex) map[constructID]bool {
+	repeated := map[constructID]bool{}
+	for key := range groups {
+		if key.class != loopTestSite {
+			continue
+		}
+		for _, found := range candidates(sites, key.class, key.line) {
+			repeated[sites[found.site].construct] = true
+		}
+	}
+	return repeated
+}
+
 func assignOrdinals(sites []site, outcomes []OutcomeRef) map[assignmentKey]assignment {
 	assigned := map[assignmentKey]assignment{}
-	for key, sources := range groupOrdinals(outcomes) {
+	groups := groupOrdinals(outcomes)
+	repeated := repeatedLoops(sites, groups)
+	for key, sources := range groups {
 		slices.Sort(sources)
 		sources = slices.Compact(sources)
-		found := candidates(sites, key.class, key.line)
+		found := slices.DeleteFunc(candidates(sites, key.class, key.line), func(c candidate) bool {
+			return sites[c.site].detail.part == unrepeatedTest && repeated[sites[c.site].construct]
+		})
 		reached, settled := present(found, len(sources))
+		if !settled {
+			reached, settled = onlyConsistent(sites, found, key.line, len(sources))
+		}
 		for index, source := range sources {
 			result := assignment{unmatched: shortfall(len(sources), len(found))}
 			if settled {

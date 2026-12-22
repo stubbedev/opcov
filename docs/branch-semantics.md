@@ -276,10 +276,14 @@ The mapper also follows the compiler where it moves or drops an opcode:
   \DIRECTORY_SEPARATOR || $a` has no short-circuit. Such a construct is matched
   only when the line has as many opcodes as constructs with it counted; an
   operand that folds only if its constant is known (`Foo::BAR && $a`) is tried
-  next, and constructs that always compile come last.
+  next, and constructs that always compile come last. Where one line leaves
+  several `&&` or `||` of a chain to choose from, an operator compiles whenever
+  the one that is its left operand does: the opcode left of `\PHP_INT_SIZE === 8
+  && \defined('X') && $a && $b` is the last `&&`.
 - Constants inside an array literal carry the line on which the array starts,
-  and those in the conditions of a `match` the line of its subject, so a
-  condition ending in `=== null` does too.
+  and those in the conditions of a `match` or `switch` the line of its subject,
+  up to the first condition that is not a literal or constant. A condition
+  ending in `=== null` does too.
 - When the last argument of a call is a plain variable, the line is that of the
   first argument, unless PHP already knows the function while compiling. An
   assignment to a variable carries the line of the variable, and a closure the
@@ -287,7 +291,10 @@ The mapper also follows the compiler where it moves or drops an opcode:
 - A `match` compiled to a jump table has one opcode on the line of its subject;
   any other has one on the line of each condition, for that arm only.
 - The entry of a `finally` after an exception carries the line of its first
-  statement, and a `for` without a condition that of its last increment.
+  statement, and a `for` without a condition that of its last increment, or of
+  the last statement of its body when it has none.
+- A `for` or `while` whose body always returns or throws compiles to no loop. Its
+  test has `IfTrue` and `IfFalse` instead of `LoopBack` and `LoopExit`.
 
 A line that still allows two readings stays unmatched.
 
@@ -301,12 +308,13 @@ with every file selected, PHP 8.5.13), with `write_report()` and `opcov doctor
 | 339,240 | 29,584 | 309,656 | 309,647 (99.997 %) |
 
 `Engine` outcomes (the fallback edge of a frameless call) have no source
-construct by design and are left out. The 9 source outcomes without a span are:
+construct by design and are left out. Of the 9 source outcomes that had no span
+in that measurement, 4 were on the test of a `for` and a `while (true)` whose
+body always returns or throws; the mapper matches those now. The others are:
 
 | Outcomes | Cause |
 |---|---|
 | 5 | `MatchArm` of a `match` that is the body of an outer arm on the same line, where class constants of another class decide whether either is a jump table. |
-| 4 | `IfTrue`/`IfFalse` on the test of a `for` and a `while (true)` whose body always returns or throws: no path reaches a second iteration, so the compiled code has no loop, while the source has one. |
 
 ## Loop findings
 

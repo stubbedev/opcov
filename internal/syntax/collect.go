@@ -581,9 +581,14 @@ func (c *collector) loopLevels(level ast.Expr) loopLevels {
 	return loopLevels{count: uint64(count), limited: true}
 }
 
-func (c *collector) loop(span ast.Span, loop kind.LoopKind, claim ast.Span) {
-	if id, recorded := c.record(span, loopShape{loop: loop}); recorded {
-		c.site(id, loopTestSite, wholeConstruct, everywhere(claim)...)
+func (c *collector) loop(span ast.Span, loop kind.LoopKind, test ast.Span) {
+	id, recorded := c.record(span, loopShape{loop: loop})
+	if !recorded {
+		return
+	}
+	c.site(id, loopTestSite, wholeConstruct, everywhere(test)...)
+	if loop != kind.DoWhile {
+		c.within(conditional, func() { c.site(id, conditionSite, detail{part: unrepeatedTest}, everywhere(test)...) })
 	}
 }
 
@@ -648,7 +653,18 @@ func (c *collector) binary(binary ast.Binary) {
 		skipped = folded.possible()
 	}
 	c.within(folded.presence(), func() { c.branch(binary.Span(), branch, class, left) })
+	c.decidedBy(left)
 	c.within(whenSkipped(skipped), func() { c.expression(binary.Right()) })
+}
+
+func (c *collector) decidedBy(operand ast.Expr) {
+	binary, isBinary := ast.As[ast.Binary](operand)
+	if !isBinary || c.current.constant {
+		return
+	}
+	if branch, _, short := shortCircuit(binary.Op()); short {
+		c.current.function.sites[len(c.current.function.sites)-1].operand = constructID{span: c.index.span(binary.Span()), kind: branch}
+	}
 }
 
 func isDestructuring(e ast.Expr) bool {
@@ -732,11 +748,10 @@ func (c *collector) match(match ast.Match) {
 	if recorded && table.possible() {
 		c.within(whenSkipped(!table.certain), func() { c.armSite(id, wholeConstruct, nil, everywhere(subject.Span())) })
 	}
-	evaluated := c.landings(subject, c.current.evaluated)
+	compare := c.comparing(subject)
 	for index, arm := range arms.All() {
 		for _, condition := range arm.Conds().All() {
-			c.evaluating(evaluated, func() { c.expression(condition) })
-			landed := c.landed(condition, evaluated)
+			landed := compare(condition)
 			conditions--
 			if !recorded || table.certain {
 				continue
@@ -751,6 +766,18 @@ func (c *collector) match(match ast.Match) {
 	}
 	for _, arm := range arms.All() {
 		c.expression(arm.Body())
+	}
+}
+
+func (c *collector) comparing(subject ast.Expr) func(ast.Expr) []landing {
+	evaluated := c.landings(subject, c.current.evaluated)
+	return func(condition ast.Expr) []landing {
+		c.evaluating(evaluated, func() { c.expression(condition) })
+		landed := c.landed(condition, evaluated)
+		if !c.jumpTableKey(condition).possible() {
+			evaluated = nil
+		}
+		return landed
 	}
 }
 
@@ -796,14 +823,13 @@ func (c *collector) switchStatement(statement ast.Switch) {
 	cases := statement.Cases()
 	form := newSwitchShape(c.switchSubject(subject), c.clauses(cases))
 	id, recorded := c.record(statement.Span(), form)
-	jumpsToDefault := func() {}
+	compare, jumpsToDefault := c.comparing(subject), func() {}
 	for index, current := range cases.All() {
 		condition := current.Cond()
 		if condition.IsNil() {
 			continue
 		}
-		c.expression(condition)
-		landed := append(everywhere(condition.Span()), landing{span: subject.Span(), presence: conditional})
+		landed := compare(condition)
 		compared := detail{part: casePart, index: index}
 		if !recorded {
 			continue
@@ -873,14 +899,44 @@ func (c *collector) forStatement(loop ast.For) {
 	for _, condition := range conditions.All() {
 		c.expression(condition)
 	}
-	claim := loop.Span()
-	switch increments := loop.Loop(); {
+	c.loop(loop.Span(), kind.For, forTest(loop))
+}
+
+func forTest(loop ast.For) ast.Span {
+	conditions, increments := loop.Cond(), loop.Loop()
+	switch {
 	case conditions.Len() > 0:
-		claim = between(conditions.At(0).Span(), conditions.At(conditions.Len()-1).Span())
+		return between(conditions.At(0).Span(), conditions.At(conditions.Len()-1).Span())
 	case increments.Len() > 0:
-		claim = increments.At(increments.Len() - 1).Span()
+		return increments.At(increments.Len() - 1).Span()
 	}
-	c.loop(loop.Span(), kind.For, claim)
+	if last, found := lastStatement(loop.Body()); found {
+		return compiledLast(last)
+	}
+	return loop.Span()
+}
+
+func lastStatement(body ast.Stmt) (ast.Stmt, bool) {
+	if body.Kind() != ast.KindBlock {
+		return body, isExecutable(body)
+	}
+	statements := ast.Narrow[ast.Block](body).Stmts()
+	if statements.Len() == 0 {
+		return body, false
+	}
+	return lastStatement(statements.At(statements.Len() - 1))
+}
+
+func compiledLast(statement ast.Stmt) ast.Span {
+	switch statement.Kind() {
+	case ast.KindFor:
+		return forTest(ast.Narrow[ast.For](statement))
+	case ast.KindWhile:
+		return ast.Narrow[ast.While](statement).Cond().Span()
+	case ast.KindDoWhile:
+		return ast.Narrow[ast.DoWhile](statement).Cond().Span()
+	}
+	return statement.Span()
 }
 
 func (c *collector) while(loop ast.While) {

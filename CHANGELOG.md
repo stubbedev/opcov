@@ -77,6 +77,11 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov gate` reports an untaken `match` arm that it left out when another
   `match` in the same function took the arm with the same number. A gate that
   passed can now list such arms.
+- `opcov doctor --report` no longer lists these outcomes as having no source
+  construct: the test of a `for` or `while` whose body always returns or throws,
+  a loop inside a `for (;;)`, an `&&` or `||` in the first condition of a
+  `match (true)` or `switch (true)`, and one in a chain whose other operands PHP
+  evaluates while compiling.
 
 ## [0.7.0] - 2026-12-12
 

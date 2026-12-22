@@ -176,6 +176,7 @@ const (
 	whole detailPart = iota
 	casePart
 	defaultPart
+	unrepeatedTest
 	catchType
 )
 
@@ -313,7 +314,7 @@ func (s branchShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Locat
 }
 
 func (s loopShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Location, Unmatched) {
-	if at.part == whole && slices.Contains(loopOutcomes[s.loop], edge) {
+	if at.part == whole && slices.Contains(loopOutcomes[s.loop], edge) || at.part == unrepeatedTest {
 		return c.locate(edge, c.span), nil
 	}
 	return Location{}, c.mismatch()
