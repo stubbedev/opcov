@@ -120,7 +120,7 @@ type measured struct {
 
 type plan struct {
 	measured map[report.SourcePath]*measured
-	touched  map[report.SourcePath]int
+	touched  map[string]int
 	scope    Scope
 }
 
@@ -289,7 +289,7 @@ func checkEntry(header report.Header, p *plan, path report.SourcePath, file repo
 		}
 		return checked{path: path, index: m.index, changed: true, effect: measuredEffect(header, m, file), fileTests: whole}, nil
 	}
-	if index, found := p.touched[path]; found {
+	if index, found := p.touched[path.String()]; found {
 		return checked{path: path, index: index, changed: true, fileTests: whole}, nil
 	}
 	disk := header.Paths.DiskPath(path)
@@ -326,14 +326,14 @@ func Evaluate(input Input) (Result, *failure.Failure) {
 			c.testClasses[class] = true
 		}
 	}
-	p := &plan{measured: map[report.SourcePath]*measured{}, touched: map[report.SourcePath]int{}, scope: input.Scope}
+	p := &plan{measured: map[report.SourcePath]*measured{}, touched: map[string]int{}, scope: input.Scope}
 	effects := make([]Effect, len(input.Patch))
 	for index, file := range input.Patch {
 		names := slices.DeleteFunc([]string{file.Old, file.New}, func(name string) bool { return name == "" })
 		for _, name := range names {
 			if path, inside := gate.Resolve(input.Header.Paths, input.Base, name); inside {
-				if _, seen := p.touched[path]; !seen {
-					p.touched[path] = index
+				if _, seen := p.touched[path.String()]; !seen {
+					p.touched[path.String()] = index
 				}
 			}
 		}
@@ -393,5 +393,5 @@ func Evaluate(input Input) (Result, *failure.Failure) {
 		}
 		effects[p.measured[path].index] = effect
 	}
-	return aggregate(input.Patch, effects, whole)
+	return aggregate(input.Patch, effects, whole, p.touched)
 }

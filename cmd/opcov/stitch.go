@@ -13,7 +13,6 @@ import (
 	"github.com/stubbedev/opcov/internal/cli"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/filter"
-	"github.com/stubbedev/opcov/internal/gate"
 	"github.com/stubbedev/opcov/internal/impact"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/stream"
@@ -185,21 +184,6 @@ func (r rerun) replaces(subject report.Subject) bool {
 	return !named || r.classes[lowered] || r.testClasses[lowered]
 }
 
-func (s stitching) touched(paths report.PathBase) map[string]bool {
-	touched := map[string]bool{}
-	for _, file := range s.patch {
-		for _, name := range []string{file.Old, file.New} {
-			if name == "" {
-				continue
-			}
-			if path, inside := gate.Resolve(paths, s.base, name); inside {
-				touched[path.String()] = true
-			}
-		}
-	}
-	return touched
-}
-
 func (s stitching) run() *failure.Failure {
 	header, failed := stream.Header(s.baseline)
 	if failed != nil {
@@ -222,12 +206,11 @@ func (s stitching) run() *failure.Failure {
 	if failed := builtFromDisk(s.partial, partial); failed != nil {
 		return failed
 	}
-	touched := s.touched(header.Paths)
 	changed := func(path report.SourcePath) bool {
 		if host, isEval := filter.EvalHost(path.String()); isEval {
-			return touched[host]
+			return result.Touches(host)
 		}
-		return touched[path.String()]
+		return result.Touches(path.String())
 	}
 	return writeAtomically(s.output, func(out *bufio.Writer) error {
 		return s.write(out, rerunOf(&result).replaces, changed)

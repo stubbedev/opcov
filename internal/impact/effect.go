@@ -255,6 +255,12 @@ type Result struct {
 	Tests   []string
 	Classes []string
 	Changes []ChangeImpact
+	touched map[string]int
+}
+
+func (r *Result) Touches(path string) bool {
+	_, touched := r.touched[path]
+	return touched
 }
 
 func (r *Result) Verdict() failure.Verdict {
@@ -274,9 +280,9 @@ func (r *Result) unboundedChanges() int {
 	return count
 }
 
-func aggregate(patch changes.Patch, effects []Effect, whole []*reached) (Result, *failure.Failure) {
+func aggregate(patch changes.Patch, effects []Effect, whole []*reached, touched map[string]int) (Result, *failure.Failure) {
 	s := &selection{tests: map[string]bool{}, classes: map[string]bool{}}
-	result := Result{Changes: make([]ChangeImpact, 0, len(effects))}
+	result := Result{Changes: make([]ChangeImpact, 0, len(effects)), touched: touched}
 	for index, file := range patch {
 		effect := effects[index]
 		if effect == nil {
