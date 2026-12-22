@@ -67,7 +67,7 @@ func truthiness(t types.Type) (Always, bool) {
 }
 
 func (f *file) decide(test Test, operand ast.Expr) (Always, string, bool) {
-	if !f.trusted(operand, everyDoubt) {
+	if !f.trusted(operand, everyDoubt&^converted) {
 		return 0, "", false
 	}
 	typed := f.result.TypeOf(operand.ID())

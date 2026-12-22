@@ -8,13 +8,18 @@ import (
 )
 
 type held struct {
-	vars map[string]promise
-	dead bool
+	vars   map[string]promise
+	tested map[string]bool
+	dead   bool
 }
 
-func nothingHeld(dead bool) held { return held{vars: map[string]promise{}, dead: dead} }
+func nothingHeld(dead bool) held {
+	return held{vars: map[string]promise{}, tested: map[string]bool{}, dead: dead}
+}
 
-func (h held) clone() held { return held{vars: maps.Clone(h.vars), dead: h.dead} }
+func (h held) clone() held {
+	return held{vars: maps.Clone(h.vars), tested: maps.Clone(h.tested), dead: h.dead}
+}
 
 func (h held) meet(other held) held {
 	if h.dead {
@@ -29,10 +34,17 @@ func (h held) meet(other held) held {
 			met.vars[name] = both
 		}
 	}
+	for name := range h.tested {
+		if other.tested[name] {
+			met.tested[name] = true
+		}
+	}
 	return met
 }
 
-func (h held) equal(other held) bool { return h.dead == other.dead && maps.Equal(h.vars, other.vars) }
+func (h held) equal(other held) bool {
+	return h.dead == other.dead && maps.Equal(h.vars, other.vars) && maps.Equal(h.tested, other.tested)
+}
 
 type jump struct {
 	broke     held
@@ -58,6 +70,9 @@ func (f *file) follow(s *scope, body ast.Block) {
 	if name, rows := f.chunkRows(s); rows.rows {
 		w.set(name, rows)
 	}
+	for name := range f.capturing[s.function] {
+		w.now.tested[name] = s.captured[name]
+	}
 	w.block(body.Stmts())
 }
 
@@ -68,6 +83,11 @@ func (w *flow) observe() {
 }
 
 func (w *flow) set(name string, p promise) {
+	delete(w.now.tested, name)
+	w.promise(name, p)
+}
+
+func (w *flow) promise(name string, p promise) {
 	if p.empty() || name == token.TextThis || w.s.referenced[name] || w.now.dead {
 		delete(w.now.vars, name)
 	} else {
@@ -85,6 +105,7 @@ func (w *flow) disturb() {
 func (w *flow) forget() {
 	w.disturbed++
 	clear(w.now.vars)
+	clear(w.now.tested)
 	w.observe()
 }
 
@@ -92,7 +113,7 @@ func (w *flow) die() { w.now = nothingHeld(true) }
 
 func (w *flow) share(name string) {
 	if p, found := w.now.vars[name]; found && p.fresh {
-		w.set(name, p.shared())
+		w.promise(name, p.shared())
 	}
 }
 
@@ -175,6 +196,9 @@ func (w *flow) unset(unset ast.Unset) {
 			continue
 		}
 		w.target(target)
+		if v, found := base(target); found {
+			w.untest(w.f.name(v))
+		}
 	}
 }
 
@@ -380,7 +404,7 @@ func (w *flow) condition(e ast.Expr) (whenTrue, whenFalse held) {
 		plain := w.now.clone()
 		p := w.now.vars[name]
 		p.rows = true
-		w.set(name, p)
+		w.promise(name, p)
 		if nonEmptyWhen {
 			return w.now, plain
 		}
@@ -391,5 +415,5 @@ func (w *flow) condition(e ast.Expr) (whenTrue, whenFalse held) {
 	if e.Kind() == ast.KindUnary || e.Kind() == ast.KindBinary {
 		w.read(e)
 	}
-	return w.now.clone(), w.now
+	return w.tests(e)
 }

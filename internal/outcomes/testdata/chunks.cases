@@ -162,3 +162,26 @@ stubs app/Overlaid/Kept.php eitherUnguarded maybe_empty
 stubs app/Overlaid/Kept.php assignedPastNullsafe maybe_empty
 stubs app/Overlaid/Kept.php pastArguments maybe_empty
 stubs app/Overlaid/Kept.php pastNamedCallback maybe_empty
+# a class overrides even a private method of the trait it uses
+stubs app/Overlaid/Defaults.php selfRow maybe_empty
+stubs app/Overlaid/Defaults.php staticRow maybe_empty
+stubs app/Overlaid/Defaults.php itemRow maybe_empty
+# a method only a docblock lists still forwards to the query, a declared one does not
+stubs app/Overlaid/Documenting.php documentedRow non_empty
+stubs app/Overlaid/Documenting.php declaredRow maybe_empty
+stubs app/Overlaid/Documenting.php bothRow maybe_empty
+stubs app/Overlaid/Documenting.php narrowedRow maybe_empty
+stubs app/Overlaid/Documenting.php keptRow non_empty
+# a path only a docblock rules out may empty an array, unless a check past it proves the array filled
+stubs app/Overlaid/Converted.php ranged non_empty
+stubs app/Overlaid/Dropped.php emptied maybe_empty
+stubs app/Overlaid/Dropped.php tested non_empty
+stubs app/Overlaid/Dropped.php untested maybe_empty
+stubs app/Overlaid/Dropped.php taken maybe_empty
+stubs app/Overlaid/Dropped.php added non_empty
+stubs app/Overlaid/Dropped.php unset maybe_empty
+stubs app/Overlaid/Dropped.php popped maybe_empty
+stubs app/Overlaid/Dropped.php cleared maybe_empty
+stubs app/Overlaid/Dropped.php replaced maybe_empty
+stubs app/Overlaid/Dropped.php drained maybe_empty
+stubs app/Overlaid/Dropped.php worded maybe_empty

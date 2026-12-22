@@ -77,7 +77,7 @@ func (f *file) filledArray(e ast.Expr) (string, bool) {
 	if fed := f.fed(e); nonEmpty(fed) {
 		return display(fed), true
 	}
-	if !f.trusted(e, missedLookup) {
+	if !f.trusted(e, missedLookup) && !f.testedArray(e) {
 		return "", false
 	}
 	if typed := f.result.TypeOf(e.ID()); nonEmpty(typed) {

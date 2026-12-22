@@ -35,8 +35,11 @@ func (f *file) promisesResult(n ast.Node) bool {
 
 func (f *file) refinement(on received) (types.Type, bool) {
 	name := f.methodName(on.call)
-	if name == mapMethod {
+	switch name {
+	case mapMethod:
 		return f.mappedCollection(on.call)
+	case pluckMethod:
+		return f.pluckedCollection(on.call)
 	}
 	if !on.held.rows {
 		return types.Type{}, false
@@ -59,8 +62,14 @@ func (f *file) refinement(on received) (types.Type, bool) {
 
 func (f *file) mappedCollection(call ast.MethodCall) (types.Type, bool) {
 	item, typed := f.mapped(call)
-	collection := f.result.TypeOf(call.ID())
-	if !typed || collection.NumAtoms() != 1 || collection.Kind() != types.KindNamed || collection.Len() != collectionTemplates {
+	if !typed {
+		return types.Type{}, false
+	}
+	return f.holding(f.result.TypeOf(call.ID()), item)
+}
+
+func (f *file) holding(collection, item types.Type) (types.Type, bool) {
+	if collection.NumAtoms() != 1 || collection.Kind() != types.KindNamed || collection.Len() != collectionTemplates {
 		return types.Type{}, false
 	}
 	return f.arena.Named(collection.Class(), collection.Late(), f.arena.Import(collection.At(0)), f.arena.Import(item)), true

@@ -3,6 +3,7 @@ package outcomes
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,7 @@ const (
 	chunkCases      = "chunks.cases"
 	loopsDir        = "testdata/loops"
 	loopsTarget     = "app/Loops"
+	documentedDir   = "testdata/documented"
 	outcomesDir     = "testdata/outcomes"
 	outcomesTarget  = "app"
 	builderFile     = "Builder.php"
@@ -84,10 +86,11 @@ var (
 	outcomesProject = &fixture{root: outcomesFixture, overlay: outcomesDir, target: outcomesTarget, runtime: withoutExtensions}
 	loopsProject    = &fixture{root: projectFixture, overlay: loopsDir, target: loopsTarget, runtime: consumers.Runtime}
 	chunksProjects  = map[string]*fixture{
-		"exports":  {root: chunksFixture, overlay: exportsDir, target: exportsTarget, runtime: consumers.Runtime},
-		"ledger":   {root: ledgerFixture, overlay: ledgerDir, target: ledgerTarget, runtime: consumers.Runtime},
-		"stubs":    {root: stubsFixture, overlay: stubsDir, target: stubsTarget, runtime: consumers.Runtime},
-		"iterated": {root: stubsFixture, overlay: iteratedDir, target: stubsTarget, runtime: consumers.Runtime},
+		"exports":    {root: chunksFixture, overlay: exportsDir, target: exportsTarget, runtime: consumers.Runtime},
+		"ledger":     {root: ledgerFixture, overlay: ledgerDir, target: ledgerTarget, runtime: consumers.Runtime},
+		"stubs":      {root: stubsFixture, overlay: stubsDir, target: stubsTarget, runtime: consumers.Runtime},
+		"documented": {root: stubsFixture, overlay: documentedDir, runtime: consumers.Runtime},
+		"iterated":   {root: stubsFixture, overlay: iteratedDir, target: stubsTarget, runtime: consumers.Runtime},
 	}
 )
 
@@ -104,16 +107,17 @@ func (f *fixture) open(tb testing.TB) *Prover {
 
 func (f *fixture) build() (*Prover, error) {
 	overlay := map[string]index.Overlaid{}
-	entries, err := os.ReadDir(f.overlay)
+	files := os.DirFS(f.overlay)
+	err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		contents, err := fs.ReadFile(files, path)
+		overlay[filepath.Join(f.target, path)] = index.Contents(contents)
+		return err
+	})
 	if err != nil {
 		return nil, err
-	}
-	for _, entry := range entries {
-		contents, err := os.ReadFile(filepath.Join(f.overlay, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		overlay[filepath.Join(f.target, entry.Name())] = index.Contents(contents)
 	}
 	project, err := index.Open(f.root)
 	if err != nil {
@@ -131,7 +135,11 @@ func (f *fixture) build() (*Prover, error) {
 
 func (f *fixture) source(tb testing.TB, path string) string {
 	tb.Helper()
-	contents, err := os.ReadFile(filepath.Join(f.overlay, filepath.Base(path)))
+	overlaid, err := filepath.Rel(f.target, path)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	contents, err := os.ReadFile(filepath.Join(f.overlay, overlaid))
 	if errors.Is(err, os.ErrNotExist) {
 		contents, err = os.ReadFile(filepath.Join(f.root, path))
 	}

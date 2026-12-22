@@ -68,6 +68,7 @@ func (f *file) sizing(n ast.Node, target callee) doubt {
 	resized := false
 	for position, arg := range ast.ArgsOf(n).Args().All() {
 		given := f.taint(arg.Value())
+		given.self &^= converted
 		if arg.Unpack() {
 			found |= given.element().self
 			resized = resized || given.element().self != 0

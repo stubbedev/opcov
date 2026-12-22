@@ -1,6 +1,7 @@
 package outcomes
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,7 +25,9 @@ func (w *flow) read(e ast.Expr) promise {
 func (w *flow) promised(e ast.Expr) promise {
 	switch e.Kind() {
 	case ast.KindVariable:
-		return w.now.vars[w.f.name(ast.Narrow[ast.Variable](e))]
+		name := w.f.name(ast.Narrow[ast.Variable](e))
+		w.f.tested[e.ID()] = w.now.tested[name]
+		return w.now.vars[name]
 	case ast.KindAssign:
 		return w.assign(ast.Narrow[ast.Assign](e))
 	case ast.KindMethodCall:
@@ -89,12 +92,14 @@ func (w *flow) visit(n ast.Node) {
 }
 
 func (w *flow) settle(n ast.Node) {
+	w.rewritten(n)
 	if w.f.disturbs(n) {
 		w.disturb()
 	}
 }
 
 func (w *flow) capture(closure ast.Expr) {
+	w.f.capturing[closure.ID()] = maps.Clone(w.now.tested)
 	ast.Walk(closure, func(n ast.Node) bool {
 		if v, isVariable := ast.As[ast.Variable](n); isVariable {
 			w.share(w.f.name(v))
@@ -147,6 +152,7 @@ func (w *flow) target(target ast.Expr) {
 		}
 		if name, isVariable := w.f.variableName(fetch.Array()); isVariable {
 			w.set(name, promise{})
+			w.test(name)
 			return
 		}
 		w.target(fetch.Array())
@@ -173,6 +179,10 @@ func (w *flow) call(call ast.MethodCall) promise {
 			w.set(w.f.name(v), promise{})
 		}
 		p = w.f.fetched(call)
+		if _, plucked := w.f.pluckedCollection(call); plucked {
+			w.f.receivers[call.ID()] = received{call: call}
+			p = promise{typed: true, fresh: true}
+		}
 	case w.disturbed == before:
 		w.f.receivers[call.ID()] = received{call: call, held: receiver}
 		p = w.f.kept(retained, receiver, call)

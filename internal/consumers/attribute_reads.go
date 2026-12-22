@@ -30,6 +30,32 @@ func EnumCast(h *index.Hierarchy, class, attribute string) (string, bool) {
 	return enum, ok
 }
 
+func ReadsRaw(h *index.Hierarchy, class, attribute string) bool {
+	return everyModelReads(h, class, attribute, func(class codex.Class, cast string) bool {
+		model := castModel{h: h, dst: types.NewArena(), class: class}
+		_, accessed := model.accessor(attribute)
+		return !accessed && cast == "" && model.datesNeither(attribute)
+	})
+}
+
+func (m castModel) datesNeither(attribute string) bool {
+	for _, column := range timestampColumns {
+		declaring, ok := m.h.Declaring(target.Method, m.class.Name(), column.getter)
+		if !ok {
+			continue
+		}
+		constant, declared := m.class.Constant(column.constant)
+		if !declared || !listed([]string{index.EloquentModel, eloquentHasTimestamps}, declaring) {
+			return false
+		}
+		text, literal := literalText(constant.Member().Value())
+		if text == attribute || !literal && constant.Member().Value().Kind() != types.KindNull {
+			return false
+		}
+	}
+	return true
+}
+
 func NeverReadsArray(h *index.Hierarchy, class, attribute string) bool {
 	return everyModelReads(h, class, attribute, func(class codex.Class, cast string) bool {
 		model := castModel{h: h, dst: types.NewArena(), class: class}

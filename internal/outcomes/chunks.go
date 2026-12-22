@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
@@ -161,8 +162,8 @@ func (f *file) everyRuntimeForwards(class string) bool {
 func (f *file) declaredBelow(class, method string) bool {
 	hierarchy := f.x.Hierarchy()
 	return slices.ContainsFunc(hierarchy.Runtimes(class), func(runtime string) bool {
-		_, declared := hierarchy.Declaring(target.Method, runtime, method)
-		return declared
+		found, listed := hierarchy.Lookup(target.Method, runtime, method)
+		return listed && found.Member().Origin() == codex.Declared
 	})
 }
 

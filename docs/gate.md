@@ -266,6 +266,25 @@ vendor callee is trusted unless something that may be null is passed to it.
 call) may overwrite a variable, so a variable of a function that uses them
 proves nothing either.
 
+A path only an untrusted type rules out is still taken. When `@param string $id`
+is all that says `$id === 1` is false, `if ($id === 1) { $found = 1; }` leaves
+`$found` unproven after it, and so does a branch or loop that such a type
+makes always or never run. A variable compared with an untrusted value,
+or checked by a project function's `@phpstan-assert`, keeps no type from that.
+A check past the path proves again: after `if (empty($rows)) { return; }` a
+`foreach` over the array `$rows` is entered whichever path was taken.
+
+An integer that overflows becomes a float, and a decimal string used as an
+array key becomes an integer. So the result of `+`, `-`, `*`, `/`, `**`, `++`,
+`--`, `abs()`, `array_sum()` or `array_product()` that may leave the integer
+range, and a key typed as a string that may be decimal, prove that they are not
+null and whether they are truthy, but not what `is_int()`, `is_string()` or a
+comparison answers. A `(string)` cast or a concatenation is a string again.
+
+A conditional return type (`@return ($key is null ? null : string)`) proves
+nothing outside PHP's own functions, a package's included: no declaration backs
+the choice between its parts.
+
 The narrowed type is otherwise the analyzer's: a tag narrows it like a native
 type, for example `non-empty-list` on a native `array`. A method the class
 declares natively is typed by its declaration, even when an `@method` tag of
@@ -300,9 +319,16 @@ The gate also follows whether a Laravel collection or an array has rows:
 | a loop over what a method of the project returns, called in the loop or assigned to a variable first | non-empty when every implementation the call can reach returns a non-empty array: each override in a subclass, and in a trait each class that uses it |
 
 A guard on a `LazyCollection` proves nothing, because every iteration runs its
-source again. `pluck('column')` gives values of no known type: the migrations do
-not tell what raw SQL did to the column. Any other method on a collection with
-rows, such as `filter()`, returns one that may be empty.
+source again. Any other method on a collection with rows, such as `filter()`, returns
+one that may be empty.
+
+`pluck('column')` on `Model::query()` gives integers or numeric strings (or
+`null` for a nullable column) when every migration that names the column defines
+it in a plain `Schema::create()` or `Schema::table()` closure as an integer. The
+query may only filter, order or select literal columns, and the model must read
+the column as it is stored: no cast, accessor, global scope, other connection or
+overridden query method. Any other `pluck()` gives values of no known type, as
+does one in a project that loads migrations from another directory.
 
 A collection is an object that other code may empty, so a variable keeps its rows
 only until code runs that could reach it: a call or `new` other than the methods

@@ -101,12 +101,12 @@ stubs app/Facts/Chunks.php 17 If $chunks->isEmpty() falsy -
 stubs app/Facts/Chunks.php 21 If !$chunk->first() falsy -
 stubs app/Facts/Chunks.php 34 If $chunks->isEmpty() - -
 # a column plucked from an integer not null column is an integer
-stubs app/Facts/Plucked.php 16 If is_numeric($clientId) truthy `phpkit's laravel.Migrations skips raw SQL and table names it cannot read, so no column is known to be an integer`
+stubs app/Facts/Plucked.php 16 If is_numeric($clientId) truthy -
 stubs app/Facts/Plucked.php 21 If is_numeric($folderId) - -
 stubs app/Facts/Plucked.php 26 If is_numeric($name) - -
 stubs app/Facts/Plucked.php 31 If is_numeric($joined) - -
-stubs app/Facts/Plucked.php 43 If is_numeric($ownerId) truthy `phpkit's laravel.Migrations skips raw SQL and table names it cannot read, so no column is known to be an integer`
-stubs app/Facts/Plucked.php 55 If is_numeric($asIs) truthy `phpkit's laravel.Migrations skips raw SQL and table names it cannot read, so no column is known to be an integer`
+stubs app/Facts/Plucked.php 43 If is_numeric($ownerId) truthy -
+stubs app/Facts/Plucked.php 55 If is_numeric($asIs) truthy -
 stubs app/Facts/Plucked.php 60 If is_numeric($rawAlias) - -
 stubs app/Facts/Plucked.php 65 If is_numeric($alias) - -
 stubs app/Facts/Plucked.php 70 If is_numeric($added) - -
@@ -198,3 +198,90 @@ stubs app/Overlaid/Kept.php 185 If `$found->first() === null` - -
 stubs app/Overlaid/Kept.php 189 If `$row === [null]` - -
 stubs app/Overlaid/Kept.php 192 If `$row === []` falsy -
 stubs app/Overlaid/Traits.php 22 If $this->guessed() - -
+# a plucked column is an integer when the model reads it as the migrations declare it
+stubs app/Overlaid/Columns.php 17 If is_numeric($plainId) truthy -
+stubs app/Overlaid/Columns.php 27 If is_numeric($observedId) truthy -
+stubs app/Overlaid/Columns.php 37 If is_numeric($globallyScopedId) - -
+stubs app/Overlaid/Columns.php 47 If is_numeric($scopedFromOutsideId) - -
+stubs app/Overlaid/Columns.php 57 If is_numeric($textedId) - -
+stubs app/Overlaid/Columns.php 67 If is_numeric($accessedId) - -
+stubs app/Overlaid/Columns.php 77 If is_numeric($connectedId) - -
+stubs app/Overlaid/Columns.php 87 If is_numeric($rebuiltId) - -
+stubs app/Overlaid/Columns.php 97 If is_numeric($renamedId) - -
+stubs app/Overlaid/Columns.php 107 If is_numeric($constructedId) - -
+stubs app/Overlaid/Columns.php 117 If is_numeric($orderedId) - -
+stubs app/Overlaid/Columns.php 127 If is_numeric($initializedId) - -
+stubs app/Overlaid/Columns.php 137 If is_numeric($datedId) - -
+stubs app/Overlaid/Columns.php 147 If is_numeric($attributedId) - -
+stubs app/Overlaid/Columns.php 157 If is_numeric($constantId) truthy -
+stubs app/Overlaid/Columns.php 167 If is_numeric($dynamicId) - -
+stubs app/Overlaid/Columns.php 177 If is_numeric($dynamicCallId) - -
+stubs app/Overlaid/Columns.php 187 If is_numeric($joinedId) - -
+stubs app/Overlaid/Columns.php 197 If is_numeric($wildcardId) truthy -
+stubs app/Overlaid/Columns.php 207 If is_numeric($foreignWildcardId) - -
+stubs app/Overlaid/Columns.php 217 If is_numeric($keyedId) - -
+# a scope added to a model nothing names may be on any
+iterated app/Overlaid/ScopedAtRunTime.php 18 If is_numeric($id) - -
+# a package may not keep the conditional type it documents
+documented app/Overlaid/Lookups.php 11 Coalesce `Lookup::find('a') ?? 'nothing'` - -
+documented app/Overlaid/Lookups.php 16 Nullsafe `Lookup::nested('a')?->named('b')` - -
+documented app/Overlaid/Lookups.php 21 Coalesce `Lookup::named('a') ?? 'nothing'` non_null -
+# a class overrides even a private method of the trait it uses
+stubs app/Overlaid/Defaults.php 39 If self::ready() - -
+stubs app/Overlaid/Defaults.php 42 If static::ready() - -
+stubs app/Overlaid/Defaults.php 45 If $this->open() - -
+# an overflowing integer is a float and a decimal string key is an integer, so neither type is proof of its kind
+stubs app/Overlaid/Converted.php 43 If `is_int($sum)` - -
+stubs app/Overlaid/Converted.php 52 If `is_int($difference)` - -
+stubs app/Overlaid/Converted.php 61 If `is_int($product)` - -
+stubs app/Overlaid/Converted.php 70 If `is_int($negated)` - -
+stubs app/Overlaid/Converted.php 79 If `is_int($quotient)` - -
+stubs app/Overlaid/Converted.php 89 If `is_int($next)` - -
+stubs app/Overlaid/Converted.php 99 If `is_int($previous)` - -
+stubs app/Overlaid/Converted.php 109 If `is_int($compound)` - -
+stubs app/Overlaid/Converted.php 119 If `is_int($list[0])` - -
+stubs app/Overlaid/Converted.php 128 If `is_int($total)` - -
+stubs app/Overlaid/Converted.php 137 If `is_int($absolute)` - -
+stubs app/Overlaid/Converted.php 146 If `$raised === (float) $raised` - -
+stubs app/Overlaid/Converted.php 155 If `$cast` - -
+stubs app/Overlaid/Converted.php 165 If `is_string($digit)` - -
+stubs app/Overlaid/Converted.php 174 If `is_string($key)` - -
+stubs app/Overlaid/Converted.php 186 If `is_string($entry)` - -
+stubs app/Overlaid/Converted.php 196 If `is_string($first)` - -
+stubs app/Overlaid/Converted.php 205 If `is_string($documented)` - -
+stubs app/Overlaid/Converted.php 219 If `is_string($holding)` - -
+stubs app/Overlaid/Converted.php 229 If `is_string($filtered)` - -
+stubs app/Overlaid/Converted.php 243 If `is_int($bounded)` truthy -
+stubs app/Overlaid/Converted.php 252 If `$counted` truthy -
+stubs app/Overlaid/Converted.php 261 If `is_int($index)` truthy -
+stubs app/Overlaid/Converted.php 271 If `is_string($name)` truthy -
+stubs app/Overlaid/Converted.php 281 If `is_string((string) $spelled)` truthy -
+stubs app/Overlaid/Converted.php 291 If `is_string($joined . 'x')` truthy -
+stubs app/Overlaid/Converted.php 301 If `$claimed === 'a'` - -
+stubs app/Overlaid/Converted.php 311 If `$length` truthy -
+stubs app/Overlaid/Converted.php 321 If `is_string($left->name)` truthy -
+# a path only a docblock rules out is still taken, with what it writes and narrows
+stubs app/Overlaid/Dropped.php 46 If `$found` - -
+stubs app/Overlaid/Dropped.php 59 If `$count` - -
+stubs app/Overlaid/Dropped.php 72 If `$name === null` - -
+stubs app/Overlaid/Dropped.php 85 If `$kept` - -
+stubs app/Overlaid/Dropped.php 100 If `$chosen` - -
+stubs app/Overlaid/Dropped.php 114 If `$passes` - -
+stubs app/Overlaid/Dropped.php 132 If `$arm === null` - -
+stubs app/Overlaid/Dropped.php 145 If `$last` - -
+stubs app/Overlaid/Dropped.php 156 If `$seen` - -
+stubs app/Overlaid/Dropped.php 174 If `$left === null` - -
+stubs app/Overlaid/Dropped.php 184 If `$either === null` - -
+stubs app/Overlaid/Dropped.php 196 If `$went === null` - -
+stubs app/Overlaid/Dropped.php 206 If `is_string($equal)` - -
+stubs app/Overlaid/Dropped.php 217 If `is_string($listed)` - -
+stubs app/Overlaid/Dropped.php 237 Ternary `is_string($picked) ? 1 : 2` - -
+stubs app/Overlaid/Dropped.php 243 If `is_string($asserted)` - -
+stubs app/Overlaid/Dropped.php 252 If `is_string($confirmed)` - -
+stubs app/Overlaid/Dropped.php 267 If `$capture` - -
+stubs app/Overlaid/Dropped.php 297 If `$guarded !== null` truthy -
+stubs app/Overlaid/Dropped.php 308 If `$inside` truthy -
+stubs app/Overlaid/Dropped.php 323 If `$unrelated` truthy -
+stubs app/Overlaid/Dropped.php 421 If `$conjoined === null` - -
+stubs app/Overlaid/Dropped.php 436 If `$member !== null` truthy -
+stubs app/Overlaid/Dropped.php 448 If `$declared !== null` truthy -

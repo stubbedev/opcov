@@ -19,10 +19,11 @@ type Prover struct {
 	x         *index.Index
 	cfg       analyzer.Config
 	analyzers sync.Pool
+	facts     func() *facts
 }
 
 func New(x *index.Index, plugins []analyzer.Extender) *Prover {
-	p := &Prover{x: x, cfg: analyzer.Configure(analyzer.DefaultLevel)}
+	p := &Prover{x: x, cfg: analyzer.Configure(analyzer.DefaultLevel), facts: sync.OnceValue(func() *facts { return readFacts(x) })}
 	p.cfg.Extenders = plugins
 	p.analyzers.New = func() any { return analyzer.New(x.Codebase(), p.cfg) }
 	return p
@@ -64,7 +65,7 @@ func (p *Prover) analysedSharing(source *index.Source, declaring map[string]*fil
 		retyped := func(retyping analyzer.Extender) analyzer.Result {
 			return p.retyped(source, append([]analyzer.Extender{retyping}, refined...)...)
 		}
-		return newFile(p.x, source, result, retyped, p.declaring(declaring))
+		return newFile(p.x, source, result, retyped, p.declaring(declaring), p.facts)
 	}
 	f := read(result)
 	if refined := f.refinements(); len(refined) > 0 {
