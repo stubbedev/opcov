@@ -17,6 +17,7 @@ func TestAColumnIsAnIntegerOnlyWhenEveryMigrationThatNamesItIsRead(t *testing.T)
 		nullable, integer bool
 	}{
 		{after: "raw SQL", up: "DB::statement('ALTER TABLE files MODIFY client_id VARCHAR(20) NULL'); } };"},
+		{after: "raw SQL and another column", up: "DB::statement('ALTER TABLE files ADD size INT'); Schema::table('files', function (Blueprint $table) { $table->string('name'); }); } };"},
 		{after: "a table name in a variable", up: "$t = 'files'; Schema::table($t, function (Blueprint $table) { $table->string('client_id')->change(); }); } };"},
 		{after: "a table name from the configuration", up: "Schema::table(config('x.table'), fn (Blueprint $table) => $table->string('client_id')->change()); } };"},
 		{after: "a syntax error", up: "Schema::table('files', function (Blueprint $table) { $table->string('client_id')->change(); }); syntax error here } };"},
