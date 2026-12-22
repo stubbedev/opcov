@@ -6,6 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
+	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/cfg"
@@ -110,12 +111,14 @@ type unwindFrame struct {
 }
 
 type scope struct {
-	key      rawKey
-	function rawFunction
-	root     rawDeclaration
-	deferred bool
-	unwind   []unwindFrame
-	constant bool
+	key       rawKey
+	function  rawFunction
+	root      rawDeclaration
+	deferred  bool
+	unwind    []unwindFrame
+	constant  bool
+	evaluated []ast.Span
+	presence  presence
 }
 
 type nesting uint8
@@ -142,6 +145,8 @@ type collected struct {
 }
 
 type collector struct {
+	tree       *ast.File
+	names      *names.Table
 	src        string
 	index      lineIndex
 	namespace  string
@@ -157,6 +162,7 @@ type collector struct {
 
 func collect(tree *ast.File, src string, index lineIndex) collected {
 	c := &collector{
+		tree:  tree,
 		src:   src,
 		index: index,
 		current: &scope{
@@ -186,6 +192,17 @@ func encloses(k ast.Kind) bool {
 }
 
 func (c *collector) node(n ast.Node) {
+	c.evaluating(entering(n, c.current.evaluated), func() { c.enclosed(n) })
+}
+
+func (c *collector) evaluating(evaluated []ast.Span, walk func()) {
+	saved := c.current.evaluated
+	c.current.evaluated = evaluated
+	walk()
+	c.current.evaluated = saved
+}
+
+func (c *collector) enclosed(n ast.Node) {
 	_, statement := ast.As[ast.Stmt](n)
 	if statement && encloses(n.Kind()) {
 		c.enclosing++
@@ -489,23 +506,37 @@ func (c *collector) record(span ast.Span, form shape) (constructID, bool) {
 	return construct.id(), true
 }
 
-func (c *collector) site(id constructID, class siteClass, at detail, claims ...ast.Span) {
-	ranges := make([]lineRange, len(claims))
-	for index, claim := range claims {
-		ranges[index] = c.index.lineRange(claim)
+func (c *collector) site(id constructID, class siteClass, at detail, landed ...landing) {
+	claims := make([]claim, len(landed))
+	for index, place := range landed {
+		claims[index] = claim{lines: c.index.lineRange(place.span), presence: max(c.current.presence, place.presence)}
 	}
-	c.current.function.sites = append(c.current.function.sites, site{class: class, claim: ranges, construct: id, detail: at})
+	c.current.function.sites = append(c.current.function.sites, site{class: class, claims: claims, construct: id, detail: at})
 }
 
-func (c *collector) branch(span ast.Span, branch ConstructKind, class siteClass, claim ast.Span) {
+func (c *collector) branch(span ast.Span, branch ConstructKind, class siteClass, operand ast.Expr) {
 	if id, recorded := c.record(span, branchShape{branch: branch}); recorded {
-		c.site(id, class, wholeConstruct, claim)
+		c.site(id, class, wholeConstruct, c.landed(operand, c.current.evaluated)...)
 	}
+}
+
+func (c *collector) within(present presence, walk func()) {
+	saved := c.current.presence
+	c.current.presence = max(saved, present)
+	walk()
+	c.current.presence = saved
+}
+
+func (c *collector) replacedByOperand(condition ast.Expr) folding {
+	if len(c.current.evaluated) == 0 {
+		return unfolded
+	}
+	return c.folds(condition)
 }
 
 func (c *collector) condition(introducer string, statement ast.Span, condition ast.Expr, branch ConstructKind) {
 	c.expression(condition)
-	c.branch(c.parenthesized(introducer, statement, condition), branch, conditionSite, compiledLast(condition).Span())
+	c.branch(c.parenthesized(introducer, statement, condition), branch, conditionSite, condition)
 }
 
 func (c *collector) parenthesized(introducer string, statement ast.Span, condition ast.Expr) ast.Span {
@@ -547,7 +578,7 @@ func (c *collector) unwindFinally(claim ast.Span, levels loopLevels) {
 		levels.count--
 	}
 	for _, id := range finals {
-		c.site(id, finallySite, wholeConstruct, claim)
+		c.site(id, finallySite, wholeConstruct, everywhere(claim)...)
 	}
 }
 
@@ -569,7 +600,7 @@ func (c *collector) loopLevels(level ast.Expr) loopLevels {
 
 func (c *collector) loop(span ast.Span, loop kind.LoopKind, claim ast.Span) {
 	if id, recorded := c.record(span, loopShape{loop: loop}); recorded {
-		c.site(id, loopTestSite, wholeConstruct, claim)
+		c.site(id, loopTestSite, wholeConstruct, everywhere(claim)...)
 	}
 }
 
@@ -586,15 +617,21 @@ func (c *collector) ifStatement(statement ast.If) {
 }
 
 func (c *collector) ternary(ternary ast.Ternary) {
-	c.expression(ternary.Cond())
-	claim := compiledLast(ternary.Cond()).Span()
-	if then := ternary.Then(); !then.IsNil() {
-		c.branch(ternary.Span(), Ternary, conditionSite, claim)
+	condition := ternary.Cond()
+	c.expression(condition)
+	folded := c.replacedByOperand(condition)
+	then := ternary.Then()
+	c.within(folded.presence(), func() {
+		if then.IsNil() {
+			c.branch(ternary.Span(), ShortTernary, shortTernarySite, condition)
+		} else {
+			c.branch(ternary.Span(), Ternary, conditionSite, condition)
+		}
+	})
+	c.within(whenSkipped(folded.possible()), func() {
 		c.expression(then)
-	} else {
-		c.branch(ternary.Span(), ShortTernary, shortTernarySite, claim)
-	}
-	c.expression(ternary.Else())
+		c.expression(ternary.Else())
+	})
 }
 
 func shortCircuit(op token.Kind) (ConstructKind, siteClass, bool) {
@@ -614,11 +651,21 @@ func shortCircuit(op token.Kind) (ConstructKind, siteClass, bool) {
 }
 
 func (c *collector) binary(binary ast.Binary) {
-	c.expression(binary.Left())
-	if branch, class, short := shortCircuit(binary.Op()); short {
-		c.branch(binary.Span(), branch, class, compiledLast(binary.Left()).Span())
+	left := binary.Left()
+	c.expression(left)
+	branch, class, short := shortCircuit(binary.Op())
+	if !short {
+		c.expression(binary.Right())
+		return
 	}
-	c.expression(binary.Right())
+	folded := c.folds(left)
+	skipped := folded.skips(binary.Op())
+	if class == coalesceSite {
+		folded = c.replacedByOperand(left)
+		skipped = folded.possible()
+	}
+	c.within(folded.presence(), func() { c.branch(binary.Span(), branch, class, left) })
+	c.within(whenSkipped(skipped), func() { c.expression(binary.Right()) })
 }
 
 func isDestructuring(e ast.Expr) bool {
@@ -630,7 +677,7 @@ func (c *collector) assignment(assignment ast.Assign) {
 	switch {
 	case assignment.Op() == token.CoalesceEqual:
 		c.expression(target)
-		c.branch(assignment.Span(), CoalesceAssign, coalesceSite, compiledLast(target).Span())
+		c.branch(assignment.Span(), CoalesceAssign, coalesceSite, target)
 		c.expression(value)
 	case isDestructuring(target):
 		c.expression(value)
@@ -650,7 +697,7 @@ func (c *collector) isset(isset ast.Isset) {
 		}
 		span := between(values.At(0).Span(), values.At(index+1).Span())
 		if id, recorded := c.record(span, branchShape{branch: Isset}); recorded {
-			c.site(id, shortCircuitSite, wholeConstruct, compiledLast(value).Span())
+			c.site(id, shortCircuitSite, wholeConstruct, c.landed(value, c.current.evaluated)...)
 		}
 	}
 }
@@ -661,7 +708,7 @@ func (c *collector) propertyFetch(fetch ast.PropertyFetch) {
 		return
 	}
 	c.expression(fetch.Object())
-	c.branch(fetch.Span(), NullsafeProperty, nullsafeSite, compiledLast(fetch.Object()).Span())
+	c.branch(fetch.Span(), NullsafeProperty, nullsafeSite, fetch.Object())
 	c.expression(fetch.Name())
 }
 
@@ -671,7 +718,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 		return
 	}
 	c.expression(call.Object())
-	c.branch(call.Span(), NullsafeMethodCall, nullsafeSite, compiledLast(call.Object()).Span())
+	c.branch(call.Span(), NullsafeMethodCall, nullsafeSite, call.Object())
 	c.expression(call.Name())
 	c.node(call.Args().Node())
 }
@@ -679,25 +726,54 @@ func (c *collector) methodCall(call ast.MethodCall) {
 func (c *collector) match(match ast.Match) {
 	subject := match.Subject()
 	c.expression(subject)
-	claims := []ast.Span{subject.Span()}
 	arms := match.Arms()
 	form := matchShape{arms: make([]Span, arms.Len())}
+	fallback := kind.MatchNoArm
+	table := alwaysFolded
+	conditions := 0
 	for index, arm := range arms.All() {
 		form.arms[index] = c.index.span(arm.Span())
 		if arm.Conds().Len() == 0 {
 			form.hasDefault = true
+			fallback = kind.MatchArm(uint32(index))
 		}
+		conditions += arm.Conds().Len()
 		for _, condition := range arm.Conds().All() {
-			c.expression(condition)
-			claims = append(claims, condition.Span())
+			table = table.with(c.jumpTableKey(condition))
+		}
+	}
+	if conditions < jumpTableConditions {
+		table = unfolded
+	}
+	id, recorded := c.record(match.Span(), form)
+	if recorded && table.possible() {
+		c.within(whenSkipped(!table.certain), func() { c.armSite(id, nil, everywhere(subject.Span())) })
+	}
+	evaluated := c.landings(subject, c.current.evaluated)
+	for index, arm := range arms.All() {
+		for _, condition := range arm.Conds().All() {
+			c.evaluating(evaluated, func() { c.expression(condition) })
+			landed := c.landed(condition, evaluated)
+			conditions--
+			if !recorded || table.certain {
+				continue
+			}
+			missed := optimizedAway
+			if conditions == 0 {
+				missed = table.presence()
+			}
+			c.within(table.presence(), func() { c.armSite(id, []kind.EdgeKind{kind.MatchArm(uint32(index))}, landed) })
+			c.within(missed, func() { c.armSite(id, []kind.EdgeKind{fallback}, landed) })
 		}
 	}
 	for _, arm := range arms.All() {
 		c.expression(arm.Body())
 	}
-	if id, recorded := c.record(match.Span(), form); recorded {
-		c.site(id, armsSite, wholeConstruct, claims...)
-	}
+}
+
+func (c *collector) armSite(id constructID, edges []kind.EdgeKind, landed []landing) {
+	c.site(id, armsSite, wholeConstruct, landed...)
+	c.current.function.sites[len(c.current.function.sites)-1].edges = edges
 }
 
 func isExecutable(statement ast.Stmt) bool {
@@ -746,7 +822,7 @@ func (c *collector) switchStatement(statement ast.Switch) {
 		c.expression(condition)
 		claims = append(claims, condition.Span())
 		if recorded && form.subject == subjectFalse {
-			c.site(id, conditionSite, detail{part: casePart, index: index}, condition.Span())
+			c.site(id, conditionSite, detail{part: casePart, index: index}, everywhere(condition.Span())...)
 		}
 	}
 	c.looped(func() {
@@ -757,7 +833,7 @@ func (c *collector) switchStatement(statement ast.Switch) {
 		}
 	})
 	if recorded {
-		c.site(id, armsSite, wholeConstruct, claims...)
+		c.site(id, armsSite, wholeConstruct, everywhere(claims...)...)
 	}
 }
 
@@ -784,8 +860,8 @@ func (c *collector) foreach(loop ast.Foreach) {
 	subject := loop.Subject()
 	c.expression(subject)
 	if id, recorded := c.record(loop.Span(), loopShape{loop: kind.Foreach}); recorded {
-		c.site(id, loopEntrySite, wholeConstruct, subject.Span())
-		c.site(id, loopTestSite, wholeConstruct, subject.Span())
+		c.site(id, loopEntrySite, wholeConstruct, everywhere(subject.Span())...)
+		c.site(id, loopTestSite, wholeConstruct, everywhere(subject.Span())...)
 	}
 	c.looped(func() {
 		c.expression(loop.Value())
@@ -807,8 +883,11 @@ func (c *collector) forStatement(loop ast.For) {
 		c.expression(condition)
 	}
 	claim := loop.Span()
-	if conditions.Len() > 0 {
+	switch increments := loop.Loop(); {
+	case conditions.Len() > 0:
 		claim = between(conditions.At(0).Span(), conditions.At(conditions.Len()-1).Span())
+	case increments.Len() > 0:
+		claim = increments.At(increments.Len() - 1).Span()
 	}
 	c.loop(loop.Span(), kind.For, claim)
 }
@@ -852,7 +931,7 @@ func (c *collector) try(statement ast.Try) {
 		id, recorded := c.record(caught.Span(), catchShape{types: spans})
 		if recorded {
 			for index := range types.Len() {
-				c.site(id, catchSite, detail{part: catchType, index: index}, types.At(0).Span())
+				c.site(id, catchSite, detail{part: catchType, index: index}, everywhere(types.At(0).Span())...)
 			}
 		}
 		c.node(caught.Body().Node())
@@ -862,70 +941,39 @@ func (c *collector) try(statement ast.Try) {
 	}
 	if finallyRecorded {
 		c.current.unwind = c.current.unwind[:len(c.current.unwind)-1]
-		c.site(finallyID, finallySite, wholeConstruct, ast.Span{Start: keyword, End: finally.Span().Start + 1})
-		c.site(finallyID, finallyEntrySite, wholeConstruct, finally.Span())
+		c.site(finallyID, finallySite, wholeConstruct, everywhere(ast.Span{Start: keyword, End: finally.Span().Start + 1})...)
+		c.site(finallyID, finallyEntrySite, wholeConstruct, everywhere(entry(finally))...)
 	}
 	c.node(finally.Node())
 }
 
-func compiledLast(e ast.Expr) ast.Expr {
-	for {
-		next := compiledNext(e)
-		if next.IsNil() {
-			return e
+func entry(body ast.Block) ast.Span {
+	for _, statement := range body.Stmts().All() {
+		if isExecutable(statement) {
+			return ast.Span{Start: body.Span().Start, End: entered(statement).End}
 		}
-		e = next
 	}
+	return body.Span()
 }
 
-func compiledNext(e ast.Expr) ast.Expr {
-	switch e.Kind() {
-	case ast.KindBinary:
-		binary := ast.Narrow[ast.Binary](e)
-		if binary.Op() == token.Pipe {
-			return ast.Expr{}
-		}
-		return binary.Right()
-	case ast.KindUnary:
-		return ast.Narrow[ast.Unary](e).Operand()
-	case ast.KindCast:
-		return ast.Narrow[ast.Cast](e).Operand()
-	case ast.KindAssign:
-		assignment := ast.Narrow[ast.Assign](e)
-		if isDestructuring(assignment.Target()) {
-			return ast.Expr{}
-		}
-		return assignment.Value()
-	case ast.KindTernary:
-		return ast.Narrow[ast.Ternary](e).Else()
-	case ast.KindCall:
-		return lastArgument(ast.Narrow[ast.Call](e).Args())
-	case ast.KindMethodCall:
-		return lastArgument(ast.Narrow[ast.MethodCall](e).Args())
-	case ast.KindStaticCall:
-		return lastArgument(ast.Narrow[ast.StaticCall](e).Args())
-	case ast.KindNew:
-		instantiation := ast.Narrow[ast.New](e)
-		if !instantiation.Anonymous().IsNil() {
-			return ast.Expr{}
-		}
-		return lastArgument(instantiation.Args())
+func entered(statement ast.Stmt) ast.Span {
+	switch statement.Kind() {
+	case ast.KindTry:
+		return entry(ast.Narrow[ast.Try](statement).Body())
+	case ast.KindDoWhile:
+		return entered(ast.Narrow[ast.DoWhile](statement).Body())
+	case ast.KindBlock:
+		return entry(ast.Narrow[ast.Block](statement))
+	case ast.KindIf:
+		return ast.Narrow[ast.If](statement).Cond().Span()
+	case ast.KindWhile:
+		return ast.Narrow[ast.While](statement).Cond().Span()
+	case ast.KindForeach:
+		return ast.Narrow[ast.Foreach](statement).Subject().Span()
+	case ast.KindSwitch:
+		return ast.Narrow[ast.Switch](statement).Subject().Span()
+	case ast.KindFor:
+		return ast.Span{Start: statement.Span().Start, End: ast.Narrow[ast.For](statement).Body().Span().Start}
 	}
-	return ast.Expr{}
-}
-
-func lastArgument(args ast.ArgList) ast.Expr {
-	if args.IsNil() || args.RestPlaceholder() {
-		return ast.Expr{}
-	}
-	list := args.Args()
-	for _, arg := range list.All() {
-		if arg.Placeholder() {
-			return ast.Expr{}
-		}
-	}
-	if list.Len() == 0 {
-		return ast.Expr{}
-	}
-	return list.At(list.Len() - 1).Value()
+	return statement.Span()
 }

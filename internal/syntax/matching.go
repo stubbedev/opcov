@@ -55,27 +55,30 @@ func classOf(edge kind.EdgeKind) (siteClass, bool) {
 	return 0, false
 }
 
-func (class siteClass) claimsWhole() bool {
+func (class siteClass) testsArms() bool {
 	return class == armsSite
+}
+
+type claim struct {
+	lines    lineRange
+	presence presence
 }
 
 type site struct {
 	class     siteClass
-	claim     []lineRange
+	claims    []claim
+	edges     []kind.EdgeKind
 	construct constructID
 	detail    detail
 }
 
-func (s *site) claims(class siteClass, line cfg.Line) bool {
-	if s.class != class {
-		return false
-	}
-	for _, claimed := range s.claim {
-		if claimed.contains(line) {
-			return true
+func (s *site) claimed(line cfg.Line) (presence, bool) {
+	for _, claimed := range s.claims {
+		if claimed.lines.contains(line) {
+			return claimed.presence, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 type OutcomeRef struct {
@@ -124,14 +127,32 @@ type groupKey struct {
 	line  cfg.Line
 }
 
-func candidates(sites []site, class siteClass, line cfg.Line) []int {
-	var found []int
+type candidate struct {
+	site     int
+	presence presence
+}
+
+func candidates(sites []site, class siteClass, line cfg.Line) []candidate {
+	var found []candidate
 	for index := range sites {
-		if sites[index].claims(class, line) {
-			found = append(found, index)
+		if sites[index].class != class {
+			continue
+		}
+		if present, claims := sites[index].claimed(line); claims {
+			found = append(found, candidate{site: index, presence: present})
 		}
 	}
 	return found
+}
+
+func present(found []candidate, sources int) ([]candidate, bool) {
+	for _, limit := range presences {
+		reached := slices.DeleteFunc(slices.Clone(found), func(c candidate) bool { return c.presence > limit })
+		if len(reached) == sources {
+			return reached, true
+		}
+	}
+	return nil, false
 }
 
 func shortfall(sources, found int) Unmatched {
@@ -145,7 +166,7 @@ func groupOrdinals(outcomes []OutcomeRef) map[groupKey][]cfg.OpIndex {
 	groups := map[groupKey][]cfg.OpIndex{}
 	for _, outcome := range outcomes {
 		class, fromSource := classOf(outcome.Kind)
-		if !fromSource || class.claimsWhole() {
+		if !fromSource || class.testsArms() {
 			continue
 		}
 		key := groupKey{class: class, line: outcome.Line}
@@ -160,10 +181,11 @@ func assignOrdinals(sites []site, outcomes []OutcomeRef) map[assignmentKey]assig
 		slices.Sort(sources)
 		sources = slices.Compact(sources)
 		found := candidates(sites, key.class, key.line)
+		reached, settled := present(found, len(sources))
 		for index, source := range sources {
 			result := assignment{unmatched: shortfall(len(sources), len(found))}
-			if len(found) == len(sources) {
-				result = assignment{site: found[index]}
+			if settled {
+				result = assignment{site: reached[index].site}
 			}
 			assigned[assignmentKey{class: key.class, line: key.line, site: source}] = result
 		}
@@ -182,16 +204,54 @@ func assignOrdinals(sites []site, outcomes []OutcomeRef) map[assignmentKey]assig
 	return assigned
 }
 
-func assignWhole(sites []site, class siteClass, outcome OutcomeRef) assignment {
-	found := candidates(sites, class, outcome.Line)
-	if len(found) == 1 {
-		return assignment{site: found[0]}
+type armKey struct {
+	edge kind.EdgeKind
+	line cfg.Line
+}
+
+func (s *site) tests(edge kind.EdgeKind) bool {
+	return s.edges == nil || slices.Contains(s.edges, edge)
+}
+
+func (s *site) testsOnce() bool {
+	return s.edges != nil || len(s.claims) == 1
+}
+
+func assignArms(sites []site, outcomes []OutcomeRef) map[OutcomeRef]assignment {
+	groups := map[armKey][]cfg.OpIndex{}
+	for _, outcome := range outcomes {
+		if class, fromSource := classOf(outcome.Kind); fromSource && class.testsArms() {
+			key := armKey{edge: outcome.Kind, line: outcome.Line}
+			groups[key] = append(groups[key], outcome.Site)
+		}
 	}
-	return assignment{unmatched: shortfall(1, len(found))}
+	assigned := map[OutcomeRef]assignment{}
+	for key, sources := range groups {
+		slices.Sort(sources)
+		sources = slices.Compact(sources)
+		found := slices.DeleteFunc(candidates(sites, armsSite, key.line), func(c candidate) bool { return !sites[c.site].tests(key.edge) })
+		for index, source := range sources {
+			assigned[OutcomeRef{Site: source, Kind: key.edge, Line: key.line}] = assignArm(sites, found, index, len(sources))
+		}
+	}
+	return assigned
+}
+
+func assignArm(sites []site, found []candidate, index, sources int) assignment {
+	otherConstruct := func(c candidate) bool { return sites[c.site].construct != sites[found[0].site].construct }
+	if len(found) > 0 && !slices.ContainsFunc(found, otherConstruct) {
+		return assignment{site: found[0].site}
+	}
+	reached, settled := present(found, sources)
+	if !settled || slices.ContainsFunc(reached, func(c candidate) bool { return !sites[c.site].testsOnce() }) {
+		return assignment{unmatched: shortfall(sources, len(found))}
+	}
+	return assignment{site: reached[index].site}
 }
 
 func newMatching(constructs []Construct, sites []site, outcomes []OutcomeRef) Matching {
 	assigned := assignOrdinals(sites, outcomes)
+	arms := assignArms(sites, outcomes)
 	matched := make([]MatchedOutcome, len(outcomes))
 	for index, outcome := range outcomes {
 		matched[index] = MatchedOutcome{Outcome: outcome}
@@ -200,8 +260,8 @@ func newMatching(constructs []Construct, sites []site, outcomes []OutcomeRef) Ma
 		switch {
 		case !fromSource:
 			result = assignment{unmatched: NotFromSource{}}
-		case class.claimsWhole():
-			result = assignWhole(sites, class, outcome)
+		case class.testsArms():
+			result = arms[outcome]
 		default:
 			var found bool
 			result, found = assigned[assignmentKey{class: class, line: outcome.Line, site: outcome.Site}]
