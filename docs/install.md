@@ -255,25 +255,24 @@ Each is listed in the release's `SHA256SUMS` and has a build-provenance
 attestation, like the extension archives.
 
 **With Composer.** `composer require --dev opcov/phpunit` installs
-`vendor/bin/opcov`. The package is a Composer plugin: after `composer install`
-and `composer update` it downloads the binary for the host from the release
-that matches the package version, checks it against that release's
-`SHA256SUMS`, keeps it in the user cache directory (`$XDG_CACHE_HOME/opcov`,
-`~/.cache/opcov`, or `~/Library/Caches/opcov` on macOS) and places it in the
-package's `bin/`. Composer asks once whether to trust the plugin; to allow it
-without asking, add it to `allow-plugins`:
+`vendor/bin/opcov`. Its first run downloads the binary for the host from the
+release that matches the package version, checks it against that release's
+`SHA256SUMS` and keeps it in the user cache directory (`$XDG_CACHE_HOME/opcov`,
+`~/.cache/opcov`, or `~/Library/Caches/opcov` on macOS). Later runs, and other
+projects on the same version, use the cached binary. Nothing is written to
+`vendor/`, so it can be read-only.
+
+To download the binary ahead of time, in an image build or before a CI job goes
+offline, run the command once as the user that will run the tests:
 
 ```sh
-composer config allow-plugins.opcov/phpunit true
+vendor/bin/opcov --version
 ```
 
-The plugin is optional: when it is not allowed, or the download fails, the
-install still succeeds, and `vendor/bin/opcov` downloads the binary on its
-first run instead. `vendor/bin/opcov` then replaces itself with the binary
-(through `ext-pcntl`, or as a child process with the same standard streams), so
-arguments, output and exit codes are the binary's. On a platform without a
-prebuilt binary it fails with the platforms that have one and the
-source-build command.
+`vendor/bin/opcov` replaces itself with the binary (through `ext-pcntl`, or as
+a child process with the same standard streams), so arguments, output and exit
+codes are the binary's. On a platform without a prebuilt binary it fails with
+the platforms that have one and the source-build command.
 
 **Without Composer.** Download the asset and verify it as in
 [Verifying an archive](#verifying-an-archive), or use the flake's `opcov-cli`

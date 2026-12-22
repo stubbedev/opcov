@@ -7,11 +7,9 @@ the opcode-level line, branch-outcome and loop coverage extension for PHP.
 composer require --dev opcov/phpunit
 ```
 
-It also installs the `opcov` command as `vendor/bin/opcov`: the package is a
-Composer plugin that downloads the native binary matching its version and
-checks it against the release's checksums (allow it with
-`composer config allow-plugins.opcov/phpunit true`, or let `vendor/bin/opcov`
-download it on first use).
+It also installs the `opcov` command as `vendor/bin/opcov`, which downloads the
+native binary matching the package version on its first run, checks it against
+the release's checksums and keeps it in the user cache directory.
 
 The extension itself installs with `pie install opcov/opcov` (see
 [docs/install.md](https://github.com/stubbedev/opcov/blob/main/docs/install.md)).

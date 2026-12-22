@@ -17,19 +17,15 @@ final readonly class Binary
         private string $version,
         private Platform $platform,
         private string $cacheDirectory,
-        private string $target,
     ) {}
 
     public static function forPackage(): self
     {
-        $platform = Platform::host();
-
         return new self(
             self::RELEASES . '/v' . Handshake::PACKAGE_VERSION,
             Handshake::PACKAGE_VERSION,
-            $platform,
+            Platform::host(),
             Cache::root() . '/opcov/' . Handshake::PACKAGE_VERSION,
-            dirname(__DIR__, levels: 2) . '/bin/opcov-' . $platform->name,
         );
     }
 
@@ -40,26 +36,13 @@ final readonly class Binary
 
     public function ensure(): string
     {
-        if (is_file($this->target) && is_executable($this->target)) {
-            return $this->target;
-        }
-
         $cached = $this->cacheDirectory . '/' . $this->asset();
 
         if (!is_file($cached)) {
             $this->fetch($cached);
         }
 
-        Cache::directory(dirname($this->target));
-        AtomicFile::replace($this->target, static function (string $temporary) use ($cached): void {
-            if (!copy($cached, $temporary)) {
-                throw new RuntimeException(sprintf('cannot copy %s to %s', $cached, $temporary));
-            }
-
-            Cache::executable($temporary);
-        });
-
-        return $this->target;
+        return $cached;
     }
 
     private function fetch(string $cached): void

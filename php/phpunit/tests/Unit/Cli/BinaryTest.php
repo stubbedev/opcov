@@ -44,42 +44,40 @@ final class BinaryTest extends TestCase
         );
     }
 
-    private function binary(string $target): Binary
+    private function binary(): Binary
     {
         return new Binary(
             'file://' . $this->directory->path . '/release',
             self::VERSION,
             Platform::of('Linux', 'x86_64'),
             $this->directory->path . '/cache',
-            $this->directory->path . '/' . $target,
         );
     }
 
-    public function testDownloadsVerifiesCachesAndPlacesTheBinary(): void
+    public function testDownloadsVerifiesAndCachesTheBinary(): void
     {
         $this->release(self::PROGRAM, self::PROGRAM);
 
-        $placed = $this->binary('vendor/bin/opcov-x86_64-linux-musl')->ensure();
+        $cached = $this->binary()->ensure();
 
-        self::assertSame($this->directory->path . '/vendor/bin/opcov-x86_64-linux-musl', $placed);
-        self::assertSame(self::PROGRAM, file_get_contents($placed));
-        self::assertTrue(is_executable($placed), 'the placed binary is executable');
-        self::assertSame(self::PROGRAM, file_get_contents($this->directory->path . '/cache/' . self::ASSET));
+        self::assertSame($this->directory->path . '/cache/' . self::ASSET, $cached);
+        self::assertSame(self::PROGRAM, file_get_contents($cached));
+        self::assertTrue(is_executable($cached), 'the cached binary is executable');
         self::assertSame(
             [self::ASSET],
             array_values(array_diff((array) scandir($this->directory->path . '/cache'), ['.', '..'])),
         );
     }
 
-    public function testReusesThePlacedAndTheCachedBinary(): void
+    public function testReusesTheCachedBinaryWithoutTheRelease(): void
     {
         $this->release(self::PROGRAM, self::PROGRAM);
-        $this->binary('first')->ensure();
+        $cached = $this->binary()->ensure();
         unlink($this->directory->path . '/release/' . self::ASSET);
         unlink($this->directory->path . '/release/SHA256SUMS');
 
-        self::assertSame(self::PROGRAM, file_get_contents($this->binary('first')->ensure()));
-        self::assertSame(self::PROGRAM, file_get_contents($this->binary('second')->ensure()));
+        self::assertSame($cached, $this->binary()->ensure());
+        self::assertSame(self::PROGRAM, file_get_contents($cached));
     }
 
     public function testRefusesABinaryWhoseChecksumDiffers(): void
@@ -87,7 +85,7 @@ final class BinaryTest extends TestCase
         $this->release('tampered', self::PROGRAM);
 
         try {
-            $this->binary('target')->ensure();
+            $this->binary()->ensure();
             self::fail('a tampered binary was accepted');
         } catch (RuntimeException $failure) {
             self::assertStringContainsString(
@@ -101,7 +99,6 @@ final class BinaryTest extends TestCase
             );
         }
 
-        self::assertFileDoesNotExist($this->directory->path . '/target');
         self::assertFileDoesNotExist($this->directory->path . '/cache/' . self::ASSET);
     }
 
@@ -112,7 +109,7 @@ final class BinaryTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageIsOrContains('/release/SHA256SUMS does not list ' . self::ASSET);
 
-        $this->binary('target')->ensure();
+        $this->binary()->ensure();
     }
 
     public function testRefusesAMissingRelease(): void
@@ -122,6 +119,6 @@ final class BinaryTest extends TestCase
             'cannot download file://' . $this->directory->path . '/release/SHA256SUMS',
         );
 
-        $this->binary('target')->ensure();
+        $this->binary()->ensure();
     }
 }

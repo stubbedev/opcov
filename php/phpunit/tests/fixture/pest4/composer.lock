@@ -795,10 +795,9 @@
             "dist": {
                 "type": "path",
                 "url": "../../..",
-                "reference": "ec4fda8c492f38f566213584c2f8be5856dcb2ce"
+                "reference": "6608ef1bc4cff9f98b6424e0b05c385614fff728"
             },
             "require": {
-                "composer-plugin-api": "^2.2",
                 "ext-dom": "*",
                 "ext-json": "*",
                 "php": "~8.4.0 || ~8.5.0 || ~8.6.0",
@@ -815,11 +814,7 @@
                 "bin/opcov-phpunit",
                 "bin/opcov-cov"
             ],
-            "type": "composer-plugin",
-            "extra": {
-                "class": "OpCov\\PHPUnit\\Cli\\ComposerPlugin",
-                "plugin-optional": true
-            },
+            "type": "library",
             "autoload": {
                 "psr-4": {
                     "OpCov\\PHPUnit\\": "src/"

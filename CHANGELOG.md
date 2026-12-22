@@ -11,6 +11,20 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Changed
+
+- `opcov/phpunit` is a plain Composer library instead of a Composer plugin, so
+  Composer no longer asks whether to trust it. An `allow-plugins` entry for
+  `opcov/phpunit` no longer does anything and can be removed (#270).
+- The `opcov` binary is downloaded on the first `vendor/bin/opcov` run, not
+  during `composer install`. A CI job that goes offline after the install must
+  run `vendor/bin/opcov --version` once before that, and an image build must run
+  it as the user that will run the tests (#270).
+- `vendor/bin/opcov` runs the binary from the user cache directory and writes
+  nothing to `vendor/`, which may be read-only.
+  `vendor/opcov/phpunit/bin/opcov-<platform>` is gone; the command is still
+  `vendor/bin/opcov` (#270).
+
 ## [0.7.0] - 2026-12-12
 
 ### Added
