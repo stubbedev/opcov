@@ -111,3 +111,20 @@ function one_line($a, $b)
 {
     return [$a ?? 1, $b ?? 2, $a ?: 3];
 }
+
+function identical_cases($a)
+{
+    switch (true) {
+        case $a === 1:
+            return 'one';
+        default:
+            return 'many';
+        case $a === 2:
+            return 'two';
+    }
+}
+
+function match_beside_switch($a, $b)
+{
+    $r = match ($a) { 1 => 'x', default => 'z' }; switch (true) { case $b === 1: return $r; case $b === 2: return 'q'; default: return 'd'; }
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/opcov/internal/paths"
 	"github.com/stubbedev/opcov/internal/report"
 	"github.com/stubbedev/opcov/internal/strictjson"
+	"github.com/stubbedev/opcov/internal/syntax"
 )
 
 const (
@@ -79,20 +80,17 @@ func (c *PathCoverage) percent() string {
 	return new(big.Int).Div(big.NewInt(c.Taken*FullPercent), c.Feasible).String()
 }
 
-func (c *fileContext) planPaths(function *evaluated, index int) error {
-	if c.conditions == nil || !function.result.InReport {
-		return nil
+func (c *fileContext) planPaths(result FunctionResult, declared *syntax.FunctionSource, coverage report.Function) (*paths.Function, error) {
+	if c.conditions == nil || !result.InReport {
+		return nil, nil
 	}
-	coverage := c.coverage.Functions[function.result.Key]
 	if coverage.Paths == nil {
-		if len(function.result.Lines)+len(coverage.Outcomes.Items())+len(coverage.Loops.Items()) == 0 {
-			return nil
+		if len(result.Lines)+len(coverage.Outcomes.Items())+len(coverage.Loops.Items()) == 0 {
+			return nil, nil
 		}
-		return failure.NewFailed(fmt.Sprintf(errNoPaths, c.path, function.result.Key))
+		return nil, failure.NewFailed(fmt.Sprintf(errNoPaths, c.path, result.Key))
 	}
-	planned, err := c.conditions.Function(&c.functions[index], coverage)
-	function.paths = planned
-	return err
+	return c.conditions.Function(declared, coverage)
 }
 
 func (e *evaluated) judgePaths(result *FunctionResult, typed *answered, rule PathRule) error {

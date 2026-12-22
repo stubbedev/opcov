@@ -117,15 +117,23 @@ type fileContext struct {
 	conditions *paths.File
 }
 
-func (c *fileContext) evaluate(index int) evaluated {
+func (c *fileContext) evaluate(index int) (evaluated, error) {
 	functionSource := &c.functions[index]
 	span := functionSource.Span()
 	first, last := span.Start.Line.Get(), span.End.Line.Get()
 	coverage, inReport := c.coverage.Functions[functionSource.Key()]
-	f := &function{tests: c.tests, source: functionSource, first: first, last: last}
-	if inReport {
-		f.outcomes = coverage.Outcomes.Items()
-		f.loops = coverage.Loops.Items()
+	coverage, matching, err := source.NameOutcomes(functionSource, coverage)
+	if err != nil {
+		return evaluated{}, err
+	}
+	f := &function{
+		tests:    c.tests,
+		source:   functionSource,
+		matched:  matched{source: functionSource, matching: matching},
+		outcomes: coverage.Outcomes.Items(),
+		loops:    coverage.Loops.Items(),
+		first:    first,
+		last:     last,
 	}
 	result := FunctionResult{Key: functionSource.Key(), Span: span, InReport: inReport}
 	start, _ := slices.BinarySearchFunc(c.lines, first, func(line cfg.Line, target uint32) int { return cmp.Compare(line.Get(), target) })
@@ -171,7 +179,11 @@ func (c *fileContext) evaluate(index int) evaluated {
 	result.LoopsNeverZero = measuredFunction.loopsNeverZero
 	result.LoopsNonEmpty = measuredFunction.loopsNonEmpty
 	result.LoopsNeverTwice = measuredFunction.loopsNeverTwice
-	return evaluated{result: result, outcomes: measuredFunction.outcomes, analysed: measuredFunction.analysed, end: end}
+	planned, err := c.planPaths(result, functionSource, coverage)
+	if err != nil {
+		return evaluated{}, err
+	}
+	return evaluated{result: result, outcomes: measuredFunction.outcomes, analysed: measuredFunction.analysed, paths: planned, end: end}, nil
 }
 
 func evaluateFile(input Input, path report.SourcePath, file report.FileCoverage, changed []changes.File) (result evaluatedFile, err error) {
@@ -190,8 +202,7 @@ func evaluateFile(input Input, path report.SourcePath, file report.FileCoverage,
 	selected := ChangedFunctions(c.functions, changed)
 	functions := make([]evaluated, len(selected))
 	for position, index := range selected {
-		functions[position] = c.evaluate(index)
-		if err := c.planPaths(&functions[position], index); err != nil {
+		if functions[position], err = c.evaluate(index); err != nil {
 			return evaluatedFile{}, err
 		}
 	}

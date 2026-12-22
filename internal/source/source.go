@@ -73,6 +73,25 @@ func Load(paths report.PathBase, path report.SourcePath, file report.FileCoverag
 	return parsed, text, err
 }
 
+func NameOutcomes(function *syntax.FunctionSource, coverage report.Function) (report.Function, syntax.Matching, error) {
+	outcomes := coverage.Outcomes.Items()
+	matching := MatchOutcomes(function, outcomes)
+	for index, matched := range matching.Outcomes() {
+		named, err := report.NewOutcomeKind(matched.Outcome.Kind)
+		if err != nil {
+			return report.Function{}, syntax.Matching{}, err
+		}
+		probe := outcomes[index].Probe()
+		probe.Kind = named
+		if outcomes[index], err = report.NewOutcome(probe, outcomes[index].Hits()); err != nil {
+			return report.Function{}, syntax.Matching{}, err
+		}
+	}
+	named, err := report.NewIDSorted(outcomes)
+	coverage.Outcomes = named
+	return coverage, matching, err
+}
+
 func MatchOutcomes(function *syntax.FunctionSource, outcomes []report.Outcome) syntax.Matching {
 	refs := make([]syntax.OutcomeRef, len(outcomes))
 	for index, outcome := range outcomes {

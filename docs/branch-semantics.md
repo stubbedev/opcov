@@ -154,6 +154,13 @@ sits on the line of the last `case`, where the jump to `default` is compiled.
 The edges between the comparisons ("try the next case") are `Flow`, not
 outcomes.
 
+When every case of a `switch (true)` is an `===` comparison, the report names its
+outcomes `MatchArm(n)`: PHP compiles `case $a === 1` to the same opcodes as the
+arm `1` of a `match ($a)`, so the extension cannot tell them apart. The
+numbers then count the bodies, `default` included, in source order.
+`opcov gate` has the source and names them `SwitchCase(n)` and `SwitchDefault`,
+as above; markers use those names too.
+
 ### `LoopEnter`, `LoopSkip`
 
 `FE_RESET_R`/`FE_RESET_RW`: a `foreach` started iterating, or skipped the loop

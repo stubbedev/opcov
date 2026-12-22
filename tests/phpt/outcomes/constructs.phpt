@@ -1,5 +1,5 @@
 --TEST--
-Every outcome of every branching construct is reported alone, with the line it belongs to, including an implicit else, MATCH jump tables, match without an arm, catch, finally entered normally and by an exception, and several outcomes on one line
+Every outcome of every branching construct is reported alone, with the line it belongs to, including an implicit else, MATCH jump tables, match without an arm, catch, finally entered normally and by an exception, and several outcomes on one line; the === cases of a switch (true) are arms, since PHP compiles them like those of a match
 --INI--
 opcov.enabled=1
 opcov.collect_paths={PWD}/fixtures
@@ -37,6 +37,11 @@ $calls = [
     'cases(1)' => static fn () => cases(1),
     'cases(2)' => static fn () => cases(2),
     'cases(3)' => static fn () => cases(3),
+    'identical_cases(1)' => static fn () => identical_cases(1),
+    'identical_cases(2)' => static fn () => identical_cases(2),
+    'identical_cases(3)' => static fn () => identical_cases(3),
+    'match_beside_switch(1, 2)' => static fn () => match_beside_switch(1, 2),
+    'match_beside_switch(2, 3)' => static fn () => match_beside_switch(2, 3),
     'caught(none)' => static fn () => caught(static fn () => null),
     'caught(logic)' => static fn () => caught(static fn () => throw new LogicException()),
     'caught(runtime)' => static fn () => caught(static fn () => throw new RuntimeException()),
@@ -108,6 +113,16 @@ cases(2)
   cases: SwitchCase(1)@82
 cases(3)
   cases: SwitchDefault@82
+identical_cases(1)
+  identical_cases: MatchArm(0)@118
+identical_cases(2)
+  identical_cases: MatchArm(2)@122
+identical_cases(3)
+  identical_cases: MatchArm(1)@122
+match_beside_switch(1, 2)
+  match_beside_switch: MatchArm(0)@129 MatchArm(1)@129
+match_beside_switch(2, 3)
+  match_beside_switch: MatchArm(1)@129 MatchArm(2)@129
 caught(none)
   (none)
 caught(logic)

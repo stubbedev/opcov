@@ -840,11 +840,11 @@ final class Offers
 {
     public function hasPicksFor(int $type): bool
     {
-        return match ($type) {
-            1,
-            2,
-            3,
-            4 => true,
+        return match (true) {
+            $type === 1,
+            $type === 2,
+            $type === 3,
+            $type === 4 => true,
             default => false,
         };
     }
@@ -853,7 +853,7 @@ final class Offers
 
 func TestGateTakesAnArmWhoseConditionsSpanLinesWhenAnyOfThemRan(t *testing.T) {
 	arms := func(third string) string {
-		return `"App\\Offers::hasPicksFor":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":10,"span":null,"hits":[]},{"id":"o2","site":3,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[]},{"id":"o3","site":3,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[` + third + `]},{"id":"o4","site":3,"kind":{"MatchArm":0},"line":13,"span":null,"hits":[]},{"id":"o5","site":3,"kind":{"MatchArm":1},"line":14,"span":null,"hits":[0]}],"loops":[]}`
+		return `"App\\Offers::hasPicksFor":{"span":null,"outcomes":[{"id":"o1","site":3,"kind":{"MatchArm":0},"line":10,"span":null,"hits":[]},{"id":"o2","site":6,"kind":{"MatchArm":0},"line":11,"span":null,"hits":[]},{"id":"o3","site":9,"kind":{"MatchArm":0},"line":12,"span":null,"hits":[` + third + `]},{"id":"o4","site":12,"kind":{"MatchArm":0},"line":13,"span":null,"hits":[]},{"id":"o5","site":13,"kind":{"MatchArm":1},"line":13,"span":null,"hits":[0]}],"loops":[]}`
 	}
 	for _, c := range []struct {
 		hits   string

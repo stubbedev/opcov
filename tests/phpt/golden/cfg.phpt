@@ -86,6 +86,7 @@ short_ternary: match
 static_closure: match
 switch_expr_no_default: match
 switch_fallthrough: match
+switch_true_identical: match
 try_catch_finally: match
 while: match
 while_true_try_catch: match

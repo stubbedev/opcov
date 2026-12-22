@@ -323,7 +323,7 @@ An arm that lists several conditions, on one line or across several, is one
 arm: it counts as taken when any of its condition lines ran, and an untaken
 one is listed once, on its first line, instead of once per line. The report
 carries one `MatchArm` outcome per condition line, so the gate groups them by
-arm before deciding.
+`match` and arm before deciding.
 
 ### Loops that cannot run zero times
 

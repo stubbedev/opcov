@@ -71,6 +71,12 @@ as the release notes, and refuses to release a version that has no section here.
   the if condition".
 - `opcov` accepts a project without `vendor/composer/autoload_files.php`, which
   Composer leaves out when no package autoloads files.
+- `opcov gate` names the outcomes of a `switch (true)` with only `===` cases
+  `SwitchCase(n)` and `SwitchDefault` instead of `MatchArm(n)`, so markers on them
+  apply, and no longer credits them to a `match` on the same line.
+- `opcov gate` reports an untaken `match` arm that it left out when another
+  `match` in the same function took the arm with the same number. A gate that
+  passed can now list such arms.
 
 ## [0.7.0] - 2026-12-12
 

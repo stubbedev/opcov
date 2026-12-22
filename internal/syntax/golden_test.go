@@ -56,7 +56,7 @@ var compatibleConstructs = map[kind.EdgeKind][]syntax.ConstructKind{
 func compatible(edge kind.EdgeKind, construct syntax.ConstructKind) bool {
 	if arm, numbered := edge.Arm(); numbered {
 		if edge == kind.MatchArm(arm) {
-			return construct == syntax.Match || construct == syntax.Switch
+			return construct == syntax.Match
 		}
 		return construct == syntax.Switch
 	}

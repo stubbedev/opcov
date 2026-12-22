@@ -1,5 +1,6 @@
 # Outcomes of one group are matched together; each is expected at a construct
-# (kind, construct span, outcome span) or unmatched with the reason.
+# (kind, construct span, outcome span) or unmatched with the reason; `as` names
+# the kind the source gives an outcome PHP compiles like another construct's.
 # group        file           function                          site kind              line expected
 coalesce       branches.php   branches                          1    CoalesceFallback  16   Coalesce 16:10-16:24 16:10-16:24
 coalesce       branches.php   branches                          2    CoalesceValue     16   Coalesce 16:16-16:24 16:16-16:24
@@ -28,8 +29,8 @@ switch-shared  arms.php       arms                              2    SwitchCase(
 switch-through arms.php       arms                              3    SwitchCase(1)     19   Switch 13:5-22:6 18:9-20:22
 switch-end     arms.php       arms                              4    SwitchCase(2)     21   Switch 13:5-22:6 21:9-21:16
 switch-default arms.php       arms                              5    SwitchDefault     21   Switch 13:5-22:6 18:9-18:17
-switch-true    arms.php       arms                              6    MatchArm(0)       24   Switch 23:5-27:6 24:9-26:19
-switch-no-case arms.php       arms                              7    MatchArm(1)       24   Switch 23:5-27:6 23:5-27:6
+switch-true    arms.php       arms                              6    MatchArm(0)       24   Switch 23:5-27:6 24:9-26:19 as SwitchCase(0)
+switch-no-case arms.php       arms                              7    MatchArm(1)       24   Switch 23:5-27:6 23:5-27:6 as SwitchDefault
 switch-false   arms.php       arms                              8    IfFalse           29   Switch 28:5-34:6 29:9-31:19
 switch-false   arms.php       arms                              9    IfFalse           32   Switch 28:5-34:6 32:9-33:22
 switch-wrong   arms.php       arms                              10   MatchArm(0)       14   unmatched "a Switch construct cannot produce this outcome"
@@ -160,3 +161,36 @@ nestedMisses   compiled.php   Compiled\nestedMisses             9    MatchArm(0)
 nestedMisses   compiled.php   Compiled\nestedMisses             10   MatchNoArm        225  Match 225:15-225:39 225:15-225:39
 unresolvedBesideSkipped compiled.php   Compiled\unresolvedBesideSkipped  3    Evaluate          211  unmatched "1 opcode(s) of this kind on the line but 3 candidate construct(s)"
 unresolvedBesideSkipped compiled.php   Compiled\unresolvedBesideSkipped  3    ShortCircuit      211  unmatched "1 opcode(s) of this kind on the line but 3 candidate construct(s)"
+match_first            switches.php   match_first                       2    MatchArm(0)       2    Match 2:37-2:86 2:50-2:58
+match_first            switches.php   match_first                       2    MatchArm(1)       2    Match 2:37-2:86 2:60-2:68
+match_first            switches.php   match_first                       2    MatchArm(2)       2    Match 2:37-2:86 2:70-2:84
+match_first            switches.php   match_first                       11   MatchArm(0)       2    Switch 2:88-2:189 2:104-2:135 as SwitchCase(0)
+match_first            switches.php   match_first                       13   MatchArm(1)       2    Switch 2:88-2:189 2:136-2:167 as SwitchCase(1)
+match_first            switches.php   match_first                       14   MatchArm(2)       2    Switch 2:88-2:189 2:168-2:187 as SwitchDefault
+match_in_a_case        switches.php   match_in_a_case                   3    MatchArm(0)       3    Switch 3:36-3:137 3:52-3:114 as SwitchCase(0)
+match_in_a_case        switches.php   match_in_a_case                   4    MatchArm(1)       3    Switch 3:36-3:137 3:115-3:135 as SwitchDefault
+match_in_a_case        switches.php   match_in_a_case                   6    MatchArm(0)       3    Match 3:74-3:113 3:87-3:95
+match_in_a_case        switches.php   match_in_a_case                   7    MatchArm(1)       3    Match 3:74-3:113 3:97-3:111
+default_in_the_middle  switches.php   default_in_the_middle             2    MatchArm(0)       7    Switch 6:5-13:6 7:9-8:26 as SwitchCase(0)
+default_in_the_middle  switches.php   default_in_the_middle             4    MatchArm(2)       11   Switch 6:5-13:6 11:9-12:26 as SwitchCase(1)
+default_in_the_middle  switches.php   default_in_the_middle             5    MatchArm(1)       11   Switch 6:5-13:6 9:9-10:27 as SwitchDefault
+shared_with_default    switches.php   shared_with_default               2    MatchArm(0)       18   Switch 17:5-23:6 18:9-19:26 as SwitchCase(0)
+shared_with_default    switches.php   shared_with_default               4    MatchArm(1)       20   Switch 17:5-23:6 20:9-22:28 as SwitchCase(1)
+shared_with_default    switches.php   shared_with_default               5    MatchArm(1)       20   Switch 17:5-23:6 21:9-22:28 as SwitchDefault
+loose                  switches.php   loose                             3    MatchArm(0)       25   Match 25:31-25:70 25:44-25:52
+loose                  switches.php   loose                             4    MatchArm(1)       25   Match 25:31-25:70 25:54-25:68
+loose                  switches.php   loose                             11   SwitchCase(0)     25   Switch 25:72-25:132 25:86-25:110
+loose                  switches.php   loose                             12   SwitchDefault     25   Switch 25:72-25:132 25:111-25:130
+empty_first_cases      switches.php   empty_first_cases                 2    MatchArm(0)       29   Switch 28:5-35:6 29:9-32:26 as SwitchCase(0)
+empty_first_cases      switches.php   empty_first_cases                 4    MatchArm(0)       30   Switch 28:5-35:6 29:9-32:26 as SwitchCase(0)
+empty_first_cases      switches.php   empty_first_cases                 6    MatchArm(0)       31   Switch 28:5-35:6 29:9-32:26 as SwitchCase(0)
+empty_first_cases      switches.php   empty_first_cases                 7    MatchArm(1)       31   Switch 28:5-35:6 33:9-34:27 as SwitchDefault
+folded_cases           switches.php   folded_cases                      2    SwitchCase(0)     39   Switch 39:5-46:6 40:9-41:27
+folded_cases           switches.php   folded_cases                      4    SwitchCase(1)     42   Switch 39:5-46:6 42:9-43:28
+folded_cases           switches.php   folded_cases                      6    SwitchCase(2)     39   Switch 39:5-46:6 44:9-45:28
+folded_cases           switches.php   folded_cases                      7    SwitchDefault     39   Switch 39:5-46:6 39:5-46:6
+folded_inside_folded   switches.php   folded_inside_folded              3    SwitchCase(0)     50   Switch 50:5-58:6 51:9-55:14
+folded_inside_folded   switches.php   folded_inside_folded              5    SwitchCase(1)     50   Switch 50:5-58:6 56:9-57:28
+folded_inside_folded   switches.php   folded_inside_folded              6    SwitchDefault     50   Switch 50:5-58:6 50:5-58:6
+folded_inside_folded   switches.php   folded_inside_folded              8    SwitchCase(0)     52   Switch 52:13-55:14 53:17-54:35
+folded_inside_folded   switches.php   folded_inside_folded              9    SwitchDefault     52   Switch 52:13-55:14 52:13-55:14

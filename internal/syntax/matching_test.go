@@ -14,6 +14,7 @@ import (
 const (
 	locateCases    = "locate.cases"
 	unmatchedField = "unmatched"
+	renamedField   = "as"
 	locateInputs   = 6
 	errLocateCase  = "case %v: %v"
 	errLocated     = "%s: %s %s %s at line %s\n got %q\nwant %q"
@@ -61,12 +62,16 @@ func lineOf(t *testing.T, text string) cfg.Line {
 	return line
 }
 
-func rendered(matched syntax.MatchedOutcome) []string {
+func rendered(outcome syntax.OutcomeRef, matched syntax.MatchedOutcome) []string {
 	location, unmatched := matched.Location()
 	if unmatched != nil {
 		return []string{unmatchedField, unmatched.String()}
 	}
-	return []string{location.Construct.String(), location.Span.String(), location.OutcomeSpan.String()}
+	fields := []string{location.Construct.String(), location.Span.String(), location.OutcomeSpan.String()}
+	if matched.Outcome.Kind != outcome.Kind {
+		return append(fields, renamedField, matched.Outcome.Kind.String())
+	}
+	return fields
 }
 
 func locateGroups(t *testing.T) ([]string, map[string][]locateCase) {
@@ -103,8 +108,8 @@ func TestOutcomesMatchTheConstructsThatCompileThem(t *testing.T) {
 		}
 		matching := source.MatchOutcomes(outcomes)
 		for index, matched := range matching.Outcomes() {
-			if got := rendered(matched); !slices.Equal(got, cases[index].expected) {
-				outcome := cases[index].outcome
+			outcome := cases[index].outcome
+			if got := rendered(outcome, matched); !slices.Equal(got, cases[index].expected) {
 				t.Errorf(errLocated, group, outcome.Site, outcome.Kind, cases[index].function, outcome.Line, got, cases[index].expected)
 			}
 		}

@@ -730,7 +730,7 @@ func (c *collector) match(match ast.Match) {
 	}
 	id, recorded := c.record(match.Span(), form)
 	if recorded && table.possible() {
-		c.within(whenSkipped(!table.certain), func() { c.armSite(id, nil, everywhere(subject.Span())) })
+		c.within(whenSkipped(!table.certain), func() { c.armSite(id, wholeConstruct, nil, everywhere(subject.Span())) })
 	}
 	evaluated := c.landings(subject, c.current.evaluated)
 	for index, arm := range arms.All() {
@@ -745,8 +745,8 @@ func (c *collector) match(match ast.Match) {
 			if conditions == 0 {
 				missed = table.presence()
 			}
-			c.within(table.presence(), func() { c.armSite(id, []kind.EdgeKind{kind.MatchArm(uint32(index))}, landed) })
-			c.within(missed, func() { c.armSite(id, []kind.EdgeKind{fallback}, landed) })
+			c.within(table.presence(), func() { c.armSite(id, wholeConstruct, []kind.EdgeKind{kind.MatchArm(uint32(index))}, landed) })
+			c.within(missed, func() { c.armSite(id, wholeConstruct, []kind.EdgeKind{fallback}, landed) })
 		}
 	}
 	for _, arm := range arms.All() {
@@ -754,8 +754,8 @@ func (c *collector) match(match ast.Match) {
 	}
 }
 
-func (c *collector) armSite(id constructID, edges []kind.EdgeKind, landed []landing) {
-	c.site(id, armsSite, wholeConstruct, landed...)
+func (c *collector) armSite(id constructID, at detail, edges []kind.EdgeKind, landed []landing) {
+	c.site(id, armsSite, at, landed...)
 	c.current.function.sites[len(c.current.function.sites)-1].edges = edges
 }
 
@@ -794,20 +794,31 @@ func (c *collector) switchStatement(statement ast.Switch) {
 	subject := statement.Subject()
 	c.expression(subject)
 	cases := statement.Cases()
-	form := switchShape{subject: c.switchSubject(subject), clauses: c.clauses(cases)}
+	form := newSwitchShape(c.switchSubject(subject), c.clauses(cases))
 	id, recorded := c.record(statement.Span(), form)
-	claims := []ast.Span{subject.Span()}
+	jumpsToDefault := func() {}
 	for index, current := range cases.All() {
 		condition := current.Cond()
 		if condition.IsNil() {
 			continue
 		}
 		c.expression(condition)
-		claims = append(claims, condition.Span())
-		if recorded && form.subject == subjectFalse {
-			c.site(id, conditionSite, detail{part: casePart, index: index}, everywhere(condition.Span())...)
+		landed := append(everywhere(condition.Span()), landing{span: subject.Span(), presence: conditional})
+		compared := detail{part: casePart, index: index}
+		if !recorded {
+			continue
+		}
+		if form.subject == subjectFalse {
+			c.site(id, conditionSite, compared, landed...)
+			continue
+		}
+		c.armSite(id, compared, form.compiledAs(compared), landed)
+		jumpsToDefault = func() {
+			toDefault := detail{part: defaultPart}
+			c.armSite(id, toDefault, form.compiledAs(toDefault), landed)
 		}
 	}
+	jumpsToDefault()
 	c.looped(func() {
 		for _, current := range cases.All() {
 			for _, inner := range current.Stmts().All() {
@@ -815,9 +826,6 @@ func (c *collector) switchStatement(statement ast.Switch) {
 			}
 		}
 	})
-	if recorded {
-		c.site(id, armsSite, wholeConstruct, everywhere(claims...)...)
-	}
 }
 
 func (c *collector) switchSubject(subject ast.Expr) switchSubject {
@@ -826,10 +834,10 @@ func (c *collector) switchSubject(subject ast.Expr) switchSubject {
 		return subjectOther
 	}
 	name := fetch.Name()
-	if name.Token() != token.Identifier {
+	if name.Token() != token.Identifier && name.Token() != token.NameFullyQualified {
 		return subjectOther
 	}
-	text := name.Span().Text(c.src)
+	text := strings.TrimPrefix(name.Span().Text(c.src), namespaceSeparator)
 	switch {
 	case strings.EqualFold(text, token.TextTrue):
 		return subjectTrue

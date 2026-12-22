@@ -372,3 +372,31 @@ func TestGateMarkerRulesOutTheNullSideOfANullsafeCallOnlyTheQueryRulesOut(t *tes
 	result.expect("without the marker the null side is still asked for", result.function(`App\Joined::unmarked`)["unseen_outcomes"], `[{"id":"o2","kind":"NullsafeNull","line":14,"span":null}]`)
 	result.expect("findings", result.value["findings"], `1`)
 }
+
+func TestGateTellsTheCasesOfASwitchFromTheArmsOfAMatch(t *testing.T) {
+	const (
+		path = "src/kinds.php"
+		src  = `<?php
+function kinds(int $a, int $b): string
+{
+    $r = match ($a) { 1 => 'x', default => 'z' };
+    switch (true) { // opcov: impossible SwitchCase(1) nobody passes two
+        case $b === 1:
+            return $r;
+        case $b === 2:
+            return 'q';
+        default:
+            return 'd';
+    }
+}
+`
+		functions = `"kinds":{"span":null,"outcomes":[{"id":"o0","site":4,"kind":{"MatchArm":0},"line":4,"span":null,"hits":[0]},{"id":"o1","site":5,"kind":{"MatchArm":1},"line":4,"span":null,"hits":[0]},{"id":"o2","site":11,"kind":{"MatchArm":0},"line":6,"span":null,"hits":[]},{"id":"o3","site":13,"kind":{"MatchArm":1},"line":8,"span":null,"hits":[]},{"id":"o4","site":14,"kind":{"MatchArm":2},"line":8,"span":null,"hits":[0]}],"loops":[]}`
+	)
+	directory, reportPath := sourcesProject(t, gateSource{path, src, functions})
+	got := runGate(t, directory, reportPath, "--files", path, "--format", "json")
+	expectCode(t, got, 1)
+	result := gateResult(t, got)
+	kinds := result.function("kinds")
+	result.expect("a case is unseen although the match took the arm of its number", kinds["unseen_outcomes"], `[{"id":"o2","kind":{"SwitchCase":0},"line":6,"span":null}]`)
+	result.expect("a marker names a case of switch (true)", kinds["impossible_outcomes"], `[{"id":"o3","kind":{"SwitchCase":1},"line":8,"span":null,"by":"marker","reason":"nobody passes two"}]`)
+}

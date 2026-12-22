@@ -10,7 +10,6 @@ import (
 	"github.com/stubbedev/opcov/internal/outcomes"
 	"github.com/stubbedev/opcov/internal/paths"
 	"github.com/stubbedev/opcov/internal/report"
-	"github.com/stubbedev/opcov/internal/source"
 	"github.com/stubbedev/opcov/internal/syntax"
 )
 
@@ -59,6 +58,7 @@ type measured struct {
 type function struct {
 	tests    report.TestTable
 	source   *syntax.FunctionSource
+	matched  matched
 	outcomes []report.Outcome
 	loops    []report.Loop
 	first    uint32
@@ -144,17 +144,22 @@ func (f *function) loopsOutsideTests() []LoopOutside {
 	return outside
 }
 
+type matchArm struct {
+	match uint32
+	arm   uint32
+}
+
 func (f *function) unseenOutcomes() []report.Outcome {
-	taken := map[uint32]bool{}
+	taken := map[matchArm]bool{}
 	for _, outcome := range f.outcomes {
-		if arm, isArm := matchArm(outcome); isArm && !outcome.Hits().IsEmpty() {
+		if arm, isArm := f.matched.arm(outcome); isArm && !outcome.Hits().IsEmpty() {
 			taken[arm] = true
 		}
 	}
-	reported := map[uint32]bool{}
+	reported := map[matchArm]bool{}
 	var unseen []report.Outcome
 	for _, outcome := range f.outcomes {
-		if arm, isArm := matchArm(outcome); isArm {
+		if arm, isArm := f.matched.arm(outcome); isArm {
 			if taken[arm] || reported[arm] {
 				continue
 			}
@@ -166,14 +171,6 @@ func (f *function) unseenOutcomes() []report.Outcome {
 		}
 	}
 	return unseen
-}
-
-func matchArm(outcome report.Outcome) (uint32, bool) {
-	edge := outcome.Probe().Kind.Get()
-	if edge.Name() != kind.MatchNoArm.Name() && edge.Name() != kind.MatchArm(0).Name() {
-		return 0, false
-	}
-	return edge.Arm()
 }
 
 func markedBy(construct *syntax.Construct, claim syntax.Claim) *marked {
@@ -197,11 +194,21 @@ func (m *matched) construct(site cfg.OpIndex, edge kind.EdgeKind) (*syntax.Const
 	return m.source.Construct(location)
 }
 
-func (f *function) matched() *matched {
-	return &matched{source: f.source, matching: source.MatchOutcomes(f.source, f.outcomes)}
+func (m *matched) arm(outcome report.Outcome) (matchArm, bool) {
+	probe := outcome.Probe()
+	edge := probe.Kind.Get()
+	number, numbered := edge.Arm()
+	if !numbered {
+		return matchArm{}, false
+	}
+	construct, found := m.construct(probe.Site, edge)
+	if !found || construct.Kind() != syntax.Match {
+		return matchArm{}, false
+	}
+	return matchArm{match: construct.Offset(), arm: number}, true
 }
 
-func (f *function) staleOutcomeMarkers(m *matched) []MarkerFinding {
+func (f *function) staleOutcomeMarkers() []MarkerFinding {
 	stale := map[uint32]MarkerFinding{}
 	for _, outcome := range f.outcomes {
 		probe := outcome.Probe()
@@ -209,7 +216,7 @@ func (f *function) staleOutcomeMarkers(m *matched) []MarkerFinding {
 			continue
 		}
 		edge := probe.Kind.Get()
-		construct, found := m.construct(probe.Site, edge)
+		construct, found := f.matched.construct(probe.Site, edge)
 		if !found {
 			continue
 		}
@@ -236,15 +243,15 @@ func keysOf[V any](m map[uint32]V) map[uint32]bool {
 	return keys
 }
 
-func (f *function) staleMarkers(m *matched, loops []report.Loop) []MarkerFinding {
-	stale := f.staleOutcomeMarkers(m)
+func (f *function) staleMarkers(loops []report.Loop) []MarkerFinding {
+	stale := f.staleOutcomeMarkers()
 	for _, looped := range loops {
 		zero, measured := looped.Zero()
 		if !measured || zero.IsEmpty() {
 			continue
 		}
 		probe := looped.Probe()
-		construct, found := m.construct(probe.Site, kind.LoopBack)
+		construct, found := f.matched.construct(probe.Site, kind.LoopBack)
 		if !found {
 			continue
 		}
@@ -271,24 +278,16 @@ func (f *function) measure() measured {
 		}
 	}
 	var result measured
-	marks := hasMarker(f.source)
-	needsMatching := marks ||
-		slices.ContainsFunc(unseen, func(outcome report.Outcome) bool { return typedKinds[outcome.Probe().Kind.Get()] }) ||
-		slices.ContainsFunc(loops, neverZero)
-	var m *matched
-	if needsMatching {
-		m = f.matched()
-	}
-	if marks {
-		result.staleMarkers = f.staleMarkers(m, loops)
+	if hasMarker(f.source) {
+		result.staleMarkers = f.staleMarkers(loops)
 	}
 	for _, outcome := range unseen {
-		result.addOutcome(m, outcome)
+		result.addOutcome(&f.matched, outcome)
 	}
 	for _, looped := range loops {
 		finding := loopFindingOf(looped)
 		if neverZero(looped) {
-			result.addNeverZero(m, looped, finding)
+			result.addNeverZero(&f.matched, looped, finding)
 		}
 		if looped.Second().IsEmpty() {
 			result.loopsNeverTwice = append(result.loopsNeverTwice, finding)
@@ -301,11 +300,9 @@ func (r *measured) addOutcome(m *matched, outcome report.Outcome) {
 	finding := findingOf(outcome)
 	var asked question
 	var mark *marked
-	if m != nil {
-		if construct, found := m.construct(outcome.Probe().Site, finding.Kind); found {
-			mark = markedBy(construct, syntax.Impossible{Kind: finding.Kind})
-			asked, _ = questionOf(construct, finding.Kind)
-		}
+	if construct, found := m.construct(outcome.Probe().Site, finding.Kind); found {
+		mark = markedBy(construct, syntax.Impossible{Kind: finding.Kind})
+		asked, _ = questionOf(construct, finding.Kind)
 	}
 	switch {
 	case asked != nil:
@@ -318,10 +315,7 @@ func (r *measured) addOutcome(m *matched, outcome report.Outcome) {
 }
 
 func (r *measured) addNeverZero(m *matched, looped report.Loop, finding LoopFinding) {
-	var construct *syntax.Construct
-	if m != nil {
-		construct, _ = m.construct(looped.Probe().Site, kind.LoopBack)
-	}
+	construct, _ := m.construct(looped.Probe().Site, kind.LoopBack)
 	var mark *marked
 	if construct != nil {
 		mark = markedBy(construct, syntax.NonEmpty{})

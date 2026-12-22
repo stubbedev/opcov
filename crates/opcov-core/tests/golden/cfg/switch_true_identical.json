@@ -1,0 +1,290 @@
+{
+  "php": [
+    "8.4.28",
+    "8.5.13",
+    "8.6.0"
+  ],
+  "source": "<?php\nfunction f($a) {\n    switch (true) {\n        case $a === 1:\n            return 'one';\n        default:\n            return 'many';\n        case $a === 2:\n            return 'two';\n    }\n}\n",
+  "input": {
+    "blocks": [
+      {
+        "flags": [
+          "Start",
+          "Reachable"
+        ],
+        "ops": [
+          {
+            "line": 2,
+            "opcode": "RECV"
+          },
+          {
+            "line": 4,
+            "opcode": "IS_IDENTICAL"
+          },
+          {
+            "line": 4,
+            "opcode": "JMPNZ"
+          }
+        ],
+        "successors": [
+          3,
+          1
+        ]
+      },
+      {
+        "flags": [
+          "Reachable"
+        ],
+        "ops": [
+          {
+            "line": 8,
+            "opcode": "IS_IDENTICAL"
+          },
+          {
+            "line": 8,
+            "opcode": "JMPNZ"
+          }
+        ],
+        "successors": [
+          5,
+          2
+        ]
+      },
+      {
+        "flags": [
+          "Reachable"
+        ],
+        "ops": [
+          {
+            "line": 8,
+            "opcode": "JMP"
+          }
+        ],
+        "successors": [
+          4
+        ]
+      },
+      {
+        "flags": [
+          "Reachable"
+        ],
+        "ops": [
+          {
+            "line": 5,
+            "opcode": "RETURN"
+          }
+        ],
+        "successors": []
+      },
+      {
+        "flags": [
+          "Reachable"
+        ],
+        "ops": [
+          {
+            "line": 7,
+            "opcode": "RETURN"
+          }
+        ],
+        "successors": []
+      },
+      {
+        "flags": [
+          "Reachable"
+        ],
+        "ops": [
+          {
+            "line": 9,
+            "opcode": "RETURN"
+          }
+        ],
+        "successors": []
+      },
+      {
+        "flags": [],
+        "ops": [
+          {
+            "line": 11,
+            "opcode": "RETURN"
+          }
+        ],
+        "successors": []
+      }
+    ],
+    "file": "switch_expr_no_default.php",
+    "flags": [],
+    "handlers": [],
+    "key": "f",
+    "line_end": 11,
+    "line_start": 2
+  },
+  "expected": {
+    "diagnostics": [],
+    "function": {
+      "blocks": [
+        {
+          "flags": [
+            "Start",
+            "Reachable"
+          ],
+          "id": 0,
+          "line_end": 4,
+          "line_start": 2,
+          "op_end": 2,
+          "op_start": 0,
+          "ops": [
+            {
+              "line": 2,
+              "opcode": "RECV"
+            },
+            {
+              "line": 4,
+              "opcode": "IS_IDENTICAL"
+            },
+            {
+              "line": 4,
+              "opcode": "JMPNZ"
+            }
+          ]
+        },
+        {
+          "flags": [
+            "Reachable"
+          ],
+          "id": 1,
+          "line_end": 8,
+          "line_start": 8,
+          "op_end": 4,
+          "op_start": 3,
+          "ops": [
+            {
+              "line": 8,
+              "opcode": "IS_IDENTICAL"
+            },
+            {
+              "line": 8,
+              "opcode": "JMPNZ"
+            }
+          ]
+        },
+        {
+          "flags": [
+            "Reachable"
+          ],
+          "id": 2,
+          "line_end": 8,
+          "line_start": 8,
+          "op_end": 5,
+          "op_start": 5,
+          "ops": [
+            {
+              "line": 8,
+              "opcode": "JMP"
+            }
+          ]
+        },
+        {
+          "flags": [
+            "Reachable"
+          ],
+          "id": 3,
+          "line_end": 5,
+          "line_start": 5,
+          "op_end": 6,
+          "op_start": 6,
+          "ops": [
+            {
+              "line": 5,
+              "opcode": "RETURN"
+            }
+          ]
+        },
+        {
+          "flags": [
+            "Reachable"
+          ],
+          "id": 4,
+          "line_end": 7,
+          "line_start": 7,
+          "op_end": 7,
+          "op_start": 7,
+          "ops": [
+            {
+              "line": 7,
+              "opcode": "RETURN"
+            }
+          ]
+        },
+        {
+          "flags": [
+            "Reachable"
+          ],
+          "id": 5,
+          "line_end": 9,
+          "line_start": 9,
+          "op_end": 8,
+          "op_start": 8,
+          "ops": [
+            {
+              "line": 9,
+              "opcode": "RETURN"
+            }
+          ]
+        },
+        {
+          "flags": [],
+          "id": 6,
+          "line_end": 11,
+          "line_start": 11,
+          "op_end": 9,
+          "op_start": 9,
+          "ops": [
+            {
+              "line": 11,
+              "opcode": "RETURN"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": 0,
+          "kind": "Flow",
+          "to": 1
+        },
+        {
+          "from": 0,
+          "kind": {
+            "MatchArm": 0
+          },
+          "to": 3
+        },
+        {
+          "from": 1,
+          "kind": "Flow",
+          "to": 2
+        },
+        {
+          "from": 1,
+          "kind": {
+            "MatchArm": 2
+          },
+          "to": 5
+        },
+        {
+          "from": 2,
+          "kind": {
+            "MatchArm": 1
+          },
+          "to": 4
+        }
+      ],
+      "file": "switch_expr_no_default.php",
+      "flags": [],
+      "key": "f",
+      "line_end": 11,
+      "line_start": 2,
+      "loops": []
+    }
+  }
+}

@@ -261,7 +261,7 @@ Outcome kinds are the strings `IfTrue`, `IfFalse`, `ShortCircuit`, `Evaluate`,
 | `CoalesceValue`, `CoalesceFallback` | `??` or `??=` found a non-null value, or used its fallback |
 | `TernaryValue`, `TernaryFallback` | `?:` kept its truthy left operand, or used its fallback |
 | `NullsafeNull`, `NullsafeValue` | `?->` met `null` and short-circuited, or went on |
-| `MatchArm(n)`, `MatchNoArm` | a `match` took arm `n` (the `default` arm included), or no arm matched (`UnhandledMatchError`) |
+| `MatchArm(n)`, `MatchNoArm` | a `match` took arm `n` (the `default` arm included), or no arm matched (`UnhandledMatchError`). Also the outcomes of a `switch (true)` whose cases are all `===` comparisons ([branch-semantics.md](branch-semantics.md#switchcasen-switchdefault)) |
 | `SwitchCase(n)`, `SwitchDefault` | a `switch` jumped to case `n`, or to `default` (or past the `switch` without one) |
 | `LoopEnter`, `LoopSkip` | a `foreach` started iterating, or skipped its loop entirely because the subject is not iterable or an empty object or `Traversable`; an empty array iterates zero times through `LoopEnter` and `LoopExit` |
 | `LoopBack`, `LoopExit` | a loop test (the `foreach` fetch, or the condition of `for`, `while`, `do-while`) entered the body, or left the loop |

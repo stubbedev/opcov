@@ -116,6 +116,7 @@ func (o ConstructOutcome) EncodeJSON(e *strictjson.Encoder) {
 type Location struct {
 	Construct   ConstructKind
 	Span        Span
+	Outcome     kind.EdgeKind
 	OutcomeSpan Span
 }
 
@@ -174,6 +175,7 @@ type detailPart uint8
 const (
 	whole detailPart = iota
 	casePart
+	defaultPart
 	catchType
 )
 
@@ -222,8 +224,25 @@ type matchShape struct {
 }
 
 type switchShape struct {
-	subject switchSubject
-	clauses []clause
+	subject  switchSubject
+	clauses  []clause
+	fallback bodyPos
+	cases    []bodyPos
+	targets  []bodyPos
+}
+
+func newSwitchShape(subject switchSubject, clauses []clause) switchShape {
+	cases, fallback := make([]bodyPos, 0, len(clauses)), bodyAtEnd
+	for _, clause := range clauses {
+		if clause.isDefault {
+			fallback = clause.body
+		} else {
+			cases = append(cases, clause.body)
+		}
+	}
+	cases = distinctBodies(cases)
+	targets := distinctBodies(append(slices.Clone(cases), fallback))
+	return switchShape{subject: subject, clauses: clauses, fallback: fallback, cases: cases, targets: targets}
 }
 
 type catchShape struct {
@@ -267,9 +286,8 @@ func (s matchShape) outcomes(c *Construct) []ConstructOutcome {
 }
 
 func (s switchShape) outcomes(c *Construct) []ConstructOutcome {
-	bodies := s.caseBodies()
-	outcomes := make([]ConstructOutcome, 0, len(bodies)+1)
-	for index, body := range bodies {
+	outcomes := make([]ConstructOutcome, 0, len(s.cases)+1)
+	for index, body := range s.cases {
 		outcomes = append(outcomes, ConstructOutcome{Kind: kind.SwitchCase(uint32(index)), Span: s.bodySpan(c, body)})
 	}
 	return append(outcomes, ConstructOutcome{Kind: kind.SwitchDefault, Span: s.defaultSpan(c)})
@@ -289,14 +307,14 @@ func (s finallyShape) outcomes(*Construct) []ConstructOutcome {
 
 func (s branchShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Location, Unmatched) {
 	if at.part == whole && slices.Contains(branchOutcomes[s.branch][:], edge) {
-		return c.locate(c.span), nil
+		return c.locate(edge, c.span), nil
 	}
 	return Location{}, c.mismatch()
 }
 
 func (s loopShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Location, Unmatched) {
 	if at.part == whole && slices.Contains(loopOutcomes[s.loop], edge) {
-		return c.locate(c.span), nil
+		return c.locate(edge, c.span), nil
 	}
 	return Location{}, c.mismatch()
 }
@@ -310,72 +328,56 @@ func (s matchShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Locati
 		if reason != nil {
 			return Location{}, reason
 		}
-		return c.locate(span), nil
+		return c.locate(edge, span), nil
 	}
 	if edge == kind.MatchNoArm && !s.hasDefault {
-		return c.locate(c.span), nil
+		return c.locate(edge, c.span), nil
 	}
 	return Location{}, c.mismatch()
 }
 
 func (s switchShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Location, Unmatched) {
-	arm, numbered := edge.Arm()
-	switch {
-	case at.part == whole && numbered && edge == kind.SwitchCase(arm):
-		return s.locateBody(c, s.caseBodies(), arm)
-	case at.part == whole && edge == kind.SwitchDefault:
-		return c.locate(s.defaultSpan(c)), nil
-	case at.part == whole && numbered && edge == kind.MatchArm(arm) && s.subject == subjectTrue:
-		return s.locateBody(c, distinctBodies(append(s.nonDefaultBodies(), s.defaultTarget())), arm)
-	case at.part == casePart && (edge == kind.IfTrue || edge == kind.IfFalse) && s.subject == subjectFalse && at.index < len(s.clauses):
-		return c.locate(s.clauses[at.index].span), nil
+	if at.part == casePart && s.subject == subjectFalse && (edge == kind.IfTrue || edge == kind.IfFalse) {
+		return c.locate(edge, s.clauses[at.index].span), nil
 	}
-	return Location{}, c.mismatch()
+	if !slices.Contains(s.compiledAs(at), edge) {
+		return Location{}, c.mismatch()
+	}
+	if at.part == defaultPart {
+		return c.locate(kind.SwitchDefault, s.defaultSpan(c)), nil
+	}
+	body := s.clauses[at.index].body
+	return c.locate(s.caseOf(body), s.bodySpan(c, body)), nil
+}
+
+func (s switchShape) caseOf(body bodyPos) kind.EdgeKind {
+	return kind.SwitchCase(position(s.cases, body))
+}
+
+func (s switchShape) compiledAs(at detail) []kind.EdgeKind {
+	body, edge := s.fallback, kind.SwitchDefault
+	if at.part == casePart {
+		body = s.clauses[at.index].body
+		edge = s.caseOf(body)
+	}
+	if s.subject != subjectTrue {
+		return []kind.EdgeKind{edge}
+	}
+	return []kind.EdgeKind{edge, kind.MatchArm(position(s.targets, body))}
 }
 
 func (s catchShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Location, Unmatched) {
 	if at.part == catchType && edge == kind.Catch && at.index < len(s.types) {
-		return c.locate(s.types[at.index]), nil
+		return c.locate(edge, s.types[at.index]), nil
 	}
 	return Location{}, c.mismatch()
 }
 
 func (s finallyShape) resolve(c *Construct, at detail, edge kind.EdgeKind) (Location, Unmatched) {
 	if at.part == whole && (edge == kind.Finally || edge == kind.FinallyException) {
-		return c.locate(s.clause), nil
+		return c.locate(edge, s.clause), nil
 	}
 	return Location{}, c.mismatch()
-}
-
-func (s switchShape) locateBody(c *Construct, bodies []bodyPos, arm uint32) (Location, Unmatched) {
-	body, reason := rank(bodies, arm)
-	if reason != nil {
-		return Location{}, reason
-	}
-	return c.locate(s.bodySpan(c, body)), nil
-}
-
-func (s switchShape) nonDefaultBodies() []bodyPos {
-	bodies := make([]bodyPos, 0, len(s.clauses)+1)
-	for _, clause := range s.clauses {
-		if !clause.isDefault {
-			bodies = append(bodies, clause.body)
-		}
-	}
-	return bodies
-}
-
-func (s switchShape) caseBodies() []bodyPos {
-	return distinctBodies(s.nonDefaultBodies())
-}
-
-func (s switchShape) defaultTarget() bodyPos {
-	for _, clause := range s.clauses {
-		if clause.isDefault {
-			return clause.body
-		}
-	}
-	return bodyAtEnd
 }
 
 func (s switchShape) bodySpan(c *Construct, body bodyPos) Span {
@@ -407,6 +409,11 @@ func (s switchShape) defaultSpan(c *Construct) Span {
 func distinctBodies(bodies []bodyPos) []bodyPos {
 	slices.Sort(bodies)
 	return slices.Compact(bodies)
+}
+
+func position(bodies []bodyPos, body bodyPos) uint32 {
+	index, _ := slices.BinarySearch(bodies, body)
+	return uint32(index)
 }
 
 func rank[T any](items []T, index uint32) (T, Unmatched) {
@@ -470,8 +477,8 @@ func (c *Construct) plain(edge kind.EdgeKind) ConstructOutcome {
 	return ConstructOutcome{Kind: edge, Span: c.span}
 }
 
-func (c *Construct) locate(outcome Span) Location {
-	return Location{Construct: c.Kind(), Span: c.span, OutcomeSpan: outcome}
+func (c *Construct) locate(outcome kind.EdgeKind, span Span) Location {
+	return Location{Construct: c.Kind(), Span: c.span, Outcome: outcome, OutcomeSpan: span}
 }
 
 func (c *Construct) mismatch() Unmatched {

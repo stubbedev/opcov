@@ -229,7 +229,11 @@ func assignArms(sites []site, outcomes []OutcomeRef) map[OutcomeRef]assignment {
 	for key, sources := range groups {
 		slices.Sort(sources)
 		sources = slices.Compact(sources)
-		found := slices.DeleteFunc(candidates(sites, armsSite, key.line), func(c candidate) bool { return !sites[c.site].tests(key.edge) })
+		claiming := candidates(sites, armsSite, key.line)
+		found := slices.DeleteFunc(slices.Clone(claiming), func(c candidate) bool { return !sites[c.site].tests(key.edge) })
+		if len(found) == 0 {
+			found = claiming
+		}
 		for index, source := range sources {
 			assigned[OutcomeRef{Site: source, Kind: key.edge, Line: key.line}] = assignArm(sites, found, index, len(sources))
 		}
@@ -238,15 +242,15 @@ func assignArms(sites []site, outcomes []OutcomeRef) map[OutcomeRef]assignment {
 }
 
 func assignArm(sites []site, found []candidate, index, sources int) assignment {
+	reached, settled := present(found, sources)
+	if settled && !slices.ContainsFunc(reached, func(c candidate) bool { return !sites[c.site].testsOnce() }) {
+		return assignment{site: reached[index].site}
+	}
 	otherConstruct := func(c candidate) bool { return sites[c.site].construct != sites[found[0].site].construct }
 	if len(found) > 0 && !slices.ContainsFunc(found, otherConstruct) {
 		return assignment{site: found[0].site}
 	}
-	reached, settled := present(found, sources)
-	if !settled || slices.ContainsFunc(reached, func(c candidate) bool { return !sites[c.site].testsOnce() }) {
-		return assignment{unmatched: shortfall(sources, len(found))}
-	}
-	return assignment{site: reached[index].site}
+	return assignment{unmatched: shortfall(sources, len(found))}
 }
 
 func newMatching(constructs []Construct, sites []site, outcomes []OutcomeRef) Matching {
@@ -279,7 +283,17 @@ func newMatching(constructs []Construct, sites []site, outcomes []OutcomeRef) Ma
 			matched[index].unmatched = NoConstruct{}
 			continue
 		}
-		matched[index].location, matched[index].unmatched = construct.resolve(chosen.detail, outcome.Kind)
+		if !chosen.tests(outcome.Kind) {
+			matched[index].unmatched = construct.mismatch()
+			continue
+		}
+		location, reason := construct.resolve(chosen.detail, outcome.Kind)
+		if reason != nil {
+			matched[index].unmatched = reason
+			continue
+		}
+		matched[index].location = location
+		matched[index].Outcome.Kind = location.Outcome
 	}
 	return Matching{outcomes: matched}
 }

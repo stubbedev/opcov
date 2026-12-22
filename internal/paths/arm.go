@@ -92,8 +92,6 @@ func (d decided) selects(position int, edge kind.EdgeKind) bool {
 	number, numbered := edge.Arm()
 	last := position == len(d.arms)
 	switch {
-	case d.match.IsNil() && edge == kind.MatchArm(uint32(position)):
-		return true
 	case d.match.IsNil():
 		return edge == kind.SwitchDefault && last || edge == kind.SwitchCase(number) && numbered && !last
 	case last:
