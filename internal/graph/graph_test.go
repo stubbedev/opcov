@@ -586,6 +586,23 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		holding:   sharedClass("Holding", "", "    public function go(Held $held): string\n    {\n        $held->hold(new Second());\n\n        return $held->go();\n    }\n"),
 		bystander: sharedClass("Bystander", "", "    public function go(): string\n    {\n        $make = '';\n\n        return $make;\n    }\n"),
 	}
+	caller := func(class, method string) string {
+		return "    public function go(" + class + " $of): void\n    {\n        $of->" + method + "();\n    }\n"
+	}
+	own := func(method, body string) string {
+		return "    public function " + method + "(): void\n    {\n        " + body + "\n    }\n"
+	}
+	for name, members := range map[string]string{
+		"Keeper extends Held": own("store", "$this->hold(new Second());"),
+		"Storing":             caller("Keeper", "store"),
+		"Lending":             "    public function held(): Held\n    {\n        return new Held();\n    }\n\n" + own("fetch", "$this->held()->hold(new Second());"),
+		"Fetching":            caller("Lending", "fetch"),
+		"Namesake":            own("hold", "") + "\n" + own("place", "$this->hold();"),
+		"Placing":             caller("Namesake", "place"),
+	} {
+		class, _, _ := strings.Cut(name, " ")
+		head["app/Shared/"+class+".php"] = sharedClass(name, "", members)
+	}
 	for _, c := range []struct {
 		name     string
 		base     map[string]index.Overlaid
@@ -597,6 +614,7 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		{"a return type", map[string]index.Overlaid{maker: made("Second", "return new Second();")}, []string{maker}, []string{bystander, first}, []string{maker, chain}},
 		{"a return type beside a file that is no source", map[string]index.Overlaid{maker: made("Second", "return new Second();")}, []string{maker, "README.md", "composer.lock"}, []string{bystander}, []string{chain}},
 		{"a setter that stores nothing", map[string]index.Overlaid{held: holds("$given->run();")}, []string{held}, []string{bystander, chain}, []string{held, holding}},
+		{"a setter other classes reach through their own methods", map[string]index.Overlaid{held: holds("$given->run();")}, []string{held}, []string{"app/Shared/Placing.php", "app/Shared/Fetching.php"}, []string{"app/Shared/Storing.php"}},
 		{"a class the base lacks", map[string]index.Overlaid{bystander: index.Absent()}, []string{bystander}, []string{chain, first}, nil},
 		{"a trait user the head lacks", map[string]index.Overlaid{
 			republish: index.Contents([]byte("<?php\n\nnamespace App\\Actions;\n\nclass Republish\n{\n    use Runs;\n\n    public function handle(): void\n    {\n    }\n}\n")),

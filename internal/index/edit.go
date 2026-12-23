@@ -54,7 +54,7 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	if rebuild := x.rebuild(old, edited.source); rebuild != InPlace {
 		return Edited{Rebuild: rebuild}, edited.source.Tree.Close()
 	}
-	before, after := map[string]string{}, map[string]string{}
+	before, after := map[classMember]string{}, map[classMember]string{}
 	old.effects(before)
 	written := x.writtenTypes(old)
 	x.symbols.Set(old.Abs, edited.table)
@@ -68,7 +68,7 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	}
 	edited.source.effects(after)
 	names := Names{}
-	x.runningAny(altered(before, after), names)
+	x.runningAny(altered(before, after), nil, names)
 	x.writtenOtherwise(written, x.writtenTypes(edited.source), names)
 	return Edited{Rebuild: InPlace, Names: names}, nil
 }

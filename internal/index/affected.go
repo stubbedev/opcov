@@ -111,11 +111,11 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	}
 	changed := r.changed()
 	absent := r.absent()
-	if r.fixed(changed) || r.registrationsDiffer(changed) || r.rekeyed(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || r.schemaDiffers() || !r.declarations(changed, absent) {
+	if r.fixed(changed) || r.registrationsDiffer(changed) || r.rekeyed(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || r.schemaDiffers() || r.hookedDiffer(changed) || !r.declarations(changed, absent) {
 		return Affected{}, false
 	}
 	r.traits()
-	r.bodies(changed)
+	r.bodies(changed, absent)
 	return r.found, true
 }
 
@@ -211,6 +211,27 @@ func (r revisions) forwardingDiffers() bool {
 
 func (r revisions) schemaDiffers() bool {
 	return !reflect.DeepEqual(r.base.hierarchy.migrations(), r.head.hierarchy.migrations())
+}
+
+func (r revisions) hookedDiffer(changed []string) bool {
+	var hooked [2]map[classMember]bool
+	for i, x := range []*Index{r.base, r.head} {
+		hooked[i] = map[classMember]bool{}
+		for _, path := range changed {
+			source, ok := x.Source(path)
+			if !ok {
+				continue
+			}
+			for class := range source.Scan.Classes() {
+				for m := range class.Members() {
+					if m.Kind() == symbols.Property && m.Body()&codex.HookedProperty != 0 {
+						hooked[i][memberOf(class.Name(), m.Name())] = true
+					}
+				}
+			}
+		}
+	}
+	return !maps.Equal(hooked[0], hooked[1])
 }
 
 func (r revisions) traits() {
@@ -323,8 +344,8 @@ func differing[K comparable](a, b map[K]string) map[K]bool {
 	return found
 }
 
-func altered(before, after map[string]string) map[string]bool {
-	found := map[string]bool{}
+func altered(before, after map[classMember]string) map[classMember]bool {
+	found := map[classMember]bool{}
 	for method, effect := range before {
 		if now, kept := after[method]; kept && now != effect {
 			found[method] = true
@@ -387,8 +408,8 @@ func (r revisions) member(key signatureKey) bool {
 	return true
 }
 
-func (r revisions) bodies(changed []string) {
-	effects := [2]map[string]string{{}, {}}
+func (r revisions) bodies(changed []string, absent map[string]bool) {
+	effects := [2]map[classMember]string{{}, {}}
 	for _, path := range changed {
 		var written [2]map[classMember]string
 		for i, x := range []*Index{r.base, r.head} {
@@ -401,9 +422,9 @@ func (r revisions) bodies(changed []string) {
 			x.writtenOtherwise(written[0], written[1], r.found.Names)
 		}
 	}
-	moved := altered(effects[0], effects[1])
-	for _, x := range []*Index{r.base, r.head} {
-		x.runningAny(moved, r.found.Names)
+	moved, oneSided := altered(effects[0], effects[1]), r.oneSided(effects, absent)
+	for i, x := range []*Index{r.base, r.head} {
+		x.runningAny(moved, oneSided[i], r.found.Names)
 	}
 	for _, path := range changed {
 		sides := r.sides(path)
@@ -446,7 +467,7 @@ func ownCalls(m codex.Member) iter.Seq[string] {
 	}
 }
 
-func (s *Source) effects(into map[string]string) {
+func (s *Source) effects(into map[classMember]string) {
 	for class := range s.Scan.Classes() {
 		for m := range class.Members() {
 			if m.Kind() == symbols.Method {
@@ -454,44 +475,110 @@ func (s *Source) effects(into map[string]string) {
 				if leavesClassOpen(m) {
 					returned, _ = s.returnedClasses(class.Name(), m)
 				}
-				into[strings.ToLower(class.Name()+token.TextDoubleColon+m.Name())] = fmt.Sprint(
-					m.Body(), slices.Collect(m.Writes()), slices.Collect(m.LambdaWrites()), slices.Collect(ownCalls(m)),
-					slices.Collect(m.Stores()), slices.Collect(m.Passes()), returned,
+				var params []symbols.Flags
+				for param := range m.Params() {
+					params = append(params, param.Flags())
+				}
+				into[methodOf(class, m)] = fmt.Sprint(
+					m.Flags(), m.Visibility(), params, m.Body(), slices.Collect(m.Writes()), slices.Collect(m.LambdaWrites()), slices.Collect(ownCalls(m)),
+					slices.Collect(m.Lends()), slices.Collect(m.Stores()), slices.Collect(m.PassesThroughChain()), slices.Collect(m.ReturnedChain()), returned,
 				)
 			}
 		}
 	}
 }
 
-func (x *Index) runningAny(moved map[string]bool, names Names) {
-	if len(moved) == 0 {
-		return
-	}
-	reached := map[string]bool{}
-	var pending []string
-	reach := func(method string) {
-		if !reached[method] {
-			reached[method] = true
-			pending = append(pending, method)
-			names.Add(method)
+type ownCaller struct {
+	class  codex.Class
+	method codex.Member
+}
+
+func methodOf(class codex.ClassLike, m codex.Member) classMember {
+	return memberOf(class.Name(), strings.ToLower(m.Name()))
+}
+
+func (r revisions) oneSided(effects [2]map[classMember]string, absent map[string]bool) [2][]classMember {
+	var found [2][]classMember
+	for i, x := range []*Index{r.base, r.head} {
+		for method := range effects[i] {
+			if _, kept := effects[1-i][method]; !kept {
+				found[i] = append(found[i], method)
+			}
+		}
+		for class := range absent {
+			resolved, shadowing := x.hierarchy.resolvedAnew(class)
+			found[i] = append(found[i], resolved...)
+			for _, method := range shadowing {
+				r.found.Names.Add(method)
+			}
 		}
 	}
-	for method := range moved {
-		_, name, _ := strings.Cut(method, token.TextDoubleColon)
-		reach(name)
+	return found
+}
+
+func (h *Hierarchy) resolvedAnew(class string) (methods []classMember, shadowing []string) {
+	k, ok := h.Class(class)
+	if !ok {
+		return nil, nil
 	}
-	callers := x.ownCallers()
+	parent, extends := h.Class(k.Decl().Parent())
+	for look := range k.Members() {
+		if look.Member().Kind() != symbols.Method {
+			continue
+		}
+		if extends {
+			inherited, ok := parent.Method(look.Name())
+			if ok && inherited.Member() == look.Member() {
+				continue
+			}
+			if ok && !strings.EqualFold(look.Name(), token.TextConstructor) {
+				shadowing = append(shadowing, look.Name())
+			}
+		}
+		methods = append(methods, methodOf(look.Declaring(), look.Member()))
+	}
+	return methods, shadowing
+}
+
+func (x *Index) runningAny(moved map[classMember]bool, resolvedAnew []classMember, names Names) {
+	if len(moved)+len(resolvedAnew) == 0 {
+		return
+	}
+	callers, aliases := x.ownCallers(), x.hierarchy.aliases()
+	reached := maps.Clone(moved)
+	for method := range moved {
+		names.addMethod(method.name, aliases)
+	}
+	for _, method := range resolvedAnew {
+		reached[method] = true
+	}
+	pending := slices.Collect(maps.Keys(reached))
 	for len(pending) > 0 {
 		called := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		for _, caller := range callers[called] {
-			reach(caller)
+		for _, name := range slices.Concat([]string{called.name}, aliases[called.name]) {
+			for _, caller := range callers[name] {
+				at := methodOf(caller.class.Decl(), caller.method)
+				if reached[at] || !x.hierarchy.mayRun(caller.class.Name(), name, called) {
+					continue
+				}
+				reached[at] = true
+				pending = append(pending, at)
+				names.addMethod(at.name, aliases)
+			}
 		}
 	}
 }
 
-func (x *Index) ownCallers() map[string][]string {
-	callers := map[string][]string{}
+func (n Names) addMethod(name string, aliases map[string][]string) {
+	n.Add(name)
+	for _, alias := range aliases[name] {
+		n.Add(alias)
+	}
+}
+
+func (x *Index) ownCallers() map[string][]ownCaller {
+	callers := map[string][]ownCaller{}
 	for _, name := range x.hierarchy.classes {
 		class, ok := x.hierarchy.Class(name)
 		if !ok {
@@ -502,9 +589,33 @@ func (x *Index) ownCallers() map[string][]string {
 				continue
 			}
 			for called := range ownCalls(m) {
-				callers[called] = append(callers[called], strings.ToLower(m.Name()))
+				callers[called] = append(callers[called], ownCaller{class: class, method: m})
 			}
 		}
 	}
 	return callers
+}
+
+func (h *Hierarchy) aliases() map[string][]string {
+	aliases := map[string][]string{}
+	for _, name := range h.classes {
+		class, ok := h.Class(name)
+		if !ok {
+			continue
+		}
+		for adaptation := range class.Decl().Adaptations() {
+			if alias := adaptation.Alias(); alias != token.TextNone {
+				method := strings.ToLower(adaptation.Method())
+				aliases[method] = append(aliases[method], strings.ToLower(alias))
+			}
+		}
+	}
+	return aliases
+}
+
+func (h *Hierarchy) mayRun(class, name string, called classMember) bool {
+	return slices.ContainsFunc(h.Runtimes(class), func(runtime string) bool {
+		found, ok := h.Lookup(target.Method, runtime, name)
+		return ok && methodOf(found.Declaring(), found.Member()) == called
+	})
 }
