@@ -1091,7 +1091,11 @@ needs to the analyzer, so chains keep their types instead of becoming `mixed`:
   narrows to its concrete only when it is bound once and unconditionally (not
   in a branch, closure or loop, not by a `*If` form, not by an
   environment-specific `#[Bind]`); otherwise it keeps the class. A key whose
-  binding cannot be typed stays untyped and matches by name.
+  binding cannot be typed stays untyped and matches by name. The key may be held
+  in a private static property (`app(self::$repo)`) that keeps its string or
+  `::class` default: nothing opcov reads may write it or lend it by reference,
+  including a trait, a closure bound to the class and reflection, and no subclass
+  may redeclare it. Any other static property leaves the key unknown.
 - **Injected parameters:** `when(A::class)->needs(B::class)->give(…)`,
   `when([A::class, B::class])`, a builder kept in a local variable, and
   `giveTagged()` type the parameter of A's constructor, including readonly

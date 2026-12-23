@@ -539,6 +539,8 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		keyed     = "app/Shared/Keyed.php"
 		rekeying  = "app/Shared/Rekeying.php"
 		locating  = "app/Shared/Locating.php"
+		keeping   = "app/Shared/Keeping.php"
+		unkeeping = "app/Shared/Unkeeping.php"
 	)
 	running := "    public function run(): string\n    {\n        return '';\n    }\n"
 	made := func(class, body string) index.Overlaid {
@@ -555,7 +557,12 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 	rekeys := func(key string) index.Overlaid {
 		return sharedClass("Rekeying", "", "    public function go(): void\n    {\n        Keyed::$key = '"+key+"';\n    }\n")
 	}
+	unkeeps := func(value string) index.Overlaid {
+		return sharedClass("Unkeeping", "", "    public function unkeep(): void\n    {\n        tap(null, static fn () => "+value+");\n    }\n")
+	}
 	head := map[string]index.Overlaid{
+		keeping:   sharedClass("Keeping", "", "    private static string $locator = First::class;\n\n    public function go(): string\n    {\n        return app(self::$locator)->run();\n    }\n"),
+		unkeeping: unkeeps("null"),
 		keyed: sharedClass("Keyed", "", "    public static $key = 'keyed';\n\n    public function __construct(private \\Illuminate\\Contracts\\Foundation\\Application $app)\n    {\n    }\n\n"+
 			"    public function boot(): void\n    {\n        $this->app->singleton(self::$key, First::class);\n    }\n"),
 		rekeying:  rekeys("keyed"),
@@ -585,6 +592,7 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		}, []string{republish}, []string{chain, first}, []string{"app/Actions/Runs.php"}},
 		{"a binding outside a provider", map[string]index.Overlaid{boots: binds("Second")}, []string{boots}, nil, []string{resolving}},
 		{"a static property that names a container key", map[string]index.Overlaid{rekeying: rekeys("other")}, []string{rekeying}, nil, []string{locating}},
+		{"a closure that writes a static property holding a container key", map[string]index.Overlaid{unkeeping: unkeeps("self::$locator = Second::class")}, []string{unkeeping}, []string{bystander, chain}, []string{keeping, unkeeping}},
 		{"a class header", map[string]index.Overlaid{first: sharedClass("First", "/** @deprecated */\n", running)}, []string{first}, nil, []string{chain, bystander}},
 		{"a class an unchanged file refers to", map[string]index.Overlaid{first: index.Absent()}, []string{first}, nil, []string{chain, bystander}},
 		{"the manifest", nil, []string{index.RootManifest}, nil, []string{chain, bystander}},

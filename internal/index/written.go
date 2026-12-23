@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
@@ -194,12 +195,8 @@ func (x *Index) WrittenType(dst *types.Arena, class, property string) (types.Typ
 	}
 	writes := []types.Type{dst.Null()}
 	for _, scope := range scopes {
-		source, ok := x.Source(x.hierarchy.declaredIn[strings.ToLower(scope)])
+		found, ok := x.scopeWrites(scope)
 		if !ok {
-			return types.Type{}, false
-		}
-		found := x.propertyWrites(source)
-		if found.unnamed[strings.ToLower(scope)] {
 			return types.Type{}, false
 		}
 		for _, w := range found.named[memberOf(scope, property)] {
@@ -211,6 +208,15 @@ func (x *Index) WrittenType(dst *types.Arena, class, property string) (types.Typ
 		}
 	}
 	return dst.Union(writes...), len(writes) > 1
+}
+
+func (x *Index) scopeWrites(scope string) (*propertyWrites, bool) {
+	source, ok := x.Source(x.hierarchy.declaredIn[strings.ToLower(scope)])
+	if !ok {
+		return nil, false
+	}
+	found := x.propertyWrites(source)
+	return found, !found.unnamed[strings.ToLower(scope)]
 }
 
 func (x *Index) writers(class, property string) ([]string, bool) {
@@ -327,7 +333,7 @@ type writeScope struct {
 type writeReader struct {
 	source  *Source
 	h       *Hierarchy
-	lending func(ast.Node) bool
+	lending func(ast.Node) lending
 	scanned map[uint32]codex.ClassLike
 	scope   *writeScope
 	found   *propertyWrites
@@ -349,6 +355,9 @@ func (x *Index) writtenTypes(s *Source) map[classMember]string {
 	for class := range found.unnamed {
 		rendered[classMember{class: class}] = ""
 	}
+	for _, w := range found.statics {
+		rendered[memberOf(w.property.Class.Name, w.property.Name)] += fmt.Sprint(w)
+	}
 	return rendered
 }
 
@@ -361,7 +370,7 @@ func (x *Index) writtenOtherwise(before, after map[classMember]string, names Nam
 		for _, name := range x.hierarchy.classes {
 			if class, ok := x.hierarchy.Class(name); ok {
 				for m := range class.Decl().Members() {
-					if m.Kind() == symbols.Property && leavesTypeOpen(m) {
+					if m.Kind() == symbols.Property && (leavesTypeOpen(m) || mayKeepDefault(m)) {
 						names.Add(m.Name())
 					}
 				}
@@ -379,44 +388,78 @@ func (x *Index) readPropertyWrites(s *Source) *propertyWrites {
 	return r.found
 }
 
-func (x *Index) lending(s *Source) func(ast.Node) bool {
-	return func(n ast.Node) bool {
+type lending uint8
+
+const (
+	lendsNothing lending = iota
+	mayLend
+	lends
+)
+
+func (x *Index) lending(s *Source) func(ast.Node) lending {
+	return func(n ast.Node) lending {
 		if n.Kind() == ast.KindNew {
-			return x.hierarchy.lendingMethods()[token.TextConstructor]
+			return x.hierarchy.methodLends(token.TextConstructor)
 		}
 		if call, ok := ast.As[ast.Call](n); ok {
 			fetch, ok := ast.As[ast.ConstFetch](call.Callee())
 			if !ok {
-				return true
+				return lends
 			}
 			candidates, _ := s.Candidates(fetch.Name(), names.Function)
 			for _, name := range candidates {
 				if function, ok := x.codebase.Function(name); ok {
-					return takesReference(function)
+					if takesReference(function) {
+						return lends
+					}
+					return lendsNothing
 				}
 			}
-			return true
+			return lends
 		}
 		_, name, _ := ast.MemberAccess(n)
 		method, ok := codex.MemberName(name, s.Src)
-		return !ok || x.hierarchy.lendingMethods()[strings.ToLower(method)]
+		if !ok {
+			return lends
+		}
+		return x.hierarchy.methodLends(method)
 	}
 }
 
-func (h *Hierarchy) readLendingMethods() map[string]bool {
+func (h *Hierarchy) methodLends(method string) lending {
+	method = strings.ToLower(method)
+	switch takes, declared := h.lendingMethods()[method]; {
+	case takes:
+		return lends
+	case !declared || h.builtinLendingMethods()[method]:
+		return mayLend
+	}
+	return lendsNothing
+}
+
+func (h *Hierarchy) readLendingMethods(classes []string) map[string]bool {
 	lending := map[string]bool{}
-	for _, name := range h.classes {
+	for _, name := range classes {
 		class, ok := h.Class(name)
 		if !ok {
 			continue
 		}
 		for m := range class.Decl().Members() {
-			if m.Kind() == symbols.Method && takesReference(m) {
-				lending[strings.ToLower(m.Name())] = true
+			if m.Kind() == symbols.Method {
+				method := strings.ToLower(m.Name())
+				lending[method] = lending[method] || takesReference(m)
 			}
 		}
 	}
 	return lending
+}
+
+func builtinClasses() []string {
+	var found []string
+	for class := range builtins.Table(Version).Classes() {
+		found = append(found, class.Name())
+	}
+	return found
 }
 
 func takesReference(m codex.Member) bool {
@@ -426,6 +469,10 @@ func takesReference(m codex.Member) bool {
 		}
 	}
 	return false
+}
+
+func (r *writeReader) src() codex.Source {
+	return codex.Source{Text: r.source.Src, Names: r.source.Names, In: r.scope.in}
 }
 
 func (r *writeReader) within(scope *writeScope, n ast.Node) {
@@ -497,7 +544,7 @@ func (r *writeReader) storesThis(n ast.Node) bool {
 	if anonymous := created.Anonymous(); !anonymous.IsNil() {
 		return r.h.StoresArrays(r.scanned[anonymous.Span().Start].Name())
 	}
-	ref, ok := codex.ClassOf(created.Class(), codex.Source{Text: r.source.Src, Names: r.source.Names, In: r.scope.in})
+	ref, ok := codex.ClassOf(created.Class(), r.src())
 	return !ok || r.h.StoresArrays(ref.Name)
 }
 
@@ -552,11 +599,19 @@ func (r *writeReader) called(n ast.Node) {
 		r.scope.anything = true
 	}
 	args := ast.ArgsOf(n).Args()
-	if args.Len() == 0 || !r.lending(n) {
+	if args.Len() == 0 {
 		return
 	}
+	written := r.rewritten
+	switch r.lending(n) {
+	case lendsNothing:
+		return
+	case mayLend:
+		written = r.suspectedStatic
+	case lends:
+	}
 	for _, arg := range args.All() {
-		rewrittenBy(arg.Value(), r.rewritten)
+		rewrittenBy(arg.Value(), written)
 	}
 }
 
@@ -608,7 +663,7 @@ func (r *writeReader) value(e ast.Expr) written {
 	switch e.Kind() {
 	case ast.KindNew:
 		created := ast.Narrow[ast.New](e)
-		if ref, ok := codex.ClassOf(created.Class(), codex.Source{Text: r.source.Src, Names: r.source.Names, In: r.scope.in}); ok && created.Anonymous().IsNil() {
+		if ref, ok := codex.ClassOf(created.Class(), r.src()); ok && created.Anonymous().IsNil() {
 			return written{class: strings.Clone(ref.Name)}
 		}
 	case ast.KindConstFetch:

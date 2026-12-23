@@ -3,6 +3,7 @@ package index
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -10,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -18,6 +20,9 @@ const (
 	ReflectionProperty           = "ReflectionProperty"
 	MethodSetValue               = "setvalue"
 	staticAccess                 = token.TextDoubleColon + variableSigil
+
+	reflectionPrefix       = "reflection"
+	reflectedNameParameter = "name"
 )
 
 type StaticProperty struct {
@@ -26,9 +31,10 @@ type StaticProperty struct {
 }
 
 type staticWrite struct {
-	property StaticProperty
-	text     string
-	literal  bool
+	property  StaticProperty
+	text      string
+	literal   bool
+	suspected bool
 }
 
 func (w staticWrite) reaches(h *Hierarchy, declaring, property string) bool {
@@ -36,7 +42,7 @@ func (w staticWrite) reaches(h *Hierarchy, declaring, property string) bool {
 		return false
 	}
 	class := w.property.Class.Name
-	if class == "" || h.Is(declaring, class) || h.UsesTrait(declaring, class) {
+	if class == "" || !h.Exists(class) || h.Is(declaring, class) || h.UsesTrait(declaring, class) {
 		return true
 	}
 	found, ok := h.Lookup(target.Property, class, property)
@@ -80,35 +86,91 @@ func WrittenClass(src codex.Source, e ast.Expr) (string, bool) {
 }
 
 func (r *writeReader) static(fetch ast.StaticPropertyFetch, value ast.Expr) {
-	src := codex.Source{Text: r.source.Src, Names: r.source.Names, In: r.scope.in}
-	var w staticWrite
-	w.property, _ = ReadStaticProperty(fetch.Expr(), src)
+	w := staticWrite{property: r.staticTarget(fetch)}
 	if !value.IsNil() {
-		w.text, w.literal = WrittenClass(src, value)
+		w.text, w.literal = WrittenClass(r.src(), value)
 		w.text = strings.Clone(w.text)
 	}
 	r.found.statics = append(r.found.statics, w)
 }
 
-func (r *writeReader) reflectedStatic(n ast.Node) {
-	if n.Kind() != ast.KindMethodCall {
-		return
+func (r *writeReader) staticTarget(fetch ast.StaticPropertyFetch) StaticProperty {
+	src := r.src()
+	written, _ := ReadStaticProperty(fetch.Expr(), src)
+	if r.scope.nested && codex.ClassKeyword(fetch.Class(), src.Text) {
+		written.Class = codex.ClassRef{}
 	}
-	call := ast.Narrow[ast.MethodCall](n)
-	switch method := ast.MethodName(r.source.Src, call.Expr()); {
-	case strings.EqualFold(method, methodSetStaticPropertyValue):
-		var name string
-		if call.Args().Args().Len() > 0 {
-			name, _ = ast.StringValue(call.Args().Args().At(0).Value(), r.source.Src)
-		}
-		r.found.statics = append(r.found.statics, staticWrite{property: StaticProperty{Name: strings.Clone(name)}})
-	case strings.EqualFold(method, MethodSetValue) && strings.Contains(r.source.Src, ReflectionProperty):
-		r.found.statics = append(r.found.statics, staticWrite{})
+	return written
+}
+
+func (r *writeReader) suspectedStatic(target ast.Expr) {
+	if fetch, ok := ast.As[ast.StaticPropertyFetch](target); ok {
+		r.found.statics = append(r.found.statics, staticWrite{property: r.staticTarget(fetch), suspected: true})
 	}
 }
 
+func (r *writeReader) reflectedStatic(n ast.Node) {
+	method, reflects := r.source.reflectedWriter(n)
+	if !reflects {
+		return
+	}
+	var w staticWrite
+	if call, ok := ast.As[ast.MethodCall](n); ok && strings.EqualFold(method, methodSetStaticPropertyValue) {
+		if named, ok := call.Args().Find(0, reflectedNameParameter, r.source.Src); ok {
+			name, _ := ast.StringValue(named, r.source.Src)
+			w.property.Name = strings.Clone(name)
+		}
+	}
+	w.suspected = strings.EqualFold(method, MethodSetValue) && !strings.Contains(strings.ToLower(r.source.Src), reflectionPrefix)
+	r.found.statics = append(r.found.statics, w)
+}
+
+func (s *Source) reflectedWriter(n ast.Node) (string, bool) {
+	var method string
+	switch n.Kind() {
+	case ast.KindMethodCall:
+		method = ast.MethodName(s.Src, ast.Narrow[ast.Expr](n))
+	case ast.KindLiteral:
+		method, _ = ast.StringValue(ast.Narrow[ast.Expr](n), s.Src)
+	}
+	return method, strings.EqualFold(method, methodSetStaticPropertyValue) || strings.EqualFold(method, MethodSetValue)
+}
+
 func (s *Source) mayWriteStatics() bool {
-	return slices.ContainsFunc([]string{staticAccess, methodSetStaticPropertyValue, ReflectionProperty}, func(word string) bool { return strings.Contains(s.Src, word) })
+	for id := range s.Tree.NumNodes() {
+		n := s.Tree.Node(ast.NodeID(id))
+		if _, reflects := s.reflectedWriter(n); reflects || n.Kind() == ast.KindStaticPropertyFetch {
+			return true
+		}
+	}
+	return false
+}
+
+type staticState struct {
+	writes   func() []staticWrite
+	defaults sync.Map
+}
+
+func (x *Index) newStaticState() *staticState {
+	return &staticState{writes: sync.OnceValue(x.readStaticWrites)}
+}
+
+func (x *Index) readStaticWrites() []staticWrite {
+	sources := x.parsedSources()
+	found := make([][]staticWrite, len(sources))
+	parallel.For(len(sources), func(i int) {
+		if sources[i].mayWriteStatics() {
+			found[i] = x.propertyWrites(sources[i]).statics
+		}
+	})
+	return slices.Concat(found...)
+}
+
+func (h *Hierarchy) redeclaredBelow(class, property, declaring string) bool {
+	return slices.ContainsFunc(h.Descendants(class), func(below string) bool {
+		found, ok := h.Lookup(target.Property, below, property)
+		return !ok || found.Declaring().Name() != declaring
+	})
 }
 
 func (x *Index) StaticTexts(p StaticProperty) (initial types.Type, written []string, ok bool) {
@@ -118,29 +180,57 @@ func (x *Index) StaticTexts(p StaticProperty) (initial types.Type, written []str
 		return types.Type{}, nil, false
 	}
 	declaring := found.Declaring().Name()
-	if p.Class.Late != types.Exact && slices.ContainsFunc(h.Descendants(p.Class.Name), func(class string) bool {
-		redeclared, ok := h.Lookup(target.Property, class, p.Name)
-		return !ok || redeclared.Declaring().Name() != declaring
-	}) {
+	if p.Class.Late != types.Exact && h.redeclaredBelow(p.Class.Name, p.Name, declaring) {
 		return types.Type{}, nil, false
 	}
-	for _, source := range x.parsedSources() {
-		if !source.mayWriteStatics() {
+	for _, w := range x.statics.writes() {
+		if w.suspected || !w.reaches(h, declaring, p.Name) {
 			continue
 		}
-		for _, w := range x.propertyWrites(source).statics {
-			if !w.reaches(h, declaring, p.Name) {
-				continue
-			}
-			if !w.literal {
-				return types.Type{}, nil, false
-			}
-			if !slices.Contains(written, w.text) {
-				written = append(written, w.text)
-			}
+		if !w.literal {
+			return types.Type{}, nil, false
+		}
+		if !slices.Contains(written, w.text) {
+			written = append(written, w.text)
 		}
 	}
 	return found.Member().Value(), written, true
+}
+
+func (x *Index) StaticDefault(dst *types.Arena, class, property string) (types.Type, bool) {
+	found, ok := x.hierarchy.Lookup(target.Property, class, property)
+	if !ok || !mayKeepDefault(found.Member()) {
+		return types.Type{}, false
+	}
+	declaring := found.Declaring()
+	kept, _ := x.statics.defaults.LoadOrStore(memberOf(declaring.Name(), property), sync.OnceValue(func() bool { return x.keepsDefault(declaring, property) }))
+	if !kept.(func() bool)() {
+		return types.Type{}, false
+	}
+	return dst.Import(found.Member().Value()), true
+}
+
+func mayKeepDefault(m codex.Member) bool {
+	if m.Origin() != codex.Declared || m.Flags()&symbols.Static == 0 || m.Visibility() != symbols.Private || m.Value().IsNil() {
+		return false
+	}
+	_, text := m.Value().StringValue()
+	return text
+}
+
+func (x *Index) keepsDefault(declaring codex.ClassLike, property string) bool {
+	h, class := x.hierarchy, declaring.Name()
+	if declaring.Kind() != symbols.Class || h.redeclaredBelow(class, property, class) {
+		return false
+	}
+	scopes, ok := h.withTraits(nil, class)
+	if !ok || slices.ContainsFunc(scopes, func(scope string) bool {
+		_, named := x.scopeWrites(scope)
+		return !named
+	}) {
+		return false
+	}
+	return !slices.ContainsFunc(x.statics.writes(), func(w staticWrite) bool { return w.reaches(h, class, property) })
 }
 
 func (x *Index) rekeys(before, after []staticWrite) bool {

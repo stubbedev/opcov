@@ -61,6 +61,7 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	x.codebase.Set(old.Abs, edited.source.Scan)
 	x.sources[i] = edited.source
 	x.written.Delete(path)
+	x.statics = x.newStaticState()
 	if err := old.Tree.Close(); err != nil {
 		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}

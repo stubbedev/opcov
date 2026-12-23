@@ -98,6 +98,10 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov consumers`, `graph` and `check` read a container key held in a private
+  static property that nothing writes: with `private static $repo = Repo::class`,
+  `app(self::$repo)->fetch()` is a typed use of `Repo::fetch` and no longer a
+  possible use of every other `fetch` (#275).
 - A `catch` that no exception matched, and the end of a `foreach` whose iterator
   threw, could be reported as covered when a later call of the same function
   passed the code after them. Reports can now list such branches as uncovered.

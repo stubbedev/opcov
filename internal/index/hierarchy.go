@@ -69,7 +69,8 @@ type Hierarchy struct {
 	apart       sync.Map
 	consults    atomic.Bool
 
-	lendingMethods func() map[string]bool
+	lendingMethods        func() map[string]bool
+	builtinLendingMethods func() map[string]bool
 }
 
 func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
@@ -86,7 +87,8 @@ func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hi
 	slices.Sort(h.classes)
 	h.classes = slices.Compact(h.classes)
 	h.descendants = sync.OnceValue(h.readDescendants)
-	h.lendingMethods = sync.OnceValue(h.readLendingMethods)
+	h.lendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(h.classes) })
+	h.builtinLendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(builtinClasses()) })
 	return h
 }
 

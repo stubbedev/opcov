@@ -81,6 +81,7 @@ type Index struct {
 	views      *views.Catalog
 	untyped    []views.Untyped
 	written    sync.Map
+	statics    *staticState
 }
 
 type reach uint8
@@ -162,6 +163,7 @@ func assemble(p *Project, walked walk) (*Index, error) {
 	}
 	cb := codex.New(symbolsIndex, Version)
 	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
+	x.statics = x.newStaticState()
 	x.scriptDirs = walked.directories
 	for _, f := range files {
 		cb.Set(f.source.Abs, f.source.Scan)

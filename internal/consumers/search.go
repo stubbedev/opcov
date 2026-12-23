@@ -136,7 +136,7 @@ func (s *Searcher) analyzersWith(plugins ...analyzer.Extender) *sync.Pool {
 }
 
 func (s *Searcher) extenders(returned analyzer.Extender) []analyzer.Extender {
-	return slices.Concat([]analyzer.Extender{s.containerTypes, s.guardTypes}, s.plugins, []analyzer.Extender{returned})
+	return slices.Concat([]analyzer.Extender{s.containerTypes, s.guardTypes, keptDefaults{x: s.x}.plugin}, s.plugins, []analyzer.Extender{returned})
 }
 
 func (s *Searcher) plainAnalyzers() *sync.Pool { return s.pool(s.plugins) }
