@@ -64,22 +64,18 @@ final readonly class ReportFile
             throw new InvalidArgumentException(sprintf('files.%s.sha256 is not 64 lowercase hex digits', $key));
         }
 
-        $entries = Json::object($file['lines'] ?? null, sprintf('files.%s.lines', $key));
+        $what = sprintf('files.%s.lines', $key);
+        $entries = Json::object($file['lines'] ?? null, $what);
         $lines = [];
 
         foreach (array_keys($entries) as $line) {
             $number = (int) $line;
 
             if ($number < 1 || (string) $number !== (string) $line) {
-                throw new InvalidArgumentException(sprintf(
-                    'files.%s.lines has the invalid line number "%s"',
-                    $key,
-                    $line,
-                ));
+                throw new InvalidArgumentException(sprintf('%s has the invalid line number "%s"', $what, $line));
             }
 
-            $what = sprintf('files.%s.lines.%d', $key, $number);
-            $lines[$number] = Json::hits($entries[$line] ?? null, $what, $testCount);
+            $lines[$number] = Json::hits($entries[$line] ?? null, $what . '.' . $number, $testCount);
         }
 
         return new self(

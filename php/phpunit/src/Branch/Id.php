@@ -24,6 +24,14 @@ enum Id: string
         return Json::nonNegativeInt((int) substr($id, offset: 1), $what);
     }
 
+    /**
+     * @param int<0, max> $number
+     */
+    public function of(int $number): string
+    {
+        return $this->value . $number;
+    }
+
     private function noun(): string
     {
         return match ($this) {

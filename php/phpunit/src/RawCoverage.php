@@ -34,9 +34,7 @@ final class RawCoverage
      */
     public function unexecuted(string $file, array $lines, FileBranches $model): void
     {
-        foreach ($lines as $line) {
-            $this->lines[$file][$line] = CodeCoverageDriver::LINE_NOT_EXECUTED;
-        }
+        $this->addLines($file, $lines, CodeCoverageDriver::LINE_NOT_EXECUTED);
 
         if ($this->branches) {
             $this->addFunctions($file, $model->unexecuted());
@@ -50,9 +48,7 @@ final class RawCoverage
      */
     public function executed(string $file, array $lines, FileBranches $model, array $taken): void
     {
-        foreach ($lines as $line) {
-            $this->lines[$file][$line] = CodeCoverageDriver::LINE_EXECUTED;
-        }
+        $this->addLines($file, $lines, CodeCoverageDriver::LINE_EXECUTED);
 
         if ($this->branches) {
             $this->addFunctions($file, $model->coverage($taken));
@@ -61,13 +57,28 @@ final class RawCoverage
 
     /**
      * @param non-empty-string $file
+     * @param list<positive-int> $lines
+     */
+    private function addLines(string $file, array $lines, int $status): void
+    {
+        if ($lines === []) {
+            return;
+        }
+
+        $this->lines[$file] = array_replace($this->lines[$file] ?? [], array_fill_keys($lines, $status));
+    }
+
+    /**
+     * @param non-empty-string $file
      * @param array<non-empty-string, FunctionCoverageType> $functions
      */
     private function addFunctions(string $file, array $functions): void
     {
-        foreach ($functions as $name => $function) {
-            $this->functions[$file][$name] = $function;
+        if ($functions === []) {
+            return;
         }
+
+        $this->functions[$file] = array_replace($this->functions[$file] ?? [], $functions);
     }
 
     public function build(): RawCodeCoverageData

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpCov\PHPUnit;
 
 use InvalidArgumentException;
+use Throwable;
 
 final readonly class Bucket
 {
@@ -40,9 +41,11 @@ final readonly class Bucket
 
     public function attributeWhatRan(): void
     {
-        Abort::unlessDone(sprintf('attributing what ran in %s', $this->describe()), function (): void {
+        try {
             \opcov\attribute_outside($this->kind, $this->class);
-        });
+        } catch (Throwable $cause) {
+            Abort::because(sprintf('attributing what ran in the %s', $this->label()), $cause);
+        }
     }
 
     /**
@@ -96,10 +99,5 @@ final readonly class Bucket
             'class_setup' => sprintf('class setup of %s', $this->class ?? ''),
             'between_tests' => 'between tests',
         };
-    }
-
-    private function describe(): string
-    {
-        return 'the ' . $this->label();
     }
 }

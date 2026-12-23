@@ -71,12 +71,9 @@ final class Driver extends CodeCoverageDriver
         \opcov\reset();
         $raw = new RawCoverage($this->granularity() !== Granularity::Line);
 
-        $unmodelled = array_values(array_filter(
-            array_keys($hits),
-            fn(string $file): bool => !array_key_exists($file, $this->models),
-        ));
+        $unmodelled = array_keys(array_diff_key($hits, $this->models));
 
-        foreach (\opcov\executable($unmodelled) as $file => $model) {
+        foreach ($unmodelled === [] ? [] : \opcov\executable($unmodelled) as $file => $model) {
             $this->models[$file] = FileBranches::fromModel($model['functions'], $file, $file, 0);
             $raw->unexecuted($file, array_keys($model['lines']), $this->models[$file]);
         }

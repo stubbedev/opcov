@@ -140,10 +140,11 @@ final readonly class FileBranches
         $list = Json::list($entries, $what);
 
         return array_map(
-            static fn(int $index, mixed $entry): mixed => $parse(
-                Json::object($entry, sprintf('%s[%d]', $what, $index)),
-                sprintf('%s[%d]', $what, $index),
-            ),
+            static function (int $index, mixed $entry) use ($parse, $what): mixed {
+                $at = $what . '[' . $index . ']';
+
+                return $parse(Json::object($entry, $at), $at);
+            },
             array_keys($list),
             $list,
         );

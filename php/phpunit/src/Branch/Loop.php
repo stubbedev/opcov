@@ -10,17 +10,11 @@ final readonly class Loop
 {
     /**
      * @param int<0, max> $number
-     * @param int<0, max> $site
-     * @param positive-int $line
-     * @param null|list<int<0, max>> $zero
-     * @param list<int<0, max>> $second
+     * @param array<value-of<LoopFinding>, Branch> $findings
      */
     private function __construct(
-        private int $number,
-        private int $site,
-        private int $line,
-        private ?array $zero,
-        private array $second,
+        public int $number,
+        private array $findings,
     ) {}
 
     /**
@@ -28,13 +22,39 @@ final readonly class Loop
      */
     public static function fromArray(array $loop, string $what, int $testCount): self
     {
-        return new self(
-            Id::Loop->number(Json::string($loop['id'] ?? null, $what . '.id'), $what . '.id'),
-            Json::nonNegativeInt($loop['site'] ?? null, $what . '.site'),
-            Json::positiveInt($loop['line'] ?? null, $what . '.line'),
-            ($loop['zero'] ?? null) === null ? null : Json::hits($loop['zero'], $what . '.zero', $testCount),
-            Json::hits($loop['second'] ?? null, $what . '.second', $testCount),
-        );
+        $number = Id::Loop->number(Json::string($loop['id'] ?? null, $what . '.id'), $what . '.id');
+        $site = Json::nonNegativeInt($loop['site'] ?? null, $what . '.site');
+        $line = Json::positiveInt($loop['line'] ?? null, $what . '.line');
+        $second = new Branch($site, $line, Json::hits($loop['second'] ?? null, $what . '.second', $testCount));
+
+        if (($loop['zero'] ?? null) === null) {
+            return new self($number, [LoopFinding::Second->value => $second]);
+        }
+
+        return new self($number, [
+            LoopFinding::Zero->value => new Branch(
+                $site,
+                $line,
+                Json::hits($loop['zero'], $what . '.zero', $testCount),
+            ),
+            LoopFinding::Second->value => $second,
+        ]);
+    }
+
+    /**
+     * @param int<0, max> $first the branch number of the zero finding of loop l0
+     *
+     * @return array<value-of<LoopFinding>, int<0, max>> branch numbers by finding
+     */
+    public function numbers(int $first): array
+    {
+        $numbers = [];
+
+        foreach (array_keys($this->findings) as $finding) {
+            $numbers[$finding] = LoopFinding::from($finding)->branch($first, $this->number);
+        }
+
+        return $numbers;
     }
 
     /**
@@ -44,19 +64,6 @@ final readonly class Loop
      */
     public function branches(int $first): array
     {
-        $branches = [];
-
-        foreach (LoopFinding::cases() as $finding) {
-            $hits = match ($finding) {
-                LoopFinding::Zero => $this->zero,
-                LoopFinding::Second => $this->second,
-            };
-
-            if ($hits !== null) {
-                $branches[$finding->branch($first, $this->number)] = new Branch($this->site, $this->line, $hits);
-            }
-        }
-
-        return $branches;
+        return array_combine($this->numbers($first), $this->findings);
     }
 }

@@ -16,14 +16,16 @@ final readonly class FunctionBranches
     /**
      * @param non-empty-string $name
      * @param array<int<0, max>, Branch> $branches
-     * @param array<int<0, max>, true> $outcomes
-     * @param int<0, max> $firstLoopBranch
+     * @param array<string, int<0, max>> $outcomes outcome numbers by id
+     * @param array<string, array<string, int<0, max>>> $loops branch numbers by loop id and finding
+     * @param array<int<0, max>, BranchType> $unexecuted
      */
     private function __construct(
         public string $name,
         public array $branches,
         private array $outcomes,
-        private int $firstLoopBranch,
+        private array $loops,
+        private array $unexecuted,
     ) {}
 
     /**
@@ -34,25 +36,35 @@ final readonly class FunctionBranches
     public static function of(string $name, array $outcomes, array $loops): self
     {
         $branches = [];
-        $numbers = [];
+        $outcomeNumbers = [];
+        $loopNumbers = [];
 
         foreach ($outcomes as $outcome) {
-            $numbers[$outcome->number] = true;
+            $outcomeNumbers[Id::Outcome->of($outcome->number)] = $outcome->number;
 
             if ($outcome->kind->countsTowardVerdict()) {
                 $branches[$outcome->number] = $outcome->branch;
             }
         }
 
-        $firstLoopBranch = $numbers === [] ? 0 : max(array_keys($numbers)) + 1;
+        $firstLoopBranch = $outcomeNumbers === [] ? 0 : max($outcomeNumbers) + 1;
 
-        $loopBranches = array_map(
-            /** @return array<int<0, max>, Branch> */
-            static fn(Loop $loop): array => $loop->branches($firstLoopBranch),
-            $loops,
+        foreach ($loops as $loop) {
+            $loopNumbers[Id::Loop->of($loop->number)] = $loop->numbers($firstLoopBranch);
+            $branches = array_replace($branches, $loop->branches($firstLoopBranch));
+        }
+
+        return new self(
+            $name,
+            $branches,
+            $outcomeNumbers,
+            $loopNumbers,
+            array_map(
+                /** @return BranchType */
+                static fn(Branch $branch): array => $branch->coverage(Driver::BRANCH_NOT_HIT),
+                $branches,
+            ),
         );
-
-        return new self($name, array_replace($branches, ...$loopBranches), $numbers, $firstLoopBranch);
     }
 
     /**
@@ -65,27 +77,18 @@ final readonly class FunctionBranches
     {
         $taken = [];
 
-        foreach (array_keys($outcomes) as $id) {
-            $number = Id::Outcome->number($id, $this->name);
-
-            if (!array_key_exists($number, $this->outcomes)) {
-                throw new InvalidArgumentException(sprintf('%s has no outcome %s', $this->name, $id));
-            }
-
+        foreach ($outcomes as $id => $_) {
+            $number = $this->outcomes[$id] ?? throw new InvalidArgumentException(sprintf(
+                '%s has no outcome %s',
+                $this->name,
+                $id,
+            ));
             $taken[$number] = true;
         }
 
         foreach ($loops as $id => $findings) {
-            $loop = Id::Loop->number($id, $this->name);
-            $what = sprintf('%s loop %s', $this->name, $id);
-
-            foreach (array_keys($findings) as $name) {
-                $number = LoopFinding::parse($name, $what)->branch($this->firstLoopBranch, $loop);
-
-                if (!array_key_exists($number, $this->branches)) {
-                    throw new InvalidArgumentException(sprintf('%s has no finding "%s"', $what, $name));
-                }
-
+            foreach ($findings as $name => $_) {
+                $number = $this->loops[$id][$name] ?? throw $this->unknownFinding($id, $name);
                 $taken[$number] = true;
             }
         }
@@ -100,16 +103,20 @@ final readonly class FunctionBranches
      */
     public function coverage(array $taken): array
     {
-        $numbers = array_keys($this->branches);
-        $branches = array_map(
-            /** @return BranchType */
-            static fn(int $number, Branch $branch): array => $branch->coverage(
-                array_key_exists($number, $taken) ? Driver::BRANCH_HIT : Driver::BRANCH_NOT_HIT,
-            ),
-            $numbers,
-            $this->branches,
-        );
+        $branches = $this->unexecuted;
 
-        return ['branches' => array_combine($numbers, $branches), 'paths' => []];
+        foreach (array_intersect_key($taken, $branches) as $number => $_) {
+            $branches[$number]['hit'] = Driver::BRANCH_HIT;
+        }
+
+        return ['branches' => $branches, 'paths' => []];
+    }
+
+    private function unknownFinding(string $loop, string $finding): InvalidArgumentException
+    {
+        $what = sprintf('%s loop %s', $this->name, $loop);
+        $known = LoopFinding::parse($finding, $what);
+
+        return new InvalidArgumentException(sprintf('%s has no finding "%s"', $what, $known->value));
     }
 }
