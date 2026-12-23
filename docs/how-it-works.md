@@ -184,7 +184,8 @@ label while any role is armed:
 | Role | Placed on | Job |
 |---|---|---|
 | `Line` | the first opcode of each line per block entry | record the line, then disarm |
-| `Source` | a branching opcode | decide or watch its outcome; stays armed until every outcome was seen since the last reset |
+| `Source` | a branching opcode | decide or watch its outcome |
+| `Landing` | the first opcode of a block that only one branch leads to | record that outcome, then disarm |
 | `Watch` | the first opcode of a successor block, temporarily | resolve the outcome of a pending source |
 | `LoopEntry` | the jump that enters a `for`/`while` from outside | start a loop activation |
 | `FinallyEntry` | the first opcode of a `finally` block | detect entry by exception |
@@ -249,10 +250,20 @@ Rules that keep attribution exact:
   armed, opcov clears the fusion flag and gives the comparison its plain
   handler; when the source saturates, the fused handler comes back.
 
-A source stays armed until all its outcomes were seen since the last
-`reset()`; then it and its successors carry their real handlers again. The
-spike in ADR 0002 measured a loop over saturated sources within noise of the
-run without the extension.
+Where a branch is observed follows from the outcomes it has not shown since the
+last `reset()`:
+
+- **All seen:** nowhere. The source and its successors carry their real
+  handlers. The spike in ADR 0002 measured a loop over saturated sources within
+  noise of the run without the extension.
+- **Each unseen outcome leads to a block nothing else enters:** a `Landing`
+  probe on that block's first opcode. Reaching it proves the outcome, and until
+  then the branch runs at full speed.
+- **Otherwise:** a `Source` probe on the branch. This includes an `if` without
+  `else`, whose code after the `if` is also reached from its body, a block that
+  is a catch, a `finally` or starts with `YIELD FROM` (which runs again on every
+  resume), a branch a loop still needs (below), and every branch with
+  `opcov.path_coverage=1`.
 
 ### Catch and finally
 
@@ -270,17 +281,20 @@ stores `NULL`. A non-null value records `FinallyException`.
   iterator position, or `zend_object_iterator.index` for iterators and
   generators). It never calls user code. The body entered after a fetch that
   was not the first is "two or more"; the exit taken by the first fetch, or
-  `FE_RESET`'s skip, is "zero".
+  `FE_RESET`'s skip, is "zero". Only an empty array or an iterator can run zero
+  times, so once "two or more" was seen, `FE_RESET_*` checks what it iterates
+  and looks at the first fetch only for those.
 - **`for`/`while`**: the `LoopEntry` probe on the jump that enters the loop
   starts an activation keyed by (frame, unit, loop) in a per-process map; the
   test entering the body when the activation already entered it is "two or
   more", the test leaving a fresh activation is "zero". The map only holds
   loops whose probes are armed and is cleared when the loop saturates, at
-  `reset()` and when the code is freed.
+  `reset()` and when the code is freed. Once "two or more" was seen, the test is
+  observed only while an activation has not reached its first test.
 - **`do`-`while`**: the back edge is "two or more"; zero is impossible.
 
-A loop's probes stay armed until "zero" (when possible), "two or more" and
-every outcome of its test were seen since the last reset.
+A loop is observed until "zero" (when possible), "two or more" and every
+outcome of its test were seen since the last reset.
 
 ### Paths
 

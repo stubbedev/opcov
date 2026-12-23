@@ -109,6 +109,7 @@ enum opcov_catch_outcome {
 };
 
 enum opcov_catch_outcome opcov_catch(const zend_execute_data *execute_data, const zend_op *op);
+bool opcov_foreach_fills(const zend_execute_data *execute_data, const zend_op *op);
 int opcov_foreach_started(const zend_execute_data *execute_data, const zend_op *op);
 bool opcov_fast_call_threw(const zend_execute_data *execute_data, uint32_t var);
 uint32_t opcov_fast_call_var(const zend_op_array *op_array, uint32_t finally_op);

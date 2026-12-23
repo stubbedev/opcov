@@ -520,6 +520,19 @@ enum opcov_catch_outcome opcov_catch(const zend_execute_data *execute_data, cons
 	return op->extended_value & ZEND_LAST_CATCH ? OPCOV_CATCH_UNWINDS : OPCOV_CATCH_NEXT;
 }
 
+bool opcov_foreach_fills(const zend_execute_data *execute_data, const zend_op *op)
+{
+	const zval *value = opcov_first_operand(execute_data, op);
+	if (!value) {
+		return false;
+	}
+	if (Z_TYPE_P(value) == IS_INDIRECT) {
+		value = Z_INDIRECT_P(value);
+	}
+	ZVAL_DEREF(value);
+	return Z_TYPE_P(value) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL_P(value)) > 0;
+}
+
 int opcov_foreach_started(const zend_execute_data *execute_data, const zend_op *op)
 {
 	zval *iteration = EX_VAR(op->op1.var);

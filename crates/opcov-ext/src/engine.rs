@@ -186,6 +186,7 @@ pub(crate) enum Role {
     FinallyEntry,
     PathEntry,
     PathExit,
+    Landing,
 }
 
 impl Role {
@@ -198,6 +199,7 @@ impl Role {
             Self::FinallyEntry => 16,
             Self::PathEntry => 32,
             Self::PathExit => 64,
+            Self::Landing => 128,
         };
     }
 
@@ -210,10 +212,11 @@ impl Role {
             Self::FinallyEntry => "FinallyEntry",
             Self::PathEntry => "PathEntry",
             Self::PathExit => "PathExit",
+            Self::Landing => "Landing",
         };
     }
 
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Line,
         Self::Source,
         Self::Watch,
@@ -221,6 +224,7 @@ impl Role {
         Self::FinallyEntry,
         Self::PathEntry,
         Self::PathExit,
+        Self::Landing,
     ];
 }
 
@@ -294,6 +298,13 @@ pub(crate) struct FinallyProbe {
     pub(crate) entry: FinallyEntry,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Landing {
+    pub(crate) probe: u32,
+    pub(crate) source: u32,
+    pub(crate) outcome: u32,
+}
+
 #[derive(Debug)]
 pub(crate) struct Unit {
     pub(crate) opcodes: Option<*mut zend_op>,
@@ -307,6 +318,7 @@ pub(crate) struct Unit {
     pub(crate) owners: Box<[Option<Owner>]>,
     pub(crate) twins: Box<[(u32, u32)]>,
     pub(crate) entries: Box<[LoopEntry]>,
+    pub(crate) landings: Box<[Landing]>,
     pub(crate) finals: Box<[FinallyProbe]>,
     pub(crate) paths: PathProbes,
     pub(crate) seen: Box<[bool]>,
@@ -355,6 +367,15 @@ impl Unit {
             .iter()
             .take_while(move |entry| return entry.probe == probe)
             .map(|entry| return entry.looped);
+    }
+
+    pub(crate) fn landing(&self, probe: u32) -> Option<Landing> {
+        return self
+            .landings
+            .binary_search_by_key(&probe, |landing| return landing.probe)
+            .ok()
+            .and_then(|position| return self.landings.get(position))
+            .copied();
     }
 
     pub(crate) fn finally_entry(&self, probe: u32) -> Option<FinallyEntry> {
@@ -1026,7 +1047,7 @@ impl Engine {
 
     pub(crate) fn rearm_all(&mut self) {
         self.drop_pending();
-        self.activations.clear();
+        self.forget_activations();
         self.paths.cut_all();
         self.rearm(FiredList::Hits);
         self.rearm(FiredList::Strays);
@@ -1072,7 +1093,7 @@ impl Engine {
 
     pub(crate) fn restore_every_probe(&mut self) {
         self.pending.clear();
-        self.activations.clear();
+        self.forget_activations();
         self.paths.clear();
         for unit in self.units.live_mut() {
             let Some(opcodes) = unit.opcodes else {

@@ -740,6 +740,9 @@ impl Engine {
         if finally.is_some() {
             roles.insert(Role::FinallyEntry);
         }
+        if unit.landing(number).is_some() {
+            roles.insert(Role::Landing);
+        }
         for role in unit.path_roles(number) {
             roles.insert(role);
         }

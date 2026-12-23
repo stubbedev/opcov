@@ -427,7 +427,6 @@ impl Engine {
             }
             .build()
         };
-        let outcomes = plan.outcomes().len();
         let function = match self.files.find_function(file, &key) {
             Some(function) => {
                 self.replan_paths(function, paths);
@@ -456,24 +455,7 @@ impl Engine {
         if let Some(record) = self.files.get_mut(file) {
             record.lines.extend(placement.lines.iter().copied());
         }
-        let mut unit = Unit {
-            opcodes: Some(opcodes),
-            last,
-            file,
-            function,
-            ops: built.ops,
-            cursor: 0,
-            probes: built.probes,
-            sources: built.sources,
-            owners: built.owners,
-            twins: built.twins,
-            entries: built.entries,
-            finals: built.finals,
-            paths: built.paths,
-            seen: vec![false; outcomes].into_boxed_slice(),
-            loops: built.loops,
-            pending: 0,
-        };
+        let mut unit = built.into_unit(file, function, opcodes, last);
         // SAFETY: the op array is live and the unit's producers lie below `last`.
         unsafe { prepare_producers(&mut unit, opcodes) };
         // SAFETY: the op array is live; the unit's probes lie below `last`.
