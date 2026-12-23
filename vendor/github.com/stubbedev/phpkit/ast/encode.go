@@ -77,10 +77,10 @@ func (h *header) diagnosticsSize() int {
 	return int(h.errors+h.warnings)*diagnosticSize + int(h.messages)
 }
 
-func (f *File) Encode(w io.Writer, src string) error {
+func (f *File) Encode(w io.Writer, src lexer.Stamp) error {
 	f.checkOpen()
 	h := header{
-		Header:   treeFormat.Header(cache.Source{Text: src, Version: f.Version, Mode: f.Mode}),
+		Header:   treeFormat.Header(cache.Source{Stamp: src, Version: f.Version, Mode: f.Mode}),
 		root:     f.root,
 		shebang:  f.Shebang,
 		nodes:    uint32(len(f.nodes)),
@@ -133,12 +133,12 @@ func appendDiagnostics(buf []byte, lists ...[]Error) []byte {
 	return buf
 }
 
-func Decode(r io.Reader, src string, version token.Version, mode lexer.Mode) (*File, error) {
+func Decode(r io.Reader, src lexer.Stamp, version token.Version, mode lexer.Mode) (*File, error) {
 	var h header
 	if err := cache.ReadFull(r, h.bytes()); err != nil {
 		return nil, fmt.Errorf(errDecodingHeader, err)
 	}
-	if err := h.Check(treeFormat, cache.Source{Text: src, Version: version, Mode: mode}, h.intact); err != nil {
+	if err := h.Check(treeFormat, cache.Source{Stamp: src, Version: version, Mode: mode}, h.intact); err != nil {
 		return nil, err
 	}
 	diags := make([]byte, h.diagnosticsSize())

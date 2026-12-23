@@ -18,5 +18,5 @@ func Plugin(options ...Option) plugins.Plugin {
 			return plugins.Facts{}, err
 		}
 		return plugins.Facts{Declared: []plugins.Source{{Path: discovery.Path, Src: aliases.Source()}}, Extend: app.Extend}, nil
-	}}
+	}, Reads: Reads}
 }

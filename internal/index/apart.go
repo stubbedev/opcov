@@ -34,7 +34,7 @@ func (x *Index) Consult(class string) error {
 			continue
 		}
 		seen[abs] = true
-		f, err := scan(x.project, visit{abs: abs, reach: declarations}, nil)
+		f, err := scan(x.project, visit{abs: abs, reach: declarations})
 		if err != nil {
 			return fmt.Errorf(errUnscanned, class, err)
 		}
@@ -66,7 +66,7 @@ func (x *Index) ParsedFile(abs string) (source *Source, release func() error, er
 	if source, ok := x.Source(x.project.Relative(abs)); ok {
 		return source, kept, nil
 	}
-	f, err := scan(x.project, visit{abs: abs, reach: everything}, nil)
+	f, err := scan(x.project, visit{abs: abs, reach: everything})
 	if err != nil {
 		return nil, kept, err
 	}

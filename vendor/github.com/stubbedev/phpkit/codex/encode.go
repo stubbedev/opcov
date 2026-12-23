@@ -173,12 +173,12 @@ func unpack(l layout, body []byte, path string, version token.Version, mode lexe
 	return f
 }
 
-func (f *File) Encode(w io.Writer, src string) error {
+func (f *File) Encode(w io.Writer, src lexer.Stamp) error {
 	records := f.records()
 	h := header{
-		Header: fileFormat.Header(cache.Source{Text: src, Version: f.version, Mode: f.mode}),
+		Header: fileFormat.Header(cache.Source{Stamp: src, Version: f.version, Mode: f.mode}),
 		layout: layoutOf(&records, len(f.text), &f.arena),
-		path:   cache.SourceHash(f.path),
+		path:   lexer.StampOf(f.path).Hash,
 		body:   cache.Checksum(f.body),
 	}
 	h.sum = h.checksum()
@@ -191,15 +191,15 @@ func (f *File) Encode(w io.Writer, src string) error {
 	return nil
 }
 
-func Decode(r io.Reader, path, src string, version token.Version, mode lexer.Mode) (*File, error) {
+func Decode(r io.Reader, path string, src lexer.Stamp, version token.Version, mode lexer.Mode) (*File, error) {
 	var h header
 	if err := cache.ReadFull(r, h.bytes()); err != nil {
 		return nil, fmt.Errorf(errDecodingHeader, err)
 	}
-	if err := h.Check(fileFormat, cache.Source{Text: src, Version: version, Mode: mode}, h.intact); err != nil {
+	if err := h.Check(fileFormat, cache.Source{Stamp: src, Version: version, Mode: mode}, h.intact); err != nil {
 		return nil, err
 	}
-	if h.path != cache.SourceHash(path) {
+	if h.path != lexer.StampOf(path).Hash {
 		return nil, fmt.Errorf(errDecodingPath, path, ErrStale)
 	}
 	body := packed.Block(h.size())

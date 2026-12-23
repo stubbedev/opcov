@@ -21,7 +21,8 @@ const (
 )
 
 // Project is what a plugin reads. Packages is empty when Composer has installed
-// nothing.
+// nothing. Every file is read through Host.FS, so a caller that holds the text of
+// a source serves it from there.
 type Project struct {
 	Host     composer.Host
 	Autoload *composer.Autoload
@@ -77,6 +78,16 @@ type Plugin struct {
 	Name     string
 	Packages []string
 	Discover func(Project) (Facts, error)
+	// Reads reports whether Discover reads a source with this text. A caller
+	// that keeps the answers can leave the other files out of Project.Sources.
+	// It is nil when Discover does not choose its sources by their text.
+	Reads func(src []byte) bool
+}
+
+// Reading sets the sources the plugin reads.
+func (p Plugin) Reading(reads func(src []byte) bool) Plugin {
+	p.Reads = reads
+	return p
 }
 
 // Always applies the plugin whatever Composer installed.

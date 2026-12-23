@@ -107,11 +107,12 @@ type visit struct {
 }
 
 type scanned struct {
-	source *Source
-	table  *symbols.Table
-	reach  reach
-	cached cachedFile
-	fresh  bool
+	source     *Source
+	table      *symbols.Table
+	reach      reach
+	discovered bool
+	cached     cachedFile
+	fresh      bool
 }
 
 func Build(p *Project, scans *Scans) (*Index, error) {
@@ -137,9 +138,14 @@ func BuildCached(p *Project, scans *Scans) (Cached, error) {
 
 func discover(p *Project, packages []composer.Package, files []scanned, providers []scripts.Provider) (*application.App, error) {
 	sources := make([]string, 0, len(files)+len(providers))
+	held := heldFS{FS: p.FS(), texts: make(map[string]string, len(files))}
 	for _, f := range files {
-		if f.source.Abs != laravel.Path {
-			sources = append(sources, f.source.Abs)
+		if f.source.Abs == laravel.Path || !f.discovered {
+			continue
+		}
+		sources = append(sources, f.source.Abs)
+		if f.reach.parsed() {
+			held.texts[hostfs.Name(f.source.Abs)] = f.source.Src
 		}
 	}
 	for _, provider := range providers {
@@ -147,7 +153,7 @@ func discover(p *Project, packages []composer.Package, files []scanned, provider
 			sources = append(sources, abs)
 		}
 	}
-	app, err := application.Discover(plugins.Project{Host: composer.Host{FS: p.FS(), Environ: p.env}, Autoload: p.Autoload(), Packages: packages, Sources: sources, Version: Version})
+	app, err := application.Discover(plugins.Project{Host: composer.Host{FS: held, Environ: p.env}, Autoload: p.Autoload(), Packages: packages, Sources: sources, Version: Version})
 	if err != nil {
 		return nil, fmt.Errorf(errRuntime, p.Root(), err)
 	}
@@ -541,15 +547,12 @@ func aliases(p *Project, installed *laravel.Installation) (scanned, error) {
 	return f, nil
 }
 
-func scan(p *Project, v visit, previous *Cache) (scanned, error) {
-	src, err := hostfs.ReadString(p.fsys, v.abs)
+func scan(p *Project, v visit) (scanned, error) {
+	src, err := p.source(v.abs)
 	if err != nil {
-		return scanned{}, fmt.Errorf(errRead, v.abs, err)
+		return scanned{}, err
 	}
-	if _, overlaid := p.overlay[v.abs]; overlaid {
-		return parse(p.Relative(v.abs), v.abs, src, v.reach)
-	}
-	return previous.load(p.Relative(v.abs), v.abs, src, v.reach)
+	return parse(p.Relative(v.abs), v.abs, src, v.reach)
 }
 
 func parse(path, abs, src string, r reach) (scanned, error) {
@@ -567,7 +570,7 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 		References: referencedClasses(tree, src, resolved, v.reach),
 		includes:   included(abs, table),
 	}
-	f := scanned{source: source, table: table, reach: v.reach}
+	f := scanned{source: source, table: table, reach: v.reach, discovered: application.Reads([]byte(src))}
 	if v.reach.parsed() {
 		source.hold(src, tree, resolved)
 		return f, nil

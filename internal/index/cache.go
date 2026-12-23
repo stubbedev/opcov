@@ -26,12 +26,16 @@ const (
 	errCacheField = "its %s ends early"
 	errCacheTrail = "%d byte(s) follow its last entry"
 	errCacheEntry = "cannot decode the cached %s: %w"
+	cacheLayout   = 2
 	errEncodeFile = "cannot encode %s for the index cache: %w"
 
 	fieldIdentity   = "build identity"
 	fieldCount      = "entry count"
 	fieldPath       = "entry path"
 	fieldReach      = "entry reach"
+	fieldState      = "entry file state"
+	fieldStamp      = "entry source stamp"
+	fieldReads      = "entry framework use"
 	fieldReferences = "entry references"
 	fieldTree       = "entry syntax tree"
 	fieldTable      = "entry symbol table"
@@ -51,6 +55,9 @@ type Cache struct {
 
 type cachedFile struct {
 	reach      reach
+	state      fileState
+	stamp      lexer.Stamp
+	discovered bool
 	references packedStrings
 	tree       []byte
 	table      []byte
@@ -90,8 +97,10 @@ type Cached struct {
 	Changed bool
 }
 
-func NewCache(identity []byte) *Cache {
-	return &Cache{identity: slices.Clone(identity), files: map[string]cachedFile{}}
+func NewCache(identity []byte) *Cache { return newCache(identity, 0) }
+
+func newCache(identity []byte, files int) *Cache {
+	return &Cache{identity: binary.AppendUvarint(slices.Clone(identity), cacheLayout), files: make(map[string]cachedFile, files)}
 }
 
 func DecodeCache(data, identity []byte) (*Cache, error) {
@@ -104,17 +113,22 @@ func DecodeCache(data, identity []byte) (*Cache, error) {
 	}
 	r := cacheReader{rest: body[len(cacheMagic):]}
 	written := r.bytes(fieldIdentity)
-	if r.err == nil && !bytes.Equal(written, identity) {
-		return NewCache(identity), nil
+	if empty := NewCache(identity); r.err == nil && !bytes.Equal(written, empty.identity) {
+		return empty, nil
 	}
 	count := r.uvarint(fieldCount)
-	c := &Cache{identity: slices.Clone(identity), files: make(map[string]cachedFile, min(count, uint64(len(r.rest))))}
+	c := newCache(identity, int(min(count, uint64(len(r.rest)))))
 	for range count {
 		if r.err != nil {
 			break
 		}
 		path := string(r.bytes(fieldPath))
 		f := cachedFile{reach: reach(r.uvarint(fieldReach))}
+		for _, part := range f.state.parts() {
+			*part = r.uvarint(fieldState)
+		}
+		f.stamp = lexer.Stamp{Hash: r.uvarint(fieldStamp), Len: uint32(r.uvarint(fieldStamp))}
+		f.discovered = r.uvarint(fieldReads) != 0
 		f.references = r.strings(fieldReferences)
 		f.tree, f.table, f.scan = r.bytes(fieldTree), r.bytes(fieldTable), r.bytes(fieldScan)
 		c.files[path] = f
@@ -188,6 +202,14 @@ func (w *cacheWriter) raw(b []byte) {
 
 func (w *cacheWriter) uvarint(v uint64) { w.raw(binary.AppendUvarint(w.prefix[:0], v)) }
 
+func (w *cacheWriter) flag(set bool) {
+	if set {
+		w.uvarint(1)
+		return
+	}
+	w.uvarint(0)
+}
+
 func (w *cacheWriter) bytes(b []byte) {
 	w.uvarint(uint64(len(b)))
 	w.raw(b)
@@ -202,6 +224,12 @@ func (c *Cache) Encode(to io.Writer) error {
 		f := c.files[path]
 		w.bytes([]byte(path))
 		w.uvarint(uint64(f.reach))
+		for _, part := range f.state.parts() {
+			w.uvarint(*part)
+		}
+		w.uvarint(f.stamp.Hash)
+		w.uvarint(uint64(f.stamp.Len))
+		w.flag(f.discovered)
 		w.raw(f.references)
 		w.bytes(f.tree)
 		w.bytes(f.table)
@@ -211,62 +239,83 @@ func (c *Cache) Encode(to io.Writer) error {
 	return w.err
 }
 
-func (f cachedFile) decode(path, abs, src string) (scanned, error) {
-	table, err := symbols.Decode(bytes.NewReader(f.table), src, Version, sourceMode)
+func (f cachedFile) decode(path, abs string) (scanned, error) {
+	table, err := symbols.Decode(bytes.NewReader(f.table), f.stamp, Version, sourceMode)
 	if err != nil {
-		return scanned{}, err
+		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
 	}
-	scan, err := codex.Decode(bytes.NewReader(f.scan), abs, src, Version, sourceMode)
+	scan, err := codex.Decode(bytes.NewReader(f.scan), abs, f.stamp, Version, sourceMode)
 	if err != nil {
-		return scanned{}, err
+		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
 	}
 	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references.unpack(), includes: included(abs, table)}
-	if f.reach.parsed() {
-		tree, err := ast.Decode(bytes.NewReader(f.tree), src, Version, sourceMode)
-		if err != nil {
-			return scanned{}, err
-		}
-		source.hold(src, tree, names.Resolve(tree, src))
-	}
-	return scanned{source: source, table: table, reach: f.reach, cached: f}, nil
+	return scanned{source: source, table: table, reach: f.reach, discovered: f.discovered, cached: f}, nil
 }
 
-func encodeFile(f scanned, src string) (cachedFile, error) {
-	encoded := cachedFile{reach: f.reach, references: packStrings(f.source.References)}
+func (f cachedFile) decodeParsed(path, abs, src string) (scanned, error) {
+	decoded, err := f.decode(path, abs)
+	if err != nil {
+		return scanned{}, err
+	}
+	tree, err := ast.Decode(bytes.NewReader(f.tree), f.stamp, Version, sourceMode)
+	if err != nil {
+		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
+	}
+	decoded.source.hold(src, tree, names.Resolve(tree, src))
+	return decoded, nil
+}
+
+func encodeFile(f scanned, stamp lexer.Stamp, state fileState) (cachedFile, error) {
+	encoded := cachedFile{reach: f.reach, state: state, stamp: stamp, discovered: f.discovered, references: packStrings(f.source.References)}
 	var tree, table, scan bytes.Buffer
 	if f.reach.parsed() {
-		if err := f.source.Tree.Encode(&tree, src); err != nil {
+		if err := f.source.Tree.Encode(&tree, stamp); err != nil {
 			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 		}
 	}
-	if err := f.table.Encode(&table, src); err != nil {
+	if err := f.table.Encode(&table, stamp); err != nil {
 		return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 	}
-	if err := f.source.Scan.Encode(&scan, src); err != nil {
+	if err := f.source.Scan.Encode(&scan, stamp); err != nil {
 		return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 	}
 	encoded.tree, encoded.table, encoded.scan = tree.Bytes(), table.Bytes(), scan.Bytes()
 	return encoded, nil
 }
 
-func (c *Cache) load(path, abs, src string, r reach) (scanned, error) {
+func (c *Cache) unread(path, abs string, state fileState) (scanned, bool, error) {
+	if c == nil || !state.settled() {
+		return scanned{}, false, nil
+	}
+	f, ok := c.files[abs]
+	if !ok || f.reach != declarations || f.state != state {
+		return scanned{}, false, nil
+	}
+	decoded, err := f.decode(path, abs)
+	return decoded, err == nil, err
+}
+
+func (c *Cache) load(path, abs, src string, r reach, state fileState) (scanned, error) {
 	if c == nil {
 		return parse(path, abs, src, r)
 	}
-	if f, ok := c.files[abs]; ok && f.reach == r {
-		decoded, err := f.decode(path, abs, src)
-		if err == nil {
-			return decoded, nil
+	stamp := lexer.StampOf(src)
+	known, ok := c.files[abs]
+	if ok && known.reach == r && known.stamp == stamp {
+		if r.parsed() {
+			return known.decodeParsed(path, abs, src)
 		}
-		if !errors.Is(err, ast.ErrStale) {
-			return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
+		f, err := known.decode(path, abs)
+		if state.settled() {
+			f.cached.state, f.fresh = state, true
 		}
+		return f, err
 	}
 	f, err := parse(path, abs, src, r)
 	if err != nil {
 		return scanned{}, err
 	}
-	f.cached, err = encodeFile(f, src)
+	f.cached, err = encodeFile(f, stamp, state)
 	f.fresh = true
 	return f, err
 }

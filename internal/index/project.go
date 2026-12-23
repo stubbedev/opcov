@@ -222,6 +222,14 @@ func (p *Project) Absolute(relative string) string {
 
 func (p *Project) Read(abs string) ([]byte, error) { return hostfs.ReadFile(p.fsys, abs) }
 
+func (p *Project) source(abs string) (string, error) {
+	src, err := hostfs.ReadString(p.fsys, abs)
+	if err != nil {
+		return "", fmt.Errorf(errRead, abs, err)
+	}
+	return src, nil
+}
+
 func (p *Project) IsFile(abs string) bool {
 	info, err := fs.Stat(p.fsys, hostfs.Name(abs))
 	return err == nil && !info.IsDir()

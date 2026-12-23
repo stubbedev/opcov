@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/stubbedev/phpkit/hostfs"
 
@@ -60,14 +61,31 @@ type listed struct {
 	err     error
 }
 
+type heldFS struct {
+	fs.FS
+	texts map[string]string
+}
+
+func (h heldFS) ReadFile(name string) ([]byte, error) {
+	if text, ok := h.texts[name]; ok {
+		return []byte(text), nil
+	}
+	return fs.ReadFile(h.FS, name)
+}
+
+func (h heldFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(h.FS, name) }
+
+func (h heldFS) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(h.FS, name) }
+
 type snapshot struct {
+	taken    time.Time
 	live     liveDisk
 	stats    memo[stated]
 	listings memo[listed]
 	walks    memo[[]string]
 }
 
-func newSnapshot() *snapshot { return &snapshot{live: liveDisk{hostfs.OS()}} }
+func newSnapshot() *snapshot { return &snapshot{taken: time.Now(), live: liveDisk{hostfs.OS()}} }
 
 func (s *snapshot) phpFiles(entry string) []string {
 	return s.walks.of(entry, func() []string { return s.live.phpFiles(entry) })

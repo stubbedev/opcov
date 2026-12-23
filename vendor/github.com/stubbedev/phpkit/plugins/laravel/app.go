@@ -85,7 +85,7 @@ func Discover(p plugins.Project, options ...Option) (*App, error) {
 	if err := app.readBindings(fsys, autoload); err != nil {
 		return nil, err
 	}
-	if err := phpfile.Scan(hostfs.NewReader(fsys), p.Sources, interesting, app.scan); err != nil {
+	if err := phpfile.Scan(hostfs.NewReader(fsys), p.Sources, Reads, app.scan); err != nil {
 		return nil, err
 	}
 	if err := app.resolveFacades(fsys, autoload); err != nil {
@@ -217,7 +217,8 @@ func (app *App) Model(class string) (discovery.Model, bool) {
 	return m, ok
 }
 
-func interesting(src []byte) bool {
+// Reads reports whether Discover reads a source with this text.
+func Reads(src []byte) bool {
 	if bytes.Contains(src, []byte(macroNeedle)) || bytes.Contains(src, []byte(castsNeedle)) || bytes.Contains(src, []byte(attributeNeedle)) || mentionsFacades(src) {
 		return true
 	}

@@ -130,8 +130,8 @@ func (l layout) table(body []byte, version token.Version, mode lexer.Mode) *Tabl
 	return t
 }
 
-func (t *Table) Encode(w io.Writer, src string) error {
-	h := header{Header: tableFormat.Header(cache.Source{Text: src, Version: t.version, Mode: t.mode}), layout: t.layout}
+func (t *Table) Encode(w io.Writer, src lexer.Stamp) error {
+	h := header{Header: tableFormat.Header(cache.Source{Stamp: src, Version: t.version, Mode: t.mode}), layout: t.layout}
 	records := t.records()
 	parts := records.sections()
 	sections := append(parts[:], packed.TextBytes(t.text))
@@ -150,12 +150,12 @@ func (t *Table) Encode(w io.Writer, src string) error {
 	return nil
 }
 
-func Decode(r io.Reader, src string, version token.Version, mode lexer.Mode) (*Table, error) {
+func Decode(r io.Reader, src lexer.Stamp, version token.Version, mode lexer.Mode) (*Table, error) {
 	var h header
 	if err := cache.ReadFull(r, h.bytes()); err != nil {
 		return nil, fmt.Errorf(errDecodingHeader, err)
 	}
-	if err := h.Check(tableFormat, cache.Source{Text: src, Version: version, Mode: mode}, h.intact); err != nil {
+	if err := h.Check(tableFormat, cache.Source{Stamp: src, Version: version, Mode: mode}, h.intact); err != nil {
 		return nil, err
 	}
 	body := packed.Block(h.size())

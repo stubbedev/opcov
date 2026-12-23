@@ -19,12 +19,13 @@ const maxShapeDepth = 16
 
 type shapes struct {
 	p        *Project
+	scans    *Scans
 	declared map[string]codex.ClassLike
 	mu       sync.Mutex
 	known    map[string]*blade.ClassShape
 }
 
-func newShapes(p *Project, files []scanned) *shapes {
+func newShapes(p *Project, scans *Scans, files []scanned) *shapes {
 	declared := map[string]codex.ClassLike{}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
@@ -34,7 +35,7 @@ func newShapes(p *Project, files []scanned) *shapes {
 			}
 		}
 	}
-	return &shapes{p: p, declared: declared, known: map[string]*blade.ClassShape{}}
+	return &shapes{p: p, scans: scans, declared: declared, known: map[string]*blade.ClassShape{}}
 }
 
 func (s *shapes) lookup(name string) (codex.ClassLike, bool) {
@@ -45,7 +46,7 @@ func (s *shapes) lookup(name string) (codex.ClassLike, bool) {
 	if !ok {
 		return codex.ClassLike{}, false
 	}
-	f, err := scan(s.p, visit{abs: abs, reach: declarations}, nil)
+	f, err := s.scans.read(s.p, visit{abs: abs, reach: declarations})
 	if err != nil {
 		return codex.ClassLike{}, false
 	}
@@ -147,7 +148,7 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 		Paths:        follower.Views(),
 		Providers:    classes,
 		AppNamespace: namespace,
-		Lookup:       newShapes(w.p, w.files),
+		Lookup:       newShapes(w.p, w.scans, w.files),
 	}, w.p)
 	if err != nil {
 		return nil, nil, err

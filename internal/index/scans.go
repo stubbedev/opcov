@@ -77,13 +77,31 @@ func (s *Scans) once(key scanKey, load func() (scanned, error)) (scanned, error)
 
 func (s *Scans) read(p *Project, v visit) (scanned, error) {
 	return s.once(p.scanKey(v.abs, v.reach), func() (scanned, error) {
-		return scan(p, v, s.previous)
+		return s.scan(p, v)
 	})
+}
+
+func (s *Scans) scan(p *Project, v visit) (scanned, error) {
+	if _, overlaid := p.overlay[v.abs]; overlaid {
+		return scan(p, v)
+	}
+	path, state := p.Relative(v.abs), fileState{}
+	if v.reach == declarations {
+		state = s.snapshot.state(v.abs)
+		if f, ok, err := s.previous.unread(path, v.abs, state); ok || err != nil {
+			return f, err
+		}
+	}
+	src, err := p.source(v.abs)
+	if err != nil {
+		return scanned{}, err
+	}
+	return s.previous.load(path, v.abs, src, v.reach, state)
 }
 
 func (s *Scans) write(path, abs, text string) (scanned, error) {
 	return s.once(scanKey{abs: abs, reach: everything, written: true, text: text}, func() (scanned, error) {
-		return s.previous.load(path, abs, text, everything)
+		return s.previous.load(path, abs, text, everything, fileState{})
 	})
 }
 

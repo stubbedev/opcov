@@ -41,7 +41,7 @@ func Checksum(b []byte) uint32 { return crc32.Checksum(b, castagnoli()) }
 func Update(crc uint32, b []byte) uint32 { return crc32.Update(crc, castagnoli(), b) }
 
 type Source struct {
-	Text    string
+	Stamp   lexer.Stamp
 	Version token.Version
 	Mode    lexer.Mode
 }
@@ -68,10 +68,10 @@ type Header struct {
 func (f Format) Header(src Source) Header {
 	h := Header{
 		schema:    f.Schema(),
-		source:    SourceHash(src.Text),
+		source:    src.Stamp.Hash,
 		format:    f.Number,
 		order:     byteOrderMark,
-		sourceLen: uint32(len(src.Text)),
+		sourceLen: src.Stamp.Len,
 		version:   src.Version,
 		mode:      src.Mode,
 	}
@@ -95,16 +95,10 @@ func (h *Header) Check(f Format, src Source, intact func() bool) error {
 		return fmt.Errorf(errVersion, h.version, src.Version, ErrStale)
 	case h.mode != src.Mode:
 		return fmt.Errorf(errMode, h.mode, src.Mode, ErrStale)
-	case h.sourceLen != uint32(len(src.Text)) || h.source != SourceHash(src.Text):
+	case (lexer.Stamp{Hash: h.source, Len: h.sourceLen}) != src.Stamp:
 		return fmt.Errorf(errSource, ErrStale)
 	}
 	return nil
-}
-
-//nolint:gosec // The checksums only read the source.
-func SourceHash(src string) uint64 {
-	b := unsafe.Slice(unsafe.StringData(src), len(src))
-	return uint64(Checksum(b))<<32 | uint64(crc32.ChecksumIEEE(b))
 }
 
 func ReadFull(r io.Reader, buf []byte) error {
