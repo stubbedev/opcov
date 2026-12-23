@@ -836,8 +836,8 @@ next search analyses no file. After an edit it analyses the changed files and
 those the edit can affect. The results are dropped as a whole when something
 else they depend on changed: a vendor file, a Composer or framework file opcov
 read, a directory listing, whether some file exists, or an environment
-variable. They are also dropped when an edit changes the class hierarchy or
-what the framework registers. The first search writes the file, except when a
+variable. An edit that adds or removes a class other files refer to, or changes
+what the framework registers, can also drop them. The first search writes the file, except when a
 file outside the project sources changed in the two seconds before it.
 
 A cache written by another opcov build is ignored, and a corrupt one is rebuilt
