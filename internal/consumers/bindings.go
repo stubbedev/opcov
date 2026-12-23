@@ -6,6 +6,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 )
 
@@ -95,7 +96,7 @@ type keptBinding struct {
 }
 
 func registersBinding(member string) bool {
-	_, binds := index.Binders[strings.ToLower(member)]
+	_, binds := fold.Lookup(index.Binders, member)
 	return binds || strings.EqualFold(member, methodExtend)
 }
 

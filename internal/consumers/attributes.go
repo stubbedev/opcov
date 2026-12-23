@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -320,7 +321,7 @@ func (c *collector) methodAttributes(object ast.Expr, member string, args ast.Ar
 }
 
 func (c *collector) staticAttributes(classes Classes, member string, args ast.ArgList) []Reference {
-	if s, ok := attributeWriters[strings.ToLower(member)]; !ok || s != querySide {
+	if s, ok := fold.Lookup(attributeWriters, member); !ok || s != querySide {
 		return nil
 	}
 	return c.writtenTo(c.modelClasses(classes), c.writtenKeys(args, everyPosition), attributeSet)

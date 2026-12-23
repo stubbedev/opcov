@@ -31,9 +31,21 @@ func unknownClasses() Classes { return Classes{Open: true} }
 func knownClasses(classes ...string) Classes { return Classes{Known: sortedSet(classes)} }
 
 func sortedSet(items []string) []string {
+	if isSortedSet(items) {
+		return slices.Clip(items)
+	}
 	sorted := slices.Clone(items)
 	slices.Sort(sorted)
 	return slices.Compact(sorted)
+}
+
+func isSortedSet(items []string) bool {
+	for i := 1; i < len(items); i++ {
+		if items[i-1] >= items[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (c Classes) one() (string, bool) {
@@ -48,7 +60,11 @@ func (c Classes) with(classes []string) Classes {
 }
 
 func (c Classes) and(others Classes) Classes {
-	return Classes{Known: sortedSet(slices.Concat(c.Known, others.Known)), Open: c.Open || others.Open}
+	open := c.Open || others.Open
+	if len(others.Known) == 0 {
+		return Classes{Known: sortedSet(c.Known), Open: open}
+	}
+	return Classes{Known: sortedSet(slices.Concat(c.Known, others.Known)), Open: open}
 }
 
 func (c Classes) resolving(reaches func(class string) (target.Resolution, bool)) (target.Resolution, bool) {

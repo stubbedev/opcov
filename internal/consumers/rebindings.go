@@ -10,6 +10,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -268,7 +269,7 @@ func (s *rebindingScan) pestHook(call ast.Call) {
 	}
 	written, _ := pestFunction(s.c.source.Names, fetch, s.c.src())
 	name := index.ShortName(written)
-	hook, ok := pestRebinders[strings.ToLower(name)]
+	hook, ok := fold.Lookup(pestRebinders, name)
 	if !ok || !s.around.pest.declares(name) {
 		return
 	}
@@ -391,7 +392,7 @@ func (s *rebindingScan) registered(member string, call registeringCall) {
 		})
 		return
 	}
-	rebinder, ok := frameworkRebinders[strings.ToLower(member)]
+	rebinder, ok := fold.Lookup(frameworkRebinders, member)
 	if !ok {
 		return
 	}

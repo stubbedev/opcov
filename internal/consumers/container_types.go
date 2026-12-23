@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/plugins/extension"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
@@ -319,7 +320,7 @@ func (t containerCallbacks) Callees() []analyzer.Callee { return t.on }
 
 func (t containerCallbacks) ClosureParams(c analyzer.Call, arg int) ([]types.Type, bool) {
 	application := t.application(c)
-	_, binds := index.Binders[strings.ToLower(c.Callee.Name)]
+	_, binds := fold.Lookup(index.Binders, c.Callee.Name)
 	if binds && arg <= serviceClosure {
 		return []types.Type{application, c.Arena.MixedArray(types.MaybeEmpty)}, true
 	}

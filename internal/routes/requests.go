@@ -8,6 +8,7 @@ import (
 
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -313,7 +314,7 @@ var requestMembers = map[string]Sending{
 }
 
 func Sends(member string) (Sending, bool) {
-	s, ok := requestMembers[strings.ToLower(member)]
+	s, ok := fold.Lookup(requestMembers, member)
 	return s, ok
 }
 

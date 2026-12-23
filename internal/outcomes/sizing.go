@@ -2,11 +2,12 @@ package outcomes
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/types"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 const (
@@ -53,7 +54,7 @@ func (f *file) resizes(n ast.Node, target callee, position int, arg ast.Arg) boo
 		return true
 	}
 	name, named := f.functionName(call)
-	deciding, listed := sizers[strings.ToLower(name)]
+	deciding, listed := fold.Lookup(sizers, name)
 	if !named || !listed {
 		return true
 	}

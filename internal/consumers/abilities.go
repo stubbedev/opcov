@@ -129,11 +129,7 @@ func (p passed) forCopy(user, parent string) passed {
 	return p
 }
 
-func (p passed) subjects() Classes { return union(p.classes, p.first) }
-
-func union(left, right Classes) Classes {
-	return Classes{Known: sortedSet(slices.Concat(left.Known, right.Known)), Open: left.Open || right.Open}
-}
+func (p passed) subjects() Classes { return p.classes.and(p.first) }
 
 type passes struct {
 	member    string

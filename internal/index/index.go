@@ -27,6 +27,7 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/views"
@@ -294,8 +295,8 @@ func (w *walker) declarers(methods map[string]bool) map[string]int {
 				if m.Kind() != symbols.Method {
 					continue
 				}
-				if name := strings.ToLower(m.Name()); methods[name] {
-					found[i] = append(found[i], name)
+				if fold.Get(methods, m.Name()) {
+					found[i] = append(found[i], token.ToLowerASCII(m.Name()))
 				}
 			}
 		}

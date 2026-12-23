@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 	"github.com/stubbedev/opcov/internal/scripts"
@@ -130,7 +131,7 @@ func (s *hookScan) validatorReceiver(object ast.Expr) bool {
 }
 
 func (s *hookScan) extension(member string, args ast.ArgList) {
-	method, extending := extenders[strings.ToLower(member)]
+	method, extending := fold.Lookup(extenders, member)
 	if !extending || args.Args().Len() < 2 {
 		return
 	}

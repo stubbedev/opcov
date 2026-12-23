@@ -7,6 +7,8 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/plugins/extension"
 	"github.com/stubbedev/phpkit/types"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 const arrayKeysFunction = "array_keys"
@@ -132,7 +134,7 @@ func (f *file) comparesUnknown(call ast.Call) bool {
 	if !named {
 		return false
 	}
-	compared := comparers[strings.ToLower(name)]
+	compared := fold.Get(comparers, name)
 	if compared == 0 {
 		return false
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/target"
@@ -245,7 +246,7 @@ func (s *wiringScan) callsFunction(call ast.Call) {
 		return
 	}
 	name, function, ok := functionAmong(s.h, candidates)
-	s.found.disturbs = ok && (trailingCallables[strings.ToLower(name)] > 0 || !s.h.Owns(function) && takesNames(function))
+	s.found.disturbs = ok && (fold.Get(trailingCallables, name) > 0 || !s.h.Owns(function) && takesNames(function))
 }
 
 func (s *wiringScan) unserialized(args ast.ArgList) {
@@ -500,7 +501,7 @@ func (c *collector) namesCallee(call ast.Call) {
 		c.handsNames([]codex.Member{function}, call.Args())
 	}
 	args := call.Args().Args()
-	for i := max(0, args.Len()-trailingCallables[strings.ToLower(name)]); i < args.Len(); i++ {
+	for i := max(0, args.Len()-fold.Get(trailingCallables, name)); i < args.Len(); i++ {
 		c.wired.rewrites = c.wired.rewrites || mayNameSetter(c.typeOf(args.At(i).Value().ID()))
 	}
 }

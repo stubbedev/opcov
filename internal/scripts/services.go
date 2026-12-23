@@ -7,6 +7,8 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 type ViewService uint8
@@ -45,7 +47,7 @@ var (
 )
 
 func namedService(name string) (ViewService, bool) {
-	service, ok := viewServices[classKey(name)]
+	service, ok := fold.Lookup(viewServices, strings.TrimPrefix(name, token.TextNamespaceSeparator))
 	return service, ok
 }
 
@@ -144,11 +146,11 @@ func (r reader) ViewService(e ast.Expr) (ViewService, bool) {
 		if !ok {
 			return 0, false
 		}
-		if lower(method) == makeMethod && r.isApplication(call.Object()) {
+		if token.EqualFoldASCII(method, makeMethod) && r.isApplication(call.Object()) {
 			return r.resolvedService(call.Args())
 		}
 		service, ok := r.ViewService(call.Object())
-		return ViewFinder, lower(method) == getFinderMethod && ok && service == ViewFactory
+		return ViewFinder, token.EqualFoldASCII(method, getFinderMethod) && ok && service == ViewFactory
 	case ast.KindStaticCall:
 		call := ast.Narrow[ast.StaticCall](e)
 		method, ok := r.identifier(call.Name())
@@ -156,11 +158,11 @@ func (r reader) ViewService(e ast.Expr) (ViewService, bool) {
 		if !ok || !named {
 			return 0, false
 		}
-		if lower(method) == makeMethod && strings.EqualFold(class, appFacade) {
+		if token.EqualFoldASCII(method, makeMethod) && strings.EqualFold(class, appFacade) {
 			return r.resolvedService(call.Args())
 		}
 		service, ok := namedService(class)
-		return ViewFinder, lower(method) == getFinderMethod && ok && service == ViewFactory
+		return ViewFinder, token.EqualFoldASCII(method, getFinderMethod) && ok && service == ViewFactory
 	}
 	return 0, false
 }
@@ -182,7 +184,7 @@ type Services struct {
 }
 
 func (s *Services) Resolving(r Reader, method string, list ast.ArgList) {
-	if !afterResolving[lower(method)] {
+	if !fold.Get(afterResolving, method) {
 		return
 	}
 	abstract, ok := r.argument(list, 0, "abstract")

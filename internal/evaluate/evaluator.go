@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -65,7 +66,7 @@ var registrars = map[string]registrar{
 }
 
 func Registers(method string) bool {
-	_, ok := registrars[strings.ToLower(method)]
+	_, ok := fold.Lookup(registrars, method)
 	return ok
 }
 

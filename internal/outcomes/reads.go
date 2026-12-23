@@ -3,12 +3,13 @@ package outcomes
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 var (
@@ -53,7 +54,7 @@ func (w *flow) promised(e ast.Expr) promise {
 		w.visit(created.Args().Node())
 	case ast.KindCall:
 		call := ast.Narrow[ast.Call](e)
-		if name, named := w.f.functionName(call); named && argumentReaders[strings.ToLower(name)] {
+		if name, named := w.f.functionName(call); named && fold.Get(argumentReaders, name) {
 			w.shareAll()
 		}
 		w.visit(e.Node())
@@ -417,7 +418,7 @@ func (f *file) functionDisturbs(call ast.Call) bool {
 	if !named || !target.builtin(f) || !target.mutationFree() || ast.ArgsOf(call.Node()).RestPlaceholder() {
 		return true
 	}
-	sizes := sizeReaders[strings.ToLower(name)]
+	sizes := fold.Get(sizeReaders, name)
 	for _, arg := range call.Args().Args().All() {
 		value := arg.Value()
 		switch {

@@ -7,6 +7,8 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 type truth uint8
@@ -301,7 +303,7 @@ func (a *activation) condition(e ast.Expr, s *state) truth {
 		}
 	case ast.KindCall:
 		call := ast.Narrow[ast.Call](e)
-		kind, checks := kindChecks[strings.ToLower(ast.FunctionName(a.view.source.Src, call))]
+		kind, checks := fold.Lookup(kindChecks, ast.FunctionName(a.view.source.Src, call))
 		if checks && call.Args().Args().Len() == 1 {
 			return a.eval(call.Args().Args().At(0).Value(), s).is(kind)
 		}

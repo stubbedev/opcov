@@ -805,10 +805,10 @@ func (c *collector) passed(e ast.Expr) passed {
 	found.strings = sortedSet(found.strings)
 	found.classes = classesOf(t, c.this(), readClassNames)
 	for _, item := range first {
-		found.first = union(found.first, classesOf(item, c.this(), readClassNames))
+		found.first = found.first.and(classesOf(item, c.this(), readClassNames))
 	}
 	for _, item := range each {
-		found.each = union(found.each, classesOf(item, c.this(), readClassNames))
+		found.each = found.each.and(classesOf(item, c.this(), readClassNames))
 	}
 	return found
 }

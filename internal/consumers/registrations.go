@@ -2,7 +2,6 @@ package consumers
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
@@ -10,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -145,7 +145,7 @@ func argumentAt(list ast.ArgList, at int) (ast.Expr, bool) {
 }
 
 func (c *collector) registers(member string, call registeringCall) {
-	r, ok := registrars[strings.ToLower(member)]
+	r, ok := fold.Lookup(registrars, member)
 	if !ok {
 		return
 	}

@@ -9,6 +9,8 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 const (
@@ -362,12 +364,11 @@ func (c *collector) required(list ast.ArgList, offset uint32) {
 }
 
 func (c *collector) callSite(receiver receiverKind, owner Owner, method string, list ast.ArgList, offset uint32) {
-	name := lower(method)
-	if !c.methods[name] {
+	if !fold.Get(c.methods, method) {
 		return
 	}
 	c.found.calls = append(c.found.calls, callSite{
-		line: c.line(offset), caller: c.enclosing(), receiver: receiver, owner: owner, method: name, arguments: c.callArguments(list),
+		line: c.line(offset), caller: c.enclosing(), receiver: receiver, owner: owner, method: lower(method), arguments: c.callArguments(list),
 	})
 }
 

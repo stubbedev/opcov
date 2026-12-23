@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -427,11 +428,10 @@ func (x *Index) lending(s *Source) func(ast.Node) lending {
 }
 
 func (h *Hierarchy) methodLends(method string) lending {
-	method = strings.ToLower(method)
-	switch takes, declared := h.lendingMethods()[method]; {
+	switch takes, declared := fold.Lookup(h.lendingMethods(), method); {
 	case takes:
 		return lends
-	case !declared || h.builtinLendingMethods()[method]:
+	case !declared || fold.Get(h.builtinLendingMethods(), method):
 		return mayLend
 	}
 	return lendsNothing
@@ -445,9 +445,12 @@ func (h *Hierarchy) readLendingMethods(classes []string) map[string]bool {
 			continue
 		}
 		for m := range class.Decl().Members() {
-			if m.Kind() == symbols.Method {
-				method := strings.ToLower(m.Name())
-				lending[method] = lending[method] || takesReference(m)
+			if m.Kind() != symbols.Method {
+				continue
+			}
+			takes := takesReference(m)
+			if known, ok := fold.Lookup(lending, m.Name()); !ok || takes && !known {
+				lending[token.ToLowerASCII(m.Name())] = takes
 			}
 		}
 	}

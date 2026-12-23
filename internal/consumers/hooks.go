@@ -10,6 +10,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/evaluate"
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
 )
@@ -345,7 +346,7 @@ func (s *hookScan) registering(name ast.Expr, args ast.ArgList) {
 		return
 	}
 	s.found.announces = s.found.announces || evaluate.Registers(member)
-	r, ok := registrars[strings.ToLower(member)]
+	r, ok := fold.Lookup(registrars, member)
 	if !ok {
 		return
 	}

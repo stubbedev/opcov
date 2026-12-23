@@ -6,6 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -306,7 +307,7 @@ func (m *matcher) needles() map[string]bool {
 	for key := range m.members {
 		needles[strings.ToLower(index.ShortName(key.member))] = true
 		if key.kind == target.Method {
-			for _, word := range impliedWords[strings.ToLower(key.member)] {
+			for _, word := range fold.Get(impliedWords, key.member) {
 				needles[strings.ToLower(word)] = true
 			}
 		}

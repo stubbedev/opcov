@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -164,7 +165,7 @@ var impliedWords = func() map[string][]string {
 }()
 
 func (c *collector) implicitFunction(call ast.Node, function string, args ast.ArgList) {
-	if implicit, ok := implicitFunctions[strings.ToLower(function)]; ok {
+	if implicit, ok := fold.Lookup(implicitFunctions, function); ok {
 		implicit.use(c, call, args)
 	}
 }

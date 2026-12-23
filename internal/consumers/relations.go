@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
@@ -172,7 +173,7 @@ func relationUses(models Classes, paths []relationPath) []Reference {
 func (c *collector) methodRelations(object ast.Expr, member string, args ast.ArgList) []Reference {
 	receiver := c.typeOf(object.ID())
 	found := c.factoryRelations(receiver, member, args)
-	naming, ok := relationNamings[strings.ToLower(member)]
+	naming, ok := fold.Lookup(relationNamings, member)
 	if !ok {
 		return found
 	}
@@ -183,7 +184,7 @@ func (c *collector) methodRelations(object ast.Expr, member string, args ast.Arg
 }
 
 func (c *collector) staticRelations(classes Classes, member string, args ast.ArgList) []Reference {
-	naming, ok := relationNamings[strings.ToLower(member)]
+	naming, ok := fold.Lookup(relationNamings, member)
 	models := c.modelClasses(classes)
 	if !ok || len(models.Known) == 0 && !models.Open {
 		return nil

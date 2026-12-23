@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/consumers"
+	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -639,7 +640,7 @@ func sealed(class codex.Class, method codex.Member) bool {
 
 func (f *file) call(n ast.Node, s *scope) {
 	if n.Kind() == ast.KindCall {
-		if name, named := f.functionName(ast.Narrow[ast.Call](n)); named && poisoningFunctions[strings.ToLower(name)] {
+		if name, named := f.functionName(ast.Narrow[ast.Call](n)); named && fold.Get(poisoningFunctions, name) {
 			s.poisoned = true
 		}
 	}

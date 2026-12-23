@@ -10,6 +10,8 @@ import (
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/fold"
 )
 
 const (
@@ -219,7 +221,7 @@ func classKey(class string) string {
 	return lower(strings.TrimPrefix(class, token.TextNamespaceSeparator))
 }
 
-func lower(s string) string { return strings.ToLower(s) }
+func lower(s string) string { return token.ToLowerASCII(s) }
 
 const Extension = ".php"
 
@@ -276,12 +278,12 @@ func (r reader) owner(e ast.Expr) (Owner, bool) {
 	if !ok {
 		return Owner{}, false
 	}
-	switch lower(r.text(name.Node())) {
-	case token.TextSelf:
+	switch written := r.text(name.Node()); {
+	case token.EqualFoldASCII(written, token.TextSelf):
 		return Owner{relation: own}, true
-	case token.TextStatic:
+	case token.EqualFoldASCII(written, token.TextStatic):
 		return Owner{relation: late}, true
-	case token.TextParent:
+	case token.EqualFoldASCII(written, token.TextParent):
 		return Owner{relation: parent}, true
 	}
 	return Owner{relation: named, class: r.resolved(name)}, true
@@ -311,10 +313,10 @@ func (r reader) isFilesystem(object ast.Expr) bool {
 	switch object.Kind() {
 	case ast.KindVariable:
 		name, _ := r.variableName(object)
-		return filesystems[lower(name)]
+		return fold.Get(filesystems, name)
 	case ast.KindPropertyFetch:
 		name, ok := r.identifier(ast.Narrow[ast.PropertyFetch](object).Name())
-		return ok && filesystems[lower(name)]
+		return ok && fold.Get(filesystems, name)
 	}
 	return r.isClass(object, fileFacade)
 }
@@ -674,7 +676,7 @@ func (r reader) shallow(levels ast.Expr) bool {
 }
 
 func (r reader) rooted(method string, list ast.ArgList) Location {
-	if root, ok := methodRoots[lower(method)]; ok {
+	if root, ok := fold.Lookup(methodRoots, method); ok {
 		return r.under(root, list)
 	}
 	return unknown{}
