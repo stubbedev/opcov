@@ -149,10 +149,8 @@ sequenceDiagram
   CFG fixtures.
 - **Probes** are placed: the label is written into each probed opcode. A
   unit keeps the opcode indexes of its probes in one sorted array of 4-byte
-  entries and the probes (24 bytes each) in a parallel array. A firing
-  opcode is looked up first right after the unit's last probe that fired
-  (code mostly runs forward), then by binary search, which for a typical
-  unit stays within a cache line or two;
+  entries and the probes (24 bytes each) in a parallel array. A table of 4
+  bytes per opcode of the function gives a firing opcode's probe;
   the rarer loop-entry and finally roles live in small side tables of the
   unit.
 
