@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/local"
@@ -36,21 +35,20 @@ func (s Store) scans(root string) (*index.Scans, error) {
 }
 
 func (s Store) read(path string) (*index.Cache, error) {
-	data, err := os.ReadFile(path) //nolint:gosec
+	c, err := index.ReadCache(path, s.Identity)
 	if errors.Is(err, fs.ErrNotExist) {
 		return index.NewCache(s.Identity), nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf(errCacheRead, path, err)
-	}
-	c, err := index.DecodeCache(data, s.Identity)
 	if errors.Is(err, index.ErrCorruptCache) {
 		if _, err := fmt.Fprintf(s.Notices, noticeRebuild, path, err); err != nil {
 			return nil, fmt.Errorf(errNotice, err)
 		}
 		return index.NewCache(s.Identity), nil
 	}
-	return c, err
+	if err != nil {
+		return nil, fmt.Errorf(errCacheRead, path, err)
+	}
+	return c, nil
 }
 
 func write(path string, c *index.Cache) error {

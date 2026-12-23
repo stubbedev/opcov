@@ -46,14 +46,42 @@ var (
 type Cache struct {
 	identity []byte
 	files    map[string]cachedFile
+	mapped   []byte
 }
 
 type cachedFile struct {
 	reach      reach
-	references []string
+	references packedStrings
 	tree       []byte
 	table      []byte
 	scan       []byte
+}
+
+type packedStrings []byte
+
+func packStrings(values []string) packedStrings {
+	size := binary.MaxVarintLen64
+	for _, value := range values {
+		size += binary.MaxVarintLen32 + len(value)
+	}
+	packed := binary.AppendUvarint(make([]byte, 0, size), uint64(len(values)))
+	for _, value := range values {
+		packed = append(binary.AppendUvarint(packed, uint64(len(value))), value...)
+	}
+	return packed
+}
+
+func (p packedStrings) unpack() []string {
+	count, at := binary.Uvarint(p)
+	text := string(p)
+	values := make([]string, count)
+	for i := range values {
+		length, prefix := binary.Uvarint(p[at:])
+		at += prefix
+		values[i] = text[at : at+int(length)]
+		at += int(length)
+	}
+	return values
 }
 
 type Cached struct {
@@ -80,17 +108,14 @@ func DecodeCache(data, identity []byte) (*Cache, error) {
 		return NewCache(identity), nil
 	}
 	count := r.uvarint(fieldCount)
-	c := NewCache(identity)
+	c := &Cache{identity: slices.Clone(identity), files: make(map[string]cachedFile, min(count, uint64(len(r.rest))))}
 	for range count {
 		if r.err != nil {
 			break
 		}
 		path := string(r.bytes(fieldPath))
 		f := cachedFile{reach: reach(r.uvarint(fieldReach))}
-		f.references = make([]string, r.uvarint(fieldReferences))
-		for i := range f.references {
-			f.references[i] = string(r.bytes(fieldReferences))
-		}
+		f.references = r.strings(fieldReferences)
 		f.tree, f.table, f.scan = r.bytes(fieldTree), r.bytes(fieldTable), r.bytes(fieldScan)
 		c.files[path] = f
 	}
@@ -137,31 +162,53 @@ func (r *cacheReader) bytes(field string) []byte {
 	return b
 }
 
-func (c *Cache) Encode(w io.Writer) error {
-	var b []byte
-	b = append(b, cacheMagic...)
-	b = appendBytes(b, c.identity)
-	b = binary.AppendUvarint(b, uint64(len(c.files)))
-	for _, path := range slices.Sorted(maps.Keys(c.files)) {
-		f := c.files[path]
-		b = appendBytes(b, []byte(path))
-		b = binary.AppendUvarint(b, uint64(f.reach))
-		b = binary.AppendUvarint(b, uint64(len(f.references)))
-		for _, reference := range f.references {
-			b = appendBytes(b, []byte(reference))
+func (r *cacheReader) strings(field string) packedStrings {
+	from := r.rest
+	for range r.uvarint(field) {
+		if r.bytes(field); r.err != nil {
+			return nil
 		}
-		b = appendBytes(b, f.tree)
-		b = appendBytes(b, f.table)
-		b = appendBytes(b, f.scan)
 	}
-	b = binary.LittleEndian.AppendUint32(b, crc32.Checksum(b, castagnoli))
-	_, err := w.Write(b)
-	return err
+	return packedStrings(from[:len(from)-len(r.rest)])
 }
 
-func appendBytes(b, field []byte) []byte {
-	b = binary.AppendUvarint(b, uint64(len(field)))
-	return append(b, field...)
+type cacheWriter struct {
+	w      io.Writer
+	sum    uint32
+	prefix [binary.MaxVarintLen64]byte
+	err    error
+}
+
+func (w *cacheWriter) raw(b []byte) {
+	if w.err == nil {
+		w.sum = crc32.Update(w.sum, castagnoli, b)
+		_, w.err = w.w.Write(b)
+	}
+}
+
+func (w *cacheWriter) uvarint(v uint64) { w.raw(binary.AppendUvarint(w.prefix[:0], v)) }
+
+func (w *cacheWriter) bytes(b []byte) {
+	w.uvarint(uint64(len(b)))
+	w.raw(b)
+}
+
+func (c *Cache) Encode(to io.Writer) error {
+	w := &cacheWriter{w: to}
+	w.raw([]byte(cacheMagic))
+	w.bytes(c.identity)
+	w.uvarint(uint64(len(c.files)))
+	for _, path := range slices.Sorted(maps.Keys(c.files)) {
+		f := c.files[path]
+		w.bytes([]byte(path))
+		w.uvarint(uint64(f.reach))
+		w.raw(f.references)
+		w.bytes(f.tree)
+		w.bytes(f.table)
+		w.bytes(f.scan)
+	}
+	w.raw(binary.LittleEndian.AppendUint32(nil, w.sum))
+	return w.err
 }
 
 func (f cachedFile) decode(path, abs, src string) (scanned, error) {
@@ -173,7 +220,7 @@ func (f cachedFile) decode(path, abs, src string) (scanned, error) {
 	if err != nil {
 		return scanned{}, err
 	}
-	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references, includes: included(abs, table)}
+	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references.unpack(), includes: included(abs, table)}
 	if f.reach.parsed() {
 		tree, err := ast.Decode(bytes.NewReader(f.tree), src, Version, sourceMode)
 		if err != nil {
@@ -185,7 +232,7 @@ func (f cachedFile) decode(path, abs, src string) (scanned, error) {
 }
 
 func encodeFile(f scanned, src string) (cachedFile, error) {
-	encoded := cachedFile{reach: f.reach, references: f.source.References}
+	encoded := cachedFile{reach: f.reach, references: packStrings(f.source.References)}
 	var tree, table, scan bytes.Buffer
 	if f.reach.parsed() {
 		if err := f.source.Tree.Encode(&tree, src); err != nil {
@@ -225,14 +272,21 @@ func (c *Cache) load(path, abs, src string, r reach) (scanned, error) {
 }
 
 func (c *Cache) next(files []scanned) (*Cache, bool) {
-	next := NewCache(c.identity)
-	changed := false
+	held, changed := 0, false
 	for _, f := range files {
-		if f.cached.table == nil {
-			continue
+		if f.cached.table != nil {
+			held++
+			changed = changed || f.fresh
 		}
-		next.files[f.source.Abs] = f.cached
-		changed = changed || f.fresh
 	}
-	return next, changed || len(next.files) != len(c.files)
+	if !changed && held == len(c.files) {
+		return c, false
+	}
+	next := &Cache{identity: c.identity, files: make(map[string]cachedFile, held)}
+	for _, f := range files {
+		if f.cached.table != nil {
+			next.files[f.source.Abs] = f.cached
+		}
+	}
+	return next, true
 }

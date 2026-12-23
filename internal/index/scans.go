@@ -101,7 +101,7 @@ func (s *Scans) Close() error {
 		}
 	}
 	clear(s.held)
-	return errors.Join(errs...)
+	return errors.Join(append(errs, s.previous.close())...)
 }
 
 func (s *Source) retain() { s.users.Add(1) }

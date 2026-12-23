@@ -540,14 +540,14 @@ func aliases(p *Project, installed *laravel.Installation) (scanned, error) {
 }
 
 func scan(p *Project, v visit, previous *Cache) (scanned, error) {
-	data, err := p.Read(v.abs)
+	src, err := hostfs.ReadString(p.fsys, v.abs)
 	if err != nil {
 		return scanned{}, fmt.Errorf(errRead, v.abs, err)
 	}
 	if _, overlaid := p.overlay[v.abs]; overlaid {
-		return parse(p.Relative(v.abs), v.abs, string(data), v.reach)
+		return parse(p.Relative(v.abs), v.abs, src, v.reach)
 	}
-	return previous.load(p.Relative(v.abs), v.abs, string(data), v.reach)
+	return previous.load(p.Relative(v.abs), v.abs, src, v.reach)
 }
 
 func parse(path, abs, src string, r reach) (scanned, error) {
