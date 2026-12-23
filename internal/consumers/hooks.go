@@ -54,6 +54,8 @@ type hooks struct {
 	listening  []listening
 	registers  bool
 	handles    bool
+	drives     bool
+	computes   bool
 }
 
 type hookScan struct {
@@ -339,6 +341,7 @@ func (s *hookScan) staticCall(call ast.StaticCall) {
 func (s *hookScan) registering(name ast.Expr, args ast.ArgList) {
 	member, ok := memberName(name, s.source.Src)
 	if !ok {
+		s.found.computes = s.found.computes || args.Args().Len() > 1
 		return
 	}
 	s.found.announces = s.found.announces || evaluate.Registers(member)
@@ -353,7 +356,10 @@ func (s *hookScan) registering(name ast.Expr, args ast.ArgList) {
 		s.found.handles = true
 	case registersServers:
 		s.found.registers = s.found.registers || listed(s.source.References, classMCPFacade) || listed(s.source.References, classMCPRegistrar)
-	default:
+	case registersDrivers, registersGuards, registersUserProviders:
+		s.found.drives = s.found.drives || args.Args().Len() > 1
+		s.found.registers = s.found.registers || args.Args().Len() > 1
+	case registersMacros:
 		s.found.registers = s.found.registers || args.Args().Len() > 1
 	}
 }

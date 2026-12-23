@@ -115,13 +115,19 @@ func (s *Searcher) namesDriver(i int) bool {
 		return false
 	}
 	text := s.x.Sources()[i].Lowered()
-	return strings.Contains(text, functionAuth) && slices.ContainsFunc(driverRegistrars, func(name string) bool { return strings.Contains(text, name) })
+	if !strings.Contains(text, functionAuth) {
+		return false
+	}
+	scanned := s.surveys[i].hooks()
+	return scanned.drives || scanned.computes && slices.ContainsFunc(driverRegistrars, func(name string) bool { return strings.Contains(text, name) })
 }
 
 func (s *Searcher) namingDrivers() []int {
+	named := make([]bool, len(s.surveys))
+	parallel.For(len(named), func(i int) { named[i] = s.namesDriver(i) })
 	var naming []int
-	for i := range s.surveys {
-		if s.namesDriver(i) {
+	for i, names := range named {
+		if names {
 			naming = append(naming, i)
 		}
 	}
