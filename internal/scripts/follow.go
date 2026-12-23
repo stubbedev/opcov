@@ -331,10 +331,7 @@ func (f *Follower) callSites(c Codebase, methods map[string]bool) []sited {
 	found := make([][]sited, len(c.Sources))
 	parallel.For(len(c.Sources), func(i int) {
 		p := c.Sources[i]
-		if !p.names(methods) {
-			return
-		}
-		for _, site := range collect(p, methods).calls {
+		for _, site := range p.callSites(methods) {
 			found[i] = append(found[i], sited{caller: p.Abs, site: site})
 		}
 	})

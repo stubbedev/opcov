@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"iter"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -58,6 +57,7 @@ type Source struct {
 	hooks         func() views.Hooks
 	bodies        func() modelBodies
 	writesStatics func() bool
+	literals      func() []string
 	users         atomic.Int32
 	tree          atomic.Pointer[ast.File]
 }
@@ -350,7 +350,7 @@ func (w *walker) containerKeys(app *application.App) error {
 		if w.files[i].reach != everything {
 			return
 		}
-		for key := range w.files[i].source.words() {
+		for _, key := range w.files[i].source.literals() {
 			if concrete, ok := app.Concrete(key); ok {
 				bound[i] = append(bound[i], concrete)
 			}
@@ -369,19 +369,19 @@ func (w *walker) containerKeys(app *application.App) error {
 	return w.drain()
 }
 
-func (s *Source) words() iter.Seq[string] {
-	return func(yield func(string) bool) {
-		for id := range s.Tree().NumNodes() {
-			literal, ok := ast.As[ast.Literal](s.Tree().Node(ast.NodeID(id)))
-			if !ok {
-				continue
-			}
-			text, ok := ast.StringValue(literal.Expr(), s.Src)
-			if ok && !strings.Contains(text, token.TextNamespaceSeparator) && !yield(text) {
-				return
-			}
+func (s *Source) readLiterals() []string {
+	var found []string
+	for id := range s.Tree().NumNodes() {
+		literal, ok := ast.As[ast.Literal](s.Tree().Node(ast.NodeID(id)))
+		if !ok {
+			continue
+		}
+		if text, ok := ast.StringValue(literal.Expr(), s.Src); ok && !strings.Contains(text, token.TextNamespaceSeparator) {
+			found = append(found, text)
 		}
 	}
+	slices.Sort(found)
+	return slices.Compact(found)
 }
 
 func (w *walker) running() []scanned {
@@ -539,6 +539,7 @@ func (s *Source) hold(src string, syntax func() scripts.Syntax) {
 	})
 	s.hooks = sync.OnceValue(func() views.Hooks { return views.Collect(s.Tree(), src, s.Names()) })
 	s.bodies = sync.OnceValue(func() modelBodies { return readModelBodies(s) })
+	s.literals = sync.OnceValue(s.readLiterals)
 	s.writesStatics = sync.OnceValue(s.mayWriteStatics)
 }
 
@@ -557,16 +558,22 @@ type collected struct {
 	inclusions scripts.Inclusions
 	hooks      views.Hooks
 	bodies     modelBodies
+	literals   []string
+	statics    bool
+	sites      []scripts.CallSites
 }
 
 func (s *Source) collected() *collected {
-	return &collected{inclusions: s.parsed.Inclusions(), hooks: s.hooks(), bodies: s.bodies()}
+	sites, _ := s.parsed.CallSites()
+	return &collected{inclusions: s.parsed.Inclusions(), hooks: s.hooks(), bodies: s.bodies(), literals: s.literals(), statics: s.writesStatics(), sites: sites}
 }
 
 func (s *Source) recollect(known *collected) {
-	s.parsed = s.parsed.Including(known.inclusions)
+	s.parsed = s.parsed.Knowing(known.inclusions, known.sites)
 	s.hooks = func() views.Hooks { return known.hooks }
 	s.bodies = func() modelBodies { return known.bodies }
+	s.literals = func() []string { return known.literals }
+	s.writesStatics = func() bool { return known.statics }
 }
 
 func (s *Source) Parsed() scripts.Parsed { return s.parsed }

@@ -3,7 +3,6 @@ package scripts
 import (
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -124,17 +123,19 @@ type Parsed struct {
 	syntax     func() Syntax
 	lowered    func() string
 	inclusions func() Inclusions
+	sites      *siteMemo
 }
 
 func NewParsed(abs, src string, syntax func() Syntax) Parsed {
-	p := Parsed{Abs: abs, Src: src, syntax: syntax, lowered: sync.OnceValue(func() string { return lower(src) })}
+	p := Parsed{Abs: abs, Src: src, syntax: syntax, sites: &siteMemo{}, lowered: sync.OnceValue(func() string { return lower(src) })}
 	unlinked := p
 	p.inclusions = sync.OnceValue(func() Inclusions { return collect(unlinked, nil).inclusions })
 	return p
 }
 
-func (p Parsed) Including(known Inclusions) Parsed {
-	p.inclusions = func() Inclusions { return known }
+func (p Parsed) Knowing(inclusions Inclusions, sites []CallSites) Parsed {
+	p.inclusions = func() Inclusions { return inclusions }
+	p.sites = &siteMemo{known: sites}
 	return p
 }
 
@@ -145,15 +146,6 @@ func (p Parsed) Names() *names.Table { return p.syntax().Names }
 func (p Parsed) Lowered() string { return p.lowered() }
 
 func (p Parsed) Inclusions() Inclusions { return p.inclusions() }
-
-func (p Parsed) names(methods map[string]bool) bool {
-	for method := range methods {
-		if strings.Contains(p.lowered(), method) {
-			return true
-		}
-	}
-	return false
-}
 
 func collect(p Parsed, methods map[string]bool) Loads {
 	c := &collector{src: p.Src, names: p.Names(), lines: ast.NewLines(p.Src), methods: methods}

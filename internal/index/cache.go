@@ -20,6 +20,7 @@ import (
 	"github.com/stubbedev/opcov/internal/blade"
 	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/mapped"
+	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/views"
 )
@@ -251,11 +252,6 @@ func encodeFile(f scanned, stamp lexer.Stamp, state fileState) (cachedFile, erro
 		if err := f.source.Tree().Encode(&tree, stamp); err != nil {
 			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 		}
-		collected, err := collectedCodec().Freeze(f.source.collected())
-		if err != nil {
-			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
-		}
-		encoded.collected = collected
 	}
 	if err := f.table.Encode(&table, stamp); err != nil {
 		return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
@@ -314,8 +310,31 @@ func (c *Cache) load(path, abs, src string, r reach, state fileState) (scanned, 
 	return f, err
 }
 
+// What is kept of a source grows until the walk ends, so it is encoded here.
+func recollected(files []scanned) (bool, error) {
+	fresh, errs := make([]bool, len(files)), make([]error, len(files))
+	parallel.For(len(files), func(i int) {
+		f := &files[i]
+		if f.cached.table == nil || !f.reach.parsed() {
+			return
+		}
+		if _, grown := f.source.parsed.CallSites(); !grown && f.cached.collected != nil {
+			return
+		}
+		if f.cached.collected, errs[i] = collectedCodec().Freeze(f.source.collected()); errs[i] != nil {
+			errs[i] = fmt.Errorf(errEncodeFile, f.source.Abs, errs[i])
+		}
+		fresh[i] = true
+	})
+	return slices.Contains(fresh, true), errors.Join(errs...)
+}
+
 func (c *Cache) next(files []scanned, templates map[string]blade.Kept) (*Cache, bool, error) {
-	held, changed := 0, len(templates) != len(c.templates)
+	collected, err := recollected(files)
+	if err != nil {
+		return nil, false, err
+	}
+	held, changed := 0, collected || len(templates) != len(c.templates)
 	for _, template := range templates {
 		changed = changed || template.Fresh
 	}
