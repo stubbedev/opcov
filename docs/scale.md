@@ -92,6 +92,25 @@ default branch before 24 November 2026:
 That is 32,747 PHP files and 5,152,770 lines, 21 of the files left out as above.
 Of 309,656 source outcomes **309,647 (99.997 %)** are mapped.
 
+### Functions no test calls
+
+Since probes are placed when a function first runs, compiling costs little
+more than PHP's own work. A generated corpus of 10,000 files with 10
+functions each, 20,000 tests that each call the 90 functions of 9 files, and
+the same with 100 tests; PHP 8.5.13 on a busy Intel Core Ultra 7 258V, one
+run each; the reports are byte-identical. PHP alone peaks at 190 MB.
+
+| | before | after |
+|---|---|---|
+| compile, wall | 1.51 s | 0.58 s |
+| peak RSS after compiling | 743 MB | 211 MB |
+| peak RSS after 20,000 tests | 1,070 MB | 497 MB |
+| peak RSS after `write_report()`, 20,000 tests | 1,330 MB | 549 MB |
+| peak RSS after `write_report()`, 100 tests | 753 MB | 309 MB |
+
+With few tests `write_report()` itself takes longer than before (0.4 s became
+0.7 s or more), because it analyses the functions compiling used to analyse.
+
 ### Hashing, path resolution and handler resets
 
 A second round, measured the same way (minimum of five interleaved runs,
@@ -187,14 +206,14 @@ suite most probes fire once per test that reaches them.
 - **`opcov\write_report()`** writes the report file by file through a buffered
   writer, straight from the extension's per-test attribution. It never builds
   the whole report in memory. To turn per-test hit lists into per-file hit
-  lists it counts the hits of every file, sorts the files by path and gathers
-  the hits of a batch of consecutive files in one pass over the attribution.
-  A batch holds at most 2^24 hits (256 MiB), or one file when a single file
-  has more, so the memory beyond the attribution itself is bounded by that
-  budget plus the largest file entry, and the number of passes grows with the
-  attribution, not with the number of files. The bytes are those of the
-  in-memory writer (the same `ReportWriter` in `opcov-core` writes both, and
-  `merge` uses it too).
+  lists it counts the hits of every line and outcome, which gives each its
+  place, and puts the hits of a batch of consecutive files there in one pass
+  over the attribution. A hit takes 4 bytes and a batch holds at most 2^23 of
+  them (32 MiB), or one file when a single file has more. The entries of a
+  batch are built and encoded on one worker per core, each at most eight
+  entries ahead of the writer, and written in path order. The bytes are those
+  of the in-memory writer (the same `ReportWriter` in `opcov-core` writes
+  both).
 - **Reading.** Every reader in `opcov-core` (`Report::read`, the CLI,
   `merge`) is the same pull reader: a byte scanner splits the `files` object
   into one raw entry per file, which is decoded and validated on its own. The
@@ -269,8 +288,10 @@ the workers), and memory grows with the size of the in-flight entries only.
 
 ### Not yet parallel
 
-- `opcov\write_report()` builds and serializes entries on the PHP thread
-  (about 3 µs per executable line here).
+- `opcov\write_report()` analyses the functions no test called on the PHP
+  thread, about 6 µs each: PHP builds their control-flow graph there. Handing
+  the rest of the analysis to the other cores took as long, because it is mostly
+  small allocations.
 - `merge` unions and serializes on one thread; its inputs are read and
   decoded in parallel.
 - The per-file views (`convert`, `gate`) find a line's function by scanning
