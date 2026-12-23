@@ -84,6 +84,7 @@ func codec[T any](implementations ...any) func() *frozen.Codec[T] {
 
 var (
 	occurring = []any{
+		includeAlias{},
 		AttributeArguments{},
 		ExpressionArguments(""),
 		TemplateHandler{},
