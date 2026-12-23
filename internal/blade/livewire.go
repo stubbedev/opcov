@@ -779,7 +779,7 @@ func (b *backward) earlyExit(found text, position int, directive text, expressio
 	keyword := directive.String()
 	replacement := literal(marker+"<?php "+keyword+"; ?>", origin)
 	if expression != nil {
-		level, ok, err := loopExitPattern.find(expression.bytes, 0)
+		level, ok, err := loopExitPattern.find(expression.bytes)
 		if err != nil {
 			return decision{}, false, err
 		}
@@ -1097,7 +1097,7 @@ func extractImports(content text) (*text, error) {
 	prefix := content.explodeN("@"+islandDirective, 2)[0]
 	var imports []text
 	for {
-		found, ok, err := leadingPHPPattern.find(prefix.bytes, 0)
+		found, ok, err := leadingPHPPattern.find(prefix.bytes)
 		if err != nil {
 			return nil, err
 		}

@@ -34,6 +34,10 @@ func literal(value string, origin uint32) text {
 	return text{bytes: slices.Clip([]byte(value)), origins: origins}
 }
 
+func sized(length int) text {
+	return text{bytes: make([]byte, 0, length), origins: make([]uint32, 0, length)}
+}
+
 func (t text) len() int { return len(t.bytes) }
 
 func (t text) isEmpty() bool { return len(t.bytes) == 0 }
@@ -163,10 +167,10 @@ func implode(pieces []text, separator string, origin uint32) text {
 }
 
 func (t text) replaceStr(search, replacement string) text {
-	if search == "" {
-		return t
+	if search == "" || !t.contains(search) {
+		return t.clip()
 	}
-	var replaced text
+	replaced := sized(t.len())
 	start := 0
 	for {
 		found, ok := t.findString(search, start)

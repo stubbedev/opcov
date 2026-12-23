@@ -121,7 +121,7 @@ func loopExit(origin uint32, keyword string, expression *text) (text, error) {
 	if expression == nil {
 		return literal("<?php "+keyword+"; ?>", origin), nil
 	}
-	found, ok, err := loopExitPattern.find(expression.bytes, 0)
+	found, ok, err := loopExitPattern.find(expression.bytes)
 	if err != nil {
 		return text{}, err
 	}
@@ -320,7 +320,7 @@ func (c *compiler) iteration(directive string, loop *pattern, expression *text, 
 	if expression != nil {
 		value = *expression
 	}
-	found, ok, err := loop.find(value.bytes, 0)
+	found, ok, err := loop.find(value.bytes)
 	if err != nil {
 		return text{}, text{}, err
 	}

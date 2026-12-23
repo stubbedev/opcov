@@ -85,8 +85,8 @@ func lexScript(src []byte) ([]lexer.Token, error) {
 	return tokens, nil
 }
 
-func firstCloseTag(source []byte, code int) (int, bool, error) {
-	script := string(source[code:])
+func firstCloseTag(source string, code int) (int, bool, error) {
+	script := source[code:]
 	searched := 0
 	for {
 		candidate := strings.Index(script[searched:], closeTag)
@@ -155,7 +155,13 @@ func closeTagEnd(source []byte, at int) int {
 func regions(source []byte, tags ShortOpenTag) ([]region, error) {
 	var found []region
 	inlineStart, at := 0, 0
+	var code string
 	for at < len(source) {
+		candidate, ok := find(source, []byte(openTagShort), at)
+		if !ok {
+			break
+		}
+		at = candidate
 		open, ok := openTag(source, at, tags)
 		if !ok {
 			at++
@@ -164,7 +170,10 @@ func regions(source []byte, tags ShortOpenTag) ([]region, error) {
 		if inlineStart < at {
 			found = append(found, region{kind: regionInline, start: inlineStart, end: at})
 		}
-		closing, closed, err := firstCloseTag(source, at+open)
+		if code == "" {
+			code = string(source)
+		}
+		closing, closed, err := firstCloseTag(code, at+open)
 		if err != nil {
 			return nil, err
 		}

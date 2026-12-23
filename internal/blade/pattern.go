@@ -239,57 +239,111 @@ func possessivePlus(inner node) node { return repeat(inner, 1, math.MaxInt, poss
 type pattern struct {
 	root     node
 	groups   []node
+	prefix   []byte
 	first    byteSet
 	hasFirst bool
 }
 
 func newPattern(root node) *pattern {
 	set, nullable, known := root.firstSet()
-	return &pattern{root: root, groups: root.collect(nil), first: set, hasFirst: known && !nullable}
+	return &pattern{root: root, groups: root.collect(nil), prefix: prefixOf(root), first: set, hasFirst: known && !nullable}
 }
 
-func (p *pattern) at(haystack []byte, start int) (captures, bool, error) {
-	engine := &matcher{haystack: haystack, groups: p.groups, budget: backtrackingBudget}
-	var result captures
-	initial := make(captures, max(len(p.groups), 1))
-	matched, err := engine.run(p.root, start, initial, func(end int, found captures) (bool, error) {
-		result = found.clone()
-		result[0] = span{start: start, end: end, set: true}
-		return true, nil
-	})
-	if err != nil || !matched {
-		return nil, false, err
-	}
-	return result, true, nil
-}
-
-func (p *pattern) find(haystack []byte, from int) (captures, bool, error) {
-	for start := from; start <= len(haystack); start++ {
-		if p.hasFirst {
-			offset := slices.IndexFunc(haystack[start:], p.first.has)
-			if offset < 0 {
-				return nil, false, nil
-			}
-			start += offset
+func prefixOf(n node) []byte {
+	switch n := n.(type) {
+	case literalNode:
+		return n
+	case groupNode:
+		return prefixOf(n.inner)
+	case atomicNode:
+		return prefixOf(n.inner)
+	case repeatNode:
+		if n.min > 0 {
+			return prefixOf(n.inner)
 		}
-		found, ok, err := p.at(haystack, start)
-		if err != nil || ok {
-			return found, ok, err
+	case seqNode:
+		for _, inner := range n {
+			if !zeroWidth(inner) {
+				return prefixOf(inner)
+			}
+		}
+	}
+	return nil
+}
+
+func zeroWidth(n node) bool {
+	switch n.(type) {
+	case aheadNode, behindNode, anchorNode:
+		return true
+	}
+	return false
+}
+
+func (p *pattern) candidate(haystack []byte, from int) (int, bool) {
+	offset := 0
+	switch {
+	case len(p.prefix) > 0:
+		offset = bytes.Index(haystack[from:], p.prefix)
+	case p.hasFirst:
+		offset = slices.IndexFunc(haystack[from:], p.first.has)
+	}
+	return from + offset, offset >= 0
+}
+
+type search struct {
+	pattern *pattern
+	engine  matcher
+	scratch captures
+	start   int
+	found   captures
+}
+
+func (p *pattern) search(haystack []byte) *search {
+	return &search{pattern: p, engine: matcher{haystack: haystack, groups: p.groups}, scratch: make(captures, max(len(p.groups), 1))}
+}
+
+func (s *search) accept(end int, found captures) (bool, error) {
+	s.found = found.clone()
+	s.found[0] = span{start: s.start, end: end, set: true}
+	return true, nil
+}
+
+func (s *search) from(at int) (captures, bool, error) {
+	accept := s.accept
+	for start := at; start <= len(s.engine.haystack); start++ {
+		candidate, ok := s.pattern.candidate(s.engine.haystack, start)
+		if !ok {
+			return nil, false, nil
+		}
+		start, s.start, s.engine.budget = candidate, candidate, backtrackingBudget
+		clear(s.scratch)
+		matched, err := s.engine.run(s.pattern.root, start, s.scratch, accept)
+		if err != nil {
+			return nil, false, err
+		}
+		if matched {
+			return s.found, true, nil
 		}
 	}
 	return nil, false, nil
 }
 
+func (p *pattern) find(haystack []byte) (captures, bool, error) { return p.search(haystack).from(0) }
+
 func (p *pattern) isMatch(haystack []byte) (bool, error) {
-	_, ok, err := p.find(haystack, 0)
+	_, ok, err := p.find(haystack)
 	return ok, err
 }
 
 func (p *pattern) all(haystack []byte) ([]captures, error) {
+	start, ok := p.candidate(haystack, 0)
+	if !ok {
+		return nil, nil
+	}
 	var found []captures
-	start := 0
+	searching := p.search(haystack)
 	for {
-		matched, ok, err := p.find(haystack, start)
+		matched, ok, err := searching.from(start)
 		if err != nil {
 			return nil, err
 		}
@@ -310,7 +364,10 @@ func (p *pattern) replace(value text, replacement func(captures) (text, error)) 
 	if err != nil {
 		return text{}, err
 	}
-	var replaced text
+	if len(matches) == 0 {
+		return value.clip(), nil
+	}
+	replaced := sized(value.len())
 	copied := 0
 	for _, found := range matches {
 		start, end := found.whole()
@@ -441,19 +498,37 @@ func (m *matcher) isWord(at int) bool {
 	return at >= 0 && at < len(m.haystack) && isWordByte(m.haystack[at])
 }
 
-func (n literalNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	if !bytes.HasPrefix(m.haystack[at:], n) {
-		return false, nil
+func (m *matcher) step(n node, at int) (end int, matched, single bool) {
+	switch n := n.(type) {
+	case literalNode:
+		return at + len(n), bytes.HasPrefix(m.haystack[at:], n), true
+	case foldedNode:
+		end := at + len(n)
+		return end, end <= len(m.haystack) && equalFoldASCII(m.haystack[at:end], n), true
+	case classNode:
+		return at + 1, at < len(m.haystack) && byteSet(n).has(m.haystack[at]), true
+	case behindNode:
+		return at, (at > 0 && n.set.has(m.haystack[at-1])) == (n.polarity == positive), true
+	case anchorNode:
+		return at, m.anchored(anchorKind(n), at), true
 	}
-	return next(at+len(n), found)
+	return at, false, false
 }
 
-func (n foldedNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	end := at + len(n)
-	if end > len(m.haystack) || !equalFoldASCII(m.haystack[at:end], n) {
+func (m *matcher) single(n node, at int, found captures, next continuation) (bool, error) {
+	end, matched, _ := m.step(n, at)
+	if !matched {
 		return false, nil
 	}
 	return next(end, found)
+}
+
+func (n literalNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+	return m.single(n, at, found, next)
+}
+
+func (n foldedNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+	return m.single(n, at, found, next)
 }
 
 func equalFoldASCII(left, right []byte) bool {
@@ -469,15 +544,25 @@ func equalFoldASCII(left, right []byte) bool {
 }
 
 func (n classNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	if at >= len(m.haystack) || !byteSet(n).has(m.haystack[at]) {
-		return false, nil
-	}
-	return next(at+1, found)
+	return m.single(n, at, found, next)
 }
 
 func (n seqNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	if len(n) == 0 {
+	for len(n) > 0 {
+		end, matched, single := m.step(n[0], at)
+		if !single {
+			break
+		}
+		if err := m.tick(); err != nil || !matched {
+			return false, err
+		}
+		at, n = end, n[1:]
+	}
+	switch len(n) {
+	case 0:
 		return next(at, found)
+	case 1:
+		return m.run(n[0], at, found, next)
 	}
 	rest := n[1:]
 	return m.run(n[0], at, found, func(end int, inner captures) (bool, error) {
@@ -542,11 +627,7 @@ func (n aheadNode) match(m *matcher, at int, found captures, next continuation) 
 }
 
 func (n behindNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	matched := at > 0 && n.set.has(m.haystack[at-1])
-	if matched != (n.polarity == positive) {
-		return false, nil
-	}
-	return next(at, found)
+	return m.single(n, at, found, next)
 }
 
 func (n recurseNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
@@ -557,10 +638,7 @@ func (n recurseNode) match(m *matcher, at int, found captures, next continuation
 }
 
 func (n anchorNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	if !m.anchored(anchorKind(n), at) {
-		return false, nil
-	}
-	return next(at, found)
+	return m.single(n, at, found, next)
 }
 
 func (m *matcher) anchored(kind anchorKind, at int) bool {

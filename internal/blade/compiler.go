@@ -165,6 +165,9 @@ func statements(template text, handler func(*statement) (text, error)) (text, er
 	if err != nil {
 		return text{}, err
 	}
+	if len(matches) == 0 {
+		return template.clip(), nil
+	}
 	found := make([]*statement, len(matches))
 	for index, match := range matches {
 		found[index] = &statement{
@@ -175,7 +178,7 @@ func statements(template text, handler func(*statement) (text, error)) (text, er
 			inner:      truthyCapture(match, template, 4),
 		}
 	}
-	cursor := &forward{rest: template}
+	cursor := &forward{done: sized(template.len()), rest: template}
 	for index := 0; index < len(found) && found[index] != nil; index++ {
 		current := *found[index]
 		for current.inner != nil && current.whole.endsWith(")") && !balanced(current.whole.bytes) {
@@ -427,7 +430,7 @@ func (c *compiler) compileRegions(value text) (text, error) {
 	if err != nil {
 		return text{}, err
 	}
-	var result text
+	result := sized(value.len())
 	for _, piece := range found {
 		part := value.slice(piece.start, piece.end)
 		if piece.kind == regionPHP {
