@@ -144,6 +144,26 @@ func TestGraphDescribesABranchFromBothSidesOfItsDiff(t *testing.T) {
 	}
 }
 
+func TestGraphReadsADiffThatDeletesAClassStillNamed(t *testing.T) {
+	root := consumersProject(t)
+	classmap := "<?php\n\nreturn array('App\\\\Services\\\\Report' => dirname(__DIR__, 2) . '/" + graphReportPath + "');\n"
+	if err := os.WriteFile(filepath.Join(root, "vendor/composer/autoload_classmap.php"), []byte(classmap), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	patch := filepath.Join(root, "branch.diff")
+	if err := os.WriteFile(patch, []byte(changeFile(t, root, graphReportPath, nil)), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	got := runOpcovWith("", graphName, "--root", root, "--diff", patch)
+	if got.code != exitOK {
+		t.Fatalf("exit %d: %s", got.code, got.stderr)
+	}
+	want := `no_longer_resolves method App\Uses\Receivers::run -> method App\Services\Report::render | 15,16,17,19 | `
+	if described := describedGraph(t, got.stdout); !slices.Contains(described, want) {
+		t.Errorf("got\n%s\nwithout\n%s", strings.Join(described, "\n"), want)
+	}
+}
+
 func TestGraphRefusesADiffItCannotReverse(t *testing.T) {
 	for _, c := range []struct {
 		name   string
