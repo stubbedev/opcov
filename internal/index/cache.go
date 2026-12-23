@@ -23,13 +23,15 @@ import (
 )
 
 const (
-	cacheMagic    = "opcov index cache\x00\x00\x00\x00\x00\x00\x00"
-	sourceMode    = lexer.ModeFile
-	errCacheShort = "it is not an index cache"
-	errCacheSum   = "its checksum does not match"
-	errCacheSize  = "it holds %d byte(s) of files instead of %d"
-	errCacheEntry = "cannot decode the cached %s: %w"
-	errEncodeFile = "cannot encode %s for the index cache: %w"
+	cacheMagic        = "opcov index cache\x00\x00\x00\x00\x00\x00\x00"
+	sourceMode        = lexer.ModeFile
+	errCacheShort     = "it is not an index cache"
+	errCacheSum       = "its checksum does not match"
+	errCacheSize      = "it holds %d byte(s) of files instead of %d"
+	errCacheEntry     = "cannot decode the cached %s: %w"
+	errEncodeFile     = "cannot encode %s for the index cache: %w"
+	errCacheBuiltins  = "cannot decode the cached builtins of PHP: %w"
+	errEncodeBuiltins = "cannot encode the builtins of PHP for the index cache: %w"
 )
 
 var (
@@ -41,6 +43,7 @@ var (
 type cacheContents struct {
 	files     []cachedPath
 	templates []keptTemplate
+	builtins  uint32
 	size      uint64
 	checksum  uint32
 }
@@ -60,6 +63,7 @@ type Cache struct {
 	identity  []byte
 	files     map[string]cachedFile
 	templates map[string][]byte
+	builtins  []byte
 	mapped    *mapped.File
 }
 
@@ -140,7 +144,30 @@ func DecodeCache(data, identity []byte) (*Cache, error) {
 	for _, template := range held.templates {
 		c.templates[template.path] = take(template.size)
 	}
+	c.builtins = take(held.builtins)
 	return c, nil
+}
+
+func (c *Cache) scannedBuiltins() (*codex.File, error) {
+	if c == nil || len(c.builtins) == 0 {
+		return codex.Builtins(Version), nil
+	}
+	found, err := codex.DecodeBuiltins(bytes.Clone(c.builtins), Version)
+	if err != nil {
+		return nil, fmt.Errorf(errCacheBuiltins, err)
+	}
+	return found, nil
+}
+
+func (c *Cache) encodedBuiltins() ([]byte, error) {
+	if len(c.builtins) > 0 {
+		return c.builtins, nil
+	}
+	var encoded bytes.Buffer
+	if err := codex.EncodeBuiltins(&encoded, Version); err != nil {
+		return nil, fmt.Errorf(errEncodeBuiltins, err)
+	}
+	return encoded.Bytes(), nil
 }
 
 func corrupt(reason string) error { return fmt.Errorf("%w: %s", ErrCorruptCache, reason) }
@@ -165,6 +192,7 @@ func (c *Cache) Encode(to io.Writer) error {
 	for _, path := range slices.Sorted(maps.Keys(c.templates)) {
 		contents.templates = append(contents.templates, keptTemplate{path: path, size: add(c.templates[path])})
 	}
+	contents.builtins = add(c.builtins)
 	head, err := contentsCodec().Freeze(&contents)
 	if err != nil {
 		return err
@@ -266,7 +294,7 @@ func (c *Cache) load(path, abs, src string, r reach, state fileState) (scanned, 
 	return f, err
 }
 
-func (c *Cache) next(files []scanned, templates map[string]blade.Kept) (*Cache, bool) {
+func (c *Cache) next(files []scanned, templates map[string]blade.Kept) (*Cache, bool, error) {
 	held, changed := 0, len(templates) != len(c.templates)
 	for _, template := range templates {
 		changed = changed || template.Fresh
@@ -278,9 +306,13 @@ func (c *Cache) next(files []scanned, templates map[string]blade.Kept) (*Cache, 
 		}
 	}
 	if !changed && held == len(c.files) {
-		return c, false
+		return c, false, nil
 	}
-	next := &Cache{identity: c.identity, files: make(map[string]cachedFile, held), templates: make(map[string][]byte, len(templates))}
+	builtins, err := c.encodedBuiltins()
+	if err != nil {
+		return nil, false, err
+	}
+	next := &Cache{identity: c.identity, files: make(map[string]cachedFile, held), templates: make(map[string][]byte, len(templates)), builtins: builtins}
 	for path, template := range templates {
 		next.templates[path] = template.Stored
 	}
@@ -289,5 +321,5 @@ func (c *Cache) next(files []scanned, templates map[string]blade.Kept) (*Cache, 
 			next.files[f.source.Abs] = f.cached
 		}
 	}
-	return next, true
+	return next, true, nil
 }

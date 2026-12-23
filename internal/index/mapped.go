@@ -24,6 +24,6 @@ func (c *Cache) close() error {
 		return nil
 	}
 	file := c.mapped
-	c.mapped, c.files, c.templates = nil, nil, nil
+	c.mapped, c.files, c.templates, c.builtins = nil, nil, nil, nil
 	return file.Close()
 }

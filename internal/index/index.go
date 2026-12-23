@@ -123,7 +123,7 @@ func Build(p *Project, scans *Scans) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	return assemble(p, walked)
+	return assemble(p, scans, walked)
 }
 
 func BuildCached(p *Project, scans *Scans) (Cached, error) {
@@ -131,8 +131,11 @@ func BuildCached(p *Project, scans *Scans) (Cached, error) {
 	if err != nil {
 		return Cached{}, err
 	}
-	next, changed := scans.previous.next(walked.files, walked.kept)
-	x, err := assemble(p, walked)
+	next, changed, err := scans.previous.next(walked.files, walked.kept)
+	if err != nil {
+		return Cached{}, err
+	}
+	x, err := assemble(p, scans, walked)
 	if err != nil {
 		return Cached{}, err
 	}
@@ -171,7 +174,11 @@ func DiscoveryCaches(p *Project) ([]string, error) {
 	return app.DiscoveryCaches(p), nil
 }
 
-func assemble(p *Project, walked walk) (*Index, error) {
+func assemble(p *Project, scans *Scans, walked walk) (*Index, error) {
+	builtins, err := scans.builtins()
+	if err != nil {
+		return nil, err
+	}
 	files := walked.files
 	for i := range files {
 		files[i].cached = cachedFile{}
@@ -180,7 +187,7 @@ func assemble(p *Project, walked walk) (*Index, error) {
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
-	cb := codex.New(symbolsIndex, Version)
+	cb := codex.NewWithBuiltins(symbolsIndex, builtins)
 	x := &Index{files: files, project: p, lookups: walked.lookups, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
 	x.statics = x.newStaticState()
 	x.scriptDirs = walked.directories

@@ -129,7 +129,7 @@ func readNameTakers(h *index.Hierarchy) *nameTakers {
 			}
 		}
 	}
-	for class := range codex.Builtins(h.Codebase().Version()).Classes() {
+	for class := range h.Codebase().Builtins().Classes() {
 		add(class)
 	}
 	for _, name := range h.Classes() {
