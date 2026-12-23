@@ -15,7 +15,7 @@
     "require": {
         "php": "~8.4.0 || ~8.5.0 || ~8.6.0",
         "opcov/phpunit": "@dev",
-        "phpunit/phpunit": "13.4.*"
+        "phpunit/phpunit": "13.5.*"
     },
     "autoload": {
         "psr-4": {
