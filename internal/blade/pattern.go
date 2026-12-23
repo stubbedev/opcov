@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"slices"
+	"sync"
 )
 
 const backtrackingBudget = 20_000_000
@@ -108,8 +109,6 @@ type span struct {
 
 type captures []span
 
-func (c captures) clone() captures { return slices.Clone(c) }
-
 func (c captures) rangeOf(index int) (int, int, bool) {
 	if index >= len(c) || !c[index].set {
 		return 0, 0, false
@@ -148,10 +147,12 @@ func (c captures) matched(index int) bool {
 	return ok && start != end
 }
 
-type continuation func(end int, found captures) (bool, error)
+type continuation int
+
+const accepting continuation = 0
 
 type node interface {
-	match(m *matcher, at int, found captures, next continuation) (bool, error)
+	match(m *matcher, at int, next continuation) (bool, error)
 	firstSet() (set byteSet, nullable, known bool)
 	collect(groups []node) []node
 }
@@ -228,7 +229,7 @@ func seq(nodes ...node) node {
 }
 
 func runOf(n node) (runNode, bool) {
-	repeated, ok := n.(repeatNode)
+	repeated, ok := n.(*repeatNode)
 	if !ok || repeated.greed != greedy {
 		return runNode{}, false
 	}
@@ -264,7 +265,7 @@ func anchor(kind anchorKind) node { return anchorNode(kind) }
 
 func repeat(inner node, low, high int, kind greed) node {
 	set, nullable, known := inner.firstSet()
-	return repeatNode{inner: inner, min: low, max: high, greed: kind, start: set, starts: known && !nullable}
+	return &repeatNode{inner: inner, min: low, max: high, greed: kind, start: set, starts: known && !nullable}
 }
 
 func star(inner node) node { return repeat(inner, 0, math.MaxInt, greedy) }
@@ -285,11 +286,16 @@ type pattern struct {
 	prefix   []byte
 	first    byteSet
 	hasFirst bool
+	matchers sync.Pool
 }
 
 func newPattern(root node) *pattern {
 	set, nullable, known := root.firstSet()
-	return &pattern{root: root, groups: root.collect(nil), prefix: prefixOf(root), first: set, hasFirst: known && !nullable}
+	p := &pattern{root: root, groups: root.collect(nil), prefix: prefixOf(root), first: set, hasFirst: known && !nullable}
+	p.matchers.New = func() any {
+		return &matcher{groups: p.groups, found: make(captures, max(len(p.groups), 1)), frames: []frame{{resumes: accept}}}
+	}
+	return p
 }
 
 func prefixOf(n node) []byte {
@@ -300,7 +306,7 @@ func prefixOf(n node) []byte {
 		return prefixOf(n.inner)
 	case atomicNode:
 		return prefixOf(n.inner)
-	case repeatNode:
+	case *repeatNode:
 		if n.min > 0 {
 			return prefixOf(n.inner)
 		}
@@ -333,49 +339,52 @@ func (p *pattern) candidate(haystack []byte, from int) (int, bool) {
 	return from + offset, offset >= 0
 }
 
-type search struct {
-	pattern *pattern
-	engine  matcher
-	scratch captures
-	start   int
-	found   captures
+func (p *pattern) matcher(haystack []byte) *matcher {
+	m := p.matchers.Get().(*matcher)
+	m.haystack = haystack
+	return m
 }
 
-func (p *pattern) search(haystack []byte) *search {
-	return &search{pattern: p, engine: matcher{haystack: haystack, groups: p.groups}, scratch: make(captures, max(len(p.groups), 1))}
+func (p *pattern) release(m *matcher) {
+	m.haystack = nil
+	p.matchers.Put(m)
 }
 
-func (s *search) accept(end int, found captures) (bool, error) {
-	s.found = found.clone()
-	s.found[0] = span{start: s.start, end: end, set: true}
-	return true, nil
-}
-
-func (s *search) from(at int) (captures, bool, error) {
-	accept := s.accept
-	for start := at; start <= len(s.engine.haystack); start++ {
-		candidate, ok := s.pattern.candidate(s.engine.haystack, start)
+func (m *matcher) search(p *pattern, at int) (bool, error) {
+	for start := at; start <= len(m.haystack); start++ {
+		candidate, ok := p.candidate(m.haystack, start)
 		if !ok {
-			return nil, false, nil
+			return false, nil
 		}
-		start, s.start, s.engine.budget = candidate, candidate, backtrackingBudget
-		clear(s.scratch)
-		matched, err := s.engine.run(s.pattern.root, start, s.scratch, accept)
+		start, m.budget = candidate, backtrackingBudget
+		clear(m.found)
+		m.frames, m.saved = m.frames[:1], m.saved[:0]
+		matched, err := m.run(p.root, start, accepting)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		if matched {
-			return s.found, true, nil
+			m.found[0] = span{start: start, end: m.end, set: true}
+			return true, nil
 		}
 	}
-	return nil, false, nil
+	return false, nil
 }
 
-func (p *pattern) find(haystack []byte) (captures, bool, error) { return p.search(haystack).from(0) }
+func (p *pattern) find(haystack []byte) (captures, bool, error) {
+	m := p.matcher(haystack)
+	defer p.release(m)
+	matched, err := m.search(p, 0)
+	if err != nil || !matched {
+		return nil, false, err
+	}
+	return slices.Clone(m.found), true, nil
+}
 
 func (p *pattern) isMatch(haystack []byte) (bool, error) {
-	_, ok, err := p.find(haystack)
-	return ok, err
+	m := p.matcher(haystack)
+	defer p.release(m)
+	return m.search(p, 0)
 }
 
 func (p *pattern) all(haystack []byte) ([]captures, error) {
@@ -383,23 +392,25 @@ func (p *pattern) all(haystack []byte) ([]captures, error) {
 	if !ok {
 		return nil, nil
 	}
-	var found []captures
-	searching := p.search(haystack)
+	m := p.matcher(haystack)
+	defer p.release(m)
+	var spans captures
 	for {
-		matched, ok, err := searching.from(start)
+		matched, err := m.search(p, start)
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			return found, nil
+		if !matched {
+			break
 		}
-		wholeStart, wholeEnd := matched.whole()
+		spans = append(spans, m.found...)
+		wholeStart, wholeEnd := m.found.whole()
 		start = wholeEnd
 		if wholeStart == wholeEnd {
 			start++
 		}
-		found = append(found, matched)
 	}
+	return slices.Collect(slices.Chunk(spans, len(m.found))), nil
 }
 
 func (p *pattern) replace(value text, replacement func(captures) (text, error)) (text, error) {
@@ -442,7 +453,7 @@ func collectAll(nodes []node, groups []node) []node {
 	return groups
 }
 
-func (n repeatNode) collect(groups []node) []node { return n.inner.collect(groups) }
+func (n *repeatNode) collect(groups []node) []node { return n.inner.collect(groups) }
 
 func (n groupNode) collect(groups []node) []node {
 	if len(groups) <= n.index {
@@ -501,7 +512,7 @@ func (n altNode) firstSet() (byteSet, bool, bool) {
 	return set, anyNullable, true
 }
 
-func (n repeatNode) firstSet() (byteSet, bool, bool) {
+func (n *repeatNode) firstSet() (byteSet, bool, bool) {
 	set, nullable, known := n.inner.firstSet()
 	return set, nullable || n.min == 0, known
 }
@@ -516,11 +527,78 @@ func (n recurseNode) firstSet() (byteSet, bool, bool) {
 	return byteSet{}, false, false
 }
 
+type resumption uint8
+
+const (
+	accept resumption = iota
+	continueSequence
+	closeGroup
+	repeatAgain
+)
+
+// frame is what remains to be matched once a node has matched. A frame refers
+// to the one after it by its position on the matcher's stack.
+type frame struct {
+	resumes  resumption
+	rest     seqNode
+	repeated *repeatNode
+	count    int
+	group    int
+	at       int
+	next     continuation
+}
+
 type matcher struct {
 	haystack []byte
 	groups   []node
 	budget   uint64
+	found    captures
+	saved    captures
+	frames   []frame
+	end      int
 }
+
+func (m *matcher) then(n node, at int, after frame) (bool, error) {
+	pushed := len(m.frames)
+	m.frames = append(m.frames, after)
+	matched, err := m.run(n, at, continuation(pushed))
+	m.frames = m.frames[:pushed]
+	return matched, err
+}
+
+func (m *matcher) resume(next continuation, end int) (bool, error) {
+	f := m.frames[next]
+	switch f.resumes {
+	case continueSequence:
+		return f.rest.match(m, end, f.next)
+	case closeGroup:
+		previous := m.found[f.group]
+		m.found[f.group] = span{start: f.at, end: end, set: true}
+		matched, err := m.resume(f.next, end)
+		if !matched {
+			m.found[f.group] = previous
+		}
+		return matched, err
+	case repeatAgain:
+		if end == f.at && f.count >= f.repeated.min {
+			return false, nil
+		}
+		return m.repeat(f.repeated, f.count+1, end, f.next)
+	case accept:
+	}
+	m.end = end
+	return true, nil
+}
+
+func (m *matcher) save() int {
+	mark := len(m.saved)
+	m.saved = append(m.saved, m.found...)
+	return mark
+}
+
+func (m *matcher) restore(mark int) { copy(m.found, m.saved[mark:]) }
+
+func (m *matcher) discard(mark int) { m.saved = m.saved[:mark] }
 
 func (m *matcher) tick() error {
 	if m.budget == 0 {
@@ -530,11 +608,11 @@ func (m *matcher) tick() error {
 	return nil
 }
 
-func (m *matcher) run(n node, at int, found captures, next continuation) (bool, error) {
+func (m *matcher) run(n node, at int, next continuation) (bool, error) {
 	if err := m.tick(); err != nil {
 		return false, err
 	}
-	return n.match(m, at, found, next)
+	return n.match(m, at, next)
 }
 
 func (m *matcher) isWord(at int) bool {
@@ -564,20 +642,20 @@ func (m *matcher) step(n node, at int) (end int, matched, single bool) {
 	return at, false, false
 }
 
-func (m *matcher) single(n node, at int, found captures, next continuation) (bool, error) {
+func (m *matcher) single(n node, at int, next continuation) (bool, error) {
 	end, matched, _ := m.step(n, at)
 	if !matched {
 		return false, nil
 	}
-	return next(end, found)
+	return m.resume(next, end)
 }
 
-func (n literalNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.single(n, at, found, next)
+func (n literalNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.single(n, at, next)
 }
 
-func (n foldedNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.single(n, at, found, next)
+func (n foldedNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.single(n, at, next)
 }
 
 func equalFoldASCII(left, right []byte) bool {
@@ -592,15 +670,15 @@ func equalFoldASCII(left, right []byte) bool {
 	return true
 }
 
-func (n classNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.single(n, at, found, next)
+func (n classNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.single(n, at, next)
 }
 
-func (n runNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.single(n, at, found, next)
+func (n runNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.single(n, at, next)
 }
 
-func (n seqNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+func (n seqNode) match(m *matcher, at int, next continuation) (bool, error) {
 	for len(n) > 0 {
 		end, matched, single := m.step(n[0], at)
 		if !single {
@@ -613,19 +691,16 @@ func (n seqNode) match(m *matcher, at int, found captures, next continuation) (b
 	}
 	switch len(n) {
 	case 0:
-		return next(at, found)
+		return m.resume(next, at)
 	case 1:
-		return m.run(n[0], at, found, next)
+		return m.run(n[0], at, next)
 	}
-	rest := n[1:]
-	return m.run(n[0], at, found, func(end int, inner captures) (bool, error) {
-		return rest.match(m, end, inner, next)
-	})
+	return m.then(n[0], at, frame{resumes: continueSequence, rest: n[1:], next: next})
 }
 
-func (n altNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+func (n altNode) match(m *matcher, at int, next continuation) (bool, error) {
 	for _, inner := range n {
-		matched, err := m.run(inner, at, found, next)
+		matched, err := m.run(inner, at, next)
 		if err != nil || matched {
 			return matched, err
 		}
@@ -633,65 +708,48 @@ func (n altNode) match(m *matcher, at int, found captures, next continuation) (b
 	return false, nil
 }
 
-func (n groupNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.run(n.inner, at, found, func(end int, inner captures) (bool, error) {
-		previous := inner[n.index]
-		inner[n.index] = span{start: at, end: end, set: true}
-		matched, err := next(end, inner)
-		if err != nil || matched {
-			return matched, err
-		}
-		inner[n.index] = previous
-		return false, nil
-	})
+func (n groupNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.then(n.inner, at, frame{resumes: closeGroup, group: n.index, at: at, next: next})
 }
 
-type foundEnd struct {
-	end   int
-	found captures
-}
-
-func (m *matcher) first(n node, at int, found captures) (foundEnd, bool, error) {
-	var result foundEnd
-	matched, err := m.run(n, at, found.clone(), func(end int, inner captures) (bool, error) {
-		result = foundEnd{end: end, found: inner.clone()}
-		return true, nil
-	})
-	return result, matched, err
-}
-
-func (n atomicNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	result, matched, err := m.first(n.inner, at, found)
+func (n atomicNode) match(m *matcher, at int, next continuation) (bool, error) {
+	before := m.save()
+	defer m.discard(before)
+	matched, err := m.run(n.inner, at, accepting)
 	if err != nil || !matched {
 		return false, err
 	}
-	return next(result.end, result.found)
+	matched, err = m.resume(next, m.end)
+	if !matched {
+		m.restore(before)
+	}
+	return matched, err
 }
 
-func (n aheadNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	_, matched, err := m.first(n.inner, at, found)
-	if err != nil {
+func (n aheadNode) match(m *matcher, at int, next continuation) (bool, error) {
+	before := m.save()
+	matched, err := m.run(n.inner, at, accepting)
+	m.restore(before)
+	m.discard(before)
+	if err != nil || matched != (n.polarity == positive) {
 		return false, err
 	}
-	if matched != (n.polarity == positive) {
-		return false, nil
-	}
-	return next(at, found)
+	return m.resume(next, at)
 }
 
-func (n behindNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.single(n, at, found, next)
+func (n behindNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.single(n, at, next)
 }
 
-func (n recurseNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+func (n recurseNode) match(m *matcher, at int, next continuation) (bool, error) {
 	if int(n) >= len(m.groups) || m.groups[n] == nil {
 		return false, nil
 	}
-	return m.run(m.groups[n], at, found, next)
+	return m.run(m.groups[n], at, next)
 }
 
-func (n anchorNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
-	return m.single(n, at, found, next)
+func (n anchorNode) match(m *matcher, at int, next continuation) (bool, error) {
+	return m.single(n, at, next)
 }
 
 func (m *matcher) anchored(kind anchorKind, at int) bool {
@@ -711,18 +769,18 @@ func (m *matcher) anchored(kind anchorKind, at int) bool {
 	return false
 }
 
-func (n repeatNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+func (n *repeatNode) match(m *matcher, at int, next continuation) (bool, error) {
 	set, isClass := n.inner.(classNode)
 	switch {
 	case n.greed == possessive:
-		return m.possessive(n, at, found, next)
+		return m.possessive(n, at, next)
 	case isClass:
-		return m.repeatClass(byteSet(set), n, at, found, next)
+		return m.repeatClass(byteSet(set), n, at, next)
 	}
-	return m.repeat(n, 0, at, found, next)
+	return m.repeat(n, 0, at, next)
 }
 
-func (m *matcher) repeatClass(set byteSet, n repeatNode, at int, found captures, next continuation) (bool, error) {
+func (m *matcher) repeatClass(set byteSet, n *repeatNode, at int, next continuation) (bool, error) {
 	rest := m.haystack[at:]
 	accepts := func(count int) bool { return count < len(rest) && set.has(rest[count]) }
 	if n.greed == lazy {
@@ -735,7 +793,7 @@ func (m *matcher) repeatClass(set byteSet, n repeatNode, at int, found captures,
 			if err := m.tick(); err != nil {
 				return false, err
 			}
-			matched, err := next(at+count, found)
+			matched, err := m.resume(next, at+count)
 			if err != nil || matched {
 				return matched, err
 			}
@@ -755,7 +813,7 @@ func (m *matcher) repeatClass(set byteSet, n repeatNode, at int, found captures,
 		if err := m.tick(); err != nil {
 			return false, err
 		}
-		matched, err := next(at+count, found)
+		matched, err := m.resume(next, at+count)
 		if err != nil || matched {
 			return matched, err
 		}
@@ -763,59 +821,65 @@ func (m *matcher) repeatClass(set byteSet, n repeatNode, at int, found captures,
 	return false, nil
 }
 
-func (m *matcher) possessive(n repeatNode, at int, found captures, next continuation) (bool, error) {
-	position, count, current := at, 0, found.clone()
+func (m *matcher) possessive(n *repeatNode, at int, next continuation) (bool, error) {
+	before := m.save()
+	defer m.discard(before)
+	position, count := at, 0
 	for count < n.max {
-		result, matched, err := m.first(n.inner, position, current)
+		round := m.save()
+		matched, err := m.run(n.inner, position, accepting)
 		if err != nil {
 			return false, err
 		}
-		if !matched || result.end == position {
+		stays := !matched || m.end == position
+		if stays {
+			m.restore(round)
+		}
+		m.discard(round)
+		if stays {
 			break
 		}
-		position, current = result.end, result.found
+		position = m.end
 		count++
 	}
-	if count < n.min {
-		return false, nil
+	if count >= n.min {
+		if matched, err := m.resume(next, position); err != nil || matched {
+			return matched, err
+		}
 	}
-	return next(position, current)
+	m.restore(before)
+	return false, nil
 }
 
-func (n repeatNode) reaches(haystack []byte, at int) bool {
+func (n *repeatNode) reaches(haystack []byte, at int) bool {
 	return !n.starts || at < len(haystack) && n.start.has(haystack[at])
 }
 
-func (m *matcher) repeat(n repeatNode, count, at int, found captures, next continuation) (bool, error) {
+func (m *matcher) repeat(n *repeatNode, count, at int, next continuation) (bool, error) {
 	more := count < n.max && n.reaches(m.haystack, at)
 	enough := count >= n.min
 	if !more {
 		if !enough {
 			return false, nil
 		}
-		return next(at, found)
+		return m.resume(next, at)
 	}
-	again := func(end int, inner captures) (bool, error) {
-		if end == at && enough {
-			return false, nil
-		}
-		return m.repeat(n, count+1, end, inner, next)
-	}
+	again := frame{resumes: repeatAgain, repeated: n, count: count, at: at, next: next}
 	if n.greed == lazy {
 		if enough {
-			matched, err := next(at, found)
+			matched, err := m.resume(next, at)
 			if err != nil || matched {
 				return matched, err
 			}
 		}
-		return m.run(n.inner, at, found, again)
+		return m.then(n.inner, at, again)
 	}
-	matched, err := m.run(n.inner, at, found, again)
+	matched, err := m.then(n.inner, at, again)
 	if err != nil || matched {
 		return matched, err
 	}
 	if enough {
-		return next(at, found)
+		return m.resume(next, at)
 	}
 	return false, nil
 }
