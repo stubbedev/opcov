@@ -8,8 +8,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
-	"testing/fstest"
 
 	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/hostfs"
@@ -20,9 +18,6 @@ import (
 const (
 	RootManifest = "composer.json"
 	noManifest   = "{}"
-	opOpen       = "open"
-	opRead       = "read"
-	opStat       = "stat"
 
 	errNotComposer = "%w: %s does not exist"
 	errManifest    = "cannot read %s: %w"
@@ -172,15 +167,10 @@ func (p *Project) withDevelopment() []string {
 func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 	overlaid := *p
 	overlaid.overlay = make(map[string]Overlaid, len(overlay))
-	files := fstest.MapFS{}
 	for path, entry := range overlay {
-		abs := filepath.Join(p.root, path)
-		overlaid.overlay[abs] = entry
-		if entry.present {
-			files[hostfs.Name(abs)] = &fstest.MapFile{Data: entry.contents}
-		}
+		overlaid.overlay[filepath.Join(p.root, path)] = entry
 	}
-	fsys := overlayFS{base: hostfs.OS(), overlay: overlaid.overlay, files: files}
+	fsys := newOverlayFS(hostfs.OS(), p.root, overlaid.overlay)
 	overlaid.fsys = fsys
 	manifest := filepath.Join(p.root, RootManifest)
 	if slices.ContainsFunc(append(p.autoload.Layout().Inputs(), manifest), func(input string) bool {
@@ -237,34 +227,15 @@ func (p *Project) IsFile(abs string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func (p *Project) IsDir(abs string) bool {
-	if info, err := fs.Stat(p.fsys, hostfs.Name(abs)); err == nil && info.IsDir() {
-		return true
-	}
-	for path, entry := range p.overlay {
-		if _, inside := hostfs.Within(abs, path); inside && entry.present {
-			return true
-		}
-	}
-	return false
-}
+func (p *Project) IsDir(abs string) bool { return hostfs.IsDir(p.fsys, abs) }
 
 func (p *Project) Children(dir string) []string {
 	entries, _ := fs.ReadDir(p.fsys, hostfs.Name(dir))
-	children := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		children = append(children, filepath.Join(dir, entry.Name()))
+	children := make([]string, len(entries))
+	for i, entry := range entries {
+		children[i] = filepath.Join(dir, entry.Name())
 	}
-	for path, entry := range p.overlay {
-		rest, inside := hostfs.Within(dir, path)
-		if !inside || !entry.present {
-			continue
-		}
-		first, _, _ := strings.Cut(filepath.ToSlash(rest), "/")
-		children = append(children, filepath.Join(dir, first))
-	}
-	slices.Sort(children)
-	return slices.Compact(children)
+	return children
 }
 
 func (p *Project) ClassFile(class string) (string, bool) {
@@ -321,56 +292,3 @@ func within(entry, path string) bool {
 }
 
 func (p *Project) Vendored(abs string) bool { return within(p.autoload.VendorDir(), abs) }
-
-type overlayFS struct {
-	base    fs.FS
-	overlay map[string]Overlaid
-	files   fstest.MapFS
-}
-
-func (o overlayFS) withManifest(abs string) overlayFS {
-	if entry, overlaid := o.overlay[abs]; !overlaid || entry.present {
-		return o
-	}
-	o.overlay, o.files = maps.Clone(o.overlay), maps.Clone(o.files)
-	o.overlay[abs] = Contents([]byte(noManifest))
-	o.files[hostfs.Name(abs)] = &fstest.MapFile{Data: []byte(noManifest)}
-	return o
-}
-
-func (o overlayFS) entry(name string) (Overlaid, bool) {
-	entry, ok := o.overlay[hostfs.Abs(name)]
-	return entry, ok
-}
-
-func (o overlayFS) Open(name string) (fs.File, error) {
-	if entry, ok := o.entry(name); ok {
-		if !entry.present {
-			return nil, &fs.PathError{Op: opOpen, Path: name, Err: fs.ErrNotExist}
-		}
-		return o.files.Open(name)
-	}
-	return o.base.Open(name)
-}
-
-func (o overlayFS) ReadFile(name string) ([]byte, error) {
-	if entry, ok := o.entry(name); ok {
-		if !entry.present {
-			return nil, &fs.PathError{Op: opRead, Path: name, Err: fs.ErrNotExist}
-		}
-		return slices.Clone(entry.contents), nil
-	}
-	return fs.ReadFile(o.base, name)
-}
-
-func (o overlayFS) Stat(name string) (fs.FileInfo, error) {
-	if entry, ok := o.entry(name); ok {
-		if !entry.present {
-			return nil, &fs.PathError{Op: opStat, Path: name, Err: fs.ErrNotExist}
-		}
-		return o.files.Stat(name)
-	}
-	return fs.Stat(o.base, name)
-}
-
-func (o overlayFS) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(o.base, name) }

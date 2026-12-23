@@ -109,6 +109,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov graph --diff` works on a diff that adds a Laravel migration, instead of
+  failing with "cannot discover the Laravel runtime", and the base side reads the
+  migrations the diff deletes.
 - `opcov consumers`, `graph` and `check` read a container key held in a private
   static property that nothing writes: with `private static $repo = Repo::class`,
   `app(self::$repo)->fetch()` is a typed use of `Repo::fetch` and no longer a
