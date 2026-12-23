@@ -46,15 +46,33 @@ func LoadsOnlyWhatItIsTold(class string) bool {
 // provider's loadMigrationsFrom(), the migrator's path() or runsMigrations() of
 // a package. known is false when the source does not tell every path.
 func (e Environment) LoadedMigrations(f *phpfile.File, call ast.MethodCall) (paths []string, known bool) {
+	param, registers := registeredIn(f, call)
+	switch {
+	case !registers:
+		return nil, true
+	case param == token.TextNone:
+		return nil, false
+	}
+	return e.registered(f, call, param)
+}
+
+// RegistersMigrations reports whether LoadedMigrations has something to tell
+// of call.
+func RegistersMigrations(f *phpfile.File, call ast.MethodCall) bool {
+	_, registers := registeredIn(f, call)
+	return registers
+}
+
+func registeredIn(f *phpfile.File, call ast.MethodCall) (param string, registers bool) {
 	switch {
 	case f.Is(call.Name(), runsMigrationsMethod):
-		return nil, false
+		return token.TextNone, true
 	case f.Is(call.Name(), LoadMigrationsMethod) && f.IsThis(call.Object()):
-		return e.registered(f, call, loadedPathsParam)
+		return loadedPathsParam, true
 	case f.Is(call.Name(), migratorPathMethod) && isMigrator(f, call.Object()):
-		return e.registered(f, call, migratorPathParam)
+		return migratorPathParam, true
 	}
-	return nil, true
+	return token.TextNone, false
 }
 
 // isMigrator tells the migrator by how it is taken from the container. A

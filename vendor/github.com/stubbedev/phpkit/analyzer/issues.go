@@ -1441,7 +1441,7 @@ var codeTable = [MaxCodes]codeInfo{
 	InvalidOperand:                         {codeInvalidOperand, psalmInvalidOperand, 2, shapeReturn, msgInvalidOperand},
 	ArrayToStringConversion:                {codeArrayToStringConversion, psalmArrayToStringConversion, 2, shapeNameType, msgArrayToStringConversion},
 	DeprecatedUsage:                        {codeDeprecatedUsage, psalmDeprecatedUsage, optional, shapeName, msgDeprecatedUsage},
-	InternalUsage:                          {codeInternalUsage, psalmInternalUsage, optional, shapeName, msgInternalUsage},
+	InternalUsage:                          {codeInternalUsage, psalmInternalUsage, 2, shapeName, msgInternalUsage},
 	MissingThrowsDocblock:                  {codeMissingThrowsDocblock, psalmMissingThrowsDocblock, optional, shapeNameType, msgMissingThrowsDocblock},
 	ImpureFunctionCall:                     {codeImpureFunctionCall, psalmImpureFunctionCall, 2, shapeName, msgImpureFunctionCall},
 	InvalidYield:                           {codeInvalidYield, psalmInvalidYield, 3, shapeReturn, msgInvalidYield},

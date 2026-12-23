@@ -567,6 +567,7 @@ const (
 	methodRemove               = "remove"
 	methodInvoke               = "invoke"
 	methodInvokeArgs           = "invokeArgs"
+	methodGetReturn            = "getReturn"
 	dsMapDefaultAt             = 1
 )
 
@@ -587,6 +588,7 @@ var builtinMemberThrows = map[signatureKey]builtinThrow{
 	{token.TextReflectionFunc, token.TextConstructor}:    reflectionFunctionThrows,
 	{token.TextSimpleXMLElement, token.TextConstructor}:  simpleXMLThrows,
 	{token.TextDOMDocument, methodCreateElement}:         createElementThrows,
+	{token.TextGenerator, methodGetReturn}:               func(c thrownCall) types.Type { return c.class(token.TextException) },
 	{token.TextDsMap, methodGet}:                         dsMapThrows,
 	{token.TextDsMap, methodRemove}:                      dsMapThrows,
 }

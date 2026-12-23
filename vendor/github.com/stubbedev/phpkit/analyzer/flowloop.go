@@ -18,6 +18,7 @@ type exit struct {
 	next     *scope
 	loop     bool
 	unrolled bool
+	runs     bool
 	final    bool
 	broken   bool
 	escaped  bool
@@ -57,6 +58,9 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 		e.key, e.value = a.iterateValue(subject)
 		e.dim, e.element = a.iterationDim(f, t), a.iterationElement(f)
 		iterates = a.allOf(t, nonEmptyArray)
+		if e.runs = !a.allOf(t, isArray); e.runs {
+			a.anythingRan(s)
+		}
 	}
 	a.exits = append(a.exits, e)
 	start := a.entered(st, s)
@@ -357,6 +361,9 @@ func (a *Analyzer) pass(st ast.Stmt, head *scope) (*scope, *scope) {
 		f := ast.Narrow[ast.Foreach](st)
 		e := &a.exits[len(a.exits)-1]
 		body := a.clone(head)
+		if e.runs {
+			a.anythingRan(body)
+		}
 		held := iteration{key: e.key, value: e.value}
 		if a.quiet == 0 {
 			a.iterationVarTags(f, held, body)
@@ -405,6 +412,10 @@ func (a *Analyzer) exhausted(st ast.Stmt, back *scope) *scope {
 		}
 		body, _ := a.enter(conds.At(n-1), out)
 		a.release(body)
+	case ast.KindForeach:
+		if a.exits[len(a.exits)-1].runs {
+			a.anythingRan(out)
+		}
 	}
 	return out
 }

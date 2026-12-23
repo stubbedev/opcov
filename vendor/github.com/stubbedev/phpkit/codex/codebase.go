@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	errSupplied = "codex: parsing the supplied source of %s at %s: %v"
-	ownClass    = -1
-	keyBuffer   = 128
+	errSupplied  = "codex: parsing the supplied source of %s at %s: %v"
+	ownClass     = -1
+	keyBuffer    = 128
+	parentsChunk = 256
 )
 
 type classMap = map[string]*class
@@ -53,6 +54,7 @@ type Codebase struct {
 	shadows   map[ClassLike]*class
 	visiting  []string
 	parents   []*class
+	kept      []*class
 	scratch   []resolved
 	owners    []owner
 	checkers  sync.Pool
@@ -346,15 +348,21 @@ type resolved struct {
 	final      bool
 }
 
+type memberTable struct {
+	members []resolved
+	places  memberPlaces
+}
+
 type class struct {
 	cb        *Codebase
 	key       string
 	decl      ClassLike
 	ancestors []ancestor
 	args      []types.Type
-	members   []resolved
-	places    memberPlaces
+	parents   []*class
+	members   memberTable
 	arena     *types.Arena
+	resolved  atomic.Bool
 	stale     atomic.Bool
 }
 
@@ -486,14 +494,19 @@ func (c *Codebase) link(cl *class) {
 	for _, n := range implicitInterfaces(cl.decl, c.version) {
 		c.parents = append(c.parents, c.inherit(cl, n))
 	}
-	inherited := int(r.interfaces.count)
-	if r.parent.length > 0 {
-		inherited++
-	}
-	c.members(cl, directParents{all: c.parents[base:], traitsAt: inherited, traits: int(r.traits.count)})
+	cl.parents = c.keepParents(c.parents[base:])
 	if cl.arena != nil {
 		cl.arena.Freeze()
 	}
+}
+
+func (c *Codebase) keepParents(parents []*class) []*class {
+	if cap(c.kept)-len(c.kept) < len(parents) {
+		c.kept = make([]*class, 0, max(parentsChunk, len(parents)))
+	}
+	at := len(c.kept)
+	c.kept = append(c.kept, parents...)
+	return c.kept[at:len(c.kept):len(c.kept)]
 }
 
 func (c *Codebase) inherit(cl *class, name string) *class {
@@ -675,13 +688,40 @@ type directParents struct {
 	traits   int
 }
 
+func (cl *class) directParents() directParents {
+	r := cl.decl.r()
+	inherited := int(r.interfaces.count)
+	if r.parent.length > 0 {
+		inherited++
+	}
+	return directParents{all: cl.parents, traitsAt: inherited, traits: int(r.traits.count)}
+}
+
 func (d directParents) traitClasses() []*class { return d.all[d.traitsAt : d.traitsAt+d.traits] }
 
 func (d directParents) inherited() [2][]*class {
 	return [2][]*class{d.all[:d.traitsAt], d.all[d.traitsAt+d.traits:]}
 }
 
-func (c *Codebase) members(cl *class, direct directParents) {
+// table gives the members of the class, which are resolved the first time that
+// something asks for them.
+func (cl *class) table() *memberTable {
+	if !cl.resolved.Load() {
+		cl.cb.mu.Lock()
+		defer cl.cb.mu.Unlock()
+		cl.cb.resolveMembers(cl)
+	}
+	return &cl.members
+}
+
+func (c *Codebase) resolveMembers(cl *class) {
+	if cl.resolved.Load() {
+		return
+	}
+	for _, a := range cl.ancestors {
+		c.resolveMembers(a.cls)
+	}
+	direct := cl.directParents()
 	set := memberSet{cl: cl, out: c.scratch[:0], owners: c.owners[:0]}
 	f, own := cl.decl.f, cl.decl.r().members
 	records := f.members
@@ -706,8 +746,9 @@ func (c *Codebase) members(cl *class, direct directParents) {
 	}
 	slices.SortStableFunc(set.out, compareResolved)
 	set.settle()
-	cl.members = slices.Clone(set.out)
-	cl.places = placeMembers(cl.members)
+	members := slices.Clone(set.out)
+	cl.members, cl.parents = memberTable{members, placeMembers(members)}, nil
+	cl.resolved.Store(true)
 	c.scratch, c.owners = set.out[:0], set.owners[:0]
 }
 
@@ -764,7 +805,7 @@ func (s *memberSet) mapped(o owner) owner { return s.owners[o-ownClass] }
 
 func (s *memberSet) addInherited(p *class, keep func(*memberRecord) bool) {
 	s.mapOwners(p)
-	for _, r := range p.members {
+	for _, r := range p.members.members {
 		if !keep(p.memberOf(&r).r()) {
 			continue
 		}
@@ -775,7 +816,7 @@ func (s *memberSet) addInherited(p *class, keep func(*memberRecord) bool) {
 
 func (s *memberSet) addTrait(t *class, keep func(*memberRecord) bool) {
 	s.mapOwners(t)
-	for _, r := range t.members {
+	for _, r := range t.members.members {
 		if !keep(t.memberOf(&r).r()) {
 			continue
 		}
@@ -823,7 +864,7 @@ func (s *memberSet) documented(r resolved) resolved {
 // overridden gives the member of the ancestor that one of that name overrides.
 // The body a trait brings is not overridden but replaced.
 func (a ancestor) overridden(kind symbols.MemberKind, name string) (*resolved, bool) {
-	r, ok := a.cls.lookup(kind, name)
+	r, ok := a.cls.members.lookup(kind, name)
 	if ok && kind == symbols.Method && a.cls.decl.Kind() == symbols.Trait && a.cls.memberOf(r).Flags()&symbols.Abstract == 0 {
 		return nil, false
 	}
@@ -852,12 +893,12 @@ func documented(m Member) bool {
 	return false
 }
 
-func (cl *class) lookup(kind symbols.MemberKind, name string) (*resolved, bool) {
-	if cl.places != nil {
-		return cl.places.find(cl.members, kind, name)
+func (t *memberTable) lookup(kind symbols.MemberKind, name string) (*resolved, bool) {
+	if t.places != nil {
+		return t.places.find(t.members, kind, name)
 	}
-	for i := range cl.members {
-		if r := &cl.members[i]; r.names(kind, name) {
+	for i := range t.members {
+		if r := &t.members[i]; r.names(kind, name) {
 			return r, true
 		}
 	}
@@ -923,7 +964,7 @@ func (c ClassLike) boundArg(dst *types.Arena, named, atom types.Type) (types.Typ
 }
 
 func (k Class) member(kind symbols.MemberKind, name string) (Lookup, bool) {
-	r, ok := k.c.lookup(kind, name)
+	r, ok := k.c.table().lookup(kind, name)
 	if !ok {
 		return Lookup{}, false
 	}
@@ -952,7 +993,7 @@ func (k Class) MethodFrom(declared Member) (Lookup, bool) {
 
 func (k Class) Members() iter.Seq[Lookup] {
 	return func(yield func(Lookup) bool) {
-		for _, r := range k.c.members {
+		for _, r := range k.c.table().members {
 			if !yield(Lookup{k.c, r}) {
 				return
 			}
@@ -981,7 +1022,7 @@ func (l Lookup) Restrictions() symbols.Flags {
 		if a.cls.decl.Kind() != symbols.Class {
 			continue
 		}
-		if inherited, ok := a.cls.lookup(symbols.Property, l.r.name); ok && inherited.visibility != symbols.Private && a.cls.memberOf(inherited).Origin() == Declared {
+		if inherited, ok := a.cls.table().lookup(symbols.Property, l.r.name); ok && inherited.visibility != symbols.Private && a.cls.memberOf(inherited).Origin() == Declared {
 			missing &= a.cls.memberOf(inherited).Flags()
 		}
 	}
@@ -1066,7 +1107,7 @@ func (l Lookup) beneathMagic() (types.Type, owner) {
 		return types.Type{}, ownClass
 	}
 	for _, a := range l.c.ancestors {
-		r, ok := a.cls.lookup(l.r.kind, l.r.name)
+		r, ok := a.cls.table().lookup(l.r.kind, l.r.name)
 		if !ok {
 			continue
 		}
@@ -1156,7 +1197,7 @@ func (l Lookup) MalformedDoc() bool {
 		return true
 	}
 	return slices.ContainsFunc(l.c.ancestors, func(a ancestor) bool {
-		r, ok := a.cls.lookup(l.r.kind, l.r.name)
+		r, ok := a.cls.table().lookup(l.r.kind, l.r.name)
 		return ok && a.cls.memberOf(r).Body()&MalformedDoc != 0
 	})
 }
@@ -1167,7 +1208,7 @@ func (l Lookup) ThrowsDoc() Member {
 }
 
 func (cl *class) methodThrows(name string) (Member, bool) {
-	r, ok := cl.lookup(symbols.Method, name)
+	r, ok := cl.table().lookup(symbols.Method, name)
 	if !ok {
 		return Member{}, false
 	}
@@ -1202,7 +1243,7 @@ func (cl *class) inheritedThrows(name string) (Member, bool) {
 			continue
 		}
 		t := cl.ancestors[i].cls
-		if inTrait, ok := t.lookup(symbols.Method, name); ok && inTrait.owner == ownClass {
+		if inTrait, ok := t.table().lookup(symbols.Method, name); ok && inTrait.owner == ownClass {
 			if m := t.memberOf(inTrait); m.Flags()&symbols.Abstract != 0 && m.Doc()&Commented != 0 {
 				return m, true
 			}
@@ -1217,7 +1258,7 @@ func (cl *class) parentThrows(parent, name string) (Member, bool) {
 		return Member{}, false
 	}
 	p := cl.ancestors[i].cls
-	if r, ok := p.lookup(symbols.Method, name); !ok || r.visibility == symbols.Private {
+	if r, ok := p.table().lookup(symbols.Method, name); !ok || r.visibility == symbols.Private {
 		return Member{}, false
 	}
 	return p.methodThrows(name)

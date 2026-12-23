@@ -59,7 +59,10 @@ func (a *Analyzer) described(native, doc types.Type) types.Type {
 		})
 	}
 	if !a.check.Contains(native, doc) {
-		return native
+		doc = a.expand(doc)
+		if !a.check.Contains(native, doc) {
+			return native
+		}
 	}
 	if !native.IsUnion() {
 		if nullable && !a.anyOf(doc, isNull) {

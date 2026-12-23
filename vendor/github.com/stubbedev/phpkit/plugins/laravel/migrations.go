@@ -42,12 +42,20 @@ func migrationsOf(p plugins.Project) migrationSources {
 	}
 }
 
-// scanned reads a call of the application. One in a package counts only when
-// its provider runs, which loadedBy tells.
-func (m *migrationSources) scanned(f *phpfile.File, call ast.MethodCall) {
-	if _, packaged := hostfs.Within(m.vendor, f.Name); !packaged {
-		m.loaded(f, call)
-	}
+// packaged reports whether a package holds the file. What it registers counts
+// only when its provider runs, which loadedBy tells.
+func (m *migrationSources) packaged(path string) bool {
+	_, packaged := hostfs.Within(m.vendor, path)
+	return packaged
+}
+
+func (m *migrationSources) scan(f *phpfile.File) {
+	ast.Walk(f.Tree.Program().Node(), func(n ast.Node) bool {
+		if call, ok := ast.As[ast.MethodCall](n); ok {
+			m.loaded(f, call)
+		}
+		return true
+	})
 }
 
 func (m *migrationSources) loaded(f *phpfile.File, call ast.MethodCall) {
@@ -75,12 +83,7 @@ func (m *migrationSources) loadedBy(fsys fs.FS, autoload *composer.Autoload, pro
 		if err != nil {
 			return err
 		}
-		ast.Walk(f.Tree.Program().Node(), func(n ast.Node) bool {
-			if call, ok := ast.As[ast.MethodCall](n); ok {
-				m.loaded(f, call)
-			}
-			return true
-		})
+		m.scan(f)
 		classes = append(classes, f.Inherited()...)
 		if err := f.Close(); err != nil {
 			return err

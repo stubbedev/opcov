@@ -9,6 +9,8 @@ import (
 func (a *Analyzer) argumentsWritten(d declared, args []argument, s *scope) {
 	a.argumentsTyped(d, args, s)
 	a.callbacksCalled(d, args, s)
+	a.codeRan(d, args, s)
+	a.resourcesUsed(d, args, s)
 	if !d.ok || keepsFluentArguments(d) {
 		return
 	}

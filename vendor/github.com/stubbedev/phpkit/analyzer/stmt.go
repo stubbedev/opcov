@@ -272,7 +272,7 @@ func concreteAnnotation(t types.Type) bool {
 	switch t.Kind() {
 	case types.KindString, types.KindNull, types.KindBool, types.KindTrue, types.KindFalse, types.KindInt, types.KindIntLit, types.KindFloat, types.KindFloatLit,
 		types.KindStringLit, types.KindClassString, types.KindClassStringLit, types.KindArray, types.KindList, types.KindShape,
-		types.KindNamed, types.KindObject, types.KindMixed, types.KindScalar, types.KindNumeric, types.KindArrayKey, types.KindIterable:
+		types.KindNamed, types.KindObject, types.KindMixed, types.KindScalar, types.KindNumeric, types.KindArrayKey, types.KindIterable, types.KindCallable:
 		return true
 	}
 	return false
@@ -475,6 +475,7 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 			if variable, ok := ast.As[ast.Variable](v); ok {
 				name := ast.VariableName(a.src.Text, variable)
 				a.thisNamed(name, useGlobal, st.Span())
+				a.fn.globals = append(a.fn.globals, name)
 				s.set(name, documented(a.annotated(name, a.global(name, a.arena.Mixed(types.MixedAny)))))
 			}
 		}

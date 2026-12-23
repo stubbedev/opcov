@@ -71,6 +71,7 @@ const (
 	MalformedDoc
 	AbstractGetHook
 	AbstractSetHook
+	OnlyReads
 )
 
 const writesUnnamed = WritesAnyProperty | WritesUnnamed

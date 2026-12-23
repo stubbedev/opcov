@@ -188,9 +188,28 @@ func (a *Analyzer) staticCalledOn(m ast.MethodCall, d declared) {
 	if strings.EqualFold(name, token.TextConstructor) {
 		a.breach(ExplicitConstructorCall, m.Span(), msgConstructorCall)
 	}
-	if d.ok && d.member.Flags()&symbols.Static != 0 {
-		a.breach(DynamicStaticMethodCall, m.Span(), msgDynamicStaticCall, d.look.Declaring().Name(), d.name)
+	if look, ok := a.reachedMethod(d); ok && look.Member().Flags()&symbols.Static != 0 {
+		a.breach(DynamicStaticMethodCall, m.Span(), msgDynamicStaticCall, look.Declaring().Name(), d.name)
 	}
+}
+
+func (a *Analyzer) reachedMethod(d declared) (codex.Lookup, bool) {
+	if d.ok || d.class == (codex.Class{}) || !a.enabled.has(DynamicStaticMethodCall) {
+		return d.look, d.ok
+	}
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.mixins(d.class, d.receiver, a.typeBuf)
+	for _, mixin := range a.typeBuf[mark:] {
+		if class, ok := calledClass(mixin); ok {
+			if k, ok := a.classNamed(class); ok {
+				if look, ok := k.Method(d.name); ok {
+					return look, true
+				}
+			}
+		}
+	}
+	return codex.Lookup{}, false
 }
 
 func (a *Analyzer) constructorCalledStatically(c ast.StaticCall, name string, target classTarget) {

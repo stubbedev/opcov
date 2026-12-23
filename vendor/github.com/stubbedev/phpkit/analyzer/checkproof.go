@@ -25,6 +25,7 @@ const (
 	msgUnprovenCall    = "nothing shows that %s accepts these arguments"
 	msgUnprovenPassed  = "nothing shows that %s can be called the way %s calls $%s, which is %s"
 	msgUnprovenMember  = "nothing shows that %s names %s that exists"
+	msgUnprovenNew     = "nothing shows that a class %s names can be created with these arguments"
 	msgUnprovenSetter  = "%s::__set() does not have to make $%s a property that can be read"
 	msgUnprovenText    = "%s is converted to a string, which warns for NAN"
 	msgUnprovenCast    = "%s turns %s into an int, which can leave the integer range"
@@ -32,10 +33,10 @@ const (
 	msgUnprovenWrite   = "nothing shows that the readonly property %s::$%s is not set yet"
 )
 
-var provenByOthers = codes(MismatchedVarTag, UninitializedProperty, UnsetProperty, UninitializedRead, UnprovenArgument)
+var provenByOthers = codes(MismatchedVarTag, UninitializedProperty, UnsetProperty, UninitializedRead, UnprovenArgument, MissingThrowsDocblock)
 
 func (c *Config) EnableProofRules() {
-	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins
+	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins | StrictAliases
 	c.enableGroup(proofRules)
 	for code := range registeredCodes() {
 		if provenByOthers.has(code) {
@@ -236,12 +237,21 @@ func (a *Analyzer) returnsInEveryCase(declared, t types.Type, s *scope) bool {
 		(truth == types.AlwaysTruthy || a.returnsInEveryCase(declared.Else(), t, s))
 }
 
+// provenResult takes the leniency from a result that may be a failure nobody checks for.
+func (a *Analyzer) provenResult(result types.Type) types.Type {
+	if a.strict&StrictBuiltins == 0 || !result.Benevolent() {
+		return result
+	}
+	return a.withoutLeniency(result)
+}
+
 // declaredResult adds the null and false that PHP declares for a builtin and
 // its documentation leaves out.
 func (a *Analyzer) declaredResult(c callee, result types.Type) types.Type {
 	if a.strict&StrictBuiltins == 0 || isUnknown(result) {
 		return result
 	}
+	result = a.provenResult(result)
 	if readsPosition(c) {
 		return a.arena.Union(result, a.arena.Null())
 	}
@@ -298,6 +308,37 @@ func signatureless(atom types.Type) bool {
 func (a *Analyzer) provenName(names types.Type, name ast.Expr, accessed string) {
 	if names.IsNil() {
 		a.breach(UnprovenMember, name.Span(), msgUnprovenMember, name.Span().Text(a.src.Text), accessed)
+	}
+}
+
+// provenNew reports the creation of a class that a string names, which may be
+// no class, and of a class-string, which may name an abstract class or one
+// whose constructor takes other arguments.
+func (a *Analyzer) provenNew(target classTarget, class ast.Expr) {
+	if target.source.IsNil() || !a.reports(codes(UnprovenMember)) {
+		return
+	}
+	for atom := range target.source.Atoms() {
+		object, literal := a.classObject(atom)
+		if literal || isObject(atom) || atom.Kind() == types.KindNamed {
+			continue
+		}
+		if object.Kind() == types.KindNamed {
+			k, ok := a.classNamed(object.Class())
+			if ctor, hasCtor := k.Method(token.TextConstructor); ok && k.Decl().Kind() == symbols.Class &&
+				k.Decl().Flags()&symbols.Abstract == 0 && a.consistentConstructor(k, ctor, hasCtor) {
+				continue
+			}
+		}
+		a.breach(UnprovenMember, class.Span(), msgUnprovenNew, atom)
+		return
+	}
+}
+
+// provenShift reports shifts by what may be a negative number.
+func (a *Analyzer) provenShift(by types.Type, at ast.Span) {
+	if !isUnknown(by) && a.anyOf(a.filter(a.asNumber(by), isInt), func(atom types.Type) bool { return !nonNegative(atom) }) {
+		a.provenCaught(a.arena.Named(token.TextArithmeticError, types.Exact), at)
 	}
 }
 

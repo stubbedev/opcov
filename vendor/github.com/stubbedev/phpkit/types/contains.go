@@ -48,7 +48,7 @@ type assumption struct{ y, x Type }
 const scratchLimit = 1 << 12
 
 type wellKnown struct {
-	mixed, nonNull, null, yes, no, boolean, integer, float, str, numericStr, arrayKey, object, listKey, properties, falsy, voidOrNull Type
+	mixed, nonNull, null, yes, no, boolean, integer, float, str, numericStr, arrayKey, object, listKey, properties, falsy, voidOrNull, callableArray Type
 }
 
 func knownIn(s *Arena) wellKnown {
@@ -58,6 +58,7 @@ func knownIn(s *Arena) wellKnown {
 		object: s.Object(), listKey: s.listKey(),
 	}
 	k.properties = s.Array(k.str, k.mixed, MaybeEmpty)
+	k.callableArray = s.CallableArray()
 	k.voidOrNull = s.Union(s.Void(), k.null)
 	k.falsy = s.falsey()
 	return k
@@ -201,12 +202,15 @@ func (c *Checker) atomIn(container, x Type) bool {
 	case KindConditional:
 		return c.contains(container, x.Then()) && c.contains(container, x.Else())
 	case KindIntersection:
+		arrays, callables := false, false
 		for at := range x.Len() {
 			part := x.At(at)
 			if c.contains(container, part) {
 				return true
 			}
+			arrays, callables = arrays || part.Kind() == KindArray || part.Kind() == KindList, callables || part.Kind() == KindCallable
 		}
+		return arrays && callables && c.contains(container, c.known.callableArray)
 	case KindOperator, KindClassConst, KindAlias, KindAppliedAlias:
 		return c.contains(container, c.upperBound(x))
 	}

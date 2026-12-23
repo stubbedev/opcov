@@ -27,7 +27,7 @@ func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types
 		truth = a.decide(mark, func() types.Truth { return a.instanceTruth(ast.Narrow[ast.InstanceOf](e), mark) })
 		a.condition(e, truth)
 	case ast.KindBinary:
-		truth = a.binaryTruth(ast.Narrow[ast.Binary](e), mark)
+		truth = a.binaryTruth(ast.Narrow[ast.Binary](e), t, mark)
 	case ast.KindUnary:
 		u := ast.Narrow[ast.Unary](e)
 		if u.Op() != token.Bang {
@@ -58,9 +58,6 @@ func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types
 		a.exhaustive(ast.Narrow[ast.Match](e), mark)
 		return t, open
 	case ast.KindThrow:
-		if thrown, ok := a.evaluatedType(ast.Narrow[ast.Throw](e).Operand(), mark); ok {
-			a.throw(e.Span(), thrown)
-		}
 		return t, undecidable
 	default:
 		return t, open
@@ -245,7 +242,7 @@ func (a *Analyzer) relation(t, against types.Type) types.Truth {
 	return types.MaybeTruthy
 }
 
-func (a *Analyzer) binaryTruth(b ast.Binary, mark int) decision {
+func (a *Analyzer) binaryTruth(b ast.Binary, held types.Type, mark int) decision {
 	truth := undecidable
 	switch b.Op() {
 	case token.IsIdentical:
@@ -261,7 +258,10 @@ func (a *Analyzer) binaryTruth(b ast.Binary, mark int) decision {
 		truth = a.decide(mark, func() types.Truth { return negate(a.looseEquality(b, mark)) })
 		a.condition(b.Expr(), truth)
 	case token.LessThan, token.IsSmallerOrEqual, token.GreaterThan, token.IsGreaterOrEqual:
-		truth = a.decide(mark, func() types.Truth { return a.comparison(b, mark) })
+		truth = certainly(types.Truthiness(held))
+		if truth.truth == types.MaybeTruthy {
+			truth = a.decide(mark, func() types.Truth { return a.comparison(b, mark) })
+		}
 		a.condition(b.Expr(), truth)
 	case token.BooleanAnd, token.And:
 		truth = a.logical(b, mark, types.AlwaysFalsy)

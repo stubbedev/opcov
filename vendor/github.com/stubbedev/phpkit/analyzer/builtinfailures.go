@@ -49,6 +49,10 @@ func (a *Analyzer) withFailure(function string, returned types.Type) types.Type 
 		!a.anyOf(returned, isFalseAtom) && !a.anyOf(returned, isNull) || a.anyOf(returned, isFloat) {
 		return returned
 	}
+	return a.withoutLeniency(returned)
+}
+
+func (a *Analyzer) withoutLeniency(returned types.Type) types.Type {
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
 	for atom := range returned.Atoms() {

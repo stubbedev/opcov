@@ -59,13 +59,18 @@ type App struct {
 	attributes   map[extension.Member]accessor
 	loading      migrationSources
 	migrations   discovery.Migrations
-	arena        *types.Arena
 	version      token.Version
 	installed    discovery.Installation
 	options      Option
 }
 
 func Discover(p plugins.Project, options ...Option) (*App, error) {
+	return DiscoverHeld(p, func(string) (*Findings, bool) { return nil, false }, options...)
+}
+
+// DiscoverHeld discovers like Discover and reads only the sources whose
+// findings the caller does not hold.
+func DiscoverHeld(p plugins.Project, held Held, options ...Option) (*App, error) {
 	fsys, autoload := p.Host.FS, p.Autoload
 	installed, err := discovery.Project{FS: fsys, Autoload: autoload, Env: p.Host.Environ.Lookup, Packages: p.Packages}.Installation()
 	if err != nil {
@@ -74,7 +79,7 @@ func Discover(p plugins.Project, options ...Option) (*App, error) {
 	app := &App{
 		guards: map[string]guard{}, bindings: map[string][]string{}, facades: map[string]string{},
 		accessors: map[string]string{}, keys: map[string]string{}, bound: map[string]bound{}, extended: map[string]bool{},
-		models: map[string]discovery.Model{}, attributes: map[extension.Member]accessor{}, arena: types.NewArena(), version: p.Version, installed: installed, loading: migrationsOf(p),
+		models: map[string]discovery.Model{}, attributes: map[extension.Member]accessor{}, version: p.Version, installed: installed, loading: migrationsOf(p),
 	}
 	for _, option := range options {
 		app.options |= option
@@ -85,7 +90,7 @@ func Discover(p plugins.Project, options ...Option) (*App, error) {
 	if err := app.readBindings(fsys, autoload); err != nil {
 		return nil, err
 	}
-	if err := phpfile.Scan(hostfs.NewReader(fsys), p.Sources, Reads, app.scan); err != nil {
+	if err := app.scan(hostfs.NewReader(fsys), p.Sources, held); err != nil {
 		return nil, err
 	}
 	if err := app.resolveFacades(fsys, autoload); err != nil {
@@ -101,7 +106,6 @@ func Discover(p plugins.Project, options ...Option) (*App, error) {
 	if app.migrations, err = app.loading.read(fsys); err != nil {
 		return nil, err
 	}
-	app.arena.Freeze()
 	return app, nil
 }
 

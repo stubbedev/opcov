@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33
-	github.com/stubbedev/phpkit v0.0.0-20261223195226-3803f57eb62f
+	github.com/stubbedev/phpkit v0.0.0-20261223212928-e9fa094c7312
 	golang.org/x/sys v0.51.0
 )
 

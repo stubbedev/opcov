@@ -15,6 +15,7 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
+	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 
 	"github.com/stubbedev/opcov/internal/blade"
@@ -57,7 +58,7 @@ type cacheContents struct {
 type cachedPath struct {
 	path  string
 	entry cachedEntry
-	sizes [4]uint32
+	sizes [5]uint32
 }
 
 type keptTemplate struct {
@@ -75,7 +76,6 @@ type Cache struct {
 
 type cachedEntry struct {
 	reach      reach
-	discovered bool
 	state      fileState
 	stamp      lexer.Stamp
 	references []string
@@ -87,10 +87,11 @@ type cachedFile struct {
 	table     []byte
 	scan      []byte
 	collected []byte
+	findings  []byte
 }
 
-func (f *cachedFile) encoded() [4]*[]byte {
-	return [...]*[]byte{&f.tree, &f.table, &f.scan, &f.collected}
+func (f *cachedFile) encoded() [5]*[]byte {
+	return [...]*[]byte{&f.tree, &f.table, &f.scan, &f.collected, &f.findings}
 }
 
 type Cached struct {
@@ -231,8 +232,14 @@ func (f cachedFile) decode(path, abs string) (scanned, error) {
 	if err != nil {
 		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
 	}
+	var findings *application.Findings
+	if len(f.findings) > 0 {
+		if findings, err = application.DecodeFindings(f.findings, abs, f.stamp, Version); err != nil {
+			return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
+		}
+	}
 	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references, includes: included(abs, table)}
-	return scanned{source: source, table: table, reach: f.reach, discovered: f.discovered, cached: f}, nil
+	return scanned{source: source, table: table, reach: f.reach, findings: findings, cached: f}, nil
 }
 
 func (f cachedFile) decodeParsed(path, abs, src string) (scanned, error) {
@@ -246,8 +253,8 @@ func (f cachedFile) decodeParsed(path, abs, src string) (scanned, error) {
 }
 
 func encodeFile(f scanned, stamp lexer.Stamp, state fileState) (cachedFile, error) {
-	encoded := cachedFile{reach: f.reach, state: state, stamp: stamp, discovered: f.discovered, references: f.source.References}
-	var tree, table, scan bytes.Buffer
+	encoded := cachedFile{reach: f.reach, state: state, stamp: stamp, references: f.source.References}
+	var tree, table, scan, findings bytes.Buffer
 	if f.reach.parsed() {
 		if err := f.source.Tree().Encode(&tree, stamp); err != nil {
 			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
@@ -259,7 +266,12 @@ func encodeFile(f scanned, stamp lexer.Stamp, state fileState) (cachedFile, erro
 	if err := f.source.Scan.Encode(&scan, stamp); err != nil {
 		return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 	}
-	encoded.tree, encoded.table, encoded.scan = tree.Bytes(), table.Bytes(), scan.Bytes()
+	if f.findings != nil {
+		if err := f.findings.Encode(&findings, f.source.Abs, stamp); err != nil {
+			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
+		}
+	}
+	encoded.tree, encoded.table, encoded.scan, encoded.findings = tree.Bytes(), table.Bytes(), scan.Bytes(), findings.Bytes()
 	return encoded, nil
 }
 

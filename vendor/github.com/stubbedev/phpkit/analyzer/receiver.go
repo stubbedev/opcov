@@ -97,6 +97,9 @@ func (a *Analyzer) stateWritten(key string, s *scope) {
 }
 
 func (a *Analyzer) outsideCalled(callable types.Type, s *scope) {
+	if !a.allOf(callable, pureCallable) {
+		a.anythingRan(s)
+	}
 	if !a.fn.inClass || a.features&FeatureTrustCallables != 0 || a.allOf(callable, func(atom types.Type) bool { return pureCallable(atom) || a.runsElsewhere(atom) }) {
 		return
 	}

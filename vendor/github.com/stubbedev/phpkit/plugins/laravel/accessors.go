@@ -37,7 +37,7 @@ type accessor struct {
 	stored bool
 }
 
-func (app *App) accessorDecls(f *phpfile.File, class string, decl symbols.ClassDecl) {
+func (found *Findings) accessorDecls(f *phpfile.File, class string, decl symbols.ClassDecl) {
 	for _, member := range decl.Members.All() {
 		m, ok := ast.As[ast.Method](member.Node())
 		if !ok || m.Body().IsNil() {
@@ -47,14 +47,14 @@ func (app *App) accessorDecls(f *phpfile.File, class string, decl symbols.ClassD
 			continue
 		}
 		if x, ok := onlyReturn(m.Body()); ok {
-			if read, ok := app.accessor(f, x); ok {
-				app.attributes[extension.Member{Class: strings.ToLower(class), Name: strings.ToLower(m.Name().Span().Text(f.Src))}] = read
+			if read, ok := found.accessor(f, x); ok {
+				found.attributes = append(found.attributes, foundAttribute{extension.Member{Class: strings.ToLower(class), Name: strings.ToLower(m.Name().Span().Text(f.Src))}, read})
 			}
 		}
 	}
 }
 
-func (app *App) accessor(f *phpfile.File, x ast.Expr) (accessor, bool) {
+func (found *Findings) accessor(f *phpfile.File, x ast.Expr) (accessor, bool) {
 	for {
 		call, ok := ast.As[ast.MethodCall](x)
 		if !ok {
@@ -66,14 +66,14 @@ func (app *App) accessor(f *phpfile.File, x ast.Expr) (accessor, bool) {
 	case ast.KindNew:
 		made := ast.Narrow[ast.New](x)
 		if strings.EqualFold(f.ClassName(made.Class()), classAttribute) {
-			return app.getter(f, made.Args())
+			return found.getter(f, made.Args())
 		}
 	case ast.KindStaticCall:
 		call := ast.Narrow[ast.StaticCall](x)
 		switch {
 		case !strings.EqualFold(f.ClassName(call.Class()), classAttribute):
 		case f.Is(call.Name(), attributeMake), f.Is(call.Name(), attributeGet):
-			return app.getter(f, call.Args())
+			return found.getter(f, call.Args())
 		case f.Is(call.Name(), attributeSet):
 			return accessor{stored: true}, true
 		}
@@ -81,7 +81,7 @@ func (app *App) accessor(f *phpfile.File, x ast.Expr) (accessor, bool) {
 	return accessor{}, false
 }
 
-func (app *App) getter(f *phpfile.File, list ast.ArgList) (accessor, bool) {
+func (found *Findings) getter(f *phpfile.File, list ast.ArgList) (accessor, bool) {
 	for _, arg := range list.Args().All() {
 		if arg.Unpack() {
 			return accessor{}, false
@@ -101,7 +101,7 @@ func (app *App) getter(f *phpfile.File, list ast.ArgList) (accessor, bool) {
 	if declared.IsNil() {
 		return accessor{}, false
 	}
-	typ, ok := codex.NativeType(app.arena, declared, codex.Source{Text: f.Src, Names: f.Names})
+	typ, ok := codex.NativeType(found.types(), declared, codex.Source{Text: f.Src, Names: f.Names})
 	return accessor{typ: typ}, ok
 }
 

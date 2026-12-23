@@ -93,7 +93,7 @@ func mentionsFacades(src []byte) bool {
 	return slices.ContainsFunc(facadeNeedles[:], func(needle string) bool { return bytes.Contains(src, []byte(needle)) })
 }
 
-func (app *App) binding(f *phpfile.File, call ast.MethodCall) {
+func (found *Findings) binding(f *phpfile.File, call ast.MethodCall) {
 	args := call.Args().Args()
 	if args.Len() == 0 || !onContainer(f, call.Object()) || !slices.ContainsFunc(bindingMethods[:], func(m string) bool { return f.Is(call.Name(), m) }) {
 		return
@@ -105,20 +105,18 @@ func (app *App) binding(f *phpfile.File, call ast.MethodCall) {
 	shared := slices.ContainsFunc(sharingMethods[:], func(m string) bool { return f.Is(call.Name(), m) })
 	switch {
 	case f.Is(call.Name(), extendMethod):
-		app.extended[strings.Clone(abstract)] = true
-		if args.Len() > concreteAt && !returnsGiven(f, args.At(concreteAt).Value()) {
-			app.bind(abstract, bound{shared: app.bound[abstract].shared})
-		}
+		replaces := args.Len() > concreteAt && !returnsGiven(f, args.At(concreteAt).Value())
+		found.bindings = append(found.bindings, foundBinding{abstract: strings.Clone(abstract), extends: true, replaces: replaces})
 	case args.Len() <= concreteAt:
-		app.bind(abstract, bound{concrete: abstract, settled: true, shared: shared})
+		found.bind(abstract, bound{concrete: abstract, settled: true, shared: shared})
 	default:
-		b := app.concreteOf(f, call.Name(), args.At(concreteAt).Value(), abstract)
+		b := concreteOf(f, call.Name(), args.At(concreteAt).Value())
 		b.shared = shared
-		app.bind(abstract, b)
+		found.bind(abstract, b)
 	}
 }
 
-func (app *App) contextual(f *phpfile.File, call ast.MethodCall) {
+func (found *Findings) contextual(f *phpfile.File, call ast.MethodCall) {
 	needs, ok := ast.As[ast.MethodCall](call.Object())
 	if !ok || !f.Is(call.Name(), giveMethod) || !f.Is(needs.Name(), needsMethod) {
 		return
@@ -137,7 +135,7 @@ func (app *App) contextual(f *phpfile.File, call ast.MethodCall) {
 		return
 	}
 	for _, consumer := range consumers(f, whenArgs.At(0).Value()) {
-		app.contextuals = append(app.contextuals, ContextualBinding{When: strings.Clone(consumer), Needs: strings.Clone(needed), Give: strings.Clone(give)})
+		found.contextuals = append(found.contextuals, ContextualBinding{When: strings.Clone(consumer), Needs: strings.Clone(needed), Give: strings.Clone(give)})
 	}
 }
 
@@ -192,8 +190,7 @@ func (app *App) bind(abstract string, b bound) {
 			b.concrete, b.named = previous.concrete, previous.named
 		}
 	}
-	b.concrete = strings.Clone(b.concrete)
-	app.bound[strings.Clone(abstract)] = b
+	app.bound[abstract] = b
 }
 
 func onContainer(f *phpfile.File, x ast.Expr) bool {
@@ -208,30 +205,27 @@ func onContainer(f *phpfile.File, x ast.Expr) bool {
 	return ok && f.Function(fetch) == appFunction
 }
 
-func (app *App) concreteOf(f *phpfile.File, method, x ast.Expr, abstract string) bound {
+func concreteOf(f *phpfile.File, method, x ast.Expr) bound {
 	switch x.Kind() {
 	case ast.KindArrowFunction:
 		fn := ast.Narrow[ast.ArrowFunction](x)
-		return app.produced(f, fn.Body(), fn.ReturnType(), abstract)
+		return produced(f, fn.Body(), fn.ReturnType())
 	case ast.KindClosure:
 		fn := ast.Narrow[ast.Closure](x)
 		returned, _ := onlyReturn(fn.Body())
-		return app.produced(f, returned, fn.ReturnType(), abstract)
+		return produced(f, returned, fn.ReturnType())
 	}
 	if name, ok := f.Text(x); ok && !f.Is(method, instanceMethod) {
 		return bound{concrete: name, named: true, settled: true}
 	}
-	return app.produced(f, x, ast.Type{}, abstract)
+	return produced(f, x, ast.Type{})
 }
 
-func (app *App) produced(f *phpfile.File, x ast.Expr, declared ast.Type, abstract string) bound {
+func produced(f *phpfile.File, x ast.Expr, declared ast.Type) bound {
 	if class := constructed(f, x); class != token.TextNone {
 		return bound{concrete: class, settled: true}
 	}
-	class, ok := f.TypeName(declared)
-	if aliased := app.bindings[abstract]; !ok && len(aliased) > 0 {
-		class = aliased[0]
-	}
+	class, _ := f.TypeName(declared)
 	return bound{concrete: class, settled: class != token.TextNone && constructs(f, class)}
 }
 
@@ -291,7 +285,7 @@ func onlyReturn(body ast.Block) (ast.Expr, bool) {
 	return ret.Value(), true
 }
 
-func (app *App) containerDecl(f *phpfile.File, class string, decl symbols.ClassDecl) {
+func (found *Findings) containerDecl(f *phpfile.File, class string, decl symbols.ClassDecl) {
 	for _, member := range decl.Members.All() {
 		switch member.Kind() {
 		case ast.KindMethod:
@@ -300,15 +294,15 @@ func (app *App) containerDecl(f *phpfile.File, class string, decl symbols.ClassD
 				continue
 			}
 			if accessor, ok := accessorOf(f, m); ok {
-				app.accessors[strings.Clone(class)] = accessor
+				found.accessors = append(found.accessors, foundAccessor{strings.Clone(class), accessor})
 			}
 		case ast.KindProperty:
-			app.boundProperty(f, ast.Narrow[ast.Property](member))
+			found.boundProperty(f, ast.Narrow[ast.Property](member))
 		}
 	}
 }
 
-func (app *App) boundProperty(f *phpfile.File, p ast.Property) {
+func (found *Findings) boundProperty(f *phpfile.File, p ast.Property) {
 	for _, item := range p.Items().All() {
 		bindings, ok := ast.As[ast.Array](item.Default())
 		if !ok || !slices.Contains(bindingProperties[:], f.Variable(item.Var())) {
@@ -319,7 +313,7 @@ func (app *App) boundProperty(f *phpfile.File, p ast.Property) {
 			abstract, okAbstract := f.Text(entry.Key())
 			concrete, okConcrete := f.Text(entry.Value())
 			if okAbstract && okConcrete {
-				app.bind(abstract, bound{concrete: concrete, named: true, settled: true, shared: shared})
+				found.bind(abstract, bound{concrete: concrete, named: true, settled: true, shared: shared})
 			}
 		}
 	}

@@ -173,7 +173,7 @@ func (a *Analyzer) intersectedPair(intersection types.Type) (types.Type, types.T
 			continue
 		}
 		if isArray(part) && callableIntersection(intersection) {
-			return ar.Union(ar.IntLit(0), ar.IntLit(1)), ar.Union(ar.Object(), ar.String(types.NonFalsy))
+			return a.keyValue(ar.CallableArray())
 		}
 		return a.keyValue(part)
 	}

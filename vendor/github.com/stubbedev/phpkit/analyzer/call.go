@@ -1429,7 +1429,11 @@ func (a *Analyzer) inferAtom(param, atom types.Type, binds *[]bound) {
 
 func (a *Analyzer) inferIntersection(param, atom types.Type, binds *[]bound) {
 	met := (*binds)[len(*binds):]
+	callable := callableIntersection(atom)
 	for part := range atom.Elems() {
+		if callable && (part.Kind() == types.KindArray || part.Kind() == types.KindList) {
+			part = a.arena.CallableArray()
+		}
 		inner := met[len(met):]
 		a.infer(param, part, &inner)
 		for _, b := range inner {
@@ -2038,7 +2042,7 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 	}
 	a.pureCalled(c.Expr(), d, args)
 	a.unusedResult(c.Expr(), d, args)
-	params := a.memberParams(fn)
+	params := a.comparatorParams(fn, a.memberParams(fn), c.Args(), args)
 	if !c.Args().RestPlaceholder() {
 		a.looseCall(fn, params, args, c.Span())
 		a.builtinCall(c.Expr(), fn.Name(), params, args)
@@ -2178,7 +2182,7 @@ func (a *Analyzer) dynamicReturn(exts []ReturnTypeExtension, c Call, args []argu
 	defer a.dropCall(c)
 	for _, e := range exts {
 		if t, ok := e.ReturnType(c); ok {
-			return t
+			return a.provenResult(t)
 		}
 	}
 	return c.Returns
@@ -2367,16 +2371,39 @@ func (a *Analyzer) class(ref ast.Expr, s *scope) (classTarget, bool) {
 
 func (a *Analyzer) classOfType(t types.Type) (classTarget, bool) {
 	target := a.classesOfType(t)
-	object := target.receiver
-	if object.NumAtoms() == 1 && object.Kind() == types.KindTemplate {
-		object = object.Bound()
-	}
+	object := declaringPart(target.receiver)
 	if object.NumAtoms() == 1 && object.Kind() == types.KindNamed {
 		k, ok := a.classNamed(object.Class())
 		target.class = k
 		return target, ok
 	}
 	return target, false
+}
+
+// declaringPart gives the one class that an object is known by.
+func declaringPart(t types.Type) types.Type {
+	if t.NumAtoms() != 1 {
+		return t
+	}
+	switch t.Kind() {
+	case types.KindTemplate:
+		return declaringPart(t.Bound())
+	case types.KindIntersection:
+		var named types.Type
+		for part := range t.Elems() {
+			switch part = declaringPart(part); {
+			case part.Kind() != types.KindNamed:
+			case named.IsNil():
+				named = part
+			default:
+				return t
+			}
+		}
+		if !named.IsNil() {
+			return named
+		}
+	}
+	return t
 }
 
 func (a *Analyzer) classesOfType(t types.Type) classTarget {
@@ -2443,6 +2470,7 @@ func (a *Analyzer) newExpr(n ast.New, s *scope) types.Type {
 	}
 	target, ok := a.class(n.Class(), s)
 	a.stringAsClass(target.source, n.Class().Span())
+	a.provenNew(target, n.Class())
 	switch {
 	case target.dynamic:
 		return a.newDynamic(n, target, s)
@@ -2550,7 +2578,6 @@ func (a *Analyzer) dynamicConstructorThrows(n ast.New, receiver types.Type, args
 	switch {
 	case hasCtor:
 		a.constructorThrows(n, k, ctor, args)
-		a.throwsOf(n.Span(), ctor.Member())
 	case !a.finalClass(k):
 		a.throwsAnything()
 	}
@@ -2631,7 +2658,6 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 		a.constructorless(k, late, args, n.Span())
 	}
 	if hasCtor {
-		a.throwsOf(n.Span(), ctor.Member())
 		if late == types.Static && !a.consistentConstructor(k, ctor, hasCtor) {
 			outer := a.silence(callCodes)
 			defer func() { a.silent = outer }()
@@ -3046,6 +3072,7 @@ func (a *Analyzer) reassign(target ast.Expr, t valued, s *scope) {
 	if target.Kind() == ast.KindMethodCall {
 		return
 	}
+	a.aliasesWritten(target, s)
 	if key, ok := a.pathOf(target); ok {
 		s.setPath(key, t)
 		return
@@ -3678,11 +3705,8 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 		return a.staticCallOnObjects(c, target, name, s)
 	}
 	if !ok || !named {
-		if named && !target.source.IsNil() && isUnknown(target.source) && !a.uncheckedMixed(target.source) {
-			a.report(typed(MixedMethodCall, c.Span(), name, target.source))
-		}
 		if named {
-			a.staticAccessOnScalar(staticMethodAccess, name, target, c.Span())
+			a.staticAccessOnOther(staticMethodAccess, name, target, c.Span())
 		}
 		a.unknownCallee(c.Span())
 		a.args(c.Args(), s)
@@ -3825,9 +3849,18 @@ func (a *Analyzer) staticCallOnObjects(c ast.StaticCall, target classTarget, nam
 	return a.onObjects(objects, false, c.Span(), access{kind: staticMethodAccess, name: name, args: args, at: c.Span(), described: target.source}, s)
 }
 
-func (a *Analyzer) staticAccessOnScalar(kind accessKind, name string, target classTarget, at ast.Span) {
+func (a *Analyzer) staticAccessOnOther(kind accessKind, name string, target classTarget, at ast.Span) {
 	source := target.source
-	if !target.receiver.IsNil() || source.IsNil() || isUnknown(source) || source.Benevolent() || a.allOf(source, isString) {
+	if !target.receiver.IsNil() || source.IsNil() {
+		return
+	}
+	if isUnknown(source) {
+		if !a.uncheckedMixed(source) {
+			a.report(typed(accessCodesOf[kind].mixed, at, name, source))
+		}
+		return
+	}
+	if source.Benevolent() || a.allOf(source, isString) {
 		return
 	}
 	checked := source
@@ -4298,8 +4331,10 @@ func (a *Analyzer) assignStaticProperty(p ast.StaticPropertyFetch, value valued,
 	if !isVariable {
 		a.widths.unknown = true
 		a.dynamicStaticName(p, s)
+		return
 	}
-	if !ok || !isVariable {
+	if !ok {
+		a.staticAccessOnOther(propertyWrite, ast.VariableName(a.src.Text, v), target, p.Span())
 		return
 	}
 	k := target.class
@@ -4379,7 +4414,7 @@ func (a *Analyzer) staticPropertyFetch(p ast.StaticPropertyFetch, s *scope) type
 	name := ast.VariableName(a.src.Text, v)
 	defer a.leaveSources(a.enterSources())
 	if !ok {
-		a.staticAccessOnScalar(staticPropertyAccess, name, target, p.Span())
+		a.staticAccessOnOther(staticPropertyAccess, name, target, p.Span())
 		return a.eachClass(target, func(k codex.Class, receiver types.Type) (types.Type, bool) {
 			return a.property(k, receiver, name, p.Span())
 		})

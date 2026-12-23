@@ -361,7 +361,8 @@ func (a *Analyzer) exprType(e ast.Expr, s *scope) types.Type {
 		value := a.yieldedPart(y.Value(), a.sendExpr(y.Value(), s, a.yieldTarget), (*types.Arena).Null)
 		a.yielded(y.Span(), key, value)
 		a.generate(key, value)
-		return a.generatorPart(a.expand(a.fn.returns), generatorSend)
+		a.anythingRan(s)
+		return a.orNext(a.generatorPart(a.expand(a.fn.returns), generatorSend))
 	case ast.KindYieldFrom:
 		operand := ast.Narrow[ast.YieldFrom](e).Operand()
 		a.yieldPlace(e.Span())
@@ -1833,6 +1834,12 @@ func (a *Analyzer) binary(op token.Kind, left, right ast.Expr, s *scope) types.T
 		return ar.Concat(a.objectsAsText(l), a.objectsAsText(r))
 	case token.Slash, token.Percent:
 		a.divisionThrows(r, at)
+	case token.ShiftLeft, token.ShiftRight:
+		a.provenShift(r, at)
+	case token.LessThan, token.GreaterThan, token.IsSmallerOrEqual, token.IsGreaterOrEqual:
+		if held, ok := a.heldOrdering(op, left, right, l, r, s); ok {
+			return held
+		}
 	case token.Ampersand:
 		if i := s.find(a.maskKey(left, right)); i >= 0 {
 			return s.vars[i].typ
@@ -3015,6 +3022,7 @@ func (a *Analyzer) closurePass(c ast.Closure, s *scope, cl closing) (types.Type,
 	a.unusedClosureParameters(c.Params(), c.Body().Node())
 	params := a.signature(c.Params(), inner, head)
 	returns := a.native(c.ReturnType())
+	a.reachableWritten(inner)
 	outer := a.enterLambda()
 	f := a.fn
 	f.returns, f.subject, f.closure, f.sentReturn, f.head = returns, subject{name: token.TextFunction}, true, cl.sent, bodyHead{params: c.Params(), uses: c.Uses(), returnsRef: c.ByRef(), hinted: head.hinted, closure: c.Span()}
@@ -3070,6 +3078,7 @@ func (a *Analyzer) arrow(f ast.ArrowFunction, s *scope) types.Type {
 	a.unusedClosureParameters(f.Params(), f.Body().Node())
 	params := a.signature(f.Params(), inner, head)
 	returns := a.native(f.ReturnType())
+	a.reachableWritten(inner)
 	outer := a.enterLambda()
 	defer a.returning(returns)()
 	throws := a.openThrows()

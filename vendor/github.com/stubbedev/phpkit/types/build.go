@@ -339,6 +339,12 @@ func sizeFlag(s Size) flag {
 	return 0
 }
 
+// CallableArray is what an array that can be called holds: a class or an
+// object, and the name of a method.
+func (a *Arena) CallableArray() Type {
+	return a.Array(a.Union(a.IntLit(0), a.IntLit(1)), a.Union(a.Object(), a.String(NonFalsy)), NonEmptySize)
+}
+
 func (a *Arena) Array(key, value Type, s Size) Type {
 	return a.add(node{kind: KindArray, flags: sizeFlag(s), a: uint32(a.own(key)), b: uint32(a.own(value))})
 }

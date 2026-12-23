@@ -414,7 +414,9 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 		}
 	}
 	if !body.IsNil() {
+		onlyReads := true
 		WalkOwnCode(body.Node(), func(n ast.Node) bool {
+			onlyReads = onlyReads && !changesState(n, s.src)
 			scanThis(n)
 			if runsUnnamed(n) {
 				flags |= writesUnnamed
@@ -473,6 +475,9 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 			writeTargets(n, write)
 			return true
 		})
+		if onlyReads {
+			flags |= OnlyReads
+		}
 	}
 	switch {
 	case !returnsThis || returnsOther:
@@ -560,6 +565,25 @@ func (s *scanner) returnsThisThrough(members []memberRecord, first int, final bo
 		}
 		s.f.bodies[m.body-1].chained = chained
 	}
+}
+
+func changesState(n ast.Node, src string) bool {
+	switch n.Kind() {
+	case ast.KindCall, ast.KindNew, ast.KindClone, ast.KindInclude, ast.KindEval, ast.KindYield, ast.KindYieldFrom,
+		ast.KindForeach, ast.KindGlobal, ast.KindStatic, ast.KindStaticCall:
+		return true
+	case ast.KindMethodCall:
+		call := ast.Narrow[ast.MethodCall](n)
+		_, named := ast.As[ast.IdentifierExpr](call.Name())
+		return !named || !IsThis(call.Object(), src)
+	case ast.KindAssign:
+		if ast.Narrow[ast.Assign](n).ByRef() {
+			return true
+		}
+	}
+	changed := false
+	writeTargets(n, func(target ast.Expr) { changed = changed || target.Kind() != ast.KindVariable })
+	return changed
 }
 
 func writeTargets(n ast.Node, write func(ast.Expr)) {

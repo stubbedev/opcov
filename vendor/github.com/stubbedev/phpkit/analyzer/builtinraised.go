@@ -154,16 +154,16 @@ var raisedErrors = map[string]raisedError{
 	functionIconvStrpos:            raises(func(c thrownCall) bool { return c.absentOr(thirdArg, isZeroLit) }),
 	functionRandomInt:              raises(ordersBounds),
 	functionRand:                   {token.TextArgumentCount, func(c thrownCall) bool { return len(c.args) != secondArg }},
-	functionArrayDiffUkey:          comparesWith(1),
-	functionArrayDiffUassoc:        comparesWith(1),
-	functionArrayUdiff:             comparesWith(1),
-	functionArrayUdiffAssoc:        comparesWith(1),
-	functionArrayUdiffUassoc:       comparesWith(2),
-	functionArrayIntersectUkey:     comparesWith(1),
-	functionArrayIntersectUassoc:   comparesWith(1),
-	functionArrayUintersect:        comparesWith(1),
-	functionArrayUintersectAssoc:   comparesWith(1),
-	functionArrayUintersectUassoc:  comparesWith(2),
+	functionArrayDiffUkey:          comparesWith(functionArrayDiffUkey),
+	functionArrayDiffUassoc:        comparesWith(functionArrayDiffUassoc),
+	functionArrayUdiff:             comparesWith(functionArrayUdiff),
+	functionArrayUdiffAssoc:        comparesWith(functionArrayUdiffAssoc),
+	functionArrayUdiffUassoc:       comparesWith(functionArrayUdiffUassoc),
+	functionArrayIntersectUkey:     comparesWith(functionArrayIntersectUkey),
+	functionArrayIntersectUassoc:   comparesWith(functionArrayIntersectUassoc),
+	functionArrayUintersect:        comparesWith(functionArrayUintersect),
+	functionArrayUintersectAssoc:   comparesWith(functionArrayUintersectAssoc),
+	functionArrayUintersectUassoc:  comparesWith(functionArrayUintersectUassoc),
 	functionArrayMultisort:         raises(func(c thrownCall) bool { return len(c.args) == secondArg }),
 	functionSscanf:                 raises(scansLiteral),
 	functionFscanf:                 raises(scansLiteral),
@@ -250,7 +250,8 @@ func neverNaN(atom types.Type) bool { return !canBeNaN(atom) }
 func fitsInteger(atom types.Type) bool { return !leavesIntegers(atom) }
 
 // comparesWith is for the functions that take arrays and then callbacks.
-func comparesWith(callbacks int) raisedError {
+func comparesWith(function string) raisedError {
+	callbacks := len(comparators[function])
 	return raisedError{token.TextTypeError, func(c thrownCall) bool {
 		arrays := len(c.args) - callbacks
 		if arrays < 1 {

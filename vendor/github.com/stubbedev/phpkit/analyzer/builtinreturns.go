@@ -293,6 +293,9 @@ var builtinOuts = map[string]builtinOut{
 	functionNatcasesort: keysKept,
 	functionSettype:     settyped,
 
+	functionArrayWalk:          walkedByReference,
+	functionArrayWalkRecursive: walkedByReference,
+
 	functionOpensslEncrypt: authenticationTag,
 }
 
@@ -352,7 +355,7 @@ func withBuiltins(e Extensions) Extensions {
 	e.ParameterOuts = append(slices.Clone(e.ParameterOuts), builtinWriting{}, regexMatching{})
 	e.ParameterTypes = append(slices.Clone(e.ParameterTypes), matchReplacing{}, overloading{})
 	e.Specifiers = append(slices.Clone(e.Specifiers), regexMatching{})
-	e.ClosureParams = append(slices.Clone(e.ClosureParams), builtinClosureTyping{})
+	e.ClosureParams = append(slices.Clone(e.ClosureParams), builtinClosureTyping{}, comparatorTyping{})
 	e.Checks = append(slices.Clone(e.Checks), castableChecking{}, closureScopeChecking{}, arrayValuesChecking{}, defineChecking{}, classAliasChecking{}, forbiddenChecking{}, formattedChecking{}, rejectedChecking{}, regexChecking{}, arrayCallChecking{}, comparisonChecking{})
 	return e
 }

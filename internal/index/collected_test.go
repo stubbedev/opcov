@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -50,6 +51,20 @@ func TestWhatIsKeptOfEachSourceIsWhatItsTreeHolds(t *testing.T) {
 				t.Fatal(err)
 			}
 			kept := build(cache).Index
+			assertSameFramework(t, "kept", kept, fresh.Index)
+			p, err := Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scans := fresh.Index.Scans()
+			again, err := Build(p, scans)
+			if err := errors.Join(err, scans.Close()); err != nil {
+				t.Fatal(err)
+			}
+			assertSameFramework(t, "rebuilt", again, fresh.Index)
+			if err := again.Close(); err != nil {
+				t.Error(err)
+			}
 			for _, want := range fresh.Index.sources {
 				got, ok := kept.Source(want.Path)
 				if !ok {
@@ -68,5 +83,20 @@ func TestWhatIsKeptOfEachSourceIsWhatItsTreeHolds(t *testing.T) {
 	}
 	if compared == 0 {
 		t.Error("no source was compared")
+	}
+}
+
+func assertSameFramework(t *testing.T, how string, x, fresh *Index) {
+	t.Helper()
+	got, want := x.Hierarchy(), fresh.Hierarchy()
+	if !slices.Equal(got.Facades(), want.Facades()) || !reflect.DeepEqual(got.migrations(), want.migrations()) {
+		t.Errorf("%s facades %q and migrations %+v, want %q and %+v", how, got.Facades(), got.migrations(), want.Facades(), want.migrations())
+	}
+	for _, class := range want.Classes() {
+		root, rooted := got.FacadeRoot(class)
+		wantRoot, wantRooted := want.FacadeRoot(class)
+		if root != wantRoot || rooted != wantRooted {
+			t.Errorf("%s root of %s is %q, want %q", how, class, root, wantRoot)
+		}
 	}
 }

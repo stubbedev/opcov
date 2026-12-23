@@ -216,6 +216,7 @@ type function struct {
 	assigns      bool
 	gotos        []jumped
 	statics      []staticVar
+	globals      []string
 	closures     []closureSite
 	effects      *effects
 	references   *references

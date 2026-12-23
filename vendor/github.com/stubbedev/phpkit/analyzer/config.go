@@ -26,6 +26,10 @@ const (
 	StrictFloats
 	StrictMaybes
 	StrictBuiltins
+	// StrictAliases forgets what is known of a property once code that may
+	// write it has run, or the same property of what may be the same object is
+	// written.
+	StrictAliases
 )
 
 type Feature uint64
@@ -73,6 +77,7 @@ const (
 	FeatureCheckPlaceholderValues
 	FeatureCheckPlaceholdersStrictly
 	FeatureCheckAbstractInstantiation
+	FeatureCheckInternalUsage
 	// FeatureTrustCallables keeps what is known of $this when a callable the
 	// analyzer cannot see runs.
 	FeatureTrustCallables
@@ -86,7 +91,7 @@ const BleedingEdge = FeatureStaticVariablesFromUsages | FeatureClosureSignatures
 	FeatureReportSortsWithoutEffect | FeatureCheckReplacementCounts | FeatureCheckHaystackValues | FeatureReportTooWideBools |
 	FeatureKeepArraysApart | FeatureSealShapes | FeatureCheckForeachReferences | FeatureCheckDurations |
 	FeatureReportUnusedParameters | FeatureReportImportedTemplates | FeatureCheckWholeVersionRange |
-	FeatureCheckPlaceholderValues | FeatureCheckAbstractInstantiation
+	FeatureCheckPlaceholderValues | FeatureCheckAbstractInstantiation | FeatureCheckInternalUsage
 
 const strictFeatures = FeatureReportLoopOverwrites | FeatureReportMixedMissingReturn | FeatureReportMaybesInSignatures |
 	FeatureIsolateLoopScopes | FeatureReportDynamicProperties | FeatureReportCastKeys |
@@ -105,6 +110,7 @@ var featureCodes = [...]struct {
 	{FeatureCheckReplacementCounts, codes(TooFewReplacements)},
 	{FeatureCheckPlaceholderValues, codes(InvalidPlaceholderValue)},
 	{FeatureCheckAbstractInstantiation, codes(AbstractNewStatic)},
+	{FeatureCheckInternalUsage, codes(InternalUsage)},
 	{FeatureCheckHaystackValues, codes(ImpossibleHaystackValue)},
 	{FeatureReportTooWideBools, codes(TooWideBool)},
 	{FeatureCheckForeachReferences, codes(ForeachReferenceOverwrite)},

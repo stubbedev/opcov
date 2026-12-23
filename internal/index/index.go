@@ -20,6 +20,7 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/phpdoc"
+	"github.com/stubbedev/phpkit/phpfile"
 	"github.com/stubbedev/phpkit/plugins"
 	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/project"
@@ -111,12 +112,12 @@ type visit struct {
 }
 
 type scanned struct {
-	source     *Source
-	table      *symbols.Table
-	reach      reach
-	discovered bool
-	cached     cachedFile
-	fresh      bool
+	source   *Source
+	table    *symbols.Table
+	reach    reach
+	findings *application.Findings
+	cached   cachedFile
+	fresh    bool
 }
 
 func Build(p *Project, scans *Scans) (*Index, error) {
@@ -145,12 +146,14 @@ func BuildCached(p *Project, scans *Scans) (Cached, error) {
 
 func discover(p *Project, packages []composer.Package, files []scanned, providers []scripts.Provider) (*application.App, error) {
 	sources := make([]string, 0, len(files)+len(providers))
+	findings := make(map[string]*application.Findings, len(files))
 	held := heldFS{FS: p.FS(), texts: make(map[string]string, len(files))}
 	for _, f := range files {
-		if f.source.Abs == laravel.Path || !f.discovered {
+		if f.source.Abs == laravel.Path || f.findings == nil {
 			continue
 		}
 		sources = append(sources, f.source.Abs)
+		findings[f.source.Abs] = f.findings
 		if f.reach.parsed() {
 			held.texts[hostfs.Name(f.source.Abs)] = f.source.Src
 		}
@@ -160,7 +163,13 @@ func discover(p *Project, packages []composer.Package, files []scanned, provider
 			sources = append(sources, abs)
 		}
 	}
-	app, err := application.Discover(plugins.Project{Host: composer.Host{FS: held, Environ: p.env}, Autoload: p.Autoload(), Packages: packages, Sources: sources, Version: Version})
+	app, err := application.DiscoverHeld(
+		plugins.Project{Host: composer.Host{FS: held, Environ: p.env}, Autoload: p.Autoload(), Packages: packages, Sources: sources, Version: Version},
+		func(path string) (*application.Findings, bool) {
+			found, ok := findings[path]
+			return found, ok
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf(errRuntime, p.Root(), err)
 	}
@@ -616,7 +625,12 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 		References: referencedClasses(tree, src, resolved, v.reach),
 		includes:   included(abs, table),
 	}
-	f := scanned{source: source, table: table, reach: v.reach, discovered: application.Reads([]byte(src))}
+	f := scanned{source: source, table: table, reach: v.reach}
+	if application.Reads([]byte(src)) {
+		if err := phpfile.Inspect(v.abs, src, func(file *phpfile.File) { f.findings = application.Find(file, Version) }); err != nil {
+			return scanned{}, fmt.Errorf(errParse, v.abs, err)
+		}
+	}
 	if v.reach.parsed() {
 		source.tree.Store(tree)
 		source.hold(src, func() scripts.Syntax { return scripts.Syntax{Tree: tree, Names: resolved} })
