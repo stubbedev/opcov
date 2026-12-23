@@ -170,3 +170,21 @@ func TestAMethodSeesTheArgumentsOfItsCall(t *testing.T) {
 		}
 	}
 }
+
+func TestASetTooLargeToFollowIsUnknown(t *testing.T) {
+	arms := make([]string, alternatives+1)
+	for i := range arms {
+		arms[i] = fmt.Sprintf("%d => ['key%d' => 'value']", i, i)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"appends under every pair of keys", `$map = []; foreach (['a', 'b', 'c', 'd'] as $i) { foreach (['k', 'l', 'm', 'n'] as $j) { if (rand()) { $map[$i][$j][] = $i . $j; } } } return $map;`, `unknown`},
+		{"writes under keys in either order", `$map = []; foreach (['a', 'b', 'c'] as $i) { foreach (['k', 'l', 'm'] as $j) { foreach (['x', 'y'] as $k) { if (rand()) { $map[$i][$j][$k] = $i; } else { $map[$j][$i][] = $k; } } } } return $map;`, `unknown`},
+		{"a key only some of many arrays hold", `$map = match (rand()) { ` + strings.Join(arms, ", ") + ` }; return $map['key0'];`, `"value" | unknown`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := evaluated(t, c.body); got != c.want {
+				t.Errorf("%s\n got %s\nwant %s", c.body, got, c.want)
+			}
+		})
+	}
+}

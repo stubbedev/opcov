@@ -115,6 +115,10 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov graph --diff` types the base side by its own migrations, `config/` and
   `bootstrap/` files when the diff changes them, instead of reusing the head's
   types for the files the diff leaves alone.
+- `opcov consumers`, `graph` and `check` no longer run out of memory on a Laravel
+  application whose code fills a nested array in nested loops. An array with too
+  many possible contents counts as unknown beside what is known of it, so it can
+  only add consumers.
 - `opcov consumers`, `graph` and `check` read a container key held in a private
   static property that nothing writes: with `private static $repo = Repo::class`,
   `app(self::$repo)->fetch()` is a typed use of `Repo::fetch` and no longer a

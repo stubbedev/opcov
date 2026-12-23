@@ -26,6 +26,7 @@ type activation struct {
 	unit    *unit
 	frame   frame
 	dynamic bool
+	nested  int
 }
 
 func (a *activation) entry() *state {
@@ -363,7 +364,10 @@ func (a *activation) iterates(loop ast.Foreach, s *state) paths {
 
 func (a *activation) loops(before *state, always bool, body func(*state) paths) paths {
 	head, found := before.fork(), len(a.e.found)
-	for round := range mostRounds + 1 {
+	rounds := mostRounds >> (nestedShift * a.nested)
+	a.nested++
+	defer func() { a.nested-- }()
+	for round := range rounds + 1 {
 		ran := body(head.fork())
 		a.e.found = a.e.found[:found]
 		_, continued := a.leave(&paths{}, ran)
@@ -374,7 +378,7 @@ func (a *activation) loops(before *state, always bool, body func(*state) paths) 
 		if next.equals(head) {
 			break
 		}
-		if round == mostRounds {
+		if round == rounds {
 			next = widened(head, next)
 		}
 		head = next

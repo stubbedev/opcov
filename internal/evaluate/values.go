@@ -11,7 +11,11 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
-const alternatives = 64
+const (
+	alternatives = 64
+	mostChosen   = 1 << 10
+	mostHeld     = 1 << 16
+)
 
 type Kind uint8
 
@@ -57,6 +61,8 @@ type Value struct {
 	Events  []string
 	Entries []Entry
 	id      string
+	size    int
+	chosen  int
 }
 
 func (v Value) identified() Value {
@@ -82,7 +88,32 @@ func (v Value) identified() Value {
 
 type Possible struct{ values []Value }
 
-func Of(v Value) Possible { return Possible{values: []Value{v.identified()}} }
+func Of(v Value) Possible {
+	v.size, v.chosen = 1, 0
+	for _, entry := range v.Entries {
+		v.size += 1 + entry.Value.size()
+		v.chosen += entry.Value.chosen()
+	}
+	if v.size > mostHeld || v.chosen > mostChosen {
+		return unknown
+	}
+	return Possible{values: []Value{v.identified()}}
+}
+
+func (p Possible) size() int {
+	size := 0
+	for _, v := range p.values {
+		size += v.size
+	}
+	return size
+}
+
+func (p Possible) chosen() int {
+	if len(p.values) == 1 {
+		return p.values[0].chosen
+	}
+	return p.size()
+}
 
 func TextOf(text string) Possible { return Of(Value{Kind: Text, Text: text}) }
 
@@ -99,7 +130,7 @@ func boolOf(set bool) Possible {
 }
 
 var (
-	unknown    = Of(Value{Kind: Unknown})
+	unknown    = Possible{values: []Value{Value{Kind: Unknown, size: 1}.identified()}}
 	null       = Of(Value{Kind: Null})
 	dispatcher = Of(Value{Kind: Dispatcher})
 )
@@ -133,6 +164,17 @@ func (p Possible) equals(other Possible) bool {
 }
 
 func (p Possible) Or(other Possible) Possible {
+	either := p.union(other)
+	if either.fits() {
+		return either
+	}
+	if known := unknown.union(either.collapsed()); known.fits() {
+		return known
+	}
+	return unknown
+}
+
+func (p Possible) union(other Possible) Possible {
 	switch {
 	case p.IsEmpty():
 		return other
@@ -141,28 +183,19 @@ func (p Possible) Or(other Possible) Possible {
 	}
 	values := slices.Concat(p.values, other.values)
 	slices.SortFunc(values, func(a, b Value) int { return cmp.Compare(a.id, b.id) })
-	return Possible{values: slices.CompactFunc(values, func(a, b Value) bool { return a.id == b.id })}.bounded()
+	return Possible{values: slices.CompactFunc(values, func(a, b Value) bool { return a.id == b.id })}
 }
 
-func (p Possible) bounded() Possible {
-	if len(p.values) <= alternatives {
-		return p
-	}
-	var merged []Entry
-	var kept Possible
+func (p Possible) fits() bool { return len(p.values) <= alternatives && p.chosen() <= mostChosen }
+
+func (p Possible) collapsed() Possible {
+	var entries []Entry
 	for _, v := range p.values {
-		if v.Kind != Array {
-			kept.values = append(kept.values, v)
-			continue
-		}
 		for _, entry := range v.Entries {
-			merged = inserted(merged, entry.Key, entry.Value)
+			entries = inserted(entries, entry.Key, entry.Value)
 		}
 	}
-	if len(kept.values) >= alternatives {
-		kept = unknown
-	}
-	return kept.Or(arrayOf(merged))
+	return p.without(Array).union(arrayOf(entries))
 }
 
 func (p Possible) mapped(apply func(Value) Possible) Possible {

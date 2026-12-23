@@ -30,6 +30,7 @@ const (
 
 	deepestCall = 8
 	mostRounds  = 16
+	nestedShift = 2
 )
 
 type Registering uint8
