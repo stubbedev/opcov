@@ -45,9 +45,9 @@ as the release notes, and refuses to release a version that has no section here.
 - The extension needs less memory: the hits of a test take one to two bytes each instead
   of twelve, and a function keeps its branches and loops instead of its control-flow
   graph. `\opcov\write_report()` builds the entries of the report on every core.
-- `opcov consumers`, `graph` and `check` analyse fewer files: a question about one method
-  of a Laravel project takes about a quarter less work, and Blade templates compile with
-  a quarter of the memory.
+- `opcov consumers`, `graph` and `check` analyse fewer files, and a trait once for all the
+  classes it is the same in: a question about one method of a Laravel project takes about
+  half the work, and Blade templates compile with a quarter of the memory.
 - A function is analysed and gets its probes when it first runs instead of when
   its file is compiled, so code no test calls costs neither time nor memory
   until the report is written
