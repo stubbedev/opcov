@@ -244,7 +244,7 @@ type facts struct {
 func readFacts(x *index.Index) *facts {
 	found := &facts{migrated: readMigrated(x)}
 	for _, source := range slices.Concat(x.Sources(), x.ProviderSources()) {
-		if strings.Contains(strings.ToLower(source.Src), globalScoping[0]) {
+		if strings.Contains(source.Lowered(), globalScoping[0]) {
 			found.readScopes(&file{x: x, source: source})
 		}
 	}

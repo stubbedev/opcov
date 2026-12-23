@@ -94,8 +94,8 @@ func (s *Searcher) accesses(property string) []propertyAccess {
 	var found []propertyAccess
 	needles := map[string]bool{strings.ToLower(property): true}
 	var mentioning []int
-	for i := range s.x.Sources() {
-		if mentions(s.lowered[i], needles) {
+	for i, source := range s.x.Sources() {
+		if mentions(source.Lowered(), needles) {
 			mentioning = append(mentioning, i)
 		}
 	}

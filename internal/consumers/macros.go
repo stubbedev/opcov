@@ -308,8 +308,8 @@ func (s *Searcher) macroParameters(registering []int) macroParameters {
 
 func (s *Searcher) macroCalls(arena *types.Arena, wanted map[string]bool) map[string]observed {
 	var mentioning []int
-	for i := range s.x.Sources() {
-		if mentions(s.lowered[i], wanted) {
+	for i, source := range s.x.Sources() {
+		if mentions(source.Lowered(), wanted) {
 			mentioning = append(mentioning, i)
 		}
 	}

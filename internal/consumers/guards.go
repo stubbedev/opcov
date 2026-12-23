@@ -114,13 +114,13 @@ func (s *Searcher) namesDriver(i int) bool {
 	if _, template := s.x.Views().Template(s.x.Sources()[i].Path); template {
 		return false
 	}
-	text := s.lowered[i]
+	text := s.x.Sources()[i].Lowered()
 	return strings.Contains(text, functionAuth) && slices.ContainsFunc(driverRegistrars, func(name string) bool { return strings.Contains(text, name) })
 }
 
 func (s *Searcher) namingDrivers() []int {
 	var naming []int
-	for i := range s.lowered {
+	for i := range s.surveys {
 		if s.namesDriver(i) {
 			naming = append(naming, i)
 		}

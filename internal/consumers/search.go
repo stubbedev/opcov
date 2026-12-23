@@ -3,7 +3,6 @@ package consumers
 import (
 	"cmp"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -91,11 +90,24 @@ type memo struct {
 	facts atomic.Pointer[facts]
 }
 
+type survey struct {
+	source  *index.Source
+	dynamic func() bool
+	hooks   func() *hooks
+}
+
+func newSurvey(source *index.Source) *survey {
+	return &survey{
+		source:  source,
+		dynamic: sync.OnceValue(func() bool { return namesDynamically(source) }),
+		hooks:   sync.OnceValue(func() *hooks { return scanHooks(source) }),
+	}
+}
+
 type Searcher struct {
 	x          *index.Index
 	memos      []*memo
-	lowered    []string
-	dynamic    []func() bool
+	surveys    []*survey
 	hooks      []*hooks
 	wirings    []*wiring
 	wired      func() []*wiring
@@ -118,7 +130,7 @@ type Searcher struct {
 func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
-		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
+		x: x, memos: make([]*memo, len(sources)), surveys: make([]*survey, len(sources)),
 		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: plugins,
 		takers: sync.OnceValue(func() *nameTakers { return readNameTakers(x.Hierarchy()) }),
 	}
@@ -151,9 +163,7 @@ func (s *Searcher) analyzerWith(extenders []analyzer.Extender) *analyzer.Analyze
 
 func (s *Searcher) reset(i int, source *index.Source) {
 	s.memos[i] = &memo{}
-	s.lowered[i] = strings.ToLower(source.Src)
-	s.dynamic[i] = sync.OnceValue(func() bool { return namesDynamically(source) })
-	s.hooks[i] = nil
+	s.surveys[i] = newSurvey(source)
 	s.wirings[i] = nil
 	s.pest = sync.OnceValue(s.newPestCases)
 	s.wired = sync.OnceValue(s.scanWirings)
@@ -195,7 +205,7 @@ func (s *Searcher) newViewData() viewData {
 	catalog := s.x.Views()
 	var rendering []int
 	for i, source := range s.x.Sources() {
-		if _, template := catalog.Template(source.Path); !template && rendersViews(s.lowered[i]) {
+		if _, template := catalog.Template(source.Path); !template && rendersViews(source.Lowered()) {
 			rendering = append(rendering, i)
 		}
 	}
@@ -208,11 +218,7 @@ func (s *Searcher) newViewData() viewData {
 }
 
 func (s *Searcher) newPestCases() *pestCases {
-	parallel.For(len(s.hooks), func(i int) {
-		if s.hooks[i] == nil {
-			s.hooks[i] = scanHooks(s.x.Sources()[i])
-		}
-	})
+	parallel.For(len(s.hooks), func(i int) { s.hooks[i] = s.surveys[i].hooks() })
 	return newPestCases(s.x, s.hooks)
 }
 
@@ -292,7 +298,16 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 	return edited.Rebuild, nil
 }
 
+func (s *Searcher) shareSurveys(donor *Searcher) {
+	for i, source := range s.x.Sources() {
+		if from, ok := donor.x.Position(source.Path); ok && donor.surveys[from].source == source {
+			s.surveys[i] = donor.surveys[from]
+		}
+	}
+}
+
 func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
+	s.shareSurveys(donor)
 	affected, ok := s.x.Affected(donor.x, changed, implicitMethods)
 	if !ok || !s.pest().same(donor.pest()) {
 		return nil
@@ -446,7 +461,7 @@ func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around s
 		return f
 	}
 	if result != nil {
-		f.renders = viewRenders(h, dst, source, strings.ToLower(source.Src), result.TypeOf)
+		f.renders = viewRenders(h, dst, source, source.Lowered(), result.TypeOf)
 	}
 	return f
 }
@@ -485,7 +500,7 @@ func (s *Searcher) wanted(request target.Request, m *matcher) []int {
 			}
 			continue
 		}
-		if everywhere || mentions(s.lowered[i], needles) || namesMembers && s.dynamic[i]() || rendersNeeded(s.lowered[i], needles) {
+		if everywhere || mentions(source.Lowered(), needles) || namesMembers && s.surveys[i].dynamic() || rendersNeeded(source.Lowered(), needles) {
 			wanted = append(wanted, i)
 		}
 	}

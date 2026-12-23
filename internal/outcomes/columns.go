@@ -20,7 +20,7 @@ func unknownKeys(string) (laravel.ModelKey, laravel.Presence) {
 
 func readMigrated(x *index.Index) migrated {
 	for _, source := range slices.Concat(x.Sources(), x.ProviderSources()) {
-		text := strings.ToLower(source.Src)
+		text := source.Lowered()
 		if slices.ContainsFunc(migrationLoaders, func(loader string) bool { return strings.Contains(text, loader) }) {
 			return migrated{}
 		}

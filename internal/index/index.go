@@ -45,18 +45,19 @@ const (
 )
 
 type Source struct {
-	Path       string
-	Abs        string
-	Src        string
-	Tree       *ast.File
-	Names      *names.Table
-	Scan       *codex.File
-	References []string
-	includes   []string
-	parsed     scripts.Parsed
-	hooks      func() views.Hooks
-	bodies     func() modelBodies
-	users      atomic.Int32
+	Path          string
+	Abs           string
+	Src           string
+	Tree          *ast.File
+	Names         *names.Table
+	Scan          *codex.File
+	References    []string
+	includes      []string
+	parsed        scripts.Parsed
+	hooks         func() views.Hooks
+	bodies        func() modelBodies
+	writesStatics func() bool
+	users         atomic.Int32
 }
 
 type Stats struct {
@@ -514,6 +515,7 @@ func (s *Source) hold(src string, tree *ast.File, resolved *names.Table) {
 	s.parsed = scripts.NewParsed(s.Abs, src, tree, resolved)
 	s.hooks = sync.OnceValue(func() views.Hooks { return views.Collect(tree, src, resolved) })
 	s.bodies = sync.OnceValue(func() modelBodies { return readModelBodies(s) })
+	s.writesStatics = sync.OnceValue(s.mayWriteStatics)
 }
 
 func (s *Source) prepare() {

@@ -121,7 +121,7 @@ func (r *writeReader) reflectedStatic(n ast.Node) {
 			w.property.Name = strings.Clone(name)
 		}
 	}
-	w.suspected = strings.EqualFold(method, MethodSetValue) && !strings.Contains(strings.ToLower(r.source.Src), reflectionPrefix)
+	w.suspected = strings.EqualFold(method, MethodSetValue) && !strings.Contains(r.source.Lowered(), reflectionPrefix)
 	r.found.statics = append(r.found.statics, w)
 }
 
@@ -159,7 +159,7 @@ func (x *Index) readStaticWrites() []staticWrite {
 	sources := x.parsedSources()
 	found := make([][]staticWrite, len(sources))
 	parallel.For(len(sources), func(i int) {
-		if sources[i].mayWriteStatics() {
+		if sources[i].writesStatics() {
 			found[i] = x.propertyWrites(sources[i]).statics
 		}
 	})
