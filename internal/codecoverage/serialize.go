@@ -24,7 +24,6 @@ const (
 	negativeMarker   = '-'
 	firstDigit       = '0'
 	lastDigit        = '9'
-	integerBits      = 64
 	maxIntegerDigits = 20
 )
 
@@ -72,8 +71,8 @@ func numericKey(key string) (int, bool) {
 			return 0, false
 		}
 	}
-	value, err := strconv.ParseInt(key, decimalBase, integerBits)
-	return int(value), err == nil
+	value, err := strconv.Atoi(key)
+	return value, err == nil
 }
 
 func (w *serialWriter) key(key string) {

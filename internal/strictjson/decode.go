@@ -2,7 +2,6 @@ package strictjson
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -56,7 +55,10 @@ const (
 	hexEscapeDigits  = 4
 	hexBase          = 16
 	decimalBase      = 10
+	uint8Bits        = 8
+	uint32Bits       = 32
 	uint64Bits       = 64
+	hexEscapeBits    = 16
 	floatFormat      = 'f'
 	floatPrecision   = -1
 	floatSuffix      = ".0"
@@ -228,7 +230,7 @@ func isDigit(c byte) bool {
 	return c >= charZero && c <= charNine
 }
 
-func (d *Decoder) unsigned(limit uint64, expected string) (uint64, error) {
+func (d *Decoder) unsigned(bits int, expected string) (uint64, error) {
 	kind, err := d.Peek()
 	if err != nil {
 		return 0, err
@@ -250,14 +252,14 @@ func (d *Decoder) unsigned(limit uint64, expected string) (uint64, error) {
 		}
 		return 0, d.consumedError(fmt.Sprintf(msgInvalidValue, fmt.Sprintf(unexpectedInt, n.text), expected))
 	}
-	value, err := strconv.ParseUint(n.text, decimalBase, uint64Bits)
-	if err != nil {
+	value, err := strconv.ParseUint(n.text, decimalBase, bits)
+	if err == nil {
+		return value, nil
+	}
+	if _, err := strconv.ParseUint(n.text, decimalBase, uint64Bits); err != nil {
 		return 0, d.consumedError(fmt.Sprintf(msgInvalidType, floatUnexpected(n.text), expected))
 	}
-	if value > limit {
-		return 0, d.consumedError(fmt.Sprintf(msgInvalidValue, fmt.Sprintf(unexpectedInt, n.text), expected))
-	}
-	return value, nil
+	return 0, d.consumedError(fmt.Sprintf(msgInvalidValue, fmt.Sprintf(unexpectedInt, n.text), expected))
 }
 
 func floatUnexpected(text string) string {
@@ -273,25 +275,26 @@ func floatUnexpected(text string) string {
 }
 
 func (d *Decoder) Uint8() (uint8, error) {
-	value, err := d.unsigned(math.MaxUint8, ExpectU8)
+	value, err := d.unsigned(uint8Bits, ExpectU8)
 	return uint8(value), err
 }
 
 func (d *Decoder) Uint32() (uint32, error) {
-	value, err := d.unsigned(math.MaxUint32, ExpectU32)
+	value, err := d.unsigned(uint32Bits, ExpectU32)
 	return uint32(value), err
 }
 
 func (d *Decoder) NonZeroUint32() (uint32, error) {
-	value, err := d.unsigned(math.MaxUint32, ExpectNonZeroU32)
+	value, err := d.unsigned(uint32Bits, ExpectNonZeroU32)
 	if err == nil && value == 0 {
 		return 0, d.consumedError(fmt.Sprintf(msgInvalidValue, fmt.Sprintf(unexpectedInt, strconv.FormatUint(value, decimalBase)), ExpectNonZeroU32))
 	}
 	return uint32(value), err
 }
 
-func (d *Decoder) Usize() (uint64, error) {
-	return d.unsigned(math.MaxUint64, ExpectUsize)
+func (d *Decoder) Usize() (int, error) {
+	value, err := d.unsigned(strconv.IntSize-1, ExpectUsize)
+	return int(value), err
 }
 
 func (d *Decoder) String() (string, error) {
@@ -390,7 +393,7 @@ func (d *Decoder) hex4() (rune, error) {
 		d.pos = len(d.data)
 		return 0, d.consumedError(msgEOFString)
 	}
-	value, err := strconv.ParseUint(string(d.data[d.pos:d.pos+hexEscapeDigits]), hexBase, uint64Bits)
+	value, err := strconv.ParseUint(string(d.data[d.pos:d.pos+hexEscapeDigits]), hexBase, hexEscapeBits)
 	if err != nil {
 		return 0, d.peekError(msgInvalidEscape)
 	}

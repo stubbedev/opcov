@@ -25,7 +25,7 @@ type status struct {
 type probeRun struct {
 	covered    []uint32
 	executable []uint32
-	outcomes   uint64
+	outcomes   int
 }
 
 type childReport struct {
@@ -98,7 +98,7 @@ var (
 	decodeProbe = object(structProbe, []member[probeRun]{
 		required("covered", func(p *probeRun) *[]uint32 { return &p.covered }, list(number)),
 		required("executable", func(p *probeRun) *[]uint32 { return &p.executable }, list(number)),
-		required("outcomes", func(p *probeRun) *uint64 { return &p.outcomes }, (*strictjson.Decoder).Usize),
+		required("outcomes", func(p *probeRun) *int { return &p.outcomes }, (*strictjson.Decoder).Usize),
 	})
 	decodeChild = object(structChild, []member[childReport]{
 		required("loaded", func(c *childReport) *bool { return &c.loaded }, flag),

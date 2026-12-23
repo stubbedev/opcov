@@ -2,6 +2,7 @@ package strictjson
 
 import (
 	"bytes"
+	"math"
 	"strconv"
 	"testing"
 
@@ -36,6 +37,23 @@ func TestUint32MatchesSerde(t *testing.T) {
 		}
 		if strconv.FormatUint(uint64(got), decimalBase) != c[1] {
 			t.Errorf(errDecoded, c[0], got, err, c[1])
+		}
+	}
+}
+
+func TestUsizeRefusesACountNoIntHolds(t *testing.T) {
+	for text, want := range map[string]string{
+		strconv.Itoa(math.MaxInt): "",
+		"9223372036854775808":     "invalid value: integer `9223372036854775808`, expected usize at line 1 column 19",
+		"18446744073709551616":    "invalid type: floating point `18446744073709552000.0`, expected usize at line 1 column 20",
+	} {
+		var got int
+		err := Decode([]byte(text), func(d *Decoder) (err error) {
+			got, err = d.Usize()
+			return err
+		})
+		if want == "" && (err != nil || strconv.Itoa(got) != text) || want != "" && (err == nil || err.Error() != want) {
+			t.Errorf(errDecoded, text, got, err, want)
 		}
 	}
 }

@@ -501,9 +501,7 @@ var diagnosticDecoders = []func(*strictjson.Decoder, strictjson.Struct) (Diagnos
 			case 1:
 				found.Opcode, err = DecodeOpcodeJSON(d)
 			default:
-				var count uint64
-				count, err = d.Usize()
-				found.Count = int(count)
+				found.Count, err = d.Usize()
 			}
 			return err
 		})
