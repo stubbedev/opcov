@@ -100,7 +100,9 @@ there:
 | `Slice[T]` | `n` consecutive `T`s | `MakeSlice`, `ResizeSlice` | `FreeSlice` |
 | `String` | UTF-8 bytes | `NewString`, `AppendString` | `FreeString` |
 | `Ref[T]` | nothing | `Ptr.Ref`, `Slice.Ref`, `typedarena` | its owner |
-| `View[T]` | nothing | `Slice.View` | its owner |
+| `View[T]` | nothing | `Slice.View`, `Region.View` | its owner |
+| `ConstRef[T]` | nothing, read-only | `Ptr.Const`, `Ref.Const` | its owner |
+| `ConstView[T]` | nothing, read-only | `Slice.Const`, `View.Const`, `String.Const`, `Region.Const`, `Vector.Const` | its owner |
 | `Index[T]` | nothing, in 4 bytes | `Region.Grow`, `Region.IndexAt` | its `Region` |
 | `pool.Item[T]` | one `T` | `Pool.Get` | `Pool.Put` |
 | `Pinned[T]` | a pin of a Go `*T` | `Pin` | `Unpin`, `Pins.UnpinAll` |
@@ -112,6 +114,14 @@ there:
 `Ptr.Value`, `Slice.Elems` and `String.String` hand out ordinary Go pointers,
 slices and strings for access. Those stay valid until the handle is freed or
 resized and must not outlive it.
+
+### Read-only handles
+
+`ConstRef` and `ConstView` give code read access without write access: `Load`,
+`At`, `All`, `Values` and `CopyTo` return copies, and nothing returns a pointer or
+slice to write through. Like `Ref` and `View` they own nothing, are not checked
+for liveness, and may be stored off-heap. `ConstString` reads a `ConstView[byte]`
+as a string without copying.
 
 ### Pinned Go objects
 
@@ -186,6 +196,100 @@ Registered types may hold memory handles such as `memory.String`; the `Value`
 copies the handle, not what it owns. `memory.CheckType` applies the same
 pointer check to any type.
 
+## Read-only containers
+
+`hashmap.Const`, `hashmap.ConstStrings`, `btree.Const` and `intern.Const` are the
+read-only sides of the containers: lookups, `Len` and iteration. A function that
+only reads takes one, so it can be handed a `Map`, an `Inline` or a frozen map and
+cannot change the entries through it short of a type assertion. `Vector.Const`
+and `Inline.Const` return a `memory.ConstView`.
+
+## Frozen containers
+
+A lookup table built once and read many times, such as a dictionary, a routing
+table or an index shipped with a binary, does not need to be a mutable hash table
+rebuilt at every start. `hashmap.Freeze` and `hashmap.FreezeStrings` build an
+immutable map into a `memory.Image`: a hash index of 4 bytes per entry and the
+entries, each key stored next to its value, so a lookup reads two places in the
+file. `WriteFile` saves it atomically, and
+`OpenFrozen` and `OpenFrozenStrings` map the file read-only, so it loads in the
+time it takes to map a file, costs the Go heap nothing, and is shared through the
+page cache by every process that maps it.
+
+```go
+f, err := hashmap.Freeze(a, m.All()) // or maps.All(goMap), or any iter.Seq2
+err = f.WriteFile("table.img")
+err = f.Close()
+
+g, err := hashmap.OpenFrozen[uint64, uint32]("table.img")
+v, ok := g.Get(42)
+```
+
+The index hashes key bytes with a function that is the same in every process and
+on every platform, so keys must be compared by their bytes: integers, booleans,
+and arrays and structs of them without padding. Floats and padded structs return
+`ErrKeyLayout`; a key given twice `ErrDuplicateKey`. Values must be plain data. A
+bucket holds at most 32 keys, and the layout depends only on the entries, so the
+same entries always write the same file. A file is tied to the byte order and to
+the layout of its key and value types, which `OpenFrozen` checks. A lookup of
+a `uint64` key takes about 24 ns here in a table of 2¹⁶ entries, which stays in
+cache, and about 80 ns in one of 2²² entries, where both reads miss it.
+
+`btree.Freeze` does the same for an ordered map: the entries, in any order, sorted
+by the given comparison into a keys and a values section, searched by bisection.
+`btree.OpenFrozen` takes the same comparison. It supports `Get`, `Min`, `Max` and
+the ordered iterators of `Tree`, and keys need only be plain data.
+
+`intern.Freeze` turns a `Table` into an `intern.Frozen` that keeps every
+`Symbol` the table assigned, so Symbols stored in files or sent to other
+processes resolve through `OpenFrozen` without loading the strings. Its slots
+keep each Symbol next to the place of its text, so a lookup reads the index, one
+slot and the text: about 380 ns in a table of 2²² strings where all three miss
+the cache.
+
+`intern.Open(a, path, maxBytes)` is a `Table` that keeps interning but persists:
+each new string is appended to a file-backed region as it is interned, `Text`
+reads it from the mapping, and a reopened file gives back the same Symbols. Only
+the hash index is rebuilt on open, from the allocator. A string cut short by a
+crash is dropped on the next open, and `Sync` makes the strings durable.
+
+## Containers inside off-heap values
+
+A `vector.Vector` or `hashmap.Map` holds its allocator and Go slices or closures,
+so it lives on the Go heap and cannot be a field of an off-heap value.
+`vector.Inline`, `hashmap.Inline`, `hashmap.InlineStrings`, `btree.Inline` and
+`pool.Inline` hold only handles and plain data, so they can: as fields of a value
+from `memory.New`, elements of a vector, or values of another map, which makes a
+whole `map[K][]V`, `map[K]map[string]V` or map of ordered maps off-heap. Calls
+that allocate or free take the allocator, which must be the same on every call.
+The zero value is empty, holds no memory, and is ready for use, so a zeroed
+allocation needs no setup. An inline container is a handle: copying it copies
+the reference, not the entries.
+
+```go
+type node struct {
+	ID    uint32
+	Edges hashmap.Inline[uint32, float32]
+}
+n, err := memory.New[node](a)
+err = n.Value().Edges.Set(a, 7, 0.5)
+w, ok := n.Value().Edges.Get(7)
+err = n.Value().Edges.Free(a)
+```
+
+A `btree.Tree` is sorted by a function, which an off-heap value cannot hold, so
+`btree.Inline` takes its order as a type: `btree.Ordered[K]` for `cmp.Compare`,
+or any type whose zero value has a `Compare(a, b K) int` method. The indirect call
+makes it about 5% slower than a `Tree`. The zero `pool.Inline` is not usable;
+`pool.MakeInline(chunkSize)` returns one that allocates nothing until its first
+`Get`.
+
+```go
+type series struct {
+	Points btree.Inline[int64, float64, btree.Ordered[int64]]
+}
+```
+
 ## Pointer-holding types
 
 Types with strings, slices, maps, funcs or interfaces cannot live off-heap.
@@ -229,7 +333,11 @@ about to be overwritten, except that a new value of a type holding handles is al
 zeroed: the collector inspects the old contents of a handle as it is overwritten. `NewFrom` and `SliceFrom` allocate and copy in one call.
 
 Anything larger gets its own mapping rounded up to whole OS pages, starting on a
-page: a 1024×1024 RGBA buffer (4 MiB) reserves 4 MiB plus at most one page.
+page: a 1024×1024 RGBA buffer (4 MiB) reserves 4 MiB plus at most one page. The
+allocator's table of these mappings is itself off-heap, mapped from the OS, so
+they cost the collector nothing however many there are: a full `runtime.GC()`
+with 200,000 live 16 KiB allocations took 2.5 ms while the table was a Go map and
+takes 0.11 ms now.
 `Stats.Bytes` reports these reservations. On Linux, growing one remaps it instead
 of copying, so no moment holds both copies, and shrinking unmaps the tail in place
 on every Unix.
@@ -279,6 +387,13 @@ the elements and length to stable storage (`msync` and `fsync`, or
 region with a memfd; hand `r.File()` to a child in `exec.Cmd.ExtraFiles` and open
 it there with `NewRegionFile`.
 
+`OpenConstRegion[T](path)` and `NewConstRegionFile[T](f)` map a region file
+read-only, from a file opened read-only, so any number of readers share the
+page cache. A `ConstRegion` has no `Grow`, `Truncate` or element pointers:
+`At`, `Ref` and `Elems` hand out copies and read-only handles, and the mapping
+itself is read-only. It sees the elements the file held when it was opened, and
+reading an element that a writer truncated away since faults.
+
 What is guaranteed:
 
 - Writes reach the file's page cache at once: other processes mapping it see
@@ -295,6 +410,19 @@ What is guaranteed:
 - Files are tied to the byte order and the layout of `T`, not to an address.
 - One process at a time may `Grow` or `Truncate`; others see the length the file
   had when they opened it.
+
+#### Images
+
+An `Image` is an immutable set of typed sections of plain data, the format the
+frozen containers are stored in. `NewImageBuilder` and `MakeSection` fill
+sections from an allocator, `Build` seals them, `WriteFile` writes them to a
+temporary file, syncs it and renames it into place, and `OpenImage` maps the
+file back read-only. `Section[T]` returns a section as a `ConstView[T]` straight
+from the mapping, with no decoding and no Go heap. The file records a kind,
+checked on open, and the size, alignment and field layout of each section's
+type, checked by `Section`. Sections may not hold memory handles, whose addresses
+mean nothing in a file. The structure of a file is validated on open; the
+contents of its sections are trusted.
 
 #### Protection
 
@@ -391,16 +519,16 @@ parent's add up to the true total, so pass both to `SyncMemoryLimit`.
 | Package | What it is |
 | --- | --- |
 | `memory` | Allocators, `Region` (anonymous or file-backed), the `Ptr`, `Ref`, `Slice`, `View`, `Index`, `String` and `Pinned` handles, and `Owned` |
-| `vector` | Growable slice: `Push`, `Pop`, `At`, `Ptr`, `Set`, `RemoveAt`, `DeleteFunc`, `Truncate`, `Reserve`, `Clip`, `All`, `Values`, `From`, and `Append` for bulk copies; `NewStable` never moves |
-| `hashmap` | Swiss table: `Map` for comparable keys with an optional `Hasher` such as `Int`, `Strings` for text keys looked up without allocating; `Contains`, `Keys`, `Values`, `Clear`, `Clip`, a capacity hint, `Map.GetOrSet` and `Map.Upsert` that hash once, and `Map.GetMany` for batched lookups that overlap their cache misses |
-| `btree` | Ordered map with `Min`, `Max`, `All`, `Keys`, `Values`, `From`, `Range` and `Backward` |
-| `intern` | One copy of each distinct string, named by a 4-byte `Symbol` |
+| `vector` | Growable slice: `Push`, `Pop`, `At`, `Ptr`, `Set`, `RemoveAt`, `DeleteFunc`, `Truncate`, `Reserve`, `Clip`, `All`, `Values`, `Const`, `From`, and `Append` for bulk copies; `NewStable` never moves; `Inline` to store inside off-heap values |
+| `hashmap` | Swiss table: `Map` for comparable keys with an optional `Hasher` such as `Int`, `Strings` for text keys looked up without allocating, `Inline` and `InlineStrings` to store inside off-heap values; `Contains`, `Keys`, `Values`, `Clear`, `Clip`, a capacity hint, `Map.GetOrSet` and `Map.Upsert` that hash once, and `Map.GetMany` for batched lookups that overlap their cache misses; `Freeze` and `FreezeStrings` for immutable maps in an `Image` |
+| `btree` | Ordered map with `Min`, `Max`, `All`, `Keys`, `Values`, `From`, `Range` and `Backward`; `Inline` to store inside off-heap values, `Freeze` for an immutable one in an `Image` |
+| `intern` | One copy of each distinct string, named by a 4-byte `Symbol`; `Open` for a table whose strings and Symbols persist in a file, `Freeze` for an immutable one in an `Image` |
 | `bufpool` | Recycled byte buffers of power-of-two sizes, aligned for direct I/O |
 | `ring` | Bounded lock-free queue from one goroutine to one other |
 | `linkedlist` | Doubly linked list in one pooled node vector linked by index; freed nodes are reused, `Clip` compacts |
 | `minheap` | Binary heap ordered by a `less` func, with `DeleteFunc` and `Clip` |
 | `typedarena` | Chunked bump allocator for one type, handing out `Ref`s; `Reset` reuses its warm chunks, `Free` releases them |
-| `pool` | Free-list allocator for one type: `Get` and `Put` individual values without touching the allocator |
+| `pool` | Free-list allocator for one type: `Get` and `Put` individual values without touching the allocator; `Inline` to store inside off-heap values |
 | `heapref` | Go-heap values such as funcs, interfaces and maps named from off-heap memory by pointer-free handles: `Table`, `Weak` and `Funcs` |
 | `union` | Tagged union: a `Value` holds one value of any registered pointer-free type, so interface-typed data can live off-heap |
 | `heapslab` | `Pool` and `Arena` for one type that holds Go pointers, carved from Go-heap chunks; `Put` and `Reset` zero what they take back |
@@ -471,10 +599,10 @@ from downloading itself.
 
 ## CI
 
-`.github/workflows/test.yml` runs vet and tests on Linux, macOS and Windows,
+`.github/workflows/test.yml` runs vet and tests on Linux and Windows,
 with and without `memory_unchecked`,
-the race detector on Linux and macOS, the tests as a 32-bit program, cross-builds for
-arm64, 386, FreeBSD and Windows on arm64, golangci-lint, and a minute of fuzzing per
+the race detector on Linux, the tests as a 32-bit program, cross-builds for
+arm64, 386, macOS, FreeBSD and Windows on arm64, golangci-lint, and a minute of fuzzing per
 allocator and container.
 `.github/workflows/security.yml` runs CodeQL (Go and GitHub Actions), Grype and
 govulncheck, uploading findings to code scanning; dependency review gates pull

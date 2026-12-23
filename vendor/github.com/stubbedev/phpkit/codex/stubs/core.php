@@ -820,6 +820,9 @@ function xhprof_sample_disable() {}
 
 class EventBuffer
 {
+    /** @return string|null */
+    public function read($max_bytes) {}
+
     /** @return string|false */
     public function substr($start, $length) {}
 }
@@ -831,6 +834,39 @@ class EventHttpRequest
 
     /** @return string|null */
     public function getUri() {}
+}
+
+class EvPeriodic
+{
+    /**
+     * @param null|callable(\EvPeriodic, float): float $reschedule_cb
+     * @param callable $callback
+     */
+    public function __construct($offset, $interval, $reschedule_cb, $callback, $data, $priority) {}
+
+    /**
+     * @param null|callable(\EvPeriodic, float): float $reschedule_cb
+     * @param callable $callback
+     */
+    public static function createStopped($offset, $interval, $reschedule_cb, $callback, $data, $priority) {}
+
+    /** @param null|callable(\EvPeriodic, float): float $reschedule_cb */
+    public function set($offset, $interval, $reschedule_cb) {}
+}
+
+class EvLoop
+{
+    /**
+     * @param null|callable(\EvPeriodic, float): float $reschedule_cb
+     * @param callable $callback
+     */
+    public function periodic($offset, $interval, $reschedule_cb, $callback, $data, $priority) {}
+}
+
+class ZMQContext
+{
+    /** @param null|callable(\ZMQSocket, string|null): mixed $onNewSocket */
+    public function getSocket($type, $dsn, $onNewSocket) {}
 }
 
 class EvStat
@@ -906,6 +942,24 @@ class RedisArray
 {
     /** @return array|false */
     public function bgsave() {}
+}
+}
+
+namespace Grpc {
+
+class Server
+{
+    /** @return int */
+    public function addHttp2Port($addr) {}
+}
+}
+
+namespace Swoole\Coroutine\Http2 {
+
+class Client
+{
+    /** @return array|int|null */
+    public function stats($key) {}
 }
 }
 

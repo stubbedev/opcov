@@ -109,6 +109,10 @@ func (r *Region[T]) Cap() int { return r.limit }
 // Elems returns the elements as a Go slice.
 func (r *Region[T]) Elems() []T { return unsafe.Slice(r.base, r.n) }
 
+// View returns a handle to the elements, valid until Truncate drops them or r
+// is closed. Unlike Elems it may be stored off-heap.
+func (r *Region[T]) View() View[T] { return viewOf(r.Elems()) }
+
 // Grow appends n zeroed elements and returns the Index of the first. It does
 // not move existing elements. A frozen r returns ErrFrozen.
 func (r *Region[T]) Grow(n int) (Index[T], error) {
@@ -154,21 +158,25 @@ func (r *Region[T]) commit(bytes int) error {
 
 // IndexAt returns the Index of element i. i may equal Len, naming the element
 // the next Grow creates. It panics if i is out of range.
-func (r *Region[T]) IndexAt(i int) Index[T] {
-	if i < 0 || i > r.n {
-		panic(fmt.Sprintf("memory: region index out of range [%d] with length %d", i, r.n))
+func (r *Region[T]) IndexAt(i int) Index[T] { return indexAt[T](i, r.n, r.n) }
+
+func indexAt[T any](i, last, n int) Index[T] {
+	if i < 0 || i > last {
+		panic(fmt.Sprintf("memory: region index out of range [%d] with length %d", i, n))
 	}
 	return Index[T](i + 1)
 }
 
 // Ptr returns a pointer to the element i refers to. It panics if i is nil or
 // past the end.
-func (r *Region[T]) Ptr(i Index[T]) *T {
-	if i == 0 || int(i) > r.n {
-		panic(fmt.Sprintf("memory: region index %d invalid with length %d", i, r.n))
+func (r *Region[T]) Ptr(i Index[T]) *T { return elemAt(r.base, r.n, i) }
+
+func elemAt[T any](base *T, n int, i Index[T]) *T {
+	if i == 0 || int(i) > n {
+		panic(fmt.Sprintf("memory: region index %d invalid with length %d", i, n))
 	}
 	var zero T
-	return (*T)(unsafe.Add(unsafe.Pointer(r.base), (int(i)-1)*int(unsafe.Sizeof(zero))))
+	return (*T)(unsafe.Add(unsafe.Pointer(base), (int(i)-1)*int(unsafe.Sizeof(zero))))
 }
 
 // Truncate shortens r to n elements. Dropped elements read as zero if r grows

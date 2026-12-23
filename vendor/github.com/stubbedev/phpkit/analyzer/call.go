@@ -2612,7 +2612,7 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 	var binds []bound
 	if !hasCtor {
 		if _, limited := codex.Accepting(k.Name(), token.TextConstructor); limited {
-			a.raisedByValue(k.Name(), token.TextConstructor, args, n.Span())
+			a.raisedByValue(subject{class: k.Name(), name: token.TextConstructor}, args, n.Span())
 			a.throwsAnything()
 		}
 		a.constructorless(k, late, args, n.Span())

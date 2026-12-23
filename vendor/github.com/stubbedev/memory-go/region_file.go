@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,15 +29,35 @@ var (
 )
 
 type regionHeader struct {
-	magic       [8]byte
-	order       uint32
-	version     uint32
-	elemAlign   uint32
+	magic   [8]byte
+	order   uint32
+	version uint32
+	elem    elemStamp
+	length  uint64
+	_       [16]byte
+}
+
+type elemStamp struct {
+	align       uint32
 	_           uint32
-	elemSize    uint64
+	size        uint64
 	fingerprint uint64
-	length      uint64
-	_           [16]byte
+}
+
+func stampOf(t reflect.Type) elemStamp {
+	return elemStamp{align: uint32(t.Align()), size: uint64(t.Size()), fingerprint: fingerprint(t)}
+}
+
+func (s *elemStamp) differs(t reflect.Type, want *elemStamp) string {
+	switch {
+	case s.size != want.size:
+		return fmt.Sprintf("holds %d-byte elements, %s is %d bytes", s.size, t, want.size)
+	case s.align != want.align:
+		return fmt.Sprintf("holds elements aligned to %d bytes, %s is aligned to %d", s.align, t, want.align)
+	case s.fingerprint != want.fingerprint:
+		return "field layout differs from " + t.String()
+	}
+	return ""
 }
 
 type regionFile struct {
@@ -51,13 +72,7 @@ func (h *regionHeader) bytes() []byte {
 func (r *Region[T]) header() *regionHeader { return (*regionHeader)(r.start()) }
 
 func headerFor(t reflect.Type) regionHeader {
-	h := regionHeader{
-		order:       regionOrder,
-		version:     regionVersion,
-		elemAlign:   uint32(t.Align()),
-		elemSize:    uint64(t.Size()),
-		fingerprint: fingerprint(t),
-	}
+	h := regionHeader{order: regionOrder, version: regionVersion, elem: stampOf(t)}
 	copy(h.magic[:], regionMagic)
 	return h
 }
@@ -91,36 +106,42 @@ func (h *regionHeader) match(name string, t reflect.Type, want *regionHeader) er
 		return fmt.Errorf("memory: %s: written with the other byte order: %w", name, ErrNotRegionFile)
 	case h.version != want.version:
 		return fmt.Errorf("memory: %s: format version %d, want %d: %w", name, h.version, want.version, ErrNotRegionFile)
-	case h.elemSize != want.elemSize:
-		return fmt.Errorf("memory: %s: holds %d-byte elements, %s is %d bytes: %w", name, h.elemSize, t, want.elemSize, ErrRegionMismatch)
-	case h.elemAlign != want.elemAlign:
-		return fmt.Errorf("memory: %s: holds elements aligned to %d bytes, %s is aligned to %d: %w", name, h.elemAlign, t, want.elemAlign, ErrRegionMismatch)
-	case h.fingerprint != want.fingerprint:
-		return fmt.Errorf("memory: %s: field layout differs from %s: %w", name, t, ErrRegionMismatch)
+	}
+	if d := h.elem.differs(t, &want.elem); d != "" {
+		return fmt.Errorf("memory: %s: %s: %w", name, d, ErrRegionMismatch)
 	}
 	return nil
 }
 
-func readRegionHeader(f *os.File, t reflect.Type) (regionHeader, int64, error) {
-	want := headerFor(t)
+func regionFileSize(f *os.File) (int64, error) {
 	info, err := f.Stat()
 	if err != nil {
-		return want, 0, fmt.Errorf("memory: stat region file: %w", err)
+		return 0, fmt.Errorf("memory: stat region file: %w", err)
 	}
-	if info.Size() == 0 {
-		if _, err := f.WriteAt(want.bytes(), 0); err != nil {
-			return want, 0, fmt.Errorf("memory: write region header: %w", err)
-		}
-		return want, int64(regionHeaderSize), nil
-	}
+	return info.Size(), nil
+}
+
+func readRegionHeader(f *os.File, t reflect.Type, size int64) (regionHeader, error) {
 	var got regionHeader
-	if _, err := f.ReadAt(got.bytes(), 0); err != nil {
-		if errors.Is(err, io.EOF) {
-			return got, 0, fmt.Errorf("memory: %s: %d bytes is shorter than a region header: %w", f.Name(), info.Size(), ErrNotRegionFile)
-		}
-		return got, 0, fmt.Errorf("memory: read region header: %w", err)
+	if size < int64(regionHeaderSize) {
+		return got, fmt.Errorf("memory: %s: %d bytes is shorter than a region header: %w", f.Name(), size, ErrNotRegionFile)
 	}
-	return got, info.Size(), got.match(f.Name(), t, &want)
+	if _, err := f.ReadAt(got.bytes(), 0); err != nil {
+		return got, fmt.Errorf("memory: read region header: %w", err)
+	}
+	want := headerFor(t)
+	return got, got.match(f.Name(), t, &want)
+}
+
+func regionLength(name string, h *regionHeader, size int64) (int, error) {
+	n := h.length
+	if n > min(maxRegionLen, math.MaxInt) {
+		return 0, fmt.Errorf("memory: %s: length %d exceeds a region's %d: %w", name, n, uint64(maxRegionLen), ErrNotRegionFile)
+	}
+	if data := uint64(size - int64(regionHeaderSize)); n > data/max(h.elem.size, 1) {
+		return 0, fmt.Errorf("memory: %s: %d bytes of data is shorter than its %d elements: %w", name, data, n, ErrNotRegionFile)
+	}
+	return int(n), nil
 }
 
 // OpenRegion opens the region file at path, creating it if it does not exist,
@@ -153,18 +174,30 @@ func NewRegionFile[T any](f *os.File, maxLen int) (*Region[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	h, fileSize, err := readRegionHeader(f, reflect.TypeFor[T]())
+	fileSize, err := regionFileSize(f)
 	if err != nil {
 		return nil, err
 	}
-	if h.length > uint64(maxLen) {
-		return nil, fmt.Errorf("memory: %s: holds %d elements, more than %d: %w", f.Name(), h.length, maxLen, ErrRegionFull)
+	t := reflect.TypeFor[T]()
+	if fileSize == 0 {
+		h := headerFor(t)
+		if _, err := f.WriteAt(h.bytes(), 0); err != nil {
+			return nil, fmt.Errorf("memory: write region header: %w", err)
+		}
+		fileSize = int64(regionHeaderSize)
 	}
-	n := int(h.length)
+	h, err := readRegionHeader(f, t, fileSize)
+	if err != nil {
+		return nil, err
+	}
+	n, err := regionLength(f.Name(), &h, fileSize)
+	if err != nil {
+		return nil, err
+	}
+	if n > maxLen {
+		return nil, fmt.Errorf("memory: %s: holds %d elements, more than %d: %w", f.Name(), n, maxLen, ErrRegionFull)
+	}
 	data := fileSize - int64(regionHeaderSize)
-	if data < int64(n)*int64(h.elemSize) {
-		return nil, fmt.Errorf("memory: %s: %d bytes of data is shorter than its %d elements: %w", f.Name(), data, n, ErrNotRegionFile)
-	}
 	base, section, err := mapRegionFile(f, regionHeaderSize+reserved)
 	if err != nil {
 		return nil, fmt.Errorf("memory: map %d bytes of %s: %w", regionHeaderSize+reserved, f.Name(), err)

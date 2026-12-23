@@ -34,6 +34,9 @@ const (
 	functionLog                    = "log"
 	functionMetaphone              = "metaphone"
 	functionStrGetCSV              = "str_getcsv"
+	functionFgetcsv                = "fgetcsv"
+	functionFputcsv                = "fputcsv"
+	methodSetCSVControl            = "setCsvControl"
 	functionStrPad                 = "str_pad"
 	functionStrRepeat              = "str_repeat"
 	functionSubstrCount            = "substr_count"
@@ -115,15 +118,15 @@ var raisedErrors = map[string]raisedError{
 	functionLog:                 raises(func(c thrownCall) bool { return c.absentOr(secondArg, positiveNumber) }),
 	functionPack:                raises(func(c thrownCall) bool { return c.holds(firstArg, packFormat) }),
 	functionUnpack:              raises(func(c thrownCall) bool { return c.holds(firstArg, unpackFormat) && c.absentOr(thirdArg, isZeroLit) }),
-	functionStrGetCSV: raises(func(c thrownCall) bool {
-		return c.absentOr(secondArg, oneByte) && c.absentOr(thirdArg, oneByte) && c.absentOr(fourthArg, atMostOneByte)
-	}),
-	functionStrPad:      raises(padsText),
-	functionStrReplace:  {token.TextTypeError, replacesAlike},
-	functionStrIReplace: {token.TextTypeError, replacesAlike},
-	functionPregReplace: {token.TextTypeError, replacesAlike},
-	functionPregFilter:  {token.TextTypeError, replacesAlike},
-	functionStrtr:       {token.TextTypeError, translates},
+	functionStrGetCSV:           controlsCSV(secondArg),
+	functionFgetcsv:             controlsCSV(thirdArg),
+	functionFputcsv:             controlsCSV(thirdArg),
+	functionStrPad:              raises(padsText),
+	functionStrReplace:          {token.TextTypeError, replacesAlike},
+	functionStrIReplace:         {token.TextTypeError, replacesAlike},
+	functionPregReplace:         {token.TextTypeError, replacesAlike},
+	functionPregFilter:          {token.TextTypeError, replacesAlike},
+	functionStrtr:               {token.TextTypeError, translates},
 	functionSubstrCompare: raises(func(c thrownCall) bool {
 		return c.holds(thirdArg, isZeroLit) && c.absentOr(fourthArg, nullOr(naturalInt))
 	}),
@@ -156,6 +159,21 @@ var raisedErrors = map[string]raisedError{
 	functionForwardStaticCallArray: {token.TextError, func(c thrownCall) bool { return c.from.fn.inClass && passesKnownList(c) }},
 	token.TextDefine:               {token.TextErrorException, func(c thrownCall) bool { return c.holds(firstArg, c.from.undefinedConstant) }},
 	functionCallUserFuncArray:      {token.TextError, passesKnownList},
+}
+
+type builtinMethod struct{ class, name string }
+
+var raisedByMethods = map[builtinMethod]raisedError{
+	{classSplFileObject, functionFputcsv}:     controlsCSV(secondArg),
+	{classSplFileObject, methodSetCSVControl}: controlsCSV(firstArg),
+}
+
+// controlsCSV is for the functions that take a separator, an enclosure and an
+// escape character from the given argument on.
+func controlsCSV(at int) raisedError {
+	return raises(func(c thrownCall) bool {
+		return c.absentOr(at, oneByte) && c.absentOr(at+1, oneByte) && c.absentOr(at+2, atMostOneByte)
+	})
 }
 
 // passesKnownList tells whether the arguments of an array are known and have
@@ -204,10 +222,17 @@ func calendarMonthAt(at int) raisedError {
 }
 
 func (a *Analyzer) raised(fn codex.Member, args []argument, at ast.Span) {
-	if raised, ok := raisedErrors[fn.Name()]; ok && a.reports(raisedCodes) && !(thrownCall{from: a, args: args}).passes(raised.safe) {
-		a.raises(a.arena.Named(raised.class, types.Exact), subject{name: fn.Name()}, at)
+	by := subject{name: fn.Name()}
+	if raised, ok := raisedErrors[by.name]; ok {
+		a.raisedUnless(raised, by, args, at)
 	}
-	a.raisedByValue(token.TextNone, fn.Name(), args, at)
+	a.raisedByValue(by, args, at)
+}
+
+func (a *Analyzer) raisedUnless(raised raisedError, by subject, args []argument, at ast.Span) {
+	if a.reports(raisedCodes) && !(thrownCall{from: a, args: args}).passes(raised.safe) {
+		a.raises(a.arena.Named(raised.class, types.Exact), by, at)
+	}
 }
 
 func (a *Analyzer) raisedByCalled(d declared, args []argument, at ast.Span) {
@@ -216,17 +241,25 @@ func (a *Analyzer) raisedByCalled(d declared, args []argument, at ast.Span) {
 	case d.kind == FunctionCall:
 		a.raised(d.member, args, at)
 	default:
-		a.raisedByValue(d.look.Declaring().Name(), d.look.Name(), args, at)
+		a.raisedByMethod(d.look, args, at)
 	}
+}
+
+func (a *Analyzer) raisedByMethod(look codex.Lookup, args []argument, at ast.Span) {
+	by := subject{class: look.Declaring().Name(), name: look.Name()}
+	if raised, ok := raisedByMethods[builtinMethod{by.class, by.name}]; ok {
+		a.raisedUnless(raised, by, args, at)
+	}
+	a.raisedByValue(by, args, at)
 }
 
 // raisedByValue reports what a builtin raises that does not accept every value
 // of its native types.
-func (a *Analyzer) raisedByValue(class, name string, args []argument, at ast.Span) {
+func (a *Analyzer) raisedByValue(by subject, args []argument, at ast.Span) {
 	if !a.reports(raisedCodes) {
 		return
 	}
-	accepting, ok := codex.Accepting(class, name)
+	accepting, ok := codex.Accepting(by.class, by.name)
 	if !ok || stated(accepting) && (thrownCall{from: a, args: args}).passes(func(c thrownCall) bool { return c.accepted(accepting) }) {
 		return
 	}
@@ -234,7 +267,7 @@ func (a *Analyzer) raisedByValue(class, name string, args []argument, at ast.Spa
 	if raised.IsNil() {
 		raised = a.arena.Named(token.TextValueError, types.Exact)
 	}
-	a.raises(raised, subject{class: class, name: name}, at)
+	a.raises(raised, by, at)
 }
 
 func (a *Analyzer) raises(raised types.Type, by subject, at ast.Span) {

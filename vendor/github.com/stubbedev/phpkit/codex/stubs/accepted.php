@@ -307,12 +307,6 @@ function flock($stream, $operation, $would_block) {}
 /** @param non-empty-string $filename */
 function fopen($filename, $mode, $use_include_path, $context) {}
 
-/**
- * @param non-empty-string $separator
- * @param non-empty-string $enclosure
- */
-function fputcsv($stream, $fields, $separator, $enclosure, $escape, $eol) {}
-
 /** @param int<1, max> $length */
 function fread($stream, $length) {}
 
@@ -1663,6 +1657,12 @@ function posix_setpgid($process_id, $process_group_id) {}
 /** @throws \ValueError */
 function posix_setrlimit($resource, $soft_limit, $hard_limit) {}
 
+/** @param 0|256|512|768 $flags */
+function preg_match($pattern, $subject, $matches, $flags, $offset) {}
+
+/** @param 0|1|2|256|257|258|512|513|514|768|769|770 $flags */
+function preg_match_all($pattern, $subject, $matches, $flags, $offset) {}
+
 /** @throws \TypeError */
 function proc_close($process) {}
 
@@ -2346,8 +2346,6 @@ class SplFileObject
 
     /**
      * @param array<scalar|null> $fields
-     * @param non-empty-string $separator
-     * @param non-empty-string $enclosure
      * @throws \ValueError
      * @throws \ErrorException
      * @throws \Error
@@ -2362,12 +2360,6 @@ class SplFileObject
 
     /** @param int<0, max> $line */
     public function seek($line) {}
-
-    /**
-     * @param non-empty-string $separator
-     * @param non-empty-string $enclosure
-     */
-    public function setCsvControl($separator, $enclosure, $escape) {}
 
     /** @param int<0, max> $maxLength */
     public function setMaxLineLen($maxLength) {}

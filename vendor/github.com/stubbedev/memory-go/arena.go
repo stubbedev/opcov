@@ -155,7 +155,7 @@ func (a *Arena) bump(size, align int, f fill) (unsafe.Pointer, error) {
 	return a.last, nil
 }
 
-func alignUp(v, align uint32) uint32 { return (v + align - 1) &^ (align - 1) }
+func alignUp[N uint32 | int64](v, align N) N { return (v + align - 1) &^ (align - 1) }
 
 func (a *Arena) verify(s *span, p unsafe.Pointer, size int) {
 	if Checked && (s.owner != a.owner || !s.isBump()) {

@@ -55,7 +55,7 @@ func (m liveMapping) resizable(p unsafe.Pointer) error {
 
 type direct struct {
 	mu         sync.Mutex
-	live       map[unsafe.Pointer]liveMapping
+	live       liveTable
 	freed      []mapping
 	freedBytes int
 	hot        int
@@ -80,7 +80,7 @@ func (d *direct) makeLocked(size, total int, f fill) (unsafe.Pointer, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.live[base] = liveMapping{reserved: reserved, size: size}
+	d.live.update(base, liveMapping{reserved: reserved, size: size})
 	d.stats.Live++
 	d.stats.Bytes += reserved - trailerSize
 	stampTrailer(base, size)
@@ -88,7 +88,7 @@ func (d *direct) makeLocked(size, total int, f fill) (unsafe.Pointer, error) {
 }
 
 func (d *direct) verify(p unsafe.Pointer, size int) liveMapping {
-	m, ok := d.live[p]
+	m, ok := d.live.get(p)
 	if !ok {
 		panic(fmt.Sprintf("memory: %#x is not a live allocation of this allocator: already freed, from another allocator, or never allocated", uintptr(p)))
 	}
@@ -173,12 +173,12 @@ func (d *direct) resize(p unsafe.Pointer, oldSize, size int) (unsafe.Pointer, er
 }
 
 func (d *direct) adoptGrown(old, moved unsafe.Pointer, m liveMapping, oldSize, size, rounded int) {
-	delete(d.live, old)
+	d.live.remove(old)
 	clearFrom(moved, oldSize, m.reserved)
 	d.account(m.reserved, rounded)
 	d.peak = max(d.peak, d.liveBytes)
 	stampTrailer(moved, size)
-	d.live[moved] = liveMapping{reserved: rounded, size: size}
+	d.live.insert(moved, liveMapping{reserved: rounded, size: size})
 }
 
 func (d *direct) account(oldReserved, reserved int) {
@@ -192,7 +192,7 @@ func (d *direct) resizeInPlace(p unsafe.Pointer, m liveMapping, oldSize, size in
 	}
 	clearFrom(p, oldSize, size)
 	stampTrailer(p, size)
-	d.live[p] = liveMapping{reserved: m.reserved, size: size}
+	d.live.update(p, liveMapping{reserved: m.reserved, size: size})
 }
 
 func clearFrom(p unsafe.Pointer, from, to int) {
@@ -204,6 +204,9 @@ func clearFrom(p unsafe.Pointer, from, to int) {
 func (d *direct) alloc(total int, f fill) (unsafe.Pointer, int, error) {
 	size, err := pageRound(total)
 	if err != nil {
+		return nil, 0, err
+	}
+	if err := d.live.reserve(d.live.n + 1); err != nil {
 		return nil, 0, err
 	}
 	if i := d.reusable(size); i >= 0 {
@@ -264,22 +267,18 @@ func (d *direct) reuse(i, total int, f fill) (unsafe.Pointer, int, error) {
 }
 
 func (d *direct) admit(base unsafe.Pointer, size int) {
-	if d.live == nil {
-		d.live = map[unsafe.Pointer]liveMapping{}
-	}
-	d.live[base] = liveMapping{reserved: size}
+	d.live.insert(base, liveMapping{reserved: size})
 	d.liveBytes += size
 	d.peak = max(d.peak, d.liveBytes)
 }
 
 func (d *direct) reserved(base unsafe.Pointer) (int, bool) {
-	m, ok := d.live[base]
+	m, ok := d.live.get(base)
 	return m.reserved, ok
 }
 
 func (d *direct) free(base unsafe.Pointer) error {
-	size := d.live[base].reserved
-	delete(d.live, base)
+	size := d.live.remove(base).reserved
 	d.liveBytes -= size
 	d.freed = append(d.freed, mapping{base: base, size: size})
 	d.freedBytes += size
@@ -337,35 +336,36 @@ func unmap(base unsafe.Pointer, size int) error {
 }
 
 func (d *direct) trim() error {
-	errs := make([]error, 0, len(d.freed))
+	errs := make([]error, 0, len(d.freed)+1)
 	for _, m := range d.freed {
 		errs = append(errs, unmap(m.base, m.size))
 	}
 	d.freed, d.freedBytes, d.hot = nil, 0, 0
+	if d.live.n == 0 {
+		errs = append(errs, d.live.free())
+	}
 	return errors.Join(errs...)
 }
 
 func (d *direct) close() error {
-	live := make([]mapping, 0, len(d.live))
-	for base, m := range d.live {
-		live = append(live, mapping{base: base, size: m.reserved})
+	live := d.live.all()
+	slices.SortFunc(live, func(a, b liveEntry) int { return cmp.Compare(uintptr(a.base), uintptr(b.base)) })
+	errs := make([]error, 0, len(live)+2)
+	for _, e := range live {
+		errs = append(errs, unmap(e.base, e.m.reserved))
 	}
-	slices.SortFunc(live, func(a, b mapping) int { return cmp.Compare(uintptr(a.base), uintptr(b.base)) })
-	errs := make([]error, 0, len(live)+1)
-	for _, m := range live {
-		errs = append(errs, unmap(m.base, m.size))
-	}
-	errs = append(errs, d.trim())
-	d.live, d.liveBytes, d.peak, d.stats = nil, 0, 0, Stats{}
+	errs = append(errs, d.live.free(), d.trim())
+	d.liveBytes, d.peak, d.stats = 0, 0, Stats{}
 	return errors.Join(errs...)
 }
 
 func (d *direct) snapshot() (Stats, Footprint) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	table := d.live.bytes()
 	return d.stats, Footprint{
-		Mapped:    d.liveBytes + d.freedBytes,
-		Committed: d.liveBytes + d.hot,
+		Mapped:    d.liveBytes + d.freedBytes + table,
+		Committed: d.liveBytes + d.hot + table,
 		Retained:  d.freedBytes,
 	}
 }

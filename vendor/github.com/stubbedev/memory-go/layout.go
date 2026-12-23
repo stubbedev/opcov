@@ -126,8 +126,14 @@ func holdsPointerWords(t reflect.Type) bool {
 	}
 }
 
-func verdict(t reflect.Type) error {
-	switch path, bad := findPointer(t, ""); {
+func verdict(t reflect.Type) error { return pointerVerdict(t, isHandle) }
+
+func isHandle(t reflect.Type) bool { return t.PkgPath() == pkgPath && t.Implements(offHeapType) }
+
+func noHandles(reflect.Type) bool { return false }
+
+func pointerVerdict(t reflect.Type, allowed func(reflect.Type) bool) error {
+	switch path, bad := findPointer(t, "", allowed); {
 	case bad == nil:
 		return nil
 	case path == "":
@@ -137,8 +143,8 @@ func verdict(t reflect.Type) error {
 	}
 }
 
-func findPointer(t reflect.Type, path string) (string, reflect.Type) {
-	if t.PkgPath() == pkgPath && t.Implements(offHeapType) {
+func findPointer(t reflect.Type, path string, allowed func(reflect.Type) bool) (string, reflect.Type) {
+	if allowed(t) {
 		return "", nil
 	}
 	switch t.Kind() {
@@ -151,10 +157,10 @@ func findPointer(t reflect.Type, path string) (string, reflect.Type) {
 		if t.Len() == 0 {
 			return "", nil
 		}
-		return findPointer(t.Elem(), path+"[i]")
+		return findPointer(t.Elem(), path+"[i]", allowed)
 	case reflect.Struct:
 		for f := range t.Fields() {
-			if p, bad := findPointer(f.Type, path+"."+f.Name); bad != nil {
+			if p, bad := findPointer(f.Type, path+"."+f.Name, allowed); bad != nil {
 				return p, bad
 			}
 		}

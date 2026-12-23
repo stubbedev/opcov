@@ -56,7 +56,7 @@ func (d *direct) protect(p unsafe.Pointer, size int, frozen bool) error {
 		return err
 	}
 	m.frozen = frozen
-	d.live[p] = m
+	d.live.update(p, m)
 	return nil
 }
 

@@ -5,7 +5,8 @@
 // pages. The garbage collector neither scans nor frees it, so every value placed there must be free of Go pointers: no
 // pointers, slices, strings, maps, channels, functions or interfaces. Every
 // allocation checks this and returns ErrHoldsPointers otherwise. The handle
-// types of this package, Ptr, Ref, Slice, View, Index and String, refer only to memory
+// types of this package, Ptr, Ref, Slice, View, Index and String, and the
+// read-only ConstRef and ConstView, refer only to memory
 // the garbage collector does not manage and may be stored off-heap. So may
 // Pinned, a Go pointer to an object a Pins keeps pinned on the Go heap, as cgo
 // allows C memory to hold pointers to pinned Go objects. Owned frees a handle
@@ -14,7 +15,8 @@
 // Local serves a single goroutine, Shared several without contending, and Arena
 // frees whole groups of allocations at once. Region grows in place without moving,
 // and OpenRegion backs one with a file so that it persists and can be shared
-// between processes. Region.Freeze and FreezeSlice make memory read-only, so that
+// between processes; OpenConstRegion maps one read-only. Region.Freeze and
+// FreezeSlice make memory read-only, so that
 // a stray write faults.
 // Guarded is for tests: it gives every allocation pages of its own followed by a
 // guard page and never reuses freed addresses, so use after free and overruns
