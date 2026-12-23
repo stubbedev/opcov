@@ -132,7 +132,8 @@ in, `FAST_CALL` stores `NULL`. A non-null value records `FinallyException`.
 ### Outcome sites and ids (#28)
 
 `opcov_core::cfg::Plan` derives the outcomes and loops of a function from its
-CFG, in one place for the extension, the report and `opcov-syntax`: every
+CFG, in one place for the extension and the report (the Go command has its own,
+`internal/plan`): every
 non-`Flow` edge, plus one `FinallyException` per reachable `finally` block,
 sorted by (site, successor block, kind) and numbered `o0`, `o1`, ...; loops are
 numbered `l0`, ... in header order. The site is the index of the source opcode

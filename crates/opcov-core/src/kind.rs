@@ -35,22 +35,6 @@ impl EdgeKind {
     }
 
     #[must_use]
-    pub const fn counts_toward_verdict(self) -> bool {
-        return !matches!(
-            self,
-            Self::Flow | Self::Engine | Self::LoopEnter | Self::LoopSkip
-        );
-    }
-
-    #[must_use]
-    pub const fn is_loop(self) -> bool {
-        return matches!(
-            self,
-            Self::LoopEnter | Self::LoopSkip | Self::LoopBack | Self::LoopExit
-        );
-    }
-
-    #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         let numbered = |prefix: &str| {
             return name
@@ -92,14 +76,6 @@ impl EdgeKind {
             _ => None,
         };
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum LoopKind {
-    Foreach,
-    For,
-    While,
-    DoWhile,
 }
 
 #[cfg(test)]

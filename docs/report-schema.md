@@ -225,7 +225,7 @@ declares only classes, functions and constants has no executable line (see
 
 | Member | Type | Meaning |
 |---|---|---|
-| `span` | span or `null` | Source range of the function, or `null` when it is not known. The extension writes `null`: it sees compiled code, which has no columns. Spans come from parsing the source (`opcov-syntax`) when a report is consumed, matched by function key. |
+| `span` | span or `null` | Source range of the function, or `null` when it is not known. The extension writes `null`: it sees compiled code, which has no columns. Spans come from parsing the source when a report is consumed, matched by function key. |
 | `outcomes` | array | Branch outcomes of the function, sorted by id. |
 | `loops` | array | Loops of the function, sorted by id. |
 | `paths` | object, optional | The paths through the function ([below](#paths-of-a-function)). Present only when the run had `opcov.path_coverage=1`, and then for every function that has code to run. |
@@ -269,10 +269,11 @@ Outcome kinds are the strings `IfTrue`, `IfFalse`, `ShortCircuit`, `Evaluate`,
 | `Finally` | a `finally` block was entered by normal flow (`try` finished, or `return`, `break` or `continue` left it) |
 | `FinallyException` | a `finally` block was entered because an exception unwound the `try` |
 | `Engine` | an engine-internal jump (`JMP_FRAMELESS`, `BIND_INIT_STATIC_OR_JMP`, `ASSERT_CHECK`, a jump table's fallthrough) |
-| `Jump` | an edge opcov could not classify (reported by `opcov-cli doctor`) |
+| `Jump` | an edge opcov could not classify (reported by `opcov doctor`) |
 
 `Engine` outcomes, and the `LoopEnter`/`LoopSkip` outcomes of `foreach`, are
-reported but excluded from verdicts (`EdgeKind::counts_toward_verdict`): whether
+reported but excluded from verdicts
+([branch-semantics.md](branch-semantics.md#what-counts-toward-a-verdict)): whether
 a `foreach` ran zero times is what its loop's `zero` list says, and arrays
 never take `LoopSkip`.
 
@@ -282,7 +283,7 @@ never take `LoopSkip`.
 |---|---|---|
 | `id` | string | `l` followed by a decimal number without leading zeros, unique within the function; loops are numbered from `l0` in the order of their header block. |
 | `site` | integer | Index of the opcode that tests the loop, in the function's op array, from 0: the `FE_FETCH_R`/`FE_FETCH_RW` of a `foreach`, the conditional jump of `for`, `while` and `do-while`. It is the `site` of the loop's `LoopBack` outcome, stable for a given compiled function, and anchors the loop's two findings as branches where a format needs an opcode (see [branch-semantics.md](branch-semantics.md#loop-findings-as-branches)). |
-| `kind` | `"Foreach"`, `"PreTest"` or `"PostTest"` | The loop's shape in the compiled code: `foreach`; a loop that tests before the body (`for`, `while`); a loop that tests after it (`do-while`). Which source keyword it was comes from the source when a report is consumed (`opcov-syntax`). Loops built from `goto` have no shape and are not reported. |
+| `kind` | `"Foreach"`, `"PreTest"` or `"PostTest"` | The loop's shape in the compiled code: `foreach`; a loop that tests before the body (`for`, `while`); a loop that tests after it (`do-while`). Which source keyword it was comes from the source when a report is consumed. Loops built from `goto` have no shape and are not reported. |
 | `line` | integer | Line of the loop header, from 1. |
 | `zero` | hit list or `null` | Tests in which the loop ran zero times, or `null` when it cannot: a `do-while`, and a loop whose condition is a constant true (`while (true)`, `for (;;)`). |
 | `second` | hit list | Tests in which one activation of the loop ran its body two or more times. |

@@ -13,7 +13,7 @@ import (
 
 const (
 	gateReport        = "report.json"
-	laravelFixture    = "../../crates/opcov-php/tests/fixtures/foreign_keys"
+	laravelFixture    = "../../testdata/projects/foreign_keys"
 	composerDirectory = "vendor/composer"
 	appAutoload       = `<?php
 

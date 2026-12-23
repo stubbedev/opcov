@@ -1,4 +1,4 @@
-# Fixtures of crates/opcov-syntax/tests/fixtures whose functions and constructs serialize to <name>.json.
+# The files of fixtures/ whose functions and constructs serialize to <name>.json.
 branches
 arms
 loops

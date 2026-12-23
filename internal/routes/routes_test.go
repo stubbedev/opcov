@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	gateFixture  = "../../crates/opcov-php/tests/fixtures/gate"
+	gateFixture  = "../../testdata/projects/gate"
 	postPolicy   = `App\Policies\PostPolicy`
 	reportPolicy = `App\Policies\ReportPolicy`
 	audit        = `App\Auth\Audit`
@@ -77,7 +77,7 @@ func TestTheRouteTableEntersWhatTheAuthorizeMiddlewareChecks(t *testing.T) {
 	}
 }
 
-const testingEdges = "../../crates/opcov-php/tests/fixtures/testing_edges"
+const testingEdges = "../../testdata/projects/testing_edges"
 
 func declaredRoute(d routes.Declared) string {
 	var line strings.Builder

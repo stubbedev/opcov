@@ -142,8 +142,8 @@ sequenceDiagram
   probes are dropped once the unit is built.
 - **Plan.** `opcov_core::cfg::Plan` classifies every edge, numbers the
   outcomes (`o0`, `o1`, ... by site and successor) and loops (`l0`, ... by
-  header), in one place shared by the extension, the report and
-  `opcov-syntax`.
+  header). `internal/plan` is the Go command's copy, held to the same golden
+  CFG fixtures.
 - **Probes** are placed: the label is written into each probed opcode. A
   unit keeps the opcode indexes of its probes in one sorted array of 4-byte
   entries and the probes (24 bytes each) in a parallel array. A firing

@@ -1,4 +1,4 @@
-# loop iteration, ported from crates/opcov-php/tests/iteration.rs; a foreach names its value variable, a for its counter
+# loop iteration; a foreach names its value variable, a for its counter
 foreach inherited non_empty
 foreach traited non_empty
 foreach closed non_empty

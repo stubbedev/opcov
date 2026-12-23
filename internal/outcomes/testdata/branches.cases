@@ -1,4 +1,4 @@
-# path function context operator test expected, ported from crates/opcov-php/tests/outcomes.rs
+# path function context operator test expected
 # a condition whose narrowed type is always truthy or falsy decides its branch
 app/Branches.php instance `if ($type instanceof CleanType)` `$type instanceof CleanType` If truthy
 app/Branches.php missing `if ($flag)` `$flag` If -

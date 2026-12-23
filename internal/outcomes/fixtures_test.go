@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	fixturesRoot  = "../../crates/opcov-php/tests/fixtures"
+	fixturesRoot  = "../../testdata/projects"
 	fixtureCases  = "fixtures.cases"
 	loopSite      = "loop"
 	endSite       = "end"

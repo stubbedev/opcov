@@ -14,7 +14,6 @@
         "miri"
         "rust-analyzer"
         "rust-src"
-        "rustc-codegen-cranelift-preview"
       ];
     });
 
@@ -56,8 +55,6 @@
     ../crates
     ../schema
     ../.config
-    ../tests/phpt/keys/fixtures
-    ../docs/cli.md
     ../docs/troubleshooting.md
   ];
 

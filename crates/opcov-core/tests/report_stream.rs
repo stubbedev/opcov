@@ -5,11 +5,9 @@ mod arbitrary_report;
 #[cfg(test)]
 mod stream {
     use std::collections::BTreeMap;
-    use std::io;
 
     use opcov_core::report::{
         FileCoverage, ReadError, Report, ReportReader, ReportWriter, SourcePath, WriteError,
-        merge_streams,
     };
     use proptest::prelude::*;
 
@@ -238,26 +236,6 @@ mod stream {
         assert!(
             error.to_string().contains("app/c.php"),
             "a test index beyond the table is refused naming the file: {error}"
-        );
-    }
-
-    #[test]
-    fn a_failing_input_is_named_by_the_streaming_merge() {
-        let good = document(&entry("app/a.php", r#""3":[1]"#));
-        let bad = document(
-            &[
-                entry("app/a.php", r#""3":[0]"#),
-                entry("app/b.php", r#""3":[9]"#),
-            ]
-            .join(","),
-        );
-        let inputs = [good.as_bytes(), bad.as_bytes()];
-        let error =
-            merge_streams(&inputs, |input| return io::Result::Ok(*input), Vec::new()).unwrap_err();
-        let message = error.describe(&["good.json", "bad.json"]).to_string();
-        assert!(
-            message.contains("bad.json") && message.contains("app/b.php"),
-            "{message} names the input and the entry"
         );
     }
 }

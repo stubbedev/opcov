@@ -18,15 +18,15 @@ import (
 )
 
 const (
-	outcomesFixture = "../../crates/opcov-php/tests/fixtures/outcomes"
-	projectFixture  = "../../crates/opcov-php/tests/fixtures/project"
-	chunksFixture   = "../../crates/opcov-php/tests/fixtures/chunk_callbacks"
-	ledgerFixture   = "../../crates/opcov-php/tests/fixtures/chunk_callbacks_custom"
+	outcomesFixture = "../../testdata/projects/outcomes"
+	projectFixture  = "../../testdata/projects/project"
+	chunksFixture   = "../../testdata/projects/chunk_callbacks"
+	ledgerFixture   = "../../testdata/projects/chunk_callbacks_custom"
 	exportsDir      = "testdata/exports"
 	exportsTarget   = "app/Exports"
 	ledgerDir       = "testdata/ledger"
 	ledgerTarget    = "app/Ledger"
-	stubsFixture    = "../../crates/opcov-php/tests/fixtures/stubs"
+	stubsFixture    = "../../testdata/projects/stubs"
 	stubsDir        = "testdata/stubs"
 	stubsTarget     = "app/Overlaid"
 	iteratedDir     = "testdata/iterated"

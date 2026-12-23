@@ -117,7 +117,6 @@
           env = {
             CARGO_BUILD_TARGET = hostPlatform.rust.rustcTarget;
             CARGO_UNSTABLE_BUILD_STD = "std";
-            CARGO_PROFILE_DEV_CODEGEN_BACKEND = "llvm";
             RUSTFLAGS = "-Zsanitizer=address ${opcov.cargoEnv.CARGO_BUILD_RUSTFLAGS}";
             CFLAGS = "-fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined -fno-omit-frame-pointer";
             NIX_CFLAGS_COMPILE = "-DZEND_TRACK_ARENA_ALLOC";

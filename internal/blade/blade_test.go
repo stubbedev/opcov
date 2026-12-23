@@ -15,7 +15,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
-const fixtureRoot = "../../crates/opcov-php/tests/fixtures/blade"
+const fixtureRoot = "../../testdata/projects/blade"
 
 func fixturePath(t *testing.T, parts ...string) string {
 	t.Helper()

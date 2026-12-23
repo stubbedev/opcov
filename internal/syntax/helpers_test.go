@@ -23,13 +23,13 @@ const (
 	errUnmarshal  = "unmarshal %s: %v"
 	errGoldenJSON = "%s: functions differ from the golden\n got %s\nwant %s"
 
-	testdata      = "testdata"
-	rustFixtures  = "../../crates/opcov-syntax/tests/fixtures"
-	engineKeys    = "../../tests/phpt/keys/fixtures"
-	jsonExtension = ".json"
+	testdata       = "testdata"
+	goldenFixtures = "testdata/fixtures"
+	engineKeys     = "../../tests/phpt/keys/fixtures"
+	jsonExtension  = ".json"
 )
 
-var sourceDirectories = []string{testdata, rustFixtures, engineKeys}
+var sourceDirectories = []string{testdata, goldenFixtures, engineKeys}
 
 func sourcePath(t *testing.T, name string) string {
 	t.Helper()

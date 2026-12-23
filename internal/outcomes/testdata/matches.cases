@@ -1,4 +1,4 @@
-# path function exhaustive, ported from crates/opcov-php/tests/outcomes.rs
+# path function exhaustive
 app/Users.php isSsoUser yes
 app/Users.php ofCleanType yes
 app/Users.php missingNull no

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	fixtures         = "../../crates/opcov-php/tests/fixtures"
+	fixtures         = "../../testdata/projects"
 	projectFixture   = "project"
 	derivedFixture   = "live_derived"
 	viewsFixture     = "views"

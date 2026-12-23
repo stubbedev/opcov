@@ -27,10 +27,3 @@ path = "fuzz_targets/report_parse.rs"
 test = false
 doc = false
 bench = false
-
-[[bin]]
-name = "report_merge"
-path = "fuzz_targets/report_merge.rs"
-test = false
-doc = false
-bench = false

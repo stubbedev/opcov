@@ -19,7 +19,7 @@ attribution, as a PHP extension written in Rust.
   times in one activation.
 - **Which tests** hit each line, outcome and loop finding.
 - **What a change reaches**: the code that uses the changed members, found
-  in process with mago, including the code a framework calls (queued jobs,
+  in process, including the code a framework calls (queued jobs,
   event subscribers, model events, console commands).
 
 opcov never rewrites source. It builds the engine's control-flow graph of

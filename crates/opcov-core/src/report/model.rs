@@ -2,14 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
 
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest as _, Sha256 as Hasher};
 
 use super::error::{Collection, HitSite, ModelError, SchemaError};
-use super::paths::{Paths, TakenPath};
+use super::paths::Paths;
 use crate::cfg::{FunctionKey, Line, LoopShape, OpIndex};
 use crate::encoding;
 use crate::kind::EdgeKind;
@@ -627,42 +626,6 @@ impl TryFrom<Vec<Subject>> for TestTable {
     }
 }
 
-pub(super) enum Resolved {
-    To(TestIndex),
-    Dropped,
-    Unknown,
-}
-
-pub(super) trait TestRefs {
-    fn resolve(&self, index: TestIndex) -> Resolved;
-    fn count(&self) -> usize;
-}
-
-pub(super) struct LocalTests(usize);
-
-impl LocalTests {
-    pub(super) const fn of(tests: &TestTable) -> Self {
-        return Self(tests.len());
-    }
-}
-
-impl TestRefs for LocalTests {
-    fn resolve(&self, index: TestIndex) -> Resolved {
-        return if index
-            .position()
-            .is_some_and(|position| return position < self.0)
-        {
-            Resolved::To(index)
-        } else {
-            Resolved::Unknown
-        };
-    }
-
-    fn count(&self) -> usize {
-        return self.0;
-    }
-}
-
 pub(super) struct BadTestRef {
     site: HitSite,
     index: TestIndex,
@@ -702,33 +665,6 @@ impl HitSet {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         return self.0.is_empty();
-    }
-
-    fn resolve(
-        mut self,
-        refs: &impl TestRefs,
-        site: impl FnOnce() -> HitSite,
-    ) -> Result<Self, BadTestRef> {
-        let mut unknown = None;
-        self.0.retain_mut(|slot| {
-            return match refs.resolve(*slot) {
-                Resolved::To(target) => {
-                    *slot = target;
-                    true
-                }
-                Resolved::Dropped => false,
-                Resolved::Unknown => {
-                    unknown.get_or_insert(*slot);
-                    false
-                }
-            };
-        });
-        return unknown.map_or(Ok(self), |index| {
-            return Err(BadTestRef {
-                site: site(),
-                index,
-            });
-        });
     }
 
     fn check(&self, tests: usize, site: impl FnOnce() -> HitSite) -> Result<(), BadTestRef> {
@@ -847,11 +783,6 @@ impl Root {
     pub fn as_str(&self) -> &str {
         return &self.0;
     }
-
-    #[must_use]
-    pub fn to_path_buf(&self) -> PathBuf {
-        return encoding::path_of(&self.0);
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -884,20 +815,6 @@ impl PathBase {
             Self::Relative(_) => PathMode::Relative,
             Self::Absolute => PathMode::Absolute,
         };
-    }
-
-    #[must_use]
-    pub fn location(&self, path: &SourcePath) -> String {
-        return match self {
-            Self::Absolute => path.0.clone(),
-            Self::Relative(root) if root.0 == "/" => format!("/{path}"),
-            Self::Relative(root) => format!("{}/{path}", root.0),
-        };
-    }
-
-    #[must_use]
-    pub fn disk_path(&self, path: &SourcePath) -> PathBuf {
-        return encoding::path_of(&self.location(path));
     }
 
     pub fn locate(&self, compiled: &str) -> Result<SourcePath, ModelError> {
@@ -1386,80 +1303,6 @@ impl Function {
         }
         return Ok(());
     }
-
-    fn resolve_tests(self, key: &FunctionKey, refs: &impl TestRefs) -> Result<Self, BadTestRef> {
-        let Self {
-            span,
-            outcomes,
-            loops,
-            paths,
-        } = self;
-        let outcomes = outcomes
-            .0
-            .into_iter()
-            .map(|outcome| {
-                let id = outcome.id;
-                let hits = outcome.hits.resolve(refs, || {
-                    return HitSite::Outcome {
-                        function: key.clone(),
-                        id,
-                    };
-                })?;
-                return Ok(Outcome { hits, ..outcome });
-            })
-            .collect::<Result<Vec<_>, BadTestRef>>()?;
-        let loops = loops
-            .0
-            .into_iter()
-            .map(|looped| {
-                let id = looped.id;
-                let zero = looped
-                    .zero
-                    .map(|zero| {
-                        return zero.resolve(refs, || {
-                            return HitSite::LoopZero {
-                                function: key.clone(),
-                                id,
-                            };
-                        });
-                    })
-                    .transpose()?;
-                let second = looped.second.resolve(refs, || {
-                    return HitSite::LoopSecond {
-                        function: key.clone(),
-                        id,
-                    };
-                })?;
-                return Ok(Loop {
-                    zero,
-                    second,
-                    ..looped
-                });
-            })
-            .collect::<Result<Vec<_>, BadTestRef>>()?;
-        let paths = paths
-            .map(|paths| {
-                let taken = paths
-                    .taken
-                    .into_iter()
-                    .map(|TakenPath { key: path, hits }| {
-                        let hits = hits.resolve(refs, || return HitSite::path(key, &path))?;
-                        return Ok(TakenPath { key: path, hits });
-                    })
-                    .filter(|path| {
-                        return !path.as_ref().is_ok_and(|path| return path.hits.is_empty());
-                    })
-                    .collect::<Result<Vec<_>, BadTestRef>>()?;
-                return Ok(Paths { taken, ..paths });
-            })
-            .transpose()?;
-        return Ok(Self {
-            span,
-            outcomes: IdSorted(outcomes),
-            loops: IdSorted(loops),
-            paths,
-        });
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1473,29 +1316,6 @@ pub struct FileCoverage {
 }
 
 impl FileCoverage {
-    pub fn hit_sets(&self) -> impl Iterator<Item = &HitSet> {
-        return self
-            .lines
-            .values()
-            .chain(self.functions.values().flat_map(|function| {
-                return function
-                    .outcomes
-                    .0
-                    .iter()
-                    .map(|outcome| return &outcome.hits)
-                    .chain(function.loops.0.iter().flat_map(|looped| {
-                        return looped.zero.iter().chain(std::iter::once(&looped.second));
-                    }))
-                    .chain(
-                        function
-                            .paths
-                            .iter()
-                            .flat_map(|paths| return &paths.taken)
-                            .map(|path| return &path.hits),
-                    );
-            }));
-    }
-
     fn check_tests(&self, tests: usize) -> Result<(), BadTestRef> {
         for (line, hits) in &self.lines {
             hits.check(tests, || return HitSite::Line(*line))?;
@@ -1504,33 +1324,6 @@ impl FileCoverage {
             function.check_tests(key, tests)?;
         }
         return Ok(());
-    }
-
-    pub(super) fn resolve_tests(self, refs: &impl TestRefs) -> Result<Self, BadTestRef> {
-        let Self {
-            sha256,
-            lines,
-            functions,
-        } = self;
-        let lines = lines
-            .into_iter()
-            .map(|(line, hits)| {
-                let hits = hits.resolve(refs, || return HitSite::Line(line))?;
-                return Ok((line, hits));
-            })
-            .collect::<Result<BTreeMap<_, _>, BadTestRef>>()?;
-        let functions = functions
-            .into_iter()
-            .map(|(key, function)| {
-                let function = function.resolve_tests(&key, refs)?;
-                return Ok((key, function));
-            })
-            .collect::<Result<BTreeMap<_, _>, BadTestRef>>()?;
-        return Ok(Self {
-            sha256,
-            lines,
-            functions,
-        });
     }
 }
 
@@ -1547,18 +1340,6 @@ fn check_keys(paths: &PathBase, path: &SourcePath, file: &FileCoverage) -> Resul
         });
     }
     return Ok(());
-}
-
-pub(super) fn validate_entry(
-    paths: &PathBase,
-    refs: &impl TestRefs,
-    path: &SourcePath,
-    file: FileCoverage,
-) -> Result<FileCoverage, ModelError> {
-    check_keys(paths, path, &file)?;
-    return file
-        .resolve_tests(refs)
-        .map_err(|bad| return bad.into_error(path, refs.count()));
 }
 
 pub(super) fn check_entry(

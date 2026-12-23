@@ -119,7 +119,7 @@ nothing; a removed run that also carries the signature still selects it.
 ### Outcomes the analyzer proves impossible
 
 Some outcomes cannot be taken whatever the input, and a test cannot reach
-them. The gate asks the analyzer (mago, run over the changed files in the
+them. The gate asks the analyzer (run over the changed files in the
 Composer project) for the narrowed type at the outcome's site, the type the
 value has at that point after every guard above it, and lists an outcome the
 type rules out under "cannot be taken" instead of counting it:

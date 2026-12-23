@@ -141,21 +141,14 @@ callback and every PHP function.
 
 Two constraints found while proving it:
 
-- The Cranelift backend does not implement unwinding: built with it,
-  `catch_unwind` in the extension catches nothing and the guard's unit tests
-  fail. A panic that unwinds through Cranelift frames up to an LLVM
-  `catch_unwind` is caught, but the destructors in those frames never run, and
-  `std::thread::scope` instantiated in a Cranelift crate no longer joins its
-  threads when its closure panics. So every crate whose frames a panic can
-  cross inside PHP must use LLVM: `opcov-ext`, `opcov-sys`, `opcov-core` and
-  all third-party crates. `.cargo/config.toml` sets this per package
-  (`[unstable] codegen-backend`, Cranelift for `[profile.dev]`, LLVM for
-  `"*"` and those three), leaving Cranelift for `opcov-cli` and
-  `opcov-syntax`. The test profile inherits these overrides, and cargo builds
-  one `opcov-core` per profile, shared by the extension and the CLI, so
-  `opcov-core` stays on LLVM even for its own tests. Settings in
-  `.cargo/config.toml` do not touch `Cargo.toml`, which Dependabot's stable
-  cargo still parses (`cargo update` and `cargo metadata` run with it).
+- Everything is compiled with LLVM. The alternative rustc backend does not
+  implement unwinding: built with it, `catch_unwind` in the extension catches
+  nothing and the guard's unit tests fail, and a panic that unwinds through its
+  frames up to an LLVM `catch_unwind` runs none of their destructors;
+  `std::thread::scope` built with it does not join its threads when its closure
+  panics. A panic
+  can cross the frames of every crate in the workspace and of every dependency
+  inside PHP, so none of them may use it.
 - Engine calls that can raise a fatal error `longjmp` through Rust frames
   (`zend_bailout`). `catch_unwind` does not see that, and any Rust value with a
   destructor between the engine and the `longjmp` target leaks or is skipped.

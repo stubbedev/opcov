@@ -11,9 +11,9 @@ change the way this repository expects. How the extension works is in
 |---|---|
 | `crates/opcov-sys` | Bindings: bindgen over the target PHP's headers plus a C shim (`shim/`) of accessors for macros and inline functions |
 | `crates/opcov-ext` | The extension (`cdylib`): module entry, compile hooks, probes, the `\opcov\` API. With `opcov-sys`, the only crate with `unsafe` |
-| `crates/opcov-core` | Pure logic without PHP: CFG model and edge classification, outcome plan, file selection, report schema, merge |
+| `crates/opcov-core` | Pure logic without PHP: CFG model and edge classification, outcome plan, file selection, report schema |
 | `cmd/opcov`, `internal/` | The `opcov` command, in Go: one file per subcommand in `cmd/opcov`, the logic behind them in `internal/` |
-| `crates/opcov-cli`, `crates/opcov-php`, `crates/opcov-syntax` | The Rust `opcov` command that the Go one replaced; no package, release or `.phpt` test builds it, but the Go tests read its fixtures |
+| `testdata/projects` | PHP projects the Go tests index: Laravel applications cut down to what each test reads |
 | `php/phpunit` | The Composer package `opcov/phpunit` |
 | `tests/phpt` | `.phpt` tests of the extension, one directory per area |
 | `tests/diff`, `tools/measure` | The parity suite and the benchmark harness |
@@ -63,18 +63,9 @@ shells hold instrumented PHP 8.5 builds for the sanitizer jobs
 
 ### Fast iteration
 
-- Dev and test builds of `opcov-cli` and `opcov-syntax` use the Cranelift
-  backend (`.cargo/config.toml`; the toolchain in `nix/build.nix` ships
-  `rustc-codegen-cranelift-preview`). Everything else stays on LLVM:
-  Cranelift does not implement unwinding, so a `catch_unwind` compiled with it
-  catches nothing and a panic passing through its frames skips their
-  destructors ([ADR 0001](adr/0001-bindings.md)). That rules out `opcov-ext`,
-  `opcov-sys` and `opcov-core`, whose code runs inside PHP under the
-  extension's panic guard, and every third-party crate (`"*"`), since rayon,
-  `std::thread::scope` and the extension's dependencies rely on unwinding.
-  Release builds always use LLVM. Measured with two jobs and no sccache,
-  Cranelift cuts a full rebuild of `opcov-cli` from 4.3 s to 3.5 s and of the
-  `opcov-syntax` tests from 3.4 s to 2.8 s.
+- Every crate builds with LLVM. Rustc's other backend does not implement
+  unwinding, and the workspace's code and its dependencies run inside PHP under
+  the extension's panic guard ([ADR 0001](adr/0001-bindings.md)).
 - Every build on Linux links with mold: crane's `stdenvSelector` in
   `nix/build.nix` picks `useMoldLinker` over `clangStdenv`, and the dev shell
   reuses that stdenv. macOS keeps clang's default linker, since mold cannot
@@ -151,9 +142,9 @@ extensions' own php-src test suites switched off:
 - `php85-asan` (`phpAsan`): clang, with `--enable-address-sanitizer
   --enable-undefined-sanitizer` and without Valgrind support (php-src refuses
   both together). The shell builds the extension with
-  `-Zsanitizer=address` and `-Zbuild-std` for the host target (with LLVM for
-  every crate, since Cranelift has no sanitizers), compiles the C shim with the
-  sanitizer flags php-src's configure adds, defines `ZEND_TRACK_ARENA_ALLOC`
+  `-Zsanitizer=address` and `-Zbuild-std` for the host target, compiles the
+  C shim with the sanitizer flags php-src's configure adds, defines
+  `ZEND_TRACK_ARENA_ALLOC`
   for the shim and bindgen as PHP's ASan build does (it changes the inline
   arena functions the shim calls), and sets `USE_ZEND_ALLOC=0`,
   `ZEND_DONT_UNLOAD_MODULES=1`,
@@ -210,13 +201,13 @@ extension builds set `OPCOV_ALLOW_UNRELEASED_PHP=1` (`phptForPhpSrc` in
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Rust unit and integration tests | `just test` (`cargo nextest run`, profiles in `.config/nextest.toml`) | `opcov-core` (CFG model, classification, plan, merge, schema, including the golden CFG fixtures in `crates/opcov-core/tests/golden/cfg/`), the extension's pure parts, the replaced Rust command |
+| Rust unit and integration tests | `just test` (`cargo nextest run`, profiles in `.config/nextest.toml`) | `opcov-core` (CFG model, classification, plan, schema, including the golden CFG fixtures in `crates/opcov-core/tests/golden/cfg/`), the extension's pure parts |
 | Go vet, lint and tests | `just go-check` (`go-vet`, `go-lint` with `.golangci.yml`, `go-test`) | the `opcov` command: every subcommand end to end in `cmd/opcov`, the packages under `internal/` |
 | Lints | `just lint`, `just fmt-check`, `just deny`, `just shear` | clippy at the levels below, treefmt, the dependency policy, unused dependencies |
 | `.phpt` | `just phpt` | the extension against a real PHP, through php-src's `run-tests.php`: builds the extension with `engine-selftest` and the CLI, then runs `tests/phpt`. `tests/phpt/golden/cfg.phpt` checks that the CFG snapshots the extension builds match the golden fixtures |
 | One `.phpt` area | `just phpt-run <extension> <paths>` | for example `just phpt-run target/debug/libopcov_ext.so tests/phpt/outcomes` |
 | Miri | `just miri` | `opcov-core`'s tests under Miri (`-Zmiri-disable-isolation`, four proptest cases per property), without the `schema::` tests, whose third-party JSON Schema validator is too slow under Miri |
-| Fuzzing | `just fuzz <target> <seconds>` | the `cargo fuzz` targets in `crates/opcov-core/fuzz` (`cfg_classify`, `report_parse`, `report_merge`) from their seed corpus, with a 2 GB RSS limit; crashing inputs land in `crates/opcov-core/fuzz/artifacts/` |
+| Fuzzing | `just fuzz <target> <seconds>` | the `cargo fuzz` targets in `crates/opcov-core/fuzz` (`cfg_classify`, `report_parse`) from their seed corpus, with a 2 GB RSS limit; crashing inputs land in `crates/opcov-core/fuzz/artifacts/` |
 | Sanitizers | `nix develop .#php85-asan -c just phpt`, `nix develop .#php85-debug -c just phpt` | the `.phpt` suite under ASan and UBSan, in a debug PHP, and under Valgrind ([Against a debug php-src](#against-a-debug-php-src)) |
 | PHP package | `just php-check` | builds the extension, runs `composer install` in `php/phpunit` and its fixture projects (PHPUnit 12, PHPUnit 13, Pest 4), then `mago analyze`, `mago lint`, `mago fmt --check` and the package's unit and integration tests with `OPCOV_EXTENSION` set to the built extension |
 | Parity | `tools/measure/parity` | opcov against PCOV and Xdebug ([parity.md](parity.md)) |
@@ -290,7 +281,7 @@ Dependabot keeps crates, workflows and flake inputs current.
 
 ### Nix outputs
 
-The extension and the Rust checks are built with
+The extension and its checks are built with
 [crane](https://github.com/ipetkov/crane), the `opcov` command with
 `buildGoModule` (`nix/build.nix`, `nix/package.nix`; the dev shells are
 `nix/shell.nix`; PHP builds are listed once in `nix/php.nix`). `nix build` builds the `opcov` CLI;

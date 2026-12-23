@@ -42,8 +42,8 @@ const (
 	ledgerTarget     = `method App\Services\Ledger::record`
 	ordersTarget     = `method App\Http\Controllers\OrderController::index`
 	unresolvedKey    = "unresolved"
-	viewsFixture     = "../../crates/opcov-php/tests/fixtures/views"
-	testingFixture   = "../../crates/opcov-php/tests/fixtures/testing_edges"
+	viewsFixture     = "../../testdata/projects/views"
+	testingFixture   = "../../testdata/projects/testing_edges"
 	renderCall       = "        $report->render();\n"
 	composerFile     = "composer.json"
 	otherVersion     = "0.0.0-other"
@@ -51,7 +51,7 @@ const (
 	newSourceCode    = "<?php\n\nnamespace App\\Uses;\n\nuse App\\Services\\Report;\n\nfinal class Fresh\n{\n    public function run(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
 	ledgerTest       = "tests/Unit/ReportTest.php"
 	ledgerSource     = "<?php\n\nnamespace Tests\\Unit;\n\nuse App\\Services\\Report;\n\nfinal class ReportTest\n{\n    public function test_renders(Report $report): void\n    {\n        $report->render();\n    }\n}\n"
-	routedFixture    = "../../crates/opcov-php/tests/fixtures/routes"
+	routedFixture    = "../../testdata/projects/routes"
 	routesFile       = "routes.json"
 	auditTarget      = `method App\Services\Audit::record`
 	routesKey        = "routes"

@@ -310,10 +310,4 @@ impl Paths {
     pub const fn gaps(&self) -> &BTreeSet<PathGap> {
         return &self.gaps;
     }
-
-    #[must_use]
-    pub(super) fn with_gap(mut self, gap: PathGap) -> Self {
-        self.gaps.insert(gap);
-        return self;
-    }
 }

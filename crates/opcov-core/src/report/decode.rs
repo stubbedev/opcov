@@ -5,8 +5,8 @@ use serde::Deserialize;
 
 use super::error::{Collection, EntryError, ModelError, ReadError};
 use super::model::{
-    FILES, FileCoverage, GENERATOR, Header, LocalTests, PATHS, PathBase, Report, SCHEMA, SETTINGS,
-    SourcePath, TESTS, TestRefs, check_schema, validate_entry,
+    FILES, FileCoverage, GENERATOR, Header, PATHS, Report, SCHEMA, SETTINGS, SourcePath, TESTS,
+    check_entry, check_schema,
 };
 use super::scan::{Found, Scanner};
 
@@ -23,22 +23,14 @@ impl RawEntry {
     }
 
     pub fn decode(self, header: &Header) -> Result<(SourcePath, FileCoverage), ReadError> {
-        return self.decode_with(&header.paths, &LocalTests::of(&header.tests));
-    }
-
-    pub(super) fn decode_with(
-        self,
-        paths: &PathBase,
-        refs: &impl TestRefs,
-    ) -> Result<(SourcePath, FileCoverage), ReadError> {
         let Self { path, json } = self;
         let decoded = serde_json::from_slice::<FileCoverage>(&json)
             .map_err(EntryError::Decode)
             .and_then(|file| {
-                return validate_entry(paths, refs, &path, file)
-                    .map_err(|error| return EntryError::Model(Box::new(error)));
+                check_entry(&header.paths, header.tests.len(), &path, &file)
+                    .map_err(|error| return EntryError::Model(Box::new(error)))?;
+                return Ok(file);
             });
-        drop(json);
         return match decoded {
             Ok(file) => Ok((path, file)),
             Err(error) => Err(ReadError::Entry {

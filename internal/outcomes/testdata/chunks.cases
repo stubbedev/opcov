@@ -1,4 +1,4 @@
-# project path loop value variable, iteration; ported from crates/opcov-php/tests/chunk_callbacks.rs
+# project path loop value variable, iteration
 # the chunk itself, in a try body, in an outer loop that changes nothing, and untyped
 exports app/Exports/Exporter.php row non_empty
 exports app/Exports/Exporter.php untypedRow non_empty

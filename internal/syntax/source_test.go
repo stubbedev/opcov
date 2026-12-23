@@ -58,7 +58,7 @@ func TestFixturesProduceTheExpectedFunctionsAndConstructs(t *testing.T) {
 	for _, name := range casefile.Strings(t, goldenFunctionCases) {
 		file := parseNamed(t, name+scripts.Extension)
 		actual := encodeFunctions(t, name, file.Functions())
-		goldenPath := filepath.Join(rustFixtures, name+jsonExtension)
+		goldenPath := filepath.Join(goldenFixtures, name+jsonExtension)
 		data, err := os.ReadFile(goldenPath)
 		if err != nil {
 			t.Fatalf(errRead, goldenPath, err)

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	projectFixture = "../../crates/opcov-php/tests/fixtures/project"
+	projectFixture = "../../testdata/projects/project"
 
 	report           = "app/Services/Report.php"
 	routesScript     = "app/routes.php"

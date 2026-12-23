@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	fixtures     = "../../crates/opcov-php/tests/fixtures"
+	fixtures     = "../../testdata/projects"
 	usesCases    = "testdata/uses"
 	caseGlob     = "*/*.txtar"
 	sectionOpen  = "-- "

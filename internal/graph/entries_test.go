@@ -148,11 +148,11 @@ func TestEachNodeListsTheWaysTheFrameworkAndTheTestRunnersEnterIt(t *testing.T) 
 }
 
 const (
-	scriptsFixture       = "../../crates/opcov-php/tests/fixtures/scripts"
-	registrationsFixture = "../../crates/opcov-php/tests/fixtures/registrations"
-	packagesFixture      = "../../crates/opcov-php/tests/fixtures/packages"
-	providersFixture     = "../../crates/opcov-php/tests/fixtures/providers"
-	viewsFixture         = "../../crates/opcov-php/tests/fixtures/views"
+	scriptsFixture       = "../../testdata/projects/scripts"
+	registrationsFixture = "../../testdata/projects/registrations"
+	packagesFixture      = "../../testdata/projects/packages"
+	providersFixture     = "../../testdata/projects/providers"
+	viewsFixture         = "../../testdata/projects/views"
 )
 
 func walkedFixture(t *testing.T, fixture string, overlay map[string]index.Overlaid, edited ...string) graph.Graph {

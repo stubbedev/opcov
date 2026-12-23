@@ -246,8 +246,7 @@ part of the CFG (`\opcov\get_debug_info()`) but are never outcomes.
 
 ## What counts toward a verdict
 
-`EdgeKind::counts_toward_verdict` decides which outcomes a consumer must see
-taken:
+Which outcomes a consumer must see taken:
 
 | Kind | Reported | Counts |
 |---|---|---|

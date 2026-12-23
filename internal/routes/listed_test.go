@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	routesFixture  = "../../crates/opcov-php/tests/fixtures/routes"
+	routesFixture  = "../../testdata/projects/routes"
 	listedRoutes   = "routes.json"
 	controllers    = `method App\Http\Controllers\`
 	middlewareRuns = `method App\Http\Middleware\`

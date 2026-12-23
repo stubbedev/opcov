@@ -1,4 +1,4 @@
-# path function unreachable, ported from crates/opcov-php/tests/outcomes.rs
+# path function unreachable
 app/Tokens.php ensureTokensLeft yes
 app/Tokens.php staticEnding yes
 app/Tokens.php returning no

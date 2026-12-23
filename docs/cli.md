@@ -45,7 +45,7 @@ of files:
   At most 64 entries per worker are in flight; results are emitted in report
   order, so the output is byte-identical whatever the core count.
 - Sources (`gate`, `doctor`, `convert --format html`) are read, hash-checked
-  and parsed with mago on the same workers, so parsing runs on every core.
+  and parsed on the same workers, so parsing runs on every core.
 - `convert` to Clover, Cobertura and HTML reads the report twice: once for the
   totals their headers carry, once to write the files. Clover groups files by
   package, so the second pass spools the rendered `<file>` elements to an
@@ -67,8 +67,8 @@ with `lcov`, `clover` or `cobertura`) read the measured sources. A file
 key of the report resolves against `paths.root` in relative mode, or is used
 as is in absolute mode. The file's SHA-256 must equal the report's `sha256`;
 otherwise the run stops with exit code 2, because the coverage belongs to a
-different version of the file. Sources are parsed with `mago-syntax` through
-`opcov-syntax`; a parse error is a hard error naming the file and position.
+different version of the file. A source that does not parse is a hard error
+naming the file and position.
 
 ## `opcov merge`
 
@@ -118,7 +118,7 @@ These rules apply to every format.
   buckets beside the line without counting them. The gate, which reads the
   report itself, counts buckets as covering.
 - **Branches.** Every outcome is one branch, except the outcomes that do not
-  count toward verdicts (`EdgeKind::counts_toward_verdict`: `Engine`, and the
+  count toward verdicts (`Engine`, and the
   `LoopEnter`/`LoopSkip` of `foreach`), which are left out. Every loop adds
   "ran two or more times" (taken by the tests in its `second` list) and, unless
   its `zero` is `null` (a loop that cannot run zero times), "ran zero times"
@@ -222,7 +222,7 @@ Coveralls and SonarQube read:
 - `metrics`: `statements` are executable lines, `conditionals` branches,
   `methods` functions with a record, `elements` their sum; the `covered*`
   attributes count the covered ones. `complexity` is not computed and is `0`.
-- Validates against `crates/opcov-cli/tests/schemas/clover-php.xsd`, OpenClover's
+- Validates against `cmd/opcov/testdata/schemas/clover-php.xsd`, OpenClover's
   schema relaxed for the PHP dialect (see the README next to it).
 
 ### Cobertura XML
@@ -422,7 +422,7 @@ Exactly one of `--diff` and `--files` is required.
   `{main}`). A bare path selects every function of the file.
 - A selected function also selects the closures and arrow functions nested in
   it, since they are part of its code.
-- Function ranges come from parsing the current source with `opcov-syntax`.
+- Function ranges come from parsing the current source.
 - A changed file the report does not contain is handled as described in
   [Changed files the report does not contain](#changed-files-the-report-does-not-contain).
 - **Callers of changed members.** Finding the consumers of a changed member
@@ -776,8 +776,7 @@ opcov consumers --diff branch.diff --depth 2 --path app --format files | opcov g
 
 `consumers` finds the code that uses changed members of a PHP project, so the
 code that calls a change can be checked along with it. It analyses the project
-in process with [mago](https://github.com/carthage-software/mago), without
-running PHP.
+in process, without running PHP.
 
 | Option | Meaning |
 |---|---|
@@ -1984,8 +1983,8 @@ not load), `self_test` (`passed`, `not_run` or `failed`), `findings` (`code`,
 ### Diagnosing a report
 
 With `--report`, for every file of the report, doctor parses the source and matches every
-outcome of every function to the source construct that produced it, with
-`opcov-syntax`'s matcher (by line and construct kind; outcomes with the same
+outcome of every function to the source construct that produced it (by line and
+construct kind; outcomes with the same
 `site` belong to one construct, and the constructs of one kind on a line are
 matched to the distinct sites on it in source order). It lists:
 

@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	consumersFixture = "../../crates/opcov-php/tests/fixtures/project"
-	scriptsFixture   = "../../crates/opcov-php/tests/fixtures/scripts"
+	consumersFixture = "../../testdata/projects/project"
+	scriptsFixture   = "../../testdata/projects/scripts"
 	renderTarget     = `method App\Services\Report::render`
 	rustCacheName    = "index.cache"
 	rustCache        = "opcov scan cache 1\n"

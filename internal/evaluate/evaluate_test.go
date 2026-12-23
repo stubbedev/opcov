@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	fixture     = "../../crates/opcov-php/tests/fixtures/project"
+	fixture     = "../../testdata/projects/project"
 	subjectPath = "app/Subject.php"
 	subject     = `App\Subject`
 	wideItems   = 100
