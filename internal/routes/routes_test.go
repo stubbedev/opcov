@@ -30,7 +30,7 @@ func gateTable(t *testing.T) routes.Table {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(project)
+	x, err := index.Build(project, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func declaredRoutes(t *testing.T, overlay map[string]index.Overlaid) []string {
 	if project, err = project.Overlaid(overlay); err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(project)
+	x, err := index.Build(project, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

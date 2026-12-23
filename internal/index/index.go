@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -26,7 +27,6 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
-	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/views"
 )
@@ -52,6 +52,7 @@ type Source struct {
 	Scan       *codex.File
 	References []string
 	includes   []string
+	users      atomic.Int32
 }
 
 type Stats struct {
@@ -65,6 +66,7 @@ type Index struct {
 	project    *Project
 	symbols    *project.Index
 	codebase   *codex.Codebase
+	files      []scanned
 	sources    []*Source
 	providing  []*Source
 	positions  map[string]int
@@ -107,24 +109,24 @@ type scanned struct {
 	fresh  bool
 }
 
-func Build(p *Project) (*Index, error) {
-	walked, err := reachable(p, nil)
+func Build(p *Project, scans *Scans) (*Index, error) {
+	walked, err := reachable(p, scans)
 	if err != nil {
 		return nil, err
 	}
 	return assemble(p, walked)
 }
 
-func BuildCached(p *Project, previous *Cache) (Cached, error) {
-	walked, err := reachable(p, previous)
+func BuildCached(p *Project, scans *Scans) (Cached, error) {
+	walked, err := reachable(p, scans)
 	if err != nil {
 		return Cached{}, err
 	}
+	next, changed := scans.previous.next(walked.files)
 	x, err := assemble(p, walked)
 	if err != nil {
 		return Cached{}, err
 	}
-	next, changed := previous.next(walked.files)
 	return Cached{Index: x, Cache: next, Changed: changed}, nil
 }
 
@@ -157,12 +159,15 @@ func DiscoveryCaches(p *Project) ([]string, error) {
 
 func assemble(p *Project, walked walk) (*Index, error) {
 	files := walked.files
+	for i := range files {
+		files[i].cached = cachedFile{}
+	}
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
+	x := &Index{files: files, project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
 	x.statics = x.newStaticState()
 	x.scriptDirs = walked.directories
 	for _, f := range files {
@@ -201,7 +206,7 @@ type walk struct {
 
 type walker struct {
 	p        *Project
-	previous *Cache
+	scans    *Scans
 	seen     map[string]reach
 	looked   map[string]bool
 	round    []visit
@@ -246,10 +251,8 @@ func (w *walker) drain() error {
 	for len(w.round) > 0 {
 		visits := w.round
 		w.round = nil
-		parsed := make([]scanned, len(visits))
-		errs := make([]error, len(visits))
-		parallel.For(len(visits), func(i int) { parsed[i], errs[i] = scan(w.p, visits[i], w.previous) })
-		if err := errors.Join(errs...); err != nil {
+		parsed, err := each(len(visits), func(i int) (scanned, error) { return w.scans.read(w.p, visits[i]) })
+		if err != nil {
 			return err
 		}
 		for _, f := range parsed {
@@ -376,8 +379,8 @@ func (w *walker) running() []scanned {
 	})
 }
 
-func reachable(p *Project, previous *Cache) (walk, error) {
-	w := &walker{p: p, previous: previous, seen: map[string]reach{}, looked: map[string]bool{}}
+func reachable(p *Project, scans *Scans) (walk, error) {
+	w := &walker{p: p, scans: scans, seen: map[string]reach{}, looked: map[string]bool{}}
 	for _, abs := range p.SourceFiles() {
 		w.claim(abs, everything)
 	}
@@ -505,6 +508,9 @@ func scan(p *Project, v visit, previous *Cache) (scanned, error) {
 	data, err := p.Read(v.abs)
 	if err != nil {
 		return scanned{}, fmt.Errorf(errRead, v.abs, err)
+	}
+	if _, overlaid := p.overlay[v.abs]; overlaid {
+		return parse(p.Relative(v.abs), v.abs, string(data), v.reach)
 	}
 	return previous.load(p.Relative(v.abs), v.abs, string(data), v.reach)
 }
@@ -674,7 +680,7 @@ func (x *Index) Close() error {
 	parsed := x.parsedSources()
 	errs := make([]error, len(parsed))
 	for i, source := range parsed {
-		errs[i] = source.Tree.Close()
+		errs[i] = source.release()
 	}
 	return errors.Join(errs...)
 }

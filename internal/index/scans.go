@@ -1,0 +1,115 @@
+package index
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/stubbedev/opcov/internal/parallel"
+)
+
+type Scans struct {
+	previous *Cache
+	mu       sync.Mutex
+	held     map[scanKey]*heldScan
+}
+
+type scanKey struct {
+	abs     string
+	reach   reach
+	written bool
+	text    string
+}
+
+type heldScan struct {
+	once sync.Once
+	file scanned
+	err  error
+}
+
+func NewScans(previous *Cache) *Scans {
+	return &Scans{previous: previous, held: map[scanKey]*heldScan{}}
+}
+
+func (x *Index) Scans() *Scans {
+	s := NewScans(nil)
+	for _, f := range x.files {
+		f.source.retain()
+		held := &heldScan{file: f}
+		held.once.Do(func() {})
+		s.held[x.project.scanKey(f.source.Abs, f.reach)] = held
+	}
+	return s
+}
+
+func (p *Project) scanKey(abs string, r reach) scanKey {
+	key := scanKey{abs: abs, reach: r}
+	if entry, ok := p.overlay[abs]; ok {
+		key.written, key.text = true, string(entry.contents)
+	}
+	return key
+}
+
+func (s *Scans) once(key scanKey, load func() (scanned, error)) (scanned, error) {
+	s.mu.Lock()
+	held, ok := s.held[key]
+	if !ok {
+		held = &heldScan{}
+		s.held[key] = held
+	}
+	s.mu.Unlock()
+	held.once.Do(func() {
+		if held.file, held.err = load(); held.err == nil {
+			held.file.source.retain()
+		}
+	})
+	if held.err != nil {
+		return scanned{}, held.err
+	}
+	held.file.source.retain()
+	return held.file, nil
+}
+
+func (s *Scans) read(p *Project, v visit) (scanned, error) {
+	return s.once(p.scanKey(v.abs, v.reach), func() (scanned, error) {
+		return scan(p, v, s.previous)
+	})
+}
+
+func (s *Scans) write(path, abs, text string) (scanned, error) {
+	return s.once(scanKey{abs: abs, reach: everything, written: true, text: text}, func() (scanned, error) {
+		return s.previous.load(path, abs, text, everything)
+	})
+}
+
+func each(n int, load func(i int) (scanned, error)) ([]scanned, error) {
+	files, errs := make([]scanned, n), make([]error, n)
+	parallel.For(n, func(i int) { files[i], errs[i] = load(i) })
+	return files, errors.Join(errs...)
+}
+
+func (s *Scans) Close() error {
+	var errs []error
+	for _, held := range s.held {
+		if held.file.source != nil {
+			errs = append(errs, held.file.source.release())
+		}
+	}
+	clear(s.held)
+	return errors.Join(errs...)
+}
+
+func (s *Source) retain() { s.users.Add(1) }
+
+func (s *Source) release() error {
+	if s.users.Add(-1) > 0 || s.Tree == nil {
+		return nil
+	}
+	return s.Tree.Close()
+}
+
+func (x *Index) fileAt(abs string) int {
+	at, _ := slices.BinarySearchFunc(x.files, abs, func(f scanned, abs string) int { return strings.Compare(f.source.Abs, abs) })
+	return at
+}

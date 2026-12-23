@@ -159,16 +159,23 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 		templates[hostfs.Key(file.Abs)] = compiled.Catalog.Holds(file.Abs)
 	}
 	w.files = slices.DeleteFunc(w.files, func(f scanned) bool { return templates[hostfs.Key(f.source.Abs)] })
-	for _, file := range compiled.Files {
+	parsed, err := each(len(compiled.Files), func(i int) (scanned, error) {
+		file := compiled.Files[i]
 		if !templates[hostfs.Key(file.Abs)] {
-			w.claim(file.Abs, everything)
+			return scanned{}, nil
+		}
+		return w.scans.write(file.Path, file.Abs, file.Contents)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, f := range parsed {
+		abs := compiled.Files[i].Abs
+		if !templates[hostfs.Key(abs)] {
+			w.claim(abs, everything)
 			continue
 		}
-		f, err := parse(file.Path, file.Abs, file.Contents, everything)
-		if err != nil {
-			return nil, nil, err
-		}
-		w.seen[hostfs.Key(file.Abs)] = everything
+		w.seen[hostfs.Key(abs)] = everything
 		w.files = append(w.files, f)
 		w.lookup(f)
 	}

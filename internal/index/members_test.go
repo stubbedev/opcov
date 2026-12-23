@@ -33,7 +33,7 @@ const (
 
 func built(t *testing.T, root string) *index.Index {
 	t.Helper()
-	x, err := index.Build(open(t, root))
+	x, err := index.Build(open(t, root), index.NewScans(nil))
 	if err != nil {
 		t.Fatalf(errBuild, root, err)
 	}

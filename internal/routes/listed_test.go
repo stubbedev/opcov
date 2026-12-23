@@ -30,7 +30,7 @@ func routesSearcher(t *testing.T) (*index.Index, *consumers.Searcher) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(project)
+	x, err := index.Build(project, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

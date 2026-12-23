@@ -65,7 +65,7 @@ func developed(t *testing.T, root string, listed *routes.Routes, changed []chang
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p.WithDevelopment())
+	x, err := index.Build(p.WithDevelopment(), index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func walkedFixture(t *testing.T, fixture string, overlay map[string]index.Overla
 	if p, err = p.Overlaid(overlay); err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p)
+	x, err := index.Build(p, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

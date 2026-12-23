@@ -25,7 +25,7 @@ const (
 
 func providersOf(t *testing.T, contents map[string]index.Overlaid) *index.Index {
 	t.Helper()
-	x, err := index.Build(overlay(t, open(t, filepath.Join(fixtures, providersName)).WithEnv(noEnvironment), contents))
+	x, err := index.Build(overlay(t, open(t, filepath.Join(fixtures, providersName)).WithEnv(noEnvironment), contents), index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

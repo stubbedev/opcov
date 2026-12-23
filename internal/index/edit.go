@@ -59,10 +59,11 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 	written := x.writtenTypes(old)
 	x.symbols.Set(old.Abs, edited.table)
 	x.codebase.Set(old.Abs, edited.source.Scan)
-	x.sources[i] = edited.source
+	edited.source.retain()
+	x.sources[i], x.files[x.fileAt(old.Abs)] = edited.source, edited
 	x.written.Delete(path)
 	x.statics = x.newStaticState()
-	if err := old.Tree.Close(); err != nil {
+	if err := old.release(); err != nil {
 		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}
 	edited.source.effects(after)

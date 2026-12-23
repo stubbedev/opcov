@@ -89,7 +89,7 @@ func evaluated(t *testing.T, body string, given ...Possible) string {
 	if p, err = p.Overlaid(map[string]index.Overlaid{subjectPath: index.Contents([]byte(fmt.Sprintf(subjectPHP, strings.Repeat("self::NAME, ", wideItems), body)))}); err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p)
+	x, err := index.Build(p, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

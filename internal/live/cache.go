@@ -27,6 +27,14 @@ type Store struct {
 
 func CachePath(root string) string { return local.Path(root, cacheName) }
 
+func (s Store) scans(root string) (*index.Scans, error) {
+	previous, err := s.read(CachePath(root))
+	if err != nil {
+		return nil, err
+	}
+	return index.NewScans(previous), nil
+}
+
 func (s Store) read(path string) (*index.Cache, error) {
 	data, err := os.ReadFile(path) //nolint:gosec
 	if errors.Is(err, fs.ErrNotExist) {
@@ -53,17 +61,24 @@ func write(path string, c *index.Cache) error {
 }
 
 func (s Store) Build(p *index.Project, sources Sources) (*index.Index, error) {
-	cachePath := CachePath(p.Root())
-	previous, err := s.read(cachePath)
+	scans, err := s.scans(p.Root())
 	if err != nil {
 		return nil, err
 	}
-	built, err := index.BuildCached(p, previous)
+	x, err := build(p, scans, sources)
+	if err := errors.Join(err, scans.Close()); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+func build(p *index.Project, scans *index.Scans, sources Sources) (*index.Index, error) {
+	built, err := index.BuildCached(p, scans)
 	if err != nil {
 		return nil, err
 	}
 	if built.Changed && sources.persisted() {
-		if err := write(cachePath, built.Cache); err != nil {
+		if err := write(CachePath(p.Root()), built.Cache); err != nil {
 			return nil, errors.Join(err, built.Index.Close())
 		}
 	}

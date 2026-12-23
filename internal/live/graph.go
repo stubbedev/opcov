@@ -51,7 +51,7 @@ type head struct {
 	close    func() error
 }
 
-func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Overlaid, opened func() (head, error)) ([]byte, error) {
+func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Overlaid, lend func() (*index.Scans, error), opened func(*index.Scans) (head, error)) ([]byte, error) {
 	overlay, err := graph.BaseOverlay(r.Patch, headOverlay, func(path string) ([]byte, error) {
 		disk := filepath.Join(p.Root(), path)
 		contents, err := os.ReadFile(disk) //nolint:gosec
@@ -67,17 +67,22 @@ func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Ov
 	if err != nil {
 		return nil, err
 	}
+	scans, err := lend()
+	if err != nil {
+		return nil, err
+	}
 	type built struct {
 		index *index.Index
 		err   error
 	}
 	baseBuilt := make(chan built, 1)
 	go func() {
-		x, err := index.Build(basis)
+		x, err := index.Build(basis, scans)
 		baseBuilt <- built{x, err}
 	}()
-	h, headErr := opened()
+	h, headErr := opened(scans)
 	b := <-baseBuilt
+	headErr = errors.Join(headErr, scans.Close())
 	switch {
 	case headErr != nil && b.err == nil:
 		return nil, errors.Join(headErr, b.index.Close())
@@ -117,15 +122,15 @@ func (s Store) Describe(root string, sources Sources, headOverlay map[string]ind
 		return nil, err
 	}
 	p = sources.Scoped(p)
-	build := func(p *index.Project) (*index.Index, error) { return s.Build(p, sources) }
+	built := func(p *index.Project, scans *index.Scans) (*index.Index, error) { return build(p, scans, sources) }
 	if len(headOverlay) > 0 {
 		if p, err = p.Overlaid(headOverlay); err != nil {
 			return nil, err
 		}
-		build = index.Build
+		built = index.Build
 	}
-	return r.describe(p, headOverlay, func() (head, error) {
-		x, err := build(p)
+	return r.describe(p, headOverlay, func() (*index.Scans, error) { return s.scans(p.Root()) }, func(scans *index.Scans) (head, error) {
+		x, err := built(p, scans)
 		if err != nil {
 			return head{}, err
 		}
@@ -140,7 +145,7 @@ func (s Store) Describe(root string, sources Sources, headOverlay map[string]ind
 }
 
 func (l *Live) Describe(r GraphRequest) ([]byte, error) {
-	return r.describe(l.project, nil, func() (head, error) {
+	return r.describe(l.project, nil, func() (*index.Scans, error) { return l.index.Scans(), nil }, func(*index.Scans) (head, error) {
 		return head{revision: graph.Revision{Index: l.index, Searcher: l.searcher}, close: func() error { return nil }}, nil
 	})
 }

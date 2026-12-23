@@ -155,7 +155,7 @@ func (a archive) root(t *testing.T) string {
 
 func searcher(t *testing.T, project *index.Project) *consumers.Searcher {
 	t.Helper()
-	x, err := index.Build(project)
+	x, err := index.Build(project, index.NewScans(nil))
 	if err != nil {
 		t.Fatalf("build %s: %v", project.Root(), err)
 	}

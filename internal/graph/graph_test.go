@@ -57,7 +57,7 @@ func revision(t *testing.T, overlay map[string]index.Overlaid, changed []changes
 	if p, err = p.Overlaid(overlay); err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p)
+	x, err := index.Build(p, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func scenario(t *testing.T) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p)
+	x, err := index.Build(p, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestACallDroppedFromATraitMethodIsRemovedFromEachUsingClass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := index.Build(p)
+	x, err := index.Build(p, index.NewScans(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

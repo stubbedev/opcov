@@ -149,7 +149,7 @@ func TestAnOverlayReplacesRemovesAndAddsProjectSources(t *testing.T) {
 }
 
 func TestVendorCodeIsIndexedWhereTheSourcesReachIt(t *testing.T) {
-	x, err := index.Build(open(t, reachProject))
+	x, err := index.Build(open(t, reachProject), index.NewScans(nil))
 	if err != nil {
 		t.Fatalf(errBuild, reachProject, err)
 	}
@@ -171,7 +171,7 @@ func TestVendorCodeIsIndexedWhereTheSourcesReachIt(t *testing.T) {
 
 func TestALaravelRootAliasNamesItsFacade(t *testing.T) {
 	root := filepath.Join(fixtures, projectName)
-	x, err := index.Build(open(t, root))
+	x, err := index.Build(open(t, root), index.NewScans(nil))
 	if err != nil {
 		t.Fatalf(errBuild, root, err)
 	}
@@ -194,7 +194,7 @@ func TestEveryComposerFixtureBuildsAndDiscoversItsLaravelRuntime(t *testing.T) {
 	for _, path := range manifests {
 		root := filepath.Dir(path)
 		t.Run(filepath.Base(root), func(t *testing.T) {
-			x, err := index.Build(open(t, root))
+			x, err := index.Build(open(t, root), index.NewScans(nil))
 			if err != nil {
 				t.Fatalf(errBuild, root, err)
 			}
@@ -218,7 +218,11 @@ func encodedCache(t *testing.T, c *index.Cache) []byte {
 
 func buildCached(t *testing.T, p *index.Project, previous *index.Cache) index.Cached {
 	t.Helper()
-	built, err := index.BuildCached(p, previous)
+	scans := index.NewScans(previous)
+	built, err := index.BuildCached(p, scans)
+	if closed := scans.Close(); closed != nil {
+		t.Error(closed)
+	}
 	if err != nil {
 		t.Fatalf(errBuild, p.Root(), err)
 	}

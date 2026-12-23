@@ -11,7 +11,7 @@ import (
 
 func builtFixture(t *testing.T, name string) *index.Index {
 	t.Helper()
-	x, err := index.Build(open(t, filepath.Join(fixtures, name)))
+	x, err := index.Build(open(t, filepath.Join(fixtures, name)), index.NewScans(nil))
 	if err != nil {
 		t.Fatalf(errBuild, name, err)
 	}

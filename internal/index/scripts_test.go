@@ -86,7 +86,7 @@ func edited(t *testing.T, path string, replacements ...string) *string {
 
 func loadedBy(t *testing.T, p *index.Project) ([]string, *index.Index) {
 	t.Helper()
-	x, err := index.Build(p)
+	x, err := index.Build(p, index.NewScans(nil))
 	if err != nil {
 		t.Fatalf(errBuild, p.Root(), err)
 	}
