@@ -62,6 +62,27 @@ func (r receiverState) kept(f *framework) heldState {
 	return kept
 }
 
+type tracked struct {
+	held  heldRead
+	state receiverState
+	got   gotten
+}
+
+func (c *collector) tracked(call ast.MethodCall, receivers Classes) *tracked {
+	found := tracked{held: c.heldRead(call, receivers), state: c.receiverState(call, receivers), got: c.gotten(call)}
+	if found.held == (heldRead{}) && found.state.class == "" && found.got.method == "" {
+		return nil
+	}
+	return &found
+}
+
+func (r MethodUse) track() tracked {
+	if r.tracked == nil {
+		return tracked{}
+	}
+	return *r.tracked
+}
+
 type heldRead struct {
 	read   propertyRead
 	method string
@@ -315,6 +336,9 @@ func (c *collector) receiverState(call ast.MethodCall, receivers Classes) receiv
 		if !writtenHere {
 			state[slot] = narrowed.Known
 		}
+	}
+	if len(state) == 0 {
+		return receiverState{}
 	}
 	found := receiverState{class: class, held: state}
 	for _, called := range f.calls[name] {

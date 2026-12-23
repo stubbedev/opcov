@@ -602,18 +602,19 @@ type gotten struct {
 }
 
 func (f *framework) narrow(r MethodUse) MethodUse {
-	if r.Got.method != "" {
-		if slot, ok := f.supply().getter(r.Got.state.class, r.Got.method); ok {
-			if classes, ok := r.Got.state.kept(f)[slot]; ok {
+	track := r.track()
+	if track.got.method != "" {
+		if slot, ok := f.supply().getter(track.got.state.class, track.got.method); ok {
+			if classes, ok := track.got.state.kept(f)[slot]; ok {
 				r.Receivers = knownClasses(classes...)
 			}
 		}
 		return r
 	}
-	if r.Held.read == (propertyRead{}) {
+	if track.held.read == (propertyRead{}) {
 		return r
 	}
-	if classes, dispatch, ok := f.supply().narrowed(r.Held.read); ok {
+	if classes, dispatch, ok := f.supply().narrowed(track.held.read); ok {
 		r.Receivers, r.Dispatch = classes, dispatch
 	}
 	return r

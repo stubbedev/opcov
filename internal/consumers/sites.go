@@ -451,7 +451,7 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	c.push(call.Node(), MethodUse{
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
-		Argument: c.argument(call.Args()), Held: c.heldRead(call, receivers), State: c.receiverState(call, receivers), Got: c.gotten(call),
+		Argument: c.argument(call.Args()), tracked: c.tracked(call, receivers),
 	})
 	c.accesses[call.Object().ID()] = accessedBy{method: member, configuring: c.configures(call, member)}
 	if strings.EqualFold(member, methodView) {

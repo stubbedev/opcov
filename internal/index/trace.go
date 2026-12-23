@@ -24,8 +24,6 @@ const (
 	regular
 )
 
-type tracedSource struct{ path, src string }
-
 type tracedRead struct {
 	name  string
 	kind  kind
@@ -50,7 +48,7 @@ type tracedVariable struct {
 type Trace struct {
 	scope     []string
 	inputs    []string
-	sources   []tracedSource
+	sources   []string
 	reads     []tracedRead
 	stats     []tracedStat
 	listings  []tracedListing
@@ -128,10 +126,10 @@ func (x *Index) Trace() (Trace, bool) {
 	if len(x.project.overlay) > 0 || x.hierarchy.consults.Load() {
 		return Trace{}, false
 	}
-	t := Trace{scope: x.project.scope, inputs: x.project.autoload.Layout().Inputs(), sources: make([]tracedSource, len(x.sources))}
+	t := Trace{scope: x.project.scope, inputs: x.project.autoload.Layout().Inputs(), sources: make([]string, len(x.sources))}
 	sources := make(map[string]bool, len(x.sources))
 	for i, source := range x.sources {
-		t.sources[i] = tracedSource{path: source.Path, src: source.Src}
+		t.sources[i] = source.Path
 		sources[hostfs.Name(source.Abs)] = true
 	}
 	for _, name := range x.lookups.read.sorted() {
@@ -162,7 +160,7 @@ func (x *Index) Trace() (Trace, bool) {
 	return t, true
 }
 
-func (x *Index) Since(t *Trace) (map[string]Overlaid, bool) {
+func (x *Index) Since(t *Trace, texts []string) (map[string]Overlaid, bool) {
 	disk := x.lookups.disk
 	if len(x.project.overlay) > 0 || !slices.Equal(t.scope, x.project.scope) || !slices.Equal(t.inputs, x.project.autoload.Layout().Inputs()) {
 		return nil, false
@@ -170,7 +168,7 @@ func (x *Index) Since(t *Trace) (map[string]Overlaid, bool) {
 	if !t.sameEnvironment(x.project.env) {
 		return nil, false
 	}
-	changed := x.changedSince(t.sources)
+	changed := x.changedSince(t.sources, texts)
 	moved := movedNames(x.project, changed)
 	if !t.sameAnswers(disk, moved) {
 		return nil, false
@@ -198,13 +196,13 @@ func (t *Trace) sameEnvironment(env composer.Environment) bool {
 	return !slices.ContainsFunc(t.variables, func(v tracedVariable) bool { return !v.holds(env) })
 }
 
-func (x *Index) changedSince(sources []tracedSource) map[string]Overlaid {
+func (x *Index) changedSince(paths, texts []string) map[string]Overlaid {
 	changed := map[string]Overlaid{}
-	known := make(map[string]bool, len(sources))
-	for _, source := range sources {
-		known[source.path] = true
-		if now, ok := x.Source(source.path); !ok || now.Src != source.src {
-			changed[source.path] = Contents([]byte(source.src))
+	known := make(map[string]bool, len(paths))
+	for i, path := range paths {
+		known[path] = true
+		if now, ok := x.Source(path); !ok || now.Src != texts[i] {
+			changed[path] = Contents([]byte(texts[i]))
 		}
 	}
 	for _, source := range x.sources {

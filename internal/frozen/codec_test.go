@@ -139,9 +139,34 @@ func TestADamagedValueIsRefused(t *testing.T) {
 	}
 }
 
+func TestEqualValuesAreStoredOnce(t *testing.T) {
+	one := sample{shapes: []shape{square{side: 1, name: "same"}}, deep: map[string]map[string]int{"a": {"x": 1}}}
+	many := one
+	for range 1000 {
+		many.shapes = append(many.shapes, square{side: 1, name: "same"})
+	}
+	_, small := frozenSample(t, one)
+	_, large := frozenSample(t, many)
+	const interfaceWords = 2
+	if limit := len(small) + 1000*interfaceWords*(8+4) + 64; len(large) > limit {
+		t.Errorf("1000 equal values take %d bytes beside %d for one, want at most %d", len(large), len(small), limit)
+	}
+}
+
+type ring struct{ next *ring }
+
 func TestWhatCannotBeFrozenIsRefused(t *testing.T) {
 	if _, err := frozen.NewCodec[struct{ f func() }](); !errors.Is(err, frozen.ErrUnsupported) {
 		t.Errorf("NewCodec of a function = %v, want %v", err, frozen.ErrUnsupported)
+	}
+	rings, err := frozen.NewCodec[ring]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var around ring
+	around.next = &around
+	if _, err := rings.Freeze(&around); !errors.Is(err, frozen.ErrUnsupported) {
+		t.Errorf("Freeze of a cycle = %v, want %v", err, frozen.ErrUnsupported)
 	}
 	c, err := frozen.NewCodec[sample](square{})
 	if err != nil {

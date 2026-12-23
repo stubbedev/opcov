@@ -36,9 +36,7 @@ type MethodUse struct {
 	Dispatch    Dispatch
 	ThroughThis bool
 	Argument    argument
-	Held        heldRead
-	State       receiverState
-	Got         gotten
+	tracked     *tracked
 }
 
 type StaticUse struct {

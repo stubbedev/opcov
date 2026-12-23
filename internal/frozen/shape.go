@@ -10,7 +10,7 @@ import (
 
 const (
 	wordSize  = unsafe.Sizeof(uintptr(0))
-	blockSize = 8
+	Alignment = 8
 
 	skipTag   = "frozen"
 	skipValue = "-"

@@ -15,6 +15,8 @@ import (
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
+
+	"github.com/stubbedev/opcov/internal/mapped"
 )
 
 const (
@@ -50,7 +52,7 @@ var (
 type Cache struct {
 	identity []byte
 	files    map[string]cachedFile
-	mapped   []byte
+	mapped   *mapped.File
 }
 
 type cachedFile struct {

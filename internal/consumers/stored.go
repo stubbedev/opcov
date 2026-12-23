@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"maps"
 	"slices"
 	"sync"
+	"unsafe"
 
 	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/index"
@@ -16,18 +18,24 @@ import (
 
 const (
 	errLeftOver = "%w: %d of %d stored results are there"
+	errTexts    = "%w: the checksum of the sources does not match"
 	errFreeze   = "cannot store what %s uses: %w"
 )
 
 var ErrCorruptResults = frozen.ErrCorrupt
 
 type contents struct {
-	trace index.Trace
-	paths []string
+	trace    index.Trace
+	texts    []uint32
+	checksum uint32
+	paths    []string
 }
 
+// The texts and facts of decoded results are views of the data they were
+// decoded from.
 type Results struct {
 	trace index.Trace
+	texts []string
 	facts map[string][]byte
 }
 
@@ -69,7 +77,10 @@ func DecodeResults(data, identity []byte) (*Results, error) {
 	}
 	held := contentsCodec().Thaw(data)
 	data = data[size:]
-	r := &Results{trace: held.trace, facts: make(map[string][]byte, len(held.paths))}
+	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), facts: make(map[string][]byte, len(held.paths))}
+	if data, err = r.readTexts(data, held); err != nil {
+		return nil, err
+	}
 	for i, path := range held.paths {
 		size, err := frozen.Check(data)
 		if err != nil {
@@ -81,9 +92,36 @@ func DecodeResults(data, identity []byte) (*Results, error) {
 	return r, nil
 }
 
+func (r *Results) readTexts(data []byte, held *contents) (left []byte, err error) {
+	at := 0
+	for i, size := range held.texts {
+		end := at + int(size)
+		if end > len(data) {
+			return nil, fmt.Errorf(errLeftOver, ErrCorruptResults, i, len(held.texts))
+		}
+		r.texts[i] = unsafe.String(unsafe.SliceData(data[at:]), size) //nolint:gosec
+		at = end
+	}
+	if crc32.ChecksumIEEE(data[:at]) != held.checksum {
+		return nil, fmt.Errorf(errTexts, ErrCorruptResults)
+	}
+	return data[min(aligned(at), len(data)):], nil
+}
+
+func aligned(size int) int {
+	return (size + frozen.Alignment - 1) / frozen.Alignment * frozen.Alignment
+}
+
 func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
 	paths := slices.Sorted(maps.Keys(r.facts))
-	head, err := contentsCodec().Freeze(&contents{trace: r.trace, paths: paths})
+	held := contents{trace: r.trace, texts: make([]uint32, len(r.texts)), paths: paths}
+	size := 0
+	for i, text := range r.texts {
+		held.texts[i] = uint32(len(text))
+		held.checksum = crc32.Update(held.checksum, crc32.IEEETable, unsafe.Slice(unsafe.StringData(text), len(text))) //nolint:gosec
+		size += len(text)
+	}
+	head, err := contentsCodec().Freeze(&held)
 	if err != nil {
 		return err
 	}
@@ -91,6 +129,14 @@ func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
 		if _, err := w.Write(block); err != nil {
 			return err
 		}
+	}
+	for _, text := range r.texts {
+		if _, err := w.WriteString(text); err != nil {
+			return err
+		}
+	}
+	if _, err := w.Write(make([]byte, aligned(size)-size)); err != nil {
+		return err
 	}
 	for _, path := range paths {
 		if _, err := w.Write(r.facts[path]); err != nil {
@@ -101,7 +147,7 @@ func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
 }
 
 func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overlaid) (*index.Index, error)) (donor *index.Index, err error) {
-	changed, ok := s.x.Since(&r.trace)
+	changed, ok := s.x.Since(&r.trace, r.texts)
 	if !ok {
 		return nil, nil
 	}
@@ -169,8 +215,9 @@ func (s *Searcher) Results() (*Results, error) {
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	r := &Results{trace: trace, facts: make(map[string][]byte, len(sources))}
+	r := &Results{trace: trace, texts: make([]string, len(sources)), facts: make(map[string][]byte, len(sources))}
 	for i, block := range stored {
+		r.texts[i] = sources[i].Src
 		if block != nil {
 			r.facts[sources[i].Path] = block
 		}

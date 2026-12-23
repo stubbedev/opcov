@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/local"
+	"github.com/stubbedev/opcov/internal/mapped"
 	"github.com/stubbedev/opcov/internal/output"
 )
 
@@ -69,20 +69,20 @@ func write(path string, encode func(*bufio.Writer) error) error {
 
 func ResultsPath(root string) string { return local.Path(root, resultsName) }
 
-func (s Store) results(root string) (*consumers.Results, error) {
+func (s Store) results(root string) (file *mapped.File, held *consumers.Results, err error) {
 	path := ResultsPath(root)
-	data, err := os.ReadFile(path) //nolint:gosec
+	file, err = mapped.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf(errCacheRead, path, err)
+		return nil, nil, fmt.Errorf(errCacheRead, path, err)
 	}
-	held, err := consumers.DecodeResults(data, s.Identity)
+	held, err = consumers.DecodeResults(file.Bytes(), s.Identity)
 	if errors.Is(err, consumers.ErrCorruptResults) {
-		return nil, s.rebuilding(resultsCache, path, err)
+		return file, nil, s.rebuilding(resultsCache, path, err)
 	}
-	return held, err
+	return file, held, err
 }
 
 func (l *Live) Save() error { return l.store.save(l.Root(), l.sources, l.searcher) }
@@ -101,6 +101,7 @@ func (s Store) save(root string, sources Sources, searcher *consumers.Searcher) 
 type searched struct {
 	index, donor *index.Index
 	searcher     *consumers.Searcher
+	results      *mapped.File
 }
 
 func (s searched) close() error {
@@ -108,7 +109,7 @@ func (s searched) close() error {
 	if s.donor != nil {
 		err = errors.Join(err, s.donor.Close())
 	}
-	return err
+	return errors.Join(err, s.results.Close())
 }
 
 func (s Store) search(p *index.Project, sources Sources) (found searched, err error) {
@@ -128,7 +129,8 @@ func (s Store) searchWith(p *index.Project, scans *index.Scans, sources Sources)
 	if !sources.persisted() {
 		return found, nil
 	}
-	held, err := s.results(p.Root())
+	file, held, err := s.results(p.Root())
+	found.results = file
 	if held != nil {
 		found.donor, err = found.searcher.Reuse(held, func(changed map[string]index.Overlaid) (*index.Index, error) {
 			before, err := p.Overlaid(changed)
