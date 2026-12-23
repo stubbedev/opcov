@@ -151,9 +151,9 @@ sequenceDiagram
   The engine's CFG already understands every jump opcode, `try`/`catch`/
   `finally`, generators and unreachable blocks. A function whose snapshot
   fails leaves its file out with `snapshot-failed` in `get_status()`'s
-  `failed_files`; every other file is still measured. The snapshot is kept for
-  `\opcov\get_debug_info()`; the per-opcode working copies used to place
-  probes are dropped once the unit is built.
+  `failed_files`; every other file is still measured. What stays is the site,
+  line and kind of each outcome and loop; `\opcov\get_debug_info()` takes the
+  snapshot again from the live code.
 - **Plan.** `opcov_core::cfg::Plan` classifies every edge, numbers the
   outcomes (`o0`, `o1`, ... by site and successor) and loops (`l0`, ... by
   header). `internal/plan` is the Go command's copy, held to the same golden
@@ -161,9 +161,10 @@ sequenceDiagram
 - **Probes** are placed: the label is written into each probed opcode. A
   unit keeps the opcode indexes of its probes in one sorted array of 4-byte
   entries and the probes (24 bytes each) in a parallel array. A table of 4
-  bytes per opcode of the function gives a firing opcode's probe;
-  the rarer loop-entry and finally roles live in small side tables of the
-  unit.
+  bytes per opcode of the function gives a firing opcode's probe. Its branches
+  are flat arrays too: 24 bytes per source, 8 per successor, 4 per outcome;
+  the rarer comparison handlers, loop-entry and finally roles live in side
+  tables of the unit.
 
 Every step is linear in the size of the function: edges, outcomes and loops
 are looked up through sorted indexes, never by scanning the whole function per
@@ -273,6 +274,12 @@ last `reset()`:
   is a catch, a `finally` or starts with `YIELD FROM` (which runs again on every
   resume), a branch a loop still needs (below), and every branch with
   `opcov.path_coverage=1`.
+
+A `Source` that stays armed often fires for an outcome it has already shown.
+After the first such firing, two bits in the opcode's table entry say which
+values of its operand teach nothing (for `FE_RESET_*`: an array with elements).
+Later firings read the operand, find the bit and return before the engine is
+entered. Arming, disarming or a new outcome clears the bits.
 
 ### Catch and finally
 

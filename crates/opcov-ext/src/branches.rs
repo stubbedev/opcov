@@ -69,7 +69,8 @@ impl Decision {
         let jumps = match self {
             Self::Truth { jump_when } => value == jump_when,
             Self::Set | Self::Null => value,
-            Self::Always | Self::Table | Self::Enter | Self::Catch | Self::Watch => return None,
+            Self::Enter => !value,
+            Self::Always | Self::Table | Self::Catch | Self::Watch => return None,
         };
         return Some(if jumps {
             Branch::Target
@@ -86,7 +87,10 @@ impl Decision {
                 Self::Truth { .. } => opcov_branch_truth(frame.execute_data, frame.opline),
                 Self::Set => opcov_branch_set(frame.execute_data, frame.opline),
                 Self::Null => opcov_branch_null(frame.execute_data, frame.opline),
-                Self::Always | Self::Table | Self::Enter | Self::Catch | Self::Watch => {
+                Self::Enter => {
+                    return opcov_foreach_fills(frame.execute_data, frame.opline).then_some(true);
+                }
+                Self::Always | Self::Table | Self::Catch | Self::Watch => {
                     return None;
                 }
             }
@@ -1109,19 +1113,26 @@ impl Unit {
     }
 
     fn settled(&self, source: SourceProbe) -> Settled {
-        if source.loop_role.is_some() || self.records_paths() || forced_watch() {
+        if self.records_paths() || forced_watch() {
             return Settled::default();
         }
+        let skip = match self.loop_role(source) {
+            None => None,
+            Some(LoopRole::Skip { skip, .. }) => Some(skip),
+            Some(LoopRole::Fetch { .. } | LoopRole::PreTest { .. } | LoopRole::PostTest { .. }) => {
+                return Settled::default();
+            }
+        };
         let known = |value: bool| {
             return source.decision.branch(value).is_some_and(|branch| {
                 let mut taken = self
                     .successors(source)
                     .iter()
                     .filter(|successor| return successor.takes(branch));
-                return taken
-                    .next()
-                    .is_none_or(|successor| return self.seen(successor.outcome()))
-                    && taken.next().is_none();
+                return taken.next().is_none_or(|successor| {
+                    let outcome = successor.outcome();
+                    return self.seen(outcome) && skip != Some(outcome);
+                }) && taken.next().is_none();
             });
         };
         return Settled::new(known(false), known(true));
@@ -1136,6 +1147,12 @@ impl Unit {
         // SAFETY: as above.
         let value = unsafe { Decision::of(Opcode::decode(PHP, opcode)).evaluate(frame) };
         return value.is_some_and(|value| return self.probed.settled(op, value));
+    }
+
+    fn unsettle(&mut self, probe: u32) {
+        if let Some(op) = self.op(probe) {
+            self.probed.settle(op, Settled::default());
+        }
     }
 
     fn settle_firing(&mut self, source: u32) {
@@ -1248,7 +1265,7 @@ impl Unit {
         let armed =
             get(&self.probes, probe).is_some_and(|slot| return slot.armed.contains(Role::Source));
         if armed == (placement == Placement::Source) {
-            self.settle_firing(source);
+            self.unsettle(probe);
             return;
         }
         // SAFETY: forwarded from the caller; the unit is alive.
@@ -1766,7 +1783,7 @@ impl Engine {
         // the opcode's operands and never run user code.
         return unsafe {
             match source.decision {
-                Decision::Truth { .. } | Decision::Set | Decision::Null => source
+                Decision::Truth { .. } | Decision::Set | Decision::Null | Decision::Enter => source
                     .decision
                     .evaluate(frame)
                     .and_then(|value| return source.decision.branch(value))
@@ -1781,15 +1798,12 @@ impl Engine {
                             .map_or(Verdict::Untracked, Verdict::Taken);
                     })
                 }
-                Decision::Enter if opcov_foreach_fills(frame.execute_data, op) => {
-                    pick(Branch::Fallthrough)
-                }
                 Decision::Catch => match opcov_catch(frame.execute_data, op) {
                     OPCOV_CATCH_MATCHES => pick(Branch::Fallthrough),
                     OPCOV_CATCH_NEXT => pick(Branch::Target),
                     _ => Verdict::Untracked,
                 },
-                Decision::Enter | Decision::Watch => Verdict::Unknown,
+                Decision::Watch => Verdict::Unknown,
             }
         };
     }
@@ -1813,6 +1827,7 @@ impl Engine {
         let Ok(number) = u32::try_from(probe) else {
             return After::Restored;
         };
+        let fired = self.counters.probes_fired;
         let watched = if armed.contains(Role::Watch) {
             self.resolve_watch(recording, id, frame, number)
         } else {
@@ -1877,14 +1892,19 @@ impl Engine {
         let Some(unit) = self.units.get_mut(id) else {
             return After::Restored;
         };
-        if let Some(source) = source {
-            unit.settle_firing(source);
-        }
         let armed = unit
             .probes
             .get(probe)
             .is_some_and(|slot| return !slot.armed.is_empty());
-        return if armed { After::Armed } else { After::Restored };
+        if !armed {
+            return After::Restored;
+        }
+        if self.counters.probes_fired == fired
+            && let Some(source) = source
+        {
+            unit.settle_firing(source);
+        }
+        return After::Armed;
     }
 
     fn fire_source(
