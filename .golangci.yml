@@ -51,6 +51,11 @@ linters:
       - text: "G115:"
         linters:
           - gosec
+      # The format is the memory layout of its values.
+      - path: ^internal/frozen/
+        text: "G103:"
+        linters:
+          - gosec
       # The user's umask decides who may read a directory opcov creates.
       - text: "G301:"
         linters:
