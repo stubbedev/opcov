@@ -119,7 +119,7 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
-		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: slices.Concat([]analyzer.Extender{readDocumentedMembers(x.Hierarchy()).plugin}, plugins),
+		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: plugins,
 		takers: sync.OnceValue(func() *nameTakers { return readNameTakers(x.Hierarchy()) }),
 	}
 	for i, source := range sources {

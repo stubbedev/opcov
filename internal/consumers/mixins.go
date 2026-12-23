@@ -1,7 +1,10 @@
 package consumers
 
 import (
+	"iter"
+
 	"github.com/stubbedev/phpkit/analyzer"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/index"
@@ -32,4 +35,12 @@ func (m mixinProperties) Property(dst *types.Arena, access analyzer.MemberAccess
 		}
 	}
 	return types.Type{}, false
+}
+
+func lineage(class codex.Class) iter.Seq[codex.ClassLike] {
+	return func(yield func(codex.ClassLike) bool) {
+		if yield(class.Decl()) {
+			class.Ancestors()(yield)
+		}
+	}
 }

@@ -288,7 +288,8 @@ the choice between its parts.
 The narrowed type is otherwise the analyzer's: a tag narrows it like a native
 type, for example `non-empty-list` on a native `array`. A method the class
 declares natively is typed by its declaration, even when an `@method` tag of
-the class names the same method with another type.
+the class names the same method with another type. A tag does type a method the
+class inherits, unless the declaration contradicts it.
 
 The outcome stays in the report and in the output with the type that proves
 it (`impossible_outcomes` in `--format json`, each with `"by": "type"`, the

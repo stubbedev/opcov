@@ -7,8 +7,7 @@ app/Documented/Uses.php:9 method App\Documented\Media::play typed
 app/Documented/Uses.php:10 method App\Documented\Media::play typed
 app/Documented/Uses.php:11 method App\Documented\Album::play typed
 app/Documented/Uses.php:12 method App\Documented\Media::play typed
-app/Documented/Uses.php:13 method App\Documented\Album::play unresolved_receiver
-app/Documented/Uses.php:13 method App\Documented\Media::play unresolved_receiver
+app/Documented/Uses.php:13 method App\Documented\Media::play typed
 app/Documented/Uses.php:14 method App\Documented\Media::play typed
 -- app/Documented/Media.php --
 <?php

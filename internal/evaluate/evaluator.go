@@ -22,7 +22,7 @@ const (
 	ClassEventFacade    = `Illuminate\Support\Facades\Event`
 	ClassEventProvider  = `Illuminate\Foundation\Support\Providers\EventServiceProvider`
 	classDiscoverEvents = `Illuminate\Foundation\Events\DiscoverEvents`
-	ClassContainer      = index.ClassContainer
+	ClassContainer      = `Illuminate\Contracts\Container\Container`
 	classArr            = `Illuminate\Support\Arr`
 	functionQueueable   = `illuminate\events\queueable`
 	bindingEvents       = "events"

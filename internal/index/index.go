@@ -156,9 +156,6 @@ func DiscoveryCaches(p *Project) ([]string, error) {
 
 func assemble(p *Project, walked walk) (*Index, error) {
 	files := walked.files
-	if err := readByOffset(files, p); err != nil {
-		return nil, err
-	}
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)

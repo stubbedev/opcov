@@ -111,7 +111,7 @@
         (lib.fileset.unions [../go.mod ../go.sum ../cmd ../internal])
         (lib.fileset.fileFilter (file: lib.hasSuffix "_test.go" file.name) ../.);
     };
-    vendorHash = "sha256-RlIaFKGQjMW6lbe+3YRdhnQuBqDxXBdSPw+YwXcRZAc=";
+    vendorHash = "sha256-Vb0n2F8IXk4GUDtck/jFa7fKkpapQTbihxKEM7aIP/0=";
     subPackages = ["cmd/opcov"];
     env.CGO_ENABLED = "0";
     ldflags = ["-s" "-w" "-X main.version=${version}"];
