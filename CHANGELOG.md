@@ -117,8 +117,8 @@ as the release notes, and refuses to release a version that has no section here.
   types for the files the diff leaves alone.
 - `opcov consumers`, `graph` and `check` no longer run out of memory on a Laravel
   application whose code fills a nested array in nested loops. An array with too
-  many possible contents counts as unknown beside what is known of it, so it can
-  only add consumers.
+  many possible contents counts as unknown, beside what is known of it where that
+  still fits. An event taken from an array that is only unknown is not listed.
 - `opcov consumers`, `graph` and `check` read a container key held in a private
   static property that nothing writes: with `private static $repo = Repo::class`,
   `app(self::$repo)->fetch()` is a typed use of `Repo::fetch` and no longer a
