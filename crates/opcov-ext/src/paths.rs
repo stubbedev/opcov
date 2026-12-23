@@ -305,7 +305,11 @@ impl PathRecorder {
     }
 
     pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, impl Iterator<Item = Taken>)> {
-        return self.attribution.subjects();
+        return self
+            .attribution
+            .subjects()
+            .zip(0..)
+            .map(|(subject, at)| return (subject, self.attribution.items(at)));
     }
 
     pub(crate) fn key(&self, taken: Taken) -> Option<PathKey> {

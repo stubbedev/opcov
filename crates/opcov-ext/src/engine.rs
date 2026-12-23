@@ -214,6 +214,13 @@ impl ProbedOps {
         }
     }
 
+    pub(crate) fn any_settled(&self, op: usize) -> bool {
+        return self
+            .0
+            .get(op)
+            .is_some_and(|&slot| return slot & Settled::MASK != 0);
+    }
+
     pub(crate) fn settled(&self, op: usize, value: bool) -> bool {
         return self
             .0
@@ -614,7 +621,6 @@ pub(crate) struct FiredRef {
 #[derive(Debug, Default)]
 pub(crate) struct Fired {
     pub(crate) hits: Vec<FiredRef>,
-    pub(crate) covered: [Vec<u64>; Covered::VARIANTS],
     pub(crate) strays: Vec<FiredRef>,
     pub(crate) stopped: Vec<FiredRef>,
 }
@@ -845,8 +851,6 @@ pub(crate) enum Covered {
 }
 
 impl Covered {
-    pub(crate) const VARIANTS: usize = 4;
-
     const fn variant(self) -> u8 {
         return match self {
             Self::Line(..) => 0,
@@ -854,10 +858,6 @@ impl Covered {
             Self::Zero(..) => 2,
             Self::Second(..) => 3,
         };
-    }
-
-    fn list(self) -> usize {
-        return usize::from(self.variant());
     }
 }
 
@@ -1006,18 +1006,21 @@ impl<T: Ordered> Attribution<T> {
         }
     }
 
-    pub(crate) fn subjects(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (&Subject, impl Iterator<Item = T>)> {
-        return self.subjects.iter().map(|attributed| {
-            return (
-                &*attributed.subject,
-                attributed
-                    .runs()
-                    .flat_map(|run| return self.items.read(run))
-                    .filter_map(T::from_order),
-            );
-        });
+    pub(crate) fn subjects(&self) -> impl ExactSizeIterator<Item = &Subject> {
+        return self
+            .subjects
+            .iter()
+            .map(|attributed| return &*attributed.subject);
+    }
+
+    pub(crate) fn items(&self, subject: usize) -> impl Iterator<Item = T> {
+        return self
+            .subjects
+            .get(subject)
+            .into_iter()
+            .flat_map(Attributed::runs)
+            .flat_map(|run| return self.items.read(run))
+            .filter_map(T::from_order);
     }
 }
 
@@ -1127,34 +1130,34 @@ impl Engine {
             self.fired.strays.push(fired);
             return;
         }
-        if let Some(covered) = unit.covered(fired.hit)
-            && let Some(list) = self.fired.covered.get_mut(covered.list())
-        {
-            list.push(covered.order());
-        }
         self.fired.hits.push(fired);
+    }
+
+    pub(crate) fn order_fired(&mut self, list: FiredList) {
+        let mut orders = core::mem::take(&mut self.scratch.orders);
+        orders.clear();
+        let refs = core::mem::take(self.list(list));
+        orders.extend(refs.iter().filter_map(|fired| {
+            return self
+                .units
+                .get(fired.unit)?
+                .covered(fired.hit)
+                .map(Covered::order);
+        }));
+        *self.list(list) = refs;
+        orders.sort_unstable();
+        orders.dedup();
+        self.scratch.orders = orders;
     }
 
     pub(crate) fn attribute_strays(&mut self, bucket: Bucket) {
         self.attribute_paths(bucket.clone());
+        self.order_fired(FiredList::Strays);
         let Self {
-            units,
-            fired,
             scratch,
             attribution,
             ..
         } = self;
-        scratch.orders.clear();
-        scratch
-            .orders
-            .extend(fired.strays.iter().filter_map(|fired| {
-                return units
-                    .get(fired.unit)?
-                    .covered(fired.hit)
-                    .map(Covered::order);
-            }));
-        scratch.orders.sort_unstable();
-        scratch.orders.dedup();
         if !scratch.orders.is_empty() {
             attribution.attribute(Subject::Bucket(bucket), &scratch.orders);
         }
@@ -1162,9 +1165,6 @@ impl Engine {
     }
 
     pub(crate) fn rearm(&mut self, list: FiredList) {
-        if list == FiredList::Hits {
-            self.fired.covered.iter_mut().for_each(Vec::clear);
-        }
         let refs = core::mem::take(self.list(list));
         let label = self
             .label
@@ -1305,14 +1305,14 @@ pub(crate) fn with_engine<R>(body: impl FnOnce(&mut Engine) -> R) -> Option<R> {
     return result.unwrap_or_else(|payload| panic::resume_unwind(payload));
 }
 
-pub(crate) fn with_idle_engine(body: impl FnOnce(&Engine) -> bool) -> bool {
+pub(crate) fn with_idle_engine<R>(body: impl FnOnce(&mut Engine) -> Option<R>) -> Option<R> {
     if threads::foreign() || ENGINE.busy.load(Ordering::Relaxed) {
-        return false;
+        return None;
     }
-    // SAFETY: this is the owner thread and `busy` is clear, so no mutable reference is live;
-    // `body` takes a shared one that does not escape it.
-    let engine = unsafe { &*ENGINE.engine.get() };
-    return engine.as_ref().is_some_and(body);
+    // SAFETY: this is the owner thread and `busy` is clear, so no other reference is live; `body`
+    // calls neither PHP nor `with_engine`, so none is made while it runs.
+    let engine = unsafe { &mut *ENGINE.engine.get() };
+    return engine.as_mut().and_then(body);
 }
 
 pub(crate) fn install(engine: Engine) {
@@ -1443,7 +1443,8 @@ mod tests {
         );
         let found: Vec<(Subject, Vec<Covered>)> = attribution
             .subjects()
-            .map(|(subject, items)| return (subject.clone(), items.collect()))
+            .zip(0..)
+            .map(|(subject, at)| return (subject.clone(), attribution.items(at).collect()))
             .collect();
         assert_eq!(
             found,

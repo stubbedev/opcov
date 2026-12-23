@@ -117,31 +117,23 @@ mod build {
     }
 
     #[test]
-    fn line_hits_cover_every_executable_line_with_sorted_unique_tests() {
-        let hits = [
-            (line(3), TestIndex::new(2)),
-            (line(3), TestIndex::new(0)),
-            (line(3), TestIndex::new(2)),
-            (line(5), TestIndex::new(1)),
-        ];
+    fn line_hits_cover_every_executable_line() {
+        let tests = |indexes: &[u32]| {
+            return HitSet::new(indexes.iter().copied().map(TestIndex::new).collect()).unwrap();
+        };
         let executable = BTreeSet::from([line(3), line(4), line(5)]);
-        let lines = line_hits(&executable, hits.to_vec()).unwrap();
+        let hits = [(line(3), tests(&[0, 2])), (line(5), tests(&[1]))];
+        let lines = line_hits(&executable, hits).unwrap();
         let expected = [
-            (
-                line(3),
-                HitSet::new(vec![TestIndex::new(0), TestIndex::new(2)]).unwrap(),
-            ),
+            (line(3), tests(&[0, 2])),
             (line(4), HitSet::default()),
-            (line(5), HitSet::new(vec![TestIndex::new(1)]).unwrap()),
+            (line(5), tests(&[1])),
         ];
         assert_eq!(lines.into_iter().collect::<Vec<_>>(), expected, "lines");
         assert!(
             matches!(
-                line_hits(
-                    &BTreeSet::from([line(3)]),
-                    vec![(line(9), TestIndex::new(0))]
-                ),
-                Err(ModelError::HitOnNonExecutableLine { .. })
+                line_hits(&executable, [(line(4), tests(&[1])), (line(9), tests(&[0]))]),
+                Err(ModelError::HitOnNonExecutableLine { line: refused, .. }) if refused == line(9)
             ),
             "a hit on a line without a probe site is an error"
         );

@@ -1,4 +1,4 @@
-use core::num::NonZeroUsize;
+use core::{num::NonZeroUsize, ops::Range};
 use std::{
     collections::BTreeMap,
     ffi::CStr,
@@ -43,7 +43,8 @@ pub(crate) enum ReportError {
     PhpVersion,
     NotConfigured,
     LoopWithoutTest { function: FunctionKey, id: LoopId },
-    TooManySites { function: FunctionKey },
+    TooManySites,
+    TooManyHits { path: FilePath },
     Io(io::Error),
 }
 
@@ -75,10 +76,12 @@ impl fmt::Display for ReportError {
                 f,
                 "loop {id} of `{function}` has no planned test outcome to anchor its site"
             ),
-            Self::TooManySites { function } => write!(
-                f,
-                "the file of `{function}` has more branches than a report can number"
+            Self::TooManySites => f.write_str(
+                "the measured files have more lines and branches than a report can number",
             ),
+            Self::TooManyHits { path } => {
+                write!(f, "{path} was hit by more tests than a report can count")
+            }
             Self::Io(error) => write!(f, "{error}"),
         };
     }
@@ -95,90 +98,121 @@ pub(crate) struct Entry {
     pub(crate) functions: BTreeMap<FunctionKey, Function>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Hits {
-    lines: Vec<(Line, TestIndex)>,
-    sites: Vec<(u32, TestIndex)>,
-}
-
-struct Sites(Vec<(u32, TestIndex)>);
-
-impl Sites {
-    fn new(mut hits: Vec<(u32, TestIndex)>) -> Self {
-        hits.sort_unstable();
-        return Self(hits);
-    }
-
-    fn tests(&self, site: u32) -> Result<HitSet, ModelError> {
-        let first = self.0.partition_point(|hit| return hit.0 < site);
-        return HitSet::new(
-            self.0
-                .get(first..)
-                .unwrap_or_default()
-                .iter()
-                .take_while(|hit| return hit.0 == site)
-                .map(|&(_, test)| return test)
-                .collect(),
-        );
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SiteBase(u32);
+struct Cell(u32);
 
-impl SiteBase {
-    fn width(record: &FunctionRecord) -> Option<u32> {
-        let loops = record.loops.len().checked_mul(2)?;
-        return u32::try_from(record.outcomes.len().checked_add(loops)?).ok();
-    }
-
-    const fn outcome(self, number: u32) -> u32 {
-        return self.0.saturating_add(number);
-    }
-
-    fn loops(self, record: &FunctionRecord, number: u32) -> Self {
-        let outcomes = u32::try_from(record.outcomes.len()).unwrap_or(u32::MAX);
-        return Self(
-            self.0
-                .saturating_add(outcomes)
-                .saturating_add(number.saturating_mul(2)),
-        );
-    }
-
-    const fn zero(self) -> u32 {
-        return self.0;
-    }
-
-    const fn second(self) -> u32 {
-        return self.0.saturating_add(1);
+impl Cell {
+    fn plus(self, offset: u32) -> Option<Self> {
+        return self.0.checked_add(offset).map(Self);
     }
 }
 
-fn site_bases(records: Records<'_>) -> Result<Vec<SiteBase>, ReportError> {
-    let mut next = vec![0_u32; records.files.len()];
-    return records
-        .functions
-        .iter()
-        .map(|record| {
-            let too_many = || {
-                return ReportError::TooManySites {
-                    function: record.key.clone(),
-                };
+#[derive(Debug, Clone, Copy, Default)]
+struct Hits<'a> {
+    first: u32,
+    start: u32,
+    ends: &'a [u32],
+    tests: &'a [TestIndex],
+}
+
+impl Hits<'_> {
+    fn tests(self, cell: Option<Cell>) -> Result<HitSet, ModelError> {
+        let found = cell.and_then(|cell| {
+            let at = slot_of(cell.0.checked_sub(self.first)?);
+            let end = *self.ends.get(at)?;
+            let start = match at.checked_sub(1) {
+                Some(before) => *self.ends.get(before)?,
+                None => self.start,
             };
-            let next = next.get_mut(slot_of(record.file.0)).ok_or_else(too_many)?;
-            let base = SiteBase(*next);
-            *next = SiteBase::width(record)
-                .and_then(|width| return next.checked_add(width))
-                .ok_or_else(too_many)?;
-            return Ok(base);
-        })
-        .collect();
+            return self.tests.get(slot_of(start)..slot_of(end));
+        });
+        return HitSet::new(found.unwrap_or_default().to_vec());
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FileCells {
+    first: Cell,
+    lines: u32,
+    end: Cell,
+}
+
+impl FileCells {
+    fn line(self, line: Line) -> Option<Cell> {
+        let offset = line.get().checked_sub(1)?;
+        return (offset < self.lines)
+            .then(|| return self.first.plus(offset))
+            .flatten();
+    }
+
+    fn slots(self) -> Range<usize> {
+        return slot_of(self.first.0)..slot_of(self.end.0);
+    }
+}
+
+struct Cells {
+    files: Vec<FileCells>,
+    functions: Vec<Cell>,
+}
+
+impl Cells {
+    fn of(records: Records<'_>) -> Option<Self> {
+        let sites = |record: &FunctionRecord| {
+            let loops = record.loops.len().checked_mul(2)?;
+            return u32::try_from(record.outcomes.len().checked_add(loops)?).ok();
+        };
+        let mut within = vec![0_u32; records.files.len()];
+        let mut functions = Vec::with_capacity(records.functions.len());
+        for record in records.functions {
+            let sites_before = within.get_mut(slot_of(record.file.0))?;
+            functions.push(Cell(*sites_before));
+            *sites_before = sites_before.checked_add(sites(record)?)?;
+        }
+        let mut next = Cell(0);
+        let mut files = Vec::with_capacity(records.files.len());
+        for (record, sites) in records.files.iter().zip(within) {
+            let lines = record.lines.last().map_or(0, |line| return line.get());
+            let first = next;
+            next = first.plus(lines)?.plus(sites)?;
+            files.push(FileCells {
+                first,
+                lines,
+                end: next,
+            });
+        }
+        for (cell, record) in functions.iter_mut().zip(records.functions) {
+            let file = files.get(slot_of(record.file.0))?;
+            *cell = file.first.plus(file.lines)?.plus(cell.0)?;
+        }
+        return Some(Self { files, functions });
+    }
+
+    fn file(&self, slot: usize) -> Option<FileCells> {
+        return self.files.get(slot).copied();
+    }
+
+    fn function(&self, id: FunctionId) -> Option<Cell> {
+        return self.functions.get(slot_of(id.0)).copied();
+    }
+
+    fn end(&self) -> usize {
+        return self
+            .files
+            .last()
+            .map_or(0, |file| return slot_of(file.end.0));
+    }
+}
+
+fn loop_cells(function: Cell, record: &FunctionRecord, number: u32) -> Option<(Cell, Cell)> {
+    let outcomes = u32::try_from(record.outcomes.len()).ok()?;
+    let zero = function.plus(outcomes)?.plus(number.checked_mul(2)?)?;
+    return Some((zero, zero.plus(1)?));
 }
 
 fn function_model(
     record: &FunctionRecord,
-    base: SiteBase,
-    sites: &Sites,
+    cell: Option<Cell>,
+    hits: Hits<'_>,
     paths: Option<Paths>,
 ) -> Result<Function, ReportError> {
     let outcomes = (0_u32..)
@@ -190,7 +224,7 @@ fn function_model(
                 OutcomeKind::new(outcome.kind)?,
                 outcome.line,
                 None,
-                sites.tests(base.outcome(number))?,
+                hits.tests(cell.and_then(|cell| return cell.plus(number)))?,
             );
         })
         .collect::<Result<Vec<_>, ModelError>>()?;
@@ -198,8 +232,8 @@ fn function_model(
         .zip(&record.loops)
         .map(|(number, planned)| {
             let id = LoopId::new(number);
-            let at = base.loops(record, number);
-            let zero = sites.tests(at.zero())?;
+            let cells = cell.and_then(|cell| return loop_cells(cell, record, number));
+            let zero = hits.tests(cells.map(|(zero, _)| return zero))?;
             return Ok(Loop::new(
                 id,
                 planned.site.ok_or_else(|| {
@@ -211,7 +245,7 @@ fn function_model(
                 MeasuredShape::new(planned.shape)?,
                 planned.line,
                 planned.zero_possible.then_some(zero),
-                sites.tests(at.second())?,
+                hits.tests(cells.map(|(_, second)| return second))?,
             ));
         })
         .collect::<Result<Vec<_>, ReportError>>()?;
@@ -226,17 +260,17 @@ fn function_model(
 #[derive(Clone, Copy)]
 pub(crate) struct FunctionModels<'e> {
     records: Records<'e>,
-    bases: Option<&'e [SiteBase]>,
+    cells: Option<&'e Cells>,
     paths: Option<&'e RecordedPaths<'e>>,
 }
 
 pub(crate) fn unhit_entry(records: Records<'_>, record: &FileRecord) -> Result<Entry, ReportError> {
     let functions = FunctionModels {
         records,
-        bases: None,
+        cells: None,
         paths: None,
     };
-    return entry(functions, record, &record.path, Hits::default());
+    return entry(functions, record, &record.path, Hits::default(), []);
 }
 
 pub(crate) struct RecordedPaths<'e> {
@@ -292,32 +326,30 @@ impl<'e> RecordedPaths<'e> {
     }
 }
 
-pub(crate) fn entry(
+fn entry(
     functions: FunctionModels<'_>,
     record: &FileRecord,
     key_file: &FilePath,
-    hits: Hits,
+    hits: Hits<'_>,
+    lines: impl IntoIterator<Item = (Line, HitSet)>,
 ) -> Result<Entry, ReportError> {
-    let sites = Sites::new(hits.sites);
     let mut models = BTreeMap::new();
     for (key, &id) in &record.functions {
-        let base = functions.bases.map_or(Some(SiteBase(0)), |bases| {
-            return bases.get(slot_of(id.0)).copied();
-        });
-        let Some((function, base)) = functions.records.function(id).zip(base) else {
+        let Some(function) = functions.records.function(id) else {
             continue;
         };
+        let cell = functions.cells.and_then(|cells| return cells.function(id));
         let paths = match functions.paths {
             Some(paths) => paths.of_function(id, function)?,
             None => None,
         };
         models.insert(
             key.in_file(key_file),
-            function_model(function, base, &sites, paths)?,
+            function_model(function, cell, hits, paths)?,
         );
     }
     return Ok(Entry {
-        lines: line_hits(&record.lines, hits.lines)?,
+        lines: line_hits(&record.lines, lines)?,
         functions: models,
     });
 }
@@ -414,107 +446,138 @@ fn in_parallel<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) ->
 
 const BATCH_WEIGHT: usize = 1 << 23;
 
-#[derive(Debug, Clone, Copy, Default)]
-struct HitCount {
-    lines: usize,
-    sites: usize,
-}
-
-impl HitCount {
-    const fn total(self) -> usize {
-        return self.lines.saturating_add(self.sites);
-    }
-}
-
-struct HitsByTest<'e> {
+struct Tally<'e> {
     records: Records<'e>,
-    bases: &'e [SiteBase],
+    cells: &'e Cells,
     tests: &'e Attribution<Covered>,
-    indexes: &'e [TestIndex],
+    order: Vec<(TestIndex, usize)>,
+    counts: Vec<u32>,
 }
 
-impl HitsByTest<'_> {
-    fn each(&self, mut visit: impl FnMut(usize, Covered, TestIndex)) {
-        for ((_, covered), &test) in self.tests.subjects().zip(self.indexes) {
-            for covered in covered {
-                let file = match covered {
-                    Covered::Line(file, _) => Some(file),
-                    Covered::Outcome(function, _)
-                    | Covered::Zero(function, _)
-                    | Covered::Second(function, _) => self
-                        .records
-                        .function(function)
-                        .map(|record| return record.file),
-                };
-                if let Some(file) = file {
-                    visit(slot_of(file.0), covered, test);
+impl<'e> Tally<'e> {
+    fn of(
+        records: Records<'e>,
+        cells: &'e Cells,
+        tests: &'e Attribution<Covered>,
+        indexes: Vec<TestIndex>,
+    ) -> Result<Self, ReportError> {
+        let mut order: Vec<(TestIndex, usize)> = indexes.into_iter().zip(0..).collect();
+        order.sort_unstable();
+        let mut counts = vec![0_u32; cells.end()];
+        let tally = Self {
+            records,
+            cells,
+            tests,
+            order,
+            counts: Vec::new(),
+        };
+        for &(test, subject) in &tally.order {
+            for covered in tests.items(subject) {
+                match (tally.cell(covered), covered) {
+                    (Some((_, Cell(cell))), _) => {
+                        if let Some(count) = counts.get_mut(slot_of(cell)) {
+                            *count = count.saturating_add(1);
+                        }
+                    }
+                    (None, Covered::Line(_, line)) => {
+                        return Err(ModelError::HitOnNonExecutableLine { line, test }.into());
+                    }
+                    (None, Covered::Outcome(..) | Covered::Zero(..) | Covered::Second(..)) => {}
                 }
             }
         }
+        return Ok(Self { counts, ..tally });
     }
 
-    fn counts(&self) -> Vec<HitCount> {
-        let mut counts = vec![HitCount::default(); self.records.files.len()];
-        self.each(|slot, covered, _| {
-            if let Some(count) = counts.get_mut(slot) {
-                let count = match covered {
-                    Covered::Line(..) => &mut count.lines,
-                    Covered::Outcome(..) | Covered::Zero(..) | Covered::Second(..) => {
-                        &mut count.sites
-                    }
-                };
-                *count = count.saturating_add(1);
+    fn cell(&self, covered: Covered) -> Option<(usize, Cell)> {
+        let (id, number) = match covered {
+            Covered::Line(file, line) => {
+                let slot = slot_of(file.0);
+                return Some((slot, self.cells.file(slot)?.line(line)?));
             }
-        });
-        return counts;
-    }
-
-    fn site(&self, covered: Covered) -> Option<u32> {
-        let (function, number) = match covered {
-            Covered::Line(..) => return None,
             Covered::Outcome(function, number)
             | Covered::Zero(function, number)
             | Covered::Second(function, number) => (function, number),
         };
-        let base = *self.bases.get(slot_of(function.0))?;
-        let loops = || return Some(base.loops(self.records.function(function)?, number));
-        return match covered {
-            Covered::Line(..) => None,
-            Covered::Outcome(..) => Some(base.outcome(number)),
-            Covered::Zero(..) => loops().map(SiteBase::zero),
-            Covered::Second(..) => loops().map(SiteBase::second),
+        let record = self.records.function(id)?;
+        let first = self.cells.function(id)?;
+        let cell = match covered {
+            Covered::Zero(..) => loop_cells(first, record, number)?.0,
+            Covered::Second(..) => loop_cells(first, record, number)?.1,
+            Covered::Line(..) | Covered::Outcome(..) => first.plus(number)?,
         };
+        return Some((slot_of(record.file.0), cell));
     }
 
-    fn gather(&self, batch: &[Planned<'_>], counts: &[HitCount]) -> Vec<Hits> {
-        let mut position = vec![None; self.records.files.len()];
-        let mut gathered = Vec::with_capacity(batch.len());
-        for (at, planned) in batch.iter().enumerate() {
-            if let Some(marker) = position.get_mut(planned.slot) {
-                *marker = Some(at);
-            }
-            let count = counts.get(planned.slot).copied().unwrap_or_default();
-            gathered.push(Hits {
-                lines: Vec::with_capacity(count.lines),
-                sites: Vec::with_capacity(count.sites),
+    fn total(&self, slot: usize) -> usize {
+        return self
+            .cells
+            .file(slot)
+            .and_then(|file| return self.counts.get(file.slots()))
+            .unwrap_or_default()
+            .iter()
+            .fold(0, |total, &count| {
+                return total.saturating_add(slot_of(count));
             });
-        }
-        self.each(|slot, covered, test| {
-            let hits = position
-                .get(slot)
-                .copied()
-                .flatten()
-                .and_then(|at| return gathered.get_mut(at));
-            let Some(hits) = hits else {
-                return;
+    }
+
+    fn place(&mut self, batch: &[Planned<'_>]) -> Result<Placed, ReportError> {
+        let mut starts = vec![None; self.records.files.len()];
+        let mut next = 0_u32;
+        for planned in batch {
+            let (Some(file), Some(start)) =
+                (self.cells.file(planned.slot), starts.get_mut(planned.slot))
+            else {
+                continue;
             };
-            if let Covered::Line(_, line) = covered {
-                hits.lines.push((line, test));
-            } else if let Some(site) = self.site(covered) {
-                hits.sites.push((site, test));
+            *start = Some(next);
+            for count in self.counts.get_mut(file.slots()).unwrap_or_default() {
+                let cell = next;
+                next = next.checked_add(*count).ok_or_else(|| {
+                    return ReportError::TooManyHits {
+                        path: planned.record.path.clone(),
+                    };
+                })?;
+                *count = cell;
             }
+        }
+        let mut tests = vec![TestIndex::new(0); slot_of(next)];
+        for &(test, subject) in &self.order {
+            for covered in self.tests.items(subject) {
+                let Some((slot, Cell(cell))) = self.cell(covered) else {
+                    continue;
+                };
+                if starts.get(slot).copied().flatten().is_none() {
+                    continue;
+                }
+                if let Some(next) = self.counts.get_mut(slot_of(cell))
+                    && let Some(place) = tests.get_mut(slot_of(*next))
+                {
+                    *place = test;
+                    *next = next.saturating_add(1);
+                }
+            }
+        }
+        return Ok(Placed { starts, tests });
+    }
+}
+
+struct Placed {
+    starts: Vec<Option<u32>>,
+    tests: Vec<TestIndex>,
+}
+
+impl Placed {
+    fn hits<'a>(&'a self, tally: &'a Tally<'_>, slot: usize) -> Hits<'a> {
+        let found = tally.cells.file(slot).and_then(|file| {
+            return Some(Hits {
+                first: file.first.0,
+                start: (*self.starts.get(slot)?)?,
+                ends: tally.counts.get(file.slots())?,
+                tests: &self.tests,
+            });
         });
-        return gathered;
+        return found.unwrap_or_default();
     }
 }
 
@@ -527,11 +590,9 @@ struct Planned<'e> {
 }
 
 impl Planned<'_> {
-    fn weight(&self, counts: &[HitCount]) -> usize {
-        let hits = counts
-            .get(self.slot)
-            .map_or(0, |count| return count.total());
-        return hits
+    fn weight(&self, tally: &Tally<'_>) -> usize {
+        return tally
+            .total(self.slot)
             .saturating_add(self.record.lines.len())
             .saturating_add(self.record.functions.len());
     }
@@ -581,10 +642,22 @@ fn encode(
     encoder: &EntryEncoder,
     functions: FunctionModels<'_>,
     file: &Planned<'_>,
-    hits: Hits,
+    hits: Hits<'_>,
 ) -> Result<EncodedEntry, ReportError> {
     let sha256 = digest(file)?;
-    let Entry { lines, functions } = entry(functions, file.record, &file.key_file, hits)?;
+    let cells = functions
+        .cells
+        .and_then(|cells| return cells.file(file.slot));
+    let hit_lines = (1..=cells.map_or(0, |cells| return cells.lines))
+        .filter_map(Line::new)
+        .map(|line| {
+            let cell = cells.and_then(|cells| return cells.line(line));
+            return Ok((line, hits.tests(cell)?));
+        })
+        .filter(|found| return !matches!(found, Ok((_, tests)) if tests.is_empty()))
+        .collect::<Result<Vec<_>, ModelError>>()?;
+    let Entry { lines, functions } =
+        entry(functions, file.record, &file.key_file, hits, hit_lines)?;
     let coverage = FileCoverage {
         sha256,
         lines,
@@ -597,7 +670,7 @@ impl Engine {
     fn plan<'e>(
         &'e self,
         paths: &PathBase,
-        counts: &[HitCount],
+        tally: &Tally<'_>,
     ) -> Result<Vec<Planned<'e>>, ReportError> {
         let mut planned = Vec::new();
         for (slot, record) in self.files.records().files.iter().enumerate() {
@@ -605,10 +678,7 @@ impl Engine {
                 continue;
             }
             let Some(content) = compiled(record)? else {
-                let hit = counts
-                    .get(slot)
-                    .is_some_and(|count| return count.total() > 0);
-                if record.lines.is_empty() && !hit {
+                if record.lines.is_empty() && tally.total(slot) == 0 {
                     continue;
                 }
                 return Err(ReportError::SourceUnknown {
@@ -641,26 +711,16 @@ impl Engine {
             .and_then(|request| return request.settings.clone())
             .ok_or(ReportError::NotConfigured)?;
         let tests = &self.attribution;
-        let subjects: Vec<Subject> = tests
-            .subjects()
-            .map(|(subject, _)| return subject.clone())
-            .collect();
+        let subjects: Vec<&Subject> = tests.subjects().collect();
         let (table, indexes) = TestTable::from_unordered(&subjects)?;
         let index: BTreeMap<&Subject, TestIndex> =
-            subjects.iter().zip(indexes.iter().copied()).collect();
+            subjects.into_iter().zip(indexes.iter().copied()).collect();
         let recorded = RecordedPaths::of(&self.paths, |subject| return index.get(subject).copied());
         drop(index);
-        drop(subjects);
         let records = self.files.records();
-        let bases = site_bases(records)?;
-        let hits = HitsByTest {
-            records,
-            bases: &bases,
-            tests,
-            indexes: &indexes,
-        };
-        let counts = hits.counts();
-        let planned = self.plan(&paths, &counts)?;
+        let cells = Cells::of(records).ok_or(ReportError::TooManySites)?;
+        let mut tally = Tally::of(records, &cells, tests, indexes)?;
+        let planned = self.plan(&paths, &tally)?;
         let header = Header {
             generator: generator()?,
             settings,
@@ -670,18 +730,21 @@ impl Engine {
         let mut writer = ReportWriter::begin(out, &header).map_err(ReportError::Io)?;
         let functions = FunctionModels {
             records,
-            bases: Some(&bases),
+            cells: Some(&cells),
             paths: Some(&recorded),
         };
-        let weights = planned.iter().map(|file| return file.weight(&counts));
+        let weights: Vec<usize> = planned
+            .iter()
+            .map(|file| return file.weight(&tally))
+            .collect();
         let mut rest = planned.as_slice();
         for length in batch_lengths(weights, BATCH_WEIGHT) {
             let (batch, remaining) = rest.split_at(length.min(rest.len()));
             rest = remaining;
-            let work = batch.iter().zip(hits.gather(batch, &counts)).collect();
+            let placed = tally.place(batch)?;
             let encoder = writer.encoder();
-            let entries = in_parallel(work, |(file, hits)| {
-                return encode(encoder, functions, file, hits);
+            let entries = in_parallel(batch.iter().collect(), |file: &Planned<'_>| {
+                return encode(encoder, functions, file, placed.hits(&tally, file.slot));
             });
             for entry in entries {
                 writer.append(entry?)?;

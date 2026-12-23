@@ -30,8 +30,8 @@ use crate::{
     compiler,
     conflicts::{Conflict, Conflicts, Environment},
     engine::{
-        Covered, Engine, FileId, FileRecord, OffReason, Ordered, Probe, Role, Roles, Unit, Verdict,
-        slot_of, with_engine,
+        Covered, Engine, FileId, FileRecord, FiredList, OffReason, Ordered, Probe, Role, Roles,
+        Unit, Verdict, slot_of, with_engine,
     },
     guard::{COLLECTION, Caught, EntryPoint, guard},
     info, ini,
@@ -242,15 +242,9 @@ impl Engine {
         let subject = test.map(|test| return Subject::Test(test.to_owned()));
         self.paths.close_window(subject.clone());
         self.paths.cut_all();
-        let orders = &mut self.scratch.orders;
-        orders.clear();
-        for list in &mut self.fired.covered {
-            list.sort_unstable();
-            orders.append(list);
-        }
-        orders.dedup();
+        self.order_fired(FiredList::Hits);
         if let Some(subject) = subject {
-            self.attribution.attribute(subject, orders);
+            self.attribution.attribute(subject, &self.scratch.orders);
         }
     }
 

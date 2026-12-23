@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
@@ -565,10 +566,13 @@ impl TestTable {
         return Ok(Self(subjects));
     }
 
-    pub fn from_unordered(subjects: &[Subject]) -> Result<(Self, Vec<TestIndex>), ModelError> {
+    pub fn from_unordered<S: Borrow<Subject>>(
+        subjects: &[S],
+    ) -> Result<(Self, Vec<TestIndex>), ModelError> {
         let mut order: Vec<usize> = (0..subjects.len()).collect();
         order.sort_unstable_by(|left, right| {
-            return subjects.get(*left).cmp(&subjects.get(*right));
+            let subject = |&at: &usize| return subjects.get(at).map(Borrow::borrow);
+            return subject(left).cmp(&subject(right));
         });
         let mut indexes = vec![TestIndex(0); subjects.len()];
         let mut sorted = Vec::with_capacity(subjects.len());
@@ -583,7 +587,7 @@ impl TestTable {
                 });
             };
             *slot = TestIndex(index);
-            sorted.push(subject.clone());
+            sorted.push(subject.borrow().clone());
         }
         return Ok((Self::new(sorted)?, indexes));
     }
@@ -682,30 +686,20 @@ impl HitSet {
 
 pub fn line_hits(
     executable: &BTreeSet<Line>,
-    mut hits: Vec<(Line, TestIndex)>,
+    hits: impl IntoIterator<Item = (Line, HitSet)>,
 ) -> Result<BTreeMap<Line, HitSet>, ModelError> {
-    hits.sort_unstable();
-    hits.dedup();
-    let mut runs = hits
-        .chunk_by(|(left, _), (right, _)| return left == right)
-        .peekable();
+    let mut hits = hits.into_iter().peekable();
     let lines = executable
         .iter()
         .map(|&line| {
-            let run =
-                runs.next_if(|run| return run.first().is_some_and(|hit| return hit.0 == line));
-            let tests = run
-                .unwrap_or_default()
-                .iter()
-                .map(|&(_, test)| return test)
-                .collect();
-            return (line, HitSet(tests));
+            let found = hits.next_if(|&(hit, _)| return hit == line);
+            return (line, found.map_or_default(|(_, tests)| return tests));
         })
         .collect();
-    if let Some(&(line, test)) = runs.next().and_then(<[_]>::first) {
+    let beyond = hits.find_map(|(line, tests)| return Some((line, *tests.0.first()?)));
+    return beyond.map_or(Ok(lines), |(line, test)| {
         return Err(ModelError::HitOnNonExecutableLine { line, test });
-    }
-    return Ok(lines);
+    });
 }
 
 impl TryFrom<Vec<TestIndex>> for HitSet {

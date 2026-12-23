@@ -1127,6 +1127,17 @@ impl Unit {
         return Settled::new(known(false), known(true));
     }
 
+    pub(crate) unsafe fn knows(&self, op: usize, frame: Frame) -> bool {
+        if !self.probed.any_settled(op) {
+            return false;
+        }
+        // SAFETY: the caller passes the opline of a frame that runs this unit's opcodes.
+        let opcode = unsafe { (*frame.opline).opcode };
+        // SAFETY: as above.
+        let value = unsafe { Decision::of(Opcode::decode(PHP, opcode)).evaluate(frame) };
+        return value.is_some_and(|value| return self.probed.settled(op, value));
+    }
+
     fn settle_firing(&mut self, source: u32) {
         let Some(&found) = get(&self.sources, source) else {
             return;
@@ -1421,26 +1432,6 @@ pub(crate) enum After {
 }
 
 impl Engine {
-    pub(crate) unsafe fn learns_nothing(&self, id: UnitId, frame: Frame) -> bool {
-        if !self.pending.is_empty() {
-            return false;
-        }
-        let Some((unit, opcodes)) = self
-            .units
-            .get(id)
-            .and_then(|unit| return Some((unit, unit.opcodes?)))
-        else {
-            return false;
-        };
-        // SAFETY: the caller passes the opline of a frame that runs this unit's opcodes.
-        let opcode = unsafe { (*frame.opline).opcode };
-        // SAFETY: as above.
-        let value = unsafe { Decision::of(Opcode::decode(PHP, opcode)).evaluate(frame) };
-        return value
-            .zip(frame.op(opcodes))
-            .is_some_and(|(value, op)| return unit.probed.settled(op, value));
-    }
-
     pub(crate) fn drop_pending(&mut self) {
         let pending = core::mem::take(&mut self.pending);
         self.counters.discarded(pending.len());
