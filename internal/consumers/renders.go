@@ -208,9 +208,6 @@ type rendering struct {
 
 type renderWalker struct {
 	scripts.Reader
-	h       *index.Hierarchy
-	dst     *types.Arena
-	typeOf  func(ast.NodeID) types.Type
 	scanned map[uint32]string
 	classes []string
 	found   []renderSite
@@ -374,23 +371,30 @@ func mailing(h *index.Hierarchy, class string) bool {
 	return slices.ContainsFunc(mailers, func(mailer string) bool { return h.Exists(class) && h.Exists(mailer) && h.Is(class, mailer) })
 }
 
-func (w *renderWalker) applies(site renderSite) bool {
-	switch site.requirement {
-	case mailingOwner:
-		return site.owner != "" && mailing(w.h, site.owner)
-	case mailingReceiver:
-		t := w.typeOf(site.receiver.ID())
-		if t.IsNil() {
-			return false
-		}
-		for atom := range t.Atoms() {
-			if atom.Kind() == types.KindNamed && mailing(w.h, atom.Class()) {
-				return true
-			}
-		}
+type renderTyping struct {
+	h      *index.Hierarchy
+	dst    *types.Arena
+	typeOf func(ast.NodeID) types.Type
+}
+
+func (site renderSite) mayApply(h *index.Hierarchy) bool {
+	return site.requirement != mailingOwner || site.owner != "" && mailing(h, site.owner)
+}
+
+func (r renderTyping) applies(site renderSite) bool {
+	if site.requirement != mailingReceiver {
+		return site.mayApply(r.h)
+	}
+	t := r.typeOf(site.receiver.ID())
+	if t.IsNil() {
 		return false
 	}
-	return true
+	for atom := range t.Atoms() {
+		if atom.Kind() == types.KindNamed && mailing(r.h, atom.Class()) {
+			return true
+		}
+	}
+	return false
 }
 
 func typingOf(h *index.Hierarchy, t types.Type) typing {
@@ -450,29 +454,32 @@ func ownerProperties(h *index.Hierarchy, dst *types.Arena, owner string) viewVar
 	return found
 }
 
-func (w *renderWalker) typed() viewData {
+func (r renderTyping) of(sites []renderSite) viewData {
+	if len(sites) == 0 {
+		return nil
+	}
 	found := viewData{}
-	for _, site := range w.found {
-		if !w.applies(site) {
+	for _, site := range sites {
+		if !r.applies(site) {
 			continue
 		}
 		variables := viewVariables{}
 		if site.owner != "" && site.properties {
-			variables = ownerProperties(w.h, w.dst, site.owner)
+			variables = ownerProperties(r.h, r.dst, site.owner)
 		}
 		switch {
 		case site.data.IsNil():
 		case site.keyed:
-			variables.merge(viewVariables{site.key: typingOf(w.h, w.typeOf(site.data.ID()))})
+			variables.merge(viewVariables{site.key: typingOf(r.h, r.typeOf(site.data.ID()))})
 		default:
-			t := w.typeOf(site.data.ID())
+			t := r.typeOf(site.data.ID())
 			if t.IsNil() {
 				break
 			}
 			for atom := range t.Atoms() {
 				for key, value := range shapeItems(atom) {
 					if name, ok := key.StringValue(); ok && key.Kind() == types.KindStringLit {
-						variables.merge(viewVariables{name: typingOf(w.h, value)})
+						variables.merge(viewVariables{name: typingOf(r.h, value)})
 					}
 				}
 			}
@@ -484,14 +491,14 @@ func (w *renderWalker) typed() viewData {
 	return found
 }
 
-func viewRenders(h *index.Hierarchy, dst *types.Arena, source *index.Source, lowered string, typeOf func(ast.NodeID) types.Type) viewData {
-	if !rendersViews(lowered) {
+func renderSites(source *index.Source) []renderSite {
+	if !rendersViews(source.Lowered()) {
 		return nil
 	}
-	w := &renderWalker{Reader: scripts.NewReader(source.Src, source.Names), h: h, dst: dst, typeOf: typeOf, scanned: map[uint32]string{}}
+	w := &renderWalker{Reader: scripts.NewReader(source.Src, source.Names), scanned: map[uint32]string{}}
 	for class := range source.Scan.Classes() {
 		w.scanned[class.Span().Start] = class.Name()
 	}
 	w.walk(source.Tree.Program().Node())
-	return w.typed()
+	return w.found
 }

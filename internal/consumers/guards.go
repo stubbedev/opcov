@@ -122,17 +122,7 @@ func (s *Searcher) namesDriver(i int) bool {
 	return scanned.drives || scanned.computes && slices.ContainsFunc(driverRegistrars, func(name string) bool { return strings.Contains(text, name) })
 }
 
-func (s *Searcher) namingDrivers() []int {
-	named := make([]bool, len(s.surveys))
-	parallel.For(len(named), func(i int) { named[i] = s.namesDriver(i) })
-	var naming []int
-	for i, names := range named {
-		if names {
-			naming = append(naming, i)
-		}
-	}
-	return naming
-}
+func (s *Searcher) namingDrivers() []int { return s.where(s.namesDriver) }
 
 func (s *Searcher) mayMoveGuards(edited int, names index.Names) bool {
 	return slices.ContainsFunc(s.namingDrivers(), func(i int) bool { return i == edited || names.MentionedIn(s.x.Sources()[i].Src) })

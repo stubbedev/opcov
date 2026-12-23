@@ -202,19 +202,32 @@ func (s *Searcher) newImplied() map[int]*facts {
 }
 
 func (s *Searcher) newViewData() viewData {
-	catalog := s.x.Views()
-	var rendering []int
-	for i, source := range s.x.Sources() {
-		if _, template := catalog.Template(source.Path); !template && rendersViews(source.Lowered()) {
-			rendering = append(rendering, i)
+	catalog, h := s.x.Views(), s.x.Hierarchy()
+	rendering := s.where(func(i int) bool {
+		source := s.x.Sources()[i]
+		if _, template := catalog.Template(source.Path); template {
+			return false
 		}
-	}
+		return slices.ContainsFunc(renderSites(source), func(site renderSite) bool { return site.mayApply(h) })
+	})
 	parallel.For(len(rendering), func(i int) { s.facts(rendering[i]) })
 	renders := make([]viewData, len(rendering))
 	for at, i := range rendering {
 		renders[at] = s.facts(i).renders
 	}
 	return collectViewData(renders, catalog.Flows())
+}
+
+func (s *Searcher) where(holds func(i int) bool) []int {
+	held := make([]bool, len(s.surveys))
+	parallel.For(len(held), func(i int) { held[i] = holds(i) })
+	var found []int
+	for i, holds := range held {
+		if holds {
+			found = append(found, i)
+		}
+	}
+	return found
 }
 
 func (s *Searcher) newPestCases() *pestCases {
@@ -461,7 +474,7 @@ func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around s
 		return f
 	}
 	if result != nil {
-		f.renders = viewRenders(h, dst, source, source.Lowered(), result.TypeOf)
+		f.renders = renderTyping{h: h, dst: dst, typeOf: result.TypeOf}.of(renderSites(source))
 	}
 	return f
 }
