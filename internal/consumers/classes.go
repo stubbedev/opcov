@@ -101,8 +101,12 @@ func (c Classes) withFacadeRoots(h *index.Hierarchy) Classes {
 	return c.and(c.facadeRoots(h))
 }
 
+func (c Classes) placeheld() bool {
+	return slices.Contains(c.Known, usingClass) || slices.Contains(c.Known, usingParent)
+}
+
 func (c Classes) forCopy(user, parent string) Classes {
-	if !slices.Contains(c.Known, usingClass) && !slices.Contains(c.Known, usingParent) {
+	if !c.placeheld() {
 		return c
 	}
 	substituted := make([]string, 0, len(c.Known))

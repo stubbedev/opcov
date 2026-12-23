@@ -36,6 +36,7 @@ type matcher struct {
 	members map[memberKey][]declared
 	globals map[memberKey]target.Target
 	armed   []armed
+	words   []string
 }
 
 func newMatcher(f *framework, targets []target.Target, changed ChangedLines) *matcher {
@@ -277,7 +278,8 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 }
 
 func (m *matcher) wants(reference Reference, needles map[string]bool) bool {
-	return slices.ContainsFunc(reference.words(), func(word string) bool { return word == "" || needles[word] })
+	m.words = reference.appendWords(m.words[:0])
+	return slices.ContainsFunc(m.words, func(word string) bool { return word == "" || needles[word] })
 }
 
 func (m *matcher) needles() map[string]bool {

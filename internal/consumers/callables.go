@@ -527,6 +527,9 @@ func (c *collector) arguments(args ast.ArgList, callees func() ([]codex.Member, 
 }
 
 func (c *collector) concrete(classes Classes) Classes {
+	if !classes.placeheld() {
+		return classes.with(classes.Known)
+	}
 	trait := c.frame().class
 	found := make([]string, 0, len(classes.Known))
 	for _, class := range classes.Known {

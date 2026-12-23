@@ -144,13 +144,12 @@ type RelationUse struct {
 	Path   relationPath
 }
 
-func (r RelationUse) words() []string {
+func (r RelationUse) appendWords(words []string) []string {
 	if r.Path == nil {
-		return []string{unknownAttribute}
+		return append(words, unknownAttribute)
 	}
-	words := make([]string, len(r.Path))
-	for i, step := range r.Path {
-		words[i] = strings.ToLower(step)
+	for _, step := range r.Path {
+		words = append(words, strings.ToLower(step))
 	}
 	return words
 }

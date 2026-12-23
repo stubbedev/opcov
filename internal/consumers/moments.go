@@ -201,11 +201,11 @@ type HandedUse struct {
 	Classes Classes
 }
 
-func (r HandedUse) words() []string {
-	if words := momentWords[r.Moment]; len(words) > 0 {
-		return words[:1]
+func (r HandedUse) appendWords(words []string) []string {
+	if named := momentWords[r.Moment]; len(named) > 0 {
+		return append(words, named[0])
 	}
-	return []string{firstShortName(r.Classes.Known)}
+	return append(words, firstShortName(r.Classes.Known))
 }
 
 func (r HandedUse) forCopy(user, parent string) Reference {

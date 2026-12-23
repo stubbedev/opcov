@@ -61,8 +61,12 @@ type ExpectedUse struct {
 	Mocking   Mocking
 }
 
-func (r RequestUse) words() []string  { return []string{strings.ToLower(r.Member)} }
-func (r ExpectedUse) words() []string { return []string{strings.ToLower(r.Member)} }
+func (r RequestUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
+func (r ExpectedUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
 
 func (r RequestUse) forCopy(user, parent string) Reference {
 	r.Sender = r.Sender.forCopy(user, parent)

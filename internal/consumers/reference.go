@@ -13,7 +13,7 @@ const (
 )
 
 type Reference interface {
-	words() []string
+	appendWords(words []string) []string
 	forCopy(user, parent string) Reference
 }
 
@@ -95,15 +95,29 @@ func firstShortName(candidates []string) string {
 	return strings.ToLower(index.ShortName(candidates[0]))
 }
 
-func (r FunctionUse) words() []string      { return []string{firstShortName(r.Candidates)} }
-func (r ConstantUse) words() []string      { return []string{firstShortName(r.Candidates)} }
-func (r MethodUse) words() []string        { return []string{strings.ToLower(r.Member)} }
-func (r StaticUse) words() []string        { return []string{strings.ToLower(r.Member)} }
-func (NewUse) words() []string             { return []string{newWord} }
-func (r ClassConstantUse) words() []string { return []string{strings.ToLower(r.Member)} }
-func (r PropertyUse) words() []string      { return []string{strings.ToLower(r.Member)} }
-func (r PassedUse) words() []string        { return []string{strings.ToLower(r.Member)} }
-func (AnyUse) words() []string             { return []string{""} }
+func (r FunctionUse) appendWords(words []string) []string {
+	return append(words, firstShortName(r.Candidates))
+}
+func (r ConstantUse) appendWords(words []string) []string {
+	return append(words, firstShortName(r.Candidates))
+}
+func (r MethodUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
+func (r StaticUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
+func (NewUse) appendWords(words []string) []string { return append(words, newWord) }
+func (r ClassConstantUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
+func (r PropertyUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
+func (r PassedUse) appendWords(words []string) []string {
+	return append(words, strings.ToLower(r.Member))
+}
+func (AnyUse) appendWords(words []string) []string { return append(words, "") }
 
 func (r FunctionUse) forCopy(string, string) Reference { return r }
 func (r ConstantUse) forCopy(string, string) Reference { return r }

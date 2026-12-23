@@ -73,11 +73,11 @@ type attributeKey struct {
 
 func namedAttribute(name string) attributeKey { return attributeKey{name: name, named: true} }
 
-func (k attributeKey) words() []string {
+func (k attributeKey) appendWords(words []string) []string {
 	if !k.named {
-		return []string{unknownAttribute}
+		return append(words, unknownAttribute)
 	}
-	return []string{strings.ToLower(k.name), folded(k.name)}
+	return append(words, strings.ToLower(k.name), folded(k.name))
 }
 
 type AttributeUse struct {
@@ -86,7 +86,7 @@ type AttributeUse struct {
 	Access attributeAccess
 }
 
-func (r AttributeUse) words() []string { return r.Key.words() }
+func (r AttributeUse) appendWords(words []string) []string { return r.Key.appendWords(words) }
 
 func (r AttributeUse) forCopy(user, parent string) Reference {
 	r.Models = r.Models.forCopy(user, parent)

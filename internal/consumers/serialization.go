@@ -35,7 +35,7 @@ var (
 
 type SerializedUse struct{ Models Classes }
 
-func (SerializedUse) words() []string { return []string{serializedWord} }
+func (SerializedUse) appendWords(words []string) []string { return append(words, serializedWord) }
 
 func (r SerializedUse) forCopy(user, parent string) Reference {
 	r.Models = r.Models.forCopy(user, parent)

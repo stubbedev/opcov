@@ -80,7 +80,9 @@ type ServedUse struct {
 	Servers   Classes
 }
 
-func (r ServedUse) words() []string { return []string{transportNames[r.Transport]} }
+func (r ServedUse) appendWords(words []string) []string {
+	return append(words, transportNames[r.Transport])
+}
 
 func (r ServedUse) forCopy(user, parent string) Reference {
 	r.Servers = r.Servers.forCopy(user, parent)
