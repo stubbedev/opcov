@@ -102,7 +102,7 @@ struct RawBlock {
     flags: u32,
     start: usize,
     len: usize,
-    successors: Vec<usize>,
+    successors: Vec<BlockId>,
 }
 
 fn count(value: impl TryInto<usize>, what: &'static str) -> Result<usize, SnapshotFailure> {
@@ -261,7 +261,11 @@ unsafe fn raw_block(block: &zend_basic_block) -> Result<RawBlock, SnapshotFailur
         len: count(block.len, "block length")?,
         successors: successors
             .iter()
-            .map(|&successor| return count(successor, "successor"))
+            .map(|&successor| {
+                return u32::try_from(successor)
+                    .map(BlockId::new)
+                    .map_err(|_overflow| return SnapshotFailure::Count { what: "successor" });
+            })
             .collect::<Result<_, _>>()?,
     });
 }
@@ -331,7 +335,7 @@ fn handlers(
     return Ok(handlers);
 }
 
-fn block_input(raw: &RawBlock, instrs: &[Instr]) -> Result<BlockInput, SnapshotFailure> {
+fn block_input(raw: RawBlock, instrs: &[Instr]) -> Result<BlockInput, SnapshotFailure> {
     let end = raw
         .start
         .checked_add(raw.len)
@@ -351,19 +355,10 @@ fn block_input(raw: &RawBlock, instrs: &[Instr]) -> Result<BlockInput, SnapshotF
             };
         })
         .collect();
-    let successors = raw
-        .successors
-        .iter()
-        .map(|&successor| {
-            return u32::try_from(successor)
-                .map(BlockId::new)
-                .map_err(|_overflow| return SnapshotFailure::Count { what: "successor" });
-        })
-        .collect::<Result<_, _>>()?;
     return Ok(BlockInput {
         flags: BlockFlags::from_zend_block_flags(raw.flags),
         ops,
-        successors,
+        successors: raw.successors,
     });
 }
 
@@ -371,10 +366,10 @@ fn line_blocks(raw: &[RawBlock]) -> Vec<LineBlock> {
     let mut previous: Option<&RawBlock> = None;
     return raw
         .iter()
-        .enumerate()
-        .map(|(index, block)| {
+        .zip((0..).map(BlockId::new))
+        .map(|(block, id)| {
             let falls_from_previous =
-                previous.is_some_and(|before| return before.successors.contains(&index));
+                previous.is_some_and(|before| return before.successors.contains(&id));
             previous = Some(block);
             return LineBlock {
                 reachable: block.flags & ZEND_BB_REACHABLE != 0,
@@ -410,6 +405,8 @@ pub(crate) unsafe fn take(
         // zend_build_cfg, which ran above, only moves their boundaries onto block starts.
         unsafe { slice::from_raw_parts(array.try_catch_array, try_count) }
     };
+    let blocks = line_blocks(&raw);
+    let handlers = handlers(elements, &raw)?;
     let input = FunctionInput {
         key: named.key,
         file: named.file,
@@ -417,14 +414,14 @@ pub(crate) unsafe fn take(
         line_end: line(array.line_end, 0)?,
         flags: FunctionFlags::from_zend_fn_flags(array.fn_flags),
         blocks: raw
-            .iter()
+            .into_iter()
             .map(|block| return block_input(block, &instrs))
             .collect::<Result<_, _>>()?,
-        handlers: handlers(elements, &raw)?,
+        handlers,
     };
     return Ok(Snapshot {
         input,
-        blocks: line_blocks(&raw),
         instrs,
+        blocks,
     });
 }

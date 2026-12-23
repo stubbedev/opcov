@@ -805,13 +805,13 @@ unsafe fn adopt_unknown(op_array: *mut zend_op_array) -> bool {
     return true;
 }
 
-fn settle(id: DeferredId, origin: &Origin, purpose: Purpose) -> Reserved {
+fn settle(id: DeferredId, origin: &Origin, names: &mut Names, purpose: Purpose) -> Reserved {
     // SAFETY: a deferred op array that was not destroyed is live.
     return unsafe {
         describe(
             origin.op_array,
             origin.file,
-            &mut Names::default(),
+            names,
             &origin.ordinals,
             Some(id),
             purpose,
@@ -840,7 +840,7 @@ fn probe(id: DeferredId) -> Option<Reserved> {
         return None;
     }
     let reserved = if measured {
-        settle(id, &origin, Purpose::Probe)
+        settle(id, &origin, &mut Names::default(), Purpose::Probe)
     } else {
         Reserved::NoProbes
     };
@@ -916,6 +916,8 @@ pub(crate) fn record(file: Option<FileId>) {
             .pending(file, |progress| return progress == Progress::Waiting);
     })
     .unwrap_or_default();
+    let mut names = Names::default();
+    let mut previous = None;
     for id in waiting {
         let origin = with_engine(|engine| {
             return engine
@@ -925,7 +927,10 @@ pub(crate) fn record(file: Option<FileId>) {
         })
         .flatten();
         if let Some(origin) = origin {
-            settle(id, &origin, Purpose::Record);
+            if previous.replace(origin.file) != Some(origin.file) {
+                names = Names::default();
+            }
+            settle(id, &origin, &mut names, Purpose::Record);
             with_engine(|engine| engine.deferrals.reach(id, Progress::Recorded));
         }
     }
