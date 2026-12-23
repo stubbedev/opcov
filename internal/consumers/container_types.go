@@ -36,7 +36,11 @@ var (
 func (s *Searcher) scanWirings() []*wiring {
 	sources, h, takers := s.x.Sources(), s.x.Hierarchy(), s.takers()
 	parallel.For(len(sources), func(i int) {
-		if s.wirings[i] == nil {
+		switch {
+		case s.wirings[i] != nil:
+		case s.wiringData[i] != nil:
+			s.wirings[i] = wiringCodec().Thaw(s.wiringData[i])
+		default:
 			s.wirings[i] = scanWiring(sources[i], h, takers)
 		}
 	})

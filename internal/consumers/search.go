@@ -100,6 +100,7 @@ type Searcher struct {
 	surveys    []*survey
 	hooks      []*hooks
 	wirings    []*wiring
+	wiringData [][]byte
 	wired      func() []*wiring
 	provided   func() []*wiring
 	bindings   func() []bindings
@@ -120,7 +121,7 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), surveys: make([]*survey, len(sources)),
-		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: plugins,
+		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), wiringData: make([][]byte, len(sources)), plugins: plugins,
 		takers: sync.OnceValue(func() *nameTakers { return readNameTakers(x.Hierarchy()) }),
 	}
 	for i, source := range sources {
@@ -153,7 +154,7 @@ func (s *Searcher) analyzerWith(extenders []analyzer.Extender) *analyzer.Analyze
 func (s *Searcher) reset(i int, source *index.Source) {
 	s.memos[i] = &memo{}
 	s.surveys[i] = newSurvey(source)
-	s.wirings[i] = nil
+	s.wirings[i], s.wiringData[i] = nil, nil
 	s.pest = sync.OnceValue(s.newPestCases)
 	s.wired = sync.OnceValue(s.scanWirings)
 	s.bindings = sync.OnceValue(s.readBindings)
@@ -301,6 +302,7 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 		return sources[0] != sources[1] || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src)
 	}
 	s.shareReturns(donor, touched, affected.Names)
+	inPlace := s.x.DiffersInPlace(donor.x)
 	shared := make([]bool, len(s.memos))
 	parallel.For(len(s.memos), func(i int) {
 		source := s.x.Sources()[i]
@@ -309,6 +311,9 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 		}
 		from, _ := donor.x.Position(source.Path)
 		s.memos[i] = donor.memos[from]
+		if inPlace {
+			s.wirings[i], s.wiringData[i] = donor.wirings[from], donor.wiringData[from]
+		}
 		shared[i] = true
 	})
 	var paths []string

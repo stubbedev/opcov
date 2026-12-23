@@ -56,12 +56,33 @@ func (n Names) MentionedIn(src string) bool {
 	if len(n) == 0 {
 		return false
 	}
+	initials := n.initials()
 	for start, word := range words(src) {
-		if n[foldedName(word)] && !NamesVariable(src[:start]) {
+		if initials[foldedInitial(word)] && n[foldedName(word)] && !NamesVariable(src[:start]) {
 			return true
 		}
 	}
 	return false
+}
+
+func (n Names) initials() *[256]bool {
+	var found [256]bool
+	for b := utf8.RuneSelf; b < len(found); b++ {
+		found[b] = true
+	}
+	for name := range n {
+		found[foldedInitial(name)] = true
+	}
+	return &found
+}
+
+func foldedInitial(word string) byte {
+	for i := range len(word) {
+		if word[i] != '_' {
+			return token.LowerASCII(word[i])
+		}
+	}
+	return 0
 }
 
 func foldedName(name string) string { return strings.ToLower(strings.ReplaceAll(name, "_", "")) }
@@ -117,6 +138,16 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	r.traits()
 	r.bodies(changed, absent)
 	return r.found, true
+}
+
+// DiffersInPlace reports whether every source the indexes differ in could have
+// been edited in place.
+func (x *Index) DiffersInPlace(other *Index) bool {
+	r := revisions{base: x, head: other}
+	return !slices.ContainsFunc(r.changed(), func(path string) bool {
+		sides := r.sides(path)
+		return len(sides) != 2 || x.rebuild(sides[0], sides[1]) != InPlace
+	})
 }
 
 func (r revisions) looksAt(path string) bool {
@@ -181,7 +212,7 @@ func (r revisions) absent() map[string]bool {
 	absent := map[string]bool{}
 	for _, side := range [][2]*Index{{r.base, r.head}, {r.head, r.base}} {
 		for _, class := range side[0].hierarchy.classes {
-			if !side[1].hierarchy.Exists(class) {
+			if _, listed := slices.BinarySearch(side[1].hierarchy.classes, class); !listed && !side[1].hierarchy.Exists(class) {
 				absent[strings.ToLower(class)] = true
 			}
 		}

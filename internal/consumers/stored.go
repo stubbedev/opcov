@@ -226,6 +226,8 @@ func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overla
 	}
 	from := New(donor, Runtime(donor))
 	from.hold(r)
+	from.holdHooks(r)
+	from.holdWirings(r)
 	s.ShareUnaffected(from, slices.Sorted(maps.Keys(changed)))
 	return donor, nil
 }
@@ -261,11 +263,7 @@ func (s *Searcher) holdHooks(r *Results) {
 }
 
 func (s *Searcher) holdWirings(r *Results) {
-	parallel.For(len(r.files), func(at int) {
-		if i, ok := s.x.Position(r.paths[at]); ok && r.files[at][partWiring] != nil {
-			s.wirings[i] = wiringCodec().Thaw(r.files[at][partWiring])
-		}
-	})
+	s.eachStored(r, func(i, at int) { s.wiringData[i] = r.files[at][partWiring] })
 }
 
 func (s *Searcher) Results() (*Results, error) {
@@ -282,7 +280,7 @@ func (s *Searcher) Results() (*Results, error) {
 	parallel.For(len(sources), func(i int) {
 		r.texts[i], r.paths[i] = sources[i].Src, sources[i].Path
 		m, scanned := s.memos[i], s.surveys[i]
-		r.files[i] = storedFile{partFacts: m.stored, partHooks: scanned.stored}
+		r.files[i] = storedFile{partFacts: m.stored, partHooks: scanned.stored, partWiring: s.wiringData[i]}
 		var failed [partCount]error
 		if m.analysed() {
 			r.files[i][partFacts], failed[partFacts] = frozenPart(factsCodec(), m.facts.Load())
@@ -290,7 +288,9 @@ func (s *Searcher) Results() (*Results, error) {
 		if scanned.stored == nil {
 			r.files[i][partHooks], failed[partHooks] = frozenPart(hooksCodec(), scanned.hooks())
 		}
-		r.files[i][partWiring], failed[partWiring] = frozenPart(wiringCodec(), wirings[i])
+		if s.wiringData[i] == nil {
+			r.files[i][partWiring], failed[partWiring] = frozenPart(wiringCodec(), wirings[i])
+		}
 		if err := errors.Join(failed[:]...); err != nil {
 			errs[i] = fmt.Errorf(errFreeze, sources[i].Path, err)
 		}
