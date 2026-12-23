@@ -83,6 +83,7 @@ var builtinReturns = map[string]builtinReturn{
 	functionHrtime:              hrtime,
 	functionAbs:                 absolute,
 	functionStrlen:              stringLength,
+	functionMbStrlen:            characterLength,
 	functionStrval:              convertedValue((*types.Arena).ToString),
 	functionIntval:              intConverted,
 	functionStrcmp:              byteDifference,
@@ -901,11 +902,24 @@ func (cc caseChange) returns(c Call) (types.Type, bool) {
 }
 
 func stringLength(c Call) (types.Type, bool) {
+	return c.measured(func(text string) (int, bool) { return len(text), true })
+}
+
+// characterLength counts characters in UTF-8, the encoding PHP uses unless it is
+// configured otherwise.
+func characterLength(c Call) (types.Type, bool) {
+	if len(c.Args) != 1 {
+		return types.Type{}, false
+	}
+	return c.measured(func(text string) (int, bool) { return utf8.RuneCountInString(text), utf8.ValidString(text) })
+}
+
+func (c Call) measured(length func(string) (int, bool)) (types.Type, bool) {
 	if len(c.Args) == 0 || isUnknown(c.Args[0]) {
 		return types.Type{}, false
 	}
 	in := c.Arena.ToString(c.Args[0])
-	if lengths, ok := literalLengths(c.Arena, in); ok {
+	if lengths, ok := literalLengths(c.Arena, in, length); ok {
 		return lengths, true
 	}
 	if flags, ok := types.StringFlagsOf(in); !ok || emptiness(flags) == 0 {
@@ -914,16 +928,22 @@ func stringLength(c Call) (types.Type, bool) {
 	return c.Arena.IntRange(types.Range{Min: 1, HasMin: true}), true
 }
 
-func literalLengths(ar *types.Arena, t types.Type) (types.Type, bool) {
+func literalLengths(ar *types.Arena, t types.Type, length func(string) (int, bool)) (types.Type, bool) {
 	least, most := math.MaxInt, 0
 	for i := range t.NumAtoms() {
 		if !constantText(t.Atom(i)) {
 			return types.Type{}, false
 		}
-		n := len(t.Atom(i).Literal())
+		n, ok := length(t.Atom(i).Literal())
+		if !ok {
+			return types.Type{}, false
+		}
 		least, most = min(least, n), max(most, n)
 	}
-	lengths := ar.Map(t, func(atom types.Type) (types.Type, bool) { return ar.IntLit(int64(len(atom.Literal()))), true })
+	lengths := ar.Map(t, func(atom types.Type) (types.Type, bool) {
+		n, _ := length(atom.Literal())
+		return ar.IntLit(int64(n)), true
+	})
 	if lengths.NumAtoms() == most-least+1 {
 		return ar.IntRange(types.Range{Min: int64(least), Max: int64(most), HasMin: true, HasMax: true}), true
 	}

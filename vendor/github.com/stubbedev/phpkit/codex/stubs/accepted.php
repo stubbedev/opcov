@@ -1230,6 +1230,15 @@ function msgpack_unserialize($str, $object) {}
 /** @throws \TypeError */
 function mysqli_poll($read, $error, $reject, $seconds, $microseconds) {}
 
+/** @param \Throwable $exception */
+function newrelic_exception_handler($exception) {}
+
+/**
+ * @param callable(): mixed $callback
+ * @throws \ArgumentCountError
+ */
+function newrelic_record_datastore_segment($callback, $parameters) {}
+
 /** @param 4|8|16|32|48 $form */
 function normalizer_is_normalized($string, $form) {}
 
@@ -1241,6 +1250,249 @@ function numfmt_format($formatter, $num, $type) {}
 
 /** @param 0|1|2|3|4 $type */
 function numfmt_parse($formatter, $string, $type, $offset) {}
+
+/** @param callable(array<mixed>): string $callback */
+function newrelic_set_error_group_callback($callback) {}
+
+/** @throws \TypeError */
+function oci_bind_array_by_name($statement, $param, $var, $max_array_length, $max_item_length, $type) {}
+
+/** @throws \TypeError */
+function oci_bind_by_name($statement, $param, $var, $max_length, $type) {}
+
+/** @throws \TypeError */
+function oci_cancel($statement) {}
+
+/** @throws \TypeError */
+function oci_close($connection) {}
+
+/** @throws \TypeError */
+function oci_commit($connection) {}
+
+/** @throws \TypeError */
+function oci_define_by_name($statement, $column, $var, $type) {}
+
+/** @throws \TypeError */
+function oci_error($connection_or_statement) {}
+
+/** @throws \TypeError */
+function oci_execute($statement, $mode) {}
+
+/** @throws \TypeError */
+function oci_fetch($statement) {}
+
+/** @throws \TypeError */
+function oci_fetch_all($statement, $output, $offset, $limit, $flags) {}
+
+/** @throws \TypeError */
+function oci_fetch_array($statement, $mode) {}
+
+/** @throws \TypeError */
+function oci_fetch_assoc($statement) {}
+
+/** @throws \TypeError */
+function oci_fetch_object($statement, $mode) {}
+
+/** @throws \TypeError */
+function oci_fetch_row($statement) {}
+
+/** @throws \TypeError */
+function oci_field_is_null($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_field_name($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_field_precision($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_field_scale($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_field_size($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_field_type($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_field_type_raw($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_free_cursor($statement) {}
+
+/** @throws \TypeError */
+function oci_free_statement($statement) {}
+
+/** @throws \TypeError */
+function oci_get_implicit_resultset($statement) {}
+
+/** @throws \TypeError */
+function oci_new_collection($connection, $type_name, $schema) {}
+
+/** @throws \TypeError */
+function oci_new_cursor($connection) {}
+
+/** @throws \TypeError */
+function oci_new_descriptor($connection, $type) {}
+
+/** @throws \TypeError */
+function oci_num_fields($statement) {}
+
+/** @throws \TypeError */
+function oci_num_rows($statement) {}
+
+/** @throws \TypeError */
+function oci_parse($connection, $sql) {}
+
+/**
+ * @param non-empty-string $username
+ * @param non-empty-string $old_password
+ * @param non-empty-string $new_password
+ * @throws \TypeError
+ * @throws \ValueError
+ */
+function oci_password_change(mixed $connection, $username, $old_password, $new_password) {}
+
+/** @throws \TypeError */
+function oci_register_taf_callback($connection, $callback) {}
+
+/** @throws \TypeError */
+function oci_result($statement, $column) {}
+
+/** @throws \TypeError */
+function oci_rollback($connection) {}
+
+/** @throws \TypeError */
+function oci_server_version($connection) {}
+
+/** @throws \TypeError */
+function oci_set_action($connection, $action) {}
+
+/** @throws \TypeError */
+function oci_set_call_timeout($connection, $timeout) {}
+
+/** @throws \TypeError */
+function oci_set_client_identifier($connection, $client_id) {}
+
+/** @throws \TypeError */
+function oci_set_client_info($connection, $client_info) {}
+
+/** @throws \TypeError */
+function oci_set_db_operation($connection, $action) {}
+
+/** @throws \TypeError */
+function oci_set_module_name($connection, $name) {}
+
+/** @throws \TypeError */
+function oci_set_prefetch($statement, $rows) {}
+
+/** @throws \TypeError */
+function oci_set_prefetch_lob($statement, $prefetch_lob_size) {}
+
+/** @throws \TypeError */
+function oci_statement_type($statement) {}
+
+/** @throws \TypeError */
+function oci_unregister_taf_callback($connection) {}
+
+/** @throws \TypeError */
+function ocibindbyname($statement, $param, $var, $max_length, $type) {}
+
+/** @throws \TypeError */
+function ocicancel($statement) {}
+
+/** @throws \TypeError */
+function ocicolumnisnull($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicolumnname($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicolumnprecision($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicolumnscale($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicolumnsize($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicolumntype($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicolumntyperaw($statement, $column) {}
+
+/** @throws \TypeError */
+function ocicommit($connection) {}
+
+/** @throws \TypeError */
+function ocidefinebyname($statement, $column, $var, $type) {}
+
+/** @throws \TypeError */
+function ocierror($connection_or_statement) {}
+
+/** @throws \TypeError */
+function ociexecute($statement, $mode) {}
+
+/** @throws \TypeError */
+function ocifetch($statement) {}
+
+/** @throws \TypeError */
+function ocifetchinto($statement, $result, $mode) {}
+
+/** @throws \TypeError */
+function ocifetchstatement($statement, $output, $offset, $limit, $flags) {}
+
+/** @throws \TypeError */
+function ocifreecursor($statement) {}
+
+/** @throws \TypeError */
+function ocifreestatement($statement) {}
+
+/** @throws \TypeError */
+function ocilogoff($connection) {}
+
+/** @throws \TypeError */
+function ocinewcollection($connection, $type_name, $schema) {}
+
+/** @throws \TypeError */
+function ocinewcursor($connection) {}
+
+/** @throws \TypeError */
+function ocinewdescriptor($connection, $type) {}
+
+/** @throws \TypeError */
+function ocinumcols($statement) {}
+
+/** @throws \TypeError */
+function ociparse($connection, $sql) {}
+
+/**
+ * @param non-empty-string $username
+ * @param non-empty-string $old_password
+ * @param non-empty-string $new_password
+ * @throws \TypeError
+ * @throws \ValueError
+ */
+function ocipasswordchange(mixed $connection, $username, $old_password, $new_password) {}
+
+/** @throws \TypeError */
+function ociresult($statement, $column) {}
+
+/** @throws \TypeError */
+function ocirollback($connection) {}
+
+/** @throws \TypeError */
+function ocirowcount($statement) {}
+
+/** @throws \TypeError */
+function ociserverversion($connection) {}
+
+/** @throws \TypeError */
+function ocisetprefetch($statement, $rows) {}
+
+/** @throws \TypeError */
+function ocistatementtype($statement) {}
 
 /** @throws \ValueError */
 function odbc_connect($dsn, $user, $password, $cursor_option) {}
@@ -1359,6 +1611,12 @@ function pcntl_getpriority($process_id, $mode) {}
 
 /** @param 0|1|2 $mode */
 function pcntl_setpriority($priority, $process_id, $mode) {}
+
+/**
+ * @param int<1, 64> $signal
+ * @param callable(int, mixed): mixed|0|1 $handler
+ */
+function pcntl_signal($signal, $handler, $restart_syscalls) {}
 
 /** @param int<1, 64> $signal */
 function pcntl_signal_get_handler($signal) {}
@@ -2043,6 +2301,48 @@ function uuid_variant($uuid) {}
 
 /** @param non-empty-string $break */
 function wordwrap($string, $width, $break, $cut_long_words) {}
+
+/** @throws \ErrorException */
+function xdebug_call_class($depth) {}
+
+/** @throws \ErrorException */
+function xdebug_call_file($depth) {}
+
+/** @throws \ErrorException */
+function xdebug_call_function($depth) {}
+
+/** @throws \ErrorException */
+function xdebug_call_line($depth) {}
+
+/** @throws \ErrorException */
+function xdebug_get_collected_errors($emptyList) {}
+
+/** @throws \ErrorException */
+function xdebug_get_function_stack($options) {}
+
+/** @throws \ErrorException */
+function xdebug_get_monitored_functions() {}
+
+/** @throws \ErrorException */
+function xdebug_get_stack_depth() {}
+
+/** @throws \ErrorException */
+function xdebug_print_function_stack($message, $options) {}
+
+/** @throws \ErrorException */
+function xdebug_start_gcstats($gcstatsFile) {}
+
+/** @throws \ErrorException */
+function xdebug_start_trace($traceFile, $options) {}
+
+/** @throws \ErrorException */
+function xdebug_stop_gcstats() {}
+
+/** @throws \ErrorException */
+function xdebug_stop_trace() {}
+
+/** @throws \ErrorException */
+function xdebug_time_index() {}
 
 /** @param 'UTF-8'|'ISO-8859-1'|'US-ASCII'|null $encoding */
 function xml_parser_create($encoding) {}
@@ -3211,8 +3511,26 @@ class MessageFormatter
     public function formatMessage($locale, $pattern, $values) {}
 }
 
+class RecursiveArrayIterator
+{
+    /** @throws \TypeError */
+    public function getChildren() {}
+}
+
+class RecursiveIteratorIterator
+{
+    /** @throws \TypeError */
+    public function callGetChildren() {}
+}
+
 class SimpleXMLElement
 {
+    /** @throws \Error */
+    public function current() {}
+
+    /** @throws \Error */
+    public function key() {}
+
     /** @throws \Error */
     public function offsetExists() {}
 
@@ -3252,6 +3570,36 @@ class RedisArray
      * @throws \TypeError
      */
     public function _rehash($fn) {}
+}
+
+class OCILob
+{
+    /**
+     * @param int<0, max>|null $offset
+     * @param int<0, max>|null $length
+     */
+    public function erase($offset, $length) {}
+
+    /**
+     * @param int<0, max>|null $offset
+     * @param int<0, max>|null $length
+     */
+    public function export($filename, $offset, $length) {}
+
+    /** @param int<1, max> $length */
+    public function read($length) {}
+
+    /** @param int<0, max> $offset */
+    public function save($data, $offset) {}
+
+    /** @param int<0, max> $length */
+    public function truncate($length) {}
+
+    /**
+     * @param int<0, max>|null $offset
+     * @param int<0, max>|null $length
+     */
+    public function writeToFile($filename, $offset, $length) {}
 }
 
 class gnupg
@@ -3568,6 +3916,9 @@ class Client
      * @throws \Error
      */
     public function __construct($type, $async, $id) {}
+
+    /** @throws \Error */
+    public function getSocket() {}
 }
 
 class Server
@@ -3801,9 +4152,6 @@ class Client
      * @throws \Error
      */
     public function __construct($type) {}
-
-    /** @throws \Error */
-    public function getSocket() {}
 }
 
 }
@@ -3824,9 +4172,479 @@ class Client
 {
     /**
      * @param array|string $data
+     * @param never $length
      * @throws \TypeError
+     * @throws \ValueError
      */
     public function setData($data, $length) {}
+}
+
+}
+
+namespace Relay {
+
+class BlessScanIterator
+{
+    /** @throws \Error */
+    public function __construct() {}
+}
+
+class Cluster
+{
+    /**
+     * @param int<0, 2147483> $connect_timeout
+     * @param int<0, 2147483> $command_timeout
+     */
+    public function __construct($name, $seeds, $connect_timeout, $command_timeout, $persistent, $auth, $context) {}
+}
+
+class Relay
+{
+    /**
+     * @param int<0, 65535> $port
+     * @param int<0, 2147483> $connect_timeout
+     * @param int<0, 2147483> $command_timeout
+     */
+    public function __construct($host, $port, $connect_timeout, $command_timeout, $context, $database) {}
+}
+
+class Sentinel
+{
+    /**
+     * @param int<0, 65535> $port
+     * @param int<0, 2147483> $timeout
+     * @param int<0, 2147483> $retry_interval
+     * @param int<0, 2147483> $read_timeout
+     */
+    public function __construct($host, $port, $timeout, $persistent, $retry_interval, $read_timeout, $auth, $context) {}
+}
+
+class Table
+{
+    /** @param null $to */
+    public static function getMetrics($key, $from, $to, $namespace) {}
+
+    /**
+     * @param string|int|array<string|int> $pattern
+     * @throws \ErrorException
+     */
+    public static function keys($pattern, $namespace) {}
+
+    /**
+     * @param int<1, max> $resolution
+     * @param int<1, max> $retention
+     */
+    public static function recordMetrics($key, $resolution, $retention, $metrics, $timestamp, $namespace) {}
+}
+
+}
+
+namespace Couchbase\Extension {
+
+/** @param resource $connection */
+function analyticsDatasetCreate($connection, $datasetName, $bucketName, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsDatasetDrop($connection, $datasetName, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsDatasetGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsDataverseCreate($connection, $dataverseName, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsDataverseDrop($connection, $dataverseName, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsIndexCreate($connection, $datasetName, $indexName, $fields, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsIndexDrop($connection, $datasetName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsIndexGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsLinkConnect($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsLinkCreate($connection, $analyticsLink, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsLinkDisconnect($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsLinkDrop($connection, $linkName, $dataverseName, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsLinkGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsLinkReplace($connection, $analyticsLink, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsPendingMutationsGet($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function analyticsQuery($connection, $statement, $options, $spans) {}
+
+/** @param resource $connection */
+function authenticatorSet($connection, $authenticator) {}
+
+/** @param resource $connection */
+function bucketCreate($connection, $bucketSettings, $options, $spans) {}
+
+/** @param resource $connection */
+function bucketDrop($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function bucketFlush($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function bucketGet($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function bucketGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function bucketUpdate($connection, $bucketSettings, $options, $spans) {}
+
+/** @param resource $connection */
+function closeBucket($connection, $bucketName) {}
+
+/** @param resource $connection */
+function closeConnection($connection) {}
+
+/** @param resource $connection */
+function clusterLabels($connection) {}
+
+/** @param resource $connection */
+function clusterVersion($connection, $bucketName) {}
+
+/** @param resource $connection */
+function collectionCreate($connection, $bucketName, $scopeName, $collectionName, $settings, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionDrop($connection, $bucketName, $scopeName, $collectionName, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionQueryIndexBuildDeferred($connection, $bucketName, $scopeName, $collectionName, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionQueryIndexCreate($connection, $bucketName, $scopeName, $collectionName, $indexName, $fields, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionQueryIndexCreatePrimary($connection, $bucketName, $scopeName, $collectionName, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionQueryIndexDrop($connection, $bucketName, $scopeName, $collectionName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionQueryIndexDropPrimary($connection, $bucketName, $scopeName, $collectionName, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionQueryIndexGetAll($connection, $bucketName, $scopeName, $collectionName, $options, $spans) {}
+
+/** @param resource $connection */
+function collectionUpdate($connection, $bucketName, $scopeName, $collectionName, $settings, $options, $spans) {}
+
+/** @param resource $connection */
+function coreMeterRecordOperationDuration($connection, $duration_us, $tags) {}
+
+/** @param resource $span */
+function coreSpanAddTag($span, $key, $value) {}
+
+/** @param resource $connection */
+function coreSpanCreate($connection, $name, $parentSpan) {}
+
+/** @param resource $span */
+function coreSpanEnd($span) {}
+
+/**
+ * @param resource $connection
+ * @throws \ArgumentCountError
+ */
+function createDocumentScanResult($connection, $bucket, $scope, $collection, $scan_type, $options) {}
+
+/** @param resource $transactions */
+function createTransactionContext($transactions, $configuration) {}
+
+/** @param resource $connection */
+function createTransactions($connection, $configuration) {}
+
+/** @param resource $connection */
+function diagnostics($connection, $reportId, $options) {}
+
+/** @param resource $connection */
+function documentAppend($connection, $bucket, $scope, $collection, $id, $value, $options, $spans) {}
+
+/** @param resource $connection */
+function documentDecrement($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentExists($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentGet($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentGetAllReplicas($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentGetAndLock($connection, $bucket, $scope, $collection, $id, $lockTimeSeconds, $options, $spans) {}
+
+/** @param resource $connection */
+function documentGetAndTouch($connection, $bucket, $scope, $collection, $id, $expirySeconds, $options, $spans) {}
+
+/** @param resource $connection */
+function documentGetAnyReplica($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentGetMulti($connection, $bucket, $scope, $collection, $ids, $options) {}
+
+/** @param resource $connection */
+function documentGetReplica($connection, $bucket, $scope, $collection, $id, $strategy, $options, $spans) {}
+
+/** @param resource $connection */
+function documentIncrement($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentInsert($connection, $bucket, $scope, $collection, $id, $value, $flags, $options, $spans) {}
+
+/** @param resource $connection */
+function documentLookupIn($connection, $bucket, $scope, $collection, $id, $specs, $options, $spans) {}
+
+/** @param resource $connection */
+function documentLookupInAllReplicas($connection, $bucket, $scope, $collection, $id, $specs, $options, $spans) {}
+
+/** @param resource $connection */
+function documentLookupInAnyReplica($connection, $bucket, $scope, $collection, $id, $specs, $options, $spans) {}
+
+/** @param resource $connection */
+function documentMutateIn($connection, $bucket, $scope, $collection, $id, $specs, $options, $spans) {}
+
+/** @param resource $connection */
+function documentPrepend($connection, $bucket, $scope, $collection, $id, $value, $options, $spans) {}
+
+/** @param resource $connection */
+function documentRemove($connection, $bucket, $scope, $collection, $id, $options, $spans) {}
+
+/** @param resource $connection */
+function documentRemoveMulti($connection, $bucket, $scope, $collection, $entries, $options) {}
+
+/** @param resource $connection */
+function documentReplace($connection, $bucket, $scope, $collection, $id, $value, $flags, $options, $spans) {}
+
+/** @param resource $scan_result */
+function documentScanNextItem($scan_result) {}
+
+/** @param resource $connection */
+function documentTouch($connection, $bucket, $scope, $collection, $id, $expirySeconds, $options, $spans) {}
+
+/** @param resource $connection */
+function documentUnlock($connection, $bucket, $scope, $collection, $id, $cas, $options, $spans) {}
+
+/** @param resource $connection */
+function documentUpsert($connection, $bucket, $scope, $collection, $id, $value, $flags, $options, $spans) {}
+
+/** @param resource $connection */
+function documentUpsertMulti($connection, $bucket, $scope, $collection, $entries, $options) {}
+
+/** @param resource $connection */
+function groupDrop($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function groupGet($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function groupGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function groupUpsert($connection, $group, $options, $spans) {}
+
+/** @param resource $connection */
+function openBucket($connection, $bucketName) {}
+
+/** @param resource $connection */
+function passwordChange($connection, $new_password, $options, $spans) {}
+
+/** @param resource $connection */
+function ping($connection, $options) {}
+
+/** @param resource $connection */
+function query($connection, $statement, $options, $spans) {}
+
+/** @param resource $connection */
+function queryIndexBuildDeferred($connection, $bucketName, $options, $spans) {}
+
+/** @param resource $connection */
+function queryIndexCreate($connection, $bucketName, $indexName, $fields, $options, $spans) {}
+
+/** @param resource $connection */
+function queryIndexCreatePrimary($connection, $bucketName, $options, $spans) {}
+
+/** @param resource $connection */
+function queryIndexDrop($connection, $bucketName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function queryIndexDropPrimary($connection, $bucketName, $options, $spans) {}
+
+/** @param resource $connection */
+function queryIndexGetAll($connection, $bucketName, $options, $spans) {}
+
+/** @param resource $connection */
+function replicasConfiguredForBucket($connection, $bucketName) {}
+
+/** @param resource $connection */
+function roleGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeCreate($connection, $bucketName, $scopeName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeDrop($connection, $bucketName, $scopeName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeGetAll($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexDocumentAnalyze($connection, $bucketName, $scopeName, $indexName, $document, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexDrop($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexGet($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexGetAll($connection, $bucketName, $scopeName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexGetDocumentsCount($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexIngestPause($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexIngestResume($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexPlanFreeze($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexPlanUnfreeze($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexQueryingAllow($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexQueryingDisallow($connection, $bucketName, $scopeName, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function scopeSearchIndexUpsert($connection, $bucketName, $scopeName, $index, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexDocumentAnalyze($connection, $indexName, $document, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexDrop($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexGet($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexGetDocumentsCount($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexIngestPause($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexIngestResume($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexPlanFreeze($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexPlanUnfreeze($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexQueryingAllow($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexQueryingDisallow($connection, $indexName, $options, $spans) {}
+
+/** @param resource $connection */
+function searchIndexUpsert($connection, $index, $options, $spans) {}
+
+/** @param resource $connection */
+function searchQuery($connection, $indexName, $query, $options, $spans) {}
+
+/** @param resource $transactions */
+function transactionCommit($transactions) {}
+
+/** @param resource $transactions */
+function transactionGet($transactions, $bucketName, $scopeName, $collectionName, $id) {}
+
+/** @param resource $transactions */
+function transactionGetMulti($transactions, $entries, $options) {}
+
+/** @param resource $transactions */
+function transactionGetMultiReplicasFromPreferredServerGroup($transactions, $entries, $options) {}
+
+/** @param resource $transactions */
+function transactionGetReplicaFromPreferredServerGroup($transactions, $bucketName, $scopeName, $collectionName, $id) {}
+
+/** @param resource $transactions */
+function transactionInsert($transactions, $bucketName, $scopeName, $collectionName, $id, $value, $flags) {}
+
+/** @param resource $transactions */
+function transactionNewAttempt($transactions) {}
+
+/** @param resource $transactions */
+function transactionQuery($transactions, $statement, $options) {}
+
+/** @param resource $transactions */
+function transactionRemove($transactions, $document) {}
+
+/** @param resource $transactions */
+function transactionReplace($transactions, $document, $value, $flags) {}
+
+/** @param resource $transactions */
+function transactionRollback($transactions) {}
+
+/** @param resource $connection */
+function userDrop($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function userGet($connection, $name, $options, $spans) {}
+
+/** @param resource $connection */
+function userGetAll($connection, $options, $spans) {}
+
+/** @param resource $connection */
+function userUpsert($connection, $user, $options, $spans) {}
+
+/** @param resource $connection */
+function vectorSearch($connection, $indexName, $query, $vector_search, $options, $vector_options, $spans) {}
+
+/** @param resource $connection */
+function viewIndexUpsert($connection, $bucketName, $index, $nameSpace, $options, $spans) {}
+
+/** @param resource $connection */
+function viewQuery($connection, $bucketName, $designDocumentName, $viewName, $nameSpace, $options, $spans) {}
+
+}
+
+namespace Couchbase\Exception {
+
+class CouchbaseException
+{
+    /** @param array<mixed> $context */
+    public function __construct($message, $code, $previous, $context) {}
 }
 
 }

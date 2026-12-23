@@ -25,7 +25,11 @@ const (
 )
 
 func (a *Analyzer) builtinCall(e ast.Expr, name string, params []parameter, args []argument) {
-	switch name = strings.ToLower(name); name {
+	name = strings.ToLower(name)
+	if values, ok := formattedFrom[name]; ok {
+		a.placeholderValues(name, values, args, e.Span())
+	}
+	switch name {
 	case token.TextSprintf, functionPrintf, functionVsprintf, functionVprintf, functionSscanf, functionFscanf:
 		a.formatArguments(name, args, e.Span())
 	case functionArrayFilter:

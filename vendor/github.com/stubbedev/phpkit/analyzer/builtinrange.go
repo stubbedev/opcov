@@ -14,7 +14,7 @@ import (
 const (
 	rangeStepAt           = 2
 	rangeDefaultStep      = 1
-	rangePreciseLimit     = 1 << 53
+	preciseIntLimit       = 1 << 53
 	rangeSizeLimit        = 0x2000000
 	rangeLengthThreshold  = 50
 	rangeIntegerStepLimit = 1 << 63
@@ -448,6 +448,11 @@ func nonNumericText(t types.Type) bool {
 	return ok && !lexer.IsNumeric(text)
 }
 
+func numericText(t types.Type) bool {
+	text, ok := t.StringValue()
+	return ok && lexer.IsNumeric(text)
+}
+
 func (r rangeArgs) length() (float64, bool) {
 	if r.characters() {
 		return 0, false
@@ -551,7 +556,7 @@ func imprecise(t types.Type) bool {
 func beyondPrecise(t types.Type) bool {
 	if t.Kind() == types.KindIntLit {
 		v := t.IntValue()
-		return v < -rangePreciseLimit || v > rangePreciseLimit
+		return v < -preciseIntLimit || v > preciseIntLimit
 	}
-	return math.Abs(rangeNumber(t)) > rangePreciseLimit
+	return math.Abs(rangeNumber(t)) > preciseIntLimit
 }

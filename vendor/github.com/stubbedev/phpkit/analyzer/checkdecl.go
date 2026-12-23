@@ -200,10 +200,7 @@ func (a *Analyzer) memberDeclarations(decl codex.ClassLike, in codex.Class) {
 
 func (a *Analyzer) docblockProperty(k codex.Class, m codex.Member) {
 	native, doc := m.Native(), m.DocType()
-	if !a.enabled.has(MismatchingDocblockPropertyType) || native.IsNil() || isUnknown(doc) || a.anyOf(doc, a.unknownClass) {
-		return
-	}
-	if !a.check.Contains(a.expand(a.arena.Import(native)), a.expand(a.arena.Import(doc))) {
+	if a.enabled.has(MismatchingDocblockPropertyType) && a.beyondNative(native, a.arena.Import(doc)) {
 		where := subject{class: k.Name(), name: token.TextVariablePrefix + m.Name()}
 		a.report(Issue{Code: MismatchingDocblockPropertyType, Span: memberHead(m), subject: where, types: [2]types.Type{doc, native}})
 	}
@@ -827,13 +824,25 @@ func (a *Analyzer) docblockSignature(m codex.Member, inClass func(types.Type) ty
 	subject := subject{name: m.Name()}
 	for i := range m.NumParams() {
 		p := m.Param(i)
-		if doc := inClass(p.Documented()); p.Doc()&codex.TypedByProperty == 0 && a.mismatched(p.Native(), doc) {
+		if doc := inClass(p.Documented()); p.Doc()&codex.TypedByProperty == 0 && a.beyondNative(p.Native(), doc) {
 			a.report(Issue{Code: MismatchingDocblockParamType, Span: head, subject: subject, name: p.Name(), types: [2]types.Type{doc, p.Native()}})
 		}
 	}
-	if doc := inClass(m.DocType()); a.mismatched(m.Native(), doc) {
+	if doc := inClass(m.DocType()); (m.Kind() != symbols.Method || !codex.ImpliesReturn(m.Name())) && a.beyondNative(m.Native(), doc) {
 		a.report(Issue{Code: MismatchingDocblockReturnType, Span: head, subject: subject, types: [2]types.Type{doc, m.Native()}})
 	}
+}
+
+func unresolvedDoc(t types.Type) bool { return unresolved(t) || t.Kind() == types.KindOperator }
+
+// beyondNative tells whether a docblock promises values that the native type of
+// the same declaration refuses.
+func (a *Analyzer) beyondNative(native, doc types.Type) bool {
+	if isUnknown(native) || doc.IsNil() || isUnknown(doc) && !doc.Explicit() || a.anyOf(doc, a.unknownClass) {
+		return false
+	}
+	doc = a.expand(a.templateBounds(doc))
+	return !a.anyOf(doc, unresolvedDoc) && !a.check.Contains(a.expand(a.arena.Import(native)), doc)
 }
 
 func (a *Analyzer) mismatched(native, doc types.Type) bool {

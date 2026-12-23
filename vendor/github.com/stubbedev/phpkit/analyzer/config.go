@@ -70,6 +70,9 @@ const (
 	FeatureCheckCallableUnions
 	FeatureInferFromValidParts
 	FeatureReportConditionsOnce
+	FeatureCheckPlaceholderValues
+	FeatureCheckPlaceholdersStrictly
+	FeatureCheckAbstractInstantiation
 	// FeatureTrustCallables keeps what is known of $this when a callable the
 	// analyzer cannot see runs.
 	FeatureTrustCallables
@@ -82,10 +85,12 @@ const BleedingEdge = FeatureStaticVariablesFromUsages | FeatureClosureSignatures
 	FeatureCheckDynamicNames | FeatureReportUnnecessaryCoalesces | FeatureCheckSwitchCases |
 	FeatureReportSortsWithoutEffect | FeatureCheckReplacementCounts | FeatureCheckHaystackValues | FeatureReportTooWideBools |
 	FeatureKeepArraysApart | FeatureSealShapes | FeatureCheckForeachReferences | FeatureCheckDurations |
-	FeatureReportUnusedParameters | FeatureReportImportedTemplates | FeatureCheckWholeVersionRange
+	FeatureReportUnusedParameters | FeatureReportImportedTemplates | FeatureCheckWholeVersionRange |
+	FeatureCheckPlaceholderValues | FeatureCheckAbstractInstantiation
 
 const strictFeatures = FeatureReportLoopOverwrites | FeatureReportMixedMissingReturn | FeatureReportMaybesInSignatures |
-	FeatureIsolateLoopScopes | FeatureReportDynamicProperties | FeatureReportCastKeys
+	FeatureIsolateLoopScopes | FeatureReportDynamicProperties | FeatureReportCastKeys |
+	FeatureCheckPlaceholdersStrictly
 
 const rejectsCastKeys = BleedingEdge | FeatureReportCastKeys
 
@@ -98,6 +103,8 @@ var featureCodes = [...]struct {
 	{FeatureCheckSwitchCases, codes(DuplicateSwitchCase, RedundantSwitchCase, ImpossibleSwitchCase)},
 	{FeatureReportSortsWithoutEffect, codes(SortWithoutEffect)},
 	{FeatureCheckReplacementCounts, codes(TooFewReplacements)},
+	{FeatureCheckPlaceholderValues, codes(InvalidPlaceholderValue)},
+	{FeatureCheckAbstractInstantiation, codes(AbstractNewStatic)},
 	{FeatureCheckHaystackValues, codes(ImpossibleHaystackValue)},
 	{FeatureReportTooWideBools, codes(TooWideBool)},
 	{FeatureCheckForeachReferences, codes(ForeachReferenceOverwrite)},
@@ -147,7 +154,7 @@ func (c *Config) EnableStrictRules() {
 func (c *Config) EnablePsalmRules() {
 	c.Features |= FeatureReportPurityOverrides | FeatureIgnoreClosedResources | FeatureCheckForeachReferences |
 		FeatureReportMagicMethods | FeatureReportMagicProperties | FeatureReportBuiltinFailures | FeatureCheckCallableUnions |
-		FeatureInferFromValidParts | FeatureReportConditionsOnce
+		FeatureInferFromValidParts | FeatureReportConditionsOnce | FeatureCheckInstantiatedTypes
 	c.Extenders = append(slices.Clone(c.Extenders), RuntimeValues)
 	c.enableGroup(psalmRules)
 	c.Severities[DeprecatedUsage] = Error

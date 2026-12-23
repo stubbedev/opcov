@@ -22,7 +22,7 @@ func (a *Analyzer) memberType(look codex.Lookup) types.Type {
 
 func (a *Analyzer) decided(native, doc, def types.Type) types.Type {
 	t := a.described(native, doc)
-	if def.Kind() == types.KindNull && settled(t) && !a.anyOf(t, isNull) {
+	if def.Kind() == types.KindNull && settled(t) && a.neverNull(t) {
 		return a.arena.Union(t, a.arena.Null())
 	}
 	return t

@@ -81,7 +81,15 @@ func ParseCode(src string, version token.Version) (*ast.File, error) {
 // use returns: for a tree read once and thrown away, it skips copying the tree
 // out of the parser's memory.
 func Inspect(src string, version token.Version, use func(*ast.File)) error {
-	in := input{src, version, lexer.ModeFile}
+	return inspect(input{src, version, lexer.ModeFile}, use)
+}
+
+// InspectCode is Inspect for code without an open tag, as ParseCode reads it.
+func InspectCode(src string, version token.Version, use func(*ast.File)) error {
+	return inspect(input{src, version, lexer.ModeCode}, use)
+}
+
+func inspect(in input, use func(*ast.File)) error {
 	w, all, err := lex(in)
 	if err != nil {
 		return err

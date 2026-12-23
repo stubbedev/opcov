@@ -13,6 +13,7 @@ const (
 	alwaysKept        = 1 << 20
 	spareFactor       = 8
 	msgOverAligned    = "packed: %T needs %d-byte alignment, more than a block's %d"
+	errMisaligned     = "packed: borrowed bytes start %d bytes past a multiple of %d"
 	msgShortBlockBody = "packed: %d %T need %d bytes, the block has %d"
 )
 
@@ -36,6 +37,17 @@ func Of[T any](v *T) []byte { return unsafe.Slice((*byte)(unsafe.Pointer(v)), Si
 func Block(size int) []byte {
 	words := make([]uint32, (size+wordSize-1)/wordSize)
 	return unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(words))), size)
+}
+
+// Borrow checks that body can be read in place as a block, which needs it to
+// start at a multiple of 4 bytes.
+//
+//nolint:gosec // Only the address is looked at.
+func Borrow(body []byte) ([]byte, error) {
+	if past := int(uintptr(unsafe.Pointer(unsafe.SliceData(body))) % uintptr(wordSize)); past != 0 {
+		return nil, fmt.Errorf(errMisaligned, past, wordSize)
+	}
+	return body, nil
 }
 
 //nolint:gosec // body starts at a multiple of 4 bytes of a block, the most any packed type needs.

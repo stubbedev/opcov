@@ -53,6 +53,9 @@ func (c *Checker) subtractAtom(dst *Arena, x, remove Type, cases Cases) Type {
 		}
 		return dst.Import(x)
 	}
+	if x.Kind() == KindTemplate && !freeBound(x.Bound()) {
+		return dst.withBound(x, c.subtract(dst, x.Bound(), remove, cases))
+	}
 	if all, ok := membersOf(dst, x, remove, cases); ok {
 		return c.subtract(dst, all, remove, nil)
 	}
@@ -125,6 +128,23 @@ func membersOf(dst *Arena, x, remove Type, cases Cases) (Type, bool) {
 	return Type{}, false
 }
 
+// withBound gives a template whose values are known to hold a narrower bound.
+func (a *Arena) withBound(template, bound Type) Type {
+	switch {
+	case bound.Kind() == KindNever:
+		return bound
+	case bound == a.Import(template.Bound()):
+		return a.Import(template)
+	}
+	n := *a.Template(template.Name(), template.Owner(), bound).n()
+	n.flags |= flagNarrowed
+	return a.add(n)
+}
+
+func sameTemplate(y, x Type) bool {
+	return y.Kind() == KindTemplate && x.Kind() == KindTemplate && y.Name() == x.Name() && y.Owner() == x.Owner()
+}
+
 func names(classes Type, class string) bool {
 	for at := range classes.NumAtoms() {
 		if strings.EqualFold(classes.Atom(at).Class(), class) {
@@ -156,8 +176,6 @@ func (c *Checker) minusAtom(dst *Arena, x, r Type) Type {
 	}
 	xk, rk := x.Kind(), r.Kind()
 	switch {
-	case xk == KindTemplate && x.Bound().IsUnion():
-		return dst.Template(x.Name(), x.Owner(), c.minus(dst, x.Bound(), r))
 	case xk == KindInt && intKinds.has(rk):
 		return dst.rangeMinus(x.Range(), r.Range(), dst.rangeOrNever)
 	case xk == KindFloat && floatKinds.has(rk):

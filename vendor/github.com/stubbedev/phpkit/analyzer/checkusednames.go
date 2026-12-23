@@ -7,7 +7,6 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/builtins"
-	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -183,7 +182,7 @@ func (a *Analyzer) redeclaredBuiltin(st ast.Stmt, ran bool) {
 		if !builtins.PermanentFunction(name) {
 			return
 		}
-		for fn := range codex.Builtins(a.cb.Version()).Functions() {
+		for fn := range a.cb.Builtins().Functions() {
 			if token.EqualFoldASCII(fn.Name(), name) {
 				a.breach(DuplicateFunction, at, msgBuiltinFunction, fn.Name())
 				return
@@ -195,7 +194,7 @@ func (a *Analyzer) redeclaredBuiltin(st ast.Stmt, ran bool) {
 			return
 		}
 		at := decl.Name.Span()
-		for k := range codex.Builtins(a.cb.Version()).Classes() {
+		for k := range a.cb.Builtins().Classes() {
 			if token.EqualFoldASCII(k.Name(), at.Text(a.src.Text)) {
 				a.breach(DuplicateDeclaration, at, msgBuiltinClass, k.Name())
 				return

@@ -171,12 +171,24 @@ func (a *Analyzer) iterableValues(t types.Type, m missingType) {
 	}
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
-	a.typeBuf = valueless(t, a.typeBuf)
+	a.typeBuf = valueless(a.withoutAliases(t), a.typeBuf)
 	for i, it := range a.typeBuf[mark:] {
 		if !seenType(a.typeBuf[mark:mark+i], it) {
 			a.report(Issue{Code: MissingIterableValueType, Span: m.at, subject: m.where, name: m.what.in(a.arena), types: [2]types.Type{it}})
 		}
 	}
+}
+
+func (a *Analyzer) withoutAliases(t types.Type) types.Type {
+	aliased := false
+	t.Walk(func(part types.Type) bool {
+		aliased = aliased || part.Kind() == types.KindAlias || part.Kind() == types.KindAppliedAlias
+		return !aliased
+	})
+	if aliased {
+		return a.expand(t)
+	}
+	return t
 }
 
 func seenType(ts []types.Type, t types.Type) bool {

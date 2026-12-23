@@ -1997,6 +1997,11 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 		}
 		if a.allOf(callable, a.functionName) {
 			defer a.leaveCallee(a.enterCallee(c.ID()))
+			for name := range callable.Atoms() {
+				if fn, _ := a.cb.Function(name.Literal()); a.cb.Builtin(fn.File()) {
+					a.raised(fn, args, c.Span())
+				}
+			}
 			return a.calledByName(callable, args, c.Span())
 		}
 		a.outsideCalled(callable, s)
@@ -2466,6 +2471,9 @@ func (a *Analyzer) newExpr(n ast.New, s *scope) types.Type {
 		a.report(named(UnsafeNewStatic, n.Span(), a.declaringName(k)))
 	} else if late == types.Static {
 		a.genericNewStatic(k, n.Span())
+	}
+	if late == types.Static && k.Decl().Flags()&symbols.Abstract != 0 && a.fn.static {
+		a.report(named(AbstractNewStatic, n.Span(), a.declaringName(k)))
 	}
 	t := a.construct(n, k, late, property, s)
 	a.constructed(n, k)
@@ -2940,6 +2948,9 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 	}
 	a.receiverOut = types.Type{}
 	t := a.onObjects(object, m.Nullsafe(), m.Span(), access{kind: methodAccess, name: name, args: args, at: m.Span(), object: m.Object(), linked: linked, guarded: guarded}, s)
+	if guarded && !d.ok && isUnknown(t) {
+		t = a.arena.Mixed(types.MixedAny)
+	}
 	if out := a.receiverOut; !out.IsNil() && object.NumAtoms() == 1 {
 		a.reassign(m.Object(), documented(out), s)
 	}
@@ -3619,10 +3630,13 @@ func (a *Analyzer) methodDeclared(kind CallKind, object types.Type, name string,
 	}
 	first := declared{name: name, at: at, kind: kind}
 	for _, atom := range a.typeBuf[mark:] {
-		if atom.Kind() != types.KindNamed {
+		class := atom.Class()
+		if atom.Kind() == types.KindCallable && atom.Form() == types.Closure {
+			class = token.TextClosure
+		} else if atom.Kind() != types.KindNamed {
 			continue
 		}
-		k, ok := a.classNamed(atom.Class())
+		k, ok := a.classNamed(class)
 		if !ok {
 			continue
 		}
@@ -3653,7 +3667,10 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 	if !named {
 		constant := constantNames(a.dynamicMethod(c.Name(), c.Args(), s))
 		a.provenName(constant, c.Name(), accessedMethod)
-		if constant.NumAtoms() == 1 {
+		switch {
+		case constant.IsUnion() && ok && target.receiver.NumAtoms() == 1:
+			return a.staticCallNamed(c, target, constant, s)
+		case constant.NumAtoms() == 1:
 			name, named = constant.Literal(), true
 		}
 	}
@@ -3745,6 +3762,27 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 	t = a.recalled(c.Expr(), d, t, s)
 	a.staticStateWritten(k, look.Member(), s)
 	return t
+}
+
+func (a *Analyzer) staticCallNamed(c ast.StaticCall, target classTarget, named types.Type, s *scope) types.Type {
+	k, receiver := target.class, target.receiver
+	args := a.arguments(c.Args(), s, a.declaredMethod(StaticCall, k, receiver, named.Atom(0).Literal(), c.Span()))
+	defer a.dropArguments(args)
+	defer a.leaveCallee(a.enterCallee(c.ID()))
+	a.unknownCallee(c.Span())
+	if c.Args().RestPlaceholder() {
+		return a.firstClass()
+	}
+	return a.eachName(named, func(name string) types.Type {
+		look, found := k.Method(name)
+		if !found {
+			t, _ := a.missingMethod(StaticCall, accessOf(k, receiver, name), args, c.Span())
+			return t
+		}
+		a.staticAccess(k, look, c.Span(), s)
+		a.impure(look.Member(), k, args, c.Span())
+		return a.callLookup(StaticCall, k, look, receiver, args, c.Span())
+	})
 }
 
 func staticMethod(k codex.Class, name string) bool {
@@ -3908,7 +3946,9 @@ func (a *Analyzer) propertyFetchOn(p ast.PropertyFetch, object types.Type, linke
 				outer, sourced := a.silence(undeclaredCodes), a.takeSourced()
 				a.fetchNamed(p, object, name, false, s)
 				a.silent, a.sourced = outer, sourced
-			} else if !ok {
+			} else if ok {
+				a.provenRead(object, name, p.Name().Span())
+			} else {
 				a.dynamicProperty(p.Name(), s)
 			}
 			return t

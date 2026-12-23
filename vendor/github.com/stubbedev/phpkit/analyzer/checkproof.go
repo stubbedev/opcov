@@ -25,6 +25,7 @@ const (
 	msgUnprovenCall    = "nothing shows that %s accepts these arguments"
 	msgUnprovenPassed  = "nothing shows that %s can be called the way %s calls $%s, which is %s"
 	msgUnprovenMember  = "nothing shows that %s names %s that exists"
+	msgUnprovenSetter  = "%s::__set() does not have to make $%s a property that can be read"
 	msgUnprovenText    = "%s is converted to a string, which warns for NAN"
 	msgUnprovenCast    = "%s turns %s into an int, which can leave the integer range"
 	msgUnprovenOperand = "nothing shows that %s can be applied to %s and %s"
@@ -303,6 +304,24 @@ func (a *Analyzer) provenName(names types.Type, name ast.Expr, accessed string) 
 func (a *Analyzer) provenInteger(by string, t types.Type, at ast.Span) {
 	if !t.IsNil() && a.reports(codes(UnprovenCast)) && a.anyOf(t, leavesIntegers) {
 		a.breach(UnprovenCast, at, msgUnprovenCast, by, t)
+	}
+}
+
+// provenRead reports the read of a property that only __set was given.
+func (a *Analyzer) provenRead(object types.Type, name string, at ast.Span) {
+	if !a.reports(codes(UnprovenMember)) {
+		return
+	}
+	for atom := range object.Atoms() {
+		k, ok := a.cb.Class(atom.Class())
+		if !ok {
+			continue
+		}
+		_, declared := k.Property(name)
+		_, reads := k.Method(token.TextGet)
+		if _, writes := k.Method(token.TextSet); writes && !reads && !declared {
+			a.breach(UnprovenMember, at, msgUnprovenSetter, k.Name(), name)
+		}
 	}
 }
 

@@ -228,7 +228,7 @@ var (
 		KindList:         arrayKinds,
 		KindShape:        arrayKinds,
 		KindIntersection: kinds(KindIntersection, KindTemplate),
-		KindTemplate:     kinds(KindIntersection),
+		KindTemplate:     kinds(KindIntersection, KindTemplate),
 		KindNamed:        kinds(KindNamed, KindObject),
 		KindEnumCase:     kinds(KindObject),
 		KindObject:       kinds(KindNamed, KindEnumCase),
@@ -404,7 +404,7 @@ func (a *Arena) insert(j joining, x Type) {
 			continue
 		}
 		at := a.scratch[i]
-		if whole, ok := narrowedWhole(a.Type(at), x); ok {
+		if whole, ok := a.narrowedWhole(a.Type(at), x); ok {
 			a.scratch = slices.Delete(a.scratch, i, i+1)
 			a.insert(j, whole)
 			return
@@ -442,8 +442,10 @@ func (a *Arena) absorbArray(container, x Type) Type {
 
 func HasTemplate(t Type) bool { return t.has(flagTemplate) }
 
-func narrowedWhole(y, x Type) (Type, bool) {
+func (a *Arena) narrowedWhole(y, x Type) (Type, bool) {
 	switch {
+	case sameTemplate(y, x) && (y.has(flagNarrowed) || x.has(flagNarrowed)):
+		return a.mergeTemplates(y, x), true
 	case y.Kind() == KindTemplate && narrows(x, y):
 		return y, true
 	case x.Kind() == KindTemplate && narrows(y, x):
@@ -530,6 +532,16 @@ func (a *Arena) merge(j joining, y, x Type) (Type, bool) {
 		return a.Iterable(a.Union(y.Key(), x.Key()), a.Union(y.Value(), x.Value())), true
 	}
 	return Type{}, false
+}
+
+func (a *Arena) mergeTemplates(y, x Type) Type {
+	switch {
+	case !y.has(flagNarrowed):
+		return y
+	case !x.has(flagNarrowed):
+		return x
+	}
+	return a.withBound(y, a.Union(y.Bound(), x.Bound()))
 }
 
 func (a *Arena) mixedBeside(m, other Type) (Type, bool) {

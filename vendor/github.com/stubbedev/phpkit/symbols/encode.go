@@ -162,8 +162,31 @@ func Decode(r io.Reader, src lexer.Stamp, version token.Version, mode lexer.Mode
 	if err := cache.ReadFull(r, body); err != nil {
 		return nil, fmt.Errorf(errDecodingBody, len(body), err)
 	}
+	return h.decoded(body)
+}
+
+// DecodeBorrowed decodes like Decode and reads the records in place instead of
+// copying them. The table and everything taken from it, its strings included,
+// refer to data, which has to start at a multiple of 4 bytes and may be read-only.
+// It must not change or be unmapped while any of that is in use.
+func DecodeBorrowed(data []byte, src lexer.Stamp, version token.Version, mode lexer.Mode) (*Table, error) {
+	var h header
+	if copy(h.bytes(), data) < headerSize {
+		return nil, fmt.Errorf(errDecodingHeader, ErrCorrupt)
+	}
+	if err := h.Check(tableFormat, cache.Source{Stamp: src, Version: version, Mode: mode}, h.intact); err != nil {
+		return nil, err
+	}
+	body, err := cache.Lent(data[headerSize:], h.size())
+	if err != nil {
+		return nil, fmt.Errorf(errDecodingBody, h.size(), err)
+	}
+	return h.decoded(body)
+}
+
+func (h *header) decoded(body []byte) (*Table, error) {
 	if cache.Checksum(body) != h.body {
 		return nil, cache.ErrBodyChecksum
 	}
-	return h.table(body, version, mode), nil
+	return h.table(body, h.Version(), h.Mode()), nil
 }

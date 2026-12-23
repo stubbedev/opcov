@@ -266,10 +266,16 @@ func (castableChecking) CheckCall(c Call) {
 	keyed := slices.Contains(keyIntersectedCasts, c.Callee.Name) && len(c.Args) > 1
 	for _, cast := range of(call) {
 		arrays, ok := a.arraysToCheck(c.Args[cast.arg])
-		if !ok || keyed && !a.comparesValues(c.Args, cast.arg) || !a.uncastableValues(arrays, cast.to) {
+		if !ok || keyed && !a.comparesValues(c.Args, cast.arg) {
 			continue
 		}
-		c.Report(UncastableArrayValues, WholeCall, cast.position+1, c.Callee.Name, castTargetNames[cast.to], arrays.Describe())
+		if cast.to != castToFloat {
+			_, values := a.keyValue(arrays)
+			a.provenText(values, c.args[cast.arg].span)
+		}
+		if a.uncastableValues(arrays, cast.to) {
+			c.Report(UncastableArrayValues, WholeCall, cast.position+1, c.Callee.Name, castTargetNames[cast.to], arrays.Describe())
+		}
 	}
 }
 

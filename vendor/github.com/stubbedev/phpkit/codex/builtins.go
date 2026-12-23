@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
@@ -40,6 +41,17 @@ var builtinFiles = func() (files [token.Latest + 1]func() *File) {
 }()
 
 func Builtins(v token.Version) *File { return builtinFiles[v]() }
+
+// EncodeBuiltins writes the scanned builtins of a version for DecodeBuiltins.
+func EncodeBuiltins(w io.Writer, v token.Version) error {
+	return Builtins(v).Encode(w, lexer.Stamp{})
+}
+
+// DecodeBuiltins reads what EncodeBuiltins wrote, under the terms of
+// DecodeBorrowed. Bytes another build of this module wrote are ErrStale.
+func DecodeBuiltins(data []byte, v token.Version) (*File, error) {
+	return DecodeBorrowed(data, builtins.Path, lexer.Stamp{}, v, lexer.ModeFile)
+}
 
 type base struct {
 	classes, functions, constants, members, params, issues int

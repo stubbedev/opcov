@@ -59,7 +59,13 @@ type Codebase struct {
 }
 
 func New(index *project.Index, version token.Version) *Codebase {
-	c := &Codebase{index: index, builtins: Builtins(version), version: version, files: map[string]source{}, users: map[string][]*class{}, traitUses: map[string][]string{}}
+	return NewWithBuiltins(index, Builtins(version))
+}
+
+// NewWithBuiltins creates a codebase on builtins a caller kept from an earlier
+// process, see DecodeBuiltins, instead of scanning them.
+func NewWithBuiltins(index *project.Index, builtins *File) *Codebase {
+	c := &Codebase{index: index, builtins: builtins, version: builtins.version, files: map[string]source{}, users: map[string][]*class{}, traitUses: map[string][]string{}}
 	c.checkers.New = func() any { return types.NewChecker(c) }
 	c.read.Store(&classMap{})
 	return c
@@ -282,6 +288,9 @@ func scanSupplied(path, src string, version token.Version) (*File, error) {
 	})
 	return f, err
 }
+
+// Builtins is the file that declares what PHP and its extensions define.
+func (c *Codebase) Builtins() *File { return c.builtins }
 
 func (c *Codebase) Builtin(f *File) bool { return f == c.builtins }
 

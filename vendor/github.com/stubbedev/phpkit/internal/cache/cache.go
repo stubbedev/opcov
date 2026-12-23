@@ -13,6 +13,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/token"
 )
@@ -79,6 +80,10 @@ func (f Format) Header(src Source) Header {
 	return h
 }
 
+func (h *Header) Version() token.Version { return h.version }
+
+func (h *Header) Mode() lexer.Mode { return h.mode }
+
 func (h *Header) Check(f Format, src Source, intact func() bool) error {
 	switch {
 	case string(h.magic[:]) != f.Magic:
@@ -107,6 +112,14 @@ func ReadFull(r io.Reader, buf []byte) error {
 		return fmt.Errorf(errShortRead, ErrCorrupt, err)
 	}
 	return err
+}
+
+// Lent cuts the n bytes a header announces from the front of what follows it.
+func Lent(data []byte, n int) ([]byte, error) {
+	if len(data) < n {
+		return nil, fmt.Errorf(errShortRead, ErrCorrupt, io.ErrUnexpectedEOF)
+	}
+	return packed.Borrow(data[:n:n])
 }
 
 func Schema(layout func(w io.Writer)) uint64 {

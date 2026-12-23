@@ -31,7 +31,7 @@ func (a *Analyzer) constantDocType(in codex.Class, m codex.Member) {
 	switch {
 	case value.IsNil() || !a.checkable(value) || unresolved(value) || a.anyOf(value, unresolvedKeys):
 	case !native.IsNil():
-		if a.mismatched(native, doc) {
+		if a.beyondNative(native, doc) {
 			a.breach(MismatchingDocblockConstantType, memberHead(m), msgConstantNative, in.Name(), m.Name(), doc.Describe(), native.Describe())
 		}
 	case !a.check.Contains(doc, value):

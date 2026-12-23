@@ -219,6 +219,7 @@ const (
 	flagPrefixed
 	flagUnresolved
 	flagApart
+	flagNarrowed
 
 	derivedFlags = flagTemplate | flagPrefixed
 	mixedOrigin  = flagExplicit | flagUnresolved

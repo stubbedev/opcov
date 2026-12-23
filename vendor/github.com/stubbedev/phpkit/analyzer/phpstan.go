@@ -756,7 +756,7 @@ var (
 	nonExistentMethod   = []Code{NonExistentMethod, NonExistentMagicMethod}
 	nonExistentProp     = []Code{NonExistentProperty, NonExistentMagicProperty}
 	argumentCount       = []Code{TooFewArguments, TooManyArguments}
-	argumentType        = []Code{InvalidArgument, PossiblyInvalidArgument, UncastableArrayValues}
+	argumentType        = []Code{InvalidArgument, PossiblyInvalidArgument, UncastableArrayValues, InvalidPlaceholderValue}
 	returnType          = []Code{InvalidReturnStatement, PossiblyInvalidReturnStatement}
 	methodOnNonObject   = []Code{NullMethodCall, PossiblyNullMethodCall, InvalidMethodCall, PossiblyInvalidMethodCall, MixedMethodCall}
 	readOnNonObject     = []Code{NullPropertyAccess, PossiblyNullPropertyAccess, InvalidPropertyAccess, PossiblyInvalidPropertyAccess, MixedPropertyAccess}
@@ -1264,11 +1264,11 @@ var phpstanIdentifiers = []identifier{
 	{idPropertyUninitialized, []Code{UninitializedProperty, UninitializedRead}},
 	{idPropertyUninitializedReadonly, []Code{UninitializedReadonlyProperty}},
 	{idPropertyUninitializedReadonlyByPhpDoc, []Code{UninitializedReadonlyProperty}},
-	{idNewNonObject, []Code{InvalidInstantiation}},
+	{idNewNonObject, []Code{InvalidInstantiation, MixedMethodCall}},
 	{idEnumGeneric, []Code{GenericEnum}},
 	{idEnumCaseType, []Code{InvalidEnumCaseValue}},
 	{idMethodStaticCall, []Code{StaticCallToInstanceMethod}},
-	{idNewStaticInAbstractClassStaticMethod, []Code{UnsafeNewStatic}},
+	{idNewStaticInAbstractClassStaticMethod, []Code{AbstractNewStatic}},
 	{idPropertyReadOnlyByPhpDocAssignNotOnThis, []Code{ReadonlyDocWrite}},
 	{idPropertyReadOnlyByPhpDocAssignOutOfClass, []Code{ReadonlyDocWrite}},
 	{idPropertyReadOnlyByPhpDocAssignNotInConstructor, []Code{ReadonlyDocWrite}},

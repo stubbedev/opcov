@@ -2,7 +2,9 @@ package analyzer
 
 import (
 	"slices"
+	"strings"
 
+	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -112,6 +114,103 @@ func (a *Analyzer) calledOn(target types.Type, method string) (called, exists tr
 		return trinaryNo, trinaryYes
 	}
 	return trinaryYes, trinaryYes
+}
+
+type methodTest func(a *Analyzer, k codex.Class, object bool, method string) types.Truth
+
+func (a *Analyzer) methodTruth(args ast.ArgList, mark int) types.Truth {
+	if args.Args().Len() <= methodExistsName {
+		return types.MaybeTruthy
+	}
+	target, ok := a.evaluatedType(args.Args().At(0).Value(), mark)
+	method, named := a.evaluatedType(args.Args().At(methodExistsName).Value(), mark)
+	if !ok || !named || method.Kind() != types.KindStringLit {
+		return types.MaybeTruthy
+	}
+	return a.testMethod(target, method.Literal(), (*Analyzer).hasMethod)
+}
+
+func (a *Analyzer) pairTruth(pair ast.Expr, mark int) types.Truth {
+	shape, ok := a.evaluatedType(pair, mark)
+	if !ok || shape.Kind() != types.KindShape {
+		return types.MaybeTruthy
+	}
+	target, method, ok := callableParts(shape)
+	if !ok || method.Kind() != types.KindStringLit || !a.allOf(target, isObject) {
+		return types.MaybeTruthy
+	}
+	return a.testMethod(target, method.Literal(), (*Analyzer).callsMethod)
+}
+
+func (a *Analyzer) testMethod(target types.Type, method string, test methodTest) types.Truth {
+	if !settled(target) {
+		return types.MaybeTruthy
+	}
+	truth, first := types.MaybeTruthy, true
+	for atom := range target.Atoms() {
+		has := a.testMethodOf(atom, method, test)
+		if !first && has != truth {
+			return types.MaybeTruthy
+		}
+		truth, first = has, false
+	}
+	return truth
+}
+
+func (a *Analyzer) testMethodOf(target types.Type, method string, test methodTest) types.Truth {
+	switch target.Kind() {
+	case types.KindTemplate:
+		return a.testMethod(target.Bound(), method, test)
+	case types.KindClassString:
+		return a.testMethod(target.Of(), method, test)
+	case types.KindIntersection:
+		for part := range target.Elems() {
+			if a.testMethodOf(part, method, test) == types.AlwaysTruthy {
+				return types.AlwaysTruthy
+			}
+		}
+		return types.MaybeTruthy
+	}
+	class, ok := calledClass(target)
+	if !ok {
+		return types.MaybeTruthy
+	}
+	k, ok := a.classNamed(class)
+	if !ok {
+		return types.MaybeTruthy
+	}
+	return test(a, k, isObject(target), method)
+}
+
+func declaredMethod(k codex.Class, method string) (codex.Lookup, bool) {
+	look, ok := k.Method(method)
+	return look, ok && look.Member().Origin() == codex.Declared
+}
+
+func (a *Analyzer) hasMethod(k codex.Class, object bool, method string) types.Truth {
+	look, ok := declaredMethod(k, method)
+	switch {
+	case ok && (object || look.Visibility() != symbols.Private || strings.EqualFold(look.Declaring().Name(), k.Name())):
+		return types.AlwaysTruthy
+	case !ok && final(k.Decl()):
+		return types.AlwaysFalsy
+	}
+	return types.MaybeTruthy
+}
+
+func (a *Analyzer) callsMethod(k codex.Class, _ bool, method string) types.Truth {
+	look, ok := declaredMethod(k, method)
+	if ok && look.Visibility() == symbols.Public {
+		return types.AlwaysTruthy
+	}
+	if _, magic := declaredMethod(k, token.TextCall); magic {
+		return types.AlwaysTruthy
+	}
+	switch {
+	case ok && a.vantage() != vantageOutside, !final(k.Decl()):
+		return types.MaybeTruthy
+	}
+	return types.AlwaysFalsy
 }
 
 type response struct {

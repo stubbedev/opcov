@@ -328,6 +328,8 @@ const (
 	ImpossibleSwitchCase
 	SortWithoutEffect
 	TooFewReplacements
+	InvalidPlaceholderValue
+	AbstractNewStatic
 	ImpossibleHaystackValue
 	InvalidReferenceAssignment
 	TooWideReferenceType
@@ -396,6 +398,7 @@ const (
 	InvalidImplementation
 	InvalidClassAlias
 	NonVariableReferenceAssignment
+	InvalidEval
 	numCodes
 )
 
@@ -714,6 +717,8 @@ const (
 	codeImpossibleSwitchCase                   = "impossible-switch-case"
 	codeSortWithoutEffect                      = "sort-without-effect"
 	codeTooFewReplacements                     = "too-few-replacements"
+	codeInvalidPlaceholderValue                = "invalid-placeholder-value"
+	codeAbstractNewStatic                      = "abstract-new-static"
 	codeImpossibleHaystackValue                = "impossible-haystack-value"
 	codeInvalidReferenceAssignment             = "invalid-reference-assignment"
 	codeTooWideReferenceType                   = "too-wide-reference-type"
@@ -781,6 +786,7 @@ const (
 	codeInvalidTraitComposition                = "invalid-trait-composition"
 	codeInvalidImplementation                  = "invalid-implementation"
 	codeNonVariableReferenceAssignment         = "non-variable-reference-assignment"
+	codeInvalidEval                            = "invalid-eval"
 	codeInvalidClassAlias                      = "invalid-class-alias"
 
 	psalmInvalidDocblock                        = "InvalidDocblock"
@@ -1074,6 +1080,8 @@ const (
 	psalmImpossibleSwitchCase                   = psalmImpossibleCondition
 	psalmSortWithoutEffect                      = psalmRedundantFunctionCall
 	psalmTooFewReplacements                     = psalmInvalidArgument
+	psalmInvalidPlaceholderValue                = ""
+	psalmAbstractNewStatic                      = ""
 	psalmImpossibleHaystackValue                = psalmImpossibleCondition
 	psalmInvalidReferenceAssignment             = ""
 	psalmTooWideReferenceType                   = ""
@@ -1136,6 +1144,7 @@ const (
 	psalmInvalidTraitComposition                = ""
 	psalmInvalidImplementation                  = ""
 	psalmNonVariableReferenceAssignment         = ""
+	psalmInvalidEval                            = "ParseError"
 	psalmInvalidClassAlias                      = ""
 
 	msgUndefinedVariable               = "variable $%s is not defined"
@@ -1184,6 +1193,7 @@ const (
 	msgIncompatibleReturnType          = "%s returns %s, which the overridden %s does not cover"
 	msgOverrideFinalMethod             = "method %s::%s() is final and cannot be overridden"
 	msgNonVariableReferenceAssignment  = "%s does not return a reference, so nothing can refer to its result"
+	msgInvalidEval                     = "eval cannot compile this code: %s"
 	msgInvalidClassAlias               = "%s is reserved, so it cannot be the alias of a class"
 	msgExtendFinalClass                = "class %s is final and cannot be extended"
 	msgMissingOverrideAttribute        = "%s overrides an inherited member but is not marked #[Override]"
@@ -1210,6 +1220,7 @@ const (
 	msgMissingReturnType               = "%s has no return type"
 	msgMissingPropertyType             = "property %s has no type"
 	msgTemplateVarianceViolation       = "template type %s is declared %s but occurs in %s position %s"
+	msgAbstractNewStatic               = "new static() in a static method of abstract %s fails when the method is called on that class"
 	msgUnsafeNewStatic                 = "new static() in %s is unsafe: a subclass can change the constructor"
 	msgVoidResultUsed                  = "the result of %s is used, but it returns void"
 	msgVoidReturnValue                 = "%s returns %s, but its return type is %s"
@@ -1692,6 +1703,8 @@ var codeTable = [MaxCodes]codeInfo{
 	ImpossibleSwitchCase:                   {codeImpossibleSwitchCase, psalmImpossibleSwitchCase, 4, shapeFormatted, msgSpecific},
 	SortWithoutEffect:                      {codeSortWithoutEffect, psalmSortWithoutEffect, 5, shapeFormatted, msgSpecific},
 	TooFewReplacements:                     {codeTooFewReplacements, psalmTooFewReplacements, 5, shapeFormatted, msgSpecific},
+	InvalidPlaceholderValue:                {codeInvalidPlaceholderValue, psalmInvalidPlaceholderValue, 5, shapeFormatted, msgSpecific},
+	AbstractNewStatic:                      {codeAbstractNewStatic, psalmAbstractNewStatic, 0, shapeName, msgAbstractNewStatic},
 	ImpossibleHaystackValue:                {codeImpossibleHaystackValue, psalmImpossibleHaystackValue, 4, shapeFormatted, msgSpecific},
 	InvalidReferenceAssignment:             {codeInvalidReferenceAssignment, psalmInvalidReferenceAssignment, 3, shapeFormatted, msgInvalidReferenceAssignment},
 	TooWideReferenceType:                   {codeTooWideReferenceType, psalmTooWideReferenceType, 4, shapeFormatted, msgTooWideReferenceType},
@@ -1759,6 +1772,7 @@ var codeTable = [MaxCodes]codeInfo{
 	InvalidTraitComposition:                {codeInvalidTraitComposition, psalmInvalidTraitComposition, 0, shapeFormatted, msgSpecific},
 	InvalidImplementation:                  {codeInvalidImplementation, psalmInvalidImplementation, 0, shapeFormatted, msgSpecific},
 	NonVariableReferenceAssignment:         {codeNonVariableReferenceAssignment, psalmNonVariableReferenceAssignment, 0, shapeFormatted, msgNonVariableReferenceAssignment},
+	InvalidEval:                            {codeInvalidEval, psalmInvalidEval, 0, shapeFormatted, msgInvalidEval},
 	InvalidClassAlias:                      {codeInvalidClassAlias, psalmInvalidClassAlias, 0, shapeFormatted, msgInvalidClassAlias},
 }
 

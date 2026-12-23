@@ -296,8 +296,16 @@ func arrayMap(c Call) (types.Type, bool) {
 
 func (c Call) mappedShape() (types.Type, bool) {
 	a, given, callback := c.from, c.Args[1], c.args[0].value
-	if given.Kind() != types.KindShape || given.Unsealed() || !closureLiteral(callback) {
+	if given.Kind() != types.KindShape || given.Unsealed() || c.Args[mapperArg].Kind() == types.KindNull {
 		return types.Type{}, false
+	}
+	if !closureLiteral(callback) {
+		_, value := a.keyValue(c.Returns)
+		mapped, changed := a.withItems(given, func(item types.Type) types.Type { return c.Arena.ShapeItem(item.Key(), value, item.Optional()) })
+		if !changed {
+			return given, true
+		}
+		return mapped, true
 	}
 	outer := a.mapped
 	if a.mapped = max(outer, 1) * given.Len(); a.mapped > mappedItemsLimit {

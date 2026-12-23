@@ -458,6 +458,9 @@ func (a *Analyzer) atomPresence(container, key types.Type) presence {
 	case types.KindShape:
 		return a.shapeHolds(container, a.arena.CastKey(key))
 	case types.KindList:
+		if container.NonEmpty() && isZeroLit(key) {
+			return present
+		}
 		return a.castKeyPresence(a.arena.ListKey(container), key)
 	case types.KindArray:
 		return a.castKeyPresence(container.Key(), key)

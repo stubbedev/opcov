@@ -305,6 +305,13 @@ func (s *scope) forgetWhere(forgotten func(key string) bool) {
 	}
 }
 
+// checksResource tells whether a path holds whether a resource is open, which any
+// call may change by closing it.
+func checksResource(key string) bool {
+	called, _, call := strings.Cut(key, token.TextLeftParen)
+	return call && strings.EqualFold(lexer.TrimLeadingSeparator(called), functionIsResource)
+}
+
 func (s *scope) forgetStatics() { s.forgetWhere(readsStatic) }
 
 func (s *scope) forgetMethodResults(object string) {

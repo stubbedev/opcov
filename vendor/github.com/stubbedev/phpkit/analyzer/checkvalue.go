@@ -439,7 +439,7 @@ func (a *Analyzer) unknownKeyPresence(atoms []types.Type, offset types.Type) pre
 	found, missing := false, false
 	for _, atom := range atoms {
 		for key := range offset.Atoms() {
-			if elementless(atom) || a.shapeLacks(atom, a.arena.CastKey(key)) {
+			if elementless(atom) || a.shapeLacks(atom, a.arena.CastKey(key)) || atom.Kind() == types.KindArray && a.lacksLiteral(atom, key) {
 				missing = true
 			} else {
 				found = true

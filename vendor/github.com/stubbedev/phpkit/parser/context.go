@@ -72,12 +72,12 @@ func (p *parser) parentHookCall(call ast.StaticCall, in hookScope) {
 	if !ok || !token.EqualFoldASCII(fetch.Class().Span().Text(p.src), token.TextParent) || p.version < token.PHP84 {
 		return
 	}
-	property, ok := ast.As[ast.Variable](fetch.Name())
+	name, ok := p.fixedVariable(fetch.Name())
 	hook := call.Name().Span().Text(p.src)
 	if !ok || !token.EqualFoldASCII(hook, token.TextHookGet) && !token.EqualFoldASCII(hook, token.TextHookSet) {
 		return
 	}
-	switch name := ast.VariableName(p.src, property); {
+	switch {
 	case call.Args().CreatesClosure():
 		p.errorAt(call.Span(), msgParentHookClosure)
 	case in == (hookScope{}):
@@ -87,6 +87,22 @@ func (p *parser) parentHookCall(call ast.StaticCall, in hookScope) {
 	case !token.EqualFoldASCII(hook, in.hook):
 		p.errorAt(call.Span(), fmt.Sprintf(msgParentHookOther, in.hook))
 	}
+}
+
+// fixedVariable gives the name of $a and of ${0}, which PHP makes a plain one.
+func (p *parser) fixedVariable(e ast.Expr) (string, bool) {
+	if v, ok := ast.As[ast.Variable](e); ok {
+		return ast.VariableName(p.src, v), true
+	}
+	v, ok := ast.As[ast.VariableVariable](e)
+	if !ok {
+		return token.TextNone, false
+	}
+	number, ok := ast.As[ast.Literal](v.Name())
+	if !ok || number.Token() != token.IntegerLiteral {
+		return token.TextNone, false
+	}
+	return number.Span().Text(p.src), true
 }
 
 func (p *parser) traitIntersection(t ast.IntersectionType) {

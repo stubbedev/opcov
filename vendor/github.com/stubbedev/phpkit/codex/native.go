@@ -122,3 +122,10 @@ var magicReturns = func() map[string]func(*types.Arena) types.Type {
 	}
 	return lowered
 }()
+
+// ImpliesReturn tells whether PHP fixes what a method returns by its name, so that
+// its native type is that one and not a written one.
+func ImpliesReturn(method string) bool {
+	_, implied := magicReturns[token.ToLowerASCII(method)]
+	return implied
+}

@@ -152,7 +152,13 @@ func (t Type) appendAt(b []byte, v verbosity) []byte {
 			b = append(append(b, class...), token.TextDoubleColon...)
 		}
 		return append(b, t.Name()...)
-	case KindAlias, KindTemplate:
+	case KindTemplate:
+		b = append(b, t.Name()...)
+		if t.has(flagNarrowed) {
+			b = appendOperand(append(b, phpdoc.TextIntersection...), t.Bound(), v)
+		}
+		return b
+	case KindAlias:
 		return append(b, t.Name()...)
 	case KindAppliedAlias:
 		b = append(b, t.Alias().Name()...)
@@ -430,7 +436,7 @@ func (t Type) appendElems(b []byte, v verbosity) []byte {
 }
 
 func appendOperand(b []byte, t Type, v verbosity) []byte {
-	if t.is(grouped) {
+	if t.is(grouped) || t.Kind() == KindTemplate && t.has(flagNarrowed) {
 		return append(t.appendAt(append(b, token.CharLeftParen), v), token.CharRightParen)
 	}
 	return t.appendAt(b, v)

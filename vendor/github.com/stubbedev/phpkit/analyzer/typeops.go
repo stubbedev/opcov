@@ -405,13 +405,17 @@ func (a *Analyzer) withoutStaticInstances(t types.Type) types.Type {
 func isStaticObject(t types.Type) bool { return t.Kind() == types.KindNamed && t.Late() != types.Exact }
 
 func (a *Analyzer) checkAccepts(declared, given types.Type) bool {
+	return a.check.AcceptsStrictMixed(declared, given, a.strictMixed())
+}
+
+func (a *Analyzer) strictMixed() types.StrictMixed {
 	switch {
 	case a.strict&StrictImplicitMixed != 0:
-		return a.check.AcceptsStrictMixed(declared, given, types.EveryStrictMixed)
+		return types.EveryStrictMixed
 	case a.strict&StrictMixed != 0:
-		return a.check.AcceptsStrictMixed(declared, given, types.ExplicitStrictMixed)
+		return types.ExplicitStrictMixed
 	}
-	return a.check.Accepts(declared, given)
+	return types.NoStrictMixed
 }
 
 func (a *Analyzer) maybeAccepted(declared, given types.Type) bool {
@@ -606,7 +610,7 @@ func (a *Analyzer) covered(declared, atom types.Type) bool {
 	if !declared.IsUnion() {
 		return false
 	}
-	return a.check.AcceptsJointly(a.arena, declared, atom, &a.cases)
+	return a.check.AcceptsJointly(a.arena, declared, atom, a.strictMixed(), &a.cases)
 }
 
 func (a *Analyzer) lenient(atom types.Type) types.Type {

@@ -674,8 +674,10 @@ func (a *Analyzer) aliasTemplateArguments(decl codex.ClassLike, contexts []codex
 			a.templateArguments(AliasTypeArgumentOutOfBound, t, head)
 			a.excessTypeArguments(ExcessAliasTypeArguments, t, head)
 			a.lessTypeArguments(IncompleteAliasTypeArguments, t, head)
+			at := missingType{subject{name: decl.Name()}, place{tag: whereTypeAlias, name: alias.Name()}, head}
+			a.iterableValues(t, at)
 			if a.enabled.has(MissingTypeArguments) {
-				a.typeGenerics(t, missingType{subject{name: decl.Name()}, place{tag: whereTypeAlias, name: alias.Name()}, head})
+				a.typeGenerics(t, at)
 			}
 		}
 	}

@@ -382,7 +382,16 @@ func (a *Analyzer) catchable(k codex.Class, at ast.Span) {
 }
 
 func (a *Analyzer) instantiatedFrom(source types.Type, at ast.Span) {
-	if a.features&FeatureCheckInstantiatedTypes == 0 || !a.enabled.has(InvalidInstantiation) || isUnknown(source) {
+	if a.features&FeatureCheckInstantiatedTypes == 0 || source.IsNil() {
+		return
+	}
+	if isUnknown(source) {
+		if !a.uncheckedMixed(source) {
+			a.report(typed(MixedMethodCall, at, token.TextConstructor, source))
+		}
+		return
+	}
+	if !a.enabled.has(InvalidInstantiation) {
 		return
 	}
 	fits, misses := tally(a.checkedPart(a.expand(source), namesOrHoldsClass), namesOrHoldsClass)

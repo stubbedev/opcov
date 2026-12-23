@@ -20,6 +20,7 @@ const (
 	encodingMagic     = "phpcdx\x00\x01"
 	encodingFormat    = 11
 	encodingName      = "codex file"
+	headerSize        = int(unsafe.Sizeof(header{}))
 	headerSummed      = int(unsafe.Offsetof(header{}.sum))
 	errEncoding       = "writing a codex file of %d classes: %w"
 	errDecodingHeader = "reading a codex file header: %w"
@@ -35,7 +36,7 @@ var (
 var fileFormat = cache.Format{Name: encodingName, Magic: encodingMagic, Number: encodingFormat, Schema: sync.OnceValue(func() uint64 {
 	return cache.Schema(func(w io.Writer) {
 		sep := cache.FieldSep
-		fmt.Fprint(w, encodingFormat, sep, unsafe.Sizeof(header{}))
+		fmt.Fprint(w, encodingFormat, sep, headerSize)
 		cache.Layout(w, reflect.TypeFor[header](), reflect.TypeFor[classRecord](), reflect.TypeFor[memberRecord](), reflect.TypeFor[paramRecord](),
 			reflect.TypeFor[templateRecord](), reflect.TypeFor[inheritRecord](), reflect.TypeFor[aliasRecord](), reflect.TypeFor[functionAliasRecord](),
 			reflect.TypeFor[adaptationRecord](), reflect.TypeFor[attributeRecord](), reflect.TypeFor[assertRecord](), reflect.TypeFor[constantRecord](), reflect.TypeFor[signatureRecord](),
@@ -196,18 +197,48 @@ func Decode(r io.Reader, path string, src lexer.Stamp, version token.Version, mo
 	if err := cache.ReadFull(r, h.bytes()); err != nil {
 		return nil, fmt.Errorf(errDecodingHeader, err)
 	}
-	if err := h.Check(fileFormat, cache.Source{Stamp: src, Version: version, Mode: mode}, h.intact); err != nil {
+	if err := h.check(path, src, version, mode); err != nil {
 		return nil, err
-	}
-	if h.path != lexer.StampOf(path).Hash {
-		return nil, fmt.Errorf(errDecodingPath, path, ErrStale)
 	}
 	body := packed.Block(h.size())
 	if err := cache.ReadFull(r, body); err != nil {
 		return nil, fmt.Errorf(errDecodingBody, len(body), err)
 	}
+	return h.file(body, path)
+}
+
+// DecodeBorrowed decodes like Decode and reads the records in place instead of
+// copying them. The file and everything taken from it, its strings included,
+// refer to data, which has to start at a multiple of 4 bytes and may be read-only.
+// It must not change or be unmapped while any of that is in use.
+func DecodeBorrowed(data []byte, path string, src lexer.Stamp, version token.Version, mode lexer.Mode) (*File, error) {
+	var h header
+	if copy(h.bytes(), data) < headerSize {
+		return nil, fmt.Errorf(errDecodingHeader, ErrCorrupt)
+	}
+	if err := h.check(path, src, version, mode); err != nil {
+		return nil, err
+	}
+	body, err := cache.Lent(data[headerSize:], h.size())
+	if err != nil {
+		return nil, fmt.Errorf(errDecodingBody, h.size(), err)
+	}
+	return h.file(body, path)
+}
+
+func (h *header) check(path string, src lexer.Stamp, version token.Version, mode lexer.Mode) error {
+	if err := h.Check(fileFormat, cache.Source{Stamp: src, Version: version, Mode: mode}, h.intact); err != nil {
+		return err
+	}
+	if h.path != lexer.StampOf(path).Hash {
+		return fmt.Errorf(errDecodingPath, path, ErrStale)
+	}
+	return nil
+}
+
+func (h *header) file(body []byte, path string) (*File, error) {
 	if cache.Checksum(body) != h.body {
 		return nil, cache.ErrBodyChecksum
 	}
-	return unpack(h.layout, body, path, version, mode), nil
+	return unpack(h.layout, body, path, h.Version(), h.Mode()), nil
 }

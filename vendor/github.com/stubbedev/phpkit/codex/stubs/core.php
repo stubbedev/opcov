@@ -319,6 +319,9 @@ function array_values(array $array): array {}
  */
 function array_map(?callable $callback, array $array, array ...$arrays): array {}
 
+/** @return true|null */
+function newrelic_disable_autorum() {}
+
 /**
  * @template TKey of array-key
  * @template TValue
@@ -785,6 +788,9 @@ class RecursiveDirectoryIterator extends FilesystemIterator implements Recursive
     public function getChildren() {}
 }
 
+/** @return string|null */
+function sapi_windows_cp_conv(int|string $in_codepage, int|string $out_codepage, string $subject): ?string {}
+
 /** @return array{timed_out: bool, blocked: bool, eof: bool, unread_bytes: int, stream_type: string, wrapper_type: string, wrapper_data?: mixed, mode: string, seekable: bool, uri?: string, mediatype?: string, base64?: bool, crypto?: array{protocol: string, cipher_name: string, cipher_bits: int, cipher_version: string, alpn_protocol?: string}} */
 function stream_get_meta_data($stream): array {}
 
@@ -988,4 +994,16 @@ function compress_init() {}
 
 /** @return resource|UnCompress\Context|false */
 function uncompress_init() {}
+}
+
+namespace pcov {
+
+/** @return array|null */
+function collect() {}
+
+/** @return int|null */
+function memory() {}
+
+/** @return array|null */
+function waiting() {}
 }

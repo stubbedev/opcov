@@ -242,9 +242,12 @@ func (a *Analyzer) callImpurity(m codex.Member, args []argument) impurity {
 	return effectful
 }
 
-func (a *Analyzer) callEffect(e ast.Expr, t types.Type) types.Type {
+func (a *Analyzer) callEffect(e ast.Expr, t types.Type, s *scope) types.Type {
 	if a.pureCallee.id != e.ID() {
 		a.impurity = effectful
+		if a.checksResources {
+			s.forgetWhere(checksResource)
+		}
 	} else {
 		a.impurity = max(a.impurity, a.pureCallee.impurity)
 	}

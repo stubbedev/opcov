@@ -95,10 +95,10 @@ func (c *Checker) AcceptsStrictMixed(container, input Type, strict StrictMixed) 
 	return c.Accepts(container, input)
 }
 
-func (c *Checker) AcceptsJointly(dst *Arena, container, input Type, cases Cases) bool {
-	outer := c.accepting
-	c.accepting = true
-	defer func() { c.accepting = outer }()
+func (c *Checker) AcceptsJointly(dst *Arena, container, input Type, strict StrictMixed, cases Cases) bool {
+	outer, outerStrict := c.accepting, c.strictMixed
+	c.accepting, c.strictMixed = true, strict
+	defer func() { c.accepting, c.strictMixed = outer, outerStrict }()
 	return c.Subtract(dst, input, container, cases).Kind() == KindNever
 }
 
@@ -474,7 +474,7 @@ func isNumericString(x Type) bool {
 func (c *Checker) narrowsMember(container, x Type) bool {
 	for at := range container.NumAtoms() {
 		y := container.Atom(at)
-		if y.Kind() == KindTemplate && y.Name() == x.Name() && y.Owner() == x.Owner() && y.Bound().IsUnion() && c.contains(y.Bound(), x.Bound()) {
+		if sameTemplate(y, x) && (x.has(flagNarrowed) && !y.has(flagNarrowed) || y.Bound().IsUnion() && c.contains(y.Bound(), x.Bound())) {
 			return true
 		}
 	}
@@ -688,7 +688,7 @@ func (c *Checker) arrayKeyIn(container, key Type) bool {
 }
 
 func (c *Checker) strictKey(key Type) bool {
-	return c.accepting && c.strictMixed == EveryStrictMixed && key.Kind() == KindMixed && key.Explicit()
+	return c.accepting && c.strictMixed == EveryStrictMixed && (key.Kind() == KindMixed || key.Kind() == KindArrayKey)
 }
 
 func (c *Checker) keyIn(container, key Type) bool {
