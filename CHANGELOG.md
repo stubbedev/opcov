@@ -42,7 +42,7 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
-- `opcov consumers` keeps what each file uses in `.opcov/results-go.cache`. The next
+- `opcov consumers` and `graph` keep what each file uses in `.opcov/results-go.cache`. The next
   search analyses only the files a change can affect, and none when nothing changed
   ([docs/cli.md](docs/cli.md#the-caches)).
 - The extension needs less memory: the hits of a test take one to two bytes each instead

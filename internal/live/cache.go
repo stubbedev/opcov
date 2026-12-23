@@ -85,15 +85,17 @@ func (s Store) results(root string) (*consumers.Results, error) {
 	return held, err
 }
 
-func (l *Live) Save() error {
-	if !l.sources.persisted() {
+func (l *Live) Save() error { return l.store.save(l.Root(), l.sources, l.searcher) }
+
+func (s Store) save(root string, sources Sources, searcher *consumers.Searcher) error {
+	if !sources.persisted() {
 		return nil
 	}
-	held, err := l.searcher.Results()
+	held, err := searcher.Results()
 	if err != nil || held == nil {
 		return err
 	}
-	return write(ResultsPath(l.Root()), func(w *bufio.Writer) error { return held.Encode(w, l.store.Identity) })
+	return write(ResultsPath(root), func(w *bufio.Writer) error { return held.Encode(w, s.Identity) })
 }
 
 type searched struct {
@@ -114,7 +116,11 @@ func (s Store) search(p *index.Project, sources Sources) (found searched, err er
 	if err != nil {
 		return searched{}, err
 	}
-	defer func() { err = errors.Join(err, scans.Close()) }()
+	found, err = s.searchWith(p, scans, sources)
+	return found, errors.Join(err, scans.Close())
+}
+
+func (s Store) searchWith(p *index.Project, scans *index.Scans, sources Sources) (found searched, err error) {
 	if found.index, err = build(p, scans, sources); err != nil {
 		return searched{}, err
 	}

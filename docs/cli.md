@@ -840,9 +840,9 @@ file outside the project sources changed in the two seconds before it.
 A cache written by another opcov build is ignored, and a corrupt one is rebuilt
 with a note on standard error; either way the results are the same as without a
 cache. Both files are written to a temporary file and renamed into place, so
-concurrent searches never read a partial one. `opcov serve` and `opcov graph`
-use the index cache, and `opcov serve` the results too, when it starts. A
-search with `--tests` writes neither.
+concurrent searches never read a partial one. `opcov graph` uses both files
+like a search, and `opcov serve` reads them when it starts. With `--tests`
+neither is written.
 
 ### What a use is
 

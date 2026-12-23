@@ -122,25 +122,32 @@ func (s Store) Describe(root string, sources Sources, headOverlay map[string]ind
 		return nil, err
 	}
 	p = sources.Scoped(p)
-	built := func(p *index.Project, scans *index.Scans) (*index.Index, error) { return build(p, scans, sources) }
+	opened := func(scans *index.Scans) (searched, error) { return s.searchWith(p, scans, sources) }
 	if len(headOverlay) > 0 {
 		if p, err = p.Overlaid(headOverlay); err != nil {
 			return nil, err
 		}
-		built = index.Build
+		opened = func(scans *index.Scans) (searched, error) {
+			x, err := index.Build(p, scans)
+			if err != nil {
+				return searched{}, err
+			}
+			return searched{index: x, searcher: consumers.New(x, consumers.Runtime(x))}, nil
+		}
 	}
 	return r.describe(p, headOverlay, func() (*index.Scans, error) { return s.scans(p.Root()) }, func(scans *index.Scans) (head, error) {
-		x, err := built(p, scans)
+		found, err := opened(scans)
 		if err != nil {
 			return head{}, err
 		}
-		searcher := consumers.New(x, consumers.Runtime(x))
 		if r.Routes != nil {
-			if err := searcher.Route(*r.Routes); err != nil {
-				return head{}, errors.Join(err, x.Close())
+			if err := found.searcher.Route(*r.Routes); err != nil {
+				return head{}, errors.Join(err, found.close())
 			}
 		}
-		return head{revision: graph.Revision{Index: x, Searcher: searcher}, close: x.Close}, nil
+		return head{revision: graph.Revision{Index: found.index, Searcher: found.searcher}, close: func() error {
+			return errors.Join(s.save(p.Root(), sources, found.searcher), found.close())
+		}}, nil
 	})
 }
 
