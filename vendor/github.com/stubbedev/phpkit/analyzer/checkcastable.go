@@ -266,7 +266,7 @@ func (castableChecking) CheckCall(c Call) {
 	keyed := slices.Contains(keyIntersectedCasts, c.Callee.Name) && len(c.Args) > 1
 	for _, cast := range of(call) {
 		arrays, ok := a.arraysToCheck(c.Args[cast.arg])
-		if !ok || keyed && !a.keysIntersectWhole(c.Args, cast.arg) || !a.uncastableValues(arrays, cast.to) {
+		if !ok || keyed && !a.comparesValues(c.Args, cast.arg) || !a.uncastableValues(arrays, cast.to) {
 			continue
 		}
 		c.Report(UncastableArrayValues, WholeCall, cast.position+1, c.Callee.Name, castTargetNames[cast.to], arrays.Describe())
@@ -287,6 +287,28 @@ func (a *Analyzer) arraysToCheck(t types.Type) (types.Type, bool) {
 		}
 	}
 	return t, a.allOf(t, isArray)
+}
+
+// comparesValues tells whether PHP gets to the values of an argument, which it
+// compares only where the keys are the same.
+func (a *Analyzer) comparesValues(args []types.Type, at int) bool {
+	if a.reports(codes(UnprovenCall)) {
+		return a.keysMeet(args, at)
+	}
+	return a.keysIntersectWhole(args, at)
+}
+
+func (a *Analyzer) keysMeet(args []types.Type, at int) bool {
+	keys, _ := a.keyValue(args[at])
+	for i, t := range args {
+		if i == at || at > 0 && i > 0 {
+			continue
+		}
+		if other, _ := a.keyValue(t); a.check.Intersect(a.arena, keys, other).Kind() != types.KindNever {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) keysIntersectWhole(args []types.Type, at int) bool {

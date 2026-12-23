@@ -1,10 +1,34 @@
+# github.com/ajitpratap0/GoSQLX v1.19.0
+## explicit; go 1.27.0
+github.com/ajitpratap0/GoSQLX/internal/alignedpool
+github.com/ajitpratap0/GoSQLX/internal/batch
+github.com/ajitpratap0/GoSQLX/internal/metricsgate
+github.com/ajitpratap0/GoSQLX/internal/namequote
+github.com/ajitpratap0/GoSQLX/internal/parsehook
+github.com/ajitpratap0/GoSQLX/internal/poolstats
+github.com/ajitpratap0/GoSQLX/internal/stackgrow
+github.com/ajitpratap0/GoSQLX/internal/tokclass
+github.com/ajitpratap0/GoSQLX/internal/tokhook
+github.com/ajitpratap0/GoSQLX/internal/tokscratch
+github.com/ajitpratap0/GoSQLX/pkg/errors
+github.com/ajitpratap0/GoSQLX/pkg/highlight
+github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan
+github.com/ajitpratap0/GoSQLX/pkg/metrics
+github.com/ajitpratap0/GoSQLX/pkg/models
+github.com/ajitpratap0/GoSQLX/pkg/sql/ast
+github.com/ajitpratap0/GoSQLX/pkg/sql/dialect
+github.com/ajitpratap0/GoSQLX/pkg/sql/internal/astrelease
+github.com/ajitpratap0/GoSQLX/pkg/sql/keywords
+github.com/ajitpratap0/GoSQLX/pkg/sql/parser
+github.com/ajitpratap0/GoSQLX/pkg/sql/token
+github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer
 # github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33
 ## explicit; go 1.27.5
 github.com/stubbedev/fsd
 # github.com/stubbedev/memory-go v0.6.1
 ## explicit; go 1.27.5
 github.com/stubbedev/memory-go
-# github.com/stubbedev/phpkit v0.0.0-20261223104152-3943618a1c0d
+# github.com/stubbedev/phpkit v0.0.0-20261223125125-22eaca639899
 ## explicit; go 1.27.5
 github.com/stubbedev/phpkit/analyzer
 github.com/stubbedev/phpkit/ast

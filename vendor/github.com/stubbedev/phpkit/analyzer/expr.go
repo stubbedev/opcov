@@ -651,6 +651,9 @@ func (a *Analyzer) assignVariableVariable(v ast.VariableVariable, s *scope, valu
 	if !named {
 		names = s.names()
 	}
+	if !named || slices.Contains(names, token.TextThis) {
+		a.provenCaught(a.arena.Named(token.TextError, types.Exact), v.Span())
+	}
 	for _, n := range names {
 		switch {
 		case n == token.TextThis:
@@ -1812,6 +1815,8 @@ func (a *Analyzer) binary(op token.Kind, left, right ast.Expr, s *scope) types.T
 	case token.Dot:
 		a.implicitToString(l, at)
 		a.implicitToString(r, at)
+		a.provenText(l, at)
+		a.provenText(r, at)
 		return ar.Concat(a.objectsAsText(l), a.objectsAsText(r))
 	case token.Slash, token.Percent:
 		a.divisionThrows(r, at)

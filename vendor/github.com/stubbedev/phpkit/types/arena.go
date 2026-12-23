@@ -83,6 +83,7 @@ type builder struct {
 	keyIndex  map[ID]keySlots
 	apart     bool
 	valueIDs  map[uint64]ID
+	lineages  map[uint64]lineage
 	outlines  map[ID]shapeOutline
 	places    []int
 	constants [2][]string

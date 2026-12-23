@@ -33,6 +33,9 @@ const (
 	functionArrayShift     = "array_shift"
 	functionArrayPush      = "array_push"
 	functionArrayUnshift   = "array_unshift"
+	functionIsNaN          = "is_nan"
+	functionIsFinite       = "is_finite"
+	functionIsInfinite     = "is_infinite"
 	functionCtypeDigit     = "ctype_digit"
 	calledSuffix           = token.TextLeftParen + string(rune(token.CharRightParen))
 	existsSuffix           = string(rune(guardMark))
@@ -1713,6 +1716,7 @@ func (a *Analyzer) narrowCall(c ast.Expr, s *scope, truthy bool) {
 		a.narrowKeyAbsence(c, s)
 	}
 	a.narrowDigits(c, s, truthy)
+	a.narrowNaN(c, s, truthy)
 	a.applyAssertions(c, s, want)
 }
 
@@ -1738,7 +1742,7 @@ func (a *Analyzer) narrowsArguments(c ast.Expr) bool {
 		return true
 	}
 	name, _, ok := a.calledFunction(c)
-	return ok && (name == functionCtypeDigit || name == functionArraySearch)
+	return ok && (name == functionCtypeDigit || name == functionArraySearch || !a.numbersPassing(name, true).IsNil() || !a.numbersPassing(name, false).IsNil())
 }
 
 func (a *Analyzer) narrowDigits(c ast.Expr, s *scope, truthy bool) {
@@ -1774,6 +1778,34 @@ func (a *Analyzer) narrowDigits(c ast.Expr, s *scope, truthy bool) {
 	if isCast {
 		a.refine(cast.Operand(), s, refinement{to: casted, exact: true})
 	}
+}
+
+// narrowNaN leaves NAN out where a guard rules it out, for the rules that need
+// it proven.
+func (a *Analyzer) narrowNaN(c ast.Expr, s *scope, truthy bool) {
+	name, args, ok := a.calledFunction(c)
+	if !ok || args.Args().Len() != 1 {
+		return
+	}
+	if numbers := a.numbersPassing(name, truthy); !numbers.IsNil() {
+		a.refine(args.Args().At(0).Value(), s, refinement{to: numbers})
+	}
+}
+
+func (a *Analyzer) numbersPassing(guard string, truthy bool) types.Type {
+	if !a.enabled.has(UnprovenCast) {
+		return types.Type{}
+	}
+	limit := math.Inf(1)
+	switch {
+	case guard == functionIsFinite && truthy:
+		limit = math.MaxFloat64
+	case guard == functionIsInfinite && truthy, guard == functionIsNaN && !truthy:
+	default:
+		return types.Type{}
+	}
+	ar := a.arena
+	return ar.Union(ar.Int(), ar.FloatRange(types.FloatRange{Min: -limit, Max: limit}))
 }
 
 func numericOnCast(atom types.Type) bool { return isInt(atom) || numericString(atom) }

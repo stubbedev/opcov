@@ -25,6 +25,7 @@ const (
 	msgUnprovenCall    = "nothing shows that %s accepts these arguments"
 	msgUnprovenPassed  = "nothing shows that %s can be called the way %s calls $%s, which is %s"
 	msgUnprovenMember  = "nothing shows that %s names %s that exists"
+	msgUnprovenText    = "%s is converted to a string, which warns for NAN"
 	msgUnprovenCast    = "%s turns %s into an int, which can leave the integer range"
 	msgUnprovenOperand = "nothing shows that %s can be applied to %s and %s"
 	msgUnprovenWrite   = "nothing shows that the readonly property %s::$%s is not set yet"
@@ -308,6 +309,25 @@ func (a *Analyzer) provenInteger(by string, t types.Type, at ast.Span) {
 	if !t.IsNil() && a.reports(codes(UnprovenCast)) && a.anyOf(t, leavesIntegers) {
 		a.breach(UnprovenCast, at, msgUnprovenCast, by, t)
 	}
+}
+
+// provenText reports floats that can be NAN, which PHP warns about when it
+// makes them a string.
+func (a *Analyzer) provenText(t types.Type, at ast.Span) {
+	if !t.IsNil() && a.cb.Version() >= token.PHP85 && a.reports(codes(UnprovenCast)) && a.anyOf(t, canBeNaN) {
+		a.breach(UnprovenCast, at, msgUnprovenText, t)
+	}
+}
+
+func canBeNaN(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindFloatLit:
+		return math.IsNaN(atom.FloatValue())
+	case types.KindFloat:
+		_, bounded := atom.FloatRange()
+		return !bounded
+	}
+	return false
 }
 
 func leavesIntegers(atom types.Type) bool {

@@ -17,7 +17,17 @@ const (
 	attributeSet    = "set"
 	attributeNeedle = "Attribute"
 	accessorGetArg  = 0
+	attributeTypes  = 2
 )
+
+// TypeArguments lets an Attribute tell what it reads and writes, as everyone
+// documents it though Laravel declares no templates for it.
+func (r *resolver) TypeArguments(k codex.Class) int {
+	if strings.EqualFold(k.Name(), classAttribute) {
+		return attributeTypes
+	}
+	return 0
+}
 
 // accessor is what an Attribute method without type arguments reads as. Its
 // type is nil where the method does not tell, and stored where the Attribute

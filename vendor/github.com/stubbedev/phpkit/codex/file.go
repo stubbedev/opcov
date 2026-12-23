@@ -745,6 +745,7 @@ type Constant struct {
 
 func (c Constant) r() *constantRecord { return &c.f.constants()[c.i] }
 
+func (c Constant) File() *File         { return c.f }
 func (c Constant) Name() string        { return c.f.str(c.r().name) }
 func (c Constant) Value() types.Type   { return c.f.typ(c.r().value) }
 func (c Constant) DocType() types.Type { return c.f.typ(c.r().docType) }

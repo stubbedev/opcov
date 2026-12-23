@@ -46,6 +46,12 @@ const (
 	classUseBuilder      = `Illuminate\Database\Eloquent\Attributes\UseEloquentBuilder`
 	classHasBuilder      = `Illuminate\Database\Eloquent\HasBuilder`
 	classScope           = `Illuminate\Database\Eloquent\Attributes\Scope`
+	classQueryBuilder    = `Illuminate\Database\Query\Builder`
+	classConnection      = `Illuminate\Database\ConnectionInterface`
+	classDBFacade        = `Illuminate\Support\Facades\DB`
+	classHigherOrder     = `Illuminate\Support\HigherOrderCollectionProxy`
+	classArr             = `Illuminate\Support\Arr`
+	classEnv             = `Illuminate\Support\Env`
 	classMacroable       = `Illuminate\Support\Traits\Macroable`
 )
 

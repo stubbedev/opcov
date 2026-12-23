@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"iter"
 	"strings"
 
 	"github.com/stubbedev/phpkit/symbols"
@@ -15,6 +16,20 @@ var filters = [...]types.ClassFilter{
 func (c *Codebase) Extends(class, ancestor string) bool {
 	k, ok := c.Class(class)
 	return ok && k.Extends(ancestor)
+}
+
+func (c *Codebase) Ancestors(class string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		k, ok := c.Class(class)
+		if !ok {
+			return
+		}
+		for ancestor := range k.Ancestors() {
+			if !yield(ancestor.Name()) {
+				return
+			}
+		}
+	}
 }
 
 func (c *Codebase) Filter(class string) types.ClassFilter {

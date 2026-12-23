@@ -7,12 +7,21 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
-// traitUse holds what the users of a trait gave so far, and the unions already
-// made of two types: the users give most nodes and variables the same ones.
+// traitUse holds what the users of a trait gave: the nodes as the first of them
+// gave them, what the others gave otherwise, and the unions already made of two
+// types, as the users give most variables the same ones.
 type traitUse struct {
 	nodes  []recordedNode
+	others []otherNode
+	given  map[otherNode]struct{}
+	types  []types.Type
 	scopes []int
 	unions map[idPair]types.ID
+}
+
+type otherNode struct {
+	at          uint32
+	typ, native types.ID
 }
 
 type idPair struct{ x, y types.ID }
@@ -25,29 +34,74 @@ func (in *recorder) enterUser() {
 func (in *recorder) leaveUser() {
 	in.use.nodes = slices.Grow(in.use.nodes, len(in.nodes)-len(in.use.nodes))[:len(in.nodes)]
 	for i, n := range in.nodes {
-		in.use.nodes[i] = in.joined(in.use.nodes[i], n)
+		held := &in.use.nodes[i]
+		fact := held.fact | n.fact
+		switch {
+		case held.typ == 0:
+			*held = n
+		case n.typ != 0 && (n.typ != held.typ || n.native != held.native):
+			in.use.gives(otherNode{at: uint32(i), typ: n.typ, native: n.native})
+		}
+		held.fact = fact
 	}
 	clear(in.nodes)
 }
 
+func (u *traitUse) gives(n otherNode) {
+	if _, known := u.given[n]; known {
+		return
+	}
+	if u.given == nil {
+		u.given = map[otherNode]struct{}{}
+	}
+	u.given[n] = struct{}{}
+	u.others = append(u.others, n)
+}
+
 func (in *recorder) leaveTrait() {
+	in.joinNodes()
 	copy(in.nodes, in.use.nodes)
 	in.joinScopes()
 	clear(in.use.nodes)
 	clear(in.use.unions)
-	in.use.nodes, in.use.scopes, in.user = in.use.nodes[:0], in.use.scopes[:0], 0
+	clear(in.use.given)
+	in.use.nodes, in.use.others, in.use.scopes, in.user = in.use.nodes[:0], in.use.others[:0], in.use.scopes[:0], 0
 }
 
-func (in *recorder) joined(x, y recordedNode) recordedNode {
-	fact := x.fact | y.fact
-	switch {
-	case x.typ == 0:
-		x = y
-	case y.typ != 0:
-		x.typ, x.native = in.union(x.typ, y.typ), in.union(x.native, y.native)
+func (in *recorder) joinNodes() {
+	others := in.use.others
+	slices.SortStableFunc(others, func(x, y otherNode) int { return cmp.Compare(x.at, y.at) })
+	for len(others) > 0 {
+		at := others[0].at
+		end := slices.IndexFunc(others, func(n otherNode) bool { return n.at != at })
+		if end < 0 {
+			end = len(others)
+		}
+		held := &in.use.nodes[at]
+		undocumented := held.typ == held.native && !slices.ContainsFunc(others[:end], func(n otherNode) bool { return n.typ != n.native })
+		held.typ = in.unionOf(held.typ, others[:end], func(n otherNode) types.ID { return n.typ })
+		if undocumented {
+			held.native = held.typ
+		} else {
+			held.native = in.unionOf(held.native, others[:end], func(n otherNode) types.ID { return n.native })
+		}
+		others = others[end:]
 	}
-	x.fact = fact
-	return x
+}
+
+func (in *recorder) unionOf(first types.ID, others []otherNode, of func(otherNode) types.ID) types.ID {
+	given := append(in.use.types[:0], in.typ(first))
+	for _, n := range others {
+		id := of(n)
+		if first == 0 || id == 0 {
+			return 0
+		}
+		if id != first {
+			given = append(given, in.typ(id))
+		}
+	}
+	in.use.types = given
+	return in.arena.Union(given...).ID()
 }
 
 func (in *recorder) union(x, y types.ID) types.ID {
@@ -81,14 +135,26 @@ func latestScopes(scopes []statementScope) []statementScope {
 	return kept
 }
 
+// joinScopes joins neighbours until one is left: joining each user to all before
+// it would build the union of a variable anew for every user.
 func (in *recorder) joinScopes() {
 	first := in.use.scopes[0]
 	end := len(in.scopes)
-	joined := latestScopes(in.scopes[first:cmp.Or(in.use.at(1), end)])
-	for user := 1; user < len(in.use.scopes); user++ {
-		joined = in.joinedScopes(joined, latestScopes(in.scopes[in.use.at(user):cmp.Or(in.use.at(user+1), end)]))
+	joined := make([][]statementScope, len(in.use.scopes))
+	for user := range joined {
+		joined[user] = latestScopes(in.scopes[in.use.at(user):cmp.Or(in.use.at(user+1), end)])
 	}
-	in.scopes = append(in.scopes[:first], joined...)
+	for len(joined) > 1 {
+		half := joined[:0]
+		for pair := range slices.Chunk(joined, 2) {
+			if len(pair) == 2 {
+				pair[0] = in.joinedScopes(pair[0], pair[1])
+			}
+			half = append(half, pair[0])
+		}
+		joined = half
+	}
+	in.scopes = append(in.scopes[:first], joined[0]...)
 }
 
 func (u *traitUse) at(user int) int {

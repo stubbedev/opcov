@@ -317,6 +317,7 @@ const (
 	TextDivisionByZero            = "DivisionByZeroError"
 	TextUnhandledMatch            = "UnhandledMatchError"
 	TextError                     = "Error"
+	TextErrorException            = "ErrorException"
 	TextAssertionError            = "AssertionError"
 	TextTypeError                 = "TypeError"
 	TextValueError                = "ValueError"

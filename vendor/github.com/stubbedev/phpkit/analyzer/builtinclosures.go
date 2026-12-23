@@ -21,6 +21,7 @@ const (
 	mapperArg        = 0
 	mappedArgs       = 1
 	walkExtraArg     = 2
+	deepestLeaves    = 8
 )
 
 type closureParams struct {
@@ -34,8 +35,18 @@ var builtinClosureParams = map[string]closureParams{
 	functionArrayFindKey: {iterationCallArg, valueKeyParams},
 	functionArrayAny:     {iterationCallArg, valueKeyParams},
 	functionArrayAll:     {iterationCallArg, valueKeyParams},
-	functionArrayWalk:    {iterationCallArg, walkedParams},
-	functionArrayMap:     {mapperArg, mappedParams},
+	functionArrayWalk: {iterationCallArg, func(c Call) ([]types.Type, bool) {
+		key, value, ok := c.iterated()
+		return c.walkedParams(key, value, ok)
+	}},
+	functionArrayWalkRecursive: {iterationCallArg, func(c Call) ([]types.Type, bool) {
+		key, value, ok := c.iterated()
+		if ok {
+			key, value = c.from.leaves(key, value, 0)
+		}
+		return c.walkedParams(key, value, ok)
+	}},
+	functionArrayMap: {mapperArg, mappedParams},
 }
 
 type builtinClosureTyping struct{}
@@ -56,6 +67,24 @@ func (c Call) iterated() (key, value types.Type, ok bool) {
 	}
 	key, value = c.from.iterate(c.from.orMixed(c.Args[iteratedArg]))
 	return key, value, true
+}
+
+// leaves gives the values that are no arrays, however deep the arrays nest,
+// and their keys.
+func (a *Analyzer) leaves(key, value types.Type, depth int) (keys, values types.Type) {
+	if depth == deepestLeaves || isUnknown(value) {
+		return a.arena.ArrayKey(), a.arena.Mixed(types.MixedAny)
+	}
+	keys, values = a.arena.Never(), a.arena.Never()
+	for atom := range value.Atoms() {
+		k, v := key, atom
+		if isArray(atom) {
+			k, v = a.iterate(atom)
+			k, v = a.leaves(k, v, depth+1)
+		}
+		keys, values = a.arena.Union(keys, k), a.arena.Union(values, v)
+	}
+	return keys, values
 }
 
 func mappedParams(c Call) ([]types.Type, bool) {
@@ -126,8 +155,7 @@ func valueKeyParams(c Call) ([]types.Type, bool) {
 	return []types.Type{value, key}, true
 }
 
-func walkedParams(c Call) ([]types.Type, bool) {
-	key, value, ok := c.iterated()
+func (c Call) walkedParams(key, value types.Type, ok bool) ([]types.Type, bool) {
 	if !ok {
 		return nil, false
 	}

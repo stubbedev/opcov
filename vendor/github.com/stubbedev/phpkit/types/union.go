@@ -1,6 +1,7 @@
 package types
 
 import (
+	"iter"
 	"math"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ const (
 type exact struct{}
 
 func (exact) Extends(class, ancestor string) bool { return strings.EqualFold(class, ancestor) }
+func (exact) Ancestors(string) iter.Seq[string]   { return func(func(string) bool) {} }
 func (exact) Filter(string) ClassFilter           { return numClassFilters }
 func (exact) Final(string) bool                   { return false }
 func (exact) Invokable(string) bool               { return false }

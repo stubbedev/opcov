@@ -140,12 +140,19 @@ func (a *Analyzer) declaredMethod(kind CallKind, k codex.Class, receiver types.T
 	return d
 }
 
+// callableMethod is the method a call reaches. One that cannot be called from
+// here, or that a @method tag types as no more than mixed, gives way to what an
+// extension knows.
 func (a *Analyzer) callableMethod(k codex.Class, receiver types.Type, name string) (codex.Lookup, bool) {
 	look, ok := k.Method(name)
-	if !ok || look.Visibility() == symbols.Public || len(a.hooks.methods) == 0 {
+	if !ok || len(a.hooks.methods) == 0 {
 		return look, ok
 	}
-	if a.visible(visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Method, name: look.Name()}, look.Visibility()) {
+	untyped := look.Member().Origin() == codex.PseudoMethod && isUnknown(look.Member().Type())
+	if look.Visibility() == symbols.Public && !untyped {
+		return look, true
+	}
+	if !untyped && a.visible(visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Method, name: look.Name()}, look.Visibility()) {
 		return look, true
 	}
 	if _, extended := a.extensionMethod(accessOf(k, receiver, name)); extended {
@@ -2604,6 +2611,10 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 	}
 	var binds []bound
 	if !hasCtor {
+		if _, limited := codex.Accepting(k.Name(), token.TextConstructor); limited {
+			a.raisedByValue(k.Name(), token.TextConstructor, args, n.Span())
+			a.throwsAnything()
+		}
 		a.constructorless(k, late, args, n.Span())
 	}
 	if hasCtor {
@@ -3456,12 +3467,27 @@ func (a *Analyzer) callMethod(kind CallKind, k codex.Class, receiver types.Type,
 	return a.callLookup(kind, k, look, receiver, args, at), true
 }
 
+// forwardedReturn is the return type of a call that ends in a method of another
+// class, as the extensions for that class know it.
+func (a *Analyzer) forwardedReturn(c Call, to Callee, args []argument, at ast.Span) types.Type {
+	if to == c.Callee {
+		return c.Returns
+	}
+	k, ok := a.classNamed(to.Class)
+	if !ok {
+		return c.Returns
+	}
+	c.Callee = to
+	return a.methodReturn(c, k, args, at)
+}
+
 var magicCalls = [...]string{MethodCall: token.TextCall, StaticCall: token.TextCallStatic}
 
 func (a *Analyzer) missingMethod(kind CallKind, x MemberAccess, args []argument, at ast.Span) (types.Type, bool) {
 	call := Call{Kind: kind, Callee: Callee{Class: x.Class.Name(), Name: x.Name}, Receiver: x.Receiver}
 	if m, ok := a.extensionCalled(x); ok {
 		call.Returns = a.callValue(m.Callable, args, at, subject{class: x.Class.Name(), name: x.Name})
+		call.Returns = a.forwardedReturn(call, m.Callee, args, at)
 		return a.methodHooks(call, x.Class, args, at), true
 	}
 	if t, ok := a.viaMixin(access{kind: methodAccess, name: x.Name, args: args, at: at}, x.Class, x.Receiver); ok {
@@ -3906,6 +3932,15 @@ func (a *Analyzer) fetchNamed(p ast.PropertyFetch, object types.Type, name strin
 	return a.onObjects(object, p.Nullsafe(), p.Span(), access{kind: propertyAccess, name: name, at: p.Span(), object: p.Object(), linked: linked}, s)
 }
 
+func (a *Analyzer) extensionProperty(x MemberAccess) (types.Type, bool) {
+	for _, e := range a.hooks.properties {
+		if t, ok := e.Property(a.arena, x); ok {
+			return t, true
+		}
+	}
+	return types.Type{}, false
+}
+
 func (a *Analyzer) property(k codex.Class, receiver types.Type, name string, at ast.Span) (types.Type, bool) {
 	a.sources.resolved++
 	look, ok := k.Property(name)
@@ -3922,10 +3957,8 @@ func (a *Analyzer) property(k codex.Class, receiver types.Type, name string, at 
 	if t, ok := a.enumProperty(k, receiver, name); ok {
 		return t, true
 	}
-	for _, e := range a.hooks.properties {
-		if t, ok := e.Property(a.arena, accessOf(k, receiver, name)); ok {
-			return t, true
-		}
+	if t, ok := a.extensionProperty(accessOf(k, receiver, name)); ok {
+		return t, true
 	}
 	if t, ok := a.viaMixin(access{kind: propertyAccess, name: name, at: at}, k, receiver); ok {
 		return t, true

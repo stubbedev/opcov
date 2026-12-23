@@ -51,7 +51,7 @@ func (app *App) Extend(cb *codex.Codebase) analyzer.Extender {
 			methods: extension.Members[analyzer.ResolvedMethod]{}, props: extension.Members[types.Type]{}, models: extension.Memo[types.Type]{},
 			builders: extension.Memo[types.Type]{}, factories: extension.Memo[string]{}, scopes: extension.Memo[modelScopes]{},
 		}
-		r.returns = slices.Concat(r.containerReturns(), r.authReturns(), r.eloquentReturns(), r.factoryReturns())
+		r.returns = slices.Concat(r.containerReturns(), r.authReturns(), r.eloquentReturns(), r.columnReturns(), r.collectionReturns(), r.supportReturns(), r.factoryReturns())
 		r.retyped = r.eloquentParameterTypes()
 		return analyzer.Extensions{
 			ReturnTypes:    extension.ReturnTypes(r.returns),
@@ -59,7 +59,7 @@ func (app *App) Extend(cb *codex.Codebase) analyzer.Extender {
 			Methods:        []analyzer.MethodsExtension{r}, Properties: []analyzer.PropertiesExtension{r},
 			ClosureThis:   []analyzer.ClosureThisExtension{macroThis{r}},
 			ClosureParams: extension.ClosureParamTypes(modelEventClosures()),
-			ArrayAccesses: []analyzer.ArrayAccessExtension{r},
+			ArrayAccesses: []analyzer.ArrayAccessExtension{r}, Generics: []analyzer.GenericsExtension{r},
 		}
 	}
 }
@@ -127,6 +127,9 @@ func (r *resolver) Method(dst *types.Arena, x analyzer.MemberAccess) (analyzer.R
 }
 
 func (r *resolver) Property(dst *types.Arena, x analyzer.MemberAccess) (types.Type, bool) {
+	if strings.EqualFold(x.Class.Name(), classHigherOrder) {
+		return r.proxied(dst, x)
+	}
 	return extension.Imported(dst, r.props.Get(x.Class.Name(), x.Name, func() types.Type { return r.property(x.Class, x.Name) }))
 }
 
@@ -135,11 +138,11 @@ func (r *resolver) facadeMethod(root, name string) analyzer.ResolvedMethod {
 	if !ok {
 		return analyzer.ResolvedMethod{}
 	}
-	look, ok := target.Method(name)
-	if !ok || look.Member().Origin() == codex.PseudoMethod {
+	if look, ok := target.Method(name); ok && look.Member().Origin() == codex.PseudoMethod {
 		return analyzer.ResolvedMethod{}
 	}
-	return extension.Forwarded(target, look, r.callable(target, look, r.plain(target)))
+	m, _ := r.forward(target, name, r.plain(target))
+	return m
 }
 
 func (r *resolver) macro(k codex.Class, name string) (macro, bool) {
@@ -295,7 +298,7 @@ func (r *resolver) callable(target codex.Class, look codex.Lookup, via forwardin
 			params[i] = extension.Param(r.arena, look.Member().Param(i), t)
 		}
 	}
-	return r.arena.Callable(types.CallableSpec{Form: types.Closure, Signature: true, Params: params, Return: ret})
+	return extension.Closure(r.arena, params, ret)
 }
 
 func (r *resolver) params(look codex.Lookup, via forwarding, skip int) []types.Type {

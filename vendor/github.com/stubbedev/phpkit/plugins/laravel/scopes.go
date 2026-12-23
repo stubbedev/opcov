@@ -76,27 +76,9 @@ func (r *resolver) scope(k codex.Class, name string) (analyzer.ResolvedMethod, b
 	if s.resolved.Callable.IsNil() {
 		look, _ := k.Method(s.method)
 		params := r.params(look, r.plain(k), scopeQueryParams)
-		s.resolved = extension.Forwarded(k, look, r.arena.Callable(types.CallableSpec{
-			Form: types.Closure, Signature: true, Templates: templatesIn(params), Params: params,
-		}))
+		s.resolved = extension.Forwarded(k, look, extension.Closure(r.arena, params, types.Type{}))
 	}
 	return s.resolved, true
-}
-
-func templatesIn(params []types.Type) []types.Type {
-	var templates []types.Type
-	for _, param := range params {
-		if !types.HasTemplate(param) {
-			continue
-		}
-		param.Walk(func(t types.Type) bool {
-			if t.Kind() == types.KindTemplate && !slices.Contains(templates, t) {
-				templates = append(templates, t)
-			}
-			return true
-		})
-	}
-	return templates
 }
 
 func (r *resolver) builderScope(dst *types.Arena, x analyzer.MemberAccess) (analyzer.ResolvedMethod, bool) {

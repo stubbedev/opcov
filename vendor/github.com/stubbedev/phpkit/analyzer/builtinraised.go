@@ -11,34 +11,37 @@ import (
 )
 
 const (
-	functionMbCheckEncoding     = "mb_check_encoding"
-	functionMbScrub             = "mb_scrub"
-	functionMbStrcut            = "mb_strcut"
-	functionMbStrimwidth        = "mb_strimwidth"
-	functionMbStrlen            = "mb_strlen"
-	functionMbStrPad            = "mb_str_pad"
-	functionMbStrrichr          = "mb_strrichr"
-	functionMbStrwidth          = "mb_strwidth"
-	functionMbSubstrCount       = "mb_substr_count"
-	functionMbPreferredMimeName = "mb_preferred_mime_name"
-	functionMbDetectEncoding    = "mb_detect_encoding"
-	functionBaseConvert         = "base_convert"
-	functionCalDaysInMonth      = "cal_days_in_month"
-	functionCalFromJD           = "cal_from_jd"
-	functionCalInfo             = "cal_info"
-	functionCalToJD             = "cal_to_jd"
-	functionEasterDays          = "easter_days"
-	functionGetClassMethods     = "get_class_methods"
-	functionGetClassVars        = "get_class_vars"
-	functionGetParentClass      = "get_parent_class"
-	functionLog                 = "log"
-	functionMetaphone           = "metaphone"
-	functionStrGetCSV           = "str_getcsv"
-	functionStrPad              = "str_pad"
-	functionStrRepeat           = "str_repeat"
-	functionSubstrCount         = "substr_count"
-	functionUnixToJD            = "unixtojd"
-	functionIconvStrpos         = "iconv_strpos"
+	functionMbCheckEncoding        = "mb_check_encoding"
+	functionMbScrub                = "mb_scrub"
+	functionMbStrcut               = "mb_strcut"
+	functionMbStrimwidth           = "mb_strimwidth"
+	functionMbStrlen               = "mb_strlen"
+	functionMbStrPad               = "mb_str_pad"
+	functionMbStrrichr             = "mb_strrichr"
+	functionMbStrwidth             = "mb_strwidth"
+	functionMbSubstrCount          = "mb_substr_count"
+	functionMbPreferredMimeName    = "mb_preferred_mime_name"
+	functionMbDetectEncoding       = "mb_detect_encoding"
+	functionBaseConvert            = "base_convert"
+	functionCalDaysInMonth         = "cal_days_in_month"
+	functionCalFromJD              = "cal_from_jd"
+	functionCalInfo                = "cal_info"
+	functionCalToJD                = "cal_to_jd"
+	functionEasterDays             = "easter_days"
+	functionGetClassMethods        = "get_class_methods"
+	functionGetClassVars           = "get_class_vars"
+	functionGetParentClass         = "get_parent_class"
+	functionLog                    = "log"
+	functionMetaphone              = "metaphone"
+	functionStrGetCSV              = "str_getcsv"
+	functionStrPad                 = "str_pad"
+	functionStrRepeat              = "str_repeat"
+	functionSubstrCount            = "substr_count"
+	functionUnixToJD               = "unixtojd"
+	functionIconvStrpos            = "iconv_strpos"
+	functionForwardStaticCall      = "forward_static_call"
+	functionSessionSetCookieParams = "session_set_cookie_params"
+	functionForwardStaticCallArray = "forward_static_call_array"
 
 	packCodes         = "aAhHcCsSnvlLNViIqQJPfgGdeExXZ@"
 	packRepeats       = "0123456789*"
@@ -53,6 +56,8 @@ const (
 	lowestURLPart     = -1
 	highestURLPart    = 7
 )
+
+var raisedCodes = codes(UncaughtError, UnprovenCall)
 
 type raisedError struct {
 	class string
@@ -128,7 +133,59 @@ var raisedErrors = map[string]raisedError{
 	functionSubstrReplace: {token.TextTypeError, func(c thrownCall) bool {
 		return c.holds(firstArg, isArray) || c.holds(thirdArg, notArray) && c.absentOr(fourthArg, notArray)
 	}},
-	functionIconvStrpos: raises(func(c thrownCall) bool { return c.absentOr(thirdArg, isZeroLit) }),
+	functionIconvStrpos:            raises(func(c thrownCall) bool { return c.absentOr(thirdArg, isZeroLit) }),
+	functionRandomInt:              raises(ordersBounds),
+	functionRand:                   {token.TextArgumentCount, func(c thrownCall) bool { return len(c.args) != secondArg }},
+	functionArrayDiffUkey:          comparesWith(1),
+	functionArrayDiffUassoc:        comparesWith(1),
+	functionArrayUdiff:             comparesWith(1),
+	functionArrayUdiffAssoc:        comparesWith(1),
+	functionArrayUdiffUassoc:       comparesWith(2),
+	functionArrayIntersectUkey:     comparesWith(1),
+	functionArrayIntersectUassoc:   comparesWith(1),
+	functionArrayUintersect:        comparesWith(1),
+	functionArrayUintersectAssoc:   comparesWith(1),
+	functionArrayUintersectUassoc:  comparesWith(2),
+	functionArrayMultisort:         raises(func(c thrownCall) bool { return len(c.args) == secondArg }),
+	functionSscanf:                 raises(scansLiteral),
+	functionFscanf:                 raises(scansLiteral),
+	functionStrval:                 warns(func(c thrownCall) bool { return c.from.cb.Version() < token.PHP85 || c.holds(firstArg, neverNaN) }),
+	functionIntval:                 warns(func(c thrownCall) bool { return c.holds(firstArg, fitsInteger) }),
+	functionSessionSetCookieParams: raises(func(c thrownCall) bool { return len(c.args) == secondArg || c.holds(firstArg, isInt) }),
+	functionForwardStaticCall:      {token.TextError, func(c thrownCall) bool { return c.from.fn.inClass }},
+	functionForwardStaticCallArray: {token.TextError, func(c thrownCall) bool { return c.from.fn.inClass && passesKnownList(c) }},
+	token.TextDefine:               {token.TextErrorException, func(c thrownCall) bool { return c.holds(firstArg, c.from.undefinedConstant) }},
+	functionCallUserFuncArray:      {token.TextError, passesKnownList},
+}
+
+// passesKnownList tells whether the arguments of an array are known and have
+// no names, so that they can be checked against the callback.
+func passesKnownList(c thrownCall) bool {
+	return c.holds(secondArg, func(atom types.Type) bool { return sealedShape(atom) && atom.IsList() })
+}
+
+func warns(safe safeCall) raisedError { return raisedError{token.TextErrorException, safe} }
+
+func scansLiteral(c thrownCall) bool { return c.holds(secondArg, isTextLiteral) }
+
+func neverNaN(atom types.Type) bool { return !canBeNaN(atom) }
+
+func fitsInteger(atom types.Type) bool { return !leavesIntegers(atom) }
+
+// comparesWith is for the functions that take arrays and then callbacks.
+func comparesWith(callbacks int) raisedError {
+	return raisedError{token.TextTypeError, func(c thrownCall) bool {
+		arrays := len(c.args) - callbacks
+		if arrays < 1 {
+			return false
+		}
+		for i := range c.args {
+			if i < arrays && !c.holds(i, isArray) || i >= arrays && !c.from.check.Contains(c.from.arena.Callable(types.CallableSpec{}), c.args[i].typ) {
+				return false
+			}
+		}
+		return true
+	}}
 }
 
 func raises(safe safeCall) raisedError { return raisedError{class: token.TextValueError, safe: safe} }
@@ -147,29 +204,75 @@ func calendarMonthAt(at int) raisedError {
 }
 
 func (a *Analyzer) raised(fn codex.Member, args []argument, at ast.Span) {
-	if raised, ok := raisedErrors[fn.Name()]; !ok {
-		a.raisedByValue(token.TextNone, fn.Name(), args, at)
-	} else if a.reports(codes(UncaughtError)) && !(thrownCall{from: a, args: args}).passes(raised.safe) {
-		a.provenCaught(a.arena.Named(raised.class, types.Exact), at)
+	if raised, ok := raisedErrors[fn.Name()]; ok && a.reports(raisedCodes) && !(thrownCall{from: a, args: args}).passes(raised.safe) {
+		a.raises(a.arena.Named(raised.class, types.Exact), subject{name: fn.Name()}, at)
+	}
+	a.raisedByValue(token.TextNone, fn.Name(), args, at)
+}
+
+func (a *Analyzer) raisedByCalled(d declared, args []argument, at ast.Span) {
+	switch {
+	case !a.cb.Builtin(d.member.File()):
+	case d.kind == FunctionCall:
+		a.raised(d.member, args, at)
+	default:
+		a.raisedByValue(d.look.Declaring().Name(), d.look.Name(), args, at)
 	}
 }
 
-// raisedByValue reports the ValueError of a builtin that does not accept every
-// value of its native types.
+// raisedByValue reports what a builtin raises that does not accept every value
+// of its native types.
 func (a *Analyzer) raisedByValue(class, name string, args []argument, at ast.Span) {
-	if !a.reports(codes(UncaughtError)) {
+	if !a.reports(raisedCodes) {
 		return
 	}
 	accepting, ok := codex.Accepting(class, name)
-	if !ok || (thrownCall{from: a, args: args}).passes(func(c thrownCall) bool { return c.accepted(accepting) }) {
+	if !ok || stated(accepting) && (thrownCall{from: a, args: args}).passes(func(c thrownCall) bool { return c.accepted(accepting) }) {
 		return
 	}
-	a.provenCaught(a.arena.Named(token.TextValueError, types.Exact), at)
+	raised := a.thrownType(accepting)
+	if raised.IsNil() {
+		raised = a.arena.Named(token.TextValueError, types.Exact)
+	}
+	a.raises(raised, subject{class: class, name: name}, at)
 }
+
+func (a *Analyzer) raises(raised types.Type, by subject, at ast.Span) {
+	if a.anyOf(raised, isWarning) {
+		a.unprovenCall(by.String(), at)
+	}
+	a.provenCaught(raised, at)
+}
+
+func (a *Analyzer) undefinedConstant(name types.Type) bool {
+	if !isTextLiteral(name) {
+		return false
+	}
+	known, ok := a.cb.Constant(name.Literal())
+	return !ok || !a.cb.Builtin(known.File())
+}
+
+// stated tells whether the builtin accepts some values and not only fails for
+// reasons its arguments do not show.
+func stated(accepting codex.Member) bool {
+	for p := range accepting.Params() {
+		if !p.DocType().IsNil() || !p.Native().IsNil() {
+			return true
+		}
+	}
+	return false
+}
+
+// isWarning recognises the class that stands for a warning, which PHP raises
+// as one only through an error handler.
+func isWarning(raised types.Type) bool { return raised.Class() == token.TextErrorException }
 
 func (c thrownCall) accepted(accepting codex.Member) bool {
 	at := 0
 	for p := range accepting.Params() {
+		if at >= len(c.args) && !p.Native().IsNil() {
+			return false
+		}
 		values := c.from.arena.Import(p.DocType())
 		if !values.IsNil() && !c.absentOr(at, func(atom types.Type) bool { return c.from.check.Contains(values, atom) }) {
 			return false

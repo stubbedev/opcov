@@ -601,12 +601,20 @@ func (a *Analyzer) excessTypeArguments(excess Code, t types.Type, at ast.Span) {
 		if !ok {
 			return true
 		}
-		templates := g.Decl().NumTemplates()
+		templates := a.takesArguments(g)
 		if atom.Len() > templates && (templates > 0 || atom.Len() > iterableArguments || !g.Extends(token.TextTraversable)) {
 			a.reportFormatted(excess, at, []any{atom, atom.Len(), g.Name(), templates})
 		}
 		return true
 	})
+}
+
+func (a *Analyzer) takesArguments(k codex.Class) int {
+	templates := k.Decl().NumTemplates()
+	for _, e := range a.hooks.generics {
+		templates = max(templates, e.TypeArguments(k))
+	}
+	return templates
 }
 
 func (a *Analyzer) classTemplateArguments(decl codex.ClassLike, contexts []codex.Class) {

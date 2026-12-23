@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/symbols"
@@ -161,6 +162,8 @@ func (s *scanner) constFetch(fetch ast.ConstFetch) types.Type {
 	r, ok := s.names.Lookup(fetch.Name().ID())
 	switch {
 	case !ok:
+	case s.path == builtins.Path && r.Name == builtins.UnknownDefault:
+		return s.arena.Mixed(types.MixedAny)
 	case r.Fallback:
 		return s.arena.FallbackConstant(r.Name)
 	default:

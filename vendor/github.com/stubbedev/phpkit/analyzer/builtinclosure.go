@@ -1,6 +1,8 @@
 package analyzer
 
 import (
+	"strings"
+
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -49,4 +51,31 @@ func (c Call) rebound(closure types.Type, thisArg int) (types.Type, bool) {
 		}
 	}
 	return c.from.withFailure(c.Callee.Name, c.Arena.Benevolent(closure, null)), true
+}
+
+type closureScopeChecking struct{}
+
+func (closureScopeChecking) Callees() []Callee { return closureReturning{}.Callees() }
+
+// CheckCall reports the scopes PHP refuses to bind a closure to: those of its
+// own classes.
+func (closureScopeChecking) CheckCall(c Call) {
+	at := bindScopeArg
+	switch c.Callee.Name {
+	case methodClosureCall:
+		at = 0
+	case methodBindTo:
+		at = bindScopeArg - 1
+	}
+	if scope, ok := c.arg(at); ok && !c.from.allOf(scope, c.from.bindableScope) {
+		c.from.unprovenCall(subject{class: c.Callee.Class, name: c.Callee.Name}.String(), c.at)
+	}
+}
+
+func (a *Analyzer) bindableScope(atom types.Type) bool {
+	if atom.Kind() == types.KindStringLit && strings.EqualFold(atom.Literal(), token.TextStatic) {
+		return true
+	}
+	k, ok := a.scopeClass(atom)
+	return ok && !a.cb.Builtin(k.Decl().File())
 }

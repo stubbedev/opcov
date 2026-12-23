@@ -522,6 +522,15 @@ func (c Call) columnOf(row, column types.Type) (value types.Type, certain, ok bo
 	return c.Arena.Union(parts...), certain, true
 }
 
+// Column is the item or property called name of the rows a value may be. It is
+// certain when every row has one.
+func (c Call) Column(row types.Type, name string) (value types.Type, certain, ok bool) {
+	return c.columnOf(row, c.Arena.StringLit(name))
+}
+
+// Iterated is what a foreach over a value gives.
+func (c Call) Iterated(t types.Type) (key, value types.Type) { return c.from.iterate(t) }
+
 func (c Call) eitherColumn(row, columns types.Type) (value types.Type, certain, ok bool) {
 	value, certain = c.Arena.Never(), true
 	for column := range columns.Atoms() {
@@ -546,6 +555,11 @@ func (c Call) propertyColumn(object, column types.Type) (t types.Type, known boo
 		return types.Type{}, true
 	}
 	look, ok := k.Property(column.Literal())
+	if !ok {
+		if t, ok := c.from.extensionProperty(accessOf(k, object, column.Literal())); ok {
+			return t, true
+		}
+	}
 	if !ok || look.Member().Visibility() != symbols.Public || look.Member().Flags()&symbols.Static != 0 {
 		return c.Arena.Mixed(types.MixedAny), false
 	}

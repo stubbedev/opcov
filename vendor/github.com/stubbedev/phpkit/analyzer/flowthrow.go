@@ -268,6 +268,7 @@ func (a *Analyzer) calledThrows(e ast.Expr, d declared, args []argument) {
 	}()
 	switch {
 	case a.invokesCallback(callArgs(e), d) || d.kind == FunctionCall && a.takesCallback(d.member):
+		a.raisedByCalled(d, args, e.Span())
 		a.throwsAnything()
 	case !a.cb.Builtin(d.member.File()) && d.kind == FunctionCall:
 		a.declaredThrows(d.member, e.Span())

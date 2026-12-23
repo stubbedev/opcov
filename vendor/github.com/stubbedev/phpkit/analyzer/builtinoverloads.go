@@ -13,16 +13,17 @@ const (
 )
 
 var overloadedParameters = map[string]func(c Call, param int) (types.Type, bool){
-	functionMin:          extremesParameter,
-	functionMax:          extremesParameter,
-	functionSetlocale:    localeParameter,
-	functionArrayMap:     itemsParameter,
-	functionArrayFilter:  itemsParameter,
-	functionArrayFind:    itemsParameter,
-	functionArrayFindKey: itemsParameter,
-	functionArrayAny:     itemsParameter,
-	functionArrayAll:     itemsParameter,
-	functionArrayWalk:    itemsParameter,
+	functionMin:                extremesParameter,
+	functionMax:                extremesParameter,
+	functionSetlocale:          localeParameter,
+	functionArrayMap:           itemsParameter,
+	functionArrayFilter:        itemsParameter,
+	functionArrayFind:          itemsParameter,
+	functionArrayFindKey:       itemsParameter,
+	functionArrayAny:           itemsParameter,
+	functionArrayAll:           itemsParameter,
+	functionArrayWalk:          itemsParameter,
+	functionArrayWalkRecursive: itemsParameter,
 }
 
 type overloading struct{}

@@ -72,8 +72,11 @@ var accepting = sync.OnceValue(func() map[callable]Member {
 })
 
 // Accepting declares the builtin function, or the method when class is not
-// empty, with only the doc types of the parameters PHP throws a ValueError for
-// when they get another value of their native type.
+// empty, with only the doc types of the parameters PHP rejects other values for
+// and with what it raises then: a ValueError unless @throws names other classes,
+// and a warning where that is ErrorException. A parameter with a native
+// type has to be given. Without any such parameter the arguments do not show
+// whether it raises.
 func Accepting(class, name string) (Member, bool) {
 	m, ok := accepting()[callable{class, name}]
 	return m, ok

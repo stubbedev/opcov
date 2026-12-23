@@ -118,6 +118,7 @@ func (a *Analyzer) partsToCheck(t types.Type, keep func(types.Type) bool) types.
 
 func (a *Analyzer) convertsToString(t types.Type, context string, at ast.Span) {
 	a.implicitToString(t, at)
+	a.provenText(t, at)
 	if a.convertsMixed(t, context, at) || isUnknown(t) || !a.enabled.has(ArrayToStringConversion) {
 		return
 	}

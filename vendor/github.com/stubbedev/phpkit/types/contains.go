@@ -1,6 +1,7 @@
 package types
 
 import (
+	"iter"
 	"slices"
 	"strings"
 	"unicode"
@@ -12,6 +13,8 @@ import (
 
 type Hierarchy interface {
 	Extends(class, ancestor string) bool
+	// Ancestors gives every class and interface that the class extends, without itself.
+	Ancestors(class string) iter.Seq[string]
 	Filter(class string) ClassFilter
 	Final(class string) bool
 	Invokable(class string) bool

@@ -233,11 +233,9 @@ func (a *Analyzer) assertedBy(e ast.Expr, s *scope) {
 
 func (a *Analyzer) applyAssertions(e ast.Expr, s *scope, want codex.AssertKind) {
 	a.withCallTypes(e, s, func(call asserting, site callSite, argTypes []types.Type, receiver types.Type) {
-		if call.asserts {
+		told := (!call.specs.empty() || call.guarded) && a.specify(call, site, argTypes, receiver, s, want)
+		if call.asserts && !told {
 			a.assertions(call, site, argTypes, s, want)
-		}
-		if !call.specs.empty() || call.guarded {
-			a.specify(call, site, argTypes, receiver, s, want)
 		}
 	})
 }
@@ -467,7 +465,9 @@ func opposite(x, y codex.AssertKind) bool {
 	return x == codex.AssertsIfTrue && y == codex.AssertsIfFalse || x == codex.AssertsIfFalse && y == codex.AssertsIfTrue
 }
 
-func (a *Analyzer) specify(call asserting, site callSite, argTypes []types.Type, receiver types.Type, s *scope, want codex.AssertKind) {
+// specify narrows by what the extensions know, and tells whether they know
+// anything: that stands for what the tags of the method say.
+func (a *Analyzer) specify(call asserting, site callSite, argTypes []types.Type, receiver types.Type, s *scope, want codex.AssertKind) bool {
 	d := call.declared
 	mark := len(a.argBuf)
 	for i, arg := range site.args.Args().All() {
@@ -484,12 +484,14 @@ func (a *Analyzer) specify(call asserting, site callSite, argTypes []types.Type,
 	defer a.dropCall(c)
 	linked := len(a.hooks.linked)
 	defer func() { a.hooks.linked = a.hooks.linked[:linked] }()
+	told := false
 	apply := func(e TypeSpecifyingExtension) {
 		for _, n := range e.Specify(c, want) {
 			target := a.target(site, n, s)
 			if target.IsNil() {
 				continue
 			}
+			told = true
 			if n.Negated {
 				a.refine(target, s, refinement{removed: n.Type})
 			} else {
@@ -501,7 +503,7 @@ func (a *Analyzer) specify(call asserting, site callSite, argTypes []types.Type,
 		apply(e)
 	}
 	if !call.guarded {
-		return
+		return told
 	}
 	h := &a.hooks
 	guards := note(h, &h.guards, &h.guarding, d)
@@ -512,4 +514,5 @@ func (a *Analyzer) specify(call asserting, site callSite, argTypes []types.Type,
 			s.narrowPath(string(appendGuardKey(buf[:0], g)), valued{})
 		}
 	}
+	return told
 }

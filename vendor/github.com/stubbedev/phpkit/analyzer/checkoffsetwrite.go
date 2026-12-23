@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	msgOnlyFirstByte     = "nothing shows that %s is a single byte, and a string offset stores no more than that"
 	msgMixedStringOffset = "%s stores a value of unknown type in a string"
 
 	offsetSetKey   = 0
@@ -140,8 +141,26 @@ func (a *Analyzer) checkWrittenValue(d ast.ArrayDimFetch, container, value types
 	if isUnknown(value) && a.anyOf(container, isString) {
 		a.breach(MixedStringOffsetAssignment, d.Span(), msgMixedStringOffset, d.Span().Text(a.src.Text))
 	}
+	if a.anyOf(container, isString) {
+		a.provenByte(value, d.Span())
+	}
 	if !isUnknown(value) && a.rejectsWrite(container, func(atom types.Type) offsetFit { return a.valueFit(atom, value) }) {
 		a.report(typed(InvalidOffsetValue, d.Span(), container.Describe(), value))
+	}
+}
+
+// provenByte reports what a string offset cannot store as it is: PHP throws for
+// an empty string and drops all but the first byte of a longer one.
+func (a *Analyzer) provenByte(value types.Type, at ast.Span) {
+	if isUnknown(value) || !a.reports(codes(UncaughtError, UnprovenOffset)) {
+		return
+	}
+	text := a.arena.ToString(value)
+	if !a.allOf(text, nonEmptyText) {
+		a.provenCaught(a.arena.Named(token.TextError, types.Exact), at)
+	}
+	if !a.allOf(text, oneByte) {
+		a.breach(UnprovenOffset, at, msgOnlyFirstByte, value)
 	}
 }
 
