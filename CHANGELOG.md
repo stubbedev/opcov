@@ -52,6 +52,33 @@ as the release notes, and refuses to release a version that has no section here.
   - A project whose `vendor/composer/autoload_real.php` is missing is refused
     like one without Composer's other generated files; run
     `composer dump-autoload`.
+  - `opcov consumers`, `graph` and `check` find uses the Rust command missed:
+    code Eloquent calls when a model of another class triggers it (an observer
+    on `$note->save()`), and views that use a Blade component or component
+    namespace a package's provider registers.
+  - `$value['key']` on a value of unknown type, or on a model attribute cast to
+    an array, is no longer a possible use of every `ArrayAccess` class once
+    `isset($value['key'])` was checked. On an unknown type it is listed among
+    the uses opcov could not type.
+  - A trait method is listed once for a class that uses the trait, not again
+    for each subclass that inherits it.
+  - `switch ($name) { case 'title': $page->$name = 1; }` is not typed as a use
+    of `title`, and of two `/** @var */` comments before one statement only the
+    last is read. Both uses are listed among those opcov could not type.
+  - A target whose class no autoloaded file declares is named under `untyped`.
+  - `opcov graph --diff` accepts a diff that deletes a class which Composer's
+    class map still names and other code still uses, instead of failing with
+    "cannot read".
+  - `opcov serve` notices edits of Laravel's discovery caches in
+    `bootstrap/cache/`.
+  - `opcov gate` lists some outcomes and loops it left out as proven: the
+    fallback of `$a ??= $b` when `$a` may be null, and what only a package's
+    conditional return type proves. A gate that passed can now list them.
+  - `opcov gate` proves more loops non-empty: after a check of a variable that
+    holds the array's `count()`, after `preg_match_all()` matched, and over an
+    element of a constant array whose elements all have items.
+  - A type in a gate finding may be worded differently, such as `array{1, 2}`
+    for `list{int(1), int(2)}`.
 - `opcov/phpunit` is a plain Composer library instead of a Composer plugin, so
   Composer no longer asks whether to trust it. An `allow-plugins` entry for
   `opcov/phpunit` no longer does anything and can be removed (#270).
