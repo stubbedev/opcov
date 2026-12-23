@@ -11,7 +11,7 @@ use opcov_sys::{
 use crate::{
     branches::{After, Frame},
     compiler,
-    engine::{Engine, FiredRef, Handler, Reserved, Role, Roles, with_engine},
+    engine::{Engine, FiredRef, Handler, Reserved, Role, Roles, with_engine, with_idle_engine},
     guard::{COLLECTION, EntryPoint, guard},
     threads, zend,
 };
@@ -208,12 +208,10 @@ impl Engine {
         let Some(opcodes) = unit.opcodes else {
             return Hit::Done(Outcome::Forward);
         };
-        let op = frame
-            .opline
-            .addr()
-            .checked_sub(opcodes.addr())
-            .and_then(|bytes| return bytes.checked_div(size_of::<zend_op>()));
-        let Some(probe) = op.and_then(|op| return unit.probed.probe_at(op)) else {
+        let Some(probe) = frame
+            .op(opcodes)
+            .and_then(|op| return unit.probed.probe_at(op))
+        else {
             return Hit::Done(Outcome::Forward);
         };
         let Some(armed) = unit.probes.get(probe).map(|slot| return slot.armed) else {
@@ -251,6 +249,28 @@ fn inject_panic() {
         !INJECT_PANIC.swap(false, std::sync::atomic::Ordering::Relaxed),
         "deliberate panic injected into the probe callback"
     );
+}
+
+unsafe fn learns_nothing(execute_data: *mut zend_execute_data) -> bool {
+    // SAFETY: the VM passes the frame of the opcode it is executing.
+    let (opline, function) = unsafe { ((*execute_data).opline, (*execute_data).func) };
+    // SAFETY: a non-null frame function is live while its frame runs.
+    if function.is_null() || opline.is_null() || !unsafe { zend::is_user_code(function) } {
+        return false;
+    }
+    return with_idle_engine(|engine| {
+        // SAFETY: user code is an op array, live while its frame runs.
+        let reserved = unsafe { Reserved::read(&raw const (*function).op_array, engine.slot) };
+        let Reserved::Unit(id) = reserved else {
+            return false;
+        };
+        let frame = Frame {
+            execute_data,
+            opline,
+        };
+        // SAFETY: the frame is the one the VM is executing and runs the unit's opcodes.
+        return unsafe { engine.learns_nothing(id, frame) };
+    });
 }
 
 unsafe fn fire(execute_data: *mut zend_execute_data) -> Outcome {
@@ -306,6 +326,11 @@ unsafe fn forward(execute_data: *mut zend_execute_data) -> c_int {
 
 unsafe extern "C" fn probe(execute_data: *mut zend_execute_data) -> c_int {
     // SAFETY: the VM calls this handler with the frame of the opcode it is executing.
+    if unsafe { learns_nothing(execute_data) } {
+        // SAFETY: as above.
+        return unsafe { forward(execute_data) };
+    }
+    // SAFETY: as above.
     let outcome = guard(EntryPoint::Probe, Outcome::Forward, || unsafe {
         return fire(execute_data);
     });

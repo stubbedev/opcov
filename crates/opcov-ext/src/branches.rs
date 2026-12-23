@@ -15,10 +15,11 @@ use opcov_sys::{
 use crate::{
     engine::{
         Engine, FileId, FinallyEntry, FinallyProbe, FiredRef, FunctionId, Handler, Hit, Landing,
-        LoopEntry, Map, Probe, ProbedOps, Role, Unit, UnitId,
+        LoopEntry, Map, Probe, ProbedOps, Role, Roles, Settled, Unit, UnitId,
     },
     lines::{Instr, ProbeSite},
     paths::{PathEntry, PathExit, PathProbes},
+    snapshot::PHP,
 };
 
 #[cfg(feature = "engine-selftest")]
@@ -59,6 +60,39 @@ impl Decision {
             Opcode::FeResetR | Opcode::FeResetRw => Self::Enter,
             Opcode::Catch => Self::Catch,
             _ => Self::Watch,
+        };
+    }
+
+    const fn branch(self, value: bool) -> Option<Branch> {
+        let jumps = match self {
+            Self::Truth { jump_when } => value == jump_when,
+            Self::Set | Self::Null => value,
+            Self::Always | Self::Table | Self::Enter | Self::Catch | Self::Watch => return None,
+        };
+        return Some(if jumps {
+            Branch::Target
+        } else {
+            Branch::Fallthrough
+        });
+    }
+
+    unsafe fn evaluate(self, frame: Frame) -> Option<bool> {
+        // SAFETY: the caller passes the frame and opline the VM is executing; the evaluators only
+        // read the opcode's operands and never run user code.
+        let raw = unsafe {
+            match self {
+                Self::Truth { .. } => opcov_branch_truth(frame.execute_data, frame.opline),
+                Self::Set => opcov_branch_set(frame.execute_data, frame.opline),
+                Self::Null => opcov_branch_null(frame.execute_data, frame.opline),
+                Self::Always | Self::Table | Self::Enter | Self::Catch | Self::Watch => {
+                    return None;
+                }
+            }
+        };
+        return match raw {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
         };
     }
 }
@@ -905,6 +939,41 @@ impl Unit {
         };
     }
 
+    fn settled(&self, source: &SourceProbe) -> Settled {
+        if source.loop_role.is_some() || self.records_paths() || forced_watch() {
+            return Settled::default();
+        }
+        let known = |value: bool| {
+            return source.decision.branch(value).is_some_and(|branch| {
+                let mut taken = source
+                    .successors
+                    .iter()
+                    .filter(|successor| return successor.branch == branch);
+                return taken
+                    .next()
+                    .is_none_or(|successor| return self.seen(successor.outcome))
+                    && taken.next().is_none();
+            });
+        };
+        return Settled::new(known(false), known(true));
+    }
+
+    fn settle_firing(&mut self, source: u32) {
+        let Some(found) = get(&self.sources, source) else {
+            return;
+        };
+        let Some((slot, &op)) = get(&self.probes, found.probe).zip(get(&self.ops, found.probe))
+        else {
+            return;
+        };
+        let settled = if slot.armed == Roles::of(Role::Source) {
+            self.settled(found)
+        } else {
+            Settled::default()
+        };
+        self.probed.settle(op, settled);
+    }
+
     unsafe fn set_producer(&mut self, source: u32, plain: bool) {
         let Some(producer) = get(&self.sources, source).and_then(|found| return found.producer)
         else {
@@ -998,6 +1067,7 @@ impl Unit {
         let armed =
             get(&self.probes, probe).is_some_and(|slot| return slot.armed.contains(Role::Source));
         if armed == (placement == Placement::Source) {
+            self.settle_firing(source);
             return;
         }
         // SAFETY: forwarded from the caller; the unit is alive.
@@ -1148,6 +1218,14 @@ impl Frame {
     pub(crate) fn key(self) -> usize {
         return self.execute_data.addr();
     }
+
+    pub(crate) fn op(self, opcodes: *const zend_op) -> Option<usize> {
+        return self
+            .opline
+            .addr()
+            .checked_sub(opcodes.addr())
+            .and_then(|bytes| return bytes.checked_div(size_of::<zend_op>()));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1171,6 +1249,26 @@ pub(crate) enum After {
 }
 
 impl Engine {
+    pub(crate) unsafe fn learns_nothing(&self, id: UnitId, frame: Frame) -> bool {
+        if !self.pending.is_empty() {
+            return false;
+        }
+        let Some((unit, opcodes)) = self
+            .units
+            .get(id)
+            .and_then(|unit| return Some((unit, unit.opcodes?)))
+        else {
+            return false;
+        };
+        // SAFETY: the caller passes the opline of a frame that runs this unit's opcodes.
+        let opcode = unsafe { (*frame.opline).opcode };
+        // SAFETY: as above.
+        let value = unsafe { Decision::of(Opcode::decode(PHP, opcode)).evaluate(frame) };
+        return value
+            .zip(frame.op(opcodes))
+            .is_some_and(|(value, op)| return unit.probed.settled(op, value));
+    }
+
     pub(crate) fn drop_pending(&mut self) {
         let pending = core::mem::take(&mut self.pending);
         self.counters.discarded(pending.len());
@@ -1209,6 +1307,7 @@ impl Engine {
         };
         let Unit {
             opcodes,
+            probed,
             ops,
             probes,
             sources,
@@ -1226,6 +1325,7 @@ impl Engine {
             let installed = if let Some(label) = label {
                 slot.watchers = slot.watchers.saturating_add(1);
                 slot.armed.insert(Role::Watch);
+                probed.settle(op, Settled::default());
                 label
             } else {
                 slot.watchers = slot.watchers.saturating_sub(1);
@@ -1495,31 +1595,16 @@ impl Engine {
                 (Some(_), Some(_)) => Verdict::Unknown,
             };
         };
-        let jump = |raw: i32, when: bool| -> Verdict {
-            return match raw {
-                0 => pick(if when {
-                    Branch::Fallthrough
-                } else {
-                    Branch::Target
-                }),
-                1 => pick(if when {
-                    Branch::Target
-                } else {
-                    Branch::Fallthrough
-                }),
-                _ => Verdict::Unknown,
-            };
-        };
         let op = frame.opline;
         // SAFETY: the frame and opline are the ones the VM is executing; the evaluators only read
         // the opcode's operands and never run user code.
         return unsafe {
             match source.decision {
-                Decision::Truth { jump_when } => {
-                    jump(opcov_branch_truth(frame.execute_data, op), jump_when)
-                }
-                Decision::Set => jump(opcov_branch_set(frame.execute_data, op), true),
-                Decision::Null => jump(opcov_branch_null(frame.execute_data, op), true),
+                Decision::Truth { .. } | Decision::Set | Decision::Null => source
+                    .decision
+                    .evaluate(frame)
+                    .and_then(|value| return source.decision.branch(value))
+                    .map_or(Verdict::Unknown, pick),
                 Decision::Always => pick(Branch::Target),
                 Decision::Table => {
                     let target = opcov_match_target(frame.execute_data, op, opcodes);
@@ -1626,10 +1711,15 @@ impl Engine {
         {
             self.fire_source(recording, id, number, frame, label);
         }
-        let armed = self
-            .units
-            .get(id)
-            .and_then(|unit| return unit.probes.get(probe))
+        let Some(unit) = self.units.get_mut(id) else {
+            return After::Restored;
+        };
+        if let Some(source) = source {
+            unit.settle_firing(source);
+        }
+        let armed = unit
+            .probes
+            .get(probe)
             .is_some_and(|slot| return !slot.armed.is_empty());
         return if armed { After::Armed } else { After::Restored };
     }

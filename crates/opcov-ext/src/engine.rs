@@ -6,7 +6,6 @@ use core::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     hash::BuildHasher,
-    num::NonZeroU32,
     ops::Range,
     panic::{self, AssertUnwindSafe},
     sync::atomic::{AtomicBool, Ordering},
@@ -164,23 +163,54 @@ pub(crate) fn slot_of(id: u32) -> usize {
     return usize::try_from(id).unwrap_or(usize::MAX);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Settled(u32);
+
+impl Settled {
+    const SHIFT: u32 = 30;
+    const MASK: u32 = 0b11 << Self::SHIFT;
+
+    pub(crate) const fn new(clear: bool, set: bool) -> Self {
+        let clear = if clear { 1 << Self::SHIFT } else { 0 };
+        let set = if set { 1 << (Self::SHIFT + 1) } else { 0 };
+        return Self(clear | set);
+    }
+
+    const fn has(self, value: bool) -> bool {
+        let bit = if value { Self::SHIFT + 1 } else { Self::SHIFT };
+        return self.0 & (1 << bit) != 0;
+    }
+}
+
 #[derive(Debug)]
-pub(crate) struct ProbedOps(Box<[Option<NonZeroU32>]>);
+pub(crate) struct ProbedOps(Box<[u32]>);
 
 impl ProbedOps {
     pub(crate) fn new(last: usize, ops: &[u32]) -> Self {
-        let mut probes = vec![None; last].into_boxed_slice();
+        let mut probes = vec![0; last].into_boxed_slice();
         for (number, &op) in (1_u32..).zip(ops) {
             if let Some(slot) = probes.get_mut(slot_of(op)) {
-                *slot = NonZeroU32::new(number);
+                *slot = number;
             }
         }
         return Self(probes);
     }
 
     pub(crate) fn probe_at(&self, op: usize) -> Option<usize> {
-        let number = (*self.0.get(op)?)?;
-        return slot_of(number.get()).checked_sub(1);
+        return slot_of(self.0.get(op)? & !Settled::MASK).checked_sub(1);
+    }
+
+    pub(crate) fn settle(&mut self, op: u32, settled: Settled) {
+        if let Some(slot) = self.0.get_mut(slot_of(op)) {
+            *slot = *slot & !Settled::MASK | settled.0;
+        }
+    }
+
+    pub(crate) fn settled(&self, op: usize, value: bool) -> bool {
+        return self
+            .0
+            .get(op)
+            .is_some_and(|&slot| return Settled(slot).has(value));
     }
 }
 
@@ -401,6 +431,7 @@ impl Unit {
             return;
         };
         slot.armed.insert(role);
+        self.probed.settle(op, Settled::default());
         if let Some(opcodes) = self.opcodes {
             // SAFETY: the unit's op array is alive (`opcodes` is cleared by its destructor) and the
             // probe's opcode index is below `last`.
@@ -413,6 +444,7 @@ impl Unit {
             return;
         };
         slot.armed.remove(role);
+        self.probed.settle(op, Settled::default());
         if slot.armed.is_empty()
             && let Some(opcodes) = self.opcodes
         {
@@ -1173,6 +1205,16 @@ pub(crate) fn with_engine<R>(body: impl FnOnce(&mut Engine) -> R) -> Option<R> {
     }));
     ENGINE.busy.store(false, Ordering::Release);
     return result.unwrap_or_else(|payload| panic::resume_unwind(payload));
+}
+
+pub(crate) fn with_idle_engine(body: impl FnOnce(&Engine) -> bool) -> bool {
+    if threads::foreign() || ENGINE.busy.load(Ordering::Relaxed) {
+        return false;
+    }
+    // SAFETY: this is the owner thread and `busy` is clear, so no mutable reference is live;
+    // `body` takes a shared one that does not escape it.
+    let engine = unsafe { &*ENGINE.engine.get() };
+    return engine.as_ref().is_some_and(body);
 }
 
 pub(crate) fn install(engine: Engine) {
