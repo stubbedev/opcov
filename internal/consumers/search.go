@@ -56,10 +56,10 @@ type copyOf struct {
 
 type resolved struct {
 	line      uint32
+	floor     target.Resolution
 	scope     index.Scope
 	copies    []copyOf
 	reference Reference
-	floor     target.Resolution
 	routed    *routes.Action
 }
 
@@ -454,6 +454,7 @@ func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around s
 	h := s.x.Hierarchy()
 	users := map[string][]copyOf{}
 	f.registered, f.wired = sites.registered, sites.wired
+	f.resolved = make([]resolved, 0, len(sites.found))
 	for _, site := range sites.found {
 		entry := resolved{line: line(site.offset), scope: site.scope, reference: site.reference, floor: site.floor, routed: site.routed}
 		if site.inTrait {

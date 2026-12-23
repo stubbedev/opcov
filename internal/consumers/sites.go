@@ -20,10 +20,10 @@ import (
 
 type located struct {
 	offset    uint32
-	scope     index.Scope
 	inTrait   bool
-	reference Reference
 	floor     target.Resolution
+	scope     index.Scope
+	reference Reference
 	routed    *routes.Action
 }
 
@@ -435,12 +435,13 @@ func (c *collector) calledMember(name ast.Expr) (string, bool) {
 func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
 	member, ok := c.calledMember(call.Name())
+	served := receivers.withFacadeRoots(c.h)
 	callees := c.methods(receivers, member, ok)
-	c.handTo(call.Args(), callRecipient{classes: receivers.withFacadeRoots(c.h), member: member, named: ok})
+	c.handTo(call.Args(), callRecipient{classes: served, member: member, named: ok})
 	c.markVia(call)
-	c.conventional(call.Node(), conventionCall{receivers: receivers.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees, via: c.pipedVia(call, member)})
+	c.conventional(call.Node(), conventionCall{receivers: served, member: member, args: call.Args(), callees: callees, via: c.pipedVia(call, member)})
 	c.arguments(call.Args(), callees)
-	c.validatedByMethod(member, receivers.withFacadeRoots(c.h), call.Args())
+	c.validatedByMethod(member, served, call.Args())
 	if !ok {
 		c.pushAll(call.Node(), c.computed(call.Name(), computedMember{kind: target.Method, receivers: receivers, dispatch: Late, magics: []magic{magicCall}}, func(member string) Reference {
 			return MethodUse{Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis, Argument: c.argument(call.Args())}
@@ -474,11 +475,12 @@ func (c *collector) methodCall(call ast.MethodCall) {
 func (c *collector) staticCall(call ast.StaticCall) {
 	class := c.classReference(call.Class())
 	member, ok := c.calledMember(call.Name())
+	served := class.classes.withFacadeRoots(c.h)
 	callees := c.methods(class.classes, member, ok)
-	c.handTo(call.Args(), callRecipient{classes: class.classes.withFacadeRoots(c.h), member: member, named: ok})
-	c.conventional(call.Node(), conventionCall{receivers: class.classes.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees})
+	c.handTo(call.Args(), callRecipient{classes: served, member: member, named: ok})
+	c.conventional(call.Node(), conventionCall{receivers: served, member: member, args: call.Args(), callees: callees})
 	c.arguments(call.Args(), callees)
-	c.validatedByMethod(member, class.classes.withFacadeRoots(c.h), call.Args())
+	c.validatedByMethod(member, served, call.Args())
 	serving := c.staticMagic(call.Class(), class.classes)
 	if !ok {
 		c.pushAll(call.Node(), c.computed(call.Name(), computedMember{kind: target.Method, receivers: class.classes, dispatch: class.dispatch, magics: []magic{serving}}, func(member string) Reference {
