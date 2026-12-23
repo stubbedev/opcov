@@ -85,11 +85,21 @@ sequenceDiagram
     O->>P: compile, with ZEND_COMPILE_NO_JUMPTABLES if selected
     P-->>O: op array (pass_two gave every opcode the probe label)
     O->>O: fingerprint the compiled bytes
-    O->>O: gather main code, closures, new functions, methods, property hooks
-    O->>O: unregister handlers, set real handlers, register again
-    O->>O: per function: CFG snapshot, plan, place probes
+    O->>O: main code and its closures: real handlers, CFG snapshot, plan, probes
+    O->>O: functions, methods, property hooks: tag as deferred
     O-->>VM: op array
+    VM->>O: first opcode of a deferred function
+    O->>O: real handlers, CFG snapshot, plan, probes
 ```
+
+- **Functions wait until they run.** After a compilation every opcode still
+  carries the probe label, so the first opcode a function executes reaches
+  opcov, which only then sets the function's real handlers and places its
+  probes. A function no test calls costs its tag and 24 bytes. `executable()`,
+  `get_status()` and `write_report()` analyse the functions that never ran,
+  without probes, because a report lists them too. The code of a file outside
+  any function is handled at once with its closures: PHP frees it when the
+  `include` ends, and does not run it at all when it only declares things.
 
 - **Source identity.** The report records the SHA-256 of every measured
   file as PHP compiled it. SHA-256 is slow on CPUs without SHA extensions
@@ -106,8 +116,9 @@ sequenceDiagram
   string is hashed when it is compiled.
 - **Selection** is decided once per resolved file name and cached for the
   process. An absolute file name is resolved by opcov itself (below);
-  only a relative one goes through `zend_resolve_path` first. An unselected file is tagged "no probes" in the reserved slot and
-  keeps its real handlers and jump tables: it runs exactly as without opcov.
+  only a relative one goes through `zend_resolve_path` first. A function of an unselected file gets its real handlers back and the tag "no probes" in the
+  reserved slot when it first runs, and keeps its jump tables: from then on it runs
+  exactly as without opcov.
   Resolving a name canonicalizes its directory once per process and then
   costs one `lstat` per file (a symlinked file is resolved in full); on a
   case-insensitive file system (macOS) every name is canonicalized in full.
@@ -116,10 +127,10 @@ sequenceDiagram
   probes can see ([configuration.md](configuration.md#jump-tables)). The
   decision is needed before compilation, hence the path resolution.
 - **Real handlers.** `pass_two()` gives every opcode of a newly compiled op
-  array the probe label, because opcov's handlers are registered. After
-  compilation opcov removes its handler for the opcodes those op arrays
-  contain (and only those), calls `zend_vm_set_opcode_handler()` on every
-  opcode of the new op arrays to get the real handlers, and registers again.
+  array the probe label, because opcov's handlers are registered. To place a
+  function's probes opcov removes its handler for the opcodes the op array
+  contains (and only those), calls `zend_vm_set_opcode_handler()` on every
+  opcode to get the real handlers, and registers again.
   Keeping the handlers unregistered while PHP compiles, which would make the
   reset unnecessary, is not safe: user code can run in the middle of
   `zend_compile_file` (a user error handler for a compile-time deprecation,

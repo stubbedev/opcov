@@ -25,6 +25,7 @@ use crate::{
     branches::{Activations, LoopState, Owner, Pending, SourceProbe},
     code::{Code, Explained},
     conflicts::{Conflicts, Environment},
+    deferred::{Deferrals, DeferredId},
     guard::{COLLECTION, Disabled},
     hits::Hits,
     paths::{PathProbes, PathRecorder},
@@ -155,11 +156,11 @@ pub(crate) struct UnitId(u32);
 const ID_BITS: u32 = 30;
 const ID_LIMIT: u32 = 1 << ID_BITS;
 
-fn next_id(count: usize) -> Option<u32> {
+pub(crate) fn next_id(count: usize) -> Option<u32> {
     return u32::try_from(count).ok().filter(|&id| return id < ID_LIMIT);
 }
 
-fn slot_of(id: u32) -> usize {
+pub(crate) fn slot_of(id: u32) -> usize {
     return usize::try_from(id).unwrap_or(usize::MAX);
 }
 
@@ -426,28 +427,36 @@ pub(crate) enum Reserved {
     Unknown,
     NoProbes,
     Unit(UnitId),
+    Deferred(DeferredId),
 }
 
 impl Reserved {
+    const TAG_BITS: u32 = 2;
+    const TAG_MASK: usize = 0b11;
     const NO_PROBES: usize = 1;
-    const FIRST_UNIT: usize = 2;
+    const UNIT: usize = 2;
+    const DEFERRED: usize = 3;
 
     pub(crate) fn decode(raw: *mut c_void) -> Self {
-        return match raw.addr() {
-            0 => Self::Unknown,
+        let raw = raw.addr();
+        let Ok(id) = u32::try_from(raw.wrapping_shr(Self::TAG_BITS)) else {
+            return Self::NoProbes;
+        };
+        return match raw & Self::TAG_MASK {
             Self::NO_PROBES => Self::NoProbes,
-            value => value
-                .checked_sub(Self::FIRST_UNIT)
-                .and_then(|id| return u32::try_from(id).ok())
-                .map_or(Self::NoProbes, |id| return Self::Unit(UnitId(id))),
+            Self::UNIT => Self::Unit(UnitId(id)),
+            Self::DEFERRED => Self::Deferred(DeferredId(id)),
+            _ => Self::Unknown,
         };
     }
 
     fn encode(self) -> *mut c_void {
+        let tagged = |id: u32, tag: usize| return slot_of(id).wrapping_shl(Self::TAG_BITS) | tag;
         return ptr::without_provenance_mut(match self {
             Self::Unknown => 0,
             Self::NoProbes => Self::NO_PROBES,
-            Self::Unit(UnitId(id)) => slot_of(id).saturating_add(Self::FIRST_UNIT),
+            Self::Unit(UnitId(id)) => tagged(id, Self::UNIT),
+            Self::Deferred(DeferredId(id)) => tagged(id, Self::DEFERRED),
         });
     }
 
@@ -494,7 +503,7 @@ impl Units {
             *self.slots.get_mut(slot_of(free.0))? = Some(unit);
             free
         } else {
-            let id = UnitId(u32::try_from(self.slots.len()).ok()?);
+            let id = UnitId(next_id(self.slots.len())?);
             self.slots.push(Some(unit));
             id
         };
@@ -938,6 +947,7 @@ pub(crate) struct Engine {
     pub(crate) request: Option<Request>,
     pub(crate) units: Units,
     pub(crate) files: Files,
+    pub(crate) deferrals: Deferrals,
     pub(crate) attribution: Attribution<Covered>,
     pub(crate) paths: PathRecorder,
     pub(crate) fired: Fired,
@@ -958,6 +968,7 @@ impl Engine {
             request: None,
             units: Units::default(),
             files: Files::default(),
+            deferrals: Deferrals::default(),
             attribution: Attribution::default(),
             paths: PathRecorder::default(),
             fired: Fired::default(),

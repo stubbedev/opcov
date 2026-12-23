@@ -196,8 +196,10 @@ impl Engine {
         // SAFETY: forwarded from the caller.
         let reserved = unsafe { Reserved::read(op_array, self.slot) };
         let id = match reserved {
-            Reserved::Unknown if self.label.is_some() => return Hit::Adopt,
-            Reserved::Unknown | Reserved::NoProbes => return Hit::Done(Outcome::Forward),
+            Reserved::Unknown | Reserved::Deferred(_) if self.label.is_some() => return Hit::Adopt,
+            Reserved::Unknown | Reserved::Deferred(_) | Reserved::NoProbes => {
+                return Hit::Done(Outcome::Forward);
+            }
             Reserved::Unit(id) => id,
         };
         let Some(unit) = self.units.get_mut(id) else {

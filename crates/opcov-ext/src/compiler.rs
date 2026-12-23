@@ -3,32 +3,33 @@ use core::{
     ffi::{c_char, c_int},
     ptr, slice,
 };
-use std::{fs, ops::Range, sync::OnceLock};
+use std::{fs, ops::Range, rc::Rc, sync::OnceLock};
 
 use opcov_core::{
     cfg::{FilePath, Function, FunctionFlag, FunctionKey, Line, LineSpan, PathPlan, Plan},
     report::{PathGap, Sha256},
 };
 use opcov_sys::{
-    ZEND_ACC_DONE_PASS_TWO, ZEND_COMPILE_NO_JUMPTABLES, ZEND_PROPERTY_HOOK_COUNT,
-    opcov_compile_file, opcov_compile_string, opcov_is_user_class, opcov_string_release,
-    zend_class_entry, zend_compile_file, zend_compile_position, zend_compile_string,
-    zend_file_handle, zend_function, zend_op, zend_op_array, zend_property_info, zend_resolve_path,
-    zend_string,
+    ZEND_ACC_ANON_CLASS, ZEND_ACC_CLOSURE, ZEND_ACC_DONE_PASS_TWO, ZEND_COMPILE_NO_JUMPTABLES,
+    ZEND_PROPERTY_HOOK_COUNT, opcov_compile_file, opcov_compile_string, opcov_is_user_class,
+    opcov_string_release, zend_class_entry, zend_compile_file, zend_compile_position,
+    zend_compile_string, zend_file_handle, zend_function, zend_op, zend_op_array,
+    zend_property_info, zend_resolve_path, zend_string,
 };
 
 use crate::{
     branches::{self, Layout},
+    deferred::{DeferredId, Origin, Progress},
     engine::{
-        Content, Engine, FileId, FileRecord, Fingerprint, FunctionId, FunctionRecord, Reserved,
-        Unit, Verdict, with_engine,
+        Content, Engine, FileId, FileRecord, Fingerprint, FunctionId, FunctionRecord, Map,
+        Reserved, Unit, UnitId, Verdict, with_engine,
     },
     guard::{self, COLLECTION, EntryPoint, guard},
     lines,
     ordinals::{Group, Ordinals},
     probes::{self, Opcodes},
     select::decide,
-    snapshot::{self, Named, Names, PHP, Snapshot, SnapshotFailure},
+    snapshot::{self, Names, PHP, Snapshot, SnapshotFailure},
     threads, zend,
 };
 
@@ -331,9 +332,20 @@ unsafe fn prepare_producers(unit: &mut Unit, opcodes: *mut zend_op) {
     }
 }
 
+unsafe fn reset(op_array: *const zend_op_array) -> bool {
+    let mut present = Opcodes::default();
+    // SAFETY: the caller passes a live op array.
+    unsafe { probes::opcodes_of(op_array, &mut present) };
+    return probes::with_real_handlers(present, || {
+        // SAFETY: as above; opcov's user handlers are removed for every opcode it holds.
+        unsafe { probes::reset_handlers(op_array) };
+    })
+    .is_some();
+}
+
 impl Engine {
-    unsafe fn reset_window(&self, start: usize) -> bool {
-        let pending = self.scratch.op_arrays.get(start..).unwrap_or_default();
+    unsafe fn reset_window(&self, window: Range<usize>) -> bool {
+        let pending = self.scratch.op_arrays.get(window).unwrap_or_default();
         let unshared = || {
             return pending.iter().copied().filter(|&op_array| {
                 // SAFETY: gathered op arrays are live.
@@ -376,19 +388,20 @@ impl Engine {
         }
     }
 
-    unsafe fn install_unit(
+    unsafe fn describe(
         &mut self,
         op_array: *mut zend_op_array,
         file: FileId,
         snapshot: Snapshot,
-    ) {
+        purpose: Purpose,
+    ) -> Reserved {
         let Some(label) = self.label else {
-            return;
+            return Reserved::NoProbes;
         };
         // SAFETY: the caller passes a live op array.
         let (opcodes, last) = unsafe { ((*op_array).opcodes, (*op_array).last) };
         let Ok(last) = usize::try_from(last) else {
-            return;
+            return Reserved::NoProbes;
         };
         let Snapshot {
             analysis,
@@ -412,9 +425,11 @@ impl Engine {
         } else {
             lines::place(PHP, &instrs, &blocks, plan.fallbacks())
         };
+        let probed =
+            purpose == Purpose::Probe && !abstract_function && COLLECTION.disabled().is_none();
         // SAFETY: the op array is live; the layout only reads its opcodes and try/catch table.
-        let built = unsafe {
-            Layout {
+        let built = probed.then(|| unsafe {
+            return Layout {
                 op_array,
                 opcodes,
                 last,
@@ -425,8 +440,8 @@ impl Engine {
                 lines: &placement.probes,
                 instrs: &instrs,
             }
-            .build()
-        };
+            .build();
+        });
         let function = match self.files.find_function(file, &key) {
             Some(function) => {
                 self.replan_paths(function, paths);
@@ -445,16 +460,17 @@ impl Engine {
             }),
         };
         let Some(function) = function else {
-            return;
+            return Reserved::NoProbes;
         };
-        if abstract_function || COLLECTION.disabled().is_some() {
-            // SAFETY: as above.
-            unsafe { Reserved::NoProbes.write(op_array, self.slot) };
-            return;
+        if abstract_function {
+            return Reserved::NoProbes;
         }
         if let Some(record) = self.files.get_mut(file) {
             record.lines.extend(placement.lines.iter().copied());
         }
+        let Some(built) = built else {
+            return Reserved::NoProbes;
+        };
         let mut unit = built.into_unit(file, function, opcodes, last);
         // SAFETY: the op array is live and the unit's producers lie below `last`.
         unsafe { prepare_producers(&mut unit, opcodes) };
@@ -464,26 +480,21 @@ impl Engine {
             .counters
             .probes_installed
             .saturating_add(u64::try_from(unit.probes.len()).unwrap_or(u64::MAX));
-        let reserved = self
+        return self
             .units
             .insert(unit)
             .map_or(Reserved::NoProbes, Reserved::Unit);
-        // SAFETY: as above.
-        unsafe { reserved.write(op_array, self.slot) };
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Origin {
-    Compiled,
-    Adopted,
+enum Purpose {
+    Record,
+    Probe,
 }
 
 impl Engine {
-    fn closures_taken(&self, origin: Origin, group: &Group) -> u32 {
-        if origin == Origin::Compiled {
-            return 0;
-        }
+    fn closures_taken(&self, group: &Group) -> u32 {
         let (file, start, end) = group;
         let Ok(file) = FilePath::from_bytes(file) else {
             return 0;
@@ -521,117 +532,36 @@ impl Engine {
     }
 }
 
-#[derive(Debug, Clone)]
-struct EvalSource {
-    compiled: FilePath,
-    file: FileId,
-}
-
-struct Window {
-    range: Range<usize>,
-    origin: Origin,
-    eval: Option<EvalSource>,
-    ordinals: Option<Ordinals>,
-    names: Names,
-    verdict: Option<(usize, Verdict)>,
-}
-
-impl Window {
-    fn new(range: Range<usize>, origin: Origin, eval: Option<EvalSource>) -> Self {
-        return Self {
-            range,
-            origin,
-            eval,
-            ordinals: None,
-            names: Names::default(),
-            verdict: None,
-        };
-    }
-
-    fn file(&self, verdict: &Verdict) -> Option<FileId> {
-        return match verdict {
-            Verdict::Measure(file) => Some(*file),
-            Verdict::MeasureEval { compiled } => self
-                .eval
-                .as_ref()
-                .filter(|eval| return eval.compiled == *compiled)
-                .map(|eval| return eval.file),
-            Verdict::Skip(_) | Verdict::Off => None,
-        };
-    }
-
-    unsafe fn name(&mut self, op_array: *const zend_op_array) -> Result<Named, SnapshotFailure> {
-        let range = self.range.clone();
-        let origin = self.origin;
-        let ordinals = self.ordinals.get_or_insert_with(|| {
-            return with_engine(|engine| {
-                let window = engine.scratch.op_arrays.get(range).unwrap_or_default();
-                let taken = |group: &Group| return engine.closures_taken(origin, group);
-                // SAFETY: the window's op arrays were gathered by this compilation and are live.
-                return unsafe { Ordinals::rank(window, taken) };
-            })
-            .unwrap_or_default();
-        });
-        // SAFETY: forwarded from the caller.
-        return unsafe { snapshot::name(op_array, &mut self.names, ordinals) };
-    }
-
-    fn verdict(&mut self, name: *const zend_string) -> Verdict {
-        if let Some((cached, verdict)) = &self.verdict
-            && *cached == name.addr()
-        {
-            return verdict.clone();
-        }
-        // SAFETY: the caller passes a compiled op array's file name, a live zend_string.
-        let verdict = decide(unsafe { zend::bytes(name) }.unwrap_or_default());
-        self.verdict = Some((name.addr(), verdict.clone()));
-        return verdict;
-    }
-}
-
-unsafe fn process(op_array: *mut zend_op_array, window: &mut Window) {
-    let Some(slot) = with_engine(|engine| return engine.slot) else {
-        return;
+unsafe fn is_ranked(op_array: *const zend_op_array) -> bool {
+    // SAFETY: the caller passes a live, compiled op array, whose scope is null or a live class.
+    return unsafe {
+        let scope = (*op_array).scope;
+        (*op_array).fn_flags & ZEND_ACC_CLOSURE != 0
+            || (!scope.is_null() && (*scope).ce_flags & ZEND_ACC_ANON_CLASS != 0)
     };
-    // SAFETY: the caller passes a live op array.
-    if unsafe { Reserved::read(op_array, slot) } != Reserved::Unknown {
-        return;
+}
+
+unsafe fn rank(window: &[*mut zend_op_array], taken: impl Fn(&Group) -> u32) -> Ordinals {
+    let ranked = window
+        .iter()
+        // SAFETY: the caller passes live, compiled op arrays.
+        .any(|&op_array| return unsafe { is_ranked(op_array) });
+    if !ranked {
+        return Ordinals::default();
     }
     // SAFETY: as above.
-    let verdict = window.verdict(unsafe { (*op_array).filename });
+    return unsafe { Ordinals::rank(window, taken) };
+}
+
+unsafe fn snapshot_of(
+    op_array: *const zend_op_array,
+    names: &mut Names,
+    ordinals: &Ordinals,
+) -> Result<Snapshot, SnapshotFailure> {
+    // SAFETY: forwarded from the caller.
+    let key = unsafe { snapshot::name(op_array, names, ordinals)? };
     // SAFETY: as above.
-    let opcodes = unsafe { (*op_array).opcodes };
-    let (measured, shared) = with_engine(|engine| {
-        let shared = engine.units.find(opcodes);
-        let measured = window
-            .file(&verdict)
-            .filter(|&file| return engine.files.get(file).is_some_and(FileRecord::modelled));
-        return (measured, shared);
-    })
-    .unwrap_or_default();
-    let eval_from_elsewhere = matches!(verdict, Verdict::MeasureEval { .. }) && measured.is_none();
-    let file = match (measured, shared) {
-        (Some(file), None) => file,
-        (Some(_), Some(unit)) => {
-            // SAFETY: as above.
-            unsafe { Reserved::Unit(unit).write(op_array, slot) };
-            return;
-        }
-        (None, Some(unit)) if eval_from_elsewhere => {
-            // SAFETY: as above.
-            unsafe { Reserved::Unit(unit).write(op_array, slot) };
-            return;
-        }
-        (None, _) => {
-            // SAFETY: as above.
-            unsafe { Reserved::NoProbes.write(op_array, slot) };
-            return;
-        }
-    };
-    // SAFETY: as above.
-    let taken = unsafe { window.name(op_array) }
-        // SAFETY: as above.
-        .and_then(|named| return unsafe { snapshot::take(op_array, named) });
+    let taken = unsafe { snapshot::take(op_array, key) };
     #[cfg(feature = "engine-selftest")]
     let taken = taken.and_then(|snapshot| {
         if FAIL_NEXT_SNAPSHOT.swap(false, core::sync::atomic::Ordering::Relaxed) {
@@ -639,9 +569,21 @@ unsafe fn process(op_array: *mut zend_op_array, window: &mut Window) {
         }
         return Ok(snapshot);
     });
-    with_engine(|engine| match taken {
+    return taken;
+}
+
+unsafe fn describe(
+    op_array: *mut zend_op_array,
+    file: FileId,
+    names: &mut Names,
+    ordinals: &Ordinals,
+    purpose: Purpose,
+) -> Reserved {
+    // SAFETY: the caller passes a live, compiled op array.
+    let taken = unsafe { snapshot_of(op_array, names, ordinals) };
+    return with_engine(|engine| match taken {
         // SAFETY: as above.
-        Ok(snapshot) => unsafe { engine.install_unit(op_array, file, snapshot) },
+        Ok(snapshot) => return unsafe { engine.describe(op_array, file, snapshot, purpose) },
         Err(failure) => {
             if let Some(record) = engine.files.get_mut(file) {
                 record.give_up(format!(
@@ -649,47 +591,241 @@ unsafe fn process(op_array: *mut zend_op_array, window: &mut Window) {
                     record.path
                 ));
             }
-            // SAFETY: as above.
-            unsafe { Reserved::NoProbes.write(op_array, slot) };
+            return Reserved::NoProbes;
         }
-    });
+    })
+    .unwrap_or(Reserved::NoProbes);
 }
 
-unsafe fn instrument(
-    origin: Origin,
-    eval: Option<EvalSource>,
-    roots: impl FnOnce(&mut Vec<*mut zend_op_array>, usize),
-) -> bool {
-    let started = with_engine(|engine| {
-        engine.label?;
-        let start = engine.scratch.op_arrays.len();
-        let slot = engine.slot;
-        roots(&mut engine.scratch.op_arrays, slot);
-        // SAFETY: the gathered op arrays are live.
-        if unsafe { engine.reset_window(start) } {
-            return Some(Window::new(
-                start..engine.scratch.op_arrays.len(),
-                origin,
-                eval,
-            ));
-        }
-        engine.scratch.op_arrays.truncate(start);
-        return None;
-    })
-    .flatten();
-    let Some(mut window) = started else {
-        return false;
-    };
-    for position in window.range.clone() {
-        let next =
-            with_engine(|engine| return engine.scratch.op_arrays.get(position).copied()).flatten();
-        if let Some(op_array) = next {
+impl Engine {
+    fn measures(&self, file: FileId) -> bool {
+        return COLLECTION.disabled().is_none()
+            && self.files.get(file).is_some_and(FileRecord::modelled);
+    }
+}
+
+unsafe fn instrument(window: Range<usize>, file: Option<FileId>, ordinals: &Ordinals) {
+    let mut names = Names::default();
+    for position in window {
+        let next = with_engine(|engine| {
+            let op_array = engine.scratch.op_arrays.get(position).copied()?;
             // SAFETY: gathered op arrays are live.
-            unsafe { process(op_array, &mut window) };
+            let (reserved, opcodes) =
+                unsafe { (Reserved::read(op_array, engine.slot), (*op_array).opcodes) };
+            if reserved != Reserved::Unknown {
+                return None;
+            }
+            let file = file.filter(|&file| return engine.measures(file));
+            return Some((engine.slot, op_array, engine.units.find(opcodes), file));
+        })
+        .flatten();
+        let Some((slot, op_array, shared, file)) = next else {
+            continue;
+        };
+        let reserved = match (file, shared) {
+            (Some(_), Some(unit)) => Reserved::Unit(unit),
+            // SAFETY: as above.
+            (Some(file), None) => unsafe {
+                describe(op_array, file, &mut names, ordinals, Purpose::Probe)
+            },
+            (None, _) => Reserved::NoProbes,
+        };
+        // SAFETY: as above.
+        unsafe { reserved.write(op_array, slot) };
+    }
+}
+
+impl Engine {
+    unsafe fn defer(&mut self, window: Range<usize>, file: FileId, ordinals: Rc<Ordinals>) {
+        if self.deferrals.begin(file, ordinals).is_none() {
+            return;
+        }
+        let mut known: Map<usize, DeferredId> = Map::default();
+        for position in window {
+            let Some(&op_array) = self.scratch.op_arrays.get(position) else {
+                return;
+            };
+            // SAFETY: gathered op arrays are live.
+            let opcodes = unsafe { (*op_array).opcodes }.addr();
+            let id = if let Some(&id) = known.get(&opcodes) {
+                id
+            } else {
+                let Some(id) = self.deferrals.defer(op_array) else {
+                    return;
+                };
+                known.insert(opcodes, id);
+                id
+            };
+            // SAFETY: as above.
+            unsafe { Reserved::Deferred(id).write(op_array, self.slot) };
         }
     }
-    with_engine(|engine| engine.scratch.op_arrays.truncate(window.range.start));
+}
+
+struct Gathered {
+    start: usize,
+    at_once: usize,
+    end: usize,
+}
+
+unsafe fn compiled_from(op_array: *const zend_op_array, main: *const zend_op_array) -> bool {
+    // SAFETY: the caller passes live, compiled op arrays, whose file names are live strings.
+    return unsafe {
+        let (own, name) = ((*op_array).filename, (*main).filename);
+        own == name || zend::bytes(own) == zend::bytes(name)
+    };
+}
+
+pub(crate) unsafe fn adopt(op_array: *mut zend_op_array) -> bool {
+    let reserved = with_engine(|engine| {
+        engine.label?;
+        // SAFETY: the caller passes the running frame's live op array.
+        return Some((engine.slot, unsafe {
+            Reserved::read(op_array, engine.slot)
+        }));
+    })
+    .flatten();
+    let Some((slot, reserved)) = reserved else {
+        return false;
+    };
+    return match reserved {
+        // SAFETY: as above.
+        Reserved::Unknown => unsafe { adopt_unknown(op_array) },
+        Reserved::Deferred(id) => {
+            let Some(settled) = probe(id) else {
+                return false;
+            };
+            // SAFETY: as above.
+            unsafe { settled.write(op_array, slot) };
+            true
+        }
+        Reserved::NoProbes | Reserved::Unit(_) => true,
+    };
+}
+
+unsafe fn adopt_unknown(op_array: *mut zend_op_array) -> bool {
+    // SAFETY: the caller passes a live op array, whose file name is a live zend_string.
+    let verdict = decide(unsafe { zend::bytes((*op_array).filename) }.unwrap_or_default());
+    let file = match verdict {
+        Verdict::Measure(file) => Some(file),
+        Verdict::MeasureEval { .. } | Verdict::Skip(_) | Verdict::Off => None,
+    };
+    // SAFETY: as above.
+    let ranked = unsafe { is_ranked(op_array) };
+    if let Some(file) = file.filter(|_| return ranked) {
+        record(Some(file));
+    }
+    let started = with_engine(|engine| {
+        let start = engine.scratch.op_arrays.len();
+        // SAFETY: as above.
+        unsafe { gather(&mut engine.scratch.op_arrays, op_array, engine.slot) };
+        let window = start..engine.scratch.op_arrays.len();
+        // SAFETY: the gathered op arrays are live.
+        if !unsafe { engine.reset_window(window.clone()) } {
+            engine.scratch.op_arrays.truncate(start);
+            return None;
+        }
+        let gathered = engine
+            .scratch
+            .op_arrays
+            .get(window.clone())
+            .unwrap_or_default();
+        // SAFETY: as above.
+        let ordinals = unsafe { rank(gathered, |group| return engine.closures_taken(group)) };
+        return Some((window, ordinals));
+    })
+    .flatten();
+    let Some((window, ordinals)) = started else {
+        return false;
+    };
+    // SAFETY: as above.
+    unsafe { instrument(window.clone(), file, &ordinals) };
+    with_engine(|engine| engine.scratch.op_arrays.truncate(window.start));
     return true;
+}
+
+fn settle(origin: &Origin, purpose: Purpose) -> Reserved {
+    // SAFETY: a deferred op array that was not destroyed is live.
+    return unsafe {
+        describe(
+            origin.op_array,
+            origin.file,
+            &mut Names::default(),
+            &origin.ordinals,
+            purpose,
+        )
+    };
+}
+
+const fn unprobed(progress: Progress) -> bool {
+    return matches!(progress, Progress::Waiting | Progress::Recorded);
+}
+
+fn probe(id: DeferredId) -> Option<Reserved> {
+    let (slot, progress, origin, measured) = with_engine(|engine| {
+        let origin = engine.deferrals.origin(id)?;
+        let measured = engine.measures(origin.file);
+        return Some((engine.slot, engine.deferrals.progress(id), origin, measured));
+    })
+    .flatten()?;
+    match progress {
+        Progress::Probed(unit) => return Some(Reserved::Unit(unit)),
+        Progress::Unprobed | Progress::Destroyed => return Some(Reserved::NoProbes),
+        Progress::Waiting | Progress::Recorded => {}
+    }
+    // SAFETY: a deferred op array that was not destroyed is live.
+    if !unsafe { reset(origin.op_array) } {
+        return None;
+    }
+    let reserved = if measured {
+        settle(&origin, Purpose::Probe)
+    } else {
+        Reserved::NoProbes
+    };
+    with_engine(|engine| {
+        engine.deferrals.reach(
+            id,
+            match reserved {
+                Reserved::Unit(unit) => Progress::Probed(unit),
+                Reserved::NoProbes | Reserved::Unknown | Reserved::Deferred(_) => {
+                    Progress::Unprobed
+                }
+            },
+        );
+    });
+    // SAFETY: as above.
+    unsafe { reserved.write(origin.op_array, slot) };
+    return Some(reserved);
+}
+
+pub(crate) fn probe_all(file: FileId) {
+    let waiting = with_engine(|engine| return engine.deferrals.pending(Some(file), unprobed))
+        .unwrap_or_default();
+    for id in waiting {
+        probe(id);
+    }
+}
+
+pub(crate) fn record(file: Option<FileId>) {
+    let waiting = with_engine(|engine| {
+        return engine
+            .deferrals
+            .pending(file, |progress| return progress == Progress::Waiting);
+    })
+    .unwrap_or_default();
+    for id in waiting {
+        let origin = with_engine(|engine| {
+            return engine
+                .deferrals
+                .origin(id)
+                .filter(|origin| return engine.measures(origin.file));
+        })
+        .flatten();
+        if let Some(origin) = origin {
+            settle(&origin, Purpose::Record);
+            with_engine(|engine| engine.deferrals.reach(id, Progress::Recorded));
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -721,26 +857,22 @@ unsafe fn compiled_content(compiled: Compiled, path: &FilePath) -> Result<Conten
     return Ok(Content::File(Fingerprint::of(bytes)));
 }
 
-unsafe fn eval_source(compiled: Compiled, name: FilePath) -> Option<EvalSource> {
+unsafe fn eval_file(compiled: Compiled, name: &FilePath) -> Option<FileId> {
     let Compiled::String(source) = compiled else {
         return None;
     };
     // SAFETY: the caller passes the live source string of the compilation.
     let sha256 = Sha256::digest(unsafe { zend::bytes(source) }?);
-    let file = with_engine(|engine| return engine.eval_file(&name, sha256)).flatten()?;
-    return Some(EvalSource {
-        compiled: name,
-        file,
-    });
+    return with_engine(|engine| return engine.eval_file(name, sha256)).flatten();
 }
 
-unsafe fn record_source(main: *const zend_op_array, compiled: Compiled) -> Option<EvalSource> {
+unsafe fn record_source(main: *const zend_op_array, compiled: Compiled) -> Option<FileId> {
     // SAFETY: the caller passes a live, compiled op array.
     let name = unsafe { zend::bytes((*main).filename) }.unwrap_or_default();
     let file = match decide(name) {
         Verdict::Measure(file) => file,
         // SAFETY: forwarded from the caller.
-        Verdict::MeasureEval { compiled: name } => return unsafe { eval_source(compiled, name) },
+        Verdict::MeasureEval { compiled: name } => return unsafe { eval_file(compiled, &name) },
         Verdict::Skip(_) | Verdict::Off => return None,
     };
     let path = with_engine(|engine| {
@@ -757,7 +889,7 @@ unsafe fn record_source(main: *const zend_op_array, compiled: Compiled) -> Optio
             record.compiled_from(content);
         }
     });
-    return None;
+    return Some(file);
 }
 
 unsafe fn after_compile(
@@ -770,28 +902,87 @@ unsafe fn after_compile(
         return;
     }
     // SAFETY: `main` was just compiled from `compiled`, which is still live.
-    let eval = unsafe { record_source(main, compiled) };
-    // SAFETY: the compiler's tables are live; the new entries start at the given positions.
-    unsafe {
-        instrument(Origin::Compiled, eval, |list, slot| {
+    let Some(file) = (unsafe { record_source(main, compiled) }) else {
+        return;
+    };
+    let gathered = with_engine(|engine| {
+        engine.label?;
+        let slot = engine.slot;
+        let list = &mut engine.scratch.op_arrays;
+        let start = list.len();
+        // SAFETY: the compiler's tables are live; the new entries start at the given positions.
+        unsafe {
             gather(list, main, slot);
+        }
+        let at_once = list.len();
+        // SAFETY: as above.
+        unsafe {
             for function in zend::new_functions(first_function) {
                 gather_function(list, function, slot);
             }
             for class in zend::new_classes(first_class) {
                 gather_class(list, class, slot);
             }
-        })
+        }
+        let mut position = 0_usize;
+        list.retain(|&op_array| {
+            // SAFETY: as above.
+            let own = position < at_once || unsafe { compiled_from(op_array, main) };
+            position = position.saturating_add(1);
+            return own;
+        });
+        let end = list.len();
+        let window = start..end;
+        // SAFETY: the gathered op arrays are live.
+        let ordinals = unsafe { rank(list.get(window).unwrap_or_default(), |_| return 0) };
+        // SAFETY: as above.
+        if !unsafe { engine.reset_window(start..at_once) } {
+            engine.scratch.op_arrays.truncate(start);
+            return None;
+        }
+        return Some((
+            Gathered {
+                start,
+                at_once,
+                end,
+            },
+            Rc::new(ordinals),
+        ));
+    })
+    .flatten();
+    let Some((gathered, ordinals)) = gathered else {
+        return;
     };
+    // SAFETY: as above.
+    unsafe { instrument(gathered.start..gathered.at_once, Some(file), &ordinals) };
+    with_engine(|engine| {
+        // SAFETY: as above.
+        unsafe { engine.defer(gathered.at_once..gathered.end, file, ordinals) };
+        engine.scratch.op_arrays.truncate(gathered.start);
+    });
 }
 
-pub(crate) unsafe fn adopt(op_array: *mut zend_op_array) -> bool {
-    // SAFETY: the caller passes the running frame's live op array.
-    return unsafe {
-        instrument(Origin::Adopted, None, |list, slot| {
-            gather(list, op_array, slot);
-        })
-    };
+impl Engine {
+    fn deferral_destroyed(&mut self, id: DeferredId) -> Option<UnitId> {
+        let progress = self.deferrals.progress(id);
+        self.deferrals.reach(id, Progress::Destroyed);
+        if progress == Progress::Waiting
+            && self.request.is_some()
+            && let Some(origin) = self.deferrals.origin(id)
+            && let Some(record) = self.files.get_mut(origin.file)
+        {
+            record.give_up(format!(
+                "PHP destroyed a function compiled from {} before opcov analysed it",
+                record.path
+            ));
+        }
+        return match progress {
+            Progress::Probed(unit) => Some(unit),
+            Progress::Waiting | Progress::Recorded | Progress::Unprobed | Progress::Destroyed => {
+                None
+            }
+        };
+    }
 }
 
 pub(crate) unsafe extern "C" fn op_array_dtor(op_array: *mut zend_op_array) {
@@ -801,8 +992,13 @@ pub(crate) unsafe extern "C" fn op_array_dtor(op_array: *mut zend_op_array) {
         }
         with_engine(|engine| {
             // SAFETY: the engine passes the op array being destroyed; only its fields are read.
-            let Reserved::Unit(id) = (unsafe { Reserved::read(op_array, engine.slot) }) else {
-                return;
+            let id = match unsafe { Reserved::read(op_array, engine.slot) } {
+                Reserved::Unit(id) => id,
+                Reserved::Deferred(id) => match engine.deferral_destroyed(id) {
+                    Some(unit) => unit,
+                    None => return,
+                },
+                Reserved::Unknown | Reserved::NoProbes => return,
             };
             // SAFETY: as above.
             unsafe { Reserved::Unknown.write(op_array, engine.slot) };

@@ -17,6 +17,7 @@ mod branches;
 mod code;
 mod compiler;
 mod conflicts;
+mod deferred;
 mod engine;
 mod guard;
 mod hits;

@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     accepts_no_arguments,
     code::{Code, Explained},
+    compiler,
     conflicts::{Conflict, Conflicts, Environment},
     engine::{
         Covered, Engine, FileId, FileRecord, OffReason, Probe, Role, Roles, Unit, Verdict,
@@ -532,6 +533,16 @@ unsafe extern "C" fn executable(execute_data: *mut zend_execute_data, return_val
                 return;
             }
         };
+        let files: Vec<FileId> = with_engine(|engine| {
+            return requested
+                .iter()
+                .filter_map(|path| return engine.find_file(path))
+                .collect();
+        })
+        .unwrap_or_default();
+        for file in files {
+            compiler::record(Some(file));
+        }
         let models = with_engine(|engine| {
             let mut files = core::mem::take(&mut engine.scratch.files);
             files.clear();
@@ -690,6 +701,7 @@ unsafe extern "C" fn get_status(execute_data: *mut zend_execute_data, return_val
         if !unsafe { accepts_no_arguments(execute_data) } {
             return;
         }
+        compiler::record(None);
         let environment = Environment::current();
         let reason = off_reason_in(environment.conflicts());
         let built =
@@ -865,6 +877,9 @@ unsafe extern "C" fn selftest_cfg_inputs(
         }
         // SAFETY: the argument string stays alive during this call.
         let bytes = unsafe { core::slice::from_raw_parts(text.cast::<u8>(), length) };
+        if let Some(file) = with_engine(|engine| return engine.find_file(bytes)).flatten() {
+            compiler::record(Some(file));
+        }
         let built = with_engine(|engine| return engine.cfg_inputs(bytes))
             .unwrap_or_else(|| return Value::Object(Map::new()));
         // SAFETY: the engine passes this call's return slot.
@@ -884,6 +899,9 @@ unsafe extern "C" fn get_debug_info(execute_data: *mut zend_execute_data, return
         }
         // SAFETY: the argument string stays alive during this call.
         let bytes = unsafe { core::slice::from_raw_parts(text.cast::<u8>(), length) };
+        if let Some(file) = with_engine(|engine| return engine.find_file(bytes)).flatten() {
+            compiler::probe_all(file);
+        }
         let built = with_engine(|engine| return engine.debug_info(bytes)).unwrap_or_else(|| {
             return json!({"skip_reason": "collection is off", "executable_lines": [], "functions": {}, "probes": [], "units": 0});
         });
@@ -1124,6 +1142,7 @@ unsafe extern "C" fn write_report(execute_data: *mut zend_execute_data, _return_
             refuse(&reason);
             return;
         }
+        compiler::record(None);
         let Some(written) = with_engine(|engine| {
             if engine.collecting {
                 return Err(Refusal::new(

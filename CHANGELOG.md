@@ -38,6 +38,10 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
+- A function is analysed and gets its probes when it first runs instead of when
+  its file is compiled, so code no test calls costs neither time nor memory
+  until the report is written
+  ([docs/how-it-works.md](docs/how-it-works.md#compiling-a-file)).
 - Collecting coverage costs less. A branch or loop that still has an unseen
   outcome no longer runs opcov's code each time it executes, where the outcome
   can be noticed when it happens. Carbon's suite runs 1.16x the instructions of
