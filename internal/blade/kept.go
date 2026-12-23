@@ -83,10 +83,20 @@ func codec[T any](implementations ...any) func() *frozen.Codec[T] {
 }
 
 var (
-	keptCodec        = codec[kept](AttributeArguments{}, ExpressionArguments(""))
-	environmentCodec = codec[Environment](
-		TemplateHandler{}, OpaqueHandler{}, condition{}, endCondition{}, componentAlias{}, endComponentAlias{}, TextPiece(""), ExpressionPiece{},
-	)
+	occurring = []any{
+		AttributeArguments{},
+		ExpressionArguments(""),
+		TemplateHandler{},
+		OpaqueHandler{},
+		condition{},
+		endCondition{},
+		componentAlias{},
+		endComponentAlias{},
+		TextPiece(""),
+		ExpressionPiece{},
+	}
+	keptCodec        = codec[kept](occurring...)
+	environmentCodec = codec[Environment](occurring...)
 )
 
 func KeptFingerprint() []byte {

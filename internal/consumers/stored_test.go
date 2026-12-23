@@ -37,7 +37,22 @@ func built(t *testing.T, root string, scans *index.Scans) (*index.Project, *Sear
 	return p, New(x, Runtime(x))
 }
 
-func TestEveryFactThawsAsItWasFound(t *testing.T) {
+func thaws[T any](t *testing.T, path string, codec *frozen.Codec[T], want *T) int {
+	t.Helper()
+	block, err := frozenPart(codec, want)
+	if err != nil {
+		t.Errorf("%s: %v", path, err)
+	}
+	if block == nil {
+		return 0
+	}
+	if got := codec.Thaw(block); !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: thawed\n%+v\nwant\n%+v", path, got, want)
+	}
+	return 1
+}
+
+func TestEveryStoredPartThawsAsItWasFound(t *testing.T) {
 	entries, err := os.ReadDir(projects)
 	if err != nil {
 		t.Fatal(err)
@@ -49,25 +64,16 @@ func TestEveryFactThawsAsItWasFound(t *testing.T) {
 		}
 		t.Run(entry.Name(), func(t *testing.T) {
 			_, s := built(t, filepath.Join(projects, entry.Name()), index.NewScans(nil))
+			wirings := s.wired()
 			for i, source := range s.x.Sources() {
-				want := s.facts(i)
-				block, err := factsCodec().Freeze(want)
-				if errors.Is(err, frozen.ErrSkipped) {
-					continue
-				}
-				if err != nil {
-					t.Errorf("%s: %v", source.Path, err)
-					continue
-				}
-				if got := factsCodec().Thaw(block); !reflect.DeepEqual(got, want) {
-					t.Errorf("%s: thawed\n%+v\nwant\n%+v", source.Path, got, want)
-				}
-				stored++
+				stored += thaws(t, source.Path, factsCodec(), s.facts(i))
+				stored += thaws(t, source.Path, hooksCodec(), s.surveys[i].hooks())
+				stored += thaws(t, source.Path, wiringCodec(), wirings[i])
 			}
 		})
 	}
 	if stored == 0 {
-		t.Error("no facts were stored")
+		t.Error("nothing was stored")
 	}
 }
 

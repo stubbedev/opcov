@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/parallel"
+	"github.com/stubbedev/opcov/internal/routes"
 )
 
 const (
@@ -24,19 +25,36 @@ const (
 
 var ErrCorruptResults = frozen.ErrCorrupt
 
+type part uint8
+
+const (
+	partFacts part = iota
+	partHooks
+	partWiring
+	partCount
+)
+
+type parts uint8
+
+func (p parts) has(one part) bool { return p&(1<<one) != 0 }
+
 type contents struct {
 	trace    index.Trace
 	texts    []uint32
 	checksum uint32
 	paths    []string
+	parts    []parts
 }
 
-// The texts and facts of decoded results are views of the data they were
+type storedFile [partCount][]byte
+
+// The texts and files of decoded results are views of the data they were
 // decoded from.
 type Results struct {
 	trace index.Trace
 	texts []string
-	facts map[string][]byte
+	paths []string
+	files []storedFile
 }
 
 func codecOf[T any](implementations ...any) func() *frozen.Codec[T] {
@@ -44,18 +62,53 @@ func codecOf[T any](implementations ...any) func() *frozen.Codec[T] {
 }
 
 var (
-	contentsCodec = codecOf[contents]()
-	factsCodec    = codecOf[facts](
-		FunctionUse{}, ConstantUse{}, MethodUse{}, StaticUse{}, NewUse{}, ClassConstantUse{}, PropertyUse{}, PassedUse{}, AnyUse{}, RelationUse{},
-		RuledUse{}, SerializedUse{}, RequestUse{}, ExpectedUse{}, AttributeUse{}, MagicUse{}, ForwardedUse{}, ServedUse{}, HandedUse{},
-		objectSender{}, pestSender{}, literalName(""), mixinName(""), unreadName{},
-		routeEntry{}, commandEntry{}, jobEntry{}, listenerEntry{}, modelHookEntry{}, phpunitEntry{}, pestTestEntry{}, everyRequestEntry{},
-		macroEntry{}, driverEntry{}, configuredEntry{}, exceptionEntry{}, mcpEntry{}, providerEntry{},
+	occurring = append(routes.Registrations(),
+		FunctionUse{},
+		ConstantUse{},
+		MethodUse{},
+		StaticUse{},
+		NewUse{},
+		ClassConstantUse{},
+		PropertyUse{},
+		PassedUse{},
+		AnyUse{},
+		RelationUse{},
+		RuledUse{},
+		SerializedUse{},
+		RequestUse{},
+		ExpectedUse{},
+		AttributeUse{},
+		MagicUse{},
+		ForwardedUse{},
+		ServedUse{},
+		HandedUse{},
+		objectSender{},
+		pestSender{},
+		literalName(""), mixinName(""),
+		unreadName{},
+		routeEntry{},
+		commandEntry{},
+		jobEntry{},
+		listenerEntry{},
+		modelHookEntry{},
+		phpunitEntry{},
+		pestTestEntry{},
+		everyRequestEntry{},
+		macroEntry{},
+		driverEntry{},
+		configuredEntry{},
+		exceptionEntry{},
+		mcpEntry{},
+		providerEntry{},
 	)
+	contentsCodec = codecOf[contents]()
+	factsCodec    = codecOf[facts](occurring...)
+	hooksCodec    = codecOf[hooks](occurring...)
+	wiringCodec   = codecOf[wiring](occurring...)
 )
 
 func fingerprint(identity []byte) []byte {
-	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), factsCodec().Fingerprint(), identity))
+	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), factsCodec().Fingerprint(), hooksCodec().Fingerprint(), wiringCodec().Fingerprint(), identity))
 	return sum[:]
 }
 
@@ -71,17 +124,22 @@ func DecodeResults(data, identity []byte) (*Results, error) {
 	}
 	held := contentsCodec().Thaw(data)
 	data = data[size:]
-	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), facts: make(map[string][]byte, len(held.paths))}
+	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), paths: held.paths, files: make([]storedFile, len(held.paths))}
 	if data, err = r.readTexts(data, held); err != nil {
 		return nil, err
 	}
-	for i, path := range held.paths {
-		size, err := frozen.Check(data)
-		if err != nil {
-			return nil, fmt.Errorf(errLeftOver, err, i, len(held.paths))
+	for i, stored := range held.parts {
+		for one := range partCount {
+			if !stored.has(one) {
+				continue
+			}
+			size, err := frozen.Check(data)
+			if err != nil {
+				return nil, fmt.Errorf(errLeftOver, err, i, len(held.parts))
+			}
+			r.files[i][one] = data[:size:size]
+			data = data[size:]
 		}
-		r.facts[path] = data[:size:size]
-		data = data[size:]
 	}
 	return r, nil
 }
@@ -103,8 +161,14 @@ func (r *Results) readTexts(data []byte, held *contents) (left []byte, err error
 }
 
 func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
-	paths := slices.Sorted(maps.Keys(r.facts))
-	held := contents{trace: r.trace, texts: make([]uint32, len(r.texts)), paths: paths}
+	held := contents{trace: r.trace, texts: make([]uint32, len(r.texts)), paths: r.paths, parts: make([]parts, len(r.files))}
+	for i, file := range r.files {
+		for one, block := range file {
+			if block != nil {
+				held.parts[i] |= 1 << one
+			}
+		}
+	}
 	size := 0
 	for i, text := range r.texts {
 		held.texts[i] = uint32(len(text))
@@ -128,21 +192,25 @@ func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
 	if _, err := w.Write(frozen.Padding(size)); err != nil {
 		return err
 	}
-	for _, path := range paths {
-		if _, err := w.Write(r.facts[path]); err != nil {
-			return err
+	for _, file := range r.files {
+		for _, block := range file {
+			if _, err := w.Write(block); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overlaid) (*index.Index, error)) (donor *index.Index, err error) {
+	s.holdHooks(r)
 	changed, ok := s.x.Since(&r.trace, r.texts)
 	if !ok {
 		return nil, nil
 	}
 	if len(changed) == 0 {
 		s.hold(r)
+		s.holdWirings(r)
 		return nil, nil
 	}
 	if donor, err = before(changed); err != nil {
@@ -154,12 +222,37 @@ func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overla
 	return donor, nil
 }
 
-func (s *Searcher) hold(r *Results) {
-	for i, source := range s.x.Sources() {
-		if stored, ok := r.facts[source.Path]; ok {
-			s.memos[i] = &memo{stored: stored}
+func (s *Searcher) eachStored(r *Results, visit func(i, at int)) {
+	for at, path := range r.paths {
+		if i, ok := s.x.Position(path); ok {
+			visit(i, at)
 		}
 	}
+}
+
+func (s *Searcher) hold(r *Results) {
+	s.eachStored(r, func(i, at int) {
+		stored := r.files[at][partFacts]
+		s.memos[i] = &memo{stored: stored, unstorable: stored == nil}
+	})
+}
+
+func (s *Searcher) holdHooks(r *Results) {
+	s.eachStored(r, func(i, at int) {
+		source, stored := s.x.Sources()[i], r.files[at][partHooks]
+		if stored == nil || source.Src != r.texts[at] {
+			return
+		}
+		s.surveys[i] = &survey{source: source, stored: stored, hooks: sync.OnceValue(func() *hooks { return hooksCodec().Thaw(stored) })}
+	})
+}
+
+func (s *Searcher) holdWirings(r *Results) {
+	parallel.For(len(r.files), func(at int) {
+		if i, ok := s.x.Position(r.paths[at]); ok && r.files[at][partWiring] != nil {
+			s.wirings[i] = wiringCodec().Thaw(r.files[at][partWiring])
+		}
+	})
 }
 
 func (s *Searcher) forgetStored(touched func(*index.Source) bool) {
@@ -181,36 +274,42 @@ func (s *Searcher) forgetStored(touched func(*index.Source) bool) {
 }
 
 func (s *Searcher) Results() (*Results, error) {
-	if !slices.ContainsFunc(s.memos, (*memo).analysed) {
+	if !slices.ContainsFunc(s.memos, func(m *memo) bool { return m.analysed() && !m.unstorable }) {
 		return nil, nil
 	}
 	trace, ok := s.x.Trace()
 	if !ok {
 		return nil, nil
 	}
-	sources := s.x.Sources()
-	stored, errs := make([][]byte, len(sources)), make([]error, len(sources))
+	sources, wirings := s.x.Sources(), s.wired()
+	r := &Results{trace: trace, texts: make([]string, len(sources)), paths: make([]string, len(sources)), files: make([]storedFile, len(sources))}
+	errs := make([]error, len(sources))
 	parallel.For(len(sources), func(i int) {
-		m := s.memos[i]
-		if !m.analysed() {
-			stored[i] = m.stored
-			return
+		r.texts[i], r.paths[i] = sources[i].Src, sources[i].Path
+		m, scanned := s.memos[i], s.surveys[i]
+		r.files[i] = storedFile{partFacts: m.stored, partHooks: scanned.stored}
+		var failed [partCount]error
+		if m.analysed() {
+			r.files[i][partFacts], failed[partFacts] = frozenPart(factsCodec(), m.facts.Load())
 		}
-		block, err := factsCodec().Freeze(m.facts.Load())
-		if err != nil && !errors.Is(err, frozen.ErrSkipped) {
+		if scanned.stored == nil {
+			r.files[i][partHooks], failed[partHooks] = frozenPart(hooksCodec(), scanned.hooks())
+		}
+		r.files[i][partWiring], failed[partWiring] = frozenPart(wiringCodec(), wirings[i])
+		if err := errors.Join(failed[:]...); err != nil {
 			errs[i] = fmt.Errorf(errFreeze, sources[i].Path, err)
 		}
-		stored[i] = block
 	})
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	r := &Results{trace: trace, texts: make([]string, len(sources)), facts: make(map[string][]byte, len(sources))}
-	for i, block := range stored {
-		r.texts[i] = sources[i].Src
-		if block != nil {
-			r.facts[sources[i].Path] = block
-		}
-	}
 	return r, nil
+}
+
+func frozenPart[T any](codec *frozen.Codec[T], value *T) ([]byte, error) {
+	block, err := codec.Freeze(value)
+	if errors.Is(err, frozen.ErrSkipped) {
+		return nil, nil
+	}
+	return block, err
 }

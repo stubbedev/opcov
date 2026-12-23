@@ -96,6 +96,8 @@ type registration interface {
 	expanded() ([]group, []defined, bool)
 }
 
+func Registrations() []any { return []any{defined{}, resource{}} }
+
 func (d defined) expanded() ([]group, []defined, bool) { return nil, []defined{d}, true }
 
 type registered struct {

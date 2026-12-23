@@ -71,9 +71,10 @@ type facts struct {
 }
 
 type memo struct {
-	once   sync.Once
-	facts  atomic.Pointer[facts]
-	stored []byte
+	once       sync.Once
+	facts      atomic.Pointer[facts]
+	stored     []byte
+	unstorable bool
 }
 
 func (m *memo) known() bool { return m.stored != nil || m.facts.Load() != nil }
@@ -83,6 +84,7 @@ func (m *memo) analysed() bool { return m.stored == nil && m.facts.Load() != nil
 type survey struct {
 	source *index.Source
 	hooks  func() *hooks
+	stored []byte
 }
 
 func newSurvey(source *index.Source) *survey {
