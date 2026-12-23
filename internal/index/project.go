@@ -50,6 +50,7 @@ type Project struct {
 	overlay     map[string]Overlaid
 	disk        disk
 	fsys        fs.FS
+	lookups     *lookups
 	env         composer.Environment
 }
 
@@ -186,11 +187,13 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 
 func (p *Project) on(s *snapshot) *Project {
 	fixed := *p
-	fixed.disk, fixed.fsys = s, s
+	fixed.disk, fixed.lookups = s, &lookups{}
+	var fsys fs.FS = s
 	if overlay, ok := p.fsys.(overlayFS); ok {
 		overlay.base = s
-		fixed.fsys = overlay
+		fsys = overlay
 	}
+	fixed.fsys = lookupFS{FS: fsys, lookups: fixed.lookups}
 	return &fixed
 }
 
@@ -233,6 +236,11 @@ func (p *Project) source(abs string) (string, error) {
 func (p *Project) IsFile(abs string) bool {
 	info, err := fs.Stat(p.fsys, hostfs.Name(abs))
 	return err == nil && !info.IsDir()
+}
+
+func (p *Project) exists(abs string) bool {
+	_, err := fs.Stat(p.fsys, hostfs.Name(abs))
+	return err == nil
 }
 
 func (p *Project) IsDir(abs string) bool { return hostfs.IsDir(p.fsys, abs) }

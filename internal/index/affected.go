@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -21,6 +23,7 @@ import (
 
 const (
 	bladeExtension = ".blade" + scripts.Extension
+	docOpening     = "/**"
 	whitespace     = " \t\r\n\f\v"
 )
 
@@ -102,7 +105,7 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	for _, path := range paths {
 		_, inBase := x.Position(path)
 		_, inHead := head.Position(path)
-		if !inBase && !inHead && IsInput(path) && !strings.HasSuffix(path, bladeExtension) {
+		if !inBase && !inHead && IsInput(path) && !strings.HasSuffix(path, bladeExtension) && r.looksAt(path) {
 			return Affected{}, false
 		}
 	}
@@ -114,6 +117,26 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	r.traits()
 	r.bodies(changed)
 	return r.found, true
+}
+
+func (r revisions) looksAt(path string) bool {
+	if path == RootManifest {
+		return true
+	}
+	looked := func(names func(*lookups) *nameSet, abs string) bool {
+		return names(r.base.lookups).has(hostfs.Name(abs)) || names(r.head.lookups).has(hostfs.Name(abs))
+	}
+	abs := r.head.project.Absolute(path)
+	if looked(func(l *lookups) *nameSet { return &l.read }, abs) {
+		return true
+	}
+	for r.base.project.exists(abs) != r.head.project.exists(abs) {
+		if looked(func(l *lookups) *nameSet { return &l.stated }, abs) || looked(func(l *lookups) *nameSet { return &l.listed }, filepath.Dir(abs)) {
+			return true
+		}
+		abs = filepath.Dir(abs)
+	}
+	return false
 }
 
 func (r revisions) sides(path string) []*Source {
@@ -206,13 +229,25 @@ func (r revisions) traits() {
 
 func mentionsAny(texts map[string]bool, names map[string]bool) bool {
 	for text := range texts {
-		for _, word := range words(text) {
-			if names[strings.ToLower(word)] {
-				return true
+		for part := range strings.SplitSeq(text, string(normalSeparator)) {
+			for _, word := range words(withoutSummary(part)) {
+				if names[strings.ToLower(word)] {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+func withoutSummary(part string) string {
+	if !strings.HasPrefix(part, docOpening) {
+		return part
+	}
+	if tag := strings.IndexByte(part, token.CharAt); tag >= 0 {
+		return part[tag:]
+	}
+	return ""
 }
 
 func imports(source *Source) map[string]string {

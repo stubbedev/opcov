@@ -543,7 +543,10 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		unkeeping = "app/Shared/Unkeeping.php"
 		migration = "database/migrations/2020_create_posts.php"
 		guards    = "config/auth.php"
+		unindexed = "tests/Unit/PostTest.php"
+		commented = "app/Shared/Commented.php"
 	)
+	emptyScript := index.Contents([]byte("<?php\n"))
 	creates := index.Contents([]byte("<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\nuse Illuminate\\Database\\Schema\\Blueprint;\nuse Illuminate\\Support\\Facades\\Schema;\n\n" +
 		"return new class extends Migration\n{\n    public function up(): void\n    {\n        Schema::create('posts', function (Blueprint $table) {\n            $table->id();\n        });\n    }\n};\n"))
 	running := "    public function run(): string\n    {\n        return '';\n    }\n"
@@ -564,7 +567,11 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 	unkeeps := func(value string) index.Overlaid {
 		return sharedClass("Unkeeping", "", "    public function unkeep(): void\n    {\n        tap(null, static fn () => "+value+");\n    }\n")
 	}
+	imports := func(statements string) index.Overlaid {
+		return sharedClass("Commented", statements+"/** The second of its kind. */\n", running)
+	}
 	head := map[string]index.Overlaid{
+		commented: imports(""),
 		keeping:   sharedClass("Keeping", "", "    private static string $locator = First::class;\n\n    public function go(): string\n    {\n        return app(self::$locator)->run();\n    }\n"),
 		unkeeping: unkeeps("null"),
 		keyed: sharedClass("Keyed", "", "    public static $key = 'keyed';\n\n    public function __construct(private \\Illuminate\\Contracts\\Foundation\\Application $app)\n    {\n    }\n\n"+
@@ -602,6 +609,8 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		{"the manifest", nil, []string{index.RootManifest}, nil, []string{chain, bystander}},
 		{"a migration the head lacks", map[string]index.Overlaid{migration: creates}, []string{migration}, nil, []string{chain, bystander}},
 		{"the configuration of the guards", map[string]index.Overlaid{guards: index.Contents([]byte("<?php\n\nreturn ['guards' => ['web' => ['driver' => 'session', 'provider' => 'users']]];\n"))}, []string{guards}, nil, []string{chain, bystander}},
+		{"an import a comment has a word of", map[string]index.Overlaid{commented: imports("use App\\Shared\\{First, Second};\n\n")}, []string{commented}, []string{chain, bystander}, []string{commented}},
+		{"a test neither side indexes", map[string]index.Overlaid{unindexed: emptyScript}, []string{unindexed}, []string{chain, bystander, maker}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			base := maps.Clone(head)

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/stubbedev/phpkit/hostfs"
+
 	"github.com/stubbedev/opcov/internal/parallel"
 )
 
@@ -76,6 +78,7 @@ func (s *Scans) once(key scanKey, load func() (scanned, error)) (scanned, error)
 }
 
 func (s *Scans) read(p *Project, v visit) (scanned, error) {
+	p.lookups.read.add(hostfs.Name(v.abs))
 	return s.once(p.scanKey(v.abs, v.reach), func() (scanned, error) {
 		return s.scan(p, v)
 	})

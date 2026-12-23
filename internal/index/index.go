@@ -89,6 +89,7 @@ type Index struct {
 	untyped    []views.Untyped
 	written    sync.Map
 	statics    *staticState
+	lookups    *lookups
 }
 
 type reach uint8
@@ -178,7 +179,7 @@ func assemble(p *Project, walked walk) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.New(symbolsIndex, Version)
-	x := &Index{files: files, project: p, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
+	x := &Index{files: files, project: p, lookups: walked.lookups, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
 	x.statics = x.newStaticState()
 	x.scriptDirs = walked.directories
 	for _, f := range files {
@@ -211,6 +212,7 @@ type walk struct {
 	configured  scripts.Configuration
 	layout      scripts.Application
 	app         *application.App
+	lookups     *lookups
 	views       *views.Catalog
 	untyped     []views.Untyped
 }
@@ -468,7 +470,7 @@ func reachable(live *Project, scans *Scans) (walk, error) {
 	}
 	var app *application.App
 	if installed != nil {
-		if app, err = discover(live, packages, w.running(), providers); err != nil {
+		if app, err = discover(p, packages, w.running(), providers); err != nil {
 			return walk{}, err
 		}
 		if err := w.facadeRoots(app); err != nil {
@@ -482,7 +484,7 @@ func reachable(live *Project, scans *Scans) (walk, error) {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, layout: layout, app: app, views: catalog, untyped: untyped}, nil
+	return walk{files: w.files, lookups: p.lookups, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, layout: layout, app: app, views: catalog, untyped: untyped}, nil
 }
 
 func installation(from laravel.Project) (*laravel.Installation, error) {
