@@ -681,22 +681,29 @@ impl HitSet {
 }
 
 pub fn line_hits(
-    executable: impl IntoIterator<Item = Line>,
-    hits: impl IntoIterator<Item = (Line, TestIndex)>,
+    executable: &BTreeSet<Line>,
+    mut hits: Vec<(Line, TestIndex)>,
 ) -> Result<BTreeMap<Line, HitSet>, ModelError> {
-    let mut lines: BTreeMap<Line, HitSet> = executable
-        .into_iter()
-        .map(|line| return (line, HitSet::default()))
+    hits.sort_unstable();
+    hits.dedup();
+    let mut runs = hits
+        .chunk_by(|(left, _), (right, _)| return left == right)
+        .peekable();
+    let lines = executable
+        .iter()
+        .map(|&line| {
+            let run =
+                runs.next_if(|run| return run.first().is_some_and(|hit| return hit.0 == line));
+            let tests = run
+                .unwrap_or_default()
+                .iter()
+                .map(|&(_, test)| return test)
+                .collect();
+            return (line, HitSet(tests));
+        })
         .collect();
-    for (line, test) in hits {
-        let Some(set) = lines.get_mut(&line) else {
-            return Err(ModelError::HitOnNonExecutableLine { line, test });
-        };
-        set.0.push(test);
-    }
-    for set in lines.values_mut() {
-        set.0.sort_unstable();
-        set.0.dedup();
+    if let Some(&(line, test)) = runs.next().and_then(<[_]>::first) {
+        return Err(ModelError::HitOnNonExecutableLine { line, test });
     }
     return Ok(lines);
 }

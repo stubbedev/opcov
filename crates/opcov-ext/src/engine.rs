@@ -1,21 +1,27 @@
 use core::{
     cell::{OnceCell, UnsafeCell},
     ffi::c_void,
-    fmt, ptr,
+    fmt,
+    marker::PhantomData,
+    ptr,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     hash::BuildHasher,
     ops::Range,
     panic::{self, AssertUnwindSafe},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use foldhash::fast::FixedState;
 
 use opcov_core::{
-    cfg::{Analysis, FilePath, FunctionKey, Line, PathPlan, Plan},
+    cfg::{FilePath, FunctionInput, FunctionKey, Line, LoopShape, OpIndex, PathPlan},
     filter::{Selection, SkipReason, eval_source},
+    kind::EdgeKind,
     report::{Bucket, PathGap, Settings, Sha256, Subject},
 };
 use opcov_sys::{ZTS, zend_op, zend_op_array, zend_string};
@@ -147,7 +153,7 @@ impl fmt::Display for Described<'_> {
 pub(crate) type Map<K, V> = HashMap<K, V, FixedState>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct FileId(u32);
+pub(crate) struct FileId(pub(crate) u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct UnitId(u32);
@@ -677,19 +683,37 @@ pub(crate) struct FileRecord {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct FunctionId(u32);
+pub(crate) struct FunctionId(pub(crate) u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlannedOutcome {
+    pub(crate) site: OpIndex,
+    pub(crate) line: Line,
+    pub(crate) kind: EdgeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlannedLoop {
+    pub(crate) site: Option<OpIndex>,
+    pub(crate) line: Line,
+    pub(crate) shape: LoopShape,
+    pub(crate) zero_possible: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum Origin {
+    Deferred(DeferredId),
+    Kept(Box<FunctionInput>),
+}
 
 #[derive(Debug)]
 pub(crate) struct FunctionRecord {
     pub(crate) file: FileId,
     pub(crate) key: FunctionKey,
-    pub(crate) analysis: Analysis,
-    #[cfg(feature = "engine-selftest")]
-    pub(crate) input: opcov_core::cfg::FunctionInput,
-    pub(crate) plan: Plan,
+    pub(crate) outcomes: Box<[PlannedOutcome]>,
+    pub(crate) loops: Box<[PlannedLoop]>,
     pub(crate) paths: Option<Result<PathPlan, PathGap>>,
-    pub(crate) zero_possible: Box<[bool]>,
-    pub(crate) name: OnceCell<Key>,
+    pub(crate) origin: Origin,
 }
 
 impl FileRecord {
@@ -712,7 +736,19 @@ pub(crate) struct Files {
     names: Vec<OnceCell<Key>>,
     by_path: Map<FilePath, FileId>,
     functions: Vec<FunctionRecord>,
-    ranks: Vec<u32>,
+    function_names: Vec<OnceCell<Key>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Records<'e> {
+    pub(crate) files: &'e [FileRecord],
+    pub(crate) functions: &'e [FunctionRecord],
+}
+
+impl<'e> Records<'e> {
+    pub(crate) fn function(self, id: FunctionId) -> Option<&'e FunctionRecord> {
+        return self.functions.get(slot_of(id.0));
+    }
 }
 
 impl Files {
@@ -745,12 +781,11 @@ impl Files {
         return self.by_path.get(path).copied();
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (FileId, &FileRecord)> {
-        return self
-            .records
-            .iter()
-            .zip(0..)
-            .map(|(record, index)| return (FileId(index), record));
+    pub(crate) fn records(&self) -> Records<'_> {
+        return Records {
+            files: &self.records,
+            functions: &self.functions,
+        };
     }
 
     pub(crate) fn function(&self, id: FunctionId) -> Option<&FunctionRecord> {
@@ -758,13 +793,14 @@ impl Files {
     }
 
     pub(crate) fn function_key(&self, function: FunctionId) -> Option<*mut zend_string> {
-        let record = self.function(function)?;
-        if let Some(name) = record.name.get() {
+        let cell = self.function_names.get(slot_of(function.0))?;
+        if let Some(name) = cell.get() {
             return Some(name.get());
         }
+        let record = self.function(function)?;
         let file = &self.get(record.file)?.path;
         let name = Key::new(record.key.in_file(file).to_string().as_bytes())?;
-        return Some(record.name.get_or_init(|| return name).get());
+        return Some(cell.get_or_init(|| return name).get());
     }
 
     pub(crate) fn path_key(&self, file: FileId) -> Option<*mut zend_string> {
@@ -791,17 +827,8 @@ impl Files {
         let file = self.records.get_mut(slot_of(record.file.0))?;
         file.functions.insert(record.key.clone(), id);
         self.functions.push(record);
-        self.ranks.push(0);
-        for (rank, &FunctionId(function)) in (0..).zip(file.functions.values()) {
-            if let Some(slot) = self.ranks.get_mut(slot_of(function)) {
-                *slot = rank;
-            }
-        }
+        self.function_names.push(OnceCell::new());
         return Some(id);
-    }
-
-    pub(crate) fn rank(&self, function: FunctionId) -> Option<u32> {
-        return self.ranks.get(slot_of(function.0)).copied();
     }
 }
 
@@ -828,8 +855,10 @@ impl Covered {
     fn list(self) -> usize {
         return usize::from(self.variant());
     }
+}
 
-    pub(crate) fn order(self) -> u64 {
+impl Ordered for Covered {
+    fn order(self) -> u64 {
         let (owner, number) = match self {
             Self::Line(FileId(file), line) => (file, line.get()),
             Self::Outcome(FunctionId(function), number)
@@ -841,7 +870,7 @@ impl Covered {
             | u64::from(number);
     }
 
-    pub(crate) fn from_order(order: u64) -> Option<Self> {
+    fn from_order(order: u64) -> Option<Self> {
         let part = |shift: u32, mask: u64| {
             return u32::try_from(order.wrapping_shr(shift) & mask).ok();
         };
@@ -860,17 +889,68 @@ impl Covered {
     }
 }
 
+pub(crate) trait Ordered: Sized {
+    fn order(self) -> u64;
+    fn from_order(order: u64) -> Option<Self>;
+}
+
+#[derive(Debug, Default)]
+struct Ascending(Vec<u8>);
+
+impl Ascending {
+    const MORE: u8 = 0x80;
+    const BITS: u32 = 7;
+
+    fn append(&mut self, orders: &[u64]) -> Range<usize> {
+        let start = self.0.len();
+        let mut previous = 0_u64;
+        for &order in orders {
+            let mut rest = order.wrapping_sub(previous);
+            previous = order;
+            loop {
+                let [low, ..] = rest.to_le_bytes();
+                rest = rest.wrapping_shr(Self::BITS);
+                if rest == 0 {
+                    self.0.push(low & !Self::MORE);
+                    break;
+                }
+                self.0.push(low | Self::MORE);
+            }
+        }
+        return start..self.0.len();
+    }
+
+    fn read(&self, range: Range<usize>) -> impl Iterator<Item = u64> {
+        let mut bytes = self.0.get(range).unwrap_or_default().iter();
+        let mut previous = 0_u64;
+        return core::iter::from_fn(move || {
+            let mut delta = 0_u64;
+            let mut shift = 0_u32;
+            loop {
+                let &byte = bytes.next()?;
+                delta |= u64::from(byte & !Self::MORE).wrapping_shl(shift);
+                if byte & Self::MORE == 0 {
+                    previous = previous.wrapping_add(delta);
+                    return Some(previous);
+                }
+                shift = shift.wrapping_add(Self::BITS);
+            }
+        });
+    }
+}
+
 #[derive(Debug)]
-struct AttributedSubject {
-    subject: Subject,
+struct Attributed {
+    subject: Arc<Subject>,
     items: Range<usize>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Attribution<T> {
-    subjects: Vec<AttributedSubject>,
-    by_subject: Map<Subject, usize>,
-    items: Vec<T>,
+    subjects: Vec<Attributed>,
+    by_subject: Map<Arc<Subject>, usize>,
+    items: Ascending,
+    kind: PhantomData<fn() -> T>,
 }
 
 impl<T> Default for Attribution<T> {
@@ -878,49 +958,43 @@ impl<T> Default for Attribution<T> {
         return Self {
             subjects: Vec::new(),
             by_subject: Map::default(),
-            items: Vec::new(),
+            items: Ascending::default(),
+            kind: PhantomData,
         };
     }
 }
 
-impl<T: Copy + Ord> Attribution<T> {
-    pub(crate) fn attribute(&mut self, subject: Subject, items: &[T]) {
-        let position = if let Some(&position) = self.by_subject.get(&subject) {
-            position
-        } else {
-            let position = self.subjects.len();
-            self.subjects.push(AttributedSubject {
-                subject: subject.clone(),
-                items: 0..0,
+impl<T: Ordered> Attribution<T> {
+    pub(crate) fn attribute(&mut self, subject: Subject, orders: &[u64]) {
+        let Some(&position) = self.by_subject.get(&subject) else {
+            let subject = Arc::new(subject);
+            self.by_subject
+                .insert(Arc::clone(&subject), self.subjects.len());
+            self.subjects.push(Attributed {
+                subject,
+                items: self.items.append(orders),
             });
-            self.by_subject.insert(subject, position);
-            position
+            return;
         };
         let Some(attributed) = self.subjects.get_mut(position) else {
             return;
         };
-        let start = self.items.len();
-        if attributed.items.is_empty() {
-            self.items.extend_from_slice(items);
-        } else {
-            let mut merged = self
-                .items
-                .get(attributed.items.clone())
-                .unwrap_or_default()
-                .to_vec();
-            merged.extend_from_slice(items);
-            merged.sort_unstable();
-            merged.dedup();
-            self.items.append(&mut merged);
-        }
-        attributed.items = start..self.items.len();
+        let mut merged: Vec<u64> = self.items.read(attributed.items.clone()).collect();
+        merged.extend_from_slice(orders);
+        merged.sort_unstable();
+        merged.dedup();
+        attributed.items = self.items.append(&merged);
     }
 
-    pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, &[T])> {
+    pub(crate) fn subjects(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&Subject, impl Iterator<Item = T>)> {
         return self.subjects.iter().map(|attributed| {
             return (
-                &attributed.subject,
-                self.items.get(attributed.items.clone()).unwrap_or_default(),
+                &*attributed.subject,
+                self.items
+                    .read(attributed.items.clone())
+                    .filter_map(T::from_order),
             );
         });
     }
@@ -1049,16 +1123,19 @@ impl Engine {
             attribution,
             ..
         } = self;
-        scratch.covered.clear();
+        scratch.orders.clear();
         scratch
-            .covered
+            .orders
             .extend(fired.strays.iter().filter_map(|fired| {
-                return units.get(fired.unit)?.covered(fired.hit);
+                return units
+                    .get(fired.unit)?
+                    .covered(fired.hit)
+                    .map(Covered::order);
             }));
-        scratch.covered.sort_unstable();
-        scratch.covered.dedup();
-        if !scratch.covered.is_empty() {
-            attribution.attribute(Subject::Bucket(bucket), &scratch.covered);
+        scratch.orders.sort_unstable();
+        scratch.orders.dedup();
+        if !scratch.orders.is_empty() {
+            attribution.attribute(Subject::Bucket(bucket), &scratch.orders);
         }
         self.rearm(FiredList::Strays);
     }
@@ -1311,6 +1388,42 @@ mod tests {
         for item in items {
             assert_eq!(Covered::from_order(item.order()), Some(item));
         }
+    }
+
+    #[test]
+    fn ascending_orders_read_back_as_they_were_appended() {
+        let lists: [&[u64]; 4] = [
+            &[0, 1, 127, 128, 16_383, 16_384],
+            &[],
+            &[u64::MAX],
+            &[5, u64::from(u32::MAX), 1 << 62, u64::MAX - 1, u64::MAX],
+        ];
+        let mut ascending = Ascending::default();
+        let ranges = lists.map(|orders| return ascending.append(orders));
+        for (orders, range) in lists.iter().zip(ranges) {
+            assert_eq!(ascending.read(range).collect::<Vec<_>>(), *orders);
+        }
+    }
+
+    #[test]
+    fn a_subject_attributed_twice_keeps_the_union_of_its_items() {
+        let line = |number| return Covered::Line(FileId(1), Line::new(number).unwrap());
+        let mut attribution = Attribution::<Covered>::default();
+        let test = |name: &str| return Subject::Test(name.to_owned());
+        attribution.attribute(test("a"), &[line(1).order(), line(4).order()]);
+        attribution.attribute(test("b"), &[line(9).order()]);
+        attribution.attribute(test("a"), &[line(2).order(), line(4).order()]);
+        let found: Vec<(Subject, Vec<Covered>)> = attribution
+            .subjects()
+            .map(|(subject, items)| return (subject.clone(), items.collect()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (test("a"), vec![line(1), line(2), line(4)]),
+                (test("b"), vec![line(9)])
+            ]
+        );
     }
 
     #[test]

@@ -73,7 +73,6 @@ final readonly class Run
             return;
         }
 
-        \opcov\stop($ending->attributedTo);
-        \opcov\reset();
+        \opcov\finish($ending->attributedTo);
     }
 }

@@ -24,6 +24,7 @@ pub(crate) enum EntryPoint {
     EnsureCanCollect,
     Start,
     Stop,
+    Finish,
     Reset,
     AttributeOutside,
     Executable,
@@ -45,7 +46,7 @@ pub(crate) enum EntryPoint {
 }
 
 impl EntryPoint {
-    const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         return match self {
             Self::GetModule => "get_module",
             Self::Info => "module info",
@@ -61,6 +62,7 @@ impl EntryPoint {
             Self::EnsureCanCollect => "opcov\\ensure_can_collect()",
             Self::Start => "opcov\\start()",
             Self::Stop => "opcov\\stop()",
+            Self::Finish => "opcov\\finish()",
             Self::Reset => "opcov\\reset()",
             Self::AttributeOutside => "opcov\\attribute_outside()",
             Self::Executable => "opcov\\executable()",

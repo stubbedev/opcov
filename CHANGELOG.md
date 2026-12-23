@@ -13,6 +13,10 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Added
 
+- `\opcov\finish(?string $test = null)` ends a test like `\opcov\stop($test)` and
+  `\opcov\reset()`, without building the hits as a PHP array. `opcov/phpunit` uses it,
+  so it needs the extension of the same release
+  ([docs/configuration.md](docs/configuration.md#collection-api)).
 - `opcov convert` writes php-code-coverage's other formats: `text`, `crap4j`,
   `openclover`, `phpunit-xml`, `jsonl` and `php`, with the options PHPUnit has
   for them ([docs/cli.md](docs/cli.md#opcov-convert)).
@@ -38,6 +42,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
+- The extension needs less memory: the hits of a test take one to two bytes each instead
+  of twelve, and a function keeps its branches and loops instead of its control-flow
+  graph. `\opcov\write_report()` builds the entries of the report on every core.
 - A function is analysed and gets its probes when it first runs instead of when
   its file is compiled, so code no test calls costs neither time nor memory
   until the report is written

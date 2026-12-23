@@ -144,7 +144,7 @@ The extension subscribes to PHPUnit's events (verified in PHPUnit 12.5 and
 | `Test\PreparationStarted` | `\opcov\start()`, before `setUp()` and the `#[Before]` methods, so fixture code counts for the test as it does in PHPUnit's own coverage. |
 | `Test\Prepared` | Notes that the test body will run. |
 | `Test\Skipped`, `Test\MarkedIncomplete`, `Test\ConsideredRisky` | The test's hits will be discarded. |
-| `Test\Finished` | `\opcov\stop($testId)` (or `\opcov\stop()` for a discarded test), then `\opcov\reset()`. |
+| `Test\Finished` | `\opcov\finish($testId)`, or `\opcov\finish()` for a discarded test: `stop()` and `reset()` in one call that does not build the test's hits as a PHP array. |
 | `Test\PreparationErrored`, `Test\PreparationFailed`, `Test\Failed`, `Test\Errored` before `Test\Prepared` | Ends the collection at once and attributes it, because PHPUnit emits no `Test\Finished` for a test that was never prepared. |
 | `Application\Finished` | `\opcov\ensure_can_collect()`, `\opcov\write_report()`, then a check that the file starts with `{"schema":"opcov-report/2"`. |
 

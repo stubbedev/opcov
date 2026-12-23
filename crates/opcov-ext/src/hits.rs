@@ -237,7 +237,9 @@ impl Hits {
         }
         self.functions.sort_unstable_by(|left, right| {
             return left.file.cmp(&right.file).then_with(|| {
-                return files.rank(left.function).cmp(&files.rank(right.function));
+                let key =
+                    |function| return files.function(function).map(|record| return &record.key);
+                return key(left.function).cmp(&key(right.function));
             });
         });
         for slot in &mut self.files {

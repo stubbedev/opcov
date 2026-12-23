@@ -1,12 +1,14 @@
 use core::{
-    cell::OnceCell,
     ffi::{c_char, c_int},
     ptr, slice,
 };
 use std::{fs, ops::Range, rc::Rc, sync::OnceLock};
 
 use opcov_core::{
-    cfg::{FilePath, Function, FunctionFlag, FunctionKey, Line, LineSpan, PathPlan, Plan},
+    cfg::{
+        Analysis, FilePath, Function, FunctionFlag, FunctionInput, FunctionKey, Line, LineSpan,
+        LoopTest, PathPlan, Plan,
+    },
     report::{PathGap, Sha256},
 };
 use opcov_sys::{
@@ -22,10 +24,11 @@ use crate::{
     deferred::{DeferredId, Origin, Progress},
     engine::{
         Content, Engine, FileId, FileRecord, Fingerprint, FunctionId, FunctionRecord, Map,
-        Reserved, Unit, UnitId, Verdict, with_engine,
+        Origin as FunctionOrigin, PlannedLoop, PlannedOutcome, Reserved, Unit, UnitId, Verdict,
+        with_engine,
     },
     guard::{self, COLLECTION, EntryPoint, guard},
-    lines,
+    lines::{self, Instr, LineBlock},
     ordinals::{Group, Ordinals},
     probes::{self, Opcodes},
     select::decide,
@@ -392,7 +395,7 @@ impl Engine {
         &mut self,
         op_array: *mut zend_op_array,
         file: FileId,
-        snapshot: Snapshot,
+        model: Model,
         purpose: Purpose,
     ) -> Reserved {
         let Some(label) = self.label else {
@@ -403,13 +406,12 @@ impl Engine {
         let Ok(last) = usize::try_from(last) else {
             return Reserved::NoProbes;
         };
-        let Snapshot {
+        let Model {
             analysis,
-            #[cfg(feature = "engine-selftest")]
-            input,
+            origin,
             instrs,
             blocks,
-        } = snapshot;
+        } = model;
         let cfg = &analysis.function;
         let key = cfg.key().clone();
         let abstract_function = cfg.flags().contains(FunctionFlag::Abstract);
@@ -450,13 +452,10 @@ impl Engine {
             None => self.files.add_function(FunctionRecord {
                 file,
                 key,
-                analysis,
-                #[cfg(feature = "engine-selftest")]
-                input,
-                plan,
+                outcomes: planned_outcomes(&plan),
+                loops: planned_loops(&plan, &zero_possible),
                 paths,
-                zero_possible,
-                name: OnceCell::new(),
+                origin,
             }),
         };
         let Some(function) = function else {
@@ -484,6 +483,66 @@ impl Engine {
             .units
             .insert(unit)
             .map_or(Reserved::NoProbes, Reserved::Unit);
+    }
+}
+
+fn planned_outcomes(plan: &Plan) -> Box<[PlannedOutcome]> {
+    return plan
+        .outcomes()
+        .iter()
+        .map(|outcome| {
+            return PlannedOutcome {
+                site: outcome.site,
+                line: outcome.line,
+                kind: outcome.kind,
+            };
+        })
+        .collect();
+}
+
+fn planned_loops(plan: &Plan, zero_possible: &[bool]) -> Box<[PlannedLoop]> {
+    return plan
+        .loops()
+        .iter()
+        .zip(zero_possible)
+        .map(|(planned, &zero_possible)| {
+            let (LoopTest::Foreach { back, .. }
+            | LoopTest::PreTest { back, .. }
+            | LoopTest::PostTest { back, .. }) = &planned.test;
+            return PlannedLoop {
+                site: plan.outcome(*back).map(|outcome| return outcome.site),
+                line: planned.line,
+                shape: planned.test.shape(),
+                zero_possible,
+            };
+        })
+        .collect();
+}
+
+struct Model {
+    analysis: Analysis,
+    origin: FunctionOrigin,
+    instrs: Vec<Instr>,
+    blocks: Vec<LineBlock>,
+}
+
+impl Model {
+    fn of(snapshot: Snapshot, deferred: Option<DeferredId>) -> Result<Self, SnapshotFailure> {
+        let Snapshot {
+            input,
+            instrs,
+            blocks,
+        } = snapshot;
+        let origin = deferred.map_or_else(
+            || return FunctionOrigin::Kept(Box::new(input.clone())),
+            FunctionOrigin::Deferred,
+        );
+        return Ok(Self {
+            analysis: Analysis::try_from(input).map_err(SnapshotFailure::Cfg)?,
+            origin,
+            instrs,
+            blocks,
+        });
     }
 }
 
@@ -577,13 +636,15 @@ unsafe fn describe(
     file: FileId,
     names: &mut Names,
     ordinals: &Ordinals,
+    deferred: Option<DeferredId>,
     purpose: Purpose,
 ) -> Reserved {
     // SAFETY: the caller passes a live, compiled op array.
-    let taken = unsafe { snapshot_of(op_array, names, ordinals) };
+    let taken = unsafe { snapshot_of(op_array, names, ordinals) }
+        .and_then(|snapshot| return Model::of(snapshot, deferred));
     return with_engine(|engine| match taken {
         // SAFETY: as above.
-        Ok(snapshot) => return unsafe { engine.describe(op_array, file, snapshot, purpose) },
+        Ok(model) => return unsafe { engine.describe(op_array, file, model, purpose) },
         Err(failure) => {
             if let Some(record) = engine.files.get_mut(file) {
                 record.give_up(format!(
@@ -626,7 +687,7 @@ unsafe fn instrument(window: Range<usize>, file: Option<FileId>, ordinals: &Ordi
             (Some(_), Some(unit)) => Reserved::Unit(unit),
             // SAFETY: as above.
             (Some(file), None) => unsafe {
-                describe(op_array, file, &mut names, ordinals, Purpose::Probe)
+                describe(op_array, file, &mut names, ordinals, None, Purpose::Probe)
             },
             (None, _) => Reserved::NoProbes,
         };
@@ -744,7 +805,7 @@ unsafe fn adopt_unknown(op_array: *mut zend_op_array) -> bool {
     return true;
 }
 
-fn settle(origin: &Origin, purpose: Purpose) -> Reserved {
+fn settle(id: DeferredId, origin: &Origin, purpose: Purpose) -> Reserved {
     // SAFETY: a deferred op array that was not destroyed is live.
     return unsafe {
         describe(
@@ -752,6 +813,7 @@ fn settle(origin: &Origin, purpose: Purpose) -> Reserved {
             origin.file,
             &mut Names::default(),
             &origin.ordinals,
+            Some(id),
             purpose,
         )
     };
@@ -778,7 +840,7 @@ fn probe(id: DeferredId) -> Option<Reserved> {
         return None;
     }
     let reserved = if measured {
-        settle(&origin, Purpose::Probe)
+        settle(id, &origin, Purpose::Probe)
     } else {
         Reserved::NoProbes
     };
@@ -796,6 +858,47 @@ fn probe(id: DeferredId) -> Option<Reserved> {
     // SAFETY: as above.
     unsafe { reserved.write(origin.op_array, slot) };
     return Some(reserved);
+}
+
+pub(crate) fn inputs(file: FileId) -> Vec<(FunctionKey, Result<FunctionInput, String>)> {
+    let functions = with_engine(|engine| {
+        let record = engine.files.get(file)?;
+        return Some(
+            record
+                .functions
+                .iter()
+                .filter_map(|(key, &id)| {
+                    let known = match &engine.files.function(id)?.origin {
+                        FunctionOrigin::Kept(input) => Ok((**input).clone()),
+                        FunctionOrigin::Deferred(id) => {
+                            Err(engine.deferrals.origin(*id).filter(|_| {
+                                return engine.deferrals.progress(*id) != Progress::Destroyed;
+                            }))
+                        }
+                    };
+                    return Some((key.in_file(&record.path), known));
+                })
+                .collect::<Vec<_>>(),
+        );
+    })
+    .flatten()
+    .unwrap_or_default();
+    return functions
+        .into_iter()
+        .map(|(key, known)| {
+            let input = match known {
+                Ok(input) => Ok(input),
+                Err(Some(origin)) => {
+                    // SAFETY: a deferred op array that was not destroyed is live.
+                    unsafe { snapshot_of(origin.op_array, &mut Names::default(), &origin.ordinals) }
+                        .map(|snapshot| return snapshot.input)
+                        .map_err(|failure| return failure.to_string())
+                }
+                Err(None) => Err(String::from("PHP destroyed its code")),
+            };
+            return (key, input);
+        })
+        .collect();
 }
 
 pub(crate) fn probe_all(file: FileId) {
@@ -822,7 +925,7 @@ pub(crate) fn record(file: Option<FileId>) {
         })
         .flatten();
         if let Some(origin) = origin {
-            settle(&origin, Purpose::Record);
+            settle(id, &origin, Purpose::Record);
             with_engine(|engine| engine.deferrals.reach(id, Progress::Recorded));
         }
     }

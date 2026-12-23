@@ -33,6 +33,10 @@ function stop(?string $test = null): array
 {
 }
 
+function finish(?string $test = null): void
+{
+}
+
 function reset(): void
 {
 }

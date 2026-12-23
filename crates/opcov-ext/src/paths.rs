@@ -9,7 +9,7 @@ use opcov_sys::opcov_fast_call_threw;
 
 use crate::{
     branches::{Frame, Successor},
-    engine::{Attribution, Engine, Files, FunctionId, Map, Role, Unit, UnitId},
+    engine::{Attribution, Engine, Files, FunctionId, Map, Ordered, Role, Unit, UnitId},
 };
 
 const MAX_PREFIXES: usize = 1 << 14;
@@ -146,6 +146,19 @@ pub(crate) struct Taken {
     prefix: u32,
 }
 
+impl Ordered for Taken {
+    fn order(self) -> u64 {
+        return u64::from(self.function.0).wrapping_shl(32) | u64::from(self.prefix);
+    }
+
+    fn from_order(order: u64) -> Option<Self> {
+        return Some(Self {
+            function: FunctionId(u32::try_from(order.wrapping_shr(32)).ok()?),
+            prefix: u32::try_from(order & u64::from(u32::MAX)).ok()?,
+        });
+    }
+}
+
 impl Taken {
     pub(crate) const fn of(function: FunctionId) -> RangeInclusive<Self> {
         return Self {
@@ -162,7 +175,7 @@ impl Taken {
 pub(crate) struct PathRecorder {
     open: Map<(usize, UnitId), Activation>,
     functions: Map<FunctionId, Prefixes>,
-    window: Vec<Taken>,
+    window: Vec<u64>,
     windows: u64,
     attribution: Attribution<Taken>,
 }
@@ -254,10 +267,13 @@ impl PathRecorder {
         let window = self.windows.saturating_add(1);
         if prefix.window != window {
             prefix.window = window;
-            self.window.push(Taken {
-                function,
-                prefix: at.0,
-            });
+            self.window.push(
+                Taken {
+                    function,
+                    prefix: at.0,
+                }
+                .order(),
+            );
         }
     }
 
@@ -291,7 +307,7 @@ impl PathRecorder {
         return took;
     }
 
-    pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, &[Taken])> {
+    pub(crate) fn subjects(&self) -> impl Iterator<Item = (&Subject, impl Iterator<Item = Taken>)> {
         return self.attribution.subjects();
     }
 

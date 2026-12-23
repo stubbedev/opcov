@@ -1,9 +1,8 @@
 use core::{fmt, slice};
 
 use opcov_core::cfg::{
-    Analysis, BlockFlags, BlockId, BlockInput, ClassRef, FilePath, FunctionFlags, FunctionInput,
-    FunctionKey, HandlerInput, KeyError, Line, LineSpan, Op, Opcode, PhpVersion, QualifiedName,
-    SnapshotError,
+    BlockFlags, BlockId, BlockInput, ClassRef, FilePath, FunctionFlags, FunctionInput, FunctionKey,
+    HandlerInput, KeyError, Line, LineSpan, Op, Opcode, PhpVersion, QualifiedName, SnapshotError,
 };
 use opcov_sys::{
     ENGINE_UNRELEASED, OPCOV_ENGINE_VERSION_ID, ZEND_ACC_ANON_CLASS, ZEND_ACC_CLOSURE,
@@ -94,8 +93,6 @@ impl fmt::Display for SnapshotFailure {
 
 #[derive(Debug)]
 pub(crate) struct Snapshot {
-    pub(crate) analysis: Analysis,
-    #[cfg(feature = "engine-selftest")]
     pub(crate) input: FunctionInput,
     pub(crate) instrs: Vec<Instr>,
     pub(crate) blocks: Vec<LineBlock>,
@@ -425,13 +422,8 @@ pub(crate) unsafe fn take(
             .collect::<Result<_, _>>()?,
         handlers: handlers(elements, &raw)?,
     };
-    #[cfg(feature = "engine-selftest")]
-    let kept = input.clone();
-    let analysis = Analysis::try_from(input).map_err(SnapshotFailure::Cfg)?;
     return Ok(Snapshot {
-        analysis,
-        #[cfg(feature = "engine-selftest")]
-        input: kept,
+        input,
         blocks: line_blocks(&raw),
         instrs,
     });

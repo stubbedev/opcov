@@ -202,6 +202,7 @@ All functions live in the `opcov` namespace.
 | `ensure_can_collect(): void` | Throws `\opcov\CannotCollectException` (a `RuntimeException`) with the reason when collection is off, or when the setup conflicts with probes (OPcache's optimizer, JIT, file cache or preload, OPcache under a non-CLI SAPI, Xdebug's or PCOV's coverage mode; the settings are read once per request, and the ones a script can change at run time, `opcache.enable` and `opcache.jit`, are read again on every call, so `ini_set('opcache.jit', ...)` is caught). The message ends with a link to its entry in [troubleshooting.md](troubleshooting.md). After at least one `start()`/`stop()` cycle it also throws when no compiled file was selected. |
 | `start(): void` | Starts recording. Attributes the probes that fired while collection was off and that no `attribute_outside()` took to the `between_tests` bucket, and re-arms them, so the collection sees them again. Throws `CannotCollectException` when collection is off and `LogicException` when already collecting. |
 | `stop(?string $test = null): array` | Stops recording and returns what fired since `start()` (shape below), sorted by file, line, function key and id. It does not re-arm the probes, and it discards branch watches still pending, since their frames are gone once a test ends (or `exit()` or a fatal error unwound them). With `$test`, the same hits are also attributed to that test id for `write_report()`. Throws `LogicException` without a `start()`, `CannotCollectException` when collection went off meanwhile, and `ValueError` (before stopping) when `$test` is empty or not UTF-8. |
+| `finish(?string $test = null): void` | Ends a test: `stop($test)` followed by `reset()`, without building the array `stop()` returns. Throws what `stop()` throws. |
 | `reset(): void` | Re-arms every probe that fired since the last `reset()`; its cost is proportional to the probes that fired, not to the probes installed. What fired while collection was off and that no `attribute_outside()` took is attributed to the `between_tests` bucket first, as by `start()`. Throws `LogicException` while collecting. |
 | `attribute_outside(string $bucket, ?string $class = null): void` | Attributes what fired while collection was off, since the last `start()`, `reset()` or `attribute_outside()`, to a bucket of the report ([report-schema.md](report-schema.md#tests)), and re-arms those probes. `$bucket` is `bootstrap` or `between_tests` (without a class), `providers` or `class_setup` (with the test class). A bucket that took no hit is not written. Throws `ValueError` for another bucket, a missing, empty or unexpected class or text that is not UTF-8, `LogicException` while collecting and `CannotCollectException` when collection is off. |
 | `executable(array $files): array` | `[file => ['lines' => [line => []], 'functions' => [key => ['span' => null, 'outcomes' => [...], 'loops' => [...]]]]]` for the given files that were compiled, built by the same conversion as a report's `lines` and `functions` (function keys name the file by its resolved path; outcomes and loops are the report's, with empty hit lists). |
@@ -271,23 +272,24 @@ request shutdown.
 
 ### Per-test attribution and `write_report()`
 
-A runner passes each test's id to `stop()` and writes one report at the end:
+A runner passes each test's id to `finish()` (or to `stop()`, when it also wants the
+hits) and writes one report at the end:
 
 ```php
 foreach ($tests as $test) {
     \opcov\start();
     $test->run();
-    \opcov\stop($test->id());
-    \opcov\reset();
+    \opcov\finish($test->id());
 }
 \opcov\write_report('build/coverage.json');
 ```
 
 - Attribution accumulates in the extension for the life of the process: it
-  survives `reset()`, a test id stopped twice is one test whose hits are
+  survives `reset()`, a test id ended twice is one test whose hits are
   united, and memory grows with the distinct (test, line, outcome or loop
-  flag) pairs, stored as one sorted list per test. `stop()` without a test id
-  attributes nothing.
+  flag) pairs, stored per test as the differences between sorted numbers, one
+  or two bytes for most hits. `stop()` and `finish()` without a test id
+  attribute nothing.
 - `write_report()` writes every attributed test and every measured file
   compiled in this process, including files no test touched: every executable
   line is present, with the sorted indexes of the tests that ran it, or an

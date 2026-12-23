@@ -11,7 +11,7 @@ mod paths;
 mod scan;
 
 pub use decode::{RawEntry, ReportReader};
-pub use encode::{ReportWriter, WriteError};
+pub use encode::{EncodedEntry, EntryEncoder, ReportWriter, WriteError};
 pub use error::{Collection, EntryError, HitSite, ModelError, ReadError, SchemaError};
 pub use model::{
     Bucket, Column, FileCoverage, Function, Generator, Header, HitSet, Id, IdSorted, Identified,

@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod build {
+    use std::collections::BTreeSet;
+
     use opcov_core::cfg::Line;
     use opcov_core::report::{
         Bucket, HitSet, ModelError, PathBase, Root, Sha256, Subject, TestIndex, TestTable,
@@ -122,7 +124,8 @@ mod build {
             (line(3), TestIndex::new(2)),
             (line(5), TestIndex::new(1)),
         ];
-        let lines = line_hits([line(3), line(4), line(5)], hits).unwrap();
+        let executable = BTreeSet::from([line(3), line(4), line(5)]);
+        let lines = line_hits(&executable, hits.to_vec()).unwrap();
         let expected = [
             (
                 line(3),
@@ -134,7 +137,10 @@ mod build {
         assert_eq!(lines.into_iter().collect::<Vec<_>>(), expected, "lines");
         assert!(
             matches!(
-                line_hits([line(3)], [(line(9), TestIndex::new(0))]),
+                line_hits(
+                    &BTreeSet::from([line(3)]),
+                    vec![(line(9), TestIndex::new(0))]
+                ),
                 Err(ModelError::HitOnNonExecutableLine { .. })
             ),
             "a hit on a line without a probe site is an error"

@@ -1,7 +1,4 @@
-use core::{
-    num::NonZeroUsize,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use core::num::NonZeroUsize;
 use std::{
     collections::BTreeMap,
     ffi::CStr,
@@ -9,16 +6,18 @@ use std::{
     io::{self, Write},
     panic,
     path::Path,
+    sync::{Mutex, PoisonError},
     thread,
 };
 
 use opcov_core::{
-    cfg::{FilePath, FunctionKey, KeyError, Line, LoopSite, LoopTest, OpIndex},
+    cfg::{FilePath, FunctionKey, KeyError, Line},
     output::{AtomicWriteError, WriteFailure},
     report::{
-        FileCoverage, Function, Generator, Header, HitSet, IdSorted, Loop, LoopId, MeasuredShape,
-        ModelError, Outcome, OutcomeKind, PathBase, Paths, ReportWriter, Sha256, SourcePath,
-        Subject, TakenPath, TestIndex, TestTable, VmKind, WriteError, line_hits,
+        EncodedEntry, EntryEncoder, FileCoverage, Function, Generator, Header, HitSet, IdSorted,
+        Loop, LoopId, MeasuredShape, ModelError, Outcome, OutcomeId, OutcomeKind, PathBase, Paths,
+        ReportWriter, Sha256, SourcePath, Subject, TakenPath, TestIndex, TestTable, VmKind,
+        WriteError, line_hits,
     },
 };
 use opcov_sys::{ZTS, opcov_php_version, zend_vm_kind};
@@ -26,8 +25,8 @@ use opcov_sys::{ZTS, opcov_php_version, zend_vm_kind};
 use crate::{
     VERSION,
     engine::{
-        Attribution, Content, Covered, Engine, FileId, FileRecord, Files, Fingerprint, FunctionId,
-        FunctionRecord, Source,
+        Attribution, Content, Covered, Engine, FileRecord, Fingerprint, FunctionId, FunctionRecord,
+        Records, Source, slot_of,
     },
     paths::{PathRecorder, Taken},
 };
@@ -44,6 +43,7 @@ pub(crate) enum ReportError {
     PhpVersion,
     NotConfigured,
     LoopWithoutTest { function: FunctionKey, id: LoopId },
+    TooManySites { function: FunctionKey },
     Io(io::Error),
 }
 
@@ -75,6 +75,10 @@ impl fmt::Display for ReportError {
                 f,
                 "loop {id} of `{function}` has no planned test outcome to anchor its site"
             ),
+            Self::TooManySites { function } => write!(
+                f,
+                "the file of `{function}` has more branches than a report can number"
+            ),
             Self::Io(error) => write!(f, "{error}"),
         };
     }
@@ -91,76 +95,123 @@ pub(crate) struct Entry {
     pub(crate) functions: BTreeMap<FunctionKey, Function>,
 }
 
-fn hit_set(mut tests: Vec<TestIndex>) -> Result<HitSet, ModelError> {
-    tests.sort_unstable();
-    tests.dedup();
-    return HitSet::new(tests);
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Hits {
+    lines: Vec<(Line, TestIndex)>,
+    sites: Vec<(u32, TestIndex)>,
 }
 
-#[derive(Default)]
-struct FunctionTests {
-    outcomes: BTreeMap<u32, Vec<TestIndex>>,
-    zero: BTreeMap<u32, Vec<TestIndex>>,
-    second: BTreeMap<u32, Vec<TestIndex>>,
+struct Sites(Vec<(u32, TestIndex)>);
+
+impl Sites {
+    fn new(mut hits: Vec<(u32, TestIndex)>) -> Self {
+        hits.sort_unstable();
+        return Self(hits);
+    }
+
+    fn tests(&self, site: u32) -> Result<HitSet, ModelError> {
+        let first = self.0.partition_point(|hit| return hit.0 < site);
+        return HitSet::new(
+            self.0
+                .get(first..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|hit| return hit.0 == site)
+                .map(|&(_, test)| return test)
+                .collect(),
+        );
+    }
 }
 
-fn loop_site(record: &FunctionRecord, planned: &LoopSite) -> Result<OpIndex, ReportError> {
-    let (LoopTest::Foreach { back, .. }
-    | LoopTest::PreTest { back, .. }
-    | LoopTest::PostTest { back, .. }) = &planned.test;
-    return record
-        .plan
-        .outcome(*back)
-        .map(|outcome| return outcome.site)
-        .ok_or_else(|| {
-            return ReportError::LoopWithoutTest {
-                function: record.key.clone(),
-                id: planned.id,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SiteBase(u32);
+
+impl SiteBase {
+    fn width(record: &FunctionRecord) -> Option<u32> {
+        let loops = record.loops.len().checked_mul(2)?;
+        return u32::try_from(record.outcomes.len().checked_add(loops)?).ok();
+    }
+
+    const fn outcome(self, number: u32) -> u32 {
+        return self.0.saturating_add(number);
+    }
+
+    fn loops(self, record: &FunctionRecord, number: u32) -> Self {
+        let outcomes = u32::try_from(record.outcomes.len()).unwrap_or(u32::MAX);
+        return Self(
+            self.0
+                .saturating_add(outcomes)
+                .saturating_add(number.saturating_mul(2)),
+        );
+    }
+
+    const fn zero(self) -> u32 {
+        return self.0;
+    }
+
+    const fn second(self) -> u32 {
+        return self.0.saturating_add(1);
+    }
+}
+
+fn site_bases(records: Records<'_>) -> Result<Vec<SiteBase>, ReportError> {
+    let mut next = vec![0_u32; records.files.len()];
+    return records
+        .functions
+        .iter()
+        .map(|record| {
+            let too_many = || {
+                return ReportError::TooManySites {
+                    function: record.key.clone(),
+                };
             };
-        });
+            let next = next.get_mut(slot_of(record.file.0)).ok_or_else(too_many)?;
+            let base = SiteBase(*next);
+            *next = SiteBase::width(record)
+                .and_then(|width| return next.checked_add(width))
+                .ok_or_else(too_many)?;
+            return Ok(base);
+        })
+        .collect();
 }
 
 fn function_model(
     record: &FunctionRecord,
-    mut tests: FunctionTests,
+    base: SiteBase,
+    sites: &Sites,
     paths: Option<Paths>,
 ) -> Result<Function, ReportError> {
-    let outcomes = record
-        .plan
-        .outcomes()
-        .iter()
-        .map(|outcome| {
+    let outcomes = (0_u32..)
+        .zip(&record.outcomes)
+        .map(|(number, outcome)| {
             return Outcome::new(
-                outcome.id,
+                OutcomeId::new(number),
                 outcome.site,
                 OutcomeKind::new(outcome.kind)?,
                 outcome.line,
                 None,
-                hit_set(tests.outcomes.remove(&outcome.id.get()).unwrap_or_default())?,
+                sites.tests(base.outcome(number))?,
             );
         })
         .collect::<Result<Vec<_>, ModelError>>()?;
-    let loops = record
-        .plan
-        .loops()
-        .iter()
-        .zip(
-            record
-                .zero_possible
-                .iter()
-                .copied()
-                .chain(core::iter::repeat(true)),
-        )
-        .map(|(planned, zero_possible)| {
-            let number = planned.id.get();
-            let zero = hit_set(tests.zero.remove(&number).unwrap_or_default())?;
+    let loops = (0_u32..)
+        .zip(&record.loops)
+        .map(|(number, planned)| {
+            let id = LoopId::new(number);
+            let at = base.loops(record, number);
+            let zero = sites.tests(at.zero())?;
             return Ok(Loop::new(
-                planned.id,
-                loop_site(record, planned)?,
-                MeasuredShape::new(planned.test.shape())?,
+                id,
+                planned.site.ok_or_else(|| {
+                    return ReportError::LoopWithoutTest {
+                        function: record.key.clone(),
+                        id,
+                    };
+                })?,
+                MeasuredShape::new(planned.shape)?,
                 planned.line,
-                zero_possible.then_some(zero),
-                hit_set(tests.second.remove(&number).unwrap_or_default())?,
+                planned.zero_possible.then_some(zero),
+                sites.tests(at.second())?,
             ));
         })
         .collect::<Result<Vec<_>, ReportError>>()?;
@@ -170,6 +221,22 @@ fn function_model(
         loops: IdSorted::new(loops)?,
         paths,
     });
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FunctionModels<'e> {
+    records: Records<'e>,
+    bases: Option<&'e [SiteBase]>,
+    paths: Option<&'e RecordedPaths<'e>>,
+}
+
+pub(crate) fn unhit_entry(records: Records<'_>, record: &FileRecord) -> Result<Entry, ReportError> {
+    let functions = FunctionModels {
+        records,
+        bases: None,
+        paths: None,
+    };
+    return entry(functions, record, &record.path, Hits::default());
 }
 
 pub(crate) struct RecordedPaths<'e> {
@@ -184,7 +251,7 @@ impl<'e> RecordedPaths<'e> {
             let Some(index) = index(subject) else {
                 continue;
             };
-            for &path in paths {
+            for path in paths {
                 taken.entry(path).or_default().push(index);
             }
         }
@@ -204,9 +271,11 @@ impl<'e> RecordedPaths<'e> {
             .range(Taken::of(id))
             .filter_map(|(&path, tests)| return Some((self.recorder.key(path)?, tests)))
             .map(|(key, tests)| {
+                let mut tests = tests.clone();
+                tests.sort_unstable();
                 return Ok(TakenPath {
                     key,
-                    hits: hit_set(tests.clone())?,
+                    hits: HitSet::new(tests)?,
                 });
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -224,58 +293,32 @@ impl<'e> RecordedPaths<'e> {
 }
 
 pub(crate) fn entry(
-    files: &Files,
+    functions: FunctionModels<'_>,
     record: &FileRecord,
     key_file: &FilePath,
-    hits: &[(Covered, TestIndex)],
-    paths: Option<&RecordedPaths<'_>>,
+    hits: Hits,
 ) -> Result<Entry, ReportError> {
-    let mut by_function: BTreeMap<FunctionId, FunctionTests> = BTreeMap::new();
-    let mut lines = Vec::new();
-    for &(covered, test) in hits {
-        match covered {
-            Covered::Line(_, line) => lines.push((line, test)),
-            Covered::Outcome(function, number) => by_function
-                .entry(function)
-                .or_default()
-                .outcomes
-                .entry(number)
-                .or_default()
-                .push(test),
-            Covered::Zero(function, number) => by_function
-                .entry(function)
-                .or_default()
-                .zero
-                .entry(number)
-                .or_default()
-                .push(test),
-            Covered::Second(function, number) => by_function
-                .entry(function)
-                .or_default()
-                .second
-                .entry(number)
-                .or_default()
-                .push(test),
-        }
-    }
-    let mut functions = BTreeMap::new();
+    let sites = Sites::new(hits.sites);
+    let mut models = BTreeMap::new();
     for (key, &id) in &record.functions {
-        let Some(function) = files.function(id) else {
+        let base = functions.bases.map_or(Some(SiteBase(0)), |bases| {
+            return bases.get(slot_of(id.0)).copied();
+        });
+        let Some((function, base)) = functions.records.function(id).zip(base) else {
             continue;
         };
-        let tests = by_function.remove(&id).unwrap_or_default();
-        let paths = match paths {
+        let paths = match functions.paths {
             Some(paths) => paths.of_function(id, function)?,
             None => None,
         };
-        functions.insert(
+        models.insert(
             key.in_file(key_file),
-            function_model(function, tests, paths)?,
+            function_model(function, base, &sites, paths)?,
         );
     }
     return Ok(Entry {
-        lines: line_hits(record.lines.iter().copied(), lines)?,
-        functions,
+        lines: line_hits(&record.lines, hits.lines)?,
+        functions: models,
     });
 }
 
@@ -340,23 +383,19 @@ fn digest(planned: &Planned<'_>) -> Result<Sha256, ReportError> {
     };
 }
 
-fn digests(planned: &[Planned<'_>]) -> Result<Vec<Sha256>, ReportError> {
+fn in_parallel<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
     let workers = thread::available_parallelism()
         .map_or(1, NonZeroUsize::get)
-        .min(planned.len());
-    let next = AtomicUsize::new(0);
+        .min(items.len());
+    let queue = Mutex::new(items.into_iter().enumerate());
+    let next = || return queue.lock().unwrap_or_else(PoisonError::into_inner).next();
     let mut done = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 return scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(file) = planned.get(index) else {
-                            return done;
-                        };
-                        done.push((index, digest(file)));
-                    }
+                    return core::iter::from_fn(next)
+                        .map(|(index, item)| return (index, work(item)))
+                        .collect::<Vec<_>>();
                 });
             })
             .collect();
@@ -370,87 +409,112 @@ fn digests(planned: &[Planned<'_>]) -> Result<Vec<Sha256>, ReportError> {
             .collect::<Vec<_>>();
     });
     done.sort_unstable_by_key(|&(index, _)| return index);
-    return done.into_iter().map(|(_, digest)| return digest).collect();
+    return done.into_iter().map(|(_, result)| return result).collect();
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    File(FileId),
-    Function(FunctionId),
+const BATCH_WEIGHT: usize = 1 << 23;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct HitCount {
+    lines: usize,
+    sites: usize,
 }
 
-const fn owner(covered: Covered) -> Owner {
-    return match covered {
-        Covered::Line(file, _) => Owner::File(file),
-        Covered::Outcome(function, _)
-        | Covered::Zero(function, _)
-        | Covered::Second(function, _) => Owner::Function(function),
-    };
-}
-
-const BATCH_HITS: usize = 1 << 24;
-
-struct Attributed<'e> {
-    files: &'e Files,
-    ids: Vec<FileId>,
-    tests: &'e Attribution<Covered>,
-    indexes: Vec<TestIndex>,
-}
-
-impl Attributed<'_> {
-    fn slot(&self, owner: Owner) -> Option<usize> {
-        let file = match owner {
-            Owner::File(file) => file,
-            Owner::Function(function) => self.files.function(function)?.file,
-        };
-        return self.ids.binary_search(&file).ok();
+impl HitCount {
+    const fn total(self) -> usize {
+        return self.lines.saturating_add(self.sites);
     }
+}
 
-    fn runs(&self, mut visit: impl FnMut(usize, &[Covered], TestIndex)) {
-        for ((_, covered), &index) in self.tests.subjects().zip(&self.indexes) {
-            for run in covered.chunk_by(|left, right| return owner(*left) == owner(*right)) {
-                let Some(&first) = run.first() else {
-                    continue;
+struct HitsByTest<'e> {
+    records: Records<'e>,
+    bases: &'e [SiteBase],
+    tests: &'e Attribution<Covered>,
+    indexes: &'e [TestIndex],
+}
+
+impl HitsByTest<'_> {
+    fn each(&self, mut visit: impl FnMut(usize, Covered, TestIndex)) {
+        for ((_, covered), &test) in self.tests.subjects().zip(self.indexes) {
+            for covered in covered {
+                let file = match covered {
+                    Covered::Line(file, _) => Some(file),
+                    Covered::Outcome(function, _)
+                    | Covered::Zero(function, _)
+                    | Covered::Second(function, _) => self
+                        .records
+                        .function(function)
+                        .map(|record| return record.file),
                 };
-                if let Some(slot) = self.slot(owner(first)) {
-                    visit(slot, run, index);
+                if let Some(file) = file {
+                    visit(slot_of(file.0), covered, test);
                 }
             }
         }
     }
 
-    fn counts(&self) -> Vec<usize> {
-        let mut counts = vec![0_usize; self.ids.len()];
-        self.runs(|slot, run, _| {
+    fn counts(&self) -> Vec<HitCount> {
+        let mut counts = vec![HitCount::default(); self.records.files.len()];
+        self.each(|slot, covered, _| {
             if let Some(count) = counts.get_mut(slot) {
-                *count = count.saturating_add(run.len());
+                let count = match covered {
+                    Covered::Line(..) => &mut count.lines,
+                    Covered::Outcome(..) | Covered::Zero(..) | Covered::Second(..) => {
+                        &mut count.sites
+                    }
+                };
+                *count = count.saturating_add(1);
             }
         });
         return counts;
     }
 
-    fn gather(&self, batch: &[Planned<'_>], counts: &[usize]) -> Vec<Vec<(Covered, TestIndex)>> {
-        let mut position = vec![None; self.ids.len()];
-        let mut buckets = Vec::with_capacity(batch.len());
+    fn site(&self, covered: Covered) -> Option<u32> {
+        let (function, number) = match covered {
+            Covered::Line(..) => return None,
+            Covered::Outcome(function, number)
+            | Covered::Zero(function, number)
+            | Covered::Second(function, number) => (function, number),
+        };
+        let base = *self.bases.get(slot_of(function.0))?;
+        let loops = || return Some(base.loops(self.records.function(function)?, number));
+        return match covered {
+            Covered::Line(..) => None,
+            Covered::Outcome(..) => Some(base.outcome(number)),
+            Covered::Zero(..) => loops().map(SiteBase::zero),
+            Covered::Second(..) => loops().map(SiteBase::second),
+        };
+    }
+
+    fn gather(&self, batch: &[Planned<'_>], counts: &[HitCount]) -> Vec<Hits> {
+        let mut position = vec![None; self.records.files.len()];
+        let mut gathered = Vec::with_capacity(batch.len());
         for (at, planned) in batch.iter().enumerate() {
             if let Some(marker) = position.get_mut(planned.slot) {
                 *marker = Some(at);
             }
-            buckets.push(Vec::with_capacity(
-                counts.get(planned.slot).copied().unwrap_or_default(),
-            ));
+            let count = counts.get(planned.slot).copied().unwrap_or_default();
+            gathered.push(Hits {
+                lines: Vec::with_capacity(count.lines),
+                sites: Vec::with_capacity(count.sites),
+            });
         }
-        self.runs(|slot, run, test| {
-            let bucket = position
+        self.each(|slot, covered, test| {
+            let hits = position
                 .get(slot)
                 .copied()
                 .flatten()
-                .and_then(|at| return buckets.get_mut(at));
-            if let Some(bucket) = bucket {
-                bucket.extend(run.iter().map(|&covered| return (covered, test)));
+                .and_then(|at| return gathered.get_mut(at));
+            let Some(hits) = hits else {
+                return;
+            };
+            if let Covered::Line(_, line) = covered {
+                hits.lines.push((line, test));
+            } else if let Some(site) = self.site(covered) {
+                hits.sites.push((site, test));
             }
         });
-        return buckets;
+        return gathered;
     }
 }
 
@@ -460,6 +524,17 @@ struct Planned<'e> {
     record: &'e FileRecord,
     key_file: FilePath,
     content: Content,
+}
+
+impl Planned<'_> {
+    fn weight(&self, counts: &[HitCount]) -> usize {
+        let hits = counts
+            .get(self.slot)
+            .map_or(0, |count| return count.total());
+        return hits
+            .saturating_add(self.record.lines.len())
+            .saturating_add(self.record.functions.len());
+    }
 }
 
 fn batch_lengths(sizes: impl IntoIterator<Item = usize>, budget: usize) -> Vec<usize> {
@@ -502,19 +577,37 @@ pub(crate) fn write_failure(target: &Path, error: &AtomicWriteError<ReportError>
     return format!("{action} {}: {error}", target.display());
 }
 
+fn encode(
+    encoder: &EntryEncoder,
+    functions: FunctionModels<'_>,
+    file: &Planned<'_>,
+    hits: Hits,
+) -> Result<EncodedEntry, ReportError> {
+    let sha256 = digest(file)?;
+    let Entry { lines, functions } = entry(functions, file.record, &file.key_file, hits)?;
+    let coverage = FileCoverage {
+        sha256,
+        lines,
+        functions,
+    };
+    return Ok(encoder.encode(file.path.clone(), &coverage)?);
+}
+
 impl Engine {
     fn plan<'e>(
         &'e self,
         paths: &PathBase,
-        counts: &[usize],
+        counts: &[HitCount],
     ) -> Result<Vec<Planned<'e>>, ReportError> {
         let mut planned = Vec::new();
-        for (slot, (_, record)) in self.files.iter().enumerate() {
+        for (slot, record) in self.files.records().files.iter().enumerate() {
             if !record.modelled() {
                 continue;
             }
             let Some(content) = compiled(record)? else {
-                let hit = counts.get(slot).is_some_and(|&count| return count > 0);
+                let hit = counts
+                    .get(slot)
+                    .is_some_and(|count| return count.total() > 0);
                 if record.lines.is_empty() && !hit {
                     continue;
                 }
@@ -558,15 +651,16 @@ impl Engine {
         let recorded = RecordedPaths::of(&self.paths, |subject| return index.get(subject).copied());
         drop(index);
         drop(subjects);
-        let attributed = Attributed {
-            files: &self.files,
-            ids: self.files.iter().map(|(id, _)| return id).collect(),
+        let records = self.files.records();
+        let bases = site_bases(records)?;
+        let hits = HitsByTest {
+            records,
+            bases: &bases,
             tests,
-            indexes,
+            indexes: &indexes,
         };
-        let counts = attributed.counts();
+        let counts = hits.counts();
         let planned = self.plan(&paths, &counts)?;
-        let sha256s = digests(&planned)?;
         let header = Header {
             generator: generator()?,
             settings,
@@ -574,32 +668,23 @@ impl Engine {
             tests: table,
         };
         let mut writer = ReportWriter::begin(out, &header).map_err(ReportError::Io)?;
-        let sizes = planned
-            .iter()
-            .map(|file| return counts.get(file.slot).copied().unwrap_or_default());
+        let functions = FunctionModels {
+            records,
+            bases: Some(&bases),
+            paths: Some(&recorded),
+        };
+        let weights = planned.iter().map(|file| return file.weight(&counts));
         let mut rest = planned.as_slice();
-        let mut sha256s = sha256s.into_iter();
-        for length in batch_lengths(sizes, BATCH_HITS) {
+        for length in batch_lengths(weights, BATCH_WEIGHT) {
             let (batch, remaining) = rest.split_at(length.min(rest.len()));
             rest = remaining;
-            let buckets = attributed.gather(batch, &counts);
-            for ((file, hits), sha256) in batch.iter().zip(buckets).zip(sha256s.by_ref()) {
-                let Entry { lines, functions } = entry(
-                    &self.files,
-                    file.record,
-                    &file.key_file,
-                    &hits,
-                    Some(&recorded),
-                )?;
-                drop(hits);
-                writer.entry(
-                    &file.path,
-                    &FileCoverage {
-                        sha256,
-                        lines,
-                        functions,
-                    },
-                )?;
+            let work = batch.iter().zip(hits.gather(batch, &counts)).collect();
+            let encoder = writer.encoder();
+            let entries = in_parallel(work, |(file, hits)| {
+                return encode(encoder, functions, file, hits);
+            });
+            for entry in entries {
+                writer.append(entry?)?;
             }
         }
         return writer.finish().map_err(ReportError::Io);

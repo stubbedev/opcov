@@ -53,11 +53,35 @@ fn member<W: Write, T: Serialize + ?Sized>(out: &mut W, name: &str, value: &T) -
     return Ok(());
 }
 
+#[derive(Debug, Clone)]
+pub struct EntryEncoder {
+    paths: PathBase,
+    tests: usize,
+}
+
+#[derive(Debug)]
+pub struct EncodedEntry {
+    path: SourcePath,
+    json: Vec<u8>,
+}
+
+impl EntryEncoder {
+    pub fn encode(
+        &self,
+        path: SourcePath,
+        file: &FileCoverage,
+    ) -> Result<EncodedEntry, WriteError> {
+        check_entry(&self.paths, self.tests, &path, file)?;
+        let mut json = Vec::new();
+        member(&mut json, path.as_str(), file)?;
+        return Ok(EncodedEntry { path, json });
+    }
+}
+
 #[derive(Debug)]
 pub struct ReportWriter<W: Write> {
     out: W,
-    paths: PathBase,
-    tests: usize,
+    encoder: EntryEncoder,
     previous: Option<SourcePath>,
 }
 
@@ -78,15 +102,28 @@ impl<W: Write> ReportWriter<W> {
         out.write_all(b":{")?;
         return Ok(Self {
             out,
-            paths: header.paths.clone(),
-            tests: header.tests.len(),
+            encoder: EntryEncoder {
+                paths: header.paths.clone(),
+                tests: header.tests.len(),
+            },
             previous: None,
         });
     }
 
+    #[must_use]
+    pub const fn encoder(&self) -> &EntryEncoder {
+        return &self.encoder;
+    }
+
     pub fn entry(&mut self, path: &SourcePath, file: &FileCoverage) -> Result<(), WriteError> {
+        let encoded = self.encoder.encode(path.clone(), file)?;
+        return self.append(encoded);
+    }
+
+    pub fn append(&mut self, entry: EncodedEntry) -> Result<(), WriteError> {
+        let EncodedEntry { path, json } = entry;
         if let Some(previous) = &self.previous
-            && previous >= path
+            && *previous >= path
         {
             return Err(WriteError::Model(Box::new(ModelError::NotAscending {
                 collection: Collection::Files,
@@ -94,12 +131,11 @@ impl<W: Write> ReportWriter<W> {
                 next: format!("{path:?}"),
             })));
         }
-        check_entry(&self.paths, self.tests, path, file)?;
         if self.previous.is_some() {
             self.out.write_all(b",")?;
         }
-        member(&mut self.out, path.as_str(), file)?;
-        self.previous = Some(path.clone());
+        self.out.write_all(&json)?;
+        self.previous = Some(path);
         return Ok(());
     }
 

@@ -8,7 +8,7 @@ use std::{
 };
 
 use opcov_core::{
-    cfg::{FilePath, Line},
+    cfg::{Analysis, FilePath, FunctionInput, FunctionKey, Line},
     encoding,
     filter::SkipReason,
     output::write_atomically,
@@ -29,7 +29,7 @@ use crate::{
     compiler,
     conflicts::{Conflict, Conflicts, Environment},
     engine::{
-        Covered, Engine, FileId, FileRecord, OffReason, Probe, Role, Roles, Unit, Verdict,
+        Covered, Engine, FileId, FileRecord, OffReason, Ordered, Probe, Role, Roles, Unit, Verdict,
         with_engine,
     },
     guard::{COLLECTION, Caught, EntryPoint, guard},
@@ -50,6 +50,15 @@ static FILE: ArgInfo<1> = ArgInfo::new(1, MAY_BE_ARRAY, [argument(c"file", MAY_B
 static TEST: ArgInfo<1> = ArgInfo::new(
     0,
     MAY_BE_ARRAY,
+    [optional_argument(
+        c"test",
+        MAY_BE_STRING | MAY_BE_NULL,
+        c"null",
+    )],
+);
+static FINISHED_TEST: ArgInfo<1> = ArgInfo::new(
+    0,
+    MAY_BE_VOID,
     [optional_argument(
         c"test",
         MAY_BE_STRING | MAY_BE_NULL,
@@ -78,6 +87,8 @@ pub(crate) const ENSURE_CAN_COLLECT: zend_function_entry =
     function_entry(c"opcov\\ensure_can_collect", ensure_can_collect, &VOID);
 pub(crate) const START: zend_function_entry = function_entry(c"opcov\\start", start, &VOID);
 pub(crate) const STOP: zend_function_entry = function_entry(c"opcov\\stop", stop, &TEST);
+pub(crate) const FINISH: zend_function_entry =
+    function_entry(c"opcov\\finish", finish, &FINISHED_TEST);
 pub(crate) const RESET: zend_function_entry = function_entry(c"opcov\\reset", reset, &VOID);
 pub(crate) const ATTRIBUTE_OUTSIDE: zend_function_entry =
     function_entry(c"opcov\\attribute_outside", attribute_outside, &OUTSIDE);
@@ -223,7 +234,13 @@ unsafe extern "C" fn start(execute_data: *mut zend_execute_data, _return_value: 
 }
 
 impl Engine {
-    fn collect_hits(&mut self) {
+    fn end_collection(&mut self, test: Option<&str>) {
+        self.collecting = false;
+        self.completed_cycles = self.completed_cycles.saturating_add(1);
+        self.drop_pending();
+        let subject = test.map(|test| return Subject::Test(test.to_owned()));
+        self.paths.close_window(subject.clone());
+        self.paths.cut_all();
         let orders = &mut self.scratch.orders;
         orders.clear();
         for list in &mut self.fired.covered {
@@ -231,17 +248,25 @@ impl Engine {
             orders.append(list);
         }
         orders.dedup();
+        if let Some(subject) = subject {
+            self.attribution.attribute(subject, orders);
+        }
+    }
+
+    fn keep_hits(&mut self) {
         self.scratch.covered.clear();
         self.scratch.covered.extend(
-            orders
+            self.scratch
+                .orders
                 .iter()
                 .filter_map(|&order| return Covered::from_order(order)),
         );
-        let hits = core::mem::take(&mut self.fired.hits);
-        self.fired.stopped.extend_from_slice(&hits);
-        let mut emptied = hits;
-        emptied.clear();
-        self.fired.hits = emptied;
+        self.fired.stopped.append(&mut self.fired.hits);
+    }
+
+    fn rearm_every_hit(&mut self) {
+        self.attribute_strays(Bucket::BetweenTests);
+        self.rearm_all();
     }
 }
 
@@ -251,7 +276,10 @@ enum TestArgument<'a> {
     Given(&'a str),
 }
 
-unsafe fn test_argument<'a>(execute_data: *mut zend_execute_data) -> TestArgument<'a> {
+unsafe fn test_argument<'a>(
+    entry: EntryPoint,
+    execute_data: *mut zend_execute_data,
+) -> TestArgument<'a> {
     let mut raw: *const c_char = core::ptr::null();
     let mut length = 0_usize;
     // SAFETY: the caller passes the frame of this call.
@@ -266,24 +294,28 @@ unsafe fn test_argument<'a>(execute_data: *mut zend_execute_data) -> TestArgumen
     let Ok(test) = str::from_utf8(bytes) else {
         php::throw(
             Exception::Value,
-            "opcov\\stop(): Argument #1 ($test) must be valid UTF-8",
+            &format!("{}: Argument #1 ($test) must be valid UTF-8", entry.name()),
         );
         return TestArgument::Refused;
     };
     if test.is_empty() {
         php::throw(
             Exception::Value,
-            "opcov\\stop(): Argument #1 ($test) must not be empty",
+            &format!("{}: Argument #1 ($test) must not be empty", entry.name()),
         );
         return TestArgument::Refused;
     }
     return TestArgument::Given(test);
 }
 
-unsafe extern "C" fn stop(execute_data: *mut zend_execute_data, return_value: *mut zval) {
-    guard(EntryPoint::Stop, (), || {
-        // SAFETY: the engine calls this handler with the frame of this call.
-        let test = match unsafe { test_argument(execute_data) } {
+unsafe fn end(
+    entry: EntryPoint,
+    execute_data: *mut zend_execute_data,
+    then: impl FnOnce(&mut Engine) -> Caught<()>,
+) {
+    guard(entry, (), || {
+        // SAFETY: the caller passes the frame the engine handed to its handler.
+        let test = match unsafe { test_argument(entry, execute_data) } {
             TestArgument::Refused => return,
             TestArgument::Absent => None,
             TestArgument::Given(test) => Some(test),
@@ -293,22 +325,28 @@ unsafe extern "C" fn stop(execute_data: *mut zend_execute_data, return_value: *m
             refuse(&reason);
             return;
         }
-        let stopped = with_engine(|engine| -> Caught<bool> {
+        let ended = with_engine(|engine| -> Caught<bool> {
             if !engine.collecting {
                 return Ok(false);
             }
-            engine.collecting = false;
-            engine.completed_cycles = engine.completed_cycles.saturating_add(1);
-            engine.drop_pending();
-            engine.collect_hits();
-            let subject = test.map(|test| return Subject::Test(test.to_owned()));
-            engine.paths.close_window(subject.clone());
-            engine.paths.cut_all();
-            if let Some(subject) = subject {
-                engine
-                    .attribution
-                    .attribute(subject, &engine.scratch.covered);
-            }
+            engine.end_collection(test);
+            then(engine)?;
+            return Ok(true);
+        });
+        if matches!(ended, None | Some(Ok(false))) {
+            php::throw(
+                Exception::Logic,
+                &format!("{} was called without opcov\\start()", entry.name()),
+            );
+        }
+    });
+}
+
+unsafe extern "C" fn stop(execute_data: *mut zend_execute_data, return_value: *mut zval) {
+    // SAFETY: the engine calls this handler with the frame of this call.
+    unsafe {
+        end(EntryPoint::Stop, execute_data, |engine| {
+            engine.keep_hits();
             let Engine {
                 hits,
                 files,
@@ -316,22 +354,26 @@ unsafe extern "C" fn stop(execute_data: *mut zend_execute_data, return_value: *m
                 ..
             } = engine;
             // SAFETY: the engine passes this call's return slot.
-            match unsafe { hits.emit(files, &scratch.covered, return_value) } {
+            match hits.emit(files, &scratch.covered, return_value) {
                 Some(emitted) => emitted?,
                 None => php::throw(
                     Exception::Runtime,
                     "opcov\\stop() cannot allocate the keys of its result",
                 ),
             }
-            return Ok(true);
+            return Ok(());
         });
-        if matches!(stopped, None | Some(Ok(false))) {
-            php::throw(
-                Exception::Logic,
-                "opcov\\stop() was called without opcov\\start()",
-            );
-        }
-    });
+    }
+}
+
+unsafe extern "C" fn finish(execute_data: *mut zend_execute_data, _return_value: *mut zval) {
+    // SAFETY: the engine calls this handler with the frame of this call.
+    unsafe {
+        end(EntryPoint::Finish, execute_data, |engine| {
+            engine.rearm_every_hit();
+            return Ok(());
+        });
+    }
 }
 
 unsafe extern "C" fn reset(execute_data: *mut zend_execute_data, _return_value: *mut zval) {
@@ -344,8 +386,7 @@ unsafe extern "C" fn reset(execute_data: *mut zend_execute_data, _return_value: 
             if engine.collecting {
                 return true;
             }
-            engine.attribute_strays(Bucket::BetweenTests);
-            engine.rearm_all();
+            engine.rearm_every_hit();
             return false;
         });
         if collecting == Some(true) {
@@ -466,7 +507,7 @@ impl Engine {
             .files
             .get(file)
             .ok_or_else(|| return format!("file {file:?} is not recorded"))?;
-        return report::entry(&self.files, record, &record.path, &[], None)
+        return report::unhit_entry(self.files.records(), record)
             .map(|entry| return (&record.path, entry))
             .map_err(|error| return format!("{}: {error}", record.path));
     }
@@ -613,8 +654,10 @@ impl Engine {
             .collect();
         let failed: Map<String, Value> = self
             .files
+            .records()
+            .files
             .iter()
-            .filter_map(|(_, record)| {
+            .filter_map(|record| {
                 let unmodelled = record.unmodelled.as_ref()?;
                 return Some((
                     record.path.to_string(),
@@ -714,6 +757,8 @@ unsafe extern "C" fn get_status(execute_data: *mut zend_execute_data, return_val
     });
 }
 
+type NamedInput = (FunctionKey, Result<FunctionInput, String>);
+
 fn role_names(roles: Roles) -> Vec<&'static str> {
     return roles.iter().map(Role::name).collect();
 }
@@ -782,7 +827,7 @@ impl Engine {
         });
     }
 
-    fn debug_info(&self, requested: &[u8]) -> Value {
+    fn debug_info(&self, requested: &[u8], inputs: Vec<NamedInput>) -> Value {
         let decision = self
             .request
             .as_ref()
@@ -802,17 +847,21 @@ impl Engine {
         let Some(record) = self.files.get(file) else {
             return Value::Null;
         };
-        let functions: Map<String, Value> = record
-            .functions
-            .iter()
-            .filter_map(|(key, &id)| return Some((key, &self.files.function(id)?.analysis)))
-            .map(|(key, analysis)| {
-                return (
-                    key.in_file(&record.path).to_string(),
-                    serde_json::to_value(analysis).unwrap_or_else(|error| {
-                        return Value::String(format!("cannot serialise the analysis: {error}"));
-                    }),
-                );
+        let functions: Map<String, Value> = inputs
+            .into_iter()
+            .map(|(key, input)| {
+                let analysis = input
+                    .and_then(|input| {
+                        return Analysis::try_from(input).map_err(|error| return error.to_string());
+                    })
+                    .and_then(|analysis| {
+                        return serde_json::to_value(analysis)
+                            .map_err(|error| return error.to_string());
+                    })
+                    .unwrap_or_else(|error| {
+                        return Value::String(format!("cannot describe the analysis: {error}"));
+                    });
+                return (key.to_string(), analysis);
             })
             .collect();
         let units: Vec<&Unit> = self
@@ -839,31 +888,6 @@ impl Engine {
 }
 
 #[cfg(feature = "engine-selftest")]
-impl Engine {
-    fn cfg_inputs(&self, requested: &[u8]) -> Value {
-        let Some(record) = self
-            .find_file(requested)
-            .and_then(|file| return self.files.get(file))
-        else {
-            return Value::Object(Map::new());
-        };
-        return record
-            .functions
-            .iter()
-            .filter_map(|(key, &id)| return Some((key, &self.files.function(id)?.input)))
-            .map(|(key, input)| {
-                return (
-                    key.in_file(&record.path).to_string(),
-                    serde_json::to_value(input).unwrap_or_else(|error| {
-                        return Value::String(format!("cannot serialise the CFG input: {error}"));
-                    }),
-                );
-            })
-            .collect();
-    }
-}
-
-#[cfg(feature = "engine-selftest")]
 unsafe extern "C" fn selftest_cfg_inputs(
     execute_data: *mut zend_execute_data,
     return_value: *mut zval,
@@ -877,11 +901,26 @@ unsafe extern "C" fn selftest_cfg_inputs(
         }
         // SAFETY: the argument string stays alive during this call.
         let bytes = unsafe { core::slice::from_raw_parts(text.cast::<u8>(), length) };
-        if let Some(file) = with_engine(|engine| return engine.find_file(bytes)).flatten() {
+        let file = with_engine(|engine| return engine.find_file(bytes)).flatten();
+        let inputs = file.map_or_else(Vec::new, |file| {
             compiler::record(Some(file));
-        }
-        let built = with_engine(|engine| return engine.cfg_inputs(bytes))
-            .unwrap_or_else(|| return Value::Object(Map::new()));
+            return compiler::inputs(file);
+        });
+        let built = inputs
+            .into_iter()
+            .map(|(key, input)| {
+                let value = input
+                    .and_then(|input| {
+                        return serde_json::to_value(input)
+                            .map_err(|error| return error.to_string());
+                    })
+                    .unwrap_or_else(|error| {
+                        return Value::String(format!("cannot describe the CFG input: {error}"));
+                    });
+                return (key.to_string(), value);
+            })
+            .collect::<Map<String, Value>>()
+            .into();
         // SAFETY: the engine passes this call's return slot.
         if unsafe { php::emit(return_value, &built) }.is_err() {
             return;
@@ -899,10 +938,12 @@ unsafe extern "C" fn get_debug_info(execute_data: *mut zend_execute_data, return
         }
         // SAFETY: the argument string stays alive during this call.
         let bytes = unsafe { core::slice::from_raw_parts(text.cast::<u8>(), length) };
-        if let Some(file) = with_engine(|engine| return engine.find_file(bytes)).flatten() {
+        let file = with_engine(|engine| return engine.find_file(bytes)).flatten();
+        let inputs = file.map_or_else(Vec::new, |file| {
             compiler::probe_all(file);
-        }
-        let built = with_engine(|engine| return engine.debug_info(bytes)).unwrap_or_else(|| {
+            return compiler::inputs(file);
+        });
+        let built = with_engine(|engine| return engine.debug_info(bytes, inputs)).unwrap_or_else(|| {
             return json!({"skip_reason": "collection is off", "executable_lines": [], "functions": {}, "probes": [], "units": 0});
         });
         // SAFETY: the engine passes this call's return slot.
