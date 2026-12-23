@@ -171,10 +171,6 @@ func collectViewData(renders []viewData, flows []views.Flow) viewData {
 	return data
 }
 
-func rendersNeeded(lowered string, needles map[string]bool) bool {
-	return needles[strings.ToLower(methodMake)] && rendersViews(lowered)
-}
-
 func rendersViews(lowered string) bool {
 	return slices.ContainsFunc(renderNeedles, func(needle string) bool { return strings.Contains(lowered, needle) })
 }

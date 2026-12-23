@@ -119,7 +119,7 @@ type passed struct {
 	classes Classes
 	first   Classes
 	each    Classes
-	payload payload
+	payload payload `frozen:"-"`
 }
 
 func (p passed) forCopy(user, parent string) passed {

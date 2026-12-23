@@ -42,6 +42,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
+- `opcov consumers` keeps what each file uses in `.opcov/results-go.cache`. The next
+  search analyses only the files a change can affect, and none when nothing changed
+  ([docs/cli.md](docs/cli.md#the-caches)).
 - The extension needs less memory: the hits of a test take one to two bytes each instead
   of twelve, and a function keeps its branches and loops instead of its control-flow
   graph. `\opcov\write_report()` builds the entries of the report on every core.
@@ -112,6 +115,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `opcov consumers` reports uses whose name is not in the source, such as
+  `$post->load($relation)`, also when nothing else in the file names the target.
+  Only `opcov serve` found them.
 - `opcov graph --diff` works on a diff that adds a Laravel migration, instead of
   failing with "cannot discover the Laravel runtime", and the base side reads the
   migrations the diff deletes.

@@ -23,8 +23,6 @@ const (
 	wantSection  = "want"
 	skipSection  = "skip"
 	testsSection = "tests"
-	analysedWord = "analysed"
-	analysedLine = analysedWord + " %d"
 	useLine      = "%s:%d %s %s"
 )
 
@@ -237,11 +235,7 @@ func TestUses(t *testing.T) {
 			t.Fatalf("request: %v", err)
 		}
 		found := searcher(t, a.project(t, a.overlay())).Uses(request)
-		want := a.want()
 		var got []string
-		if len(want) > 0 && strings.HasPrefix(want[0], analysedWord) {
-			got = append(got, fmt.Sprintf(analysedLine, found.Analysed))
-		}
 		for _, use := range found.Uses {
 			got = append(got, fmt.Sprintf(useLine, use.Path, use.Line, use.Target, use.Resolution))
 		}

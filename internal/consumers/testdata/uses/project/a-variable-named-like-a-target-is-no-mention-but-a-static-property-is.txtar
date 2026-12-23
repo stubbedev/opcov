@@ -1,6 +1,5 @@
 {"targets": ["property App\\Services\\Settings::zone"], "within": ["app/Uses/Variables.php", "app/Uses/StaticProperty.php"]}
 -- want --
-analysed 1
 app/Uses/StaticProperty.php:11 property App\Services\Settings::zone typed
 -- app/Services/Settings.php --
 <?php

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
@@ -17,6 +18,7 @@ const (
 	consumersFixture = "../../testdata/projects/project"
 	scriptsFixture   = "../../testdata/projects/scripts"
 	renderTarget     = `method App\Services\Report::render`
+	settledFiles     = 2100 * time.Millisecond
 	rustCacheName    = "index.cache"
 	rustCache        = "opcov scan cache 1\n"
 	renderDiff       = "diff --git a/app/Services/Report.php b/app/Services/Report.php\n--- a/app/Services/Report.php\n+++ b/app/Services/Report.php\n@@ -21 +21 @@\n-    {\n+    {\n"
@@ -48,14 +50,14 @@ func TestConsumersWritesEachFormat(t *testing.T) {
 				"  app/Uses/Receivers.php:13-24\tmethod App\\Uses\\Receivers::run\t[depth 1] uses method App\\Services\\Report::render\n" +
 				"uses opcov could not type, so they are no consumers:\n" +
 				"  app/Uses/Receivers.php:21\tmethod App\\Uses\\Receivers::run\tuses method App\\Services\\Report::render: the receiver's type is unknown\n" +
-				"consumers: 1 changed member(s), 1 consumer(s), 0 by name, 1 untyped use(s); analysed 20 of 30 project file(s); 53 file(s) indexed, 2 model(s), 1 facade(s)\n",
+				"consumers: 1 changed member(s), 1 consumer(s), 0 by name, 1 untyped use(s); analysed 30 of 30 project file(s); 53 file(s) indexed, 2 model(s), 1 facade(s)\n",
 		},
 		{
 			name: "json writes the same answer as one object",
 			args: []string{"--target", renderTarget, "--format", "json"},
 			stdout: `{"changed":[],"consumers":[{"depth":1,"path":"app/Uses/Receivers.php","first":13,"last":24,"member":"method App\\Uses\\Receivers::run","uses":["method App\\Services\\Report::render"],"resolution":"typed"}],` +
 				`"unresolved_uses":[{"path":"app/Uses/Receivers.php","line":21,"member":"method App\\Uses\\Receivers::run","target":"method App\\Services\\Report::render","reason":"receiver"}],` +
-				`"analysed":16,"untyped":[],"index":{"scanned":53,"sources":30,"models":2,"facades":1},"routes":[],"unresolved":[],"served":false}` + "\n",
+				`"analysed":30,"untyped":[],"index":{"scanned":53,"sources":30,"models":2,"facades":1},"routes":[],"unresolved":[],"served":false}` + "\n",
 		},
 		{
 			name:   "files lists the typed consumers and counts what it left out on standard error",
@@ -151,6 +153,39 @@ func TestConsumersReusesItsIndexCacheAndRebuildsACorruptOne(t *testing.T) {
 	})
 }
 
+func TestConsumersReusesItsResultsAndRebuildsCorruptOnes(t *testing.T) {
+	root := consumersProject(t)
+	results := live.ResultsPath(root)
+	search := []string{consumersName, "--root", root, "--target", renderTarget, "--format", "json", "--no-serve"}
+	time.Sleep(settledFiles)
+	cold := runOpcov(search...)
+	written, err := os.ReadFile(results)
+	if cold.code != exitOK || err != nil {
+		t.Fatalf("exit %d, stderr %q, results %v", cold.code, cold.stderr, err)
+	}
+	before, err := os.Stat(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warm := runOpcov(search...); warm != cold {
+		t.Errorf("a search from stored results answered %+v, want %+v", warm, cold)
+	}
+	if after, err := os.Stat(results); err != nil || !os.SameFile(before, after) {
+		t.Errorf("a search of an unchanged project rewrote its results (%v)", err)
+	}
+	written[len(written)/2] ^= 1
+	if err := os.WriteFile(results, written, fileMode); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt := runOpcov(search...)
+	if rebuilt.code != exitOK || rebuilt.stdout != cold.stdout || !strings.Contains(rebuilt.stderr, "opcov: rebuilding the results cache "+results+", because") {
+		t.Errorf("corrupt results gave exit %d, stdout %q, stderr %q", rebuilt.code, rebuilt.stdout, rebuilt.stderr)
+	}
+	if again := runOpcov(search...); again != cold {
+		t.Errorf("a search from the rebuilt results answered %+v, want %+v", again, cold)
+	}
+}
+
 func TestConsumersLeavesTheRustIndexCacheAlone(t *testing.T) {
 	root := consumersProject(t)
 	rust := local.Path(root, rustCacheName)
@@ -178,6 +213,9 @@ func TestConsumersWithTestsLeavesTheIndexCacheUnwritten(t *testing.T) {
 	}
 	if _, err := os.Stat(live.CachePath(root)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("--tests wrote the index cache: %v", err)
+	}
+	if _, err := os.Stat(live.ResultsPath(root)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("--tests wrote the results cache: %v", err)
 	}
 }
 

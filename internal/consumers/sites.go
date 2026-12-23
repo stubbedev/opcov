@@ -658,26 +658,6 @@ func (c *collector) staticProperty(fetch ast.StaticPropertyFetch) {
 	c.push(fetch.Node(), PropertyUse{Member: ast.VariableName(c.source.Src, variable), Receivers: class.classes, Dispatch: class.dispatch})
 }
 
-func namesDynamically(source *index.Source) bool {
-	dynamic := false
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
-		if dynamic {
-			return false
-		}
-		switch n.Kind() {
-		case ast.KindMethodCall, ast.KindPropertyFetch, ast.KindStaticCall, ast.KindClassConstFetch:
-			_, name, _ := ast.MemberAccess(n)
-			_, literal := memberName(name, source.Src)
-			dynamic = !literal
-		case ast.KindStaticPropertyFetch:
-			_, literal := ast.As[ast.Variable](ast.Narrow[ast.StaticPropertyFetch](n).Name())
-			dynamic = !literal
-		}
-		return true
-	})
-	return dynamic
-}
-
 type enclosing struct {
 	method    string
 	static    bool

@@ -1,3 +1,0 @@
-{"targets": ["method App\\Services\\Report::render"], "within": ["app/Uses/Lookalike.php"]}
--- want --
-analysed 0

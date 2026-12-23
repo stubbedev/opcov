@@ -187,7 +187,11 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 
 func (p *Project) on(s *snapshot) *Project {
 	fixed := *p
-	fixed.disk, fixed.lookups = s, &lookups{}
+	fixed.disk, fixed.lookups = s, &lookups{disk: s}
+	fixed.env = recordingEnvironment{Environment: p.env, variables: &fixed.lookups.variables}
+	for _, input := range p.autoload.Layout().Inputs() {
+		fixed.lookups.read.add(hostfs.Name(input))
+	}
 	var fsys fs.FS = s
 	if overlay, ok := p.fsys.(overlayFS); ok {
 		overlay.base = s

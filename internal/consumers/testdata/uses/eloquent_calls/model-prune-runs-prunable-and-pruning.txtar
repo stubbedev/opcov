@@ -2,3 +2,4 @@
 -- want --
 app/Uses/Prune.php:11 method App\Models\Post::prunable typed
 app/Uses/Prune.php:11 method App\Models\Post::pruning typed
+app/Uses/Relations.php:18 method App\Models\Post::prunable unresolved_name

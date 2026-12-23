@@ -44,9 +44,8 @@ func Unresolved(x *index.Index) []Untyped {
 }
 
 type Search struct {
-	Uses     []Use
-	Analysed int
-	Untyped  []Untyped
+	Uses    []Use
+	Untyped []Untyped
 }
 
 type copyOf struct {
@@ -65,42 +64,31 @@ type resolved struct {
 
 type facts struct {
 	resolved   []resolved
-	words      map[string]bool
-	dynamic    bool
 	untyped    string
 	registered registered
 	wired      wired
 	renders    viewData
 }
 
-func (f *facts) mentions(needles map[string]bool, namesMembers bool) bool {
-	if namesMembers && f.dynamic {
-		return true
-	}
-	for word := range needles {
-		if f.words[word] {
-			return true
-		}
-	}
-	return false
+type memo struct {
+	once   sync.Once
+	facts  atomic.Pointer[facts]
+	stored []byte
 }
 
-type memo struct {
-	once  sync.Once
-	facts atomic.Pointer[facts]
-}
+func (m *memo) known() bool { return m.stored != nil || m.facts.Load() != nil }
+
+func (m *memo) analysed() bool { return m.stored == nil && m.facts.Load() != nil }
 
 type survey struct {
-	source  *index.Source
-	dynamic func() bool
-	hooks   func() *hooks
+	source *index.Source
+	hooks  func() *hooks
 }
 
 func newSurvey(source *index.Source) *survey {
 	return &survey{
-		source:  source,
-		dynamic: sync.OnceValue(func() bool { return namesDynamically(source) }),
-		hooks:   sync.OnceValue(func() *hooks { return scanHooks(source) }),
+		source: source,
+		hooks:  sync.OnceValue(func() *hooks { return scanHooks(source) }),
 	}
 }
 
@@ -122,7 +110,6 @@ type Searcher struct {
 	framework  func() *framework
 	viewData   func() viewData
 	returned   func() *inferredReturns
-	implied    func() map[int]*facts
 	plugins    []analyzer.Extender
 	analyzers  *sync.Pool
 }
@@ -173,32 +160,6 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.attributes = sync.OnceValues(s.readAttributes)
 	s.framework = sync.OnceValue(s.newFramework)
 	s.viewData = sync.OnceValue(s.newViewData)
-	s.implied = sync.OnceValue(s.newImplied)
-}
-
-func (s *Searcher) newImplied() map[int]*facts {
-	catalog, h := s.x.Views(), s.x.Hierarchy()
-	var templates []int
-	for i, source := range s.x.Sources() {
-		if _, ok := catalog.Template(source.Path); ok {
-			templates = append(templates, i)
-		}
-	}
-	found := make([]*facts, len(templates))
-	parallel.For(len(templates), func(at int) {
-		source := s.x.Sources()[templates[at]]
-		template, _ := catalog.Template(source.Path)
-		found[at] = s.templateFacts(source, template, nil, func(p *prepared, reparsed *index.Source) *facts {
-			f := &facts{words: map[string]bool{}}
-			f.imply(h, p, reparsed.Tree)
-			return f
-		})
-	})
-	implied := make(map[int]*facts, len(templates))
-	for at, i := range templates {
-		implied[i] = found[at]
-	}
-	return implied
 }
 
 func (s *Searcher) newViewData() viewData {
@@ -299,9 +260,11 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 	if !named && !s.mayMoveGuards(i, edited.Names) {
 		s.guards = guards
 	}
-	s.reinferReturns(func(source *index.Source) bool {
+	touched := func(source *index.Source) bool {
 		return source.Path == path || edited.Names.MentionedIn(source.Src)
-	}, edited.Names)
+	}
+	s.reinferReturns(touched, edited.Names)
+	s.forgetStored(touched)
 	parallel.For(len(s.memos), func(i int) {
 		if edited.Names.MentionedIn(s.x.Sources()[i].Src) {
 			s.memos[i] = &memo{}
@@ -344,7 +307,7 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 			return
 		}
 		from, _ := donor.x.Position(source.Path)
-		if donor.memos[from].facts.Load() == nil && moved.MentionedIn(source.Src) {
+		if !donor.memos[from].analysed() && moved.MentionedIn(source.Src) {
 			return
 		}
 		s.memos[i] = donor.memos[from]
@@ -366,7 +329,13 @@ func (s *Searcher) Warm() {
 
 func (s *Searcher) facts(i int) *facts {
 	m := s.memos[i]
-	m.once.Do(func() { m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers, surroundings{})) })
+	m.once.Do(func() {
+		if m.stored != nil {
+			m.facts.Store(factsCodec().Thaw(m.stored))
+			return
+		}
+		m.facts.Store(s.analyse(s.x.Sources()[i], s.analyzers, surroundings{}))
+	})
 	return m.facts.Load()
 }
 
@@ -418,7 +387,7 @@ func (s *Searcher) templateFacts(source *index.Source, template *views.Template,
 func reparsedFacts(source *index.Source, src string, analyse func(*index.Source) *facts) *facts {
 	reparsed, err := index.Reparse(source, src)
 	if err != nil {
-		return &facts{words: map[string]bool{}, untyped: err.Error()}
+		return &facts{untyped: err.Error()}
 	}
 	f := analyse(reparsed)
 	if err := reparsed.Tree.Close(); err != nil {
@@ -429,20 +398,12 @@ func reparsedFacts(source *index.Source, src string, analyse func(*index.Source)
 
 func (f *facts) imply(h *index.Hierarchy, p *prepared, tree *ast.File) {
 	for _, i := range p.implied(h, tree) {
-		f.add(resolved{line: i.line, reference: i.reference, floor: target.Typed})
+		f.resolved = append(f.resolved, resolved{line: i.line, reference: i.reference, floor: target.Typed})
 	}
-}
-
-func (f *facts) add(entry resolved) {
-	for _, word := range entry.reference.words() {
-		f.words[word] = true
-		f.dynamic = f.dynamic || word == ""
-	}
-	f.resolved = append(f.resolved, entry)
 }
 
 func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around surroundings, line func(uint32) uint32, imply func(*facts)) *facts {
-	f := &facts{words: map[string]bool{}}
+	f := &facts{}
 	if len(source.Tree.Errors) > 0 {
 		f.untyped = source.Tree.Errors[0].Message
 	}
@@ -468,7 +429,7 @@ func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around s
 				entry.reference = site.reference.forCopy(site.scope.Class, "")
 			}
 		}
-		f.add(entry)
+		f.resolved = append(f.resolved, entry)
 	}
 	if imply != nil {
 		imply(f)
@@ -494,27 +455,10 @@ func (s *Searcher) copies(h *index.Hierarchy, trait string) []copyOf {
 	return copies
 }
 
-func (s *Searcher) wanted(request target.Request, m *matcher) []int {
-	needles := m.needles()
-	namesMembers := m.namesMembers()
-	everywhere := m.implied()
-	implied := s.implied()
+func (s *Searcher) wanted(request target.Request) []int {
 	var wanted []int
 	for i, source := range s.x.Sources() {
-		if !request.Searches(source.Path) {
-			continue
-		}
-		if f, ok := implied[i]; ok && f.mentions(needles, namesMembers) {
-			wanted = append(wanted, i)
-			continue
-		}
-		if f := s.memos[i].facts.Load(); f != nil {
-			if f.mentions(needles, namesMembers) {
-				wanted = append(wanted, i)
-			}
-			continue
-		}
-		if everywhere || mentions(source.Lowered(), needles) || namesMembers && s.surveys[i].dynamic() || rendersNeeded(source.Lowered(), needles) {
+		if request.Searches(source.Path) {
 			wanted = append(wanted, i)
 		}
 	}
@@ -527,7 +471,7 @@ func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Sea
 	f := s.framework()
 	untyped := append(slices.Clone(f.registry.untyped), s.consult(request.Targets)...)
 	m := newMatcher(f, request.Targets, changed)
-	wanted := s.wanted(request, m)
+	wanted := s.wanted(request)
 	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
 	needles := m.needles()
 	var found []Use
@@ -549,7 +493,7 @@ func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Sea
 	found = merged(found)
 	untyped = append(untyped, s.returned().failures()...)
 	slices.SortFunc(untyped, func(a, b Untyped) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Error, b.Error)) })
-	return Search{Uses: found, Analysed: len(wanted), Untyped: slices.Compact(untyped)}
+	return Search{Uses: found, Untyped: slices.Compact(untyped)}
 }
 
 func (s *Searcher) consult(targets []target.Target) []Untyped {
@@ -633,7 +577,7 @@ func uses(m *matcher, path string, entry resolved, using string) []Use {
 func (s *Searcher) Analysed() int {
 	count := 0
 	for i := range s.memos {
-		if s.memos[i].facts.Load() != nil {
+		if s.memos[i].known() {
 			count++
 		}
 	}

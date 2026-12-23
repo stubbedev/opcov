@@ -276,28 +276,6 @@ func (m *matcher) memberMatches(reference Reference, scope index.Scope) []match 
 	panic(reference)
 }
 
-func (m *matcher) namesMembers() bool { return len(m.members) > 0 }
-
-func isImplied(name string) bool {
-	return slices.ContainsFunc(impliedMethods, func(method string) bool { return strings.EqualFold(method, name) })
-}
-
-func (m *matcher) implied() bool {
-	for key := range m.members {
-		if key.kind == target.Method && isImplied(key.member) {
-			return true
-		}
-	}
-	for _, a := range m.armed {
-		for _, o := range a.trigger.occasions {
-			if slices.ContainsFunc(o.needles(m.f), isImplied) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (m *matcher) wants(reference Reference, needles map[string]bool) bool {
 	return slices.ContainsFunc(reference.words(), func(word string) bool { return word == "" || needles[word] })
 }

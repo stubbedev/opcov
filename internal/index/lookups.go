@@ -14,7 +14,11 @@ func (s *nameSet) has(name string) bool {
 	return ok
 }
 
-type lookups struct{ read, stated, listed nameSet }
+type lookups struct {
+	read, stated, listed nameSet
+	variables            sync.Map
+	disk                 *snapshot
+}
 
 type lookupFS struct {
 	fs.FS

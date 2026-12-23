@@ -156,13 +156,17 @@ func (s *Searcher) spread(moved index.Names) {
 				left = append(left, source)
 				continue
 			}
-			for d := range ownBodies(source) {
-				if refinable(s.x.Hierarchy(), d.member) {
-					moved.Add(d.member.Name())
-				}
-			}
+			s.addInferred(source, moved)
 		}
 		pending = left
+	}
+}
+
+func (s *Searcher) addInferred(source *index.Source, into index.Names) {
+	for d := range ownBodies(source) {
+		if refinable(s.x.Hierarchy(), d.member) {
+			into.Add(d.member.Name())
+		}
 	}
 }
 

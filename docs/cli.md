@@ -819,23 +819,30 @@ scripts are consumers like any others, with `member` null for code outside a
 function. Config files make their `::class` references visible; which config
 keys are calls is not modelled.
 
-### The index cache
+### The caches
 
-A search in process keeps what it learned from each file in
-`<root>/.opcov/index.cache`, and the next search parses only the files that
-changed: a project file is reused while its content is the same, a vendor
-file while `composer.lock` is the same. It also keeps the return types opcov
-inferred for functions and methods declared without one. Those depend on the
-whole project, so they are reused only while everything the index read
-before inferring them is unchanged: the content of every file it read, every
-directory listing and every check that a file or directory exists, the
-autoload maps, `composer.lock` for vendor files, and the opcov build. Any
-such change infers them all again. A cache written by another opcov
-build is ignored, and a corrupt one is rebuilt with a note on standard
-error; either way the results are the same as without a cache. The cache is
-written to a temporary file and renamed into place, so concurrent searches
-never read a partial one. `opcov serve` uses it too, when it starts and when
-it rebuilds its index. Add `.opcov/` to `.gitignore`.
+A search in process keeps two files in `<root>/.opcov/`, and the next search
+starts from them. Add `.opcov/` to `.gitignore`.
+
+`index-go.cache` holds what opcov read from each file. The next search parses
+only the files that changed: a project file is reused while its content is the
+same, a vendor file while its size, inode and timestamps are the same.
+
+`results-go.cache` holds what each project file uses. When nothing changed, the
+next search analyses no file. After an edit it analyses the changed files and
+those the edit can affect. The results are dropped as a whole when something
+else they depend on changed: a vendor file, a Composer or framework file opcov
+read, a directory listing, whether some file exists, or an environment
+variable. They are also dropped when an edit changes the class hierarchy or
+what the framework registers. The first search writes the file, except when a
+file outside the project sources changed in the two seconds before it.
+
+A cache written by another opcov build is ignored, and a corrupt one is rebuilt
+with a note on standard error; either way the results are the same as without a
+cache. Both files are written to a temporary file and renamed into place, so
+concurrent searches never read a partial one. `opcov serve` and `opcov graph`
+use the index cache, and `opcov serve` the results too, when it starts. A
+search with `--tests` writes neither.
 
 ### What a use is
 
@@ -1541,13 +1548,9 @@ policy method).
 says on standard error how many by-name consumers it left out. The text and
 JSON outputs list them for review.
 
-A file is analysed only when it names a target as a whole word, or when it
-could reach a target without spelling it: every file when a target is a
-magic method that implicit calls reach (`__toString`, `__invoke`, `__get`,
-…), and a file that names members dynamically (`$x->$name()`, a callable
-pair whose method is not a literal) when a target is a member. Each file is
-analysed at most once however many levels search it; `analysed` counts
-those files. When the analyzer fails on a file, its uses are matched
+Every searched file is analysed, or its results are taken from
+[the results cache](#the-caches), at most once however many levels search it;
+`analysed` counts those files. When the analyzer fails on a file, its uses are matched
 by name, as for a receiver of unknown type, and the file is listed under
 `untyped` with the analyzer's error.
 
@@ -1601,7 +1604,7 @@ not have, untracked ones included, is absent. One `git cat-file --batch`
 reads them all. The rest of the project, `vendor/` and the autoload maps
 included, comes from the working tree as for `--diff`.
 
-The head index is cached in `<root>/.opcov/index.cache` like a search by
+The head index is cached in `<root>/.opcov/index-go.cache` like a search by
 `consumers`, and the base index reuses that cache for every unchanged file
 without writing to it. With `--head` or `--tests` the head index reads the
 cache without writing it. Both indexes are built at the same time, so both

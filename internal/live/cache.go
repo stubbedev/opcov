@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 
+	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/output"
@@ -14,7 +16,10 @@ import (
 
 const (
 	cacheName     = "index-go.cache"
-	noticeRebuild = "opcov: rebuilding the index cache %s, because %v\n"
+	resultsName   = "results-go.cache"
+	noticeRebuild = "opcov: rebuilding the %s cache %s, because %v\n"
+	indexCache    = "index"
+	resultsCache  = "results"
 	errCacheRead  = "cannot read %s: %w"
 	errNotice     = "cannot write a notice: %w"
 )
@@ -40,10 +45,7 @@ func (s Store) read(path string) (*index.Cache, error) {
 		return index.NewCache(s.Identity), nil
 	}
 	if errors.Is(err, index.ErrCorruptCache) {
-		if _, err := fmt.Fprintf(s.Notices, noticeRebuild, path, err); err != nil {
-			return nil, fmt.Errorf(errNotice, err)
-		}
-		return index.NewCache(s.Identity), nil
+		return index.NewCache(s.Identity), s.rebuilding(indexCache, path, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf(errCacheRead, path, err)
@@ -51,11 +53,89 @@ func (s Store) read(path string) (*index.Cache, error) {
 	return c, nil
 }
 
-func write(path string, c *index.Cache) error {
+func (s Store) rebuilding(cache, path string, because error) error {
+	if _, err := fmt.Fprintf(s.Notices, noticeRebuild, cache, path, because); err != nil {
+		return fmt.Errorf(errNotice, err)
+	}
+	return nil
+}
+
+func write(path string, encode func(*bufio.Writer) error) error {
 	if err := local.CreateParent(path); err != nil {
 		return err
 	}
-	return output.WriteAtomically(path, func(w *bufio.Writer) error { return c.Encode(w) })
+	return output.WriteAtomically(path, encode)
+}
+
+func ResultsPath(root string) string { return local.Path(root, resultsName) }
+
+func (s Store) results(root string) (*consumers.Results, error) {
+	path := ResultsPath(root)
+	data, err := os.ReadFile(path) //nolint:gosec
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf(errCacheRead, path, err)
+	}
+	held, err := consumers.DecodeResults(data, s.Identity)
+	if errors.Is(err, consumers.ErrCorruptResults) {
+		return nil, s.rebuilding(resultsCache, path, err)
+	}
+	return held, err
+}
+
+func (l *Live) Save() error {
+	if !l.sources.persisted() {
+		return nil
+	}
+	held, err := l.searcher.Results()
+	if err != nil || held == nil {
+		return err
+	}
+	return write(ResultsPath(l.Root()), func(w *bufio.Writer) error { return held.Encode(w, l.store.Identity) })
+}
+
+type searched struct {
+	index, donor *index.Index
+	searcher     *consumers.Searcher
+}
+
+func (s searched) close() error {
+	err := s.index.Close()
+	if s.donor != nil {
+		err = errors.Join(err, s.donor.Close())
+	}
+	return err
+}
+
+func (s Store) search(p *index.Project, sources Sources) (found searched, err error) {
+	scans, err := s.scans(p.Root())
+	if err != nil {
+		return searched{}, err
+	}
+	defer func() { err = errors.Join(err, scans.Close()) }()
+	if found.index, err = build(p, scans, sources); err != nil {
+		return searched{}, err
+	}
+	found.searcher = consumers.New(found.index, consumers.Runtime(found.index))
+	if !sources.persisted() {
+		return found, nil
+	}
+	held, err := s.results(p.Root())
+	if held != nil {
+		found.donor, err = found.searcher.Reuse(held, func(changed map[string]index.Overlaid) (*index.Index, error) {
+			before, err := p.Overlaid(changed)
+			if err != nil {
+				return nil, err
+			}
+			return index.Build(before, scans)
+		})
+	}
+	if err != nil {
+		return searched{}, errors.Join(err, found.close())
+	}
+	return found, nil
 }
 
 func (s Store) Build(p *index.Project, sources Sources) (*index.Index, error) {
@@ -76,7 +156,7 @@ func build(p *index.Project, scans *index.Scans, sources Sources) (*index.Index,
 		return nil, err
 	}
 	if built.Changed && sources.persisted() {
-		if err := write(CachePath(p.Root()), built.Cache); err != nil {
+		if err := write(CachePath(p.Root()), func(w *bufio.Writer) error { return built.Cache.Encode(w) }); err != nil {
 			return nil, errors.Join(err, built.Index.Close())
 		}
 	}

@@ -32,6 +32,9 @@ type Answer struct {
 
 type Live struct {
 	project  *index.Project
+	sources  Sources
+	store    Store
+	found    searched
 	index    *index.Index
 	searcher *consumers.Searcher
 	prover   *outcomes.Prover
@@ -53,12 +56,12 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 		return nil, err
 	}
 	p = sources.Scoped(p)
-	x, err := store.Build(p, sources)
+	found, err := store.search(p, sources)
 	if err != nil {
 		return nil, err
 	}
-	plugins := consumers.Runtime(x)
-	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), prover: outcomes.New(x, plugins), caches: caches, inputs: read}, nil
+	x := found.index
+	return &Live{project: p, sources: sources, store: store, found: found, index: x, searcher: found.searcher, prover: outcomes.New(x, consumers.Runtime(x)), caches: caches, inputs: read}, nil
 }
 
 func (l *Live) Root() string { return l.project.Root() }
@@ -97,4 +100,4 @@ func (w *Live) Outcomes(wanted map[string]outcomes.Sites) (map[string]outcomes.O
 	return w.prover.Typed(wanted)
 }
 
-func (w *Live) Close() error { return w.index.Close() }
+func (w *Live) Close() error { return w.found.close() }

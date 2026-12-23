@@ -289,7 +289,10 @@ func (f finder) search(query consumers.Query) (answer live.Answer, err error) {
 			return live.Answer{}, err
 		}
 	}
-	return l.Answer(query)
+	if answer, err = l.Answer(query); err != nil {
+		return live.Answer{}, err
+	}
+	return answer, l.Save()
 }
 
 func routesOf(matches *cli.Matches) (*routes.Routes, *failure.Failure) {

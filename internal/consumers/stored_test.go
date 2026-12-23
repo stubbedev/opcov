@@ -1,0 +1,242 @@
+package consumers
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stubbedev/opcov/internal/frozen"
+	"github.com/stubbedev/opcov/internal/index"
+)
+
+var projects = filepath.Join("..", "..", "testdata", "projects")
+
+func built(t *testing.T, root string, scans *index.Scans) (*index.Project, *Searcher) {
+	t.Helper()
+	p, err := index.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := index.Build(p, scans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := x.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return p, New(x, Runtime(x))
+}
+
+func TestEveryFactThawsAsItWasFound(t *testing.T) {
+	entries, err := os.ReadDir(projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := 0
+	for _, entry := range entries {
+		if _, err := os.Stat(filepath.Join(projects, entry.Name(), index.RootManifest)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		t.Run(entry.Name(), func(t *testing.T) {
+			_, s := built(t, filepath.Join(projects, entry.Name()), index.NewScans(nil))
+			for i, source := range s.x.Sources() {
+				want := s.facts(i)
+				block, err := factsCodec().Freeze(want)
+				if errors.Is(err, frozen.ErrSkipped) {
+					continue
+				}
+				if err != nil {
+					t.Errorf("%s: %v", source.Path, err)
+					continue
+				}
+				if got := factsCodec().Thaw(block); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: thawed\n%+v\nwant\n%+v", source.Path, got, want)
+				}
+				stored++
+			}
+		})
+	}
+	if stored == 0 {
+		t.Error("no facts were stored")
+	}
+}
+
+const (
+	sharedClass   = "<?php\n\nnamespace App\\Shared;\n\n%s\n{\n%s\n}\n"
+	storingBuild  = "build"
+	settledFiles  = 2100 * time.Millisecond
+	vendoredClass = "vendor/laravel/framework/src/Illuminate/Support/Arr.php"
+)
+
+type edited struct {
+	t    *testing.T
+	root string
+}
+
+func (e edited) put(name, text string) {
+	e.t.Helper()
+	path := filepath.Join(e.root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e edited) class(name, header, body string) {
+	e.t.Helper()
+	e.put(sharedDirectory+name+".php", fmt.Sprintf(sharedClass, header, body))
+}
+
+func returningProject(t *testing.T) edited {
+	t.Helper()
+	e := edited{t: t, root: t.TempDir()}
+	if err := os.CopyFS(e.root, os.DirFS(filepath.Join(projects, "project"))); err != nil {
+		t.Fatal(err)
+	}
+	const fetches = "public function fetch(): int { return 1; }"
+	e.class("Repo", "class Repo", fetches)
+	e.class("OtherRepo", "class OtherRepo", fetches)
+	e.class("Source", "class Source", "public function make() { return new Repo(); }")
+	e.class("Relay", "class Relay", "public function pass(Source $source) { return $source->make(); }")
+	e.class("Caller", "class Caller", "public function run(Relay $relay, Source $source): int { return $relay->pass($source)->fetch(); }\n"+
+		"public function later(): void { (new Later())->arrive()->fetch(); }")
+	time.Sleep(settledFiles)
+	return e
+}
+
+func (e edited) reusing(stored []byte) (s *Searcher, reused bool) {
+	e.t.Helper()
+	scans := index.NewScans(nil)
+	p, s := built(e.t, e.root, scans)
+	if stored != nil {
+		held, err := DecodeResults(stored, []byte(storingBuild))
+		if err != nil || held == nil {
+			e.t.Fatalf("DecodeResults = %v, %v", held, err)
+		}
+		donor, err := s.Reuse(held, func(changed map[string]index.Overlaid) (*index.Index, error) {
+			before, err := p.Overlaid(changed)
+			if err != nil {
+				return nil, err
+			}
+			return index.Build(before, scans)
+		})
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		if donor != nil {
+			e.t.Cleanup(func() {
+				if err := donor.Close(); err != nil {
+					e.t.Error(err)
+				}
+			})
+		}
+	}
+	if err := scans.Close(); err != nil {
+		e.t.Fatal(err)
+	}
+	return s, slices.ContainsFunc(s.memos, func(m *memo) bool { return m.stored != nil })
+}
+
+func (e edited) unlikeFresh(s *Searcher) []string {
+	e.t.Helper()
+	_, alone := built(e.t, e.root, index.NewScans(nil))
+	return unequalFacts(s, alone)
+}
+
+func (e edited) stored(s *Searcher) []byte {
+	e.t.Helper()
+	results, err := s.Results()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if results == nil {
+		return nil
+	}
+	var encoded bytes.Buffer
+	w := bufio.NewWriter(&encoded)
+	if err := errors.Join(results.Encode(w, []byte(storingBuild)), w.Flush()); err != nil {
+		e.t.Fatal(err)
+	}
+	return encoded.Bytes()
+}
+
+func TestStoredResultsAreWhatAFreshAnalysisFinds(t *testing.T) {
+	e := returningProject(t)
+	var stored []byte
+	for _, step := range []struct {
+		name   string
+		edit   func()
+		reused bool
+	}{
+		{"nothing is stored yet", func() {}, false},
+		{"nothing changed", func() {}, true},
+		{"a body returns another class", func() { e.class("Source", "class Source", "public function make() { return new OtherRepo(); }") }, true},
+		{"nothing changed since", func() {}, true},
+		{"a missing class appears", func() { e.class("Later", "class Later", "public function arrive() { return new Repo(); }") }, false},
+		{"a body changes beside it", func() {
+			e.class("Relay", "class Relay", "public function pass(Source $source) { return $source->make() ?: null; }")
+		}, true},
+		{"an override appears", func() {
+			e.class("ChildSource", "class ChildSource extends Source", "public function make() { return new Repo(); }")
+		}, false},
+		{"a class disappears", func() {
+			if err := os.Remove(filepath.Join(e.root, sharedDirectory, "Later.php")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a config file changes", func() { e.put("config/app.php", "<?php\nreturn ['name' => \\App\\Shared\\Repo::class];\n") }, false},
+		{"a vendor file changes", func() {
+			e.put(vendoredClass, "<?php\nnamespace Illuminate\\Support;\nclass Arr { public static function get($a, $b) { return new \\App\\Shared\\Repo(); } }\n")
+		}, false},
+	} {
+		step.edit()
+		s, reused := e.reusing(stored)
+		if step.reused && !reused {
+			t.Errorf("%s: nothing was reused", step.name)
+		}
+		if unequal := e.unlikeFresh(s); len(unequal) > 0 {
+			t.Errorf("%s: the reused facts of %v differ from fresh ones", step.name, unequal)
+		}
+		if written := e.stored(s); written != nil {
+			stored = written
+		}
+	}
+	if held, err := DecodeResults(stored, []byte("another build")); held != nil || err != nil {
+		t.Errorf("results of another build decode as %v, %v", held, err)
+	}
+	damaged := bytes.Clone(stored)
+	damaged[len(damaged)/2] ^= 1
+	if _, err := DecodeResults(damaged, []byte(storingBuild)); !errors.Is(err, ErrCorruptResults) {
+		t.Errorf("damaged results decode with %v, want %v", err, ErrCorruptResults)
+	}
+}
+
+func TestAnEditInPlaceForgetsTheStoredResultsItMoves(t *testing.T) {
+	e := returningProject(t)
+	fresh, _ := e.reusing(nil)
+	fresh.Warm()
+	s, reused := e.reusing(e.stored(fresh))
+	if !reused {
+		t.Fatal("nothing was reused")
+	}
+	const source = "public function make() { return new OtherRepo(); }"
+	e.class("Source", "class Source", source)
+	if rebuild, err := s.Edit(sharedDirectory+"Source.php", fmt.Appendf(nil, sharedClass, "class Source", source)); err != nil || rebuild != index.InPlace {
+		t.Fatalf("Edit = %v, %v", rebuild, err)
+	}
+	if unequal := e.unlikeFresh(s); len(unequal) > 0 {
+		t.Errorf("the facts of %v differ from fresh ones", unequal)
+	}
+}

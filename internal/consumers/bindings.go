@@ -37,7 +37,7 @@ type product struct {
 	class    string
 	built    bool
 	tag      string
-	returned []ast.Expr
+	returned []ast.Expr `frozen:"-"`
 }
 
 type containerBinding struct {
