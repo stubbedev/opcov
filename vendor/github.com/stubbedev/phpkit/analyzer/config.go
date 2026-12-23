@@ -25,6 +25,7 @@ const (
 	StrictImplicitMixed
 	StrictFloats
 	StrictMaybes
+	StrictBuiltins
 )
 
 type Feature uint64

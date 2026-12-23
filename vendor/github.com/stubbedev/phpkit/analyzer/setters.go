@@ -69,6 +69,7 @@ func (w *setterWalk) follow(look codex.Lookup) {
 
 func (w *setterWalk) collect(look codex.Lookup) bool {
 	m := look.Member()
+	w.a.readsTwin(m.File())
 	if m.Flags()&symbols.Static != 0 || m.Body()&w.untold != 0 || slices.Contains(w.through, m) || writesHooked(w.class, m) {
 		return false
 	}
@@ -166,6 +167,7 @@ func handsThisOut(k codex.Class) bool {
 }
 
 func (a *Analyzer) laterWritten(k codex.Class, m codex.Member, property string, untold codex.BodyFlags, writer codex.Member) bool {
+	a.readsTwin(m.File())
 	for name := range m.CallsAnywhere() {
 		called, ok := k.Method(name)
 		if !ok || called.Member() != writer && (&propertyWrites{a: a, class: k, property: property, untold: untold}).in(called) {
@@ -244,6 +246,7 @@ func (a *Analyzer) keepsSetter(called declared, rest string) bool {
 }
 
 func (w *propertyWrites) in(look codex.Lookup) bool {
+	w.a.readsTwin(look.Member().File())
 	m := look.Member()
 	if slices.Contains(w.visited, m) {
 		return false

@@ -611,6 +611,7 @@ func (a *Analyzer) excessTypeArguments(excess Code, t types.Type, at ast.Span) {
 
 func (a *Analyzer) takesArguments(k codex.Class) int {
 	templates := k.Decl().NumTemplates()
+	a.showsTwin([]string{k.Name()})
 	for _, e := range a.hooks.generics {
 		templates = max(templates, e.TypeArguments(k))
 	}

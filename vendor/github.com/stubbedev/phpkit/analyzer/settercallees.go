@@ -36,6 +36,7 @@ func (c setterCallees) writes(property string) bool {
 }
 
 func (a *Analyzer) setterCalleesOf(k codex.Class, look codex.Lookup) setterCallees {
+	a.readsTwin(look.Member().File())
 	m := look.Member()
 	if m.Body()&setterCalleesUnresolved == 0 {
 		return setterCallees{}

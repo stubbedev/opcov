@@ -344,6 +344,7 @@ type class struct {
 	ancestors []ancestor
 	args      []types.Type
 	members   []resolved
+	places    memberPlaces
 	arena     *types.Arena
 	stale     atomic.Bool
 }
@@ -558,8 +559,9 @@ func (cl *class) bindTrait(p *class, args list) bool {
 }
 
 func (cl *class) ancestorIndex(name string) int {
-	for i, a := range cl.ancestors {
-		if strings.EqualFold(a.cls.decl.Name(), name) {
+	for i := range cl.ancestors {
+		decl := cl.ancestors[i].cls.decl
+		if int(decl.r().name.length) == len(name) && token.EqualFoldASCII(decl.Name(), name) {
 			return i
 		}
 	}
@@ -696,6 +698,7 @@ func (c *Codebase) members(cl *class, direct directParents) {
 	slices.SortStableFunc(set.out, compareResolved)
 	set.settle()
 	cl.members = slices.Clone(set.out)
+	cl.places = placeMembers(cl.members)
 	c.scratch, c.owners = set.out[:0], set.owners[:0]
 }
 
@@ -841,11 +844,15 @@ func documented(m Member) bool {
 }
 
 func (cl *class) lookup(kind symbols.MemberKind, name string) (*resolved, bool) {
-	i, ok := slices.BinarySearchFunc(cl.members, name, func(r resolved, name string) int { return compareMember(kind, name, &r) })
-	if !ok {
-		return nil, false
+	if cl.places != nil {
+		return cl.places.find(cl.members, kind, name)
 	}
-	return &cl.members[i], true
+	for i := range cl.members {
+		if r := &cl.members[i]; r.names(kind, name) {
+			return r, true
+		}
+	}
+	return nil, false
 }
 
 func (k Class) Decl() ClassLike { return k.c.decl }

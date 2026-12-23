@@ -383,7 +383,6 @@ const (
 	PossiblyNumericKey
 	UnprovenVarTag
 	UnprovenReturn
-	UnprovenResult
 	UncaughtError
 	UnprovenCall
 	UnprovenMember
@@ -770,7 +769,6 @@ const (
 	codePossiblyNumericKey                     = "possibly-numeric-key"
 	codeUnprovenVarTag                         = "unproven-var-tag"
 	codeUnprovenReturn                         = "unproven-return"
-	codeUnprovenResult                         = "unproven-result"
 	codeUncaughtError                          = "uncaught-error"
 	codeUnprovenCall                           = "unproven-call"
 	codeUnprovenMember                         = "unproven-member"
@@ -1126,7 +1124,6 @@ const (
 	psalmPossiblyNumericKey                     = ""
 	psalmUnprovenVarTag                         = ""
 	psalmUnprovenReturn                         = ""
-	psalmUnprovenResult                         = ""
 	psalmUncaughtError                          = ""
 	psalmUnprovenCall                           = ""
 	psalmUnprovenMember                         = ""
@@ -1750,7 +1747,6 @@ var codeTable = [MaxCodes]codeInfo{
 	PossiblyNumericKey:                     {codePossiblyNumericKey, psalmPossiblyNumericKey, proofRules, shapeFormatted, msgSpecific},
 	UnprovenVarTag:                         {codeUnprovenVarTag, psalmUnprovenVarTag, proofRules, shapeFormatted, msgSpecific},
 	UnprovenReturn:                         {codeUnprovenReturn, psalmUnprovenReturn, proofRules, shapeFormatted, msgSpecific},
-	UnprovenResult:                         {codeUnprovenResult, psalmUnprovenResult, proofRules, shapeFormatted, msgSpecific},
 	UncaughtError:                          {codeUncaughtError, psalmUncaughtError, proofRules, shapeFormatted, msgSpecific},
 	UnprovenCall:                           {codeUnprovenCall, psalmUnprovenCall, proofRules, shapeFormatted, msgSpecific},
 	UnprovenMember:                         {codeUnprovenMember, psalmUnprovenMember, proofRules, shapeFormatted, msgSpecific},

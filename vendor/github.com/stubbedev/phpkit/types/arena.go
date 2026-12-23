@@ -87,6 +87,7 @@ type builder struct {
 	outlines  map[ID]shapeOutline
 	places    []int
 	constants [2][]string
+	watch     *Watch
 }
 
 func NewArena() *Arena {
@@ -148,6 +149,9 @@ func (a *Arena) intern(parts ...string) (uint32, uint32) {
 	}
 	var at uint32
 	a.text, at = a.texts.Dedupe(a.text, start)
+	if a.watch != nil {
+		a.watch.sight(at, a.text[at:at+uint32(length)])
+	}
 	return at, uint32(length)
 }
 

@@ -162,6 +162,12 @@ func (a *Analyzer) callableMethod(k codex.Class, receiver types.Type, name strin
 }
 
 func (a *Analyzer) extensionMethod(x MemberAccess) (ResolvedMethod, bool) {
+	m, ok := a.askMethod(x)
+	a.asked(twinAsk{kind: askedMethod, of: x, callee: m.Callee, gives: m.Callable, ok: ok})
+	return m, ok
+}
+
+func (a *Analyzer) askMethod(x MemberAccess) (ResolvedMethod, bool) {
 	for _, e := range a.hooks.methods {
 		if m, ok := e.Method(a.arena, x); ok {
 			return m, true
@@ -857,8 +863,7 @@ func (a *Analyzer) invoke(c callee, args []argument, at ast.Span) (types.Type, [
 	binds = a.markReturn(c, returns, binds, at)
 	result := a.nullForVoid(a.unwrapped(a.expand(a.bind(returns, binds, c))))
 	if a.builtin(c) {
-		result = a.pastEnd(c, result)
-		a.provenResult(c, result, at)
+		result = a.declaredResult(c, a.pastEnd(c, result))
 	}
 	return result, a.keepBinds(binds)
 }
@@ -3933,6 +3938,12 @@ func (a *Analyzer) fetchNamed(p ast.PropertyFetch, object types.Type, name strin
 }
 
 func (a *Analyzer) extensionProperty(x MemberAccess) (types.Type, bool) {
+	t, ok := a.askProperty(x)
+	a.asked(twinAsk{kind: askedProperty, of: x, gives: t, ok: ok})
+	return t, ok
+}
+
+func (a *Analyzer) askProperty(x MemberAccess) (types.Type, bool) {
 	for _, e := range a.hooks.properties {
 		if t, ok := e.Property(a.arena, x); ok {
 			return t, true
@@ -4041,12 +4052,21 @@ func shapeProperty(object types.Type, name string) types.Type {
 }
 
 func (a *Analyzer) refinedProperty(x MemberAccess, declared types.Type) types.Type {
+	t, ok := a.askPropertyType(x, declared)
+	a.asked(twinAsk{kind: askedPropertyType, of: x, declared: declared, gives: t, ok: ok})
+	if !ok {
+		return declared
+	}
+	return t
+}
+
+func (a *Analyzer) askPropertyType(x MemberAccess, declared types.Type) (types.Type, bool) {
 	for _, e := range a.hooks.propertyTypes {
 		if t, ok := e.PropertyType(a.arena, x, declared); ok {
-			return t
+			return t, true
 		}
 	}
-	return declared
+	return types.Type{}, false
 }
 
 func (a *Analyzer) propertyType(k codex.Class, look codex.Lookup, receiver types.Type) types.Type {

@@ -29,13 +29,12 @@ const (
 	msgUnprovenCast    = "%s turns %s into an int, which can leave the integer range"
 	msgUnprovenOperand = "nothing shows that %s can be applied to %s and %s"
 	msgUnprovenWrite   = "nothing shows that the readonly property %s::$%s is not set yet"
-	msgUnprovenResult  = "nothing shows that %s returns %s: PHP declares that it can return %s"
 )
 
 var provenByOthers = codes(MismatchedVarTag, UninitializedProperty, UnsetProperty, UninitializedRead, UnprovenArgument)
 
 func (c *Config) EnableProofRules() {
-	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes
+	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins
 	c.enableGroup(proofRules)
 	for code := range registeredCodes() {
 		if provenByOthers.has(code) {
@@ -236,31 +235,27 @@ func (a *Analyzer) returnsInEveryCase(declared, t types.Type, s *scope) bool {
 		(truth == types.AlwaysTruthy || a.returnsInEveryCase(declared.Else(), t, s))
 }
 
-func (a *Analyzer) provenResult(c callee, result types.Type, at ast.Span) {
-	if !a.reports(codes(UnprovenResult)) || isUnknown(result) {
-		return
+// declaredResult adds the null and false that PHP declares for a builtin and
+// its documentation leaves out.
+func (a *Analyzer) declaredResult(c callee, result types.Type) types.Type {
+	if a.strict&StrictBuiltins == 0 || isUnknown(result) {
+		return result
 	}
 	if readsPosition(c) {
-		a.missingResult(c, result, a.arena.Null(), at)
-		return
+		return a.arena.Union(result, a.arena.Null())
 	}
 	hooked := c.subject.class == token.TextNone && len(a.hooks.returns.functions[string(a.hooks.lowered(c.subject.name))]) > 0
 	if hooked || c.returns.Kind() == types.KindNever ||
 		a.anyOf(c.returns, func(atom types.Type) bool { return isConditional(atom) || isTemplate(atom) }) {
-		return
+		return result
 	}
 	native := a.arena.Import(c.member.Native())
 	for _, absent := range [...]types.Type{a.arena.Null(), a.arena.False()} {
 		if !native.IsNil() && !isUnknown(native) && a.check.Contains(native, absent) {
-			a.missingResult(c, result, absent, at)
+			result = a.arena.Union(result, absent)
 		}
 	}
-}
-
-func (a *Analyzer) missingResult(c callee, result, absent types.Type, at ast.Span) {
-	if !a.check.Contains(result, absent) {
-		a.breach(UnprovenResult, at, msgUnprovenResult, c.subject, result, absent)
-	}
+	return result
 }
 
 func (a *Analyzer) provenCaught(thrown types.Type, at ast.Span) {

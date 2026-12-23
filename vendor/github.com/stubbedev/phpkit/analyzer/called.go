@@ -147,6 +147,7 @@ func (a *Analyzer) enterFile(f *codex.File) func() {
 func (a *Analyzer) readable(f *codex.File) bool { return f == a.file || a.load != nil }
 
 func (a *Analyzer) fileInput(f *codex.File) Input {
+	a.readsTwin(f)
 	if f == a.file {
 		return a.input()
 	}

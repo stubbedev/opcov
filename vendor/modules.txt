@@ -28,7 +28,7 @@ github.com/stubbedev/fsd
 # github.com/stubbedev/memory-go v0.7.0
 ## explicit; go 1.27.5
 github.com/stubbedev/memory-go
-# github.com/stubbedev/phpkit v0.0.0-20261223155735-62ac5447034d
+# github.com/stubbedev/phpkit v0.0.0-20261223171026-015dbdb3213e
 ## explicit; go 1.27.5
 github.com/stubbedev/phpkit/analyzer
 github.com/stubbedev/phpkit/ast

@@ -173,6 +173,9 @@ type Analyzer struct {
 	lowerNames      map[string]loweredName
 	numLowerNames   loweredName
 	usersOf         map[string][]codex.TraitUser
+	twin            *twin
+	leastTwins      int
+	refusedTwin     bool
 	targetBuf       []declared
 	targetKeys      []callableKey
 	declarationBuf  []declaration
@@ -239,7 +242,7 @@ func New(cb *codex.Codebase, cfg Config) *Analyzer {
 		printfFormats: map[string]printfFormat{}, shapes: map[string]propertyShape{}, expanded: map[types.Type]types.Type{}, apart: map[typePair]types.Type{}, places: map[string]int{}, joinedPairs: map[[2]valued]valued{}, mirroredTypes: map[mirroring]types.Type{}, asserting: newAssertingCalls(), keysSeen: map[types.Type]ast.Span{}, manyKeysSeen: map[types.Type]ast.Span{}, keyPlaces: map[types.Type]int{}, siblingPlaces: map[string]int{}, called: map[calledKey]calledExit{}, signatures: map[signatureKey][]parameter{},
 		setterCallees: map[setterCalleeKey]setterCallees{}, setterUntolds: map[string]codex.BodyFlags{}, followedReturns: map[followedKey]types.Type{},
 		patterns: map[string]*pcre.Pattern{}, matchShapes: map[matchedShape]types.Type{}, analysed: cfg.Analysed, collected: map[string]*collectedFile{}, lowerNames: map[string]loweredName{}, usersOf: map[string][]codex.TraitUser{},
-		load: cfg.Load, loaded: map[string]Input{},
+		load: cfg.Load, loaded: map[string]Input{}, leastTwins: leastTwins,
 	}
 	a.normalize(a.arena)
 	a.normalize(a.recording.staged)
@@ -269,6 +272,26 @@ func (a *Analyzer) Inspect(in Input, dst *types.Arena) Result {
 	return a.rec.finish(a.issues, dst)
 }
 
+// forgetTypes drops the types kept to not make them again.
+func (a *Analyzer) forgetTypes() {
+	a.propagations = propagations{}
+	clear(a.apart)
+	clear(a.joinedPairs)
+	clear(a.mirroredTypes)
+	clear(a.expanded)
+	clear(a.matchShapes)
+	clear(a.signatures)
+	a.signed = a.signed[:0]
+	a.forgetFollowed()
+}
+
+// forgetFollowed drops what following the bodies of calls gave.
+func (a *Analyzer) forgetFollowed() {
+	clear(a.called)
+	clear(a.followedReturns)
+	clear(a.setterCallees)
+}
+
 func (a *Analyzer) normalize(arena *types.Arena) {
 	arena.NormalizeAgainst(a.cb)
 	arena.KeepArraysApart(a.features&FeatureKeepArraysApart != 0)
@@ -279,29 +302,19 @@ func (a *Analyzer) run(in Input) {
 	a.anonymous = a.anonymous[:0]
 	a.constants, a.holdsConstants = a.constants[:0], false
 	a.links.entries = a.links.entries[:0]
-	a.propagations = propagations{}
-	clear(a.apart)
-	clear(a.joinedPairs)
-	clear(a.mirroredTypes)
-	clear(a.expanded)
+	a.forgetTypes()
 	clear(a.printfFormats)
 	a.printfPieces, a.placed = a.printfPieces[:0], a.placed[:0]
-	clear(a.matchShapes)
 	a.asserting.clear()
-	clear(a.called)
-	clear(a.setterCallees)
 	clear(a.setterUntolds)
 	clear(a.ownWalk.visited)
 	a.letOut = a.letOut[:0]
-	clear(a.followedReturns)
 	a.calledPaths = a.calledPaths[:0]
 	a.calledAssigned = a.calledAssigned[:0]
 	a.hooks.noted = a.hooks.noted[:0]
 	a.flow.points, a.flow.anything, a.flow.noted = a.flow.points[:0], false, a.flow.noted[:0]
 	a.flow.evaluated = a.flow.evaluated[:0]
 	a.flow.mixed.reset()
-	clear(a.signatures)
-	a.signed = a.signed[:0]
 	if f := a.collected[in.Scan.Path()]; f != nil {
 		f.empty()
 	}
@@ -644,6 +657,10 @@ func (a *Analyzer) guardingConstructor(members ast.Nodes[ast.Member]) (ast.Metho
 
 func (a *Analyzer) methodBody(k, trait codex.Class, m ast.Method) {
 	a.walking.current = m.Name().Span().Text(a.src.Text)
+	if a.twin != nil {
+		a.twinMethod(k, trait, m)
+		return
+	}
 	a.method(k, trait, m)
 }
 
@@ -661,7 +678,8 @@ func (a *Analyzer) traitUsers(trait codex.Class) []codex.Class {
 func (a *Analyzer) traitBodies(trait codex.Class, decl symbols.ClassDecl, users []codex.Class) {
 	mark := len(a.issues)
 	var passes []int
-	for _, user := range users {
+	twins := a.twinsOf(users, decl)
+	for i, user := range users {
 		passes = append(passes, len(a.issues))
 		a.src.In, a.declaring = enclosing(user), user
 		a.strictTypes = user.Decl().File().StrictTypes()
@@ -670,7 +688,12 @@ func (a *Analyzer) traitBodies(trait codex.Class, decl symbols.ClassDecl, users 
 			continue
 		}
 		a.rec.enterUser()
+		leave := func() {}
+		if twins != nil {
+			leave = a.enterTwin(&twins[i])
+		}
 		a.methodBodies(user, trait, decl)
+		leave()
 		a.rec.leaveUser()
 	}
 	if a.rec != nil && len(users) > 0 {
