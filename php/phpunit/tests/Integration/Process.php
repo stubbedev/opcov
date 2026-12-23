@@ -27,8 +27,8 @@ final readonly class Process
             throw new RuntimeException(sprintf('cannot start %s', implode(' ', $command)));
         }
 
-        $output = stream_get_contents($pipes[1] ?? throw new RuntimeException('no stdout pipe'));
-        $errors = stream_get_contents($pipes[2] ?? throw new RuntimeException('no stderr pipe'));
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
         fclose($pipes[1]);
         fclose($pipes[2]);
 

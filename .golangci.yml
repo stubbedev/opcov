@@ -51,6 +51,10 @@ linters:
       - text: "G115:"
         linters:
           - gosec
+      # The user's umask decides who may read a directory opcov creates.
+      - text: "G301:"
+        linters:
+          - gosec
 
 issues:
   max-issues-per-linter: 0

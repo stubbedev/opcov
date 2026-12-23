@@ -1,4 +1,6 @@
-{php ? "php85"}: let
+{
+  php ? "php85",
+}: let
   lock = (builtins.fromJSON (builtins.readFile ../../flake.lock)).nodes.nixpkgs.locked;
   pkgs = import (builtins.fetchTree lock) {};
   inherit (pkgs) lib;

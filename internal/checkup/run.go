@@ -18,7 +18,7 @@ import (
 
 const (
 	deadline         = time.Minute
-	fileMode         = 0o644
+	fileMode         = 0o600
 	workspacePattern = "opcov-doctor-*"
 	probeName        = "probe.php"
 	scriptName       = "doctor.php"
