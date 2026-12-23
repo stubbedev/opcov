@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/phpkit/laravel"
+
 	"github.com/stubbedev/opcov/internal/local"
 )
 
@@ -305,6 +307,17 @@ func TestAServerWatchesTheScriptDirectoriesARebuildFinds(t *testing.T) {
 	s.waitFor(t, rebuiltLog)
 	writeFile(t, script, "<?php\n\n\n(new \\App\\Services\\Report())->render();\n")
 	s.waitFor(t, "extra/web.php")
+}
+
+func TestAServerRebuildsForADiscoveryCacheTheApplicationWrites(t *testing.T) {
+	root := servedProject(t)
+	cache := filepath.Join(root, filepath.FromSlash(laravel.EventsCache))
+	if err := os.MkdirAll(filepath.Dir(cache), directoryMode); err != nil {
+		t.Fatal(err)
+	}
+	s := startServe(t, root)
+	writeFile(t, cache, "<?php\n\nreturn [];\n")
+	s.waitFor(t, laravel.EventsCache+" changed")
 }
 
 func copiedServed(t *testing.T, fixture string) string {

@@ -35,6 +35,7 @@ type Live struct {
 	index    *index.Index
 	searcher *consumers.Searcher
 	prover   *outcomes.Prover
+	caches   []string
 	inputs   inputs
 }
 
@@ -43,7 +44,11 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
-	read, err := readInputs(p.Root())
+	caches, err := index.DiscoveryCaches(p)
+	if err != nil {
+		return nil, err
+	}
+	read, err := readInputs(p.Root(), caches)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +58,7 @@ func Open(root string, sources Sources, store Store) (*Live, error) {
 		return nil, err
 	}
 	plugins := consumers.Runtime(x)
-	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), prover: outcomes.New(x, plugins), inputs: read}, nil
+	return &Live{project: p, index: x, searcher: consumers.New(x, plugins), prover: outcomes.New(x, plugins), caches: caches, inputs: read}, nil
 }
 
 func (l *Live) Root() string { return l.project.Root() }
@@ -61,6 +66,8 @@ func (l *Live) Root() string { return l.project.Root() }
 func (l *Live) WatchedWithTests() []string { return l.project.WithDevelopment().Entries() }
 
 func (l *Live) ScriptDirectories() []string { return l.index.ScriptDirectories() }
+
+func (l *Live) DiscoveryCaches() []string { return l.caches }
 
 func (l *Live) ViewDirectories() []string { return l.index.Views().Directories() }
 

@@ -193,6 +193,9 @@ func (s *server) foundTargets() []watchTarget {
 	for _, directory := range s.main.ScriptDirectories() {
 		targets = append(targets, watchTarget{directory, false})
 	}
+	for _, cache := range s.main.DiscoveryCaches() {
+		targets = append(targets, watchTarget{filepath.Dir(cache), false})
+	}
 	for _, directory := range s.main.ViewDirectories() {
 		targets = append(targets, watchTarget{directory, true})
 	}

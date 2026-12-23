@@ -1861,7 +1861,8 @@ results are the same either way.
 | `--idle-timeout <SECONDS>` | Stop after this many seconds without a query. By default the server runs until stopped. |
 
 **Staying current.** The server watches the autoloaded source directories,
-`composer.json`, `composer.lock`, `config/` and `vendor/composer/`. Each
+`composer.json`, `composer.lock`, `config/`, `vendor/composer/` and the
+directory of the Laravel discovery caches (`bootstrap/cache/`). Each
 `opcov consumers` call also hands it the files its diff names, so a search
 right after a save sees the save. An edit inside method or function bodies
 updates the index in place: the file's declarations are replaced and only

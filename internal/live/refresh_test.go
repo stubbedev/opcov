@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/phpkit/laravel"
+
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -279,6 +281,7 @@ func TestAWrittenOrDeletedFileAsksForARebuildOnlyWhenTheIndexCouldReadIt(t *test
 		console = "vendor/laravel/framework/src/Illuminate/Console/Command.php"
 		class   = "<?php\n\nnamespace App;\n\nfinal class Fresh\n{\n}\n"
 		empty   = "<?php\n"
+		cached  = "<?php\n\nreturn [];\n"
 	)
 	for _, c := range []struct {
 		fixture string
@@ -291,11 +294,15 @@ func TestAWrittenOrDeletedFileAsksForARebuildOnlyWhenTheIndexCouldReadIt(t *test
 		{projectFixture, "app/Fresh.php", class, fmt.Sprintf(reasonNotSource, "app/Fresh.php")},
 		{projectFixture, console, class, fmt.Sprintf(reasonNotSource, console)},
 		{projectFixture, receiversPath, "", fmt.Sprintf(reasonDeleted, receiversPath)},
-		{scriptsFixture, "config/cache.php", "<?php\n\nreturn [];\n", fmt.Sprintf(reasonNotSource, "config/cache.php")},
+		{scriptsFixture, "config/cache.php", cached, fmt.Sprintf(reasonNotSource, "config/cache.php")},
 		{scriptsFixture, "routes/modules/gamma.php", empty, fmt.Sprintf(reasonNotSource, "routes/modules/gamma.php")},
 		{viewsFixture, "resources/views/livewire/counter.blade.php", "<div></div>\n", fmt.Sprintf(reasonEdit, "resources/views/livewire/counter.blade.php", index.Declarations)},
 		{viewsFixture, "resources/views/livewire/added.blade.php", "<div></div>\n", fmt.Sprintf(reasonNotSource, "resources/views/livewire/added.blade.php")},
 		{viewsFixture, "resources/views/fresh/added.blade.php", "<div></div>\n", fmt.Sprintf(reasonNotSource, "resources/views/fresh/added.blade.php")},
+		{projectFixture, laravel.ConfigCache, cached, fmt.Sprintf(reasonInput, laravel.ConfigCache)},
+		{projectFixture, laravel.EventsCache, cached, fmt.Sprintf(reasonInput, laravel.EventsCache)},
+		{projectFixture, laravel.PackagesCache, cached, fmt.Sprintf(reasonInput, laravel.PackagesCache)},
+		{projectFixture, laravel.RoutesCache, cached, leftAlone},
 		{scriptsFixture, "routes/dead.php", empty, fmt.Sprintf(reasonNotSource, "routes/dead.php")},
 	} {
 		t.Run(c.path, func(t *testing.T) {

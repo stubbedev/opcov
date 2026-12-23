@@ -64,7 +64,7 @@ func digest(path string) (fingerprint, error) {
 	return fingerprint{digest: sha256.Sum256(data), present: true}, nil
 }
 
-func readInputs(root string) (inputs, error) {
+func readInputs(root string, caches []string) (inputs, error) {
 	found := inputs{}
 	paths := make([]string, len(rebuildFiles))
 	for i, file := range rebuildFiles {
@@ -80,7 +80,7 @@ func readInputs(root string) (inputs, error) {
 			paths = append(paths, filepath.Join(autoload, entry.Name()))
 		}
 	}
-	for _, path := range paths {
+	for _, path := range slices.Concat(paths, caches) {
 		if found[path], err = digest(path); err != nil {
 			return nil, err
 		}
@@ -101,9 +101,13 @@ func Relevant(root, abs string) bool {
 	return scripts.IsPHP(abs) || IsInput(root, abs)
 }
 
+func (l *Live) isInput(abs string) bool {
+	return IsInput(l.project.Root(), abs) || slices.Contains(l.caches, abs)
+}
+
 func (l *Live) changedInput(paths []string) (string, error) {
 	for _, path := range paths {
-		if !IsInput(l.project.Root(), path) {
+		if !l.isInput(path) {
 			continue
 		}
 		now, err := digest(path)
@@ -127,7 +131,7 @@ func (l *Live) Refresh(paths []string) (Refresh, error) {
 	}
 	var updated []string
 	for _, path := range paths {
-		if IsInput(l.project.Root(), path) {
+		if l.isInput(path) {
 			continue
 		}
 		edited, reason, err := l.edit(path)
