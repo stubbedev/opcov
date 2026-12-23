@@ -1,13 +1,10 @@
-use core::{num::NonZeroUsize, ops::Range};
+use core::ops::Range;
 use std::{
     collections::BTreeMap,
     ffi::CStr,
     fmt, fs,
     io::{self, Write},
-    panic,
     path::Path,
-    sync::{Mutex, PoisonError},
-    thread,
 };
 
 use opcov_core::{
@@ -28,6 +25,7 @@ use crate::{
         Attribution, Content, Covered, Engine, FileRecord, Fingerprint, FunctionId, FunctionRecord,
         Records, Source, slot_of,
     },
+    parallel::in_order,
     paths::{PathRecorder, Taken},
 };
 
@@ -415,35 +413,6 @@ fn digest(planned: &Planned<'_>) -> Result<Sha256, ReportError> {
     };
 }
 
-fn in_parallel<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
-    let workers = thread::available_parallelism()
-        .map_or(1, NonZeroUsize::get)
-        .min(items.len());
-    let queue = Mutex::new(items.into_iter().enumerate());
-    let next = || return queue.lock().unwrap_or_else(PoisonError::into_inner).next();
-    let mut done = thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                return scope.spawn(|| {
-                    return core::iter::from_fn(next)
-                        .map(|(index, item)| return (index, work(item)))
-                        .collect::<Vec<_>>();
-                });
-            })
-            .collect();
-        return handles
-            .into_iter()
-            .flat_map(|handle| {
-                return handle
-                    .join()
-                    .unwrap_or_else(|payload| panic::resume_unwind(payload));
-            })
-            .collect::<Vec<_>>();
-    });
-    done.sort_unstable_by_key(|&(index, _)| return index);
-    return done.into_iter().map(|(_, result)| return result).collect();
-}
-
 const BATCH_WEIGHT: usize = 1 << 23;
 
 struct Tally<'e> {
@@ -737,18 +706,19 @@ impl Engine {
             .iter()
             .map(|file| return file.weight(&tally))
             .collect();
+        let encoder = writer.encoder().clone();
         let mut rest = planned.as_slice();
         for length in batch_lengths(weights, BATCH_WEIGHT) {
             let (batch, remaining) = rest.split_at(length.min(rest.len()));
             rest = remaining;
             let placed = tally.place(batch)?;
-            let encoder = writer.encoder();
-            let entries = in_parallel(batch.iter().collect(), |file: &Planned<'_>| {
-                return encode(encoder, functions, file, placed.hits(&tally, file.slot));
-            });
-            for entry in entries {
-                writer.append(entry?)?;
-            }
+            in_order(
+                batch.iter().collect(),
+                |file: &Planned<'_>| {
+                    return encode(&encoder, functions, file, placed.hits(&tally, file.slot));
+                },
+                |entry| return Ok::<_, ReportError>(writer.append(entry?)?),
+            )?;
         }
         return writer.finish().map_err(ReportError::Io);
     }

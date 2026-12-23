@@ -25,6 +25,7 @@ mod info;
 mod ini;
 mod lines;
 mod ordinals;
+mod parallel;
 mod paths;
 mod php;
 mod probes;
