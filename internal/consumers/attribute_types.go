@@ -59,8 +59,9 @@ type castModel struct {
 }
 
 func (m castModel) accessor(name string) (types.Type, bool) {
+	attribute := folded(name)
 	for look := range m.class.Members() {
-		if look.Member().Kind() != symbols.Method || folded(look.Name()) != folded(name) || !returnsAttribute(look.Member().Native()) {
+		if look.Member().Kind() != symbols.Method || !returnsAttribute(look.Member().Native()) || folded(look.Name()) != attribute {
 			continue
 		}
 		getter, ok := m.h.AttributeGetter(look.Declaring().Name(), look.Name())

@@ -195,9 +195,12 @@ func returnsAttribute(native types.Type) bool {
 }
 
 func folded(text string) string {
-	return strings.ToLower(strings.Join(strings.FieldsFunc(text, func(r rune) bool {
-		return strings.ContainsRune(attributeSeparators, r) || unicode.IsSpace(r)
-	}), ""))
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		if strings.ContainsRune(attributeSeparators, r) || unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, text))
 }
 
 func listedStrings(t types.Type) []string {
