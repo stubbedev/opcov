@@ -8,6 +8,9 @@ final readonly class Counters
 {
     public const array EVENTS = ['instructions', 'cycles', 'branches', 'branch-misses', 'cache-misses', 'page-faults', 'task-clock'];
 
+    /** A CPU with two core types counts each hardware event once per type, as cpu_core/cycles/u and cpu_atom/cycles/u. */
+    private const string CORE_TYPE = '~^cpu_\w+/([^/]+)/(\w*)$~';
+
     /**
      * @param array<string, ?float> $values the count per event, null when perf could not count it
      * @param array<string, string> $reported the event name as perf reported it, with its modifiers (cycles:u counts user space only)
@@ -38,13 +41,13 @@ final readonly class Counters
             }
             $fields = str_getcsv($line, ',', '"', '');
             $value = $fields[0] ?? '';
-            $name = $fields[2] ?? '';
+            $name = preg_replace(self::CORE_TYPE, '$1:$2', $fields[2] ?? '');
             $event = explode(':', $name, 2)[0];
             if (!in_array($event, self::EVENTS, true)) {
                 throw new \RuntimeException("$path has a line for an event that was not requested: $line");
             }
             $reported[$event] = $name;
-            $values[$event] = is_numeric($value) ? (float) $value : null;
+            $values[$event] = is_numeric($value) ? ($values[$event] ?? 0.0) + (float) $value : $values[$event] ?? null;
         }
         foreach (self::EVENTS as $event) {
             if (!array_key_exists($event, $values)) {
