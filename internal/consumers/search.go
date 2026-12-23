@@ -302,7 +302,7 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 		return sources[0] != sources[1] || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src)
 	}
 	s.shareReturns(donor, touched, affected.Names)
-	inPlace := s.x.DiffersInPlace(donor.x)
+	sameDeclarations := s.x.DiffersInBodies(donor.x)
 	shared := make([]bool, len(s.memos))
 	parallel.For(len(s.memos), func(i int) {
 		source := s.x.Sources()[i]
@@ -311,7 +311,7 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 		}
 		from, _ := donor.x.Position(source.Path)
 		s.memos[i] = donor.memos[from]
-		if inPlace {
+		if sameDeclarations {
 			s.wirings[i], s.wiringData[i] = donor.wirings[from], donor.wiringData[from]
 		}
 		shared[i] = true

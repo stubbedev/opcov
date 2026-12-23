@@ -140,13 +140,13 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	return r.found, true
 }
 
-// DiffersInPlace reports whether every source the indexes differ in could have
-// been edited in place.
-func (x *Index) DiffersInPlace(other *Index) bool {
+// DiffersInBodies reports whether the indexes hold the same files and those
+// that differ do so only inside function bodies.
+func (x *Index) DiffersInBodies(other *Index) bool {
 	r := revisions{base: x, head: other}
 	return !slices.ContainsFunc(r.changed(), func(path string) bool {
 		sides := r.sides(path)
-		return len(sides) != 2 || x.rebuild(sides[0], sides[1]) != InPlace
+		return len(sides) != 2 || skeleton(sides[0]) != skeleton(sides[1])
 	})
 }
 

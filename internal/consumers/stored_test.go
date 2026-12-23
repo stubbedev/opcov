@@ -262,3 +262,30 @@ func TestAFileNobodyUsesLeavesTheStoredResultsOfOthers(t *testing.T) {
 		t.Errorf("the facts of %v differ from fresh ones", unequal)
 	}
 }
+
+func TestWiringIsKeptOnlyWhileDeclarationsStay(t *testing.T) {
+	e := returningProject(t)
+	fresh, _ := e.reusing(nil)
+	fresh.Warm()
+	stored := e.stored(fresh)
+	for _, edit := range []struct {
+		name, body string
+		kept       bool
+	}{
+		{"a body", "public function make() { return new OtherRepo(); }", true},
+		{"a declaration", "public function make(?Repo $repo = null) { return new Repo(); }", false},
+	} {
+		e.class("Source", "class Source", edit.body)
+		s, _ := e.reusing(stored)
+		position, _ := s.x.Position(sharedDirectory + "Repo.php")
+		if kept := s.wiringData[position] != nil; kept != edit.kept {
+			t.Errorf("%s changed: the wiring of another file is kept: %v, want %v", edit.name, kept, edit.kept)
+		}
+		_, alone := built(t, e.root, index.NewScans(nil))
+		for i, want := range alone.wired() {
+			if got := s.wired()[i]; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s changed: the wiring of %s is\n%+v\nwant\n%+v", edit.name, alone.x.Sources()[i].Path, got, want)
+			}
+		}
+	}
+}
