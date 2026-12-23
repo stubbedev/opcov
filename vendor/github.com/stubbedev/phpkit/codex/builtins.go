@@ -1,0 +1,289 @@
+package codex
+
+import (
+	"cmp"
+	"embed"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"sync"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
+	"github.com/stubbedev/phpkit/internal/embedphp"
+	"github.com/stubbedev/phpkit/internal/packed"
+	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/names"
+	"github.com/stubbedev/phpkit/parser"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+)
+
+const (
+	coreStubs    = "stubs/core.php"
+	functionsDir = "stubs/functions"
+	AddedStubs   = "added"
+	stubsPattern = "*.php.gz"
+	errBuiltins  = "scanning the embedded PHP %s %s: %v"
+)
+
+//go:embed stubs
+var stubs embed.FS
+
+var builtinFiles = func() (files [token.Latest + 1]func() *File) {
+	for v := range files {
+		files[v] = sync.OnceValue(func() *File { return scanBuiltins(token.Version(v)) })
+	}
+	return files
+}()
+
+func Builtins(v token.Version) *File { return builtinFiles[v]() }
+
+type base struct {
+	classes, functions, constants, members, params, issues int
+	classOrder, functionOrder                              []byName
+}
+
+type byName struct {
+	name text
+	at   uint32
+}
+
+func scanBuiltins(v token.Version) *File {
+	s := scanners.Get().(*scanner)
+	defer s.release()
+	var mode lexer.Mode
+	s.path = builtins.Path
+	builtins.Inspect(v, func(t *ast.File, src string, resolved *names.Table) {
+		s.open(src, resolved, builtins.Table(v))
+		mode = t.Mode
+		ast.Walk(t.Program(), s.visit)
+	})
+	s.defines = s.defines[:0]
+	s.markBase()
+	s.scanStubs(v, token.TextNone)
+	s.overlay(documenting)
+	s.scanStubs(v, AddedStubs)
+	s.overlay(adding)
+	s.redeclare()
+	core, err := stubs.ReadFile(coreStubs)
+	if err != nil {
+		panic(fmt.Sprintf(errBuiltins, v, coreStubs, err))
+	}
+	s.scanSource(v, coreStubs, string(core))
+	s.overlay(documenting)
+	s.redeclare()
+	return s.finish(v, mode)
+}
+
+func (s *scanner) scanStubs(v token.Version, dir string) {
+	var files []string
+	for _, versions := range rangesOver(v) {
+		pattern := path.Join(functionsDir, versions.Dir(), dir, stubsPattern)
+		matched, err := fs.Glob(stubs, pattern)
+		if err != nil {
+			panic(fmt.Sprintf(errBuiltins, v, pattern, err))
+		}
+		files = append(files, matched...)
+	}
+	src, err := embedphp.Read(stubs, files...)
+	if err != nil {
+		panic(fmt.Sprintf(errBuiltins, v, path.Join(functionsDir, dir), err))
+	}
+	s.scanSource(v, functionsDir, src)
+}
+
+func (s *scanner) scanSource(v token.Version, name, src string) {
+	err := parser.Inspect(src, builtins.Syntax, func(t *ast.File) {
+		names.Inspect(t, src, func(resolved *names.Table) {
+			s.src, s.names = src, resolved
+			ast.Walk(t.Program(), s.visit)
+		})
+	})
+	if err != nil {
+		panic(fmt.Sprintf(errBuiltins, v, name, err))
+	}
+}
+
+func (s *scanner) markBase() {
+	s.base = base{
+		classes: len(s.f.classes), functions: len(s.f.functions), constants: len(s.f.constants),
+		members: len(s.f.members), params: len(s.f.params), issues: len(s.f.issues),
+		classOrder:    order(s, s.base.classOrder[:0], s.f.classes, func(r *classRecord) text { return r.name }),
+		functionOrder: order(s, s.base.functionOrder[:0], s.f.functions, func(r *memberRecord) text { return r.name }),
+	}
+}
+
+func order[R any](s *scanner, dst []byName, records []R, name func(*R) text) []byName {
+	for i := range records {
+		dst = append(dst, byName{name: name(&records[i]), at: uint32(i)})
+	}
+	slices.SortStableFunc(dst, func(a, b byName) int { return token.CompareFoldASCII(s.bytes(a.name), s.bytes(b.name)) })
+	return dst
+}
+
+func (s *scanner) find(in []byName, name text) (uint32, bool) {
+	i, ok := slices.BinarySearchFunc(in, s.bytes(name), func(e byName, name []byte) int { return token.CompareFoldASCII(s.bytes(e.name), name) })
+	if !ok {
+		return 0, false
+	}
+	return in[i].at, true
+}
+
+func (s *scanner) bytes(t text) []byte { return s.text[t.at : t.at+t.length] }
+
+type overlayMode uint8
+
+const (
+	documenting overlayMode = iota
+	adding
+)
+
+func (s *scanner) overlay(mode overlayMode) {
+	b := &s.base
+	for _, stub := range s.f.classes[b.classes:] {
+		at, ok := s.find(b.classOrder, stub.name)
+		if !ok {
+			continue
+		}
+		into := &s.f.classes[at]
+		if stub.templates.count > 0 {
+			into.templates = stub.templates
+		}
+		if stub.inherits.count > 0 {
+			into.inherits = stub.inherits
+		}
+		if stub.mixins.count > 0 {
+			into.mixins = stub.mixins
+		}
+		into.docFlags |= stub.docFlags
+		if stub.allows != 0 {
+			into.allows = stub.allows
+		}
+		for _, m := range cut(s.f.members, stub.members) {
+			if member, ok := s.matching(cut(s.f.members, into.members), m); ok {
+				s.overlayMember(member, m)
+				s.complete(member, m, mode)
+				continue
+			}
+			if m.kind != symbols.Method || mode == adding {
+				s.redeclared = append(s.redeclared, redeclared{class: at, member: m})
+			}
+		}
+	}
+	for _, stub := range s.f.functions[b.functions:] {
+		if at, ok := s.find(b.functionOrder, stub.name); ok {
+			s.overlayMember(&s.f.functions[at], stub)
+			s.complete(&s.f.functions[at], stub, mode)
+		}
+	}
+	s.f.classes, s.f.functions, s.f.constants = s.f.classes[:b.classes], s.f.functions[:b.functions], s.f.constants[:b.constants]
+	s.f.members, s.f.params, s.f.issues = s.f.members[:b.members], s.f.params[:b.params], s.f.issues[:b.issues]
+}
+
+type redeclared struct {
+	class  uint32
+	member memberRecord
+}
+
+type movedParams struct {
+	into *list
+	from list
+}
+
+func (s *scanner) complete(into *memberRecord, stub memberRecord, mode overlayMode) {
+	if mode == adding && stub.params.count > into.params.count {
+		s.moved = append(s.moved, movedParams{into: &into.params, from: stub.params})
+	}
+}
+
+func (s *scanner) redeclare() {
+	for i := range s.redeclared {
+		params := &s.redeclared[i].member.params
+		s.moved = append(s.moved, movedParams{into: params, from: *params})
+	}
+	slices.SortFunc(s.moved, func(x, y movedParams) int { return cmp.Compare(x.from.first, y.from.first) })
+	stubs := s.f.params[:cap(s.f.params)]
+	for _, m := range s.moved {
+		first := len(s.f.params)
+		s.f.params = append(s.f.params, cut(stubs, m.from)...)
+		*m.into = s.since(first, len(s.f.params))
+	}
+	clear(s.moved)
+	s.base.params, s.moved = len(s.f.params), s.moved[:0]
+	if len(s.redeclared) == 0 {
+		return
+	}
+	slices.SortStableFunc(s.redeclared, func(x, y redeclared) int { return cmp.Compare(x.class, y.class) })
+	members := packed.Reserve(s.spareMembers[:0], max(cap(s.f.members), len(s.f.members)+len(s.redeclared)))
+	next := 0
+	for i := range s.f.classes {
+		c := &s.f.classes[i]
+		first := len(members)
+		members = append(members, cut(s.f.members, c.members)...)
+		for ; next < len(s.redeclared) && s.redeclared[next].class == uint32(i); next++ {
+			members = append(members, s.redeclared[next].member)
+		}
+		c.members = s.since(first, len(members))
+	}
+	s.spareMembers, s.f.members, s.base.members = s.f.members, members, len(members)
+	s.redeclared = s.redeclared[:0]
+}
+
+func (s *scanner) matching(in []memberRecord, m memberRecord) (*memberRecord, bool) {
+	for i := range in {
+		if in[i].kind == m.kind && token.CompareFoldASCII(s.bytes(in[i].name), s.bytes(m.name)) == 0 {
+			return &in[i], true
+		}
+	}
+	return nil, false
+}
+
+func (s *scanner) overlayMember(into *memberRecord, stub memberRecord) {
+	if stub.docType != 0 {
+		into.docType = stub.docType
+	}
+	into.docFlags |= stub.docFlags
+	into.bodyFlags |= stub.bodyFlags & WeaklyPure
+	into.signature = s.mergeSignature(into.signature, stub.signature)
+	for i := range min(into.params.count, stub.params.count) {
+		param, from := &s.f.params[into.params.first+i], s.f.params[stub.params.first+i]
+		if from.docType != 0 {
+			param.docType = from.docType
+		}
+		if from.out != 0 {
+			param.out = from.out
+		}
+		param.docFlags |= from.docFlags
+	}
+}
+
+func (s *scanner) mergeSignature(into, from uint32) uint32 {
+	if from == 0 {
+		return into
+	}
+	if into == 0 {
+		return from
+	}
+	merged, stub := &s.f.signatures[into-1], s.f.signatures[from-1]
+	if stub.templates.count > 0 {
+		merged.templates = stub.templates
+	}
+	if stub.throws.count > 0 {
+		merged.throws = stub.throws
+	}
+	if stub.asserts.count > 0 {
+		merged.asserts = stub.asserts
+	}
+	if stub.selfOut != 0 {
+		merged.selfOut = stub.selfOut
+	}
+	if stub.ifThisIs != 0 {
+		merged.ifThisIs = stub.ifThisIs
+	}
+	if stub.allows != 0 {
+		merged.allows = stub.allows
+	}
+	return into
+}

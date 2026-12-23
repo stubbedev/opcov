@@ -1,0 +1,117 @@
+package codex
+
+import (
+	"strings"
+
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
+
+var filters = [...]types.ClassFilter{
+	symbols.Class: types.ClassOnly, symbols.Interface: types.InterfaceOnly, symbols.Trait: types.TraitOnly, symbols.Enum: types.EnumOnly,
+}
+
+func (c *Codebase) Extends(class, ancestor string) bool {
+	k, ok := c.Class(class)
+	return ok && k.Extends(ancestor)
+}
+
+func (c *Codebase) Filter(class string) types.ClassFilter {
+	k, ok := c.Class(class)
+	if !ok {
+		return types.AnyClass
+	}
+	return filters[k.Decl().Kind()]
+}
+
+func (c *Codebase) Final(class string) bool {
+	k, ok := c.Class(class)
+	return ok && (k.Decl().Flags()&symbols.Final != 0 || k.Decl().Kind() == symbols.Enum)
+}
+
+func (c *Codebase) Invokable(class string) bool {
+	k, ok := c.Class(class)
+	if !ok {
+		return false
+	}
+	_, ok = k.Method(token.TextInvoke)
+	return ok
+}
+
+func (c *Codebase) Invoked(dst *types.Arena, named types.Type) (types.Type, bool) {
+	k, ok := c.Class(named.Class())
+	if !ok {
+		return types.Type{}, false
+	}
+	look, ok := k.Method(token.TextInvoke)
+	if !ok {
+		return types.Type{}, false
+	}
+	bind := k.Binding(dst, named)
+	m := look.Member()
+	params := make([]types.Type, m.NumParams())
+	for i := range params {
+		flags := m.Param(i).Flags()
+		params[i] = dst.Param(types.ParamSpec{
+			Type: orMixed(dst, dst.Map(look.ParamType(dst, i), bind)), Name: m.Param(i).Name(),
+			ByRef: flags&symbols.ByRef != 0, Variadic: flags&symbols.Variadic != 0, Optional: flags&symbols.Optional != 0,
+		})
+	}
+	return dst.Callable(types.CallableSpec{Signature: true, Params: params, Return: orMixed(dst, dst.Map(look.Type(dst), bind))}), true
+}
+
+func orMixed(dst *types.Arena, t types.Type) types.Type {
+	if t.IsNil() {
+		return dst.Mixed(types.MixedAny)
+	}
+	return t
+}
+
+func (c *Codebase) Variance(class string, i int) types.Variance {
+	k, ok := c.Class(class)
+	if !ok {
+		return types.Invariant
+	}
+	if decl := k.Decl(); i < decl.NumTemplates() {
+		return decl.Template(i).Variance()
+	}
+	return types.Invariant
+}
+
+func (c *Codebase) Lift(dst *types.Arena, named types.Type, ancestor string) (types.Type, bool) {
+	k, ok := c.Class(named.Class())
+	if !ok {
+		return types.Type{}, false
+	}
+	if strings.EqualFold(k.Name(), ancestor) {
+		return named, true
+	}
+	args, ok := k.ArgsOf(ancestor)
+	if !ok {
+		return types.Type{}, false
+	}
+	lifted := make([]types.Type, len(args))
+	for i, arg := range args {
+		lifted[i] = dst.Map(arg, func(atom types.Type) (types.Type, bool) { return k.Bind(dst, named, atom) })
+	}
+	return dst.Named(ancestor, types.Exact, lifted...), true
+}
+
+func (c *Codebase) contains(container, input types.Type) bool {
+	check := c.checkers.Get().(*types.Checker)
+	defer c.checkers.Put(check)
+	return check.Contains(container, input)
+}
+
+func (c *Codebase) Property(dst *types.Arena, class, name string) (types.Type, bool) {
+	k, ok := c.Class(class)
+	if !ok {
+		return types.Type{}, false
+	}
+	p, ok := k.Property(name)
+	if !ok || p.Visibility() != symbols.Public {
+		return types.Type{}, false
+	}
+	return p.Type(dst), true
+}

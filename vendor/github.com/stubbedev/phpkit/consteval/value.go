@@ -1,0 +1,190 @@
+package consteval
+
+import (
+	"iter"
+	"math"
+	"path"
+	"slices"
+	"strconv"
+
+	"github.com/stubbedev/phpkit/token"
+)
+
+type Kind uint8
+
+const (
+	Null Kind = iota
+	Bool
+	Int
+	String
+	Path
+	ThisFile
+	Composite
+	Array
+	Float
+	Unknown
+	numKinds
+)
+
+const (
+	pathName      = "path"
+	thisFileName  = "this file"
+	compositeName = "composite"
+	unknownName   = "unknown"
+)
+
+var kindNames = [numKinds]string{
+	Null: token.TextNull, Bool: token.TextBool, Int: token.TextInt, String: token.TextString, Path: pathName, ThisFile: thisFileName,
+	Composite: compositeName, Array: token.TextArray, Float: token.TextFloat, Unknown: unknownName,
+}
+
+func (k Kind) String() string { return kindNames[k] }
+
+type Value struct {
+	kind    Kind
+	partial bool
+	text    string
+	num     int64
+	items   []Item
+	parts   *[]Part
+}
+
+type Item struct {
+	Key   Value
+	Value Value
+}
+
+func (v Value) Kind() Kind { return v.kind }
+
+func (v Value) Text() (string, bool) { return v.text, v.kind == String }
+
+func (v Value) Path() (string, bool) { return path.Clean(v.text), v.kind == Path }
+
+func (v Value) Int() (int64, bool) { return v.num, v.kind == Int }
+
+func (v Value) Bool() (bool, bool) { return v.num != 0, v.kind == Bool }
+
+func (v Value) Float() (float64, bool) { return math.Float64frombits(uint64(v.num)), v.kind == Float }
+
+func (v Value) Items() Items { return Items{v.items} }
+
+type Items struct{ items []Item }
+
+func (l Items) Len() int { return len(l.items) }
+
+func (l Items) At(i int) Item { return l.items[i] }
+
+func (l Items) All() iter.Seq2[int, Item] { return slices.All(l.items) }
+
+func (v Value) Complete() bool {
+	if v.partial {
+		return false
+	}
+	for _, item := range v.items {
+		if item.Key.kind == Unknown {
+			return false
+		}
+	}
+	return true
+}
+
+func (v Value) Known() bool {
+	if v.kind == Unknown || !v.Complete() {
+		return false
+	}
+	for _, item := range v.items {
+		if !item.Value.Known() {
+			return false
+		}
+	}
+	return true
+}
+
+func (v Value) determinate() bool {
+	switch v.kind {
+	case Unknown, Path, ThisFile, Composite:
+		return false
+	}
+	return true
+}
+
+func (v Value) Lookup(key string) (Value, bool) { return v.item(arrayKey(StringValue(key))) }
+
+type itemKey struct {
+	kind Kind
+	text string
+	num  int64
+}
+
+func (v Value) key() itemKey { return itemKey{v.kind, v.text, v.num} }
+
+func sameKey(a, b Value) bool { return a.kind == b.kind && a.num == b.num && a.text == b.text }
+
+func StringValue(s string) Value { return Value{kind: String, text: s} }
+
+func IntValue(n int64) Value { return Value{kind: Int, num: n} }
+
+func BoolValue(b bool) Value {
+	if b {
+		return Value{kind: Bool, num: 1}
+	}
+	return Value{kind: Bool}
+}
+
+func FloatValue(f float64) Value { return Value{kind: Float, num: int64(math.Float64bits(f))} }
+
+func pathValue(p string) Value { return Value{kind: Path, text: p} }
+
+func (v Value) concatText() (string, bool) {
+	switch v.kind {
+	case Null:
+		return token.TextNone, true
+	case Bool:
+		if v.num != 0 {
+			return trueText, true
+		}
+		return token.TextNone, true
+	case Int:
+		return strconv.FormatInt(v.num, decimal), true
+	case Float:
+		f, _ := v.Float()
+		return floatText(f), true
+	case String:
+		return v.text, true
+	}
+	return token.TextNone, false
+}
+
+func arrayKey(k Value) Value {
+	switch k.kind {
+	case Null:
+		return StringValue(token.TextNone)
+	case Bool:
+		return IntValue(k.num)
+	case Float:
+		f, _ := k.Float()
+		return IntValue(int64(f))
+	case String:
+		if n, ok := canonicalInt(k.text); ok {
+			return IntValue(n)
+		}
+	}
+	return k
+}
+
+func canonicalInt(s string) (int64, bool) {
+	digits := s
+	if digits != token.TextNone && digits[0] == token.CharMinus {
+		digits = digits[1:]
+	}
+	if digits == token.TextNone || (digits[0] == token.CharDigitZero && len(s) > 1) {
+		return 0, false
+	}
+	for i := range len(digits) {
+		if !token.IsDigit(digits[i]) {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(s, decimal, 64)
+	return n, err == nil
+}

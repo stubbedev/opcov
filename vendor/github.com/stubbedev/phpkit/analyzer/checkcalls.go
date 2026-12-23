@@ -1,0 +1,159 @@
+package analyzer
+
+import (
+	"strings"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
+
+const (
+	functionArrayMultisort  = "array_multisort"
+	functionHighlightString = "highlight_string"
+	functionPrintR          = "print_r"
+	functionVarExport       = "var_export"
+
+	msgFilterEmpty       = "array_filter() has no effect on the empty array %s"
+	msgFilterSame        = "array_filter() keeps every value of %s, which holds no falsy values"
+	msgFilterAlwaysEmpty = "array_filter() removes every value of %s, which holds falsy values only"
+	msgPrinted           = "%s() prints its result, so its return value says nothing; pass true as the second argument to return it"
+	msgNeedsVariable     = "%s is passed by reference to $%s, which only takes a variable"
+	msgReadonlyReference = "readonly property %s::$%s is passed by reference to $%s"
+)
+
+func (a *Analyzer) builtinCall(e ast.Expr, name string, params []parameter, args []argument) {
+	switch name = strings.ToLower(name); name {
+	case token.TextSprintf, functionPrintf, functionVsprintf, functionVprintf, functionSscanf, functionFscanf:
+		a.formatArguments(name, args, e.Span())
+	case functionArrayFilter:
+		a.filtersNothing(args, e.Span())
+	case functionPrintR, functionVarExport, functionHighlightString:
+		a.printedResult(e, name, params, args)
+	}
+}
+
+func (a *Analyzer) filtersNothing(args []argument, at ast.Span) {
+	if len(args) != 1 || args[0].unpack || !a.enabled.has(RedundantFunctionCall) {
+		return
+	}
+	array := a.expand(args[0].typ)
+	if isUnknown(array) {
+		return
+	}
+	if a.allOf(array, emptyShape) {
+		a.breach(RedundantFunctionCall, at, msgFilterEmpty, array.Describe())
+		return
+	}
+	_, value := a.keyValue(array)
+	switch a.truthOf(a.expand(value)) {
+	case types.AlwaysTruthy:
+		a.breach(RedundantFunctionCall, at, msgFilterSame, array.Describe())
+	case types.AlwaysFalsy:
+		a.breach(RedundantFunctionCall, at, msgFilterAlwaysEmpty, array.Describe())
+	}
+}
+
+func (a *Analyzer) printedResult(e ast.Expr, name string, params []parameter, args []argument) {
+	if len(args) == 0 || e.ID() == a.flow.statement || !a.enabled.has(UselessReturnValue) || spreads(args) {
+		return
+	}
+	if returned, ok := argumentAt(params, args, 1); ok && returned.typ.Kind() != types.KindFalse {
+		return
+	}
+	a.breach(UselessReturnValue, e.Span(), msgPrinted, name)
+}
+
+func (a *Analyzer) passedByReference(d declared, i int, arg ast.Arg, s *scope) {
+	if !a.enabled.has(InvalidPassByReference) || !d.ok || arg.Unpack() || d.prefersReference() {
+		return
+	}
+	name := token.TextNone
+	if !arg.Name().IsNil() {
+		name = arg.Name().Span().Text(a.src.Text)
+	}
+	param, ok := memberParam(d.member, i, name)
+	if !ok {
+		return
+	}
+	value := arg.Value()
+	if usesNullsafe(value) || !a.referable(value, s) {
+		a.breach(InvalidPassByReference, arg.Span(), msgNeedsVariable, value.Span().Text(a.src.Text), param.Name())
+		return
+	}
+	p, ok := a.fetchedInstanceProperty(value, s)
+	switch {
+	case !ok:
+	case readonlyMember(p.look):
+		a.breach(InvalidPassByReference, arg.Span(), msgReadonlyReference, p.look.Declaring().Name(), p.look.Name(), param.Name())
+	default:
+		a.referenceModifies(p, value.Span())
+	}
+}
+
+func (d declared) prefersReference() bool {
+	if d.kind != FunctionCall {
+		return false
+	}
+	switch strings.ToLower(d.name) {
+	case functionArrayMultisort, token.TextExtract, functionCurrent, functionKey:
+		return true
+	}
+	return false
+}
+
+func (a *Analyzer) referable(e ast.Expr, s *scope) bool {
+	switch e.Kind() {
+	case ast.KindVariable, ast.KindVariableVariable, ast.KindArrayDimFetch, ast.KindPropertyFetch, ast.KindStaticPropertyFetch:
+		return true
+	case ast.KindCall:
+		name, ok := ast.As[ast.ConstFetch](ast.Narrow[ast.Call](e).Callee())
+		if !ok {
+			return false
+		}
+		fn, _, found := a.function(name.Name())
+		return found && fn.Flags()&symbols.ByRef != 0
+	case ast.KindMethodCall:
+		m := ast.Narrow[ast.MethodCall](e)
+		name, named := codex.MemberName(m.Name(), a.src.Text)
+		if !named {
+			return false
+		}
+		d := a.methodDeclared(MethodCall, a.peek(m.Object(), s), name, e.Span())
+		return d.ok && d.member.Flags()&symbols.ByRef != 0
+	case ast.KindStaticCall:
+		c := ast.Narrow[ast.StaticCall](e)
+		name, named := codex.MemberName(c.Name(), a.src.Text)
+		a.quiet++
+		target, ok := a.class(c.Class(), s)
+		a.quiet--
+		if !named || !ok {
+			return false
+		}
+		look, ok := target.class.Method(name)
+		return ok && look.Member().Flags()&symbols.ByRef != 0
+	}
+	return false
+}
+
+func (a *Analyzer) peek(e ast.Expr, s *scope) types.Type {
+	a.quiet++
+	defer func() { a.quiet-- }()
+	return a.expr(e, s)
+}
+
+func readonlyMember(look codex.Lookup) bool {
+	return look.Member().Flags()&symbols.Readonly != 0 || documentedReadonly(look)
+}
+
+func (a *Analyzer) fetchedInstanceProperty(e ast.Expr, s *scope) (fetchedProperty, bool) {
+	if e.Kind() != ast.KindPropertyFetch {
+		return fetchedProperty{}, false
+	}
+	a.quiet++
+	p, ok := a.fetchedProperty(e, s)
+	a.quiet--
+	return p, ok && p.look.Member().Origin() == codex.Declared
+}

@@ -1,0 +1,261 @@
+uninflected	\w+media
+uninflected	advice
+uninflected	aircraft
+uninflected	amoyese
+uninflected	art
+uninflected	audio
+uninflected	baggage
+uninflected	bison
+uninflected	borghese
+uninflected	bream
+uninflected	breeches
+uninflected	britches
+uninflected	buffalo
+uninflected	butter
+uninflected	cantus
+uninflected	carp
+uninflected	cattle
+uninflected	chassis
+uninflected	clippers
+uninflected	clothing
+uninflected	coal
+uninflected	cod
+uninflected	coitus
+uninflected	compensation
+uninflected	congoese
+uninflected	contretemps
+uninflected	coreopsis
+uninflected	corps
+uninflected	cotton
+uninflected	data
+uninflected	debris
+uninflected	deer
+uninflected	diabetes
+uninflected	djinn
+uninflected	education
+uninflected	eland
+uninflected	elk
+uninflected	emoji
+uninflected	equipment
+uninflected	evidence
+uninflected	faroese
+uninflected	feedback
+uninflected	fish
+uninflected	flounder
+uninflected	flour
+uninflected	foochowese
+uninflected	food
+uninflected	furniture
+uninflected	gallows
+uninflected	genevese
+uninflected	genoese
+uninflected	gilbertese
+uninflected	gold
+uninflected	headquarters
+uninflected	herpes
+uninflected	hijinks
+uninflected	homework
+uninflected	hottentotese
+uninflected	impatience
+uninflected	information
+uninflected	innings
+uninflected	jackanapes
+uninflected	jeans
+uninflected	jedi
+uninflected	kin
+uninflected	kiplingese
+uninflected	knowledge
+uninflected	kongoese
+uninflected	leather
+uninflected	love
+uninflected	lucchese
+uninflected	luggage
+uninflected	mackerel
+uninflected	Maltese
+uninflected	management
+uninflected	metadata
+uninflected	mews
+uninflected	money
+uninflected	moose
+uninflected	mumps
+uninflected	music
+uninflected	nankingese
+uninflected	news
+uninflected	nexus
+uninflected	niasese
+uninflected	nutrition
+uninflected	offspring
+uninflected	oil
+uninflected	patience
+uninflected	pekingese
+uninflected	piedmontese
+uninflected	pincers
+uninflected	pistoiese
+uninflected	plankton
+uninflected	pliers
+uninflected	pokemon
+uninflected	police
+uninflected	polish
+uninflected	portuguese
+uninflected	proceedings
+uninflected	progress
+uninflected	rabies
+uninflected	rain
+uninflected	research
+uninflected	rhinoceros
+uninflected	rice
+uninflected	salmon
+uninflected	sand
+uninflected	sarawakese
+uninflected	scissors
+uninflected	sea[- ]bass
+uninflected	series
+uninflected	shavese
+uninflected	shears
+uninflected	sheep
+uninflected	siemens
+uninflected	silk
+uninflected	sms
+uninflected	soap
+uninflected	social media
+uninflected	spam
+uninflected	species
+uninflected	staff
+uninflected	sugar
+uninflected	swine
+uninflected	talent
+uninflected	toothpaste
+uninflected	traffic
+uninflected	travel
+uninflected	trousers
+uninflected	trout
+uninflected	tuna
+uninflected	us
+uninflected	vermontese
+uninflected	vinegar
+uninflected	weather
+uninflected	wenchowese
+uninflected	wheat
+uninflected	whiting
+uninflected	wildebeest
+uninflected	wood
+uninflected	wool
+uninflected	yengeese
+uninflected	people
+uninflected	trivia
+uninflected	\w+ware$
+uninflected	media
+irregular	abuse	abuses
+irregular	alga	algae
+irregular	atlas	atlases
+irregular	avalanche	avalanches
+irregular	axis	axes
+irregular	axe	axes
+irregular	beef	beefs
+irregular	blouse	blouses
+irregular	brother	brothers
+irregular	brownie	brownies
+irregular	cache	caches
+irregular	cafe	cafes
+irregular	canvas	canvases
+irregular	cave	caves
+irregular	chateau	chateaux
+irregular	child	children
+irregular	cookie	cookies
+irregular	corpus	corpuses
+irregular	cow	cows
+irregular	criterion	criteria
+irregular	curriculum	curricula
+irregular	curve	curves
+irregular	demo	demos
+irregular	die	dice
+irregular	domino	dominoes
+irregular	echo	echoes
+irregular	emphasis	emphases
+irregular	epoch	epochs
+irregular	foe	foes
+irregular	foot	feet
+irregular	fungus	fungi
+irregular	ganglion	ganglions
+irregular	gas	gases
+irregular	genie	genies
+irregular	genus	genera
+irregular	goose	geese
+irregular	graffito	graffiti
+irregular	grave	graves
+irregular	hippopotamus	hippopotami
+irregular	hoax	hoaxes
+irregular	hoof	hoofs
+irregular	human	humans
+irregular	iris	irises
+irregular	larva	larvae
+irregular	leaf	leaves
+irregular	lens	lenses
+irregular	loaf	loaves
+irregular	man	men
+irregular	medium	media
+irregular	memorandum	memoranda
+irregular	money	monies
+irregular	mongoose	mongooses
+irregular	motto	mottoes
+irregular	move	moves
+irregular	mythos	mythoi
+irregular	neurosis	neuroses
+irregular	niche	niches
+irregular	niveau	niveaux
+irregular	nucleus	nuclei
+irregular	numen	numina
+irregular	nursery	nurseries
+irregular	oasis	oases
+irregular	occiput	occiputs
+irregular	octopus	octopuses
+irregular	opus	opuses
+irregular	ox	oxen
+irregular	passerby	passersby
+irregular	penis	penises
+irregular	person	people
+irregular	plateau	plateaux
+irregular	runner-up	runners-up
+irregular	safe	safes
+irregular	save	saves
+irregular	sex	sexes
+irregular	sieve	sieves
+irregular	soliloquy	soliloquies
+irregular	son-in-law	sons-in-law
+irregular	stadium	stadiums
+irregular	syllabus	syllabi
+irregular	testis	testes
+irregular	thief	thieves
+irregular	tooth	teeth
+irregular	tornado	tornadoes
+irregular	trilby	trilbys
+irregular	turf	turfs
+irregular	valve	valves
+irregular	volcano	volcanoes
+irregular	wave	waves
+irregular	zombie	zombies
+plural	(s)tatus$	\1\2tatuses
+plural	(quiz)$	\1zes
+plural	^(ox)$	\1\2en
+plural	([m|l])ouse$	\1ice
+plural	(matr|vert|ind)(ix|ex)$	\1ices
+plural	(x|ch|ss|sh)$	\1es
+plural	([^aeiouy]|qu)y$	\1ies
+plural	(hive|gulf)$	\1s
+plural	(?:([^f])fe|([lr])f)$	\1\2ves
+plural	sis$	ses
+plural	([ti])um$	\1a
+plural	(tax)on$	\1a
+plural	(c)riterion$	\1riteria
+plural	(p)erson$	\1eople
+plural	(m)an$	\1en
+plural	(c)hild$	\1hildren
+plural	(f)oot$	\1eet
+plural	(buffal|her|potat|tomat|volcan)o$	\1\2oes
+plural	(alumn|bacill|cact|foc|fung|nucle|radi|stimul|syllab|termin|vir)us$	\1i
+plural	us$	uses
+plural	(alias)$	\1es
+plural	(analys|ax|cris|test|thes)is$	\1es
+plural	s$	s
+plural	^$	
+plural	$	s

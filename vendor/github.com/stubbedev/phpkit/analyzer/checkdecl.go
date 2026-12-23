@@ -1,0 +1,839 @@
+package analyzer
+
+import (
+	"strings"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/names"
+	"github.com/stubbedev/phpkit/phpdoc"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
+
+var (
+	declarationCodes = codes(ExtendFinalClass, OverrideFinalMethod, UnimplementedAbstractMethod, IncompatibleParameterType,
+		IncompatibleReturnType, InvalidOverrideAttribute, InvalidEnumCaseValue, MismatchingDocblockParamType, MismatchingDocblockReturnType,
+		MissingTemplateParameter, MissingTypeArguments, NonExistentClass, InvalidThrowsTag, MismatchingDocblockPropertyType, IncompatiblePropertyType,
+		InvalidEnumMember, DuplicateEnumValue, InvalidAncestorKind, ReadonlyMismatch, DuplicateMember, IncompatiblePropertyOverride, IncompatibleConstantOverride,
+		InvalidConstantValue, InvalidSetHookParameter, MissingMagicSerialization, IncompatibleTentativeReturn, FinalPrivateMethod, IncompatibleOverride, LessVisibleOverride,
+		GenericEnum, InvalidPropertyDeclaration, InvalidConstructorDeclaration, IncompatibleConstantType, MismatchingDocblockConstantType,
+		InvalidTraversableImplementation, AmbiguousConstantInheritance, NoEnumProperties, ImmutableDependency, MutableDependency, MissingInterfaceContract, MissingMethodContract, CircularInheritance, UninitializedProperty, UnsetProperty, UninitializedRead,
+		UnresolvableConstant, UndefinedTypeAlias, MissingOverrideAttribute, UntypedClassConstant)
+	overrideAttributeCodes = codes(InvalidOverrideAttribute, MissingOverrideAttribute)
+	signatureCodes         = codes(MismatchingDocblockParamType, MismatchingDocblockReturnType)
+)
+
+func headOf(decl codex.ClassLike) ast.Span {
+	return ast.Span{Start: decl.Span().Start, End: decl.NameSpan().End}
+}
+
+func memberHead(m codex.Member) ast.Span {
+	if m.Kind() == symbols.Property && m.Flags()&symbols.Promoted == 0 {
+		return m.NameSpan()
+	}
+	return ast.Span{Start: m.Span().Start, End: max(m.Span().Start, m.NameSpan().End)}
+}
+
+func (a *Analyzer) declarations(k codex.Class, decl symbols.ClassDecl, contexts []codex.Class) {
+	if !a.reports(declarationCodes) {
+		return
+	}
+	for _, in := range contexts {
+		a.memberDeclarations(k.Decl(), in)
+		a.overrideAttributes(k, in, decl)
+		a.memberRules(in, decl)
+	}
+	if k.Decl().Kind() == symbols.Trait {
+		return
+	}
+	a.readBeforeSet(k, decl.Members)
+	head := headOf(k.Decl())
+	a.aliasClasses(k.Decl(), head)
+	a.importedAliases(k.Decl(), head)
+	a.finalParent(k, head)
+	a.classShape(k, head)
+	a.inheritedGenerics(k, head)
+	a.unimplemented(k, head)
+	a.enumCases(k)
+	for m := range k.Decl().Members() {
+		if m.Origin() != codex.Declared {
+			a.memberGenerics(k, m, head)
+			a.knownClasses(m, head)
+		}
+	}
+	for _, member := range decl.Members.All() {
+		if property, ok := ast.As[ast.Property](member); ok {
+			a.resolvable(property.Type(), property.Items().At(0).Var().Span().Text(a.src.Text))
+		}
+	}
+}
+
+func (a *Analyzer) overrideAttributes(k, in codex.Class, decl symbols.ClassDecl) {
+	if !a.reports(overrideAttributeCodes) {
+		return
+	}
+	for _, member := range decl.Members.All() {
+		switch member.Kind() {
+		case ast.KindMethod:
+			method := ast.Narrow[ast.Method](member)
+			at := ast.Span{Start: method.Span().Start, End: method.Name().Span().End}
+			a.overrideAttribute(k, in, symbols.Method, method.Name().Span().Text(a.src.Text), a.markedOverride(method.Attrs()), at)
+		case ast.KindProperty:
+			property := ast.Narrow[ast.Property](member)
+			marked := a.markedOverride(property.Attrs())
+			for _, item := range property.Items().All() {
+				a.overrideAttribute(k, in, symbols.Property, ast.VariableName(a.src.Text, item.Var()), marked, item.Var().Span())
+			}
+		case ast.KindClassConst:
+			constant := ast.Narrow[ast.ClassConst](member)
+			marked := a.markedOverride(constant.Attrs())
+			for _, item := range constant.Items().All() {
+				at := ast.Span{Start: constant.Span().Start, End: item.Name().Span().End}
+				a.overrideAttribute(k, in, symbols.Constant, item.Name().Span().Text(a.src.Text), marked, at)
+			}
+		case ast.KindEnumCase:
+			c := ast.Narrow[ast.EnumCase](member)
+			at := ast.Span{Start: c.Span().Start, End: c.Name().Span().End}
+			a.overrideAttribute(k, in, symbols.Case, c.Name().Span().Text(a.src.Text), a.markedOverride(c.Attrs()), at)
+		}
+	}
+}
+
+func (a *Analyzer) memberDeclarations(decl codex.ClassLike, in codex.Class) {
+	for m := range decl.Members() {
+		if in.Decl() == decl && m.Origin() == codex.Declared {
+			a.duplicateMember(in, m)
+		}
+		switch {
+		case m.Origin() != codex.Declared:
+		case m.Kind() == symbols.Method:
+			look, ok := in.Method(m.Name())
+			if !ok || look.Member() != m {
+				continue
+			}
+			a.finalPrivate(in, m)
+			a.publicMagic(in, m)
+			a.overrides(in, look, memberHead(m), a.overrideSignature(in, look, memberHead(m)))
+			a.docblockSignature(m, func(t types.Type) types.Type { return look.InClass(a.arena, t) }, memberHead(m))
+			a.assertTags(m, a.lookupParams(in, look), a.assertedThis(in, m), memberHead(m))
+			a.memberGenerics(in, m, memberHead(m))
+			a.knownClasses(m, memberHead(m))
+		case m.Kind() == symbols.Property:
+			look, ok := in.Property(m.Name())
+			if !ok || look.Member() != m {
+				continue
+			}
+			a.docblockProperty(in, m)
+			if decl.Kind() != symbols.Trait {
+				a.overriddenProperty(in, look)
+				a.propertyOverrides(in, m)
+			}
+			a.setHookParam(in, look)
+			if m.Flags()&symbols.Promoted == 0 {
+				a.memberGenerics(in, m, memberHead(m))
+			}
+			a.knownClasses(m, memberHead(m))
+		case m.Kind() == symbols.Constant:
+			a.untypedConstant(in, m)
+			a.memberGenerics(in, m, memberHead(m))
+			if decl.Kind() != symbols.Trait {
+				a.constantOverrides(in, m)
+				a.classConstantValue(in, m)
+				a.constantDocType(in, m)
+			}
+		case m.Kind() == symbols.Case:
+			a.constantOverrides(in, m)
+		}
+	}
+}
+
+func (a *Analyzer) docblockProperty(k codex.Class, m codex.Member) {
+	native, doc := m.Native(), m.DocType()
+	if !a.enabled.has(MismatchingDocblockPropertyType) || native.IsNil() || isUnknown(doc) || a.anyOf(doc, a.unknownClass) {
+		return
+	}
+	if !a.check.Contains(a.expand(a.arena.Import(native)), a.expand(a.arena.Import(doc))) {
+		where := subject{class: k.Name(), name: token.TextVariablePrefix + m.Name()}
+		a.report(Issue{Code: MismatchingDocblockPropertyType, Span: memberHead(m), subject: where, types: [2]types.Type{doc, native}})
+	}
+}
+
+func (a *Analyzer) overriddenProperty(k codex.Class, look codex.Lookup) {
+	parent, ok := a.classNamed(k.Decl().Parent())
+	if !ok || !a.enabled.has(IncompatiblePropertyType) || look.Member().DocType().IsNil() {
+		return
+	}
+	overridden, ok := parent.Property(look.Name())
+	if !ok || overridden.Visibility() == symbols.Private || !types.Equal(look.Member().Native(), overridden.Member().Native()) {
+		return
+	}
+	owner, ok := a.classNamed(overridden.Declaring().Name())
+	if !ok {
+		return
+	}
+	own, inherited := a.memberType(look), a.inContext(k, owner, a.memberType(overridden))
+	if isUnknown(inherited) || a.anyOf(own, a.unknownClass) || a.anyOf(inherited, a.unknownClass) || a.check.Contains(a.expand(inherited), a.expand(own)) {
+		return
+	}
+	where := subject{class: k.Name(), name: token.TextVariablePrefix + look.Name()}
+	a.report(Issue{Code: IncompatiblePropertyType, Span: memberHead(look.Member()), subject: where, types: [2]types.Type{own, inherited}})
+}
+
+func (a *Analyzer) unknownAncestors(at ast.Span, s *scope) {
+	if !a.reports(classCodes) {
+		return
+	}
+	k, ok := a.declaredClass(at)
+	if !ok {
+		return
+	}
+	decl := k.Decl()
+	head := headOf(decl)
+	if parent := decl.Parent(); parent != token.TextNone {
+		a.knownAncestor(parent, head, s)
+	}
+	for name := range decl.Interfaces() {
+		a.knownAncestor(name, head, s)
+		// PHPStan's ExistingClassesInInterfaceExtendsRule returns after the first extended interface.
+		if decl.Kind() == symbols.Interface {
+			return
+		}
+	}
+}
+
+func (a *Analyzer) knownAncestor(name string, head ast.Span, s *scope) {
+	k, ok := a.classNamed(name)
+	if !ok {
+		a.prefixedClass(name, head)
+		if !guarded(s, names.Class, name) {
+			a.report(named(NonExistentClass, head, name))
+		}
+		return
+	}
+	a.classNameCase(k, name, head)
+}
+
+func (a *Analyzer) knownClasses(m codex.Member, at ast.Span) {
+	a.resolvableConstants(m, at)
+	if !a.enabled.has(NonExistentClass) {
+		return
+	}
+	traitUse := InvalidTraitUse
+	if m.Origin() != codex.Declared {
+		traitUse = InvalidDocblockTag
+	}
+	for p := range m.Params() {
+		where := at
+		if m.Origin() == codex.Declared || p.Flags()&symbols.Promoted != 0 {
+			where = p.Span()
+		}
+		here := subject{class: m.Name(), name: p.Name()}
+		a.typeClasses(here, where, p.Native(), p.DocType(), traitUse)
+		a.docClasses(here, p.Out(), traitUse, where)
+	}
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	if unknown := a.unknownClasses(m.Native(), m.DocType()); len(unknown) > 0 {
+		a.reportUnknownClasses(subject{class: m.Name()}, a.returnTypeSpan(m, at), unknown, traitUse)
+	}
+}
+
+func (a *Analyzer) returnTypeSpan(m codex.Member, head ast.Span) ast.Span {
+	if returns := declaredReturn(a.declarationOf(m)); !returns.IsNil() {
+		return returns.Span()
+	}
+	return head
+}
+
+func (a *Analyzer) declarationOf(m codex.Member) ast.Node {
+	var declaration ast.Node
+	ast.Walk(a.tree.Program(), func(n ast.Node) bool {
+		span := n.Span()
+		if span == m.Span() && (n.Kind() == ast.KindMethod || n.Kind() == ast.KindFunctionDecl) {
+			declaration = n
+			return false
+		}
+		return declaration.IsNil() && span.Start <= m.Span().Start && m.Span().End <= span.End
+	})
+	return declaration
+}
+
+func declaredReturn(n ast.Node) ast.Type {
+	switch n.Kind() {
+	case ast.KindMethod:
+		return ast.Narrow[ast.Method](n).ReturnType()
+	case ast.KindFunctionDecl:
+		return ast.Narrow[ast.FunctionDecl](n).ReturnType()
+	}
+	return ast.Type{}
+}
+
+func (a *Analyzer) lambdaClasses(ps ast.Nodes[ast.Param], returns ast.Type) {
+	if a.quiet > 0 || !a.enabled.has(NonExistentClass) {
+		return
+	}
+	for _, p := range ps.All() {
+		if !p.Type().IsNil() {
+			a.typeClasses(subject{name: ast.VariableName(a.src.Text, p.Var())}, p.Type().Span(), a.native(p.Type()), types.Type{}, InvalidTraitUse)
+		}
+	}
+	if !returns.IsNil() {
+		a.typeClasses(subject{name: token.TextFunction}, returns.Span(), a.native(returns), types.Type{}, InvalidTraitUse)
+	}
+}
+
+func (a *Analyzer) typeClasses(where subject, at ast.Span, native, doc types.Type, traitUse Code) {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.reportUnknownClasses(where, at, a.unknownClasses(native, doc), traitUse)
+}
+
+func (a *Analyzer) docClasses(where subject, doc types.Type, traitUse Code, at ast.Span) {
+	if !doc.IsNil() && a.reports(codes(NonExistentClass)) && a.enabled.has(traitUse) {
+		a.typeClasses(where, at, types.Type{}, doc, traitUse)
+	}
+}
+
+func (a *Analyzer) unknownClasses(native, doc types.Type) []types.Type {
+	a.unknownFrom = len(a.typeBuf)
+	native.Walk(a.visitUnknown)
+	doc.Walk(a.visitUnknown)
+	return a.typeBuf[a.unknownFrom:]
+}
+
+func (a *Analyzer) reportUnknownClasses(where subject, at ast.Span, unknown []types.Type, traitUse Code) {
+	for _, t := range unknown {
+		if k, ok := a.classNamed(t.Class()); ok {
+			a.classNameCase(k, t.Class(), at)
+			a.traitAsClass(k, at, traitUse)
+			continue
+		}
+		if traitUse != InvalidDocblockTag {
+			a.prefixedClass(t.Class(), at)
+		}
+		a.report(Issue{Code: NonExistentClass, Span: at, subject: where, name: t.Class()})
+	}
+}
+
+func (a *Analyzer) aliasClasses(decl codex.ClassLike, head ast.Span) {
+	if !a.enabled.has(NonExistentClass) {
+		return
+	}
+	for alias := range decl.Aliases() {
+		if !alias.Imported() {
+			a.typeClasses(subject{class: decl.Name(), name: alias.Name()}, head, types.Type{}, alias.Type(), InvalidDocblockTag)
+		}
+	}
+}
+
+func (a *Analyzer) collectUnknown(t types.Type) bool {
+	if t.Kind() == types.KindAlias || t.Kind() == types.KindAppliedAlias {
+		if body := a.expand(t); !types.Equal(body, t) {
+			body.Walk(a.visitUnknown)
+		}
+		return true
+	}
+	if t.Kind() != types.KindNamed || seenClass(a.typeBuf[a.unknownFrom:], t.Class()) {
+		return true
+	}
+	if k, ok := a.classNamed(t.Class()); ok && (miscased(k.Name(), t.Class()) || scoped(t.Class()) || k.Decl().Kind() == symbols.Trait) || !ok && a.expand(t).Kind() == types.KindNamed {
+		a.typeBuf = append(a.typeBuf, t)
+	}
+	return true
+}
+
+func (a *Analyzer) finalParent(k codex.Class, head ast.Span) {
+	parent := k.Decl().Parent()
+	if parent == token.TextNone {
+		return
+	}
+	if p, ok := a.classNamed(parent); ok && p.Decl().Kind() == symbols.Class && (p.Decl().Flags()&symbols.Final != 0 || p.Decl().Doc()&codex.Final != 0) {
+		a.report(named(ExtendFinalClass, head, p.Name()))
+	}
+}
+
+func (a *Analyzer) ancestorMethod(anc codex.ClassLike, name string) (codex.Class, codex.Lookup, bool) {
+	if anc.Kind() == symbols.Trait {
+		return codex.Class{}, codex.Lookup{}, false
+	}
+	ak, ok := a.classNamed(anc.Name())
+	if !ok {
+		return codex.Class{}, codex.Lookup{}, false
+	}
+	look, ok := ak.Method(name)
+	if !ok || look.Visibility() == symbols.Private || look.Member().Origin() != codex.Declared || !strings.EqualFold(look.Declaring().Name(), anc.Name()) {
+		return codex.Class{}, codex.Lookup{}, false
+	}
+	return ak, look, true
+}
+
+func (a *Analyzer) overrides(k codex.Class, look codex.Lookup, head ast.Span, broken bool) {
+	ctor := strings.EqualFold(look.Name(), token.TextConstructor)
+	nearest := a.inheritedFrom(k, look.Name())
+	for anc := range k.Ancestors() {
+		ak, parent, ok := a.ancestorMethod(anc, look.Name())
+		if !ok {
+			continue
+		}
+		if parent.Member().Flags()&symbols.Final != 0 || parent.Member().Doc()&codex.Final != 0 {
+			a.report(member(OverrideFinalMethod, head, ak.Name(), look.Name()))
+		}
+		if broken || anc.Kind() == symbols.Class && (!strings.EqualFold(anc.Name(), nearest) || ctor && parent.Member().Flags()&symbols.Abstract == 0) {
+			continue
+		}
+		a.compatible(k, look, ak, parent, head)
+	}
+}
+
+func (a *Analyzer) inheritedFrom(k codex.Class, method string) string {
+	parent, ok := a.classNamed(k.Decl().Parent())
+	if !ok {
+		return token.TextNone
+	}
+	look, ok := parent.Method(method)
+	if !ok {
+		return token.TextNone
+	}
+	return look.Declaring().Name()
+}
+
+func (a *Analyzer) inContext(k, ak codex.Class, t types.Type) types.Type {
+	if t.IsNil() {
+		return t
+	}
+	var bind types.Mapping
+	if types.HasTemplate(t) {
+		args, _ := k.ArgsOf(ak.Name())
+		bind = ak.Binding(a.arena, a.arena.Named(ak.Name(), types.Exact, args...))
+	}
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		switch {
+		case atom.Kind() == types.KindNamed && atom.Late() != types.Exact && strings.EqualFold(atom.Class(), ak.Name()):
+			args := make([]types.Type, atom.Len())
+			for i := range args {
+				args[i] = a.inContext(k, ak, atom.At(i))
+			}
+			return a.arena.Named(k.Name(), atom.Late(), args...), true
+		case bind != nil:
+			return bind(atom)
+		}
+		return types.Type{}, false
+	})
+}
+
+func (a *Analyzer) checkable(t types.Type) bool {
+	return !isUnknown(t) && !types.HasTemplate(t) && !a.anyOf(t, a.unknownClass)
+}
+
+func (a *Analyzer) unknownClass(atom types.Type) bool {
+	if atom.Kind() != types.KindNamed {
+		return unresolved(atom)
+	}
+	return a.undeclaredClass(atom.Class())
+}
+
+func (a *Analyzer) unrelated(x, y types.Type) bool {
+	if !a.checkable(x) || !a.checkable(y) || x.Kind() == types.KindNever || y.Kind() == types.KindNever {
+		return false
+	}
+	return a.check.Intersect(a.arena, a.expand(x), a.expand(y)).Kind() == types.KindNever
+}
+
+func (a *Analyzer) exceedsSignature(wide, narrow types.Type) bool {
+	if a.features&FeatureReportMaybesInSignatures == 0 {
+		return false
+	}
+	if a.missesConditional(wide, narrow) {
+		return true
+	}
+	wide, narrow = a.expand(a.boundsOnly(wide)), a.expand(a.boundsOnly(narrow))
+	if a.anyOf(wide, isConditional) || a.anyOf(narrow, isConditional) {
+		return false
+	}
+	return !a.anyOf(wide, a.unknownClass) && !a.anyOf(narrow, a.unknownClass) && !a.check.Contains(wide, narrow)
+}
+
+func (a *Analyzer) missesConditional(wide, narrow types.Type) bool {
+	return wide.Kind() == types.KindNamed && a.anyOf(narrow, func(atom types.Type) bool {
+		switch atom.Kind() {
+		case types.KindConditional:
+			return a.missesConditional(wide, atom.Then()) || a.missesConditional(wide, atom.Else())
+		case types.KindNamed:
+		default:
+			return false
+		}
+		lifted, ok := a.cb.Lift(a.arena, atom, wide.Class())
+		if !ok {
+			return false
+		}
+		for i := range min(wide.Len(), lifted.Len()) {
+			if a.cb.Variance(wide.Class(), i) == types.Invariant && a.anyOf(wide.At(i), isConditional) && !a.anyOf(lifted.At(i), isConditional) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (a *Analyzer) boundsOnly(t types.Type) types.Type {
+	return a.arena.Map(a.orMixed(t), func(atom types.Type) (types.Type, bool) {
+		if !isTemplate(atom) {
+			return types.Type{}, false
+		}
+		return a.boundsOnly(atom.Bound()), true
+	})
+}
+
+func (a *Analyzer) compatible(k codex.Class, look codex.Lookup, ak codex.Class, parent codex.Lookup, head ast.Span) {
+	subject := subject{class: k.Name(), name: look.Name()}
+	m, p := look.Member(), parent.Member()
+	nativeOnly := m.Flags()&symbols.Static != 0 && a.features&FeatureReportMaybesInSignatures == 0
+	constructs := strings.EqualFold(look.Name(), token.TextConstructor)
+	if a.enabled.has(IncompatibleReturnType) {
+		child, inherited := a.memberType(look), a.inContext(k, ak, a.memberType(parent))
+		if nativeOnly {
+			child, inherited = a.arena.Import(m.Native()), a.arena.Import(p.Native())
+		}
+		if inherited.Kind() != types.KindVoid && a.unrelated(child, inherited) || inherited.Kind() == types.KindNever && !isUnknown(child) && child.Kind() != types.KindNever ||
+			!m.DocType().IsNil() && !returnsNothing(inherited) && a.exceedsSignature(inherited, child) {
+			a.report(Issue{Code: IncompatibleReturnType, Span: head, subject: subject, types: [2]types.Type{child, inherited}})
+		}
+	}
+	if !a.enabled.has(IncompatibleParameterType) {
+		return
+	}
+	for i := range min(m.NumParams(), p.NumParams()) {
+		child, inherited := look.ParamType(a.arena, i), a.inContext(k, ak, parent.ParamType(a.arena, i))
+		if nativeOnly {
+			child, inherited = a.arena.Import(m.Param(i).Native()), a.arena.Import(p.Param(i).Native())
+		}
+		if a.unrelated(child, inherited) || !constructs && !m.Param(i).DocType().IsNil() && a.exceedsSignature(child, inherited) {
+			a.report(Issue{Code: IncompatibleParameterType, Span: head, subject: subject, name: m.Param(i).Name(), types: [2]types.Type{child, inherited}})
+		}
+	}
+}
+
+func (a *Analyzer) markedOverride(groups ast.Nodes[ast.AttributeGroup]) bool {
+	for _, g := range groups.All() {
+		for _, attr := range g.Attrs().All() {
+			if r, ok := codex.ClassNamed(attr.Name(), a.src); ok && strings.EqualFold(lexer.TrimLeadingSeparator(r.Name), token.TextOverride) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var overrideAttributeSince = [...]token.Version{symbols.Method: token.PHP83, symbols.Property: token.PHP85, symbols.Constant: token.PHP86, symbols.Case: token.PHP86}
+
+func (a *Analyzer) overrideAttribute(k, in codex.Class, kind symbols.MemberKind, name string, marked bool, at ast.Span) {
+	code := MissingOverrideAttribute
+	if marked {
+		code = InvalidOverrideAttribute
+	}
+	if !a.enabled.has(code) || !marked && (a.cb.Version() < overrideAttributeSince[kind] || k.Decl().Kind() == symbols.Trait || a.overridesImplicitly(k, kind, name)) {
+		return
+	}
+	find := memberLookups[kind]
+	own, declared := find(k, name)
+	look, ok := find(in, name)
+	if ok && declared && look.Member() == own.Member() && a.overridesInherited(in, look, find) != marked {
+		a.reportFormatted(code, at, []any{memberSubject(in.Name(), look.Member())})
+	}
+}
+
+func (a *Analyzer) overridesImplicitly(k codex.Class, kind symbols.MemberKind, name string) bool {
+	if kind != symbols.Method {
+		return false
+	}
+	if strings.EqualFold(name, token.TextToString) {
+		return !implementsDirectly(k.Decl(), token.TextStringable)
+	}
+	return strings.EqualFold(name, token.TextConstructor)
+}
+
+func implementsDirectly(decl codex.ClassLike, name string) bool {
+	for implemented := range decl.Interfaces() {
+		if strings.EqualFold(implemented, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) overridesInherited(in codex.Class, look codex.Lookup, find func(codex.Class, string) (codex.Lookup, bool)) bool {
+	for range a.prototypes(in, look.Member()) {
+		return true
+	}
+	for name := range in.Decl().Traits() {
+		if trait, ok := a.classNamed(name); ok {
+			if required, ok := find(trait, look.Name()); ok && required.Member().Flags()&symbols.Abstract != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) unimplemented(k codex.Class, head ast.Span) {
+	decl := k.Decl()
+	if !a.enabled.has(UnimplementedAbstractMethod) || decl.Kind() == symbols.Interface || decl.Kind() == symbols.Class && decl.Flags()&symbols.Abstract != 0 {
+		return
+	}
+	for look := range k.Members() {
+		m := look.Member()
+		if m.Kind() != symbols.Method || m.Origin() != codex.Declared || !abstract(look) {
+			continue
+		}
+		owner := look.Declaring().Name()
+		if (strings.EqualFold(owner, token.TextUnitEnum) || strings.EqualFold(owner, token.TextBackedEnum)) && descendsFromEnum(k) {
+			continue
+		}
+		if !a.implemented(k, look.Name()) {
+			a.report(member(UnimplementedAbstractMethod, head, k.Name(), look.Name()))
+		}
+	}
+}
+
+func descendsFromEnum(k codex.Class) bool {
+	if k.Decl().Kind() == symbols.Enum {
+		return true
+	}
+	for anc := range k.Ancestors() {
+		if anc.Kind() == symbols.Enum {
+			return true
+		}
+	}
+	return false
+}
+
+func abstract(look codex.Lookup) bool {
+	return look.Member().Flags()&symbols.Abstract != 0 || look.Declaring().Kind() == symbols.Interface
+}
+
+func (a *Analyzer) implemented(k codex.Class, name string) bool {
+	for anc := range k.Ancestors() {
+		if anc.Kind() == symbols.Interface {
+			continue
+		}
+		ak, ok := a.classNamed(anc.Name())
+		if !ok {
+			continue
+		}
+		if look, ok := ak.Method(name); ok && !abstract(look) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) enumCases(k codex.Class) {
+	backing := k.Decl().Backing()
+	if k.Decl().Kind() != symbols.Enum || backing.IsNil() || !a.enabled.has(InvalidEnumCaseValue) {
+		return
+	}
+	for m := range k.Decl().Members() {
+		if m.Kind() != symbols.Case {
+			continue
+		}
+		if value := m.Value(); !isUnknown(value) && !a.check.Contains(backing, value) {
+			a.report(typed(InvalidEnumCaseValue, m.NameSpan(), m.Name(), value))
+		}
+	}
+}
+
+func (a *Analyzer) docblockSignature(m codex.Member, inClass func(types.Type) types.Type, head ast.Span) {
+	a.throwsTag(m, head)
+	if !a.reports(signatureCodes) {
+		return
+	}
+	subject := subject{name: m.Name()}
+	for i := range m.NumParams() {
+		p := m.Param(i)
+		if doc := inClass(p.Documented()); p.Doc()&codex.TypedByProperty == 0 && a.mismatched(p.Native(), doc) {
+			a.report(Issue{Code: MismatchingDocblockParamType, Span: head, subject: subject, name: p.Name(), types: [2]types.Type{doc, p.Native()}})
+		}
+	}
+	if doc := inClass(m.DocType()); a.mismatched(m.Native(), doc) {
+		a.report(Issue{Code: MismatchingDocblockReturnType, Span: head, subject: subject, types: [2]types.Type{doc, m.Native()}})
+	}
+}
+
+func (a *Analyzer) mismatched(native, doc types.Type) bool {
+	if isUnknown(native) || isUnknown(doc) || a.anyOf(doc, a.unknownClass) {
+		return false
+	}
+	doc = a.arena.Map(doc, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindTemplate {
+			return types.Type{}, false
+		}
+		return a.orMixed(atom.Bound()), true
+	})
+	return a.accepts(a.arena.Import(native), doc) == acceptsNone
+}
+
+func (a *Analyzer) unknownParamTags(doc ast.Span, params ast.Nodes[ast.Param], at ast.Span) {
+	if doc.End == doc.Start || !a.enabled.has(UnknownParamTag) {
+		return
+	}
+	a.doc.Parse(a.src.Text, doc)
+	for t := range a.doc.TagsOf(phpdoc.TagParam) {
+		if t.Variable.End == t.Variable.Start {
+			continue
+		}
+		name := t.VariableName(a.src.Text)
+		if !hasParam(params, name, a.src.Text) {
+			a.report(named(UnknownParamTag, at, name))
+		}
+	}
+}
+
+func (a *Analyzer) implicitlyNullableParams(params ast.Nodes[ast.Param]) {
+	if a.cb.Version() < token.PHP84 {
+		return
+	}
+	for _, p := range params.All() {
+		if strings.EqualFold(ast.ClassName(a.src.Text, p.Default()), token.TextNull) && implicitlyNullable(p.Type(), a.src.Text) {
+			a.report(named(ImplicitlyNullableParameter, p.Span(), ast.VariableName(a.src.Text, p.Var())))
+		}
+	}
+}
+
+func implicitlyNullable(t ast.Type, src string) bool {
+	switch t.Kind() {
+	case ast.KindNamedType:
+		name := namedTypeText(t, src)
+		return !strings.EqualFold(name, token.TextMixed) && !strings.EqualFold(name, token.TextNull)
+	case ast.KindUnionType:
+		for _, member := range ast.Narrow[ast.UnionType](t).Types().All() {
+			if member.Kind() == ast.KindNamedType && strings.EqualFold(namedTypeText(member, src), token.TextNull) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func namedTypeText(t ast.Type, src string) string {
+	return ast.Narrow[ast.NamedType](t).Name().Span().Text(src)
+}
+
+func hasParam(params ast.Nodes[ast.Param], name, src string) bool {
+	for _, p := range params.All() {
+		if ast.VariableName(src, p.Var()) == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) defaults(where subject, declared types.Type, p codex.Param) {
+	def := a.expand(a.arena.Import(p.Default()))
+	if def.IsNil() || def.Kind() == types.KindNull || !a.enabled.has(InvalidParamDefault) || isUnknown(declared) || unresolved(def) {
+		return
+	}
+	if a.accepts(a.templateBounds(declared), def) != acceptsAll && !a.mismatched(p.Native(), declared) {
+		a.report(Issue{Code: InvalidParamDefault, Span: p.Span(), subject: where, name: p.Name(), types: [2]types.Type{def, declared}})
+	}
+}
+
+func (a *Analyzer) propertyDefault(k codex.Class, m codex.Member) {
+	def := a.expand(a.arena.Import(m.Value()))
+	if def.IsNil() || !a.enabled.has(InvalidPropertyDefault) || m.Native().IsNil() && def.Kind() == types.KindNull || unresolved(def) {
+		return
+	}
+	declared := m.Type()
+	if look, ok := k.Property(m.Name()); ok && look.Member() == m {
+		declared = a.memberType(look)
+	}
+	if isUnknown(declared) || a.accepts(a.templateBounds(declared), def) == acceptsAll {
+		return
+	}
+	a.report(Issue{Code: InvalidPropertyDefault, Span: memberHead(m), subject: subject{name: k.Name()}, name: m.Name(), types: [2]types.Type{def, declared}})
+}
+
+const (
+	requiresExtend    = "extend"
+	requiresImplement = "implement"
+	requirerTrait     = "trait"
+	requirerInterface = "interface"
+	requiredByUsing   = "the using class"
+	requiredByImpl    = "the implementing class"
+)
+
+func (a *Analyzer) circularAliases(decl codex.ClassLike) {
+	if !a.reports(codes(CircularTypeAlias)) {
+		return
+	}
+	for alias := range decl.Aliases() {
+		if !alias.Imported() && !alias.Type().IsNil() && a.unexpandedAlias(a.expand(a.arena.Alias(decl.Name(), alias.Name()))) {
+			a.report(named(CircularTypeAlias, headOf(decl), alias.Name()))
+		}
+	}
+}
+
+func (a *Analyzer) unexpandedAlias(t types.Type) bool {
+	found := false
+	t.Walk(func(atom types.Type) bool {
+		switch atom.Kind() {
+		case types.KindAppliedAlias:
+			found = a.declaredAlias(atom.Alias())
+		case types.KindAlias:
+			found = a.declaredAlias(atom)
+		}
+		return !found
+	})
+	return found
+}
+
+func (a *Analyzer) declaredAlias(ref types.Type) bool {
+	k, ok := a.classNamed(ref.Class())
+	if !ok {
+		return false
+	}
+	_, declared := k.Decl().Alias(ref.Name())
+	return declared
+}
+
+func (a *Analyzer) requirements(k codex.Class) {
+	decl := k.Decl()
+	if decl.Kind() == symbols.Trait || decl.Kind() == symbols.Interface || !a.reports(codes(MissingRequiredAncestor, DisallowedSubtype)) {
+		return
+	}
+	head := headOf(decl)
+	for anc := range k.Ancestors() {
+		for h := range anc.Inherits() {
+			switch {
+			case h.Kind() == codex.InheritSealed:
+				continue
+			case anc.Kind() == symbols.Trait && h.Kind() == codex.InheritRequireExtends && !k.Extends(h.Name()):
+				a.reportFormatted(MissingRequiredAncestor, head, []any{requirerTrait, anc.Name(), requiredByUsing, requiresExtend, h.Name()})
+			case anc.Kind() == symbols.Trait && h.Kind() == codex.InheritRequireImplements && !k.Extends(h.Name()):
+				a.reportFormatted(MissingRequiredAncestor, head, []any{requirerTrait, anc.Name(), requiredByUsing, requiresImplement, h.Name()})
+			case anc.Kind() == symbols.Interface && h.Kind() == codex.InheritRequireExtends && !k.Extends(h.Name()):
+				a.reportFormatted(MissingRequiredAncestor, head, []any{requirerInterface, anc.Name(), requiredByImpl, requiresExtend, h.Name()})
+			}
+		}
+		if !a.allowedSubtype(k, anc) {
+			a.reportFormatted(DisallowedSubtype, head, []any{k.Name(), anc.Name()})
+		}
+	}
+}
+
+func (a *Analyzer) allowedSubtype(k codex.Class, anc codex.ClassLike) bool {
+	sealed := false
+	for h := range anc.Inherits() {
+		if h.Kind() != codex.InheritSealed {
+			continue
+		}
+		sealed = true
+		if k.Extends(h.Name()) {
+			return true
+		}
+	}
+	return !sealed
+}

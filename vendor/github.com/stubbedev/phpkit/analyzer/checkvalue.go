@@ -1,0 +1,1739 @@
+package analyzer
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/names"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
+
+const (
+	methodOffsetGet         = "offsetGet"
+	methodOffsetSet         = "offsetSet"
+	conversionInterpolation = "interpolation"
+	conversionCast          = "(string)"
+	conversionIntCast       = "(int)"
+	conversionFloatCast     = "(float)"
+	classGMP                = "GMP"
+	classBcNumber           = "BcMath\\Number"
+)
+
+var extraOffsetAccessible = [...]string{
+	token.TextDOMNamedNodeMap, token.TextDomNamedNodeMap, token.TextDOMNodeList, token.TextDomNodeList, token.TextDomHTMLCollection,
+	token.TextDomDtdNamedNodeMap, token.TextPDORow, token.TextResourceBundle, token.TextFFICData, token.TextSimpleXMLElement, token.TextThreaded,
+}
+
+var (
+	propertyCodes       = codes(InvalidPropertyAssignmentValue, PossiblyInvalidPropertyAssignmentValue, ImplicitStringCast)
+	assignedCodes       = propertyCodes.union(codes(InvalidReferenceAssignment))
+	missingOffsetCodes  = codes(UndefinedArrayIndex, PossiblyUndefinedArrayIndex)
+	offsetCodes         = missingOffsetCodes.union(codes(InvalidArrayAccess, UnprovenOffset))
+	createdOffsetCodes  = missingOffsetCodes.union(codes(AppendRead, UnprovenOffset))
+	writableOffsetCodes = offsetCodes.union(createdOffsetCodes)
+)
+
+func (a *Analyzer) assignable(k codex.Class, declared types.Type, x access) {
+	if a.reports(propertyCodes) {
+		a.misassigned(k, declared, x, a.accepts(declared, x.value))
+	}
+}
+
+func (a *Analyzer) misassigned(k codex.Class, declared types.Type, x access, fit acceptance) {
+	a.coercedToString(declared, x.value, x.at)
+	issue := Issue{Span: x.at, subject: subject{name: k.Name()}, name: x.name, types: [2]types.Type{declared, x.value}}
+	switch fit {
+	case acceptsNone:
+		issue.Code = InvalidPropertyAssignmentValue
+	case acceptsSome:
+		issue.Code = PossiblyInvalidPropertyAssignmentValue
+	default:
+		if a.coercesUnknown(declared, x.value) {
+			a.breach(MixedPropertyCoercion, x.at, msgMixedPropertyCoercion, x.name, declared, x.value)
+		}
+		return
+	}
+	a.report(issue)
+}
+
+func (a *Analyzer) stringable(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindArray, types.KindList, types.KindShape, types.KindObject, types.KindEnumCase, types.KindCallable:
+		return false
+	case types.KindNamed:
+		k, ok := a.classNamed(atom.Class())
+		return !ok || convertsItself(k) || convertsNumerically(k)
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if a.stringable(part) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func anonymousObject(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindObject:
+		return true
+	case types.KindIntersection:
+		object := false
+		for part := range atom.Elems() {
+			switch part.Kind() {
+			case types.KindNamed, types.KindEnumCase:
+				return false
+			case types.KindObject:
+				object = true
+			}
+		}
+		return object
+	}
+	return false
+}
+
+func convertsNumerically(k codex.Class) bool {
+	return k.Extends(classGMP) || k.Extends(classBcNumber)
+}
+
+func (a *Analyzer) toCheck(t types.Type, keep func(types.Type) bool) types.Type {
+	if !t.Benevolent() {
+		return t
+	}
+	return a.partsToCheck(t, keep)
+}
+
+func (a *Analyzer) partsToCheck(t types.Type, keep func(types.Type) bool) types.Type {
+	if kept := a.filter(t, keep); kept.Kind() != types.KindNever {
+		return kept
+	}
+	return t
+}
+
+func (a *Analyzer) convertsToString(t types.Type, context string, at ast.Span) {
+	a.implicitToString(t, at)
+	if a.convertsMixed(t, context, at) || isUnknown(t) || !a.enabled.has(ArrayToStringConversion) {
+		return
+	}
+	t = a.toCheck(t, a.stringable)
+	if a.misfits(t, a.stringable) {
+		a.report(typed(ArrayToStringConversion, at, context, t))
+	}
+}
+
+func (a *Analyzer) misfits(t types.Type, fits func(types.Type) bool) bool {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(t, a.typeBuf)
+	atoms := a.typeBuf[mark:]
+	if !slices.ContainsFunc(atoms, func(atom types.Type) bool { return !fits(atom) }) {
+		return false
+	}
+	return a.strict&StrictMaybes != 0 || !slices.ContainsFunc(atoms, func(atom types.Type) bool { return fits(atom) || anonymousObject(atom) })
+}
+
+func (a *Analyzer) destructurable(value types.Type, at ast.Span) bool {
+	if a.checkedMixed(value) {
+		a.report(named(InvalidDestructuring, at, value.Describe()))
+		return false
+	}
+	if a.strict&StrictNulls == 0 && value.IsUnion() {
+		value = a.without(value, types.KindNull)
+	}
+	if isUnknown(value) || !a.misfits(a.toCheck(value, a.destructurableAtom), a.destructurableAtom) {
+		return true
+	}
+	a.report(named(InvalidDestructuring, at, value.Describe()))
+	return false
+}
+
+func (a *Analyzer) destructurableAtom(atom types.Type) bool {
+	switch {
+	case isArray(atom), a.uncheckedMixed(atom), unresolved(atom):
+		return true
+	case unboundTemplate(atom):
+		return a.strict&StrictMixed == 0
+	}
+	switch atom.Kind() {
+	case types.KindNamed:
+		k, ok := a.classNamed(atom.Class())
+		return !ok || a.hasArrayAccess(k)
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if a.destructurableAtom(part) {
+				return true
+			}
+		}
+	case types.KindNever, types.KindConditional, types.KindParamRef:
+		return true
+	}
+	return false
+}
+
+func (a *Analyzer) convertsMixed(t types.Type, context string, at ast.Span) bool {
+	t = a.openly(t)
+	if !a.checkedMixed(t) {
+		return false
+	}
+	a.report(typed(MixedConversion, at, context, t))
+	return true
+}
+
+func (a *Analyzer) interpolated(n ast.InterpolatedString, s *scope) types.Type {
+	if n.Token() == token.Backtick {
+		a.deprecatedSyntax(n.Span(), syntaxBacktick, token.PHP85)
+	}
+	return a.interpolation(n, func(part ast.Expr) types.Type {
+		t := a.expr(part, s)
+		if part.Kind() != ast.KindStringPart {
+			a.convertsToString(t, conversionInterpolation, part.Span())
+		}
+		return a.objectsAsText(t)
+	})
+}
+
+func (a *Analyzer) interpolation(n ast.InterpolatedString, valueOf func(part ast.Expr) types.Type) types.Type {
+	folds := n.Token() == token.DoubleQuote
+	folded := a.arena.StringLit(token.TextNone)
+	for _, part := range n.Parts().All() {
+		t := valueOf(part)
+		if part.Kind() == ast.KindStringPart {
+			text, ok := lexer.UnescapeStringPart(part.Span().Text(a.src.Text))
+			folds = folds && ok
+			t = a.arena.StringLit(text)
+		}
+		if folds {
+			folded = a.arena.Concat(folded, a.arena.ToString(t))
+		}
+	}
+	switch {
+	case n.Token() == token.Backtick:
+		a.breach(DisallowedConstruct, n.Span(), msgDisallowed, constructBacktick)
+		return a.arena.Union(a.arena.String(0), a.arena.False(), a.arena.Null())
+	case !folds && a.printsText(n):
+		return a.arena.String(types.NonEmpty)
+	case !folds:
+		return a.arena.String(0)
+	}
+	return folded
+}
+
+func (a *Analyzer) printsText(n ast.InterpolatedString) bool {
+	for _, part := range n.Parts().All() {
+		if part.Kind() == ast.KindStringPart && strings.TrimSpace(part.Span().Text(a.src.Text)) != token.TextNone {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) offsetAccessible(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindInt, types.KindIntLit, types.KindFloat, types.KindFloatLit, types.KindBool, types.KindTrue, types.KindFalse,
+		types.KindEnumCase, types.KindResource, types.KindCallable, types.KindObject, types.KindIterable:
+		return false
+	case types.KindNamed:
+		k, ok := a.classNamed(atom.Class())
+		return !ok || a.hasArrayAccess(k) || slices.ContainsFunc(extraOffsetAccessible[:], k.Extends)
+	case types.KindIntersection:
+		for i := range atom.Len() {
+			if a.offsetAccessible(atom.At(i)) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func (a *Analyzer) offsetAccessIllegal(array types.Type) bool {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(array, a.typeBuf)
+	return slices.ContainsFunc(a.typeBuf[mark:], func(atom types.Type) bool {
+		return !a.offsetAccessible(atom) && !isScalar(atom) && atom.Kind() != types.KindResource
+	})
+}
+
+func (a *Analyzer) maybeOffsetAccessible(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindObject, types.KindIterable:
+		return true
+	case types.KindCallable:
+		return atom.Form() != types.Closure
+	case types.KindNamed:
+		k, ok := a.classNamed(atom.Class())
+		return ok && k.Decl().Flags()&symbols.Final == 0 && k.Decl().Kind() != symbols.Enum
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if !a.maybeOffsetAccessible(part) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+type presence uint8
+
+const (
+	present presence = iota
+	maybePresent
+	absent
+)
+
+func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type) {
+	array = a.openly(array)
+	if isUnknown(array) {
+		if !a.uncheckedMixed(array) {
+			a.report(typed(MixedArrayAccess, d.Span(), offsetText(d.Dim(), key, a.src.Text), array))
+		}
+		return
+	}
+	if !a.reports(offsetCodes) {
+		return
+	}
+	if a.undefinedRead == issetRead {
+		array = a.without(array, types.KindNull)
+	}
+	if a.offsetInaccessible(array) {
+		if a.undefinedRead == definedRead || a.offsetAccessIllegal(array) {
+			a.report(typed(InvalidArrayAccess, d.Span(), offsetText(d.Dim(), key, a.src.Text), array))
+		}
+		return
+	}
+	if key.IsNil() {
+		return
+	}
+	if a.strict&StrictNulls == 0 && array.IsUnion() {
+		array = a.without(array, types.KindNull)
+	}
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(a.toCheck(array, a.offsetAccessible), a.typeBuf)
+	a.missingOffset(offsetLookup{atoms: a.typeBuf[mark:], array: array, key: key, at: d.Span()})
+}
+
+func (a *Analyzer) offsetInaccessible(array types.Type) bool {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(array, a.typeBuf)
+	accessible, inaccessible := 0, 0
+	for _, atom := range a.typeBuf[mark:] {
+		switch {
+		case a.offsetAccessible(atom), a.strict&StrictMaybes == 0 && a.maybeOffsetAccessible(atom):
+			accessible++
+		default:
+			inaccessible++
+		}
+	}
+	return inaccessible > 0 && (a.strict&StrictMaybes != 0 && !array.Benevolent() || accessible == 0)
+}
+
+type offsetLookup struct {
+	atoms []types.Type
+	array types.Type
+	key   types.Type
+	at    ast.Span
+}
+
+func (a *Analyzer) missingOffset(l offsetLookup) {
+	switch a.readOffsetPresence(l.atoms, l.key) {
+	case absent:
+		a.report(typed(UndefinedArrayIndex, l.at, l.key.String(), l.array))
+	case maybePresent:
+		a.report(typed(PossiblyUndefinedArrayIndex, l.at, l.key.String(), l.array))
+	case present:
+		a.provenOffsets(l)
+	}
+}
+
+func (a *Analyzer) classNamesAsText(t types.Type) types.Type {
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindClassStringLit {
+			return types.Type{}, false
+		}
+		return a.arena.StringLit(atom.Class()), true
+	})
+}
+
+func (a *Analyzer) readOffsetPresence(atoms []types.Type, offset types.Type) presence {
+	offset = a.classNamesAsText(offset)
+	key := a.arena.CastKey(offset)
+	if !a.allOf(key, literalKey) {
+		return a.unknownKeyPresence(atoms, offset)
+	}
+	found, missing, maybe := false, false, false
+	if generalArrays(atoms) {
+		found, missing = a.generalArrayPresence(atoms, offset)
+	} else {
+		found, missing, maybe = a.readPresence(atoms, key)
+	}
+	switch {
+	case missing && !found && !maybe:
+		return absent
+	case missing || maybe:
+		return maybePresent
+	}
+	return present
+}
+
+func (a *Analyzer) destructuredOffset(array, key types.Type, at ast.Span) {
+	if !a.reports(offsetCodes) || key.IsNil() {
+		return
+	}
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(array, a.typeBuf)
+	atoms := a.typeBuf[mark:]
+	if len(atoms) == 0 || slices.ContainsFunc(atoms, func(atom types.Type) bool { return !isArray(atom) }) {
+		return
+	}
+	a.missingOffset(offsetLookup{atoms: atoms, array: array, key: key, at: at})
+}
+
+func (a *Analyzer) readPresence(atoms []types.Type, key types.Type) (found, missing, maybe bool) {
+	for _, atom := range atoms {
+		switch atom.Kind() {
+		case types.KindShape:
+			switch a.shapePresence(atom, key) {
+			case present:
+				found = true
+			case maybePresent:
+				maybe = true
+			case absent:
+				missing = true
+			}
+		case types.KindList:
+			if a.listPresence(atom, key) == absent {
+				missing = true
+			} else {
+				found = true
+			}
+		case types.KindString, types.KindStringLit:
+			if a.allOf(key, neverInteger) {
+				missing = true
+			} else {
+				found = true
+			}
+		case types.KindArray, types.KindIterable, types.KindNamed, types.KindClassString, types.KindClassStringLit, types.KindMixed:
+			found = true
+		default:
+			missing = missing || elementless(atom)
+		}
+	}
+	return found, missing, maybe
+}
+
+func elementless(atom types.Type) bool { return scalarOrNull(atom) && !stringLike(atom) }
+
+func (a *Analyzer) unknownKeyPresence(atoms []types.Type, offset types.Type) presence {
+	found, missing := false, false
+	for _, atom := range atoms {
+		for key := range offset.Atoms() {
+			if elementless(atom) || a.shapeLacks(atom, a.arena.CastKey(key)) {
+				missing = true
+			} else {
+				found = true
+			}
+		}
+	}
+	switch {
+	case !missing:
+		return present
+	case found:
+		return maybePresent
+	}
+	return absent
+}
+
+func (a *Analyzer) shapeLacks(atom, key types.Type) bool {
+	return atom.Kind() == types.KindShape && !atom.Unsealed() && !key.IsNil() && a.shapeHolds(atom, key) == absent
+}
+
+func generalArrays(atoms []types.Type) bool {
+	return !slices.ContainsFunc(atoms, func(atom types.Type) bool {
+		return atom.Kind() != types.KindArray && atom.Kind() != types.KindList
+	})
+}
+
+func (a *Analyzer) generalArrayPresence(atoms []types.Type, raw types.Type) (found, missing bool) {
+	for offset := range raw.Atoms() {
+		key := a.arena.CastKey(offset)
+		if slices.ContainsFunc(atoms, func(atom types.Type) bool { return !a.generalArrayLacks(atom, key) }) {
+			found = true
+		} else {
+			missing = true
+		}
+	}
+	return found, missing
+}
+
+func (a *Analyzer) lacksLiteral(array, offset types.Type) bool {
+	key := a.arena.CastKey(offset)
+	return literalKey(key) && a.generalArrayLacks(array, key)
+}
+
+func (a *Analyzer) generalArrayLacks(atom, key types.Type) bool {
+	if atom.Kind() == types.KindArray {
+		return a.keyTypeExcludes(atom.Key(), key)
+	}
+	natural := key.Kind() == types.KindIntLit && key.IntValue() >= 0
+	if !natural {
+		return true
+	}
+	bound := atom.KeyBound()
+	return !bound.IsNil() && !a.check.Contains(bound, key)
+}
+
+func (a *Analyzer) keyTypeExcludes(keyType, key types.Type) bool {
+	for atom := range keyType.Atoms() {
+		if !a.keyAtomExcludes(atom, key) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Analyzer) keyAtomExcludes(atom, key types.Type) bool {
+	switch atom.Kind() {
+	case types.KindInt, types.KindIntLit, types.KindStringLit:
+		return !a.check.Contains(atom, key)
+	case types.KindString:
+		return a.stringKeyExcludes(atom, key)
+	case types.KindClassString:
+		return a.classStringKeyExcludes(atom, key)
+	case types.KindTemplate:
+		bound := a.expand(atom.Bound())
+		return !bound.IsNil() && a.keyTypeExcludes(bound, key)
+	}
+	return false
+}
+
+func (a *Analyzer) stringKeyExcludes(atom, key types.Type) bool {
+	flags := atom.StringFlags()
+	switch {
+	case key.Kind() == types.KindIntLit:
+		return flags&(types.Numeric|types.DecimalInt) == 0
+	case flags&types.CallableString == 0:
+		return !a.check.Contains(atom, key)
+	case !a.check.Contains(a.arena.String(flags&^types.CallableString), key):
+		return true
+	}
+	name, ok := key.StringValue()
+	return ok && a.literalCallable(name) == trinaryNo
+}
+
+func (a *Analyzer) literalCallable(name string) trinary {
+	if name == token.TextNone {
+		return trinaryNo
+	}
+	if _, ok := a.cb.Function(name); ok {
+		return trinaryYes
+	}
+	if _, ok := a.constructNamed(name); ok {
+		return trinaryYes
+	}
+	class, method, ok := strings.Cut(name, token.TextDoubleColon)
+	if !ok || !classPattern(class) || !lexer.IsLabel(method) {
+		return trinaryNo
+	}
+	k, ok := a.classNamed(class)
+	if !ok {
+		return trinaryMaybe
+	}
+	look, ok := k.Method(method)
+	switch {
+	case ok && look.Member().Flags()&symbols.Static != 0:
+		return trinaryYes
+	case ok, k.Decl().Flags()&symbols.Final != 0:
+		return trinaryNo
+	}
+	return trinaryMaybe
+}
+
+func classPattern(name string) bool {
+	if name == token.TextNone || token.IsDigit(name[0]) {
+		return false
+	}
+	for i := range len(name) {
+		if c := name[i]; c != token.CharBackslash && !lexer.IsLabelChar(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Analyzer) classStringKeyExcludes(atom, key types.Type) bool {
+	name, ok := key.StringValue()
+	if !ok {
+		return true
+	}
+	k, known := a.classNamed(name)
+	if !known {
+		return anyObject(atom.Of())
+	}
+	return !a.check.Contains(a.arena.ClassString(types.AnyClass, atom.Of()), a.arena.ClassStringLit(k.Name()))
+}
+
+func constant(e ast.Expr) bool {
+	switch e.Kind() {
+	case ast.KindLiteral, ast.KindClassConstFetch, ast.KindConstFetch:
+		return true
+	case ast.KindUnary:
+		return constant(ast.Narrow[ast.Unary](e).Operand())
+	}
+	return false
+}
+
+func writtenOffset(d ast.ArrayDimFetch, key types.Type, src string) string {
+	if d.Dim().IsNil() {
+		return appendedOffset
+	}
+	return offsetText(d.Dim(), key, src)
+}
+
+func offsetText(dim ast.Expr, key types.Type, src string) string {
+	if !key.IsNil() {
+		return key.String()
+	}
+	return dim.Span().Text(src)
+}
+
+func (a *Analyzer) offsetExists(array, key types.Type) bool {
+	if key.IsNil() {
+		return false
+	}
+	key = a.arena.CastKey(key)
+	return a.allOf(a.unfolded(array), func(atom types.Type) bool {
+		return atom.Kind() == types.KindShape && a.allOf(key, func(k types.Type) bool {
+			item, ok := shapeEntry(atom, k)
+			return ok && !item.Optional()
+		})
+	})
+}
+
+func (a *Analyzer) shapePresence(shape, key types.Type) presence {
+	seen, missing, optional := false, false, false
+	for i := range key.NumAtoms() {
+		item, ok := shapeEntry(shape, key.Atom(i))
+		switch {
+		case !ok && shape.Unsealed() && a.keyPresence(shape.Key(), key.Atom(i)) != absent:
+			optional = true
+		case !ok:
+			missing = true
+		case item.Optional():
+			optional = true
+		default:
+			seen = true
+		}
+	}
+	switch {
+	case missing && !seen && !optional:
+		return absent
+	case missing || optional:
+		return maybePresent
+	}
+	return present
+}
+
+func shapeEntry(shape, key types.Type) (types.Type, bool) {
+	for i := range shape.Len() {
+		if item := shape.At(i); types.Equal(item.Key(), key) {
+			return item, true
+		}
+	}
+	return types.Type{}, false
+}
+
+func (a *Analyzer) operands(op token.Kind, l, r types.Type, at ast.Span) {
+	if l.IsNil() || r.IsNil() || l.Kind() == types.KindNever || r.Kind() == types.KindNever || !a.enabled.has(InvalidOperand) {
+		return
+	}
+	invalid := Issue{Code: InvalidOperand, Span: at, subject: subject{name: op.Text()}, types: [2]types.Type{l, r}}
+	given := invalid.types
+	l, r = a.operandType(l), a.operandType(r)
+	mixed := a.checkedMixed(l) || a.checkedMixed(r)
+	if !mixed && (isUnknown(l) || isUnknown(r)) {
+		return
+	}
+	if op == token.Dot {
+		if mixed {
+			a.report(invalid)
+			return
+		}
+		l, r = a.toCheck(l, a.stringable), a.toCheck(r, a.stringable)
+		if a.strict&StrictMaybes == 0 && (a.allOf(l, anonymousObject) || a.allOf(r, anonymousObject)) {
+			return
+		}
+		if a.strict&StrictMaybes != 0 && (a.anyOf(l, isArray) || a.anyOf(r, isArray)) || !a.anyOf(l, a.stringable) || !a.anyOf(r, a.stringable) {
+			invalid.types = [2]types.Type{shownOperand(given[0], l), shownOperand(given[1], r)}
+			a.report(invalid)
+		}
+		return
+	}
+	if !numericOperators[op] {
+		return
+	}
+	if mixed && op != token.Pow {
+		a.report(invalid)
+		return
+	}
+	if op == token.Pow {
+		a.provenPower(l, r, at)
+	}
+	l, r = a.operandsToCheck(op, l, r)
+	keep := a.operandOf(op)
+	if !a.operationFails(op, a.operandToCheck(l, keep), a.operandToCheck(r, keep)) {
+		return
+	}
+	invalid.types = [2]types.Type{shownOperand(given[0], l), shownOperand(given[1], r)}
+	a.report(invalid)
+}
+
+func shownOperand(given, checked types.Type) types.Type {
+	if types.HasTemplate(given) {
+		return given
+	}
+	return checked
+}
+
+var numericOperators = [token.NumKinds]bool{
+	token.Plus: true, token.Minus: true, token.Asterisk: true, token.Slash: true, token.Percent: true, token.Pow: true,
+	token.Ampersand: true, token.BitwiseOr: true, token.BitwiseXor: true, token.ShiftLeft: true, token.ShiftRight: true,
+}
+
+var comparisonOperators = [token.NumKinds]bool{
+	token.IsEqual: true, token.IsNotEqual: true, token.LessThan: true, token.IsSmallerOrEqual: true,
+	token.GreaterThan: true, token.IsGreaterOrEqual: true, token.Spaceship: true,
+}
+
+func (a *Analyzer) comparedOperands(op token.Kind, l, r types.Type, at ast.Span) {
+	if !comparisonOperators[op] || !a.enabled.has(InvalidComparison) {
+		return
+	}
+	left, right := a.unbound(l), a.unbound(r)
+	if !a.known(left) || !a.known(right) {
+		return
+	}
+	numberLeft, numberRight := a.comparesAsNumber(left), a.comparesAsNumber(right)
+	if numberLeft == numberRight {
+		return
+	}
+	other := right
+	if numberRight {
+		other = left
+	}
+	if !a.nullableArrayOrObject(other) || a.numberObjectCompares(left, right) || a.numberObjectCompares(right, left) {
+		return
+	}
+	a.report(Issue{Code: InvalidComparison, Span: at, subject: subject{name: op.Text()}, types: [2]types.Type{l, r}})
+}
+
+func (a *Analyzer) comparesAsNumber(t types.Type) bool {
+	switch {
+	case isUnknown(t), a.strict&StrictNulls == 0 && a.anyOf(t, isNull):
+		return false
+	case a.anyOf(t, overlapsNumber):
+		return a.strict&StrictMaybes != 0 && !t.Benevolent() || a.allOf(t, isNumber)
+	}
+	return a.anyOf(t, a.convertsToAnyNumber) && a.allOf(t, func(atom types.Type) bool {
+		return a.convertsToAnyNumber(atom) || isNull(atom) || isBoolean(atom)
+	})
+}
+
+func overlapsNumber(atom types.Type) bool {
+	return isNumber(atom) || atom.Kind() == types.KindScalar || atom.Kind() == types.KindNumeric
+}
+
+func (a *Analyzer) convertsToAnyNumber(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindString:
+		return atom.StringFlags()&(types.Numeric|types.DecimalInt) == types.Numeric
+	case types.KindNamed:
+		return a.convertsToNumber(atom.Class())
+	}
+	return false
+}
+
+func (a *Analyzer) nullableArrayOrObject(t types.Type) bool {
+	if isUnknown(t) || isNull(t) {
+		return false
+	}
+	ar := a.arena
+	return a.check.Contains(ar.Union(casts[token.ArrayCast](ar), ar.Null()), t) || a.check.Contains(ar.Union(ar.Object(), ar.Null()), t)
+}
+
+func (a *Analyzer) numberObjectCompares(object, other types.Type) bool {
+	return slices.ContainsFunc(numberObjects[:], func(o numberObject) bool {
+		return a.cb.Version() >= o.since && a.allNumberObjects(o, object) && (o.comparesFloats || !a.allOf(other, isFloat))
+	})
+}
+
+func (a *Analyzer) operandOf(op token.Kind) func(types.Type) bool {
+	if op != token.Plus {
+		return a.arithmeticOperand
+	}
+	return func(atom types.Type) bool { return isArray(atom) || a.arithmeticOperand(atom) }
+}
+
+func (a *Analyzer) hasNoResult(op token.Kind, l, r types.Type) bool {
+	if !numericOperators[op] || isUnknown(l) || isUnknown(r) || l.Kind() == types.KindNever || r.Kind() == types.KindNever {
+		return false
+	}
+	l, r = a.operandsToCheck(op, l, r)
+	return a.operationFails(op, l, r)
+}
+
+func (a *Analyzer) operandsToCheck(op token.Kind, l, r types.Type) (types.Type, types.Type) {
+	keep := a.operandOf(op)
+	left, right := a.toCheck(l, keep), a.toCheck(r, keep)
+	if op != token.Plus {
+		return left, right
+	}
+	if l.Benevolent() && a.anyOf(left, isArray) && !a.partlyArray(right) {
+		left = a.partsToCheck(left, func(atom types.Type) bool { return !a.operationFails(op, atom, right) })
+	}
+	if r.Benevolent() && a.anyOf(right, isArray) && !a.partlyArray(left) {
+		right = a.partsToCheck(right, func(atom types.Type) bool { return !a.operationFails(op, left, atom) })
+	}
+	return left, right
+}
+
+func (a *Analyzer) partlyArray(t types.Type) bool { return a.anyOf(t, isArray) && !a.allOf(t, isArray) }
+
+func (a *Analyzer) operandToCheck(t types.Type, keep func(types.Type) bool) types.Type {
+	if a.strict&StrictMaybes != 0 {
+		return t
+	}
+	return a.partsToCheck(t, keep)
+}
+
+func (a *Analyzer) operationFails(op token.Kind, l, r types.Type) bool {
+	if number, other, ok := a.numberObjectOperation(op, l, r); ok {
+		return !a.numberObjectAccepts(number, other)
+	}
+	switch op {
+	case token.Pow:
+		return a.anyOf(l, func(base types.Type) bool { return a.powerBaseFails(base, r) })
+	case token.Plus:
+		if fails, decided := a.arrayAdditionFails(l, r); decided {
+			return fails
+		}
+	case token.Ampersand, token.BitwiseOr, token.BitwiseXor:
+		if a.anyOf(l, isString) && a.anyOf(r, isString) {
+			return !a.allOf(l, isString) || !a.allOf(r, isString)
+		}
+	}
+	return !a.allOf(l, a.arithmeticOperand) || !a.allOf(r, a.arithmeticOperand) || divides(op) && a.zeroDivisor(r)
+}
+
+type numberObject struct {
+	class          string
+	since          token.Version
+	ops            [token.NumKinds]bool
+	unaryOps       [token.NumKinds]bool
+	comparesFloats bool
+}
+
+var numberObjects = [...]numberObject{
+	{
+		class: classGMP,
+		ops: [token.NumKinds]bool{
+			token.Plus: true, token.Minus: true, token.Asterisk: true, token.Slash: true, token.Pow: true, token.Percent: true,
+			token.Ampersand: true, token.BitwiseOr: true, token.BitwiseXor: true, token.ShiftLeft: true, token.ShiftRight: true,
+		},
+		unaryOps:       [token.NumKinds]bool{token.Minus: true, token.Plus: true, token.Tilde: true},
+		comparesFloats: true,
+	},
+	{
+		class: classBcNumber,
+		since: token.PHP84,
+		ops: [token.NumKinds]bool{
+			token.Plus: true, token.Minus: true, token.Asterisk: true, token.Slash: true, token.Pow: true, token.Percent: true,
+		},
+		unaryOps: [token.NumKinds]bool{token.Minus: true, token.Plus: true},
+	},
+}
+
+func (a *Analyzer) numberObjectUnary(op token.Kind, operand types.Type) (numberObject, bool) {
+	for _, number := range numberObjects {
+		if number.unaryOps[op] && a.cb.Version() >= number.since && a.allNumberObjects(number, operand) {
+			return number, true
+		}
+	}
+	return numberObject{}, false
+}
+
+func (a *Analyzer) numberObjectOperation(op token.Kind, l, r types.Type) (number numberObject, other types.Type, ok bool) {
+	for _, number := range numberObjects {
+		if !number.ops[op] || a.cb.Version() < number.since {
+			continue
+		}
+		switch {
+		case a.allNumberObjects(number, l):
+			return number, r, true
+		case a.allNumberObjects(number, r):
+			return number, l, true
+		}
+	}
+	return numberObject{}, types.Type{}, false
+}
+
+func (a *Analyzer) allNumberObjects(number numberObject, t types.Type) bool {
+	return a.allOf(t, func(atom types.Type) bool {
+		if atom.Kind() != types.KindNamed {
+			return false
+		}
+		k, ok := a.classNamed(atom.Class())
+		return ok && k.Extends(number.class)
+	})
+}
+
+func (a *Analyzer) numberObjectAccepts(number numberObject, other types.Type) bool {
+	return a.allOf(other, isInt) || a.allOf(other, numericString) || a.allNumberObjects(number, other)
+}
+
+func (a *Analyzer) powerBaseFails(base, exponent types.Type) bool {
+	switch base.Kind() {
+	case types.KindMixed, types.KindArray, types.KindList, types.KindShape, types.KindIterable, types.KindResource:
+		return true
+	case types.KindCallable:
+		return base.Form() != types.Closure || a.allOf(exponent, powerNonObject)
+	case types.KindNamed:
+		_, known := a.classNamed(base.Class())
+		return known && a.allOf(exponent, powerNonObject)
+	case types.KindEnumCase, types.KindIntersection, types.KindObjectShape:
+		return a.allOf(exponent, powerNonObject)
+	case types.KindStringLit:
+		return !lexer.IsNumeric(base.Literal()) || !a.allOf(exponent, powerScalarExponent)
+	case types.KindClassStringLit:
+		return true
+	}
+	return powerNonObject(base) && !a.allOf(exponent, powerScalarExponent)
+}
+
+func powerNonObject(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindNull, types.KindBool, types.KindTrue, types.KindFalse, types.KindInt, types.KindIntLit, types.KindFloat, types.KindFloatLit,
+		types.KindString, types.KindStringLit, types.KindClassString, types.KindClassStringLit, types.KindScalar, types.KindNumeric, types.KindArrayKey,
+		types.KindArray, types.KindList, types.KindShape, types.KindResource:
+		return true
+	}
+	return false
+}
+
+func powerScalarExponent(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindMixed, types.KindObject, types.KindNamed, types.KindEnumCase, types.KindIntersection, types.KindObjectShape, types.KindCallable,
+		types.KindIterable, types.KindArray, types.KindList, types.KindShape, types.KindResource, types.KindClassStringLit:
+		return false
+	case types.KindStringLit:
+		return lexer.IsNumeric(atom.Literal())
+	}
+	return true
+}
+
+func (a *Analyzer) arrayAdditionFails(l, r types.Type) (fails, decided bool) {
+	leftArrays, rightArrays := a.anyOf(l, isArray), a.anyOf(r, isArray)
+	leftOnly, rightOnly := a.allOf(l, isArray), a.allOf(r, isArray)
+	switch {
+	case !leftArrays && !rightArrays:
+		return false, false
+	case leftOnly && rightArrays, rightOnly && leftArrays:
+		return false, true
+	case leftArrays && rightArrays:
+		return !a.allOf(l, plusable) || !a.allOf(r, plusable), true
+	}
+	return true, true
+}
+
+func plusable(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindNull, types.KindResource, types.KindObject, types.KindNamed, types.KindEnumCase, types.KindIntersection, types.KindCallable:
+		return false
+	}
+	return true
+}
+
+func divides(op token.Kind) bool { return op == token.Slash || op == token.Percent }
+
+func (a *Analyzer) zeroDivisor(divisor types.Type) bool {
+	return a.allOf(divisor, finiteScalar) && a.anyOf(a.asNumber(divisor), isZeroNumber)
+}
+
+func finiteScalar(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindNull, types.KindTrue, types.KindFalse, types.KindBool, types.KindIntLit, types.KindFloatLit, types.KindStringLit:
+		return true
+	}
+	return false
+}
+
+func (a *Analyzer) checkedMixed(t types.Type) bool {
+	return isUnknown(t) && !a.uncheckedMixed(t)
+}
+
+func (a *Analyzer) uncheckedTemplate(t types.Type) bool {
+	return unboundTemplate(t) && a.strict&StrictMixed == 0
+}
+
+func (a *Analyzer) arithmeticOperand(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindArray, types.KindList, types.KindShape, types.KindIterable, types.KindObject, types.KindEnumCase, types.KindResource, types.KindScalar, types.KindCallable:
+		return false
+	case types.KindNamed:
+		return a.convertsToNumber(atom.Class())
+	case types.KindTemplate:
+		return isUnknown(atom.Bound()) || a.anyOf(a.expand(atom.Bound()), a.arithmeticOperand)
+	case types.KindStringLit, types.KindString:
+		return numericString(atom)
+	case types.KindClassString, types.KindClassStringLit:
+		return false
+	}
+	return true
+}
+
+func numericString(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindStringLit:
+		return lexer.IsNumeric(atom.Literal())
+	case types.KindString:
+		return atom.StringFlags()&types.Numeric != 0
+	}
+	return false
+}
+
+func (a *Analyzer) yielded(at ast.Span, key, value types.Type) {
+	if a.fn.returns.IsNil() || !a.enabled.has(InvalidYield) && !a.observingTemplates() {
+		return
+	}
+	if a.fn.yields[0].IsNil() {
+		a.fn.yields[0], a.fn.yields[1] = a.keyValue(a.declaredReturn())
+	}
+	a.yieldPart(at, a.fn.yields[1], value)
+	a.yieldPart(at, a.fn.yields[0], key)
+}
+
+func (a *Analyzer) delegated(at ast.Span, from types.Type) {
+	if a.fn.returns.IsNil() || !a.enabled.has(InvalidDelegation) {
+		return
+	}
+	taken, sent := a.generatorPart(from, generatorSend), a.generatorPart(a.declaredReturn(), generatorSend)
+	if !taken.IsNil() && a.refused(taken, sent) {
+		a.breach(InvalidDelegation, at, msgDelegation, taken, a.fn.subject, sent)
+	}
+}
+
+func (a *Analyzer) refused(declared, given types.Type) bool {
+	switch a.accepts(declared, given) {
+	case acceptsAll:
+		return false
+	case acceptsSome:
+		return a.strict&StrictMaybes != 0
+	}
+	return true
+}
+
+func (a *Analyzer) yieldPart(at ast.Span, declared, given types.Type) {
+	if isUnknown(declared) || declared.Kind() == types.KindNever {
+		return
+	}
+	a.sentTo(declared, given)
+	if a.refused(declared, given) {
+		a.report(Issue{Code: InvalidYield, Span: at, subject: a.fn.subject, types: [2]types.Type{given, declared}})
+	}
+}
+
+func (a *Analyzer) echoed(e ast.Expr, s *scope) {
+	a.convertsToString(a.expr(e, s), token.Echo.Text(), e.Span())
+}
+
+func (a *Analyzer) checkUnsetOffsets(vars ast.Nodes[ast.Expr], s *scope) {
+	if !a.reports(codes(InvalidOffsetUnset)) {
+		return
+	}
+	for _, v := range vars.All() {
+		for d, ok := ast.As[ast.ArrayDimFetch](v); ok && !d.Dim().IsNil() && !a.checkUnsetOffset(d, s); {
+			d, ok = ast.As[ast.ArrayDimFetch](d.Array())
+		}
+	}
+}
+
+func (a *Analyzer) checkUnsetOffset(d ast.ArrayDimFetch, s *scope) bool {
+	read := a.clone(s)
+	a.quiet++
+	container := a.expr(d.Array(), read)
+	key := a.expr(d.Dim(), read)
+	a.quiet--
+	a.release(read)
+	if isUnknown(container) || isUnknown(key) || !a.lacksOffset(container, key) {
+		return false
+	}
+	a.report(typed(InvalidOffsetUnset, d.Span(), key.String(), container))
+	return true
+}
+
+func (a *Analyzer) lacksOffset(container, key types.Type) bool {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(container, a.typeBuf)
+	return len(a.typeBuf) > mark && !slices.ContainsFunc(a.typeBuf[mark:], func(atom types.Type) bool {
+		if !a.offsetAccessible(atom) {
+			return a.maybeOffsetAccessible(atom)
+		}
+		return a.atomPresence(atom, key) != absent
+	})
+}
+
+func (a *Analyzer) unsetOffset(e ast.Expr, s *scope) {
+	if _, offset := ast.As[ast.ArrayDimFetch](e); offset {
+		a.propertyOffsetModified(e, s)
+	}
+	if e.Kind() == ast.KindVariable {
+		a.noteReleased(e, a.expr(e, s))
+	} else {
+		a.unsetWithin(e, s)
+		outer := a.enterUndefinedRead(unsetRead)
+		a.noteReleased(e, a.expr(e, s))
+		a.leaveUndefinedRead(outer)
+	}
+	if path, ok := a.pathOf(e); ok {
+		s.dropPath(path)
+	}
+	d, ok := ast.As[ast.ArrayDimFetch](e)
+	if !ok {
+		return
+	}
+	if d.Dim().IsNil() || !repeatable(e) {
+		a.impureAt()
+		return
+	}
+	key, container, ok := a.unsetIn(d, s)
+	if !ok || !a.inert(container.typ) {
+		a.impureAt()
+	}
+	if !ok {
+		return
+	}
+	left := container.with(key, a.withoutOffset)
+	for {
+		outer, nested := ast.As[ast.ArrayDimFetch](d.Array())
+		if !nested {
+			break
+		}
+		if outer.Dim().IsNil() {
+			return
+		}
+		d = outer
+		if key, container, ok = a.unsetIn(d, s); !ok {
+			return
+		}
+		held := key.typ
+		left = container.with(left, func(array, rest types.Type) types.Type { return a.withHeld(array, held, rest) })
+	}
+	name, ok := a.stateKey(d.Array())
+	if !ok {
+		return
+	}
+	a.rewriteOffset(dimWrite{container: name, array: container.typ, key: key.typ}, s, func() {
+		if d.Array().Kind() == ast.KindVariable {
+			s.set(name, left)
+			a.referenceWritten(name, e.Span(), s)
+			return
+		}
+		a.overwrite(d.Array(), left, s)
+	})
+	if literalKey(key.typ) && a.holdsAnyOffset(name, s) {
+		a.refineNonEmpty(d.Array(), s)
+	}
+}
+
+func (a *Analyzer) holdsAnyOffset(container string, s *scope) bool {
+	return slices.ContainsFunc(s.vars, func(v variable) bool {
+		offset, below := strings.CutPrefix(v.name, container)
+		return v.path && below && strings.HasPrefix(offset, dimOpen) && a.neverNull(v.typ)
+	})
+}
+
+func (a *Analyzer) unsetIn(d ast.ArrayDimFetch, s *scope) (key, container valued, ok bool) {
+	if v, named := ast.As[ast.Variable](d.Array()); named {
+		if held, found := s.get(ast.VariableName(a.src.Text, v)); !found || held.maybe {
+			return valued{}, valued{}, false
+		}
+	}
+	a.quiet++
+	container = a.evaluate(d.Array(), s)
+	key = a.evaluate(d.Dim(), s).each(a.arena.CastKey)
+	a.quiet--
+	return key, container, !isUnknown(container.typ) && !key.typ.IsNil()
+}
+
+func (a *Analyzer) withHeld(container, key, value types.Type) types.Type {
+	ar := a.arena
+	return ar.Map(container, func(atom types.Type) (types.Type, bool) {
+		switch atom.Kind() {
+		case types.KindShape:
+			spec := atom.Spec()
+			for i, item := range spec.Items {
+				switch {
+				case types.Equal(item.Key(), key):
+					spec.Items[i] = ar.ShapeItem(item.Key(), value, item.Optional())
+				case a.unsetsKey(key, item.Key()):
+					spec.Items[i] = ar.ShapeItem(item.Key(), ar.Union(item.Value(), value), item.Optional())
+				}
+			}
+			return ar.Shape(spec), true
+		case types.KindList:
+			return ar.BoundedList(atom.KeyBound(), ar.Union(atom.Value(), value), sizeOf(atom.NonEmpty())), true
+		case types.KindArray:
+			return ar.Array(atom.Key(), ar.Union(atom.Value(), value), sizeOf(atom.NonEmpty())), true
+		}
+		return atom, true
+	})
+}
+
+func (a *Analyzer) withoutOffset(container, key types.Type) types.Type {
+	ar := a.arena
+	literal := literalKey(key)
+	if a.anyOf(container, scalarContainer) {
+		return ar.UnresolvedMixed()
+	}
+	return ar.Map(container, func(atom types.Type) (types.Type, bool) {
+		switch atom.Kind() {
+		case types.KindShape:
+			return a.shapeWithoutOffset(atom, key, literal), true
+		case types.KindArray, types.KindList:
+			arrayKey, value := a.keyValue(atom)
+			switch {
+			case !literal:
+				return ar.Array(arrayKey, value, types.MaybeEmpty), true
+			case !a.check.Contains(arrayKey, key):
+				return atom, true
+			case arrayKey.Kind() == types.KindArrayKey:
+				return ar.Array(arrayKey, value, types.MaybeEmpty), true
+			}
+			if left := a.check.Subtract(ar, arrayKey, key, &a.cases); left.Kind() != types.KindNever {
+				return ar.Array(left, value, types.MaybeEmpty), true
+			}
+			return ar.Shape(types.ShapeSpec{}), true
+		}
+		return atom, true
+	})
+}
+
+func scalarContainer(t types.Type) bool {
+	return !isNull(t) && !isArray(t) && notObject(t.Kind())
+}
+
+func (a *Analyzer) shapeWithoutOffset(shape, key types.Type, literal bool) types.Type {
+	ar := a.arena
+	spec := shape.Spec()
+	items := make([]types.Type, 0, len(spec.Items))
+	changed := false
+	for _, item := range spec.Items {
+		switch {
+		case literal && types.Equal(item.Key(), key):
+			changed = true
+			continue
+		case !literal && !item.Optional() && a.unsetsKey(key, item.Key()):
+			changed = true
+			item = ar.ShapeItem(item.Key(), item.Value(), true)
+		}
+		items = append(items, item)
+	}
+	if !changed {
+		return shape
+	}
+	spec.Items, spec.List, spec.NonEmpty = items, false, false
+	return ar.Shape(spec)
+}
+
+func (a *Analyzer) unsetsKey(key, itemKey types.Type) bool {
+	if a.allOf(key, literalKey) {
+		return a.anyOf(key, func(atom types.Type) bool { return types.Equal(atom, itemKey) })
+	}
+	return a.check.Contains(key, itemKey)
+}
+
+var iteratorCodes = codes(InvalidIterator, PossiblyInvalidIterator)
+
+func (a *Analyzer) iterated(t types.Type, at ast.Span) {
+	if a.neverIterates(t) {
+		a.report(named(EmptyIterator, at, t.Describe()))
+	}
+	if isUnknown(t) {
+		if !a.uncheckedMixed(t) {
+			a.report(named(MixedIterator, at, t.Describe()))
+		}
+		return
+	}
+	a.checkIterable(t, at)
+}
+
+func (a *Analyzer) checkIterable(t types.Type, at ast.Span) {
+	if isUnknown(t) || !a.reports(iteratorCodes) {
+		return
+	}
+	switch checked, fits, misses := a.iterability(t); {
+	case misses == 0:
+	case fits == 0:
+		a.report(named(InvalidIterator, at, checked.Describe()))
+	default:
+		a.report(named(PossiblyInvalidIterator, at, checked.Describe()))
+	}
+}
+
+func (a *Analyzer) iterability(t types.Type) (checked types.Type, fits, misses int) {
+	checked = a.toCheck(a.expand(t), a.iterableAtom)
+	if checked.IsUnion() && a.strict&StrictNulls == 0 {
+		checked = a.without(checked, types.KindNull)
+	}
+	fits, misses = tally(checked, a.iterates)
+	return checked, fits, misses
+}
+
+func tally(t types.Type, fits func(types.Type) bool) (fitting, missing int) {
+	for atom := range t.Atoms() {
+		if fits(atom) {
+			fitting++
+		} else {
+			missing++
+		}
+	}
+	return fitting, missing
+}
+
+func (a *Analyzer) iterates(atom types.Type) bool {
+	switch {
+	case unboundTemplate(atom):
+		return a.strict&StrictMixed == 0
+	case isTemplate(atom):
+		return a.allOf(a.expand(atom.Bound()), a.iterates)
+	case isUnknown(atom), atom.Kind() == types.KindNever, a.unknownClass(atom):
+		return true
+	case atom.Kind() == types.KindObject, atom.Kind() == types.KindObjectShape:
+		return a.strict&StrictMaybes == 0
+	}
+	return a.iterableAtom(atom)
+}
+
+func (a *Analyzer) notIterable(t types.Type) bool {
+	if isUnknown(t) {
+		return a.checkedMixed(t)
+	}
+	_, fits, misses := a.iterability(t)
+	return misses > 0 && (fits == 0 || a.strict&StrictMaybes != 0)
+}
+
+func (a *Analyzer) neverIterates(t types.Type) bool {
+	return a.anyOf(t, emptyShape) && a.allOf(t, func(atom types.Type) bool { return emptyShape(atom) || scalarOrNull(atom) })
+}
+
+func (a *Analyzer) iterableAtom(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindRecursive:
+		return a.allOf(a.arena.Unfold(atom), a.iterableAtom)
+	case types.KindTemplate:
+		return isUnknown(atom.Bound()) || a.allOf(atom.Bound(), a.iterableAtom)
+	case types.KindConditional:
+		return a.allOf(atom.Then(), a.iterableAtom) && a.allOf(atom.Else(), a.iterableAtom)
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if a.iterableAtom(part) {
+				return true
+			}
+		}
+		return false
+	}
+	return a.iterable(atom)
+}
+
+var invocationCodes = codes(InvalidFunctionCall, PossiblyInvalidFunctionCall)
+
+func (a *Analyzer) invocable(t types.Type, at ast.Span) {
+	if a.uncheckedMixed(t) || !a.reports(invocationCodes) {
+		return
+	}
+	t = a.toCheck(a.expand(t), a.invokes)
+	var yes, no, maybe int
+	for atom := range t.Atoms() {
+		if a.uncheckedMixed(atom) || a.uncheckedTemplate(atom) {
+			return
+		}
+		if atom.Kind() == types.KindNull && a.strict&StrictNulls == 0 || atom.Kind() == types.KindNever {
+			continue
+		}
+		switch a.callability(atom) {
+		case types.AlwaysTruthy:
+			yes++
+		case types.AlwaysFalsy:
+			no++
+		default:
+			maybe++
+		}
+	}
+	switch {
+	case no > 0 && yes == 0 && maybe == 0:
+		a.report(named(InvalidFunctionCall, at, t.Describe()))
+	case (no > 0 || maybe > 0) && !a.inTrait():
+		a.report(named(PossiblyInvalidFunctionCall, at, t.Describe()))
+	}
+}
+
+func (a *Analyzer) callability(atom types.Type) types.Truth {
+	switch atom.Kind() {
+	case types.KindCallable:
+		return types.AlwaysTruthy
+	case types.KindNamed:
+		if a.unknownClass(atom) {
+			return types.MaybeTruthy
+		}
+		if strings.EqualFold(atom.Class(), token.TextClosure) || a.cb.Invokable(atom.Class()) {
+			return types.AlwaysTruthy
+		}
+		return types.AlwaysFalsy
+	case types.KindString:
+		if atom.StringFlags()&types.CallableString != 0 {
+			return types.AlwaysTruthy
+		}
+		return types.MaybeTruthy
+	case types.KindStringLit:
+		return a.literalCallable(atom.Literal()).truth()
+	case types.KindShape:
+		return a.callableArray(atom).truth()
+	case types.KindTemplate:
+		if isUnknown(atom.Bound()) {
+			return types.MaybeTruthy
+		}
+		return a.callability(atom.Bound())
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if a.callability(part) == types.AlwaysTruthy {
+				return types.AlwaysTruthy
+			}
+		}
+		return types.MaybeTruthy
+	case types.KindInt, types.KindIntLit, types.KindFloat, types.KindFloatLit, types.KindBool, types.KindTrue, types.KindFalse,
+		types.KindNull, types.KindVoid, types.KindEnumCase, types.KindResource:
+		return types.AlwaysFalsy
+	}
+	return types.MaybeTruthy
+}
+
+func (a *Analyzer) unaryOperand(u ast.Unary, given types.Type) {
+	t := a.operandType(given)
+	if a.uncheckedMixed(t) || t.Kind() == types.KindNever || !a.enabled.has(InvalidUnaryOperand) {
+		return
+	}
+	if isUnknown(t) {
+		a.report(typed(InvalidUnaryOperand, u.Span(), u.Op().Text(), given))
+		return
+	}
+	check := a.arithmeticOperand
+	if u.Op() == token.Tilde {
+		check = func(atom types.Type) bool {
+			return isNumber(atom) || isString(atom) || atom.Kind() == types.KindArrayKey
+		}
+	}
+	if !a.anyOf(a.toCheck(t, check), check) {
+		a.report(typed(InvalidUnaryOperand, u.Span(), u.Op().Text(), given))
+	}
+}
+
+func (a *Analyzer) stepOperand(op token.Kind, t types.Type, at ast.Span) {
+	if !a.enabled.has(InvalidStepOperand) || t.Kind() == types.KindNever {
+		return
+	}
+	if a.checkedMixed(t) {
+		a.report(typed(InvalidStepOperand, at, op.Text(), t))
+		return
+	}
+	steps := func(atom types.Type) bool { return a.steps(op, atom) }
+	if a.strict&StrictNulls == 0 && t.IsUnion() && !steps(a.arena.Null()) {
+		t = a.without(t, types.KindNull)
+	}
+	if isUnknown(t) || !a.misfits(a.toCheck(t, steps), steps) {
+		return
+	}
+	a.report(typed(InvalidStepOperand, at, op.Text(), t))
+}
+
+func (a *Analyzer) steps(op token.Kind, atom types.Type) bool {
+	strictDecrement := a.cb.Version() >= token.PHP83
+	switch atom.Kind() {
+	case types.KindMixed, types.KindNumeric:
+		return true
+	case types.KindNull:
+		return op == token.Increment || !strictDecrement
+	case types.KindBool, types.KindTrue, types.KindFalse:
+		return !strictDecrement
+	case types.KindNamed:
+		return a.steppedObject(atom.Class())
+	}
+	if isNumber(atom) {
+		return true
+	}
+	if !stringLike(atom) {
+		return false
+	}
+	deprecated := strictDecrement
+	if op == token.Increment {
+		deprecated = a.cb.Version() >= token.PHP85
+	}
+	return !deprecated || numericString(atom)
+}
+
+func (a *Analyzer) steppedObject(class string) bool {
+	k, ok := a.classNamed(class)
+	return !ok || k.Extends(token.TextSimpleXMLElement) || slices.ContainsFunc(numberObjects[:], func(o numberObject) bool {
+		return a.cb.Version() >= o.since && k.Extends(o.class)
+	})
+}
+
+var throwCodes = codes(InvalidThrow, PossiblyInvalidThrow)
+
+func (a *Analyzer) thrown(t types.Type, at ast.Span, s *scope) {
+	if a.uncheckedMixed(t) || !a.reports(throwCodes) {
+		return
+	}
+	t = a.expand(t)
+	if a.strict&StrictMaybes == 0 && a.allOf(t, plainObject) || a.unknownThrownClasses(t, at, s) {
+		return
+	}
+	t = a.toCheck(t, a.throwable)
+	fits, misses := 0, 0
+	for atom := range t.Atoms() {
+		switch {
+		case atom.Kind() == types.KindNull && a.strict&StrictNulls == 0, a.uncheckedMixed(atom), atom.Kind() == types.KindNever, a.uncheckedTemplate(atom):
+		case a.throwable(atom):
+			fits++
+		default:
+			misses++
+		}
+	}
+	switch {
+	case misses == 0:
+	case fits == 0:
+		a.report(named(InvalidThrow, at, t.Describe()))
+	default:
+		a.report(named(PossiblyInvalidThrow, at, t.Describe()))
+	}
+}
+
+func (a *Analyzer) instanceTarget(class ast.Expr, t types.Type) {
+	if !a.enabled.has(InvalidInstanceOf) || a.allOf(t, a.instanceTestable) || t.IsNil() {
+		return
+	}
+	a.report(typed(InvalidInstanceOf, class.Span(), class.Span().Text(a.src.Text), t))
+}
+
+func (a *Analyzer) instanceTestable(atom types.Type) bool {
+	switch {
+	case isObject(atom), isString(atom), a.uncheckedMixed(atom), unresolved(atom):
+		return true
+	case unboundTemplate(atom):
+		return a.strict&StrictMixed == 0
+	case isTemplate(atom):
+		return a.allOf(atom.Bound(), a.instanceTestable)
+	}
+	switch atom.Kind() {
+	case types.KindCallable:
+		return atom.Form() == types.Closure
+	case types.KindClassString, types.KindClassStringLit, types.KindObjectShape, types.KindEnumCase, types.KindNever, types.KindConditional:
+		return true
+	}
+	return false
+}
+
+func (a *Analyzer) unknownThrownClasses(t types.Type, at ast.Span, s *scope) bool {
+	unknown := false
+	for atom := range t.Atoms() {
+		if atom.Kind() == types.KindIntersection {
+			for part := range atom.Elems() {
+				unknown = a.unknownThrownClass(t, part, at, s) || unknown
+			}
+			continue
+		}
+		unknown = a.unknownThrownClass(t, atom, at, s) || unknown
+	}
+	return unknown
+}
+
+func (a *Analyzer) unknownThrownClass(thrown, atom types.Type, at ast.Span, s *scope) bool {
+	if atom.Kind() != types.KindNamed {
+		return false
+	}
+	if k, ok := a.classNamed(atom.Class()); ok && k.Decl().Kind() != symbols.Trait {
+		return false
+	}
+	if !guarded(s, names.Class, atom.Class()) {
+		a.report(Issue{Code: NonExistentClass, Span: at, subject: subject{value: thrown}, name: atom.Class()})
+	}
+	return true
+}
+
+func (a *Analyzer) throwable(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindNamed:
+		return a.cb.Extends(atom.Class(), token.TextThrowable)
+	case types.KindTemplate:
+		return !isUnknown(atom.Bound()) && a.allOf(atom.Bound(), a.throwable)
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if a.throwable(part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) neverNull(t types.Type) bool {
+	return !t.IsNil() && a.allOf(t, func(atom types.Type) bool {
+		switch atom.Kind() {
+		case types.KindNull, types.KindVoid, types.KindNever, types.KindConditional, types.KindParamRef:
+			return false
+		case types.KindMixed:
+			return atom.Mixed() == types.MixedNonNull || atom.Mixed() == types.MixedTruthy
+		case types.KindTemplate:
+			return !isUnknown(atom.Bound()) && a.neverNull(atom.Bound())
+		}
+		return !unresolved(atom)
+	})
+}
+
+func (a *Analyzer) listPresence(list, key types.Type) presence {
+	bound := list.KeyBound()
+	if bound.IsNil() || a.anyOf(key, func(k types.Type) bool { return a.check.Contains(bound, k) }) {
+		return maybePresent
+	}
+	return absent
+}
+
+var arrayKeyCodes = codes(InvalidArrayOffset, PossiblyInvalidArrayOffset)
+
+func (a *Analyzer) arrayKey(array, key types.Type, dim ast.Expr) {
+	if dim.IsNil() || isUnknown(array) || a.uncheckedMixed(key) || !a.reports(arrayKeyCodes) {
+		return
+	}
+	arrays, others := 0, 0
+	for atom := range array.Atoms() {
+		switch {
+		case isArray(atom):
+			arrays++
+		case atom.Kind() == types.KindIterable:
+			arrays++
+			others++
+		case atom.Kind() == types.KindNull && a.strict&StrictNulls == 0:
+		default:
+			others++
+		}
+	}
+	if arrays == 0 {
+		return
+	}
+	fits, ok := a.keyFits(key)
+	if ok && fits == acceptsNone && others > 0 {
+		fits = acceptsSome
+	}
+	a.invalidKey(key, fits, ok, dim)
+}
+
+func (a *Analyzer) literalKey(key types.Type, e ast.Expr) {
+	if a.uncheckedMixed(key) || !a.reports(arrayKeyCodes) {
+		return
+	}
+	fits, ok := a.keyFits(key)
+	a.invalidKey(key, fits, ok, e)
+}
+
+func (a *Analyzer) invalidKey(key types.Type, fits acceptance, known bool, e ast.Expr) {
+	switch {
+	case !known:
+	case fits == acceptsNone:
+		a.report(typed(InvalidArrayOffset, e.Span(), e.Span().Text(a.src.Text), key))
+	case fits == acceptsSome:
+		a.report(typed(PossiblyInvalidArrayOffset, e.Span(), e.Span().Text(a.src.Text), key))
+	}
+}
+
+func (a *Analyzer) keyFits(key types.Type) (acceptance, bool) {
+	if kind := key.Kind(); kind == types.KindIntLit || kind == types.KindStringLit {
+		return acceptsAll, true
+	}
+	if isUnknown(key) {
+		return acceptsSome, true
+	}
+	valid, invalid := 0, 0
+	nullable := a.strict&StrictNulls == 0 && !a.allOf(key, isNull)
+	checked := a.expand(key)
+	if checked.Benevolent() {
+		checked = a.toCheck(checked, a.validArrayKey)
+	}
+	for i := range checked.NumAtoms() {
+		atom := checked.Atom(i)
+		switch {
+		case unresolved(atom), atom.Kind() == types.KindConditional, atom.Kind() == types.KindObject && a.strict&StrictMaybes == 0,
+			unboundTemplate(atom) && a.strict&StrictMixed == 0, a.uncheckedMixed(atom):
+			return acceptsAll, false
+		case unboundTemplate(atom), isUnknown(atom), isTemplate(atom) && !a.validArrayKey(atom), atom.Kind() == types.KindScalar,
+			atom.Kind() == types.KindCallable && atom.Form() != types.Closure:
+			valid++
+			invalid++
+		case a.validArrayKey(atom):
+			valid++
+		case nullable && isNull(atom):
+		default:
+			invalid++
+		}
+	}
+	switch {
+	case invalid == 0:
+		return acceptsAll, true
+	case valid == 0:
+		return acceptsNone, true
+	}
+	return acceptsSome, true
+}
+
+func (a *Analyzer) castsKeys() bool { return a.features&rejectsCastKeys != rejectsCastKeys }
+
+func (a *Analyzer) validArrayKey(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindInt, types.KindIntLit, types.KindString, types.KindStringLit, types.KindClassString, types.KindClassStringLit,
+		types.KindArrayKey, types.KindNever:
+		return true
+	case types.KindBool, types.KindTrue, types.KindFalse:
+		return a.castsKeys()
+	case types.KindFloat, types.KindFloatLit:
+		return a.castsKeys() && a.cb.Version() < token.PHP81
+	case types.KindNull:
+		return a.castsKeys() && a.cb.Version() < token.PHP85
+	case types.KindTemplate:
+		return atom.Bound().IsNil() || atom.Bound().NumAtoms() > 0 && allAtoms(atom.Bound(), a.validArrayKey)
+	case types.KindIntersection:
+		for part := range atom.Elems() {
+			if a.validArrayKey(part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func allAtoms(t types.Type, test func(types.Type) bool) bool {
+	for atom := range t.Atoms() {
+		if !test(atom) {
+			return false
+		}
+	}
+	return true
+}

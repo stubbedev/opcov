@@ -1,0 +1,42 @@
+# github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33
+## explicit; go 1.27.5
+github.com/stubbedev/fsd
+# github.com/stubbedev/memory-go v0.6.1
+## explicit; go 1.27.5
+github.com/stubbedev/memory-go
+# github.com/stubbedev/phpkit v0.0.0-20261223070802-ed238426ee8f
+## explicit; go 1.27.5
+github.com/stubbedev/phpkit/analyzer
+github.com/stubbedev/phpkit/ast
+github.com/stubbedev/phpkit/builtins
+github.com/stubbedev/phpkit/builtins/internal/stubfile
+github.com/stubbedev/phpkit/codex
+github.com/stubbedev/phpkit/composer
+github.com/stubbedev/phpkit/consteval
+github.com/stubbedev/phpkit/hostfs
+github.com/stubbedev/phpkit/internal/cache
+github.com/stubbedev/phpkit/internal/embedphp
+github.com/stubbedev/phpkit/internal/intern
+github.com/stubbedev/phpkit/internal/nearest
+github.com/stubbedev/phpkit/internal/offheap
+github.com/stubbedev/phpkit/internal/packed
+github.com/stubbedev/phpkit/internal/parallel
+github.com/stubbedev/phpkit/internal/zendsort
+github.com/stubbedev/phpkit/laravel
+github.com/stubbedev/phpkit/lexer
+github.com/stubbedev/phpkit/names
+github.com/stubbedev/phpkit/parser
+github.com/stubbedev/phpkit/pcre
+github.com/stubbedev/phpkit/phpdoc
+github.com/stubbedev/phpkit/phpfile
+github.com/stubbedev/phpkit/plugins
+github.com/stubbedev/phpkit/plugins/extension
+github.com/stubbedev/phpkit/plugins/laravel
+github.com/stubbedev/phpkit/project
+github.com/stubbedev/phpkit/symbols
+github.com/stubbedev/phpkit/token
+github.com/stubbedev/phpkit/types
+# golang.org/x/sys v0.51.0
+## explicit; go 1.26.0
+golang.org/x/sys/unix
+golang.org/x/sys/windows

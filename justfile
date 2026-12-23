@@ -126,8 +126,16 @@ parity *args:
 bench *args:
     tools/measure/bench {{ args }}
 
-# Vet, lint and test the Go packages.
-go-check: go-vet go-lint go-test
+# Check the vendored Go modules, then vet, lint and test the Go packages.
+go-check: go-vendor-check go-vet go-lint go-test
+
+# Fail when vendor/ differs from the modules go.mod and go.sum name.
+[script]
+go-vendor-check:
+    expected="$(mktemp -d)"
+    trap 'rm -r "$expected"' EXIT
+    go mod vendor -o "$expected"
+    diff -r "$expected" vendor
 
 # Vet the Go packages.
 go-vet:

@@ -1,0 +1,1171 @@
+package codex
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
+	"github.com/stubbedev/phpkit/internal/intern"
+	"github.com/stubbedev/phpkit/internal/packed"
+	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/names"
+	"github.com/stubbedev/phpkit/phpdoc"
+	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
+
+type named struct {
+	name string
+	typ  types.Type
+}
+
+type scope struct {
+	self, parent string
+	kind         symbols.ClassKind
+	flags        symbols.Flags
+	templates    []named
+	fnTemplates  []named
+	aliases      []named
+	fnAliases    []named
+}
+
+type scanner struct {
+	path         string
+	src          string
+	names        *names.Table
+	arena        *types.Arena
+	joining      *types.Arena
+	spare        *types.Arena
+	f            records
+	text         []byte
+	interned     intern.Set
+	doc          phpdoc.Doc
+	classDoc     phpdoc.Doc
+	paramDoc     phpdoc.Doc
+	owner        []byte
+	lower        []byte
+	scope        scope
+	declaring    declaredTemplates
+	visit        func(ast.Node) bool
+	base         base
+	table        *symbols.Table
+	defines      []uint32
+	next         int
+	written      []text
+	called       []text
+	lambdaWrites []text
+	lambdaCalled []text
+	parentCalled []text
+	lent         []text
+	heldThis     []ast.NodeID
+	heldParams   []ast.NodeID
+	links        []ast.Expr
+	unspoiled    []string
+	chained      []string
+	chainedCalls []string
+	chainedBy    []chainedReturn
+	redeclared   []redeclared
+	spareMembers []memberRecord
+	items        []types.Type
+	moved        []movedParams
+}
+
+var scanners = sync.Pool{New: func() any {
+	s := &scanner{interned: intern.New(), arena: types.NewArena(), joining: types.NewArena(), spare: types.NewArena()}
+	s.arena.KeepArraysApart(true)
+	s.visit = s.node
+	return s
+}}
+
+const (
+	anonymousPrefix    = "class@anonymous"
+	anonymousSeparator = string(token.CharColon)
+	noProperty         = ""
+)
+
+func AnonymousClassName(path string, start uint32) string {
+	return anonymousPrefix + path + anonymousSeparator + strconv.FormatUint(uint64(start), 10)
+}
+
+func ParseAnonymousClassName(name string) (string, uint32, bool) {
+	rest, ok := strings.CutPrefix(name, anonymousPrefix)
+	if !ok {
+		return token.TextNone, 0, false
+	}
+	path, offset, ok := strings.CutLast(rest, anonymousSeparator)
+	if !ok {
+		return token.TextNone, 0, false
+	}
+	start, err := strconv.ParseUint(offset, 10, 32)
+	if err != nil {
+		return token.TextNone, 0, false
+	}
+	return path, uint32(start), true
+}
+
+func Scan(path string, tree *ast.File, src string, resolved *names.Table, table *symbols.Table) *File {
+	s := scanners.Get().(*scanner)
+	defer s.release()
+	s.path = path
+	s.open(src, resolved, table)
+	s.f.strictTypes = declaresStrictTypes(tree, src)
+	ast.Walk(tree.Program(), s.visit)
+	return s.finish(tree.Version, tree.Mode)
+}
+
+const directiveStrictTypes = "strict_types"
+
+func (s *scanner) open(src string, resolved *names.Table, table *symbols.Table) {
+	s.src, s.names, s.table = src, resolved, table
+	s.f.classes, s.f.members = packed.Reserve(s.f.classes, int(table.NumClasses())), packed.Reserve(s.f.members, int(table.NumMembers()))
+	s.f.params, s.f.functions = packed.Reserve(s.f.params, int(table.NumParams())), packed.Reserve(s.f.functions, int(table.NumFunctions()))
+	s.f.constants = packed.Reserve(s.f.constants, int(table.NumConstants()))
+	s.defines, s.next = packed.Reserve(s.defines[:0], int(table.NumConstants())), 0
+	for i := range table.NumConstants() {
+		s.defines = append(s.defines, i)
+	}
+	slices.SortStableFunc(s.defines, func(x, y uint32) int {
+		return cmp.Compare(table.ConstantAt(x).Span().Start, table.ConstantAt(y).Span().Start)
+	})
+}
+
+func declaresStrictTypes(tree *ast.File, src string) bool {
+	for _, st := range tree.Program().Stmts().All() {
+		d, ok := ast.As[ast.Declare](st)
+		if !ok {
+			continue
+		}
+		for _, directive := range d.Directives().All() {
+			if !strings.EqualFold(directive.Name().Span().Text(src), directiveStrictTypes) {
+				continue
+			}
+			lit, ok := ast.As[ast.Literal](directive.Value())
+			if !ok || lit.Token() != token.IntegerLiteral {
+				return false
+			}
+			v, err := strconv.ParseInt(lit.Span().Text(src), intBase, numberBits)
+			return err == nil && v == 1
+		}
+	}
+	return false
+}
+
+func (s *scanner) finish(version token.Version, mode lexer.Mode) *File {
+	l := layoutOf(&s.f, len(s.text), s.arena)
+	body := packed.Block(l.size())
+	pack(&s.f, s.text, s.arena, body)
+	return unpack(l, body, s.path, version, mode)
+}
+
+func (s *scanner) release() {
+	s.interned.Reset()
+	s.arena.Reset()
+	s.path, s.src, s.names, s.table, s.defines, s.next = token.TextNone, token.TextNone, nil, nil, s.defines[:0], 0
+	s.f = records{
+		classes: s.f.classes[:0], members: s.f.members[:0], params: s.f.params[:0], templates: s.f.templates[:0],
+		inherits: s.f.inherits[:0], aliases: s.f.aliases[:0], adaptations: s.f.adaptations[:0], attributes: s.f.attributes[:0], asserts: s.f.asserts[:0],
+		functions: s.f.functions[:0], constants: s.f.constants[:0], issues: s.f.issues[:0], names: s.f.names[:0], handed: s.f.handed[:0], ids: s.f.ids[:0],
+		signatures: s.f.signatures[:0], bodies: s.f.bodies[:0], fnAliases: s.f.fnAliases[:0],
+	}
+	s.text = s.text[:0]
+	s.base = base{classOrder: s.base.classOrder[:0], functionOrder: s.base.functionOrder[:0]}
+	s.clearScope()
+	scanners.Put(s)
+}
+
+func (s *scanner) clearScope() {
+	s.scope = scope{templates: s.scope.templates[:0], fnTemplates: s.scope.fnTemplates[:0], aliases: s.scope.aliases[:0], fnAliases: s.scope.fnAliases[:0]}
+}
+
+func (s *scanner) node(n ast.Node) bool {
+	if decl, ok := symbols.ClassDeclOf(n); ok {
+		if !decl.Name.IsNil() {
+			s.class(decl, names.NameOf(s.names, decl.Name, s.src), decl.Name.Span())
+		}
+		return true
+	}
+	switch n.Kind() {
+	case ast.KindNew:
+		if c := ast.Narrow[ast.New](n).Anonymous(); !c.IsNil() {
+			decl, _ := symbols.ClassDeclOf(c.Node())
+			s.class(decl, AnonymousClassName(s.path, decl.Span.Start), ast.Span{Start: decl.Span.Start, End: decl.Span.Start})
+		}
+	case ast.KindFunctionDecl:
+		s.function(ast.Narrow[ast.FunctionDecl](n))
+	case ast.KindConst:
+		s.constants(ast.Narrow[ast.Const](n))
+	case ast.KindCall:
+		s.define(ast.Narrow[ast.Call](n))
+	}
+	return true
+}
+
+func (s *scanner) intern(v string) text {
+	start := len(s.text)
+	var at uint32
+	s.text, at = s.interned.Dedupe(append(s.text, v...), start)
+	return text{at: at, length: uint32(len(v))}
+}
+
+func (s *scanner) lowered(name string) []byte {
+	s.lower = token.AppendLowerASCII(s.lower[:0], name)
+	return s.lower
+}
+
+func (s *scanner) since(first, end int) list {
+	if first == end {
+		return list{}
+	}
+	return list{first: uint32(first), count: uint32(end - first)}
+}
+
+func (s *scanner) issue(at ast.Span, message string) {
+	s.f.issues = append(s.f.issues, issueRecord{message: s.intern(message), span: at})
+}
+
+func (s *scanner) nameList(ns ast.Nodes[ast.Name]) list {
+	first := len(s.f.names)
+	for _, n := range ns.All() {
+		s.f.names = append(s.f.names, s.intern(names.NameOf(s.names, n, s.src)))
+	}
+	return s.since(first, len(s.f.names))
+}
+
+func (s *scanner) class(d symbols.ClassDecl, name string, nameSpan ast.Span) {
+	r := classRecord{kind: d.Kind, name: s.intern(name), span: d.Span, nameSpan: nameSpan}
+	_, _, r.flags = symbols.Modifiers(d.Modifiers)
+	s.clearScope()
+	s.scope.self, s.scope.kind, s.scope.flags = name, d.Kind, r.flags
+	if !d.Parent.IsNil() {
+		s.scope.parent = names.NameOf(s.names, d.Parent, s.src)
+		r.parent = s.intern(s.scope.parent)
+	}
+	interfaces := d.Implements
+	if d.Kind == symbols.Interface {
+		interfaces = d.Extends
+	}
+	r.interfaces = s.nameList(interfaces)
+	r.backing = s.native(d.Backing)
+	inherits := len(s.f.inherits)
+	if d.Kind == symbols.Trait {
+		r.docFlags = s.attributeFlags(d.Attrs)
+	}
+	r.allows = s.attributeCapabilities(d.Attrs)
+	doc, hasDoc := s.statementDoc(&s.classDoc, d.Doc)
+	if hasDoc {
+		r.docFlags |= docFlags(doc)
+		if allows := capabilities(doc, s.src); allows != 0 {
+			r.allows = allows
+		}
+		r.templating = templating(doc)
+		s.scope.flags |= positional(doc)
+		r.templates = s.templates(doc, templateOwner{class: name}, &s.scope.templates)
+		r.aliases = s.aliases(doc)
+		for _, k := range inheritKinds {
+			s.inherit(doc, k)
+		}
+		s.sealed(doc)
+		r.mixins = s.typeTags(doc, phpdoc.TagMixin)
+	}
+	r.traits, r.adaptations = s.traitUses(d.Members)
+	r.attributes = s.attributes(d.Attrs)
+	r.inherits = s.since(inherits, len(s.f.inherits))
+	first := len(s.f.members)
+	s.chainedBy, s.chainedCalls = s.chainedBy[:0], s.chainedCalls[:0]
+	for _, m := range d.Members.All() {
+		s.member(m)
+	}
+	s.returnsThisThrough(s.f.members[first:], first, r.flags&symbols.Final != 0 || d.Kind == symbols.Enum)
+	if hasDoc {
+		s.pseudoMembers(doc)
+	}
+	r.members = s.since(first, len(s.f.members))
+	s.f.classes = append(s.f.classes, r)
+	s.clearScope()
+}
+
+func (s *scanner) traitUses(members ast.Nodes[ast.Member]) (list, list) {
+	first := len(s.f.names)
+	for _, m := range members.All() {
+		if use, ok := ast.As[ast.TraitUse](m); ok {
+			for _, n := range use.Traits().All() {
+				s.f.names = append(s.f.names, s.intern(names.NameOf(s.names, n, s.src)))
+			}
+			if doc, ok := s.statementDoc(&s.paramDoc, use.Doc()); ok {
+				s.inherit(doc, useTag)
+			}
+		}
+	}
+	traits := s.since(first, len(s.f.names))
+	firstAdaptation := len(s.f.adaptations)
+	for _, m := range members.All() {
+		use, ok := ast.As[ast.TraitUse](m)
+		if !ok {
+			continue
+		}
+		for _, a := range use.Adaptations().All() {
+			r := adaptationRecord{method: s.intern(a.Method().Span().Text(s.src)), insteadOf: s.nameList(a.InsteadOf())}
+			if !a.Trait().IsNil() {
+				r.trait = s.intern(names.NameOf(s.names, a.Trait(), s.src))
+			}
+			if !a.Alias().IsNil() {
+				r.alias = s.intern(a.Alias().Span().Text(s.src))
+			}
+			if mod := a.Modifier(); !mod.IsNil() {
+				r.visibility, r.changes = symbols.VisibilityOf(mod.Token())
+			}
+			s.f.adaptations = append(s.f.adaptations, r)
+		}
+	}
+	return traits, s.since(firstAdaptation, len(s.f.adaptations))
+}
+
+func (s *scanner) member(m ast.Member) {
+	switch m.Kind() {
+	case ast.KindMethod:
+		s.method(ast.Narrow[ast.Method](m))
+	case ast.KindProperty:
+		s.property(ast.Narrow[ast.Property](m))
+	case ast.KindClassConst:
+		s.classConst(ast.Narrow[ast.ClassConst](m))
+	case ast.KindEnumCase:
+		c := ast.Narrow[ast.EnumCase](m)
+		r := memberRecord{
+			kind: symbols.Case, name: s.intern(c.Name().Span().Text(s.src)), span: c.Span(), nameSpan: c.Name().Span(), value: s.value(c.Value()),
+			attributes: s.attributes(c.Attrs()), docFlags: s.attributeFlags(c.Attrs()),
+		}
+		if doc, ok := s.statementDoc(&s.doc, c.Doc()); ok {
+			r.docFlags |= docFlags(doc)
+		}
+		s.f.members = append(s.f.members, r)
+	}
+}
+
+var argumentReaders = [...]string{token.TextFuncGetArgs, token.TextFuncGetArg, token.TextFuncNumArgs}
+
+func readsArguments(function string) bool {
+	for _, reader := range argumentReaders {
+		if strings.EqualFold(function, reader) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
+	var flags BodyFlags
+	s.written, s.called, s.lambdaWrites, s.lambdaCalled, s.parentCalled, s.lent = s.written[:0], s.called[:0], s.lambdaWrites[:0], s.lambdaCalled[:0], s.parentCalled[:0], s.lent[:0]
+	add := func(to []text, name string) []text {
+		t := s.intern(name)
+		if slices.Contains(to, t) {
+			return to
+		}
+		return append(to, t)
+	}
+	write := func(target ast.Expr) {
+		name, written := OwnState(target, s.src)
+		flags |= written
+		if written == WritesThis {
+			s.written = add(s.written, name)
+		}
+	}
+	lambdaWrite := func(target ast.Expr) {
+		name, written := OwnState(target, s.src)
+		flags |= written & WritesUnnamed
+		if written == WritesThis {
+			s.lambdaWrites = add(s.lambdaWrites, name)
+		}
+	}
+	lend := func(e ast.Expr) {
+		if e.Kind() != ast.KindPropertyFetch && e.Kind() != ast.KindArrayDimFetch {
+			return
+		}
+		name, written := OwnState(e, s.src)
+		flags |= written & WritesUnnamed
+		if written == WritesThis {
+			s.lent = add(s.lent, name)
+		}
+	}
+	s.heldThis = s.heldThis[:0]
+	src := s.source()
+	holdThis := func(e ast.Expr, use ThisUse) {
+		s.heldThis = append(s.heldThis, e.ID())
+		if use == ThisLetOut {
+			flags |= LetsThisOut | HandsThisOut | WritesUnnamed
+		}
+	}
+	var returned ast.Expr
+	returnsThis, returnsOther := false, false
+	s.chained = s.chained[:0]
+	scanThis := func(n ast.Node) {
+		ThisOperands(n, src, holdThis)
+		if !IsThis(ast.Narrow[ast.Expr](n), s.src) || slices.Contains(s.heldThis, n.ID()) {
+			return
+		}
+		flags |= WritesThis | WritesAnyProperty | LetsThisOut
+		if returned.IsNil() || n.ID() != returned.ID() {
+			flags |= HandsThisOut | WritesUnnamed
+		}
+	}
+	if !body.IsNil() {
+		WalkOwnCode(body.Node(), func(n ast.Node) bool {
+			scanThis(n)
+			if runsUnnamed(n) {
+				flags |= writesUnnamed
+			}
+			flags |= s.loopsInto(n)
+			lentBy(n, lend)
+			flags |= lentToCall(n, s.src)
+			switch n.Kind() {
+			case ast.KindClosure, ast.KindArrowFunction:
+				WalkOwnCode(n, func(c ast.Node) bool {
+					if c.Kind() == ast.KindFunctionDecl {
+						return false
+					}
+					scanThis(c)
+					if runsUnnamed(c) {
+						flags |= WritesUnnamed
+					}
+					flags |= s.loopsInto(c)
+					lentBy(c, lend)
+					flags |= lentToCall(c, s.src)
+					writeTargets(c, lambdaWrite)
+					if name, called, ok := s.memberCall(c); ok {
+						if name != token.TextNone {
+							s.lambdaCalled = add(s.lambdaCalled, name)
+						}
+						flags |= called & (WritesUnnamed | CallsNamedClass)
+					}
+					return true
+				})
+				return false
+			case ast.KindFunctionDecl:
+				return false
+			case ast.KindReturn:
+				returned = ast.Narrow[ast.Return](n).Value()
+				this := IsThis(returned, s.src) || s.chainedOnThis(returned)
+				returnsThis, returnsOther = returnsThis || this, returnsOther || !this
+			case ast.KindYield, ast.KindYieldFrom:
+				returnsOther = true
+			case ast.KindCall:
+				flags |= RunsOutside
+				if fetch, ok := ast.As[ast.ConstFetch](ast.Narrow[ast.Call](n).Callee()); ok && readsArguments(fetch.Name().Span().Text(s.src)) {
+					flags |= ReadsArguments
+				}
+			case ast.KindNew:
+				flags |= RunsOutside
+			}
+			if name, called, ok := s.memberCall(n); ok {
+				if name != token.TextNone {
+					s.called = add(s.called, name)
+				}
+				flags |= called
+			}
+			if name, ok := s.parentCall(n); ok {
+				s.parentCalled = add(s.parentCalled, name)
+			}
+			writeTargets(n, write)
+			return true
+		})
+	}
+	switch {
+	case !returnsThis || returnsOther:
+		s.chained = s.chained[:0]
+	case len(s.chained) == 0:
+		flags |= ReturnsThis
+	}
+	kept := func(names []text) list {
+		first := len(s.f.names)
+		s.f.names = append(s.f.names, names...)
+		return s.since(first, len(s.f.names))
+	}
+	return bodyRecord{writes: kept(s.written), calls: kept(s.called), lambdaWrites: kept(s.lambdaWrites), lambdaCalls: kept(s.lambdaCalled), parentCalls: kept(s.parentCalled), lent: kept(s.lent)}, flags
+}
+
+func (s *scanner) keepBody(b bodyRecord) uint32 {
+	if b == noBody {
+		return 0
+	}
+	s.f.bodies = append(s.f.bodies, b)
+	return uint32(len(s.f.bodies))
+}
+
+type chainedReturn struct {
+	member int
+	calls  list
+}
+
+func (s *scanner) chainedOnThis(e ast.Expr) bool {
+	for {
+		if call, ok := ast.As[ast.StaticCall](e); ok {
+			name, flags := s.ownStaticCall(call)
+			s.chained = append(s.chained, name)
+			return flags == 0
+		}
+		call, ok := ast.As[ast.MethodCall](e)
+		if !ok || call.Nullsafe() {
+			return false
+		}
+		name, ok := ast.As[ast.IdentifierExpr](call.Name())
+		if !ok {
+			return false
+		}
+		s.chained = append(s.chained, name.Span().Text(s.src))
+		if IsThis(call.Object(), s.src) {
+			return true
+		}
+		e = call.Object()
+	}
+}
+
+func (s *scanner) returnsThisThrough(members []memberRecord, first int, final bool) {
+	returnsThis := func(name string) bool {
+		for _, m := range members {
+			if m.kind == symbols.Method && strings.EqualFold(string(s.text[m.name.at:m.name.at+m.name.length]), name) {
+				return m.flags&symbols.Static == 0 && m.bodyFlags&ReturnsThis != 0 && (final || m.flags&symbols.Final != 0 || m.visibility == symbols.Private)
+			}
+		}
+		return false
+	}
+	for changed := true; changed; {
+		changed = false
+		s.chainedBy = slices.DeleteFunc(s.chainedBy, func(c chainedReturn) bool {
+			if !slices.ContainsFunc(cut(s.chainedCalls, c.calls), func(name string) bool { return !returnsThis(name) }) {
+				m := &members[c.member-first]
+				m.bodyFlags |= ReturnsThis
+				if m.body > 0 {
+					s.ownChained(s.f.bodies[m.body-1].handed)
+				}
+				changed = true
+				return true
+			}
+			return false
+		})
+	}
+	for _, c := range s.chainedBy {
+		start := len(s.f.names)
+		for _, name := range cut(s.chainedCalls, c.calls) {
+			s.f.names = append(s.f.names, s.intern(name))
+		}
+		m, chained := &members[c.member-first], s.since(start, len(s.f.names))
+		if m.body == 0 {
+			m.body = s.keepBody(bodyRecord{chained: chained})
+			continue
+		}
+		s.f.bodies[m.body-1].chained = chained
+	}
+}
+
+func writeTargets(n ast.Node, write func(ast.Expr)) {
+	switch n.Kind() {
+	case ast.KindAssign:
+		write(ast.Narrow[ast.Assign](n).Target())
+	case ast.KindPostfix:
+		write(ast.Narrow[ast.Postfix](n).Operand())
+	case ast.KindUnary:
+		if u := ast.Narrow[ast.Unary](n); u.Op() == token.Increment || u.Op() == token.Decrement {
+			write(u.Operand())
+		}
+	case ast.KindUnset:
+		for _, v := range ast.Narrow[ast.Unset](n).Vars().All() {
+			write(v)
+		}
+	}
+}
+
+func (s *scanner) memberCall(n ast.Node) (name string, flags BodyFlags, ok bool) {
+	switch n.Kind() {
+	case ast.KindMethodCall:
+		name, flags = s.ownCall(ast.Narrow[ast.MethodCall](n))
+	case ast.KindStaticCall:
+		name, flags = s.ownStaticCall(ast.Narrow[ast.StaticCall](n))
+	default:
+		return token.TextNone, 0, false
+	}
+	return name, flags, true
+}
+
+func (s *scanner) parentCall(n ast.Node) (string, bool) {
+	call, ok := ast.As[ast.StaticCall](n)
+	if !ok || call.Class().Kind() != ast.KindConstFetch {
+		return token.TextNone, false
+	}
+	if _, self := SelfNamed(call.Class(), s.source()); self || !ParentNamed(call.Class(), s.source()) {
+		return token.TextNone, false
+	}
+	if ClassKeyword(call.Class(), s.src) && !strings.EqualFold(call.Class().Span().Text(s.src), token.TextParent) {
+		return token.TextNone, false
+	}
+	name, ok := ast.As[ast.IdentifierExpr](call.Name())
+	if !ok {
+		return token.TextNone, false
+	}
+	return name.Span().Text(s.src), true
+}
+
+func (s *scanner) ownCall(call ast.MethodCall) (string, BodyFlags) {
+	name, named := ast.As[ast.IdentifierExpr](call.Name())
+	own := !call.Nullsafe() && IsThis(call.Object(), s.src)
+	switch {
+	case own && !named:
+		return token.TextNone, writesUnnamed
+	case own:
+		return name.Span().Text(s.src), 0
+	case !named:
+		return token.TextNone, RunsOutside
+	}
+	var rooted bool
+	if s.links, rooted = s.thisChain(call.Object(), s.links[:0]); rooted {
+		return name.Span().Text(s.src), RunsOutside
+	}
+	return token.TextNone, RunsOutside
+}
+
+func (s *scanner) thisChain(e ast.Expr, links []ast.Expr) ([]ast.Expr, bool) {
+	for {
+		if IsThis(e, s.src) {
+			return links, true
+		}
+		if call, ok := ast.As[ast.StaticCall](e); ok {
+			_, flags := s.ownStaticCall(call)
+			return append(links, e), flags == 0
+		}
+		call, ok := ast.As[ast.MethodCall](e)
+		if !ok {
+			return links, false
+		}
+		links = append(links, e)
+		e = call.Object()
+	}
+}
+
+func (s *scanner) ownStaticCall(call ast.StaticCall) (string, BodyFlags) {
+	name, ok := ast.As[ast.IdentifierExpr](call.Name())
+	switch _, self := SelfNamed(call.Class(), s.source()); {
+	case !ok:
+		return token.TextNone, writesUnnamed
+	case self, IsThis(call.Class(), s.src):
+		return name.Span().Text(s.src), 0
+	case call.Class().Kind() != ast.KindConstFetch:
+		return token.TextNone, writesUnnamed
+	case ParentNamed(call.Class(), s.source()):
+		return token.TextNone, RunsOutside | WritesUnnamed
+	}
+	return token.TextNone, RunsOutside | CallsNamedClass
+}
+
+func runsUnnamed(n ast.Node) bool {
+	switch n.Kind() {
+	case ast.KindClosure:
+		return ast.Narrow[ast.Closure](n).ByRef()
+	case ast.KindArrowFunction:
+		return ast.Narrow[ast.ArrowFunction](n).ByRef()
+	case ast.KindInclude, ast.KindEval:
+		return true
+	}
+	return false
+}
+
+func lentToCall(n ast.Node, src string) BodyFlags {
+	var args ast.ArgList
+	switch n.Kind() {
+	case ast.KindMethodCall, ast.KindStaticCall:
+		args = calledWith(ast.Narrow[ast.Expr](n))
+	case ast.KindNew:
+		args = ConstructorArgs(ast.Narrow[ast.New](n))
+	default:
+		return 0
+	}
+	for _, arg := range args.Args().All() {
+		if _, written := OwnState(arg.Value(), src); written != 0 {
+			return LendsToCalls
+		}
+	}
+	return 0
+}
+
+func (s *scanner) loopsInto(n ast.Node) BodyFlags {
+	loop, ok := ast.As[ast.Foreach](n)
+	if !ok {
+		return 0
+	}
+	_, key := OwnState(loop.Key(), s.src)
+	_, value := OwnState(loop.Value(), s.src)
+	if key|value != 0 {
+		return WritesUnnamed
+	}
+	return 0
+}
+
+func lentBy(n ast.Node, lend func(ast.Expr)) {
+	switch n.Kind() {
+	case ast.KindCall:
+		for _, arg := range ast.Narrow[ast.Call](n).Args().Args().All() {
+			lend(arg.Value())
+		}
+	case ast.KindArrayItem:
+		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
+			lend(item.Value())
+		}
+	case ast.KindAssign:
+		if as := ast.Narrow[ast.Assign](n); as.ByRef() {
+			lend(as.Value())
+		}
+	case ast.KindForeach:
+		if loop := ast.Narrow[ast.Foreach](n); loop.ByRef() {
+			lend(loop.Subject())
+		}
+	}
+}
+
+func OwnState(target ast.Expr, src string) (string, BodyFlags) {
+	for {
+		switch target.Kind() {
+		case ast.KindPropertyFetch:
+			fetch := ast.Narrow[ast.PropertyFetch](target)
+			v, ok := ast.As[ast.Variable](fetch.Object())
+			if !ok {
+				target = fetch.Object()
+				continue
+			}
+			if ast.VariableName(src, v) != token.TextThis {
+				return noProperty, 0
+			}
+			if name, ok := ast.As[ast.IdentifierExpr](fetch.Name()); ok {
+				return name.Span().Text(src), WritesThis
+			}
+			return noProperty, WritesThis | writesUnnamed
+		case ast.KindArrayDimFetch:
+			target = ast.Narrow[ast.ArrayDimFetch](target).Array()
+		case ast.KindStaticPropertyFetch, ast.KindArray, ast.KindList:
+			return noProperty, WritesThis | writesUnnamed
+		default:
+			return noProperty, 0
+		}
+	}
+}
+
+type signature struct {
+	name    ast.Identifier
+	owner   templateOwner
+	doc     ast.Span
+	attrs   ast.Nodes[ast.AttributeGroup]
+	params  ast.Nodes[ast.Param]
+	returns ast.Type
+	byRef   bool
+}
+
+func (s *scanner) callable(sig signature) memberRecord {
+	r := memberRecord{
+		kind: symbols.Method, name: s.intern(sig.name.Span().Text(s.src)), nameSpan: sig.name.Span(), flags: s.scope.flags & symbols.Positional,
+	}
+	if sig.byRef {
+		r.flags |= symbols.ByRef
+	}
+	s.scope.fnTemplates, s.scope.fnAliases = s.scope.fnTemplates[:0], s.scope.fnAliases[:0]
+	defer func() { s.scope.fnAliases = s.scope.fnAliases[:0] }()
+	doc, hasDoc := s.statementDoc(&s.doc, sig.doc)
+	var d signatureRecord
+	if hasDoc {
+		s.functionAliases(doc, sig.name.Span().Start)
+		d.templates = s.templates(doc, sig.owner, &s.scope.fnTemplates)
+	}
+	r.params = s.params(sig.params, doc, hasDoc)
+	r.native = s.native(sig.returns)
+	r.docFlags = s.attributeFlags(sig.attrs)
+	r.attributes = s.attributes(sig.attrs)
+	if !hasDoc {
+		return r
+	}
+	var flags DocFlags
+	flags, d.throws, d.asserts = docFlags(doc), s.typeTags(doc, phpdoc.TagThrows), s.assertions(doc)
+	r.docFlags |= flags | Commented
+	r.flags |= positional(doc)
+	if len(doc.Errors) > 0 {
+		r.bodyFlags |= MalformedDoc
+	}
+	for range doc.TagsOf(phpdoc.TagWeaklyPure) {
+		r.bodyFlags |= WeaklyPure
+	}
+	if t, ok := BestTag(doc, phpdoc.TagReturn, s.src, AnyName); ok {
+		r.docType = s.docType(t.Type)
+	}
+	if t, ok := BestTag(doc, phpdoc.TagSelfOut, s.src, AnyName); ok {
+		d.selfOut = s.docType(t.Type)
+	}
+	if t, ok := BestTag(doc, phpdoc.TagIfThisIs, s.src, AnyName); ok {
+		d.ifThisIs = s.docType(t.Type)
+	}
+	d.allows = namedCapabilities(doc, s.src)
+	if d != (signatureRecord{}) {
+		s.f.signatures = append(s.f.signatures, d)
+		r.signature = uint32(len(s.f.signatures))
+	}
+	return r
+}
+
+func (s *scanner) method(m ast.Method) {
+	name := m.Name().Span().Text(s.src)
+	r := s.callable(signature{
+		name: m.Name(), owner: templateOwner{class: s.scope.self, member: name}, doc: m.Doc(), attrs: m.Attrs(),
+		params: m.Params(), returns: m.ReturnType(), byRef: m.ByRef(),
+	})
+	r.span = m.Span()
+	body, bodyFlags := s.body(m.Body())
+	body.handed = s.handed(m, bodyFlags)
+	r.body, r.bodyFlags = s.keepBody(body), r.bodyFlags|bodyFlags
+	if len(s.chained) > 0 {
+		s.chainedBy = append(s.chainedBy, chainedReturn{member: len(s.f.members), calls: s.since(len(s.chainedCalls), len(s.chainedCalls)+len(s.chained))})
+		s.chainedCalls, s.chained = append(s.chainedCalls, s.chained...), s.chained[:0]
+	}
+	if magic, ok := magicReturns[string(s.lowered(name))]; ok {
+		r.native = magic(s.arena).ID()
+	}
+	var flags symbols.Flags
+	r.visibility, r.setVisibility, flags = symbols.Modifiers(m.Modifiers())
+	r.flags |= flags
+	s.f.members = append(s.f.members, r)
+	s.scope.fnTemplates = s.scope.fnTemplates[:0]
+	if !strings.EqualFold(name, token.TextConstructor) {
+		return
+	}
+	for i, p := range m.Params().All() {
+		if p.Modifiers().Len() > 0 {
+			s.promoted(p, &s.f.params[r.params.first+uint32(i)])
+		}
+	}
+}
+
+func (s *scanner) promoted(p ast.Param, param *paramRecord) {
+	vis, set, flags := symbols.PropertyModifiers(p.Modifiers(), s.scope.flags)
+	r := memberRecord{
+		kind: symbols.Property, name: param.name, span: p.Span(), nameSpan: p.Var().Span(),
+		native: param.native, docType: param.docType, value: param.def,
+		visibility: vis, setVisibility: set, flags: flags | symbols.Promoted, bodyFlags: s.hooks(p.Hooks()),
+		attributes: s.attributes(p.Attrs()),
+	}
+	if p.Hooks().Len() > 0 {
+		r.params, r.flags = s.setHookParam(p.Hooks()), r.flags|s.hookedAccess(p.Hooks(), ast.VariableName(s.src, p.Var()))
+	}
+	if doc, ok := s.parse(&s.paramDoc, p.Doc()); ok {
+		r.docFlags = docFlags(doc)
+		if t, ok := BestTag(doc, phpdoc.TagVar, s.src, AnyName); ok {
+			r.docType = s.docType(t.Type)
+			param.docType, param.docFlags = r.docType, param.docFlags|TypedByProperty
+		}
+	}
+	s.f.members = append(s.f.members, r)
+}
+
+func (s *scanner) function(f ast.FunctionDecl) {
+	if f.Name().IsNil() {
+		return
+	}
+	name := names.NameOf(s.names, f.Name(), s.src)
+	r := s.callable(signature{name: f.Name(), owner: templateOwner{member: name}, doc: f.Doc(), attrs: f.Attrs(), params: f.Params(), returns: f.ReturnType(), byRef: f.ByRef()})
+	r.name, r.span = s.intern(name), f.Span()
+	body, flags := s.body(f.Body())
+	r.body, r.bodyFlags = s.keepBody(body), r.bodyFlags|flags
+	s.f.functions = append(s.f.functions, r)
+	s.scope.fnTemplates = s.scope.fnTemplates[:0]
+}
+
+func (s *scanner) params(ps ast.Nodes[ast.Param], doc *phpdoc.Doc, hasDoc bool) list {
+	first := len(s.f.params)
+	for _, p := range ps.All() {
+		name := ast.VariableName(s.src, p.Var())
+		_, _, flags := symbols.Modifiers(p.Modifiers())
+		r := paramRecord{name: s.intern(name), span: p.Span(), native: ParamNative(s.arena, s.arena.Type(s.native(p.Type())), p.Default(), s.src).ID(), def: s.value(p.Default())}
+		if p.Modifiers().Len() > 0 {
+			flags |= symbols.Promoted
+		}
+		if p.ByRef() {
+			flags |= symbols.ByRef
+		}
+		if p.Variadic() {
+			flags |= symbols.Variadic | symbols.Optional
+		}
+		if !p.Default().IsNil() {
+			flags |= symbols.Optional
+		}
+		r.flags = flags &^ (symbols.Readonly | symbols.Final)
+		if hasDoc {
+			if t, ok := BestTag(doc, phpdoc.TagParam, s.src, name); ok {
+				r.docType = s.docType(t.Type)
+			}
+			if t, ok := BestTag(doc, phpdoc.TagParamOut, s.src, name); ok {
+				r.out = s.docType(t.Type)
+			}
+			if t, ok := BestTag(doc, phpdoc.TagParamClosureThis, s.src, name); ok {
+				r.closureThis = s.docType(t.Type)
+			}
+			r.docFlags = s.paramDocFlags(doc, name)
+		}
+		s.f.params = append(s.f.params, r)
+	}
+	return s.since(first, len(s.f.params))
+}
+
+func (s *scanner) property(p ast.Property) {
+	vis, set, flags := symbols.PropertyModifiers(p.Modifiers(), s.scope.flags)
+	native := s.native(p.Type())
+	var docType types.ID
+	var docs DocFlags
+	if doc, ok := s.statementDoc(&s.doc, p.Doc()); ok {
+		docs = docFlags(doc)
+		if t, ok := BestTag(doc, phpdoc.TagVar, s.src, AnyName); ok {
+			docType = s.docType(t.Type)
+		}
+	}
+	hooks, attributes := s.hooks(p.Hooks()), s.attributes(p.Attrs())
+	setParam := s.setHookParam(p.Hooks())
+	for _, item := range p.Items().All() {
+		name := ast.VariableName(s.src, item.Var())
+		s.f.members = append(s.f.members, memberRecord{
+			kind: symbols.Property, name: s.intern(name),
+			span: p.Span(), nameSpan: item.Var().Span(), native: native, docType: docType, value: s.value(item.Default()),
+			visibility: vis, setVisibility: set, flags: flags | s.hookedAccess(p.Hooks(), name), docFlags: docs, bodyFlags: hooks, attributes: attributes, params: setParam,
+		})
+	}
+}
+
+func (s *scanner) setHookParam(hooks ast.Nodes[ast.PropertyHook]) list {
+	for _, h := range hooks.All() {
+		if IsHook(h, token.TextHookSet, s.src) {
+			doc, ok := s.parse(&s.paramDoc, h.Doc())
+			return s.params(h.Params(), doc, ok)
+		}
+	}
+	return list{}
+}
+
+func (s *scanner) hookedAccess(hooks ast.Nodes[ast.PropertyHook], property string) symbols.Flags {
+	if hooks.Len() == 0 {
+		return 0
+	}
+	access := symbols.Unreadable | symbols.Unwritable
+	for _, h := range hooks.All() {
+		set := IsHook(h, token.TextHookSet, s.src)
+		if set {
+			access &^= symbols.Unwritable
+		} else {
+			access &^= symbols.Unreadable
+		}
+		body := h.Body()
+		if body.IsNil() {
+			continue
+		}
+		if set && body.Kind() != ast.KindBlock {
+			return 0
+		}
+		backed := false
+		ast.Walk(body, func(n ast.Node) bool {
+			_, found := BackingFetch(n, property, s.src)
+			backed = backed || found
+			return !backed
+		})
+		if backed {
+			return 0
+		}
+	}
+	return access
+}
+
+func (s *scanner) hooks(hooks ast.Nodes[ast.PropertyHook]) BodyFlags {
+	var flags BodyFlags
+	if hooks.Len() > 0 {
+		flags |= HookedProperty
+	}
+	for _, h := range hooks.All() {
+		get := IsHook(h, token.TextHookGet, s.src)
+		flags |= s.hookFlags(h, get)
+		doc, ok := s.parse(&s.paramDoc, h.Doc())
+		if !ok {
+			continue
+		}
+		throws, void := s.throwsSomething(doc), s.throwsVoid(doc)
+		switch {
+		case get:
+			if docFlags(doc)&Impure != 0 {
+				flags |= ImpureGetHook
+			}
+			if throws {
+				flags |= ThrowingGetHook
+			}
+			if void {
+				flags |= VoidThrowsGetHook
+			}
+		case IsHook(h, token.TextHookSet, s.src):
+			if throws {
+				flags |= ThrowingSetHook
+			}
+			if void {
+				flags |= VoidThrowsSetHook
+			}
+		}
+	}
+	return flags
+}
+
+func (s *scanner) hookFlags(h ast.PropertyHook, get bool) BodyFlags {
+	flags, final := SetHook, FinalSetHook
+	if get {
+		flags, final = GetHook, FinalGetHook
+	}
+	if get && h.ByRef() {
+		flags |= RefGetHook
+	}
+	if _, _, modifiers := symbols.Modifiers(h.Modifiers()); modifiers&symbols.Final != 0 {
+		flags |= final
+	}
+	return flags
+}
+
+func (s *scanner) throwsSomething(doc *phpdoc.Doc) bool {
+	for t := range doc.TagsOf(phpdoc.TagThrows) {
+		if id := s.docType(t.Type); id != 0 && s.arena.Type(id).Kind() != types.KindVoid {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanner) throwsVoid(doc *phpdoc.Doc) bool {
+	declared := false
+	for t := range doc.TagsOf(phpdoc.TagThrows) {
+		id := s.docType(t.Type)
+		if id == 0 {
+			continue
+		}
+		if s.arena.Type(id).Kind() != types.KindVoid {
+			return false
+		}
+		declared = true
+	}
+	return declared
+}
+
+func (s *scanner) classConst(c ast.ClassConst) {
+	vis, set, flags := symbols.Modifiers(c.Modifiers())
+	native := s.native(c.Type())
+	var docType types.ID
+	docs := s.attributeFlags(c.Attrs())
+	if doc, ok := s.statementDoc(&s.doc, c.Doc()); ok {
+		docs |= docFlags(doc)
+		if t, ok := BestTag(doc, phpdoc.TagVar, s.src, AnyName); ok {
+			docType = s.docType(t.Type)
+		}
+	}
+	attributes := s.attributes(c.Attrs())
+	for _, item := range c.Items().All() {
+		s.f.members = append(s.f.members, memberRecord{
+			kind: symbols.Constant, name: s.intern(item.Name().Span().Text(s.src)), span: c.Span(), nameSpan: item.Name().Span(),
+			native: native, docType: docType, value: s.value(item.Value()), visibility: vis, setVisibility: set, flags: flags, docFlags: docs,
+			attributes: attributes,
+		})
+	}
+}
+
+func (s *scanner) constants(c ast.Const) {
+	var docType types.ID
+	docs := s.attributeFlags(c.Attrs())
+	if doc, ok := s.statementDoc(&s.doc, c.Doc()); ok {
+		docs |= docFlags(doc)
+		if t, ok := BestTag(doc, phpdoc.TagVar, s.src, AnyName); ok {
+			docType = s.docType(t.Type)
+		}
+	}
+	for _, item := range c.Items().All() {
+		if item.IsNil() || item.Name().IsNil() {
+			continue
+		}
+		s.f.constants = append(s.f.constants, constantRecord{
+			name: s.intern(names.NameOf(s.names, item.Name(), s.src)), value: s.value(item.Value()), docType: docType, span: c.Span(), nameSpan: item.Name().Span(), docFlags: docs,
+		})
+	}
+}
+
+func (s *scanner) define(c ast.Call) {
+	at := c.Span()
+	for s.next < len(s.defines) && s.defined(s.next).Span().Start < at.Start {
+		s.next++
+	}
+	first := s.next
+	for s.next < len(s.defines) && s.defined(s.next).Span() == at {
+		s.next++
+	}
+	if first == s.next {
+		return
+	}
+	value := s.value(c.Args().Args().At(1).Value())
+	for i := first; i < s.next; i++ {
+		k := s.defined(i)
+		s.f.constants = append(s.f.constants, constantRecord{name: s.intern(k.Name()), value: value, span: at, nameSpan: k.NameSpan()})
+	}
+}
+
+func (s *scanner) defined(i int) symbols.ConstantSymbol { return s.table.ConstantAt(s.defines[i]) }
+
+var attributeFlagOf = map[string]DocFlags{
+	token.ToLowerASCII(token.TextNoDiscard):        NoDiscard,
+	token.ToLowerASCII(token.TextDeprecatedClass):  Deprecated,
+	token.ToLowerASCII(token.TextReturnTypeChange): ReturnTypeWillChange,
+}
+
+func (s *scanner) attributes(groups ast.Nodes[ast.AttributeGroup]) list {
+	first := len(s.f.attributes)
+	for _, g := range groups.All() {
+		for _, attr := range g.Attrs().All() {
+			name := s.attributeName(attr)
+			if s.path == builtins.Path && attributeFlagOf[string(s.lowered(name))] != 0 {
+				continue
+			}
+			s.f.attributes = append(s.f.attributes, attributeRecord{name: s.intern(name), args: s.attributeArgs(attr.Args()).ID()})
+		}
+	}
+	return s.since(first, len(s.f.attributes))
+}
+
+func (s *scanner) attributeName(attr ast.Attribute) string {
+	return lexer.TrimLeadingSeparator(names.NameOf(s.names, attr.Name(), s.src))
+}
+
+func (s *scanner) attributeArgs(args ast.ArgList) types.Type {
+	a := s.arena
+	items := make([]types.Type, 0, args.Args().Len())
+	position := int64(0)
+	for _, arg := range args.Args().All() {
+		key := a.IntLit(position)
+		if name := arg.Name(); !name.IsNil() {
+			key = a.StringLit(name.Span().Text(s.src))
+		} else {
+			position++
+		}
+		items = append(items, a.ShapeItem(key, s.orMixed(s.valueType(arg.Value())), false))
+	}
+	return a.Shape(types.ShapeSpec{Items: items, List: position == int64(len(items)) && len(items) > 0})
+}
+
+func (s *scanner) attributeFlags(groups ast.Nodes[ast.AttributeGroup]) DocFlags {
+	var flags DocFlags
+	for _, g := range groups.All() {
+		for _, attr := range g.Attrs().All() {
+			name := s.attributeName(attr)
+			flags |= attributeFlagOf[string(s.lowered(name))]
+			if s.path == builtins.Path && strings.EqualFold(name, token.TextJetBrainsPure) && s.mayReadGlobalScope(attr.Args()) {
+				flags |= ReadsStateOnly
+			}
+		}
+	}
+	return flags
+}
+
+func (s *scanner) mayReadGlobalScope(args ast.ArgList) bool {
+	list := args.Args()
+	return list.Len() > 0 && strings.EqualFold(list.At(0).Value().Span().Text(s.src), token.TextTrue)
+}

@@ -1,0 +1,10 @@
+package composer
+
+import (
+	"regexp"
+	"sync"
+)
+
+func lazyRegexp(pattern string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(pattern) })
+}

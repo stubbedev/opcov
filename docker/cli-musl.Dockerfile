@@ -6,7 +6,7 @@ RUN apk add --no-cache bash coreutils file just
 ENV JUST_UNSTABLE=1
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+COPY vendor vendor
 COPY Cargo.toml justfile ./
 COPY cmd cmd
 COPY internal internal

@@ -31,9 +31,9 @@ no MSRV; `Cargo.toml` declares no `rust-version`.
 
 The `opcov` command builds with the Go of the flake's `devtools` input
 (`nix/build.nix`), which the dev shell, `nix build` and the musl release build
-share; `go.mod` names the oldest Go that builds it. A change to `go.sum` needs
-the new `vendorHash` in `nix/build.nix`: `nix build .#opcov-cli` fails with the
-hash it expects.
+share; `go.mod` names the oldest Go that builds it. Its modules are committed
+under `vendor/`, which every build reads, so no hash has to follow a bump. Run
+`go mod vendor` after changing `go.mod`; Dependabot does so in its pull requests.
 
 Every dev tool comes from the flake: the toolchain with rust-analyzer, clippy,
 rustfmt and Miri, treefmt, cargo-nextest, cargo-shear, cargo-deny, cargo-fuzz,
@@ -202,7 +202,7 @@ extension builds set `OPCOV_ALLOW_UNRELEASED_PHP=1` (`phptForPhpSrc` in
 | Layer | Command | What it covers |
 |---|---|---|
 | Rust unit and integration tests | `just test` (`cargo nextest run`, profiles in `.config/nextest.toml`) | `opcov-core` (CFG model, classification, plan, schema, including the golden CFG fixtures in `crates/opcov-core/tests/golden/cfg/`), the extension's pure parts |
-| Go vet, lint and tests | `just go-check` (`go-vet`, `go-lint` with `.golangci.yml`, `go-test`) | the `opcov` command: every subcommand end to end in `cmd/opcov`, the packages under `internal/` |
+| Go vendoring, vet, lint and tests | `just go-check` (`go-vendor-check`, `go-vet`, `go-lint` with `.golangci.yml`, `go-test`) | the `opcov` command: every subcommand end to end in `cmd/opcov`, the packages under `internal/` |
 | Lints | `just lint`, `just fmt-check`, `just deny`, `just shear` | clippy at the levels below, treefmt, the dependency policy, unused dependencies |
 | `.phpt` | `just phpt` | the extension against a real PHP, through php-src's `run-tests.php`: builds the extension with `engine-selftest` and the CLI, then runs `tests/phpt`. `tests/phpt/golden/cfg.phpt` checks that the CFG snapshots the extension builds match the golden fixtures |
 | One `.phpt` area | `just phpt-run <extension> <paths>` | for example `just phpt-run target/debug/libopcov_ext.so tests/phpt/outcomes` |

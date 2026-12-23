@@ -1,0 +1,784 @@
+<?php
+
+/**
+ * @template-covariant TKey
+ * @template-covariant TValue
+ */
+interface Traversable
+{
+}
+
+/**
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @extends Traversable<TKey, TValue>
+ */
+interface Iterator extends Traversable
+{
+    /** @return TValue */
+    public function current(): mixed;
+
+    /** @return TKey */
+    public function key(): mixed;
+}
+
+/**
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @extends Traversable<TKey, TValue>
+ */
+interface IteratorAggregate extends Traversable
+{
+    /** @return Traversable<TKey, TValue> */
+    public function getIterator(): Traversable;
+}
+
+/**
+ * @template TKey
+ * @template TValue
+ */
+interface ArrayAccess
+{
+    /** @param TKey $offset */
+    public function offsetExists(mixed $offset): bool;
+
+    /**
+     * @param TKey $offset
+     * @return TValue|null
+     */
+    public function offsetGet(mixed $offset): mixed;
+
+    /**
+     * @param TKey|null $offset
+     * @param TValue $value
+     */
+    public function offsetSet(mixed $offset, mixed $value): void;
+
+    /** @param TKey $offset */
+    public function offsetUnset(mixed $offset): void;
+}
+
+/**
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template TSend
+ * @template-covariant TReturn
+ * @implements Iterator<TKey, TValue>
+ */
+final class Generator implements Iterator
+{
+    /** @return TValue */
+    public function current(): mixed {}
+
+    /** @return TKey */
+    public function key(): mixed {}
+
+    /**
+     * @param TSend $value
+     * @return TValue
+     */
+    public function send(mixed $value): mixed {}
+
+    /** @return TReturn */
+    public function getReturn(): mixed {}
+}
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ * @implements ArrayAccess<TKey, TValue>
+ * @implements SeekableIterator<TKey, TValue>
+ */
+class ArrayIterator implements SeekableIterator, ArrayAccess, Serializable, Countable
+{
+    /** @param array<TKey, TValue>|object $array */
+    public function __construct(array|object $array = [], int $flags = 0) {}
+
+    /** @return TValue */
+    public function current(): mixed {}
+
+    /** @return TKey */
+    public function key(): string|int|null {}
+
+    /** @return array<TKey, TValue> */
+    public function getArrayCopy(): array {}
+}
+
+/**
+ * @template TKey
+ * @template TValue
+ * @extends Iterator<TKey, TValue>
+ */
+interface SeekableIterator extends Iterator
+{
+}
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ * @implements IteratorAggregate<TKey, TValue>
+ * @implements ArrayAccess<TKey, TValue>
+ */
+class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Countable
+{
+    /** @param array<TKey, TValue>|object $array */
+    public function __construct(array|object $array = [], int $flags = 0, string $iteratorClass = ArrayIterator::class) {}
+
+    /** @return ArrayIterator<TKey, TValue> */
+    public function getIterator(): Iterator {}
+
+    /** @return array<TKey, TValue> */
+    public function getArrayCopy(): array {}
+}
+
+/**
+ * @template TObject of object
+ * @template TData
+ * @implements Iterator<int, TObject>
+ * @implements ArrayAccess<TObject, TData>
+ */
+class SplObjectStorage implements Countable, Iterator, Serializable, ArrayAccess
+{
+    /**
+     * @param TObject $object
+     * @param TData $info
+     */
+    public function attach(object $object, mixed $info = null): void {}
+
+    /** @param TObject $object */
+    public function detach(object $object): void {}
+
+    /** @param TObject $object */
+    public function contains(object $object): bool {}
+
+    /** @return TObject */
+    public function current(): object {}
+
+    /** @return TData */
+    public function getInfo(): mixed {}
+
+    /** @param TObject $object */
+    public function offsetExists($object): bool {}
+
+    /**
+     * @param TObject $object
+     * @return TData
+     */
+    public function offsetGet($object): mixed {}
+
+    /**
+     * @param TObject|null $object
+     * @param TData $info
+     */
+    public function offsetSet($object, mixed $info = null): void {}
+
+    /** @param TObject $object */
+    public function offsetUnset($object): void {}
+}
+
+/**
+ * @template TValue
+ * @implements Iterator<int, TValue>
+ * @implements ArrayAccess<int, TValue>
+ */
+class SplDoublyLinkedList implements Iterator, Countable, ArrayAccess, Serializable
+{
+    /** @param TValue $value */
+    public function push(mixed $value): void {}
+
+    /** @return TValue */
+    public function pop(): mixed {}
+
+    /** @return TValue */
+    public function shift(): mixed {}
+
+    /** @return TValue */
+    public function top(): mixed {}
+
+    /** @return TValue */
+    public function bottom(): mixed {}
+
+    /** @return TValue */
+    public function current(): mixed {}
+}
+
+/**
+ * @template TValue
+ * @extends SplDoublyLinkedList<TValue>
+ */
+class SplStack extends SplDoublyLinkedList
+{
+}
+
+/**
+ * @template TValue
+ * @implements Iterator<int, TValue>
+ */
+abstract class SplHeap implements Iterator, Countable
+{
+    /** @return TValue */
+    public function extract(): mixed {}
+
+    /** @param TValue $value */
+    public function insert(mixed $value) {}
+
+    /** @return TValue */
+    public function top(): mixed {}
+
+    /** @return TValue */
+    public function current(): mixed {}
+}
+
+/**
+ * @template TValue
+ * @extends SplHeap<TValue>
+ */
+class SplMinHeap extends SplHeap
+{
+    /**
+     * @param TValue $value1
+     * @param TValue $value2
+     */
+    protected function compare(mixed $value1, mixed $value2): int {}
+}
+
+/**
+ * @template TValue
+ * @extends SplHeap<TValue>
+ */
+class SplMaxHeap extends SplHeap
+{
+    /**
+     * @param TValue $value1
+     * @param TValue $value2
+     */
+    protected function compare(mixed $value1, mixed $value2): int {}
+}
+
+/**
+ * @template TKey of object
+ * @template TValue
+ * @implements ArrayAccess<TKey, TValue>
+ * @implements IteratorAggregate<TKey, TValue>
+ */
+final class WeakMap implements ArrayAccess, Countable, IteratorAggregate
+{
+    /** @return Iterator<TKey, TValue> */
+    public function getIterator(): Iterator {}
+
+    /** @param TKey $object */
+    public function offsetExists($object): bool {}
+
+    /**
+     * @param TKey $object
+     * @return TValue
+     */
+    public function offsetGet($object): mixed {}
+
+    /**
+     * @param TKey|null $object
+     * @param TValue $value
+     */
+    public function offsetSet($object, mixed $value): void {}
+
+    /** @param TKey $object */
+    public function offsetUnset($object): void {}
+}
+
+/**
+ * @template TKey
+ * @template TValue
+ * @param array<TKey, TValue>|Countable $value
+ * @return int<0, max>
+ */
+function count(Countable|array $value, int $mode = COUNT_NORMAL): int {}
+
+/**
+ * @template TKey of array-key
+ * @param array<TKey, mixed> $array
+ * @return list<TKey>
+ */
+function array_keys(array $array, mixed $filter_value = null, bool $strict = false): array {}
+
+/**
+ * @template TValue
+ * @param array<array-key, TValue> $array
+ * @return list<TValue>
+ */
+function array_values(array $array): array {}
+
+/**
+ * @template TKey of array-key
+ * @template TIn
+ * @template TOut
+ * @param callable(TIn, mixed...): TOut $callback
+ * @param array<TKey, TIn> $array
+ * @return (TKey is int<0, max> ? list<TOut> : array<TKey, TOut>)
+ */
+function array_map(?callable $callback, array $array, array ...$arrays): array {}
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ * @param array<TKey, TValue> $array
+ * @return array<TKey, TValue>
+ */
+function array_filter(array $array, ?callable $callback = null, int $mode = 0): array {}
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ * @param array<TKey, TValue> ...$arrays
+ * @return (TKey is int ? list<TValue> : array<TKey, TValue>)
+ */
+function array_merge(array ...$arrays): array {}
+
+/**
+ * @template TKey of array-key
+ * @template TValue of array-key
+ * @param array<TKey, TValue> $array
+ * @return array<TValue, TKey>
+ */
+function array_flip(array $array): array {}
+
+/**
+ * @template TKey
+ * @template TValue
+ * @param Traversable<TKey, TValue>|array<TKey, TValue> $iterator
+ * @return array<TKey, TValue>
+ */
+function iterator_to_array(Traversable|array $iterator, bool $preserve_keys = true): array {}
+
+/** @return list<string> */
+function explode(string $separator, string $string, int $limit = PHP_INT_MAX): array {}
+
+/** @return list<non-empty-string> */
+function str_split(string $string, int $length = 1): array {}
+
+/** @return list<non-empty-string> */
+function mb_str_split(string $string, int $length = 1, ?string $encoding = null): array {}
+
+/** @return non-empty-string|false */
+function strtok(string $string, ?string $token = null): string|false {}
+
+/**
+ * @param Countable|array<mixed> $value
+ * @return int<0, max>
+ */
+function sizeof(Countable|array $value, int $mode = COUNT_NORMAL): int {}
+
+/** @return int<0, max>|false */
+function preg_match_all(string $pattern, string $subject, &$matches = null, int $flags = 0, int $offset = 0): int|false {}
+
+/** @return int<0, max> */
+function strlen(string $string): int {}
+
+/**
+ * @return non-falsy-string|false
+ * @pure
+ */
+function getcwd(): string|false {}
+
+/** @return non-empty-string */
+function date_default_timezone_get(): string {}
+
+/**
+ * @return ($start is int ? ($end is int ? ($step is int ? non-empty-list<int> : non-empty-list<int|float>) : non-empty-list<int|float|string>) : non-empty-list<int|float|string>)
+ */
+function range(string|int|float $start, string|int|float $end, int|float $step = 1): array {}
+
+/** @phpstan-assert-if-true int $value */
+function is_int(mixed $value): bool {}
+
+/** @phpstan-assert-if-true float $value */
+function is_float(mixed $value): bool {}
+
+/** @phpstan-assert-if-true string $value */
+function is_string(mixed $value): bool {}
+
+/** @phpstan-assert-if-true bool $value */
+function is_bool(mixed $value): bool {}
+
+/** @phpstan-assert-if-true array<mixed, mixed> $value */
+function is_array(mixed $value): bool {}
+
+/** @phpstan-assert-if-true object $value */
+function is_object(mixed $value): bool {}
+
+/** @phpstan-assert-if-true null $value */
+function is_null(mixed $value): bool {}
+
+/** @phpstan-assert-if-true numeric $value */
+function is_numeric(mixed $value): bool {}
+
+/** @phpstan-assert-if-true scalar $value */
+function is_scalar(mixed $value): bool {}
+
+/** @phpstan-assert-if-true iterable $value */
+function is_iterable(mixed $value): bool {}
+
+/** @phpstan-assert-if-true array<array-key, mixed>|\Countable $value */
+function is_countable(mixed $value): bool {}
+
+/** @phpstan-assert-if-true int $value */
+function is_integer(mixed $value): bool {}
+
+/** @phpstan-assert-if-true int $value */
+function is_long(mixed $value): bool {}
+
+/** @phpstan-assert-if-true float $value */
+function is_double(mixed $value): bool {}
+
+/** @phpstan-assert-if-true callable $value */
+function is_callable(mixed $value, bool $syntax_only = false, &$callable_name = null): bool {}
+
+/** @phpstan-assert-if-true =class-string $class */
+function class_exists(string $class, bool $autoload = true): bool {}
+
+/** @phpstan-assert-if-true =class-string $interface */
+function interface_exists(string $interface, bool $autoload = true): bool {}
+
+/** @phpstan-assert-if-true =class-string $trait */
+function trait_exists(string $trait, bool $autoload = true): bool {}
+
+/** @phpstan-assert-if-true =class-string<\UnitEnum> $enum */
+function enum_exists(string $enum, bool $autoload = true): bool {}
+
+class DateTime implements DateTimeInterface
+{
+    /** @return static */
+    public static function createFromInterface(DateTimeInterface $object): DateTime {}
+
+    /** @return static|false */
+    public static function createFromFormat(string $format, string $datetime, ?DateTimeZone $timezone = null): DateTime|false {}
+
+    /** @return static|false */
+    public function modify(string $modifier): DateTime|false {}
+
+    /** @return static */
+    public function add(DateInterval $interval): DateTime {}
+
+    /** @return static */
+    public function sub(DateInterval $interval): DateTime {}
+
+    /** @return static */
+    public function setDate(int $year, int $month, int $day): DateTime {}
+
+    /** @return static */
+    public function setISODate(int $year, int $week, int $dayOfWeek = 1): DateTime {}
+
+    /** @return static */
+    public function setTime(int $hour, int $minute, int $second = 0, int $microsecond = 0): DateTime {}
+
+    /** @return static */
+    public function setTimestamp(int $timestamp): DateTime {}
+
+    /** @return static */
+    public function setTimezone(DateTimeZone $timezone): DateTime {}
+}
+
+class DateTimeImmutable implements DateTimeInterface
+{
+    /** @return static */
+    public static function createFromInterface(DateTimeInterface $object): DateTimeImmutable {}
+
+    /**
+     * @return static|false
+     * @psalm-capabilities read-props
+     */
+    public static function createFromFormat(string $format, string $datetime, ?DateTimeZone $timezone = null): DateTimeImmutable|false {}
+
+    /**
+     * @return static|false
+     * @psalm-capabilities read-props
+     */
+    public function modify(string $modifier): DateTimeImmutable|false {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function add(DateInterval $interval): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function sub(DateInterval $interval): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function setDate(int $year, int $month, int $day): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function setISODate(int $year, int $week, int $dayOfWeek = 1): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function setTime(int $hour, int $minute, int $second = 0, int $microsecond = 0): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function setTimestamp(int $timestamp): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public function setTimezone(DateTimeZone $timezone): DateTimeImmutable {}
+
+    /**
+     * @return static
+     * @psalm-capabilities read-props
+     */
+    public static function createFromMutable(DateTime $object): DateTimeImmutable {}
+
+    /** @psalm-capabilities read-props */
+    public function format(string $format): string {}
+
+    /** @psalm-capabilities read-props */
+    public function getTimezone(): DateTimeZone|false {}
+
+    /** @psalm-capabilities read-props */
+    public function getOffset(): int {}
+
+    /** @psalm-capabilities read-props */
+    public function getTimestamp(): int {}
+
+    /** @psalm-capabilities read-props */
+    public function diff(DateTimeInterface $targetObject, bool $absolute = false): DateInterval {}
+}
+
+class ReflectionClass implements Reflector, Stringable
+{
+    /**
+     * @template TAttribute of object
+     * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
+     */
+    public function getAttributes(?string $name = null, int $flags = 0): array {}
+}
+
+class ReflectionClassConstant implements Reflector, Stringable
+{
+    /**
+     * @template TAttribute of object
+     * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
+     */
+    public function getAttributes(?string $name = null, int $flags = 0): array {}
+}
+
+abstract class ReflectionFunctionAbstract implements Reflector, Stringable
+{
+    /**
+     * @template TAttribute of object
+     * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
+     */
+    public function getAttributes(?string $name = null, int $flags = 0): array {}
+}
+
+class ReflectionParameter implements Reflector, Stringable
+{
+    /**
+     * @template TAttribute of object
+     * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
+     */
+    public function getAttributes(?string $name = null, int $flags = 0): array {}
+}
+
+class ReflectionProperty implements Reflector, Stringable
+{
+    /**
+     * @template TAttribute of object
+     * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
+     */
+    public function getAttributes(?string $name = null, int $flags = 0): array {}
+}
+
+interface UnitEnum
+{
+    /** @return list<static> */
+    public static function cases(): array;
+}
+
+interface BackedEnum extends UnitEnum
+{
+    /** @return static */
+    public static function from(int|string $value): static;
+
+    /** @return static|null */
+    public static function tryFrom(int|string $value): ?static;
+}
+
+class ReflectionUnionType extends ReflectionType
+{
+    /** @return array<ReflectionNamedType|ReflectionIntersectionType> */
+    public function getTypes(): array {}
+}
+
+class ReflectionIntersectionType extends ReflectionType
+{
+    /** @return array<ReflectionNamedType> */
+    public function getTypes(): array {}
+}
+
+class DOMElement extends DOMNode
+{
+    /** @var string */
+    public $localName;
+}
+
+class DOMAttr extends DOMNode
+{
+    /** @var string */
+    public $localName;
+}
+
+class SplFileInfo implements Stringable
+{
+    /** @psalm-capabilities read-props */
+    public function getPath() {}
+
+    /** @psalm-capabilities read-props */
+    public function getFilename() {}
+
+    /** @psalm-capabilities read-props */
+    public function getExtension() {}
+
+    /** @psalm-capabilities read-props */
+    public function getBasename() {}
+
+    /** @psalm-capabilities read-props */
+    public function getPathname() {}
+
+    /** @psalm-capabilities read-props */
+    public function getFileInfo() {}
+
+    /** @psalm-capabilities read-props */
+    public function getPathInfo() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getPerms() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getInode() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getSize() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getOwner() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getGroup() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getATime() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getMTime() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getCTime() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getType() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function isWritable() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function isReadable() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function isExecutable() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function isFile() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function isDir() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function isLink() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getLinkTarget() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getRealPath() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function openFile() {}
+}
+
+class DirectoryIterator extends SplFileInfo implements SeekableIterator
+{
+    /** @psalm-capabilities read-props */
+    public function current() {}
+
+    /** @psalm-capabilities read-props */
+    public function key() {}
+
+    /** @psalm-capabilities read-props */
+    public function valid() {}
+
+    /** @psalm-capabilities read-props */
+    public function getFilename() {}
+
+    /** @psalm-capabilities read-props */
+    public function getExtension() {}
+
+    /** @psalm-capabilities read-props|write-this-props|io */
+    public function next() {}
+
+    /** @psalm-capabilities read-props|write-this-props|io */
+    public function rewind() {}
+
+    /** @psalm-capabilities read-props|write-this-props|io */
+    public function seek() {}
+}
+
+class FilesystemIterator extends DirectoryIterator
+{
+    /** @psalm-capabilities read-props */
+    public function current() {}
+
+    /** @psalm-capabilities read-props */
+    public function key() {}
+
+    /** @psalm-capabilities read-props */
+    public function getFlags() {}
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function setFlags() {}
+
+    /** @psalm-capabilities read-props|write-this-props|io */
+    public function rewind() {}
+}
+
+class RecursiveDirectoryIterator extends FilesystemIterator implements RecursiveIterator
+{
+    /** @psalm-capabilities read-props */
+    public function getSubPath() {}
+
+    /** @psalm-capabilities read-props */
+    public function getSubPathname() {}
+
+    /** @psalm-capabilities read-props */
+    public function key() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function hasChildren() {}
+
+    /** @psalm-capabilities read-props|io */
+    public function getChildren() {}
+}
