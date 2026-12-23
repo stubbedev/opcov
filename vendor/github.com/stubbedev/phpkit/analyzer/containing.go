@@ -91,6 +91,7 @@ func (a *Analyzer) rememberNotFalse(value ast.Expr, subject string, s *scope) {
 	a.quiet++
 	a.narrowNotFalse(value, branch)
 	a.quiet--
+	facts := a.listed.over(s.facts)
 	in := scopeCursor{scope: s}
 	for _, narrowed := range branch.vars {
 		if narrowed.maybe || narrowed.name == subject || narrowed.typ.IsNil() {
@@ -100,8 +101,9 @@ func (a *Analyzer) rememberNotFalse(value ast.Expr, subject string, s *scope) {
 		if ok && (before.maybe || before.typ == narrowed.typ) || !ok && !narrowed.path {
 			continue
 		}
-		s.facts = a.addFact(s.facts, fact{subject: subject, variable: narrowed.name, typ: narrowed.typ, guard: guard, narrows: true, path: narrowed.path})
+		a.addFact(facts, fact{subject: subject, variable: narrowed.name, typ: narrowed.typ, guard: guard, narrows: true, path: narrowed.path})
 	}
+	s.facts = facts.facts
 	a.release(branch)
 }
 

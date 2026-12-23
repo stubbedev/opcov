@@ -283,6 +283,7 @@ func (a *Analyzer) calledThrows(e ast.Expr, d declared, args []argument) {
 func (a *Analyzer) constructorThrows(n ast.New, k codex.Class, ctor codex.Lookup, args []argument) {
 	m, documented := ctor.Member(), a.inheritedThrows(ctor)
 	throws, extended := builtinMemberThrow(ctor)
+	a.raisedByValue(ctor.Declaring().Name(), ctor.Name(), args, n.Span())
 	switch {
 	case a.invokesCallback(codex.ConstructorArgs(n), declared{member: m}):
 		a.throwsAnything()

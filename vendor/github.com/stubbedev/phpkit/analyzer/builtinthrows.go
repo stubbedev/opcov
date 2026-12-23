@@ -604,6 +604,7 @@ var reflectionInvokers = [...]signatureKey{
 }
 
 func (a *Analyzer) builtinMethodThrows(look codex.Lookup, args []argument, at ast.Span) {
+	a.raisedByValue(look.Declaring().Name(), look.Name(), args, at)
 	if (thrownCall{from: a, args: args}).passes(safeMemberCall(look)) {
 		return
 	}

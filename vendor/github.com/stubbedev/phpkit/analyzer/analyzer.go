@@ -97,6 +97,7 @@ type Analyzer struct {
 	overwritten    []overwritten
 	learned        []fact
 	guards         []guard
+	listed         factList
 	declared       []written
 	constants      []written
 	holdsConstants bool

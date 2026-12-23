@@ -361,6 +361,7 @@ func (a *Analyzer) doubleImplied(dst, src *scope) {
 		return
 	}
 	linked, next := len(a.doubles), 0
+	theirs := a.listed.over(src.facts)
 	for _, f := range dst.facts {
 		i, ok := places[f.variable]
 		if _, differs := places[f.subject]; !ok || !differs || f.guard.IsNil() || !f.narrows {
@@ -370,7 +371,7 @@ func (a *Analyzer) doubleImplied(dst, src *scope) {
 		if v.by.joined(other.by) != narrowedByOther || slices.ContainsFunc(a.doubles[:linked], func(d doubledVariable) bool { return d.at == i }) {
 			continue
 		}
-		if at := f.in(src.facts, next); at >= 0 {
+		if at := theirs.matching(f, next); at != noFact {
 			next = at + 1
 			a.double(i, v.valued, other.valued)
 			delete(places, f.variable)

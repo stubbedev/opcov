@@ -61,8 +61,6 @@ type variable struct {
 	by     narrowing
 }
 
-const factsPerPairLimit = 16
-
 type fact struct {
 	subject  string
 	variable string
@@ -369,7 +367,7 @@ func learn(facts []fact, subject string, truthy bool, then, otherwise *scope) []
 	return facts
 }
 
-func (a *Analyzer) correlate(facts []fact, own, other *scope) []fact {
+func (a *Analyzer) correlate(facts *factList, own, other *scope) {
 	mark := len(a.guards)
 	defer func() { a.guards = a.guards[:mark] }()
 	in := scopeCursor{scope: other}
@@ -387,7 +385,7 @@ func (a *Analyzer) correlate(facts []fact, own, other *scope) []fact {
 		}
 	}
 	guards := a.guards[mark:]
-	facts = a.guardedFacts(facts, guards, own, other)
+	a.guardedFacts(facts, guards, own, other)
 	for _, v := range own.vars {
 		if v.maybe || v.path && v.typ.IsNil() {
 			continue
@@ -406,21 +404,20 @@ func (a *Analyzer) correlate(facts []fact, own, other *scope) []fact {
 			}
 			mine, theirs := types.Truthiness(subject.typ), types.Truthiness(o.typ)
 			if mine != types.MaybeTruthy && theirs != types.MaybeTruthy && mine != theirs {
-				facts = a.addFact(facts, fact{subject: subject.name, variable: v.name, typ: v.typ, truthy: mine == types.AlwaysTruthy, path: v.path})
+				a.addFact(facts, fact{subject: subject.name, variable: v.name, typ: v.typ, truthy: mine == types.AlwaysTruthy, path: v.path})
 			}
 		}
 	}
-	return facts
 }
 
-func (a *Analyzer) guardedFacts(facts []fact, guards []guard, own, other *scope) []fact {
+func (a *Analyzer) guardedFacts(facts *factList, guards []guard, own, other *scope) {
 	if len(guards) == 0 {
-		return facts
+		return
 	}
 	in := scopeCursor{scope: other}
 	for _, v := range own.vars {
 		if v.path && !v.maybe {
-			facts = a.pathFacts(facts, guards, v, other)
+			a.pathFacts(facts, guards, v, other)
 		}
 		if v.path || v.maybe {
 			continue
@@ -432,28 +429,24 @@ func (a *Analyzer) guardedFacts(facts []fact, guards []guard, own, other *scope)
 		}
 		for _, g := range guards {
 			if g.subject != v.name {
-				facts = a.addFact(facts, fact{subject: g.subject, variable: v.name, typ: v.typ, guard: g.typ, narrows: defined})
+				a.addFact(facts, fact{subject: g.subject, variable: v.name, typ: v.typ, guard: g.typ, narrows: defined})
 			}
 		}
 	}
-	return facts
 }
 
-func (a *Analyzer) pathFacts(facts []fact, guards []guard, v variable, other *scope) []fact {
+func (a *Analyzer) pathFacts(facts *factList, guards []guard, v variable, other *scope) {
 	i := slices.IndexFunc(guards, func(g guard) bool { return pathUnder(v.name, g.subject) })
 	if i < 0 || v.typ.IsNil() || other.find(v.name) >= 0 {
-		return facts
+		return
 	}
-	return a.addFact(facts, fact{subject: guards[i].subject, variable: v.name, typ: v.typ, guard: guards[i].typ, narrows: true, path: true})
+	a.addFact(facts, fact{subject: guards[i].subject, variable: v.name, typ: v.typ, guard: guards[i].typ, narrows: true, path: true})
 }
 
-func (a *Analyzer) addFact(facts []fact, f fact) []fact {
+func (a *Analyzer) addFact(facts *factList, f fact) {
 	oldest, held := 0, 0
-	for i := range facts {
-		known := &facts[i]
-		if !known.about(f) {
-			continue
-		}
+	for i := facts.after(f, noFact); i != noFact; i = facts.after(f, i) {
+		known := &facts.facts[i]
 		if held++; held == 1 {
 			oldest = i
 		}
@@ -461,53 +454,62 @@ func (a *Analyzer) addFact(facts []fact, f fact) []fact {
 		case !types.Equal(known.typ, f.typ):
 			continue
 		case f.guard.IsNil(), a.check.Contains(known.guard, f.guard):
-			return facts
+			return
 		case a.check.Contains(f.guard, known.guard):
 			known.guard = f.guard
-			return facts
+			return
 		}
 	}
 	if held >= factsPerPairLimit {
-		facts = slices.Delete(facts, oldest, oldest+1)
+		facts.remove(oldest)
 	}
-	return append(facts, f)
+	facts.append(f)
 }
 
 func (a *Analyzer) addFacts(s *scope, learned []fact) {
-	for _, f := range learned {
-		s.facts = a.addFact(s.facts, f)
+	if len(learned) == 0 {
+		return
 	}
+	facts := a.listed.over(s.facts)
+	for _, f := range learned {
+		a.addFact(facts, f)
+	}
+	s.facts = facts.facts
 }
 
 func (a *Analyzer) joinFacts(own, other *scope) []fact {
 	facts, held := own.facts, len(own.facts)
-	next := 0
+	next, ours := 0, a.listed.over(facts)
 	for _, f := range other.facts {
-		if i := f.in(facts[:held], next); i >= 0 {
+		if i := ours.matching(f, next); i != noFact {
 			next = i + 1
 		} else if a.outlivesJoin(f, other, own) {
 			facts = append(facts, f)
 		}
 	}
 	joined := facts[:0]
-	next = 0
+	next, theirs := 0, a.listed.over(other.facts)
 	for _, f := range facts[:held] {
-		i := f.in(other.facts, next)
-		if i >= 0 {
+		i := theirs.matching(f, next)
+		if i != noFact {
 			next = i + 1
 		}
 		switch {
-		case i < 0 && !a.outlivesJoin(f, own, other):
+		case i == noFact && !a.outlivesJoin(f, own, other):
 			continue
-		case i >= 0 && other.facts[i].typ != f.typ:
+		case i != noFact && other.facts[i].typ != f.typ:
 			f.typ = a.arena.WithoutPrefix(f.typ)
 		}
 		joined = append(joined, f)
 	}
-	for _, f := range facts[held:] {
-		joined = a.addFact(joined, f)
+	if held == len(facts) {
+		return joined
 	}
-	return joined
+	all := a.listed.over(joined)
+	for _, f := range facts[held:] {
+		a.addFact(all, f)
+	}
+	return all.facts
 }
 
 func (a *Analyzer) outlivesJoin(f fact, held, other *scope) bool {
@@ -539,10 +541,6 @@ func (f fact) matches(o fact) bool {
 
 func (f fact) about(o fact) bool {
 	return f.truthy == o.truthy && f.narrows == o.narrows && f.path == o.path && f.subject == o.subject && f.variable == o.variable && f.guard.IsNil() == o.guard.IsNil()
-}
-
-func (f fact) in(facts []fact, near int) int {
-	return nearest.Index(len(facts), near, func(at int) bool { return f.matches(facts[at]) })
 }
 
 func (a *Analyzer) when(s *scope, subject string, truthy bool) {
@@ -666,8 +664,10 @@ func (a *Analyzer) absorb(dst, src *scope) {
 	dst.facts = a.joinFacts(dst, src)
 	joined := len(dst.facts)
 	a.swapDoubles(dst)
-	dst.facts = a.correlate(a.correlate(dst.facts, dst, src), src, dst)
-	dst.facts = a.withoutLinked(dst, dst.facts, joined)
+	facts := a.listed.over(dst.facts)
+	a.correlate(facts, dst, src)
+	a.correlate(facts, src, dst)
+	dst.facts = a.withoutLinked(dst, facts.facts, joined)
 	kept, doubles := dst.vars[:0], a.doubles
 	in := scopeCursor{scope: src}
 	for i, v := range dst.vars {

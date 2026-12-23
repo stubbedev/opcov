@@ -32,7 +32,7 @@ type joinedValues struct {
 	shapes  int
 }
 
-func (a *Arena) insertMany(j joining, ts []Type) {
+func (a *Arena) insertMany(j joining, ts []Type, held int) {
 	joined := joinedValues{ids: a.valueIDs}
 	outlines := a.outlines
 	a.valueIDs, a.outlines = nil, nil
@@ -46,7 +46,10 @@ func (a *Arena) insertMany(j joining, ts []Type) {
 		}
 	}
 	joined.survey(a, j)
-	for _, t := range ts {
+	for i, t := range ts {
+		if i == held {
+			continue
+		}
 		for at := range t.NumAtoms() {
 			x := a.Import(t.Atom(at))
 			if joined.takes(a, x) {

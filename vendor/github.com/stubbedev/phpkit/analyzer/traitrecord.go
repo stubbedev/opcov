@@ -7,10 +7,15 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
+// traitUse holds what the users of a trait gave so far, and the unions already
+// made of two types: the users give most nodes and variables the same ones.
 type traitUse struct {
 	nodes  []recordedNode
 	scopes []int
+	unions map[idPair]types.ID
 }
+
+type idPair struct{ x, y types.ID }
 
 func (in *recorder) enterUser() {
 	in.user++
@@ -29,6 +34,7 @@ func (in *recorder) leaveTrait() {
 	copy(in.nodes, in.use.nodes)
 	in.joinScopes()
 	clear(in.use.nodes)
+	clear(in.use.unions)
 	in.use.nodes, in.use.scopes, in.user = in.use.nodes[:0], in.use.scopes[:0], 0
 }
 
@@ -51,7 +57,15 @@ func (in *recorder) union(x, y types.ID) types.ID {
 	case x == 0 || y == 0:
 		return 0
 	}
-	return in.arena.Union(in.typ(x), in.typ(y)).ID()
+	union, known := in.use.unions[idPair{x, y}]
+	if !known {
+		if in.use.unions == nil {
+			in.use.unions = map[idPair]types.ID{}
+		}
+		union = in.arena.Union(in.typ(x), in.typ(y)).ID()
+		in.use.unions[idPair{x, y}] = union
+	}
+	return union
 }
 
 func byStatement(x, y statementScope) int { return cmp.Compare(x.stmt, y.stmt) }

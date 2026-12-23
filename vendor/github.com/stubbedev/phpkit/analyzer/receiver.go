@@ -153,7 +153,7 @@ func (a *Analyzer) outsideWrites() ownWrites {
 }
 
 func (a *Analyzer) ownFollowed() bool {
-	return !a.fn.lambda && a.walking.trait == (codex.Class{}) && a.traitsFollowed(a.fn.class)
+	return !a.fn.lambda && a.walking.class == a.fn.class && a.walking.trait == (codex.Class{}) && a.traitsFollowed(a.fn.class)
 }
 
 func (a *Analyzer) forgetStaticState(k codex.Class, s *scope) {

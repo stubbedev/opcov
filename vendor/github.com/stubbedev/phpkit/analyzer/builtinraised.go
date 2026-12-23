@@ -43,8 +43,6 @@ const (
 	packCodes         = "aAhHcCsSnvlLNViIqQJPfgGdeExXZ@"
 	packRepeats       = "0123456789*"
 	unpackSeparator   = "/"
-	lowestBase        = 2
-	highestBase       = 36
 	highestCalendar   = 3
 	highestMonth      = 12
 	highestCaseMode   = 7
@@ -101,15 +99,8 @@ var raisedErrors = map[string]raisedError{
 	functionMbPreferredMimeName: encodes(firstArg),
 	functionMbDetectEncoding:    encodes(secondArg),
 	functionArrayPad:            raises(func(c thrownCall) bool { return c.holds(secondArg, withinInts(-largestPadding, largestPadding)) }),
-	functionBaseConvert:         raises(func(c thrownCall) bool { return c.holds(secondArg, numberBase) && c.holds(thirdArg, numberBase) }),
 	functionCalDaysInMonth:      calendarMonthAt(firstArg),
-	functionCalFromJD:           calendarAt(secondArg),
-	functionCalInfo:             raises(func(c thrownCall) bool { return c.absentOr(firstArg, withinInts(-1, highestCalendar)) }),
 	functionCalToJD:             calendarMonthAt(firstArg),
-	functionCountChars:          raises(func(c thrownCall) bool { return c.absentOr(secondArg, withinInts(0, highestCharMode)) }),
-	functionCount:               raises(func(c thrownCall) bool { return c.absentOr(secondArg, withinInts(0, highestCountMode)) }),
-	functionSizeof:              raises(func(c thrownCall) bool { return c.absentOr(secondArg, withinInts(0, highestCountMode)) }),
-	functionEasterDays:          raises(func(c thrownCall) bool { return c.absentOr(firstArg, nullOr(withinInts(1, math.MaxInt32))) }),
 	functionGetClassMethods:     {token.TextTypeError, func(c thrownCall) bool { return c.holds(firstArg, objectOrClass) }},
 	functionGetClassVars:        {token.TextTypeError, func(c thrownCall) bool { return c.holds(firstArg, isClassString) }},
 	functionGetParentClass:      {token.TextTypeError, func(c thrownCall) bool { return c.absentOr(firstArg, objectOrClass) }},
@@ -117,24 +108,17 @@ var raisedErrors = map[string]raisedError{
 	functionJoin:                {token.TextTypeError, joinsArray},
 	functionJSONEncode:          raises(func(c thrownCall) bool { return c.absentOr(thirdArg, withinInts(1, math.MaxInt32)) }),
 	functionLog:                 raises(func(c thrownCall) bool { return c.absentOr(secondArg, positiveNumber) }),
-	functionMetaphone:           raises(func(c thrownCall) bool { return c.absentOr(secondArg, naturalInt) }),
 	functionPack:                raises(func(c thrownCall) bool { return c.holds(firstArg, packFormat) }),
 	functionUnpack:              raises(func(c thrownCall) bool { return c.holds(firstArg, unpackFormat) && c.absentOr(thirdArg, isZeroLit) }),
-	functionParseURL:            raises(func(c thrownCall) bool { return c.absentOr(secondArg, withinInts(lowestURLPart, highestURLPart)) }),
 	functionStrGetCSV: raises(func(c thrownCall) bool {
 		return c.absentOr(secondArg, oneByte) && c.absentOr(thirdArg, oneByte) && c.absentOr(fourthArg, atMostOneByte)
 	}),
-	functionStrncasecmp:  raises(func(c thrownCall) bool { return c.holds(thirdArg, naturalInt) }),
-	functionStrncmp:      raises(func(c thrownCall) bool { return c.holds(thirdArg, naturalInt) }),
-	functionStrPad:       raises(padsText),
-	functionStrpbrk:      raises(func(c thrownCall) bool { return c.holds(secondArg, nonEmptyText) }),
-	functionStrRepeat:    raises(func(c thrownCall) bool { return c.holds(secondArg, naturalInt) }),
-	functionStrReplace:   {token.TextTypeError, replacesAlike},
-	functionStrIReplace:  {token.TextTypeError, replacesAlike},
-	functionPregReplace:  {token.TextTypeError, replacesAlike},
-	functionPregFilter:   {token.TextTypeError, replacesAlike},
-	functionStrtr:        {token.TextTypeError, translates},
-	functionStrWordCount: raises(func(c thrownCall) bool { return c.absentOr(secondArg, withinInts(0, highestWordFormat)) }),
+	functionStrPad:      raises(padsText),
+	functionStrReplace:  {token.TextTypeError, replacesAlike},
+	functionStrIReplace: {token.TextTypeError, replacesAlike},
+	functionPregReplace: {token.TextTypeError, replacesAlike},
+	functionPregFilter:  {token.TextTypeError, replacesAlike},
+	functionStrtr:       {token.TextTypeError, translates},
 	functionSubstrCompare: raises(func(c thrownCall) bool {
 		return c.holds(thirdArg, isZeroLit) && c.absentOr(fourthArg, nullOr(naturalInt))
 	}),
@@ -144,7 +128,6 @@ var raisedErrors = map[string]raisedError{
 	functionSubstrReplace: {token.TextTypeError, func(c thrownCall) bool {
 		return c.holds(firstArg, isArray) || c.holds(thirdArg, notArray) && c.absentOr(fourthArg, notArray)
 	}},
-	functionUnixToJD:    raises(func(c thrownCall) bool { return c.absentOr(firstArg, nullOr(naturalInt)) }),
 	functionIconvStrpos: raises(func(c thrownCall) bool { return c.absentOr(thirdArg, isZeroLit) }),
 }
 
@@ -164,9 +147,36 @@ func calendarMonthAt(at int) raisedError {
 }
 
 func (a *Analyzer) raised(fn codex.Member, args []argument, at ast.Span) {
-	if raised, ok := raisedErrors[fn.Name()]; ok && a.reports(codes(UncaughtError)) && !(thrownCall{from: a, args: args}).passes(raised.safe) {
+	if raised, ok := raisedErrors[fn.Name()]; !ok {
+		a.raisedByValue(token.TextNone, fn.Name(), args, at)
+	} else if a.reports(codes(UncaughtError)) && !(thrownCall{from: a, args: args}).passes(raised.safe) {
 		a.provenCaught(a.arena.Named(raised.class, types.Exact), at)
 	}
+}
+
+// raisedByValue reports the ValueError of a builtin that does not accept every
+// value of its native types.
+func (a *Analyzer) raisedByValue(class, name string, args []argument, at ast.Span) {
+	if !a.reports(codes(UncaughtError)) {
+		return
+	}
+	accepting, ok := codex.Accepting(class, name)
+	if !ok || (thrownCall{from: a, args: args}).passes(func(c thrownCall) bool { return c.accepted(accepting) }) {
+		return
+	}
+	a.provenCaught(a.arena.Named(token.TextValueError, types.Exact), at)
+}
+
+func (c thrownCall) accepted(accepting codex.Member) bool {
+	at := 0
+	for p := range accepting.Params() {
+		values := c.from.arena.Import(p.DocType())
+		if !values.IsNil() && !c.absentOr(at, func(atom types.Type) bool { return c.from.check.Contains(values, atom) }) {
+			return false
+		}
+		at++
+	}
+	return true
 }
 
 func withinInts(low, high int64) func(types.Type) bool {
@@ -179,8 +189,6 @@ func withinInts(low, high int64) func(types.Type) bool {
 func nullOr(needed func(types.Type) bool) func(types.Type) bool {
 	return func(atom types.Type) bool { return isNull(atom) || needed(atom) }
 }
-
-var numberBase = withinInts(lowestBase, highestBase)
 
 func objectOrClass(atom types.Type) bool { return isObject(atom) || isClassString(atom) }
 

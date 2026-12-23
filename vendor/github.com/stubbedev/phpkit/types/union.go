@@ -72,8 +72,9 @@ func (a *Arena) union(ts []Type, limit func(*Arena, joining)) Type {
 	if i := slices.IndexFunc(ts, isImplicitMixed); i >= 0 {
 		return a.Import(ts[i])
 	}
-	first := a.Import(ts[0])
-	if !slices.ContainsFunc(ts[1:], func(t Type) bool { return !t.IsNil() && (t.a != a || t.id != first.id) }) {
+	most := mostAtoms(ts)
+	first := a.Import(ts[most])
+	if !slices.ContainsFunc(ts, func(t Type) bool { return !t.IsNil() && (t.a != a || t.id != first.id) }) {
 		return first
 	}
 	mark := len(a.scratch)
@@ -85,9 +86,9 @@ func (a *Arena) union(ts []Type, limit func(*Arena, joining)) Type {
 		a.scratch = append(a.scratch, first.id)
 	}
 	if atomsOf(ts) > manyAtoms {
-		a.insertMany(j, ts[1:])
+		a.insertMany(j, ts, most)
 	} else {
-		a.insertAll(j, ts[1:])
+		a.insertAll(j, ts, most)
 	}
 	limit(a, j)
 	atoms := a.scratch[mark:]
@@ -120,8 +121,23 @@ func atomsOf(ts []Type) int {
 	return n
 }
 
-func (a *Arena) insertAll(j joining, ts []Type) {
-	for _, t := range ts {
+// mostAtoms gives the first type of those with the most atoms. Its atoms are
+// joined already, so only those of the others have to be inserted.
+func mostAtoms(ts []Type) int {
+	most := 0
+	for i, t := range ts {
+		if t.NumAtoms() > ts[most].NumAtoms() {
+			most = i
+		}
+	}
+	return most
+}
+
+func (a *Arena) insertAll(j joining, ts []Type, held int) {
+	for i, t := range ts {
+		if i == held {
+			continue
+		}
 		for at := range t.NumAtoms() {
 			atom := t.Atom(at)
 			a.insert(j, a.Import(atom))

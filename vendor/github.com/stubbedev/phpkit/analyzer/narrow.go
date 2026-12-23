@@ -1553,7 +1553,9 @@ func (a *Analyzer) joinFailed(b ast.Binary, s, short, both *scope, truthy bool) 
 	if identifies && !short.exited && !both.exited {
 		a.joinLinks(short, both)
 		a.swapDoubles(short)
-		a.learned = append(a.learned, a.guardedFacts(a.learned[mark:], []guard{held}, both, short)...)
+		facts := a.listed.over(a.learned[mark:])
+		a.guardedFacts(facts, []guard{held}, both, short)
+		a.learned = append(a.learned, facts.facts...)
 		a.swapDoubles(short)
 		a.learned = a.withoutLinked(short, a.learned, mark)
 	}
@@ -2264,6 +2266,7 @@ func (a *Analyzer) rememberCondition(as ast.Assign, s *scope) {
 		a.quiet++
 		a.narrow(as.Value(), branch, truthy)
 		a.quiet--
+		facts := a.listed.over(s.facts)
 		in := scopeCursor{scope: s}
 		for _, narrowed := range branch.vars {
 			if narrowed.maybe || narrowed.name == subject || narrowed.typ.IsNil() && !narrowed.path {
@@ -2273,8 +2276,9 @@ func (a *Analyzer) rememberCondition(as ast.Assign, s *scope) {
 			if ok && (before.maybe || before.typ == narrowed.typ) || !ok && !narrowed.path {
 				continue
 			}
-			s.facts = a.addFact(s.facts, fact{subject: subject, variable: narrowed.name, typ: narrowed.typ, truthy: truthy, narrows: true, path: narrowed.path})
+			a.addFact(facts, fact{subject: subject, variable: narrowed.name, typ: narrowed.typ, truthy: truthy, narrows: true, path: narrowed.path})
 		}
+		s.facts = facts.facts
 		a.release(branch)
 	}
 }

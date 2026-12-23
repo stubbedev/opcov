@@ -21,11 +21,12 @@ import (
 )
 
 const (
-	coreStubs    = "stubs/core.php"
-	functionsDir = "stubs/functions"
-	AddedStubs   = "added"
-	stubsPattern = "*.php.gz"
-	errBuiltins  = "scanning the embedded PHP %s %s: %v"
+	coreStubs     = "stubs/core.php"
+	acceptedStubs = "stubs/accepted.php"
+	functionsDir  = "stubs/functions"
+	AddedStubs    = "added"
+	stubsPattern  = "*.php.gz"
+	errBuiltins   = "scanning the embedded PHP %s %s: %v"
 )
 
 //go:embed stubs
@@ -50,6 +51,34 @@ type byName struct {
 	at   uint32
 }
 
+type callable struct{ class, name string }
+
+var accepting = sync.OnceValue(func() map[callable]Member {
+	s := scanners.Get().(*scanner)
+	defer s.release()
+	s.path = acceptedStubs
+	s.scanStub(token.Latest, acceptedStubs)
+	f := s.finish(token.Latest, lexer.ModeFile)
+	found := make(map[callable]Member, len(f.functions))
+	for fn := range f.Functions() {
+		found[callable{name: fn.Name()}] = fn
+	}
+	for class := range f.Classes() {
+		for method := range class.Members() {
+			found[callable{class.Name(), method.Name()}] = method
+		}
+	}
+	return found
+})
+
+// Accepting declares the builtin function, or the method when class is not
+// empty, with only the doc types of the parameters PHP throws a ValueError for
+// when they get another value of their native type.
+func Accepting(class, name string) (Member, bool) {
+	m, ok := accepting()[callable{class, name}]
+	return m, ok
+}
+
 func scanBuiltins(v token.Version) *File {
 	s := scanners.Get().(*scanner)
 	defer s.release()
@@ -67,14 +96,18 @@ func scanBuiltins(v token.Version) *File {
 	s.scanStubs(v, AddedStubs)
 	s.overlay(adding)
 	s.redeclare()
-	core, err := stubs.ReadFile(coreStubs)
-	if err != nil {
-		panic(fmt.Sprintf(errBuiltins, v, coreStubs, err))
-	}
-	s.scanSource(v, coreStubs, string(core))
+	s.scanStub(v, coreStubs)
 	s.overlay(documenting)
 	s.redeclare()
 	return s.finish(v, mode)
+}
+
+func (s *scanner) scanStub(v token.Version, name string) {
+	src, err := stubs.ReadFile(name)
+	if err != nil {
+		panic(fmt.Sprintf(errBuiltins, v, name, err))
+	}
+	s.scanSource(v, name, string(src))
 }
 
 func (s *scanner) scanStubs(v token.Version, dir string) {
