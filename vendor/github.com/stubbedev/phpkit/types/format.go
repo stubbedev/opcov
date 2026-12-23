@@ -681,6 +681,8 @@ func (t Type) appendOperator(b []byte, v verbosity) []byte {
 		return t.At(0).appendAt(append(append(b, operatorWords[t.Operator()]...), token.CharSpace), v)
 	case AnyArg:
 		return append(b, phpdoc.TextWildcard...)
+	case ClassOr:
+		return t.At(0).appendAt(b, v)
 	case CaseName:
 		return append(append(t.At(0).appendAt(b, v), token.TextObjectOperator...), token.TextEnumName...)
 	}

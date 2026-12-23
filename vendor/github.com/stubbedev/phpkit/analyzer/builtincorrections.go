@@ -15,6 +15,9 @@ const (
 	functionStrcoll       = "strcoll"
 	functionSubstrCompare = "substr_compare"
 
+	functionSessionCookieParams = "session_get_cookie_params"
+	cookieSameSite              = "samesite"
+
 	digestBinaryArg = 1
 	callableNameArg = 2
 	intvalBaseArg   = 1
@@ -29,7 +32,19 @@ func digest(c Call) (types.Type, bool) {
 	if binary, known := c.flagAt(digestBinaryArg); known && !binary {
 		return types.Type{}, false
 	}
-	return c.Arena.String(types.NonFalsy), true
+	return c.withFalse(c.Arena.String(types.NonFalsy)), true
+}
+
+func sessionCookieParams(c Call) (types.Type, bool) {
+	ar := c.Arena
+	items := make([]types.Type, 0, c.Returns.Len())
+	for item := range c.Returns.Elems() {
+		if key := item.Key(); key.Kind() == types.KindStringLit && key.Literal() == cookieSameSite {
+			item = ar.ShapeItem(key, ar.Union(item.Value(), ar.StringLit(token.TextNone)), false)
+		}
+		items = append(items, item)
+	}
+	return ar.Shape(types.ShapeSpec{Items: items, UnorderedKeys: true}), true
 }
 
 func intConverted(c Call) (types.Type, bool) {

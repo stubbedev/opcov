@@ -93,6 +93,9 @@ var builtinReturns = map[string]builtinReturn{
 	functionSubstrCompare:       byteDifference,
 	functionMD5:                 digest,
 	functionSHA1:                digest,
+	functionMD5File:             digest,
+	functionSHA1File:            digest,
+	functionSessionCookieParams: sessionCookieParams,
 	functionArrayUnshift:        unshiftedCount,
 	functionFloatval:            convertedValue((*types.Arena).ToFloat),
 	functionDoubleval:           convertedValue((*types.Arena).ToFloat),
@@ -1171,7 +1174,7 @@ func getClass(c Call) (types.Type, bool) {
 var scanfConversions = regexp.MustCompile(scanfPattern)
 
 func apcuAdd(c Call) (types.Type, bool) {
-	return c.perCacheKey(c.Arena.Array(c.Arena.String(0), c.Arena.Int(), types.MaybeEmpty))
+	return c.perCacheKey(c.Arena.Array(c.Arena.ArrayKey(), c.Arena.Int(), types.MaybeEmpty))
 }
 
 func apcuDelete(c Call) (types.Type, bool) {

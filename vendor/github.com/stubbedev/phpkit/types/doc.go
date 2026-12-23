@@ -197,6 +197,11 @@ func (r *docReader) keyword(t phpdoc.Type) (Type, error) {
 		if class, ok := r.scope.Imported(t.Text(), t.Span().Start); ok {
 			return r.a.Class(class), nil
 		}
+		if class := r.scope.Class(t.Text(), t.Span().Start); token.IsUpperASCII(t.Text()[0]) && strings.Contains(class, token.TextNamespaceSeparator) {
+			if out, ok := r.a.Keyword(word); ok {
+				return r.a.Operator(ClassOr, r.a.Class(class), out), nil
+			}
+		}
 	}
 	out, ok := r.a.Keyword(word)
 	if !ok {

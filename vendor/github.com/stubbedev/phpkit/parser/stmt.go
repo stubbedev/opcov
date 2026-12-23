@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -51,19 +52,40 @@ func (p *parser) endStatement() {
 	p.accept(token.Semicolon)
 }
 
+var haltCompilerEnd = [...]token.Kind{token.LeftParen, token.RightParen, token.Semicolon}
+
 // endHaltCompiler reads up to the rest of the source, which starts early when
 // PHP 7.4 has skipped an invalid character: it still counts as one of the three
-// tokens that __halt_compiler lexes.
+// tokens that __halt_compiler lexes, and what it displaced starts that rest.
 func (p *parser) endHaltCompiler() {
-	for _, k := range [...]token.Kind{token.LeftParen, token.RightParen} {
+	for i, k := range haltCompilerEnd {
 		if p.peek() == token.InlineHTML {
+			if !startsWithKinds(p.tok().Text(p.src), haltCompilerEnd[i:], p.version) {
+				p.unexpected(expectedKind(k))
+			}
 			return
 		}
-		p.expect(k)
+		if k == token.Semicolon {
+			p.endStatement()
+		} else {
+			p.expect(k)
+		}
 	}
-	if p.peek() != token.InlineHTML {
-		p.endStatement()
+}
+
+func startsWithKinds(src string, kinds []token.Kind, version token.Version) bool {
+	for _, tok := range lexer.LexCode(src, version) {
+		switch {
+		case tok.Kind.IsTrivia(), tok.Kind == token.BadCharacter:
+		case tok.Kind == kinds[0], kinds[0] == token.Semicolon && tok.Kind == token.CloseTag:
+			if kinds = kinds[1:]; len(kinds) == 0 {
+				return true
+			}
+		default:
+			return false
+		}
 	}
+	return false
 }
 
 func (p *parser) statement() ast.Stmt {

@@ -330,6 +330,9 @@ func (a *Analyzer) aliasClasses(decl codex.ClassLike, head ast.Span) {
 }
 
 func (a *Analyzer) collectUnknown(t types.Type) bool {
+	if t.Kind() == types.KindOperator && t.Operator() == types.ClassOr {
+		return false
+	}
 	if t.Kind() == types.KindAlias || t.Kind() == types.KindAppliedAlias {
 		if body := a.expand(t); !types.Equal(body, t) {
 			body.Walk(a.visitUnknown)

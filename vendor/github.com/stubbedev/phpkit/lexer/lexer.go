@@ -161,7 +161,7 @@ func openTag(s string) (token.Kind, int) {
 	if strings.HasPrefix(s, token.TextOpenTagWithEcho) {
 		return token.OpenTagWithEcho, len(token.TextOpenTagWithEcho)
 	}
-	if !hasPrefixFold(s, token.TextOpenTag) {
+	if !token.HasPrefixFold(s, token.TextOpenTag) {
 		return token.Invalid, 0
 	}
 	n := len(token.TextOpenTag)
@@ -399,7 +399,7 @@ func (l *lexer) enumKind(end int) token.Kind {
 	if next == end || next >= len(l.src) || !isLabelStart(l.src[next]) {
 		return token.Identifier
 	}
-	if hasPrefixFold(l.src[next:], token.Extends.Text()) || hasPrefixFold(l.src[next:], token.Implements.Text()) {
+	if token.HasPrefixFold(l.src[next:], token.Extends.Text()) || token.HasPrefixFold(l.src[next:], token.Implements.Text()) {
 		return token.Identifier
 	}
 	return token.Enum
@@ -407,7 +407,7 @@ func (l *lexer) enumKind(end int) token.Kind {
 
 func (l *lexer) yieldFrom(end int) (int, bool) {
 	next := l.wordGap(end)
-	if next == end || !hasPrefixFold(l.src[next:], token.TextFrom) {
+	if next == end || !token.HasPrefixFold(l.src[next:], token.TextFrom) {
 		return 0, false
 	}
 	end = next + len(token.TextFrom)
@@ -857,10 +857,6 @@ func at(src string, i int) byte {
 		return 0
 	}
 	return src[i]
-}
-
-func hasPrefixFold(s, prefix string) bool {
-	return len(s) >= len(prefix) && token.EqualFoldASCII(s[:len(prefix)], prefix)
 }
 
 func skipSpaces(src string, i int) int {

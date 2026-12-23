@@ -242,6 +242,43 @@ func (f *File) Declared(decl symbols.ClassDecl) (string, bool) {
 	return r.Name, ok
 }
 
+// Classes gives the names of the classes, traits, interfaces and enums f
+// declares.
+func (f *File) Classes() []string {
+	var out []string
+	ast.Walk(f.Tree.Program().Node(), func(n ast.Node) bool {
+		if decl, ok := symbols.ClassDeclOf(n); ok {
+			if class, ok := f.Declared(decl); ok {
+				out = append(out, class)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// Inherited gives the parents and the traits of the classes f declares.
+func (f *File) Inherited() []string {
+	var out []string
+	add := func(n ast.Name) {
+		if r, ok := f.Names.Lookup(n.ID()); ok {
+			out = append(out, r.Name)
+		}
+	}
+	ast.Walk(f.Tree.Program().Node(), func(n ast.Node) bool {
+		if class, ok := ast.As[ast.ClassDecl](n); ok && !class.Extends().IsNil() {
+			add(class.Extends())
+		}
+		if use, ok := ast.As[ast.TraitUse](n); ok {
+			for _, name := range use.Traits().All() {
+				add(name)
+			}
+		}
+		return true
+	})
+	return out
+}
+
 func (f *File) TypeName(t ast.Type) (string, bool) {
 	named, ok := ast.As[ast.NamedType](t)
 	if !ok {

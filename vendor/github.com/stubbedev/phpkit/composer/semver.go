@@ -107,7 +107,7 @@ func versionNormalizes(version string) bool {
 	if m := semverFlag().FindStringIndex(version); m != nil {
 		version = version[:m[0]]
 	}
-	if slices.Contains(defaultBranches, version) || hasPrefixFold(version, semverDevPrefix) {
+	if slices.Contains(defaultBranches, version) || token.HasPrefixFold(version, semverDevPrefix) {
 		return true
 	}
 	if m := semverBuild().FindStringSubmatch(version); m != nil {
@@ -118,10 +118,6 @@ func versionNormalizes(version string) bool {
 	}
 	m := semverDev().FindStringSubmatch(version)
 	return m != nil && semverBranch().MatchString(phpTrim(m[1]))
-}
-
-func hasPrefixFold(s, prefix string) bool {
-	return len(s) >= len(prefix) && token.EqualFoldASCII(s[:len(prefix)], prefix)
 }
 
 func parseConstraints(constraints string) error {

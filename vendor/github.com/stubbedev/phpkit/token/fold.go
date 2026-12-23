@@ -45,6 +45,10 @@ func CompareFoldASCII[A, B ~string | ~[]byte](a A, b B) int {
 	return cmp.Compare(len(a), len(b))
 }
 
+func HasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && EqualFoldASCII(s[:len(prefix)], prefix)
+}
+
 func EqualFoldASCII[A, B ~string | ~[]byte](a A, b B) bool {
 	if len(a) != len(b) {
 		return false

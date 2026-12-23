@@ -1,27 +1,96 @@
 package laravel
 
 import (
+	"bytes"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
 	"github.com/stubbedev/phpkit/phpfile"
+	"github.com/stubbedev/phpkit/token"
 )
 
 // LoadMigrationsMethod is the service provider method that registers further
 // migrations.
 const LoadMigrationsMethod = "loadMigrationsFrom"
 
-const loadedPathsParam = "paths"
+const (
+	loadedPathsParam     = "paths"
+	runsMigrationsMethod = "runsMigrations"
+	migratorPathMethod   = "path"
+	migratorPathParam    = "path"
+	migratorKey          = "migrator"
+	migratorName         = "Migrator"
+	migratorClass        = `Illuminate\Database\Migrations\` + migratorName
+	supportProvider      = `Illuminate\Support\ServiceProvider`
+	packageTools         = `Spatie\LaravelPackageTools\`
+)
+
+var migrationNeedles = [...][]byte{[]byte(LoadMigrationsMethod), []byte(runsMigrationsMethod), []byte(migratorKey), []byte(migratorName)}
+
+// MentionsMigrations reports whether src may register migrations, which
+// LoadedMigrations tells from its calls.
+func MentionsMigrations(src []byte) bool {
+	return slices.ContainsFunc(migrationNeedles[:], func(needle []byte) bool { return bytes.Contains(src, needle) })
+}
+
+// LoadsOnlyWhatItIsTold reports whether class is what service providers build
+// on: its own source registers the migrations they name, and no others.
+func LoadsOnlyWhatItIsTold(class string) bool {
+	return strings.EqualFold(class, supportProvider) || token.HasPrefixFold(class, packageTools)
+}
 
 // LoadedMigrations gives the paths call registers, when it is a service
-// provider's loadMigrationsFrom(). known is false when the source does not tell
-// every path.
+// provider's loadMigrationsFrom(), the migrator's path() or runsMigrations() of
+// a package. known is false when the source does not tell every path.
 func (e Environment) LoadedMigrations(f *phpfile.File, call ast.MethodCall) (paths []string, known bool) {
-	if !f.IsThis(call.Object()) || !f.Is(call.Name(), LoadMigrationsMethod) {
-		return nil, true
+	switch {
+	case f.Is(call.Name(), runsMigrationsMethod):
+		return nil, false
+	case f.Is(call.Name(), LoadMigrationsMethod) && f.IsThis(call.Object()):
+		return e.registered(f, call, loadedPathsParam)
+	case f.Is(call.Name(), migratorPathMethod) && isMigrator(f, call.Object()):
+		return e.registered(f, call, migratorPathParam)
 	}
-	x, ok := call.Args().Find(0, loadedPathsParam, f.Src)
+	return nil, true
+}
+
+// isMigrator tells the migrator by how it is taken from the container. A
+// variable may hold it in every file that mentions it.
+func isMigrator(f *phpfile.File, x ast.Expr) bool {
+	switch x.Kind() {
+	case ast.KindVariable:
+		return !f.IsThis(x) && strings.Contains(strings.ToLower(f.Src), migratorKey)
+	case ast.KindArrayDimFetch:
+		access, _ := ast.As[ast.ArrayDimFetch](x)
+		return namesMigrator(f, access.Dim())
+	case ast.KindCall:
+		call, _ := ast.As[ast.Call](x)
+		return takesMigrator(f, call.Args())
+	case ast.KindMethodCall:
+		call, _ := ast.As[ast.MethodCall](x)
+		return takesMigrator(f, call.Args())
+	case ast.KindStaticCall:
+		call, _ := ast.As[ast.StaticCall](x)
+		return takesMigrator(f, call.Args())
+	}
+	return false
+}
+
+func takesMigrator(f *phpfile.File, args ast.ArgList) bool {
+	given := args.Args()
+	return given.Len() > 0 && namesMigrator(f, given.At(0).Value())
+}
+
+func namesMigrator(f *phpfile.File, x ast.Expr) bool {
+	name, ok := f.Text(x)
+	return ok && (name == migratorKey || strings.EqualFold(strings.TrimPrefix(name, token.TextNamespaceSeparator), migratorClass))
+}
+
+func (e Environment) registered(f *phpfile.File, call ast.MethodCall, param string) (paths []string, known bool) {
+	x, ok := call.Args().Find(0, param, f.Src)
 	if !ok {
 		return nil, false
 	}

@@ -178,6 +178,9 @@ const (
 	AnyArg
 	Concatenation
 	CaseName
+	// ClassOr holds a class and the keyword its name spells, which it means when
+	// the class does not exist.
+	ClassOr
 	Sum
 	Difference
 	Product

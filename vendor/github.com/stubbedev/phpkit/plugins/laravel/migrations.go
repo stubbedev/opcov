@@ -4,10 +4,13 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/consteval"
+	"github.com/stubbedev/phpkit/hostfs"
 	discovery "github.com/stubbedev/phpkit/laravel"
 	"github.com/stubbedev/phpkit/phpfile"
 	"github.com/stubbedev/phpkit/plugins"
@@ -22,6 +25,7 @@ var errNoHostname = errors.New(msgNoHostname)
 // set when a provider registers a path its source does not tell.
 type migrationSources struct {
 	env    discovery.Environment
+	vendor string
 	paths  []string
 	unread bool
 }
@@ -33,19 +37,37 @@ func migrationsOf(p plugins.Project) migrationSources {
 			Realpath: func(path string) (string, error) { return filepath.Clean(path), nil },
 			Hostname: func() (string, error) { return token.TextNone, errNoHostname },
 		}},
-		paths: []string{discovery.MigrationsDir(root)},
+		vendor: p.Autoload.VendorDir(),
+		paths:  []string{discovery.MigrationsDir(root)},
+	}
+}
+
+// scanned reads a call of the application. One in a package counts only when
+// its provider runs, which loadedBy tells.
+func (m *migrationSources) scanned(f *phpfile.File, call ast.MethodCall) {
+	if _, packaged := hostfs.Within(m.vendor, f.Name); !packaged {
+		m.loaded(f, call)
 	}
 }
 
 func (m *migrationSources) loaded(f *phpfile.File, call ast.MethodCall) {
 	paths, known := m.env.LoadedMigrations(f, call)
 	m.paths = append(m.paths, paths...)
-	m.unread = m.unread || !known
+	m.unread = m.unread || !known && !slices.ContainsFunc(f.Classes(), discovery.LoadsOnlyWhatItIsTold)
 }
 
-// loadedBy reads the migrations the providers of installed packages register.
+// loadedBy reads the migrations the providers of installed packages register,
+// themselves or in what they inherit.
 func (m *migrationSources) loadedBy(fsys fs.FS, autoload *composer.Autoload, providers []string) error {
-	for _, class := range providers {
+	classes, seen := slices.Clone(providers), map[string]bool{}
+	for len(classes) > 0 {
+		class := classes[0]
+		classes = classes[1:]
+		key := strings.ToLower(class)
+		if discovery.LoadsOnlyWhatItIsTold(class) || seen[key] {
+			continue
+		}
+		seen[key] = true
 		f, err := phpfile.OpenClass(fsys, autoload, class)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -59,6 +81,7 @@ func (m *migrationSources) loadedBy(fsys fs.FS, autoload *composer.Autoload, pro
 			}
 			return true
 		})
+		classes = append(classes, f.Inherited()...)
 		if err := f.Close(); err != nil {
 			return err
 		}

@@ -221,7 +221,7 @@ func interesting(src []byte) bool {
 	if bytes.Contains(src, []byte(macroNeedle)) || bytes.Contains(src, []byte(castsNeedle)) || bytes.Contains(src, []byte(attributeNeedle)) || mentionsFacades(src) {
 		return true
 	}
-	if bytes.Contains(src, []byte(discovery.LoadMigrationsMethod)) {
+	if discovery.MentionsMigrations(src) {
 		return true
 	}
 	for _, needle := range modelNeedles {
