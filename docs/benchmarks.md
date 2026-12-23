@@ -139,6 +139,20 @@ max are in the tables), so read their medians as approximate. A
 `--check` on branchy and tiny-tests right after the run passed on
 instructions and failed on cycles ([Regression check](#regression-check)).
 
+The tables below predate the probes that wait where an unseen outcome lands
+([how-it-works.md](how-it-works.md#branch-outcomes)). opcov alone, before and
+after that change, one run each on an Intel Core Ultra 7 258V, PHP 8.5.13,
+instructions relative to no coverage in the same run:
+
+| workload | before | after |
+|---|---|---|
+| branchy | 1.99 | 1.12 |
+| tiny-tests | 3.87 | 3.70 |
+| carbon | 1.54 | 1.16 |
+| laravel-query-builder | 1.01 | 1.01 |
+
+`bench/baseline.json` holds the "after" column.
+
 <!-- bench:php85:begin -->
 PHP 8.5.13, median of 3 runs. Machine: cpu Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz, logical cpus 12, governor powersave, turbo on (intel_pstate), kernel Linux 6.18.64, memory 31.3 GiB, perf_event_paranoid 2, load average at start 21.45 17.37 10.50.
 

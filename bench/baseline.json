@@ -1,27 +1,27 @@
 {
     "8.5": {
         "machine": {
-            "cpu": "Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz",
-            "logical cpus": "12",
+            "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+            "logical cpus": "8",
             "governor": "powersave",
             "turbo": "on (intel_pstate)",
-            "kernel": "Linux 6.18.64",
-            "memory": "31.3 GiB",
+            "kernel": "Linux 6.18.68",
+            "memory": "30.8 GiB",
             "perf_event_paranoid": "2",
-            "load average at start": "21.45 17.37 10.50"
+            "load average at start": "6.46 12.60 13.25"
         },
         "opcov_over_none": {
             "instructions": {
-                "branchy": 1.8445,
-                "carbon": 1.4819,
-                "laravel-query-builder": 1.0141,
-                "tiny-tests": 3.6819
+                "branchy": 1.1157,
+                "carbon": 1.1572,
+                "laravel-query-builder": 1.0142,
+                "tiny-tests": 3.6966
             },
             "cycles": {
-                "branchy": 1.6856,
-                "carbon": 1.4156,
-                "laravel-query-builder": 1.0581,
-                "tiny-tests": 3.1499
+                "branchy": 1.1434,
+                "carbon": 1.2045,
+                "laravel-query-builder": 1.0727,
+                "tiny-tests": 2.9322
             }
         }
     }
