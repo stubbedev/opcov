@@ -15,7 +15,7 @@ use opcov_sys::{
 use crate::{
     engine::{
         Engine, FileId, FinallyEntry, FinallyProbe, FiredRef, FunctionId, Handler, Hit, Landing,
-        LoopEntry, Map, Probe, Role, Unit, UnitId,
+        LoopEntry, Map, Probe, ProbedOps, Role, Unit, UnitId,
     },
     lines::{Instr, ProbeSite},
     paths::{PathEntry, PathExit, PathProbes},
@@ -349,11 +349,10 @@ impl Built {
     ) -> Unit {
         return Unit {
             opcodes: Some(opcodes),
-            last,
             file,
             function,
+            probed: ProbedOps::new(last, &self.ops),
             ops: self.ops,
-            cursor: 0,
             probes: self.probes,
             sources: self.sources,
             seen: vec![false; self.owners.len()].into_boxed_slice(),

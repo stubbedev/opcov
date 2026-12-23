@@ -210,9 +210,8 @@ impl Engine {
             .opline
             .addr()
             .checked_sub(opcodes.addr())
-            .and_then(|bytes| return bytes.checked_div(size_of::<zend_op>()))
-            .filter(|&op| return op < unit.last);
-        let Some(probe) = op.and_then(|op| return unit.probe_at(op)) else {
+            .and_then(|bytes| return bytes.checked_div(size_of::<zend_op>()));
+        let Some(probe) = op.and_then(|op| return unit.probed.probe_at(op)) else {
             return Hit::Done(Outcome::Forward);
         };
         let Some(armed) = unit.probes.get(probe).map(|slot| return slot.armed) else {

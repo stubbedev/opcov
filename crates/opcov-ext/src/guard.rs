@@ -151,8 +151,8 @@ impl Nesting {
     }
 
     fn resume_at_outermost(&self) {
-        if self.depth.load(Ordering::Relaxed) == 0 && self.bailed_out.swap(false, Ordering::Relaxed)
-        {
+        if self.depth.load(Ordering::Relaxed) == 0 && self.bailed_out.load(Ordering::Relaxed) {
+            self.bailed_out.store(false, Ordering::Relaxed);
             // SAFETY: a fatal error was caught inside a call into the engine and every Rust frame
             // between that call and the engine's entry into opcov has returned, so the bailout
             // continues across no frame that owns a value with a destructor.

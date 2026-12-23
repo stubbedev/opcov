@@ -6,6 +6,7 @@ use core::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     hash::BuildHasher,
+    num::NonZeroU32,
     ops::Range,
     panic::{self, AssertUnwindSafe},
     sync::atomic::{AtomicBool, Ordering},
@@ -162,6 +163,26 @@ fn slot_of(id: u32) -> usize {
     return usize::try_from(id).unwrap_or(usize::MAX);
 }
 
+#[derive(Debug)]
+pub(crate) struct ProbedOps(Box<[Option<NonZeroU32>]>);
+
+impl ProbedOps {
+    pub(crate) fn new(last: usize, ops: &[u32]) -> Self {
+        let mut probes = vec![None; last].into_boxed_slice();
+        for (number, &op) in (1_u32..).zip(ops) {
+            if let Some(slot) = probes.get_mut(slot_of(op)) {
+                *slot = NonZeroU32::new(number);
+            }
+        }
+        return Self(probes);
+    }
+
+    pub(crate) fn probe_at(&self, op: usize) -> Option<usize> {
+        let number = (*self.0.get(op)?)?;
+        return slot_of(number.get()).checked_sub(1);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Handler(*const c_void);
 
@@ -308,11 +329,10 @@ pub(crate) struct Landing {
 #[derive(Debug)]
 pub(crate) struct Unit {
     pub(crate) opcodes: Option<*mut zend_op>,
-    pub(crate) last: usize,
     pub(crate) file: FileId,
     pub(crate) function: FunctionId,
     pub(crate) ops: Box<[u32]>,
-    pub(crate) cursor: u32,
+    pub(crate) probed: ProbedOps,
     pub(crate) probes: Box<[Probe]>,
     pub(crate) sources: Box<[SourceProbe]>,
     pub(crate) owners: Box<[Option<Owner>]>,
@@ -338,18 +358,6 @@ impl Unit {
             Hit::Zero(number) => Some(Covered::Zero(self.function, number)),
             Hit::Second(number) => Some(Covered::Second(self.function, number)),
         };
-    }
-
-    pub(crate) fn probe_at(&mut self, op: usize) -> Option<usize> {
-        let op = u32::try_from(op).ok()?;
-        let next = usize::try_from(self.cursor).ok()?.saturating_add(1);
-        let probe = if self.ops.get(next) == Some(&op) {
-            next
-        } else {
-            self.ops.binary_search(&op).ok()?
-        };
-        self.cursor = u32::try_from(probe).ok()?;
-        return Some(probe);
     }
 
     pub(crate) fn op(&self, probe: usize) -> Option<usize> {
