@@ -1,0 +1,35 @@
+{"targets": ["method App\\Shown\\Invoked::__invoke"], "within": ["app/Shown/Holding.php"]}
+-- want --
+app/Shown/Holding.php:18 method App\Shown\Invoked::__invoke unresolved_receiver
+-- app/Shown/Invoked.php --
+<?php
+
+namespace App\Shown;
+
+class Invoked
+{
+    public function __invoke(): void
+    {
+    }
+}
+-- app/Shown/Holding.php --
+<?php
+
+namespace App\Shown;
+
+class Holding
+{
+    private ?\Closure $kept = null;
+    /** @var callable */
+    private $later;
+
+    public function named(?callable $given = null): bool
+    {
+        return $given === null;
+    }
+
+    public function holds(callable $given): void
+    {
+        $this->later = $given;
+    }
+}

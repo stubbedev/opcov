@@ -1,6 +1,7 @@
 package index
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -36,11 +37,11 @@ func newShapes(p *Project, files []scanned) *shapes {
 	return &shapes{p: p, declared: declared, known: map[string]*blade.ClassShape{}}
 }
 
-func (s *shapes) lookup(key string) (codex.ClassLike, bool) {
-	if class, ok := s.declared[key]; ok {
+func (s *shapes) lookup(name string) (codex.ClassLike, bool) {
+	if class, ok := s.declared[strings.ToLower(name)]; ok {
 		return class, true
 	}
-	abs, ok := s.p.ClassFile(key)
+	abs, ok := s.p.ClassFile(name)
 	if !ok {
 		return codex.ClassLike{}, false
 	}
@@ -49,7 +50,7 @@ func (s *shapes) lookup(key string) (codex.ClassLike, bool) {
 		return codex.ClassLike{}, false
 	}
 	for class := range f.source.Scan.Classes() {
-		if strings.EqualFold(class.Name(), key) {
+		if strings.EqualFold(class.Name(), name) {
 			return class, true
 		}
 	}
@@ -71,7 +72,8 @@ func constructorParameters(class codex.ClassLike) ([]string, bool) {
 }
 
 func (s *shapes) shape(name string, depth int) (blade.ClassShape, bool) {
-	key := strings.ToLower(strings.TrimPrefix(name, token.TextNamespaceSeparator))
+	name = strings.TrimPrefix(name, token.TextNamespaceSeparator)
+	key := strings.ToLower(name)
 	s.mu.Lock()
 	known, cached := s.known[key]
 	s.mu.Unlock()
@@ -82,7 +84,7 @@ func (s *shapes) shape(name string, depth int) (blade.ClassShape, bool) {
 		return *known, true
 	}
 	var found *blade.ClassShape
-	if class, ok := s.lookup(key); ok {
+	if class, ok := s.lookup(name); ok {
 		parameters, declared := constructorParameters(class)
 		if !declared && class.Parent() != "" && depth < maxShapeDepth {
 			if parent, ok := s.shape(class.Parent(), depth+1); ok {
@@ -126,7 +128,7 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 	var hooks views.Hooks
 	var untyped []views.Untyped
 	for _, f := range w.files {
-		if f.reach != everything {
+		if !f.reach.parsed() {
 			continue
 		}
 		found := f.source.viewHooks()
@@ -152,8 +154,13 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 	if err != nil {
 		return nil, nil, err
 	}
+	templates := make(map[string]bool, len(compiled.Files))
 	for _, file := range compiled.Files {
-		if !compiled.Catalog.Holds(file.Abs) {
+		templates[hostfs.Key(file.Abs)] = compiled.Catalog.Holds(file.Abs)
+	}
+	w.files = slices.DeleteFunc(w.files, func(f scanned) bool { return templates[hostfs.Key(f.source.Abs)] })
+	for _, file := range compiled.Files {
+		if !templates[hostfs.Key(file.Abs)] {
 			w.claim(file.Abs, everything)
 			continue
 		}

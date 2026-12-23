@@ -1,0 +1,20 @@
+{"targets": ["method Illuminate\\Cache\\CacheManager::store"], "within": ["app/Uses/Elements.php"]}
+-- want --
+app/Uses/Elements.php:12 method Illuminate\Cache\CacheManager::store typed
+app/Uses/Elements.php:13 method Illuminate\Cache\CacheManager::store typed
+-- app/Uses/Elements.php --
+<?php
+
+namespace App\Uses;
+
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Foundation\Application;
+
+final class Elements
+{
+    public function run(Application $app, Container $container): void
+    {
+        $app['cache']->store();
+        $container['cache']->store();
+    }
+}

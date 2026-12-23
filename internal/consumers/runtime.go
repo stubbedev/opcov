@@ -1,6 +1,8 @@
 package consumers
 
 import (
+	"slices"
+
 	"github.com/stubbedev/phpkit/analyzer"
 
 	"github.com/stubbedev/opcov/internal/index"
@@ -12,5 +14,9 @@ func Runtime(x *index.Index) []analyzer.Extender {
 	if !ok {
 		return untyped
 	}
-	return append(untyped, app.Extend(x.Codebase()), attributeTypes{h: x.Hierarchy()}.plugin, factoryRelations{}.plugin, modelClosures{h: x.Hierarchy()}.plugin)
+	laravel, attributes := app.Extend(x.Codebase()), attributeTypes{h: x.Hierarchy()}.plugin
+	mixins := func() analyzer.Extensions {
+		return analyzer.Extensions{Properties: []analyzer.PropertiesExtension{mixinProperties{h: x.Hierarchy(), properties: slices.Concat(laravel().Properties, attributes().Properties)}}}
+	}
+	return append(untyped, laravel, attributes, mixins, factoryRelations{}.plugin, modelClosures{h: x.Hierarchy()}.plugin)
 }

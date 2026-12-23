@@ -1,0 +1,41 @@
+{"targets": ["method App\\Models\\Post::title"], "within": ["resources/views/form.blade.php"]}
+-- want --
+resources/views/form.blade.php:2 method App\Models\Post::title typed
+-- resources/views/form.blade.php --
+<x-trap name="website" />
+<p>{{ (new App\Models\Post())->title() }}</p>
+-- vendor/livewire/livewire/src/LivewireServiceProvider.php --
+<?php
+
+namespace Livewire;
+
+use Illuminate\Support\ServiceProvider;
+use Illuminate\View\Compilers\BladeCompiler;
+
+class LivewireServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        $this->callAfterResolving('blade.compiler', static function (BladeCompiler $blade) {
+            $blade->component('trap', Trap::class);
+        });
+    }
+}
+-- vendor/livewire/livewire/src/Trap.php --
+<?php
+
+namespace Livewire;
+
+use Illuminate\View\Component;
+
+class Trap extends Component
+{
+    public function __construct(public string $name)
+    {
+    }
+
+    public function render(): string
+    {
+        return '<input>';
+    }
+}

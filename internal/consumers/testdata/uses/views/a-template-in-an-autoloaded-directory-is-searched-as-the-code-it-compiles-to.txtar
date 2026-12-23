@@ -1,0 +1,27 @@
+{"targets": ["function App\\Support\\translated", "method App\\Models\\Post::title"], "within": ["app/Shop"]}
+-- want --
+app/Shop/views/cart.blade.php:1 function App\Support\translated typed
+app/Shop/views/cart.blade.php:2 method App\Models\Post::title typed
+-- app/Shop/helpers.php --
+<?php
+
+namespace App\Support;
+
+function translated(string $key): string
+{
+    return $key;
+}
+-- app/Shop/views/cart.blade.php --
+<h1>{{ \App\Support\translated('cart') }}</h1>
+<p>{{ (new App\Models\Post())->title() }}</p>
+-- config/view.php --
+<?php
+
+return [
+    'paths' => [
+        resource_path('views'),
+        base_path('app/Shop/views'),
+    ],
+
+    'compiled' => storage_path('framework/views'),
+];

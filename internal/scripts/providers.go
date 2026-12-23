@@ -89,6 +89,10 @@ func (a Application) EventsCache(files Files) string {
 	return laravel.EventsCachePath(a.base, files.Env)
 }
 
+func (a Application) DiscoveryCaches(files Files) []string {
+	return []string{a.configCache(files), a.EventsCache(files), laravel.PackagesCachePath(files.Root(), files.Env)}
+}
+
 func (l providerLists) cached() ([]string, bool, error) {
 	var listed []string
 	read, err := readParsed(l.files, l.app.configCache(l.files), func(p Parsed) {

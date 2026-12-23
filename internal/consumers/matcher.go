@@ -26,6 +26,7 @@ type declared struct {
 type match struct {
 	target     string
 	resolution target.Resolution
+	triggered  bool
 }
 
 type matcher struct {
@@ -212,7 +213,7 @@ func (m *matcher) triggered(reference Reference, scope index.Scope) []match {
 	for _, o := range m.f.occurrences(reference, scope) {
 		for _, a := range m.armed {
 			if r, ok := a.reached(m.f, o); ok {
-				found = append(found, match{target: a.target, resolution: r})
+				found = append(found, match{target: a.target, resolution: r, triggered: true})
 			}
 		}
 	}

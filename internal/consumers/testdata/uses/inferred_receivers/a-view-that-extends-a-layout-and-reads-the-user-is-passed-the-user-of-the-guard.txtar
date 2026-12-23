@@ -1,0 +1,25 @@
+{"targets": ["method App\\Models\\User::rename"], "within": ["app/Uses/Shown.php", "resources/views"]}
+-- want --
+app/Uses/Shown.php:11 method App\Models\User::rename typed
+resources/views/shown.blade.php:3 method App\Models\User::rename typed
+-- app/Uses/Shown.php --
+<?php
+
+namespace App\Uses;
+
+use Illuminate\Support\Facades\Auth;
+
+class Shown
+{
+    public function run(): mixed
+    {
+        Auth::guard('web')->user()->rename('shown');
+
+        return view('shown', ['user' => Auth::guard('web')->user()]);
+    }
+}
+-- resources/views/shown.blade.php --
+@extends('layout')
+@auth
+{{ $user->rename('again') }}
+@endauth

@@ -16,6 +16,7 @@ const (
 	fixture     = "../../crates/opcov-php/tests/fixtures/project"
 	subjectPath = "app/Subject.php"
 	subject     = `App\Subject`
+	wideItems   = 100
 	subjectPHP  = `<?php
 
 namespace App;
@@ -23,6 +24,8 @@ namespace App;
 class Kept
 {
     const NAME = 'kept';
+    const WIDE = [%s];
+    public static $wide = self::WIDE;
     public static $shared = 'shared';
 }
 
@@ -83,7 +86,7 @@ func evaluated(t *testing.T, body string, given ...Possible) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err = p.Overlaid(map[string]index.Overlaid{subjectPath: index.Contents([]byte(fmt.Sprintf(subjectPHP, body)))}); err != nil {
+	if p, err = p.Overlaid(map[string]index.Overlaid{subjectPath: index.Contents([]byte(fmt.Sprintf(subjectPHP, strings.Repeat("self::NAME, ", wideItems), body)))}); err != nil {
 		t.Fatal(err)
 	}
 	x, err := index.Build(p)
@@ -143,6 +146,19 @@ func TestAMethodReturnsEveryValueItsPathsLeave(t *testing.T) {
 				t.Errorf("%s\n got %s\nwant %s", c.body, got, c.want)
 			}
 		})
+	}
+}
+
+func TestADeclaredArrayOfAnyWidthKeepsItsEntries(t *testing.T) {
+	entries := make([]string, wideItems)
+	for i := range entries {
+		entries[i] = fmt.Sprintf(`%d: "kept"`, i)
+	}
+	want := "[" + strings.Join(entries, ", ") + "]"
+	for _, declared := range []string{"Kept::WIDE", "Kept::$wide"} {
+		if got := evaluated(t, "return "+declared+";"); got != want {
+			t.Errorf("%s is %s, want %s", declared, got, want)
+		}
 	}
 }
 

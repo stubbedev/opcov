@@ -22,7 +22,7 @@ const (
 	ClassEventFacade    = `Illuminate\Support\Facades\Event`
 	ClassEventProvider  = `Illuminate\Foundation\Support\Providers\EventServiceProvider`
 	classDiscoverEvents = `Illuminate\Foundation\Events\DiscoverEvents`
-	ClassContainer      = `Illuminate\Contracts\Container\Container`
+	ClassContainer      = index.ClassContainer
 	classArr            = `Illuminate\Support\Arr`
 	functionQueueable   = `illuminate\events\queueable`
 	bindingEvents       = "events"
@@ -88,6 +88,7 @@ type unit struct {
 type view struct {
 	source  *index.Source
 	units   []*unit
+	initial map[initializer]*unit
 	inspect func(*index.Source) TypeOf
 	typeOf  TypeOf
 }
@@ -111,6 +112,11 @@ func (v *view) method(class, name string) (*unit, bool) {
 }
 
 type member struct{ class, name string }
+
+type initializer struct {
+	kind target.Kind
+	member
+}
 
 func memberOf(class, name string) member {
 	return member{strings.ToLower(class), strings.ToLower(name)}
@@ -149,17 +155,18 @@ type Context struct {
 
 type Evaluator struct {
 	Context
-	views   map[string]*view
-	found   []Found
-	stack   []member
-	calls   map[invocation]ran
-	assumed map[member]Possible
-	writers map[string][]writer
-	dst     *types.Arena
+	views        map[string]*view
+	found        []Found
+	stack        []member
+	calls        map[invocation]ran
+	assumed      map[member]Possible
+	writers      map[string][]writer
+	initializing map[initializer]bool
+	dst          *types.Arena
 }
 
 func New(c Context) *Evaluator {
-	return &Evaluator{Context: c, views: map[string]*view{}, calls: map[invocation]ran{}, assumed: map[member]Possible{}, dst: types.NewArena()}
+	return &Evaluator{Context: c, views: map[string]*view{}, calls: map[invocation]ran{}, assumed: map[member]Possible{}, initializing: map[initializer]bool{}, dst: types.NewArena()}
 }
 
 func (e *Evaluator) Take() []Found {
@@ -178,17 +185,26 @@ func (e *Evaluator) Property(class, name string) (Possible, bool) {
 	if assumed, ok := e.assumed[member{strings.ToLower(class), name}]; ok {
 		return assumed, true
 	}
-	declared, ok := e.Hierarchy.Lookup(target.Property, class, name)
-	if !ok || declared.Member().Value().IsNil() {
-		return Possible{}, false
-	}
-	return OfType(declared.ValueType(e.dst)), true
+	return e.initial(target.Property, class, name)
 }
 
 func (e *Evaluator) constant(class, name string) (Possible, bool) {
-	declared, ok := e.Hierarchy.Lookup(target.Constant, class, name)
+	return e.initial(target.Constant, class, name)
+}
+
+func (e *Evaluator) initial(kind target.Kind, class, name string) (Possible, bool) {
+	declared, ok := e.Hierarchy.Lookup(kind, class, name)
 	if !ok || declared.Member().Value().IsNil() {
 		return Possible{}, false
+	}
+	declaring := declared.Declaring().Name()
+	if v, ok := e.declaringView(declaring); ok {
+		at := initializer{kind, member{declaring, name}}
+		if u, ok := v.initial[at]; ok && !e.initializing[at] {
+			e.initializing[at] = true
+			defer delete(e.initializing, at)
+			return e.run(v, u, frame{own: declaring, late: class}).returned, true
+		}
 	}
 	return OfType(declared.ValueType(e.dst)), true
 }
@@ -201,7 +217,8 @@ func (e *Evaluator) viewOf(source *index.Source) *view {
 	if v, ok := e.views[source.Abs]; ok {
 		return v
 	}
-	v := &view{source: source, units: unitsOf(source), inspect: e.Inspect}
+	scan := unitsOf(source)
+	v := &view{source: source, units: scan.units, initial: scan.initial, inspect: e.Inspect}
 	e.views[source.Abs] = v
 	return v
 }
@@ -321,17 +338,18 @@ type unitScan struct {
 	source  *index.Source
 	classes map[uint32]string
 	units   []*unit
+	initial map[initializer]*unit
 	owner   string
 	current *unit
 }
 
-func unitsOf(source *index.Source) []*unit {
-	s := &unitScan{source: source, classes: map[uint32]string{}}
+func unitsOf(source *index.Source) *unitScan {
+	s := &unitScan{source: source, classes: map[uint32]string{}, initial: map[initializer]*unit{}}
 	for class := range source.Scan.Classes() {
 		s.classes[class.Span().Start] = class.Name()
 	}
 	s.open(&unit{stmts: source.Tree.Program().Stmts()}, func() { ast.Children(source.Tree.Program().Node(), s.node) })
-	return s.units
+	return s
 }
 
 func (s *unitScan) open(u *unit, visit func()) {
@@ -360,6 +378,14 @@ func (s *unitScan) node(n ast.Node) {
 			s.body(&unit{owner: s.owner, method: name, within: name, params: m.Params()}, m.Body())
 		}
 		return
+	case ast.KindProperty:
+		for _, item := range ast.Narrow[ast.Property](n).Items().All() {
+			s.initializer(target.Property, ast.VariableName(s.source.Src, item.Var()), item.Default())
+		}
+	case ast.KindClassConst:
+		for _, item := range ast.Narrow[ast.ClassConst](n).Items().All() {
+			s.initializer(target.Constant, item.Name().Span().Text(s.source.Src), item.Value())
+		}
 	case ast.KindFunctionDecl:
 		f := ast.Narrow[ast.FunctionDecl](n)
 		s.body(&unit{within: s.function(f), params: f.Params()}, f.Body())
@@ -380,6 +406,12 @@ func (s *unitScan) node(n ast.Node) {
 		}
 	}
 	ast.Children(n, s.node)
+}
+
+func (s *unitScan) initializer(kind target.Kind, name string, value ast.Expr) {
+	if !value.IsNil() {
+		s.initial[initializer{kind, member{s.owner, name}}] = &unit{owner: s.owner, returned: value}
+	}
 }
 
 func (s *unitScan) class(n ast.Node) {

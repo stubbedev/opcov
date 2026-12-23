@@ -193,7 +193,11 @@ class UnreadServiceProvider extends \Illuminate\Support\ServiceProvider
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := searcher(t, project).Uses(target.Request{Targets: []target.Target{missing}}).Untyped
+	anonymous, err := target.Parse("method {anonymous-class:database/migrations/create_orders.php:5:8}::up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := searcher(t, project).Uses(target.Request{Targets: []target.Target{missing, anonymous}}).Untyped
 	want := []consumers.Untyped{
 		{Path: `App\Missing`, Error: `cannot read the class App\Missing: no autoloaded file declares it`},
 		{Path: provider, Error: "line 9 binds a container key opcov cannot read to a class it cannot read, so a facade call may reach a class not listed"},

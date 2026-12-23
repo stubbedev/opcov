@@ -1,0 +1,70 @@
+{"targets": ["property App\\Named\\Sheet::left", "property App\\Named\\Sheet::right", "property App\\Named\\Sheet::shared", "method App\\Named\\Sheet::open", "method App\\Named\\Sheet::build", "constant App\\Named\\Sheet::SIDES"], "within": ["app/Named"]}
+-- want --
+app/Named/Sheet.php:23 property App\Named\Sheet::left typed
+app/Named/Sheet.php:30 property App\Named\Sheet::right typed
+app/Named/Sheet.php:39 method App\Named\Sheet::open typed
+app/Named/Sheet.php:41 method App\Named\Sheet::build typed
+app/Named/Sheet.php:42 method App\Named\Sheet::build typed
+app/Named/Sheet.php:43 method App\Named\Sheet::open typed
+app/Named/Sheet.php:50 constant App\Named\Sheet::SIDES typed
+app/Named/Sheet.php:55 property App\Named\Sheet::left unresolved_name
+app/Named/Sheet.php:55 property App\Named\Sheet::right unresolved_name
+app/Named/Sheet.php:55 property App\Named\Sheet::shared unresolved_name
+-- app/Named/Sheet.php --
+<?php
+
+namespace App\Named;
+
+class Sheet
+{
+    public const SIDES = ['left'];
+    public int $left = 0;
+    public int $right = 0;
+    public static int $shared = 0;
+
+    public function open(): void
+    {
+    }
+
+    public static function build(): void
+    {
+    }
+
+    public function loop(): void
+    {
+        foreach (['left', 'top'] as $side) {
+            $this->$side = 1;
+        }
+    }
+
+    public function narrowed(string $side): int
+    {
+        if ($side === 'right' || $side === 'top') {
+            return $this->$side;
+        }
+
+        return 0;
+    }
+
+    public function chosen(bool $flag): void
+    {
+        $method = $flag ? 'open' : 'close';
+        $this->$method();
+        $static = 'build';
+        self::$static();
+        self::{'bui' . 'ld'}();
+        $callable = $this->$method(...);
+    }
+
+    public function constant(): array
+    {
+        $name = 'SIDES';
+
+        return self::{$name};
+    }
+
+    public function anything(string $side): int
+    {
+        return $this->$side;
+    }
+}

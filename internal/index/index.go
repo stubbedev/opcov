@@ -146,8 +146,19 @@ func discover(p *Project, packages []composer.Package, files []scanned, provider
 	return app, nil
 }
 
+func DiscoveryCaches(p *Project) ([]string, error) {
+	app, ok, err := scripts.ReadApplication(p)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return app.DiscoveryCaches(p), nil
+}
+
 func assemble(p *Project, walked walk) (*Index, error) {
 	files := walked.files
+	if err := readByOffset(files, p); err != nil {
+		return nil, err
+	}
 	symbolsIndex := project.New(p.Autoload(), Version)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)

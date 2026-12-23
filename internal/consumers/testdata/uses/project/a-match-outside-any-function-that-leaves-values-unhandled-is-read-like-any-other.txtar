@@ -1,0 +1,21 @@
+{"targets": ["function App\\Matched\\one"], "within": ["app/Matched"]}
+-- want --
+app/Matched/top.php:6 function App\Matched\one typed
+-- app/Matched/functions.php --
+<?php
+
+namespace App\Matched;
+
+function one(): int
+{
+    return 1;
+}
+-- app/Matched/top.php --
+<?php
+
+namespace App\Matched;
+
+echo match (rand(0, 2)) {
+    1 => one(),
+    2 => 'two',
+};

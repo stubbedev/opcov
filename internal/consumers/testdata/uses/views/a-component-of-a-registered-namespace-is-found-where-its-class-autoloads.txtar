@@ -1,0 +1,39 @@
+{"targets": ["method App\\Models\\Post::title"], "within": ["resources/views/form.blade.php"]}
+-- want --
+resources/views/form.blade.php:2 method App\Models\Post::title typed
+-- resources/views/form.blade.php --
+<x-parts::dial label="volume" />
+<p>{{ (new App\Models\Post())->title() }}</p>
+-- app/Providers/AppServiceProvider.php --
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        Blade::componentNamespace('Livewire\\Parts', 'parts');
+    }
+}
+-- vendor/livewire/livewire/src/Parts/Dial.php --
+<?php
+
+namespace Livewire\Parts;
+
+use Illuminate\View\Component;
+
+class Dial extends Component
+{
+    public function __construct(public string $label)
+    {
+    }
+
+    public function render(): string
+    {
+        return '<input>';
+    }
+}

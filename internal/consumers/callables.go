@@ -240,13 +240,19 @@ func mayBeText(e ast.Expr, src string) bool {
 	case ast.KindLiteral:
 		kind := ast.Narrow[ast.Literal](e).Token()
 		return kind != token.IntegerLiteral && kind != token.FloatLiteral
-	case ast.KindConstFetch:
-		switch strings.ToLower(lexer.TrimLeadingSeparator(e.Span().Text(src))) {
-		case token.TextTrue, token.TextFalse, token.TextNull:
-			return false
-		}
 	}
-	return true
+	return !valueKeyword(e, src)
+}
+
+func valueKeyword(e ast.Expr, src string) bool {
+	if e.Kind() != ast.KindConstFetch {
+		return false
+	}
+	switch strings.ToLower(lexer.TrimLeadingSeparator(e.Span().Text(src))) {
+	case token.TextTrue, token.TextFalse, token.TextNull:
+		return true
+	}
+	return false
 }
 
 func callablePair(e ast.Expr, src string) (ast.Expr, ast.Expr, bool) {
@@ -286,7 +292,7 @@ func (c *collector) callable(value ast.Expr) []Reference {
 			return c.textCallable(text)
 		}
 	}
-	if !holdsValue(value) {
+	if !holdsValue(value) || valueKeyword(value, c.source.Src) {
 		return nil
 	}
 	return c.valueCallable(c.typeOf(value.ID()))
@@ -416,25 +422,39 @@ func invokedClasses(t types.Type, this string) Classes {
 }
 
 func (c *collector) pairUse(holder, method ast.Expr) []Reference {
-	members, named := c.members(method)
 	if class, ok := c.heldClass(holder); ok {
-		m := magicCallStatic
-		if !named {
-			return []Reference{AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch}, MagicUse{Magic: m, Receivers: class.classes, Dispatch: class.dispatch}}
-		}
-		var found []Reference
-		for _, member := range members {
-			found = append(found, MagicUse{Magic: m, Member: member, Named: true, Receivers: class.classes, Dispatch: class.dispatch}, StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch})
+		return c.computed(method, computedMember{kind: target.Method, receivers: class.classes, dispatch: class.dispatch, magics: []magic{magicCallStatic}}, func(member string) Reference {
+			return StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch}
+		})
+	}
+	receivers, throughThis := c.holders(holder)
+	return c.computed(method, computedMember{kind: target.Method, receivers: receivers, dispatch: Late, magics: []magic{magicCall}}, func(member string) Reference {
+		return MethodUse{Member: member, Receivers: receivers, Query: c.query(holder), Dispatch: Late, ThroughThis: throughThis}
+	})
+}
+
+type computedMember struct {
+	kind      target.Kind
+	receivers Classes
+	dispatch  Dispatch
+	magics    []magic
+}
+
+func (c *collector) computed(name ast.Expr, m computedMember, use func(member string) Reference) []Reference {
+	members, named := c.members(name)
+	if !named {
+		found := []Reference{AnyUse{Kind: m.kind, Receivers: m.receivers, Dispatch: m.dispatch}}
+		for _, magic := range m.magics {
+			found = append(found, MagicUse{Magic: magic, Receivers: m.receivers, Dispatch: m.dispatch})
 		}
 		return found
 	}
-	receivers, throughThis := c.holders(holder)
-	if !named {
-		return []Reference{AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}, MagicUse{Magic: magicCall, Receivers: receivers, Dispatch: Late}}
-	}
 	var found []Reference
 	for _, member := range members {
-		found = append(found, MagicUse{Magic: magicCall, Member: member, Named: true, Receivers: receivers, Dispatch: Late}, MethodUse{Member: member, Receivers: receivers, Query: c.query(holder), Dispatch: Late, ThroughThis: throughThis})
+		for _, magic := range m.magics {
+			found = append(found, MagicUse{Magic: magic, Member: member, Named: true, Receivers: m.receivers, Dispatch: m.dispatch})
+		}
+		found = append(found, use(member))
 	}
 	return found
 }
@@ -453,7 +473,7 @@ func (c *collector) members(name ast.Expr) ([]string, bool) {
 			members = append(members, text)
 			continue
 		}
-		if mayBeTextAtom(atom) {
+		if atom.Kind() == types.KindNever || mayBeTextAtom(atom) {
 			return nil, false
 		}
 	}

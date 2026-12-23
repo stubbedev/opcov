@@ -119,7 +119,7 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), lowered: make([]string, len(sources)), dynamic: make([]func() bool, len(sources)),
-		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: plugins,
+		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), plugins: slices.Concat([]analyzer.Extender{readDocumentedMembers(x.Hierarchy()).plugin}, plugins),
 		takers: sync.OnceValue(func() *nameTakers { return readNameTakers(x.Hierarchy()) }),
 	}
 	for i, source := range sources {
@@ -146,9 +146,7 @@ func (s *Searcher) pool(extenders []analyzer.Extender) *sync.Pool {
 }
 
 func (s *Searcher) analyzerWith(extenders []analyzer.Extender) *analyzer.Analyzer {
-	cfg := analyzer.Configure(analyzer.DefaultLevel)
-	cfg.Extenders = extenders
-	return analyzer.New(s.x.Codebase(), cfg)
+	return analyzer.New(s.x.Codebase(), analyzer.Config{Extenders: extenders})
 }
 
 func (s *Searcher) reset(i int, source *index.Source) {
@@ -593,8 +591,12 @@ func uses(m *matcher, path string, entry resolved, using string) []Use {
 	}
 	found := make([]Use, len(matches))
 	for i, hit := range matches {
-		call.resolution = hit.resolution.Max(floor)
-		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: call.resolution, Key: key, calls: []dispatchedCall{call}}
+		hitting := call
+		hitting.resolution = hit.resolution.Max(floor)
+		if hit.triggered {
+			hitting.receivers, hitting.throughThis = unknownClasses(), false
+		}
+		found[i] = Use{Path: path, Line: entry.line, Target: m.attributed(hit.target, using), Resolution: hitting.resolution, Key: key, calls: []dispatchedCall{hitting}}
 	}
 	return found
 }

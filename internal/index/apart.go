@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/project"
@@ -17,7 +18,7 @@ var (
 )
 
 func (x *Index) Consult(class string) error {
-	if x.hierarchy.Exists(class) {
+	if strings.HasPrefix(class, anonymousOpen) || x.hierarchy.Exists(class) {
 		return nil
 	}
 	if _, ok := x.project.ClassFile(class); !ok {

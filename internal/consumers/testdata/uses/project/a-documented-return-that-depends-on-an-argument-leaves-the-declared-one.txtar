@@ -1,0 +1,57 @@
+{"targets": ["method App\\Finding\\Client::rename"], "within": ["app/Finding/Uses.php"]}
+-- want --
+app/Finding/Uses.php:9 method App\Finding\Client::rename typed
+app/Finding/Uses.php:11 method App\Finding\Client::rename typed
+-- app/Finding/Client.php --
+<?php
+
+namespace App\Finding;
+
+class Client
+{
+    public function rename(): void
+    {
+    }
+}
+-- app/Finding/Builder.php --
+<?php
+
+namespace App\Finding;
+
+/** @template T of object */
+class Builder
+{
+    /** @return ($id is array<mixed> ? list<T> : T|null) */
+    public function find($id)
+    {
+        return null;
+    }
+}
+-- app/Finding/ClientBuilder.php --
+<?php
+
+namespace App\Finding;
+
+/**
+ * @method static ($id is array<mixed> ? list<Client> : Client|null) find(int|array $id)
+ *
+ * @extends Builder<Client>
+ */
+class ClientBuilder extends Builder
+{
+}
+-- app/Finding/Uses.php --
+<?php
+
+namespace App\Finding;
+
+class Uses
+{
+    public function run(ClientBuilder $clients, int $id): void
+    {
+        $clients->find($id)->rename();
+        foreach ($clients->find([$id]) as $client) {
+            $client->rename();
+        }
+    }
+}

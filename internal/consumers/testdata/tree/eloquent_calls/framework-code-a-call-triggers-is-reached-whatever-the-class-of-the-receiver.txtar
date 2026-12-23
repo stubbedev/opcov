@@ -1,0 +1,55 @@
+{"targets": ["method App\\Models\\Post::booted", "method App\\Observers\\NoteObserver::saved"], "within": ["app/Models/Note.php", "app/Uses/Notes.php"], "depth": 2}
+-- app/Models/Note.php --
+<?php
+
+namespace App\Models;
+
+use App\Observers\NoteObserver;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+#[ObservedBy(NoteObserver::class)]
+class Note extends Model
+{
+    public function post(): BelongsTo
+    {
+        return $this->belongsTo(Post::class);
+    }
+}
+-- app/Observers/NoteObserver.php --
+<?php
+
+namespace App\Observers;
+
+use App\Models\Note;
+
+class NoteObserver
+{
+    public function saved(Note $note): void
+    {
+    }
+}
+-- app/Uses/Notes.php --
+<?php
+
+namespace App\Uses;
+
+use App\Models\Note;
+
+class Notes
+{
+    public function keep(Note $note): void
+    {
+        $note->save();
+    }
+
+    public function rename(Note $note): void
+    {
+        $this->keep($note);
+    }
+}
+-- want --
+consumer 1 app/Models/Note.php:13-16 method App\Models\Note::post typed uses method App\Models\Post::booted
+consumer 1 app/Uses/Notes.php:9-12 method App\Uses\Notes::keep typed uses method App\Observers\NoteObserver::saved
+consumer 2 app/Uses/Notes.php:14-17 method App\Uses\Notes::rename typed uses method App\Uses\Notes::keep

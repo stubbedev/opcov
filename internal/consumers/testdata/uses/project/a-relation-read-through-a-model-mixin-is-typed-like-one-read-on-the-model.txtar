@@ -1,0 +1,51 @@
+{"targets": ["method App\\Models\\Comment::approve"], "within": ["app/Shown"]}
+-- want --
+app/Shown/PostCard.php:13 method App\Models\Comment::approve typed
+app/Shown/ShortCard.php:10 method App\Models\Comment::approve typed
+-- app/Shown/Card.php --
+<?php
+
+namespace App\Shown;
+
+class Card
+{
+    public function __construct(public $resource)
+    {
+    }
+
+    public function __get($key)
+    {
+        return $this->resource->{$key};
+    }
+}
+-- app/Shown/PostCard.php --
+<?php
+
+namespace App\Shown;
+
+use App\Models\Post;
+
+/** @mixin Post */
+class PostCard extends Card
+{
+    public function own(): void
+    {
+        foreach ($this->comments as $comment) {
+            $comment->approve();
+        }
+    }
+}
+-- app/Shown/ShortCard.php --
+<?php
+
+namespace App\Shown;
+
+class ShortCard extends PostCard
+{
+    public function inherited(): void
+    {
+        foreach ($this->comments as $comment) {
+            $comment->approve();
+        }
+    }
+}

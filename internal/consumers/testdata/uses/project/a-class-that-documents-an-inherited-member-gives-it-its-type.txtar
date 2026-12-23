@@ -1,0 +1,137 @@
+{"targets": ["method App\\Documented\\Media::play", "method App\\Documented\\Album::play"], "within": ["app/Documented"]}
+-- want --
+app/Documented/Player.php:13 method App\Documented\Media::play typed
+app/Documented/Player.php:18 method App\Documented\Media::play typed
+app/Documented/Remote.php:11 method App\Documented\Media::play typed
+app/Documented/Uses.php:9 method App\Documented\Media::play typed
+app/Documented/Uses.php:10 method App\Documented\Media::play typed
+app/Documented/Uses.php:11 method App\Documented\Album::play typed
+app/Documented/Uses.php:12 method App\Documented\Media::play typed
+app/Documented/Uses.php:13 method App\Documented\Album::play unresolved_receiver
+app/Documented/Uses.php:13 method App\Documented\Media::play unresolved_receiver
+app/Documented/Uses.php:14 method App\Documented\Media::play typed
+-- app/Documented/Media.php --
+<?php
+
+namespace App\Documented;
+
+class Media
+{
+    public function play(): void
+    {
+    }
+}
+-- app/Documented/Holder.php --
+<?php
+
+namespace App\Documented;
+
+class Holder
+{
+    public $held;
+    public mixed $native;
+}
+-- app/Documented/Runs.php --
+<?php
+
+namespace App\Documented;
+
+trait Runs
+{
+    public static function run(mixed ...$arguments): mixed
+    {
+        return (new static())->handle(...$arguments);
+    }
+
+    public static function make($value)
+    {
+        return $value;
+    }
+
+    public function plain($value)
+    {
+        return $value;
+    }
+}
+-- app/Documented/Player.php --
+<?php
+
+namespace App\Documented;
+
+/**
+ * @property Media $held
+ * @property Media $native
+ */
+class Player extends Holder
+{
+    public function held(): void
+    {
+        $this->held->play();
+    }
+
+    public function native(): void
+    {
+        $this->native->play();
+    }
+}
+-- app/Documented/Remote.php --
+<?php
+
+namespace App\Documented;
+
+class Remote extends Player
+{
+    public $held;
+
+    public function redeclared(): void
+    {
+        $this->held->play();
+    }
+}
+-- app/Documented/Record.php --
+<?php
+
+namespace App\Documented;
+
+/**
+ * @method static Media run()
+ * @method static static make()
+ * @method Media plain()
+ */
+class Record
+{
+    use Runs;
+}
+-- app/Documented/Album.php --
+<?php
+
+namespace App\Documented;
+
+class Album extends Record
+{
+    public function plain($value)
+    {
+        return $value;
+    }
+
+    public function play(): void
+    {
+    }
+}
+-- app/Documented/Uses.php --
+<?php
+
+namespace App\Documented;
+
+class Uses
+{
+    public function run(Record $record, Album $album, Player $player): void
+    {
+        Record::run()->play();
+        Album::run()->play();
+        Album::make()->play();
+        $record->plain(1)->play();
+        $album->plain(1)->play();
+        $player->held->play();
+    }
+}

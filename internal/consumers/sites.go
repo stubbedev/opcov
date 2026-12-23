@@ -239,7 +239,9 @@ func (c *collector) walk(root ast.Node) {
 			c.defaulted(ast.Narrow[ast.Param](n))
 		case ast.KindPropertyItem:
 			item := ast.Narrow[ast.PropertyItem](n)
-			c.place(item.Default(), c.declared(c.own(c.frame()), ast.VariableName(c.source.Src, item.Var())))
+			if initial := item.Default(); !initial.IsNil() {
+				c.place(initial, c.declared(c.own(c.frame()), ast.VariableName(c.source.Src, item.Var())))
+			}
 		case ast.KindAssign:
 			c.assigned(ast.Narrow[ast.Assign](n))
 		}
@@ -430,18 +432,6 @@ func (c *collector) calledMember(name ast.Expr) (string, bool) {
 	return members[0], true
 }
 
-func (c *collector) oneOf(name ast.Expr, unnamed AnyUse, use func(member string) Reference) []Reference {
-	members, named := c.members(name)
-	if !named || len(members) == 0 {
-		return []Reference{unnamed}
-	}
-	uses := make([]Reference, len(members))
-	for i, member := range members {
-		uses[i] = use(member)
-	}
-	return uses
-}
-
 func (c *collector) methodCall(call ast.MethodCall) {
 	receivers, throughThis := c.receiver(call.Object())
 	member, ok := c.calledMember(call.Name())
@@ -451,13 +441,13 @@ func (c *collector) methodCall(call ast.MethodCall) {
 	c.conventional(call.Node(), conventionCall{receivers: receivers.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees, via: c.pipedVia(call, member)})
 	c.arguments(call.Args(), callees)
 	c.validatedByMethod(member, receivers.withFacadeRoots(c.h), call.Args())
-	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	if !ok {
-		c.pushAll(call.Node(), c.oneOf(call.Name(), AnyUse{Kind: target.Method, Receivers: receivers, Dispatch: Late}, func(member string) Reference {
-			return MethodUse{Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis}
+		c.pushAll(call.Node(), c.computed(call.Name(), computedMember{kind: target.Method, receivers: receivers, dispatch: Late, magics: []magic{magicCall}}, func(member string) Reference {
+			return MethodUse{Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis, Argument: c.argument(call.Args())}
 		}))
 		return
 	}
+	c.magic(call.Node(), magicCall, member, ok, receivers, Late)
 	c.push(call.Node(), MethodUse{
 		Member: member, Receivers: receivers, Query: c.query(call.Object()), Dispatch: Late, ThroughThis: throughThis,
 		Argument: c.argument(call.Args()), Held: c.heldRead(call, receivers), State: c.receiverState(call, receivers), Got: c.gotten(call),
@@ -489,13 +479,14 @@ func (c *collector) staticCall(call ast.StaticCall) {
 	c.conventional(call.Node(), conventionCall{receivers: class.classes.withFacadeRoots(c.h), member: member, args: call.Args(), callees: callees})
 	c.arguments(call.Args(), callees)
 	c.validatedByMethod(member, class.classes.withFacadeRoots(c.h), call.Args())
-	c.magic(call.Node(), c.staticMagic(call.Class(), class.classes), member, ok, class.classes, class.dispatch)
+	serving := c.staticMagic(call.Class(), class.classes)
 	if !ok {
-		c.pushAll(call.Node(), c.oneOf(call.Name(), AnyUse{Kind: target.Method, Receivers: class.classes, Dispatch: class.dispatch}, func(member string) Reference {
-			return StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch}
+		c.pushAll(call.Node(), c.computed(call.Name(), computedMember{kind: target.Method, receivers: class.classes, dispatch: class.dispatch, magics: []magic{serving}}, func(member string) Reference {
+			return StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())}
 		}))
 		return
 	}
+	c.magic(call.Node(), serving, member, ok, class.classes, class.dispatch)
 	c.push(call.Node(), StaticUse{Member: member, Receivers: class.classes, Dispatch: class.dispatch, Argument: c.argument(call.Args())})
 	if strings.EqualFold(member, methodView) {
 		c.pushAll(call.Node(), c.renderedByArguments(class.classes, call.Args(), routeSlots))
@@ -592,7 +583,9 @@ func (c *collector) classConstant(fetch ast.ClassConstFetch) {
 	class := c.classReference(fetch.Class())
 	member, ok := c.memberName(fetch.Name())
 	if !ok {
-		c.push(fetch.Node(), AnyUse{Kind: target.Constant, Receivers: class.classes, Dispatch: class.dispatch})
+		c.pushAll(fetch.Node(), c.computed(fetch.Name(), computedMember{kind: target.Constant, receivers: class.classes, dispatch: class.dispatch}, func(member string) Reference {
+			return ClassConstantUse{Member: member, Classes: class.classes, Dispatch: class.dispatch}
+		}))
 		return
 	}
 	if strings.EqualFold(member, token.TextClass) {
@@ -613,15 +606,17 @@ func (c *collector) keyed(fetch ast.ArrayDimFetch) {
 func (c *collector) property(fetch ast.PropertyFetch) {
 	receivers, _ := c.receiver(fetch.Object())
 	member, ok := c.memberName(fetch.Name())
-	for _, m := range usageMagics[c.usages[fetch.ID()]] {
-		c.magic(fetch.Node(), m, member, ok, receivers, Late)
-	}
+	magics := usageMagics[c.usages[fetch.ID()]]
+	c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
 	if !ok {
-		c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
-		c.push(fetch.Node(), AnyUse{Kind: target.Property, Receivers: receivers, Dispatch: Late})
+		c.pushAll(fetch.Node(), c.computed(fetch.Name(), computedMember{kind: target.Property, receivers: receivers, dispatch: Late, magics: magics}, func(member string) Reference {
+			return PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()], Called: c.accesses[fetch.ID()]}
+		}))
 		return
 	}
-	c.pushAll(fetch.Node(), c.propertyAttributes(fetch, member, ok))
+	for _, m := range magics {
+		c.magic(fetch.Node(), m, member, ok, receivers, Late)
+	}
 	c.push(fetch.Node(), PropertyUse{Member: member, Receivers: receivers, Dispatch: Late, Key: c.keys[fetch.ID()], Called: c.accesses[fetch.ID()]})
 }
 
