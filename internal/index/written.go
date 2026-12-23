@@ -369,8 +369,8 @@ func (x *Index) writtenOtherwise(before, after map[classMember]string, names Nam
 			continue
 		}
 		for _, name := range x.hierarchy.classes {
-			if class, ok := x.hierarchy.Class(name); ok {
-				for m := range class.Decl().Members() {
+			if class, ok := x.hierarchy.Declaration(name); ok {
+				for m := range class.Members() {
 					if m.Kind() == symbols.Property && (leavesTypeOpen(m) || mayKeepDefault(m)) {
 						names.Add(m.Name())
 					}
@@ -440,11 +440,11 @@ func (h *Hierarchy) methodLends(method string) lending {
 func (h *Hierarchy) readLendingMethods(classes []string) map[string]bool {
 	lending := map[string]bool{}
 	for _, name := range classes {
-		class, ok := h.Class(name)
+		class, ok := h.Declaration(name)
 		if !ok {
 			continue
 		}
-		for m := range class.Decl().Members() {
+		for m := range class.Members() {
 			if m.Kind() != symbols.Method {
 				continue
 			}

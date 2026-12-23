@@ -147,8 +147,8 @@ func (l *eventWiring) discovered(paths discoveryPaths, r target.Resolution) {
 		r = target.ByName
 	}
 	for _, class := range l.f.h.Classes() {
-		k, ok := l.f.h.Class(class)
-		if !ok || !l.f.h.Declares(class) || k.Decl().Kind() != symbols.Class || !l.f.h.Instantiable(class) || !paths.contain(l.project.Root(), k.Decl().File().Path()) {
+		declared, ok := l.f.h.Declaration(class)
+		if !ok || !l.f.h.Declares(class) || declared.Kind() != symbols.Class || !l.f.h.Instantiable(class) || !paths.contain(l.project.Root(), declared.File().Path()) {
 			continue
 		}
 		certain, discoverable := target.Typed, true

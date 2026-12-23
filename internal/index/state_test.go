@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stubbedev/phpkit/hostfs"
@@ -30,6 +31,14 @@ func (r recording) ReadFile(name string) ([]byte, error) {
 
 func (r recording) Stat(name string) (fs.FileInfo, error) { return fs.Stat(r.FS, name) }
 
+func emptyAutoload() fstest.MapFS {
+	generated := fstest.MapFS{"vendor/composer/installed.json": {Data: []byte(`{"packages":[]}`)}}
+	for _, name := range []string{"real", "files", "namespaces", "psr4", "classmap"} {
+		generated["vendor/composer/autoload_"+name+".php"] = &fstest.MapFile{Data: []byte("<?php\nreturn [];\n")}
+	}
+	return generated
+}
+
 func TestAnUnchangedVendorFileIsNotReadAndAnEditedOneIs(t *testing.T) {
 	root := t.TempDir()
 	put := func(name, text string) {
@@ -41,11 +50,10 @@ func TestAnUnchangedVendorFileIsNotReadAndAnEditedOneIs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, generated := range []string{"autoload_real.php", "autoload_files.php", "autoload_namespaces.php", "autoload_psr4.php"} {
-		put("vendor/composer/"+generated, "<?php\nreturn [];\n")
+	for name, file := range emptyAutoload() {
+		put(name, string(file.Data))
 	}
 	put("vendor/composer/autoload_classmap.php", "<?php\nreturn ['Lib\\\\Base' => dirname(__DIR__) . '/lib/Base.php'];\n")
-	put("vendor/composer/installed.json", "{\"packages\":[]}")
 	put(RootManifest, `{"autoload":{"classmap":["src/"]}}`)
 	put("src/Uses.php", "<?php\nnamespace App;\nclass Uses extends \\Lib\\Base {}\n")
 	put(vendoredBase, baseSource)

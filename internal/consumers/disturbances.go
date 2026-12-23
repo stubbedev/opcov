@@ -133,8 +133,8 @@ func readNameTakers(h *index.Hierarchy) *nameTakers {
 		add(class)
 	}
 	for _, name := range h.Classes() {
-		if class, ok := h.Class(name); ok && !h.Declares(name) {
-			add(class.Decl())
+		if class, ok := h.Declaration(name); ok && !h.Declares(name) {
+			add(class)
 		}
 	}
 	return found

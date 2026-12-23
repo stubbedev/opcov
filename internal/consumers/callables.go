@@ -527,7 +527,7 @@ func (c *collector) arguments(args ast.ArgList, callees func() ([]codex.Member, 
 }
 
 func (c *collector) concrete(classes Classes) Classes {
-	if !classes.placeheld() {
+	if !classes.hasPlaceholder() {
 		return classes.with(classes.Known)
 	}
 	trait := c.frame().class

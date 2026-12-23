@@ -98,12 +98,15 @@ func firstShortName(candidates []string) string {
 func (r FunctionUse) appendWords(words []string) []string {
 	return append(words, firstShortName(r.Candidates))
 }
+
 func (r ConstantUse) appendWords(words []string) []string {
 	return append(words, firstShortName(r.Candidates))
 }
+
 func (r MethodUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }
+
 func (r StaticUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }
@@ -111,9 +114,11 @@ func (NewUse) appendWords(words []string) []string { return append(words, newWor
 func (r ClassConstantUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }
+
 func (r PropertyUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }
+
 func (r PassedUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }

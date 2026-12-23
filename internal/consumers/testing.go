@@ -64,6 +64,7 @@ type ExpectedUse struct {
 func (r RequestUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }
+
 func (r ExpectedUse) appendWords(words []string) []string {
 	return append(words, strings.ToLower(r.Member))
 }

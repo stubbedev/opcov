@@ -520,7 +520,7 @@ func (s *Source) effects(into map[classMember]string) {
 }
 
 type ownCaller struct {
-	class  codex.Class
+	class  codex.ClassLike
 	method codex.Member
 }
 
@@ -589,7 +589,7 @@ func (x *Index) runningAny(moved map[classMember]bool, resolvedAnew []classMembe
 		pending = pending[:len(pending)-1]
 		for _, name := range slices.Concat([]string{called.name}, aliases[called.name]) {
 			for _, caller := range callers[name] {
-				at := methodOf(caller.class.Decl(), caller.method)
+				at := methodOf(caller.class, caller.method)
 				if reached[at] || !x.hierarchy.mayRun(caller.class.Name(), name, called) {
 					continue
 				}
@@ -611,11 +611,11 @@ func (n Names) addMethod(name string, aliases map[string][]string) {
 func (x *Index) ownCallers() map[string][]ownCaller {
 	callers := map[string][]ownCaller{}
 	for _, name := range x.hierarchy.classes {
-		class, ok := x.hierarchy.Class(name)
+		class, ok := x.hierarchy.Declaration(name)
 		if !ok {
 			continue
 		}
-		for m := range class.Decl().Members() {
+		for m := range class.Members() {
 			if m.Kind() != symbols.Method {
 				continue
 			}
@@ -630,11 +630,11 @@ func (x *Index) ownCallers() map[string][]ownCaller {
 func (h *Hierarchy) aliases() map[string][]string {
 	aliases := map[string][]string{}
 	for _, name := range h.classes {
-		class, ok := h.Class(name)
+		class, ok := h.Declaration(name)
 		if !ok {
 			continue
 		}
-		for adaptation := range class.Decl().Adaptations() {
+		for adaptation := range class.Adaptations() {
 			if alias := adaptation.Alias(); alias != token.TextNone {
 				method := strings.ToLower(adaptation.Method())
 				aliases[method] = append(aliases[method], strings.ToLower(alias))

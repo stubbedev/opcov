@@ -60,15 +60,15 @@ type Audience struct {
 }
 
 type Hierarchy struct {
-	cb          *codex.Codebase
-	app         *application.App
-	bodies      modelBodies
-	classes     []string
-	declaredIn  map[string]string
-	owned       map[string]bool
-	descendants func() map[string][]string
-	apart       sync.Map
-	consults    atomic.Bool
+	cb         *codex.Codebase
+	app        *application.App
+	bodies     modelBodies
+	classes    []string
+	declaredIn map[string]string
+	owned      map[string]bool
+	descent    *descent
+	apart      sync.Map
+	consults   atomic.Bool
 
 	lendingMethods        func() map[string]bool
 	builtinLendingMethods func() map[string]bool
@@ -87,7 +87,7 @@ func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hi
 	}
 	slices.Sort(h.classes)
 	h.classes = slices.Compact(h.classes)
-	h.descendants = sync.OnceValue(h.readDescendants)
+	h.descent = newDescent(cb, h.classes, files)
 	h.lendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(h.classes) })
 	h.builtinLendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(builtinClasses()) })
 	return h
@@ -103,6 +103,17 @@ func (h *Hierarchy) Class(name string) (codex.Class, bool) {
 		return apart.Class(name)
 	}
 	return codex.Class{}, false
+}
+
+func (h *Hierarchy) Declaration(name string) (codex.ClassLike, bool) {
+	if declared, ok := h.descent.declaration(name); ok {
+		return declared, true
+	}
+	k, ok := h.Class(name)
+	if !ok {
+		return codex.ClassLike{}, false
+	}
+	return k.Decl(), true
 }
 
 func (h *Hierarchy) consulted(class string) (*codex.Codebase, bool) {
@@ -143,14 +154,14 @@ func (h *Hierarchy) Owns(m codex.Member) bool { return h.owned[m.File().Path()] 
 
 func (h *Hierarchy) Canonical(class string) string {
 	trimmed := strings.TrimLeft(class, token.TextNamespaceSeparator)
-	if k, ok := h.Class(trimmed); ok {
-		return k.Name()
+	if declared, ok := h.Declaration(trimmed); ok {
+		return declared.Name()
 	}
 	return trimmed
 }
 
 func (h *Hierarchy) Exists(class string) bool {
-	_, ok := h.Class(class)
+	_, ok := h.Declaration(class)
 	return ok
 }
 
@@ -160,11 +171,11 @@ func (h *Hierarchy) Interface(class string) bool {
 }
 
 func (h *Hierarchy) kind(class string) (symbols.ClassKind, bool) {
-	k, ok := h.Class(class)
+	declared, ok := h.Declaration(class)
 	if !ok {
 		return 0, false
 	}
-	return k.Decl().Kind(), true
+	return declared.Kind(), true
 }
 
 func (h *Hierarchy) IsTrait(class string) bool {
@@ -181,37 +192,20 @@ func (h *Hierarchy) UsesTrait(class, trait string) bool {
 }
 
 func (h *Hierarchy) Instantiable(class string) bool {
-	k, ok := h.Class(class)
+	declared, ok := h.Declaration(class)
 	if !ok {
 		return false
 	}
-	switch k.Decl().Kind() {
+	switch declared.Kind() {
 	case symbols.Enum:
 		return true
 	case symbols.Class:
-		return k.Decl().Flags()&symbols.Abstract == 0
+		return declared.Flags()&symbols.Abstract == 0
 	}
 	return false
 }
 
-func (h *Hierarchy) Descendants(class string) []string {
-	return h.descendants()[strings.ToLower(class)]
-}
-
-func (h *Hierarchy) readDescendants() map[string][]string {
-	descendants := map[string][]string{}
-	for _, name := range h.classes {
-		class, ok := h.cb.Class(name)
-		if !ok {
-			continue
-		}
-		for ancestor := range class.Ancestors() {
-			at := strings.ToLower(ancestor.Name())
-			descendants[at] = append(descendants[at], name)
-		}
-	}
-	return descendants
-}
+func (h *Hierarchy) Descendants(class string) []string { return h.descent.of(class) }
 
 func (h *Hierarchy) Runtimes(class string) []string {
 	return append([]string{class}, h.Descendants(class)...)

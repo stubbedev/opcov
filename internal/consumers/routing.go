@@ -30,8 +30,8 @@ func middlewareConfiguration(x *index.Index) routes.Configuration {
 		}
 	}
 	var kernels []string
-	for _, class := range h.Classes() {
-		if h.Instantiable(class) && h.Is(class, routes.HTTPKernel) {
+	for _, class := range h.Runtimes(routes.HTTPKernel) {
+		if h.Instantiable(class) {
 			kernels = append(kernels, class)
 		}
 	}

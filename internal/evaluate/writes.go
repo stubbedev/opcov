@@ -164,11 +164,11 @@ func (e *Evaluator) methodWriters(name string) []writer {
 	if e.writers == nil {
 		e.writers = map[string][]writer{}
 		for _, class := range e.Hierarchy.Classes() {
-			k, ok := e.Hierarchy.Class(class)
+			declared, ok := e.Hierarchy.Declaration(class)
 			if !ok {
 				continue
 			}
-			for m := range k.Decl().Members() {
+			for m := range declared.Members() {
 				if m.Kind() == symbols.Method {
 					if found := writersOf(m); len(found) > 0 {
 						at := strings.ToLower(m.Name())
