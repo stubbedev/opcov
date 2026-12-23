@@ -70,7 +70,7 @@ func (r revisions) registrationsDiffer(changed []string) bool {
 		var hooks [2]views.Hooks
 		for i, x := range []*Index{r.base, r.head} {
 			if source, ok := x.Source(path); ok {
-				found[i], hooks[i] = source.registrations(), source.viewHooks()
+				found[i], hooks[i] = source.registrations(), source.hooks()
 			}
 		}
 		return !slices.Equal(found[0], found[1]) || !hooks[0].Same(hooks[1])

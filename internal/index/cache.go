@@ -179,7 +179,7 @@ func (f cachedFile) decode(path, abs, src string) (scanned, error) {
 		if err != nil {
 			return scanned{}, err
 		}
-		source.Src, source.Tree, source.Names = src, tree, names.Resolve(tree, src)
+		source.hold(src, tree, names.Resolve(tree, src))
 	}
 	return scanned{source: source, table: table, reach: f.reach, cached: f}, nil
 }

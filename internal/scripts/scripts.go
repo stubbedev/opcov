@@ -135,7 +135,7 @@ func Parse(files Files, abs string) (Parsed, error) {
 	if err != nil {
 		return Parsed{}, fmt.Errorf(errParse, abs, err)
 	}
-	return Parsed{Abs: abs, Src: src, Tree: tree, Names: names.Resolve(tree, src)}, nil
+	return NewParsed(abs, src, tree, names.Resolve(tree, src)), nil
 }
 
 type wiring struct {

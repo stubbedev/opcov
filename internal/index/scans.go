@@ -11,6 +11,7 @@ import (
 
 type Scans struct {
 	previous *Cache
+	snapshot *snapshot
 	mu       sync.Mutex
 	held     map[scanKey]*heldScan
 }
@@ -29,7 +30,7 @@ type heldScan struct {
 }
 
 func NewScans(previous *Cache) *Scans {
-	return &Scans{previous: previous, held: map[scanKey]*heldScan{}}
+	return &Scans{previous: previous, snapshot: newSnapshot(), held: map[scanKey]*heldScan{}}
 }
 
 func (x *Index) Scans() *Scans {
@@ -62,6 +63,9 @@ func (s *Scans) once(key scanKey, load func() (scanned, error)) (scanned, error)
 	held.once.Do(func() {
 		if held.file, held.err = load(); held.err == nil {
 			held.file.source.retain()
+			if held.file.reach.parsed() {
+				held.file.source.prepare()
+			}
 		}
 	})
 	if held.err != nil {

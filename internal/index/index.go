@@ -27,6 +27,7 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/views"
 )
@@ -52,6 +53,9 @@ type Source struct {
 	Scan       *codex.File
 	References []string
 	includes   []string
+	parsed     scripts.Parsed
+	hooks      func() views.Hooks
+	bodies     func() modelBodies
 	users      atomic.Int32
 }
 
@@ -265,20 +269,33 @@ func (w *walker) drain() error {
 
 func (w *walker) codebase() scripts.Codebase {
 	var sources []scripts.Parsed
-	declared := map[string]int{}
 	for _, f := range w.files {
 		if f.reach == everything {
 			sources = append(sources, f.source.Parsed())
 		}
-		for class := range f.source.Scan.Classes() {
+	}
+	return scripts.Codebase{Sources: sources, Declarers: w.declarers}
+}
+
+func (w *walker) declarers(methods map[string]bool) map[string]int {
+	found := make([][]string, len(w.files))
+	parallel.For(len(w.files), func(i int) {
+		for class := range w.files[i].source.Scan.Classes() {
 			for m := range class.Members() {
-				if m.Kind() == symbols.Method {
-					declared[strings.ToLower(m.Name())]++
+				if m.Kind() != symbols.Method {
+					continue
+				}
+				if name := strings.ToLower(m.Name()); methods[name] {
+					found[i] = append(found[i], name)
 				}
 			}
 		}
+	})
+	declared := map[string]int{}
+	for _, name := range slices.Concat(found...) {
+		declared[name]++
 	}
-	return scripts.Codebase{Sources: sources, Declarers: func(method string) int { return declared[method] }}
+	return declared
 }
 
 func (w *walker) settle() error {
@@ -307,21 +324,25 @@ func (w *walker) facadeRoots(app *application.App) error {
 }
 
 func (w *walker) containerKeys(app *application.App) error {
+	bound := make([][]string, len(w.files))
+	parallel.For(len(w.files), func(i int) {
+		if w.files[i].reach != everything {
+			return
+		}
+		for key := range w.files[i].source.words() {
+			if concrete, ok := app.Concrete(key); ok {
+				bound[i] = append(bound[i], concrete)
+			}
+		}
+	})
 	looked := map[string]bool{}
-	for _, f := range w.files {
-		if f.reach != everything {
+	for _, concrete := range slices.Concat(bound...) {
+		if looked[concrete] {
 			continue
 		}
-		for key := range f.source.words() {
-			if looked[key] {
-				continue
-			}
-			looked[key] = true
-			if concrete, ok := app.Concrete(key); ok {
-				if abs, ok := w.p.ClassFile(concrete); ok {
-					w.claim(abs, declarations)
-				}
-			}
+		looked[concrete] = true
+		if abs, ok := w.p.ClassFile(concrete); ok {
+			w.claim(abs, declarations)
 		}
 	}
 	return w.drain()
@@ -379,7 +400,8 @@ func (w *walker) running() []scanned {
 	})
 }
 
-func reachable(p *Project, scans *Scans) (walk, error) {
+func reachable(live *Project, scans *Scans) (walk, error) {
+	p := live.on(scans.snapshot)
 	w := &walker{p: p, scans: scans, seen: map[string]reach{}, looked: map[string]bool{}}
 	for _, abs := range p.SourceFiles() {
 		w.claim(abs, everything)
@@ -439,7 +461,7 @@ func reachable(p *Project, scans *Scans) (walk, error) {
 	}
 	var app *application.App
 	if installed != nil {
-		if app, err = discover(p, packages, w.running(), providers); err != nil {
+		if app, err = discover(live, packages, w.running(), providers); err != nil {
 			return walk{}, err
 		}
 		if err := w.facadeRoots(app); err != nil {
@@ -487,9 +509,22 @@ func follow(p *Project, from laravel.Project, installed *laravel.Installation) (
 	return scripts.Follow(p, app, known)
 }
 
-func (s *Source) Parsed() scripts.Parsed {
-	return scripts.Parsed{Abs: s.Abs, Src: s.Src, Tree: s.Tree, Names: s.Names}
+func (s *Source) hold(src string, tree *ast.File, resolved *names.Table) {
+	s.Src, s.Tree, s.Names = src, tree, resolved
+	s.parsed = scripts.NewParsed(s.Abs, src, tree, resolved)
+	s.hooks = sync.OnceValue(func() views.Hooks { return views.Collect(tree, src, resolved) })
+	s.bodies = sync.OnceValue(func() modelBodies { return readModelBodies(s) })
 }
+
+func (s *Source) prepare() {
+	s.parsed.Prepare()
+	s.hooks()
+	s.bodies()
+}
+
+func (s *Source) Parsed() scripts.Parsed { return s.parsed }
+
+func (s *Source) Lowered() string { return s.parsed.Lowered() }
 
 func aliases(p *Project, installed *laravel.Installation) (scanned, error) {
 	found, err := installed.Aliases()
@@ -526,18 +561,15 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 	source := &Source{
 		Path:       path,
 		Abs:        v.abs,
-		Src:        src,
-		Names:      resolved,
 		Scan:       codex.Scan(v.abs, tree, src, resolved, table),
 		References: referencedClasses(tree, src, resolved, v.reach),
 		includes:   included(abs, table),
 	}
 	f := scanned{source: source, table: table, reach: v.reach}
 	if v.reach.parsed() {
-		source.Tree = tree
+		source.hold(src, tree, resolved)
 		return f, nil
 	}
-	source.Src = ""
 	if err := tree.Close(); err != nil {
 		return scanned{}, fmt.Errorf(errParse, v.abs, err)
 	}

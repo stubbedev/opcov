@@ -10,6 +10,8 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/parallel"
 )
 
 type deferral uint8
@@ -39,7 +41,7 @@ type provided struct {
 
 type Codebase struct {
 	Sources   []Parsed
-	Declarers func(method string) int
+	Declarers func(methods map[string]bool) map[string]int
 }
 
 type resolution struct {
@@ -177,13 +179,13 @@ func (f *Follower) provide(registered []Provider) error {
 			if err != nil {
 				return err
 			}
-			loads := collect(p, nil)
+			loads := p.inclusions()
 			if err := p.Tree.Close(); err != nil {
 				return err
 			}
 			below := lineage[:position]
 			var inclusions []inclusion
-			for _, i := range loads.inclusions {
+			for _, i := range loads {
 				declaredHere := i.enclosing != nil && sameClass(i.enclosing.name, s.name)
 				runs := i.within == token.TextNone || !slices.ContainsFunc(below, func(lower shape) bool { return lower.overrides(i.within) })
 				if declaredHere && runs {
@@ -197,7 +199,7 @@ func (f *Follower) provide(registered []Provider) error {
 }
 
 func (f *Follower) Visit(p Parsed) []string {
-	return f.include(p.Abs, collect(p, nil).inclusions, token.TextNone)
+	return f.include(p.Abs, p.inclusions(), token.TextNone)
 }
 
 func (f *Follower) include(includer string, inclusions []inclusion, late string) []string {
@@ -326,13 +328,17 @@ type sited struct {
 }
 
 func (f *Follower) callSites(c Codebase, methods map[string]bool) []sited {
-	var sites []sited
-	for _, p := range c.Sources {
-		for _, site := range collect(p, methods).calls {
-			sites = append(sites, sited{caller: p.Abs, site: site})
+	found := make([][]sited, len(c.Sources))
+	parallel.For(len(c.Sources), func(i int) {
+		p := c.Sources[i]
+		if !p.names(methods) {
+			return
 		}
-	}
-	return sites
+		for _, site := range collect(p, methods).calls {
+			found[i] = append(found[i], sited{caller: p.Abs, site: site})
+		}
+	})
+	return slices.Concat(found...)
 }
 
 func (f *Follower) called(p pendingLoad, sites []sited, unique bool) resolution {
@@ -371,9 +377,9 @@ func (f *Follower) resolvePending(c Codebase) []resolution {
 	if len(methods) == 0 {
 		return resolved
 	}
-	sites := f.callSites(c, methods)
+	sites, declarers := f.callSites(c, methods), c.Declarers(methods)
 	for i, p := range f.pending {
-		unique := p.inclusion.method != token.TextNone && c.Declarers(lower(p.inclusion.method)) <= 1
+		unique := p.inclusion.method != token.TextNone && declarers[lower(p.inclusion.method)] <= 1
 		resolved[i] = f.called(p, sites, unique)
 	}
 	return resolved

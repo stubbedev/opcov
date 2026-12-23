@@ -74,7 +74,7 @@ type Hierarchy struct {
 }
 
 func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hierarchy {
-	h := &Hierarchy{cb: cb, app: app, bodies: readModelBodies(files), declaredIn: map[string]string{}, owned: map[string]bool{}}
+	h := &Hierarchy{cb: cb, app: app, bodies: mergedModelBodies(files), declaredIn: map[string]string{}, owned: map[string]bool{}}
 	for _, f := range files {
 		h.owned[f.source.Abs] = f.reach == everything
 		for class := range f.source.Scan.Classes() {

@@ -53,6 +53,7 @@ type Project struct {
 	psr4        map[string]json.RawMessage
 	developed   bool
 	overlay     map[string]Overlaid
+	disk        disk
 	fsys        fs.FS
 	env         composer.Environment
 }
@@ -74,7 +75,7 @@ func Open(root string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf(errManifest, root, err)
 	}
-	p := &Project{root: root, fsys: hostfs.OS(), env: composer.OSHost().Environ}
+	p := &Project{root: root, disk: liveDisk{hostfs.OS()}, fsys: hostfs.OS(), env: composer.OSHost().Environ}
 	if err := p.load(p.fsys); err != nil {
 		return nil, err
 	}
@@ -193,6 +194,16 @@ func (p *Project) Overlaid(overlay map[string]Overlaid) (*Project, error) {
 	return &overlaid, nil
 }
 
+func (p *Project) on(s *snapshot) *Project {
+	fixed := *p
+	fixed.disk, fixed.fsys = s, s
+	if overlay, ok := p.fsys.(overlayFS); ok {
+		overlay.base = s
+		fixed.fsys = overlay
+	}
+	return &fixed
+}
+
 func (p *Project) WithEnv(env composer.Environment) *Project {
 	given := *p
 	given.env = env
@@ -287,12 +298,7 @@ func (p *Project) AllFiles() []string { return p.filesUnder(slices.Concat(p.scop
 func (p *Project) filesUnder(entries []string) []string {
 	var files []string
 	for _, entry := range entries {
-		_ = hostfs.Walk(p.fsys, entry, func(abs string, dir bool) bool {
-			if !dir && scripts.IsPHP(abs) {
-				files = append(files, strings.Clone(abs))
-			}
-			return true
-		})
+		files = append(files, p.disk.phpFiles(entry)...)
 	}
 	if len(p.overlay) > 0 {
 		files = slices.DeleteFunc(files, func(file string) bool {

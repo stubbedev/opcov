@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -75,26 +76,32 @@ func newModelBodies() modelBodies {
 	return modelBodies{casts: map[string]MethodCasts{}, getters: map[methodKey]string{}, relations: map[methodKey]Relation{}}
 }
 
-func readModelBodies(files []scanned) modelBodies {
+func mergedModelBodies(files []scanned) modelBodies {
 	b := newModelBodies()
 	for _, f := range files {
-		if f.reach == everything {
-			b.read(f.source)
+		if f.reach != everything {
+			continue
 		}
+		read := f.source.bodies()
+		maps.Copy(b.casts, read.casts)
+		maps.Copy(b.getters, read.getters)
+		maps.Copy(b.relations, read.relations)
+		b.replaces.casts = b.replaces.casts || read.replaces.casts
+		b.replaces.macros = append(b.replaces.macros, read.replaces.macros...)
 	}
 	return b
 }
 
 func declaresModelBodies(s *Source) bool {
-	b := newModelBodies()
-	b.read(s)
+	b := s.bodies()
 	return len(b.casts)+len(b.getters)+len(b.relations) > 0 || b.replaces.any()
 }
 
-func (b *modelBodies) read(s *Source) {
+func readModelBodies(s *Source) modelBodies {
 	if !slices.ContainsFunc(modelBodyWords, func(word string) bool { return strings.Contains(s.Src, word) }) {
-		return
+		return modelBodies{}
 	}
+	b := newModelBodies()
 	r := bodyReader{s: s, in: consteval.New(s.Src, s.Names, consteval.Options{})}
 	b.replaces.read(&r)
 	declared := map[uint32]codex.ClassLike{}
@@ -130,6 +137,7 @@ func (b *modelBodies) read(s *Source) {
 		})
 		return true
 	})
+	return b
 }
 
 func returns(body ast.Node) []ast.Expr {

@@ -78,7 +78,7 @@ func (x *Index) rebuild(old, edited *Source) Rebuild {
 	case skeleton(old) != skeleton(edited):
 		return Declarations
 	case x.extends(edited, frameworkBases) || declaresModelBodies(old) || declaresModelBodies(edited) ||
-		!slices.Equal(old.registrations(), edited.registrations()) || !old.viewHooks().Same(edited.viewHooks()):
+		!slices.Equal(old.registrations(), edited.registrations()) || !old.hooks().Same(edited.hooks()):
 		return FrameworkFacts
 	case x.rekeys(x.propertyWrites(old).statics, x.readPropertyWrites(edited).statics):
 		return FrameworkFacts

@@ -122,8 +122,6 @@ func (s *shapes) Contents(path string) (string, bool) {
 	return string(data), true
 }
 
-func (s *Source) viewHooks() views.Hooks { return views.Collect(s.Tree, s.Src, s.Names) }
-
 func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provider) (*views.Catalog, []views.Untyped, error) {
 	var hooks views.Hooks
 	var untyped []views.Untyped
@@ -131,7 +129,7 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 		if !f.reach.parsed() {
 			continue
 		}
-		found := f.source.viewHooks()
+		found := f.source.hooks()
 		untyped = append(untyped, views.Rejected(f.source.Path, found)...)
 		hooks.Extend(found)
 	}

@@ -3,6 +3,8 @@ package scripts
 import (
 	"reflect"
 	"slices"
+	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
@@ -110,6 +112,32 @@ type Parsed struct {
 	Src   string
 	Tree  *ast.File
 	Names *names.Table
+
+	lowered    func() string
+	inclusions func() []inclusion
+}
+
+func NewParsed(abs, src string, tree *ast.File, resolved *names.Table) Parsed {
+	p := Parsed{Abs: abs, Src: src, Tree: tree, Names: resolved, lowered: sync.OnceValue(func() string { return lower(src) })}
+	unlinked := p
+	p.inclusions = sync.OnceValue(func() []inclusion { return collect(unlinked, nil).inclusions })
+	return p
+}
+
+func (p Parsed) Lowered() string { return p.lowered() }
+
+func (p Parsed) Prepare() {
+	p.lowered()
+	p.inclusions()
+}
+
+func (p Parsed) names(methods map[string]bool) bool {
+	for method := range methods {
+		if strings.Contains(p.lowered(), method) {
+			return true
+		}
+	}
+	return false
 }
 
 func collect(p Parsed, methods map[string]bool) Loads {
@@ -473,5 +501,5 @@ func (c *collector) staticCall(call ast.StaticCall) {
 }
 
 func SameLoads(a, b Parsed) bool {
-	return reflect.DeepEqual(collect(a, nil).inclusions, collect(b, nil).inclusions)
+	return reflect.DeepEqual(a.inclusions(), b.inclusions())
 }
