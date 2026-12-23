@@ -29,9 +29,10 @@ const (
 )
 
 type inferredType struct {
-	typ   types.Type
-	asked map[memberRef]bool
-	depth int
+	typ     types.Type
+	asked   map[memberRef]bool
+	depth   int
+	failure string
 }
 
 type inferredBody struct {
@@ -53,20 +54,16 @@ type inferredReturns struct {
 	rounds  [inferenceRounds]inferenceRound
 	from    *inferredReturns
 	touched func(*index.Source) bool
-	failed  sync.Map
-}
-
-func (r *inferredReturns) fail(path string, err error) {
-	r.failed.LoadOrStore(Untyped{Path: path, Error: err.Error()}, true)
 }
 
 func (r *inferredReturns) failures() []Untyped {
-	var failures []Untyped
-	r.failed.Range(func(failure, _ any) bool {
-		failures = append(failures, failure.(Untyped))
-		return true
-	})
-	return failures
+	found := map[Untyped]bool{}
+	for _, body := range r.all() {
+		if body.read.failure != "" {
+			found[Untyped{Path: body.path, Error: body.read.failure}] = true
+		}
+	}
+	return slices.Collect(maps.Keys(found))
 }
 
 func (s *Searcher) returnedTypes() analyzer.Extensions {
@@ -112,7 +109,7 @@ func (s *Searcher) reinferReturns(touched func(*index.Source) bool, names index.
 	s.infers(after)
 }
 
-func (s *Searcher) shareReturns(donor *Searcher, touched func(*index.Source) bool, names index.Names) index.Names {
+func (s *Searcher) shareReturns(donor *Searcher, touched func(*index.Source) bool, names index.Names) {
 	given, own := donor.returned(), s.inferReturns()
 	touched = oncePerSource(touched)
 	own.from, own.touched = given, touched
@@ -124,15 +121,12 @@ func (s *Searcher) shareReturns(donor *Searcher, touched func(*index.Source) boo
 			}
 		}
 	}
-	moved := own.moved(given, slices.Sorted(maps.Keys(paths)))
-	if len(moved) == 0 {
+	if !own.moved(given, slices.Sorted(maps.Keys(paths))) {
 		s.infers(given)
-		return moved
+		return
 	}
 	own.differing(given.all(), names)
 	s.infers(own)
-	s.spread(moved)
-	return moved
 }
 
 func oncePerSource(decide func(*index.Source) bool) func(*index.Source) bool {
@@ -143,30 +137,6 @@ func oncePerSource(decide func(*index.Source) bool) func(*index.Source) bool {
 		}
 		known, _ := decided.LoadOrStore(source.Path, decide(source))
 		return known.(bool)
-	}
-}
-
-func (s *Searcher) spread(moved index.Names) {
-	pending := s.x.Sources()
-	for grown := 0; grown < len(moved); {
-		grown = len(moved)
-		var left []*index.Source
-		for _, source := range pending {
-			if !moved.MentionedIn(source.Src) {
-				left = append(left, source)
-				continue
-			}
-			s.addInferred(source, moved)
-		}
-		pending = left
-	}
-}
-
-func (s *Searcher) addInferred(source *index.Source, into index.Names) {
-	for d := range ownBodies(source) {
-		if refinable(s.x.Hierarchy(), d.member) {
-			into.Add(d.member.Name())
-		}
 	}
 }
 
@@ -197,7 +167,7 @@ func (r *inferredReturns) returnedBy(source *index.Source, declared ownBody, rou
 func (r *inferredReturns) reading(source *index.Source, declared ownBody, at memberRef, round int) *inferredType {
 	if r.from != nil && !r.touched(source) {
 		if known, ok := r.from.known(at, round); ok && r.agrees(known.asked, round) {
-			return &inferredType{typ: known.typ, asked: known.asked}
+			return &inferredType{typ: known.typ, asked: known.asked, failure: known.failure}
 		}
 	}
 	if block, ok := bodyAt(source, declared.member.Span()); !ok || !traceable(block) {
@@ -277,41 +247,22 @@ func (r *inferredReturns) differing(before []placedType, into index.Names) {
 	}
 }
 
-func (r *inferredReturns) moved(other *inferredReturns, paths []string) index.Names {
-	moved, called := index.Names{}, index.Names{}
-	for _, callee := range slices.Concat(r.callees, other.callees) {
-		called.Add(callee.Name)
-	}
-	for _, path := range paths {
+func (r *inferredReturns) moved(other *inferredReturns, paths []string) bool {
+	return slices.ContainsFunc(paths, func(path string) bool {
 		if !slices.Equal(r.s.declaredReturns(path), other.s.declaredReturns(path)) {
-			r.s.addCalled(path, called, moved)
-			other.s.addCalled(path, called, moved)
-			continue
+			return true
 		}
 		source, ok := r.s.x.Source(path)
 		if !ok {
-			continue
+			return false
 		}
 		for declared := range ownBodies(source) {
-			body := refOf(declared.class, declared.member.Name())
-			if refinable(r.h, declared.member) && !r.repeats(other, path, body) {
-				moved.Add(declared.member.Name())
+			if refinable(r.h, declared.member) && !r.repeats(other, path, refOf(declared.class, declared.member.Name())) {
+				return true
 			}
 		}
-	}
-	return moved
-}
-
-func (s *Searcher) addCalled(path string, called, into index.Names) {
-	source, ok := s.x.Source(path)
-	if !ok {
-		return
-	}
-	for declared := range ownBodies(source) {
-		if name := declared.member.Name(); called.MentionedIn(name) {
-			into.Add(name)
-		}
-	}
+		return false
+	})
 }
 
 func (r *inferredReturns) repeats(other *inferredReturns, path string, body memberRef) bool {
@@ -471,7 +422,7 @@ func (r *bodyReader) read(source *index.Source, member codex.Member) *inferredTy
 	read := &inferredType{asked: r.asked}
 	isolated, err := index.Reparse(source, source.Isolated(member.Span()))
 	if err != nil {
-		r.returns.fail(source.Path, err)
+		read.failure = err.Error()
 		return read
 	}
 	isolated.Scan = source.Scan
@@ -484,7 +435,7 @@ func (r *bodyReader) read(source *index.Source, member codex.Member) *inferredTy
 		}
 	}
 	if err := isolated.Tree.Close(); err != nil {
-		r.returns.fail(source.Path, err)
+		read.failure = err.Error()
 	}
 	return read
 }

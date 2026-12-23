@@ -21,6 +21,7 @@ const (
 	errLeftOver = "%w: %d of %d stored results are there"
 	errTexts    = "%w: the checksum of the sources does not match"
 	errFreeze   = "cannot store what %s uses: %w"
+	errReturns  = "cannot read the stored return types: %w"
 )
 
 var ErrCorruptResults = frozen.ErrCorrupt
@@ -51,10 +52,11 @@ type storedFile [partCount][]byte
 // The texts and files of decoded results are views of the data they were
 // decoded from.
 type Results struct {
-	trace index.Trace
-	texts []string
-	paths []string
-	files []storedFile
+	trace   index.Trace
+	texts   []string
+	paths   []string
+	files   []storedFile
+	returns []byte
 }
 
 func codecOf[T any](implementations ...any) func() *frozen.Codec[T] {
@@ -105,10 +107,11 @@ var (
 	factsCodec    = codecOf[facts](occurring...)
 	hooksCodec    = codecOf[hooks](occurring...)
 	wiringCodec   = codecOf[wiring](occurring...)
+	returnsCodec  = codecOf[storedReturns]()
 )
 
 func fingerprint(identity []byte) []byte {
-	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), factsCodec().Fingerprint(), hooksCodec().Fingerprint(), wiringCodec().Fingerprint(), identity))
+	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), factsCodec().Fingerprint(), hooksCodec().Fingerprint(), wiringCodec().Fingerprint(), returnsFingerprint(), identity))
 	return sum[:]
 }
 
@@ -141,6 +144,10 @@ func DecodeResults(data, identity []byte) (*Results, error) {
 			data = data[size:]
 		}
 	}
+	if size, err = frozen.Check(data); err != nil {
+		return nil, fmt.Errorf(errReturns, err)
+	}
+	r.returns = data[:size:size]
 	return r, nil
 }
 
@@ -199,7 +206,8 @@ func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
 			}
 		}
 	}
-	return nil
+	_, err = w.Write(r.returns)
+	return err
 }
 
 func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overlaid) (*index.Index, error)) (donor *index.Index, err error) {
@@ -235,6 +243,11 @@ func (s *Searcher) hold(r *Results) {
 		stored := r.files[at][partFacts]
 		s.memos[i] = &memo{stored: stored, unstorable: stored == nil}
 	})
+	s.returned = sync.OnceValue(func() *inferredReturns {
+		returns := s.inferReturns()
+		returnsCodec().Thaw(r.returns).into(returns)
+		return returns
+	})
 }
 
 func (s *Searcher) holdHooks(r *Results) {
@@ -253,24 +266,6 @@ func (s *Searcher) holdWirings(r *Results) {
 			s.wirings[i] = wiringCodec().Thaw(r.files[at][partWiring])
 		}
 	})
-}
-
-func (s *Searcher) forgetStored(touched func(*index.Source) bool) {
-	if !slices.ContainsFunc(s.memos, func(m *memo) bool { return m.stored != nil }) {
-		return
-	}
-	moved := index.Names{}
-	for _, source := range s.x.Sources() {
-		if touched(source) {
-			s.addInferred(source, moved)
-		}
-	}
-	s.spread(moved)
-	for i, source := range s.x.Sources() {
-		if s.memos[i].stored != nil && moved.MentionedIn(source.Src) {
-			s.memos[i] = &memo{}
-		}
-	}
 }
 
 func (s *Searcher) Results() (*Results, error) {
@@ -300,9 +295,11 @@ func (s *Searcher) Results() (*Results, error) {
 			errs[i] = fmt.Errorf(errFreeze, sources[i].Path, err)
 		}
 	})
-	if err := errors.Join(errs...); err != nil {
+	returns, err := returnsCodec().Freeze(s.returned().stored())
+	if err = errors.Join(append(errs, err)...); err != nil {
 		return nil, err
 	}
+	r.returns = returns
 	return r, nil
 }
 

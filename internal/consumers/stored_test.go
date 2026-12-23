@@ -246,3 +246,19 @@ func TestAnEditInPlaceForgetsTheStoredResultsItMoves(t *testing.T) {
 		t.Errorf("the facts of %v differ from fresh ones", unequal)
 	}
 }
+
+func TestAFileNobodyUsesLeavesTheStoredResultsOfOthers(t *testing.T) {
+	e := returningProject(t)
+	fresh, _ := e.reusing(nil)
+	fresh.Warm()
+	e.class("Alone", "class Alone", "public function make() { return new Repo(); }\npublic function pass() { return $this->make(); }")
+	s, _ := e.reusing(e.stored(fresh))
+	for i, source := range s.x.Sources() {
+		if source.Path != sharedDirectory+"Alone.php" && s.memos[i].stored == nil && !s.memos[i].unstorable {
+			t.Errorf("%s is analysed again", source.Path)
+		}
+	}
+	if unequal := e.unlikeFresh(s); len(unequal) > 0 {
+		t.Errorf("the facts of %v differ from fresh ones", unequal)
+	}
+}

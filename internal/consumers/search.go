@@ -266,7 +266,6 @@ func (s *Searcher) Edit(path string, contents []byte) (index.Rebuild, error) {
 		return source.Path == path || edited.Names.MentionedIn(source.Src)
 	}
 	s.reinferReturns(touched, edited.Names)
-	s.forgetStored(touched)
 	parallel.For(len(s.memos), func(i int) {
 		if edited.Names.MentionedIn(s.x.Sources()[i].Src) {
 			s.memos[i] = &memo{}
@@ -301,7 +300,7 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 		}
 		return sources[0] != sources[1] || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src)
 	}
-	moved := s.shareReturns(donor, touched, affected.Names)
+	s.shareReturns(donor, touched, affected.Names)
 	shared := make([]bool, len(s.memos))
 	parallel.For(len(s.memos), func(i int) {
 		source := s.x.Sources()[i]
@@ -309,9 +308,6 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 			return
 		}
 		from, _ := donor.x.Position(source.Path)
-		if !donor.memos[from].analysed() && moved.MentionedIn(source.Src) {
-			return
-		}
 		s.memos[i] = donor.memos[from]
 		shared[i] = true
 	})
