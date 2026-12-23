@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	testdata      = "testdata"
+	testdata      = "../../tests/phpt/paths/fixtures"
 	functionsFile = "functions.php"
 	functionsJSON = "functions.json"
 	manyListed    = 100
