@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/laravel"
 	application "github.com/stubbedev/phpkit/plugins/laravel"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -406,6 +407,13 @@ func (h *Hierarchy) Sees(scope Scope, audience Audience) bool {
 	return slices.ContainsFunc(audience.Classes, func(root string) bool {
 		return h.Is(scope.Class, root) || h.Is(root, scope.Class) || h.UsesTrait(scope.Class, root)
 	})
+}
+
+func (h *Hierarchy) migrations() laravel.Migrations {
+	if h.app == nil {
+		return laravel.Migrations{}
+	}
+	return h.app.Migrations()
 }
 
 func (h *Hierarchy) Facades() []string {

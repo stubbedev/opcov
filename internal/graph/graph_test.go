@@ -541,7 +541,11 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		locating  = "app/Shared/Locating.php"
 		keeping   = "app/Shared/Keeping.php"
 		unkeeping = "app/Shared/Unkeeping.php"
+		migration = "database/migrations/2020_create_posts.php"
+		guards    = "config/auth.php"
 	)
+	creates := index.Contents([]byte("<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\nuse Illuminate\\Database\\Schema\\Blueprint;\nuse Illuminate\\Support\\Facades\\Schema;\n\n" +
+		"return new class extends Migration\n{\n    public function up(): void\n    {\n        Schema::create('posts', function (Blueprint $table) {\n            $table->id();\n        });\n    }\n};\n"))
 	running := "    public function run(): string\n    {\n        return '';\n    }\n"
 	made := func(class, body string) index.Overlaid {
 		return sharedClass("Maker", "", "    public function make(): "+class+"\n    {\n        "+body+"\n    }\n")
@@ -596,7 +600,8 @@ func TestABaseSharesTheHeadsFactsTheDiffCannotReach(t *testing.T) {
 		{"a class header", map[string]index.Overlaid{first: sharedClass("First", "/** @deprecated */\n", running)}, []string{first}, nil, []string{chain, bystander}},
 		{"a class an unchanged file refers to", map[string]index.Overlaid{first: index.Absent()}, []string{first}, nil, []string{chain, bystander}},
 		{"the manifest", nil, []string{index.RootManifest}, nil, []string{chain, bystander}},
-		{"a script that is no source", nil, []string{"database/migrations/2020_create_posts.php"}, nil, []string{chain, bystander}},
+		{"a migration the head lacks", map[string]index.Overlaid{migration: creates}, []string{migration}, nil, []string{chain, bystander}},
+		{"the configuration of the guards", map[string]index.Overlaid{guards: index.Contents([]byte("<?php\n\nreturn ['guards' => ['web' => ['driver' => 'session', 'provider' => 'users']]];\n"))}, []string{guards}, nil, []string{chain, bystander}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			base := maps.Clone(head)

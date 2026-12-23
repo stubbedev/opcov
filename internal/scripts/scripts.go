@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/token"
@@ -119,6 +120,13 @@ func (a Application) directory(root Root) string {
 		return a.bootstrap
 	}
 	return path.Join(a.base, rootDirectories[root])
+}
+
+func (a Application) Configures(file string) bool {
+	return slices.ContainsFunc([]Root{rootBootstrap, rootConfig}, func(root Root) bool {
+		_, inside := hostfs.Within(a.directory(root), file)
+		return inside
+	})
 }
 
 func (a Application) migrations() string {

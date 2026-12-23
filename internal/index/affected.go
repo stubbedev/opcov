@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -107,7 +108,7 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	}
 	changed := r.changed()
 	absent := r.absent()
-	if r.fixed(changed) || r.registrationsDiffer(changed) || r.rekeyed(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || !r.declarations(changed, absent) {
+	if r.fixed(changed) || r.registrationsDiffer(changed) || r.rekeyed(changed) || r.referenced(absent, changed) || r.forwardingDiffers() || r.schemaDiffers() || !r.declarations(changed, absent) {
 		return Affected{}, false
 	}
 	r.traits()
@@ -142,7 +143,7 @@ func (r revisions) fixed(changed []string) bool {
 	return slices.ContainsFunc(changed, func(path string) bool {
 		sides := r.sides(path)
 		for _, x := range []*Index{r.base, r.head} {
-			if source, ok := x.Source(path); ok && x.extends(source, fixedBases) {
+			if source, ok := x.Source(path); ok && (x.layout.Configures(source.Abs) || x.extends(source, fixedBases)) {
 				return true
 			}
 		}
@@ -183,6 +184,10 @@ func (r revisions) forwardingDiffers() bool {
 		}
 	}
 	return false
+}
+
+func (r revisions) schemaDiffers() bool {
+	return !reflect.DeepEqual(r.base.hierarchy.migrations(), r.head.hierarchy.migrations())
 }
 
 func (r revisions) traits() {
