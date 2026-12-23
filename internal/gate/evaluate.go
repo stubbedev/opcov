@@ -59,8 +59,8 @@ func (f *evaluatedFile) sites() *siteSet {
 		for _, candidate := range function.outcomes {
 			candidate.question.ask(sites)
 		}
-		if function.end != nil {
-			sites.ends[function.end.offset] = true
+		if function.end != nil && function.end.braced {
+			sites.ends[function.end.brace] = true
 		}
 		if function.paths != nil {
 			for _, end := range function.paths.Ends() {
@@ -83,7 +83,7 @@ func (f *evaluatedFile) needingTypes() []string {
 			looped := candidate.finding
 			needing = append(needing, fmt.Sprintf(needLoop, looped.ID, looped.Kind, looped.Line, f.path))
 		}
-		if function.end != nil {
+		if function.end != nil && function.end.braced {
 			needing = append(needing, fmt.Sprintf(needEnd, function.end.line, f.path))
 		}
 	}
@@ -154,7 +154,8 @@ func (c *fileContext) evaluate(index int) (evaluated, error) {
 	lastLine, _ := cfg.NewLine(last)
 	var end *endCandidate
 	if count := len(result.UncoveredLines); count > 0 && result.UncoveredLines[count-1] == lastLine {
-		end = &endCandidate{line: lastLine, offset: functionSource.EndOffset()}
+		end = &endCandidate{line: lastLine}
+		end.brace, end.braced = functionSource.ClosingBrace()
 		if hasClosing {
 			end.marked = &marked{line: lastLine, reason: closing}
 		}

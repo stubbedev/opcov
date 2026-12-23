@@ -129,6 +129,7 @@ type FunctionSource struct {
 	span          Span
 	declaration   cfg.Line
 	bytes         ast.Span
+	braced        bool
 	constructs    []Construct
 	sites         []site
 	closingMarker *string
@@ -148,6 +149,10 @@ func (f *FunctionSource) Declaration() cfg.Line {
 
 func (f *FunctionSource) EndOffset() uint32 {
 	return f.bytes.End
+}
+
+func (f *FunctionSource) ClosingBrace() (uint32, bool) {
+	return f.bytes.End, f.braced
 }
 
 func (f *FunctionSource) ClosingMarker() (string, bool) {
@@ -403,6 +408,7 @@ func (b *builder) function(function keyed) FunctionSource {
 		span:        b.index.span(function.raw.span),
 		declaration: b.index.line(function.raw.declaration),
 		bytes:       function.raw.span,
+		braced:      function.raw.braced,
 		constructs:  constructs,
 		sites:       function.raw.sites,
 	}

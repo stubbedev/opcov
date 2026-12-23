@@ -499,6 +499,28 @@ func TestGateDoesNotCountTheClosingBraceAfterACallTypedNever(t *testing.T) {
 	expectText(t, runGate(t, directory, reportPath, "--files", "app/Tokens.php:13").stdout, "    line 14 cannot run: the statement before it has type never\n")
 }
 
+const arrowSource = `<?php
+
+namespace App;
+
+final class Doubled
+{
+    public function of(array $numbers): array
+    {
+        return array_map(fn (int $number): ?int => $number * 2, $numbers);
+    }
+}
+`
+
+func TestGateCountsTheLastLineOfAnArrowFunctionThatHasNoClosingBrace(t *testing.T) {
+	directory, reportPath := linesProject(t, "app/Doubled.php", arrowSource, `"9":[]`, `"{closure}@app/Doubled.php:9-9":{"span":[9,26,9,68],"outcomes":[],"loops":[]}`)
+	composerProject(t, directory)
+	result := gateResult(t, runGate(t, directory, reportPath, "--files", "app/Doubled.php:9", "--format", "json"))
+	arrow := result.function(`{closure}@app/Doubled.php:9-9`)
+	result.expect("the line of the arrow function counts", arrow["uncovered_lines"], `[9]`)
+	result.expect("no brace makes the line unreachable", arrow["unreachable_lines"], `[]`)
+}
+
 const boardSource = `<?php
 
 namespace App;

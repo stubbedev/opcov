@@ -67,6 +67,7 @@ type closureRawKey struct {
 type rawFunction struct {
 	span        ast.Span
 	declaration uint32
+	braced      bool
 	constructs  []Construct
 	sites       []site
 }
@@ -363,31 +364,35 @@ func (c *collector) deferred() bool {
 	return c.current.deferred || c.current.constant
 }
 
-func (c *collector) enterDeclaration(key rawDeclaration, span ast.Span, declaredAt uint32, place nesting) {
+func bodied(n, body ast.Node, declaredAt uint32) rawFunction {
+	return rawFunction{span: n.Span(), declaration: declaredAt, braced: !body.IsNil() && body.Kind() == ast.KindBlock}
+}
+
+func (c *collector) enterDeclaration(key rawDeclaration, function rawFunction, place nesting) {
 	root := key
 	if place == nestedNesting {
 		root = c.current.root
 	}
 	c.push(&scope{
 		key:      key,
-		function: rawFunction{span: span, declaration: declaredAt},
+		function: function,
 		root:     root,
 		deferred: c.deferred(),
 	})
 }
 
-func (c *collector) declaration(n ast.Node, key rawDeclaration, declaredAt uint32, place nesting) {
-	c.enterDeclaration(key, n.Span(), declaredAt, place)
+func (c *collector) declaration(n, body ast.Node, key rawDeclaration, declaredAt uint32, place nesting) {
+	c.enterDeclaration(key, bodied(n, body, declaredAt), place)
 	c.children(n)
 	c.leave()
 }
 
-func (c *collector) enterClosure(span, keySpan ast.Span, declaredAt uint32) {
+func (c *collector) enterClosure(keySpan ast.Span, function rawFunction) {
 	c.closures++
 	key := closureRawKey{span: keySpan, order: c.closures, root: c.current.root, deferred: c.deferred()}
 	c.push(&scope{
 		key:      key,
-		function: rawFunction{span: span, declaration: declaredAt},
+		function: function,
 		root:     key.root,
 		deferred: key.deferred,
 	})
@@ -407,7 +412,7 @@ func (c *collector) function(function ast.FunctionDecl) {
 	}
 	key := functionRawKey{name: c.qualify(function.Name().Span().Text(c.src))}
 	declaredAt := nextToken(c.src, afterAttributes(function.Span(), function.Attrs()))
-	c.declaration(function.Node(), key, declaredAt, place)
+	c.declaration(function.Node(), function.Body().Node(), key, declaredAt, place)
 }
 
 func (c *collector) method(method ast.Method) {
@@ -417,7 +422,7 @@ func (c *collector) method(method ast.Method) {
 	if modifiers := method.Modifiers(); modifiers.Len() > 0 {
 		declaredAt = modifiers.At(0).Span().Start
 	}
-	c.declaration(method.Node(), key, declaredAt, rootNesting)
+	c.declaration(method.Node(), method.Body().Node(), key, declaredAt, rootNesting)
 }
 
 func (c *collector) introducer(span ast.Span, attributes ast.Nodes[ast.AttributeGroup], static bool) (declaredAt, keyword uint32) {
@@ -431,7 +436,7 @@ func (c *collector) introducer(span ast.Span, attributes ast.Nodes[ast.Attribute
 func (c *collector) closure(closure ast.Closure) {
 	declaredAt, keyword := c.introducer(closure.Span(), closure.Attrs(), closure.Static())
 	keySpan := ast.Span{Start: keyword, End: closure.Body().Span().End - 1}
-	c.enterClosure(closure.Span(), keySpan, declaredAt)
+	c.enterClosure(keySpan, bodied(closure.Node(), closure.Body().Node(), declaredAt))
 	c.children(closure.Node())
 	c.leave()
 }
@@ -439,7 +444,7 @@ func (c *collector) closure(closure ast.Closure) {
 func (c *collector) arrowFunction(arrow ast.ArrowFunction) {
 	declaredAt, keyword := c.introducer(arrow.Span(), arrow.Attrs(), arrow.Static())
 	keySpan := ast.Span{Start: keyword, End: nextToken(c.src, arrow.Span().End)}
-	c.enterClosure(arrow.Span(), keySpan, declaredAt)
+	c.enterClosure(keySpan, bodied(arrow.Node(), arrow.Body().Node(), declaredAt))
 	c.children(arrow.Node())
 	c.leave()
 }
@@ -493,7 +498,7 @@ func (c *collector) propertyHook(hook ast.PropertyHook) {
 		hook:     name.Span().Text(c.src),
 		at:       name.Span().Start,
 	}
-	c.declaration(hook.Node(), key, hook.Span().Start, rootNesting)
+	c.declaration(hook.Node(), hook.Body(), key, hook.Span().Start, rootNesting)
 }
 
 func (c *collector) record(span ast.Span, form shape) (constructID, bool) {

@@ -32,7 +32,8 @@ type analysedCandidate struct {
 
 type endCandidate struct {
 	line   cfg.Line
-	offset uint32
+	brace  uint32
+	braced bool
 	marked *marked
 }
 
@@ -404,9 +405,9 @@ func (e *evaluated) finish(typed *answered) FunctionResult {
 func (c *endCandidate) settle(result *FunctionResult, typed *answered) {
 	var proven Ended
 	isProven := false
-	if typed != nil {
+	if typed != nil && c.braced {
 		var never string
-		never, isProven = typed.ends[c.offset]
+		never, isProven = typed.ends[c.brace]
 		proven = EndedByType{Type: never}
 	}
 	subject := fmt.Sprintf(lineCannotRun, c.line)
