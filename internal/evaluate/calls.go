@@ -157,7 +157,7 @@ func (a *activation) functionName(call ast.Call) (names.Resolved, bool) {
 	if !ok {
 		return names.Resolved{}, false
 	}
-	return a.view.source.Names.Lookup(fetch.Name().ID())
+	return a.view.source.Names().Lookup(fetch.Name().ID())
 }
 
 func (a *activation) declaredFunction(call ast.Call) (codex.Member, bool) {

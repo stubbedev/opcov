@@ -46,7 +46,7 @@ func registersInRuntime(member string) bool {
 
 func (s *Source) registrations() []string {
 	var found []string
-	ast.Walk(s.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(s.Tree().Program().Node(), func(n ast.Node) bool {
 		var member ast.Expr
 		switch n.Kind() {
 		case ast.KindMethodCall:

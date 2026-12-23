@@ -140,7 +140,7 @@ func (r signatureReader) body(kind target.Kind, class, name string, span ast.Spa
 }
 
 func (r signatureReader) resolved(name ast.Identifier) string {
-	if found, ok := r.source.Names.Lookup(name.ID()); ok {
+	if found, ok := r.source.Names().Lookup(name.ID()); ok {
 		return found.Name
 	}
 	return name.Span().Text(r.source.Src)
@@ -151,7 +151,7 @@ func (r signatureReader) variable(v ast.Variable) string {
 }
 
 func (r signatureReader) read() {
-	ast.Walk(r.source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(r.source.Tree().Program().Node(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindClassDecl:
 			if decl := ast.Narrow[ast.ClassDecl](n); !decl.Name().IsNil() {

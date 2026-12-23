@@ -140,8 +140,8 @@ type collector struct {
 }
 
 func Collect(p scripts.Parsed) Script {
-	c := &collector{src: codex.Source{Text: p.Src, Names: p.Names}, lines: ast.NewLines(p.Src), classes: []string{token.TextNone}}
-	ast.Children(p.Tree.Program().Node(), c.walk)
+	c := &collector{src: codex.Source{Text: p.Src, Names: p.Names()}, lines: ast.NewLines(p.Src), classes: []string{token.TextNone}}
+	ast.Children(p.Tree().Program().Node(), c.walk)
 	return c.script
 }
 

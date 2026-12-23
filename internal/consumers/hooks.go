@@ -73,7 +73,7 @@ func scanHooks(source *index.Source) *hooks {
 		s.scanned[class.Span().Start] = class
 		s.properties(class)
 	}
-	s.walk(source.Tree.Program().Node())
+	s.walk(source.Tree().Program().Node())
 	s.found.gate = scanGate(source, s.scanned)
 	s.found.routes = routes.Collect(source.Parsed())
 	s.found.pest = scanPest(source)
@@ -186,7 +186,7 @@ func literalText(t types.Type) (string, bool) {
 }
 
 func (s *hookScan) src() codex.Source {
-	return codex.Source{Text: s.source.Src, Names: s.source.Names, In: codex.Enclosing{Self: s.class}}
+	return codex.Source{Text: s.source.Src, Names: s.source.Names(), In: codex.Enclosing{Self: s.class}}
 }
 
 func (s *hookScan) walk(root ast.Node) {
@@ -257,7 +257,7 @@ func (s *hookScan) attributes(groups ast.Nodes[ast.AttributeGroup]) {
 }
 
 func (s *hookScan) className(name ast.Name) string {
-	if resolved, ok := s.source.Names.Lookup(name.ID()); ok {
+	if resolved, ok := s.source.Names().Lookup(name.ID()); ok {
 		return resolved.Name
 	}
 	return name.Span().Text(s.source.Src)

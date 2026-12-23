@@ -297,7 +297,7 @@ func (f *file) asDeclared(v ast.Variable) bool {
 	if !isParam || !f.result.Enforced(param.ID()) || len(s.defs[name])+len(s.writes[name]) > 0 {
 		return false
 	}
-	native, declared := codex.NativeType(f.arena, param.Type(), codex.Source{Text: f.source.Src, Names: f.source.Names})
+	native, declared := codex.NativeType(f.arena, param.Type(), codex.Source{Text: f.source.Src, Names: f.source.Names()})
 	return declared && native.String() == f.result.TypeOf(v.ID()).String()
 }
 

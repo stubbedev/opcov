@@ -127,7 +127,7 @@ func declaring(source *index.Source, given []givenParameter) string {
 	var b strings.Builder
 	from := uint32(0)
 	bodies := map[ast.Span]uint32{}
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program().Node(), func(n ast.Node) bool {
 		if m, ok := ast.As[ast.Method](n); ok && !m.Body().IsNil() {
 			bodies[m.Span()] = m.Body().Span().Start + 1
 		}

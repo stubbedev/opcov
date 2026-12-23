@@ -216,14 +216,14 @@ type wiringScan struct {
 }
 
 func scanWiring(source *index.Source, h *index.Hierarchy, takers *nameTakers) *wiring {
-	s := &wiringScan{source: source, h: h, takers: takers, root: source.Tree.Program().Node(), flow: &classFlow{}, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
+	s := &wiringScan{source: source, h: h, takers: takers, root: source.Tree().Program().Node(), flow: &classFlow{}, scanned: map[uint32]codex.ClassLike{}, free: map[ast.NodeID]bool{}, found: wiring{
 		writes: map[string]*propertyWrites{}, everywhere: newPropertyWrites(), getters: map[memberRef]string{}, attributed: map[parameterRef][]parameterAttribute{}, uses: map[parameterRef]parameterUse{}, forwarded: map[string][]string{}, given: map[uint32]bool{},
 	}}
 	for class := range source.Scan.Classes() {
 		s.scanned[class.Span().Start] = class
 		s.found.writes[strings.ToLower(class.Name())] = newPropertyWrites()
 	}
-	s.visit(source.Tree.Program().Node())
+	s.visit(source.Tree().Program().Node())
 	if s.rebinds {
 		for _, writes := range s.found.writes {
 			s.found.everywhere.any = s.found.everywhere.any || writes.any
@@ -236,7 +236,7 @@ func scanWiring(source *index.Source, h *index.Hierarchy, takers *nameTakers) *w
 }
 
 func (s *wiringScan) src() codex.Source {
-	return codex.Source{Text: s.source.Src, Names: s.source.Names, In: s.in}
+	return codex.Source{Text: s.source.Src, Names: s.source.Names(), In: s.in}
 }
 
 func (s *wiringScan) visit(n ast.Node) {

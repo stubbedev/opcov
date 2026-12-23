@@ -352,10 +352,10 @@ func (s *Searcher) inspect(source *index.Source, analyzers *sync.Pool) (*types.A
 
 func inspectWith(source *index.Source, a *analyzer.Analyzer) (*types.Arena, *analyzer.Result) {
 	dst := types.NewArena()
-	if len(source.Tree.Errors) > 0 {
+	if len(source.Tree().Errors) > 0 {
 		return dst, nil
 	}
-	result := a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, dst)
+	result := a.Inspect(analyzer.Input{Tree: source.Tree(), Src: source.Src, Names: source.Names(), Scan: source.Scan}, dst)
 	return dst, &result
 }
 
@@ -373,7 +373,7 @@ func (s *Searcher) analyse(source *index.Source, analyzers *sync.Pool, around su
 				around.lexical = declaredFrame(k.Decl())
 			}
 		}
-		return s.analysed(reparsed, analyzers, around, p.line, func(f *facts) { f.imply(h, p, reparsed.Tree) })
+		return s.analysed(reparsed, analyzers, around, p.line, func(f *facts) { f.imply(h, p, reparsed.Tree()) })
 	})
 }
 
@@ -388,7 +388,7 @@ func reparsedFacts(source *index.Source, src string, analyse func(*index.Source)
 		return &facts{untyped: err.Error()}
 	}
 	f := analyse(reparsed)
-	if err := reparsed.Tree.Close(); err != nil {
+	if err := reparsed.Tree().Close(); err != nil {
 		f.untyped = err.Error()
 	}
 	return f
@@ -402,8 +402,8 @@ func (f *facts) imply(h *index.Hierarchy, p *prepared, tree *ast.File) {
 
 func (s *Searcher) analysed(source *index.Source, analyzers *sync.Pool, around surroundings, line func(uint32) uint32, imply func(*facts)) *facts {
 	f := &facts{}
-	if len(source.Tree.Errors) > 0 {
-		f.untyped = source.Tree.Errors[0].Message
+	if len(source.Tree().Errors) > 0 {
+		f.untyped = source.Tree().Errors[0].Message
 	}
 	dst, result := s.inspect(source, analyzers)
 	if len(around.macros) > 0 {

@@ -18,12 +18,3 @@ func ReadCache(path string, identity []byte) (*Cache, error) {
 	c.mapped = file
 	return c, nil
 }
-
-func (c *Cache) close() error {
-	if c == nil || c.mapped == nil {
-		return nil
-	}
-	file := c.mapped
-	c.mapped, c.files, c.templates, c.builtins = nil, nil, nil, nil
-	return file.Close()
-}

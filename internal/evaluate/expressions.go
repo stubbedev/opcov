@@ -32,7 +32,7 @@ func (t truth) negated() truth {
 var kindChecks = map[string]Kind{"is_array": Array, "is_string": Text, "is_null": Null}
 
 func (a *activation) source() codex.Source {
-	return codex.Source{Text: a.view.source.Src, Names: a.view.source.Names, In: codex.Enclosing{Self: a.frame.own}}
+	return codex.Source{Text: a.view.source.Src, Names: a.view.source.Names(), In: codex.Enclosing{Self: a.frame.own}}
 }
 
 func (a *activation) effects(n ast.Node, s *state) {

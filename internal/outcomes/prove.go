@@ -29,7 +29,7 @@ func New(x *index.Index, plugins []analyzer.Extender) *Prover {
 }
 
 func inspect(a *analyzer.Analyzer, source *index.Source) analyzer.Result {
-	return a.Inspect(analyzer.Input{Tree: source.Tree, Src: source.Src, Names: source.Names, Scan: source.Scan}, types.NewArena())
+	return a.Inspect(analyzer.Input{Tree: source.Tree(), Src: source.Src, Names: source.Names(), Scan: source.Scan}, types.NewArena())
 }
 
 func (p *Prover) retyped(source *index.Source, retyping ...analyzer.Extender) analyzer.Result {
@@ -137,7 +137,7 @@ func locate(source *index.Source, sites Sites) *located {
 	}
 	wanted := func(offsets []uint32, at uint32) bool { return slices.Contains(offsets, at) }
 	l := &located{branches: map[Branch]ast.Expr{}, matches: map[uint32]ast.Match{}, ends: map[uint32]ast.Block{}, loops: map[uint32]ast.Stmt{}}
-	ast.Walk(source.Tree.Program(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindIf:
 			statement := ast.Narrow[ast.If](n)

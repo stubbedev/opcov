@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/hostfs"
@@ -143,7 +144,7 @@ func Parse(files Files, abs string) (Parsed, error) {
 	if err != nil {
 		return Parsed{}, fmt.Errorf(errParse, abs, err)
 	}
-	return NewParsed(abs, src, tree, names.Resolve(tree, src)), nil
+	return NewParsed(abs, src, sync.OnceValue(func() Syntax { return Syntax{Tree: tree, Names: names.Resolve(tree, src)} })), nil
 }
 
 type wiring struct {
@@ -171,14 +172,14 @@ func isLiteral(r reader, e ast.Expr, value string) bool {
 }
 
 func readWiring(p Parsed) wiring {
-	r := reader{src: p.Src, names: p.Names}
+	r := reader{src: p.Src, names: p.Names()}
 	lines := ast.NewLines(p.Src)
 	line := func(offset uint32) int {
 		at, _ := lines.Position(offset)
 		return at + 1
 	}
-	w := wiring{builder: r.chainedCalls(p.Tree.Program().Node(), lines, r.configures)}
-	ast.Walk(p.Tree.Program(), func(n ast.Node) bool {
+	w := wiring{builder: r.chainedCalls(p.Tree().Program().Node(), lines, r.configures)}
+	ast.Walk(p.Tree().Program(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindStaticCall:
 			call := ast.Narrow[ast.StaticCall](n)
@@ -341,7 +342,7 @@ func (a Application) scripts(files Files, r *resolver) []string {
 }
 
 func configured(p Parsed, key string) (ast.Expr, bool) {
-	returned, ok := p.Tree.ReturnedArray()
+	returned, ok := p.Tree().ReturnedArray()
 	if !ok {
 		return ast.Expr{}, false
 	}

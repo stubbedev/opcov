@@ -96,7 +96,7 @@ func (a Application) DiscoveryCaches(files Files) []string {
 func (l providerLists) cached() ([]string, bool, error) {
 	var listed []string
 	read, err := readParsed(l.files, l.app.configCache(l.files), func(p Parsed) {
-		config, _ := consteval.Returned(p.Tree, p.Src, p.Names)
+		config, _ := consteval.Returned(p.Tree(), p.Src, p.Names())
 		app, known := config.Lookup(appKey)
 		if providers, ok := app.Lookup(providersKey); ok {
 			listed, known = classTexts(providers)
@@ -159,7 +159,7 @@ func (l providerLists) configured(file string) ([]string, bool, error) {
 		if value, listed = configured(p, providersKey); !listed {
 			return
 		}
-		list := providerList{src: p.Src, names: p.Names, resolver: l.resolver, frame: frame{directory: path.Dir(file)}, defaults: l.packages.Defaults}
+		list := providerList{src: p.Src, names: p.Names(), resolver: l.resolver, frame: frame{directory: path.Dir(file)}, defaults: l.packages.Defaults}
 		var ok bool
 		if found, ok = list.providers(value); !ok {
 			l.report(file, 0, UnevaluatedConfiguredProviders)
@@ -171,9 +171,9 @@ func (l providerLists) configured(file string) ([]string, bool, error) {
 func (l providerLists) bootstrapped() ([]string, error) {
 	var found []string
 	_, err := readParsed(l.files, l.app.providers, func(p Parsed) {
-		returned, ok := p.Tree.ReturnedArray()
+		returned, ok := p.Tree().ReturnedArray()
 		if ok {
-			list := reader{src: p.Src, names: p.Names}.location(returned.Expr())
+			list := reader{src: p.Src, names: p.Names()}.location(returned.Expr())
 			found, ok = l.resolver.values(list, frame{directory: path.Dir(p.Abs)})
 		}
 		if !ok {

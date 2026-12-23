@@ -52,7 +52,7 @@ func (x *Index) Edit(path string, contents []byte) (Edited, error) {
 		return Edited{}, fmt.Errorf(errEdit, path, err)
 	}
 	if rebuild := x.rebuild(old, edited.source); rebuild != InPlace {
-		return Edited{Rebuild: rebuild}, edited.source.Tree.Close()
+		return Edited{Rebuild: rebuild}, edited.source.Tree().Close()
 	}
 	before, after := map[classMember]string{}, map[classMember]string{}
 	old.effects(before)
@@ -105,7 +105,7 @@ func (x *Index) Reads(abs string) bool { return x.read[hostfs.Key(abs)] }
 func skeleton(s *Source) string {
 	var b strings.Builder
 	at := uint32(0)
-	for _, body := range functionBodies(s.Tree) {
+	for _, body := range functionBodies(s.Tree()) {
 		b.WriteString(s.Src[at:body.Start])
 		at = body.End
 	}

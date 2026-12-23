@@ -9,11 +9,13 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/hostfs"
 
+	"github.com/stubbedev/opcov/internal/mapped"
 	"github.com/stubbedev/opcov/internal/parallel"
 )
 
 type Scans struct {
 	previous *Cache
+	mapped   *mapped.File
 	snapshot *snapshot
 	mu       sync.Mutex
 	held     map[scanKey]*heldScan
@@ -34,11 +36,16 @@ type heldScan struct {
 }
 
 func NewScans(previous *Cache) *Scans {
-	return &Scans{previous: previous, snapshot: newSnapshot(), held: map[scanKey]*heldScan{}, builtins: sync.OnceValues(previous.scannedBuiltins)}
+	s := &Scans{previous: previous, snapshot: newSnapshot(), held: map[scanKey]*heldScan{}, builtins: sync.OnceValues(previous.scannedBuiltins)}
+	if previous != nil {
+		s.mapped = previous.mapped
+	}
+	return s
 }
 
 func (x *Index) Scans() *Scans {
 	s := NewScans(nil)
+	s.mapped = x.mapped.Share()
 	s.builtins = func() (*codex.File, error) { return x.codebase.Builtins(), nil }
 	for _, f := range x.files {
 		f.source.retain()
@@ -125,16 +132,19 @@ func (s *Scans) Close() error {
 		}
 	}
 	clear(s.held)
-	return errors.Join(append(errs, s.previous.close())...)
+	return errors.Join(append(errs, s.mapped.Close())...)
 }
 
 func (s *Source) retain() { s.users.Add(1) }
 
 func (s *Source) release() error {
-	if s.users.Add(-1) > 0 || s.Tree == nil {
+	if s.users.Add(-1) > 0 {
 		return nil
 	}
-	return s.Tree.Close()
+	if tree := s.tree.Load(); tree != nil {
+		return tree.Close()
+	}
+	return nil
 }
 
 func (x *Index) fileAt(abs string) int {

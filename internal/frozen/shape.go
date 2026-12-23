@@ -15,7 +15,8 @@ const (
 	skipTag   = "frozen"
 	skipValue = "-"
 
-	errHolds = "%w: %s"
+	errHolds    = "%w: %s"
+	errUnlisted = "%w: no implementation of %s is listed"
 )
 
 var ErrUnsupported = errors.New("a value of this type cannot be frozen")
@@ -142,9 +143,14 @@ func (s *shape) pad(from, to uintptr) {
 }
 
 func (s *shapes) implement(declared reflect.Type) error {
+	listed := false
 	for _, concrete := range s.concrete {
+		if !concrete.Implements(declared) {
+			continue
+		}
+		listed = true
 		key := dynamic{declared: declared, concrete: concrete}
-		if _, known := s.numbers[key]; known || !concrete.Implements(declared) {
+		if _, known := s.numbers[key]; known {
 			continue
 		}
 		s.numbers[key] = uint32(len(s.implementations))
@@ -159,6 +165,9 @@ func (s *shapes) implement(declared reflect.Type) error {
 			return err
 		}
 		s.implementations[s.numbers[key]].shape = found
+	}
+	if !listed {
+		return fmt.Errorf(errUnlisted, ErrUnsupported, declared)
 	}
 	return nil
 }

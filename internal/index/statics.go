@@ -137,8 +137,8 @@ func (s *Source) reflectedWriter(n ast.Node) (string, bool) {
 }
 
 func (s *Source) mayWriteStatics() bool {
-	for id := range s.Tree.NumNodes() {
-		n := s.Tree.Node(ast.NodeID(id))
+	for id := range s.Tree().NumNodes() {
+		n := s.Tree().Node(ast.NodeID(id))
 		if _, reflects := s.reflectedWriter(n); reflects || n.Kind() == ast.KindStaticPropertyFetch {
 			return true
 		}

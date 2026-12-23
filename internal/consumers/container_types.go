@@ -213,7 +213,7 @@ func (s *Searcher) resolvedByAttribute(attribute string) (Classes, error) {
 		return unknownClasses(), release()
 	}
 	resolved := Classes{}
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program().Node(), func(n ast.Node) bool {
 		method, ok := ast.As[ast.Method](n)
 		if !ok {
 			return true

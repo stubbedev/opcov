@@ -132,7 +132,7 @@ func (x *Index) anonymousClass(class string) (string, bool) {
 		return "", false
 	}
 	name, named := "", false
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program().Node(), func(n ast.Node) bool {
 		if named || n.Kind() != ast.KindNew || n.Span().Start != offset {
 			return !named
 		}
@@ -152,7 +152,7 @@ type collector struct {
 
 func (s *Source) Members() Members {
 	c := collector{source: s, lines: NewLines(s.Src), members: Members{Entries: map[target.Target]Entries{}}}
-	c.walk(s.Tree.Program().Node(), "")
+	c.walk(s.Tree().Program().Node(), "")
 	return c.members
 }
 
@@ -166,7 +166,7 @@ func (c *collector) push(kind target.Kind, class, name string, span ast.Span) {
 }
 
 func (c *collector) resolved(id ast.NodeID, written ast.Span) string {
-	if name, ok := c.source.Names.Lookup(id); ok {
+	if name, ok := c.source.Names().Lookup(id); ok {
 		return name.Name
 	}
 	return written.Text(c.source.Src)

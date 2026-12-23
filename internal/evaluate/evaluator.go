@@ -350,7 +350,7 @@ func unitsOf(source *index.Source) *unitScan {
 	for class := range source.Scan.Classes() {
 		s.classes[class.Span().Start] = class.Name()
 	}
-	s.open(&unit{stmts: source.Tree.Program().Stmts()}, func() { ast.Children(source.Tree.Program().Node(), s.node) })
+	s.open(&unit{stmts: source.Tree().Program().Stmts()}, func() { ast.Children(source.Tree().Program().Node(), s.node) })
 	return s
 }
 
@@ -425,7 +425,7 @@ func (s *unitScan) class(n ast.Node) {
 
 func (s *unitScan) function(f ast.FunctionDecl) string {
 	name := f.Name().Span().Text(s.source.Src)
-	if namespace := s.source.Names.Namespace(f.Span().Start); namespace != "" {
+	if namespace := s.source.Names().Namespace(f.Span().Start); namespace != "" {
 		return namespace + token.TextNamespaceSeparator + name
 	}
 	return name

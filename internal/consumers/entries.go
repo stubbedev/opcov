@@ -310,7 +310,7 @@ func (s *Searcher) markedTest(class string, name ast.Span) bool {
 		return false
 	}
 	marked := false
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program().Node(), func(n ast.Node) bool {
 		if marked {
 			return false
 		}
@@ -320,7 +320,7 @@ func (s *Searcher) markedTest(class string, name ast.Span) bool {
 		}
 		for _, group := range method.Attrs().All() {
 			for _, attribute := range group.Attrs().All() {
-				if resolved, ok := source.Names.Lookup(attribute.Name().ID()); ok && strings.EqualFold(resolved.Name, attributeTest) {
+				if resolved, ok := source.Names().Lookup(attribute.Name().ID()); ok && strings.EqualFold(resolved.Name, attributeTest) {
 					marked = true
 				}
 			}
@@ -336,7 +336,7 @@ func (s *Searcher) pestFile(path string) bool {
 		return false
 	}
 	f := s.framework()
-	for _, statement := range source.Tree.Program().Stmts().All() {
+	for _, statement := range source.Tree().Program().Stmts().All() {
 		expression, ok := ast.As[ast.ExprStmt](statement)
 		if !ok {
 			continue
@@ -345,7 +345,7 @@ func (s *Searcher) pestFile(path string) bool {
 		if !ok {
 			continue
 		}
-		written, resolved := pestFunction(source.Names, fetch, source.Src)
+		written, resolved := pestFunction(source.Names(), fetch, source.Src)
 		for _, name := range []string{resolved, written} {
 			if slices.ContainsFunc(pestTestFunctions, func(test string) bool { return strings.EqualFold(test, name) }) && f.pest.declares(name) {
 				return true

@@ -532,7 +532,7 @@ type gateScan struct {
 
 func scanGate(source *index.Source, scanned map[uint32]codex.ClassLike) gate {
 	s := &gateScan{source: source, scanned: scanned, found: gate{resourceMaps: map[string]resourceMap{}}}
-	s.walk(source.Tree.Program().Node())
+	s.walk(source.Tree().Program().Node())
 	return s.found
 }
 
@@ -544,7 +544,7 @@ func (s *gateScan) current() string {
 }
 
 func (s *gateScan) src() codex.Source {
-	return codex.Source{Text: s.source.Src, Names: s.source.Names, In: codex.Enclosing{Self: s.current()}}
+	return codex.Source{Text: s.source.Src, Names: s.source.Names(), In: codex.Enclosing{Self: s.current()}}
 }
 
 func (s *gateScan) walk(root ast.Node) {
@@ -625,7 +625,7 @@ func (s *gateScan) gatesOf(params ast.Nodes[ast.Param]) []string {
 }
 
 func (s *gateScan) resolvedName(name ast.Name) string {
-	if resolved, ok := s.source.Names.Lookup(name.ID()); ok {
+	if resolved, ok := s.source.Names().Lookup(name.ID()); ok {
 		return resolved.Name
 	}
 	return lexer.TrimLeadingSeparator(name.Span().Text(s.source.Src))

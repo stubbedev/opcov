@@ -434,7 +434,7 @@ func (r *bodyReader) read(source *index.Source, member codex.Member) *inferredTy
 			kept.Freeze()
 		}
 	}
-	if err := isolated.Tree.Close(); err != nil {
+	if err := isolated.Tree().Close(); err != nil {
 		read.failure = err.Error()
 	}
 	return read
@@ -442,7 +442,7 @@ func (r *bodyReader) read(source *index.Source, member codex.Member) *inferredTy
 
 func bodyAt(source *index.Source, declaration ast.Span) (ast.Block, bool) {
 	var found ast.Block
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program().Node(), func(n ast.Node) bool {
 		if n.Span() == declaration {
 			switch n.Kind() {
 			case ast.KindMethod:

@@ -20,6 +20,8 @@ import (
 	"github.com/stubbedev/opcov/internal/blade"
 	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/mapped"
+	"github.com/stubbedev/opcov/internal/scripts"
+	"github.com/stubbedev/opcov/internal/views"
 )
 
 const (
@@ -38,6 +40,9 @@ var (
 	ErrCorruptCache = errors.New("corrupt index cache")
 	castagnoli      = crc32.MakeTable(crc32.Castagnoli)
 	contentsCodec   = sync.OnceValue(func() *frozen.Codec[cacheContents] { return frozen.MustCodec[cacheContents]() })
+	collectedCodec  = sync.OnceValue(func() *frozen.Codec[collected] {
+		return frozen.MustCodec[collected](append(views.Kinds(), scripts.Locations()...)...)
+	})
 )
 
 type cacheContents struct {
@@ -51,7 +56,7 @@ type cacheContents struct {
 type cachedPath struct {
 	path  string
 	entry cachedEntry
-	sizes [3]uint32
+	sizes [4]uint32
 }
 
 type keptTemplate struct {
@@ -77,12 +82,15 @@ type cachedEntry struct {
 
 type cachedFile struct {
 	cachedEntry
-	tree  []byte
-	table []byte
-	scan  []byte
+	tree      []byte
+	table     []byte
+	scan      []byte
+	collected []byte
 }
 
-func (f *cachedFile) encoded() [3]*[]byte { return [...]*[]byte{&f.tree, &f.table, &f.scan} }
+func (f *cachedFile) encoded() [4]*[]byte {
+	return [...]*[]byte{&f.tree, &f.table, &f.scan, &f.collected}
+}
 
 type Cached struct {
 	Index   *Index
@@ -100,7 +108,7 @@ func (c *Cache) keptTemplates() map[string][]byte {
 }
 
 func (c *Cache) fingerprint() []byte {
-	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), blade.KeptFingerprint(), c.identity))
+	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), collectedCodec().Fingerprint(), blade.KeptFingerprint(), c.identity))
 	return sum[:]
 }
 
@@ -174,7 +182,7 @@ func corrupt(reason string) error { return fmt.Errorf("%w: %s", ErrCorruptCache,
 
 func (c *Cache) Encode(to io.Writer) error {
 	contents := cacheContents{files: make([]cachedPath, 0, len(c.files)), templates: make([]keptTemplate, 0, len(c.templates))}
-	blocks := make([][]byte, 0, 3*len(c.files)+len(c.templates))
+	blocks := make([][]byte, 0, len((&cachedFile{}).encoded())*len(c.files)+len(c.templates))
 	add := func(block []byte) uint32 {
 		blocks = append(blocks, block)
 		contents.size += uint64(frozen.Aligned(len(block)))
@@ -231,11 +239,8 @@ func (f cachedFile) decodeParsed(path, abs, src string) (scanned, error) {
 	if err != nil {
 		return scanned{}, err
 	}
-	tree, err := ast.Decode(bytes.NewReader(f.tree), f.stamp, Version, sourceMode)
-	if err != nil {
-		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
-	}
-	decoded.source.hold(src, tree, names.Resolve(tree, src))
+	decoded.source.hold(src, sync.OnceValue(func() scripts.Syntax { return f.syntax(abs, src) }))
+	decoded.source.recollect(collectedCodec().Thaw(f.collected))
 	return decoded, nil
 }
 
@@ -243,9 +248,14 @@ func encodeFile(f scanned, stamp lexer.Stamp, state fileState) (cachedFile, erro
 	encoded := cachedFile{reach: f.reach, state: state, stamp: stamp, discovered: f.discovered, references: f.source.References}
 	var tree, table, scan bytes.Buffer
 	if f.reach.parsed() {
-		if err := f.source.Tree.Encode(&tree, stamp); err != nil {
+		if err := f.source.Tree().Encode(&tree, stamp); err != nil {
 			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
 		}
+		collected, err := collectedCodec().Freeze(f.source.collected())
+		if err != nil {
+			return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
+		}
+		encoded.collected = collected
 	}
 	if err := f.table.Encode(&table, stamp); err != nil {
 		return encoded, fmt.Errorf(errEncodeFile, f.source.Abs, err)
@@ -267,6 +277,16 @@ func (c *Cache) unread(path, abs string, state fileState) (scanned, bool, error)
 	}
 	decoded, err := f.decode(path, abs)
 	return decoded, err == nil, err
+}
+
+// The checksum of the cache held when it was opened, so a tree that cannot be
+// decoded is a mistake in this package.
+func (f cachedFile) syntax(abs, src string) scripts.Syntax {
+	tree, err := ast.Decode(bytes.NewReader(f.tree), f.stamp, Version, sourceMode)
+	if err != nil {
+		panic(fmt.Errorf(errCacheEntry, abs, err))
+	}
+	return scripts.Syntax{Tree: tree, Names: names.Resolve(tree, src)}
 }
 
 func (c *Cache) load(path, abs, src string, r reach, state fileState) (scanned, error) {

@@ -49,7 +49,7 @@ func ConfigKey(segments ...string) string { return strings.Join(segments, keySep
 func loadConfiguration(files Files, app Application, frameworkConfig string) (Configuration, error) {
 	var c Configuration
 	cached, err := readParsed(files, app.configCache(files), func(p Parsed) {
-		root, _ := consteval.Returned(p.Tree, p.Src, p.Names)
+		root, _ := consteval.Returned(p.Tree(), p.Src, p.Names())
 		c.own = map[string]consteval.Value{}
 		for _, item := range root.Items().All() {
 			if name, ok := item.Key.Text(); ok {
@@ -75,7 +75,7 @@ func configFiles(files Files, directory string) (map[string]consteval.Value, err
 			continue
 		}
 		if _, err := readParsed(files, file, func(p Parsed) {
-			found[name], _ = consteval.Returned(p.Tree, p.Src, p.Names)
+			found[name], _ = consteval.Returned(p.Tree(), p.Src, p.Names())
 		}); err != nil {
 			return nil, err
 		}
@@ -92,7 +92,7 @@ func readParsed(files Files, file string, inspect func(Parsed)) (bool, error) {
 		return false, err
 	}
 	inspect(p)
-	return true, p.Tree.Close()
+	return true, p.Tree().Close()
 }
 
 func Undecided(value consteval.Value) bool {

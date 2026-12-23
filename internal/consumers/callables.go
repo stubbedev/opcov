@@ -728,6 +728,6 @@ func (c *collector) nativeType(hint ast.Type) types.Type {
 	if hint.IsNil() {
 		return types.Type{}
 	}
-	native, _ := codex.NativeType(c.dst, hint, codex.Source{Text: c.source.Src, Names: c.source.Names})
+	native, _ := codex.NativeType(c.dst, hint, codex.Source{Text: c.source.Src, Names: c.source.Names()})
 	return native
 }

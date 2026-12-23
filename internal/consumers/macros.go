@@ -318,7 +318,7 @@ func (s *Searcher) macroCalls(arena *types.Arena, wanted map[string]bool) map[st
 		source := s.x.Sources()[mentioning[at]]
 		read[at] = macroCalls{source: source, wanted: wanted, registering: map[ast.NodeID]bool{}, found: map[string]*observed{}}
 		_, read[at].result = s.inspect(source, s.analyzers)
-		ast.Walk(source.Tree.Program().Node(), read[at].visit)
+		ast.Walk(source.Tree().Program().Node(), read[at].visit)
 	})
 	merged := map[string]observed{}
 	for _, file := range read {

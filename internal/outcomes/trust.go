@@ -219,7 +219,7 @@ func newFile(x *index.Index, source *index.Source, result analyzer.Result, retyp
 		returns: map[ast.NodeID]returnTypes{}, assigned: map[varKey]analyzer.Result{},
 	}
 	root := newScope(nil)
-	ast.Children(source.Tree.Program().Node(), func(n ast.Node) { f.collect(n, root) })
+	ast.Children(source.Tree().Program().Node(), func(n ast.Node) { f.collect(n, root) })
 	for _, body := range f.blocks {
 		f.follow(body.scope, body.stmts)
 	}
@@ -744,7 +744,7 @@ func (f *file) functionName(call ast.Call) (string, bool) {
 	if !isName {
 		return "", false
 	}
-	resolved, found := f.source.Names.Lookup(fetch.Name().ID())
+	resolved, found := f.source.Names().Lookup(fetch.Name().ID())
 	if !found {
 		return ast.FunctionName(f.source.Src, call), true
 	}
@@ -778,7 +778,7 @@ func (f *file) className(e ast.Expr) (string, bool) {
 		class, found := f.enclosingClass(e.Span().Start)
 		return class.Parent(), found && class.Parent() != ""
 	}
-	if resolved, found := f.source.Names.Lookup(fetch.Name().ID()); found {
+	if resolved, found := f.source.Names().Lookup(fetch.Name().ID()); found {
 		return resolved.Name, true
 	}
 	return "", false
@@ -1190,7 +1190,7 @@ func (f *file) param(param ast.Param, s *scope) taint {
 }
 
 func (f *file) nativeContainer(hint ast.Type) bool {
-	native, ok := codex.NativeType(f.arena, hint, codex.Source{Text: f.source.Src, Names: f.source.Names})
+	native, ok := codex.NativeType(f.arena, hint, codex.Source{Text: f.source.Src, Names: f.source.Names()})
 	return ok && kindsOnly(native, containerKinds)
 }
 

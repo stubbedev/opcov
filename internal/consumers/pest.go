@@ -39,9 +39,9 @@ func fromPestPlugin(function string) bool {
 }
 
 func scanPest(source *index.Source) []pestBinding {
-	src := codex.Source{Text: source.Src, Names: source.Names}
+	src := codex.Source{Text: source.Src, Names: source.Names()}
 	var found []pestBinding
-	for _, stmt := range source.Tree.Program().Stmts().All() {
+	for _, stmt := range source.Tree().Program().Stmts().All() {
 		expression, ok := ast.As[ast.ExprStmt](stmt)
 		if !ok {
 			continue

@@ -111,6 +111,31 @@ const (
 
 type Location interface{ parts() []Location }
 
+// Locations has a value of every kind of location, for what stores them.
+func Locations() []any {
+	return []any{
+		text(""),
+		directory{},
+		joined{},
+		paths{},
+		parentOf{},
+		under(0),
+		formatted{},
+		glob{},
+		listing{},
+		migrations{},
+		each{},
+		constant{},
+		called{},
+		parameter{},
+		property(""),
+		classOf{},
+		environment(""),
+		coalesce{},
+		unknown{},
+	}
+}
+
 type (
 	text      string
 	directory struct{}

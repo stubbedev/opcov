@@ -666,8 +666,8 @@ func (c *configurer) configure(call ast.MethodCall) {
 
 func Configured(bootstrap scripts.Parsed, classes interface{ Exists(class string) bool }) (Configuration, bool) {
 	var found *configurer
-	src := codex.Source{Text: bootstrap.Src, Names: bootstrap.Names}
-	ast.Walk(bootstrap.Tree.Program().Node(), func(n ast.Node) bool {
+	src := codex.Source{Text: bootstrap.Src, Names: bootstrap.Names()}
+	ast.Walk(bootstrap.Tree().Program().Node(), func(n ast.Node) bool {
 		if n.Kind() != ast.KindMethodCall {
 			return true
 		}
@@ -688,8 +688,8 @@ func Configured(bootstrap scripts.Parsed, classes interface{ Exists(class string
 func Kernel(kernels []string, files []scripts.Parsed) Configuration {
 	found := Configuration{Names: MiddlewareNames{aliases: map[string]string{}, groups: map[string][]string{}}}
 	for _, file := range files {
-		c := newConfigurer(codex.Source{Text: file.Src, Names: file.Names})
-		ast.Walk(file.Tree.Program().Node(), func(n ast.Node) bool {
+		c := newConfigurer(codex.Source{Text: file.Src, Names: file.Names()})
+		ast.Walk(file.Tree().Program().Node(), func(n ast.Node) bool {
 			if n.Kind() != ast.KindClassDecl {
 				return true
 			}

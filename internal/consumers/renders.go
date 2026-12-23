@@ -491,10 +491,10 @@ func renderSites(source *index.Source) []renderSite {
 	if !rendersViews(source.Lowered()) {
 		return nil
 	}
-	w := &renderWalker{Reader: scripts.NewReader(source.Src, source.Names), scanned: map[uint32]string{}}
+	w := &renderWalker{Reader: scripts.NewReader(source.Src, source.Names()), scanned: map[uint32]string{}}
 	for class := range source.Scan.Classes() {
 		w.scanned[class.Span().Start] = class.Name()
 	}
-	w.walk(source.Tree.Program().Node())
+	w.walk(source.Tree().Program().Node())
 	return w.found
 }

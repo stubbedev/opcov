@@ -454,7 +454,7 @@ func (c *collector) probes() []located {
 		c: c, read: c.sentRead(), scopes: []map[string][]binding{{}}, pest: []string{""},
 		callbacks: map[uint32]mocked{}, pestCallbacks: map[uint32]string{},
 	}
-	p.walk(c.source.Tree.Program().Node())
+	p.walk(c.source.Tree().Program().Node())
 	var found []located
 	for _, at := range p.found {
 		for _, reference := range at.probe.references() {
@@ -532,7 +532,7 @@ func (c *collector) sentRead() read {
 	r := read{variables: map[string]bool{}, properties: map[string]bool{}}
 	type assignment struct{ target, value ast.Expr }
 	var assignments []assignment
-	ast.Walk(c.source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(c.source.Tree().Program().Node(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindAssign:
 			if assign := ast.Narrow[ast.Assign](n); assign.Op() == token.Equals {
@@ -544,7 +544,7 @@ func (c *collector) sentRead() read {
 			if !ok {
 				break
 			}
-			if _, resolved := pestFunction(c.source.Names, fetch, c.src()); fromPestPlugin(resolved) {
+			if _, resolved := pestFunction(c.source.Names(), fetch, c.src()); fromPestPlugin(resolved) {
 				if sent, ok := sentURI(index.ShortName(resolved), nonSpreadValues(call.Args())); ok {
 					r.add(c, sent)
 				}
@@ -700,7 +700,7 @@ func (p *prober) spelled(e ast.Expr) []string {
 }
 
 func (c *collector) codexSource() codex.Source {
-	return codex.Source{Text: c.source.Src, Names: c.source.Names, In: codex.Enclosing{Self: c.frame().class}}
+	return codex.Source{Text: c.source.Src, Names: c.source.Names(), In: codex.Enclosing{Self: c.frame().class}}
 }
 
 func (p *prober) namedClass(class ast.Expr, wanted ...string) bool {
@@ -811,7 +811,7 @@ func (p *prober) generatedURI(e ast.Expr) (uri, bool) {
 		if !ok {
 			return nil, false
 		}
-		written, _ := pestFunction(p.c.source.Names, fetch, p.c.src())
+		written, _ := pestFunction(p.c.source.Names(), fetch, p.c.src())
 		return p.generated(written, call.Args())
 	case ast.KindStaticCall:
 		call := ast.Narrow[ast.StaticCall](e)
@@ -843,7 +843,7 @@ func (p *prober) urlGenerator(e ast.Expr) bool {
 	if !ok {
 		return false
 	}
-	written, _ := pestFunction(p.c.source.Names, fetch, p.c.src())
+	written, _ := pestFunction(p.c.source.Names(), fetch, p.c.src())
 	return strings.EqualFold(written, functionURL)
 }
 
@@ -898,7 +898,7 @@ func (p *prober) functionFactory(call ast.Call) (mocked, []ast.Expr, bool) {
 	if !ok {
 		return nil, nil, false
 	}
-	written, _ := pestFunction(p.c.source.Names, fetch, p.c.src())
+	written, _ := pestFunction(p.c.source.Names(), fetch, p.c.src())
 	values := nonSpreadValues(call.Args())
 	switch {
 	case listed(functionMocks, written):
@@ -994,7 +994,7 @@ func (p *prober) sender(object ast.Expr) sender {
 	}
 	if call, ok := ast.As[ast.Call](root); ok {
 		if fetch, ok := ast.As[ast.ConstFetch](call.Callee()); ok {
-			written, resolved := pestFunction(p.c.source.Names, fetch, p.c.src())
+			written, resolved := pestFunction(p.c.source.Names(), fetch, p.c.src())
 			if strings.EqualFold(written, pestTest) && call.Args().Args().Len() == 0 {
 				return pestSender{function: written, file: p.c.source.Path}
 			}
@@ -1089,7 +1089,7 @@ func (p *prober) functionCall(call ast.Call) {
 	if !ok {
 		return
 	}
-	written, resolved := pestFunction(p.c.source.Names, fetch, p.c.src())
+	written, resolved := pestFunction(p.c.source.Names(), fetch, p.c.src())
 	values := nonSpreadValues(call.Args())
 	if listed(pestHooks, written) {
 		if len(values) > 0 && isCallback(values[len(values)-1]) {

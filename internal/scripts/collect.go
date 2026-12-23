@@ -84,7 +84,7 @@ type callSite struct {
 }
 
 type Loads struct {
-	inclusions []inclusion
+	inclusions Inclusions
 	calls      []callSite
 }
 
@@ -109,29 +109,42 @@ type collector struct {
 	found     Loads
 }
 
-type Parsed struct {
-	Abs   string
-	Src   string
+// Syntax is the tree of a script and the names it resolves to.
+type Syntax struct {
 	Tree  *ast.File
 	Names *names.Table
-
-	lowered    func() string
-	inclusions func() []inclusion
 }
 
-func NewParsed(abs, src string, tree *ast.File, resolved *names.Table) Parsed {
-	p := Parsed{Abs: abs, Src: src, Tree: tree, Names: resolved, lowered: sync.OnceValue(func() string { return lower(src) })}
+type Inclusions []inclusion
+
+type Parsed struct {
+	Abs string
+	Src string
+
+	syntax     func() Syntax
+	lowered    func() string
+	inclusions func() Inclusions
+}
+
+func NewParsed(abs, src string, syntax func() Syntax) Parsed {
+	p := Parsed{Abs: abs, Src: src, syntax: syntax, lowered: sync.OnceValue(func() string { return lower(src) })}
 	unlinked := p
-	p.inclusions = sync.OnceValue(func() []inclusion { return collect(unlinked, nil).inclusions })
+	p.inclusions = sync.OnceValue(func() Inclusions { return collect(unlinked, nil).inclusions })
 	return p
 }
 
+func (p Parsed) Including(known Inclusions) Parsed {
+	p.inclusions = func() Inclusions { return known }
+	return p
+}
+
+func (p Parsed) Tree() *ast.File { return p.syntax().Tree }
+
+func (p Parsed) Names() *names.Table { return p.syntax().Names }
+
 func (p Parsed) Lowered() string { return p.lowered() }
 
-func (p Parsed) Prepare() {
-	p.lowered()
-	p.inclusions()
-}
+func (p Parsed) Inclusions() Inclusions { return p.inclusions() }
 
 func (p Parsed) names(methods map[string]bool) bool {
 	for method := range methods {
@@ -143,8 +156,8 @@ func (p Parsed) names(methods map[string]bool) bool {
 }
 
 func collect(p Parsed, methods map[string]bool) Loads {
-	c := &collector{src: p.Src, names: p.Names, lines: ast.NewLines(p.Src), methods: methods}
-	c.node(p.Tree.Program().Node())
+	c := &collector{src: p.Src, names: p.Names(), lines: ast.NewLines(p.Src), methods: methods}
+	c.node(p.Tree().Program().Node())
 	return c.found
 }
 

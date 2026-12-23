@@ -102,13 +102,13 @@ func readModelBodies(s *Source) modelBodies {
 		return modelBodies{}
 	}
 	b := newModelBodies()
-	r := bodyReader{s: s, in: consteval.New(s.Src, s.Names, consteval.Options{})}
+	r := bodyReader{s: s, in: consteval.New(s.Src, s.Names(), consteval.Options{})}
 	b.replaces.read(&r)
 	declared := map[uint32]codex.ClassLike{}
 	for class := range s.Scan.Classes() {
 		declared[class.Span().Start] = class
 	}
-	ast.Walk(s.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(s.Tree().Program().Node(), func(n ast.Node) bool {
 		class, ok := declared[n.Span().Start]
 		if !ok {
 			return true
@@ -237,7 +237,7 @@ func (r *bodyReader) class(e ast.Expr) (string, bool) {
 }
 
 func (r *bodyReader) named(name ast.Name) (string, bool) {
-	resolved, ok := r.s.Names.Lookup(name.ID())
+	resolved, ok := r.s.Names().Lookup(name.ID())
 	return resolved.Name, ok
 }
 

@@ -194,6 +194,9 @@ func TestWhatCannotBeFrozenIsRefused(t *testing.T) {
 	if _, err := frozen.NewCodec[struct{ f func() }](); !errors.Is(err, frozen.ErrUnsupported) {
 		t.Errorf("NewCodec of a function = %v, want %v", err, frozen.ErrUnsupported)
 	}
+	if _, err := frozen.NewCodec[struct{ s shape }](); !errors.Is(err, frozen.ErrUnsupported) {
+		t.Errorf("NewCodec of an interface without implementations = %v, want %v", err, frozen.ErrUnsupported)
+	}
 	rings, err := frozen.NewCodec[ring]()
 	if err != nil {
 		t.Fatal(err)

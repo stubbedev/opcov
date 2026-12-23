@@ -70,7 +70,7 @@ func (x *Index) ParsedFile(abs string) (source *Source, release func() error, er
 	if err != nil {
 		return nil, kept, err
 	}
-	return f.source, f.source.Tree.Close, nil
+	return f.source, f.source.Tree().Close, nil
 }
 
 func kept() error { return nil }

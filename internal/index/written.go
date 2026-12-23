@@ -385,7 +385,7 @@ func (x *Index) readPropertyWrites(s *Source) *propertyWrites {
 	for class := range s.Scan.Classes() {
 		r.scanned[class.Span().Start] = class
 	}
-	r.visit(s.Tree.Program().Node())
+	r.visit(s.Tree().Program().Node())
 	return r.found
 }
 
@@ -475,7 +475,7 @@ func takesReference(m codex.Member) bool {
 }
 
 func (r *writeReader) src() codex.Source {
-	return codex.Source{Text: r.source.Src, Names: r.source.Names, In: r.scope.in}
+	return codex.Source{Text: r.source.Src, Names: r.source.Names(), In: r.scope.in}
 }
 
 func (r *writeReader) within(scope *writeScope, n ast.Node) {

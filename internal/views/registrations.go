@@ -62,6 +62,15 @@ type stringableCall struct{}
 
 type doubleEncodingCall struct{ encoded bool }
 
+// Kinds has a value of every type a hook can hold, for what stores them.
+func Kinds() []any {
+	return append(blade.Kinds(),
+		componentCall{}, componentNamespaceCall{}, anonymousNamespaceCall{}, directiveCall{}, conditionCall{},
+		aliasComponentCall{}, aliasIncludeCall{}, stringableCall{}, doubleEncodingCall{},
+		livewireComponent{}, livewireLocation{},
+	)
+}
+
 func (componentCall) called()          {}
 func (componentNamespaceCall) called() {}
 func (anonymousNamespaceCall) called() {}

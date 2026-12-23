@@ -23,6 +23,13 @@ func TestAMappedFileHoldsItsBytesUntilClosed(t *testing.T) {
 		if got := string(f.Bytes()); got != contents {
 			t.Errorf("Bytes = %q, want %q", got, contents)
 		}
+		other := f.Share()
+		if err := other.Close(); err != nil {
+			t.Errorf("Close = %v", err)
+		}
+		if got := string(f.Bytes()); got != contents {
+			t.Errorf("Bytes = %q after another owner closed, want %q", got, contents)
+		}
 		for range 2 {
 			if err := f.Close(); err != nil {
 				t.Errorf("Close = %v", err)

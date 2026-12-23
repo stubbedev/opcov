@@ -154,7 +154,7 @@ type rebindingScan struct {
 
 func (c *collector) rebindings(around surroundings) rebindings {
 	s := &rebindingScan{c: c, around: around, assigned: map[variableOf]ast.NodeID{}, varied: map[variableOf]bool{}}
-	s.walk(c.source.Tree.Program().Node())
+	s.walk(c.source.Tree().Program().Node())
 	found := rebindings{}
 	for _, held := range s.found {
 		if held.variable == (variableOf{}) {
@@ -267,7 +267,7 @@ func (s *rebindingScan) pestHook(call ast.Call) {
 	if !ok {
 		return
 	}
-	written, _ := pestFunction(s.c.source.Names, fetch, s.c.src())
+	written, _ := pestFunction(s.c.source.Names(), fetch, s.c.src())
 	name := index.ShortName(written)
 	hook, ok := fold.Lookup(pestRebinders, name)
 	if !ok || !s.around.pest.declares(name) {

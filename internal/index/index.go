@@ -29,6 +29,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/blade"
 	"github.com/stubbedev/opcov/internal/fold"
+	"github.com/stubbedev/opcov/internal/mapped"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/views"
@@ -50,8 +51,6 @@ type Source struct {
 	Path          string
 	Abs           string
 	Src           string
-	Tree          *ast.File
-	Names         *names.Table
 	Scan          *codex.File
 	References    []string
 	includes      []string
@@ -60,6 +59,7 @@ type Source struct {
 	bodies        func() modelBodies
 	writesStatics func() bool
 	users         atomic.Int32
+	tree          atomic.Pointer[ast.File]
 }
 
 type Stats struct {
@@ -92,6 +92,7 @@ type Index struct {
 	written    sync.Map
 	statics    *staticState
 	lookups    *lookups
+	mapped     *mapped.File
 }
 
 type reach uint8
@@ -188,7 +189,7 @@ func assemble(p *Project, scans *Scans, walked walk) (*Index, error) {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
 	cb := codex.NewWithBuiltins(symbolsIndex, builtins)
-	x := &Index{files: files, project: p, lookups: walked.lookups, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
+	x := &Index{mapped: scans.mapped.Share(), files: files, project: p, lookups: walked.lookups, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
 	x.statics = x.newStaticState()
 	x.scriptDirs = walked.directories
 	for _, f := range files {
@@ -370,8 +371,8 @@ func (w *walker) containerKeys(app *application.App) error {
 
 func (s *Source) words() iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for id := range s.Tree.NumNodes() {
-			literal, ok := ast.As[ast.Literal](s.Tree.Node(ast.NodeID(id)))
+		for id := range s.Tree().NumNodes() {
+			literal, ok := ast.As[ast.Literal](s.Tree().Node(ast.NodeID(id)))
 			if !ok {
 				continue
 			}
@@ -529,18 +530,43 @@ func follow(p *Project, from laravel.Project, installed *laravel.Installation) (
 	return scripts.Follow(p, app, known)
 }
 
-func (s *Source) hold(src string, tree *ast.File, resolved *names.Table) {
-	s.Src, s.Tree, s.Names = src, tree, resolved
-	s.parsed = scripts.NewParsed(s.Abs, src, tree, resolved)
-	s.hooks = sync.OnceValue(func() views.Hooks { return views.Collect(tree, src, resolved) })
+func (s *Source) hold(src string, syntax func() scripts.Syntax) {
+	s.Src = src
+	s.parsed = scripts.NewParsed(s.Abs, src, func() scripts.Syntax {
+		held := syntax()
+		s.tree.Store(held.Tree)
+		return held
+	})
+	s.hooks = sync.OnceValue(func() views.Hooks { return views.Collect(s.Tree(), src, s.Names()) })
 	s.bodies = sync.OnceValue(func() modelBodies { return readModelBodies(s) })
 	s.writesStatics = sync.OnceValue(s.mayWriteStatics)
 }
 
+func (s *Source) Tree() *ast.File { return s.parsed.Tree() }
+
+func (s *Source) Names() *names.Table { return s.parsed.Names() }
+
 func (s *Source) prepare() {
-	s.parsed.Prepare()
+	s.parsed.Inclusions()
 	s.hooks()
 	s.bodies()
+}
+
+// collected is what the index reads from the bodies of a source.
+type collected struct {
+	inclusions scripts.Inclusions
+	hooks      views.Hooks
+	bodies     modelBodies
+}
+
+func (s *Source) collected() *collected {
+	return &collected{inclusions: s.parsed.Inclusions(), hooks: s.hooks(), bodies: s.bodies()}
+}
+
+func (s *Source) recollect(known *collected) {
+	s.parsed = s.parsed.Including(known.inclusions)
+	s.hooks = func() views.Hooks { return known.hooks }
+	s.bodies = func() modelBodies { return known.bodies }
 }
 
 func (s *Source) Parsed() scripts.Parsed { return s.parsed }
@@ -585,7 +611,8 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 	}
 	f := scanned{source: source, table: table, reach: v.reach, discovered: application.Reads([]byte(src))}
 	if v.reach.parsed() {
-		source.hold(src, tree, resolved)
+		source.tree.Store(tree)
+		source.hold(src, func() scripts.Syntax { return scripts.Syntax{Tree: tree, Names: resolved} })
 		return f, nil
 	}
 	if err := tree.Close(); err != nil {
@@ -661,7 +688,7 @@ func functionBodies(tree *ast.File) []ast.Span {
 
 func (s *Source) Isolated(declaration ast.Span) string {
 	isolated := []byte(s.Src)
-	for _, body := range functionBodies(s.Tree) {
+	for _, body := range functionBodies(s.Tree()) {
 		if body.Start < declaration.End && declaration.Start < body.End {
 			continue
 		}
@@ -732,7 +759,7 @@ func (x *Index) Close() error {
 	for i, source := range parsed {
 		errs[i] = source.release()
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, x.mapped.Close())...)
 }
 
 func Reparse(source *Source, src string) (*Source, error) {
@@ -744,7 +771,7 @@ func Reparse(source *Source, src string) (*Source, error) {
 }
 
 func (s *Source) Candidates(name ast.Name, symbol names.Symbol) ([]string, bool) {
-	resolved, ok := s.Names.Lookup(name.ID())
+	resolved, ok := s.Names().Lookup(name.ID())
 	if !ok || resolved.Symbol != symbol {
 		return nil, false
 	}

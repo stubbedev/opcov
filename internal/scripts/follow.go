@@ -180,7 +180,7 @@ func (f *Follower) provide(registered []Provider) error {
 				return err
 			}
 			loads := p.inclusions()
-			if err := p.Tree.Close(); err != nil {
+			if err := p.Tree().Close(); err != nil {
 				return err
 			}
 			below := lineage[:position]
@@ -467,7 +467,7 @@ func (f *Follower) Setting(file, key string) ([]SettingEntry, bool, error) {
 }
 
 func (f *Follower) settingEntries(p Parsed, file string, value ast.Expr) []SettingEntry {
-	r := reader{src: p.Src, names: p.Names}
+	r := reader{src: p.Src, names: p.Names()}
 	fr := frameOf(file, nil, token.TextNone)
 	evaluated := func(e ast.Expr) SettingEntry {
 		values, known := f.resolver.values(r.location(e), fr)

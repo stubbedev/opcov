@@ -252,7 +252,7 @@ func readFacts(x *index.Index) *facts {
 }
 
 func (known *facts) readScopes(f *file) {
-	ast.Walk(f.source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(f.source.Tree().Program().Node(), func(n ast.Node) bool {
 		receiver, method, static := ast.MemberAccess(n)
 		if receiver.IsNil() || !slices.Contains(globalScoping, strings.ToLower(method.Span().Text(f.source.Src))) {
 			return true

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 )
@@ -13,9 +14,11 @@ const (
 	errUnmap = "cannot unmap %s: %w"
 )
 
+// File is a read-only mapping. Each owner closes it, and the last one unmaps it.
 type File struct {
-	path string
-	data []byte
+	path   string
+	data   []byte
+	owners atomic.Int32
 }
 
 func Open(path string) (mapping *File, err error) {
@@ -29,6 +32,7 @@ func Open(path string) (mapping *File, err error) {
 		return nil, err
 	}
 	mapping = &File{path: path}
+	mapping.owners.Store(1)
 	if info.Size() == 0 {
 		return mapping, nil
 	}
@@ -40,8 +44,15 @@ func Open(path string) (mapping *File, err error) {
 
 func (f *File) Bytes() []byte { return f.data }
 
+func (f *File) Share() *File {
+	if f != nil {
+		f.owners.Add(1)
+	}
+	return f
+}
+
 func (f *File) Close() error {
-	if f == nil || f.data == nil {
+	if f == nil || f.owners.Add(-1) > 0 || f.data == nil {
 		return nil
 	}
 	data := f.data

@@ -67,7 +67,7 @@ func (s *Source) returnedClasses(class string, m codex.Member) ([]string, bool) 
 		return nil, false
 	}
 	var method ast.Method
-	ast.Walk(s.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(s.Tree().Program().Node(), func(n ast.Node) bool {
 		if n.Kind() == ast.KindMethod && n.Span() == m.Span() {
 			method = ast.Narrow[ast.Method](n)
 		}
@@ -176,6 +176,6 @@ func (r *returnedReader) class(fetch ast.ClassConstFetch) (string, bool) {
 	if !strings.EqualFold(fetch.Name().Span().Text(r.s.Src), token.TextClass) {
 		return "", false
 	}
-	ref, ok := codex.ClassOf(fetch.Class(), codex.Source{Text: r.s.Src, Names: r.s.Names, In: r.in})
+	ref, ok := codex.ClassOf(fetch.Class(), codex.Source{Text: r.s.Src, Names: r.s.Names(), In: r.in})
 	return strings.Clone(ref.Name), ok && ref.Late == types.Exact
 }

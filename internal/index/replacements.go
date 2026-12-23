@@ -43,7 +43,7 @@ func (r *replacements) read(in *bodyReader) {
 		fetch, ok := ast.As[ast.PropertyFetch](target)
 		r.casts = r.casts || ok && fetch.Name().Span().Text(src) == CastsProperty
 	}
-	ast.Walk(in.s.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(in.s.Tree().Program().Node(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindMethodCall:
 			call := ast.Narrow[ast.MethodCall](n)

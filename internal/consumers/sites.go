@@ -131,8 +131,8 @@ func collectSites(h *index.Hierarchy, dst *types.Arena, source *index.Source, re
 	c.wrote = c.writtenThrough
 	c.frames = []frame{around.lexical}
 	c.rebound = c.rebindings(around)
-	c.contained = containedClosures(source.Tree.Program().Node(), source.Src)
-	c.walk(source.Tree.Program().Node())
+	c.contained = containedClosures(source.Tree().Program().Node(), source.Src)
+	c.walk(source.Tree().Program().Node())
 	return sites{found: append(c.found, c.probes()...), registered: c.registered, wired: c.wired}
 }
 
@@ -359,7 +359,7 @@ func (c *collector) classReference(e ast.Expr) classReference {
 }
 
 func (c *collector) named(name ast.Name) classReference {
-	if resolved, ok := c.source.Names.Lookup(name.ID()); ok {
+	if resolved, ok := c.source.Names().Lookup(name.ID()); ok {
 		return classReference{classes: knownClasses(resolved.Name), dispatch: Exact}
 	}
 	return c.textClass(c.text(name.Node()))

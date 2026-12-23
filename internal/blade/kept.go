@@ -78,12 +78,10 @@ type kept struct {
 	failure  string
 }
 
-func codec[T any](implementations ...any) func() *frozen.Codec[T] {
-	return sync.OnceValue(func() *frozen.Codec[T] { return frozen.MustCodec[T](implementations...) })
-}
-
-var (
-	occurring = []any{
+// Kinds has a value of every type a directive, its pieces or the arguments of a
+// Livewire component can have, for what stores them.
+func Kinds() []any {
+	return []any{
 		includeAlias{},
 		AttributeArguments{},
 		ExpressionArguments(""),
@@ -96,8 +94,15 @@ var (
 		TextPiece(""),
 		ExpressionPiece{},
 	}
-	keptCodec        = codec[kept](occurring...)
-	environmentCodec = codec[Environment](occurring...)
+}
+
+func codec[T any](implementations ...any) func() *frozen.Codec[T] {
+	return sync.OnceValue(func() *frozen.Codec[T] { return frozen.MustCodec[T](implementations...) })
+}
+
+var (
+	keptCodec        = codec[kept](Kinds()...)
+	environmentCodec = codec[Environment](Kinds()...)
 )
 
 func KeptFingerprint() []byte {

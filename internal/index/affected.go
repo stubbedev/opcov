@@ -273,7 +273,7 @@ func withoutSummary(part string) string {
 
 func imports(source *Source) map[string]string {
 	found := map[string]string{}
-	ast.Walk(source.Tree.Program().Node(), func(n ast.Node) bool {
+	ast.Walk(source.Tree().Program().Node(), func(n ast.Node) bool {
 		statement, ok := ast.As[ast.Use](n)
 		if !ok {
 			return true

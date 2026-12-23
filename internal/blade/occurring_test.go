@@ -8,6 +8,6 @@ import (
 
 func TestEveryValueThatCanBeStoredIsListed(t *testing.T) {
 	for _, name := range []string{"custom", "Piece", "LivewireArguments"} {
-		frozentest.EveryImplementation(t, ".", name, occurring)
+		frozentest.EveryImplementation(t, ".", name, Kinds())
 	}
 }
