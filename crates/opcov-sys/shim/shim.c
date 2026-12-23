@@ -498,6 +498,28 @@ int64_t opcov_match_target(const zend_execute_data *execute_data, const zend_op 
 	return target - opcodes;
 }
 
+enum opcov_catch_outcome opcov_catch(const zend_execute_data *execute_data, const zend_op *op)
+{
+	const zend_object *exception = EG(exception);
+#if PHP_VERSION_ID < 80600
+	if (!exception) {
+		exception = EG(prev_exception);
+	}
+#endif
+	if (!exception) {
+		return OPCOV_CATCH_NEXT;
+	}
+	const zend_class_entry *caught = CACHED_PTR(op->extended_value & ~ZEND_LAST_CATCH);
+	if (!caught) {
+		const zval *name = RT_CONSTANT(op, op->op1);
+		caught = zend_fetch_class_by_name(Z_STR_P(name), Z_STR_P(name + 1), ZEND_FETCH_CLASS_NO_AUTOLOAD | ZEND_FETCH_CLASS_SILENT);
+	}
+	if (caught && instanceof_function(exception->ce, caught)) {
+		return OPCOV_CATCH_MATCHES;
+	}
+	return op->extended_value & ZEND_LAST_CATCH ? OPCOV_CATCH_UNWINDS : OPCOV_CATCH_NEXT;
+}
+
 int opcov_foreach_started(const zend_execute_data *execute_data, const zend_op *op)
 {
 	zval *iteration = EX_VAR(op->op1.var);

@@ -39,8 +39,6 @@ const ENGINE_ITEMS: &[&str] = &[
     "zend_register_ini_entries_ex",
     "zend_resolve_path",
     "zend_set_user_opcode_handler",
-    "zend_throw_exception_hook",
-    "zend_object",
     "zend_unregister_ini_entries_ex",
     "zend_vm_kind",
     "zend_vm_set_opcode_handler",
@@ -70,6 +68,7 @@ const ENGINE_ITEMS: &[&str] = &[
     "ZEND_BB_START",
     "ZEND_COMPILE_NO_JUMPTABLES",
     "ZEND_DEBUG",
+    "ZEND_HANDLE_EXCEPTION",
     "ZEND_INI_PERDIR",
     "ZEND_INI_SYSTEM",
     "ZEND_MODULE_API_NO",
@@ -115,6 +114,7 @@ impl bindgen::callbacks::ParseCallbacks for MacroTypes {
                 | "IS_TMP_VAR"
                 | "IS_UNUSED"
                 | "IS_VAR"
+                | "ZEND_HANDLE_EXCEPTION"
                 | "ZEND_INI_PERDIR"
                 | "ZEND_INI_SYSTEM"
                 | "ZEND_NOP"

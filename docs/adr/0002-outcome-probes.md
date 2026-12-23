@@ -86,12 +86,14 @@ only the owner thread touches (the TSRM approach of #2 and #19: one collecting
 thread per process). A pending watch is keyed by the frame (`execute_data`):
 probes in nested frames (an iterator's `valid()`, a resumed generator) leave
 it alone, and any other armed probe that fires in the same frame discards it,
-because control did not reach a successor. opcov chains a
-`zend_throw_exception_hook` that discards every pending watch when an exception
-is thrown, so an exception thrown inside the condition, inside an iterator
-method or by an error handler never completes an outcome; a re-thrown exception
-(`CATCH` without a match) needs no hook, because the watched successors of a
-`CATCH` are reachable only through it. `reset()`, request shutdown and the
+because control did not reach a successor. The engine's `ZEND_HANDLE_EXCEPTION`
+opcodes carry the probe label too. They run in every frame an exception passes
+through, whether it was thrown there, in a callee or re-thrown, and discard that
+frame's pending watch, so an exception thrown inside the condition, inside an
+iterator method or by an error handler never completes an outcome. Until 0.7.0 a
+`zend_throw_exception_hook` did this for the throwing frame only: a watch in a
+caller outlived its frame, and a later call at the same address could complete
+it. `CATCH` is evaluated, not watched. `reset()`, request shutdown and the
 destruction of a unit's op array drop the pending watches and activations that
 remain.
 

@@ -6,9 +6,10 @@ use opcov_core::{
     report::OutcomeId,
 };
 use opcov_sys::{
-    IS_SMART_BRANCH_JMPNZ, IS_SMART_BRANCH_JMPZ, IS_TMP_VAR, opcov_branch_null, opcov_branch_set,
-    opcov_branch_truth, opcov_constant_truth, opcov_fast_call_threw, opcov_fast_call_var,
-    opcov_foreach_started, opcov_match_target, zend_execute_data, zend_op, zend_op_array,
+    IS_SMART_BRANCH_JMPNZ, IS_SMART_BRANCH_JMPZ, IS_TMP_VAR, OPCOV_CATCH_MATCHES, OPCOV_CATCH_NEXT,
+    opcov_branch_null, opcov_branch_set, opcov_branch_truth, opcov_catch, opcov_constant_truth,
+    opcov_fast_call_threw, opcov_fast_call_var, opcov_foreach_started, opcov_match_target,
+    zend_execute_data, zend_op, zend_op_array,
 };
 
 use crate::{
@@ -41,6 +42,7 @@ pub(crate) enum Decision {
     Null,
     Always,
     Table,
+    Catch,
     Watch,
 }
 
@@ -53,6 +55,7 @@ impl Decision {
             Opcode::JmpNull => Self::Null,
             Opcode::Jmp | Opcode::FastCall => Self::Always,
             Opcode::Match => Self::Table,
+            Opcode::Catch => Self::Catch,
             _ => Self::Watch,
         };
     }
@@ -965,10 +968,6 @@ impl Engine {
         }
     }
 
-    pub(crate) fn exception_thrown(&mut self, frame: usize) {
-        self.discard_frame(frame);
-    }
-
     pub(crate) fn forget_unit(&mut self, id: UnitId) {
         while let Some(position) = self
             .pending
@@ -1181,7 +1180,7 @@ impl Engine {
         return true;
     }
 
-    fn discard_frame(&mut self, frame: usize) {
+    pub(crate) fn discard_frame(&mut self, frame: usize) {
         while let Some(position) = self
             .pending
             .iter()
@@ -1246,6 +1245,11 @@ impl Engine {
                             });
                     })
                 }
+                Decision::Catch => match opcov_catch(frame.execute_data, op) {
+                    OPCOV_CATCH_MATCHES => pick(Branch::Fallthrough),
+                    OPCOV_CATCH_NEXT => pick(Branch::Target),
+                    _ => Verdict::Untracked,
+                },
                 Decision::Watch => Verdict::Unknown,
             }
         };
@@ -1368,13 +1372,5 @@ impl Engine {
                 label,
             ),
         }
-    }
-}
-
-pub(crate) fn on_exception() {
-    if crate::engine::idle() {
-        // SAFETY: the executor globals of the request thread, read while the engine throws.
-        let thrower = unsafe { (*crate::zend::executor_globals()).current_execute_data };
-        crate::engine::with_engine(|engine| return engine.exception_thrown(thrower.addr()));
     }
 }

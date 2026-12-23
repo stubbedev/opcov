@@ -45,8 +45,11 @@ At the first request (not at module startup) opcov:
 3. saves the user opcode handlers other extensions registered and registers
    its own probe callback for every opcode except `ZEND_USER_OPCODE`;
 4. computes the **probe label** (below);
-5. wraps `zend_compile_file`, `zend_compile_string` and
-   `zend_throw_exception_hook`.
+5. wraps `zend_compile_file` and `zend_compile_string`.
+
+Every request also installs the probe label on the engine's own
+`ZEND_HANDLE_EXCEPTION` opcodes, which run in each frame an exception passes
+through.
 
 Hooking at the first request rather than at startup means opcov wraps the
 compile hooks of extensions that started before it, such as OPcache.
@@ -207,9 +210,10 @@ A source learns the outcome one of two ways:
   an operand that is already computed, the probe reads the operand before the
   real handler runs: truthiness for `JMPZ`/`JMPNZ`/`_EX`/`JMP_SET`, set and not
   null for `COALESCE`, null for `JMP_NULL`, the jump-table lookup for `MATCH`,
-  always the target for `JMP` and `FAST_CALL`.
+  always the target for `JMP` and `FAST_CALL`, the class of the exception for
+  `CATCH` (looked up without autoloading, as PHP does).
 - **Successor watch.** For everything else (`FE_RESET_*`, `FE_FETCH_*`,
-  `CATCH`, engine jumps), and whenever evaluating could run user code or emit a
+  engine jumps), and whenever evaluating could run user code or emit a
   warning (an undefined variable, an object with a cast handler such as GMP),
   the source puts one-shot `Watch` roles on its successors that still have an
   unseen outcome and records the frame as pending. A jump transfers control
@@ -234,7 +238,8 @@ Rules that keep attribution exact:
 - A probe that fires in another frame (an iterator's `valid()`, a resumed
   generator) leaves the pending entry alone; any other armed probe that fires
   in the same frame discards it, because control did not reach a successor.
-- The exception hook discards every pending watch, so an exception thrown in
+- `ZEND_HANDLE_EXCEPTION` discards the pending watch of the frame it runs in, so
+  an exception thrown in
   the condition, in an iterator method or by an error handler never completes
   an outcome.
 - When two outcomes of one source lead into the same block, the watch cannot

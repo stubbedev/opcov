@@ -220,6 +220,9 @@ fn activate() {
         engine.collecting = false;
         if probing {
             install(engine);
+            if let Some(label) = engine.label {
+                probes::watch_exceptions(label);
+            }
         }
     });
     if measuring {

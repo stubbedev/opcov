@@ -2,9 +2,10 @@ use core::{ffi::c_int, slice};
 use std::sync::OnceLock;
 
 use opcov_sys::{
-    IS_UNUSED, ZEND_NOP, ZEND_USER_OPCODE, ZEND_USER_OPCODE_CONTINUE, ZEND_USER_OPCODE_DISPATCH,
-    user_opcode_handler_t, zend_execute_data, zend_get_user_opcode_handler, zend_op, zend_op_array,
-    zend_set_user_opcode_handler, zend_vm_set_opcode_handler,
+    IS_UNUSED, ZEND_HANDLE_EXCEPTION, ZEND_NOP, ZEND_USER_OPCODE, ZEND_USER_OPCODE_CONTINUE,
+    ZEND_USER_OPCODE_DISPATCH, user_opcode_handler_t, zend_execute_data,
+    zend_get_user_opcode_handler, zend_op, zend_op_array, zend_set_user_opcode_handler,
+    zend_vm_set_opcode_handler,
 };
 
 use crate::{
@@ -93,6 +94,15 @@ pub(crate) fn register_with_previous() -> Handler {
     unsafe { zend_vm_set_opcode_handler(&raw mut nop) };
     // SAFETY: `nop` is a live local opcode.
     return unsafe { Handler::of(&raw const nop) };
+}
+
+pub(crate) fn watch_exceptions(label: Handler) {
+    // SAFETY: the executor globals of the request thread, whose exception opcodes the engine set up
+    // before any extension's request startup.
+    for op in unsafe { &mut (*zend::executor_globals()).exception_op } {
+        // SAFETY: a live opcode of the request thread.
+        unsafe { label.install(op) };
+    }
 }
 
 pub(crate) fn unregister() {
@@ -252,12 +262,17 @@ unsafe fn fire(execute_data: *mut zend_execute_data) -> Outcome {
     if function.is_null() || opline.is_null() || !unsafe { zend::is_user_code(function) } {
         return Outcome::Forward;
     }
-    // SAFETY: user code is an op array.
-    let op_array = unsafe { &raw mut (*function).op_array };
     let frame = Frame {
         execute_data,
         opline,
     };
+    // SAFETY: checked non-null above.
+    if unsafe { (*opline).opcode } == ZEND_HANDLE_EXCEPTION {
+        with_engine(|engine| engine.discard_frame(frame.key()));
+        return Outcome::Forward;
+    }
+    // SAFETY: user code is an op array.
+    let op_array = unsafe { &raw mut (*function).op_array };
     // SAFETY: `op_array` and `opline` belong to the running frame.
     let first = with_engine(|engine| return unsafe { engine.hit(op_array, frame) });
     return match first {

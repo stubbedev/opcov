@@ -93,6 +93,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- A `catch` that no exception matched, and the end of a `foreach` whose iterator
+  threw, could be reported as covered when a later call of the same function
+  passed the code after them. Reports can now list such branches as uncovered.
 - `opcov gate` types an `if` or `elseif` condition written in extra parentheses,
   as in `if ((($row = $this->find($id))))`, instead of failing with "cannot type
   the if condition".

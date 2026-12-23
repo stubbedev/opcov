@@ -13,8 +13,8 @@ use opcov_sys::{
     ZEND_ACC_DONE_PASS_TWO, ZEND_COMPILE_NO_JUMPTABLES, ZEND_PROPERTY_HOOK_COUNT,
     opcov_compile_file, opcov_compile_string, opcov_is_user_class, opcov_string_release,
     zend_class_entry, zend_compile_file, zend_compile_position, zend_compile_string,
-    zend_file_handle, zend_function, zend_object, zend_op, zend_op_array, zend_property_info,
-    zend_resolve_path, zend_string, zend_throw_exception_hook,
+    zend_file_handle, zend_function, zend_op, zend_op_array, zend_property_info, zend_resolve_path,
+    zend_string,
 };
 
 use crate::{
@@ -51,18 +51,6 @@ struct Originals {
 
 static ORIGINALS: OnceLock<Originals> = OnceLock::new();
 
-type ThrowHook = unsafe extern "C" fn(*mut zend_object);
-
-static PREVIOUS_THROW_HOOK: OnceLock<Option<ThrowHook>> = OnceLock::new();
-
-unsafe extern "C" fn throw_hook(exception: *mut zend_object) {
-    guard(EntryPoint::ExceptionHook, (), branches::on_exception);
-    if let Some(Some(previous)) = PREVIOUS_THROW_HOOK.get() {
-        // SAFETY: the hook installed before opcov's, called with the engine's own argument.
-        unsafe { previous(exception) };
-    }
-}
-
 pub(crate) fn hook() -> bool {
     // SAFETY: reads and replaces the engine's compile hooks at the first request, on the owner
     // thread, before any file of that request is compiled.
@@ -75,9 +63,6 @@ pub(crate) fn hook() -> bool {
         }
         zend_compile_file = Some(compile_file);
         zend_compile_string = Some(compile_string);
-        if PREVIOUS_THROW_HOOK.set(zend_throw_exception_hook).is_ok() {
-            zend_throw_exception_hook = Some(throw_hook);
-        }
     }
     return true;
 }

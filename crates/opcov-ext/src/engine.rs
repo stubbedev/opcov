@@ -1135,10 +1135,6 @@ pub(crate) fn with_engine<R>(body: impl FnOnce(&mut Engine) -> R) -> Option<R> {
     return result.unwrap_or_else(|payload| panic::resume_unwind(payload));
 }
 
-pub(crate) fn idle() -> bool {
-    return !threads::foreign() && !ENGINE.busy.load(Ordering::Acquire);
-}
-
 pub(crate) fn install(engine: Engine) {
     enter();
     // SAFETY: as in `with_engine`; called once from module startup before any request.

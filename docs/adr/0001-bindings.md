@@ -234,7 +234,7 @@ left out):
 | `zend_vm_set_opcode_handler` | the probe label, and the real handlers after `pass_two()` |
 | `zend_compile_file`, `zend_compile_string` | the compile hooks (#3, #5) |
 | `zend_resolve_path` | resolving a file before compilation for the jump-table decision |
-| `zend_throw_exception_hook` | discarding pending branch watches when an exception is thrown (ADR 0002) |
+| `executor_globals.exception_op` | discarding the pending branch watch of every frame an exception passes through (ADR 0002) |
 | `zend_std_cast_object_tostring`, `zend_iterator_unwrap`, `zend_hash_index_find`, `zend_hash_find` | inside the shim's branch evaluators (ADR 0002) |
 | `zend_get_resource_handle` | the `op_array.reserved[]` slot that maps an op array to its unit |
 | `zend_register_extension` | the runtime `zend_extension` whose `op_array_dtor` frees units |
