@@ -12,6 +12,8 @@ use Opcov\Measure\Selection;
 
 final class XdebugSession implements Session
 {
+    use DiscardsWhatItStopped;
+
     private const string ANONYMOUS_CLASS = 'class@anonymous';
 
     private const int EXIT = 2147483645;
@@ -37,10 +39,6 @@ final class XdebugSession implements Session
         $data = xdebug_get_code_coverage();
         xdebug_stop_code_coverage();
         return $data;
-    }
-
-    public function rearm(): void
-    {
     }
 
     public function collect(string $test, Coverage $coverage): void

@@ -13,7 +13,7 @@ interface Session
 
     public function stop(string $test): mixed;
 
-    public function rearm(): void;
+    public function discard(string $test): void;
 
     public function collect(string $test, Coverage $coverage): void;
 

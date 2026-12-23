@@ -51,7 +51,7 @@ as the release notes, and refuses to release a version that has no section here.
   ([docs/how-it-works.md](docs/how-it-works.md#compiling-a-file)).
 - Collecting coverage costs less. A branch or loop that still has an unseen
   outcome no longer runs opcov's code each time it executes, where the outcome
-  can be noticed when it happens. Carbon's suite runs 1.16x the instructions of
+  can be noticed when it happens. Carbon's suite runs 1.10x the instructions of
   a run without coverage instead of 1.54x
   ([docs/benchmarks.md](docs/benchmarks.md#results)).
 - The `opcov` command is written in Go instead of Rust. Its asset names,

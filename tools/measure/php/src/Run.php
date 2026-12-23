@@ -46,9 +46,8 @@ final class Run
         match ($this->config->mode) {
             Mode::Coverage => $this->session->collect($this->test, $this->coverage),
             Mode::Payload => $this->payload += strlen(serialize($this->session->stop($this->test))),
-            Mode::Discard => $this->session->stop($this->test),
+            Mode::Discard => $this->session->discard($this->test),
         };
-        $this->session->rearm();
     }
 
     public function finish(): void

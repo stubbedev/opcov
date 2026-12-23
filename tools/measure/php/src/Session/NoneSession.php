@@ -9,6 +9,8 @@ use Opcov\Measure\ReportSize;
 
 final class NoneSession implements Session
 {
+    use DiscardsWhatItStopped;
+
     public function start(): void
     {
     }
@@ -16,10 +18,6 @@ final class NoneSession implements Session
     public function stop(string $test): mixed
     {
         return null;
-    }
-
-    public function rearm(): void
-    {
     }
 
     public function collect(string $test, Coverage $coverage): void

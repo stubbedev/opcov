@@ -8,20 +8,20 @@
             "kernel": "Linux 6.18.68",
             "memory": "30.8 GiB",
             "perf_event_paranoid": "2",
-            "load average at start": "6.46 12.60 13.25"
+            "load average at start": "8.38 13.95 15.55"
         },
         "opcov_over_none": {
             "instructions": {
-                "branchy": 1.1157,
-                "carbon": 1.1572,
-                "laravel-query-builder": 1.0142,
-                "tiny-tests": 3.6966
+                "branchy": 1.0474,
+                "carbon": 1.1023,
+                "laravel-query-builder": 1.015,
+                "tiny-tests": 3.1679
             },
             "cycles": {
-                "branchy": 1.1434,
-                "carbon": 1.2045,
-                "laravel-query-builder": 1.0727,
-                "tiny-tests": 2.9322
+                "branchy": 1.035,
+                "carbon": 1.1604,
+                "laravel-query-builder": 1.0469,
+                "tiny-tests": 2.3736
             }
         }
     }

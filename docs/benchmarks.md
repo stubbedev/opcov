@@ -62,11 +62,11 @@ in the tables is the one recorded with the earliest sample the report uses.
   PHP 8.6 (nor Xdebug), so 8.6 measures `none` and opcov only. Every process loads at most one coverage extension,
   OPcache is off, and each driver is limited to the measured source directory.
 - **Calls.** Each driver is called the way its PHPUnit driver calls it, once
-  per test (opcov `start`/`stop($testId)`/`reset`, PCOV
+  per test (opcov `start`/`finish($testId)`, PCOV
   `start`/`stop`/`waiting`/`collect`/`clear`, Xdebug
   `start`/`get`/`stop`, turbocov `start`/`stop`). The data is dropped in the
   timed runs; an extra untimed run measures its size (the serialized length of
-  everything `stop()` returned, summed over the tests, the "payload" column).
+  everything `stop()` returned, which opcov then calls instead of `finish()`, summed over the tests, the "payload" column).
   The same untimed run has opcov write its canonical report with
   `\opcov\write_report()` (the "report" column); the other drivers have no
   report of their own (php-code-coverage writes theirs), so theirs is `n/a`.
@@ -139,19 +139,19 @@ max are in the tables), so read their medians as approximate. A
 `--check` on branchy and tiny-tests right after the run passed on
 instructions and failed on cycles ([Regression check](#regression-check)).
 
-The tables below predate the probes that wait where an unseen outcome lands
-([how-it-works.md](how-it-works.md#branch-outcomes)). opcov alone, before and
-after that change, one run each on an Intel Core Ultra 7 258V, PHP 8.5.13,
-instructions relative to no coverage in the same run:
+The tables below predate the extension of the next release and end each test
+with `stop()` and `reset()`. opcov alone, one run each on a busy Intel Core
+Ultra 7 258V, PHP 8.5.13, instructions relative to no coverage in the same run:
 
-| workload | before | after |
-|---|---|---|
-| branchy | 1.99 | 1.12 |
-| tiny-tests | 3.87 | 3.70 |
-| carbon | 1.54 | 1.16 |
-| laravel-query-builder | 1.01 | 1.01 |
+| workload | 0.7.0 | next, `stop()` and `reset()` | next, `finish()` |
+|---|---|---|---|
+| branchy | 1.99 | 1.05 | 1.05 |
+| tiny-tests | 3.87 | 4.05 | 3.17 |
+| carbon | 1.54 | 1.11 | 1.10 |
+| laravel-query-builder | 1.01 | 1.02 | 1.02 |
 
-`bench/baseline.json` holds the "after" column.
+`opcov/phpunit` calls `finish()`. Code that still calls `stop()` for its result
+pays more per very small test than with 0.7.0. `bench/baseline.json` holds the last column.
 
 <!-- bench:php85:begin -->
 PHP 8.5.13, median of 3 runs. Machine: cpu Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz, logical cpus 12, governor powersave, turbo on (intel_pstate), kernel Linux 6.18.64, memory 31.3 GiB, perf_event_paranoid 2, load average at start 21.45 17.37 10.50.

@@ -9,6 +9,8 @@ use Opcov\Measure\ReportSize;
 
 final class TurbocovSession implements Session
 {
+    use DiscardsWhatItStopped;
+
     /** @var array<string, true> */
     private array $files = [];
 
@@ -25,10 +27,6 @@ final class TurbocovSession implements Session
     public function stop(string $test): mixed
     {
         return \turbocov\stop();
-    }
-
-    public function rearm(): void
-    {
     }
 
     public function collect(string $test, Coverage $coverage): void

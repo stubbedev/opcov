@@ -9,6 +9,8 @@ use Opcov\Measure\ReportSize;
 
 final class PcovSession implements Session
 {
+    use DiscardsWhatItStopped;
+
     public function start(): void
     {
         \pcov\start();
@@ -24,10 +26,6 @@ final class PcovSession implements Session
         $collected = \pcov\collect(\pcov\inclusive, $waiting);
         \pcov\clear();
         return $collected;
-    }
-
-    public function rearm(): void
-    {
     }
 
     public function collect(string $test, Coverage $coverage): void

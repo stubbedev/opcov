@@ -22,7 +22,7 @@ enum BenchWorkload: string
     {
         return match ($this) {
             self::Branchy => 'synthetic branch-heavy CPU loop: one collection around 400k calls of a function with if/elseif, &&/||, ??, ?:, match, switch, foreach and ?->',
-            self::TinyTests => '20,000 tiny tests touching the same class, each bracketed by start/stop and the driver\'s per-test reset (opcov `reset()`, PCOV `clear()`)',
+            self::TinyTests => '20,000 tiny tests touching the same class, each bracketed by the driver\'s start and stop (opcov `finish()`, PCOV `collect()` and `clear()`)',
             self::Carbon => 'Carbon\'s PHPUnit suite (large unit suite, many small tests, `src/Carbon` measured)',
             self::Laravel => 'spatie/laravel-query-builder\'s Pest suite: Laravel feature tests through Orchestra Testbench on in-memory SQLite (`src` measured)',
         };

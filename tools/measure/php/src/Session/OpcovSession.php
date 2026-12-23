@@ -30,12 +30,14 @@ final class OpcovSession implements Session
 
     public function stop(string $test): mixed
     {
-        return \opcov\stop($test);
+        $hits = \opcov\stop($test);
+        \opcov\reset();
+        return $hits;
     }
 
-    public function rearm(): void
+    public function discard(string $test): void
     {
-        \opcov\reset();
+        \opcov\finish($test);
     }
 
     public function collect(string $test, Coverage $coverage): void
