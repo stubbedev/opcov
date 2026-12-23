@@ -716,25 +716,29 @@ var comparisonOperators = [token.NumKinds]bool{
 }
 
 func (a *Analyzer) comparedOperands(op token.Kind, l, r types.Type, at ast.Span) {
-	if !comparisonOperators[op] || !a.enabled.has(InvalidComparison) {
-		return
+	switch {
+	case !comparisonOperators[op]:
+	case a.enabled.has(InvalidComparison) && a.incomparable(l, r):
+		a.report(Issue{Code: InvalidComparison, Span: at, subject: subject{name: op.Text()}, types: [2]types.Type{l, r}})
+	default:
+		a.provenComparison(op, l, r, at)
 	}
-	left, right := a.unbound(l), a.unbound(r)
-	if !a.known(left) || !a.known(right) {
-		return
+}
+
+func (a *Analyzer) incomparable(l, r types.Type) bool {
+	l, r = a.unbound(l), a.unbound(r)
+	if !a.known(l) || !a.known(r) {
+		return false
 	}
-	numberLeft, numberRight := a.comparesAsNumber(left), a.comparesAsNumber(right)
+	numberLeft, numberRight := a.comparesAsNumber(l), a.comparesAsNumber(r)
 	if numberLeft == numberRight {
-		return
+		return false
 	}
-	other := right
+	other := r
 	if numberRight {
-		other = left
+		other = l
 	}
-	if !a.nullableArrayOrObject(other) || a.numberObjectCompares(left, right) || a.numberObjectCompares(right, left) {
-		return
-	}
-	a.report(Issue{Code: InvalidComparison, Span: at, subject: subject{name: op.Text()}, types: [2]types.Type{l, r}})
+	return a.nullableArrayOrObject(other) && !a.numberObjectCompares(l, r) && !a.numberObjectCompares(r, l)
 }
 
 func (a *Analyzer) comparesAsNumber(t types.Type) bool {

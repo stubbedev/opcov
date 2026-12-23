@@ -944,6 +944,13 @@ func (a *Analyzer) originCallee(callable types.Type) (namedCallee, bool) {
 	return a.namedMethod(origin.Class, origin.Function)
 }
 
+func (a *Analyzer) knownCallee(callable types.Type) (namedCallee, bool) {
+	if c, ok := a.originCallee(callable); ok {
+		return c, true
+	}
+	return a.namedCallee(callable)
+}
+
 func (a *Analyzer) namedMethod(class, method string) (namedCallee, bool) {
 	k, ok := a.classNamed(class)
 	if !ok {
@@ -964,11 +971,18 @@ func (a *Analyzer) namedCallable(atom types.Type) (types.Type, bool) {
 	return a.calleeCallable(c, types.CallableSpec{}), true
 }
 
+func (a *Analyzer) calleeParams(c namedCallee) []parameter {
+	if c.class == (codex.Class{}) {
+		return a.memberParams(c.member)
+	}
+	return a.lookupParams(c.class, c.look)
+}
+
 func (a *Analyzer) calleeCallable(c namedCallee, spec types.CallableSpec) types.Type {
 	if c.class == (codex.Class{}) {
-		return a.callableFrom(spec, a.memberParams(c.member), a.expand(a.functionReturnType(c.member)))
+		return a.callableFrom(spec, a.calleeParams(c), a.expand(a.functionReturnType(c.member)))
 	}
-	return a.callableFrom(spec, a.lookupParams(c.class, c.look), a.expand(a.bind(a.memberType(c.look), nil, callee{receiver: a.arena.Named(c.class.Name(), types.Exact), class: c.class})))
+	return a.callableFrom(spec, a.calleeParams(c), a.expand(a.bind(a.memberType(c.look), nil, callee{receiver: a.arena.Named(c.class.Name(), types.Exact), class: c.class})))
 }
 
 func (c namedCallee) origin() types.CallableOrigin {

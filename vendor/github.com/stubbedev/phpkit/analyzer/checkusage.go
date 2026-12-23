@@ -306,10 +306,7 @@ func (a *Analyzer) pureCallback(t types.Type) bool {
 	if t.Kind() == types.KindNull || pureCallable(t) {
 		return true
 	}
-	c, ok := a.originCallee(t)
-	if !ok {
-		c, ok = a.namedCallee(t)
-	}
+	c, ok := a.knownCallee(t)
 	if !ok {
 		return false
 	}

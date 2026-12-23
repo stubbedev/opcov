@@ -814,6 +814,7 @@ func (a *Analyzer) invoke(c callee, args []argument, at ast.Span) (types.Type, [
 			}
 			if !rejected {
 				a.provenCallable(c, issue)
+				a.overfedCallback(c, issue)
 				if !a.leavesOpen(c, m.param.typ, m.arg.typ) {
 					a.coercedArgument(issue, m.arg, want)
 				}
