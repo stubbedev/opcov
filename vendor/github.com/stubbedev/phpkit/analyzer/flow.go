@@ -347,6 +347,7 @@ func (a *Analyzer) walkBody(body ast.Block, s *scope) {
 	a.resetReferences()
 	mixed := a.flow.mixed.nest()
 	a.flow.mixed.lost = mixed.lost && a.inClosure() || a.takesUnknownClass(s)
+	a.repeatedInBlock(body.Stmts())
 	a.block(body.Stmts(), s)
 	a.reportMixedAssignments(mixed)
 	a.endReferences(s)

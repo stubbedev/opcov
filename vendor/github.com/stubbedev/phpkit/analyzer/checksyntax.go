@@ -5,7 +5,6 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
@@ -13,16 +12,19 @@ import (
 
 const (
 	directiveStrictTypes = "strict_types"
+	directiveEncoding    = "encoding"
 
 	useParameter = "a parameter"
 	useLexical   = "a closure's use"
 	useGlobal    = "a global statement"
 	useStatic    = "a static variable"
 	useAssigned  = "the target of an assignment"
+	useCaught    = "a caught exception"
 
 	msgVariableName      = "$%s cannot be %s"
 	msgRepeatedParameter = "parameter $%s is declared twice"
 	msgRepeatedUse       = "$%s is both a parameter and a use of the closure"
+	msgUsedTwice         = "the closure uses $%s twice"
 	msgUnassignable      = "%s cannot be assigned to"
 	msgUndefinedLabel    = "label %s does not exist"
 	msgContinueSwitch    = "%s targets a switch, which makes it a break"
@@ -34,10 +36,11 @@ const (
 	msgWithoutParent     = "parent is used in %s, which does not extend a class"
 	msgAppendRead        = "%s reads from an offset that only a write can create"
 	msgClassNameOfString = "::class is read from %s, which holds the string type %s and not an object"
-	msgDuplicateFunction = "function %s is already declared in this file"
 	msgNestedFunction    = "function %s is declared inside another function"
 	msgStrictTypesValue  = "strict_types can be 0 or 1 only, not %s"
-	msgStrictTypesFirst  = "strict_types must be declared by the first statement"
+	msgStrictTypesBlock  = "strict_types cannot be declared for a block"
+	msgDeclareFirst      = "%s must be declared by the first statement"
+	msgDeclareValue      = "%s must be declared with a literal, not %s"
 	msgUnsetReadonly     = "readonly property %s::$%s cannot be unset"
 	msgUnsetHooked       = "property %s::$%s has hooks and cannot be unset"
 	msgUnsetMayHook      = "property %s::$%s cannot be unset, because a child class may give it hooks"
@@ -46,8 +49,6 @@ const (
 	msgInstanceAccess    = "property %s::$%s is static, but is accessed on an object"
 	msgTraitUse          = "%s is a trait, not a class"
 	msgCatch             = "class %s is caught, but is not throwable"
-	msgNameInUse         = "%s cannot be declared, because the name is already in use"
-	msgImportInUse       = "%s cannot be imported, because the name is already in use"
 	msgInstantiated      = "cannot create an object from a value of type %s"
 )
 
@@ -84,12 +85,25 @@ func (a *Analyzer) thisNamed(name, use string, at ast.Span) {
 }
 
 func (a *Analyzer) closureUses(c ast.Closure) {
-	for _, use := range c.Uses().All() {
+	for i, use := range c.Uses().All() {
 		name := ast.VariableName(a.src.Text, use.Var())
-		if !a.reservedVariable(name, useLexical, use.Span()) && hasParam(c.Params(), name, a.src.Text) {
+		switch {
+		case a.reservedVariable(name, useLexical, use.Span()):
+		case hasParam(c.Params(), name, a.src.Text):
 			a.breach(DuplicateDeclaration, use.Span(), msgRepeatedUse, name)
+		case a.usedBefore(c.Uses(), i, name):
+			a.breach(DuplicateDeclaration, use.Span(), msgUsedTwice, name)
 		}
 	}
+}
+
+func (a *Analyzer) usedBefore(uses ast.Nodes[ast.ClosureUse], end int, name string) bool {
+	for i := range end {
+		if ast.VariableName(a.src.Text, uses.At(i).Var()) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) assignmentTarget(as ast.Assign) {
@@ -240,20 +254,48 @@ func (a *Analyzer) parentType(t ast.Type) {
 	}
 }
 
-func (a *Analyzer) strictTypesDeclaration(d ast.Declare) {
+func (a *Analyzer) declareDirectives(d ast.Declare) {
 	for _, directive := range d.Directives().All() {
-		if directive.Name().Span().Text(a.src.Text) != directiveStrictTypes {
-			continue
+		name, value := directive.Name().Span().Text(a.src.Text), a.constantOperand(directive.Value())
+		switch {
+		case strings.EqualFold(name, directiveStrictTypes):
+			a.strictTypesDeclaration(d, directive.Value(), value)
+		case value.IsNil():
+			a.breach(InvalidDeclare, d.Span(), msgDeclareValue, name, directive.Value().Span().Text(a.src.Text))
+		case strings.EqualFold(name, directiveEncoding) && !a.follows(d, directiveEncoding):
+			a.breach(InvalidDeclare, d.Span(), msgDeclareFirst, name)
 		}
-		if value := a.constantOperand(directive.Value()); value.IsNil() || value.Kind() != types.KindIntLit || uint64(value.IntValue()) > 1 {
-			a.breach(InvalidDeclare, d.Span(), msgStrictTypesValue, directive.Value().Span().Text(a.src.Text))
-			return
-		}
-		if first := a.firstStatement(); first != d.Stmt().ID() {
-			a.breach(InvalidDeclare, d.Span(), msgStrictTypesFirst)
-		}
-		return
 	}
+}
+
+func (a *Analyzer) strictTypesDeclaration(d ast.Declare, written ast.Expr, value types.Type) {
+	switch {
+	case value.IsNil() || value.Kind() != types.KindIntLit || uint64(value.IntValue()) > 1:
+		a.breach(InvalidDeclare, d.Span(), msgStrictTypesValue, written.Span().Text(a.src.Text))
+	case !d.Body().IsNil() && d.Body().Kind() != ast.KindNop:
+		a.breach(InvalidDeclare, d.Span(), msgStrictTypesBlock)
+	case !a.follows(d, directiveEncoding):
+		a.breach(InvalidDeclare, d.Span(), msgDeclareFirst, directiveStrictTypes)
+	}
+}
+
+// follows reports whether only declarations of the directive stand before one.
+func (a *Analyzer) follows(d ast.Declare, name string) bool {
+	for _, st := range a.tree.Program().Stmts().All() {
+		if st.ID() == d.Stmt().ID() {
+			return true
+		}
+		earlier, ok := ast.As[ast.Declare](st)
+		if !ok {
+			return false
+		}
+		for _, directive := range earlier.Directives().All() {
+			if !strings.EqualFold(directive.Name().Span().Text(a.src.Text), name) {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) constantOperand(e ast.Expr) types.Type {
@@ -261,13 +303,6 @@ func (a *Analyzer) constantOperand(e ast.Expr) types.Type {
 		return codex.LiteralType(a.arena, lit, a.src.Text)
 	}
 	return types.Type{}
-}
-
-func (a *Analyzer) firstStatement() ast.NodeID {
-	for _, st := range a.tree.Program().Stmts().All() {
-		return st.ID()
-	}
-	return 0
 }
 
 func (a *Analyzer) unsetProperty(e ast.Expr, s *scope) {
@@ -344,103 +379,6 @@ func (a *Analyzer) catchable(k codex.Class, at ast.Span) {
 	if k.Decl().Kind() != symbols.Interface && !k.Extends(token.TextThrowable) {
 		a.breach(InvalidCatch, at, msgCatch, k.Name())
 	}
-}
-
-func (a *Analyzer) repeatedFunctions(stmts ast.Nodes[ast.Stmt]) {
-	for i, st := range stmts.All() {
-		switch st.Kind() {
-		case ast.KindNamespace:
-			a.repeatedFunctions(ast.Narrow[ast.Namespace](st).Stmts())
-		case ast.KindFunctionDecl:
-			if name := ast.Narrow[ast.FunctionDecl](st).Name(); !name.IsNil() && a.functionBefore(stmts, i, name.Span().Text(a.src.Text)) {
-				a.breach(DuplicateFunction, name.Span(), msgDuplicateFunction, name.Span().Text(a.src.Text))
-			}
-		}
-	}
-}
-
-func (a *Analyzer) functionBefore(stmts ast.Nodes[ast.Stmt], end int, name string) bool {
-	for i := range end {
-		if fd, ok := ast.As[ast.FunctionDecl](stmts.At(i)); ok && !fd.Name().IsNil() && strings.EqualFold(fd.Name().Span().Text(a.src.Text), name) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Analyzer) namesInUse(stmts ast.Nodes[ast.Stmt]) {
-	for i, st := range stmts.All() {
-		switch st.Kind() {
-		case ast.KindNamespace:
-			a.namesInUse(ast.Narrow[ast.Namespace](st).Stmts())
-		case ast.KindUse:
-			use := ast.Narrow[ast.Use](st)
-			for j, item := range use.Items().All() {
-				a.prefixedImport(use, item)
-				if name := a.importedClass(use, item); name != token.TextNone && (a.importedBefore(use, j, name) || a.nameTaken(stmts, i, name)) {
-					a.breach(DuplicateDeclaration, item.Span(), msgImportInUse, name)
-				}
-			}
-		case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
-			decl, _ := symbols.ClassDeclOf(st.Node())
-			if name := decl.Name.Span().Text(a.src.Text); name != token.TextNone && a.nameTaken(stmts, i, name) {
-				a.breach(DuplicateDeclaration, st.Span(), msgNameInUse, name)
-			}
-		}
-	}
-}
-
-func (a *Analyzer) prefixedImport(use ast.Use, item ast.UseItem) {
-	if isNonClassImport(use.Token()) || isNonClassImport(item.Token()) {
-		return
-	}
-	name := lexer.TrimLeadingSeparator(item.Name().Span().Text(a.src.Text))
-	if !use.Prefix().IsNil() {
-		name = lexer.TrimLeadingSeparator(use.Prefix().Span().Text(a.src.Text)) + token.TextNamespaceSeparator + name
-	}
-	a.prefixedClass(name, item.Span())
-}
-
-func (a *Analyzer) importedClass(use ast.Use, item ast.UseItem) string {
-	switch {
-	case isNonClassImport(use.Token()), isNonClassImport(item.Token()):
-		return token.TextNone
-	case !item.Alias().IsNil():
-		return item.Alias().Span().Text(a.src.Text)
-	}
-	name := item.Name().Span().Text(a.src.Text)
-	return name[strings.LastIndexByte(name, token.CharBackslash)+1:]
-}
-
-func isNonClassImport(k token.Kind) bool { return k == token.Function || k == token.Const }
-
-func (a *Analyzer) importedBefore(use ast.Use, before int, name string) bool {
-	for i, item := range use.Items().All() {
-		if i == before {
-			break
-		}
-		if strings.EqualFold(a.importedClass(use, item), name) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Analyzer) nameTaken(stmts ast.Nodes[ast.Stmt], before int, name string) bool {
-	taken := false
-	for i, st := range stmts.All() {
-		if i == before {
-			break
-		}
-		if st.Kind() == ast.KindNamespace {
-			taken = false
-		} else if use, ok := ast.As[ast.Use](st); ok {
-			taken = taken || a.importedBefore(use, use.Items().Len(), name)
-		} else if decl, ok := symbols.ClassDeclOf(st.Node()); ok {
-			taken = taken || strings.EqualFold(decl.Name.Span().Text(a.src.Text), name)
-		}
-	}
-	return taken
 }
 
 func (a *Analyzer) instantiatedFrom(source types.Type, at ast.Span) {

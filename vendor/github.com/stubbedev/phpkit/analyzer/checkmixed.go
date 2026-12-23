@@ -278,8 +278,8 @@ func (a *Analyzer) overrideNames(o *overriding) {
 	if !a.enabled.has(ParameterNameMismatch) || strings.HasPrefix(o.look.Name(), magicPrefix) {
 		return
 	}
-	child, parent := o.look.Member(), o.prototype.Member()
-	if parent.Flags()&symbols.Positional != 0 || strings.EqualFold(o.inherited, token.TextArrayAccess) {
+	child, parent := o.look.Member(), o.prototype.look.Member()
+	if parent.Flags()&symbols.Positional != 0 || strings.EqualFold(o.inherited(), token.TextArrayAccess) {
 		return
 	}
 	for i := range min(child.NumParams(), parent.NumParams()) {

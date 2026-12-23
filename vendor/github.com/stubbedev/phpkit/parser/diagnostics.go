@@ -25,6 +25,16 @@ func (p *parser) commentError(tokens []lexer.Token) {
 	}
 }
 
+func (p *parser) lexical(e lexer.Error) {
+	p.errorAt(ast.Span{Start: e.Start, End: e.End}, e.Kind.Message())
+}
+
+func (p *parser) escapes(t lexer.Token) {
+	if e, ok := lexer.EscapeError(t.Text(p.src), t.Start); ok {
+		p.lexical(e)
+	}
+}
+
 func (p *parser) unterminatedAt(span ast.Span, message string) {
 	p.errorAt(span, message)
 	p.truncated = true

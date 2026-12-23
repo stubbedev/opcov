@@ -23,6 +23,13 @@ const (
 	msgEnumProperty      = "enum %s declares the property $%s, but enums cannot have properties"
 	msgTraversable       = "%s implements Traversable, which only Iterator and IteratorAggregate can"
 	msgAmbiguousConstant = "%s inherits the constant %s from both %s and %s"
+	msgRepeatedInterface = "%s implements %s more than once"
+	msgBothIterators     = "%s implements both Iterator and IteratorAggregate"
+	msgEnumInterface     = "%s implements %s, which only enums can"
+	msgBackedInterface   = "%s implements BackedEnum, but its cases have no values"
+	msgClosedInterface   = "%s implements %s, which only %s can"
+	instantsOnly         = "DateTime and DateTimeImmutable"
+	throwablesOnly       = "Exception and Error"
 )
 
 func (a *Analyzer) classShape(k codex.Class, head ast.Span) {
@@ -30,6 +37,7 @@ func (a *Analyzer) classShape(k codex.Class, head ast.Span) {
 	a.readonlyMismatch(k, head)
 	a.magicSerialization(k, head)
 	a.traversableDirectly(k, head)
+	a.implementations(k, head)
 	a.ambiguousConstants(k, head)
 	a.contracts(k, head)
 	a.uninitializedProperties(k, head)
@@ -72,6 +80,7 @@ func (a *Analyzer) usedTraits(k codex.Class, use ast.TraitUse) {
 		}
 		a.classNameCase(trait, r.Name, name.Span())
 		a.classUsed(trait, use.Span())
+		a.traitsCompose(k, trait, name.Span())
 	}
 }
 
@@ -149,14 +158,21 @@ func compareLiterals(x, y types.Type) int {
 
 var forbiddenEnumMethods = [...]string{
 	token.TextConstructor, token.TextDestructor, token.TextGet, token.TextSet, token.TextIssetMethod, token.TextUnsetMethod, token.TextSleep, token.TextWakeup,
-	token.TextToString, token.TextSetState, token.TextCloneMethod, token.TextSerializeMethod, token.TextUnserializeMethod, token.TextCases,
+	token.TextToString, token.TextSetState, token.TextCloneMethod, token.TextSerializeMethod, token.TextUnserializeMethod,
 }
 
 func (a *Analyzer) forbiddenInEnum(decl codex.ClassLike, method string) bool {
 	switch {
+	case strings.EqualFold(method, token.TextCases):
+		return true
 	case strings.EqualFold(method, token.TextFrom), strings.EqualFold(method, token.TextTryFrom):
 		return !decl.Backing().IsNil()
-	case strings.EqualFold(method, token.TextDebugInfo):
+	}
+	return a.forbiddenMagicInEnum(method)
+}
+
+func (a *Analyzer) forbiddenMagicInEnum(method string) bool {
+	if strings.EqualFold(method, token.TextDebugInfo) {
 		return a.cb.Version() < token.PHP86
 	}
 	return slices.ContainsFunc(forbiddenEnumMethods[:], func(name string) bool { return strings.EqualFold(name, method) })
@@ -165,7 +181,7 @@ func (a *Analyzer) forbiddenInEnum(decl codex.ClassLike, method string) bool {
 var traversableInterfaces = [...]string{token.TextIterator, token.TextIteratorAggregate}
 
 func (a *Analyzer) traversableDirectly(k codex.Class, head ast.Span) {
-	if !a.enabled.has(InvalidTraversableImplementation) || k.Decl().Kind() != symbols.Class || k.Decl().Flags()&symbols.Abstract != 0 || !k.Extends(token.TextTraversable) {
+	if !a.enabled.has(InvalidTraversableImplementation) || k.Decl().Kind() == symbols.Interface || k.Decl().Flags()&symbols.Abstract != 0 || !k.Extends(token.TextTraversable) {
 		return
 	}
 	for anc := range k.Ancestors() {
@@ -178,12 +194,71 @@ func (a *Analyzer) traversableDirectly(k codex.Class, head ast.Span) {
 	}
 }
 
+var closedInterfaces = [...]struct {
+	name, only string
+	classes    [2]string
+}{
+	{token.TextThrowable, throwablesOnly, [...]string{token.TextException, token.TextError}},
+	{token.TextDateTimeInterface, instantsOnly, [...]string{token.TextDateTime, token.TextDateTimeImmutable}},
+}
+
+func (a *Analyzer) implementations(k codex.Class, head ast.Span) {
+	if !a.enabled.has(InvalidImplementation) {
+		return
+	}
+	a.repeatedInterfaces(k, head)
+	decl := k.Decl()
+	if decl.Kind() == symbols.Interface {
+		return
+	}
+	if k.Extends(token.TextIterator) && k.Extends(token.TextIteratorAggregate) {
+		a.breach(InvalidImplementation, head, msgBothIterators, k.Name())
+	}
+	for _, closed := range closedInterfaces {
+		if k.Extends(closed.name) && !slices.ContainsFunc(closed.classes[:], k.Extends) {
+			a.breach(InvalidImplementation, head, msgClosedInterface, k.Name(), closed.name, closed.only)
+		}
+	}
+	switch {
+	case decl.Kind() != symbols.Enum && k.Extends(token.TextUnitEnum):
+		a.breach(InvalidImplementation, head, msgEnumInterface, k.Name(), token.TextUnitEnum)
+	case decl.Kind() == symbols.Enum && decl.Backing().IsNil() && k.Extends(token.TextBackedEnum):
+		a.breach(InvalidImplementation, head, msgBackedInterface, k.Name())
+	}
+}
+
+func (a *Analyzer) repeatedInterfaces(k codex.Class, head ast.Span) {
+	var seen []codex.Class
+	if decl := k.Decl(); decl.Kind() == symbols.Enum {
+		for _, name := range [...]string{token.TextUnitEnum, token.TextBackedEnum} {
+			if of, ok := a.classNamed(name); ok && impliedByEnum(decl, name) {
+				seen = append(seen, of)
+			}
+		}
+	}
+	for name := range k.Decl().Interfaces() {
+		of, ok := a.classNamed(name)
+		if !ok {
+			continue
+		}
+		if slices.Contains(seen, of) {
+			a.breach(InvalidImplementation, head, msgRepeatedInterface, k.Name(), of.Name())
+			return
+		}
+		seen = append(seen, of)
+	}
+}
+
+func impliedByEnum(decl codex.ClassLike, name string) bool {
+	return name == token.TextUnitEnum || !decl.Backing().IsNil()
+}
+
 func (a *Analyzer) ambiguousConstants(k codex.Class, head ast.Span) {
 	if !a.enabled.has(AmbiguousConstantInheritance) {
 		return
 	}
 	for look := range k.Members() {
-		if look.Member().Kind() != symbols.Constant || look.Declaring() == k.Decl() {
+		if look.Member().Kind() != symbols.Constant || look.Declaring() == k.Decl() || look.Visibility() == symbols.Private {
 			continue
 		}
 		if other, ok := a.otherConstant(k, look); ok {

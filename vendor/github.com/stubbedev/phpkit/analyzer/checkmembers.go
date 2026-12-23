@@ -22,14 +22,17 @@ const (
 	conflictNotStatic     = "which is not static"
 	conflictReadonly      = "which is readonly"
 	conflictNotReadonly   = "which is not readonly"
-	conflictReadable      = "which can be read"
-	conflictWritable      = "which can be written"
+	conflictReturnsRef    = "whose get hook returns by reference"
+	conflictSetType       = "whose set hook takes %s"
 	conflictVisibility    = "which is %s"
 	conflictSetVisibility = "which is %s for writes"
 	conflictType          = "which has the type %s"
 	conflictUntyped       = "which has no type"
 	conflictValue         = "which has the value %s"
+	conflictNoValue       = "which has no default value"
+	conflictHooks         = "and hooked properties of traits cannot be combined"
 	subjectMethod         = "method %s::%s()"
+	subjectHook           = "the %s hook of %s"
 	subjectProperty       = "property %s::$%s"
 	subjectConstant       = "constant %s::%s"
 	subjectCase           = "case %s::%s"
@@ -166,6 +169,7 @@ func implicitlyFinal(m codex.Member) bool {
 
 func (a *Analyzer) resolvable(declared ast.Type, place string) {
 	a.parentType(declared)
+	a.redundantNames(declared)
 	if t := a.native(declared); !a.resolves(t) {
 		a.reportFormatted(UnresolvableNativeType, declared.Span(), []any{place, t.Describe()})
 	}
@@ -207,6 +211,10 @@ func (a *Analyzer) propertyOverrides(k codex.Class, m codex.Member) {
 		if inherited&codex.FinalSetHook != 0 && own&codex.SetHook != 0 {
 			a.conflicts(o, conflictFinalSetHook)
 		}
+		if inherited&codex.RefGetHook != 0 && own&(codex.GetHook|codex.RefGetHook) == codex.GetHook {
+			a.conflicts(o, conflictReturnsRef)
+		}
+		a.setTypeConflict(o)
 		if implicitlyFinal(parent.Member()) || parent.Member().Doc()&codex.Final != 0 {
 			a.conflicts(o, conflictFinal)
 		} else if m.Flags()&symbols.Abstract != 0 && !abstract(parent) && m.Body()&parent.Member().Body()&codex.GetHook != 0 {
@@ -223,6 +231,26 @@ func (a *Analyzer) propertyOverrides(k codex.Class, m codex.Member) {
 			fits = a.narrows
 		}
 		a.typeConflict(o, fits)
+	}
+}
+
+// setTypeConflict compares what the property takes with what the set hook of the
+// inherited one does.
+func (a *Analyzer) setTypeConflict(o override) {
+	inherited, taken := o.parent.Member(), o.member.Native()
+	if inherited.NumParams() == 0 || o.member.Body()&codex.SetHook == 0 && !abstract(o.parent) {
+		return
+	}
+	if o.member.NumParams() > 0 {
+		taken = o.member.Param(0).Native()
+	}
+	accepted := inherited.Param(0).Native()
+	if taken.IsNil() || accepted.IsNil() {
+		return
+	}
+	taken, accepted = a.expand(a.arena.Import(taken)), a.expand(a.arena.Import(accepted))
+	if !a.anyOf(taken, a.unknownClass) && !a.anyOf(accepted, a.unknownClass) && !a.widens(accepted, taken) {
+		a.conflicts(o, fmt.Sprintf(conflictSetType, accepted.Describe()))
 	}
 }
 
@@ -244,12 +272,6 @@ func (a *Analyzer) modifierConflicts(o override) {
 
 func (a *Analyzer) accessConflicts(o override) {
 	own, inherited := o.member.Flags(), o.parent.Member().Flags()
-	if own&^inherited&symbols.Unreadable != 0 {
-		a.conflicts(o, conflictReadable)
-	}
-	if own&^inherited&symbols.Unwritable != 0 {
-		a.conflicts(o, conflictWritable)
-	}
 	if set := o.parent.Member().SetVisibility(); own&symbols.ExplicitSet != 0 && inherited&symbols.Unwritable == 0 && o.member.SetVisibility() > set {
 		a.conflicts(o, fmt.Sprintf(conflictSetVisibility, set))
 	}
@@ -270,46 +292,153 @@ func (a *Analyzer) constantOverrides(k codex.Class, m codex.Member) {
 	if m.Kind() == symbols.Case {
 		return
 	}
-	for anc := range k.Ancestors() {
-		if anc.Kind() != symbols.Trait {
-			continue
-		}
-		if trait, ok := a.classNamed(anc.Name()); ok {
-			if look, ok := trait.Constant(m.Name()); ok && strings.EqualFold(look.Declaring().Name(), anc.Name()) {
-				a.traitConstant(override{code: IncompatibleConstantOverride, class: k, member: m, parent: look})
+	for name := range k.Decl().Traits() {
+		if trait, ok := a.classNamed(name); ok {
+			if look, ok := trait.Constant(m.Name()); ok && look.Member().Kind() == symbols.Constant {
+				if reason, differs := a.constantComposition(m, look.Member()); differs {
+					a.conflicts(override{code: IncompatibleConstantOverride, class: k, member: m, parent: look}, reason)
+				}
 			}
 		}
 	}
 }
 
-func (a *Analyzer) traitConstant(o override) {
-	own, used := o.member, o.parent.Member()
-	if own.Visibility() != used.Visibility() {
-		a.conflicts(o, fmt.Sprintf(conflictVisibility, used.Visibility()))
+// constantComposition says what a trait's constant has that another one of the
+// same name has not.
+func (a *Analyzer) constantComposition(own, used codex.Member) (string, bool) {
+	final := used.Flags() & symbols.Final
+	switch {
+	case own.Visibility() != used.Visibility():
+		return fmt.Sprintf(conflictVisibility, used.Visibility()), true
+	case final != 0 && own.Flags()&symbols.Final == 0:
+		return conflictFinal, true
+	case final == 0 && own.Flags()&symbols.Final != 0:
+		return conflictNotFinal, true
 	}
-	switch final := used.Flags() & symbols.Final; {
-	case final == own.Flags()&symbols.Final:
-	case final != 0:
-		a.conflicts(o, conflictFinal)
-	default:
-		a.conflicts(o, conflictNotFinal)
+	if reason, differs := a.typeComposition(own.Native(), used.Native()); differs {
+		return reason, true
 	}
-	if used.Native().IsNil() && !own.Native().IsNil() {
-		a.conflicts(o, conflictUntyped)
+	if value := used.Value(); !isUnknown(value) && !isUnknown(own.Value()) && !types.Equal(value, own.Value()) {
+		return fmt.Sprintf(conflictValue, value.Describe()), true
 	}
-	a.typeConflict(o, a.keeps)
-	if value := used.Value(); usesTrait(o.class.Decl(), o.parent.Declaring().Name()) && !isUnknown(value) && !isUnknown(own.Value()) && !types.Equal(value, own.Value()) {
-		a.conflicts(o, fmt.Sprintf(conflictValue, value.Describe()))
+	return token.TextNone, false
+}
+
+func (a *Analyzer) typeComposition(own, used types.Type) (string, bool) {
+	switch {
+	case used.IsNil() && !own.IsNil():
+		return conflictUntyped, true
+	case !used.IsNil() && (own.IsNil() || !a.keeps(a.expand(a.arena.Import(used)), a.expand(a.arena.Import(own)))):
+		return fmt.Sprintf(conflictType, used.Describe()), true
+	}
+	return token.TextNone, false
+}
+
+// traitProperties compares a property with the ones the traits of the class bring:
+// PHP refuses to compose definitions that differ.
+func (a *Analyzer) traitProperties(k codex.Class, m codex.Member) {
+	if !a.enabled.has(IncompatiblePropertyOverride) {
+		return
+	}
+	for name := range k.Decl().Traits() {
+		trait, ok := a.classNamed(name)
+		if !ok {
+			continue
+		}
+		if look, ok := composedProperty(trait, m.Name()); ok && a.traitProperty(override{code: IncompatiblePropertyOverride, class: k, member: m, parent: look}, memberHead(m)) {
+			return
+		}
 	}
 }
 
-func usesTrait(decl codex.ClassLike, trait string) bool {
-	for name := range decl.Traits() {
-		if strings.EqualFold(name, trait) {
-			return true
+// traitsCompose compares the properties of a used trait with those of the traits
+// named before it.
+func (a *Analyzer) traitsCompose(k, used codex.Class, at ast.Span) {
+	if !a.enabled.has(IncompatiblePropertyOverride) {
+		return
+	}
+	for name := range k.Decl().Traits() {
+		if strings.EqualFold(name, used.Name()) {
+			return
+		}
+		earlier, ok := a.classNamed(name)
+		if !ok {
+			continue
+		}
+		for look := range used.Members() {
+			m := look.Member()
+			if m.Kind() != symbols.Property || m.Origin() != codex.Declared {
+				continue
+			}
+			if own, ok := k.Property(m.Name()); ok && own.Declaring().Name() == k.Name() {
+				continue
+			}
+			if other, ok := composedProperty(earlier, m.Name()); ok && other.Member() != m && a.traitProperty(override{code: IncompatiblePropertyOverride, class: used, member: m, parent: other}, at) {
+				return
+			}
 		}
 	}
-	return false
+}
+
+func composedProperty(k codex.Class, name string) (codex.Lookup, bool) {
+	look, ok := k.Property(name)
+	return look, ok && look.Member().Origin() == codex.Declared
+}
+
+// traitProperty reports whether it found the two to differ.
+func (a *Analyzer) traitProperty(o override, at ast.Span) bool {
+	reason, differs := a.composition(o.member, o.parent.Member())
+	if differs {
+		a.reportFormatted(o.code, at, []any{memberSubject(o.class.Name(), o.member), memberSubject(o.parent.Declaring().Name(), o.parent.Member()), reason})
+	}
+	return differs
+}
+
+// composition says what a trait's property has that another one of the same name
+// has not.
+func (a *Analyzer) composition(own, used codex.Member) (string, bool) {
+	flags := used.Flags()
+	changed := own.Flags() ^ flags
+	switch {
+	case hasHooks(own) || hasHooks(used):
+		return conflictHooks, true
+	case own.Visibility() != used.Visibility():
+		return fmt.Sprintf(conflictVisibility, used.Visibility()), true
+	case changed&flags&symbols.Static != 0:
+		return conflictStatic, true
+	case changed&symbols.Static != 0:
+		return conflictNotStatic, true
+	case changed&flags&symbols.Readonly != 0:
+		return conflictReadonly, true
+	case changed&symbols.Readonly != 0:
+		return conflictNotReadonly, true
+	}
+	if reason, differs := a.typeComposition(own.Native(), used.Native()); differs {
+		return reason, true
+	}
+	want, has := a.defaultOf(used), a.defaultOf(own)
+	switch {
+	case want.IsNil() && has.IsNil(), want.Kind() == types.KindMixed, has.Kind() == types.KindMixed:
+		return token.TextNone, false
+	case want.IsNil():
+		return conflictNoValue, true
+	case has.IsNil(), !types.Equal(a.expand(want), a.expand(has)):
+		return fmt.Sprintf(conflictValue, want.Describe()), true
+	}
+	return token.TextNone, false
+}
+
+func hasHooks(m codex.Member) bool {
+	return m.Body()&(codex.GetHook|codex.SetHook) != 0 || m.Flags()&symbols.Abstract != 0
+}
+
+// defaultOf is the default value of a property: null without a type, and nothing
+// for a typed property that states none.
+func (a *Analyzer) defaultOf(m codex.Member) types.Type {
+	if value := m.Value(); !value.IsNil() || !m.Native().IsNil() {
+		return value
+	}
+	return a.arena.Null()
 }
 
 func (a *Analyzer) classConstantValue(k codex.Class, m codex.Member) {

@@ -36,6 +36,7 @@ const (
 	placeFunction              = "a function"
 	placeMethod                = "a method"
 	placeConstructor           = "a constructor"
+	placeClone                 = "a __clone method"
 	placeHook                  = "a property hook"
 	placeProperty              = "a property"
 	placeClassConstant         = "a class constant"
@@ -230,8 +231,11 @@ func (a *Analyzer) memberAttributes(m ast.Member) {
 	case ast.KindMethod:
 		method := ast.Narrow[ast.Method](m)
 		at := attributePlace{target: targetMethod, name: placeMethod}
-		if strings.EqualFold(method.Name().Span().Text(a.src.Text), token.TextConstructor) {
+		switch name := method.Name().Span().Text(a.src.Text); {
+		case strings.EqualFold(name, token.TextConstructor):
 			at.name, at.bars = placeConstructor, isNoDiscard
+		case strings.EqualFold(name, token.TextCloneMethod):
+			at.name, at.bars = placeClone, isNoDiscard
 		}
 		a.attributesOn(method.Attrs(), at)
 	}

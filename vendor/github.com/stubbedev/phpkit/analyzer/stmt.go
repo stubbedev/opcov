@@ -431,7 +431,7 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 		}
 		a.typedByCall(s, func() {
 			a.assertedBy(e, s)
-			if name, args, ok := a.calledFunction(e); ok && name == functionAssert && args.Args().Len() > 0 {
+			if name, args, ok := a.calledFunction(e); ok && name == token.TextAssert && args.Args().Len() > 0 {
 				a.narrow(args.Args().At(0).Value(), s, true)
 			}
 		})
@@ -440,12 +440,13 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 			a.echoed(e, s)
 		}
 	case ast.KindBlock:
+		a.repeatedInBlock(ast.Narrow[ast.Block](st).Stmts())
 		a.block(ast.Narrow[ast.Block](st).Stmts(), s)
 	case ast.KindNamespace:
 		a.block(ast.Narrow[ast.Namespace](st).Stmts(), s)
 	case ast.KindDeclare:
 		d := ast.Narrow[ast.Declare](st)
-		a.strictTypesDeclaration(d)
+		a.declareDirectives(d)
 		a.stmt(d.Body(), s)
 	case ast.KindLabel:
 		a.jumpedTo(ast.Narrow[ast.Label](st))
@@ -676,6 +677,7 @@ func (a *Analyzer) try(t ast.Try, s *scope) {
 		if !c.Var().IsNil() {
 			branch.set(ast.VariableName(a.src.Text, c.Var()), certain(a.caught(c)))
 			a.referenceAssigned(c.Var().Expr(), branch)
+			a.thisNamed(ast.VariableName(a.src.Text, c.Var()), useCaught, c.Var().Span())
 		}
 		if dead.has(i) {
 			throws, left := a.openThrows(), len(a.flow.leaving)

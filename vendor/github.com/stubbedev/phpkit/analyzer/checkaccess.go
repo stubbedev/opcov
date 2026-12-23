@@ -96,7 +96,7 @@ func (a *Analyzer) propertyRead(k codex.Class, look codex.Lookup, at ast.Span) {
 	q := visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Property, name: look.Name()}
 	if a.enabled.has(InaccessibleProperty) && !a.mayBeAbsent(look.Declaring()) && a.hidden(q, look.Visibility(), token.TextGet) {
 		a.report(member(InaccessibleProperty, at, a.accessedClass(k, look), look.Name()))
-	} else if look.Member().Flags()&symbols.Unreadable != 0 {
+	} else if look.Restrictions()&symbols.Unreadable != 0 {
 		a.report(member(UnreadableProperty, at, k.Name(), look.Name()))
 	}
 }
@@ -108,7 +108,7 @@ func (a *Analyzer) propertyWritable(k codex.Class, look codex.Lookup, at ast.Spa
 	}
 	q := visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Property, name: look.Name()}
 	if a.visible(q, v) {
-		if look.Member().Flags()&symbols.Unwritable != 0 {
+		if look.Restrictions()&symbols.Unwritable != 0 {
 			a.report(member(UnwritableProperty, at, k.Name(), look.Name()))
 		}
 		return true

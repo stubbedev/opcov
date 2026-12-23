@@ -13,6 +13,9 @@ func sharesKeyOrder(x, y Type) bool {
 	if !x.KeyOrderKnown() || !y.KeyOrderKnown() {
 		return false
 	}
+	if x.IsList() && y.IsList() {
+		return true
+	}
 	last := -1
 	for item := range x.Elems() {
 		at, ok := keyPosition(y, item.Key(), last+1)

@@ -81,6 +81,7 @@ type Analyzer struct {
 	declaring      codex.Class
 	anonymous      []ast.ClassDecl
 	callScope      *scope
+	callObject     ast.Expr
 	receiverOut    types.Type
 	printfFormats  map[string]printfFormat
 	printfPieces   []string
@@ -128,6 +129,8 @@ type Analyzer struct {
 	union           unionCall
 	argBuf          []argument
 	typeBuf         []types.Type
+	brought         []broughtMethod
+	usedNames       []usedName
 	boundBuf        []int
 	rangeBuf        []types.Range
 	floatBuf        []floatInterval
@@ -313,12 +316,7 @@ func (a *Analyzer) run(in Input) {
 	top := a.fresh()
 	top.set(argv, certain(a.arena.List(a.arena.String(0), types.NonEmptySize)))
 	top.set(argc, certain(a.arena.IntRange(types.Range{Min: 1, HasMin: true})))
-	if a.enabled.has(DuplicateDeclaration) {
-		a.namesInUse(in.Tree.Program().Stmts())
-	}
-	if a.enabled.has(DuplicateFunction) {
-		a.repeatedFunctions(in.Tree.Program().Stmts())
-	}
+	a.namesInUse(in.Tree.Program())
 	a.fileWhitespace(in.Tree.Program().Stmts())
 	a.tagNames(in.Tree.Program())
 	mixed := a.flow.mixed.nest()
@@ -541,8 +539,8 @@ func (a *Analyzer) classDecl(n ast.Node, decl symbols.ClassDecl) {
 		a.memberNames = map[ast.NodeID]types.Type{}
 	}
 	a.requirements(k)
+	a.classAttributes(k, decl.Attrs)
 	if len(contexts) > 0 {
-		a.classAttributes(k, decl.Attrs)
 		for _, m := range decl.Members.All() {
 			a.memberAttributes(m)
 		}

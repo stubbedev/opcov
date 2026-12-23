@@ -391,6 +391,12 @@ const (
 	UnprovenWrite
 	UnprovenOperand
 	NonPublicMagicMethod
+	InvalidNativeType
+	UnimplementedProperty
+	InvalidTraitComposition
+	InvalidImplementation
+	InvalidClassAlias
+	NonVariableReferenceAssignment
 	numCodes
 )
 
@@ -772,6 +778,12 @@ const (
 	codeUnprovenWrite                          = "unproven-write"
 	codeUnprovenOperand                        = "unproven-operand"
 	codeNonPublicMagicMethod                   = "non-public-magic-method"
+	codeInvalidNativeType                      = "invalid-native-type"
+	codeUnimplementedProperty                  = "unimplemented-property"
+	codeInvalidTraitComposition                = "invalid-trait-composition"
+	codeInvalidImplementation                  = "invalid-implementation"
+	codeNonVariableReferenceAssignment         = "non-variable-reference-assignment"
+	codeInvalidClassAlias                      = "invalid-class-alias"
 
 	psalmInvalidDocblock                        = "InvalidDocblock"
 	psalmUndefinedVariable                      = "UndefinedVariable"
@@ -1122,6 +1134,12 @@ const (
 	psalmUnprovenWrite                          = ""
 	psalmUnprovenOperand                        = ""
 	psalmNonPublicMagicMethod                   = ""
+	psalmInvalidNativeType                      = ""
+	psalmUnimplementedProperty                  = ""
+	psalmInvalidTraitComposition                = ""
+	psalmInvalidImplementation                  = ""
+	psalmNonVariableReferenceAssignment         = ""
+	psalmInvalidClassAlias                      = ""
 
 	msgUndefinedVariable               = "variable $%s is not defined"
 	msgPossiblyUndefinedVariable       = "variable $%s might not be defined"
@@ -1168,6 +1186,8 @@ const (
 	msgIncompatibleParameterType       = "parameter $%s of %s accepts %s, which does not cover the overridden %s"
 	msgIncompatibleReturnType          = "%s returns %s, which the overridden %s does not cover"
 	msgOverrideFinalMethod             = "method %s::%s() is final and cannot be overridden"
+	msgNonVariableReferenceAssignment  = "%s does not return a reference, so nothing can refer to its result"
+	msgInvalidClassAlias               = "%s is reserved, so it cannot be the alias of a class"
 	msgExtendFinalClass                = "class %s is final and cannot be extended"
 	msgMissingOverrideAttribute        = "%s overrides an inherited member but is not marked #[Override]"
 	msgInvalidOverrideAttribute        = "%s is marked #[Override] but overrides nothing"
@@ -1632,8 +1652,8 @@ var codeTable = [MaxCodes]codeInfo{
 	HiddenGeneratorReturn:                  {codeHiddenGeneratorReturn, psalmHiddenGeneratorReturn, psalmRules, shapeFormatted, msgSpecific},
 	InvalidGlobal:                          {codeInvalidGlobal, psalmInvalidGlobal, psalmRules, shapeFormatted, msgSpecific},
 	NonVariableReferenceReturn:             {codeNonVariableReferenceReturn, psalmNonVariableReferenceReturn, psalmRules, shapeFormatted, msgSpecific},
-	InvalidTraversableImplementation:       {codeInvalidTraversableImplementation, psalmInvalidTraversableImplementation, psalmRules, shapeFormatted, msgSpecific},
-	AmbiguousConstantInheritance:           {codeAmbiguousConstantInheritance, psalmAmbiguousConstantInheritance, psalmRules, shapeFormatted, msgSpecific},
+	InvalidTraversableImplementation:       {codeInvalidTraversableImplementation, psalmInvalidTraversableImplementation, 0, shapeFormatted, msgSpecific},
+	AmbiguousConstantInheritance:           {codeAmbiguousConstantInheritance, psalmAmbiguousConstantInheritance, 0, shapeFormatted, msgSpecific},
 	NoEnumProperties:                       {codeNoEnumProperties, psalmNoEnumProperties, psalmRules, shapeFormatted, msgSpecific},
 	RiskyCast:                              {codeRiskyCast, psalmRiskyCast, psalmRules, shapeFormatted, msgSpecific},
 	ImplicitFloatToIntCast:                 {codeImplicitFloatToIntCast, psalmImplicitFloatToIntCast, psalmRules, shapeFormatted, msgSpecific},
@@ -1708,7 +1728,7 @@ var codeTable = [MaxCodes]codeInfo{
 	AppendRead:                             {codeAppendRead, psalmAppendRead, 0, shapeFormatted, msgSpecific},
 	ClassNameOfString:                      {codeClassNameOfString, psalmClassNameOfString, 0, shapeFormatted, msgSpecific},
 	InvalidDelegation:                      {codeInvalidDelegation, psalmInvalidDelegation, 3, shapeFormatted, msgSpecific},
-	DuplicateFunction:                      {codeDuplicateFunction, psalmDuplicateFunction, psalmRules, shapeFormatted, msgSpecific},
+	DuplicateFunction:                      {codeDuplicateFunction, psalmDuplicateFunction, 0, shapeFormatted, msgSpecific},
 	UnusedLocalParameter:                   {codeUnusedLocalParameter, psalmUnusedLocalParameter, 4, shapeFormatted, msgSpecific},
 	UnusedLocalParameterFlow:               {codeUnusedLocalParameterFlow, psalmUnusedLocalParameterFlow, 4, shapeFormatted, msgSpecific},
 	UnusedConstructorParameter:             {codeUnusedConstructorParameter, psalmUnusedConstructorParameter, 1, shapeFormatted, msgSpecific},
@@ -1738,6 +1758,12 @@ var codeTable = [MaxCodes]codeInfo{
 	UnprovenWrite:                          {codeUnprovenWrite, psalmUnprovenWrite, proofRules, shapeFormatted, msgSpecific},
 	UnprovenOperand:                        {codeUnprovenOperand, psalmUnprovenOperand, proofRules, shapeFormatted, msgSpecific},
 	NonPublicMagicMethod:                   {codeNonPublicMagicMethod, psalmNonPublicMagicMethod, 0, shapeMember, msgNonPublicMagicMethod},
+	InvalidNativeType:                      {codeInvalidNativeType, psalmInvalidNativeType, 0, shapeFormatted, msgSpecific},
+	UnimplementedProperty:                  {codeUnimplementedProperty, psalmUnimplementedProperty, 0, shapeFormatted, msgSpecific},
+	InvalidTraitComposition:                {codeInvalidTraitComposition, psalmInvalidTraitComposition, 0, shapeFormatted, msgSpecific},
+	InvalidImplementation:                  {codeInvalidImplementation, psalmInvalidImplementation, 0, shapeFormatted, msgSpecific},
+	NonVariableReferenceAssignment:         {codeNonVariableReferenceAssignment, psalmNonVariableReferenceAssignment, 0, shapeFormatted, msgNonVariableReferenceAssignment},
+	InvalidClassAlias:                      {codeInvalidClassAlias, psalmInvalidClassAlias, 0, shapeFormatted, msgInvalidClassAlias},
 }
 
 const (
@@ -1894,7 +1920,6 @@ func typed(code Code, at ast.Span, name string, t types.Type) Issue {
 }
 
 const (
-	superGlobals = "GLOBALS"
 	superServer  = "_SERVER"
 	superGet     = "_GET"
 	superPost    = "_POST"
@@ -1906,7 +1931,7 @@ const (
 )
 
 var superglobals = map[string]bool{
-	superGlobals: true, superServer: true, superGet: true, superPost: true, superFiles: true,
+	token.TextGlobals: true, superServer: true, superGet: true, superPost: true, superFiles: true,
 	superCookie: true, superSession: true, superRequest: true, superEnv: true,
 }
 

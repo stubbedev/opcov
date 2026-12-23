@@ -112,6 +112,9 @@ var magicReturns = func() map[string]func(*types.Arena) types.Type {
 		token.TextSerializeMethod: func(a *types.Arena) types.Type {
 			return a.Array(a.ExplicitMixed(), a.ExplicitMixed(), types.MaybeEmpty)
 		},
+		token.TextDebugInfo: func(a *types.Arena) types.Type {
+			return a.Union(a.Array(a.ExplicitMixed(), a.ExplicitMixed(), types.MaybeEmpty), a.Null())
+		},
 	}
 	lowered := make(map[string]func(*types.Arena) types.Type, len(m))
 	for name, build := range m {

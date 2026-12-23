@@ -108,34 +108,46 @@ func (a *Analyzer) referable(e ast.Expr, s *scope) bool {
 	switch e.Kind() {
 	case ast.KindVariable, ast.KindVariableVariable, ast.KindArrayDimFetch, ast.KindPropertyFetch, ast.KindStaticPropertyFetch:
 		return true
+	}
+	m, ok := a.calledMember(e, s)
+	return ok && m.Flags()&symbols.ByRef != 0
+}
+
+// calledMember gives the function or method a call names.
+func (a *Analyzer) calledMember(e ast.Expr, s *scope) (codex.Member, bool) {
+	switch e.Kind() {
 	case ast.KindCall:
-		name, ok := ast.As[ast.ConstFetch](ast.Narrow[ast.Call](e).Callee())
-		if !ok {
-			return false
+		if name, ok := ast.As[ast.ConstFetch](ast.Narrow[ast.Call](e).Callee()); ok {
+			fn, _, found := a.function(name.Name())
+			return fn, found
 		}
-		fn, _, found := a.function(name.Name())
-		return found && fn.Flags()&symbols.ByRef != 0
 	case ast.KindMethodCall:
 		m := ast.Narrow[ast.MethodCall](e)
-		name, named := codex.MemberName(m.Name(), a.src.Text)
-		if !named {
-			return false
+		if name, named := codex.MemberName(m.Name(), a.src.Text); named {
+			d := a.methodDeclared(MethodCall, a.peek(m.Object(), s), name, e.Span())
+			return d.member, d.ok
 		}
-		d := a.methodDeclared(MethodCall, a.peek(m.Object(), s), name, e.Span())
-		return d.ok && d.member.Flags()&symbols.ByRef != 0
 	case ast.KindStaticCall:
 		c := ast.Narrow[ast.StaticCall](e)
 		name, named := codex.MemberName(c.Name(), a.src.Text)
 		a.quiet++
 		target, ok := a.class(c.Class(), s)
 		a.quiet--
-		if !named || !ok {
-			return false
+		if named && ok {
+			look, found := target.class.Method(name)
+			return look.Member(), found
 		}
-		look, ok := target.class.Method(name)
-		return ok && look.Member().Flags()&symbols.ByRef != 0
 	}
-	return false
+	return codex.Member{}, false
+}
+
+func (a *Analyzer) refersToResult(as ast.Assign, s *scope) {
+	if !as.ByRef() || !a.enabled.has(NonVariableReferenceAssignment) {
+		return
+	}
+	if m, ok := a.calledMember(as.Value(), s); ok && m.Flags()&symbols.ByRef == 0 {
+		a.reportFormatted(NonVariableReferenceAssignment, as.Value().Span(), []any{as.Value().Span().Text(a.src.Text)})
+	}
 }
 
 func (a *Analyzer) peek(e ast.Expr, s *scope) types.Type {

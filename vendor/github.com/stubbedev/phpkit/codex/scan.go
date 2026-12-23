@@ -318,6 +318,7 @@ func (s *scanner) traitUses(members ast.Nodes[ast.Member]) (list, list) {
 			}
 			if mod := a.Modifier(); !mod.IsNil() {
 				r.visibility, r.changes = symbols.VisibilityOf(mod.Token())
+				r.final = mod.Token() == token.Final
 			}
 			s.f.adaptations = append(s.f.adaptations, r)
 		}
@@ -823,7 +824,7 @@ func (s *scanner) method(m ast.Method) {
 		s.chainedBy = append(s.chainedBy, chainedReturn{member: len(s.f.members), calls: s.since(len(s.chainedCalls), len(s.chainedCalls)+len(s.chained))})
 		s.chainedCalls, s.chained = append(s.chainedCalls, s.chained...), s.chained[:0]
 	}
-	if magic, ok := magicReturns[string(s.lowered(name))]; ok {
+	if magic, ok := magicReturns[string(s.lowered(name))]; ok && (r.native == 0 || !strings.EqualFold(name, token.TextDebugInfo)) {
 		r.native = magic(s.arena).ID()
 	}
 	var flags symbols.Flags
@@ -1013,9 +1014,12 @@ func (s *scanner) hooks(hooks ast.Nodes[ast.PropertyHook]) BodyFlags {
 }
 
 func (s *scanner) hookFlags(h ast.PropertyHook, get bool) BodyFlags {
-	flags, final := SetHook, FinalSetHook
+	flags, final, abstract := SetHook, FinalSetHook, AbstractSetHook
 	if get {
-		flags, final = GetHook, FinalGetHook
+		flags, final, abstract = GetHook, FinalGetHook, AbstractGetHook
+	}
+	if h.Body().IsNil() {
+		flags |= abstract
 	}
 	if get && h.ByRef() {
 		flags |= RefGetHook

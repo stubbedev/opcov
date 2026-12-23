@@ -1,6 +1,8 @@
 package analyzer
 
 import (
+	"fmt"
+	"iter"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -21,9 +23,16 @@ var (
 		InvalidConstantValue, InvalidSetHookParameter, MissingMagicSerialization, IncompatibleTentativeReturn, FinalPrivateMethod, IncompatibleOverride, LessVisibleOverride,
 		GenericEnum, InvalidPropertyDeclaration, InvalidConstructorDeclaration, IncompatibleConstantType, MismatchingDocblockConstantType,
 		InvalidTraversableImplementation, AmbiguousConstantInheritance, NoEnumProperties, ImmutableDependency, MutableDependency, MissingInterfaceContract, MissingMethodContract, CircularInheritance, UninitializedProperty, UnsetProperty, UninitializedRead,
-		UnresolvableConstant, UndefinedTypeAlias, MissingOverrideAttribute, UntypedClassConstant)
+		UnresolvableConstant, UndefinedTypeAlias, MissingOverrideAttribute, UntypedClassConstant, UnimplementedProperty, InvalidNativeType, InvalidTraitComposition, InvalidImplementation)
+	unimplementedCodes     = codes(UnimplementedAbstractMethod, UnimplementedProperty)
 	overrideAttributeCodes = codes(InvalidOverrideAttribute, MissingOverrideAttribute)
 	signatureCodes         = codes(MismatchingDocblockParamType, MismatchingDocblockReturnType)
+)
+
+const (
+	abstractHooks = codex.AbstractGetHook | codex.AbstractSetHook
+
+	msgUnimplementedProperty = "class %s does not implement the %s hook of property %s::$%s"
 )
 
 func headOf(decl codex.ClassLike) ast.Span {
@@ -46,6 +55,7 @@ func (a *Analyzer) declarations(k codex.Class, decl symbols.ClassDecl, contexts 
 		a.overrideAttributes(k, in, decl)
 		a.memberRules(in, decl)
 	}
+	a.composeTraits(k, decl.Members)
 	if k.Decl().Kind() == symbols.Trait {
 		return
 	}
@@ -57,6 +67,7 @@ func (a *Analyzer) declarations(k codex.Class, decl symbols.ClassDecl, contexts 
 	a.classShape(k, head)
 	a.inheritedGenerics(k, head)
 	a.unimplemented(k, head)
+	a.inheritedSignatures(k, head)
 	a.enumCases(k)
 	for m := range k.Decl().Members() {
 		if m.Origin() != codex.Declared {
@@ -81,8 +92,15 @@ func (a *Analyzer) overrideAttributes(k, in codex.Class, decl symbols.ClassDecl)
 			method := ast.Narrow[ast.Method](member)
 			at := ast.Span{Start: method.Span().Start, End: method.Name().Span().End}
 			a.overrideAttribute(k, in, symbols.Method, method.Name().Span().Text(a.src.Text), a.markedOverride(method.Attrs()), at)
+			for _, p := range method.Params().All() {
+				if p.Modifiers().Len() > 0 || p.Hooks().Len() > 0 {
+					a.overrideHooks(k, in, p.Hooks(), p.Var())
+					a.overrideAttribute(k, in, symbols.Property, ast.VariableName(a.src.Text, p.Var()), a.markedOverride(p.Attrs()), p.Var().Span())
+				}
+			}
 		case ast.KindProperty:
 			property := ast.Narrow[ast.Property](member)
+			a.overrideHooks(k, in, property.Hooks(), property.Items().At(0).Var())
 			marked := a.markedOverride(property.Attrs())
 			for _, item := range property.Items().All() {
 				a.overrideAttribute(k, in, symbols.Property, ast.VariableName(a.src.Text, item.Var()), marked, item.Var().Span())
@@ -102,10 +120,39 @@ func (a *Analyzer) overrideAttributes(k, in codex.Class, decl symbols.ClassDecl)
 	}
 }
 
+func (a *Analyzer) overrideHooks(k, in codex.Class, hooks ast.Nodes[ast.PropertyHook], v ast.Variable) {
+	name := ast.VariableName(a.src.Text, v)
+	look, ok := in.Property(name)
+	if own, declared := k.Property(name); !ok || !declared || own.Member() != look.Member() || !a.enabled.has(InvalidOverrideAttribute) {
+		return
+	}
+	for _, h := range hooks.All() {
+		if a.markedOverride(h.Attrs()) && !a.overridesHook(in, look, h) && !a.inheritsUnknown(in) && !a.implementsUnknown(in) {
+			a.reportFormatted(InvalidOverrideAttribute, h.Name().Span(), []any{fmt.Sprintf(subjectHook, h.Name().Span().Text(a.src.Text), memberSubject(in.Name(), look.Member()))})
+		}
+	}
+}
+
+func (a *Analyzer) overridesHook(in codex.Class, look codex.Lookup, h ast.PropertyHook) bool {
+	hook, lacking := codex.GetHook, symbols.Unreadable
+	if codex.IsHook(h, token.TextHookSet, a.src.Text) {
+		hook, lacking = codex.SetHook, symbols.Unwritable
+	}
+	for inherited := range a.prototypes(in, look.Member()) {
+		if body := inherited.Member().Body(); body&hook != 0 || body&codex.HookedProperty == 0 && inherited.Restrictions()&lacking == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Analyzer) memberDeclarations(decl codex.ClassLike, in codex.Class) {
 	for m := range decl.Members() {
 		if in.Decl() == decl && m.Origin() == codex.Declared {
 			a.duplicateMember(in, m)
+			if m.Kind() == symbols.Property {
+				a.traitProperties(in, m)
+			}
 		}
 		switch {
 		case m.Origin() != codex.Declared:
@@ -137,6 +184,7 @@ func (a *Analyzer) memberDeclarations(decl codex.ClassLike, in codex.Class) {
 			}
 			a.knownClasses(m, memberHead(m))
 		case m.Kind() == symbols.Constant:
+			a.knownClasses(m, memberHead(m))
 			a.untypedConstant(in, m)
 			a.memberGenerics(in, m, memberHead(m))
 			if decl.Kind() != symbols.Trait {
@@ -202,6 +250,45 @@ func (a *Analyzer) unknownAncestors(at ast.Span, s *scope) {
 			return
 		}
 	}
+}
+
+// inheritsUnknown reports whether a class has a parent or a trait that is not
+// known, and so may have any member.
+func (a *Analyzer) inheritsUnknown(k codex.Class) bool {
+	return lineage(k, func(decl codex.ClassLike) bool {
+		return decl.Parent() != token.TextNone && !a.isKnown(decl.Parent()) || a.anyUnknown(decl.Traits())
+	})
+}
+
+func (a *Analyzer) implementsUnknown(k codex.Class) bool {
+	return lineage(k, func(decl codex.ClassLike) bool { return a.anyUnknown(decl.Interfaces()) })
+}
+
+// lineage reports whether something holds for a class or one of its ancestors.
+func lineage(k codex.Class, holds func(codex.ClassLike) bool) bool {
+	if holds(k.Decl()) {
+		return true
+	}
+	for anc := range k.Ancestors() {
+		if holds(anc) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) isKnown(name string) bool {
+	_, ok := a.classNamed(name)
+	return ok
+}
+
+func (a *Analyzer) anyUnknown(names iter.Seq[string]) bool {
+	for name := range names {
+		if !a.isKnown(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) knownAncestor(name string, head ast.Span, s *scope) {
@@ -376,19 +463,33 @@ func (a *Analyzer) ancestorMethod(anc codex.ClassLike, name string) (codex.Class
 func (a *Analyzer) overrides(k codex.Class, look codex.Lookup, head ast.Span, broken bool) {
 	ctor := strings.EqualFold(look.Name(), token.TextConstructor)
 	nearest := a.inheritedFrom(k, look.Name())
+	a.finalOverride(k, look, head)
 	for anc := range k.Ancestors() {
 		ak, parent, ok := a.ancestorMethod(anc, look.Name())
 		if !ok {
 			continue
-		}
-		if parent.Member().Flags()&symbols.Final != 0 || parent.Member().Doc()&codex.Final != 0 {
-			a.report(member(OverrideFinalMethod, head, ak.Name(), look.Name()))
 		}
 		if broken || anc.Kind() == symbols.Class && (!strings.EqualFold(anc.Name(), nearest) || ctor && parent.Member().Flags()&symbols.Abstract == 0) {
 			continue
 		}
 		a.compatible(k, look, ak, parent, head)
 	}
+}
+
+func (a *Analyzer) finalOverride(k codex.Class, look codex.Lookup, head ast.Span) {
+	parent, ok := a.classNamed(k.Decl().Parent())
+	if !ok {
+		return
+	}
+	inherited, ok := parent.Method(look.Name())
+	if !ok || !inherited.Final() && inherited.Member().Doc()&codex.Final == 0 || inherited.Visibility() == symbols.Private && !strings.EqualFold(look.Name(), token.TextConstructor) {
+		return
+	}
+	owner := inherited.Declaring()
+	if owner.Kind() == symbols.Trait {
+		owner = parent.Decl()
+	}
+	a.report(member(OverrideFinalMethod, head, owner.Name(), look.Name()))
 }
 
 func (a *Analyzer) inheritedFrom(k codex.Class, method string) string {
@@ -543,7 +644,10 @@ func (a *Analyzer) overrideAttribute(k, in codex.Class, kind symbols.MemberKind,
 	find := memberLookups[kind]
 	own, declared := find(k, name)
 	look, ok := find(in, name)
-	if ok && declared && look.Member() == own.Member() && a.overridesInherited(in, look, find) != marked {
+	if !ok || !declared || look.Member() != own.Member() || a.overridesInherited(in, look, find) == marked {
+		return
+	}
+	if !marked || !a.inheritsUnknown(in) && !a.implementsUnknown(in) {
 		a.reportFormatted(code, at, []any{memberSubject(in.Name(), look.Member())})
 	}
 }
@@ -568,6 +672,12 @@ func implementsDirectly(decl codex.ClassLike, name string) bool {
 }
 
 func (a *Analyzer) overridesInherited(in codex.Class, look codex.Lookup, find func(codex.Class, string) (codex.Lookup, bool)) bool {
+	if look.Member().Kind() == symbols.Method && strings.EqualFold(look.Name(), token.TextConstructor) {
+		for range a.methodPrototypes(in, look) {
+			return true
+		}
+		return false
+	}
 	for range a.prototypes(in, look.Member()) {
 		return true
 	}
@@ -583,21 +693,98 @@ func (a *Analyzer) overridesInherited(in codex.Class, look codex.Lookup, find fu
 
 func (a *Analyzer) unimplemented(k codex.Class, head ast.Span) {
 	decl := k.Decl()
-	if !a.enabled.has(UnimplementedAbstractMethod) || decl.Kind() == symbols.Interface || decl.Kind() == symbols.Class && decl.Flags()&symbols.Abstract != 0 {
+	if !a.reports(unimplementedCodes) || decl.Kind() == symbols.Interface {
 		return
 	}
+	postpones := decl.Kind() == symbols.Class && decl.Flags()&symbols.Abstract != 0
 	for look := range k.Members() {
 		m := look.Member()
-		if m.Kind() != symbols.Method || m.Origin() != codex.Declared || !abstract(look) {
+		private := look.Visibility() == symbols.Private && look.Declaring().Kind() == symbols.Trait
+		if postpones && !private || private && a.inherits(k, look) {
+			continue
+		}
+		if m.Origin() != codex.Declared {
+			continue
+		}
+		if m.Kind() == symbols.Property {
+			a.unimplementedHooks(k, look, head)
+			continue
+		}
+		if m.Kind() != symbols.Method || !abstract(look) {
 			continue
 		}
 		owner := look.Declaring().Name()
 		if (strings.EqualFold(owner, token.TextUnitEnum) || strings.EqualFold(owner, token.TextBackedEnum)) && descendsFromEnum(k) {
 			continue
 		}
-		if !a.implemented(k, look.Name()) {
+		if a.enabled.has(UnimplementedAbstractMethod) && !a.inheritsUnknown(k) {
 			a.report(member(UnimplementedAbstractMethod, head, k.Name(), look.Name()))
 		}
+	}
+}
+
+func (a *Analyzer) inherits(k codex.Class, look codex.Lookup) bool {
+	parent, ok := a.classNamed(k.Decl().Parent())
+	if !ok {
+		return false
+	}
+	inherited, ok := parent.Method(look.Name())
+	return ok && inherited.Member() == look.Member()
+}
+
+// hookNeeds collects, from the class outwards, the hooks its property still lacks.
+type hookNeeds struct {
+	provided, missing codex.BodyFlags
+	getter, setter    string
+}
+
+func (n *hookNeeds) declaration(look codex.Lookup) {
+	m, owner := look.Member(), look.Declaring()
+	abstracts := m.Body() & abstractHooks
+	missing := abstracts &^ (n.provided | n.missing)
+	n.missing |= missing
+	if missing&codex.AbstractGetHook != 0 {
+		n.getter = owner.Name()
+	}
+	if missing&codex.AbstractSetHook != 0 {
+		n.setter = owner.Name()
+	}
+	if owner.Kind() == symbols.Interface {
+		return
+	}
+	if m.Flags()&symbols.Unreadable == 0 {
+		n.provided |= codex.AbstractGetHook &^ abstracts
+	}
+	if m.Flags()&symbols.Unwritable == 0 {
+		n.provided |= codex.AbstractSetHook &^ abstracts
+	}
+}
+
+func (a *Analyzer) unimplementedHooks(k codex.Class, look codex.Lookup, head ast.Span) {
+	if a.cb.Version() < token.PHP84 || !a.enabled.has(UnimplementedProperty) {
+		return
+	}
+	var needs hookNeeds
+	needs.declaration(look)
+	for _, interfaces := range [...]bool{false, true} {
+		for anc := range k.Ancestors() {
+			if (anc.Kind() == symbols.Interface) != interfaces {
+				continue
+			}
+			ak, ok := a.classNamed(anc.Name())
+			if !ok {
+				continue
+			}
+			if inherited, ok := ak.Property(look.Name()); ok && inherited.Visibility() != symbols.Private && inherited.Member().Origin() == codex.Declared {
+				needs.declaration(inherited)
+			}
+		}
+	}
+	if needs.getter != token.TextNone {
+		a.breach(UnimplementedProperty, head, msgUnimplementedProperty, k.Name(), token.TextHookGet, needs.getter, look.Name())
+	}
+	if needs.setter != token.TextNone {
+		a.breach(UnimplementedProperty, head, msgUnimplementedProperty, k.Name(), token.TextHookSet, needs.setter, look.Name())
 	}
 }
 
@@ -615,22 +802,6 @@ func descendsFromEnum(k codex.Class) bool {
 
 func abstract(look codex.Lookup) bool {
 	return look.Member().Flags()&symbols.Abstract != 0 || look.Declaring().Kind() == symbols.Interface
-}
-
-func (a *Analyzer) implemented(k codex.Class, name string) bool {
-	for anc := range k.Ancestors() {
-		if anc.Kind() == symbols.Interface {
-			continue
-		}
-		ak, ok := a.classNamed(anc.Name())
-		if !ok {
-			continue
-		}
-		if look, ok := ak.Method(name); ok && !abstract(look) {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *Analyzer) enumCases(k codex.Class) {

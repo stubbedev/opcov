@@ -176,6 +176,8 @@ func (p *parser) intersectionMembers(members ast.Nodes[ast.Type]) {
 		text, builtin := p.typeText(t)
 		if builtin || token.EqualFoldASCII(text, token.TextStatic) || p.version < token.PHP85 && token.IsClassFetchWord(text) {
 			p.errorAt(t.Span(), fmt.Sprintf(msgIntersectedType, quoted(text)))
+		} else if token.IsClassFetchWord(text) {
+			p.contextual++
 			continue
 		}
 		for j := range i {

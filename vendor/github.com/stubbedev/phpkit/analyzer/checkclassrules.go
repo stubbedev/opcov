@@ -18,6 +18,7 @@ const (
 	problemVirtualDefault    = "is virtual, so it cannot have a default value"
 	problemInterfaceAbstract = "is abstract already, as part of an interface"
 	problemAbstractFinal     = "cannot be both abstract and final"
+	problemVirtualVisibility = "is virtual and only has one hook, so it cannot have a visibility of its own for writes"
 	problemReadonlyDefault   = "is readonly, so it cannot have a default value"
 )
 
@@ -81,6 +82,8 @@ func (a *Analyzer) propertyRules(in codex.Class, p declaredProperty) {
 		invalid(problemAbstractFinal)
 	case in.Decl().Kind() == symbols.Class && p.hooks.Len() > 0 && p.defaulted && !(propertyShape{hooks: p.hooks}).backed(a.src.Text, p.name):
 		invalid(problemVirtualDefault)
+	case m.Flags()&symbols.ExplicitSet != 0 && m.SetVisibility() != m.Visibility() && look.Restrictions() != 0:
+		invalid(problemVirtualVisibility)
 	}
 	immutable := in.Decl().Doc()&codex.Immutable != 0 || m.Doc()&codex.Readonly != 0
 	if immutable && m.Flags()&symbols.Readonly == 0 && p.defaulted && m.Doc()&codex.AllowPrivateMutation == 0 {

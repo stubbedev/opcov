@@ -65,7 +65,7 @@ type builtinThrow func(c thrownCall) types.Type
 var builtinThrows = map[string]builtinThrow{
 	functionArrayChunk:       arrayChunkThrows,
 	functionArrayCombine:     arrayCombineThrows,
-	functionAssert:           assertThrows,
+	token.TextAssert:         assertThrows,
 	functionGetClass:         getClassThrows,
 	functionIntdiv:           intdivThrows,
 	functionJSONEncode:       jsonThrows(jsonEncodeFlagsAt),

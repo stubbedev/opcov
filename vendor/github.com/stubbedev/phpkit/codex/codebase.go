@@ -334,6 +334,7 @@ type resolved struct {
 	docsOwner  owner
 	kind       symbols.MemberKind
 	visibility symbols.Visibility
+	final      bool
 }
 
 type class struct {
@@ -707,11 +708,25 @@ func (s *memberSet) settle() {
 			kept = append(kept, r)
 			continue
 		}
-		if held := &kept[len(kept)-1]; r.owner == ownClass && s.describes(r, *held) {
+		switch held := &kept[len(kept)-1]; {
+		case s.satisfies(r, *held):
+			*held = r
+		case r.owner == ownClass && s.describes(r, *held):
 			held.docs, held.docsOwner = r.docs, r.docsOwner
 		}
 	}
 	s.out = kept
+}
+
+// satisfies reports whether a method stands in for the abstract one of a trait.
+func (s *memberSet) satisfies(r, held resolved) bool {
+	return held.kind == symbols.Method && held.owner != ownClass && r.owner != ownClass && s.cl.declaring(held.owner).Kind() == symbols.Trait &&
+		s.cl.memberOf(&held).Flags()&symbols.Abstract != 0 && s.concrete(r)
+}
+
+func (s *memberSet) concrete(r resolved) bool {
+	declaring, m := s.cl.declaring(r.owner).Kind(), s.cl.memberOf(&r)
+	return m.Origin() == Declared && m.Flags()&symbols.Abstract == 0 && declaring != symbols.Interface && (declaring == symbols.Trait || r.visibility != symbols.Private)
 }
 
 func (s *memberSet) describes(magic, inherited resolved) bool {
@@ -755,32 +770,28 @@ func (s *memberSet) addTrait(t *class, keep func(*memberRecord) bool) {
 		r.owner, r.docsOwner = s.mapped(r.owner), s.mapped(r.docsOwner)
 		r = s.documented(r)
 		for a := range s.cl.decl.Adaptations() {
-			if !strings.EqualFold(a.Method(), r.name) || a.Trait() != token.TextNone && !strings.EqualFold(a.Trait(), t.decl.Name()) {
+			if !a.Applies(t.decl.Name(), r.name) {
 				continue
 			}
 			visibility, changes := a.Visibility()
 			if a.Alias() != token.TextNone {
 				alias := r
-				alias.kind, alias.name = symbols.Method, a.Alias()
+				alias.kind, alias.name, alias.final = symbols.Method, a.Alias(), a.Final()
 				if changes {
 					alias.visibility = visibility
 				}
 				s.add(alias)
-			} else if changes {
+				continue
+			}
+			r.final = r.final || a.Final()
+			if changes {
 				r.visibility = visibility
 			}
 		}
-		if r.kind != symbols.Method || !s.excluded(t.decl.Name(), r.name) {
+		if r.kind != symbols.Method || !s.cl.decl.Excluded(t.decl.Name(), r.name) {
 			s.add(r)
 		}
 	}
-}
-
-func (s *memberSet) excluded(trait, method string) bool {
-	f := s.cl.decl.f
-	return slices.ContainsFunc(cut(f.adaptations(), s.cl.decl.r().adaptations), func(a adaptationRecord) bool {
-		return strings.EqualFold(f.str(a.method), method) && slices.ContainsFunc(cut(f.names(), a.insteadOf), func(other text) bool { return strings.EqualFold(f.str(other), trait) })
-	})
 }
 
 func (s *memberSet) documented(r resolved) resolved {
@@ -941,6 +952,25 @@ type Lookup struct {
 func (l Lookup) Member() Member                 { return l.c.memberOf(&l.r) }
 func (l Lookup) Name() string                   { return l.r.name }
 func (l Lookup) Visibility() symbols.Visibility { return l.r.visibility }
+func (l Lookup) Final() bool                    { return l.r.final || l.Member().Flags()&symbols.Final != 0 }
+
+// Restrictions tell that the property cannot be read or cannot be written. A
+// virtual one that lacks a hook still has what its parents give it.
+func (l Lookup) Restrictions() symbols.Flags {
+	missing := l.Member().Flags() & (symbols.Unreadable | symbols.Unwritable)
+	for _, a := range l.c.ancestors {
+		if missing == 0 {
+			break
+		}
+		if a.cls.decl.Kind() != symbols.Class {
+			continue
+		}
+		if inherited, ok := a.cls.lookup(symbols.Property, l.r.name); ok && inherited.visibility != symbols.Private && a.cls.memberOf(inherited).Origin() == Declared {
+			missing &= a.cls.memberOf(inherited).Flags()
+		}
+	}
+	return missing
+}
 
 func (l Lookup) Declaring() ClassLike { return l.c.declaring(l.r.owner) }
 

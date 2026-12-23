@@ -169,7 +169,7 @@ func (c *closureSites) scan(n ast.Node) bool {
 	case ast.KindVariableVariable, ast.KindInclude, ast.KindEval, ast.KindGlobal:
 		c.open = true
 	case ast.KindVariable:
-		c.open = c.open || ast.VariableName(c.a.src.Text, ast.Narrow[ast.Variable](n)) == superGlobals
+		c.open = c.open || ast.VariableName(c.a.src.Text, ast.Narrow[ast.Variable](n)) == token.TextGlobals
 	case ast.KindCall:
 		call := ast.Narrow[ast.Call](n)
 		if v, ok := ast.As[ast.Variable](call.Callee()); ok {

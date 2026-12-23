@@ -210,6 +210,9 @@ func (p *parser) operators(lhs ast.Expr, min int, start uint32) ast.Expr {
 			if k == token.Pipe && rhs.Kind() == ast.KindArrowFunction && !rhs.Parenthesized() {
 				p.errorAt(rhs.Span(), msgPipeArrowFunction)
 			}
+			if k == token.Coalesce {
+				p.readOffsets(lhs, msgAppendRead)
+			}
 			lhs = p.b.AddBinary(ast.BinaryData{Span: p.span(start), Op: k, Left: lhs, Right: rhs}).Expr()
 			if as == nonassoc {
 				if nbp, _, ok := infix(p.peek(), p.version); ok && nbp == bp {
@@ -254,19 +257,24 @@ func (p *parser) assignment(target ast.Expr, start uint32) ast.Expr {
 	if op == token.Equals {
 		target = p.destructure(target)
 	}
+	if list, ok := ast.As[ast.List](target); ok {
+		p.pattern(list)
+	}
 	p.writeTo(target)
+	if op == token.CoalesceEqual {
+		p.readOffsets(target, msgAppendRead)
+	}
 	if op == token.Equals && isAmpersand(p.peek()) {
 		if target.Kind() == ast.KindList {
 			p.unexpected(msgReferenceDestructuring)
 		}
 		p.next()
 		value := p.variable()
-		if nullsafe(value) {
-			p.errorAt(value.Span(), msgNullsafeReference)
-		}
+		p.referTo(value)
 		return p.b.AddAssign(ast.AssignData{Op: op, ByRef: true, Target: target, Value: value, Span: p.span(start)}).Expr()
 	}
 	value := p.exprBP(bpAssign)
+	p.referencedBy(target, value)
 	return p.b.AddAssign(ast.AssignData{Span: p.span(start), Op: op, Target: target, Value: value}).Expr()
 }
 
@@ -315,26 +323,11 @@ func (p *parser) nullsafeResults(body ast.Block) {
 			if p.version >= token.PHP82 {
 				p.nullsafeResult(ast.Narrow[ast.Yield](n).Value())
 			}
+		case ast.KindYieldFrom:
+			p.errorAt(n.Span(), msgYieldFromReference)
 		}
 		return true
 	})
-}
-
-func (p *parser) writeTo(e ast.Expr) {
-	if list, ok := ast.As[ast.List](e); ok {
-		for _, item := range list.Items().All() {
-			if !item.IsNil() {
-				p.writeTo(item.Value())
-			}
-		}
-		return
-	}
-	switch {
-	case isCall(e):
-		p.errorAt(e.Span(), msgCallWrite)
-	case nullsafe(e):
-		p.errorAt(e.Span(), msgNullsafeWrite)
-	}
 }
 
 func (p *parser) variable() ast.Expr {
@@ -468,11 +461,14 @@ func (p *parser) primary() ast.Expr {
 		return p.variableVariable()
 	case token.IntegerLiteral, token.FloatLiteral:
 		if e, ok := lexer.OctalError(p.src, p.next()); ok {
-			p.errorAt(ast.Span{Start: e.Start, End: e.End}, e.Kind.Message())
+			p.lexical(e)
 		}
 		return p.literal(k, start)
 	case token.ConstantString:
-		p.next()
+		t := p.next()
+		if p.src[t.End-1] == token.CharDoubleQuote {
+			p.escapes(t)
+		}
 		return p.literal(k, start)
 	case token.EncapsedAndWhitespace:
 		p.unterminatedAt(ast.Span{Start: start, End: start + 1}, lexer.UnterminatedString.Message())
@@ -505,10 +501,14 @@ func (p *parser) primary() ast.Expr {
 		p.expect(token.LeftParen)
 		vars := p.exprList(token.RightParen)
 		p.expect(token.RightParen)
+		for _, v := range vars.All() {
+			p.issetOperand(v)
+		}
 		return p.b.AddIsset(ast.IssetData{Vars: vars, Span: p.span(start)}).Expr()
 	case token.Empty:
 		p.next()
 		operand := p.parenthesized()
+		p.readOffsets(operand, msgAppendRead)
 		return p.b.AddEmpty(ast.EmptyData{Operand: operand, Span: p.span(start)}).Expr()
 	case token.Eval:
 		p.next()
@@ -812,16 +812,38 @@ func (p *parser) call(callee ast.Expr, start uint32) ast.Expr {
 	return p.b.AddCall(ast.CallData{Callee: callee, Args: args, Span: p.span(start)}).Expr()
 }
 
-func (p *parser) methodCall(object, name ast.Expr, nullsafe bool, start uint32) ast.Expr {
+func (p *parser) methodCall(object, name ast.Expr, short bool, start uint32) ast.Expr {
 	args := p.args()
-	if nullsafe && args.CreatesClosure() {
+	p.methodName(name)
+	if args.CreatesClosure() && (short || nullsafe(object)) {
 		p.errorAt(args.Span(), msgNullsafeCallable)
 	}
-	return p.b.AddMethodCall(ast.MethodCallData{Object: object, Name: name, Nullsafe: nullsafe, Args: args, Span: p.span(start)}).Expr()
+	return p.b.AddMethodCall(ast.MethodCallData{Object: object, Name: name, Nullsafe: short, Args: args, Span: p.span(start)}).Expr()
+}
+
+// methodName reports a constant other than a string that is called as a method.
+func (p *parser) methodName(name ast.Expr) {
+	switch name.Kind() {
+	case ast.KindLiteral:
+		if ast.Narrow[ast.Literal](name).Token() == token.ConstantString {
+			return
+		}
+	case ast.KindConstFetch:
+		if !token.IsSpecialConstant(name.Span().Text(p.src)) {
+			return
+		}
+	default:
+		return
+	}
+	p.errorAt(name.Span(), msgMethodNameType)
 }
 
 func (p *parser) staticCall(class, name ast.Expr, start uint32) ast.Expr {
 	args := p.args()
+	p.methodName(name)
+	if class.Kind() == ast.KindStaticPropertyFetch {
+		p.contextual++
+	}
 	return p.b.AddStaticCall(ast.StaticCallData{Class: class, Name: name, Args: args, Span: p.span(start)}).Expr()
 }
 
@@ -975,16 +997,24 @@ func (p *parser) settleFaults(from int, target destructuring) {
 	}
 	switch next := p.peek(); {
 	case target != noTarget && next == token.Equals:
-	case target == listItemTarget && (next == token.Comma || next == token.RightBracket || next == token.RightParen):
+	case target == listItemTarget && (next == token.Comma || next == token.RightBracket || next == token.RightParen || next == token.DoubleArrow):
 		return
 	default:
-		p.errorAt(p.faults[from].at, p.faults[from].msg)
+		p.reportFault(from)
+		return
 	}
 	p.faults = p.faults[:from]
 }
 
+func (p *parser) reportFault(from int) {
+	if len(p.faults) > from {
+		p.errorAt(p.faults[from].at, p.faults[from].msg)
+		p.faults = p.faults[:from]
+	}
+}
+
 func (p *parser) list() ast.Expr {
-	start, faults := p.start(), len(p.faults)
+	start, faults, target := p.start(), len(p.faults), p.destructuringTarget()
 	p.next()
 	p.expect(token.LeftParen)
 	items := p.arrayItems(token.RightParen)
@@ -992,6 +1022,13 @@ func (p *parser) list() ast.Expr {
 	p.forgetFrom(start)
 	items = p.b.DestructureItems(items)
 	p.expect(token.RightParen)
+	switch {
+	case p.peek() == token.Equals:
+	case target == listItemTarget:
+		p.outsidePattern(p.span(start), msgListOutsidePattern)
+	default:
+		p.unexpected(expectedKind(token.Equals))
+	}
 	return p.b.AddList(ast.ListData{Items: items, Span: p.span(start)}).Expr()
 }
 
@@ -1000,7 +1037,7 @@ func (p *parser) arrayItems(end token.Kind) ast.Nodes[ast.ArrayItem] {
 	for p.peek() != end && p.peek() != eof {
 		if p.peek() == token.Comma {
 			comma := p.next()
-			p.patternOnly(ast.Span{Start: comma.Start, End: comma.End}, msgEmptyArrayElement)
+			p.outsidePattern(ast.Span{Start: comma.Start, End: comma.End}, msgEmptyArrayElement)
 			items.Add(ast.ArrayItem{})
 			continue
 		}
@@ -1029,9 +1066,11 @@ func (p *parser) untracedArrayItem() ast.ArrayItem {
 	case isAmpersand(p.peek()):
 		d.ByRef, d.Value = true, p.referencedItem()
 	default:
+		faults := len(p.faults)
 		p.listItemAt = p.pos
 		d.Value = p.expr()
 		if p.accept(token.DoubleArrow) {
+			p.reportFault(faults)
 			d.Key = d.Value
 			if isAmpersand(p.peek()) {
 				d.ByRef, d.Value = true, p.referencedItem()
@@ -1050,14 +1089,16 @@ func (p *parser) referencedItem() ast.Expr {
 	value := p.variable()
 	switch {
 	case isCall(value):
-		p.patternOnly(value.Span(), msgCallReference)
+		p.outsidePattern(value.Span(), msgCallReference)
 	case nullsafe(value):
-		p.patternOnly(value.Span(), msgNullsafeReference)
+		p.outsidePattern(value.Span(), msgNullsafeReference)
+	default:
+		p.writeTo(value)
 	}
 	return value
 }
 
-func (p *parser) patternOnly(at ast.Span, msg string) {
+func (p *parser) outsidePattern(at ast.Span, msg string) {
 	p.faults = append(p.faults, arrayFault{at: at, msg: msg})
 }
 
@@ -1066,6 +1107,9 @@ func (p *parser) newExpr() ast.Expr {
 	p.next()
 	if p.peek() == token.Class || p.peek() == token.Attribute || p.peek() == token.Readonly {
 		anonymous := p.anonymousClass()
+		if args := anonymous.Args(); !args.IsNil() && args.CreatesClosure() {
+			p.errorAt(args.Span(), msgNewCallable)
+		}
 		return p.b.AddNew(ast.NewData{Anonymous: anonymous, Span: p.span(start)}).Expr()
 	}
 	class := p.classReference()
@@ -1165,7 +1209,7 @@ func (p *parser) closure(start uint32, attrs ast.Nodes[ast.AttributeGroup], stat
 		uses = p.closureUses()
 	}
 	returnType := p.returnType()
-	body := p.functionBody()
+	body := p.functionBody(uses)
 	if byRef {
 		p.nullsafeResults(body)
 	}
@@ -1230,14 +1274,18 @@ func (p *parser) match() ast.Expr {
 }
 
 func (p *parser) interpolated(open, close token.Kind) ast.Expr {
-	start := p.start()
+	start, first := p.start(), p.pos
 	opening := p.next()
+	escaped := !opening.OpensNowdoc(p.src)
 	parts := ast.StartNodes[ast.Expr](p.b)
 	for k := p.peek(); k != close && k != eof; k = p.peek() {
 		partStart := p.start()
 		switch k {
 		case token.EncapsedAndWhitespace:
-			p.next()
+			t := p.next()
+			if escaped {
+				p.escapes(t)
+			}
 			parts.Add(p.b.AddStringPart(ast.StringPartData{Span: p.span(partStart)}).Expr())
 		case token.Variable:
 			parts.Add(p.variableInString())
@@ -1258,6 +1306,9 @@ func (p *parser) interpolated(open, close token.Kind) ast.Expr {
 		p.unterminatedAt(ast.Span{Start: opening.Start, End: opening.End}, lexer.UnterminatedString.Message())
 	} else {
 		p.expect(close)
+		if e, ok := lexer.HeredocError(p.src, p.toks[first:p.pos]); ok {
+			p.lexical(e)
+		}
 	}
 	return p.b.AddInterpolatedString(ast.InterpolatedStringData{Token: open, Parts: list, Span: p.span(start)}).Expr()
 }

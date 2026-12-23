@@ -1961,7 +1961,7 @@ func (a *Analyzer) cachedParams(key signatureKey, m codex.Member, typesOf func(i
 }
 
 func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
-	defer a.leaveCall(a.enterCall(s))
+	defer a.leaveCall(a.enterCall(ast.Expr{}, s))
 	fetch, ok := ast.As[ast.ConstFetch](c.Callee())
 	if !ok {
 		handed := a.handed
@@ -2828,7 +2828,7 @@ func (a *Analyzer) receivers(object types.Type, out []types.Type) []types.Type {
 }
 
 func (a *Analyzer) methodCall(m ast.MethodCall, s *scope) types.Type {
-	defer a.leaveCall(a.enterCall(s))
+	defer a.leaveCall(a.enterCall(m.Object(), s))
 	link := a.enterLink()
 	a.frameCalled(m, s)
 	object := a.receiver(m.Object(), s)
@@ -3635,8 +3635,8 @@ func (a *Analyzer) methodDeclared(kind CallKind, object types.Type, name string,
 func open(k codex.Class) bool { return k.Decl().Kind() == symbols.Trait }
 
 func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
-	defer a.leaveCall(a.enterCall(s))
-	if t, ok := a.parentHook(c, s); ok {
+	defer a.leaveCall(a.enterCall(ast.Expr{}, s))
+	if t, ok := a.parentHookCall(c, s); ok {
 		return t
 	}
 	target, ok := a.class(c.Class(), s)
@@ -3944,6 +3944,11 @@ func (a *Analyzer) extensionProperty(x MemberAccess) (types.Type, bool) {
 func (a *Analyzer) property(k codex.Class, receiver types.Type, name string, at ast.Span) (types.Type, bool) {
 	a.sources.resolved++
 	look, ok := k.Property(name)
+	if ok && look.Member().Origin() != codex.Declared && look.Member().DocType().Kind() == types.KindMixed {
+		if t, ok := a.extensionProperty(accessOf(k, receiver, name)); ok {
+			return t, true
+		}
+	}
 	if ok {
 		a.propertyRead(k, look, at)
 		a.readHook(look.Member())

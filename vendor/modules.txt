@@ -28,7 +28,7 @@ github.com/stubbedev/fsd
 # github.com/stubbedev/memory-go v0.6.1
 ## explicit; go 1.27.5
 github.com/stubbedev/memory-go
-# github.com/stubbedev/phpkit v0.0.0-20261223125125-22eaca639899
+# github.com/stubbedev/phpkit v0.0.0-20261223144411-d00f4bf6072b
 ## explicit; go 1.27.5
 github.com/stubbedev/phpkit/analyzer
 github.com/stubbedev/phpkit/ast
@@ -40,6 +40,7 @@ github.com/stubbedev/phpkit/consteval
 github.com/stubbedev/phpkit/hostfs
 github.com/stubbedev/phpkit/internal/cache
 github.com/stubbedev/phpkit/internal/embedphp
+github.com/stubbedev/phpkit/internal/inflect
 github.com/stubbedev/phpkit/internal/intern
 github.com/stubbedev/phpkit/internal/nearest
 github.com/stubbedev/phpkit/internal/offheap

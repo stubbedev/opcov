@@ -624,6 +624,7 @@ func (a *Analyzer) assignedValue(as ast.Assign, s *scope) types.Type {
 	if isLambda(as.Value()) {
 		a.closurePlace.assigned = as.Span().Start
 	}
+	a.refersToResult(as, s)
 	if as.ByRef() {
 		outer := a.silence(createdOffsetCodes.union(codes(MixedArrayAccess)))
 		defer func() { a.silent = outer }()

@@ -3736,6 +3736,40 @@ class Message
     public function errstr() {}
 }
 
+class KafkaConsumer
+{
+    /** @param array<\RdKafka\TopicPartition>|null $topic_partitions */
+    public function assign($topic_partitions = null) {}
+
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function getCommittedOffsets($topic_partitions, $timeout_ms) {}
+
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function incrementalAssign($topic_partitions) {}
+
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function incrementalUnassign($topic_partitions) {}
+
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function pausePartitions($topic_partitions) {}
+
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function resumePartitions($topic_partitions) {}
+}
+
+}
+
+namespace {
+
+class RdKafka
+{
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function pausePartitions($topic_partitions) {}
+
+    /** @param array<\RdKafka\TopicPartition> $topic_partitions */
+    public function resumePartitions($topic_partitions) {}
+}
+
 }
 
 namespace Swoole\Http {

@@ -20,16 +20,17 @@ func (a *Analyzer) propertyOffsetModified(target ast.Expr, s *scope) {
 	if !isPropertyFetch(base) {
 		return
 	}
-	if p, ok := a.accessedProperty(base, s); ok && restrictsWrites(p.look.Member()) && a.holdsArray(base, s) {
+	if p, ok := a.accessedProperty(base, s); ok && restrictsWrites(p.look) && a.holdsArray(base, s) {
 		a.modified(p, base.Span())
 	}
 }
 
-func restrictsWrites(m codex.Member) bool {
+func restrictsWrites(look codex.Lookup) bool {
+	m := look.Member()
 	if m.Body()&codex.RefGetHook != 0 {
 		return false
 	}
-	return m.Flags()&(symbols.Readonly|symbols.Unwritable) != 0 || m.SetVisibility() != m.Visibility()
+	return m.Flags()&symbols.Readonly != 0 || look.Restrictions()&symbols.Unwritable != 0 || m.SetVisibility() != m.Visibility()
 }
 
 func (a *Analyzer) propertyModified(e ast.Expr, s *scope) {

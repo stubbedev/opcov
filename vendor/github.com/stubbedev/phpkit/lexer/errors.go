@@ -20,6 +20,9 @@ const (
 	HaltCompilerRightParen
 	HaltCompilerTerminator
 	InterpolationTooDeep
+	InvalidCodepoint
+	MixedIndentation
+	ShortIndentation
 	numErrorKinds
 )
 
@@ -33,6 +36,9 @@ const (
 	msgHaltCompilerRightParen = token.TextHaltCompiler + "( must be followed by )"
 	msgHaltCompilerTerminator = token.TextHaltCompiler + "() must be followed by ; or " + token.TextCloseTag
 	msgInterpolationTooDeep   = "string interpolation is nested too deep"
+	msgInvalidCodepoint       = "invalid UTF-8 codepoint escape sequence"
+	msgMixedIndentation       = "a heredoc's indentation cannot mix tabs and spaces"
+	msgShortIndentation       = "a heredoc's lines must be indented as far as its closing label"
 )
 
 var errorMessages = [numErrorKinds]string{
@@ -45,6 +51,9 @@ var errorMessages = [numErrorKinds]string{
 	HaltCompilerRightParen: msgHaltCompilerRightParen,
 	HaltCompilerTerminator: msgHaltCompilerTerminator,
 	InterpolationTooDeep:   msgInterpolationTooDeep,
+	InvalidCodepoint:       msgInvalidCodepoint,
+	MixedIndentation:       msgMixedIndentation,
+	ShortIndentation:       msgShortIndentation,
 }
 
 func (k ErrorKind) Message() string { return errorMessages[k] }
@@ -110,7 +119,7 @@ func AppendErrors(dst []Error, src string, tokens []Token, version token.Version
 	var buf [maxNesting + 1]openLiteral
 	open := buf[:0]
 	halt := haltNotSeen
-	first := len(dst)
+	first, sorted := len(dst), true
 	skipsInvalid := InvalidCharacter.OnlyWarns(version)
 	for i, t := range tokens {
 		if halt.pending() && !t.Kind.IsTrivia() {
@@ -131,6 +140,18 @@ func AppendErrors(dst []Error, src string, tokens []Token, version token.Version
 			if !skipsInvalid {
 				dst = append(dst, Error{Start: t.Start, End: t.End, Kind: InvalidCharacter})
 			}
+		case token.ConstantString:
+			if text := t.Text(src); text[len(text)-1] == token.CharDoubleQuote {
+				if e, ok := EscapeError(text, t.Start); ok {
+					dst = append(dst, e)
+				}
+			}
+		case token.EncapsedAndWhitespace:
+			if inLiteral(open) && !tokens[open[len(open)-1].token].OpensNowdoc(src) {
+				if e, ok := EscapeError(t.Text(src), t.Start); ok {
+					dst = append(dst, e)
+				}
+			}
 		case token.IntegerLiteral, token.FloatLiteral:
 			if e, ok := OctalError(src, t); ok {
 				dst = append(dst, e)
@@ -141,6 +162,9 @@ func AppendErrors(dst []Error, src string, tokens []Token, version token.Version
 			}
 		case token.DoubleQuote, token.Backtick, token.StartHeredoc, token.EndHeredoc:
 			if inLiteral(open) {
+				if e, ok := HeredocError(src, tokens[open[len(open)-1].token:i+1]); ok {
+					dst, sorted = append(dst, e), false
+				}
 				open = open[:len(open)-1]
 			} else {
 				open = append(open, openLiteral{token: uint32(i)})
@@ -163,7 +187,7 @@ func AppendErrors(dst []Error, src string, tokens []Token, version token.Version
 		}
 		dst = append(dst, Error{Start: t.Start, End: t.End, Kind: kind})
 	}
-	if len(open) > 0 {
+	if len(open) > 0 || !sorted {
 		slices.SortFunc(dst[first:], func(a, b Error) int { return cmp.Compare(a.Start, b.Start) })
 	}
 	if len(tokens) == 0 {

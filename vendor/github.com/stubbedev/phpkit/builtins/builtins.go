@@ -20,13 +20,16 @@ import (
 //go:generate go run ./gen/constants
 
 const (
-	Path           = "php://builtins.php"
-	UnknownDefault = "UNKNOWN"
-	Syntax         = token.Latest
-	extensionsGlob = stubfile.Dir + "/extensions/*.php.gz"
-	reflectionPath = stubfile.Dir + "/" + stubfile.Reflection
-	errParse       = "parsing the embedded PHP %s %s: %v"
-	errRead        = "reading the embedded PHP %s stubs: %v"
+	Path              = "php://builtins.php"
+	UnknownDefault    = "UNKNOWN"
+	Syntax            = token.Latest
+	permanentPath     = stubfile.Dir + "/permanent.txt"
+	permanentClass    = "\nclass "
+	permanentFunction = "\nfunction "
+	extensionsGlob    = stubfile.Dir + "/extensions/*.php.gz"
+	reflectionPath    = stubfile.Dir + "/" + stubfile.Reflection
+	errParse          = "parsing the embedded PHP %s %s: %v"
+	errRead           = "reading the embedded PHP %s stubs: %v"
 )
 
 //go:embed stubs
@@ -56,6 +59,25 @@ var extensionStubs = sync.OnceValue(func() []string {
 	}
 	return files
 })
+
+var permanent = sync.OnceValue(func() string {
+	text, err := stubs.ReadFile(permanentPath)
+	if err != nil {
+		panic(fmt.Sprintf(errRead, Syntax, err))
+	}
+	return token.TextNewline + string(text)
+})
+
+// PermanentClass reports whether every PHP that has the class was built with it,
+// whichever extensions it loads.
+func PermanentClass(name string) bool { return isPermanent(permanentClass, name) }
+
+// PermanentFunction is PermanentClass for functions.
+func PermanentFunction(name string) bool { return isPermanent(permanentFunction, name) }
+
+func isPermanent(kind, name string) bool {
+	return strings.Contains(permanent(), kind+token.ToLowerASCII(name)+token.TextNewline)
+}
 
 func read(v token.Version, extensions ...string) string {
 	src, err := embedphp.ReadVersion(stubs, reflectionPath, int(v), extensions...)

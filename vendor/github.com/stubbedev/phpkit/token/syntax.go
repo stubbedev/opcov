@@ -113,6 +113,8 @@ const (
 	TextNull     = "null"
 	TextTrue     = "true"
 	TextFalse    = "false"
+	TextAssert   = "assert"
+	TextGlobals  = "GLOBALS"
 	TextBool     = "bool"
 	TextInt      = "int"
 	TextFloat    = "float"

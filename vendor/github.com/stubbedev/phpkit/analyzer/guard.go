@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	functionAssert     = "assert"
 	guardFunctionTopic = "function"
 	guardConstantTopic = "constant"
 	guardClassTopic    = "class"

@@ -377,7 +377,7 @@ func (p *parser) functionDecl(start uint32, doc ast.Span, attrs ast.Nodes[ast.At
 	}
 	d.Params = p.params()
 	d.ReturnType = p.returnType()
-	d.Body = p.functionBody()
+	d.Body = p.functionBody(ast.Nodes[ast.ClosureUse]{})
 	if d.ByRef {
 		p.nullsafeResults(d.Body)
 	}
@@ -439,6 +439,7 @@ func (p *parser) reservedName(n ast.Name, role string) {
 }
 
 func (p *parser) declaredClassName(name ast.Identifier, role string) {
+	p.classes++
 	if text := name.Span().Text(p.src); token.IsReservedClassName(text, p.version) {
 		p.errorAt(name.Span(), fmt.Sprintf(msgReservedClassName, quoted(text), role))
 	}
@@ -609,7 +610,11 @@ func (p *parser) method(start uint32, doc ast.Span, attrs ast.Nodes[ast.Attribut
 	d.Params = p.params()
 	d.ReturnType = p.returnType()
 	if !p.accept(token.Semicolon) {
-		d.Body = p.functionBody()
+		classes := p.classes
+		d.Body = p.functionBody(ast.Nodes[ast.ClosureUse]{})
+		if p.classes > classes || p.from != nil {
+			p.nestedClasses(d.Body)
+		}
 		if d.ByRef {
 			p.nullsafeResults(d.Body)
 		}
@@ -713,7 +718,7 @@ func (p *parser) hook() ast.PropertyHook {
 		d.Body = value.Node()
 		p.expect(token.Semicolon)
 	case p.peek() == token.LeftBrace:
-		body := p.functionBody()
+		body := p.functionBody(ast.Nodes[ast.ClosureUse]{})
 		if d.ByRef {
 			p.nullsafeResults(body)
 		}

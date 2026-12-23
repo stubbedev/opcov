@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"fmt"
+
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 )
@@ -34,6 +36,9 @@ func (p *parser) constExpr(e ast.Expr, scope constScope) {
 		p.constExpr(ternary.Else(), scope)
 	case ast.KindArrayDimFetch:
 		fetch := ast.Narrow[ast.ArrayDimFetch](e)
+		if fetch.Dim().IsNil() {
+			p.errorAt(fetch.Span(), msgAppendRead)
+		}
 		p.constExpr(fetch.Array(), scope)
 		p.constExpr(fetch.Dim(), scope)
 	case ast.KindPropertyFetch:
@@ -48,8 +53,12 @@ func (p *parser) constExpr(e ast.Expr, scope constScope) {
 	case ast.KindNew:
 		p.constNew(ast.Narrow[ast.New](e), scope)
 	case ast.KindCast:
+		cast := ast.Narrow[ast.Cast](e)
 		p.requiresAt(token.PHP85, e.Span(), featureConstCasts)
-		p.constExpr(ast.Narrow[ast.Cast](e).Operand(), scope)
+		if scope == inMember && cast.Token() == token.ObjectCast {
+			p.errorAt(e.Span(), msgObjectCastInMember)
+		}
+		p.constExpr(cast.Operand(), scope)
 	case ast.KindClosure:
 		closure := ast.Narrow[ast.Closure](e)
 		p.constClosure(e, closure.Static() && closure.Uses().Len() == 0)
@@ -152,7 +161,7 @@ func (p *parser) constClosure(e ast.Expr, independent bool) {
 
 func (p *parser) constCallable(e ast.Expr, args ast.ArgList, name ast.Expr, scope constScope) {
 	switch {
-	case !args.CreatesClosure() || name.Kind() != ast.KindConstFetch && name.Kind() != ast.KindIdentifierExpr && name.Kind() != ast.KindLiteral:
+	case !args.CreatesClosure() || name.Parenthesized() || name.Kind() != ast.KindConstFetch && name.Kind() != ast.KindIdentifierExpr && name.Kind() != ast.KindLiteral:
 		p.errorAt(e.Span(), msgNotConstant)
 		return
 	case p.version < token.PHP85:
@@ -169,11 +178,23 @@ func (p *parser) attributeArgs(args ast.ArgList) {
 		p.errorAt(args.Span(), msgCallableAttribute)
 		return
 	}
-	for _, arg := range args.Args().All() {
+	for i, arg := range args.Args().All() {
 		if arg.Unpack() {
 			p.errorAt(arg.Span(), msgUnpackInAttribute)
 			continue
 		}
+		if name := arg.Name(); !name.IsNil() && p.namedBefore(args.Args(), i, name) {
+			p.errorAt(name.Span(), fmt.Sprintf(msgRepeatedNamedArgument, name.Span().Text(p.src)))
+		}
 		p.constExpr(arg.Value(), inAttribute)
 	}
+}
+
+func (p *parser) namedBefore(args ast.Nodes[ast.Arg], end int, name ast.Identifier) bool {
+	for i := range end {
+		if other := args.At(i).Name(); !other.IsNil() && other.Span().Text(p.src) == name.Span().Text(p.src) {
+			return true
+		}
+	}
+	return false
 }

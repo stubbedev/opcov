@@ -479,11 +479,9 @@ func (a *Analyzer) specify(call asserting, site callSite, argTypes []types.Type,
 	}
 	args := a.argBuf[mark:len(a.argBuf):len(a.argBuf)]
 	defer a.dropArguments(args)
-	defer a.leaveCall(a.enterCall(s))
-	c := a.hookCall(Call{Kind: d.kind, Callee: d.callee(), Receiver: receiver, chain: site.object}, args, d.at)
+	defer a.leaveCall(a.enterCall(site.object, s))
+	c := a.hookCall(Call{Kind: d.kind, Callee: d.callee(), Receiver: receiver}, args, d.at)
 	defer a.dropCall(c)
-	linked := len(a.hooks.linked)
-	defer func() { a.hooks.linked = a.hooks.linked[:linked] }()
 	told := false
 	apply := func(e TypeSpecifyingExtension) {
 		for _, n := range e.Specify(c, want) {

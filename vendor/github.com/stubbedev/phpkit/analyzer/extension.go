@@ -410,24 +410,28 @@ func (a *Analyzer) hookCall(c Call, args []argument, at ast.Span) Call {
 	}
 	c.Receiver = boundReceiver(c.Receiver)
 	c.Args, c.Names = a.typeBuf[typed:len(a.typeBuf):len(a.typeBuf)], h.names[named:len(h.names):len(h.names)]
-	c.Arena, c.Caller, c.from, c.at, c.args, c.scope = a.arena, a.caller(), a, at, args, a.callScope
+	c.Arena, c.Caller, c.from, c.at, c.args, c.scope, c.chain = a.arena, a.caller(), a, at, args, a.callScope, a.callObject
 	return c
 }
 
 type callFrame struct {
-	scope *scope
-	ran   int
+	scope  *scope
+	object ast.Expr
+	ran    int
+	linked int
 }
 
-func (a *Analyzer) enterCall(s *scope) callFrame {
-	outer := callFrame{a.callScope, a.hooks.ranFrom}
-	a.callScope, a.hooks.ranFrom = s, len(a.hooks.ran)
+// enterCall starts a call on the object, if it has one.
+func (a *Analyzer) enterCall(object ast.Expr, s *scope) callFrame {
+	outer := callFrame{a.callScope, a.callObject, a.hooks.ranFrom, len(a.hooks.linked)}
+	a.callScope, a.callObject, a.hooks.ranFrom = s, object, len(a.hooks.ran)
 	return outer
 }
 
 func (a *Analyzer) leaveCall(outer callFrame) {
 	a.hooks.ran = a.hooks.ran[:a.hooks.ranFrom]
-	a.callScope, a.hooks.ranFrom = outer.scope, outer.ran
+	a.hooks.linked = a.hooks.linked[:outer.linked]
+	a.callScope, a.callObject, a.hooks.ranFrom = outer.scope, outer.object, outer.ran
 }
 
 func (a *Analyzer) checkCall(c Call, k codex.Class, args []argument, at ast.Span) {

@@ -1,7 +1,9 @@
 package parser
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/lexer"
@@ -200,7 +202,12 @@ func (p *parser) statementBody() ast.Stmt {
 		p.expect(token.RightParen)
 		p.endStatement()
 		for _, v := range vars.All() {
+			if !p.writable(v) {
+				p.errorAt(v.Span(), expectedKind(token.Variable))
+				continue
+			}
 			p.writeTo(v)
+			p.readOffsets(v, msgAppendUnset)
 			if v.Kind() == ast.KindVariable && ast.VariableName(p.src, ast.Narrow[ast.Variable](v)) == token.TextThis {
 				p.errorAt(v.Span(), msgUnsetThis)
 			}
@@ -307,6 +314,11 @@ func (p *parser) constStmt(start uint32, doc ast.Span, attrs ast.Nodes[ast.Attri
 	items := p.constItems(p.identifier, inInitializer)
 	if n := attrs.Len(); n > 0 && items.Len() > 1 {
 		p.errorAt(ast.Span{Start: attrs.At(0).Span().Start, End: attrs.At(n - 1).Span().End}, msgAttributesOnConstList)
+	}
+	for _, item := range items.All() {
+		if text := item.Name().Span().Text(p.src); token.IsSpecialConstant(text) {
+			p.errorAt(item.Name().Span(), fmt.Sprintf(msgSpecialConstant, text))
+		}
 	}
 	p.endStatement()
 	return p.b.AddConst(ast.ConstData{Attrs: attrs, Doc: doc, Items: items, Span: p.span(start)}).Stmt()
@@ -480,6 +492,12 @@ func (p *parser) foreachStmt() ast.Stmt {
 	p.expect(token.As)
 	value, byRef := p.foreachTarget()
 	if p.accept(token.DoubleArrow) {
+		switch {
+		case byRef:
+			p.errorAt(value.Span(), msgKeyReference)
+		case value.Kind() == ast.KindList:
+			p.errorAt(value.Span(), msgKeyPattern)
+		}
 		d.Key = value
 		value, byRef = p.foreachTarget()
 	}
@@ -501,6 +519,9 @@ func (p *parser) foreachTarget() (ast.Expr, bool) {
 	p.listItemAt = p.pos
 	target := p.destructure(p.exprBP(bpAssign + 1))
 	p.faults = p.faults[:faults]
+	if list, ok := ast.As[ast.List](target); ok {
+		p.pattern(list)
+	}
 	p.writeTo(target)
 	return target, false
 }
@@ -516,13 +537,18 @@ func (p *parser) switchStmt() ast.Stmt {
 		p.expect(token.LeftBrace)
 	}
 	p.accept(token.Semicolon)
-	cases := ast.StartNodes[ast.Case](p.b)
+	cases, hasDefault := ast.StartNodes[ast.Case](p.b), false
 	for k := p.peek(); k == token.Case || k == token.Default; k = p.peek() {
 		caseStart := p.start()
-		p.next()
+		keyword := p.next()
 		var c ast.CaseData
-		if k == token.Case {
+		switch {
+		case k == token.Case:
 			c.Cond = p.expr()
+		case hasDefault:
+			p.errorAt(ast.Span{Start: keyword.Start, End: keyword.End}, msgRepeatedDefaultCase)
+		default:
+			hasDefault = true
 		}
 		if !p.accept(token.Colon) && !p.accept(token.Semicolon) {
 			p.unexpected(expectedKind(token.Colon))
@@ -552,6 +578,7 @@ func (p *parser) tryStmt() ast.Stmt {
 	d.Catches = catches.Finish()
 	if p.accept(token.Finally) {
 		d.Finally = p.block()
+		p.named++
 	}
 	if d.Catches.Len() == 0 && d.Finally.IsNil() {
 		p.errorAt(ast.Span{Start: keyword.Start, End: keyword.End}, msgTryWithoutCatch)
@@ -695,6 +722,9 @@ func (p *parser) use() ast.Stmt {
 	if p.accept(token.NamespaceSeparator) {
 		d.Prefix = first
 		p.expect(token.LeftBrace)
+		if p.peek() == token.RightBrace {
+			p.unexpected(expectedKind(token.Identifier))
+		}
 		for p.peek() != token.RightBrace && p.peek() != eof {
 			itemStart := p.start()
 			kind := d.Token
@@ -726,8 +756,23 @@ func (p *parser) useItem(start uint32, kind token.Kind, name ast.Name) ast.UseIt
 	if p.accept(token.As) {
 		d.Alias = p.identifier()
 	}
+	if kind == token.Use {
+		p.importedName(name, d.Alias)
+	}
 	d.Span = p.span(start)
 	return p.b.AddUseItem(d)
+}
+
+func (p *parser) importedName(name ast.Name, alias ast.Identifier) {
+	at := name.Span()
+	if !alias.IsNil() {
+		at = alias.Span()
+	}
+	text := at.Text(p.src)
+	text = text[strings.LastIndexByte(text, token.CharBackslash)+1:]
+	if token.IsReservedClassName(text, p.version) {
+		p.errorAt(at, fmt.Sprintf(msgReservedClassName, quoted(text), roleImport))
+	}
 }
 
 func (p *parser) catchType() ast.Name {

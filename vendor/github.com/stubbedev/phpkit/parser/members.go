@@ -63,6 +63,7 @@ func (p *parser) classMembers(members ast.Nodes[ast.Member], o owner) {
 			p.declaredMethod(ast.Narrow[ast.Method](m), o)
 		}
 	}
+	p.contextRules(members, o)
 }
 
 func (p *parser) enumCase(c ast.EnumCase, o owner) {

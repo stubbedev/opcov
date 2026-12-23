@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -111,22 +110,20 @@ func (a *Analyzer) pureHook(h ast.PropertyHook) bool {
 	return false
 }
 
-func (a *Analyzer) parentHook(c ast.StaticCall, s *scope) (types.Type, bool) {
-	fetch, ok := ast.As[ast.StaticPropertyFetch](c.Class())
+func (a *Analyzer) parentHookCall(c ast.StaticCall, s *scope) (types.Type, bool) {
+	called, ok := a.calledParentHook(c)
 	if !ok || a.fn.hooked == token.TextNone {
 		return types.Type{}, false
 	}
-	ref, ok := codex.ClassOf(fetch.Class(), a.src)
-	if !ok || !strings.EqualFold(ref.Name, a.fn.class.Decl().Parent()) {
-		return types.Type{}, false
-	}
 	a.args(c.Args(), s)
-	k, ok := a.classNamed(ref.Name)
+	if a.fn.assigns && called.property == a.fn.hooked && token.EqualFoldASCII(called.hook, token.TextHookSet) {
+		s.put(variable{name: referenceWrittenKey + a.fn.hooked, path: true})
+	}
+	k, ok := a.classNamed(a.fn.class.Decl().Parent())
 	if !ok {
 		return types.Type{}, true
 	}
-	name, _ := codex.MemberName(fetch.Name(), a.src.Text)
-	look, ok := k.Property(name)
+	look, ok := k.Property(called.property)
 	if !ok {
 		return types.Type{}, true
 	}
@@ -245,6 +242,24 @@ func catches(body ast.Block) bool {
 	return found
 }
 
+// parentHook names a hook called as parent::$property::hook().
+type parentHook struct {
+	property, hook string
+}
+
+func (a *Analyzer) calledParentHook(call ast.StaticCall) (parentHook, bool) {
+	fetch, ok := ast.As[ast.StaticPropertyFetch](call.Class())
+	if !ok || !token.EqualFoldASCII(fetch.Class().Span().Text(a.src.Text), token.TextParent) {
+		return parentHook{}, false
+	}
+	property, ok := ast.As[ast.Variable](fetch.Name())
+	hook, named := codex.MemberName(call.Name(), a.src.Text)
+	if !ok || !named || !token.EqualFoldASCII(hook, token.TextHookGet) && !token.EqualFoldASCII(hook, token.TextHookSet) {
+		return parentHook{}, false
+	}
+	return parentHook{property: ast.VariableName(a.src.Text, property), hook: hook}, true
+}
+
 type backingUses struct {
 	fetches, reads int
 }
@@ -255,6 +270,11 @@ func (a *Analyzer) backingUses(body ast.Node, name string) backingUses {
 	ast.Walk(body, func(n ast.Node) bool {
 		if as, ok := ast.As[ast.Assign](n); ok && as.Op() == token.Equals {
 			written = append(written, as.Target().ID())
+		}
+		if call, ok := ast.As[ast.StaticCall](n); ok {
+			if called, ok := a.calledParentHook(call); ok && called.property == name && token.EqualFoldASCII(called.hook, token.TextHookGet) {
+				uses.reads++
+			}
 		}
 		f, ok := codex.BackingFetch(n, name, a.src.Text)
 		if !ok {

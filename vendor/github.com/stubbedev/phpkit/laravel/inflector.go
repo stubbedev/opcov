@@ -2,25 +2,15 @@ package laravel
 
 import (
 	_ "embed"
-	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/stubbedev/phpkit/consteval"
+	"github.com/stubbedev/phpkit/internal/inflect"
 	"github.com/stubbedev/phpkit/token"
 )
 
 const (
-	ruleUninflected        = "uninflected"
-	ruleIrregular          = "irregular"
-	rulePlural             = "plural"
-	ruleSeparator          = "\t"
-	caseInsensitive        = "(?i)"
-	anyOfOpen              = "(?i)^(?:"
-	anyOfClose             = ")$"
-	anyOfSeparator         = "|"
-	groupRefOpen           = "${"
-	groupRefClose          = "}"
 	uncountableRecommended = "recommended"
 	uncountableRelated     = "related"
 )
@@ -28,69 +18,21 @@ const (
 //go:embed inflector.tsv
 var inflectorRules string
 
-type pluralRule struct {
-	pattern     *regexp.Regexp
-	replacement string
-}
+var english = sync.OnceValue(func() inflect.Rules { return inflect.Parse(inflectorRules) })
 
-type inflector struct {
-	uninflected *regexp.Regexp
-	irregular   map[string]string
-	rules       []pluralRule
-}
-
-var english = sync.OnceValue(func() inflector {
-	in := inflector{irregular: map[string]string{}}
-	var uninflected []string
-	for line := range strings.SplitSeq(strings.TrimSpace(inflectorRules), token.TextNewline) {
-		kind, rest, _ := strings.Cut(line, ruleSeparator)
-		switch kind {
-		case ruleUninflected:
-			uninflected = append(uninflected, rest)
-		case ruleIrregular:
-			from, to, _ := strings.Cut(rest, ruleSeparator)
-			in.irregular[from] = to
-		case rulePlural:
-			pattern, replacement, _ := strings.Cut(rest, ruleSeparator)
-			in.rules = append(in.rules, pluralRule{regexp.MustCompile(caseInsensitive + pattern), groupRefs(replacement)})
-		}
-	}
-	in.uninflected = regexp.MustCompile(anyOfOpen + strings.Join(uninflected, anyOfSeparator) + anyOfClose)
-	return in
-})
-
-func groupRefs(replacement string) string {
-	var b strings.Builder
-	for i := 0; i < len(replacement); i++ {
-		if replacement[i] == token.CharBackslash && i+1 < len(replacement) && token.IsDigit(replacement[i+1]) {
-			b.WriteString(groupRefOpen)
-			b.WriteByte(replacement[i+1])
-			b.WriteString(groupRefClose)
-			i++
-			continue
-		}
-		b.WriteByte(replacement[i])
-	}
-	return b.String()
-}
-
-func (in inflector) pluralize(word string) string {
-	if word == token.TextNone || in.uninflected.MatchString(word) {
+func pluralize(word string) string {
+	in := english()
+	if word == token.TextNone || in.Uninflected(word) {
 		return word
 	}
 	lower := token.ToLowerASCII(word)
-	if to, ok := in.irregular[lower]; ok {
+	if to, ok := in.Irregular(lower); ok {
 		if lower[0] != word[0] {
 			return string(token.UpperASCII(to[0])) + to[1:]
 		}
 		return to
 	}
-	for _, rule := range in.rules {
-		if rule.pattern.MatchString(word) {
-			return rule.pattern.ReplaceAllString(word, rule.replacement)
-		}
-	}
-	return word
+	return in.Apply(word)
 }
 
 func plural(word string) string {
@@ -101,7 +43,7 @@ func plural(word string) string {
 	if !alphanumericEnd(word) {
 		return word
 	}
-	return matchCase(english().pluralize(word), word)
+	return matchCase(pluralize(word), word)
 }
 
 func alphanumericEnd(word string) bool {

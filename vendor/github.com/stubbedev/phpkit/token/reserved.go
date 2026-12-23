@@ -19,6 +19,11 @@ func IsBuiltinType(name string, v Version) bool { return inSince(builtinTypes, n
 
 func IsReservedClassName(name string, v Version) bool { return inSince(reservedClassNames, name, v) }
 
+// IsSpecialConstant reports whether name is a constant no code can declare.
+func IsSpecialConstant(name string) bool {
+	return EqualFoldASCII(name, TextNull) || EqualFoldASCII(name, TextTrue) || EqualFoldASCII(name, TextFalse)
+}
+
 func IsClassFetchWord(name string) bool {
 	return EqualFoldASCII(name, TextSelf) || EqualFoldASCII(name, TextParent) || EqualFoldASCII(name, TextStatic)
 }

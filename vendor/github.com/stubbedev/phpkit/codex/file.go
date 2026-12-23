@@ -2,6 +2,7 @@ package codex
 
 import (
 	"iter"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/internal/packed"
@@ -68,6 +69,8 @@ const (
 	RefGetHook
 	WeaklyPure
 	MalformedDoc
+	AbstractGetHook
+	AbstractSetHook
 )
 
 const writesUnnamed = WritesAnyProperty | WritesUnnamed
@@ -231,7 +234,8 @@ type adaptationRecord struct {
 	insteadOf  list
 	visibility symbols.Visibility
 	changes    bool
-	_          [2]uint8
+	final      bool
+	_          uint8
 }
 
 type assertRecord struct {
@@ -458,6 +462,8 @@ func (c ClassLike) Span() ast.Span               { return c.r().span }
 func (c ClassLike) NameSpan() ast.Span           { return c.r().nameSpan }
 func (c ClassLike) Parent() string               { return c.f.str(c.r().parent) }
 func (c ClassLike) Interfaces() iter.Seq[string] { return c.f.nameList(c.r().interfaces) }
+func (c ClassLike) NumTraits() int               { return int(c.r().traits.count) }
+func (c ClassLike) NumAdaptations() int          { return int(c.r().adaptations.count) }
 func (c ClassLike) Traits() iter.Seq[string]     { return c.f.nameList(c.r().traits) }
 func (c ClassLike) Mixins() iter.Seq[types.Type] { return c.f.typeList(c.r().mixins) }
 func (c ClassLike) Backing() types.Type          { return c.f.typ(c.r().backing) }
@@ -722,6 +728,37 @@ func (a Adaptation) Method() string                         { return a.f.str(a.r
 func (a Adaptation) Alias() string                          { return a.f.str(a.r().alias) }
 func (a Adaptation) InsteadOf() iter.Seq[string]            { return a.f.nameList(a.r().insteadOf) }
 func (a Adaptation) Visibility() (symbols.Visibility, bool) { return a.r().visibility, a.r().changes }
+
+func (a Adaptation) Final() bool { return a.r().final }
+
+// Applies reports whether the rule renames the method of the trait or changes
+// its visibility.
+func (a Adaptation) Applies(trait, method string) bool {
+	return strings.EqualFold(a.Method(), method) && (a.Trait() == token.TextNone || strings.EqualFold(a.Trait(), trait))
+}
+
+// Excludes reports whether the rule prefers the method of another trait.
+func (a Adaptation) Excludes(trait, method string) bool {
+	if !strings.EqualFold(a.Method(), method) {
+		return false
+	}
+	for other := range a.InsteadOf() {
+		if strings.EqualFold(other, trait) {
+			return true
+		}
+	}
+	return false
+}
+
+// Excluded reports whether the class uses the trait without its method.
+func (c ClassLike) Excluded(trait, method string) bool {
+	for a := range c.Adaptations() {
+		if a.Excludes(trait, method) {
+			return true
+		}
+	}
+	return false
+}
 
 type Assertion struct {
 	f *File

@@ -33,7 +33,7 @@ func (a *Arena) possiblyEmpty(shape Type) Type {
 
 func (a *Arena) unionSealed(bigger, smaller Type) (Type, bool) {
 	if bigger.KeyOrderKnown() && smaller.KeyOrderKnown() && !sharesKeyOrder(bigger, smaller) {
-		return a.unionSealed(a.forgetKeyOrder(bigger), a.forgetKeyOrder(smaller))
+		bigger, smaller = a.forgetKeyOrder(bigger), a.forgetKeyOrder(smaller)
 	}
 	index := a.indexItems(smaller)
 	defer a.release(index)

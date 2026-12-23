@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"fmt"
+	"iter"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -34,27 +35,97 @@ const (
 var overrideCodes = codes(IncompatibleOverride, LessVisibleOverride, IncompatibleTentativeReturn, ParameterNameMismatch, ImpureOverride, ImmutableDependency)
 
 type overriding struct {
-	k         codex.Class
-	look      codex.Lookup
-	owner     codex.Class
-	prototype codex.Lookup
-	inherited string
-	head      ast.Span
-	broken    bool
+	k    codex.Class
+	look codex.Lookup
+	prototype
+	head   ast.Span
+	broken bool
 }
 
+// prototype is a method another one must be compatible with, and the type that
+// declares it.
+type prototype struct {
+	owner codex.Class
+	look  codex.Lookup
+}
+
+func (o *overriding) inherited() string { return o.prototype.look.Declaring().Name() }
+
+// overrideSignature compares a method a type declares with those it overrides,
+// and reports whether they are at odds.
 func (a *Analyzer) overrideSignature(k codex.Class, look codex.Lookup, head ast.Span) bool {
 	if !a.reports(overrideCodes) {
 		return false
 	}
-	owner, prototype, fromTrait, ok := a.prototype(k, look)
-	if !ok {
-		return false
+	documented := false
+	for p := range a.methodPrototypes(k, look) {
+		o := &overriding{k: k, look: look, prototype: p, head: head}
+		if a.breaksSignature(o) {
+			return true
+		}
+		if documented {
+			continue
+		}
+		documented = true
+		a.overrideNames(o)
+		a.overridePurity(o)
+		a.overrideAsserts(o)
+		a.overrideContract(o)
 	}
-	o := &overriding{k: k, look: look, owner: owner, prototype: prototype, inherited: prototype.Declaring().Name(), head: head}
-	child, parent := look.Member(), prototype.Member()
-	if !fromTrait && child.Visibility() > parent.Visibility() {
-		a.reportFormatted(LessVisibleOverride, head, []any{k.Name(), look.Name(), child.Visibility(), o.inherited, parent.Visibility()})
+	return false
+}
+
+// inheritedSignatures compares the methods a type gets from elsewhere with those
+// its interfaces, its parent and the abstract methods of its traits ask for.
+func (a *Analyzer) inheritedSignatures(k codex.Class, head ast.Span) {
+	if !a.reports(overrideCodes) {
+		return
+	}
+	decl := k.Decl()
+	parent, extends := a.classNamed(decl.Parent())
+	for name := range decl.Interfaces() {
+		if of, ok := a.classNamed(name); ok && (!extends || !parent.Extends(of.Name())) {
+			a.requiredSignatures(k, of, head)
+		}
+	}
+	for name := range decl.Traits() {
+		if of, ok := a.classNamed(name); ok && a.cb.Version() >= token.PHP80 {
+			a.requiredSignatures(k, of, head)
+		}
+	}
+	for rule := range decl.Adaptations() {
+		look, ok := k.Method(rule.Alias())
+		if !ok || rule.Alias() == token.TextNone || look.Declaring().Kind() != symbols.Trait {
+			continue
+		}
+		a.finalOverride(k, look, head)
+		for p := range a.methodPrototypes(k, look) {
+			if o := (&overriding{k: k, look: look, prototype: p, head: head}); a.breaksSignature(o) {
+				break
+			}
+		}
+	}
+}
+
+func (a *Analyzer) requiredSignatures(k, of codex.Class, head ast.Span) {
+	for required := range of.Members() {
+		if required.Member().Kind() != symbols.Method || required.Member().Origin() != codex.Declared || !abstract(required) {
+			continue
+		}
+		look, ok := k.Method(required.Name())
+		if !ok || look.Member() == required.Member() || look.Declaring() == k.Decl() || look.Declaring().Kind() == symbols.Trait {
+			continue
+		}
+		if owner, ok := a.classNamed(required.Declaring().Name()); ok {
+			a.breaksSignature(&overriding{k: k, look: look, prototype: prototype{owner: owner, look: required}, head: head})
+		}
+	}
+}
+
+func (a *Analyzer) breaksSignature(o *overriding) bool {
+	child, parent := o.look.Member(), o.prototype.look.Member()
+	if o.owner.Decl().Kind() != symbols.Trait && o.look.Visibility() > o.prototype.look.Visibility() {
+		a.reportFormatted(LessVisibleOverride, o.head, []any{o.k.Name(), o.look.Name(), o.look.Visibility(), o.inherited(), o.prototype.look.Visibility()})
 		o.broken = true
 	}
 	switch childStatic, parentStatic := child.Flags()&symbols.Static != 0, parent.Flags()&symbols.Static != 0; {
@@ -63,82 +134,92 @@ func (a *Analyzer) overrideSignature(k codex.Class, look codex.Lookup, head ast.
 	case !childStatic && parentStatic:
 		a.brokenOverride(o, overrideNotStatic)
 	}
-	if k.Decl().Kind() != symbols.Interface && abstract(look) && !abstract(prototype) {
+	if o.k.Decl().Kind() != symbols.Interface && abstract(o.look) && !abstract(o.prototype.look) {
 		a.brokenOverride(o, overrideAbstract)
 	}
 	if parent.Flags()&symbols.ByRef != 0 && child.Flags()&symbols.ByRef == 0 {
 		a.brokenOverride(o, overrideReturnsByValue)
 	}
-	if a.cb.Builtin(parent.File()) && strings.Contains(overloadedBuiltins, overloadSeparator+strings.ToLower(o.inherited+token.TextDoubleColon+look.Name())+overloadSeparator) {
+	if a.cb.Builtin(parent.File()) && strings.Contains(overloadedBuiltins, overloadSeparator+strings.ToLower(o.inherited()+token.TextDoubleColon+o.look.Name())+overloadSeparator) {
 		return true
 	}
 	a.overrideParams(o)
-	a.overrideNames(o)
-	a.overridePurity(o)
-	a.overrideAsserts(o)
-	a.overrideContract(o)
 	a.overrideReturn(o)
 	return o.broken
 }
 
 func (a *Analyzer) brokenOverride(o *overriding, format string, values ...any) {
 	o.broken = true
-	a.reportFormatted(IncompatibleOverride, o.head, []any{o.k.Name(), o.look.Name(), fmt.Sprintf(format, values...), o.inherited})
+	a.reportFormatted(IncompatibleOverride, o.head, []any{o.k.Name(), o.look.Name(), fmt.Sprintf(format, values...), o.inherited()})
 }
 
-func (a *Analyzer) prototype(k codex.Class, look codex.Lookup) (codex.Class, codex.Lookup, bool, bool) {
-	name, m := look.Name(), look.Member()
-	if owner, prototype, ok := a.interfacePrototype(k, name); ok {
-		return owner, prototype, false, true
-	}
-	if a.cb.Version() >= token.PHP80 {
-		for name := range k.Decl().Traits() {
-			trait, ok := a.classNamed(name)
-			if !ok {
-				continue
-			}
-			if prototype, ok := trait.Method(look.Name()); ok && prototype.Member() != m && prototype.Member().Flags()&symbols.Abstract != 0 {
-				return trait, prototype, true, true
+// methodPrototypes gives the methods of its interfaces, of the traits it uses and
+// of its parent that the method of a type must be compatible with.
+func (a *Analyzer) methodPrototypes(k codex.Class, look codex.Lookup) iter.Seq[prototype] {
+	return func(yield func(prototype) bool) {
+		for p := range a.interfacePrototypes(k, look.Name()) {
+			if p.look.Member() != look.Member() && !yield(p) {
+				return
 			}
 		}
+		if a.cb.Version() >= token.PHP80 {
+			for name := range k.Decl().Traits() {
+				trait, ok := a.classNamed(name)
+				if !ok {
+					continue
+				}
+				if required, ok := trait.Method(look.Name()); ok && required.Member() != look.Member() && required.Member().Flags()&symbols.Abstract != 0 && !yield(prototype{trait, required}) {
+					return
+				}
+			}
+		}
+		if p, ok := a.parentPrototype(k, look.Name()); ok {
+			yield(p)
+		}
 	}
+}
+
+func (a *Analyzer) parentPrototype(k codex.Class, method string) (prototype, bool) {
 	parent, ok := a.classNamed(k.Decl().Parent())
 	if !ok {
-		return codex.Class{}, codex.Lookup{}, false, false
+		return prototype{}, false
 	}
-	prototype, ok := parent.Method(name)
-	if !ok || prototype.Member().Origin() != codex.Declared || prototype.Visibility() == symbols.Private {
-		return codex.Class{}, codex.Lookup{}, false, false
+	inherited, ok := parent.Method(method)
+	if !ok || inherited.Member().Origin() != codex.Declared || inherited.Visibility() == symbols.Private {
+		return prototype{}, false
 	}
-	owner, ok := a.classNamed(prototype.Declaring().Name())
+	owner, ok := a.classNamed(inherited.Declaring().Name())
 	if !ok {
-		return codex.Class{}, codex.Lookup{}, false, false
+		return prototype{}, false
 	}
-	if strings.EqualFold(name, token.TextConstructor) {
-		if from, root := a.rootPrototype(owner, prototype); abstract(root) {
-			return from, root, false, true
-		}
-		return codex.Class{}, codex.Lookup{}, false, false
+	if owner.Decl().Kind() == symbols.Trait {
+		owner = parent
 	}
-	return owner, prototype, false, true
+	p := prototype{owner, inherited}
+	if strings.EqualFold(method, token.TextConstructor) {
+		p = a.rootPrototype(p)
+		return p, abstract(p.look)
+	}
+	return p, true
 }
 
-func (a *Analyzer) interfacePrototype(k codex.Class, name string) (codex.Class, codex.Lookup, bool) {
-	parent, extends := a.classNamed(k.Decl().Parent())
-	for listed := range k.Decl().Interfaces() {
-		of, ok := a.classNamed(listed)
-		if !ok || extends && parent.Extends(of.Name()) || a.inheritedInterface(k, of.Name()) {
-			continue
-		}
-		prototype, ok := of.Method(name)
-		if !ok || prototype.Member().Origin() != codex.Declared {
-			continue
-		}
-		if owner, ok := a.classNamed(prototype.Declaring().Name()); ok {
-			return owner, prototype, true
+func (a *Analyzer) interfacePrototypes(k codex.Class, name string) iter.Seq[prototype] {
+	return func(yield func(prototype) bool) {
+		parent, extends := a.classNamed(k.Decl().Parent())
+		for listed := range k.Decl().Interfaces() {
+			of, ok := a.classNamed(listed)
+			if !ok || extends && parent.Extends(of.Name()) || a.inheritedInterface(k, of.Name()) {
+				continue
+			}
+			required, ok := of.Method(name)
+			if !ok || required.Member().Origin() != codex.Declared {
+				continue
+			}
+			if owner, ok := a.classNamed(required.Declaring().Name()); ok && !yield(prototype{owner, required}) {
+				return
+			}
 		}
 	}
-	return codex.Class{}, codex.Lookup{}, false
 }
 
 func (a *Analyzer) inheritedInterface(k codex.Class, name string) bool {
@@ -150,30 +231,32 @@ func (a *Analyzer) inheritedInterface(k codex.Class, name string) bool {
 	return false
 }
 
-func (a *Analyzer) rootPrototype(owner codex.Class, look codex.Lookup) (codex.Class, codex.Lookup) {
-	for !abstract(look) {
-		if from, prototype, ok := a.interfacePrototype(owner, look.Name()); ok {
-			return from, prototype
+func (a *Analyzer) rootPrototype(p prototype) prototype {
+climb:
+	for !abstract(p.look) {
+		for from := range a.interfacePrototypes(p.owner, p.look.Name()) {
+			p = from
+			break climb
 		}
-		parent, ok := a.classNamed(owner.Decl().Parent())
+		parent, ok := a.classNamed(p.owner.Decl().Parent())
 		if !ok {
 			break
 		}
-		prototype, ok := parent.Method(look.Name())
-		if !ok || prototype.Visibility() == symbols.Private {
+		inherited, ok := parent.Method(p.look.Name())
+		if !ok || inherited.Visibility() == symbols.Private {
 			break
 		}
-		from, ok := a.classNamed(prototype.Declaring().Name())
-		if !ok || from.Extends(owner.Name()) {
+		from, ok := a.classNamed(inherited.Declaring().Name())
+		if !ok || from.Extends(p.owner.Name()) {
 			break
 		}
-		owner, look = from, prototype
+		p = prototype{from, inherited}
 	}
-	return owner, look
+	return p
 }
 
 func (a *Analyzer) overrideParams(o *overriding) {
-	child, parent := o.look.Member(), o.prototype.Member()
+	child, parent := o.look.Member(), o.prototype.look.Member()
 	afterVariadic := false
 	for i := range parent.NumParams() {
 		p := parent.Param(i)
@@ -240,7 +323,7 @@ func optionalFrom(m codex.Member, i int) bool {
 }
 
 func (a *Analyzer) overrideParam(o *overriding, i, j int) {
-	c, p := o.look.Member().Param(i), o.prototype.Member().Param(j)
+	c, p := o.look.Member().Param(i), o.prototype.look.Member().Param(j)
 	if c.Native().IsNil() || isUnknown(c.Native()) {
 		return
 	}
@@ -265,20 +348,20 @@ func (a *Analyzer) overrideReturn(o *overriding) {
 	if unenforcedReturn(o.look.Member()) {
 		return
 	}
-	from, root := a.rootPrototype(o.k, o.look)
-	overridesBuiltin := a.cb.Builtin(o.prototype.Member().File())
-	if a.cb.Builtin(root.Member().File()) && (overridesBuiltin || !unenforcedReturn(o.prototype.Member())) && a.overrideReturns(o, from, root) {
+	root := a.rootPrototype(prototype{o.k, o.look})
+	overridesBuiltin := a.cb.Builtin(o.prototype.look.Member().File())
+	if a.cb.Builtin(root.look.Member().File()) && (overridesBuiltin || !unenforcedReturn(o.prototype.look.Member())) && a.overrideReturns(o, root) {
 		return
 	}
-	if !overridesBuiltin || root.Member().Native().IsNil() {
-		a.overrideReturns(o, o.owner, o.prototype)
+	if !overridesBuiltin || root.look.Member().Native().IsNil() {
+		a.overrideReturns(o, o.prototype)
 	}
 }
 
 func unenforcedReturn(m codex.Member) bool { return m.Doc()&codex.ReturnTypeWillChange != 0 }
 
-func (a *Analyzer) overrideReturns(o *overriding, owner codex.Class, from codex.Lookup) bool {
-	native := from.Member().Native()
+func (a *Analyzer) overrideReturns(o *overriding, from prototype) bool {
+	native := from.look.Member().Native()
 	if native.IsNil() {
 		return false
 	}
@@ -286,7 +369,7 @@ func (a *Analyzer) overrideReturns(o *overriding, owner codex.Class, from codex.
 	if declared := o.look.Member().Native(); !declared.IsNil() {
 		own = o.look.InClass(a.arena, declared)
 	}
-	inherited := a.inContext(o.k, owner, native)
+	inherited := a.inContext(o.k, from.owner, native)
 	if inherited.Kind() == types.KindMixed {
 		if !o.look.Member().Native().IsNil() && own.Kind() != types.KindVoid {
 			return false
@@ -298,7 +381,7 @@ func (a *Analyzer) overrideReturns(o *overriding, owner codex.Class, from codex.
 	if !o.look.Member().Native().IsNil() {
 		returned = own.Describe()
 	}
-	if a.cb.Builtin(from.Member().File()) && unenforcedReturn(from.Member()) {
+	if a.cb.Builtin(from.look.Member().File()) && unenforcedReturn(from.look.Member()) {
 		o.broken = true
 		a.reportFormatted(IncompatibleTentativeReturn, o.head, []any{subject{class: o.k.Name(), name: o.look.Name()}, returned, native})
 	} else {
