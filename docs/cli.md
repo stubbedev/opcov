@@ -827,6 +827,9 @@ starts from them. Add `.opcov/` to `.gitignore`.
 `index-go.cache` holds what opcov read from each file. The next search parses
 only the files that changed: a project file is reused while its content is the
 same, a vendor file while its size, inode and timestamps are the same.
+It also holds the compiled Blade templates. A template is compiled again when
+its text changed, or a setting, component class or view its compilation looked
+up.
 
 `results-go.cache` holds what each project file uses. When nothing changed, the
 next search analyses no file. After an edit it analyses the changed files and

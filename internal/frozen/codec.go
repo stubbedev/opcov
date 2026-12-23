@@ -9,6 +9,8 @@ import (
 	"hash/crc32"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"unsafe"
 )
 
@@ -65,6 +67,14 @@ func NewCodec[T any](implementations ...any) (*Codec[T], error) {
 	c.root = root
 	copy(c.fingerprint[:], described.Sum(nil))
 	return c, nil
+}
+
+func MustCodec[T any](implementations ...any) *Codec[T] {
+	c, err := NewCodec[T](implementations...)
+	if err != nil {
+		panic(err)
+	}
+	return c
 }
 
 func (c *Codec[T]) Fingerprint() []byte { return c.fingerprint[:] }
@@ -163,8 +173,11 @@ func (f *freezer) place(from unsafe.Pointer, s *shape, count int) (uint32, error
 	}
 	f.placed[key] = unfinished
 	b := block{bytes: bytes.Clone(unsafe.Slice((*byte)(from), size))}
-	if len(s.fields) > 0 {
+	if len(s.fields) > 0 || len(s.gaps) > 0 {
 		for start := uintptr(0); start < size; start += s.size {
+			for _, unused := range s.gaps {
+				clear(b.bytes[start+unused.from : start+unused.to])
+			}
 			for i := range s.fields {
 				held := &s.fields[i]
 				if err := f.field(&b, start+held.offset, unsafe.Add(from, start+held.offset), held); err != nil {
@@ -262,8 +275,8 @@ func (f *freezer) table(b *block, at uintptr, value reflect.Value, held *field) 
 	count := value.Len()
 	keys := reflect.MakeSlice(reflect.SliceOf(held.key.typ), 0, count)
 	values := reflect.MakeSlice(reflect.SliceOf(held.element.typ), 0, count)
-	for entries := value.MapRange(); entries.Next(); {
-		keys, values = reflect.Append(keys, entries.Key()), reflect.Append(values, entries.Value())
+	for _, key := range sortedKeys(value) {
+		keys, values = reflect.Append(keys, key), reflect.Append(values, value.MapIndex(key))
 	}
 	apart := f.shapes.freezer()
 	keysAt, err := apart.place(keys.UnsafePointer(), held.key, count)
@@ -290,6 +303,27 @@ func (f *freezer) table(b *block, at uintptr, value reflect.Value, held *field) 
 	b.set(at, uint64(known), holdsMap)
 	return nil
 }
+
+func sortedKeys(value reflect.Value) []reflect.Value {
+	type written struct {
+		key  reflect.Value
+		text string
+	}
+	keys := make([]written, 0, value.Len())
+	for _, key := range value.MapKeys() {
+		keys = append(keys, written{key: key, text: fmt.Sprintf("%#v", key.Interface())})
+	}
+	slices.SortFunc(keys, func(a, b written) int { return strings.Compare(a.text, b.text) })
+	sorted := make([]reflect.Value, len(keys))
+	for i, key := range keys {
+		sorted[i] = key.key
+	}
+	return sorted
+}
+
+func Aligned(size int) int { return (size + Alignment - 1) / Alignment * Alignment }
+
+func Padding(size int) []byte { return make([]byte, Aligned(size)-size) }
 
 func (h header) extent() uint64 {
 	return h.nestedAt() + uint64(h.nested)

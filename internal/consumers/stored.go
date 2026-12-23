@@ -40,13 +40,7 @@ type Results struct {
 }
 
 func codecOf[T any](implementations ...any) func() *frozen.Codec[T] {
-	return sync.OnceValue(func() *frozen.Codec[T] {
-		c, err := frozen.NewCodec[T](implementations...)
-		if err != nil {
-			panic(err)
-		}
-		return c
-	})
+	return sync.OnceValue(func() *frozen.Codec[T] { return frozen.MustCodec[T](implementations...) })
 }
 
 var (
@@ -105,11 +99,7 @@ func (r *Results) readTexts(data []byte, held *contents) (left []byte, err error
 	if crc32.ChecksumIEEE(data[:at]) != held.checksum {
 		return nil, fmt.Errorf(errTexts, ErrCorruptResults)
 	}
-	return data[min(aligned(at), len(data)):], nil
-}
-
-func aligned(size int) int {
-	return (size + frozen.Alignment - 1) / frozen.Alignment * frozen.Alignment
+	return data[min(frozen.Aligned(at), len(data)):], nil
 }
 
 func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
@@ -135,7 +125,7 @@ func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
 			return err
 		}
 	}
-	if _, err := w.Write(make([]byte, aligned(size)-size)); err != nil {
+	if _, err := w.Write(frozen.Padding(size)); err != nil {
 		return err
 	}
 	for _, path := range paths {

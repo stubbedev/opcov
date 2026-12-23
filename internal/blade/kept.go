@@ -1,0 +1,152 @@
+package blade
+
+import (
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"sync"
+
+	"github.com/stubbedev/opcov/internal/frozen"
+)
+
+type question uint8
+
+const (
+	asksClass question = iota
+	asksEntry
+	asksContents
+)
+
+type answer struct {
+	question question
+	name     string
+	known    bool
+	class    ClassShape
+	entry    Entry
+	contents string
+}
+
+func (a answer) again(lookup Lookup) answer { return ask(lookup, a.question, a.name) }
+
+func ask(lookup Lookup, asked question, name string) answer {
+	found := answer{question: asked, name: name}
+	switch asked {
+	case asksClass:
+		found.class, found.known = lookup.Class(name)
+	case asksEntry:
+		found.entry, found.known = lookup.Entry(name)
+	case asksContents:
+		found.contents, found.known = lookup.Contents(name)
+	}
+	return found
+}
+
+func (a answer) equal(b answer) bool {
+	return a.known == b.known && a.entry == b.entry && a.contents == b.contents && slices.Equal(a.class.Parameters, b.class.Parameters)
+}
+
+type recorder struct {
+	lookup  Lookup
+	answers []answer
+}
+
+func (r *recorder) ask(asked question, name string) answer {
+	found := ask(r.lookup, asked, name)
+	r.answers = append(r.answers, found)
+	return found
+}
+
+func (r *recorder) Class(name string) (ClassShape, bool) {
+	found := r.ask(asksClass, name)
+	return found.class, found.known
+}
+
+func (r *recorder) Entry(path string) (Entry, bool) {
+	found := r.ask(asksEntry, path)
+	return found.entry, found.known
+}
+
+func (r *recorder) Contents(path string) (string, bool) {
+	found := r.ask(asksContents, path)
+	return found.contents, found.known
+}
+
+type kept struct {
+	source   [sha256.Size]byte
+	answers  []answer
+	compiled *Compiled
+	failure  string
+}
+
+func codec[T any](implementations ...any) func() *frozen.Codec[T] {
+	return sync.OnceValue(func() *frozen.Codec[T] { return frozen.MustCodec[T](implementations...) })
+}
+
+var (
+	keptCodec        = codec[kept](AttributeArguments{}, ExpressionArguments(""))
+	environmentCodec = codec[Environment](
+		TemplateHandler{}, OpaqueHandler{}, condition{}, endCondition{}, componentAlias{}, endComponentAlias{}, TextPiece(""), ExpressionPiece{},
+	)
+)
+
+func KeptFingerprint() []byte {
+	return slices.Concat(keptCodec().Fingerprint(), environmentCodec().Fingerprint())
+}
+
+type Keeper struct {
+	environment *Environment
+	frozen      []byte
+}
+
+func NewKeeper(environment *Environment) (*Keeper, error) {
+	stored, err := environmentCodec().Freeze(environment)
+	if err != nil {
+		return nil, err
+	}
+	return &Keeper{environment: environment, frozen: stored}, nil
+}
+
+type Kept struct {
+	Stored []byte
+	Fresh  bool
+}
+
+func (k *Keeper) Compile(previous []byte, template, path string, lookup Lookup) (*Compiled, Kept, error) {
+	hash := sha256.New()
+	for _, part := range [][]byte{k.frozen, []byte(path), {0}, []byte(template)} {
+		hash.Write(part)
+	}
+	source := [sha256.Size]byte(hash.Sum(nil))
+	if previous != nil {
+		if held := keptCodec().Thaw(previous); held.source == source && held.answeredBy(lookup) {
+			return held.compiled, Kept{Stored: previous}, held.failed()
+		}
+	}
+	recording := &recorder{lookup: lookup}
+	compiled, err := Compile(template, path, k.environment, recording)
+	made := kept{source: source, answers: recording.answers, compiled: compiled}
+	if err != nil {
+		made.failure = err.Error()
+	}
+	stored, unstored := keptCodec().Freeze(&made)
+	if unstored != nil {
+		return nil, Kept{}, unstored
+	}
+	return compiled, Kept{Stored: stored, Fresh: true}, made.failed()
+}
+
+func (k *kept) failed() error {
+	if k.failure == "" {
+		return nil
+	}
+	return errors.New(k.failure)
+}
+
+func (k *kept) answeredBy(lookup Lookup) bool {
+	for _, held := range k.answers {
+		if !held.equal(held.again(lookup)) {
+			return false
+		}
+	}
+	return true
+}

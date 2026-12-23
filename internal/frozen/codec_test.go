@@ -1,11 +1,13 @@
 package frozen_test
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/stubbedev/opcov/internal/frozen"
 )
@@ -136,6 +138,39 @@ func TestADamagedValueIsRefused(t *testing.T) {
 		if _, err := frozen.Check(stored[:at]); !errors.Is(err, frozen.ErrCorrupt) {
 			t.Fatalf("Check of the first %d bytes = %v, want %v", at, err, frozen.ErrCorrupt)
 		}
+	}
+}
+
+func TestEqualValuesFreezeToTheSameBytes(t *testing.T) {
+	_, first := frozenSample(t, filled())
+	for range 20 {
+		if _, again := frozenSample(t, filled()); !bytes.Equal(again, first) {
+			t.Fatal("freezing an equal value again gives other bytes")
+		}
+	}
+	type padded struct {
+		small uint8
+		wide  uint64
+		last  uint8
+	}
+	c, err := frozen.NewCodec[padded]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored [2][]byte
+	for i, garbage := range []byte{0, 0xff} {
+		var value padded
+		raw := unsafe.Slice((*byte)(unsafe.Pointer(&value)), unsafe.Sizeof(value))
+		for at := range raw {
+			raw[at] = garbage
+		}
+		value.small, value.wide, value.last = 1, 2, 3
+		if stored[i], err = c.Freeze(&value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(stored[0], stored[1]) {
+		t.Error("the padding of a value is stored")
 	}
 }
 

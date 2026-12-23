@@ -149,10 +149,12 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 		Providers:    classes,
 		AppNamespace: namespace,
 		Lookup:       newShapes(w.p, w.scans, w.files),
+		Kept:         w.scans.previous.keptTemplates(),
 	}, w.p)
 	if err != nil {
 		return nil, nil, err
 	}
+	w.kept = compiled.Kept
 	templates := make(map[string]bool, len(compiled.Files))
 	for _, file := range compiled.Files {
 		templates[hostfs.Key(file.Abs)] = compiled.Catalog.Holds(file.Abs)

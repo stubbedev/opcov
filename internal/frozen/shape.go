@@ -40,10 +40,13 @@ type field struct {
 	number    uint32
 }
 
+type gap struct{ from, to uintptr }
+
 type shape struct {
 	typ    reflect.Type
 	size   uintptr
 	fields []field
+	gaps   []gap
 }
 
 type implementation struct {
@@ -85,7 +88,10 @@ func (s *shapes) collect(into *shape, t reflect.Type, at uintptr) error {
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
 		return nil
 	case reflect.Struct:
+		end := at
 		for inner := range t.Fields() {
+			into.pad(end, at+inner.Offset)
+			end = at + inner.Offset + inner.Type.Size()
 			if inner.Tag.Get(skipTag) == skipValue {
 				into.fields = append(into.fields, field{offset: at + inner.Offset, operation: freezesNothing, typ: inner.Type})
 				continue
@@ -94,6 +100,7 @@ func (s *shapes) collect(into *shape, t reflect.Type, at uintptr) error {
 				return fmt.Errorf("%s.%s: %w", t, inner.Name, err)
 			}
 		}
+		into.pad(end, at+t.Size())
 		return nil
 	case reflect.Array:
 		for i := range t.Len() {
@@ -126,6 +133,12 @@ func (s *shapes) collect(into *shape, t reflect.Type, at uintptr) error {
 	}
 	into.fields = append(into.fields, f)
 	return err
+}
+
+func (s *shape) pad(from, to uintptr) {
+	if from < to {
+		s.gaps = append(s.gaps, gap{from: from, to: to})
+	}
 }
 
 func (s *shapes) implement(declared reflect.Type) error {

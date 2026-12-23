@@ -27,6 +27,7 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/blade"
 	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/scripts"
@@ -130,7 +131,7 @@ func BuildCached(p *Project, scans *Scans) (Cached, error) {
 	if err != nil {
 		return Cached{}, err
 	}
-	next, changed := scans.previous.next(walked.files)
+	next, changed := scans.previous.next(walked.files, walked.kept)
 	x, err := assemble(p, walked)
 	if err != nil {
 		return Cached{}, err
@@ -216,6 +217,7 @@ type walk struct {
 	lookups     *lookups
 	views       *views.Catalog
 	untyped     []views.Untyped
+	kept        map[string]blade.Kept
 }
 
 type walker struct {
@@ -226,6 +228,7 @@ type walker struct {
 	round    []visit
 	files    []scanned
 	follower *scripts.Follower
+	kept     map[string]blade.Kept
 }
 
 func (w *walker) claim(abs string, r reach) bool {
@@ -485,7 +488,7 @@ func reachable(live *Project, scans *Scans) (walk, error) {
 		return cmp.Or(cmp.Compare(a.source.Abs, b.source.Abs), cmp.Compare(a.reach, b.reach))
 	})
 	w.files = slices.CompactFunc(w.files, func(a, b scanned) bool { return a.source.Abs == b.source.Abs })
-	return walk{files: w.files, lookups: p.lookups, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, layout: layout, app: app, views: catalog, untyped: untyped}, nil
+	return walk{files: w.files, lookups: p.lookups, unfollowed: unfollowed, loaded: loaded, directories: directories, providers: providers, followed: followed, configured: configured, layout: layout, app: app, views: catalog, untyped: untyped, kept: w.kept}, nil
 }
 
 func installation(from laravel.Project) (*laravel.Installation, error) {

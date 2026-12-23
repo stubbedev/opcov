@@ -131,6 +131,7 @@ type Compilation struct {
 	Files   []File
 	Catalog *Catalog
 	Untyped []Untyped
+	Kept    map[string]blade.Kept
 }
 
 func (c *Catalog) Template(path string) (*Template, bool) {
@@ -250,10 +251,11 @@ type built struct {
 
 type compiling struct {
 	built built
+	kept  blade.Kept
 	err   string
 }
 
-func compileOne(files Files, abs string, environment *blade.Environment, lookup blade.Lookup) (compiling, error) {
+func compileOne(files Files, abs string, keeper *blade.Keeper, environment *blade.Environment, inputs *Inputs) (compiling, error) {
 	data, err := files.Read(abs)
 	if err != nil {
 		return compiling{}, fmt.Errorf(errReadView, abs, err)
@@ -270,12 +272,12 @@ func compileOne(files Files, abs string, environment *blade.Environment, lookup 
 			b.class, b.classed = blanked(template[:end], 0, start), true
 		}
 	}
-	compiled, err := blade.Compile(source, abs, environment, lookup)
+	compiled, kept, err := keeper.Compile(inputs.Kept[abs], source, abs, inputs.Lookup)
 	if err != nil {
-		return compiling{err: fmt.Sprintf(notCompiled, err)}, nil
+		return compiling{kept: kept, err: fmt.Sprintf(notCompiled, err)}, nil
 	}
 	b.compiled = compiled
-	return compiling{built: b}, nil
+	return compiling{built: b, kept: kept}, nil
 }
 
 func contents(compiled *blade.Compiled, class string) (string, []Segment) {
@@ -457,24 +459,36 @@ func discovered(files Files, directories []string) []string {
 	return slices.DeleteFunc(slices.Sorted(maps.Keys(found)), files.Vendored)
 }
 
-func compiledAll(files Files, environment *blade.Environment, directories []string, lookup blade.Lookup) ([]built, []Untyped, error) {
+type compiledViews struct {
+	built   []built
+	untyped []Untyped
+	kept    map[string]blade.Kept
+}
+
+func compiledAll(files Files, environment *blade.Environment, directories []string, inputs *Inputs) (compiledViews, error) {
+	keeper, err := blade.NewKeeper(environment)
+	if err != nil {
+		return compiledViews{}, err
+	}
 	found := discovered(files, directories)
 	results := make([]compiling, len(found))
 	errs := make([]error, len(found))
-	parallel.For(len(found), func(i int) { results[i], errs[i] = compileOne(files, found[i], environment, lookup) })
+	parallel.For(len(found), func(i int) { results[i], errs[i] = compileOne(files, found[i], keeper, environment, inputs) })
 	if err := errors.Join(errs...); err != nil {
-		return nil, nil, err
+		return compiledViews{}, err
 	}
-	compiled := make([]built, 0, len(found))
-	var untyped []Untyped
+	compiled := compiledViews{built: make([]built, 0, len(found)), kept: make(map[string]blade.Kept, len(found))}
 	for i, result := range results {
+		if result.kept.Stored != nil {
+			compiled.kept[found[i]] = result.kept
+		}
 		if result.err != "" {
-			untyped = append(untyped, Untyped{Path: relative(files.Root(), found[i]), Error: result.err})
+			compiled.untyped = append(compiled.untyped, Untyped{Path: relative(files.Root(), found[i]), Error: result.err})
 			continue
 		}
-		compiled = append(compiled, result.built)
+		compiled.built = append(compiled.built, result.built)
 	}
-	return compiled, untyped, nil
+	return compiled, nil
 }
 
 func relative(root, abs string) string {
@@ -679,16 +693,16 @@ func Compile(inputs *Inputs, files Files) (Compilation, error) {
 	}
 	untyped := w.unevaluated
 	dirs := directories(files, w.environment)
-	compiled, failed, err := compiledAll(files, w.environment, dirs, inputs.Lookup)
+	compiled, err := compiledAll(files, w.environment, dirs, inputs)
 	if err != nil {
 		return Compilation{}, err
 	}
-	untyped = append(untyped, failed...)
-	names := make(map[string][]string, len(compiled))
-	for _, b := range compiled {
+	untyped = append(untyped, compiled.untyped...)
+	names := make(map[string][]string, len(compiled.built))
+	for _, b := range compiled.built {
 		names[b.abs] = w.environment.Views.NamesOf(b.abs)
 	}
-	all := storedAll(files.Root(), compiled)
+	all := storedAll(files.Root(), compiled.built)
 	anonymous, classes, err := anonymousOwners(files, all)
 	if err != nil {
 		return Compilation{}, err
@@ -705,5 +719,5 @@ func Compile(inputs *Inputs, files Files) (Compilation, error) {
 		return Compilation{}, err
 	}
 	catalog.directories = dirs
-	return Compilation{Files: append(sources, classes...), Catalog: catalog, Untyped: untyped}, nil
+	return Compilation{Files: append(sources, classes...), Catalog: catalog, Untyped: untyped, Kept: compiled.kept}, nil
 }

@@ -11,10 +11,6 @@ const settling = 2 * time.Second
 
 type fileState struct{ size, modified, changed, inode uint64 }
 
-func (s *fileState) parts() [4]*uint64 {
-	return [...]*uint64{&s.size, &s.modified, &s.changed, &s.inode}
-}
-
 func (s fileState) settled() bool { return s != fileState{} }
 
 func (s *snapshot) state(abs string) fileState {

@@ -2,13 +2,14 @@ package index
 
 import (
 	"bytes"
-	"encoding/binary"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -16,82 +17,68 @@ import (
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
 
+	"github.com/stubbedev/opcov/internal/blade"
+	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/mapped"
 )
 
 const (
-	cacheMagic    = "opcov index cache\x00"
-	checksumSize  = crc32.Size
+	cacheMagic    = "opcov index cache\x00\x00\x00\x00\x00\x00\x00"
 	sourceMode    = lexer.ModeFile
 	errCacheShort = "it is not an index cache"
 	errCacheSum   = "its checksum does not match"
-	errCacheField = "its %s ends early"
-	errCacheTrail = "%d byte(s) follow its last entry"
+	errCacheSize  = "it holds %d byte(s) of files instead of %d"
 	errCacheEntry = "cannot decode the cached %s: %w"
-	cacheLayout   = 2
 	errEncodeFile = "cannot encode %s for the index cache: %w"
-
-	fieldIdentity   = "build identity"
-	fieldCount      = "entry count"
-	fieldPath       = "entry path"
-	fieldReach      = "entry reach"
-	fieldState      = "entry file state"
-	fieldStamp      = "entry source stamp"
-	fieldReads      = "entry framework use"
-	fieldReferences = "entry references"
-	fieldTree       = "entry syntax tree"
-	fieldTable      = "entry symbol table"
-	fieldScan       = "entry codebase scan"
 )
 
 var (
 	ErrCorruptCache = errors.New("corrupt index cache")
 	castagnoli      = crc32.MakeTable(crc32.Castagnoli)
+	contentsCodec   = sync.OnceValue(func() *frozen.Codec[cacheContents] { return frozen.MustCodec[cacheContents]() })
 )
 
+type cacheContents struct {
+	files     []cachedPath
+	templates []keptTemplate
+	size      uint64
+	checksum  uint32
+}
+
+type cachedPath struct {
+	path  string
+	entry cachedEntry
+	sizes [3]uint32
+}
+
+type keptTemplate struct {
+	path string
+	size uint32
+}
+
 type Cache struct {
-	identity []byte
-	files    map[string]cachedFile
-	mapped   *mapped.File
+	identity  []byte
+	files     map[string]cachedFile
+	templates map[string][]byte
+	mapped    *mapped.File
+}
+
+type cachedEntry struct {
+	reach      reach
+	discovered bool
+	state      fileState
+	stamp      lexer.Stamp
+	references []string
 }
 
 type cachedFile struct {
-	reach      reach
-	state      fileState
-	stamp      lexer.Stamp
-	discovered bool
-	references packedStrings
-	tree       []byte
-	table      []byte
-	scan       []byte
+	cachedEntry
+	tree  []byte
+	table []byte
+	scan  []byte
 }
 
-type packedStrings []byte
-
-func packStrings(values []string) packedStrings {
-	size := binary.MaxVarintLen64
-	for _, value := range values {
-		size += binary.MaxVarintLen32 + len(value)
-	}
-	packed := binary.AppendUvarint(make([]byte, 0, size), uint64(len(values)))
-	for _, value := range values {
-		packed = append(binary.AppendUvarint(packed, uint64(len(value))), value...)
-	}
-	return packed
-}
-
-func (p packedStrings) unpack() []string {
-	count, at := binary.Uvarint(p)
-	text := string(p)
-	values := make([]string, count)
-	for i := range values {
-		length, prefix := binary.Uvarint(p[at:])
-		at += prefix
-		values[i] = text[at : at+int(length)]
-		at += int(length)
-	}
-	return values
-}
+func (f *cachedFile) encoded() [3]*[]byte { return [...]*[]byte{&f.tree, &f.table, &f.scan} }
 
 type Cached struct {
 	Index   *Index
@@ -99,146 +86,103 @@ type Cached struct {
 	Changed bool
 }
 
-func NewCache(identity []byte) *Cache { return newCache(identity, 0) }
+func NewCache(identity []byte) *Cache { return &Cache{identity: identity} }
 
-func newCache(identity []byte, files int) *Cache {
-	return &Cache{identity: binary.AppendUvarint(slices.Clone(identity), cacheLayout), files: make(map[string]cachedFile, files)}
+func (c *Cache) keptTemplates() map[string][]byte {
+	if c == nil {
+		return nil
+	}
+	return c.templates
+}
+
+func (c *Cache) fingerprint() []byte {
+	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), blade.KeptFingerprint(), c.identity))
+	return sum[:]
 }
 
 func DecodeCache(data, identity []byte) (*Cache, error) {
-	if len(data) < len(cacheMagic)+checksumSize || string(data[:len(cacheMagic)]) != cacheMagic {
+	c := NewCache(identity)
+	mark := c.fingerprint()
+	if len(data) < len(cacheMagic)+len(mark) || string(data[:len(cacheMagic)]) != cacheMagic {
 		return nil, corrupt(errCacheShort)
 	}
-	body, sum := data[:len(data)-checksumSize], data[len(data)-checksumSize:]
-	if crc32.Checksum(body, castagnoli) != binary.LittleEndian.Uint32(sum) {
+	data = data[len(cacheMagic):]
+	if !bytes.Equal(data[:len(mark)], mark) {
+		return c, nil
+	}
+	data = data[len(mark):]
+	size, err := frozen.Check(data)
+	if err != nil {
+		return nil, corrupt(err.Error())
+	}
+	held := contentsCodec().Thaw(data)
+	data = data[size:]
+	if uint64(len(data)) != held.size {
+		return nil, corrupt(fmt.Sprintf(errCacheSize, len(data), held.size))
+	}
+	if crc32.Checksum(data, castagnoli) != held.checksum {
 		return nil, corrupt(errCacheSum)
 	}
-	r := cacheReader{rest: body[len(cacheMagic):]}
-	written := r.bytes(fieldIdentity)
-	if empty := NewCache(identity); r.err == nil && !bytes.Equal(written, empty.identity) {
-		return empty, nil
+	take := func(size uint32) []byte {
+		taken := data[:size:size]
+		data = data[frozen.Aligned(int(size)):]
+		return taken
 	}
-	count := r.uvarint(fieldCount)
-	c := newCache(identity, int(min(count, uint64(len(r.rest)))))
-	for range count {
-		if r.err != nil {
-			break
+	c.files, c.templates = make(map[string]cachedFile, len(held.files)), make(map[string][]byte, len(held.templates))
+	for i := range held.files {
+		at := &held.files[i]
+		f := cachedFile{cachedEntry: at.entry}
+		for part, encoded := range f.encoded() {
+			*encoded = take(at.sizes[part])
 		}
-		path := string(r.bytes(fieldPath))
-		f := cachedFile{reach: reach(r.uvarint(fieldReach))}
-		for _, part := range f.state.parts() {
-			*part = r.uvarint(fieldState)
-		}
-		f.stamp = lexer.Stamp{Hash: r.uvarint(fieldStamp), Len: uint32(r.uvarint(fieldStamp))}
-		f.discovered = r.uvarint(fieldReads) != 0
-		f.references = r.strings(fieldReferences)
-		f.tree, f.table, f.scan = r.bytes(fieldTree), r.bytes(fieldTable), r.bytes(fieldScan)
-		c.files[path] = f
+		c.files[at.path] = f
 	}
-	if r.err != nil {
-		return nil, r.err
-	}
-	if len(r.rest) > 0 {
-		return nil, corrupt(fmt.Sprintf(errCacheTrail, len(r.rest)))
+	for _, template := range held.templates {
+		c.templates[template.path] = take(template.size)
 	}
 	return c, nil
 }
 
 func corrupt(reason string) error { return fmt.Errorf("%w: %s", ErrCorruptCache, reason) }
 
-type cacheReader struct {
-	rest []byte
-	err  error
-}
-
-func (r *cacheReader) uvarint(field string) uint64 {
-	if r.err != nil {
-		return 0
-	}
-	v, n := binary.Uvarint(r.rest)
-	if n <= 0 {
-		r.err = corrupt(fmt.Sprintf(errCacheField, field))
-		return 0
-	}
-	r.rest = r.rest[n:]
-	return v
-}
-
-func (r *cacheReader) bytes(field string) []byte {
-	n := r.uvarint(field)
-	if r.err != nil {
-		return nil
-	}
-	if n > uint64(len(r.rest)) {
-		r.err = corrupt(fmt.Sprintf(errCacheField, field))
-		return nil
-	}
-	b := r.rest[:n:n]
-	r.rest = r.rest[n:]
-	return b
-}
-
-func (r *cacheReader) strings(field string) packedStrings {
-	from := r.rest
-	for range r.uvarint(field) {
-		if r.bytes(field); r.err != nil {
-			return nil
-		}
-	}
-	return packedStrings(from[:len(from)-len(r.rest)])
-}
-
-type cacheWriter struct {
-	w      io.Writer
-	sum    uint32
-	prefix [binary.MaxVarintLen64]byte
-	err    error
-}
-
-func (w *cacheWriter) raw(b []byte) {
-	if w.err == nil {
-		w.sum = crc32.Update(w.sum, castagnoli, b)
-		_, w.err = w.w.Write(b)
-	}
-}
-
-func (w *cacheWriter) uvarint(v uint64) { w.raw(binary.AppendUvarint(w.prefix[:0], v)) }
-
-func (w *cacheWriter) flag(set bool) {
-	if set {
-		w.uvarint(1)
-		return
-	}
-	w.uvarint(0)
-}
-
-func (w *cacheWriter) bytes(b []byte) {
-	w.uvarint(uint64(len(b)))
-	w.raw(b)
-}
-
 func (c *Cache) Encode(to io.Writer) error {
-	w := &cacheWriter{w: to}
-	w.raw([]byte(cacheMagic))
-	w.bytes(c.identity)
-	w.uvarint(uint64(len(c.files)))
+	contents := cacheContents{files: make([]cachedPath, 0, len(c.files)), templates: make([]keptTemplate, 0, len(c.templates))}
+	blocks := make([][]byte, 0, 3*len(c.files)+len(c.templates))
+	add := func(block []byte) uint32 {
+		blocks = append(blocks, block)
+		contents.size += uint64(frozen.Aligned(len(block)))
+		contents.checksum = crc32.Update(crc32.Update(contents.checksum, castagnoli, block), castagnoli, frozen.Padding(len(block)))
+		return uint32(len(block))
+	}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		f := c.files[path]
-		w.bytes([]byte(path))
-		w.uvarint(uint64(f.reach))
-		for _, part := range f.state.parts() {
-			w.uvarint(*part)
+		at := cachedPath{path: path, entry: f.cachedEntry}
+		for part, encoded := range f.encoded() {
+			at.sizes[part] = add(*encoded)
 		}
-		w.uvarint(f.stamp.Hash)
-		w.uvarint(uint64(f.stamp.Len))
-		w.flag(f.discovered)
-		w.raw(f.references)
-		w.bytes(f.tree)
-		w.bytes(f.table)
-		w.bytes(f.scan)
+		contents.files = append(contents.files, at)
 	}
-	w.raw(binary.LittleEndian.AppendUint32(nil, w.sum))
-	return w.err
+	for _, path := range slices.Sorted(maps.Keys(c.templates)) {
+		contents.templates = append(contents.templates, keptTemplate{path: path, size: add(c.templates[path])})
+	}
+	head, err := contentsCodec().Freeze(&contents)
+	if err != nil {
+		return err
+	}
+	for _, block := range [][]byte{[]byte(cacheMagic), c.fingerprint(), head} {
+		if _, err := to.Write(block); err != nil {
+			return err
+		}
+	}
+	for _, block := range blocks {
+		if _, err := to.Write(block); err != nil {
+			return err
+		}
+		if _, err := to.Write(frozen.Padding(len(block))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f cachedFile) decode(path, abs string) (scanned, error) {
@@ -250,7 +194,7 @@ func (f cachedFile) decode(path, abs string) (scanned, error) {
 	if err != nil {
 		return scanned{}, fmt.Errorf(errCacheEntry, abs, err)
 	}
-	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references.unpack(), includes: included(abs, table)}
+	source := &Source{Path: path, Abs: abs, Scan: scan, References: f.references, includes: included(abs, table)}
 	return scanned{source: source, table: table, reach: f.reach, discovered: f.discovered, cached: f}, nil
 }
 
@@ -268,7 +212,7 @@ func (f cachedFile) decodeParsed(path, abs, src string) (scanned, error) {
 }
 
 func encodeFile(f scanned, stamp lexer.Stamp, state fileState) (cachedFile, error) {
-	encoded := cachedFile{reach: f.reach, state: state, stamp: stamp, discovered: f.discovered, references: packStrings(f.source.References)}
+	encoded := cachedFile{reach: f.reach, state: state, stamp: stamp, discovered: f.discovered, references: f.source.References}
 	var tree, table, scan bytes.Buffer
 	if f.reach.parsed() {
 		if err := f.source.Tree.Encode(&tree, stamp); err != nil {
@@ -322,8 +266,11 @@ func (c *Cache) load(path, abs, src string, r reach, state fileState) (scanned, 
 	return f, err
 }
 
-func (c *Cache) next(files []scanned) (*Cache, bool) {
-	held, changed := 0, false
+func (c *Cache) next(files []scanned, templates map[string]blade.Kept) (*Cache, bool) {
+	held, changed := 0, len(templates) != len(c.templates)
+	for _, template := range templates {
+		changed = changed || template.Fresh
+	}
 	for _, f := range files {
 		if f.cached.table != nil {
 			held++
@@ -333,7 +280,10 @@ func (c *Cache) next(files []scanned) (*Cache, bool) {
 	if !changed && held == len(c.files) {
 		return c, false
 	}
-	next := &Cache{identity: c.identity, files: make(map[string]cachedFile, held)}
+	next := &Cache{identity: c.identity, files: make(map[string]cachedFile, held), templates: make(map[string][]byte, len(templates))}
+	for path, template := range templates {
+		next.templates[path] = template.Stored
+	}
 	for _, f := range files {
 		if f.cached.table != nil {
 			next.files[f.source.Abs] = f.cached
