@@ -77,16 +77,49 @@ func (f *file) filledArray(e ast.Expr) (string, bool) {
 	if fed := f.fed(e); nonEmpty(fed) {
 		return display(fed), true
 	}
-	if !f.trusted(e, missedLookup) && !f.testedArray(e) {
+	typed := f.result.TypeOf(e.ID())
+	if !f.trusted(e, missedLookup) && !f.testedArray(e) && (!nonEmpty(typed) || !f.guardedEntry(e)) {
 		return "", false
 	}
-	if typed := f.result.TypeOf(e.ID()); nonEmpty(typed) {
+	if nonEmpty(typed) {
 		return display(typed), true
 	}
 	if returned, resolved := f.returnTypes(e); resolved && returned.nonEmpty {
 		return returned.String(), true
 	}
 	return f.assignedReturn(e)
+}
+
+func (f *file) guardedEntry(e ast.Expr) bool {
+	fetch, isLookup := ast.As[ast.ArrayDimFetch](e)
+	if !isLookup || !possiblyEmptyArray(entryType(f.result.TypeOf(fetch.Array().ID()))) {
+		return false
+	}
+	v, found := base(fetch.Array())
+	return found && !f.hidden(f.scopes[v.ID()], f.name(v), v.Span().Start)
+}
+
+func entryType(array types.Type) types.Type {
+	if array.NumAtoms() != 1 || array.Kind() != types.KindArray && array.Kind() != types.KindList {
+		return types.Type{}
+	}
+	return array.Value()
+}
+
+func possiblyEmptyArray(t types.Type) bool {
+	possibly := false
+	for _, atom := range atoms(t) {
+		switch {
+		case atom.Kind() == types.KindMixed:
+			possibly = true
+		case !nonEmptyKinds[atom.Kind()]:
+		case atom.NonEmpty():
+			return false
+		default:
+			possibly = true
+		}
+	}
+	return possibly
 }
 
 func display(t types.Type) string {

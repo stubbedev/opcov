@@ -152,7 +152,7 @@ func (w *flow) target(target ast.Expr) {
 		}
 		if name, isVariable := w.f.variableName(fetch.Array()); isVariable {
 			w.set(name, promise{})
-			w.test(name)
+			w.test(name, truthy)
 			return
 		}
 		w.target(fetch.Array())

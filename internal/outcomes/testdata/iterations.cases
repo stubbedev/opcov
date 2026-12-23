@@ -126,3 +126,37 @@ foreach droppedPiece maybe_empty
 # preg_split() also returns false, so any doubtful argument leaves it unproven
 foreach limitedPiece maybe_empty
 foreach flaggedPiece maybe_empty
+# an element is as full as the write or the function that made it, however deep it lies
+foreach groupedThrice non_empty
+foreach emptiedMember maybe_empty
+foreach chunkedPair non_empty
+# a documented property is an array whatever its document says of it, so a guard on its size holds
+foreach guardedName non_empty
+foreach unguardedName maybe_empty
+# joining arrays keeps the entries of the one that has some
+foreach mergedName non_empty
+foreach restName maybe_empty
+foreach joinedKey non_empty
+foreach openKey maybe_empty
+# a guard on the size is proof whatever the value came from, a guard on null is none
+foreach guardedNullable non_empty
+foreach openNullable maybe_empty
+foreach guardedLookup non_empty
+foreach filteredName maybe_empty
+foreach guardedFilter non_empty
+foreach openElement maybe_empty
+foreach guardedElement non_empty
+foreach promisedByDocument maybe_empty
+foreach guardedInput non_empty
+foreach guardedEntry non_empty
+foreach openEntry maybe_empty
+foreach openMatch maybe_empty
+foreach guardedMatch non_empty
+# comparing count() with a number proves a size, and null is no empty array
+foreach fewFiltered maybe_empty
+foreach manyFiltered non_empty
+foreach guardedChunk non_empty
+foreach flippedSize non_empty
+foreach openChunk maybe_empty
+foreach nullIsNoEmptyArray maybe_empty
+foreach nullHasNoSize non_empty

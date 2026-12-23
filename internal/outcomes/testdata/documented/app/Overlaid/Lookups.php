@@ -20,4 +20,9 @@ final class Lookups
     {
         return Lookup::named('a') ?? 'nothing';
     }
+
+    public function halted(): void
+    {
+        Lookup::halt(Lookup::find('a'));
+    }
 }

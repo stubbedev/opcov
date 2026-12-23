@@ -30,4 +30,13 @@ final class Lookup
     {
         return (string) $key;
     }
+
+    /**
+     * @param  string|null  $message
+     * @return never
+     */
+    public static function halt($message)
+    {
+        throw new \RuntimeException((string) $message);
+    }
 }

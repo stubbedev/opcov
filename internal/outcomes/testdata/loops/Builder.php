@@ -552,3 +552,176 @@ final class NoFields extends LateFields
 {
     protected const array KINDS = [];
 }
+
+final class Joined
+{
+    private const int SIZE = 25;
+
+    /** @var list<string> */
+    private array $documentedNames = [];
+
+    /** @param list<string> $names */
+    public function grouped(array $names): void
+    {
+        $groups = [];
+        foreach ($names as $name) {
+            $groups[$name][substr($name, 1)][] = $name;
+        }
+        foreach ($groups as $byInitial) {
+            foreach ($byInitial as $rest => $members) {
+                foreach ($members as $groupedThrice) {
+                    unset($byInitial[$rest][array_search($groupedThrice, $members, true)]);
+                }
+            }
+            foreach ($byInitial as $members) {
+                foreach ($members as $emptiedMember) {
+                }
+            }
+        }
+    }
+
+    /** @param list<string> $names */
+    public function chunkedPairs(array $names): void
+    {
+        $pairs = [];
+        foreach ($names as $name) {
+            $pairs[] = [$name, 1];
+        }
+        foreach (array_chunk($pairs, self::SIZE) as $chunk) {
+            foreach ($chunk as $chunkedPair) {
+            }
+        }
+    }
+
+    public function guarded(): void
+    {
+        if (count($this->documentedNames) < 1) {
+            return;
+        }
+        foreach ($this->documentedNames as $guardedName) {
+        }
+    }
+
+    public function unguarded(): void
+    {
+        foreach ($this->documentedNames as $unguardedName) {
+        }
+    }
+
+    public function merged(string $first, string ...$rest): void
+    {
+        foreach (array_merge([$first], $rest) as $mergedName) {
+        }
+        foreach (array_merge([], $rest) as $restName) {
+        }
+    }
+
+    public function joined(?Settings $settings): void
+    {
+        foreach (array_keys(['a' => 1] + $this->documentedNames + ($settings?->list() ?? [])) as $joinedKey) {
+        }
+        foreach (array_keys($this->documentedNames + ($settings?->list() ?? [])) as $openKey) {
+        }
+    }
+
+    private ?array $undocumentedNames = null;
+
+    /** @var array<string, list<string>> */
+    private array $namesByKind = [];
+
+    public function guardedValues(string $kind): void
+    {
+        if (!empty($this->undocumentedNames)) {
+            foreach ($this->undocumentedNames as $guardedNullable) {
+            }
+        }
+        foreach ($this->undocumentedNames ?? [] as $openNullable) {
+        }
+        $looked = $this->namesByKind[$kind] ?? [];
+        if ($looked === []) {
+            return;
+        }
+        foreach ($looked as $guardedLookup) {
+        }
+        $long = array_filter($this->documentedNames, static fn (string $name): bool => strlen($name) > 9);
+        foreach ($long as $filteredName) {
+        }
+        if (count($long) > 0) {
+            foreach ($long as $guardedFilter) {
+            }
+        }
+        foreach ($this->namesByKind as $names) {
+            foreach ($names as $openElement) {
+            }
+            if ($names) {
+                foreach ($names as $guardedElement) {
+                }
+            }
+        }
+    }
+
+    /** @param array<string, non-empty-list<string>> $documented */
+    public function promisedLookup(array $documented, string $kind): void
+    {
+        $promised = $documented[$kind];
+        if ($promised !== null) {
+            foreach ($promised as $promisedByDocument) {
+            }
+        }
+    }
+
+    public function guardedInput(array $input, string $text): void
+    {
+        $given = $input['names'] ?? [];
+        if (!is_array($given) || $given === []) {
+            return;
+        }
+        foreach ($given as $guardedInput) {
+        }
+        if (is_array($input['kinds']) && $input['kinds'] !== []) {
+            foreach ($input['kinds'] as $guardedEntry) {
+            }
+        }
+        foreach ((array) $input['kinds'] as $openEntry) {
+        }
+        preg_match_all('/a+/', $text, $found, PREG_SET_ORDER);
+        foreach ($found as $openMatch) {
+        }
+        if ($found === []) {
+            return;
+        }
+        foreach ($found as $guardedMatch) {
+        }
+    }
+
+    /** @param array<string, list<string>> $documented */
+    public function measured(array $documented, string $kind): void
+    {
+        $long = array_filter($this->documentedNames, static fn (string $name): bool => strlen($name) > 9);
+        if (count($long) < 2) {
+            foreach ($long as $fewFiltered) {
+            }
+            return;
+        }
+        foreach ($long as $manyFiltered) {
+        }
+        foreach (array_chunk($long, 10) as $guardedChunk) {
+        }
+        $kept = array_filter($this->documentedNames, static fn (string $name): bool => strlen($name) > 9);
+        if (1 <= count($kept)) {
+            foreach ($kept as $flippedSize) {
+            }
+        }
+        foreach (array_chunk($kept, 10) as $openChunk) {
+        }
+        $looked = $documented[$kind];
+        if ($looked !== []) {
+            foreach ($looked as $nullIsNoEmptyArray) {
+            }
+        }
+        if (count($looked) > 0) {
+            foreach ($looked as $nullHasNoSize) {
+            }
+        }
+    }
+}

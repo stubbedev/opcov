@@ -285,3 +285,5 @@ stubs app/Overlaid/Dropped.php 323 If `$unrelated` truthy -
 stubs app/Overlaid/Dropped.php 421 If `$conjoined === null` - -
 stubs app/Overlaid/Dropped.php 436 If `$member !== null` truthy -
 stubs app/Overlaid/Dropped.php 448 If `$declared !== null` truthy -
+# a package's method that never returns does so whatever it is given
+documented app/Overlaid/Lookups.php 27 end } yes -

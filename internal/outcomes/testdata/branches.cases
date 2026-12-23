@@ -105,3 +105,26 @@ app/Leaks.php anonymous `untypedLabel = $value?->value` `$value?->value` Nullsaf
 app/Holder.php late `return $this->late ?? CleanType::NORMAL` `$this->late ?? CleanType::NORMAL` Coalesce -
 app/Holder.php preset `return $this->preset ?? CleanType::NORMAL` `$this->preset ?? CleanType::NORMAL` Coalesce non_null
 app/Holder.php promoted `return $this->promoted ?? CleanType::NORMAL` `$this->promoted ?? CleanType::NORMAL` Coalesce -
+# isset() and empty() are as certain as what they ask about: a document can be wrong and a closure can be bound
+app/Presence.php documentedMissing `if (isset($row['name']))` `isset($row['name'])` If -
+app/Presence.php documentedValue `if (isset($id))` `isset($id)` If -
+app/Presence.php certain `if (isset($row['name']))` `isset($row['name'])` If falsy
+app/Presence.php certain `if (empty($row['label']))` `empty($row['label'])` If truthy
+app/Presence.php certainValue `if (isset($id))` `isset($id)` If truthy
+app/Presence.php certainProperty `if (isset($this->count))` `isset($this->count)` If truthy
+app/Presence.php rebound `if (isset($this))` `isset($this)` If -
+# the size of an array does not depend on what its entries hold
+app/Presence.php counted `if (count($names) === 0)` `count($names) === 0` If falsy
+app/Presence.php counted `if (count($others) === 0)` `count($others) === 0` If -
+# a default leaves the entries of a documented array as doubtful as they were
+app/Presence.php defaulted `if (is_string($name))` `is_string($name)` If -
+# a variable only one path assigned is null on the other
+app/Presence.php sometimes `if ($name)` `$name` If -
+app/Presence.php sometimes `return $name ?? null` `$name ?? null` Coalesce -
+# explode() returns at least one piece of whatever text it is given
+app/Presence.php exploded `if (!$pieces)` `!$pieces` If falsy
+# whether a native array is null does not depend on what its entries hold
+app/Presence.php initialised `if ($names === null)` `$names === null` If falsy
+# a native class is certain though a document says what it holds
+app/Presence.php returned `if (!$this->declared() instanceof \ArrayObject)` `!$this->declared() instanceof \ArrayObject` If falsy
+app/Presence.php returned `if (!$this->documented() instanceof \ArrayObject)` `!$this->documented() instanceof \ArrayObject` If -

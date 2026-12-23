@@ -31,15 +31,18 @@ var (
 		token.TextExtract: true, token.TextParseStr: true, getDefinedVarsFunction: true, compactFunction: true,
 	}
 	untrustedFunctions = map[string]bool{unserializeFunction: true, igbinaryUnserialize: true}
+	measures           = map[string]bool{"count": true, "sizeof": true}
 	scalarKinds        = map[types.Kind]bool{
 		types.KindNull: true, types.KindBool: true, types.KindTrue: true, types.KindFalse: true,
 		types.KindInt: true, types.KindIntLit: true, types.KindFloat: true, types.KindFloatLit: true,
 		types.KindString: true, types.KindStringLit: true, types.KindEnumCase: true,
 	}
-	valueKinds = map[types.Kind]bool{
+	nullableArrayKinds = map[types.Kind]bool{types.KindNull: true, types.KindArray: true, types.KindList: true, types.KindShape: true}
+	valueKinds         = map[types.Kind]bool{
 		types.KindArray: true, types.KindList: true, types.KindShape: true, types.KindIterable: true, types.KindMixed: true,
 	}
 	boolKinds      = map[types.Kind]bool{types.KindBool: true, types.KindTrue: true, types.KindFalse: true}
+	namedOnly      = map[types.Kind]bool{types.KindNamed: true}
 	objectKinds    = map[types.Kind]bool{types.KindNamed: true, types.KindObject: true, types.KindEnumCase: true}
 	containerKinds = map[types.Kind]bool{
 		types.KindArray: true, types.KindList: true, types.KindShape: true, types.KindNamed: true, types.KindObject: true,
@@ -55,29 +58,60 @@ const (
 	everyDoubt = missedLookup | documentedOnly | converted
 )
 
+const nestedLevels = 4
+
+type nested [nestedLevels]doubt
+
 type taint struct {
-	self     doubt
-	elements doubt
-	deep     doubt
+	self   doubt
+	nested nested
 }
 
 var (
 	clean   = taint{}
-	tainted = taint{self: everyDoubt, elements: everyDoubt, deep: everyDoubt}
-	opened  = taint{elements: everyDoubt, deep: everyDoubt}
+	tainted = taint{self: everyDoubt, nested: everywhere(everyDoubt)}
+	opened  = taint{nested: everywhere(everyDoubt)}
 )
 
-func (t taint) or(other taint) taint {
-	return taint{self: t.self | other.self, elements: t.elements | other.elements, deep: t.deep | other.deep}
+func everywhere(d doubt) nested {
+	var levels nested
+	for level := range levels {
+		levels[level] = d
+	}
+	return levels
 }
 
-func (t taint) whole() doubt { return t.self | t.elements | t.deep }
+func (t taint) or(other taint) taint {
+	t.self |= other.self
+	for level, doubted := range other.nested {
+		t.nested[level] |= doubted
+	}
+	return t
+}
 
-func (t taint) element() taint { return taint{self: t.elements, elements: t.deep, deep: t.deep} }
+func (t taint) whole() doubt {
+	found := t.self
+	for _, doubted := range t.nested {
+		found |= doubted
+	}
+	return found
+}
 
-func (t taint) held() taint { return taint{elements: t.self, deep: t.elements | t.deep} }
+func (t taint) element() taint {
+	found := taint{self: t.nested[0], nested: t.nested}
+	copy(found.nested[:], t.nested[1:])
+	return found
+}
 
-func spread(d doubt) taint { return taint{elements: d, deep: d} }
+func (t taint) held() taint {
+	found := taint{}
+	found.nested[0] = t.self
+	copy(found.nested[1:], t.nested[:])
+	found.nested[nestedLevels-1] |= t.nested[nestedLevels-1]
+	return found
+}
+
+func spread(d doubt) taint { return taint{nested: everywhere(d)} }
 
 type definitionKind uint8
 
@@ -113,6 +147,11 @@ type scope struct {
 	poisoned   bool
 }
 
+func (s *scope) takes(name string) bool {
+	_, isParam := s.params[name]
+	return s.arrow && isParam
+}
+
 func (s *scope) touch(name string, at uint32) {
 	s.touches[name] = append(s.touches[name], at)
 }
@@ -141,37 +180,41 @@ type varKey struct {
 }
 
 type file struct {
-	x         *index.Index
-	source    *index.Source
-	result    analyzer.Result
-	arena     *types.Arena
-	scopes    map[ast.NodeID]*scope
-	functions map[ast.NodeID]*scope
-	feeds     map[ast.NodeID]func() taint
-	chunks    map[ast.NodeID]chunked
-	bodies    []body
-	loops     []ast.Span
-	joined    []*scope
-	blocks    []block
-	promises  map[ast.NodeID]promise
-	tested    map[ast.NodeID]bool
-	capturing map[ast.NodeID]map[string]bool
-	receivers map[ast.NodeID]received
-	returns   map[ast.NodeID]returnTypes
-	assigned  map[varKey]analyzer.Result
-	memo      map[varKey]taint
-	visiting  map[varKey]bool
-	following map[varKey]bool
-	retyped   func(analyzer.Extender) analyzer.Result
-	declaring func(codex.Member) (*file, bool)
-	facts     func() *facts
+	x          *index.Index
+	source     *index.Source
+	result     analyzer.Result
+	arena      *types.Arena
+	scopes     map[ast.NodeID]*scope
+	statement  ast.NodeID
+	statements map[ast.NodeID]ast.NodeID
+	functions  map[ast.NodeID]*scope
+	feeds      map[ast.NodeID]func() taint
+	chunks     map[ast.NodeID]chunked
+	bodies     []body
+	loops      []ast.Span
+	joined     []*scope
+	blocks     []block
+	promises   map[ast.NodeID]promise
+	tested     map[ast.NodeID]check
+	capturing  map[ast.NodeID]map[string]check
+	receivers  map[ast.NodeID]received
+	returns    map[ast.NodeID]returnTypes
+	assigned   map[varKey]analyzer.Result
+	memo       map[varKey]taint
+	undefined  map[ast.NodeID]map[string]bool
+	visiting   map[varKey]bool
+	following  map[varKey]bool
+	checking   map[varKey]bool
+	retyped    func(analyzer.Extender) analyzer.Result
+	declaring  func(codex.Member) (*file, bool)
+	facts      func() *facts
 }
 
 func newFile(x *index.Index, source *index.Source, result analyzer.Result, retyped func(analyzer.Extender) analyzer.Result, declaring func(codex.Member) (*file, bool), facts func() *facts) *file {
 	f := &file{
 		x: x, source: source, result: result, retyped: retyped, declaring: declaring, facts: facts, arena: types.NewArena(), scopes: map[ast.NodeID]*scope{},
-		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{},
-		visiting: map[varKey]bool{}, following: map[varKey]bool{}, promises: map[ast.NodeID]promise{}, tested: map[ast.NodeID]bool{}, capturing: map[ast.NodeID]map[string]bool{}, receivers: map[ast.NodeID]received{},
+		functions: map[ast.NodeID]*scope{}, feeds: map[ast.NodeID]func() taint{}, chunks: map[ast.NodeID]chunked{}, memo: map[varKey]taint{}, undefined: map[ast.NodeID]map[string]bool{}, statements: map[ast.NodeID]ast.NodeID{},
+		visiting: map[varKey]bool{}, following: map[varKey]bool{}, checking: map[varKey]bool{}, promises: map[ast.NodeID]promise{}, tested: map[ast.NodeID]check{}, capturing: map[ast.NodeID]map[string]check{}, receivers: map[ast.NodeID]received{},
 		returns: map[ast.NodeID]returnTypes{}, assigned: map[varKey]analyzer.Result{},
 	}
 	root := newScope(nil)
@@ -226,6 +269,11 @@ func (f *file) collectWithin(n ast.Node, s *scope) {
 }
 
 func (f *file) collect(n ast.Node, s *scope) {
+	if _, isStatement := ast.As[ast.Stmt](n); isStatement {
+		within := f.statement
+		f.statement = n.ID()
+		defer func() { f.statement = within }()
+	}
 	switch n.Kind() {
 	case ast.KindFunctionDecl:
 		function := ast.Narrow[ast.FunctionDecl](n)
@@ -256,6 +304,7 @@ func (f *file) collect(n ast.Node, s *scope) {
 		return
 	case ast.KindVariable:
 		f.scopes[n.ID()] = s
+		f.statements[n.ID()] = f.statement
 		f.share(ast.Narrow[ast.Variable](n), s)
 	case ast.KindUnset:
 		for _, target := range ast.Narrow[ast.Unset](n).Vars().All() {
@@ -324,7 +373,7 @@ func (f *file) closure(closure ast.Closure, s *scope) {
 func (f *file) share(v ast.Variable, s *scope) {
 	name := f.name(v)
 	for s.arrow {
-		if _, isParam := s.params[name]; isParam {
+		if s.takes(name) {
 			return
 		}
 		s = s.parent
@@ -883,6 +932,14 @@ func (f *file) taint(e ast.Expr) taint {
 	return found
 }
 
+func (f *file) operand(binary ast.Binary, e, other ast.Expr) doubt {
+	comparison := comparisons[binary.Op()]
+	if (comparison == Identical || comparison == NotIdentical) && kindsOnly(f.result.TypeOf(other.ID()), scalarKinds) {
+		return f.taint(e).self
+	}
+	return f.compared(e)
+}
+
 func (f *file) compared(e ast.Expr) doubt {
 	found := f.taint(e)
 	if anyKind(f.result.TypeOf(e.ID()), valueKinds) {
@@ -904,14 +961,25 @@ func (f *file) raw(e ast.Expr) taint {
 		}
 		return clean
 	case ast.KindLiteral, ast.KindMagicConst, ast.KindConstFetch, ast.KindInterpolatedString,
-		ast.KindClosure, ast.KindArrowFunction, ast.KindThrow, ast.KindExit, ast.KindIsset, ast.KindEmpty:
+		ast.KindClosure, ast.KindArrowFunction, ast.KindThrow, ast.KindExit:
 		return clean
+	case ast.KindIsset:
+		var found doubt
+		for _, asked := range ast.Narrow[ast.Isset](e).Vars().All() {
+			found |= f.presence(asked)
+		}
+		return taint{self: found}
+	case ast.KindEmpty:
+		return taint{self: f.presence(ast.Narrow[ast.Empty](e).Operand())}
 	case ast.KindNew:
 		return f.stored(e.Node())
 	case ast.KindArray:
 		return f.arrayTaint(ast.Narrow[ast.Array](e))
 	case ast.KindVariable:
 		v := ast.Narrow[ast.Variable](e)
+		if f.mayBeUndefined(v) {
+			return tainted
+		}
 		if f.asDeclared(v) {
 			return f.shared(f.scopes[v.ID()], f.name(v), v.Span().Start)
 		}
@@ -931,10 +999,16 @@ func (f *file) raw(e ast.Expr) taint {
 		return chosen.or(f.taint(ternary.Cond()))
 	case ast.KindBinary:
 		binary := ast.Narrow[ast.Binary](e)
+		switch {
+		case binary.Op() == token.Coalesce:
+			return f.taint(binary.Left()).or(f.taint(binary.Right()))
+		case binary.Op() == token.Plus && kindsOnly(f.result.TypeOf(e.ID()), nonEmptyKinds):
+			return f.union(binary.Left(), binary.Right())
+		}
 		if f.noElements(binary.Left()) || f.noElements(binary.Right()) {
 			return taint{self: f.taint(binary.Left()).self | f.taint(binary.Right()).self}
 		}
-		return taint{self: f.computed(e, binary.Op(), f.compared(binary.Left())|f.compared(binary.Right()))}
+		return taint{self: f.computed(e, binary.Op(), f.operand(binary, binary.Left(), binary.Right())|f.operand(binary, binary.Right(), binary.Left()))}
 	case ast.KindUnary:
 		unary := ast.Narrow[ast.Unary](e)
 		return taint{self: f.computed(e, unary.Op(), f.taint(unary.Operand()).self)}
@@ -959,6 +1033,15 @@ func (f *file) raw(e ast.Expr) taint {
 	return tainted
 }
 
+func (f *file) union(left, right ast.Expr) taint {
+	first, second := f.taint(left), f.taint(right)
+	found := first.or(second)
+	if first.self == 0 && nonEmpty(f.result.TypeOf(left.ID())) || second.self == 0 && nonEmpty(f.result.TypeOf(right.ID())) {
+		found.self = 0
+	}
+	return found
+}
+
 func (f *file) arrayTaint(array ast.Array) taint {
 	found := clean
 	var spreadOnly doubt
@@ -978,7 +1061,7 @@ func (f *file) arrayTaint(array ast.Array) taint {
 		}
 		holds = true
 		if key := item.Key(); !key.IsNil() {
-			found.deep |= f.taint(key).self
+			found = found.or(spread(f.taint(key).self).held())
 		}
 		found = found.or(value.held())
 	}
@@ -1057,6 +1140,9 @@ func (f *file) definitions(s *scope, name string) taint {
 	for _, written := range s.writes[name] {
 		found = found.or(written())
 	}
+	if !defined && len(s.writes[name]) > 0 {
+		found, defined = found.or(taint{self: documentedOnly}), true
+	}
 	if s.captured[name] || s.arrow && !isParam && len(s.defs[name]) == 0 {
 		found, defined = found.or(f.outer(s, name)), true
 	}
@@ -1087,7 +1173,7 @@ func (f *file) definition(def definition) taint {
 
 func (f *file) param(param ast.Param, s *scope) taint {
 	if param.Variadic() {
-		return tainted
+		return opened
 	}
 	if param.Type().IsNil() {
 		feed, fed := f.feeds[s.function]
@@ -1148,10 +1234,18 @@ func (f *file) propertyTaint(fetch ast.PropertyFetch) taint {
 	if f.immutable(f.result.TypeOf(object.ID())) {
 		return clean
 	}
-	if !f.result.Enforced(fetch.ID()) && !f.enumCast(fetch) {
+	if !f.result.Enforced(fetch.ID()) && !f.holds(fetch, nonEmptyKinds) && !f.enumCast(fetch) {
+		if f.holds(fetch, nullableArrayKinds) {
+			return opened.or(taint{self: documentedOnly})
+		}
 		return tainted
 	}
 	return opened
+}
+
+func (f *file) holds(fetch ast.PropertyFetch, kinds map[types.Kind]bool) bool {
+	members, resolved := f.propertyMembers(fetch)
+	return resolved && !slices.ContainsFunc(members, func(member codex.Member) bool { return !kindsOnly(member.Native(), kinds) })
 }
 
 func (f *file) enumCast(fetch ast.PropertyFetch) bool {
@@ -1207,6 +1301,27 @@ func (f *file) inputs(n ast.Node) doubt {
 	return found
 }
 
+func (f *file) calledFunction(n ast.Node) string {
+	call, isCall := ast.As[ast.Call](n)
+	if !isCall {
+		return ""
+	}
+	name, _ := f.functionName(call)
+	return strings.ToLower(name)
+}
+
+func (f *file) measured(n ast.Node) bool {
+	args := ast.ArgsOf(n).Args()
+	return measures[f.calledFunction(n)] && args.Len() == 1 && !args.At(0).Unpack() && f.argument(args.At(0).Value()).self == 0
+}
+
+func (f *file) answered(n ast.Node) taint {
+	if f.calledFunction(n) == chunkFunction {
+		return opened.held()
+	}
+	return opened
+}
+
 func (f *file) returned(n ast.Node) taint {
 	if f.promisesResult(n) {
 		return opened
@@ -1214,32 +1329,30 @@ func (f *file) returned(n ast.Node) taint {
 	if f.differsByUser(ast.Narrow[ast.Expr](n), target.Method) {
 		return tainted
 	}
-	if n.Kind() == ast.KindCall {
-		call := ast.Narrow[ast.Call](n)
-		if name, named := f.functionName(call); named && untrustedFunctions[strings.ToLower(name)] || f.comparesUnknown(call) {
-			return tainted
-		}
+	if n.Kind() == ast.KindCall && (untrustedFunctions[f.calledFunction(n)] || f.comparesUnknown(ast.Narrow[ast.Call](n))) {
+		return tainted
 	}
 	called := f.callees(n)
 	if !called.resolved {
 		return tainted
 	}
 	returnType := f.result.TypeOf(n.ID())
-	found := opened.or(taint{self: f.convertedResult(n, returnType)})
+	found := f.answered(n).or(taint{self: f.convertedResult(n, returnType)})
 	if sized(returnType) && !called.nonEmpty(f) {
 		found.self |= f.sizing(n, called)
 	}
 	if f.result.Enforced(n.ID()) {
 		return found
 	}
-	container := kindsOnly(returnType, containerKinds) && !f.immutable(returnType)
+	settled := returnType.Kind() == types.KindNever || kindsOnly(returnType, containerKinds) && !f.immutable(returnType)
 	for _, member := range called.members {
 		switch {
+		case f.nativelyOf(member, returnType):
 		case f.project(member), member.Type().Kind() == types.KindConditional && !f.x.Codebase().Builtin(member.File()):
 			found.self |= documentedOnly
-		case container:
+		case settled:
 		default:
-			if inputs := f.inputs(n); inputs != 0 {
+			if inputs := f.inputs(n); inputs != 0 && !f.measured(n) {
 				found.self |= missedLookup | inputs
 			}
 		}
@@ -1247,17 +1360,70 @@ func (f *file) returned(n ast.Node) taint {
 	return found
 }
 
+func (f *file) nativelyOf(member codex.Member, returned types.Type) bool {
+	native := member.Native()
+	if !kindsOnly(native, namedOnly) || !kindsOnly(returned, namedOnly) {
+		return false
+	}
+	return !slices.ContainsFunc(atoms(returned), func(claimed types.Type) bool {
+		return !slices.ContainsFunc(atoms(native), func(declared types.Type) bool { return f.x.Hierarchy().Is(declared.Class(), claimed.Class()) })
+	})
+}
+
+func (f *file) presence(e ast.Expr) doubt {
+	if f.mayBeUnset(e) || f.rebindable(e) {
+		return everyDoubt
+	}
+	if fetch, isLookup := ast.As[ast.ArrayDimFetch](e); isLookup {
+		return f.presence(fetch.Array()) | f.taint(fetch.Array()).element().self
+	}
+	return f.taint(e).self
+}
+
+func (f *file) rebindable(e ast.Expr) bool {
+	v, isVariable := ast.As[ast.Variable](e)
+	if !isVariable || f.name(v) != token.TextThis {
+		return false
+	}
+	s := f.scopes[v.ID()]
+	return s != nil && s.parent != nil
+}
+
+func (f *file) mayBeUndefined(v ast.Variable) bool {
+	name := f.name(v)
+	if s := f.scopes[v.ID()]; s != nil && s.takes(name) {
+		return false
+	}
+	return f.undefinedAt(f.statements[v.ID()])[name]
+}
+
+func (f *file) undefinedAt(statement ast.NodeID) map[string]bool {
+	undefined, known := f.undefined[statement]
+	if !known {
+		undefined = map[string]bool{}
+		held, _ := f.result.Variables(statement)
+		for _, variable := range held {
+			if variable.Possibly {
+				undefined[variable.Name] = true
+			}
+		}
+		f.undefined[statement] = undefined
+	}
+	return undefined
+}
+
 func (f *file) mayBeUnset(e ast.Expr) bool {
 	switch e.Kind() {
 	case ast.KindVariable:
 		v := ast.Narrow[ast.Variable](e)
 		s := f.scopes[v.ID()]
-		return s == nil || s.statics[f.name(v)]
+		return s == nil || s.statics[f.name(v)] || f.mayBeUndefined(v)
 	case ast.KindArrayDimFetch:
 		return f.mayBeUnset(ast.Narrow[ast.ArrayDimFetch](e).Array())
 	case ast.KindPropertyFetch:
-		members, resolved := f.propertyMembers(ast.Narrow[ast.PropertyFetch](e))
-		if !resolved {
+		fetch := ast.Narrow[ast.PropertyFetch](e)
+		members, resolved := f.propertyMembers(fetch)
+		if !resolved || f.mayBeUnset(fetch.Object()) {
 			return true
 		}
 		for _, member := range members {

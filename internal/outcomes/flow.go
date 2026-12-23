@@ -9,12 +9,12 @@ import (
 
 type held struct {
 	vars   map[string]promise
-	tested map[string]bool
+	tested map[string]check
 	dead   bool
 }
 
 func nothingHeld(dead bool) held {
-	return held{vars: map[string]promise{}, tested: map[string]bool{}, dead: dead}
+	return held{vars: map[string]promise{}, tested: map[string]check{}, dead: dead}
 }
 
 func (h held) clone() held {
@@ -34,9 +34,9 @@ func (h held) meet(other held) held {
 			met.vars[name] = both
 		}
 	}
-	for name := range h.tested {
-		if other.tested[name] {
-			met.tested[name] = true
+	for name, passed := range h.tested {
+		if both := min(passed, other.tested[name]); both != unchecked {
+			met.tested[name] = both
 		}
 	}
 	return met
@@ -70,8 +70,10 @@ func (f *file) follow(s *scope, body ast.Block) {
 	if name, rows := f.chunkRows(s); rows.rows {
 		w.set(name, rows)
 	}
-	for name := range f.capturing[s.function] {
-		w.now.tested[name] = s.captured[name]
+	for name, passed := range f.capturing[s.function] {
+		if s.captured[name] {
+			w.now.tested[name] = passed
+		}
 	}
 	w.block(body.Stmts())
 }

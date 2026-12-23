@@ -9,7 +9,10 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
-const padLength = 1
+const (
+	padLength     = 1
+	chunkFunction = "array_chunk"
+)
 
 func sized(t types.Type) bool {
 	return slices.ContainsFunc(atoms(t), func(atom types.Type) bool {
@@ -31,7 +34,7 @@ var sizers = map[string][]sizer{
 	"range":        {},
 	"str_split":    {{param: "string"}},
 	"mb_str_split": {{param: "string"}},
-	"array_chunk":  {{param: "array"}},
+	chunkFunction:  {{param: "array"}},
 	"array_fill":   {{param: "count"}},
 	"array_pad":    {{param: "array", settles: padded}, {param: "length"}},
 }
@@ -65,25 +68,22 @@ func (f *file) sizing(n ast.Node, target callee) doubt {
 		return 0
 	}
 	var found doubt
-	resized := false
 	for position, arg := range ast.ArgsOf(n).Args().All() {
 		given := f.taint(arg.Value())
 		given.self &^= converted
+		if f.testedArray(arg.Value()) && nonEmpty(f.result.TypeOf(arg.Value().ID())) {
+			given.self = 0
+		}
 		if arg.Unpack() {
 			found |= given.element().self
-			resized = resized || given.element().self != 0
 			continue
 		}
-		if !target.all(func(m codex.Member) bool { return carries(m, position, arg, f.source.Src) }) {
+		if !target.all(func(m codex.Member) bool { return carries(m, position, arg, f.source.Src) }) && f.resizes(n, target, position, arg) {
 			found |= given.self
-			resized = resized || given.self != 0 && f.resizes(n, target, position, arg)
 		}
 	}
-	switch {
-	case resized:
+	if found != 0 {
 		return found | missedLookup
-	case found != 0:
-		return documentedOnly
 	}
 	return 0
 }

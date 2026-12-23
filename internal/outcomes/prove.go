@@ -23,8 +23,7 @@ type Prover struct {
 }
 
 func New(x *index.Index, plugins []analyzer.Extender) *Prover {
-	p := &Prover{x: x, cfg: analyzer.Configure(analyzer.DefaultLevel), facts: sync.OnceValue(func() *facts { return readFacts(x) })}
-	p.cfg.Extenders = plugins
+	p := &Prover{x: x, cfg: analyzer.Config{Extenders: plugins}, facts: sync.OnceValue(func() *facts { return readFacts(x) })}
 	p.analyzers.New = func() any { return analyzer.New(x.Codebase(), p.cfg) }
 	return p
 }
