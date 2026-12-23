@@ -37,6 +37,8 @@ var (
 	))
 )
 
+var singleQuoted = strings.NewReplacer(`\`, `\\`, "'", `\'`)
+
 func loopPattern(iteration node) *pattern {
 	return newPattern(seq(
 		lit("("),
@@ -418,7 +420,7 @@ func (c *compiler) layouts(name string, expression *text, origin uint32) (text, 
 		c.lastSection = strings.Trim(optionalString(expression), "()'\" ")
 		return opened(origin, "<?php $__env->startSection", expression, "; ?>"), true, nil
 	case "parent":
-		section := strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(c.lastSection)
+		section := singleQuoted.Replace(c.lastSection)
 		return literal(`<?php echo \Illuminate\View\Factory::parentPlaceholder('`+section+"'); ?>", origin), true, nil
 	}
 	return text{}, false, nil

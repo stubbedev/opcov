@@ -430,11 +430,11 @@ func (c *compiler) compileRegions(value text) (text, error) {
 	if err != nil {
 		return text{}, err
 	}
-	result := sized(value.len())
+	parts := make([]text, 0, len(found))
 	for _, piece := range found {
 		part := value.slice(piece.start, piece.end)
 		if piece.kind == regionPHP {
-			result.push(part)
+			parts = append(parts, part)
 			continue
 		}
 		compiled, err := statements(part, c.compileStatement)
@@ -445,9 +445,12 @@ func (c *compiler) compileRegions(value text) (text, error) {
 		if err != nil {
 			return text{}, err
 		}
-		result.push(echoed)
+		parts = append(parts, echoed)
 	}
-	return result, nil
+	if len(parts) == 1 {
+		return parts[0], nil
+	}
+	return concat(parts...), nil
 }
 
 func (c *compiler) storeUncompiledBlocks(value text) (text, error) {

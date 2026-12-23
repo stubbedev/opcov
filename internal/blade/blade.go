@@ -238,6 +238,13 @@ type originSpan struct {
 	step     step
 }
 
+func (s originSpan) at(position uint32) uint32 {
+	if s.step == stepCopied {
+		return s.template + position - s.php
+	}
+	return s.template
+}
+
 type Island struct {
 	Token    string
 	Source   string
@@ -273,12 +280,7 @@ func (c *Compiled) Locate(phpOffset int) (Location, bool) {
 	if index == 0 {
 		return Location{}, false
 	}
-	origin := c.spans[index-1]
-	template := origin.template
-	if origin.step == stepCopied {
-		template += offset - origin.php
-	}
-	return location(c.lines, template), true
+	return location(c.lines, c.spans[index-1].at(offset)), true
 }
 
 func lineStarts(template []byte) []uint32 {
@@ -296,36 +298,44 @@ func location(lines []uint32, offset uint32) Location {
 	return Location{Offset: offset, Line: uint32(index + 1), Column: offset - lines[index] + 1}
 }
 
-func spans(origins []uint32) []originSpan {
-	var found []originSpan
-	for php, origin := range origins {
-		position := uint32(php)
-		if len(found) > 0 {
-			last := &found[len(found)-1]
-			run := position - last.php
-			fits := origin == last.template
-			if last.step == stepCopied {
-				fits = origin == last.template+run
-			}
-			if fits {
-				continue
-			}
-			if run == 1 && origin == last.template {
-				last.step = stepGenerated
-				continue
-			}
+const settledAfter = 3
+
+func spans(t text) []originSpan {
+	found := make([]originSpan, 0, len(t.runs))
+	for index, run := range t.runs {
+		end := t.base + uint32(t.len())
+		if index+1 < len(t.runs) {
+			end = t.runs[index+1].php
 		}
-		found = append(found, originSpan{php: position, template: origin, step: stepCopied})
+		start := max(run.php, t.base)
+		for position := start; position < min(end, start+settledAfter); position++ {
+			found = extendSpans(found, position-t.base, run.at(position))
+		}
 	}
 	return found
 }
 
+func extendSpans(found []originSpan, position, origin uint32) []originSpan {
+	if len(found) > 0 {
+		last := &found[len(found)-1]
+		if origin == last.at(position) {
+			return found
+		}
+		if position-last.php == 1 && origin == last.template {
+			last.step = stepGenerated
+			return found
+		}
+	}
+	return append(found, originSpan{php: position, template: origin, step: stepCopied})
+}
+
 func Compile(template, path string, environment *Environment, lookup Lookup) (*Compiled, error) {
-	source, ok := sourceText([]byte(template))
+	content := []byte(template)
+	source, ok := sourceText(content)
 	if !ok {
 		return nil, ErrTooLarge
 	}
-	return compileText([]byte(template), source, path, environment, lookup)
+	return compileText(content, source, path, environment, lookup)
 }
 
 func compileText(template []byte, source text, path string, environment *Environment, lookup Lookup) (*Compiled, error) {
@@ -349,7 +359,7 @@ func compileText(template []byte, source text, path string, environment *Environ
 	}
 	return &Compiled{
 		php:        string(output.bytes),
-		spans:      spans(output.origins),
+		spans:      spans(output),
 		lines:      lines,
 		references: references,
 		islands:    islands,

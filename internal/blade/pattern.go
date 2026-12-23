@@ -47,6 +47,15 @@ func (s byteSet) union(other byteSet) byteSet {
 	return s
 }
 
+func (s byteSet) meets(other byteSet) bool {
+	for lane := range s {
+		if s[lane]&other[lane] != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s byteSet) negate() byteSet {
 	for lane := range s {
 		s[lane] = ^s[lane]
@@ -161,6 +170,13 @@ type repeatNode struct {
 	inner    node
 	min, max int
 	greed    greed
+	start    byteSet
+	starts   bool
+}
+
+type runNode struct {
+	set      byteSet
+	min, max int
 }
 
 type groupNode struct {
@@ -202,13 +218,39 @@ func anyByte() node { return classNode(byteSet{}.negate()) }
 
 func dot() node { return classNode(setOf("\n").negate()) }
 
-func seq(nodes ...node) node { return seqNode(nodes) }
+func seq(nodes ...node) node {
+	for index, inner := range nodes[:len(nodes)-1] {
+		if run, ok := runOf(inner); ok && run.settles(nodes[index+1:]) {
+			nodes[index] = run
+		}
+	}
+	return seqNode(nodes)
+}
+
+func runOf(n node) (runNode, bool) {
+	repeated, ok := n.(repeatNode)
+	if !ok || repeated.greed != greedy {
+		return runNode{}, false
+	}
+	set, ok := repeated.inner.(classNode)
+	return runNode{set: byteSet(set), min: repeated.min, max: repeated.max}, ok
+}
+
+func (n runNode) settles(rest seqNode) bool {
+	next, nullable, known := rest.firstSet()
+	return known && !nullable && !n.set.meets(next)
+}
 
 func alt(nodes ...node) node { return altNode(nodes) }
 
 func group(index int, inner node) node { return groupNode{index: index, inner: inner} }
 
-func atomic(inner node) node { return atomicNode{inner: inner} }
+func atomic(inner node) node {
+	if run, ok := runOf(inner); ok {
+		return run
+	}
+	return atomicNode{inner: inner}
+}
 
 func notAhead(inner node) node { return aheadNode{polarity: negative, inner: inner} }
 
@@ -221,7 +263,8 @@ func recurse(index int) node { return recurseNode(index) }
 func anchor(kind anchorKind) node { return anchorNode(kind) }
 
 func repeat(inner node, low, high int, kind greed) node {
-	return repeatNode{inner: inner, min: low, max: high, greed: kind}
+	set, nullable, known := inner.firstSet()
+	return repeatNode{inner: inner, min: low, max: high, greed: kind, start: set, starts: known && !nullable}
 }
 
 func star(inner node) node { return repeat(inner, 0, math.MaxInt, greedy) }
@@ -367,25 +410,24 @@ func (p *pattern) replace(value text, replacement func(captures) (text, error)) 
 	if len(matches) == 0 {
 		return value.clip(), nil
 	}
-	replaced := sized(value.len())
+	pieces := make([]text, 0, 2*len(matches)+1)
 	copied := 0
 	for _, found := range matches {
 		start, end := found.whole()
-		replaced.push(value.slice(copied, start))
 		piece, err := replacement(found)
 		if err != nil {
 			return text{}, err
 		}
-		replaced.push(piece)
+		pieces = append(pieces, value.slice(copied, start), piece)
 		copied = end
 	}
-	replaced.push(value.from(copied))
-	return replaced, nil
+	return concat(append(pieces, value.from(copied))...), nil
 }
 
 func (n literalNode) collect(groups []node) []node { return groups }
 func (n foldedNode) collect(groups []node) []node  { return groups }
 func (n classNode) collect(groups []node) []node   { return groups }
+func (n runNode) collect(groups []node) []node     { return groups }
 func (n recurseNode) collect(groups []node) []node { return groups }
 func (n anchorNode) collect(groups []node) []node  { return groups }
 
@@ -464,6 +506,7 @@ func (n repeatNode) firstSet() (byteSet, bool, bool) {
 	return set, nullable || n.min == 0, known
 }
 
+func (n runNode) firstSet() (byteSet, bool, bool)    { return n.set, n.min == 0, true }
 func (n groupNode) firstSet() (byteSet, bool, bool)  { return n.inner.firstSet() }
 func (n atomicNode) firstSet() (byteSet, bool, bool) { return n.inner.firstSet() }
 func (n aheadNode) firstSet() (byteSet, bool, bool)  { return byteSet{}, true, true }
@@ -507,6 +550,12 @@ func (m *matcher) step(n node, at int) (end int, matched, single bool) {
 		return end, end <= len(m.haystack) && equalFoldASCII(m.haystack[at:end], n), true
 	case classNode:
 		return at + 1, at < len(m.haystack) && byteSet(n).has(m.haystack[at]), true
+	case runNode:
+		end := at
+		for end < len(m.haystack) && end-at < n.max && n.set.has(m.haystack[end]) {
+			end++
+		}
+		return end, end-at >= n.min, true
 	case behindNode:
 		return at, (at > 0 && n.set.has(m.haystack[at-1])) == (n.polarity == positive), true
 	case anchorNode:
@@ -544,6 +593,10 @@ func equalFoldASCII(left, right []byte) bool {
 }
 
 func (n classNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
+	return m.single(n, at, found, next)
+}
+
+func (n runNode) match(m *matcher, at int, found captures, next continuation) (bool, error) {
 	return m.single(n, at, found, next)
 }
 
@@ -729,9 +782,19 @@ func (m *matcher) possessive(n repeatNode, at int, found captures, next continua
 	return next(position, current)
 }
 
+func (n repeatNode) reaches(haystack []byte, at int) bool {
+	return !n.starts || at < len(haystack) && n.start.has(haystack[at])
+}
+
 func (m *matcher) repeat(n repeatNode, count, at int, found captures, next continuation) (bool, error) {
-	more := count < n.max
+	more := count < n.max && n.reaches(m.haystack, at)
 	enough := count >= n.min
+	if !more {
+		if !enough {
+			return false, nil
+		}
+		return next(at, found)
+	}
 	again := func(end int, inner captures) (bool, error) {
 		if end == at && enough {
 			return false, nil
@@ -745,16 +808,11 @@ func (m *matcher) repeat(n repeatNode, count, at int, found captures, next conti
 				return matched, err
 			}
 		}
-		if !more {
-			return false, nil
-		}
 		return m.run(n.inner, at, found, again)
 	}
-	if more {
-		matched, err := m.run(n.inner, at, found, again)
-		if err != nil || matched {
-			return matched, err
-		}
+	matched, err := m.run(n.inner, at, found, again)
+	if err != nil || matched {
+		return matched, err
 	}
 	if enough {
 		return next(at, found)

@@ -11,55 +11,67 @@ import (
 const whitespace = " \t\n\r\x00\x0B"
 
 type text struct {
-	bytes   []byte
-	origins []uint32
+	bytes []byte
+	runs  []originSpan
+	base  uint32
 }
 
 func sourceText(template []byte) (text, bool) {
 	if uint64(len(template)) > math.MaxUint32 {
 		return text{}, false
 	}
-	origins := make([]uint32, len(template))
-	for offset := range origins {
-		origins[offset] = uint32(offset)
+	if len(template) == 0 {
+		return text{}, true
 	}
-	return text{bytes: slices.Clip(slices.Clone(template)), origins: origins}, true
+	return text{bytes: slices.Clip(template), runs: []originSpan{{step: stepCopied}}}, true
 }
 
 func literal(value string, origin uint32) text {
-	origins := make([]uint32, len(value))
-	for index := range origins {
-		origins[index] = origin
+	if value == "" {
+		return text{}
 	}
-	return text{bytes: slices.Clip([]byte(value)), origins: origins}
+	return text{bytes: slices.Clip([]byte(value)), runs: []originSpan{{template: origin, step: stepGenerated}}}
 }
 
-func sized(length int) text {
-	return text{bytes: make([]byte, 0, length), origins: make([]uint32, 0, length)}
-}
+func sized(length int) text { return text{bytes: make([]byte, 0, length)} }
 
 func (t text) len() int { return len(t.bytes) }
 
 func (t text) isEmpty() bool { return len(t.bytes) == 0 }
 
-func (t text) origin(at int) uint32 {
-	if at < len(t.origins) {
-		return t.origins[at]
+func (t text) runAt(position uint32) int {
+	low, high := 0, len(t.runs)
+	for high-low > 1 {
+		middle := int(uint(low+high) >> 1)
+		if t.runs[middle].php <= position {
+			low = middle
+		} else {
+			high = middle
+		}
 	}
-	if len(t.origins) == 0 {
+	return low
+}
+
+func (t text) origin(at int) uint32 {
+	if t.isEmpty() {
 		return 0
 	}
-	return t.origins[len(t.origins)-1]
+	position := t.base + uint32(min(at, t.len()-1))
+	return t.runs[t.runAt(position)].at(position)
 }
 
 func (t text) slice(start, end int) text {
 	end = min(end, t.len())
 	start = min(start, end)
-	return text{bytes: t.bytes[start:end:end], origins: t.origins[start:end:end]}
+	if start == end {
+		return text{}
+	}
+	first, last := t.runAt(t.base+uint32(start)), t.runAt(t.base+uint32(end-1))+1
+	return text{bytes: t.bytes[start:end:end], runs: t.runs[first:last:last], base: t.base + uint32(start)}
 }
 
 func (t text) clip() text {
-	return text{bytes: slices.Clip(t.bytes), origins: slices.Clip(t.origins)}
+	return text{bytes: slices.Clip(t.bytes), runs: slices.Clip(t.runs), base: t.base}
 }
 
 func (t text) from(start int) text { return t.slice(start, t.len()) }
@@ -67,19 +79,41 @@ func (t text) from(start int) text { return t.slice(start, t.len()) }
 func (t text) to(end int) text { return t.slice(0, end) }
 
 func (t *text) push(other text) {
+	position := t.base + uint32(t.len())
+	for _, run := range other.runs {
+		start := max(run.php, other.base)
+		t.pushRun(originSpan{php: position + start - other.base, template: run.at(start), step: run.step})
+	}
 	t.bytes = append(t.bytes, other.bytes...)
-	t.origins = append(t.origins, other.origins...)
 }
 
 func (t *text) pushStr(value string, origin uint32) {
-	t.bytes = append(t.bytes, value...)
-	for range len(value) {
-		t.origins = append(t.origins, origin)
+	if value == "" {
+		return
 	}
+	t.pushRun(originSpan{php: t.base + uint32(t.len()), template: origin, step: stepGenerated})
+	t.bytes = append(t.bytes, value...)
+}
+
+func (t *text) pushRun(run originSpan) {
+	if count := len(t.runs); count > 0 {
+		if last := t.runs[count-1]; last.step == run.step && last.at(run.php) == run.template {
+			return
+		}
+	}
+	t.runs = append(t.runs, run)
 }
 
 func concat(parts ...text) text {
-	var joined text
+	size, runs := 0, 0
+	for _, part := range parts {
+		size += part.len()
+		runs += len(part.runs)
+	}
+	if size == 0 {
+		return text{}
+	}
+	joined := text{bytes: make([]byte, 0, size), runs: make([]originSpan, 0, runs)}
 	for _, part := range parts {
 		joined.push(part)
 	}
@@ -170,7 +204,7 @@ func (t text) replaceStr(search, replacement string) text {
 	if search == "" || !t.contains(search) {
 		return t.clip()
 	}
-	replaced := sized(t.len())
+	replaced := sized(t.len() + bytes.Count(t.bytes, []byte(search))*(len(replacement)-len(search)))
 	start := 0
 	for {
 		found, ok := t.findString(search, start)
@@ -187,12 +221,14 @@ func (t text) replaceStr(search, replacement string) text {
 
 func (t text) removeBytes(removed string) text {
 	var kept text
+	start := 0
 	for index, character := range t.bytes {
-		if strings.IndexByte(removed, character) < 0 {
-			kept.bytes = append(kept.bytes, character)
-			kept.origins = append(kept.origins, t.origins[index])
+		if strings.IndexByte(removed, character) >= 0 {
+			kept.push(t.slice(start, index))
+			start = index + 1
 		}
 	}
+	kept.push(t.from(start))
 	return kept
 }
 

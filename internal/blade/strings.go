@@ -11,6 +11,8 @@ const (
 	quotes          = "'\""
 )
 
+var wordSeparators = strings.NewReplacer("-", " ", "_", " ")
+
 func mapFirstRune(word string, mapping func(rune) rune) string {
 	first, size := utf8.DecodeRuneInString(word)
 	if size == 0 {
@@ -46,7 +48,7 @@ func isWordByte(character byte) bool {
 }
 
 func Studly(value string) string {
-	words := strings.Fields(strings.NewReplacer("-", " ", "_", " ").Replace(value))
+	words := strings.Fields(wordSeparators.Replace(value))
 	var studly strings.Builder
 	for _, word := range words {
 		studly.WriteString(mapFirstRune(word, unicode.ToUpper))
