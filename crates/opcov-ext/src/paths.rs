@@ -2,7 +2,7 @@ use core::ops::RangeInclusive;
 use std::collections::{BTreeMap, BTreeSet};
 
 use opcov_core::{
-    cfg::{OpIndex, PathPlan, StartKind, Step},
+    cfg::{PathPlan, StartKind, Step},
     report::{Bucket, NodeId, OutcomeId, PathGap, PathKey, Subject},
 };
 use opcov_sys::opcov_fast_call_threw;
@@ -222,21 +222,18 @@ impl PathRecorder {
         function: FunctionId,
         activation: (usize, UnitId),
         taken: &[Successor],
+        returning: bool,
     ) {
         let Some(open) = self.open.get_mut(&activation) else {
             return;
         };
-        open.returning = plan.reentered_at().map(OpIndex::get).is_some_and(|op| {
-            return taken
-                .iter()
-                .any(|successor| return usize::try_from(op) == Ok(successor.start));
-        });
+        open.returning = returning;
         let Some(at) = open.at else {
             return;
         };
         let prefixes = self.functions.entry(function).or_default();
         let mut reached = taken.iter().map(|successor| {
-            return prefixes.step(plan, at, OutcomeId::new(successor.outcome));
+            return prefixes.step(plan, at, OutcomeId::new(successor.outcome()));
         });
         let first = reached.next().flatten();
         let agreed = reached.all(|other| return other == first);
@@ -399,8 +396,13 @@ impl Engine {
             return;
         };
         if let Some(plan) = planned(&self.files, unit.function) {
+            let returning = plan.reentered_at().is_some_and(|reentered| {
+                return taken
+                    .iter()
+                    .any(|successor| return unit.op(successor.probe) == Some(reentered.get()));
+            });
             self.paths
-                .follow(plan, unit.function, (frame.key(), id), taken);
+                .follow(plan, unit.function, (frame.key(), id), taken, returning);
         }
     }
 

@@ -27,7 +27,9 @@ use opcov_core::{
 use opcov_sys::{ZTS, zend_op, zend_op_array, zend_string};
 
 use crate::{
-    branches::{Activations, LoopState, Owner, Pending, SourceProbe},
+    branches::{
+        Activations, LoopRole, LoopState, OutcomeState, Pending, Producer, SourceProbe, Successor,
+    },
     code::{Code, Explained},
     conflicts::{Conflicts, Environment},
     deferred::{Deferrals, DeferredId},
@@ -372,13 +374,15 @@ pub(crate) struct Unit {
     pub(crate) probed: ProbedOps,
     pub(crate) probes: Box<[Probe]>,
     pub(crate) sources: Box<[SourceProbe]>,
-    pub(crate) owners: Box<[Option<Owner>]>,
+    pub(crate) successors: Box<[Successor]>,
+    pub(crate) producers: Box<[Producer]>,
+    pub(crate) loop_roles: Box<[LoopRole]>,
+    pub(crate) outcomes: Box<[OutcomeState]>,
     pub(crate) twins: Box<[(u32, u32)]>,
     pub(crate) entries: Box<[LoopEntry]>,
     pub(crate) landings: Box<[Landing]>,
     pub(crate) finals: Box<[FinallyProbe]>,
     pub(crate) paths: PathProbes,
-    pub(crate) seen: Box<[bool]>,
     pub(crate) loops: Box<[LoopState]>,
     pub(crate) pending: usize,
 }
@@ -397,8 +401,8 @@ impl Unit {
         };
     }
 
-    pub(crate) fn op(&self, probe: usize) -> Option<usize> {
-        return self.ops.get(probe).map(|&op| return slot_of(op));
+    pub(crate) fn op(&self, probe: u32) -> Option<u32> {
+        return self.ops.get(slot_of(probe)).copied();
     }
 
     pub(crate) fn loop_entries(&self, probe: u32) -> impl Iterator<Item = u32> {
@@ -942,7 +946,14 @@ impl Ascending {
 #[derive(Debug)]
 struct Attributed {
     subject: Arc<Subject>,
-    items: Range<usize>,
+    first: Range<usize>,
+    later: Vec<Range<usize>>,
+}
+
+impl Attributed {
+    fn runs(&self) -> impl Iterator<Item = Range<usize>> {
+        return core::iter::once(&self.first).chain(&self.later).cloned();
+    }
 }
 
 #[derive(Debug)]
@@ -972,18 +983,27 @@ impl<T: Ordered> Attribution<T> {
                 .insert(Arc::clone(&subject), self.subjects.len());
             self.subjects.push(Attributed {
                 subject,
-                items: self.items.append(orders),
+                first: self.items.append(orders),
+                later: Vec::new(),
             });
             return;
         };
         let Some(attributed) = self.subjects.get_mut(position) else {
             return;
         };
-        let mut merged: Vec<u64> = self.items.read(attributed.items.clone()).collect();
-        merged.extend_from_slice(orders);
-        merged.sort_unstable();
-        merged.dedup();
-        attributed.items = self.items.append(&merged);
+        let mut known: Vec<u64> = attributed
+            .runs()
+            .flat_map(|run| return self.items.read(run))
+            .collect();
+        known.sort_unstable();
+        let new: Vec<u64> = orders
+            .iter()
+            .copied()
+            .filter(|order| return known.binary_search(order).is_err())
+            .collect();
+        if !new.is_empty() {
+            attributed.later.push(self.items.append(&new));
+        }
     }
 
     pub(crate) fn subjects(
@@ -992,8 +1012,9 @@ impl<T: Ordered> Attribution<T> {
         return self.subjects.iter().map(|attributed| {
             return (
                 &*attributed.subject,
-                self.items
-                    .read(attributed.items.clone())
+                attributed
+                    .runs()
+                    .flat_map(|run| return self.items.read(run))
                     .filter_map(T::from_order),
             );
         });
@@ -1413,6 +1434,13 @@ mod tests {
         attribution.attribute(test("a"), &[line(1).order(), line(4).order()]);
         attribution.attribute(test("b"), &[line(9).order()]);
         attribution.attribute(test("a"), &[line(2).order(), line(4).order()]);
+        let stored = attribution.items.0.len();
+        attribution.attribute(test("a"), &[line(1).order(), line(2).order()]);
+        assert_eq!(
+            attribution.items.0.len(),
+            stored,
+            "hits a subject already has are not stored again"
+        );
         let found: Vec<(Subject, Vec<Covered>)> = attribution
             .subjects()
             .map(|(subject, items)| return (subject.clone(), items.collect()))
@@ -1420,14 +1448,17 @@ mod tests {
         assert_eq!(
             found,
             [
-                (test("a"), vec![line(1), line(2), line(4)]),
+                (test("a"), vec![line(1), line(4), line(2)]),
                 (test("b"), vec![line(9)])
             ]
         );
     }
 
     #[test]
-    fn a_probe_takes_24_bytes() {
+    fn the_parts_of_a_unit_are_packed() {
         assert_eq!(size_of::<Probe>(), 24);
+        assert_eq!(size_of::<SourceProbe>(), 24);
+        assert_eq!(size_of::<Successor>(), 8);
+        assert_eq!(size_of::<OutcomeState>(), 4);
     }
 }

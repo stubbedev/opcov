@@ -1,3 +1,5 @@
+use core::num::NonZeroU32;
+
 use opcov_core::{
     cfg::{
         BlockFlag, BlockId, Branch, Function, LoopShape, LoopTest, OpIndex, Opcode, Origin,
@@ -99,19 +101,82 @@ impl Decision {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Successor {
-    pub(crate) start: usize,
-    pub(crate) branch: Branch,
-    pub(crate) outcome: u32,
     pub(crate) probe: u32,
-    pub(crate) lands: bool,
+    tagged_outcome: u32,
+}
+
+impl Successor {
+    const LANDS: u32 = 1 << 31;
+    const TARGET: u32 = 1 << 29;
+    const FALLTHROUGH: u32 = 2 << 29;
+    const BRANCH: u32 = Self::TARGET | Self::FALLTHROUGH;
+    const OUTCOME: u32 = Self::TARGET - 1;
+
+    fn new(probe: u32, outcome: u32, branch: Branch) -> Option<Self> {
+        return (outcome <= Self::OUTCOME).then(|| {
+            return Self {
+                probe,
+                tagged_outcome: outcome | Self::tag(branch),
+            };
+        });
+    }
+
+    const fn tag(branch: Branch) -> u32 {
+        return match branch {
+            Branch::Target => Self::TARGET,
+            Branch::Fallthrough => Self::FALLTHROUGH,
+            Branch::Table => 0,
+        };
+    }
+
+    pub(crate) const fn outcome(self) -> u32 {
+        return self.tagged_outcome & Self::OUTCOME;
+    }
+
+    const fn takes(self, branch: Branch) -> bool {
+        return self.tagged_outcome & Self::BRANCH == Self::tag(branch);
+    }
+
+    const fn lands(self) -> bool {
+        return self.tagged_outcome & Self::LANDS != 0;
+    }
+
+    const fn landing(self) -> Self {
+        return Self {
+            tagged_outcome: self.tagged_outcome | Self::LANDS,
+            ..self
+        };
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Producer {
-    pub(crate) op: usize,
-    pub(crate) probe: Option<u32>,
-    pub(crate) smart: (u8, Handler),
-    pub(crate) plain: (u8, Handler),
+    op: u32,
+    smart_type: u8,
+    smart: Handler,
+    plain: Handler,
+}
+
+impl Producer {
+    const fn plain_type(&self) -> u8 {
+        return self.smart_type & !(IS_SMART_BRANCH_JMPZ | IS_SMART_BRANCH_JMPNZ);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place(NonZeroU32);
+
+impl Place {
+    fn next<T>(items: &[T]) -> Option<Self> {
+        return u32::try_from(items.len().checked_add(1)?)
+            .ok()
+            .and_then(NonZeroU32::new)
+            .map(Self);
+    }
+
+    fn of<T>(self, items: &[T]) -> Option<&T> {
+        return get(items, self.0.get().checked_sub(1)?);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,19 +205,71 @@ enum Placement {
     Nowhere,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceProbe {
     pub(crate) probe: u32,
-    pub(crate) decision: Decision,
-    pub(crate) successors: Box<[Successor]>,
-    pub(crate) producer: Option<Producer>,
-    pub(crate) loop_role: Option<LoopRole>,
+    first_successor: u32,
+    successors: u32,
+    producer: Option<Place>,
+    loop_role: Option<Place>,
+    decision: Decision,
+}
+
+impl SourceProbe {
+    fn successors(self, all: &[Successor]) -> &[Successor] {
+        let first = position(self.first_successor);
+        return all
+            .get(first..first.saturating_add(position(self.successors)))
+            .unwrap_or_default();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owner {
     Source(u32),
     Finally(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OutcomeState(u32);
+
+impl OutcomeState {
+    const SEEN: u32 = 1 << 31;
+    const FINALLY: u32 = 1 << 30;
+    const NUMBER: u32 = Self::FINALLY - 1;
+    const UNOWNED: u32 = Self::NUMBER;
+
+    const fn new(owner: Option<Owner>) -> Self {
+        return Self(match owner {
+            Some(Owner::Source(source)) => source & Self::NUMBER,
+            Some(Owner::Finally(probe)) => (probe & Self::NUMBER) | Self::FINALLY,
+            None => Self::UNOWNED,
+        });
+    }
+
+    const fn owner(self) -> Option<Owner> {
+        let number = self.0 & Self::NUMBER;
+        if number == Self::UNOWNED {
+            return None;
+        }
+        return Some(if self.0 & Self::FINALLY == 0 {
+            Owner::Source(number)
+        } else {
+            Owner::Finally(number)
+        });
+    }
+
+    const fn seen(self) -> bool {
+        return self.0 & Self::SEEN != 0;
+    }
+
+    const fn see(&mut self) {
+        self.0 |= Self::SEEN;
+    }
+
+    const fn forget(&mut self) {
+        self.0 &= !Self::SEEN;
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -194,7 +311,6 @@ pub(crate) struct LoopState {
     pub(crate) zero_possible: bool,
     pub(crate) zero_seen: bool,
     pub(crate) second_seen: bool,
-    pub(crate) entries: Box<[u32]>,
     pub(crate) source: Option<u32>,
     pub(crate) reset: Option<u32>,
     pub(crate) fresh: Fresh,
@@ -364,7 +480,10 @@ pub(crate) struct Built {
     pub(crate) ops: Box<[u32]>,
     pub(crate) probes: Box<[Probe]>,
     pub(crate) sources: Box<[SourceProbe]>,
-    pub(crate) owners: Box<[Option<Owner>]>,
+    pub(crate) successors: Box<[Successor]>,
+    pub(crate) producers: Box<[Producer]>,
+    pub(crate) loop_roles: Box<[LoopRole]>,
+    pub(crate) outcomes: Box<[OutcomeState]>,
     pub(crate) twins: Box<[(u32, u32)]>,
     pub(crate) entries: Box<[LoopEntry]>,
     pub(crate) landings: Box<[Landing]>,
@@ -389,8 +508,10 @@ impl Built {
             ops: self.ops,
             probes: self.probes,
             sources: self.sources,
-            seen: vec![false; self.owners.len()].into_boxed_slice(),
-            owners: self.owners,
+            successors: self.successors,
+            producers: self.producers,
+            loop_roles: self.loop_roles,
+            outcomes: self.outcomes,
             twins: self.twins,
             entries: self.entries,
             landings: self.landings,
@@ -661,43 +782,44 @@ impl Layout<'_> {
         return PathProbes { entries, exits };
     }
 
-    fn source(&self, draft: &Draft, index: &ProbeIndex) -> Option<SourceProbe> {
+    fn source(
+        &self,
+        draft: &Draft,
+        index: &ProbeIndex,
+        successors: &mut Vec<Successor>,
+        producers: &mut Vec<Producer>,
+    ) -> Option<SourceProbe> {
         let probe = index.of(draft.site)?;
-        let successors = draft
-            .successors
-            .iter()
-            .filter_map(|&(outcome, start, branch)| {
-                return index.of(start).map(|probe| {
-                    return Successor {
-                        start,
-                        branch,
-                        outcome,
-                        probe,
-                        lands: false,
-                    };
-                });
-            })
-            .collect();
-        let producer = draft.producer.map(|(op, smart_type)| {
+        let first = successors.len();
+        let first_successor = u32::try_from(first).ok()?;
+        successors.extend(
+            draft
+                .successors
+                .iter()
+                .filter_map(|&(outcome, start, branch)| {
+                    return Successor::new(index.of(start)?, outcome, branch);
+                }),
+        );
+        let producer = draft.producer.and_then(|(op, smart_type)| {
+            let place = Place::next(producers)?;
             // SAFETY: `op` lies below `last`; the reset installed its real handler. The plain
             // handler is filled in by `prepare_producers` before the unit is armed.
             let handler = unsafe { Handler::of(self.opcodes.wrapping_add(op)) };
-            return Producer {
-                op,
-                probe: index.of(op),
-                smart: (smart_type, handler),
-                plain: (
-                    smart_type & !(IS_SMART_BRANCH_JMPZ | IS_SMART_BRANCH_JMPNZ),
-                    handler,
-                ),
-            };
+            producers.push(Producer {
+                op: u32::try_from(op).ok()?,
+                smart_type,
+                smart: handler,
+                plain: handler,
+            });
+            return Some(place);
         });
         return Some(SourceProbe {
             probe,
-            decision: draft.decision,
-            successors,
+            first_successor,
+            successors: u32::try_from(successors.len().checked_sub(first)?).ok()?,
             producer,
             loop_role: None,
+            decision: draft.decision,
         });
     }
 
@@ -733,8 +855,9 @@ impl Layout<'_> {
         entry_ops: &[(usize, u32)],
         owners: &[Option<Owner>],
         sources: &mut [SourceProbe],
-    ) -> Box<[LoopState]> {
+    ) -> (Box<[LoopState]>, Vec<LoopRole>) {
         let mut loops = Vec::with_capacity(self.plan.loops().len());
+        let mut all_roles = Vec::new();
         for (number, planned) in (0_u32..).zip(self.plan.loops()) {
             let roles = loop_role(&planned.test, number, owners);
             let mut tested_by = None;
@@ -746,18 +869,18 @@ impl Layout<'_> {
                     tested_by = Some(source);
                 }
                 if let Some(found) = get_mut(sources, source) {
-                    found.loop_role = Some(role);
+                    found.loop_role = Place::next(&all_roles);
+                    all_roles.push(role);
                 }
             }
-            let entries: Box<[u32]> = entry_ops
+            let entries = entry_ops
                 .iter()
-                .filter(|&&(_, looped)| return looped == number)
-                .filter_map(|&(op, _)| return index.of(op))
-                .collect();
+                .filter(|&&(op, looped)| return looped == number && index.of(op).is_some())
+                .count();
             let fresh = match &planned.test {
                 LoopTest::PreTest {
                     entries: planned, ..
-                } if planned.len() != entries.len() => Fresh::Uncounted,
+                } if planned.len() != entries => Fresh::Uncounted,
                 LoopTest::PreTest { .. } | LoopTest::Foreach { .. } | LoopTest::PostTest { .. } => {
                     Fresh::Counted(0)
                 }
@@ -771,13 +894,12 @@ impl Layout<'_> {
                     .unwrap_or(true),
                 zero_seen: false,
                 second_seen: false,
-                entries,
                 source: tested_by,
                 reset,
                 fresh,
             });
         }
-        return loops.into_boxed_slice();
+        return (loops.into_boxed_slice(), all_roles);
     }
 
     fn entered_once(&self) -> Vec<usize> {
@@ -806,7 +928,14 @@ impl Layout<'_> {
             .collect();
     }
 
-    fn land(&self, probes: &[Probe], sources: &mut [SourceProbe]) -> Box<[Landing]> {
+    fn land(
+        &self,
+        ops: &[u32],
+        probes: &[Probe],
+        sources: &[SourceProbe],
+        loop_roles: &[LoopRole],
+        successors: &mut [Successor],
+    ) -> Box<[Landing]> {
         if self.paths.is_some() {
             return Box::default();
         }
@@ -818,17 +947,27 @@ impl Layout<'_> {
             if skips_line {
                 continue;
             }
-            for successor in &mut source.successors {
-                let repeats = matches!(
-                    source.loop_role,
-                    Some(LoopRole::PostTest { back, .. }) if back == successor.outcome
-                );
-                successor.lands = !repeats && entered_once.binary_search(&successor.start).is_ok();
-                if successor.lands {
+            let repeated = match source
+                .loop_role
+                .and_then(|place| return place.of(loop_roles))
+            {
+                Some(&LoopRole::PostTest { back, .. }) => Some(back),
+                _ => None,
+            };
+            let first = position(source.first_successor);
+            let own = successors
+                .get_mut(first..first.saturating_add(position(source.successors)))
+                .unwrap_or_default();
+            for successor in own {
+                let outcome = successor.outcome();
+                let once = get(ops, successor.probe)
+                    .is_some_and(|&op| return entered_once.binary_search(&position(op)).is_ok());
+                if once && repeated != Some(outcome) {
+                    *successor = successor.landing();
                     landings.push(Landing {
                         probe: successor.probe,
                         source: number,
-                        outcome: successor.outcome,
+                        outcome,
                     });
                 }
             }
@@ -854,15 +993,22 @@ impl Layout<'_> {
         let mut owners = vec![None; self.plan.outcomes().len()];
         let mut twins = Vec::new();
         let mut sources = Vec::with_capacity(drafts.len());
+        let mut successors = Vec::with_capacity(
+            drafts
+                .iter()
+                .map(|draft| return draft.successors.len())
+                .sum(),
+        );
+        let mut producers = Vec::new();
         for draft in drafts {
             let Ok(number) = u32::try_from(sources.len()) else {
                 break;
             };
-            let Some(source) = self.source(&draft, &index) else {
+            let Some(source) = self.source(&draft, &index, &mut successors, &mut producers) else {
                 continue;
             };
-            for successor in &source.successors {
-                add_source_owner(&mut owners, &mut twins, successor.outcome, number);
+            for successor in source.successors(&successors) {
+                add_source_owner(&mut owners, &mut twins, successor.outcome(), number);
             }
             if let Some(slot) = get_mut(&mut probes, source.probe) {
                 slot.source = Some(number);
@@ -871,8 +1017,8 @@ impl Layout<'_> {
         }
         // SAFETY: forwarded from the caller.
         let finals = unsafe { self.attach_finals(finals, &index, &mut owners) };
-        let loops = self.loops(&index, &entry_ops, &owners, &mut sources);
-        let landings = self.land(&probes, &mut sources);
+        let (loops, loop_roles) = self.loops(&index, &entry_ops, &owners, &mut sources);
+        let landings = self.land(&ops, &probes, &sources, &loop_roles, &mut successors);
         let mut entries: Vec<LoopEntry> = entry_ops
             .iter()
             .filter_map(|&(op, looped)| {
@@ -886,7 +1032,10 @@ impl Layout<'_> {
             ops: ops.into_boxed_slice(),
             probes: probes.into_boxed_slice(),
             sources: sources.into_boxed_slice(),
-            owners: owners.into_boxed_slice(),
+            successors: successors.into_boxed_slice(),
+            producers: producers.into_boxed_slice(),
+            loop_roles: loop_roles.into_boxed_slice(),
+            outcomes: owners.into_iter().map(OutcomeState::new).collect(),
             twins: twins.into_boxed_slice(),
             entries: entries.into_boxed_slice(),
             landings,
@@ -911,47 +1060,67 @@ fn get_mut<T>(items: &mut [T], number: u32) -> Option<&mut T> {
 
 impl Unit {
     fn seen(&self, outcome: u32) -> bool {
-        return get(&self.seen, outcome).copied().unwrap_or(true);
+        return get(&self.outcomes, outcome).is_none_or(|state| return state.seen());
+    }
+
+    pub(crate) fn successors(&self, source: SourceProbe) -> &[Successor] {
+        return source.successors(&self.successors);
+    }
+
+    fn loop_role(&self, source: SourceProbe) -> Option<LoopRole> {
+        return source.loop_role?.of(&self.loop_roles).copied();
+    }
+
+    fn successors_at(&self, source: SourceProbe, op: u32) -> impl Iterator<Item = Successor> {
+        let probe = self
+            .probed
+            .probe_at(position(op))
+            .and_then(|probe| return u32::try_from(probe).ok());
+        return self
+            .successors(source)
+            .iter()
+            .copied()
+            .filter(move |successor| return Some(successor.probe) == probe);
     }
 
     fn placement(&self, source: u32) -> Placement {
-        let Some(found) = get(&self.sources, source) else {
+        let Some(&found) = get(&self.sources, source) else {
             return Placement::Nowhere;
         };
-        let loop_wants = found.loop_role.is_some_and(|role| {
+        let loop_wants = self.loop_role(found).is_some_and(|role| {
             return get(&self.loops, role.looped()).is_some_and(|state| return state.wants(role));
         });
         if self.records_paths() || loop_wants {
             return Placement::Source;
         }
-        let mut unseen = found
-            .successors
+        let mut unseen = self
+            .successors(found)
             .iter()
-            .filter(|successor| return !self.seen(successor.outcome))
+            .filter(|successor| return !self.seen(successor.outcome()))
             .peekable();
         if unseen.peek().is_none() {
             return Placement::Nowhere;
         }
-        return if !forced_watch() && unseen.all(|successor| return successor.lands) {
+        return if !forced_watch() && unseen.all(|successor| return successor.lands()) {
             Placement::Landings
         } else {
             Placement::Source
         };
     }
 
-    fn settled(&self, source: &SourceProbe) -> Settled {
+    fn settled(&self, source: SourceProbe) -> Settled {
         if source.loop_role.is_some() || self.records_paths() || forced_watch() {
             return Settled::default();
         }
         let known = |value: bool| {
             return source.decision.branch(value).is_some_and(|branch| {
-                let mut taken = source
-                    .successors
+                let mut taken = self
+                    .successors(source)
                     .iter()
-                    .filter(|successor| return successor.branch == branch);
+                    .filter(|successor| return successor.takes(branch));
                 return taken
                     .next()
-                    .is_none_or(|successor| return self.seen(successor.outcome))
+                    .is_none_or(|successor| return self.seen(successor.outcome()))
                     && taken.next().is_none();
             });
         };
@@ -959,7 +1128,7 @@ impl Unit {
     }
 
     fn settle_firing(&mut self, source: u32) {
-        let Some(found) = get(&self.sources, source) else {
+        let Some(&found) = get(&self.sources, source) else {
             return;
         };
         let Some((slot, &op)) = get(&self.probes, found.probe).zip(get(&self.ops, found.probe))
@@ -975,7 +1144,8 @@ impl Unit {
     }
 
     unsafe fn set_producer(&mut self, source: u32, plain: bool) {
-        let Some(producer) = get(&self.sources, source).and_then(|found| return found.producer)
+        let Some(producer) =
+            get(&self.sources, source).and_then(|found| return found.producer?.of(&self.producers))
         else {
             return;
         };
@@ -983,16 +1153,18 @@ impl Unit {
             return;
         };
         let (result_type, handler) = if plain {
-            producer.plain
+            (producer.plain_type(), producer.plain)
         } else {
-            producer.smart
+            (producer.smart_type, producer.smart)
         };
-        let op = opcodes.wrapping_add(producer.op);
+        let op_index = position(producer.op);
+        let op = opcodes.wrapping_add(op_index);
         // SAFETY: the unit is alive, so its opcodes are; the producer lies below `last`.
         unsafe { (*op).result_type = result_type };
-        let labelled = producer
-            .probe
-            .and_then(|probe| return get_mut(&mut self.probes, probe))
+        let labelled = self
+            .probed
+            .probe_at(op_index)
+            .and_then(|probe| return self.probes.get_mut(probe))
             .is_some_and(|slot| {
                 slot.handler = handler;
                 return !slot.armed.is_empty();
@@ -1004,31 +1176,26 @@ impl Unit {
     }
 
     pub(crate) unsafe fn prepare_producers(&mut self, plain: &[(usize, Handler)]) {
-        for source in &mut self.sources {
-            if let Some(producer) = source.producer.as_mut()
-                && let Some(&(_, handler)) = plain.iter().find(|&&(op, _)| return op == producer.op)
+        for producer in &mut self.producers {
+            if let Some(&(_, handler)) = plain
+                .iter()
+                .find(|&&(op, _)| return op == position(producer.op))
             {
-                producer.plain.1 = handler;
+                producer.plain = handler;
             }
         }
     }
 
     pub(crate) fn producer_ops(&self) -> Vec<(usize, u8)> {
         return self
-            .sources
+            .producers
             .iter()
-            .filter_map(|source| {
-                return source
-                    .producer
-                    .map(|producer| return (producer.op, producer.plain.0));
-            })
+            .map(|producer| return (position(producer.op), producer.plain_type()))
             .collect();
     }
 
     pub(crate) fn drop_producers(&mut self) {
-        for source in &mut self.sources {
-            source.producer = None;
-        }
+        self.producers = Box::default();
     }
 
     pub(crate) fn restore_producers(&mut self) {
@@ -1040,7 +1207,10 @@ impl Unit {
     }
 
     fn successor(&self, source: u32, index: usize) -> Option<Successor> {
-        return get(&self.sources, source)?.successors.get(index).copied();
+        return self
+            .successors(*get(&self.sources, source)?)
+            .get(index)
+            .copied();
     }
 
     unsafe fn settle_source(&mut self, source: u32, label: Handler) {
@@ -1048,13 +1218,13 @@ impl Unit {
         let mut index = 0_usize;
         while let Some(successor) = self.successor(source, index) {
             index = index.saturating_add(1);
-            if !successor.lands {
+            if !successor.lands() {
                 continue;
             }
             let probe = position(successor.probe);
             // SAFETY: forwarded from the caller; the unit is alive.
             unsafe {
-                if placement == Placement::Landings && !self.seen(successor.outcome) {
+                if placement == Placement::Landings && !self.seen(successor.outcome()) {
                     self.arm(probe, Role::Landing, label);
                 } else {
                     self.disarm(probe, Role::Landing);
@@ -1082,23 +1252,22 @@ impl Unit {
         }
     }
 
-    fn loop_entry(&self, looped: u32, index: usize) -> Option<u32> {
-        return get(&self.loops, looped)?.entries.get(index).copied();
-    }
-
     unsafe fn arm_loop(&mut self, looped: u32, label: Handler) {
         let Some((source, reset)) =
             get(&self.loops, looped).map(|state| return (state.source, state.reset))
         else {
             return;
         };
-        let mut index = 0_usize;
-        while let Some(entry) = self.loop_entry(looped, index) {
-            // SAFETY: forwarded from the caller.
-            unsafe {
-                self.arm(position(entry), Role::LoopEntry, label);
-            };
-            index = index.saturating_add(1);
+        for index in 0..self.entries.len() {
+            if let Some(entry) = self
+                .entries
+                .get(index)
+                .copied()
+                .filter(|entry| return entry.looped == looped)
+            {
+                // SAFETY: forwarded from the caller.
+                unsafe { self.arm(position(entry.probe), Role::LoopEntry, label) };
+            }
         }
         for source in source.into_iter().chain(reset) {
             // SAFETY: forwarded from the caller.
@@ -1107,13 +1276,16 @@ impl Unit {
     }
 
     unsafe fn disarm_loop_entries(&mut self, looped: u32) {
-        let mut index = 0_usize;
-        while let Some(entry) = self.loop_entry(looped, index) {
-            // SAFETY: forwarded from the caller.
-            unsafe {
-                self.disarm(position(entry), Role::LoopEntry);
-            };
-            index = index.saturating_add(1);
+        for index in 0..self.entries.len() {
+            if let Some(entry) = self
+                .entries
+                .get(index)
+                .copied()
+                .filter(|entry| return entry.looped == looped)
+            {
+                // SAFETY: forwarded from the caller.
+                unsafe { self.disarm(position(entry.probe), Role::LoopEntry) };
+            }
         }
     }
 
@@ -1163,8 +1335,8 @@ impl Unit {
                 };
             }
             Hit::Outcome(outcome) => {
-                if let Some(seen) = get_mut(&mut self.seen, outcome) {
-                    *seen = false;
+                if let Some(state) = get_mut(&mut self.outcomes, outcome) {
+                    state.forget();
                 }
                 let first = self
                     .twins
@@ -1177,7 +1349,7 @@ impl Unit {
                         unsafe { self.settle_source(source, label) };
                     }
                 }
-                match get(&self.owners, outcome).copied().flatten() {
+                match get(&self.outcomes, outcome).and_then(|state| return state.owner()) {
                     // SAFETY: forwarded from the caller.
                     Some(Owner::Source(source)) => unsafe { self.settle_source(source, label) },
                     Some(Owner::Finally(probe)) => {
@@ -1311,12 +1483,13 @@ impl Engine {
             ops,
             probes,
             sources,
+            successors,
             ..
         } = unit;
         let Some(source) = get(sources, pending.source) else {
             return;
         };
-        for successor in &source.successors {
+        for successor in source.successors(successors) {
             let (Some(slot), Some(&op)) =
                 (get_mut(probes, successor.probe), get(ops, successor.probe))
             else {
@@ -1355,13 +1528,13 @@ impl Engine {
         let Some(unit) = self.units.get_mut(id) else {
             return false;
         };
-        let Some(seen) = get_mut(&mut unit.seen, outcome) else {
+        let Some(state) = get_mut(&mut unit.outcomes, outcome) else {
             return false;
         };
-        if *seen {
+        if state.seen() {
             return false;
         }
-        *seen = true;
+        state.see();
         self.emit(recording, id, Hit::Outcome(outcome));
         return true;
     }
@@ -1411,40 +1584,40 @@ impl Engine {
         if recording {
             self.path_takes(id, frame, &[successor]);
         }
-        let newly_seen = self.take_outcome(recording, id, successor.outcome);
+        let outcome = successor.outcome();
+        let newly_seen = self.take_outcome(recording, id, outcome);
         let role = self
             .units
             .get(id)
-            .and_then(|unit| return get(&unit.sources, source))
-            .and_then(|found| return found.loop_role);
+            .and_then(|unit| return unit.loop_role(*get(&unit.sources, source)?));
         if !newly_seen && role.is_none() {
             return;
         }
         match role {
-            Some(LoopRole::Skip { looped, skip }) if successor.outcome == skip => {
+            Some(LoopRole::Skip { looped, skip }) if outcome == skip => {
                 self.take_loop(recording, id, looped, true);
             }
             Some(LoopRole::Fetch { looped, back, .. })
-                if successor.outcome == back && started == Some(true) =>
+                if outcome == back && started == Some(true) =>
             {
                 self.take_loop(recording, id, looped, false);
             }
             Some(LoopRole::Fetch { looped, exit, .. })
-                if successor.outcome == exit && started == Some(false) =>
+                if outcome == exit && started == Some(false) =>
             {
                 self.take_loop(recording, id, looped, true);
             }
-            Some(LoopRole::PostTest { looped, back }) if successor.outcome == back => {
+            Some(LoopRole::PostTest { looped, back }) if outcome == back => {
                 self.take_loop(recording, id, looped, false);
             }
-            Some(LoopRole::PreTest { looped, back, .. }) if successor.outcome == back => {
+            Some(LoopRole::PreTest { looped, back, .. }) if outcome == back => {
                 let before = self.activations.iterate(frame.key(), id, looped);
                 if before == Some(true) {
                     self.take_loop(recording, id, looped, false);
                 }
                 self.first_test_ran(id, looped, before);
             }
-            Some(LoopRole::PreTest { looped, exit, .. }) if successor.outcome == exit => {
+            Some(LoopRole::PreTest { looped, exit, .. }) if outcome == exit => {
                 let before = self.activations.leave(frame.key(), id, looped);
                 if before != Some(true) {
                     self.take_loop(recording, id, looped, true);
@@ -1517,7 +1690,7 @@ impl Engine {
         }
     }
 
-    fn resolve_watch(&mut self, recording: bool, id: UnitId, frame: Frame, op: usize) -> Watched {
+    fn resolve_watch(&mut self, recording: bool, id: UnitId, frame: Frame, probe: u32) -> Watched {
         let Some(position) = self
             .pending
             .iter()
@@ -1527,21 +1700,23 @@ impl Engine {
         };
         let pending = self.pending.swap_remove(position);
         self.unwatch(pending);
-        let source = self
+        let Some((unit, source)) = self
             .units
             .get(id)
-            .and_then(|unit| return get(&unit.sources, pending.source));
-        let skip = source.and_then(|found| {
-            return match found.loop_role {
-                Some(LoopRole::Skip { skip, .. }) => Some(skip),
-                _ => None,
-            };
-        });
-        let successors = source.map_or(&[][..], |found| return &found.successors);
-        let mut reached = successors
+            .and_then(|unit| return Some((unit, *get(&unit.sources, pending.source)?)))
+        else {
+            return Watched::Branch;
+        };
+        let skip = match unit.loop_role(source) {
+            Some(LoopRole::Skip { skip, .. }) => Some(skip),
+            _ => None,
+        };
+        let mut reached = unit
+            .successors(source)
             .iter()
-            .filter(|successor| return successor.start == op);
-        match (reached.next().copied(), reached.next()) {
+            .copied()
+            .filter(|successor| return successor.probe == probe);
+        match (reached.next(), reached.next()) {
             (Some(successor), None) => {
                 self.taken(
                     recording,
@@ -1551,16 +1726,12 @@ impl Engine {
                     successor,
                     pending.started,
                 );
-                if skip.is_some_and(|skip| return skip != successor.outcome) {
+                if skip.is_some_and(|skip| return skip != successor.outcome()) {
                     return Watched::LoopStart;
                 }
             }
-            (Some(_), Some(_)) if recording => {
-                let several: Vec<Successor> = successors
-                    .iter()
-                    .filter(|successor| return successor.start == op)
-                    .copied()
-                    .collect();
+            (Some(first), Some(second)) if recording => {
+                let several: Vec<Successor> = [first, second].into_iter().chain(reached).collect();
                 self.path_takes(id, frame, &several);
             }
             (None, _) | (Some(_), Some(_)) => {}
@@ -1580,15 +1751,19 @@ impl Engine {
         }
     }
 
-    unsafe fn decide(&self, id: UnitId, frame: Frame, source: &SourceProbe) -> Verdict {
-        let Some(opcodes) = self.units.get(id).and_then(|unit| return unit.opcodes) else {
+    unsafe fn decide(&self, id: UnitId, frame: Frame, source: SourceProbe) -> Verdict {
+        let Some((unit, opcodes)) = self
+            .units
+            .get(id)
+            .and_then(|unit| return Some((unit, unit.opcodes?)))
+        else {
             return Verdict::Unknown;
         };
         let pick = |branch: Branch| -> Verdict {
-            let mut found = source
-                .successors
+            let mut found = unit
+                .successors(source)
                 .iter()
-                .filter(|successor| return successor.branch == branch);
+                .filter(|successor| return successor.takes(branch));
             return match (found.next(), found.next()) {
                 (Some(successor), None) => Verdict::Taken(*successor),
                 (None, _) => Verdict::Untracked,
@@ -1608,14 +1783,11 @@ impl Engine {
                 Decision::Always => pick(Branch::Target),
                 Decision::Table => {
                     let target = opcov_match_target(frame.execute_data, op, opcodes);
-                    usize::try_from(target).map_or(Verdict::Unknown, |target| {
-                        return source
-                            .successors
-                            .iter()
-                            .find(|successor| return successor.start == target)
-                            .map_or(Verdict::Untracked, |successor| {
-                                return Verdict::Taken(*successor);
-                            });
+                    u32::try_from(target).map_or(Verdict::Unknown, |target| {
+                        return unit
+                            .successors_at(source, target)
+                            .next()
+                            .map_or(Verdict::Untracked, Verdict::Taken);
                     })
                 }
                 Decision::Enter if opcov_foreach_fills(frame.execute_data, op) => {
@@ -1641,9 +1813,9 @@ impl Engine {
         let Some(label) = self.label else {
             return After::Restored;
         };
-        let Some((armed, op, source)) = self.units.get(id).and_then(|unit| {
+        let Some((armed, source)) = self.units.get(id).and_then(|unit| {
             let slot = unit.probes.get(probe)?;
-            return Some((slot.armed, unit.op(probe)?, slot.source));
+            return Some((slot.armed, slot.source));
         }) else {
             return After::Restored;
         };
@@ -1651,7 +1823,7 @@ impl Engine {
             return After::Restored;
         };
         let watched = if armed.contains(Role::Watch) {
-            self.resolve_watch(recording, id, frame, op)
+            self.resolve_watch(recording, id, frame, number)
         } else {
             Watched::Nothing
         };
@@ -1732,14 +1904,13 @@ impl Engine {
         frame: Frame,
         label: Handler,
     ) {
-        let Some(source) = self
-            .units
-            .get(id)
-            .and_then(|unit| return get(&unit.sources, number))
-        else {
+        let Some((source, role)) = self.units.get(id).and_then(|unit| {
+            let source = *get(&unit.sources, number)?;
+            return Some((source, unit.loop_role(source)));
+        }) else {
             return;
         };
-        let started = matches!(source.loop_role, Some(LoopRole::Fetch { .. })).then(|| {
+        let started = matches!(role, Some(LoopRole::Fetch { .. })).then(|| {
             // SAFETY: an FE_FETCH opcode of the running frame; only engine state is read.
             return unsafe { opcov_foreach_started(frame.execute_data, frame.opline) } == 1;
         });

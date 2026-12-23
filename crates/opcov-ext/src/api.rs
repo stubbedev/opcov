@@ -25,12 +25,13 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     accepts_no_arguments,
+    branches::Successor,
     code::{Code, Explained},
     compiler,
     conflicts::{Conflict, Conflicts, Environment},
     engine::{
         Covered, Engine, FileId, FileRecord, OffReason, Ordered, Probe, Role, Roles, Unit, Verdict,
-        with_engine,
+        slot_of, with_engine,
     },
     guard::{COLLECTION, Caught, EntryPoint, guard},
     info, ini,
@@ -769,12 +770,12 @@ impl Engine {
             .files
             .function(unit.function)
             .map_or_else(String::new, |record| return record.key.to_string());
+        let name = |successor: &Successor| return OutcomeId::new(successor.outcome()).to_string();
         let watched_by: Vec<String> = unit
-            .sources
+            .successors
             .iter()
-            .flat_map(|source| return source.successors.iter())
             .filter(|successor| return successor.probe == number)
-            .map(|successor| return OutcomeId::new(successor.outcome).to_string())
+            .map(name)
             .collect();
         let loop_entries: Vec<String> = unit
             .loop_entries(number)
@@ -805,17 +806,13 @@ impl Engine {
         }
         let source_outcomes: Vec<String> = probe
             .source
-            .and_then(|source| return unit.sources.get(usize::try_from(source).ok()?))
-            .map_or_else(Vec::new, |source| {
-                return source
-                    .successors
-                    .iter()
-                    .map(|successor| return OutcomeId::new(successor.outcome).to_string())
-                    .collect();
+            .and_then(|source| return unit.sources.get(slot_of(source)))
+            .map_or_else(Vec::new, |&source| {
+                return unit.successors(source).iter().map(name).collect();
             });
         return json!({
             "function": function,
-            "op": unit.ops.get(usize::try_from(number).unwrap_or(usize::MAX)),
+            "op": unit.op(number),
             "line": probe.line.map(Line::get),
             "roles": role_names(roles),
             "armed": role_names(probe.armed),
