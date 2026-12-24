@@ -1,4 +1,4 @@
-use core::{ffi::c_int, slice};
+use core::{ffi::c_int, iter, slice};
 use std::sync::OnceLock;
 
 use opcov_sys::{
@@ -46,14 +46,24 @@ impl Opcodes {
         }
     }
 
-    fn contains(self, opcode: u8) -> bool {
-        let (word, bit) = Self::locate(opcode);
-        return self.0.get(word).is_some_and(|bits| return bits & bit != 0);
-    }
-
     fn probed(self) -> impl Iterator<Item = u8> {
-        return (0..=u8::MAX)
-            .filter(move |&opcode| return opcode != ZEND_USER_OPCODE && self.contains(opcode));
+        let mut words = self.0;
+        let (word, bit) = Self::locate(ZEND_USER_OPCODE);
+        if let Some(bits) = words.get_mut(word) {
+            *bits &= !bit;
+        }
+        return (0_u8..).zip(words).flat_map(|(word, mut bits)| {
+            return iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let low = bits.trailing_zeros();
+                bits &= bits.wrapping_sub(1);
+                return u8::try_from(low)
+                    .ok()
+                    .map(|low| return word.wrapping_shl(6) | low);
+            });
+        });
     }
 }
 
@@ -370,4 +380,29 @@ unsafe extern "C" fn probe(execute_data: *mut zend_execute_data) -> c_int {
         // SAFETY: as above.
         Outcome::Forward => unsafe { forward(execute_data) },
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probed_lists_inserted_opcodes_in_order_without_the_user_opcode() {
+        let mut opcodes = Opcodes::default();
+        for opcode in [255, 0, 64, ZEND_USER_OPCODE, 63, 128, 64] {
+            opcodes.insert(opcode);
+        }
+        assert_eq!(
+            opcodes.probed().collect::<Vec<_>>(),
+            [0, 63, 64, 128, 255],
+            "each inserted opcode once, ascending, ZEND_USER_OPCODE left out"
+        );
+        assert!(
+            Opcodes::ALL
+                .probed()
+                .eq((0..=u8::MAX).filter(|&opcode| return opcode != ZEND_USER_OPCODE)),
+            "every opcode but ZEND_USER_OPCODE"
+        );
+        assert_eq!(Opcodes::default().probed().count(), 0, "nothing inserted");
+    }
 }
