@@ -11,6 +11,8 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
 ### Added
 
 - `opcov check` runs without `--report`, for a PHP without the extension: it
@@ -51,12 +53,20 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov consumers` and `graph` keep what each file uses in `.opcov/results-go.cache`. The next
   search analyses only the files a change can affect, and none when nothing changed
   ([docs/cli.md](docs/cli.md#the-caches)).
+- The extension finds a file's selection without allocating, and switching a function
+  outside the collect paths back to its real handlers walks only the opcodes it uses:
+  about 25M fewer instructions on symfony/string's suite.
 - The extension needs less memory: the hits of a test take one to two bytes each instead
   of twelve, and a function keeps its branches and loops instead of its control-flow
   graph. `\opcov\write_report()` builds the entries of the report on every core.
 - `opcov consumers`, `graph` and `check` analyse fewer files, and a trait once for all the
-  classes it is the same in: a question about one method of a Laravel project takes about
-  half the work, and Blade templates compile with a quarter of the memory.
+  classes it is the same in. With the stored index and results, a search on a large
+  Laravel application (monica) with nothing changed takes about 5G instructions instead
+  of 94G, one after an edit 9G to 14G, and Blade templates compile with a quarter of
+  the memory. A search with nothing changed reuses the event listeners it found last
+  time, and skips stored files that cannot use the changed members.
+- The index and results caches are memory-go images mapped read-only. The first run
+  after upgrading rebuilds both and says so once.
 - A function is analysed and gets its probes when it first runs instead of when
   its file is compiled, so code no test calls costs neither time nor memory
   until the report is written
@@ -1188,7 +1198,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.7.0...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.0...main
+[0.8.0]: https://github.com/stubbedev/opcov/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stubbedev/opcov/compare/v0.6.13...v0.7.0
 [0.6.13]: https://github.com/stubbedev/opcov/compare/v0.6.12...v0.6.13
 [0.6.12]: https://github.com/stubbedev/opcov/compare/v0.6.11...v0.6.12
