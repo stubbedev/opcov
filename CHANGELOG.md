@@ -13,6 +13,10 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Added
 
+- `opcov check` runs without `--report`, for a PHP without the extension: it
+  lists git's change since `HEAD` and its consumers, runs every test and exits 1
+  with `check: coverage was not checked`. There is no test selection and no
+  snapshot in that mode ([docs/cli.md](docs/cli.md#opcov-check), #281).
 - `\opcov\finish(?string $test = null)` ends a test like `\opcov\stop($test)` and
   `\opcov\reset()`, without building the hits as a PHP array. `opcov/phpunit` uses it,
   so it needs the extension of the same release
@@ -42,6 +46,8 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Changed
 
+- `opcov check --ignore` needs `--report`, and the error for a test command that
+  wrote no report suggests leaving out `--report` to check without coverage (#281).
 - `opcov consumers` and `graph` keep what each file uses in `.opcov/results-go.cache`. The next
   search analyses only the files a change can affect, and none when nothing changed
   ([docs/cli.md](docs/cli.md#the-caches)).
@@ -115,6 +121,9 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- `graph` and `consumers` answer in their own process when the project's socket
+  path is too long for a Unix socket and `XDG_RUNTIME_DIR` is not set, instead of
+  failing. `serve` and `check`, which start a server, still refuse (#282).
 - `opcov consumers` reports uses whose name is not in the source, such as
   `$post->load($relation)`, also when nothing else in the file names the target.
   Only `opcov serve` found them.
