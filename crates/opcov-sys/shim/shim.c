@@ -533,6 +533,31 @@ bool opcov_foreach_fills(const zend_execute_data *execute_data, const zend_op *o
 	return Z_TYPE_P(value) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL_P(value)) > 0;
 }
 
+int opcov_foreach_next(const zend_execute_data *execute_data, const zend_op *op)
+{
+	const zval *iteration = EX_VAR(op->op1.var);
+	if (Z_TYPE_P(iteration) != IS_ARRAY) {
+		return -1;
+	}
+	const HashTable *array = Z_ARRVAL_P(iteration);
+	for (uint32_t position = Z_FE_POS_P(iteration); position < array->nNumUsed; position++) {
+		const zval *value = HT_IS_PACKED(array) ? &array->arPacked[position] : &array->arData[position].val;
+		if (!Z_ISUNDEF_P(value)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+bool opcov_foreach_assigns_quietly(const zend_execute_data *execute_data, const zend_op *op)
+{
+	if (op->op2_type != IS_CV) {
+		return true;
+	}
+	const zval *variable = EX_VAR(op->op2.var);
+	return !Z_REFCOUNTED_P(variable) || Z_TYPE_P(variable) == IS_STRING;
+}
+
 int opcov_foreach_started(const zend_execute_data *execute_data, const zend_op *op)
 {
 	zval *iteration = EX_VAR(op->op1.var);

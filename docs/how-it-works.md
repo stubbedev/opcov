@@ -222,11 +222,14 @@ A source learns the outcome one of two ways:
   real handler runs: truthiness for `JMPZ`/`JMPNZ`/`_EX`/`JMP_SET`, set and not
   null for `COALESCE`, null for `JMP_NULL`, the jump-table lookup for `MATCH`,
   always the target for `JMP` and `FAST_CALL`, the class of the exception for
-  `CATCH` (looked up without autoloading, as PHP does).
-- **Successor watch.** For everything else (`FE_RESET_*`, `FE_FETCH_*`,
-  engine jumps), and whenever evaluating could run user code or emit a
-  warning (an undefined variable, an object with a cast handler such as GMP),
-  the source puts one-shot `Watch` roles on its successors that still have an
+  `CATCH` (looked up without autoloading, as PHP does), an array with elements
+  for `FE_RESET_*`, and whether an array has an element left for `FE_FETCH_R`.
+- **Successor watch.** For everything else (a `foreach` over an object or by
+  reference, engine jumps), and whenever evaluating could run user code or emit
+  a warning (an undefined variable, an object with a cast handler such as GMP),
+  the source watches instead. So does a `foreach` whose next element replaces an
+  array, an object or a reference in the loop variable: that can run a destructor
+  or throw, and then the body is not entered. The source puts one-shot `Watch` roles on its successors that still have an
   unseen outcome and records the frame as pending. A jump transfers control
   directly, so the next probe that fires in the same frame is on the successor
   that was taken.
@@ -234,7 +237,7 @@ A source learns the outcome one of two ways:
 ```mermaid
 sequenceDiagram
     participant VM
-    participant S as Source probe (FE_FETCH)
+    participant S as Source probe (FE_FETCH over an iterator)
     participant W as Watch probe (successor)
     VM->>S: execute source
     S->>S: no pure decision: watch successors, pending = (frame, source)
@@ -277,7 +280,8 @@ last `reset()`:
 
 A `Source` that stays armed often fires for an outcome it has already shown.
 After the first such firing, two bits in the opcode's table entry say which
-values of its operand teach nothing (for `FE_RESET_*`: an array with elements).
+values of its operand teach nothing (for `FE_RESET_*`: an array with elements;
+for `FE_FETCH_R`: an array with, or without, an element left).
 Later firings read the operand, find the bit and return before the engine is
 entered. Arming, disarming or a new outcome clears the bits.
 

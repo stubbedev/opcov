@@ -10,8 +10,9 @@ use opcov_core::{
 use opcov_sys::{
     IS_SMART_BRANCH_JMPNZ, IS_SMART_BRANCH_JMPZ, IS_TMP_VAR, OPCOV_CATCH_MATCHES, OPCOV_CATCH_NEXT,
     opcov_branch_null, opcov_branch_set, opcov_branch_truth, opcov_catch, opcov_constant_truth,
-    opcov_fast_call_threw, opcov_fast_call_var, opcov_foreach_fills, opcov_foreach_started,
-    opcov_match_target, zend_execute_data, zend_op, zend_op_array,
+    opcov_fast_call_threw, opcov_fast_call_var, opcov_foreach_assigns_quietly, opcov_foreach_fills,
+    opcov_foreach_next, opcov_foreach_started, opcov_match_target, zend_execute_data, zend_op,
+    zend_op_array,
 };
 
 use crate::{
@@ -46,6 +47,7 @@ pub(crate) enum Decision {
     Always,
     Table,
     Enter,
+    Fetch,
     Catch,
     Watch,
 }
@@ -60,6 +62,7 @@ impl Decision {
             Opcode::Jmp | Opcode::FastCall => Self::Always,
             Opcode::Match => Self::Table,
             Opcode::FeResetR | Opcode::FeResetRw => Self::Enter,
+            Opcode::FeFetchR => Self::Fetch,
             Opcode::Catch => Self::Catch,
             _ => Self::Watch,
         };
@@ -69,7 +72,7 @@ impl Decision {
         let jumps = match self {
             Self::Truth { jump_when } => value == jump_when,
             Self::Set | Self::Null => value,
-            Self::Enter => !value,
+            Self::Enter | Self::Fetch => !value,
             Self::Always | Self::Table | Self::Catch | Self::Watch => return None,
         };
         return Some(if jumps {
@@ -87,6 +90,7 @@ impl Decision {
                 Self::Truth { .. } => opcov_branch_truth(frame.execute_data, frame.opline),
                 Self::Set => opcov_branch_set(frame.execute_data, frame.opline),
                 Self::Null => opcov_branch_null(frame.execute_data, frame.opline),
+                Self::Fetch => opcov_foreach_next(frame.execute_data, frame.opline),
                 Self::Enter => {
                     return opcov_foreach_fills(frame.execute_data, frame.opline).then_some(true);
                 }
@@ -100,6 +104,14 @@ impl Decision {
             1 => Some(true),
             _ => None,
         };
+    }
+
+    unsafe fn runs_no_code(self, value: bool, frame: Frame) -> bool {
+        // SAFETY: the caller passes the frame and opline the VM is executing; only the type of the
+        // loop variable is read.
+        return self != Self::Fetch
+            || !value
+            || unsafe { opcov_foreach_assigns_quietly(frame.execute_data, frame.opline) };
     }
 }
 
@@ -1116,10 +1128,16 @@ impl Unit {
         if self.records_paths() || forced_watch() {
             return Settled::default();
         }
-        let skip = match self.loop_role(source) {
-            None => None,
-            Some(LoopRole::Skip { skip, .. }) => Some(skip),
-            Some(LoopRole::Fetch { .. } | LoopRole::PreTest { .. } | LoopRole::PostTest { .. }) => {
+        let (skip, zero_open, second_open) = match self.loop_role(source) {
+            None => (None, false, false),
+            Some(LoopRole::Skip { skip, .. }) => (Some(skip), false, false),
+            Some(LoopRole::Fetch { looped, .. }) => {
+                let Some(state) = get(&self.loops, looped) else {
+                    return Settled::default();
+                };
+                (None, state.zero_wanted(), !state.second_seen)
+            }
+            Some(LoopRole::PreTest { .. } | LoopRole::PostTest { .. }) => {
                 return Settled::default();
             }
         };
@@ -1131,7 +1149,8 @@ impl Unit {
                     .filter(|successor| return successor.takes(branch));
                 return taken.next().is_none_or(|successor| {
                     let outcome = successor.outcome();
-                    return self.seen(outcome) && skip != Some(outcome);
+                    let teaches_the_loop = if value { second_open } else { zero_open };
+                    return self.seen(outcome) && skip != Some(outcome) && !teaches_the_loop;
                 }) && taken.next().is_none();
             });
         };
@@ -1547,12 +1566,12 @@ impl Engine {
         return true;
     }
 
-    fn take_loop(&mut self, recording: bool, id: UnitId, looped: u32, zero: bool) {
+    fn take_loop(&mut self, recording: bool, id: UnitId, looped: u32, zero: bool) -> bool {
         let Some(unit) = self.units.get_mut(id) else {
-            return;
+            return false;
         };
         let Some(state) = get_mut(&mut unit.loops, looped) else {
-            return;
+            return false;
         };
         let flag = if zero {
             &mut state.zero_seen
@@ -1560,7 +1579,7 @@ impl Engine {
             &mut state.second_seen
         };
         if *flag || (zero && !state.zero_possible) {
-            return;
+            return false;
         }
         *flag = true;
         let saturated = state.saturated();
@@ -1578,6 +1597,7 @@ impl Engine {
             self.activations.forget(id, looped);
         }
         self.emit(recording, id, hit);
+        return true;
     }
 
     fn taken(
@@ -1598,25 +1618,22 @@ impl Engine {
             .units
             .get(id)
             .and_then(|unit| return unit.loop_role(*get(&unit.sources, source)?));
-        if !newly_seen && role.is_none() {
-            return;
-        }
-        match role {
+        let learned = match role {
             Some(LoopRole::Skip { looped, skip }) if outcome == skip => {
-                self.take_loop(recording, id, looped, true);
+                self.take_loop(recording, id, looped, true)
             }
             Some(LoopRole::Fetch { looped, back, .. })
                 if outcome == back && started == Some(true) =>
             {
-                self.take_loop(recording, id, looped, false);
+                self.take_loop(recording, id, looped, false)
             }
             Some(LoopRole::Fetch { looped, exit, .. })
                 if outcome == exit && started == Some(false) =>
             {
-                self.take_loop(recording, id, looped, true);
+                self.take_loop(recording, id, looped, true)
             }
             Some(LoopRole::PostTest { looped, back }) if outcome == back => {
-                self.take_loop(recording, id, looped, false);
+                self.take_loop(recording, id, looped, false)
             }
             Some(LoopRole::PreTest { looped, back, .. }) if outcome == back => {
                 let before = self.activations.iterate(frame.key(), id, looped);
@@ -1624,6 +1641,7 @@ impl Engine {
                     self.take_loop(recording, id, looped, false);
                 }
                 self.first_test_ran(id, looped, before);
+                true
             }
             Some(LoopRole::PreTest { looped, exit, .. }) if outcome == exit => {
                 let before = self.activations.leave(frame.key(), id, looped);
@@ -1631,10 +1649,12 @@ impl Engine {
                     self.take_loop(recording, id, looped, true);
                 }
                 self.first_test_ran(id, looped, before);
+                true
             }
-            Some(_) | None => {}
-        }
-        if let Some(label) = self.label
+            Some(_) | None => false,
+        };
+        if (newly_seen || learned)
+            && let Some(label) = self.label
             && let Some(unit) = self.units.get_mut(id)
         {
             // SAFETY: the unit is alive while its probes fire.
@@ -1783,9 +1803,14 @@ impl Engine {
         // the opcode's operands and never run user code.
         return unsafe {
             match source.decision {
-                Decision::Truth { .. } | Decision::Set | Decision::Null | Decision::Enter => source
+                Decision::Truth { .. }
+                | Decision::Set
+                | Decision::Null
+                | Decision::Enter
+                | Decision::Fetch => source
                     .decision
                     .evaluate(frame)
+                    .filter(|&value| return source.decision.runs_no_code(value, frame))
                     .and_then(|value| return source.decision.branch(value))
                     .map_or(Verdict::Unknown, pick),
                 Decision::Always => pick(Branch::Target),
