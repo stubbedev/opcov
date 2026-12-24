@@ -1,7 +1,7 @@
 # Installing opcov
 
-opcov is a PHP extension, `opcov.so`, plus the `opcov` command-line tool for
-merging and converting reports. Every channel below installs a prebuilt
+opcov is a PHP extension, `opcov.so`, plus the `opcov` command-line tool, which
+[runs without the extension](#the-opcov-command). Every channel below installs a prebuilt
 extension, so none of them needs Rust. An extension only loads into the PHP it
 was built for: the same PHP minor version (8.4, 8.5, 8.6), the same thread
 safety (NTS or ZTS) and a non-debug build. Pick the artifact that matches
@@ -241,9 +241,18 @@ image.
 
 ## The `opcov` command
 
-The `opcov` command-line tool (`merge`, `convert`, `gate`, `impact`, `doctor`;
-[cli.md](cli.md)) is a separate native binary. Every release carries it,
-statically linked on Linux:
+The `opcov` command-line tool ([cli.md](cli.md)) is a separate native binary. It
+runs without PHP and without the extension:
+
+- `consumers`, `graph` and `serve` read the project's source and Composer's
+  autoload maps.
+- `merge`, `convert`, `gate`, `impact`, `stitch` and `doctor --report` read
+  reports, which another machine or a container may have written.
+- `check` runs your test command, which has to write a report. Only the PHP that
+  runs the tests needs the extension.
+- `doctor` without `--report` checks a PHP binary, so it needs one.
+
+Every release carries the binary, statically linked on Linux:
 
 | Asset | Platform |
 |---|---|
