@@ -48,7 +48,7 @@ func (f *framework) occurrences(r Reference, scope index.Scope) []occurrence {
 	case SerializedUse:
 		return []occurrence{serialized{models: r.Models}}
 	case RelationUse:
-		return []occurrence{relationNamed{models: r.Models, path: r.Path}}
+		return []occurrence{namedRelation(f.h, r.Models, r.Path)}
 	case ServedUse:
 		return []occurrence{served{servers: r.Servers}}
 	case PropertyUse:

@@ -3,6 +3,7 @@ package consumers
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -376,29 +377,47 @@ func relatedClasses(h *index.Hierarchy, models Classes, relation string) Classes
 	return found.with(found.Known)
 }
 
+type relationStep struct {
+	name     string
+	on, next Classes
+}
+
 type relationNamed struct {
-	models Classes
-	path   relationPath
+	unnamed bool
+	steps   func() []relationStep
+}
+
+func namedRelation(h *index.Hierarchy, models Classes, path relationPath) relationNamed {
+	return relationNamed{unnamed: path == nil, steps: sync.OnceValue(func() []relationStep { return followRelation(h, models, path) })}
+}
+
+func followRelation(h *index.Hierarchy, models Classes, path relationPath) []relationStep {
+	if path == nil {
+		return []relationStep{{on: models, next: relatedClasses(h, models, "")}}
+	}
+	var steps []relationStep
+	for _, name := range path {
+		next := relatedClasses(h, models, name)
+		steps = append(steps, relationStep{name: name, on: models, next: next})
+		if len(next.Known) == 0 {
+			break
+		}
+		models = next
+	}
+	return steps
 }
 
 func (relationNamed) occurs() {}
 
-func (r relationNamed) steps(h *index.Hierarchy, reaches func(step string, on, next Classes) (target.Resolution, bool)) (target.Resolution, bool) {
-	if r.path == nil {
-		_, ok := reaches("", r.models, relatedClasses(h, r.models, ""))
-		return target.Unresolved(target.UnknownName), ok
-	}
+func (r relationNamed) reached(reaches func(relationStep) (target.Resolution, bool)) (target.Resolution, bool) {
 	best, found := target.Resolution(0), false
-	on := r.models
-	for _, step := range r.path {
-		next := relatedClasses(h, on, step)
-		if reached, ok := reaches(step, on, next); ok && (!found || reached < best) {
+	for _, step := range r.steps() {
+		if reached, ok := reaches(step); ok && (!found || reached < best) {
 			best, found = reached, true
 		}
-		if len(next.Known) == 0 {
-			break
-		}
-		on = next
+	}
+	if r.unnamed {
+		best = target.Unresolved(target.UnknownName)
 	}
 	return best, found
 }
@@ -414,7 +433,7 @@ func fetchedModels(f *framework, o occurrence, methods []string, fetches func(Cl
 			return fetches(relatedClasses(f.h, at.models, at.key.name))
 		}
 	case relationNamed:
-		return at.steps(f.h, func(_ string, _, next Classes) (target.Resolution, bool) { return fetches(next) })
+		return at.reached(func(step relationStep) (target.Resolution, bool) { return fetches(step.next) })
 	}
 	return 0, false
 }
@@ -441,11 +460,11 @@ func (m modelRelation) reached(f *framework, o occurrence) (target.Resolution, b
 		r, ok := owned(at.models)
 		return r.Max(sure), ok
 	case relationNamed:
-		r, ok := at.steps(f.h, func(step string, on, _ Classes) (target.Resolution, bool) {
-			if step != "" && !strings.EqualFold(step, m.name) {
+		r, ok := at.reached(func(step relationStep) (target.Resolution, bool) {
+			if step.name != "" && !strings.EqualFold(step.name, m.name) {
 				return 0, false
 			}
-			return owned(on)
+			return owned(step.on)
 		})
 		return r.Max(m.sure), ok
 	}

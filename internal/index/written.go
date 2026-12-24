@@ -600,8 +600,15 @@ func (r *writeReader) called(n ast.Node) {
 	}) {
 		r.scope.anything = true
 	}
-	args := ast.ArgsOf(n).Args()
-	if args.Len() == 0 {
+	var given []ast.Expr
+	for _, arg := range ast.ArgsOf(n).Args().All() {
+		rewrittenBy(arg.Value(), func(target ast.Expr) {
+			if r.follows(target) {
+				given = append(given, target)
+			}
+		})
+	}
+	if len(given) == 0 {
 		return
 	}
 	written := r.rewritten
@@ -612,9 +619,19 @@ func (r *writeReader) called(n ast.Node) {
 		written = r.suspectedStatic
 	case lends:
 	}
-	for _, arg := range args.All() {
-		rewrittenBy(arg.Value(), written)
+	for _, target := range given {
+		written(target)
 	}
+}
+
+func (r *writeReader) follows(target ast.Expr) bool {
+	switch target.Kind() {
+	case ast.KindVariable:
+		return r.scope.rewritten != nil
+	case ast.KindPropertyFetch, ast.KindStaticPropertyFetch:
+		return true
+	}
+	return false
 }
 
 func (r *writeReader) unnamed() { r.found.unnamed[strings.ToLower(r.scope.class)] = true }
@@ -622,7 +639,7 @@ func (r *writeReader) unnamed() { r.found.unnamed[strings.ToLower(r.scope.class)
 func (r *writeReader) rewritten(target ast.Expr) {
 	switch target.Kind() {
 	case ast.KindVariable:
-		if r.scope.rewritten != nil {
+		if r.follows(target) {
 			r.scope.rewritten[ast.VariableName(r.source.Src, ast.Narrow[ast.Variable](target))] = true
 		}
 	case ast.KindPropertyFetch:
