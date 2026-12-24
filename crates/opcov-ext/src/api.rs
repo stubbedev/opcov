@@ -217,12 +217,12 @@ unsafe extern "C" fn start(execute_data: *mut zend_execute_data, _return_value: 
             return;
         }
         let started = with_engine(|engine| {
-            if engine.collecting {
+            if engine.fired.collecting {
                 return false;
             }
             engine.attribute_strays(Bucket::BetweenTests);
             engine.paths.cut_all();
-            engine.collecting = true;
+            engine.fired.collecting = true;
             return true;
         });
         if started == Some(false) {
@@ -236,7 +236,7 @@ unsafe extern "C" fn start(execute_data: *mut zend_execute_data, _return_value: 
 
 impl Engine {
     fn end_collection(&mut self, test: Option<&str>) {
-        self.collecting = false;
+        self.fired.collecting = false;
         self.completed_cycles = self.completed_cycles.saturating_add(1);
         self.drop_pending();
         let subject = test.map(|test| return Subject::Test(test.to_owned()));
@@ -316,12 +316,12 @@ unsafe fn end(
             TestArgument::Given(test) => Some(test),
         };
         if let Some(reason) = off_reason() {
-            with_engine(|engine| engine.collecting = false);
+            with_engine(|engine| engine.fired.collecting = false);
             refuse(&reason);
             return;
         }
         let ended = with_engine(|engine| -> Caught<bool> {
-            if !engine.collecting {
+            if !engine.fired.collecting {
                 return Ok(false);
             }
             engine.end_collection(test);
@@ -378,7 +378,7 @@ unsafe extern "C" fn reset(execute_data: *mut zend_execute_data, _return_value: 
             return;
         }
         let collecting = with_engine(|engine| {
-            if engine.collecting {
+            if engine.fired.collecting {
                 return true;
             }
             engine.rearm_every_hit();
@@ -453,7 +453,7 @@ unsafe extern "C" fn attribute_outside(
             return;
         }
         let collecting = with_engine(|engine| {
-            if engine.collecting {
+            if engine.fired.collecting {
                 return true;
             }
             engine.attribute_strays(bucket);
@@ -680,7 +680,7 @@ impl Engine {
             "files_failed": failed.len(),
             "units": self.units.count_live(),
             "probes_installed": self.counters.probes_installed,
-            "probes_fired": self.counters.probes_fired,
+            "probes_fired": self.fired.count,
             "probes_rearmed": self.counters.probes_rearmed,
             "watches_installed": self.counters.watches_installed,
             "pending_discards": self.counters.pending_discards,
@@ -717,7 +717,7 @@ fn status(engine: Option<&Engine>, reason: Option<&OffReason>, environment: &Env
         .collect();
     return json!({
         "enabled": ini::enabled(),
-        "collecting": engine.is_some_and(|engine| return engine.collecting),
+        "collecting": engine.is_some_and(|engine| return engine.fired.collecting),
         "off_reason": reason.map(ToString::to_string),
         "off_code": reason.map(|reason| return reason.code().name()),
         "owner_thread": threads::owner().name(),
@@ -1179,7 +1179,7 @@ unsafe extern "C" fn write_report(execute_data: *mut zend_execute_data, _return_
         }
         compiler::record(None);
         let Some(written) = with_engine(|engine| {
-            if engine.collecting {
+            if engine.fired.collecting {
                 return Err(Refusal::new(
                     Exception::Logic,
                     "called while collecting; call opcov\\stop() first",

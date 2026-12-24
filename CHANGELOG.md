@@ -18,6 +18,9 @@ as the release notes, and refuses to release a version that has no section here.
   rewrites a cache needs about 95 MB less memory.
 - `OpCov\PHPUnit\Driver` no longer reads the branches of each file when PHPUnit
   collects line coverage only.
+- Collecting coverage costs about a third fewer instructions per test on
+  symfony/string: a `foreach` over an array reads its next step from the array,
+  and most probes record without entering the slower guarded path.
 
 ### Fixed
 

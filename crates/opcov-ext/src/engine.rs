@@ -300,6 +300,9 @@ impl Role {
 pub(crate) struct Roles(u8);
 
 impl Roles {
+    pub(crate) const SIMPLE: Self =
+        Self(Role::Line.bit() | Role::Landing.bit() | Role::LoopEntry.bit() | Role::Source.bit());
+
     pub(crate) const fn of(role: Role) -> Self {
         return Self(role.bit());
     }
@@ -318,6 +321,10 @@ impl Roles {
 
     pub(crate) const fn is_empty(self) -> bool {
         return self.0 == 0;
+    }
+
+    pub(crate) const fn within(self, others: Self) -> bool {
+        return self.0 & !others.0 == 0;
     }
 
     pub(crate) fn iter(self) -> impl Iterator<Item = Role> {
@@ -448,6 +455,9 @@ impl Unit {
         let (Some(slot), Some(&op)) = (self.probes.get_mut(probe), self.ops.get(probe)) else {
             return;
         };
+        if slot.armed.contains(role) {
+            return;
+        }
         slot.armed.insert(role);
         self.probed.settle(op, Settled::default());
         if let Some(opcodes) = self.opcodes {
@@ -461,6 +471,9 @@ impl Unit {
         let (Some(slot), Some(&op)) = (self.probes.get_mut(probe), self.ops.get(probe)) else {
             return;
         };
+        if !slot.armed.contains(role) {
+            return;
+        }
         slot.armed.remove(role);
         self.probed.settle(op, Settled::default());
         if slot.armed.is_empty()
@@ -624,6 +637,21 @@ pub(crate) struct Fired {
     pub(crate) hits: Vec<FiredRef>,
     pub(crate) strays: Vec<FiredRef>,
     pub(crate) stopped: Vec<FiredRef>,
+    pub(crate) collecting: bool,
+    pub(crate) count: u64,
+}
+
+impl Fired {
+    pub(crate) fn record(&mut self, id: UnitId, unit: &mut Unit, hit: Hit) {
+        self.count = self.count.saturating_add(1);
+        unit.pending = unit.pending.saturating_add(1);
+        let list = if self.collecting {
+            &mut self.hits
+        } else {
+            &mut self.strays
+        };
+        list.push(FiredRef { unit: id, hit });
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1048,7 +1076,6 @@ pub(crate) struct Request {
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
     pub(crate) probes_installed: u64,
-    pub(crate) probes_fired: u64,
     pub(crate) probes_rearmed: u64,
     pub(crate) watches_installed: u64,
     pub(crate) pending_discards: u64,
@@ -1084,7 +1111,6 @@ pub(crate) struct Engine {
     pub(crate) fired: Fired,
     pub(crate) pending: Vec<Pending>,
     pub(crate) activations: Activations,
-    pub(crate) collecting: bool,
     pub(crate) completed_cycles: u64,
     pub(crate) counters: Counters,
     pub(crate) scratch: Scratch,
@@ -1105,7 +1131,6 @@ impl Engine {
             fired: Fired::default(),
             pending: Vec::new(),
             activations: Activations::default(),
-            collecting: false,
             completed_cycles: 0,
             counters: Counters::default(),
             scratch: Scratch::default(),
@@ -1119,19 +1144,6 @@ impl Engine {
             FiredList::Strays => &mut self.fired.strays,
             FiredList::Stopped => &mut self.fired.stopped,
         };
-    }
-
-    pub(crate) fn record(&mut self, fired: FiredRef) {
-        self.counters.probes_fired = self.counters.probes_fired.saturating_add(1);
-        let Some(unit) = self.units.get_mut(fired.unit) else {
-            return;
-        };
-        unit.pending = unit.pending.saturating_add(1);
-        if !self.collecting {
-            self.fired.strays.push(fired);
-            return;
-        }
-        self.fired.hits.push(fired);
     }
 
     pub(crate) fn order_fired(&mut self, list: FiredList) {
@@ -1336,7 +1348,7 @@ pub(crate) fn after_panic() {
         return;
     }
     with_engine(|engine| {
-        engine.collecting = false;
+        engine.fired.collecting = false;
         engine.restore_every_probe();
     });
 }

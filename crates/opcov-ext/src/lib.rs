@@ -221,7 +221,7 @@ fn activate() {
     }
     with_engine(|engine| {
         engine.request = Some(request);
-        engine.collecting = false;
+        engine.fired.collecting = false;
         if probing {
             install(engine);
             if let Some(label) = engine.label {
@@ -254,7 +254,7 @@ unsafe extern "C" fn request_shutdown(
             return;
         }
         let pattern = with_engine(|engine| {
-            engine.collecting = false;
+            engine.fired.collecting = false;
             engine.rearm_all();
             return engine
                 .request

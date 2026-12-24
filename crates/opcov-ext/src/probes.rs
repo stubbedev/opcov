@@ -9,12 +9,10 @@ use opcov_sys::{
 };
 
 use crate::{
-    branches::{After, Frame},
+    branches::{After, Frame, Verdict},
     compiler,
-    engine::{
-        Engine, FiredRef, Handler, Reserved, Role, Roles, UnitId, with_engine, with_idle_engine,
-    },
-    guard::{COLLECTION, EntryPoint, guard},
+    engine::{Engine, Handler, Reserved, Role, Roles, UnitId, with_engine, with_idle_engine},
+    guard::{EntryPoint, guard},
     threads, zend,
 };
 
@@ -197,6 +195,15 @@ enum Outcome {
     Forward,
 }
 
+impl From<After> for Outcome {
+    fn from(after: After) -> Self {
+        return match after {
+            After::Restored => Self::Continue,
+            After::Armed => Self::Forward,
+        };
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Done(Outcome),
@@ -204,33 +211,37 @@ enum Hit {
 }
 
 impl Engine {
-    fn recording(&self) -> bool {
-        return self.request.is_some() && COLLECTION.disabled().is_none();
-    }
-
     unsafe fn hit_simply(&mut self, id: UnitId, frame: Frame) -> Option<Outcome> {
         if !self.pending.is_empty() {
             return None;
         }
-        let recording = self.recording();
-        let unit = self.units.get_mut(id)?;
-        let op = frame.op(unit.opcodes?)?;
-        let probe = unit.probed.probe_at(op)?;
-        if unit.probes.get(probe)?.armed == Roles::of(Role::Line) {
-            let number = u32::try_from(probe).ok()?;
-            // SAFETY: the unit is alive while its probes fire, and the probe is one of its own.
-            unsafe { unit.disarm(probe, Role::Line) };
-            if recording {
-                self.record(FiredRef {
-                    unit: id,
-                    hit: crate::engine::Hit::Line(number),
-                });
-            }
-            return Some(Outcome::Continue);
-        }
+        let mut firing = self.firing(id, frame)?;
+        let op = frame.op(firing.unit.opcodes?)?;
         // SAFETY: the caller passes the frame the VM is executing, which runs this unit's opcodes.
-        let teaches_nothing = unsafe { unit.knows(op, frame) };
-        return teaches_nothing.then_some(Outcome::Forward);
+        if unsafe { firing.unit.knows(op, frame) } {
+            return Some(Outcome::Forward);
+        }
+        let probe = firing.unit.probed.probe_at(op)?;
+        let slot = firing.unit.probes.get(probe)?;
+        let (armed, source) = (slot.armed, slot.source);
+        if armed.is_empty() || !armed.within(Roles::SIMPLE) {
+            return None;
+        }
+        let decided = if armed.contains(Role::Source) {
+            let source = source.filter(|_| return !firing.unit.records_paths())?;
+            // SAFETY: as above.
+            match unsafe { firing.unit.decide(source, frame) } {
+                Verdict::Unknown => return None,
+                verdict @ (Verdict::Taken(_) | Verdict::Untracked) => Some((source, verdict)),
+            }
+        } else {
+            None
+        };
+        firing.arrive(armed, u32::try_from(probe).ok()?);
+        if let Some((source, verdict)) = decided {
+            firing.conclude(source, verdict);
+        }
+        return Some(firing.after(probe).into());
     }
 
     unsafe fn hit(&mut self, op_array: *const zend_op_array, frame: Frame) -> Hit {
@@ -263,13 +274,8 @@ impl Engine {
         }
         #[cfg(feature = "engine-selftest")]
         inject_panic();
-        let recording = self.recording();
         // SAFETY: the frame is the one the VM is executing and the probe belongs to its unit.
-        let after = unsafe { self.trigger(recording, id, probe, frame) };
-        return Hit::Done(match after {
-            After::Restored => Outcome::Continue,
-            After::Armed => Outcome::Forward,
-        });
+        return Hit::Done(unsafe { self.trigger(id, probe, frame) }.into());
     }
 }
 

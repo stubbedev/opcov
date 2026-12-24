@@ -1,4 +1,4 @@
-use core::num::NonZeroU32;
+use core::{num::NonZeroU32, ops::Range};
 
 use opcov_core::{
     cfg::{
@@ -17,9 +17,10 @@ use opcov_sys::{
 
 use crate::{
     engine::{
-        Engine, FileId, FinallyEntry, FinallyProbe, FiredRef, FunctionId, Handler, Hit, Landing,
+        Engine, FileId, FinallyEntry, FinallyProbe, Fired, FunctionId, Handler, Hit, Landing,
         LoopEntry, Map, Probe, ProbedOps, Role, Roles, Settled, Unit, UnitId,
     },
+    guard::COLLECTION,
     lines::{Instr, ProbeSite},
     paths::{PathEntry, PathExit, PathProbes},
     snapshot::PHP,
@@ -232,11 +233,13 @@ pub(crate) struct SourceProbe {
 }
 
 impl SourceProbe {
-    fn successors(self, all: &[Successor]) -> &[Successor] {
+    fn successor_range(self) -> Range<usize> {
         let first = position(self.first_successor);
-        return all
-            .get(first..first.saturating_add(position(self.successors)))
-            .unwrap_or_default();
+        return first..first.saturating_add(position(self.successors));
+    }
+
+    fn successors(self, all: &[Successor]) -> &[Successor] {
+        return all.get(self.successor_range()).unwrap_or_default();
     }
 }
 
@@ -337,15 +340,23 @@ impl LoopState {
         return self.zero_possible && !self.zero_seen;
     }
 
+    const fn wants_test(&self) -> bool {
+        return !self.second_seen || (self.fresh.any() && self.zero_wanted());
+    }
+
+    const fn count_fresh(&mut self, fresh: Fresh) -> bool {
+        let wanted = self.wants_test();
+        self.fresh = fresh;
+        return self.wants_test() != wanted;
+    }
+
     const fn wants(&self, role: LoopRole) -> bool {
         return match role {
             LoopRole::Skip { .. } => self.zero_wanted(),
             LoopRole::Fetch { .. } => {
                 !self.second_seen || (self.reset.is_none() && self.zero_wanted())
             }
-            LoopRole::PreTest { .. } => {
-                !self.second_seen || (self.fresh.any() && self.zero_wanted())
-            }
+            LoopRole::PreTest { .. } => self.wants_test(),
             LoopRole::PostTest { .. } => false,
         };
     }
@@ -970,9 +981,8 @@ impl Layout<'_> {
                 Some(&LoopRole::PostTest { back, .. }) => Some(back),
                 _ => None,
             };
-            let first = position(source.first_successor);
             let own = successors
-                .get_mut(first..first.saturating_add(position(source.successors)))
+                .get_mut(source.successor_range())
                 .unwrap_or_default();
             for successor in own {
                 let outcome = successor.outcome();
@@ -1087,6 +1097,10 @@ impl Unit {
         return source.loop_role?.of(&self.loop_roles).copied();
     }
 
+    fn role_of(&self, source: u32) -> Option<LoopRole> {
+        return self.loop_role(*get(&self.sources, source)?);
+    }
+
     fn successors_at(&self, source: SourceProbe, op: u32) -> impl Iterator<Item = Successor> {
         let probe = self
             .probed
@@ -1099,18 +1113,15 @@ impl Unit {
             .filter(move |successor| return Some(successor.probe) == probe);
     }
 
-    fn placement(&self, source: u32) -> Placement {
-        let Some(&found) = get(&self.sources, source) else {
-            return Placement::Nowhere;
-        };
-        let loop_wants = self.loop_role(found).is_some_and(|role| {
+    fn placement(&self, source: SourceProbe) -> Placement {
+        let loop_wants = self.loop_role(source).is_some_and(|role| {
             return get(&self.loops, role.looped()).is_some_and(|state| return state.wants(role));
         });
         if self.records_paths() || loop_wants {
             return Placement::Source;
         }
         let mut unseen = self
-            .successors(found)
+            .successors(source)
             .iter()
             .filter(|successor| return !self.seen(successor.outcome()))
             .peekable();
@@ -1172,6 +1183,74 @@ impl Unit {
         if let Some(op) = self.op(probe) {
             self.probed.settle(op, Settled::default());
         }
+    }
+
+    fn see(&mut self, outcome: u32) -> bool {
+        let Some(state) = get_mut(&mut self.outcomes, outcome) else {
+            return false;
+        };
+        let newly_seen = !state.seen();
+        state.see();
+        return newly_seen;
+    }
+
+    unsafe fn land(&mut self, probe: u32) -> Option<u32> {
+        let outcome = self.landing(probe)?.outcome;
+        // SAFETY: forwarded from the caller; the unit is alive.
+        unsafe { self.disarm(position(probe), Role::Landing) };
+        return self.see(outcome).then_some(outcome);
+    }
+
+    pub(crate) unsafe fn decide(&self, source: u32, frame: Frame) -> Verdict {
+        let (Some(opcodes), Some(&source), false) =
+            (self.opcodes, get(&self.sources, source), forced_watch())
+        else {
+            return Verdict::Unknown;
+        };
+        let pick = |branch: Branch| -> Verdict {
+            let mut found = self
+                .successors(source)
+                .iter()
+                .filter(|successor| return successor.takes(branch));
+            return match (found.next(), found.next()) {
+                (Some(successor), None) => Verdict::Taken(*successor),
+                (None, _) => Verdict::Untracked,
+                (Some(_), Some(_)) => Verdict::Unknown,
+            };
+        };
+        let op = frame.opline;
+        // SAFETY: the frame and opline are the ones the VM is executing; the evaluators only read
+        // the opcode's operands and never run user code.
+        return unsafe {
+            match source.decision {
+                Decision::Truth { .. }
+                | Decision::Set
+                | Decision::Null
+                | Decision::Enter
+                | Decision::Fetch => source
+                    .decision
+                    .evaluate(frame)
+                    .filter(|&value| return source.decision.runs_no_code(value, frame))
+                    .and_then(|value| return source.decision.branch(value))
+                    .map_or(Verdict::Unknown, pick),
+                Decision::Always => pick(Branch::Target),
+                Decision::Table => {
+                    let target = opcov_match_target(frame.execute_data, op, opcodes);
+                    u32::try_from(target).map_or(Verdict::Unknown, |target| {
+                        return self
+                            .successors_at(source, target)
+                            .next()
+                            .map_or(Verdict::Untracked, Verdict::Taken);
+                    })
+                }
+                Decision::Catch => match opcov_catch(frame.execute_data, op) {
+                    OPCOV_CATCH_MATCHES => pick(Branch::Fallthrough),
+                    OPCOV_CATCH_NEXT => pick(Branch::Target),
+                    _ => Verdict::Untracked,
+                },
+                Decision::Watch => Verdict::Unknown,
+            }
+        };
     }
 
     fn settle_firing(&mut self, source: u32) {
@@ -1253,18 +1332,21 @@ impl Unit {
         }
     }
 
-    fn successor(&self, source: u32, index: usize) -> Option<Successor> {
-        return self
-            .successors(*get(&self.sources, source)?)
-            .get(index)
-            .copied();
-    }
-
     unsafe fn settle_source(&mut self, source: u32, label: Handler) {
-        let placement = self.placement(source);
-        let mut index = 0_usize;
-        while let Some(successor) = self.successor(source, index) {
-            index = index.saturating_add(1);
+        let Some(&found) = get(&self.sources, source) else {
+            return;
+        };
+        let placement = self.placement(found);
+        let armed = get(&self.probes, found.probe)
+            .is_some_and(|slot| return slot.armed.contains(Role::Source));
+        if armed && placement == Placement::Source {
+            self.unsettle(found.probe);
+            return;
+        }
+        for index in found.successor_range() {
+            let Some(&successor) = self.successors.get(index) else {
+                break;
+            };
             if !successor.lands() {
                 continue;
             }
@@ -1278,23 +1360,15 @@ impl Unit {
                 }
             }
         }
-        let Some(probe) = get(&self.sources, source).map(|found| return found.probe) else {
-            return;
-        };
-        let armed =
-            get(&self.probes, probe).is_some_and(|slot| return slot.armed.contains(Role::Source));
-        if armed == (placement == Placement::Source) {
-            self.unsettle(probe);
-            return;
-        }
+        let probe = position(found.probe);
         // SAFETY: forwarded from the caller; the unit is alive.
         unsafe {
             if armed {
-                self.disarm(position(probe), Role::Source);
+                self.disarm(probe, Role::Source);
                 self.set_producer(source, false);
-            } else {
+            } else if placement == Placement::Source {
                 self.set_producer(source, true);
-                self.arm(position(probe), Role::Source, label);
+                self.arm(probe, Role::Source, label);
             }
         }
     }
@@ -1448,7 +1522,7 @@ impl Frame {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Verdict {
+pub(crate) enum Verdict {
     Taken(Successor),
     Untracked,
     Unknown,
@@ -1467,7 +1541,221 @@ pub(crate) enum After {
     Armed,
 }
 
+#[derive(Debug)]
+pub(crate) struct Firing<'e> {
+    id: UnitId,
+    pub(crate) unit: &'e mut Unit,
+    fired: &'e mut Fired,
+    activations: &'e mut Activations,
+    frame: Frame,
+    label: Handler,
+    recording: bool,
+}
+
+impl Firing<'_> {
+    fn record(&mut self, hit: Hit) {
+        if self.recording {
+            self.fired.record(self.id, self.unit, hit);
+        }
+    }
+
+    fn learn_outcome(&mut self, outcome: u32) -> bool {
+        let newly_seen = self.unit.see(outcome);
+        if newly_seen {
+            self.record(Hit::Outcome(outcome));
+        }
+        return newly_seen;
+    }
+
+    fn learn_loop(&mut self, looped: u32, zero: bool) -> bool {
+        let Some(state) = get_mut(&mut self.unit.loops, looped) else {
+            return false;
+        };
+        let flag = if zero {
+            &mut state.zero_seen
+        } else {
+            &mut state.second_seen
+        };
+        if *flag || (zero && !state.zero_possible) {
+            return false;
+        }
+        *flag = true;
+        if state.saturated() {
+            state.fresh = state.fresh.forgotten();
+            // SAFETY: the unit is alive while its probes fire.
+            unsafe { self.unit.disarm_loop_entries(looped) };
+            self.activations.forget(self.id, looped);
+        }
+        self.record(if zero {
+            Hit::Zero(looped)
+        } else {
+            Hit::Second(looped)
+        });
+        return true;
+    }
+
+    fn enter_finally(&mut self, probe: u32) {
+        let Some(entry) = self.unit.finally_entry(probe) else {
+            return;
+        };
+        // SAFETY: the frame is the one the VM is executing; the variable is the finally's fast-call
+        // slot of this op array.
+        if !unsafe { opcov_fast_call_threw(self.frame.execute_data, entry.fast_call) } {
+            return;
+        }
+        self.learn_outcome(entry.outcome);
+        if !self.unit.records_paths() {
+            // SAFETY: the unit is alive while its probes fire.
+            unsafe { self.unit.disarm(position(probe), Role::FinallyEntry) };
+        }
+    }
+
+    fn first_test_ran(&mut self, looped: u32, before: Option<bool>) -> bool {
+        return before == Some(false)
+            && get_mut(&mut self.unit.loops, looped)
+                .is_some_and(|state| return state.count_fresh(state.fresh.tested()));
+    }
+
+    fn enter_loop(&mut self, looped: u32) {
+        let before = self.activations.enter(self.frame.key(), self.id, looped);
+        let Some(state) = get_mut(&mut self.unit.loops, looped) else {
+            return;
+        };
+        if before != Some(false)
+            && state.count_fresh(state.fresh.entered())
+            && let Some(source) = state.source
+        {
+            // SAFETY: the unit is alive while its probes fire.
+            unsafe { self.unit.settle_source(source, self.label) };
+        }
+    }
+
+    pub(crate) fn arrive(&mut self, armed: Roles, probe: u32) {
+        if armed.contains(Role::Line) {
+            // SAFETY: the unit is alive while its probes fire.
+            unsafe { self.unit.disarm(position(probe), Role::Line) };
+            self.record(Hit::Line(probe));
+        }
+        if armed.contains(Role::Landing)
+            // SAFETY: as above.
+            && let Some(outcome) = unsafe { self.unit.land(probe) }
+        {
+            self.record(Hit::Outcome(outcome));
+        }
+        if armed.contains(Role::LoopEntry) {
+            for index in 0.. {
+                let Some(looped) = self.unit.loop_entries(probe).nth(index) else {
+                    break;
+                };
+                self.enter_loop(looped);
+            }
+        }
+    }
+
+    fn started(&self, source: u32) -> Option<bool> {
+        let role = self.unit.role_of(source);
+        return matches!(role, Some(LoopRole::Fetch { .. })).then(|| {
+            // SAFETY: an FE_FETCH opcode of the running frame; only engine state is read.
+            return unsafe { opcov_foreach_started(self.frame.execute_data, self.frame.opline) }
+                == 1;
+        });
+    }
+
+    pub(crate) fn conclude(&mut self, source: u32, verdict: Verdict) {
+        match verdict {
+            Verdict::Taken(successor) => self.taken(source, successor, self.started(source)),
+            Verdict::Untracked | Verdict::Unknown => self.unit.settle_firing(source),
+        }
+    }
+
+    fn taken(&mut self, source: u32, successor: Successor, started: Option<bool>) {
+        let outcome = successor.outcome();
+        let newly_seen = self.learn_outcome(outcome);
+        let role = self.unit.role_of(source);
+        let learned = match role {
+            Some(LoopRole::Skip { looped, skip }) if outcome == skip => {
+                self.learn_loop(looped, true)
+            }
+            Some(LoopRole::Fetch { looped, back, .. })
+                if outcome == back && started == Some(true) =>
+            {
+                self.learn_loop(looped, false)
+            }
+            Some(LoopRole::Fetch { looped, exit, .. })
+                if outcome == exit && started == Some(false) =>
+            {
+                self.learn_loop(looped, true)
+            }
+            Some(LoopRole::PostTest { looped, back }) if outcome == back => {
+                self.learn_loop(looped, false)
+            }
+            Some(LoopRole::PreTest { looped, back, .. }) if outcome == back => {
+                let before = self.activations.iterate(self.frame.key(), self.id, looped);
+                let second = before == Some(true) && self.learn_loop(looped, false);
+                self.first_test_ran(looped, before) || second
+            }
+            Some(LoopRole::PreTest { looped, exit, .. }) if outcome == exit => {
+                let before = self.activations.leave(self.frame.key(), self.id, looped);
+                let zero = before != Some(true) && self.learn_loop(looped, true);
+                self.first_test_ran(looped, before) || zero
+            }
+            Some(_) | None => false,
+        };
+        if newly_seen || learned {
+            // SAFETY: the unit is alive while its probes fire.
+            unsafe { self.unit.settle_source(source, self.label) };
+        } else {
+            self.unit.settle_firing(source);
+        }
+    }
+
+    pub(crate) fn after(&self, probe: usize) -> After {
+        return if self
+            .unit
+            .probes
+            .get(probe)
+            .is_some_and(|slot| return !slot.armed.is_empty())
+        {
+            After::Armed
+        } else {
+            After::Restored
+        };
+    }
+}
+
 impl Engine {
+    pub(crate) fn firing(&mut self, id: UnitId, frame: Frame) -> Option<Firing<'_>> {
+        return Some(Firing {
+            recording: self.recording(),
+            label: self.label?,
+            id,
+            unit: self.units.get_mut(id)?,
+            fired: &mut self.fired,
+            activations: &mut self.activations,
+            frame,
+        });
+    }
+
+    fn recording(&self) -> bool {
+        return self.request.is_some() && COLLECTION.disabled().is_none();
+    }
+
+    fn taken(
+        &mut self,
+        id: UnitId,
+        frame: Frame,
+        source: u32,
+        successor: Successor,
+        started: Option<bool>,
+    ) {
+        if self.recording() {
+            self.path_takes(id, frame, &[successor]);
+        }
+        if let Some(mut firing) = self.firing(id, frame) {
+            firing.taken(source, successor, started);
+        }
+    }
+
     pub(crate) fn drop_pending(&mut self) {
         let pending = core::mem::take(&mut self.pending);
         self.counters.discarded(pending.len());
@@ -1545,151 +1833,6 @@ impl Engine {
         }
     }
 
-    fn emit(&mut self, recording: bool, unit: UnitId, hit: Hit) {
-        if recording {
-            self.record(FiredRef { unit, hit });
-        }
-    }
-
-    fn take_outcome(&mut self, recording: bool, id: UnitId, outcome: u32) -> bool {
-        let Some(unit) = self.units.get_mut(id) else {
-            return false;
-        };
-        let Some(state) = get_mut(&mut unit.outcomes, outcome) else {
-            return false;
-        };
-        if state.seen() {
-            return false;
-        }
-        state.see();
-        self.emit(recording, id, Hit::Outcome(outcome));
-        return true;
-    }
-
-    fn take_loop(&mut self, recording: bool, id: UnitId, looped: u32, zero: bool) -> bool {
-        let Some(unit) = self.units.get_mut(id) else {
-            return false;
-        };
-        let Some(state) = get_mut(&mut unit.loops, looped) else {
-            return false;
-        };
-        let flag = if zero {
-            &mut state.zero_seen
-        } else {
-            &mut state.second_seen
-        };
-        if *flag || (zero && !state.zero_possible) {
-            return false;
-        }
-        *flag = true;
-        let saturated = state.saturated();
-        if saturated {
-            state.fresh = state.fresh.forgotten();
-        }
-        let hit = if zero {
-            Hit::Zero(looped)
-        } else {
-            Hit::Second(looped)
-        };
-        if saturated {
-            // SAFETY: the unit is alive while its probes fire.
-            unsafe { unit.disarm_loop_entries(looped) };
-            self.activations.forget(id, looped);
-        }
-        self.emit(recording, id, hit);
-        return true;
-    }
-
-    fn taken(
-        &mut self,
-        recording: bool,
-        id: UnitId,
-        frame: Frame,
-        source: u32,
-        successor: Successor,
-        started: Option<bool>,
-    ) {
-        if recording {
-            self.path_takes(id, frame, &[successor]);
-        }
-        let outcome = successor.outcome();
-        let newly_seen = self.take_outcome(recording, id, outcome);
-        let role = self
-            .units
-            .get(id)
-            .and_then(|unit| return unit.loop_role(*get(&unit.sources, source)?));
-        let learned = match role {
-            Some(LoopRole::Skip { looped, skip }) if outcome == skip => {
-                self.take_loop(recording, id, looped, true)
-            }
-            Some(LoopRole::Fetch { looped, back, .. })
-                if outcome == back && started == Some(true) =>
-            {
-                self.take_loop(recording, id, looped, false)
-            }
-            Some(LoopRole::Fetch { looped, exit, .. })
-                if outcome == exit && started == Some(false) =>
-            {
-                self.take_loop(recording, id, looped, true)
-            }
-            Some(LoopRole::PostTest { looped, back }) if outcome == back => {
-                self.take_loop(recording, id, looped, false)
-            }
-            Some(LoopRole::PreTest { looped, back, .. }) if outcome == back => {
-                let before = self.activations.iterate(frame.key(), id, looped);
-                if before == Some(true) {
-                    self.take_loop(recording, id, looped, false);
-                }
-                self.first_test_ran(id, looped, before);
-                true
-            }
-            Some(LoopRole::PreTest { looped, exit, .. }) if outcome == exit => {
-                let before = self.activations.leave(frame.key(), id, looped);
-                if before != Some(true) {
-                    self.take_loop(recording, id, looped, true);
-                }
-                self.first_test_ran(id, looped, before);
-                true
-            }
-            Some(_) | None => false,
-        };
-        if (newly_seen || learned)
-            && let Some(label) = self.label
-            && let Some(unit) = self.units.get_mut(id)
-        {
-            // SAFETY: the unit is alive while its probes fire.
-            unsafe { unit.settle_source(source, label) };
-        }
-    }
-
-    fn first_test_ran(&mut self, id: UnitId, looped: u32, before: Option<bool>) {
-        if before == Some(false)
-            && let Some(state) = self
-                .units
-                .get_mut(id)
-                .and_then(|unit| return get_mut(&mut unit.loops, looped))
-        {
-            state.fresh = state.fresh.tested();
-        }
-    }
-
-    fn loop_entered(&mut self, id: UnitId, looped: u32, frame: Frame, label: Handler) {
-        let before = self.activations.enter(frame.key(), id, looped);
-        let Some(unit) = self.units.get_mut(id) else {
-            return;
-        };
-        let Some(state) = get_mut(&mut unit.loops, looped) else {
-            return;
-        };
-        if before != Some(false) {
-            state.fresh = state.fresh.entered();
-        }
-        if let Some(source) = state.source {
-            // SAFETY: the unit is alive while its probes fire.
-            unsafe { unit.settle_source(source, label) };
-        }
-    }
-
     pub(crate) fn forget_activations(&mut self) {
         for (id, looped) in self.activations.loops() {
             if let Some(state) = self
@@ -1703,22 +1846,7 @@ impl Engine {
         self.activations.clear();
     }
 
-    fn landed(&mut self, recording: bool, id: UnitId, probe: u32, label: Handler) {
-        let Some(landing) = self
-            .units
-            .get(id)
-            .and_then(|unit| return unit.landing(probe))
-        else {
-            return;
-        };
-        self.take_outcome(recording, id, landing.outcome);
-        if let Some(unit) = self.units.get_mut(id) {
-            // SAFETY: the unit is alive while its probes fire.
-            unsafe { unit.settle_source(landing.source, label) };
-        }
-    }
-
-    fn resolve_watch(&mut self, recording: bool, id: UnitId, frame: Frame, probe: u32) -> Watched {
+    fn resolve_watch(&mut self, id: UnitId, frame: Frame, probe: u32) -> Watched {
         let Some(position) = self
             .pending
             .iter()
@@ -1746,19 +1874,12 @@ impl Engine {
             .filter(|successor| return successor.probe == probe);
         match (reached.next(), reached.next()) {
             (Some(successor), None) => {
-                self.taken(
-                    recording,
-                    id,
-                    frame,
-                    pending.source,
-                    successor,
-                    pending.started,
-                );
+                self.taken(id, frame, pending.source, successor, pending.started);
                 if skip.is_some_and(|skip| return skip != successor.outcome()) {
                     return Watched::LoopStart;
                 }
             }
-            (Some(first), Some(second)) if recording => {
+            (Some(first), Some(second)) if self.recording() => {
                 let several: Vec<Successor> = [first, second].into_iter().chain(reached).collect();
                 self.path_takes(id, frame, &several);
             }
@@ -1779,70 +1900,7 @@ impl Engine {
         }
     }
 
-    unsafe fn decide(&self, id: UnitId, frame: Frame, source: SourceProbe) -> Verdict {
-        let Some((unit, opcodes)) = self
-            .units
-            .get(id)
-            .and_then(|unit| return Some((unit, unit.opcodes?)))
-        else {
-            return Verdict::Unknown;
-        };
-        let pick = |branch: Branch| -> Verdict {
-            let mut found = unit
-                .successors(source)
-                .iter()
-                .filter(|successor| return successor.takes(branch));
-            return match (found.next(), found.next()) {
-                (Some(successor), None) => Verdict::Taken(*successor),
-                (None, _) => Verdict::Untracked,
-                (Some(_), Some(_)) => Verdict::Unknown,
-            };
-        };
-        let op = frame.opline;
-        // SAFETY: the frame and opline are the ones the VM is executing; the evaluators only read
-        // the opcode's operands and never run user code.
-        return unsafe {
-            match source.decision {
-                Decision::Truth { .. }
-                | Decision::Set
-                | Decision::Null
-                | Decision::Enter
-                | Decision::Fetch => source
-                    .decision
-                    .evaluate(frame)
-                    .filter(|&value| return source.decision.runs_no_code(value, frame))
-                    .and_then(|value| return source.decision.branch(value))
-                    .map_or(Verdict::Unknown, pick),
-                Decision::Always => pick(Branch::Target),
-                Decision::Table => {
-                    let target = opcov_match_target(frame.execute_data, op, opcodes);
-                    u32::try_from(target).map_or(Verdict::Unknown, |target| {
-                        return unit
-                            .successors_at(source, target)
-                            .next()
-                            .map_or(Verdict::Untracked, Verdict::Taken);
-                    })
-                }
-                Decision::Catch => match opcov_catch(frame.execute_data, op) {
-                    OPCOV_CATCH_MATCHES => pick(Branch::Fallthrough),
-                    OPCOV_CATCH_NEXT => pick(Branch::Target),
-                    _ => Verdict::Untracked,
-                },
-                Decision::Watch => Verdict::Unknown,
-            }
-        };
-    }
-
-    pub(crate) unsafe fn trigger(
-        &mut self,
-        recording: bool,
-        id: UnitId,
-        probe: usize,
-        frame: Frame,
-    ) -> After {
-        let Some(label) = self.label else {
-            return After::Restored;
-        };
+    pub(crate) unsafe fn trigger(&mut self, id: UnitId, probe: usize, frame: Frame) -> After {
         let Some((armed, source)) = self.units.get(id).and_then(|unit| {
             let slot = unit.probes.get(probe)?;
             return Some((slot.armed, slot.source));
@@ -1852,59 +1910,25 @@ impl Engine {
         let Ok(number) = u32::try_from(probe) else {
             return After::Restored;
         };
-        let fired = self.counters.probes_fired;
         let watched = if armed.contains(Role::Watch) {
-            self.resolve_watch(recording, id, frame, number)
+            self.resolve_watch(id, frame, number)
         } else {
             Watched::Nothing
         };
         if watched == Watched::Nothing {
             self.discard_frame(frame.key());
         }
-        if armed.contains(Role::Line)
-            && let Some(unit) = self.units.get_mut(id)
-        {
-            // SAFETY: the unit is alive while its probes fire.
-            unsafe { unit.disarm(probe, Role::Line) };
-            self.emit(recording, id, Hit::Line(number));
+        if let Some(mut firing) = self.firing(id, frame) {
+            firing.arrive(armed, number);
         }
-        if armed.contains(Role::Landing) {
-            self.landed(recording, id, number, label);
-        }
-        if armed.contains(Role::LoopEntry) {
-            let mut index = 0_usize;
-            while let Some(looped) = self
-                .units
-                .get(id)
-                .and_then(|unit| return unit.loop_entries(number).nth(index))
-            {
-                self.loop_entered(id, looped, frame, label);
-                index = index.saturating_add(1);
-            }
-        }
+        let recording = self.recording();
         if recording && armed.contains(Role::PathEntry) {
             self.path_begins(id, number, frame);
         }
         if armed.contains(Role::FinallyEntry)
-            && let Some(entry) = self
-                .units
-                .get(id)
-                .and_then(|unit| return unit.finally_entry(number))
+            && let Some(mut firing) = self.firing(id, frame)
         {
-            // SAFETY: the frame is the one the VM is executing; the variable is the finally's
-            // fast-call slot of this op array.
-            let threw = unsafe { opcov_fast_call_threw(frame.execute_data, entry.fast_call) };
-            if threw {
-                self.take_outcome(recording, id, entry.outcome);
-                if let Some(unit) = self
-                    .units
-                    .get_mut(id)
-                    .filter(|unit| return !unit.records_paths())
-                {
-                    // SAFETY: as above.
-                    unsafe { unit.disarm(probe, Role::FinallyEntry) };
-                }
-            }
+            firing.enter_finally(number);
         }
         if recording && armed.contains(Role::PathExit) {
             self.path_ends(id, number, frame);
@@ -1912,64 +1936,35 @@ impl Engine {
         if (armed.contains(Role::Source) || watched == Watched::LoopStart)
             && let Some(number) = source
         {
-            self.fire_source(recording, id, number, frame, label);
+            // SAFETY: forwarded from the caller.
+            unsafe { self.fire_source(id, number, frame) };
         }
-        let Some(unit) = self.units.get_mut(id) else {
-            return After::Restored;
-        };
-        let armed = unit
-            .probes
-            .get(probe)
-            .is_some_and(|slot| return !slot.armed.is_empty());
-        if !armed {
-            return After::Restored;
-        }
-        if self.counters.probes_fired == fired
-            && let Some(source) = source
-        {
-            unit.settle_firing(source);
-        }
-        return After::Armed;
+        return self
+            .firing(id, frame)
+            .map_or(After::Restored, |firing| return firing.after(probe));
     }
 
-    fn fire_source(
-        &mut self,
-        recording: bool,
-        id: UnitId,
-        number: u32,
-        frame: Frame,
-        label: Handler,
-    ) {
-        let Some((source, role)) = self.units.get(id).and_then(|unit| {
-            let source = *get(&unit.sources, number)?;
-            return Some((source, unit.loop_role(source)));
-        }) else {
+    unsafe fn fire_source(&mut self, id: UnitId, source: u32, frame: Frame) {
+        let Some(mut firing) = self.firing(id, frame) else {
             return;
         };
-        let started = matches!(role, Some(LoopRole::Fetch { .. })).then(|| {
-            // SAFETY: an FE_FETCH opcode of the running frame; only engine state is read.
-            return unsafe { opcov_foreach_started(frame.execute_data, frame.opline) } == 1;
-        });
-        let verdict = if forced_watch() {
-            Verdict::Unknown
-        } else {
-            // SAFETY: the frame is the one the VM is executing.
-            unsafe { self.decide(id, frame, source) }
-        };
-        match verdict {
-            Verdict::Taken(successor) => {
-                self.taken(recording, id, frame, number, successor, started);
+        let (started, label) = (firing.started(source), firing.label);
+        // SAFETY: the frame is the one the VM is executing.
+        match unsafe { firing.unit.decide(source, frame) } {
+            Verdict::Taken(successor) => self.taken(id, frame, source, successor, started),
+            verdict @ Verdict::Untracked => firing.conclude(source, verdict),
+            verdict @ Verdict::Unknown => {
+                firing.conclude(source, verdict);
+                self.watch(
+                    Pending {
+                        frame: frame.key(),
+                        unit: id,
+                        source,
+                        started,
+                    },
+                    label,
+                );
             }
-            Verdict::Untracked => {}
-            Verdict::Unknown => self.watch(
-                Pending {
-                    frame: frame.key(),
-                    unit: id,
-                    source: number,
-                    started,
-                },
-                label,
-            ),
         }
     }
 }
