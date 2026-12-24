@@ -269,11 +269,10 @@ func (w *walker) lookup(f scanned) {
 		}
 	}
 	for _, class := range f.source.References {
-		lower := strings.ToLower(class)
-		if w.looked[lower] {
+		if fold.Get(w.looked, class) {
 			continue
 		}
-		w.looked[lower] = true
+		w.looked[token.ToLowerASCII(class)] = true
 		if abs, ok := w.p.ClassFile(class); ok {
 			w.claim(abs, declarations)
 		}

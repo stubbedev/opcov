@@ -249,7 +249,7 @@ func (r revisions) rekeyed(changed []string) bool {
 	return slices.ContainsFunc(changed, func(path string) bool {
 		var written [2][]staticWrite
 		for i, x := range []*Index{r.base, r.head} {
-			if source, ok := x.Source(path); ok {
+			if source, ok := x.Source(path); ok && source.writesStatics() {
 				written[i] = x.propertyWrites(source).statics
 			}
 		}

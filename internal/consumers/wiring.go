@@ -197,10 +197,17 @@ type wiring struct {
 }
 
 type wiringScan struct {
-	source      *index.Source
-	h           *index.Hierarchy
-	takers      *nameTakers
-	scanned     map[uint32]codex.ClassLike
+	source  *index.Source
+	h       *index.Hierarchy
+	takers  *nameTakers
+	scanned map[uint32]codex.ClassLike
+	free    map[ast.NodeID]bool
+	rebinds bool
+	found   wiring
+	wiringScope
+}
+
+type wiringScope struct {
 	class       codex.ClassLike
 	in          codex.Enclosing
 	constructor bool
@@ -208,11 +215,8 @@ type wiringScan struct {
 	nested      bool
 	conditional bool
 	parameters  map[string]bool
-	free        map[ast.NodeID]bool
 	root        ast.Node
 	flow        *classFlow
-	rebinds     bool
-	found       wiring
 }
 
 func scanWiring(source *index.Source, h *index.Hierarchy, takers *nameTakers) *wiring {
@@ -240,7 +244,7 @@ func (s *wiringScan) src() codex.Source {
 }
 
 func (s *wiringScan) visit(n ast.Node) {
-	outer := *s
+	outer := s.wiringScope
 	s.disturbs(n)
 	switch n.Kind() {
 	case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
@@ -271,8 +275,7 @@ func (s *wiringScan) visit(n ast.Node) {
 	}
 	s.conditional = s.conditional || slices.Contains(branching, n.Kind())
 	ast.Children(n, s.visit)
-	outer.found, outer.rebinds = s.found, s.rebinds
-	*s = outer
+	s.wiringScope = outer
 }
 
 func (s *wiringScan) classLike(n ast.Node) {

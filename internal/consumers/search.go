@@ -344,7 +344,7 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 		return sources[0] != sources[1] || affected.Sources[source.Path] || affected.Names.MentionedIn(source.Src)
 	}
 	s.shareReturns(donor, touched, affected.Names)
-	sameDeclarations := s.x.DiffersInBodies(donor.x)
+	sameDeclarations := s.x.SameDeclarations(donor.x)
 	shared := make([]bool, len(s.memos))
 	parallel.For(len(s.memos), func(i int) {
 		source := s.x.Sources()[i]

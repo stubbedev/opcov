@@ -275,18 +275,27 @@ func TestAFileNobodyUsesLeavesTheStoredResultsOfOthers(t *testing.T) {
 }
 
 func TestWiringIsKeptOnlyWhileDeclarationsStay(t *testing.T) {
+	const script = sharedDirectory + "script.php"
 	e := returningProject(t)
+	e.put(script, "<?php\n\nnew App\\Shared\\Repo();\n")
+	time.Sleep(settledFiles)
 	fresh, _ := e.reusing("")
 	fresh.Warm()
 	stored := e.stored(fresh)
 	for _, edit := range []struct {
-		name, body string
-		kept       bool
+		name string
+		edit func()
+		kept bool
 	}{
-		{"a body", "public function make() { return new OtherRepo(); }", true},
-		{"a declaration", "public function make(?Repo $repo = null) { return new Repo(); }", false},
+		{"a script without declarations", func() { e.put(script, "<?php\n\nnew App\\Shared\\OtherRepo();\n") }, true},
+		{"a script that declares a function", func() { e.put(script, "<?php\n\nfunction made(callable $by) {}\n") }, false},
+		{"a script restored", func() { e.put(script, "<?php\n\nnew App\\Shared\\Repo();\n") }, true},
+		{"a body", func() { e.class("Source", "class Source", "public function make() { return new OtherRepo(); }") }, true},
+		{"a declaration", func() {
+			e.class("Source", "class Source", "public function make(?Repo $repo = null) { return new Repo(); }")
+		}, false},
 	} {
-		e.class("Source", "class Source", edit.body)
+		edit.edit()
 		s, _ := e.reusing(stored)
 		position, _ := s.x.Position(sharedDirectory + "Repo.php")
 		if kept := s.wiringData[position] != ""; kept != edit.kept {

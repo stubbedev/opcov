@@ -140,14 +140,27 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 	return r.found, true
 }
 
-// DiffersInBodies reports whether the indexes hold the same files and those
-// that differ do so only inside function bodies.
-func (x *Index) DiffersInBodies(other *Index) bool {
+// SameDeclarations reports whether the indexes hold the same files and none of
+// those that differ do so in a declaration.
+func (x *Index) SameDeclarations(other *Index) bool {
 	r := revisions{base: x, head: other}
 	return !slices.ContainsFunc(r.changed(), func(path string) bool {
 		sides := r.sides(path)
-		return len(sides) != 2 || skeleton(sides[0]) != skeleton(sides[1])
+		return len(sides) != 2 || slices.ContainsFunc(sides, (*Source).declares) && skeleton(sides[0]) != skeleton(sides[1])
 	})
+}
+
+func (s *Source) declares() bool {
+	for range s.Scan.Classes() {
+		return true
+	}
+	for range s.Scan.Functions() {
+		return true
+	}
+	for range s.Scan.Constants() {
+		return true
+	}
+	return false
 }
 
 func (r revisions) looksAt(path string) bool {
