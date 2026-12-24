@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/token"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/codecoverage"
 	"github.com/stubbedev/opcov/internal/codecoverage/analysis"
 	"github.com/stubbedev/opcov/internal/codecoverage/targeting"
@@ -88,7 +89,7 @@ func readSuite(directories []string, version token.Version, release analysis.Rel
 }
 
 func canonicalPath(path string) (string, error) {
-	resolved, exists, err := gate.Canonical(path)
+	resolved, exists, err := canonical.Path(path)
 	if err != nil {
 		return "", fmt.Errorf(errCanonical, path, err)
 	}
@@ -178,7 +179,7 @@ func (c *context) attribute(processed []codecoverage.Processed, version token.Ve
 		return nil, err
 	}
 	plan, err := targeting.NewPlan(suite, sources, c.Header.Tests, func(path string) (string, bool, error) {
-		return gate.Canonical(c.absolute(path))
+		return canonical.Path(c.absolute(path))
 	})
 	if err != nil {
 		return nil, err

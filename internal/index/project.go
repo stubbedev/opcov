@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/hostfs"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/scripts"
 )
 
@@ -67,11 +68,14 @@ type manifest struct {
 }
 
 func Open(root string) (*Project, error) {
-	root, err := filepath.Abs(root)
+	resolved, found, err := canonical.Path(root)
 	if err != nil {
 		return nil, fmt.Errorf(errManifest, root, err)
 	}
-	p := &Project{root: root, disk: liveDisk{hostfs.OS()}, fsys: hostfs.OS(), env: composer.OSHost().Environ}
+	if !found {
+		return nil, fmt.Errorf(errNotComposer, ErrNotComposer, filepath.Join(root, RootManifest))
+	}
+	p := &Project{root: resolved, disk: liveDisk{hostfs.OS()}, fsys: hostfs.OS(), env: composer.OSHost().Environ}
 	if err := p.load(p.fsys); err != nil {
 		return nil, err
 	}

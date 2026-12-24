@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/cli"
 	"github.com/stubbedev/opcov/internal/consumers"
@@ -66,7 +67,6 @@ const (
 	readAction     = "read"
 	writeVerb      = "write to"
 	standardOutput = "standard output"
-	resolveVerb    = "resolve"
 
 	errNoTargets = "no targets: pass --diff, --target or a --request with targets"
 	errRequest   = "%s: %v"
@@ -146,7 +146,7 @@ func projectRoot(matches *cli.Matches) (string, *failure.Failure) {
 	}
 	root, err := os.Getwd()
 	if err != nil {
-		return "", failure.IO(resolveVerb, currentDir, err)
+		return "", failure.IO(canonical.Verb, currentDir, err)
 	}
 	return root, nil
 }
@@ -301,7 +301,7 @@ func routesOf(matches *cli.Matches) (*routes.Routes, *failure.Failure) {
 	}
 	path, err := filepath.Abs(matches.Value(argRoutes))
 	if err != nil {
-		return nil, failure.IO(resolveVerb, matches.Value(argRoutes), err)
+		return nil, failure.IO(canonical.Verb, matches.Value(argRoutes), err)
 	}
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {

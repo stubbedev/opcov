@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/opcov/internal/canonical/canonicaltest"
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
 )
@@ -26,7 +27,7 @@ const (
 
 func consumersProject(t *testing.T) string {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), filepath.Base(consumersFixture))
+	root := filepath.Join(canonicaltest.TempDir(t), filepath.Base(consumersFixture))
 	copyProject(t, consumersFixture, root)
 	return root
 }

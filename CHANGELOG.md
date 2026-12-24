@@ -131,6 +131,12 @@ as the release notes, and refuses to release a version that has no section here.
 
 ### Fixed
 
+- A project reached through a symlink, such as one under macOS's `/tmp` or
+  `/var/folders`, is read by its real path, the path PHP and Composer give its
+  files. `consumers`, `graph` and `check` answered differently in their own
+  process and from `opcov serve`, a cached index read every vendor file again,
+  `impact` called files in `opcov.collect_paths` unmeasured, and
+  `convert --coverage-targeting` called test directories outside `<source>`.
 - `graph` and `consumers` answer in their own process when the project's socket
   path is too long for a Unix socket and `XDG_RUNTIME_DIR` is not set, instead of
   failing. `serve` and `check`, which start a server, still refuse (#282).

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/cli"
 	"github.com/stubbedev/opcov/internal/consumers"
@@ -125,7 +126,7 @@ func gateBase(matches *cli.Matches) (string, *failure.Failure) {
 	}
 	base, err := os.Getwd()
 	if err != nil {
-		return "", failure.IO(resolveVerb, currentDir, err)
+		return "", failure.IO(canonical.Verb, currentDir, err)
 	}
 	return base, nil
 }
@@ -141,7 +142,7 @@ func (p projectProver) root() (string, error) {
 	if root, relative := p.paths.Root(); relative {
 		return root.DiskPath(), nil
 	}
-	resolved, found, err := gate.Canonical(p.base)
+	resolved, found, err := canonical.Path(p.base)
 	if err != nil {
 		return "", err
 	}

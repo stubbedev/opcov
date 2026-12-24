@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/opcov/internal/canonical/canonicaltest"
 	"github.com/stubbedev/opcov/internal/casefile"
 	"github.com/stubbedev/opcov/internal/index"
 )
@@ -85,7 +86,7 @@ func overlay(t *testing.T, p *index.Project, contents map[string]index.Overlaid)
 }
 
 func TestEmptyAutoloadMapsAreEmptyAndAutoloadDevCountsAsProjectCode(t *testing.T) {
-	root := t.TempDir()
+	root := canonicaltest.TempDir(t)
 	for _, generated := range append(slices.Clone(alwaysGenerated), filesMap) {
 		write(t, filepath.Join(root, composerDir, generated), emptyMap)
 	}
@@ -93,19 +94,39 @@ func TestEmptyAutoloadMapsAreEmptyAndAutoloadDevCountsAsProjectCode(t *testing.T
 }
 
 func TestAProjectThatAutoloadsNoFilesNeedsNoFilesMap(t *testing.T) {
-	root := t.TempDir()
+	root := canonicaltest.TempDir(t)
 	for _, generated := range alwaysGenerated {
 		write(t, filepath.Join(root, composerDir, generated), emptyMap)
 	}
 	expectAutoloadScope(t, root)
 }
 
+func TestAProjectOpenedThroughASymlinkNamesItsFilesByTheirRealPaths(t *testing.T) {
+	root := canonicaltest.TempDir(t)
+	for _, generated := range alwaysGenerated {
+		write(t, filepath.Join(root, composerDir, generated), emptyMap)
+	}
+	link := filepath.Join(canonicaltest.TempDir(t), projectName)
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	expectAutoloadScopeOpened(t, root, link)
+	if got := open(t, link).Root(); got != root {
+		t.Errorf("Root() = %q, want %q", got, root)
+	}
+}
+
 func expectAutoloadScope(t *testing.T, root string) {
+	t.Helper()
+	expectAutoloadScopeOpened(t, root, root)
+}
+
+func expectAutoloadScopeOpened(t *testing.T, root, opened string) {
 	t.Helper()
 	write(t, filepath.Join(root, calc), emptyPHP)
 	write(t, filepath.Join(root, calcTest), emptyPHP)
 	write(t, filepath.Join(root, manifestName), manifest)
-	p := open(t, root)
+	p := open(t, opened)
 	if got, want := p.SourceFiles(), []string{filepath.Join(root, calc)}; !slices.Equal(got, want) {
 		t.Errorf(errFiles, sourceFiles, got, want)
 	}

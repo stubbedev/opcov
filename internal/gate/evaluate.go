@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/failure"
@@ -28,7 +28,6 @@ const (
 	needOutcome     = "outcome %s %s at %s of %s"
 	needLoop        = "loop %s (%s, line %s) of %s"
 	needEnd         = "whether line %s of %s can run"
-	resolveVerb     = "resolve"
 	OutsideRoot     = "outside the report's root"
 	NotPHP          = "not a " + scripts.Extension + " file"
 	missingFile     = "does not exist"
@@ -231,26 +230,8 @@ func Resolve(paths report.PathBase, base, changed string) (report.SourcePath, bo
 	return path, err == nil
 }
 
-func Canonical(path string) (string, bool, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", false, err
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, nil
-	}
-	return resolved, err == nil, err
-}
-
 func realpath(base string) filter.Realpath {
-	return func(entry string) (string, error) {
-		resolved, found, err := Canonical(joinBase(base, entry))
-		if err == nil && !found {
-			return "", &fs.PathError{Op: resolveVerb, Path: entry, Err: fs.ErrNotExist}
-		}
-		return resolved, err
-	}
+	return func(entry string) (string, error) { return canonical.Existing(joinBase(base, entry)) }
 }
 
 func Selection(settings report.Settings, base string) (filter.Selection, *failure.Failure) {
@@ -308,9 +289,9 @@ func splitUnloaded(header report.Header, base string, missing []target) ([]Unloa
 			continue
 		}
 		disk := header.Paths.DiskPath(t.path)
-		resolved, found, err := Canonical(disk)
+		resolved, found, err := canonical.Path(disk)
 		if err != nil {
-			return nil, nil, failure.IO(resolveVerb, disk, err)
+			return nil, nil, failure.IO(canonical.Verb, disk, err)
 		}
 		if !found {
 			unmeasured = append(unmeasured, Unmeasured{Path: t.path.String(), Reason: missingFile})

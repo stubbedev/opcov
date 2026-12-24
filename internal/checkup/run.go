@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/failure"
 	"github.com/stubbedev/opcov/internal/process"
 )
@@ -29,13 +30,12 @@ const (
 	collectSetting   = "opcov.collect_paths="
 	replacement      = "\uFFFD"
 
-	createVerb  = "create"
-	resolveVerb = "resolve"
-	writeVerb   = "write"
-	readVerb    = "read"
-	removeVerb  = "remove"
-	runVerb     = "run"
-	waitVerb    = "wait for"
+	createVerb = "create"
+	writeVerb  = "write"
+	readVerb   = "read"
+	removeVerb = "remove"
+	runVerb    = "run"
+	waitVerb   = "wait for"
 
 	errDeadline   = "%s did not finish the self-test within %d seconds"
 	errUnreadable = "cannot read the self-test result %s: %v"
@@ -64,7 +64,7 @@ func Run(php, cliVersion string) (Checkup, *failure.Failure) {
 func examine(created, php, cliVersion string) (Checkup, *failure.Failure) {
 	workspace, err := filepath.EvalSymlinks(created)
 	if err != nil {
-		return Checkup{}, failure.IO(resolveVerb, created, err)
+		return Checkup{}, failure.IO(canonical.Verb, created, err)
 	}
 	script := filepath.Join(workspace, scriptName)
 	for path, content := range map[string][]byte{filepath.Join(workspace, probeName): probeSource, script: selfTestScript} {

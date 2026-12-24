@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/opcov/internal/canonical/canonicaltest"
 )
 
 const (
@@ -167,7 +169,7 @@ func TestCodeCoverageFormatsMatchPHPCodeCoverage(t *testing.T) {
 	}
 	for _, fixture := range fixtures {
 		base := filepath.Join(codeCoverageFixtures, fixture.Name())
-		root := t.TempDir()
+		root := canonicaltest.TempDir(t)
 		copyProject(t, filepath.Join(base, fixtureProject), root)
 		report := instantiateReport(t, filepath.Join(base, fixtureReport), root)
 		for _, each := range conversions {
@@ -210,7 +212,7 @@ func treeProject(t *testing.T) (string, string) {
 func codeCoverageProject(t *testing.T, fixture string) (string, string) {
 	t.Helper()
 	base := filepath.Join(codeCoverageFixtures, fixture)
-	root := t.TempDir()
+	root := canonicaltest.TempDir(t)
 	copyProject(t, filepath.Join(base, fixtureProject), root)
 	return root, instantiateReport(t, filepath.Join(base, fixtureReport), root)
 }

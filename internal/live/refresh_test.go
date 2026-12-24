@@ -11,6 +11,7 @@ import (
 
 	"github.com/stubbedev/phpkit/laravel"
 
+	"github.com/stubbedev/opcov/internal/canonical/canonicaltest"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/target"
 )
@@ -110,7 +111,7 @@ func open(t *testing.T, root, build string) *Live {
 
 func start(t *testing.T, fixture string, targets []string, added map[string]string) *session {
 	t.Helper()
-	s := &session{root: t.TempDir()}
+	s := &session{root: canonicaltest.TempDir(t)}
 	if err := os.CopyFS(s.root, os.DirFS(filepath.Join(fixtures, fixture))); err != nil {
 		t.Fatal(err)
 	}

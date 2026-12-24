@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/stubbedev/phpkit/hostfs"
+
+	"github.com/stubbedev/opcov/internal/canonical/canonicaltest"
 )
 
 const (
@@ -41,7 +43,7 @@ func emptyAutoload() fstest.MapFS {
 }
 
 func TestAnUnchangedVendorFileIsNotReadAndAnEditedOneIs(t *testing.T) {
-	root := t.TempDir()
+	root := canonicaltest.TempDir(t)
 	put := func(name, text string) {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

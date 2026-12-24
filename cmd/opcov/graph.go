@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/cli"
 	"github.com/stubbedev/opcov/internal/failure"
@@ -91,7 +92,7 @@ func graphRequestOf(matches *cli.Matches, s streams) (graphRequest, *failure.Fai
 	if matches.Has(argReport) {
 		report, err := filepath.Abs(matches.Value(argReport))
 		if err != nil {
-			return graphRequest{}, failure.IO(resolveVerb, matches.Value(argReport), err)
+			return graphRequest{}, failure.IO(canonical.Verb, matches.Value(argReport), err)
 		}
 		request.graph.Report = report
 	}

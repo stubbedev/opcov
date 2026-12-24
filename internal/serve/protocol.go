@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/consumers"
 	"github.com/stubbedev/opcov/internal/live"
 	"github.com/stubbedev/opcov/internal/local"
@@ -81,11 +82,7 @@ type reply struct {
 }
 
 func Canonical(root string) (string, error) {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return "", fmt.Errorf(errResolve, root, &oserror.Error{Err: err})
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	resolved, err := canonical.Existing(root)
 	if err != nil {
 		return "", fmt.Errorf(errResolve, root, &oserror.Error{Err: err})
 	}

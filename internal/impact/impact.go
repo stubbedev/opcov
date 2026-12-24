@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/opcov/internal/canonical"
 	"github.com/stubbedev/opcov/internal/cfg"
 	"github.com/stubbedev/opcov/internal/changes"
 	"github.com/stubbedev/opcov/internal/failure"
@@ -228,7 +229,12 @@ func (c *context) unloaded(path report.SourcePath) (Effect, *failure.Failure) {
 		}
 		c.selection = &selected
 	}
-	if reason, unmeasurable := gate.Unmeasurable(c.header.Settings, *c.selection, c.header.Paths.DiskPath(path)); unmeasurable {
+	disk := c.header.Paths.DiskPath(path)
+	physical, err := canonical.Physical(disk)
+	if err != nil {
+		return nil, failure.IO(canonical.Verb, disk, err)
+	}
+	if reason, unmeasurable := gate.Unmeasurable(c.header.Settings, *c.selection, physical); unmeasurable {
 		return Unbounded{Reason: Unmeasured{Reason: reason}}, nil
 	}
 	return NeverLoaded{}, nil
