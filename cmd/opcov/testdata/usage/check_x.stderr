@@ -2,7 +2,7 @@ error: unexpected argument '-x' found
 
   tip: to pass '-x' as a value, use '-- -x'
 
-Usage: opcov check [OPTIONS] --report <REPORT> -- <COMMAND>...
+Usage: opcov check [OPTIONS] -- <COMMAND>...
 
 For more information, try '--help'.
 

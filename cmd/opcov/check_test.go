@@ -1,11 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/opcov/internal/snapshot"
 )
 
 const (
@@ -30,24 +33,47 @@ type checked struct {
 	report string
 }
 
-func checkedProject(t *testing.T) checked {
+func checkedProjectIn(t *testing.T, root string) checked {
 	t.Helper()
 	isolateRuntime(t)
-	root, written := project(t, extras{})
+	for _, directory := range []string{appDir, filepath.Dir(checkReport)} {
+		if err := os.MkdirAll(filepath.Join(root, directory), directoryMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := baseSource(t)
+	writeFile(t, filepath.Join(root, fixtureSource), source)
 	composerProject(t, root)
-	if err := os.Mkdir(filepath.Join(root, filepath.Dir(checkReport)), directoryMode); err != nil {
-		t.Fatal(err)
-	}
 	writeFile(t, filepath.Join(root, testCommand), recordAndWrite)
-	if err := os.Rename(written, filepath.Join(root, nextReport)); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(root, nextReport), fooReport(root, digest([]byte(source)), extras{}))
 	return checked{root: root, report: filepath.Join(root, checkReport)}
+}
+
+func checkedProject(t *testing.T) checked {
+	t.Helper()
+	return checkedProjectIn(t, t.TempDir())
+}
+
+func testCommandExiting(exit int) []string {
+	return []string{"--", "sh", testCommand, strconv.Itoa(exit)}
 }
 
 func (c checked) run(exit int, extra ...string) ran {
 	args := append([]string{checkName, "--root", c.root, "--report", c.report}, extra...)
-	return runOpcov(append(args, "--", "sh", testCommand, strconv.Itoa(exit))...)
+	return runOpcov(append(args, testCommandExiting(exit)...)...)
+}
+
+func (c checked) runUncovered(exit int) ran {
+	return runOpcov(append([]string{checkName, "--root", c.root, "--" + argNoServe}, testCommandExiting(exit)...)...)
+}
+
+func committed(t *testing.T) checked {
+	t.Helper()
+	c := checkedProject(t)
+	gitIn(t, c.root, "init", "-q")
+	gitIn(t, c.root, "add", "-A")
+	gitIn(t, c.root, "commit", "-q", "-m", "base")
+	return c
 }
 
 func (c checked) calls(t *testing.T) string {
@@ -167,7 +193,7 @@ func TestCheckPutsTheBaselineBackWhenTheRunLeavesNoUsableReport(t *testing.T) {
 	}
 	got := c.run(0, "--no-serve")
 	expectCode(t, got, exitFailed)
-	expectText(t, got.stderr, "the test command wrote no report at "+c.report+"; point the opcov PHPUnit extension's output at it\n")
+	expectText(t, got.stderr, fmt.Sprintf(errNoReport, c.report)+lineEnd)
 	c.expectBaselineKept(t, before)
 	writeFile(t, next, strings.Replace(partial, digest([]byte(edited(t, labelLine, labelEdit))), digest([]byte(baseSource(t))), 1))
 	got = c.run(0, "--no-serve")
@@ -215,4 +241,63 @@ func TestCheckStartsAServerAndLeavesItRunningForTheNextOne(t *testing.T) {
 	if stopped.stdout != stoppedOutput {
 		t.Errorf("the check leaves its server running, --stop wrote %q, %q", stopped.stdout, stopped.stderr)
 	}
+}
+
+func TestCheckWithoutAReportListsTheChangeRunsEveryTestAndSaysCoverageWasNotChecked(t *testing.T) {
+	c := committed(t)
+	unchanged := c.runUncovered(0)
+	expectCode(t, unchanged, exitOK)
+	if unchanged.stdout != headUnchanged+lineEnd {
+		t.Errorf("got %q, want %q", unchanged.stdout, headUnchanged+lineEnd)
+	}
+	if exists(filepath.Join(c.root, callsLog)) {
+		t.Error("a check with no change runs no test")
+	}
+	writeFile(t, filepath.Join(c.root, fixtureSource), edited(t, labelLine, labelEdit))
+	got := c.runUncovered(0)
+	expectCode(t, got, 1)
+	expectText(t, got.stdout, "changed members:\n  app/Foo.php:7-17\tmethod App\\Foo::bar\n")
+	if !strings.HasSuffix(got.stdout, uncheckedText+lineEnd) {
+		t.Errorf("the check ends by saying coverage was not checked, got %q", got.stdout)
+	}
+	if got.stderr != "testing\n" {
+		t.Errorf("the test command writes to standard error, got %q", got.stderr)
+	}
+	failing := c.runUncovered(3)
+	expectCode(t, failing, 1)
+	expectText(t, failing.stdout, fmt.Sprintf(failedLine, "exit status: 3")+uncheckedText+lineEnd)
+	if calls := c.calls(t); calls != "0\n3\n" {
+		t.Errorf("every test runs, without --filter, got the calls %q", calls)
+	}
+	if _, taken, failed := snapshot.Load(c.report); failed != nil || taken {
+		t.Errorf("a check without a report takes no snapshot, got %v, %v", taken, failed)
+	}
+	if exists(c.report + setAsideSuffix) {
+		t.Error("a check without a report sets no baseline aside")
+	}
+}
+
+func TestCheckWithoutAReportNeedsGit(t *testing.T) {
+	c := checkedProject(t)
+	got := c.runUncovered(0)
+	expectCode(t, got, exitFailed)
+	expectText(t, got.stderr, "HEAD names no commit")
+	if exists(filepath.Join(c.root, callsLog)) {
+		t.Error("no test runs without a change to check")
+	}
+}
+
+func TestCheckStopsAtOnceWhenTheServerSocketPathIsTooLong(t *testing.T) {
+	c := checkedProjectIn(t, filepath.Join(t.TempDir(), strings.Repeat("p", longDirectory)))
+	expectCode(t, c.run(0, "--"+argNoServe), exitOK)
+	before := readFile(t, c.report)
+	t.Setenv(runtimeVariable, "")
+	c.edit(t, labelLine, labelEdit)
+	got := c.run(0)
+	expectCode(t, got, exitFailed)
+	expectText(t, got.stderr, tooLongSocket)
+	if calls := c.calls(t); calls != "0\n" {
+		t.Errorf("no test runs, got the calls %q", calls)
+	}
+	c.expectBaselineKept(t, before)
 }

@@ -2,7 +2,7 @@ error: unexpected argument '--bogus' found
 
   tip: to pass '--bogus' as a value, use '-- --bogus'
 
-Usage: opcov check [OPTIONS] --report <REPORT> -- <COMMAND>...
+Usage: opcov check [OPTIONS] -- <COMMAND>...
 
 For more information, try '--help'.
 

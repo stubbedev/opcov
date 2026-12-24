@@ -248,8 +248,11 @@ runs without PHP and without the extension:
   autoload maps.
 - `merge`, `convert`, `gate`, `impact`, `stitch` and `doctor --report` read
   reports, which another machine or a container may have written.
-- `check` runs your test command, which has to write a report. Only the PHP that
-  runs the tests needs the extension.
+- `check --report` runs your test command, which has to write the report, so
+  the PHP that runs the tests needs the extension. Without `--report`, `check`
+  needs git and no extension: it lists the change since `HEAD` and its
+  consumers, runs every test and exits 1, since it checked no coverage.
+- `vendor/bin/opcov` runs in a PHP without the extension.
 - `doctor` without `--report` checks a PHP binary, so it needs one.
 
 Every release carries the binary, statically linked on Linux:

@@ -1,6 +1,6 @@
 error: unexpected argument 'foo' found
 
-Usage: opcov check [OPTIONS] --report <REPORT> -- <COMMAND>...
+Usage: opcov check [OPTIONS] -- <COMMAND>...
 
 For more information, try '--help'.
 

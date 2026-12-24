@@ -135,6 +135,10 @@ that reach the change, stitches that run into the report so it stays the
 report of the whole suite, and gates the changed functions and their
 consumers. A check with no change returns at once.
 
+Without the extension, leave out `--report`: `opcov check` then lists git's
+change since `HEAD` and its consumers, runs every test, and exits 1 to say
+that coverage was not checked.
+
 The consumer search runs in [`opcov serve`](docs/cli.md#opcov-serve), a
 warm index of the project that follows edits; `opcov check` starts it when
 none runs. On a large Laravel application a depth-2 search answers in

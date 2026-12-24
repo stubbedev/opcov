@@ -164,7 +164,6 @@ check_report_r 2 check --report r
 check_report_r_foo 2 check --report r foo
 check_report_r_again 2 check --report r -- 
 check_foo 2 check foo
-check_foo_again 2 check -- foo
 check_report_r_bogus_foo 2 check --report r --bogus -- foo
 check_report_r_repor_x_foo 2 check --report r --repor x -- foo
 check_bogus 2 check --bogus
@@ -173,6 +172,7 @@ check_depth_x_report_r_a 2 check --depth x --report r -- a
 check_report_r_no_serve_1_a 2 check --report r --no-serve=1 -- a
 check_report_r_depth_1_depth_2_a 2 check --report r --depth 1 --depth 2 -- a
 check_report_r_ignore_empty_a 2 check --report r --ignore "" -- a
+check_ignore_x_a 2 check --ignore x -- a
 doctor_extra 2 doctor extra
 doctor_php_x_report_y 2 doctor --php x --report y
 doctor_report_y_php_x 2 doctor --report y --php x

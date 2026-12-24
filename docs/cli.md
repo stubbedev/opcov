@@ -21,8 +21,8 @@ and merges, converts and checks it. Every subcommand prints `--help`.
 | Code | `merge` | `convert` | `gate` | `impact` | `stitch` | `consumers` | `graph` | `serve` | `check` | `doctor` | `doctor --report` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | merged | converted | pass: no findings | the selection bounds the change | stitched | searched | described | stopped | pass, or nothing changed | PHP loads opcov and the probe self-test passed | every outcome that counts toward verdicts has a source construct |
-| 1 | refused: the inputs do not merge (mismatching generator, settings, paths, file hash or model) | (not used) | findings | run every test: a change the baseline cannot bound | refused: a change the baseline cannot bound, a selected test the partial run lacks, or reports that do not merge | (not used) | (not used) | (not used) | findings, a failing test command, or changed functions no test reaches | problems found | findings |
-| 2 | could not run | could not run | could not run | could not run, or the baseline is not of the diff's base | could not run, the baseline is not of the diff's base, or the partial report is not of the working tree | could not run: no targets, an invalid request, no Composer autoload maps, or an error from `opcov serve` | could not run: no Composer autoload maps, a diff whose head is not the working tree, or a binary change to a PHP file | could not run, or already running for the project | could not run, or the test command wrote no report | could not run | could not run |
+| 1 | refused: the inputs do not merge (mismatching generator, settings, paths, file hash or model) | (not used) | findings | run every test: a change the baseline cannot bound | refused: a change the baseline cannot bound, a selected test the partial run lacks, or reports that do not merge | (not used) | (not used) | (not used) | findings, a failing test command, changed functions no test reaches, or a check without `--report`, which checks no coverage | problems found | findings |
+| 2 | could not run | could not run | could not run | could not run, or the baseline is not of the diff's base | could not run, the baseline is not of the diff's base, or the partial report is not of the working tree | could not run: no targets, an invalid request, no Composer autoload maps, or an error from `opcov serve` | could not run: no Composer autoload maps, a diff whose head is not the working tree, or a binary change to a PHP file | could not run, or already running for the project | could not run, or the test command wrote no report at `--report` | could not run | could not run |
 
 "Could not run" covers usage errors, unreadable or invalid reports, missing or
 unreadable inputs, a source file whose SHA-256 differs from the report's, a
@@ -1893,10 +1893,11 @@ server.
 ```sh
 opcov check --report build/opcov.json -- vendor/bin/opcov-phpunit vendor/bin/phpunit
 opcov check --report build/opcov.json -- docker compose exec -T php vendor/bin/opcov-phpunit vendor/bin/phpunit
+opcov check -- vendor/bin/phpunit
 ```
 
-`opcov check` checks the change since the previous check in one command,
-without git:
+With `--report`, `opcov check` checks the change since the previous check in
+one command, without git:
 
 1. It finds the change by comparing the project's PHP files (the
    `autoload` and `autoload-dev` sources of `composer.json`) with its
@@ -1925,12 +1926,20 @@ extension's `output`). While it runs, the previous report is kept next to
 it as `<report>.base` and put back if the run fails. The snapshot is kept
 next to the report in `<report>.snapshot/`.
 
+Without `--report`, for a PHP without the extension, the check gates no
+coverage. It takes the change from git, as `git diff HEAD` does (untracked
+files are not part of it), lists the changed members and their consumers as
+`opcov consumers` does, runs every test, and exits 1 with
+`check: coverage was not checked`. With no report there is no test selection
+and no snapshot. A check with no change against `HEAD` exits 0 and runs no
+test.
+
 | Option | Meaning |
 |---|---|
-| `--report <REPORT>` | The report the test command writes, kept as the baseline between checks. |
+| `--report <REPORT>` | The report the test command writes, kept as the baseline between checks. Without it, coverage is not checked (see above). |
 | `--root <DIR>` | The project root (default: the current directory). |
 | `--depth <N>` | Call-graph levels of consumers to gate (default 2). |
-| `--ignore <PATH>` | A file or directory, relative to the root, whose changes cannot affect a test. Repeatable. |
+| `--ignore <PATH>` | A file or directory, relative to the root, whose changes cannot affect a test. Repeatable; needs `--report`. |
 | `--no-serve` | Search for consumers in this process instead of starting or asking `opcov serve`. |
 | `-- <COMMAND>...` | The test command. |
 

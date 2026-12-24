@@ -1,7 +1,7 @@
 error: the following required arguments were not provided:
   --report <REPORT>
 
-Usage: opcov check --report <REPORT> -- <COMMAND>...
+Usage: opcov check --report <REPORT> --ignore <PATH> -- <COMMAND>...
 
 For more information, try '--help'.
 
