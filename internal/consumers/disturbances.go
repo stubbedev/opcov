@@ -1,6 +1,7 @@
 package consumers
 
 import (
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -138,6 +139,21 @@ func readNameTakers(h *index.Hierarchy) *nameTakers {
 		}
 	}
 	return found
+}
+
+func namesTaken(class codex.ClassLike) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for m := range class.Members() {
+			if m.Kind() == symbols.Method && takesNames(m) && !yield(m.Name()) {
+				return
+			}
+		}
+		for function := range class.File().Functions() {
+			if takesNames(function) && !yield(index.ShortName(function.Name())) {
+				return
+			}
+		}
+	}
 }
 
 func takesNames(m codex.Member) bool {

@@ -310,6 +310,51 @@ func TestWiringIsKeptOnlyWhileDeclarationsStay(t *testing.T) {
 	}
 }
 
+func TestAClassFirstScannedReachesTheFilesItsMethodsMayAffect(t *testing.T) {
+	const relayer = "vendor/laravel/framework/src/Illuminate/Support/Relayer.php"
+	vendored := func(method string) string {
+		return "<?php\n\nnamespace Illuminate\\Support;\n\nclass Relayer\n{\n    " + method + "\n}\n"
+	}
+	const holding = "private $kept;\npublic function __construct() { $this->kept = new Repo(); }\npublic function hand($to): int { $to->relayThrough($this->kept); return $this->kept->fetch(); }"
+	const sharing = "private static $kept = Repo::class;\npublic function hand($to): int { $to->relayThrough(self::$kept); return (new self::$kept())->fetch(); }"
+	uses := func(e edited) {
+		e.class("Source", "class Source", "public function make() { new \\Illuminate\\Support\\Relayer(); return new Repo(); }")
+	}
+	for _, c := range []struct {
+		name, method, handing string
+		edit                  func(e edited)
+	}{
+		{"a name it takes", "public function relayThrough(callable $by): void {}", "public function hand($to, string $name): void { $to->relayThrough($name); }", uses},
+		{"a property it takes by reference", "public function relayThrough(&$into): void {}", holding, uses},
+		{"a static property it takes by reference", "public function relayThrough(&$into): void {}", sharing, uses},
+		{"a static property it takes by value", "public function relayThrough($by): void {}", sharing, uses},
+		{"a property a new project class takes by reference", "", holding, func(e edited) {
+			e.class("Relaying", "class Relaying", "public function relayThrough(&$into): void {}")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := returningProject(t)
+			e.put(relayer, vendored(c.method))
+			e.class("Handing", "class Handing", c.handing)
+			time.Sleep(settledFiles)
+			fresh, _ := e.reusing("")
+			fresh.Warm()
+			stored := e.stored(fresh)
+			c.edit(e)
+			s, _ := e.reusing(stored)
+			if unequal := e.unlikeFresh(s); len(unequal) > 0 {
+				t.Errorf("the facts of %v differ from fresh ones", unequal)
+			}
+			_, alone := built(t, e.root, index.NewScans(nil))
+			for i, want := range alone.wired() {
+				if got := s.wired()[i]; !reflect.DeepEqual(got, want) {
+					t.Errorf("the wiring of %s is\n%+v\nwant\n%+v", alone.x.Sources()[i].Path, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestOnlyAnUnchangedProjectReusesTheStoredListeners(t *testing.T) {
 	e := returningProject(t)
 	fresh, _ := e.reusing("")

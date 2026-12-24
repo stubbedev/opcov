@@ -332,6 +332,11 @@ func (s *Searcher) ShareUnaffected(donor *Searcher, changed []string) []string {
 	if !ok || !s.pest().same(donor.pest()) {
 		return nil
 	}
+	for _, class := range affected.OneSided {
+		for name := range namesTaken(class) {
+			affected.Names.Add(name)
+		}
+	}
 	touched := func(source *index.Source) bool {
 		sources := [2]string{}
 		for i, x := range []*index.Index{s.x, donor.x} {

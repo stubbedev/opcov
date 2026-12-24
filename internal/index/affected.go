@@ -111,8 +111,9 @@ func words(text string) iter.Seq2[int, string] {
 }
 
 type Affected struct {
-	Names   Names
-	Sources map[string]bool
+	Names    Names
+	Sources  map[string]bool
+	OneSided []codex.ClassLike
 }
 
 type revisions struct {
@@ -136,7 +137,10 @@ func (x *Index) Affected(head *Index, paths, implicit []string) (Affected, bool)
 		return Affected{}, false
 	}
 	r.traits()
+	oneSided := [2][]codex.ClassLike{r.base.declarationsOf(absent), r.head.declarationsOf(absent)}
+	r.found.OneSided = slices.Concat(oneSided[:]...)
 	r.bodies(changed, absent)
+	r.lent(changed, oneSided)
 	return r.found, true
 }
 
@@ -161,6 +165,57 @@ func (s *Source) declares() bool {
 		return true
 	}
 	return false
+}
+
+func (x *Index) declarationsOf(classes map[string]bool) []codex.ClassLike {
+	var found []codex.ClassLike
+	for _, class := range slices.Sorted(maps.Keys(classes)) {
+		if declared, ok := x.hierarchy.Declaration(class); ok {
+			found = append(found, declared)
+		}
+	}
+	return found
+}
+
+func (r revisions) lent(changed []string, oneSided [2][]codex.ClassLike) {
+	var takes [2]map[classMember]bool
+	for i, x := range []*Index{r.base, r.head} {
+		takes[i] = map[classMember]bool{}
+		classes := oneSided[i]
+		for _, path := range changed {
+			if source, ok := x.Source(path); ok {
+				classes = slices.AppendSeq(classes, source.Scan.Classes())
+			}
+		}
+		for _, class := range classes {
+			for m := range class.Members() {
+				if m.Kind() == symbols.Method {
+					takes[i][memberOf(class.Name(), token.ToLowerASCII(m.Name()))] = takesReference(m)
+				}
+			}
+		}
+	}
+	methods, references := Names{}, Names{}
+	for method := range differing(takes[0], takes[1]) {
+		methods.Add(method.name)
+		if takes[0][method] || takes[1][method] {
+			references.Add(method.name)
+		}
+	}
+	for _, source := range r.head.sources {
+		if _, differs := slices.BinarySearch(changed, source.Path); differs || !references.MentionedIn(source.Src) && (!source.writesStatics() || !methods.MentionedIn(source.Src)) {
+			continue
+		}
+		if before, ok := r.base.Source(source.Path); ok {
+			r.writtenApart(r.base.writtenTypes(before), r.head.writtenTypes(source))
+		}
+	}
+}
+
+func (r revisions) writtenApart(before, after map[classMember]string) {
+	for _, x := range []*Index{r.base, r.head} {
+		x.writtenOtherwise(before, after, r.found.Names)
+	}
 }
 
 func (r revisions) looksAt(path string) bool {
@@ -376,9 +431,9 @@ func (r revisions) declarations(changed []string, absent map[string]bool) bool {
 	return true
 }
 
-func differing[K comparable](a, b map[K]string) map[K]bool {
+func differing[K, V comparable](a, b map[K]V) map[K]bool {
 	found := map[K]bool{}
-	for _, side := range [][2]map[K]string{{a, b}, {b, a}} {
+	for _, side := range [][2]map[K]V{{a, b}, {b, a}} {
 		for key, value := range side[0] {
 			if other, ok := side[1][key]; !ok || other != value {
 				found[key] = true
@@ -462,9 +517,7 @@ func (r revisions) bodies(changed []string, absent map[string]bool) {
 				written[i] = x.writtenTypes(source)
 			}
 		}
-		for _, x := range []*Index{r.base, r.head} {
-			x.writtenOtherwise(written[0], written[1], r.found.Names)
-		}
+		r.writtenApart(written[0], written[1])
 	}
 	moved, oneSided := altered(effects[0], effects[1]), r.oneSided(effects, absent)
 	for i, x := range []*Index{r.base, r.head} {

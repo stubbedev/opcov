@@ -11,6 +11,20 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+### Changed
+
+- `opcov consumers`, `graph` and `check` do less work after an edit: on monica a
+  changed template takes about a fifth fewer instructions, and a run that
+  rewrites a cache needs about 95 MB less memory.
+
+### Fixed
+
+- An edit that brings in a class opcov had not read before, or adds a class to
+  the project, also updates the other files its methods can affect: those that
+  pass a method name to a method that takes a callable, or a property to one that
+  takes it by reference. They kept the types stored before the edit until
+  something else in them changed.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
