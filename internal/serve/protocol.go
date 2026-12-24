@@ -107,9 +107,17 @@ func SocketPath(root string) (string, error) {
 		limit = maxSocketDarwin
 	}
 	if len(path) > limit {
-		return "", fmt.Errorf(errSocketLength, path, runtimeDirectory)
+		return "", socketLengthError{path: path}
 	}
 	return path, nil
+}
+
+type socketLengthError struct {
+	path string
+}
+
+func (e socketLengthError) Error() string {
+	return fmt.Sprintf(errSocketLength, e.path, runtimeDirectory)
 }
 
 func exchange(conn net.Conn, version string, m message) (reply, error) {
@@ -136,11 +144,19 @@ func exchange(conn net.Conn, version string, m message) (reply, error) {
 
 func dial(root string) (net.Conn, bool, error) {
 	socket, err := SocketPath(root)
+	if errors.As(err, new(socketLengthError)) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
+	conn, running := connect(socket)
+	return conn, running, nil
+}
+
+func connect(socket string) (net.Conn, bool) {
 	conn, err := net.Dial(unixNetwork, socket)
-	return conn, err == nil, nil
+	return conn, err == nil
 }
 
 func send(root, version string, m message, want replyKind, unexpected string) (reply, bool, error) {

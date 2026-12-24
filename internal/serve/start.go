@@ -26,15 +26,12 @@ const (
 	errNotListen = "opcov serve did not listen on %s within %s"
 )
 
-func listening(root string) (bool, *failure.Failure) {
-	conn, running, err := dial(root)
-	if err != nil {
-		return false, failure.NewFailed(err.Error())
-	}
+func listening(socket string) bool {
+	conn, running := connect(socket)
 	if running {
 		_ = conn.Close()
 	}
-	return running, nil
+	return running
 }
 
 func spawn(root string) *failure.Failure {
@@ -54,21 +51,20 @@ func spawn(root string) *failure.Failure {
 }
 
 func Ensure(root string) *failure.Failure {
-	running, failed := listening(root)
-	if failed != nil || running {
-		return failed
+	socket, err := SocketPath(root)
+	if err != nil {
+		return failure.NewFailed(err.Error())
+	}
+	if listening(socket) {
+		return nil
 	}
 	if failed := spawn(root); failed != nil {
 		return failed
 	}
 	for deadline := time.Now().Add(startup); time.Now().Before(deadline); time.Sleep(startupPoll) {
-		if running, failed := listening(root); failed != nil || running {
-			return failed
+		if listening(socket) {
+			return nil
 		}
-	}
-	socket, err := SocketPath(root)
-	if err != nil {
-		return failure.NewFailed(err.Error())
 	}
 	return failure.NewFailed(fmt.Sprintf(errNotListen, socket, startup))
 }

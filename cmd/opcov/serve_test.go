@@ -58,6 +58,8 @@ const (
 	memberKey        = "member"
 	methodsKey       = "methods"
 	uriKey           = "uri"
+	longDirectory    = 120
+	tooLongSocket    = "is longer than a Unix socket allows; set " + runtimeVariable + " to a short private directory"
 	asKey            = "as"
 	parametersKey    = "parameters"
 	unexpandedRoutes = `[{"domain": null, "method": "GET|HEAD", "uri": "feed", "name": null, "action": "Closure", "middleware": ["web"]}]`
@@ -562,5 +564,24 @@ func TestARunningServerDescribesAChangeLikeAGraphInProcess(t *testing.T) {
 		if alone := graphWith(t, root, "--diff", diff, "--"+formatLong, format, "--"+argNoServe); served != alone {
 			t.Errorf("%s: the server's warm head index describes the change as a fresh one does:\nserved\n%s\nin process\n%s", format, served, alone)
 		}
+	}
+}
+
+func TestOnlyServeNeedsASocketPathThatFits(t *testing.T) {
+	t.Setenv(runtimeVariable, "")
+	root := filepath.Join(t.TempDir(), strings.Repeat("p", longDirectory), filepath.Base(consumersFixture))
+	copyProject(t, consumersFixture, root)
+	if answer := consumersJSON(t, root); answer[servedKey] != false {
+		t.Errorf("consumers searches in process: %v", answer)
+	}
+	patch := graphBranch(t, root)
+	served := runOpcov(graphName, "--root", root, "--diff", patch)
+	inProcess := runOpcov(graphName, "--root", root, "--diff", patch, "--"+argNoServe)
+	if served.code != exitOK || served.stdout != inProcess.stdout {
+		t.Errorf("graph exits %d: %s\nstdout:\n%s\nwant the in-process description:\n%s", served.code, served.stderr, served.stdout, inProcess.stdout)
+	}
+	refused := runOpcov(serveName, "--root", root)
+	if refused.code != exitFailed || !strings.Contains(refused.stderr, tooLongSocket) {
+		t.Errorf("serve exits %d, stderr %q; want it to hold %q", refused.code, refused.stderr, tooLongSocket)
 	}
 }
