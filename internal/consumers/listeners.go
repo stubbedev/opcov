@@ -566,6 +566,15 @@ func (s *Searcher) typeOf(source *index.Source) evaluate.TypeOf {
 	return func(e ast.Expr) types.Type { return result.TypeOf(e.ID()) }
 }
 
+func (s *Searcher) listenersOf(f *framework) *storedListeners {
+	if s.heldListeners != "" {
+		return listenersCodec().Thaw(s.heldListeners)
+	}
+	found, untyped := s.newListeners(f)
+	s.listened = &storedListeners{found: found, untyped: untyped}
+	return s.listened
+}
+
 func (s *Searcher) newListeners(f *framework) (found listeners, untyped []Untyped) {
 	providers := s.providers()
 	files := &parsedFiles{x: s.x, readable: providers.runs, sources: map[string]*index.Source{}}

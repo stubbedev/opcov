@@ -18,14 +18,15 @@ import (
 )
 
 const (
-	resultsKind = "opcov results 2"
+	resultsKind = "opcov results 3"
 
-	errLeftOver = "%w: %d of %d stored results are there"
-	errSpare    = "%w: %d byte(s) are left over after the stored %s"
-	errImage    = "%w: %w"
-	errTexts    = "%w: the checksum of the sources does not match"
-	errFreeze   = "cannot store what %s uses: %w"
-	errReturns  = "cannot read the stored return types: %w"
+	errLeftOver  = "%w: %d of %d stored results are there"
+	errSpare     = "%w: %d byte(s) are left over after the stored %s"
+	errImage     = "%w: %w"
+	errTexts     = "%w: the checksum of the sources does not match"
+	errFreeze    = "cannot store what %s uses: %w"
+	errReturns   = "cannot read the stored return types: %w"
+	errListeners = "cannot read the stored listeners: %w"
 )
 
 var ErrCorruptResults = frozen.ErrCorrupt
@@ -45,6 +46,7 @@ const (
 	resultsTexts
 	resultsParts
 	resultsReturns
+	resultsListeners
 	resultsSections
 )
 
@@ -63,11 +65,17 @@ type storedFile [partCount]string
 // The texts and files of decoded results are views of the data they were
 // decoded from.
 type Results struct {
-	trace   index.Trace
-	texts   []string
-	paths   []string
-	files   []storedFile
-	returns string
+	trace     index.Trace
+	texts     []string
+	paths     []string
+	files     []storedFile
+	returns   string
+	listeners string
+}
+
+type storedListeners struct {
+	found   listeners
+	untyped []Untyped
 }
 
 func codecOf[T any](implementations ...any) func() *frozen.Codec[T] {
@@ -114,15 +122,16 @@ var (
 		mcpEntry{},
 		providerEntry{},
 	)
-	contentsCodec = codecOf[contents]()
-	factsCodec    = codecOf[facts](occurring...)
-	hooksCodec    = codecOf[hooks](occurring...)
-	wiringCodec   = codecOf[wiring](occurring...)
-	returnsCodec  = codecOf[storedReturns]()
+	contentsCodec  = codecOf[contents]()
+	factsCodec     = codecOf[facts](occurring...)
+	hooksCodec     = codecOf[hooks](occurring...)
+	wiringCodec    = codecOf[wiring](occurring...)
+	returnsCodec   = codecOf[storedReturns]()
+	listenersCodec = codecOf[storedListeners]()
 )
 
 func fingerprint(identity []byte) []byte {
-	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), factsCodec().Fingerprint(), hooksCodec().Fingerprint(), wiringCodec().Fingerprint(), returnsFingerprint(), identity))
+	sum := sha256.Sum256(slices.Concat(contentsCodec().Fingerprint(), factsCodec().Fingerprint(), hooksCodec().Fingerprint(), wiringCodec().Fingerprint(), returnsFingerprint(), listenersCodec().Fingerprint(), identity))
 	return sum[:]
 }
 
@@ -155,7 +164,7 @@ func decodeResults(sections []string, identity []byte) (*Results, error) {
 		return nil, err
 	}
 	held := contentsCodec().Thaw(sections[resultsHead])
-	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), paths: held.paths, files: make([]storedFile, len(held.paths)), returns: sections[resultsReturns]}
+	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), paths: held.paths, files: make([]storedFile, len(held.paths)), returns: sections[resultsReturns], listeners: sections[resultsListeners]}
 	if err := r.readTexts(sections[resultsTexts], held); err != nil {
 		return nil, err
 	}
@@ -179,6 +188,12 @@ func decodeResults(sections []string, identity []byte) (*Results, error) {
 	}
 	if err := frozen.Check(r.returns); err != nil {
 		return nil, fmt.Errorf(errReturns, err)
+	}
+	if r.listeners == "" {
+		return r, nil
+	}
+	if err := frozen.Check(r.listeners); err != nil {
+		return nil, fmt.Errorf(errListeners, err)
 	}
 	return r, nil
 }
@@ -217,7 +232,7 @@ func (r *Results) Write(path string, identity []byte) error {
 		return err
 	}
 	sections := make([][]string, resultsSections)
-	sections[resultsMark], sections[resultsHead], sections[resultsTexts], sections[resultsParts], sections[resultsReturns] = []string{string(fingerprint(identity))}, []string{head}, r.texts, blocks, []string{r.returns}
+	sections[resultsMark], sections[resultsHead], sections[resultsTexts], sections[resultsParts], sections[resultsReturns], sections[resultsListeners] = []string{string(fingerprint(identity))}, []string{head}, r.texts, blocks, []string{r.returns}, []string{r.listeners}
 	return mapped.Write(path, resultsKind, sections...)
 }
 
@@ -230,6 +245,7 @@ func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overla
 	if len(changed) == 0 {
 		s.hold(r)
 		s.holdWirings(r)
+		s.heldListeners = r.listeners
 		return nil, nil
 	}
 	if donor, err = before(changed); err != nil {
@@ -307,6 +323,12 @@ func (s *Searcher) Results() (*Results, error) {
 		}
 	})
 	returns, err := returnsCodec().Freeze(s.returned().stored())
+	r.listeners = s.heldListeners
+	if r.listeners == "" && s.listened != nil {
+		var unstored error
+		r.listeners, unstored = frozenPart(listenersCodec(), s.listened)
+		err = errors.Join(err, unstored)
+	}
 	if err = errors.Join(append(errs, err)...); err != nil {
 		return nil, err
 	}

@@ -299,3 +299,25 @@ func TestWiringIsKeptOnlyWhileDeclarationsStay(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAnUnchangedProjectReusesTheStoredListeners(t *testing.T) {
+	e := returningProject(t)
+	fresh, _ := e.reusing("")
+	fresh.Warm()
+	stored := e.stored(fresh)
+	s, _ := e.reusing(stored)
+	if s.heldListeners == "" {
+		t.Fatal("the listeners of an unchanged project are found again")
+	}
+	got, want := s.framework(), fresh.framework()
+	if len(want.listeners.registrations) == 0 {
+		t.Fatal("the project registers no listeners")
+	}
+	if !reflect.DeepEqual(got.listeners, want.listeners) || !reflect.DeepEqual(got.registry.untyped, want.registry.untyped) {
+		t.Errorf("the stored listeners are\n%+v\nwant\n%+v", got.listeners, want.listeners)
+	}
+	e.class("Source", "class Source", "public function make() { return new OtherRepo(); }")
+	if edited, _ := e.reusing(stored); edited.heldListeners != "" {
+		t.Error("the stored listeners are reused after an edit")
+	}
+}

@@ -95,26 +95,28 @@ func newSurvey(source *index.Source) *survey {
 }
 
 type Searcher struct {
-	x          *index.Index
-	memos      []*memo
-	surveys    []*survey
-	hooks      []*hooks
-	wirings    []*wiring
-	wiringData []string
-	wired      func() []*wiring
-	provided   func() []*wiring
-	bindings   func() []bindings
-	container  func() *container
-	guards     func() guardedUsers
-	attributes func() (map[string]Classes, []Untyped)
-	listed     *routes.Routes
-	pest       func() *pestCases
-	takers     func() *nameTakers
-	framework  func() *framework
-	viewData   func() viewData
-	returned   func() *inferredReturns
-	plugins    []analyzer.Extender
-	analyzers  *sync.Pool
+	x             *index.Index
+	memos         []*memo
+	surveys       []*survey
+	hooks         []*hooks
+	wirings       []*wiring
+	wiringData    []string
+	wired         func() []*wiring
+	provided      func() []*wiring
+	bindings      func() []bindings
+	container     func() *container
+	guards        func() guardedUsers
+	attributes    func() (map[string]Classes, []Untyped)
+	listed        *routes.Routes
+	pest          func() *pestCases
+	takers        func() *nameTakers
+	framework     func() *framework
+	viewData      func() viewData
+	returned      func() *inferredReturns
+	listened      *storedListeners
+	plugins       []analyzer.Extender
+	heldListeners string
+	analyzers     *sync.Pool
 }
 
 func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
@@ -163,6 +165,7 @@ func (s *Searcher) reset(i int, source *index.Source) {
 	s.attributes = sync.OnceValues(s.readAttributes)
 	s.framework = sync.OnceValue(s.newFramework)
 	s.viewData = sync.OnceValue(s.newViewData)
+	s.listened, s.heldListeners = nil, ""
 }
 
 func (s *Searcher) newViewData() viewData {
@@ -203,8 +206,8 @@ func (s *Searcher) newFramework() *framework {
 	pest := s.pest()
 	f := newFramework(s.x.Hierarchy(), s.x.Views(), s.hooks)
 	f.analysedClass = s.x.AnalysedClass
-	announced, unlistened := s.newListeners(f)
-	f.listeners = announced
+	listened := s.listenersOf(f)
+	f.listeners = listened.found
 	configuration := middlewareConfiguration(s.x)
 	declared := declaredRoutes(s.x, s.hooks, configuration.Names)
 	if s.listed != nil {
@@ -225,7 +228,7 @@ func (s *Searcher) newFramework() *framework {
 	}
 	f.narrowed = s.narrowed(registering, f.registry.mixed, s.givenParameters(f.supply()))
 	_, unread := s.attributes()
-	f.registry.untyped = slices.Concat(f.registry.untyped, unread, unlistened, s.unnamedBindings())
+	f.registry.untyped = slices.Concat(f.registry.untyped, unread, listened.untyped, s.unnamedBindings())
 	return f
 }
 
