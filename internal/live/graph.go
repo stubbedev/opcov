@@ -94,16 +94,24 @@ func (r GraphRequest) describe(p *index.Project, headOverlay map[string]index.Ov
 	h.revision.Changes = graph.HeadChanges(r.Patch)
 	base := graph.Revision{Index: b.index, Searcher: consumers.New(b.index, consumers.Runtime(b.index)), Changes: graph.BaseChanges(r.Patch)}
 	base.Searcher.ShareUnaffected(h.revision.Searcher, r.paths())
-	var listed routes.Table
-	if h.revision.Searcher.Listed() != nil {
-		listed = h.revision.Searcher.Routes()
-	}
-	walked, err := graph.Walk(base, h.revision, listed, r.Within, r.Depth)
+	rendered, err := r.render(p.Root(), overlay, base, h.revision)
 	if err := errors.Join(err, b.index.Close(), h.close()); err != nil {
 		return nil, err
 	}
+	return rendered, nil
+}
+
+func (r GraphRequest) render(root string, overlay map[string]index.Overlaid, base, head graph.Revision) ([]byte, error) {
+	var listed routes.Table
+	if head.Searcher.Listed() != nil {
+		listed = head.Searcher.Routes()
+	}
+	walked, err := graph.Walk(base, head, listed, r.Within, r.Depth)
+	if err != nil {
+		return nil, err
+	}
 	if r.Report != "" {
-		covered, failed := graph.Measure(r.Report, p.Root(), overlay, &walked)
+		covered, failed := graph.Measure(r.Report, root, overlay, &walked)
 		if failed != nil {
 			return nil, failed
 		}
