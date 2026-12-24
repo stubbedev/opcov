@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/token"
 
@@ -310,10 +311,23 @@ type methodKey struct {
 }
 
 type Table struct {
-	byMethod map[methodKey][]Entry
+	byMethod map[methodKey]*entering
 	broken   []BrokenRoute
 	declared []Declared
 	names    map[string][]int
+}
+
+type entering struct {
+	sorted  sync.Once
+	entries []Entry
+}
+
+func (e *entering) all() []Entry {
+	e.sorted.Do(func() {
+		slices.SortFunc(e.entries, Entry.Compare)
+		e.entries = slices.CompactFunc(e.entries, func(a, b Entry) bool { return a.Compare(b) == 0 })
+	})
+	return e.entries
 }
 
 type builder struct {
@@ -332,7 +346,12 @@ func (b *builder) brokenRoute(class, method string, route Route, runs Runs) {
 
 func (b *builder) enter(declaring, method string, route Route, runs Runs) {
 	key := methodKey{strings.ToLower(declaring), strings.ToLower(method)}
-	b.table.byMethod[key] = append(b.table.byMethod[key], Entry{Route: route, Runs: runs})
+	held, ok := b.table.byMethod[key]
+	if !ok {
+		held = &entering{}
+		b.table.byMethod[key] = held
+	}
+	held.entries = append(held.entries, Entry{Route: route, Runs: runs})
 }
 
 func (b *builder) enterDeclared(class, method string, route Route, runs Runs) {
@@ -434,7 +453,7 @@ func Check(routes Routes, classes Classes, places Places) error {
 }
 
 func DeclaredTable(declared []Declared, classes Classes, sources InSources, gate Gate) Table {
-	b := builder{classes: classes, sources: sources, gate: gate, table: Table{byMethod: map[methodKey][]Entry{}, declared: declared, names: map[string][]int{}}}
+	b := builder{classes: classes, sources: sources, gate: gate, table: Table{byMethod: map[methodKey]*entering{}, declared: declared, names: map[string][]int{}}}
 	for position, d := range declared {
 		if d.Action != nil {
 			b.action(d.Route, *d.Action)
@@ -446,10 +465,6 @@ func DeclaredTable(declared []Declared, classes Classes, sources InSources, gate
 		if d.Route.Name != nil {
 			b.table.names[*d.Route.Name] = append(b.table.names[*d.Route.Name], position)
 		}
-	}
-	for key, entries := range b.table.byMethod {
-		slices.SortFunc(entries, Entry.Compare)
-		b.table.byMethod[key] = slices.CompactFunc(entries, func(a, b Entry) bool { return a.Compare(b) == 0 })
 	}
 	slices.SortFunc(b.table.broken, BrokenRoute.compare)
 	b.table.broken = slices.CompactFunc(b.table.broken, func(a, b BrokenRoute) bool { return a.compare(b) == 0 })
@@ -473,7 +488,11 @@ func (t Table) Entering(member target.Target) []Entry {
 	if member.Kind != target.Method || member.Class == "" {
 		return nil
 	}
-	return t.byMethod[methodKey{strings.ToLower(member.Class), strings.ToLower(member.Member)}]
+	held, ok := t.byMethod[methodKey{strings.ToLower(member.Class), strings.ToLower(member.Member)}]
+	if !ok {
+		return nil
+	}
+	return held.all()
 }
 
 type Entered struct {
