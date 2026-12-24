@@ -37,9 +37,9 @@ runs, PHP 8.5.13. opcov collects lines, outcomes and loops; PCOV lines only.
 | Workload | opcov | PCOV | Xdebug lines | Xdebug branch/path |
 |---|---|---|---|---|
 | Laravel package feature tests (367 tests) | **1.01x** | 2.79x | 8.30x | timed out (>15 min) |
-| Carbon unit suite (6,349 tests) | **1.48x** | 2.38x | 22.09x | timed out (>15 min) |
-| Branch-heavy loop, 400k calls | **1.84x** | 3.60x | 17.25x | timed out (>15 min) |
-| 20,000 tiny tests | **3.68x** | 3.70x | 51.03x | 135.50x |
+| Carbon unit suite (6,349 tests) | **1.10x** | 2.37x | 22.09x | timed out (>15 min) |
+| Branch-heavy loop, 400k calls | **1.05x** | 3.65x | 17.25x | timed out (>15 min) |
+| 20,000 tiny tests | **3.17x** | 3.72x | 59.47x | 151.04x |
 
 Gating a real branch (symfony/string, 2,932 tests), the coverage run takes 314
 times as long under Xdebug path coverage as under opcov
@@ -164,7 +164,7 @@ stay typed. See [cli.md](docs/cli.md#opcov-check).
 | Loops run zero / two or more times | yes | no | no | no |
 | Own report with per-test attribution | yes | no (via php-code-coverage) | no (via php-code-coverage) | no |
 | Tests a change reaches, consumers of changed code | yes | no | no | no |
-| Carbon suite overhead (instructions) | 1.48x | 2.38x | 22.09x lines; branch timed out | 1.02x |
+| Carbon suite overhead (instructions) | 1.10x | 2.37x | 22.09x lines; branch timed out | 1.02x |
 
 opcov builds on turbocov's probe mechanism. Every difference from Xdebug and
 PCOV is listed in [branch-semantics.md](docs/branch-semantics.md).
