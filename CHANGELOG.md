@@ -11,6 +11,8 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
 ### Changed
 
 - `opcov consumers`, `graph` and `check` do less work after an edit: on monica a
@@ -1223,7 +1225,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.0...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.1...main
+[0.8.1]: https://github.com/stubbedev/opcov/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/stubbedev/opcov/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stubbedev/opcov/compare/v0.6.13...v0.7.0
 [0.6.13]: https://github.com/stubbedev/opcov/compare/v0.6.12...v0.6.13
