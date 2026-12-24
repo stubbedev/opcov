@@ -10,6 +10,7 @@ use std::{
     hash::BuildHasher,
     ops::Range,
     panic::{self, AssertUnwindSafe},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -1028,7 +1029,7 @@ impl<T: Ordered> Attribution<T> {
 pub(crate) enum Verdict {
     Measure(FileId),
     MeasureEval { compiled: FilePath },
-    Skip(SkipReason),
+    Skip(Rc<SkipReason>),
     Off,
 }
 
@@ -1039,7 +1040,7 @@ pub(crate) struct Request {
     pub(crate) settings: Option<Settings>,
     pub(crate) pattern: Option<Pattern>,
     pub(crate) path_coverage: bool,
-    pub(crate) decisions: BTreeMap<String, Verdict>,
+    pub(crate) decisions: Map<Box<[u8]>, Verdict>,
     pub(crate) directories: Directories,
     pub(crate) problem: Option<OffReason>,
 }
@@ -1220,7 +1221,7 @@ impl Engine {
 
     pub(crate) fn eval_file(&mut self, compiled: &FilePath, sha256: Sha256) -> Option<FileId> {
         let path: FilePath = eval_source(compiled.as_str(), &sha256).parse().ok()?;
-        let name = path.as_str().to_owned();
+        let name = path.to_bytes().into();
         let file = self.files.intern(path)?;
         self.files
             .get_mut(file)?

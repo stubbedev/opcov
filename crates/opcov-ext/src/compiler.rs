@@ -9,6 +9,7 @@ use opcov_core::{
         Analysis, FilePath, Function, FunctionFlag, FunctionInput, FunctionKey, Line, LineSpan,
         LoopTest, PathPlan, Plan,
     },
+    filter::SkipReason,
     report::{PathGap, Sha256},
 };
 use opcov_sys::{
@@ -91,12 +92,10 @@ impl JumpTables {
         };
     }
 
-    const fn of(verdict: &Verdict) -> Self {
+    fn of(verdict: &Verdict) -> Self {
         return match verdict {
-            Verdict::Skip(opcov_core::filter::SkipReason::Unresolvable)
-            | Verdict::Measure(_)
-            | Verdict::MeasureEval { .. }
-            | Verdict::Off => Self::Remove,
+            Verdict::Skip(reason) if matches!(**reason, SkipReason::Unresolvable) => Self::Remove,
+            Verdict::Measure(_) | Verdict::MeasureEval { .. } | Verdict::Off => Self::Remove,
             Verdict::Skip(_) => Self::Keep,
         };
     }

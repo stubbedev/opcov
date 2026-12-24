@@ -1,10 +1,10 @@
 use core::ptr::{self, NonNull};
 use std::{
-    collections::BTreeMap,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use opcov_core::{
@@ -91,7 +91,7 @@ pub(crate) fn configure() -> Request {
         settings: None,
         pattern: None,
         path_coverage: ini::switched_on(ini::PATH_COVERAGE),
-        decisions: BTreeMap::new(),
+        decisions: Map::default(),
         directories: Directories::default(),
         problem: None,
     };
@@ -153,7 +153,7 @@ enum Classified {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Directories(Map<PathBuf, PathBuf>);
+pub(crate) struct Directories(Map<OsString, PathBuf>);
 
 impl Directories {
     fn split(path: &Path) -> Option<(&Path, &OsStr)> {
@@ -177,12 +177,12 @@ impl Directories {
         let Some((parent, name)) = Self::split(path) else {
             return fs::canonicalize(path);
         };
-        let candidate = if let Some(known) = self.0.get(parent) {
+        let candidate = if let Some(known) = self.0.get(parent.as_os_str()) {
             known.join(name)
         } else {
             let known = fs::canonicalize(parent)?;
             let joined = known.join(name);
-            self.0.insert(parent.to_path_buf(), known);
+            self.0.insert(parent.as_os_str().to_owned(), known);
             joined
         };
         if fs::symlink_metadata(&candidate)?.file_type().is_symlink() {
@@ -221,12 +221,10 @@ fn classify(reported: &str, directories: &mut Directories) -> Classified {
 }
 
 pub(crate) fn decide(reported: &[u8]) -> Verdict {
-    let encoded = encoding::encode(reported);
-    let name: &str = &encoded;
     let cached = with_engine(|engine| {
         let request = engine.request.as_ref()?;
         request.selection.as_ref()?;
-        if let Some(verdict) = request.decisions.get(name) {
+        if let Some(verdict) = request.decisions.get(reported) {
             return Some(Err(verdict.clone()));
         }
         return Some(Ok(request.pattern));
@@ -237,6 +235,8 @@ pub(crate) fn decide(reported: &[u8]) -> Verdict {
         Some(Err(verdict)) => return verdict,
         Some(Ok(pattern)) => pattern,
     };
+    let encoded = encoding::encode(reported);
+    let name: &str = &encoded;
     let Some(classified) = with_engine(|engine| {
         return engine
             .request
@@ -271,7 +271,7 @@ pub(crate) fn decide(reported: &[u8]) -> Verdict {
             Classified::Unresolvable => CompiledFile::Unresolvable(name),
         };
         let verdict = match selection.decide(compiled, matched) {
-            Decision::Skipped(reason) => Verdict::Skip(reason),
+            Decision::Skipped(reason) => Verdict::Skip(Rc::new(reason)),
             Decision::Selected => match classified {
                 Classified::Resolved { report, .. } => engine
                     .files
@@ -282,7 +282,7 @@ pub(crate) fn decide(reported: &[u8]) -> Verdict {
             },
         };
         if let Some(request) = engine.request.as_mut() {
-            request.decisions.insert(name.to_owned(), verdict.clone());
+            request.decisions.insert(reported.into(), verdict.clone());
         }
         return verdict;
     })

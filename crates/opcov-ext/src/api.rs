@@ -666,7 +666,10 @@ impl Engine {
             .flat_map(|request| return &request.decisions)
             .filter_map(|(name, verdict)| {
                 return match verdict {
-                    Verdict::Skip(reason) => Some((name.clone(), Value::String(skip_text(reason)))),
+                    Verdict::Skip(reason) => Some((
+                        encoding::encode(name).into_owned(),
+                        Value::String(skip_text(reason)),
+                    )),
                     Verdict::Measure(_) | Verdict::MeasureEval { .. } | Verdict::Off => None,
                 };
             })
@@ -822,7 +825,7 @@ impl Engine {
         let decision = self
             .request
             .as_ref()
-            .and_then(|request| return request.decisions.get(&*encoding::encode(requested)));
+            .and_then(|request| return request.decisions.get(requested));
         let failure = self
             .find_file(requested)
             .and_then(|file| return self.files.get(file)?.unmodelled.as_ref());
