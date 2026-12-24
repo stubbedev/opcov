@@ -24,9 +24,14 @@ func (a *Analyzer) mirrorSource(source ast.Expr, name string, held types.Type, s
 	case types.Truthiness(held) == types.MaybeTruthy:
 		if f, ok := a.factAbout(source); ok {
 			f.subject, f.typ, f.guard = name, held, held
-			s.link(name, link{fact: f, mirrors: true})
+			s.link(name, link{fact: f, mirrors: true, copies: s.holdsAs(f.variable, held) && s.holdsAs(name, held)})
 		}
 	}
+}
+
+func (s *scope) holdsAs(name string, held types.Type) bool {
+	v, ok := s.get(name)
+	return ok && !v.path && !v.maybe && !v.typ.IsNil() && types.Equal(v.typ, held)
 }
 
 func (a *Analyzer) factAbout(e ast.Expr) (fact, bool) {

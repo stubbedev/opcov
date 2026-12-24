@@ -45,10 +45,15 @@ func receiverEffectOf(m codex.Member) receiverEffect {
 		return writesReceiver
 	case m.Doc()&codex.Pure != 0:
 		return keepsReceiver
-	case m.Doc()&codex.Impure != 0, isThisType(returns):
+	case m.Doc()&codex.Impure != 0, isThisType(returns), statesWritingReceiver(m):
 		return writesReceiver
 	}
 	return mayWriteReceiver
+}
+
+func statesWritingReceiver(m codex.Member) bool {
+	const stated = codex.Restricted | codex.WritesOwnProperties
+	return m.Capabilities()&stated == stated
 }
 
 func callablePure(p codex.Param) bool { return p.Doc()&codex.PureUnlessCallableIsImpure != 0 }

@@ -72,8 +72,9 @@ type fact struct {
 }
 
 type guard struct {
-	subject string
-	typ     types.Type
+	subject           string
+	typ               types.Type
+	constantElsewhere bool
 }
 
 type scope struct {
@@ -146,6 +147,7 @@ func (s *scope) set(name string, t valued) {
 }
 
 func (s *scope) setVariable(name string, t valued) {
+	s.doubtItems(name)
 	s.forget(name)
 	s.forgetIndexed(name)
 	s.unlink(name)
@@ -387,10 +389,15 @@ func (a *Analyzer) correlate(facts *factList, own, other *scope) {
 			continue
 		}
 		only := a.check.Subtract(a.arena, subject.typ, theirs.typ, &a.cases)
-		if only.Kind() != types.KindNever && a.check.Intersect(a.arena, only, theirs.typ).Kind() == types.KindNever {
-			a.guards = append(a.guards, guard{subject.name, only})
+		switch {
+		case only.Kind() == types.KindNever:
+		case a.check.Intersect(a.arena, only, theirs.typ).Kind() != types.KindNever:
+			a.guardInstance(subject.name, subject.typ, theirs.typ)
+		default:
+			a.guards = append(a.guards, guard{subject.name, only, !subject.path && (fixedScalar(theirs.typ) || types.IsEmptyShape(theirs.typ))})
 		}
 	}
+	a.guardExclusions(own, other)
 	guards := a.guards[mark:]
 	a.guardedFacts(facts, guards, own, other)
 	for _, v := range own.vars {
@@ -446,11 +453,15 @@ func (a *Analyzer) guardedFacts(facts *factList, guards []guard, own, other *sco
 }
 
 func (a *Analyzer) pathFacts(facts *factList, guards []guard, v variable, other *scope) {
-	i := slices.IndexFunc(guards, func(g guard) bool { return pathUnder(v.name, g.subject) })
-	if i < 0 || v.typ.IsNil() || other.find(v.name) >= 0 {
+	theirs, shared := other.get(v.name)
+	if v.typ.IsNil() || shared && types.Equal(theirs.typ, v.typ) {
 		return
 	}
-	a.addFact(facts, fact{subject: guards[i].subject, variable: v.name, typ: v.typ, guard: guards[i].typ, narrows: true, path: true})
+	for _, g := range guards {
+		if g.subject != v.name && (g.constantElsewhere || isExclusionKey(v.name) || !shared && pathUnder(v.name, g.subject)) {
+			a.addFact(facts, fact{subject: g.subject, variable: v.name, typ: v.typ, guard: g.typ, narrows: true, path: true})
+		}
+	}
 }
 
 func (a *Analyzer) addFact(facts *factList, f fact) {
@@ -526,11 +537,14 @@ func (a *Analyzer) joinFacts(own, other *scope) []fact {
 }
 
 func (a *Analyzer) outlivesJoin(f fact, held, other *scope) bool {
+	if isExclusionKey(f.subject) && a.isOfExcluded(other, f.subject) {
+		return true
+	}
 	if a.givenBy(f, other) {
 		return !a.givenBy(f, held)
 	}
 	subject, ok := other.get(f.subject)
-	return ok && !subject.maybe && !subject.typ.IsNil() && a.rulesOut(subject.typ, f)
+	return ok && !subject.maybe && !subject.typ.IsNil() && (a.rulesOut(subject.typ, f) || a.ruledOut(other, f.subject, f.guard))
 }
 
 func (a *Analyzer) givenBy(f fact, s *scope) bool {
@@ -671,6 +685,7 @@ func (a *Analyzer) absorb(dst, src *scope) {
 		dst.references = append(dst.references[:0], src.references...)
 		return
 	}
+	a.shareExclusions(dst, src)
 	a.joinReferences(dst, src)
 	dst.setters = a.joinSetters(dst, src)
 	a.joinLinks(dst, src)
@@ -703,7 +718,7 @@ func (a *Analyzer) absorb(dst, src *scope) {
 			if v.origin != other.origin {
 				v.origin = ast.Expr{}
 			}
-		case v.path && !survivesJoin(v.name):
+		case v.path && !survivesJoin(v.name), superglobals[v.name]:
 			continue
 		default:
 			v.maybe = true
@@ -713,7 +728,7 @@ func (a *Analyzer) absorb(dst, src *scope) {
 	dst.vars = kept
 	in = scopeCursor{scope: dst}
 	for _, v := range src.vars {
-		if (!v.path || survivesJoin(v.name)) && in.find(v.name) < 0 {
+		if (!v.path || survivesJoin(v.name)) && !superglobals[v.name] && in.find(v.name) < 0 {
 			v.maybe, v.links = true, noLinks
 			dst.vars = append(dst.vars, v)
 		}

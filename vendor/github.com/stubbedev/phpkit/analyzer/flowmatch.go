@@ -36,7 +36,7 @@ type armReach struct {
 
 func (a *Analyzer) match(m ast.Match, s *scope) types.Type {
 	subject := a.evaluate(m.Subject(), s)
-	matched := matching{subject: m.Subject(), whole: subject.typ, remaining: subject, conditions: subject.typ.Kind() == types.KindTrue}
+	matched := matching{subject: m.Subject(), whole: subject.typ, remaining: subject.each(a.namingFinals), conditions: subject.typ.Kind() == types.KindTrue}
 	rest, after := a.clone(s), a.clone(s)
 	after.exited = true
 	last, silent := a.flow.last, a.silent
@@ -109,7 +109,7 @@ func (a *Analyzer) armTaken(m *matching, conds ast.Nodes[ast.Expr], rest *scope,
 			a.sizeMatched(m.subject, v.typ, next)
 			a.narrowIdentity(m.subject, cond, rest, false)
 		}
-		if literal(v.typ) && (settled(m.remaining.typ) || m.remaining.typ.Kind() == types.KindMixed) {
+		if constantValue(v.typ) && (settled(m.remaining.typ) || m.remaining.typ.Kind() == types.KindMixed) {
 			m.remaining = m.remaining.each(func(t types.Type) types.Type {
 				if t.IsNil() {
 					return t
@@ -199,16 +199,39 @@ func (a *Analyzer) unmatched(m ast.Match, mark int) (types.Type, bool) {
 	if !ok || !settled(remaining) {
 		return types.Type{}, false
 	}
+	remaining = a.namingFinals(remaining)
 	for _, arm := range m.Arms().All() {
 		for _, cond := range arm.Conds().All() {
 			t, ok := a.evaluatedType(cond, mark)
 			if !ok || !settled(t) {
 				return types.Type{}, false
 			}
-			if literal(t) {
+			if constantValue(t) {
 				remaining = a.check.Subtract(a.arena, remaining, t, &a.cases)
 			}
 		}
 	}
 	return remaining, true
+}
+
+// namingFinals spells out the class strings that can only be the names of final
+// classes, so that arms can use them up.
+func (a *Analyzer) namingFinals(t types.Type) types.Type {
+	if t.IsNil() {
+		return t
+	}
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindClassString || atom.Of().IsNil() || !a.allOf(atom.Of(), a.isFinal) {
+			return atom, true
+		}
+		return a.arena.Map(atom.Of(), func(class types.Type) (types.Type, bool) { return a.arena.ClassStringLit(class.Class()), true }), true
+	})
+}
+
+func (a *Analyzer) isFinal(t types.Type) bool {
+	if t.Kind() != types.KindNamed {
+		return false
+	}
+	k, ok := a.classNamed(t.Class())
+	return ok && final(k.Decl())
 }

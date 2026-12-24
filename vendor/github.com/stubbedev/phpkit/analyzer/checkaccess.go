@@ -211,7 +211,8 @@ func readonlyCode(look codex.Lookup) Code {
 }
 
 func documentedReadonly(look codex.Lookup) bool {
-	return look.Member().Origin() == codex.Declared && (look.Member().Doc()&codex.Readonly != 0 || look.Declaring().Doc()&codex.Immutable != 0)
+	m := look.Member()
+	return m.Origin() == codex.Declared && m.Flags()&symbols.Static == 0 && (m.Doc()&codex.Readonly != 0 || look.Declaring().Doc()&codex.Immutable != 0)
 }
 
 func (a *Analyzer) readonlyInitializer(look codex.Lookup, native bool) bool {

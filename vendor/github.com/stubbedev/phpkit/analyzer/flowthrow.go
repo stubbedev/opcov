@@ -467,7 +467,7 @@ func (a *Analyzer) implicitToString(t types.Type, at ast.Span) {
 		a.conversionThrows(t, at)
 		a.impureConversion(t, at)
 		a.throwsAnything()
-		a.impurity = effectful
+		a.impurity |= effectful
 		a.impureAt()
 	}
 }

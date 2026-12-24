@@ -537,13 +537,8 @@ func (l *lexer) doubleQuoted(i int) {
 		case token.CharDoubleQuote:
 			l.emit(token.ConstantString, j+1)
 			return
-		case token.CharDollar:
-			if j+1 < len(src) && (isLabelStart(src[j+1]) || src[j+1] == token.CharLeftBrace) {
-				l.interpolatedString(i)
-				return
-			}
-		case token.CharLeftBrace:
-			if j+1 < len(src) && src[j+1] == token.CharDollar {
+		case token.CharDollar, token.CharLeftBrace:
+			if startsInterpolation(src, j) {
 				l.interpolatedString(i)
 				return
 			}

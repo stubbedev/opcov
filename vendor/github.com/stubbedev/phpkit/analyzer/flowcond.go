@@ -3,6 +3,7 @@ package analyzer
 import (
 	"iter"
 	"math"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -24,7 +25,11 @@ func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types
 	var truth decision
 	switch e.Kind() {
 	case ast.KindInstanceOf:
-		truth = a.decide(mark, func() types.Truth { return a.instanceTruth(ast.Narrow[ast.InstanceOf](e), mark) })
+		i := ast.Narrow[ast.InstanceOf](e)
+		truth = a.decide(mark, func() types.Truth { return a.instanceTruth(i, mark) })
+		if truth.truth == types.MaybeTruthy && a.excluded(i, s) {
+			truth = certainly(types.AlwaysFalsy)
+		}
 		a.condition(e, truth)
 	case ast.KindBinary:
 		truth = a.binaryTruth(ast.Narrow[ast.Binary](e), t, mark)
@@ -559,7 +564,10 @@ func (a *Analyzer) dynamic(e ast.Expr) bool {
 		return false
 	}
 	ref, ok := codex.ClassOf(fetch.Class(), a.src)
-	return !ok || ref.Late != types.Exact && !a.lateClassName(e)
+	if !ok {
+		return !strings.EqualFold(fetch.Name().Span().Text(a.src.Text), token.TextClass)
+	}
+	return ref.Late != types.Exact && !a.lateClassName(e)
 }
 
 func (a *Analyzer) logical(b ast.Binary, mark int, decisive types.Truth) decision {
@@ -636,6 +644,8 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 			return a.membershipTruth(args, mark)
 		case functionMethodExists:
 			return a.methodTruth(args, mark)
+		case functionIsA:
+			return a.isATruth(args, mark)
 		}
 		if name == functionIsCallable && args.Args().Len() > 0 && args.Args().At(0).Value().Kind() == ast.KindArray {
 			return a.pairTruth(args.Args().At(0).Value(), mark)

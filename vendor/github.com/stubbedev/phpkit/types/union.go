@@ -187,6 +187,7 @@ var (
 	generalArrays    = kinds(KindArray, KindList)
 	opaqueKinds      = unresolved | kinds(KindNever)
 	refinableStrings = kinds(KindString, KindStringLit)
+	narrowable       = kinds(KindTemplate, KindNamed)
 	equalOnly        = kinds(KindIntLit, KindFloatLit, KindStringLit, KindTrue, KindFalse, KindNull, KindVoid, KindRecursive)
 	holds            = [numKinds]kindSet{
 		KindBool:        boolKinds,
@@ -200,7 +201,7 @@ var (
 		KindArrayKey:    arrayKeyKinds,
 		KindObject:      objectKinds | kinds(KindCallable),
 		KindObjectShape: kinds(KindNamed),
-		KindNamed:       kinds(KindEnumCase, KindCallable),
+		KindNamed:       kinds(KindEnumCase, KindCallable, KindIntersection),
 		KindArray:       arrayKinds,
 		KindList:        kinds(KindShape),
 		KindShape:       kinds(KindArray, KindList),
@@ -227,9 +228,9 @@ var (
 		KindArray:        arrayKinds,
 		KindList:         arrayKinds,
 		KindShape:        arrayKinds,
-		KindIntersection: kinds(KindIntersection, KindTemplate),
+		KindIntersection: kinds(KindIntersection, KindTemplate, KindNamed),
 		KindTemplate:     kinds(KindIntersection, KindTemplate),
-		KindNamed:        kinds(KindNamed, KindObject),
+		KindNamed:        kinds(KindNamed, KindObject, KindIntersection),
 		KindEnumCase:     kinds(KindObject),
 		KindObject:       kinds(KindNamed, KindEnumCase),
 		KindClassString:  kinds(KindClassString),
@@ -446,9 +447,9 @@ func (a *Arena) narrowedWhole(y, x Type) (Type, bool) {
 	switch {
 	case sameTemplate(y, x) && (y.has(flagNarrowed) || x.has(flagNarrowed)):
 		return a.mergeTemplates(y, x), true
-	case y.Kind() == KindTemplate && narrows(x, y):
+	case narrowable.has(y.Kind()) && narrows(x, y):
 		return y, true
-	case x.Kind() == KindTemplate && narrows(y, x):
+	case narrowable.has(x.Kind()) && narrows(y, x):
 		return x, true
 	}
 	yWhole, yTruth := truthNarrowed(y)
@@ -459,12 +460,12 @@ func (a *Arena) narrowedWhole(y, x Type) (Type, bool) {
 	return yWhole, true
 }
 
-func narrows(t, template Type) bool {
+func narrows(t, whole Type) bool {
 	if t.Kind() != KindIntersection {
 		return false
 	}
 	for part := range t.Elems() {
-		if Equal(part, template) {
+		if Equal(part, whole) {
 			return true
 		}
 	}

@@ -466,10 +466,10 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 		a.impurity = effectless
 		t := a.expr(e, s)
 		a.unusedReference(e, t)
-		if a.impurity != effectful && a.explicitThrows == explicit {
+		if a.impurity&noticeable == 0 && a.explicitThrows == explicit {
 			a.unusedExpression(e)
 		}
-		a.impurity = max(a.impurity, outer)
+		a.impurity |= outer
 		a.endDiscard(unused)
 		if t.Kind() == types.KindNever && ends(e) && !a.onNever(e, s) && (s.dead == 0 || !a.passesExcluded(e, s)) {
 			a.exitPoint(st, outsideJumps, s)
@@ -870,6 +870,11 @@ func (a *Analyzer) returnStmt(r ast.Return, s *scope) {
 	a.returnsConverted(r.Value(), t)
 	if isVoid(t) {
 		t = a.arena.Null()
+	}
+	if entries := a.leastEntries(r.Value(), t, s); entries > 0 && a.accepts(a.declaredReturn(), t) != acceptsAll {
+		if holding := a.holding(t, entries); a.accepts(a.declaredReturn(), holding) == acceptsAll {
+			t = holding
+		}
 	}
 	a.returnedValue(t, r.Span())
 }

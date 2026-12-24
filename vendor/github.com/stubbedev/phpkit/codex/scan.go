@@ -826,7 +826,7 @@ func (s *scanner) callable(sig signature) memberRecord {
 	if t, ok := BestTag(doc, phpdoc.TagIfThisIs, s.src, AnyName); ok {
 		d.ifThisIs = s.docType(t.Type)
 	}
-	d.allows = namedCapabilities(doc, s.src)
+	d.allows = memberCapabilities(doc, s.src)
 	if d != (signatureRecord{}) {
 		s.f.signatures = append(s.f.signatures, d)
 		r.signature = uint32(len(s.f.signatures))

@@ -93,6 +93,14 @@ func capabilities(doc *phpdoc.Doc, src string) Capabilities {
 	return namedCapabilities(doc, src)
 }
 
+// memberCapabilities leaves out what the flags of a member say already.
+func memberCapabilities(doc *phpdoc.Doc, src string) Capabilities {
+	for range doc.TagsOf(phpdoc.TagExternalMutationFree) {
+		return externallyMutable | Restricted
+	}
+	return namedCapabilities(doc, src)
+}
+
 func namedCapabilities(doc *phpdoc.Doc, src string) Capabilities {
 	var allows Capabilities
 	for t := range doc.TagsOf(phpdoc.TagCapabilities) {

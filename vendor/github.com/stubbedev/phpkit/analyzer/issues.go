@@ -1226,7 +1226,6 @@ const (
 	msgVoidReturnValue                 = "%s returns %s, but its return type is %s"
 	msgEmptyReturn                     = "%s should return %s, but the return statement is empty"
 	msgNeverReturnStatement            = "%s should never return, but has a return statement"
-	msgUnknownParamTag                 = "@param references $%s, which is not a parameter"
 	msgInvalidIterator                 = "foreach over %s, which is not iterable"
 	msgMixedConversion                 = "%s cannot convert %s"
 	msgInvalidConstantFetch            = "constant %s fetched on %s"
@@ -1460,7 +1459,7 @@ var codeTable = [MaxCodes]codeInfo{
 	VoidReturnValue:                        {codeVoidReturnValue, psalmVoidReturnValue, 3, shapeReturn, msgVoidReturnValue},
 	EmptyReturn:                            {codeEmptyReturn, psalmEmptyReturn, 3, shapeNameType, msgEmptyReturn},
 	NeverReturnStatement:                   {codeNeverReturnStatement, psalmNeverReturnStatement, 0, shapeName, msgNeverReturnStatement},
-	UnknownParamTag:                        {codeUnknownParamTag, psalmUnknownParamTag, 2, shapeName, msgUnknownParamTag},
+	UnknownParamTag:                        {codeUnknownParamTag, psalmUnknownParamTag, 2, shapeFormatted, msgSpecific},
 	InvalidIterator:                        {codeInvalidIterator, psalmInvalidIterator, 3, shapeName, msgInvalidIterator},
 	PossiblyInvalidIterator:                {codePossiblyInvalidIterator, psalmPossiblyInvalidIterator, 7, shapeName, msgPossiblyInvalidIterator},
 	InvalidFunctionCall:                    {codeInvalidFunctionCall, psalmInvalidFunctionCall, 2, shapeName, msgInvalidFunctionCall},

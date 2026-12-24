@@ -47,6 +47,7 @@ const (
 	inArrayNeedle          = "needle"
 	inArrayHaystack        = "haystack"
 	inArrayStrict          = "strict"
+	testedClassArgument    = 1
 	allowStringArgument    = 2
 )
 
@@ -217,6 +218,7 @@ func (a *Analyzer) refine(target ast.Expr, s *scope, r refinement) {
 	if c, ok := ast.As[ast.Binary](target); ok && a.refineCoalesced(c, s, r) {
 		return
 	}
+	a.exclude(target, r.removed, s)
 	if key, ok := a.pathOf(target); ok {
 		changed := a.refined(a.quietlyApart(target, s), r)
 		if a.lateClassName(target) && changed.typ.Kind() == types.KindNever {
@@ -1062,6 +1064,9 @@ func (a *Analyzer) narrowCount(b ast.Binary, s *scope, truthy bool) bool {
 	defer a.narrowSize(size, op, n, s)
 	switch {
 	case op == token.GreaterThan && limit >= 0, op == token.IsGreaterOrEqual && limit >= 1:
+		if coalesces(target) {
+			a.narrow(target, s, true)
+		}
 		a.refineFilled(target, s)
 	case (op == token.IsNotIdentical || op == token.IsNotEqual) && n.Kind() == types.KindIntLit && limit == 0:
 		a.refineNotEmpty(target, s)
@@ -1413,7 +1418,8 @@ func (a *Analyzer) counted(e ast.Expr) (ast.Expr, bool) {
 		return ast.Expr{}, false
 	}
 	target := args.Args().At(0).Value()
-	return target, a.refinable(target)
+	c, ok := ast.As[ast.Binary](target)
+	return target, a.refinable(target) || ok && c.Op() == token.Coalesce && shortCircuits(c.Left())
 }
 
 func (a *Analyzer) narrowKind(probe, other ast.Expr, s *scope, positive bool) bool {
@@ -1587,7 +1593,7 @@ func (a *Analyzer) joinFailed(b ast.Binary, s, short, both *scope, truthy bool) 
 	both.vars = slices.DeleteFunc(both.vars, func(v variable) bool {
 		before, ok := unevaluated.get(v.name)
 		_, known := outside.get(v.name)
-		return v.path && !known && ok && before == v
+		return v.path && !isExclusionKey(v.name) && !known && ok && before == v
 	})
 	a.release(failed)
 	if excluded && settled.natively != settled.truth && !both.exited && !short.exited {
@@ -1645,7 +1651,7 @@ func (a *Analyzer) identified(cond ast.Expr, truthy bool, s *scope) (guard, bool
 		value := a.expr(pair[1], s)
 		a.quiet--
 		if held, ok := s.get(subject); ok && literal(value) && types.Equal(held.typ, value) {
-			return guard{subject, value}, true
+			return guard{subject: subject, typ: value}, true
 		}
 	}
 	return guard{}, false
@@ -2131,7 +2137,7 @@ func (a *Analyzer) narrowSubclass(args ast.ArgList, s *scope) { a.narrowInstance
 func (a *Analyzer) narrowInstance(args ast.ArgList, stringsByDefault bool, s *scope) {
 	list := args.Args()
 	a.quiet++
-	class, ok := a.isATarget(a.expr(list.At(1).Value(), s))
+	class, ok := a.isATarget(a.expr(list.At(testedClassArgument).Value(), s))
 	allowString := stringsByDefault
 	if list.Len() > allowStringArgument {
 		allowString = a.expr(list.At(allowStringArgument).Value(), s).Kind() != types.KindFalse
@@ -2144,6 +2150,34 @@ func (a *Analyzer) narrowInstance(args ast.ArgList, stringsByDefault bool, s *sc
 		class = a.arena.Union(class, a.arena.ClassString(types.AnyClass, class))
 	}
 	a.refine(list.At(0).Value(), s, refinement{to: class})
+}
+
+func (a *Analyzer) isATruth(args ast.ArgList, mark int) types.Truth {
+	list := args.Args()
+	if list.Len() <= testedClassArgument || list.At(0).Value().Kind() == ast.KindAssign {
+		return types.MaybeTruthy
+	}
+	tested, ok := a.evaluatedType(list.At(0).Value(), mark)
+	named, isNamed := a.evaluatedType(list.At(testedClassArgument).Value(), mark)
+	if !ok || !isNamed || !a.known(tested) || !settled(tested) {
+		return types.MaybeTruthy
+	}
+	class, ok := a.isATarget(named)
+	if !ok {
+		return types.MaybeTruthy
+	}
+	if list.Len() > allowStringArgument {
+		allows, _ := a.evaluatedType(list.At(allowStringArgument).Value(), mark)
+		switch {
+		case allows.IsNil() || !isBoolean(allows):
+			return types.MaybeTruthy
+		case allows.Kind() == types.KindTrue:
+			class = a.arena.Union(class, a.arena.ClassString(types.AnyClass, class))
+		case allows.Kind() != types.KindFalse:
+			return types.MaybeTruthy
+		}
+	}
+	return a.relation(tested, class)
 }
 
 func (a *Analyzer) isATarget(t types.Type) (types.Type, bool) {

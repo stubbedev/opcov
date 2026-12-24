@@ -132,7 +132,7 @@ func (a *Analyzer) impure(callee codex.Member, class codex.Class, args []argumen
 	if impurity == effectless {
 		return
 	}
-	a.impurity = max(a.impurity, impurity)
+	a.impurity |= impurity
 	if a.fn.pure && a.enabled.has(ImpureFunctionCall) && !a.weaklyPure(callee, class, args) {
 		a.report(named(ImpureFunctionCall, at, a.fn.subject.String()))
 	}

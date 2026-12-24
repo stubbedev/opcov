@@ -19,6 +19,7 @@ const (
 	pregUnmatchedAsNull  = 512
 	pregMatchFlags       = pregPatternOrder | pregSetOrder | pregOffsetCapture | pregUnmatchedAsNull
 	pregPatternArg       = 0
+	pregSubjectArg       = 1
 	pregMatchesArg       = 2
 	pregFlagsArg         = 3
 	pregCallbackArg      = 1
@@ -74,11 +75,46 @@ func (r regexMatching) Specify(c Call, when codex.AssertKind) []Narrowing {
 	default:
 		return nil
 	}
-	t, ok := c.matches(c.Callee.Name == functionPregMatchAll, outcome)
-	if !ok || len(c.Args) <= pregMatchesArg {
-		return nil
+	var narrowed []Narrowing
+	if subject, ok := c.matchedSubject(outcome); ok {
+		narrowed = append(narrowed, Narrowing{Arg: pregSubjectArg, Type: subject})
 	}
-	return []Narrowing{{Arg: pregMatchesArg, Type: t}}
+	if t, ok := c.matches(c.Callee.Name == functionPregMatchAll, outcome); ok && len(c.Args) > pregMatchesArg {
+		narrowed = append(narrowed, Narrowing{Arg: pregMatchesArg, Type: t})
+	}
+	return narrowed
+}
+
+// matchedSubject is what holds of a string that contains a match: it is as
+// little empty or falsy as the shortest match.
+func (c Call) matchedSubject(outcome matchOutcome) (types.Type, bool) {
+	if outcome != matched || len(c.Args) <= pregSubjectArg || !c.from.allOf(c.Args[pregSubjectArg], isString) {
+		return types.Type{}, false
+	}
+	pattern := c.Args[pregPatternArg]
+	flags := types.NonEmpty | types.NonFalsy
+	for atom := range pattern.Atoms() {
+		if atom.Kind() != types.KindStringLit {
+			return types.Type{}, false
+		}
+		p, ok := c.from.regex(atom.Literal())
+		if !ok {
+			return types.Type{}, false
+		}
+		flags &= containedFlags(p.Subject)
+	}
+	return c.Arena.String(flags), flags != 0
+}
+
+func containedFlags(match pcre.Text) types.StringFlags {
+	var flags types.StringFlags
+	if match.NonEmpty {
+		flags |= types.NonEmpty
+	}
+	if match.NonFalsy {
+		flags |= types.NonFalsy
+	}
+	return flags
 }
 
 func (c Call) matches(all bool, outcome matchOutcome) (types.Type, bool) {

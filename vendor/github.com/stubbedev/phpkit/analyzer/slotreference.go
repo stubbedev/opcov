@@ -25,12 +25,13 @@ type slot struct {
 type slotReference struct {
 	name string
 	slot
-	path    string
-	beyond  []types.Type
-	written valued
-	stored  valued
-	holder  types.Type
-	maybe   bool
+	existing bool
+	path     string
+	beyond   []types.Type
+	written  valued
+	stored   valued
+	holder   types.Type
+	maybe    bool
 }
 
 func (x slot) equal(y slot) bool {
@@ -159,6 +160,41 @@ func (a *Analyzer) refer(slots []slotReference, s *scope) {
 	}
 }
 
+// referToItem makes a variable refer to an item the array of source holds
+// already, under a key of the given type.
+func (a *Analyzer) referToItem(name string, source ast.Expr, key types.Type, s *scope) {
+	if a.peeking() || !a.allOf(a.quietly(source, s).typ, a.holdsItems) {
+		return
+	}
+	for _, r := range a.referencedSlots(name, source, s) {
+		r.slot, r.existing, r.path = r.within(a.orArrayKey(key)), true, token.TextNone
+		a.register(r, s)
+	}
+}
+
+func (s *scope) doubtItems(variable string) {
+	for i, r := range s.references {
+		if r.existing && r.variable == variable {
+			s.references[i].maybe = true
+		}
+	}
+}
+
+// replacedItem gives what every item of an array holds after a loop whose
+// variable referred to nothing but the item at hand.
+func (s *scope) replacedItem(name string) valued {
+	held, ok := s.get(name)
+	at := slices.IndexFunc(s.references, func(r slotReference) bool { return r.name == name })
+	if !ok || held.maybe || at < 0 || !s.references[at].existing || !s.references[at].property.IsNil() || s.references[at].maybe {
+		return valued{}
+	}
+	return held.valued
+}
+
+func (a *Analyzer) holdsItems(atom types.Type) bool {
+	return isArray(atom) || isTemplate(atom) && a.allOf(a.unbound(atom), isArray)
+}
+
 func (a *Analyzer) opens(at slot, s *scope) bool {
 	container, _ := a.slotContainer(at, s)
 	t := container.typ
@@ -225,7 +261,13 @@ func (a *Analyzer) fill(r slotReference, value valued, s *scope) {
 			s.narrowPath(r.path, exact.with(value, func(held, value types.Type) types.Type { return a.filled(held, r.beyond, value) }))
 		}
 	}()
-	filled := container.with(value, func(held, value types.Type) types.Type { return a.filled(held, r.keys, value) })
+	filled := container.with(value, func(held, value types.Type) types.Type {
+		held = a.unbound(held)
+		if r.existing {
+			return a.withItemReplaced(held, r.keys, value)
+		}
+		return a.filled(held, r.keys, value)
+	})
 	if r.maybe {
 		filled = container.with(filled, a.either)
 	}
@@ -258,6 +300,13 @@ func (a *Analyzer) filled(container types.Type, keys []types.Type, value types.T
 	return a.withElement(container, keys[0], a.filled(a.keptAt(container, keys[0]), keys[1:], value))
 }
 
+func (a *Analyzer) withItemReplaced(container types.Type, keys []types.Type, value types.Type) types.Type {
+	if len(keys) != 1 || literalKey(keys[0]) || !a.allOf(container, types.Type.IsList) {
+		return a.filled(container, keys, value)
+	}
+	return a.arena.List(a.either(a.keptAt(container, keys[0]), a.orMixed(value)), types.NonEmptySize)
+}
+
 func (a *Analyzer) followReferences(s *scope) {
 	if len(s.references) == 0 || a.peeking() {
 		return
@@ -282,7 +331,7 @@ func (a *Analyzer) syncReferences(s *scope) bool {
 		}
 		stored := a.slotValue(r.slot, s)
 		switch {
-		case held.valued != r.written:
+		case held.valued != r.written && (!r.existing || held.bound != boundByForeach):
 			a.fill(r, held.valued, s)
 			changed = true
 		case stored.typ.IsNil():

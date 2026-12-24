@@ -69,18 +69,23 @@ func (a *Analyzer) unusedResult(e ast.Expr, d declared, args []argument) {
 	if !d.ok || e.ID() != a.flow.statement || a.throwingCall == e.ID() || !a.enabled.has(UnusedPureResult) || referencesCallee(e) {
 		return
 	}
-	if m := d.member; a.callImpurity(m, args) == effectful || !onlyReturns(m) || !a.sideEffectFree(argumentsOf(e), args) {
+	if m := d.member; a.callImpurity(m, args)&noticeable != 0 || !onlyReturns(m) || !a.sideEffectFree(argumentsOf(e), args) {
 		return
 	}
 	a.report(named(UnusedPureResult, e.Span(), d.name))
 }
 
+// impurity is what a call does besides returning a value. One that leaves an
+// error behind is pure to its caller, but does something on its own line.
 type impurity uint8
 
 const (
-	effectless impurity = iota
-	readsState
+	readsState impurity = 1 << iota
+	leavesError
 	effectful
+
+	effectless impurity = 0
+	noticeable          = leavesError | effectful
 )
 
 type pureCall struct {
@@ -227,7 +232,7 @@ func (a *Analyzer) pureCalled(e ast.Expr, d declared, args []argument) {
 	if !d.ok {
 		return
 	}
-	if impurity := a.callImpurity(d.member, args); impurity != effectful {
+	if impurity := a.callImpurity(d.member, args); impurity&effectful == 0 {
 		a.pureCallee = pureCall{id: e.ID(), impurity: impurity}
 	}
 }
@@ -235,6 +240,9 @@ func (a *Analyzer) pureCalled(e ast.Expr, d declared, args []argument) {
 func (a *Analyzer) callImpurity(m codex.Member, args []argument) impurity {
 	switch {
 	case a.pureCall(m, args):
+		if m.Body()&codex.WeaklyPure != 0 {
+			return leavesError
+		}
 		return effectless
 	case m.Doc()&(codex.ReadsStateOnly|codex.Impure) == codex.ReadsStateOnly:
 		return readsState
@@ -244,12 +252,12 @@ func (a *Analyzer) callImpurity(m codex.Member, args []argument) impurity {
 
 func (a *Analyzer) callEffect(e ast.Expr, t types.Type, s *scope) types.Type {
 	if a.pureCallee.id != e.ID() {
-		a.impurity = effectful
+		a.impurity |= effectful
 		if a.checksResources {
 			s.forgetWhere(checksResource)
 		}
 	} else {
-		a.impurity = max(a.impurity, a.pureCallee.impurity)
+		a.impurity |= a.pureCallee.impurity
 	}
 	a.pureCallee = pureCall{}
 	return t

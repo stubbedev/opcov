@@ -200,6 +200,11 @@ func (a *Analyzer) interpolated(n ast.InterpolatedString, s *scope) types.Type {
 }
 
 func (a *Analyzer) interpolation(n ast.InterpolatedString, valueOf func(part ast.Expr) types.Type) types.Type {
+	if n.Token() == token.StartHeredoc {
+		if text, ok := lexer.UnquoteHeredoc(n.Span().Text(a.src.Text)); ok {
+			return a.arena.StringLit(text)
+		}
+	}
 	folds := n.Token() == token.DoubleQuote
 	folded := a.arena.StringLit(token.TextNone)
 	for _, part := range n.Parts().All() {

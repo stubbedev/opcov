@@ -25,6 +25,7 @@ var memberUseCodes = codes(UnreadProperty, UnwrittenProperty, UnusedMethod, Unus
 type usedProperty struct {
 	name     string
 	at       ast.Span
+	write    Code
 	array    bool
 	promoted bool
 	private  bool
@@ -144,7 +145,7 @@ func (u *memberUses) declared(m codex.Member, shape propertyShape) {
 	}
 	readable, writable := shape.access(a.src.Text, m.Name(), static)
 	u.properties = append(u.properties, usedProperty{
-		name: m.Name(), at: memberHead(m), promoted: promoted, private: private, fixed: fixed && writable, readable: readable, writable: writable,
+		name: m.Name(), at: memberHead(m), write: readonlyCode(look), promoted: promoted, private: private, fixed: fixed && writable, readable: readable, writable: writable,
 		array: a.allOf(a.expand(look.Type(a.arena)), func(atom types.Type) bool { return isArray(atom) || isNull(atom) }),
 		read:  !readable || !private, written: !writable || shape.defaulted || promoted,
 	})

@@ -32,6 +32,7 @@ var (
 const (
 	abstractHooks = codex.AbstractGetHook | codex.AbstractSetHook
 
+	msgUnknownParamTag       = "@%s references $%s, which is not a parameter"
 	msgUnimplementedProperty = "class %s does not implement the %s hook of property %s::$%s"
 )
 
@@ -858,18 +859,21 @@ func (a *Analyzer) mismatched(native, doc types.Type) bool {
 	return a.accepts(a.arena.Import(native), doc) == acceptsNone
 }
 
+var parameterTags = [...]phpdoc.TagKind{phpdoc.TagParam, phpdoc.TagParamOut}
+
 func (a *Analyzer) unknownParamTags(doc ast.Span, params ast.Nodes[ast.Param], at ast.Span) {
 	if doc.End == doc.Start || !a.enabled.has(UnknownParamTag) {
 		return
 	}
 	a.doc.Parse(a.src.Text, doc)
-	for t := range a.doc.TagsOf(phpdoc.TagParam) {
-		if t.Variable.End == t.Variable.Start {
-			continue
-		}
-		name := t.VariableName(a.src.Text)
-		if !hasParam(params, name, a.src.Text) {
-			a.report(named(UnknownParamTag, at, name))
+	for _, kind := range parameterTags {
+		for t := range a.doc.TagsOf(kind) {
+			if t.Variable.End == t.Variable.Start {
+				continue
+			}
+			if name := t.VariableName(a.src.Text); !hasParam(params, name, a.src.Text) {
+				a.breach(UnknownParamTag, at, msgUnknownParamTag, kind, name)
+			}
 		}
 	}
 }

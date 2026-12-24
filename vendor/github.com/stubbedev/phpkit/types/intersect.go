@@ -198,6 +198,11 @@ func (c *Checker) refine(dst *Arena, x, y Type) (Type, bool) {
 			return dst.Never(), true
 		}
 		return dst.Import(y), true
+	case xk == KindClassString && yk == KindString:
+		if y.StringFlags()&(Numeric|DecimalInt) != 0 {
+			return dst.Never(), true
+		}
+		return dst.Import(x), true
 	case xk == KindNamed && yk == KindNamed:
 		return c.intersectNamed(dst, x, y)
 	case listLike.has(xk) && listLike.has(yk):

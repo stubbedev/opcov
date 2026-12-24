@@ -28,7 +28,7 @@ type switched struct {
 
 func (a *Analyzer) switchStmt(sw ast.Switch, s *scope) {
 	subject := a.evaluate(sw.Subject(), s)
-	matched := switched{subject: sw.Subject(), remaining: subject, seen: len(a.typeBuf), last: lastCase(sw.Cases()), conditions: subject.typ.Kind() == types.KindTrue}
+	matched := switched{subject: sw.Subject(), remaining: subject.each(a.namingFinals), seen: len(a.typeBuf), last: lastCase(sw.Cases()), conditions: subject.typ.Kind() == types.KindTrue}
 	defer func() { a.typeBuf = a.typeBuf[:matched.seen] }()
 	a.exits = append(a.exits, exit{})
 	rest := a.clone(s)
@@ -76,8 +76,11 @@ func (a *Analyzer) caseBranch(m *switched, c ast.Case, subject types.Type, rest 
 	case m.conditions:
 		a.narrow(c.Cond(), branch, true)
 		a.narrow(c.Cond(), rest, false)
-	case caseLiteral(value.typ) && a.narrowable(assigned(m.subject)):
+	case !caseLiteral(value.typ):
+	case a.narrowable(assigned(m.subject)):
 		a.narrowCase(m, value.typ, branch, rest)
+	case !a.dynamic(m.subject) && !a.dynamic(c.Cond()):
+		m.pass(a, value.typ)
 	}
 	if !m.conditions {
 		a.sizeMatched(m.subject, value.typ, branch)
@@ -103,8 +106,12 @@ func (a *Analyzer) caseTruth(m *switched, cond ast.Expr, value valued) decision 
 
 func (a *Analyzer) narrowCase(m *switched, value types.Type, branch, rest *scope) {
 	a.refineCase(m.subject, m.remaining.each(func(t types.Type) types.Type { return a.matchingCase(t, value) }), branch)
-	m.remaining = m.remaining.each(func(t types.Type) types.Type { return a.pastCase(t, value) })
+	m.pass(a, value)
 	a.refineCase(m.subject, m.remaining, rest)
+}
+
+func (m *switched) pass(a *Analyzer, value types.Type) {
+	m.remaining = m.remaining.each(func(t types.Type) types.Type { return a.pastCase(t, value) })
 }
 
 func (a *Analyzer) refineCase(subject ast.Expr, to valued, s *scope) {
@@ -130,7 +137,7 @@ func (a *Analyzer) pastCase(subject, value types.Type) types.Type {
 		return subject
 	}
 	rest := a.filter(subject, func(atom types.Type) bool { return a.looselyEqual(atom, value) != types.AlwaysTruthy })
-	if rest.Kind() == types.KindNever || !literal(value) {
+	if rest.Kind() == types.KindNever || !constantValue(value) {
 		return rest
 	}
 	return a.check.Subtract(a.arena, rest, value, &a.cases)

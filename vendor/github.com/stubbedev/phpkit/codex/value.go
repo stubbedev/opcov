@@ -39,6 +39,11 @@ func (s *scanner) valueType(e ast.Expr) types.Type {
 	case ast.KindLiteral:
 		return LiteralType(a, ast.Narrow[ast.Literal](e), s.src)
 	case ast.KindInterpolatedString:
+		if ast.Narrow[ast.InterpolatedString](e).Token() == token.StartHeredoc {
+			if text, ok := lexer.UnquoteHeredoc(e.Span().Text(s.src)); ok {
+				return a.StringLit(text)
+			}
+		}
 		return a.String(0)
 	case ast.KindMagicConst:
 		return MagicConstType(a, ast.Narrow[ast.MagicConst](e), s.source())

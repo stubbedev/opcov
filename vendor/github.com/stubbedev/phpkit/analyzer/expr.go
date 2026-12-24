@@ -376,7 +376,13 @@ func (a *Analyzer) exprType(e ast.Expr, s *scope) types.Type {
 		a.generate(key, value)
 		return a.generatorPart(from, generatorReturn)
 	case ast.KindCall:
-		return a.callEffect(e, a.sized(e, a.written(a.call(ast.Narrow[ast.Call](e), s), s), s), s)
+		returned := a.call(ast.Narrow[ast.Call](e), s)
+		left, resized := a.sizeLeft(e, s)
+		returned = a.written(returned, s)
+		if resized {
+			a.holdSize(left, s)
+		}
+		return a.callEffect(e, a.sized(e, returned, s), s)
 	case ast.KindNew:
 		return a.callEffect(e, a.written(a.newExpr(ast.Narrow[ast.New](e), s), s), s)
 	case ast.KindMethodCall:
@@ -1508,6 +1514,7 @@ func (a *Analyzer) destructure(target ast.Expr, value valued, s *scope) {
 			a.rec.expr(item.Value(), bound)
 		}
 	}
+	a.relateParts(target, value.typ, s)
 }
 
 func (a *Analyzer) destructured(value, key types.Type) types.Type {
@@ -2593,6 +2600,15 @@ func (a *Analyzer) offsetValue(d ast.ArrayDimFetch, array, key types.Type) types
 		case types.KindIntersection:
 			v, ok := a.callableArrayElement(atom, a.arena.CastKey(key))
 			if !ok {
+				v = a.intersectedOffset(d, atom, key)
+			}
+			if v.IsNil() {
+				return types.Type{}
+			}
+			a.typeBuf = append(a.typeBuf, v)
+		case types.KindTemplate:
+			v := a.offsetValue(d, atom.Bound(), key)
+			if v.IsNil() {
 				return types.Type{}
 			}
 			a.typeBuf = append(a.typeBuf, v)
@@ -2608,6 +2624,24 @@ func (a *Analyzer) offsetValue(d ast.ArrayDimFetch, array, key types.Type) types
 		}
 	}
 	return a.arena.Union(a.typeBuf[mark:]...)
+}
+
+func (a *Analyzer) intersectedOffset(d ast.ArrayDimFetch, intersection, key types.Type) types.Type {
+	var shared types.Type
+	for i := range intersection.Len() {
+		member := intersection.At(i)
+		if !isArray(member) && !isTemplate(member) {
+			continue
+		}
+		switch v := a.offsetValue(d, member, key); {
+		case v.IsNil():
+		case shared.IsNil():
+			shared = v
+		default:
+			shared = a.check.Intersect(a.arena, shared, v)
+		}
+	}
+	return shared
 }
 
 func (a *Analyzer) callableArrayElement(intersection, key types.Type) (types.Type, bool) {
@@ -2880,7 +2914,7 @@ func (a *Analyzer) enterLambda() lambdaFrame {
 }
 
 func (a *Analyzer) leaveLambda(outer lambdaFrame, params ast.Nodes[ast.Param], body ast.Node) bool {
-	pure := a.impurity == effectless && !a.impureSyntax(params, body)
+	pure := a.impurity&^leavesError == effectless && !a.impureSyntax(params, body)
 	a.assigning, a.handed = outer.assigning, outer.handed
 	a.fn.pure, a.impurity, a.fn.lambda, a.fn.exit, a.fn.effects = outer.pure, outer.impurity, outer.lambda, outer.exit, outer.effects
 	return pure

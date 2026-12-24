@@ -221,6 +221,18 @@ func takesReference(m codex.Member) bool {
 	return false
 }
 
+func passesReference(m codex.Member, args []argument) bool {
+	if !takesReference(m) {
+		return false
+	}
+	for i, arg := range args {
+		if p, ok := memberParam(m, i, arg.name); arg.unpack || ok && p.Flags()&symbols.ByRef != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func possiblyPure(m codex.Member) bool {
 	return m.Doc()&(codex.Pure|codex.Impure) == 0 && m.NumAssertions() == 0 && !takesReference(m) && !declaresThrows(m)
 }
@@ -388,7 +400,7 @@ func (a *Analyzer) thisProperty(e ast.Expr) bool {
 func (a *Analyzer) readHook(p codex.Member) {
 	hooks := p.Body()
 	if hooks&codex.ImpureGetHook != 0 {
-		a.impurity = effectful
+		a.impurity |= effectful
 	}
 	if hooks&(codex.ImpureGetHook|codex.ThrowingGetHook) != 0 {
 		a.impureAt()
@@ -433,7 +445,7 @@ func (a *Analyzer) collectCall(e ast.Expr, targets []declared, args []argument) 
 
 func (a *Analyzer) dependOn(e ast.Expr, targets []declared, args []argument) {
 	eff := a.fn.effects
-	if len(targets) == 0 || slices.ContainsFunc(targets, a.opaque) {
+	if len(targets) == 0 || slices.ContainsFunc(targets, func(d declared) bool { return a.opaque(d, args) }) {
 		eff.impure = true
 		return
 	}
@@ -451,8 +463,8 @@ func (a *Analyzer) dependOn(e ast.Expr, targets []declared, args []argument) {
 
 func undeclared(d declared) bool { return !d.ok }
 
-func (a *Analyzer) opaque(d declared) bool {
-	return undeclared(d) || d.kind != FunctionCall && a.cb.Builtin(d.member.File()) || takesReference(d.member)
+func (a *Analyzer) opaque(d declared, args []argument) bool {
+	return undeclared(d) || d.kind != FunctionCall && a.cb.Builtin(d.member.File()) || passesReference(d.member, args)
 }
 
 func (a *Analyzer) callTargets(e ast.Expr, targets []declared) ([]callableKey, bool) {
@@ -496,7 +508,7 @@ func (a *Analyzer) noImpurePoint(d declared, args []argument) bool {
 		return false
 	}
 	if d.kind == FunctionCall && a.cb.Builtin(m.File()) {
-		return a.pureCall(m, args)
+		return a.callImpurity(m, args) == effectless
 	}
 	return m.Doc()&codex.Pure != 0
 }

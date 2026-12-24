@@ -30,7 +30,7 @@ func restrictsWrites(look codex.Lookup) bool {
 	if m.Body()&codex.RefGetHook != 0 {
 		return false
 	}
-	return m.Flags()&symbols.Readonly != 0 || look.Restrictions()&symbols.Unwritable != 0 || m.SetVisibility() != m.Visibility()
+	return m.Flags()&symbols.Readonly != 0 || documentedReadonly(look) || look.Restrictions()&symbols.Unwritable != 0 || m.SetVisibility() != m.Visibility()
 }
 
 func (a *Analyzer) propertyModified(e ast.Expr, s *scope) {

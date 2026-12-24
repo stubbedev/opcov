@@ -3,6 +3,7 @@ package analyzer
 import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/phpdoc"
 	"github.com/stubbedev/phpkit/types"
 )
 
@@ -37,7 +38,7 @@ func (a *Analyzer) conditionalType(t types.Type, m codex.Member, owner subject, 
 	if tested.Kind() == types.KindParamRef {
 		p, ok := parameterNamed(m, tested.Name())
 		if !ok {
-			a.report(named(UnknownParamTag, at, tested.Name()))
+			a.breach(UnknownParamTag, at, msgUnknownParamTag, phpdoc.TagParam, tested.Name())
 			return
 		}
 		tested = p.Type()

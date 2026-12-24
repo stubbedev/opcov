@@ -121,9 +121,6 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 		a.rewrite(f, iteration{key: e.key, value: e.value}, written, s)
 	}
 	a.leave(s)
-	if iterating && f.ByRef() && (broken || written.value.typ.IsNil()) {
-		a.writeBack(f, e.value, s)
-	}
 	switch {
 	case s.exited:
 	case st.Kind() == ast.KindFor, st.Kind() == ast.KindWhile && !iterates:
@@ -200,6 +197,9 @@ func (a *Analyzer) iterationWritten(st ast.Stmt, e *exit, back *scope) iteration
 	if !ok || back.exited || !a.narrowable(f.Subject()) || a.itemAnnotated(e.element) {
 		return iteration{}
 	}
+	if f.ByRef() {
+		return iteration{value: back.replacedItem(e.element)}
+	}
 	if e.dim == token.TextNone {
 		element, _ := back.iterated(e.element)
 		return iteration{value: element}
@@ -261,11 +261,20 @@ func (a *Analyzer) rewrite(f ast.Foreach, before, written iteration, s *scope) {
 		return
 	}
 	array := a.quietly(f.Subject(), s)
-	if !a.allOf(array.typ, generalArray) {
+	rewritable := generalArray
+	if f.ByRef() {
+		rewritable = isArray
+	}
+	if !a.allOf(array.typ, rewritable) {
 		return
 	}
 	rewritten := func(array, key, value types.Type) types.Type {
 		return a.arena.Map(array, func(atom types.Type) (types.Type, bool) {
+			if atom.Kind() == types.KindShape && !atom.Unsealed() {
+				return a.withItems(atom, func(item types.Type) types.Type {
+					return a.arena.ShapeItem(item.Key(), value, item.Optional())
+				})
+			}
 			size := types.MaybeEmpty
 			if atom.NonEmpty() {
 				size = types.NonEmptySize
@@ -285,35 +294,6 @@ func (a *Analyzer) rewrite(f ast.Foreach, before, written iteration, s *scope) {
 		return
 	}
 	s.rewritePath(name, after)
-}
-
-func (a *Analyzer) writeBack(f ast.Foreach, element valued, s *scope) {
-	subject, ok := ast.As[ast.Variable](f.Subject())
-	if !ok {
-		return
-	}
-	value, ok := ast.As[ast.Variable](f.Value())
-	if !ok {
-		return
-	}
-	array, ok := s.get(ast.VariableName(a.src.Text, subject))
-	if !ok || !a.allOf(array.typ, isArray) {
-		return
-	}
-	written, _ := s.get(ast.VariableName(a.src.Text, value))
-	s.set(ast.VariableName(a.src.Text, subject), array.with(element.with(written.valued, a.join), a.withElements))
-}
-
-func (a *Analyzer) withElements(array, elements types.Type) types.Type {
-	size := types.MaybeEmpty
-	if a.allOf(array, types.Type.NonEmpty) {
-		size = types.NonEmptySize
-	}
-	if a.allOf(array, types.Type.IsList) {
-		return a.arena.List(a.orMixed(elements), size)
-	}
-	key, _ := a.keyValue(array)
-	return a.arena.Array(key, a.orMixed(elements), size)
 }
 
 func (a *Analyzer) rejoin(entry, back *scope) *scope {

@@ -152,6 +152,8 @@ func (a *Analyzer) keyValue(t types.Type) (types.Type, types.Type) {
 			pair(a.keyValue(ar.Unfold(atom)))
 		case types.KindIntersection:
 			pair(a.intersectedPair(atom))
+		case types.KindTemplate:
+			pair(a.keyValue(a.orMixed(atom.Bound())))
 		case types.KindNever:
 			pair(atom, atom)
 		default:
@@ -419,6 +421,9 @@ func (a *Analyzer) strictMixed() types.StrictMixed {
 }
 
 func (a *Analyzer) maybeAccepted(declared, given types.Type) bool {
+	if isTemplate(given) && given.Bound().IsUnion() {
+		return a.accepts(declared, given.Bound()) != acceptsNone
+	}
 	called := given
 	if named, ok := a.namedCallable(given); ok {
 		called = named

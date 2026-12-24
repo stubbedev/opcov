@@ -34,6 +34,7 @@ type argument struct {
 	span     ast.Span
 	value    ast.Expr
 	variable string
+	entries  int
 }
 
 func (g argument) inferred() types.Type {
@@ -398,6 +399,7 @@ func (a *Analyzer) argument(at *argument, arg ast.Arg, i int, s *scope, d declar
 	default:
 		at.valued, at.passed = a.evaluate(arg.Value(), s), a.passedBefore(arg.Value(), s)
 	}
+	at.entries = a.leastEntries(arg.Value(), at.typ, s)
 }
 
 const (
@@ -826,6 +828,9 @@ func (a *Analyzer) invoke(c callee, args []argument, at ast.Span) (types.Type, [
 				continue
 			}
 			code, rejected := a.argumentCode(want, m.arg.typ)
+			if rejected && m.arg.entries > 0 {
+				_, rejected = a.argumentCode(want, a.holding(m.arg.typ, m.arg.entries))
+			}
 			a.coercedToString(want, m.arg.typ, m.arg.span)
 			if rejected {
 				code, rejected = a.argumentCode(want, a.untypedAs(want, m.arg))
@@ -4061,7 +4066,7 @@ func (a *Analyzer) property(k codex.Class, receiver types.Type, name string, at 
 		}
 		a.memberUsed(k, look, at)
 		a.declareSource(a.boundNative(look.Member().Native(), nil, callee{receiver: receiver, class: k}))
-		return a.refinedProperty(accessOf(k, receiver, name), a.shapedProperty(receiver, name, a.orMixed(a.unwrapped(a.propertyType(k, look, receiver))))), true
+		return a.refinedProperty(accessOf(k, receiver, name), a.shapedProperty(receiver, name, a.orMixed(a.unwrapped(a.sharedPropertyType(k, look, receiver))))), true
 	}
 	if t, ok := a.enumProperty(k, receiver, name); ok {
 		return t, true
@@ -4164,6 +4169,30 @@ func (a *Analyzer) askPropertyType(x MemberAccess, declared types.Type) (types.T
 
 func (a *Analyzer) propertyType(k codex.Class, look codex.Lookup, receiver types.Type) types.Type {
 	return a.expand(a.bind(a.memberType(look), nil, callee{receiver: receiver, class: k}))
+}
+
+// sharedPropertyType is what a property holds in an object that is of several
+// classes at once: what each of them declares.
+func (a *Analyzer) sharedPropertyType(k codex.Class, look codex.Lookup, receiver types.Type) types.Type {
+	t := a.propertyType(k, look, receiver)
+	if receiver.Kind() != types.KindIntersection {
+		return t
+	}
+	for part := range receiver.Elems() {
+		if part.Kind() != types.KindNamed {
+			continue
+		}
+		other, ok := a.classNamed(part.Class())
+		if !ok || other.Name() == k.Name() {
+			continue
+		}
+		if own, ok := other.Property(look.Name()); ok {
+			if both := a.check.Intersect(a.arena, t, a.propertyType(other, own, part)); both.Kind() != types.KindNever {
+				t = both
+			}
+		}
+	}
+	return t
 }
 
 func (a *Analyzer) settableType(k codex.Class, look codex.Lookup, receiver, declared types.Type) types.Type {

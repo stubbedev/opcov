@@ -27,6 +27,7 @@ const (
 type constructorRun struct {
 	a        *Analyzer
 	read     Code
+	write    Code
 	message  string
 	class    string
 	property string
@@ -37,20 +38,28 @@ func (u *memberUses) unsetByConstructor(p usedProperty) bool {
 	if !u.constructed {
 		return false
 	}
-	run := constructorRun{a: u.a, read: UninitializedReadonlyProperty, message: msgUninitializedAccess, class: u.class.Name(), property: p.name}
+	run := u.readonlyRun(p.name, p.write)
 	state := run.run(u.constructor.Stmts())
 	return (state == uninitialized || state == leaves) && !run.exposed
 }
 
+func (u *memberUses) readonlyRun(property string, write Code) constructorRun {
+	return constructorRun{a: u.a, read: UninitializedReadonlyProperty, write: write, message: msgUninitializedAccess, class: u.class.Name(), property: property}
+}
+
 func (u *memberUses) promotedAssigned() {
-	if !u.constructed || !u.a.enabled.has(ReadonlyPropertyWrite) {
+	if !u.constructed || !u.a.reports(codes(ReadonlyPropertyWrite, ReadonlyDocWrite)) {
 		return
 	}
 	for m := range u.class.Decl().Members() {
-		if m.Kind() != symbols.Property || m.Origin() != codex.Declared || m.Flags()&symbols.Readonly == 0 || m.Flags()&symbols.Promoted == 0 {
+		if m.Kind() != symbols.Property || m.Origin() != codex.Declared || m.Flags()&symbols.Promoted == 0 {
 			continue
 		}
-		run := constructorRun{a: u.a, read: UninitializedReadonlyProperty, message: msgUninitializedAccess, class: u.class.Name(), property: m.Name()}
+		look, ok := u.class.Property(m.Name())
+		if !ok || !readonlyMember(look) {
+			continue
+		}
+		run := u.readonlyRun(m.Name(), readonlyCode(look))
 		for _, statement := range u.constructor.Stmts().All() {
 			run.assignedAgain(statement)
 		}
@@ -235,7 +244,7 @@ func (i *constructorRun) assignedAgain(statement ast.Stmt) {
 			return false
 		case ast.KindAssign:
 			if target := ast.Narrow[ast.Assign](n).Target(); i.fetches(target.Node()) {
-				i.a.report(member(ReadonlyPropertyWrite, target.Span(), i.class, i.property))
+				i.a.report(member(i.write, target.Span(), i.class, i.property))
 			}
 		}
 		return true

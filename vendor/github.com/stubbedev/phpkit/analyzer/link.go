@@ -12,6 +12,7 @@ type link struct {
 	fact
 	mirrors  bool
 	reverse  bool
+	copies   bool
 	position int32
 	next     uint32
 }
@@ -24,7 +25,7 @@ func (l *link) source() string {
 }
 
 func (l *link) matches(o *link) bool {
-	return l.mirrors == o.mirrors && l.reverse == o.reverse && l.fact.matches(o.fact)
+	return l.mirrors == o.mirrors && l.reverse == o.reverse && l.copies == o.copies && l.fact.matches(o.fact)
 }
 
 type linkTable struct{ entries []link }
@@ -213,14 +214,19 @@ func (a *Analyzer) followMirrors(s *scope, backwards bool) {
 		}
 		for at := s.vars[k].links; at != noLinks; at = s.links.at(at).next {
 			l := s.links.at(at)
-			if !l.reverse {
+			if !l.reverse && !l.copies {
 				continue
 			}
 			for ; marked < len(a.reached); marked++ {
 				a.mark(a.reached[marked])
 			}
 			i := a.reachedSource(s, l)
-			if i < 0 || s.vars[i].typ.IsNil() || types.Equal(s.vars[k].typ, l.typ) {
+			if i < 0 || s.vars[i].typ.IsNil() || types.Equal(s.vars[k].typ, l.typ) && !l.copies {
+				continue
+			}
+			if l.copies {
+				held := s.vars[i].typ
+				a.propagate(s, k, propagation{held: s.vars[k].valued, source: held, guard: held, typ: held})
 				continue
 			}
 			a.propagate(s, k, propagation{held: s.vars[k].valued, source: s.vars[i].typ, guard: l.guard, typ: l.typ})
@@ -279,13 +285,13 @@ func (a *Analyzer) propagation(p propagation) valued {
 }
 
 func (a *Analyzer) reachedSource(s *scope, l *link) int {
-	if at := int(l.position); at < len(s.vars) && s.vars[at].name == l.subject {
+	if at := int(l.position); at < len(s.vars) && s.vars[at].name == l.source() {
 		if at < len(a.marked) && a.marked[at] {
 			return at
 		}
 		return -1
 	}
-	i := slices.IndexFunc(a.reached, func(at int) bool { return s.vars[at].name == l.subject })
+	i := slices.IndexFunc(a.reached, func(at int) bool { return s.vars[at].name == l.source() })
 	if i < 0 {
 		return -1
 	}
@@ -426,6 +432,7 @@ func (a *Analyzer) survives(l *link, held, other *scope) bool {
 	if !l.mirrors {
 		return a.outlivesJoin(l.fact, held, other)
 	}
+	l.copies = false
 	subject, ok := other.get(l.subject)
 	if !ok || subject.maybe || subject.typ.IsNil() {
 		return false
@@ -520,9 +527,22 @@ func (a *Analyzer) withoutLinked(s *scope, facts []fact, from int) []fact {
 	}
 	kept := slices.DeleteFunc(facts[from:], func(f fact) bool {
 		return s.holdsLink(f.variable, f) || s.holdsLink(f.subject, f) ||
-			a.mirroredOrigin(s, f.subject, f.guard) == a.mirroredOrigin(s, f.variable, f.guard)
+			a.sharesLastingOrigin(s, f)
 	})
 	return facts[:from+len(kept)]
+}
+
+// sharesLastingOrigin tells whether both sides of a fact copy one value that
+// relates them as long as they live, which what a foreach binds does not.
+func (a *Analyzer) sharesLastingOrigin(s *scope, f fact) bool {
+	origin := a.mirroredOrigin(s, f.subject, f.guard)
+	return origin == a.mirroredOrigin(s, f.variable, f.guard) && !s.boundByLoop(origin)
+}
+
+func (s *scope) boundByLoop(origin string) bool {
+	return slices.ContainsFunc(s.vars, func(v variable) bool {
+		return v.bound == boundByForeach && (v.name == origin || pathUnder(origin, v.name))
+	})
 }
 
 func (s *scope) holdsLink(owner string, f fact) bool {

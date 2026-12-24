@@ -164,7 +164,14 @@ func literalDigits(lit ast.Literal, src string) string {
 }
 
 func (c compiler) interpolated(s ast.InterpolatedString) int32 {
-	if s.Token() != token.DoubleQuote {
+	switch s.Token() {
+	case token.DoubleQuote:
+	case token.StartHeredoc:
+		if text, ok := lexer.UnquoteHeredoc(s.Span().Text(c.src)); ok {
+			return c.constant(StringValue(text))
+		}
+		return c.unknown()
+	default:
 		return c.unknown()
 	}
 	start, base := c.mark(), len(c.code.stack)
