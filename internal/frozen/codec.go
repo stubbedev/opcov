@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"hash/maphash"
 	"reflect"
 	"runtime"
 	"slices"
@@ -86,9 +87,13 @@ type freezer struct {
 	nested      []byte
 	tables      map[string]uint32
 	texts       map[string]uint32
-	blocks      map[string]uint32
+	blocks      map[uint64]kept
+	seed        maphash.Seed
 	placed      map[placement]uint32
+	spare       []block
 }
+
+type kept struct{ at, size, relocations, count uint32 }
 
 type placement struct {
 	at    unsafe.Pointer
@@ -106,17 +111,31 @@ func (b *block) set(at uintptr, value uint64, mark uint32) {
 	b.relocations = append(b.relocations, uint32(at)|mark)
 }
 
-func (b *block) key() string {
-	key := make([]byte, 0, len(b.bytes)+relocationSize*len(b.relocations))
-	key = append(key, b.bytes...)
-	for _, relocation := range b.relocations {
-		key = binary.NativeEndian.AppendUint32(key, relocation)
-	}
-	return string(key)
+func (b *block) hash(seed maphash.Seed) uint64 {
+	var h maphash.Hash
+	h.SetSeed(seed)
+	_, _ = h.Write(b.bytes)
+	_, _ = h.Write(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(b.relocations))), relocationSize*len(b.relocations)))
+	return h.Sum64()
 }
 
 func (s *shapes) freezer() *freezer {
-	return &freezer{shapes: s, bytes: make([]byte, headerSize), tables: map[string]uint32{}, texts: map[string]uint32{}, blocks: map[string]uint32{}, placed: map[placement]uint32{}}
+	return &freezer{shapes: s, bytes: make([]byte, headerSize), tables: map[string]uint32{}, texts: map[string]uint32{}, blocks: map[uint64]kept{}, seed: maphash.MakeSeed(), placed: map[placement]uint32{}}
+}
+
+func (f *freezer) borrow(from []byte) block {
+	last := len(f.spare) - 1
+	if last < 0 {
+		return block{bytes: bytes.Clone(from)}
+	}
+	b := f.spare[last]
+	f.spare = f.spare[:last]
+	b.bytes = append(b.bytes, from...)
+	return b
+}
+
+func (f *freezer) release(b block) {
+	f.spare = append(f.spare, block{bytes: b.bytes[:0], relocations: b.relocations[:0]})
 }
 
 func (c *Codec[T]) Freeze(value *T) ([]byte, error) {
@@ -172,7 +191,7 @@ func (f *freezer) place(from unsafe.Pointer, s *shape, count int) (uint32, error
 		return 0, fmt.Errorf(errTooLarge, ErrUnsupported, uint64(len(f.bytes))+uint64(size))
 	}
 	f.placed[key] = unfinished
-	b := block{bytes: bytes.Clone(unsafe.Slice((*byte)(from), size))}
+	b := f.borrow(unsafe.Slice((*byte)(from), size))
 	if len(s.fields) > 0 || len(s.gaps) > 0 {
 		for start := uintptr(0); start < size; start += s.size {
 			for _, unused := range s.gaps {
@@ -187,23 +206,43 @@ func (f *freezer) place(from unsafe.Pointer, s *shape, count int) (uint32, error
 		}
 	}
 	at := f.keep(b)
+	f.release(b)
 	f.placed[key] = at
 	return at, nil
 }
 
 func (f *freezer) keep(b block) uint32 {
-	key := b.key()
-	if known, ok := f.blocks[key]; ok {
-		return known
+	hash := b.hash(f.seed)
+	known, ok := f.blocks[hash]
+	if ok && f.holds(known, b) {
+		return known.at
 	}
 	f.align()
 	at := f.at()
-	f.blocks[key] = at
+	if !ok {
+		f.blocks[hash] = kept{at: at, size: uint32(len(b.bytes)), relocations: uint32(len(f.relocations)), count: uint32(len(b.relocations))}
+	}
 	f.bytes = append(f.bytes, b.bytes...)
 	for _, relocation := range b.relocations {
 		f.relocations = append(f.relocations, at+relocation)
 	}
 	return at
+}
+
+func (f *freezer) holds(known kept, b block) bool {
+	if int(known.size) != len(b.bytes) || int(known.count) != len(b.relocations) {
+		return false
+	}
+	start := headerSize + int(known.at)
+	if !bytes.Equal(f.bytes[start:start+len(b.bytes)], b.bytes) {
+		return false
+	}
+	for i, relocation := range f.relocations[known.relocations : known.relocations+known.count] {
+		if relocation != known.at+b.relocations[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *freezer) text(value string) uint32 {
