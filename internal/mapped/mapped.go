@@ -3,46 +3,69 @@ package mapped
 import (
 	"errors"
 	"fmt"
-	"os"
 	"sync/atomic"
 
-	"golang.org/x/sys/unix"
+	memory "github.com/stubbedev/memory-go"
 )
 
-const (
-	errMap   = "cannot map %s: %w"
-	errUnmap = "cannot unmap %s: %w"
-)
-
-// File is a read-only mapping. Each owner closes it, and the last one unmaps it.
+// File is an image mapped read-only. Each owner closes it, and the last one
+// unmaps it.
 type File struct {
-	path   string
-	data   []byte
+	image  *memory.Image
 	owners atomic.Int32
 }
 
-func Open(path string) (mapping *File, err error) {
-	file, err := os.Open(path) //nolint:gosec
+func Open(path, kind string) (*File, error) {
+	image, err := memory.OpenImage(path, kind)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	mapping = &File{path: path}
-	mapping.owners.Store(1)
-	if info.Size() == 0 {
-		return mapping, nil
-	}
-	if mapping.data, err = unix.Mmap(int(file.Fd()), 0, int(info.Size()), unix.PROT_READ, unix.MAP_PRIVATE); err != nil {
-		return nil, fmt.Errorf(errMap, path, err)
-	}
-	return mapping, nil
+	f := &File{image: image}
+	f.owners.Store(1)
+	return f, nil
 }
 
-func (f *File) Bytes() []byte { return f.data }
+const errSections = "%w: %s holds %d section(s) instead of %d"
+
+func (f *File) Sections(want int) ([]string, error) {
+	if got := f.image.Len(); got != want {
+		return nil, fmt.Errorf(errSections, memory.ErrNotImageFile, f.image.Kind(), got, want)
+	}
+	sections := make([]string, want)
+	for i := range sections {
+		view, err := memory.Section[byte](f.image, i)
+		if err != nil {
+			return nil, err
+		}
+		sections[i] = memory.ConstString(view)
+	}
+	return sections, nil
+}
+
+func Write(path, kind string, sections ...[]string) (err error) {
+	var a memory.Local
+	defer func() { err = errors.Join(err, a.Close()) }()
+	b, err := memory.NewImageBuilder(&a, kind)
+	if err != nil {
+		return err
+	}
+	for _, parts := range sections {
+		size := 0
+		for _, part := range parts {
+			size += len(part)
+		}
+		section, err := memory.MakeSection[byte](b, size)
+		if err != nil {
+			return errors.Join(err, b.Free())
+		}
+		at := 0
+		for _, part := range parts {
+			at += copy(section[at:], part)
+		}
+	}
+	image := b.Build()
+	return errors.Join(image.WriteFile(path), image.Close())
+}
 
 func (f *File) Share() *File {
 	if f != nil {
@@ -52,13 +75,8 @@ func (f *File) Share() *File {
 }
 
 func (f *File) Close() error {
-	if f == nil || f.owners.Add(-1) > 0 || f.data == nil {
+	if f == nil || f.owners.Add(-1) > 0 {
 		return nil
 	}
-	data := f.data
-	f.data = nil
-	if err := unix.Munmap(data); err != nil {
-		return fmt.Errorf(errUnmap, f.path, err)
-	}
-	return nil
+	return f.image.Close()
 }

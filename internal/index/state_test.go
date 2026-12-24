@@ -1,7 +1,7 @@
 package index
 
 import (
-	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	cacheName    = "index.cache"
 	vendoredBase = "vendor/lib/Base.php"
 	baseSource   = "<?php\nnamespace Lib;\nclass Base extends One {}\n"
 )
@@ -61,33 +62,28 @@ func TestAnUnchangedVendorFileIsNotReadAndAnEditedOneIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := NewCache(nil)
+	var written string
 	build := func() (parent string, read []string, changed bool) {
-		var encoded bytes.Buffer
-		if err := cache.Encode(&encoded); err != nil {
-			t.Fatal(err)
-		}
-		previous, err := DecodeCache(encoded.Bytes(), nil)
-		if err != nil {
-			t.Fatal(err)
+		previous := NewCache(nil)
+		if written != "" {
+			if previous, err = ReadCache(written, nil); err != nil {
+				t.Fatal(err)
+			}
 		}
 		scans := NewScans(previous)
 		scans.snapshot.taken = time.Now().Add(time.Hour)
 		scans.snapshot.live.FS = recording{FS: scans.snapshot.live.FS, read: &read}
-		built, err := BuildCached(project, scans)
+		before := written
+		x, err := BuildCached(project, scans, SaveTo(t, &written))
 		if err != nil {
 			t.Fatal(err)
 		}
-		cache = built.Cache
-		class, _ := built.Index.Hierarchy().Class(`Lib\Base`)
+		class, _ := x.Hierarchy().Class(`Lib\Base`)
 		parent = class.Decl().Parent()
-		if err := built.Index.Close(); err != nil {
+		if err := errors.Join(x.Close(), scans.Close()); err != nil {
 			t.Fatal(err)
 		}
-		if err := scans.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return parent, read, built.Changed
+		return parent, read, written != before
 	}
 	vendored := filepath.Join(root, vendoredBase)
 	if parent, read, changed := build(); parent != `Lib\One` || !slices.Contains(read, vendored) || !changed {
@@ -116,5 +112,12 @@ func TestAFileChangedJustNowHasNoStateToTrust(t *testing.T) {
 	}
 	if newSnapshot().state(path).settled() {
 		t.Error("a file written within the clock's resolution can change again unnoticed")
+	}
+}
+
+func SaveTo(t *testing.T, written *string) func(*Cache) error {
+	return func(c *Cache) error {
+		*written = filepath.Join(t.TempDir(), cacheName)
+		return c.Write(*written)
 	}
 }

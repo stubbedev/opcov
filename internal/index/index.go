@@ -129,20 +129,23 @@ func Build(p *Project, scans *Scans) (*Index, error) {
 	return assemble(p, scans, walked)
 }
 
-func BuildCached(p *Project, scans *Scans) (Cached, error) {
+func BuildCached(p *Project, scans *Scans, save func(*Cache) error) (*Index, error) {
 	walked, err := reachable(p, scans)
 	if err != nil {
-		return Cached{}, err
+		return nil, err
 	}
 	next, changed, err := scans.previous.next(walked.files, walked.kept)
 	if err != nil {
-		return Cached{}, err
+		return nil, err
 	}
 	x, err := assemble(p, scans, walked)
-	if err != nil {
-		return Cached{}, err
+	if err != nil || !changed {
+		return x, err
 	}
-	return Cached{Index: x, Cache: next, Changed: changed}, nil
+	if err := save(next); err != nil {
+		return nil, errors.Join(err, x.Close())
+	}
+	return x, nil
 }
 
 func discover(p *Project, packages []composer.Package, files []scanned, providers []scripts.Provider) (*application.App, error) {

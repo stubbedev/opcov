@@ -32,7 +32,7 @@ func TestAKeptTemplateIsUsedOnlyWhileItsInputsStayTheSame(t *testing.T) {
 		e.Directives.Directive("shout", blade.TemplateHandler{blade.TextPiece(shout), blade.ExpressionPiece{}})
 		return e
 	}
-	compile := func(kept []byte, e *blade.Environment, source, path string, p project) (*blade.Compiled, blade.Kept, string) {
+	compile := func(kept string, e *blade.Environment, source, path string, p project) (*blade.Compiled, blade.Kept, string) {
 		t.Helper()
 		keeper, err := blade.NewKeeper(e)
 		if err != nil {
@@ -45,7 +45,7 @@ func TestAKeptTemplateIsUsedOnlyWhileItsInputsStayTheSame(t *testing.T) {
 		return compiled, stored, ""
 	}
 	first := project{classes: map[string][]string{alert: {"kind"}}}
-	_, kept, failure := compile(nil, environment("shout"), template, path, first)
+	_, kept, failure := compile("", environment("shout"), template, path, first)
 	if failure != "" || !kept.Fresh {
 		t.Fatalf("the first compilation: fresh %v, failure %q", kept.Fresh, failure)
 	}
@@ -67,7 +67,7 @@ func TestAKeptTemplateIsUsedOnlyWhileItsInputsStayTheSame(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, stored, gotFailure := compile(kept.Stored, c.environment, c.template, c.path, c.project)
-			want, alone, wantFailure := compile(nil, c.environment, c.template, c.path, c.project)
+			want, alone, wantFailure := compile("", c.environment, c.template, c.path, c.project)
 			if stored.Fresh != c.fresh {
 				t.Errorf("compiled again: %v, want %v", stored.Fresh, c.fresh)
 			}

@@ -1,7 +1,6 @@
 package frozen_test
 
 import (
-	"bytes"
 	"errors"
 	"reflect"
 	"runtime"
@@ -60,7 +59,7 @@ func filled() sample {
 	}
 }
 
-func frozenSample(t *testing.T, value sample) (*frozen.Codec[sample], []byte) {
+func frozenSample(t *testing.T, value sample) (*frozen.Codec[sample], string) {
 	t.Helper()
 	c, err := frozen.NewCodec[sample](square{}, unit{}, nested{})
 	if err != nil {
@@ -76,8 +75,11 @@ func frozenSample(t *testing.T, value sample) (*frozen.Codec[sample], []byte) {
 func TestAFrozenValueThawsAsItWas(t *testing.T) {
 	for name, want := range map[string]sample{"filled": filled(), "zero": {}} {
 		c, stored := frozenSample(t, want)
-		if size, err := frozen.Check(append(stored, "trailing"...)); err != nil || size != len(stored) {
-			t.Errorf("%s: Check = %d, %v, want %d", name, size, err, len(stored))
+		if err := frozen.Check(stored); err != nil {
+			t.Errorf("%s: Check = %v", name, err)
+		}
+		if err := frozen.Check(stored + "trailing"); !errors.Is(err, frozen.ErrCorrupt) {
+			t.Errorf("%s: Check with trailing bytes = %v, want %v", name, err, frozen.ErrCorrupt)
 		}
 		got := c.Thaw(stored)
 		if !reflect.DeepEqual(*got, want) {
@@ -130,12 +132,12 @@ func TestAThawedValueIsCollected(t *testing.T) {
 func TestADamagedValueIsRefused(t *testing.T) {
 	_, stored := frozenSample(t, filled())
 	for at := 0; at < len(stored); at += 97 {
-		damaged := append([]byte(nil), stored...)
+		damaged := []byte(stored)
 		damaged[at] ^= 0x10
-		if _, err := frozen.Check(damaged); !errors.Is(err, frozen.ErrCorrupt) {
+		if err := frozen.Check(string(damaged)); !errors.Is(err, frozen.ErrCorrupt) {
 			t.Fatalf("Check of a value damaged at %d = %v, want %v", at, err, frozen.ErrCorrupt)
 		}
-		if _, err := frozen.Check(stored[:at]); !errors.Is(err, frozen.ErrCorrupt) {
+		if err := frozen.Check(stored[:at]); !errors.Is(err, frozen.ErrCorrupt) {
 			t.Fatalf("Check of the first %d bytes = %v, want %v", at, err, frozen.ErrCorrupt)
 		}
 	}
@@ -144,7 +146,7 @@ func TestADamagedValueIsRefused(t *testing.T) {
 func TestEqualValuesFreezeToTheSameBytes(t *testing.T) {
 	_, first := frozenSample(t, filled())
 	for range 20 {
-		if _, again := frozenSample(t, filled()); !bytes.Equal(again, first) {
+		if _, again := frozenSample(t, filled()); again != first {
 			t.Fatal("freezing an equal value again gives other bytes")
 		}
 	}
@@ -157,7 +159,7 @@ func TestEqualValuesFreezeToTheSameBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stored [2][]byte
+	var stored [2]string
 	for i, garbage := range []byte{0, 0xff} {
 		var value padded
 		raw := unsafe.Slice((*byte)(unsafe.Pointer(&value)), unsafe.Sizeof(value))
@@ -169,7 +171,7 @@ func TestEqualValuesFreezeToTheSameBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !bytes.Equal(stored[0], stored[1]) {
+	if stored[0] != stored[1] {
 		t.Error("the padding of a value is stored")
 	}
 }

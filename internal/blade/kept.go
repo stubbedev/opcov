@@ -3,6 +3,7 @@ package blade
 import (
 	"crypto/sha256"
 	"errors"
+	"io"
 	"slices"
 	"sync"
 
@@ -111,7 +112,7 @@ func KeptFingerprint() []byte {
 
 type Keeper struct {
 	environment *Environment
-	frozen      []byte
+	digest      [sha256.Size]byte
 }
 
 func NewKeeper(environment *Environment) (*Keeper, error) {
@@ -119,21 +120,22 @@ func NewKeeper(environment *Environment) (*Keeper, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Keeper{environment: environment, frozen: stored}, nil
+	return &Keeper{environment: environment, digest: sha256.Sum256([]byte(stored))}, nil
 }
 
 type Kept struct {
-	Stored []byte
+	Stored string
 	Fresh  bool
 }
 
-func (k *Keeper) Compile(previous []byte, template, path string, lookup Lookup) (*Compiled, Kept, error) {
+func (k *Keeper) Compile(previous, template, path string, lookup Lookup) (*Compiled, Kept, error) {
 	hash := sha256.New()
-	for _, part := range [][]byte{k.frozen, []byte(path), {0}, []byte(template)} {
-		hash.Write(part)
-	}
+	hash.Write(k.digest[:])
+	_, _ = io.WriteString(hash, path)
+	hash.Write([]byte{0})
+	_, _ = io.WriteString(hash, template)
 	source := [sha256.Size]byte(hash.Sum(nil))
-	if previous != nil {
+	if previous != "" {
 		if held := keptCodec().Thaw(previous); held.source == source && held.answeredBy(lookup) {
 			return held.compiled, Kept{Stored: previous}, held.failed()
 		}

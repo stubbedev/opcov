@@ -479,7 +479,7 @@ func compiledAll(files Files, environment *blade.Environment, directories []stri
 	}
 	compiled := compiledViews{built: make([]built, 0, len(found)), kept: make(map[string]blade.Kept, len(found))}
 	for i, result := range results {
-		if result.kept.Stored != nil {
+		if result.kept.Stored != "" {
 			compiled.kept[found[i]] = result.kept
 		}
 		if result.err != "" {

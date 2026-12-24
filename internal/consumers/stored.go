@@ -1,24 +1,28 @@
 package consumers
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"maps"
 	"slices"
 	"sync"
-	"unsafe"
+
+	memory "github.com/stubbedev/memory-go"
 
 	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/mapped"
 	"github.com/stubbedev/opcov/internal/parallel"
 	"github.com/stubbedev/opcov/internal/routes"
 )
 
 const (
+	resultsKind = "opcov results 2"
+
 	errLeftOver = "%w: %d of %d stored results are there"
+	errSpare    = "%w: %d byte(s) are left over after the stored %s"
+	errImage    = "%w: %w"
 	errTexts    = "%w: the checksum of the sources does not match"
 	errFreeze   = "cannot store what %s uses: %w"
 	errReturns  = "cannot read the stored return types: %w"
@@ -35,19 +39,26 @@ const (
 	partCount
 )
 
-type parts uint8
+const (
+	resultsMark = iota
+	resultsHead
+	resultsTexts
+	resultsParts
+	resultsReturns
+	resultsSections
+)
 
-func (p parts) has(one part) bool { return p&(1<<one) != 0 }
+type partSizes [partCount]uint32
 
 type contents struct {
 	trace    index.Trace
 	texts    []uint32
 	checksum uint32
 	paths    []string
-	parts    []parts
+	parts    []partSizes
 }
 
-type storedFile [partCount][]byte
+type storedFile [partCount]string
 
 // The texts and files of decoded results are views of the data they were
 // decoded from.
@@ -56,7 +67,7 @@ type Results struct {
 	texts   []string
 	paths   []string
 	files   []storedFile
-	returns []byte
+	returns string
 }
 
 func codecOf[T any](implementations ...any) func() *frozen.Codec[T] {
@@ -115,99 +126,99 @@ func fingerprint(identity []byte) []byte {
 	return sum[:]
 }
 
-func DecodeResults(data, identity []byte) (*Results, error) {
-	mark := fingerprint(identity)
-	if len(data) < len(mark) || !slices.Equal(data[:len(mark)], mark) {
+func ReadResults(path string, identity []byte) (*mapped.File, *Results, error) {
+	file, err := mapped.Open(path, resultsKind)
+	switch {
+	case errors.Is(err, memory.ErrImageMismatch):
+		return nil, nil, nil
+	case errors.Is(err, memory.ErrNotImageFile):
+		return nil, nil, fmt.Errorf(errImage, ErrCorruptResults, err)
+	case err != nil:
+		return nil, nil, err
+	}
+	sections, err := file.Sections(resultsSections)
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf(errImage, ErrCorruptResults, err), file.Close())
+	}
+	r, err := decodeResults(sections, identity)
+	if err != nil || r == nil {
+		return nil, nil, errors.Join(err, file.Close())
+	}
+	return file, r, nil
+}
+
+func decodeResults(sections []string, identity []byte) (*Results, error) {
+	if sections[resultsMark] != string(fingerprint(identity)) {
 		return nil, nil
 	}
-	data = data[len(mark):]
-	size, err := frozen.Check(data)
-	if err != nil {
+	if err := frozen.Check(sections[resultsHead]); err != nil {
 		return nil, err
 	}
-	held := contentsCodec().Thaw(data)
-	data = data[size:]
-	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), paths: held.paths, files: make([]storedFile, len(held.paths))}
-	if data, err = r.readTexts(data, held); err != nil {
+	held := contentsCodec().Thaw(sections[resultsHead])
+	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), paths: held.paths, files: make([]storedFile, len(held.paths)), returns: sections[resultsReturns]}
+	if err := r.readTexts(sections[resultsTexts], held); err != nil {
 		return nil, err
 	}
-	for i, stored := range held.parts {
-		for one := range partCount {
-			if !stored.has(one) {
+	data := sections[resultsParts]
+	for i, sizes := range held.parts {
+		for one, size := range sizes {
+			if size == 0 {
 				continue
 			}
-			size, err := frozen.Check(data)
-			if err != nil {
+			if int(size) > len(data) {
+				return nil, fmt.Errorf(errLeftOver, ErrCorruptResults, i, len(held.parts))
+			}
+			if err := frozen.Check(data[:size]); err != nil {
 				return nil, fmt.Errorf(errLeftOver, err, i, len(held.parts))
 			}
-			r.files[i][one] = data[:size:size]
-			data = data[size:]
+			r.files[i][one], data = data[:size], data[size:]
 		}
 	}
-	if size, err = frozen.Check(data); err != nil {
+	if len(data) > 0 {
+		return nil, fmt.Errorf(errSpare, ErrCorruptResults, len(data), "results")
+	}
+	if err := frozen.Check(r.returns); err != nil {
 		return nil, fmt.Errorf(errReturns, err)
 	}
-	r.returns = data[:size:size]
 	return r, nil
 }
 
-func (r *Results) readTexts(data []byte, held *contents) (left []byte, err error) {
-	at := 0
+func (r *Results) readTexts(data string, held *contents) error {
+	if frozen.Checksum(0, data) != held.checksum {
+		return fmt.Errorf(errTexts, ErrCorruptResults)
+	}
 	for i, size := range held.texts {
-		end := at + int(size)
-		if end > len(data) {
-			return nil, fmt.Errorf(errLeftOver, ErrCorruptResults, i, len(held.texts))
+		if int(size) > len(data) {
+			return fmt.Errorf(errLeftOver, ErrCorruptResults, i, len(held.texts))
 		}
-		r.texts[i] = unsafe.String(unsafe.SliceData(data[at:]), size) //nolint:gosec
-		at = end
+		r.texts[i], data = data[:size], data[size:]
 	}
-	if crc32.ChecksumIEEE(data[:at]) != held.checksum {
-		return nil, fmt.Errorf(errTexts, ErrCorruptResults)
+	if len(data) > 0 {
+		return fmt.Errorf(errSpare, ErrCorruptResults, len(data), "sources")
 	}
-	return data[min(frozen.Aligned(at), len(data)):], nil
+	return nil
 }
 
-func (r *Results) Encode(w *bufio.Writer, identity []byte) error {
-	held := contents{trace: r.trace, texts: make([]uint32, len(r.texts)), paths: r.paths, parts: make([]parts, len(r.files))}
+func (r *Results) Write(path string, identity []byte) error {
+	held := contents{trace: r.trace, texts: make([]uint32, len(r.texts)), paths: r.paths, parts: make([]partSizes, len(r.files))}
+	blocks := make([]string, 0, int(partCount)*len(r.files))
 	for i, file := range r.files {
 		for one, block := range file {
-			if block != nil {
-				held.parts[i] |= 1 << one
-			}
+			held.parts[i][one] = uint32(len(block))
+			blocks = append(blocks, block)
 		}
 	}
-	size := 0
 	for i, text := range r.texts {
 		held.texts[i] = uint32(len(text))
-		held.checksum = crc32.Update(held.checksum, crc32.IEEETable, unsafe.Slice(unsafe.StringData(text), len(text))) //nolint:gosec
-		size += len(text)
+		held.checksum = frozen.Checksum(held.checksum, text)
 	}
 	head, err := contentsCodec().Freeze(&held)
 	if err != nil {
 		return err
 	}
-	for _, block := range [][]byte{fingerprint(identity), head} {
-		if _, err := w.Write(block); err != nil {
-			return err
-		}
-	}
-	for _, text := range r.texts {
-		if _, err := w.WriteString(text); err != nil {
-			return err
-		}
-	}
-	if _, err := w.Write(frozen.Padding(size)); err != nil {
-		return err
-	}
-	for _, file := range r.files {
-		for _, block := range file {
-			if _, err := w.Write(block); err != nil {
-				return err
-			}
-		}
-	}
-	_, err = w.Write(r.returns)
-	return err
+	sections := make([][]string, resultsSections)
+	sections[resultsMark], sections[resultsHead], sections[resultsTexts], sections[resultsParts], sections[resultsReturns] = []string{string(fingerprint(identity))}, []string{head}, r.texts, blocks, []string{r.returns}
+	return mapped.Write(path, resultsKind, sections...)
 }
 
 func (s *Searcher) Reuse(r *Results, before func(changed map[string]index.Overlaid) (*index.Index, error)) (donor *index.Index, err error) {
@@ -243,7 +254,7 @@ func (s *Searcher) eachStored(r *Results, visit func(i, at int)) {
 func (s *Searcher) hold(r *Results) {
 	s.eachStored(r, func(i, at int) {
 		stored := r.files[at][partFacts]
-		s.memos[i] = &memo{stored: stored, unstorable: stored == nil}
+		s.memos[i] = &memo{stored: stored, unstorable: stored == ""}
 	})
 	s.returned = sync.OnceValue(func() *inferredReturns {
 		returns := s.inferReturns()
@@ -255,7 +266,7 @@ func (s *Searcher) hold(r *Results) {
 func (s *Searcher) holdHooks(r *Results) {
 	s.eachStored(r, func(i, at int) {
 		source, stored := s.x.Sources()[i], r.files[at][partHooks]
-		if stored == nil || source.Src != r.texts[at] {
+		if stored == "" || source.Src != r.texts[at] {
 			return
 		}
 		s.surveys[i] = &survey{source: source, stored: stored, hooks: sync.OnceValue(func() *hooks { return hooksCodec().Thaw(stored) })}
@@ -285,10 +296,10 @@ func (s *Searcher) Results() (*Results, error) {
 		if m.analysed() {
 			r.files[i][partFacts], failed[partFacts] = frozenPart(factsCodec(), m.facts.Load())
 		}
-		if scanned.stored == nil {
+		if scanned.stored == "" {
 			r.files[i][partHooks], failed[partHooks] = frozenPart(hooksCodec(), scanned.hooks())
 		}
-		if s.wiringData[i] == nil {
+		if s.wiringData[i] == "" {
 			r.files[i][partWiring], failed[partWiring] = frozenPart(wiringCodec(), wirings[i])
 		}
 		if err := errors.Join(failed[:]...); err != nil {
@@ -303,10 +314,10 @@ func (s *Searcher) Results() (*Results, error) {
 	return r, nil
 }
 
-func frozenPart[T any](codec *frozen.Codec[T], value *T) ([]byte, error) {
+func frozenPart[T any](codec *frozen.Codec[T], value *T) (string, error) {
 	block, err := codec.Freeze(value)
 	if errors.Is(err, frozen.ErrSkipped) {
-		return nil, nil
+		return "", nil
 	}
 	return block, err
 }

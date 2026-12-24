@@ -1,7 +1,6 @@
 package live
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/local"
 	"github.com/stubbedev/opcov/internal/mapped"
-	"github.com/stubbedev/opcov/internal/output"
 )
 
 const (
@@ -60,29 +58,27 @@ func (s Store) rebuilding(cache, path string, because error) error {
 	return nil
 }
 
-func write(path string, encode func(*bufio.Writer) error) error {
+func write(path string, save func(path string) error) error {
 	if err := local.CreateParent(path); err != nil {
 		return err
 	}
-	return output.WriteAtomically(path, encode)
+	return save(path)
 }
 
 func ResultsPath(root string) string { return local.Path(root, resultsName) }
 
 func (s Store) results(root string) (file *mapped.File, held *consumers.Results, err error) {
 	path := ResultsPath(root)
-	file, err = mapped.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	file, held, err = consumers.ReadResults(path, s.Identity)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, nil, nil
-	}
-	if err != nil {
+	case errors.Is(err, consumers.ErrCorruptResults):
+		return nil, nil, s.rebuilding(resultsCache, path, err)
+	case err != nil:
 		return nil, nil, fmt.Errorf(errCacheRead, path, err)
 	}
-	held, err = consumers.DecodeResults(file.Bytes(), s.Identity)
-	if errors.Is(err, consumers.ErrCorruptResults) {
-		return file, nil, s.rebuilding(resultsCache, path, err)
-	}
-	return file, held, err
+	return file, held, nil
 }
 
 func (l *Live) Save() error { return l.store.save(l.Root(), l.sources, l.searcher) }
@@ -95,7 +91,7 @@ func (s Store) save(root string, sources Sources, searcher *consumers.Searcher) 
 	if err != nil || held == nil {
 		return err
 	}
-	return write(ResultsPath(root), func(w *bufio.Writer) error { return held.Encode(w, s.Identity) })
+	return write(ResultsPath(root), func(path string) error { return held.Write(path, s.Identity) })
 }
 
 type searched struct {
@@ -159,14 +155,10 @@ func (s Store) Build(p *index.Project, sources Sources) (*index.Index, error) {
 }
 
 func build(p *index.Project, scans *index.Scans, sources Sources) (*index.Index, error) {
-	built, err := index.BuildCached(p, scans)
-	if err != nil {
-		return nil, err
-	}
-	if built.Changed && sources.persisted() {
-		if err := write(CachePath(p.Root()), func(w *bufio.Writer) error { return built.Cache.Encode(w) }); err != nil {
-			return nil, errors.Join(err, built.Index.Close())
+	return index.BuildCached(p, scans, func(c *index.Cache) error {
+		if !sources.persisted() {
+			return nil
 		}
-	}
-	return built.Index, nil
+		return write(CachePath(p.Root()), c.Write)
+	})
 }

@@ -145,13 +145,13 @@ type defined struct {
 	callback callback
 }
 
-type mapped struct {
+type mapping struct {
 	holder  string
 	subject namedClass
 	policy  namedClass
 }
 
-func compareMapped(a, b mapped) int {
+func compareMapping(a, b mapping) int {
 	return cmp.Or(cmp.Compare(a.holder, b.holder), compareNamed(a.subject, b.subject), compareNamed(a.policy, b.policy))
 }
 
@@ -167,7 +167,7 @@ func (m resourceMap) equal(other resourceMap) bool {
 }
 
 type gate struct {
-	mapped       []mapped
+	mapped       []mapping
 	attributed   []attributed
 	defined      []defined
 	callbacks    []callback
@@ -190,8 +190,8 @@ func mergeGates(all []*hooks) gate {
 			}
 		}
 	}
-	slices.SortFunc(g.mapped, compareMapped)
-	g.mapped = slices.CompactFunc(g.mapped, func(a, b mapped) bool { return compareMapped(a, b) == 0 })
+	slices.SortFunc(g.mapped, compareMapping)
+	g.mapped = slices.CompactFunc(g.mapped, func(a, b mapping) bool { return compareMapping(a, b) == 0 })
 	slices.SortFunc(g.attributed, func(a, b attributed) int {
 		return cmp.Or(cmp.Compare(a.subject, b.subject), cmp.Compare(a.policy, b.policy))
 	})
@@ -284,8 +284,8 @@ func namedPolicy(n namedClass) policy {
 	return policy{kind: policyAny}
 }
 
-func (g *gate) mappings(h *index.Hierarchy) []mapped {
-	return slices.DeleteFunc(slices.Clone(g.mapped), func(m mapped) bool {
+func (g *gate) mappings(h *index.Hierarchy) []mapping {
+	return slices.DeleteFunc(slices.Clone(g.mapped), func(m mapping) bool {
 		return m.holder != "" && (!h.Exists(m.holder) || !h.Is(m.holder, classAuthServiceProvider))
 	})
 }
@@ -341,7 +341,7 @@ func (g *gate) policiesFor(h *index.Hierarchy, subject string) []foundPolicy {
 }
 
 func (g *gate) mayBePolicy(h *index.Hierarchy, class string) bool {
-	if g.guesses || slices.ContainsFunc(g.mappings(h), func(m mapped) bool { return !m.policy.known || strings.EqualFold(m.policy.class, class) }) ||
+	if g.guesses || slices.ContainsFunc(g.mappings(h), func(m mapping) bool { return !m.policy.known || strings.EqualFold(m.policy.class, class) }) ||
 		slices.ContainsFunc(g.attributed, func(a attributed) bool { return strings.EqualFold(a.policy, class) }) {
 		return true
 	}
@@ -787,7 +787,7 @@ func (s *gateScan) register(method string, args ast.ArgList) {
 	case strings.EqualFold(method, methodResource) && len(values) >= 2:
 		s.resource(values)
 	case strings.EqualFold(method, methodPolicy) && len(values) >= 2:
-		s.found.mapped = append(s.found.mapped, mapped{subject: s.classOf(values[0]), policy: s.classOf(values[1])})
+		s.found.mapped = append(s.found.mapped, mapping{subject: s.classOf(values[0]), policy: s.classOf(values[1])})
 	case (strings.EqualFold(method, methodBefore) || strings.EqualFold(method, methodAfter)) && len(values) >= 1:
 		if c, ok := s.callback(values[0], invokedDirectly); ok {
 			s.found.callbacks = append(s.found.callbacks, c)
@@ -891,7 +891,7 @@ func (s *gateScan) property(p ast.Property) {
 			if pair.IsNil() || pair.Key().IsNil() {
 				continue
 			}
-			s.found.mapped = append(s.found.mapped, mapped{holder: class, subject: s.classOf(pair.Key()), policy: s.classOf(pair.Value())})
+			s.found.mapped = append(s.found.mapped, mapping{holder: class, subject: s.classOf(pair.Key()), policy: s.classOf(pair.Value())})
 		}
 	}
 }

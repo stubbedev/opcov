@@ -57,7 +57,7 @@ type Inputs struct {
 	Providers    []string
 	AppNamespace string
 	Lookup       blade.Lookup
-	Kept         map[string][]byte
+	Kept         map[string]string
 }
 
 type keyedPaths struct {

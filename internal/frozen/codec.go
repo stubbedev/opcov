@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
@@ -21,12 +22,15 @@ const (
 	holdsMap
 	markMask = Alignment - 1
 
-	headerSize     = int(unsafe.Sizeof(header{}))
-	relocationSize = 4
-	checksumSize   = 4
+	fieldSize      = 4
+	relocationSize = fieldSize
+	checksumSize   = fieldSize
+	trailerSize    = 5 * fieldSize
+	checksumChunk  = 1 << 16
 	sizeLimit      = 1 << 31
 
-	errShort    = "%w: a value of %d bytes ends after %d"
+	errShort    = "%w: a value of %d bytes is shorter than its %d byte trailer"
+	errExtent   = "%w: a value of %d bytes says it is %d bytes long"
 	errChecksum = "%w: the checksum of a value does not match"
 	errSkipped  = "%w: %s"
 	errUnknown  = "%w: %s holds a %s"
@@ -40,9 +44,45 @@ var (
 	ErrCorrupt = errors.New("corrupt frozen value")
 	ErrSkipped = errors.New("a skipped field is not empty")
 	castagnoli = crc32.MakeTable(crc32.Castagnoli)
+	padding    [Alignment]byte
+	chunks     = sync.Pool{New: func() any { return new([checksumChunk]byte) }}
 )
 
-type header struct{ checksum, size, relocations, nested, root, _ uint32 }
+type trailer struct{ size, relocations, nested, root, checksum uint32 }
+
+func trailerOf(frozen string) trailer {
+	at := len(frozen) - trailerSize
+	return trailer{
+		size:        uint32At(frozen, at),
+		relocations: uint32At(frozen, at+fieldSize),
+		nested:      uint32At(frozen, at+2*fieldSize),
+		root:        uint32At(frozen, at+3*fieldSize),
+		checksum:    uint32At(frozen, at+4*fieldSize),
+	}
+}
+
+func (t trailer) extent() uint64 {
+	return uint64(t.size) + relocationSize*uint64(t.relocations) + uint64(t.nested) + trailerSize
+}
+
+func uint32At(s string, at int) uint32 {
+	return uint32(s[at]) | uint32(s[at+1])<<8 | uint32(s[at+2])<<16 | uint32(s[at+3])<<24
+}
+
+func ending(nested string) string {
+	return nested[uint64(len(nested))-trailerOf(nested).extent():]
+}
+
+func Checksum(crc uint32, s string) uint32 {
+	chunk := chunks.Get().(*[checksumChunk]byte)
+	defer chunks.Put(chunk)
+	for len(s) > 0 {
+		n := copy(chunk[:], s)
+		crc = crc32.Update(crc, castagnoli, chunk[:n])
+		s = s[n:]
+	}
+	return crc
+}
 
 type frozenMap struct{ number, count, keys, values uint64 }
 
@@ -58,7 +98,7 @@ func NewCodec[T any](implementations ...any) (*Codec[T], error) {
 	for _, value := range implementations {
 		c.shapes.concrete = append(c.shapes.concrete, reflect.TypeOf(value))
 	}
-	if _, err := fmt.Fprintln(described, runtime.Version(), runtime.GOOS, runtime.GOARCH, headerSize); err != nil {
+	if _, err := fmt.Fprintln(described, runtime.Version(), runtime.GOOS, runtime.GOARCH, trailerSize); err != nil {
 		return nil, err
 	}
 	root, err := c.shapes.of(reflect.TypeFor[T]())
@@ -82,9 +122,9 @@ func (c *Codec[T]) Fingerprint() []byte { return c.fingerprint[:] }
 
 type freezer struct {
 	shapes      *shapes
-	bytes       []byte
+	out         strings.Builder
 	relocations []uint32
-	nested      []byte
+	nested      strings.Builder
 	tables      map[string]uint32
 	texts       map[string]uint32
 	blocks      map[uint64]kept
@@ -115,12 +155,16 @@ func (b *block) hash(seed maphash.Seed) uint64 {
 	var h maphash.Hash
 	h.SetSeed(seed)
 	_, _ = h.Write(b.bytes)
-	_, _ = h.Write(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(b.relocations))), relocationSize*len(b.relocations)))
+	var word [relocationSize]byte
+	for _, relocation := range b.relocations {
+		binary.LittleEndian.PutUint32(word[:], relocation)
+		_, _ = h.Write(word[:])
+	}
 	return h.Sum64()
 }
 
 func (s *shapes) freezer() *freezer {
-	return &freezer{shapes: s, bytes: make([]byte, headerSize), tables: map[string]uint32{}, texts: map[string]uint32{}, blocks: map[uint64]kept{}, seed: maphash.MakeSeed(), placed: map[placement]uint32{}}
+	return &freezer{shapes: s, tables: map[string]uint32{}, texts: map[string]uint32{}, blocks: map[uint64]kept{}, seed: maphash.MakeSeed(), placed: map[placement]uint32{}}
 }
 
 func (f *freezer) borrow(from []byte) block {
@@ -138,42 +182,45 @@ func (f *freezer) release(b block) {
 	f.spare = append(f.spare, block{bytes: b.bytes[:0], relocations: b.relocations[:0]})
 }
 
-func (c *Codec[T]) Freeze(value *T) ([]byte, error) {
+func (c *Codec[T]) Freeze(value *T) (string, error) {
 	f := c.shapes.freezer()
 	root, err := f.place(unsafe.Pointer(value), c.root, 1)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	frozen, err := f.finish(root)
-	if err != nil {
-		return nil, err
-	}
-	binary.NativeEndian.PutUint32(frozen, crc32.Checksum(frozen[checksumSize:], castagnoli))
-	return frozen, nil
+	return f.finish(root)
 }
 
-func (f *freezer) finish(root uint32) ([]byte, error) {
+func (f *freezer) finish(root uint32) (string, error) {
 	f.align()
-	h := header{size: f.at(), relocations: uint32(len(f.relocations)), nested: uint32(len(f.nested)), root: root}
+	t := trailer{size: f.at(), relocations: uint32(len(f.relocations)), nested: uint32(f.nested.Len()), root: root}
+	extent := uint64(f.out.Len()) + t.extent() - uint64(t.size)
+	if extent > sizeLimit {
+		return "", fmt.Errorf(errTooLarge, ErrUnsupported, extent)
+	}
+	f.out.Grow(int(extent) - f.out.Len())
+	encoded := make([]byte, 0, max(relocationSize*len(f.relocations), trailerSize))
 	for _, relocation := range f.relocations {
-		f.bytes = binary.NativeEndian.AppendUint32(f.bytes, relocation)
+		encoded = binary.LittleEndian.AppendUint32(encoded, relocation)
 	}
-	f.align()
-	f.bytes = append(f.bytes, f.nested...)
-	if len(f.bytes) > sizeLimit {
-		return nil, fmt.Errorf(errTooLarge, ErrUnsupported, len(f.bytes))
+	f.out.Write(encoded)
+	f.out.WriteString(f.nested.String())
+	encoded = encoded[:0]
+	for _, field := range [...]uint32{t.size, t.relocations, t.nested, t.root} {
+		encoded = binary.LittleEndian.AppendUint32(encoded, field)
 	}
-	*(*header)(unsafe.Pointer(unsafe.SliceData(f.bytes))) = h
-	return f.bytes, nil
+	f.out.Write(encoded)
+	f.out.Write(binary.LittleEndian.AppendUint32(encoded[:0], Checksum(0, f.out.String())))
+	return f.out.String(), nil
 }
 
 func (f *freezer) align() {
-	for len(f.bytes)%Alignment != 0 {
-		f.bytes = append(f.bytes, 0)
+	if gap := f.out.Len() % Alignment; gap != 0 {
+		f.out.Write(padding[:Alignment-gap])
 	}
 }
 
-func (f *freezer) at() uint32 { return uint32(len(f.bytes) - headerSize) }
+func (f *freezer) at() uint32 { return uint32(f.out.Len()) }
 
 func (f *freezer) place(from unsafe.Pointer, s *shape, count int) (uint32, error) {
 	size := s.size * uintptr(count)
@@ -187,8 +234,8 @@ func (f *freezer) place(from unsafe.Pointer, s *shape, count int) (uint32, error
 		}
 		return known, nil
 	}
-	if uint64(len(f.bytes))+uint64(size) > sizeLimit {
-		return 0, fmt.Errorf(errTooLarge, ErrUnsupported, uint64(len(f.bytes))+uint64(size))
+	if uint64(f.out.Len())+uint64(size) > sizeLimit {
+		return 0, fmt.Errorf(errTooLarge, ErrUnsupported, uint64(f.out.Len())+uint64(size))
 	}
 	f.placed[key] = unfinished
 	b := f.borrow(unsafe.Slice((*byte)(from), size))
@@ -222,7 +269,7 @@ func (f *freezer) keep(b block) uint32 {
 	if !ok {
 		f.blocks[hash] = kept{at: at, size: uint32(len(b.bytes)), relocations: uint32(len(f.relocations)), count: uint32(len(b.relocations))}
 	}
-	f.bytes = append(f.bytes, b.bytes...)
+	f.out.Write(b.bytes)
 	for _, relocation := range b.relocations {
 		f.relocations = append(f.relocations, at+relocation)
 	}
@@ -233,8 +280,8 @@ func (f *freezer) holds(known kept, b block) bool {
 	if int(known.size) != len(b.bytes) || int(known.count) != len(b.relocations) {
 		return false
 	}
-	start := headerSize + int(known.at)
-	if !bytes.Equal(f.bytes[start:start+len(b.bytes)], b.bytes) {
+	start := int(known.at)
+	if f.out.String()[start:start+len(b.bytes)] != string(b.bytes) {
 		return false
 	}
 	for i, relocation := range f.relocations[known.relocations : known.relocations+known.count] {
@@ -250,7 +297,7 @@ func (f *freezer) text(value string) uint32 {
 		return known
 	}
 	at := f.at()
-	f.bytes = append(f.bytes, value...)
+	f.out.WriteString(value)
 	f.texts[value] = at
 	return at
 }
@@ -318,6 +365,7 @@ func (f *freezer) table(b *block, at uintptr, value reflect.Value, held *field) 
 		keys, values = reflect.Append(keys, key), reflect.Append(values, value.MapIndex(key))
 	}
 	apart := f.shapes.freezer()
+	apart.spare = f.spare
 	keysAt, err := apart.place(keys.UnsafePointer(), held.key, count)
 	if err != nil {
 		return err
@@ -328,18 +376,22 @@ func (f *freezer) table(b *block, at uintptr, value reflect.Value, held *field) 
 	}
 	runtime.KeepAlive(keys)
 	runtime.KeepAlive(values)
-	stored := frozenMap{number: uint64(held.number), count: uint64(count), keys: uint64(keysAt), values: uint64(valuesAt)}
-	frozen, err := apart.finish(apart.keep(block{bytes: unsafe.Slice((*byte)(unsafe.Pointer(&stored)), unsafe.Sizeof(stored))}))
+	stored := make([]byte, 0, unsafe.Sizeof(frozenMap{}))
+	for _, word := range [...]uint64{uint64(held.number), uint64(count), uint64(keysAt), uint64(valuesAt)} {
+		stored = binary.NativeEndian.AppendUint64(stored, word)
+	}
+	frozen, err := apart.finish(apart.keep(block{bytes: stored}))
 	if err != nil {
 		return err
 	}
-	known, ok := f.tables[string(frozen)]
+	f.spare = apart.spare
+	end, ok := f.tables[frozen]
 	if !ok {
-		known = uint32(len(f.nested))
-		f.tables[string(frozen)] = known
-		f.nested = append(f.nested, frozen...)
+		f.nested.WriteString(frozen)
+		end = uint32(f.nested.Len())
+		f.tables[frozen] = end
 	}
-	b.set(at, uint64(known), holdsMap)
+	b.set(at, uint64(end), holdsMap)
 	return nil
 }
 
@@ -360,34 +412,21 @@ func sortedKeys(value reflect.Value) []reflect.Value {
 	return sorted
 }
 
-func Aligned(size int) int { return (size + Alignment - 1) / Alignment * Alignment }
-
-func Padding(size int) []byte { return make([]byte, Aligned(size)-size) }
-
-func (h header) extent() uint64 {
-	return h.nestedAt() + uint64(h.nested)
+func Check(frozen string) error {
+	if len(frozen) < trailerSize {
+		return fmt.Errorf(errShort, ErrCorrupt, len(frozen), trailerSize)
+	}
+	t := trailerOf(frozen)
+	if t.extent() != uint64(len(frozen)) {
+		return fmt.Errorf(errExtent, ErrCorrupt, len(frozen), t.extent())
+	}
+	if Checksum(0, frozen[:len(frozen)-checksumSize]) != t.checksum {
+		return fmt.Errorf(errChecksum, ErrCorrupt)
+	}
+	return nil
 }
 
-func (h header) nestedAt() uint64 {
-	return uint64(headerSize) + uint64(h.size) + (uint64(h.relocations)*relocationSize+Alignment-1)/Alignment*Alignment
-}
-
-func Check(frozen []byte) (size int, err error) {
-	if len(frozen) < headerSize {
-		return 0, fmt.Errorf(errShort, ErrCorrupt, headerSize, len(frozen))
-	}
-	h := *(*header)(unsafe.Pointer(unsafe.SliceData(frozen)))
-	extent := h.extent()
-	if extent > uint64(len(frozen)) {
-		return 0, fmt.Errorf(errShort, ErrCorrupt, extent, len(frozen))
-	}
-	if crc32.Checksum(frozen[checksumSize:extent], castagnoli) != h.checksum {
-		return 0, fmt.Errorf(errChecksum, ErrCorrupt)
-	}
-	return int(extent), nil
-}
-
-func (c *Codec[T]) Thaw(checked []byte) *T {
+func (c *Codec[T]) Thaw(checked string) *T {
 	_, root := c.shapes.thaw(checked)
 	return (*T)(root)
 }
@@ -395,14 +434,16 @@ func (c *Codec[T]) Thaw(checked []byte) *T {
 // The collector does not see a map through the block that holds it, so the
 // block's cleanup keeps its maps alive. A map lives in a block of its own:
 // one pointing back into the block would keep it from ever being collected.
-func (s *shapes) thaw(frozen []byte) (base, root unsafe.Pointer) {
-	h := *(*header)(unsafe.Pointer(unsafe.SliceData(frozen)))
-	words := make([]uint64, max(h.size, Alignment)/Alignment)
+func (s *shapes) thaw(frozen string) (base, root unsafe.Pointer) {
+	t := trailerOf(frozen)
+	words := make([]uint64, max(t.size, Alignment)/Alignment)
 	base = unsafe.Pointer(unsafe.SliceData(words))
-	copy(unsafe.Slice((*byte)(base), h.size), frozen[headerSize:])
+	copy(unsafe.Slice((*byte)(base), t.size), frozen)
+	relocations := frozen[t.size : t.size+relocationSize*t.relocations]
+	nested := frozen[len(relocations)+int(t.size):][:t.nested]
 	var maps []unsafe.Pointer
-	nested := frozen[h.nestedAt():]
-	for _, relocation := range unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(frozen[headerSize+int(h.size):]))), h.relocations) {
+	for at := 0; at < len(relocations); at += relocationSize {
+		relocation := uint32At(relocations, at)
 		word := (*uintptr)(unsafe.Add(base, relocation&^markMask))
 		switch relocation & markMask {
 		case pointsInside:
@@ -410,7 +451,7 @@ func (s *shapes) thaw(frozen []byte) (base, root unsafe.Pointer) {
 		case namesImplementation:
 			*word = s.implementations[*word].table
 		case holdsMap:
-			built := s.table(s.thaw(nested[*word:]))
+			built := s.table(s.thaw(ending(nested[:*word])))
 			maps = append(maps, built)
 			*word = uintptr(built)
 		}
@@ -418,7 +459,7 @@ func (s *shapes) thaw(frozen []byte) (base, root unsafe.Pointer) {
 	if len(maps) > 0 {
 		runtime.AddCleanup(unsafe.SliceData(words), func([]unsafe.Pointer) {}, maps)
 	}
-	return base, unsafe.Add(base, h.root)
+	return base, unsafe.Add(base, t.root)
 }
 
 func (s *shapes) table(base, record unsafe.Pointer) unsafe.Pointer {

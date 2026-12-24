@@ -1,7 +1,6 @@
 package index
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -24,48 +23,44 @@ func TestWhatIsKeptOfEachSourceIsWhatItsTreeHolds(t *testing.T) {
 			continue
 		}
 		t.Run(entry.Name(), func(t *testing.T) {
-			build := func(previous *Cache) Cached {
+			build := func(previous *Cache) (x *Index, written string) {
 				p, err := Open(root)
 				if err != nil {
 					t.Fatal(err)
 				}
 				scans := NewScans(previous)
-				built, err := BuildCached(p, scans)
+				x, err = BuildCached(p, scans, SaveTo(t, &written))
 				if err := errors.Join(err, scans.Close()); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() {
-					if err := built.Index.Close(); err != nil {
+					if err := x.Close(); err != nil {
 						t.Error(err)
 					}
 				})
-				return built
+				return x, written
 			}
-			fresh := build(NewCache(nil))
-			var encoded bytes.Buffer
-			if err := fresh.Cache.Encode(&encoded); err != nil {
-				t.Fatal(err)
-			}
-			cache, err := DecodeCache(encoded.Bytes(), nil)
+			fresh, written := build(NewCache(nil))
+			cache, err := ReadCache(written, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			kept := build(cache).Index
-			assertSameFramework(t, "kept", kept, fresh.Index)
+			kept, _ := build(cache)
+			assertSameFramework(t, "kept", kept, fresh)
 			p, err := Open(root)
 			if err != nil {
 				t.Fatal(err)
 			}
-			scans := fresh.Index.Scans()
+			scans := fresh.Scans()
 			again, err := Build(p, scans)
 			if err := errors.Join(err, scans.Close()); err != nil {
 				t.Fatal(err)
 			}
-			assertSameFramework(t, "rebuilt", again, fresh.Index)
+			assertSameFramework(t, "rebuilt", again, fresh)
 			if err := again.Close(); err != nil {
 				t.Error(err)
 			}
-			for _, want := range fresh.Index.sources {
+			for _, want := range fresh.sources {
 				got, ok := kept.Source(want.Path)
 				if !ok {
 					t.Errorf("%s is missing", want.Path)

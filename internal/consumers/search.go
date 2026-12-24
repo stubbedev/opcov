@@ -73,18 +73,18 @@ type facts struct {
 type memo struct {
 	once       sync.Once
 	facts      atomic.Pointer[facts]
-	stored     []byte
+	stored     string
 	unstorable bool
 }
 
-func (m *memo) known() bool { return m.stored != nil || m.facts.Load() != nil }
+func (m *memo) known() bool { return m.stored != "" || m.facts.Load() != nil }
 
-func (m *memo) analysed() bool { return m.stored == nil && m.facts.Load() != nil }
+func (m *memo) analysed() bool { return m.stored == "" && m.facts.Load() != nil }
 
 type survey struct {
 	source *index.Source
 	hooks  func() *hooks
-	stored []byte
+	stored string
 }
 
 func newSurvey(source *index.Source) *survey {
@@ -100,7 +100,7 @@ type Searcher struct {
 	surveys    []*survey
 	hooks      []*hooks
 	wirings    []*wiring
-	wiringData [][]byte
+	wiringData []string
 	wired      func() []*wiring
 	provided   func() []*wiring
 	bindings   func() []bindings
@@ -121,7 +121,7 @@ func New(x *index.Index, plugins []analyzer.Extender) *Searcher {
 	sources := x.Sources()
 	s := &Searcher{
 		x: x, memos: make([]*memo, len(sources)), surveys: make([]*survey, len(sources)),
-		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), wiringData: make([][]byte, len(sources)), plugins: plugins,
+		hooks: make([]*hooks, len(sources)), wirings: make([]*wiring, len(sources)), wiringData: make([]string, len(sources)), plugins: plugins,
 		takers: sync.OnceValue(func() *nameTakers { return readNameTakers(x.Hierarchy()) }),
 	}
 	for i, source := range sources {
@@ -154,7 +154,7 @@ func (s *Searcher) analyzerWith(extenders []analyzer.Extender) *analyzer.Analyze
 func (s *Searcher) reset(i int, source *index.Source) {
 	s.memos[i] = &memo{}
 	s.surveys[i] = newSurvey(source)
-	s.wirings[i], s.wiringData[i] = nil, nil
+	s.wirings[i], s.wiringData[i] = nil, ""
 	s.pest = sync.OnceValue(s.newPestCases)
 	s.wired = sync.OnceValue(s.scanWirings)
 	s.bindings = sync.OnceValue(s.readBindings)
@@ -333,7 +333,7 @@ func (s *Searcher) Warm() {
 func (s *Searcher) facts(i int) *facts {
 	m := s.memos[i]
 	m.once.Do(func() {
-		if m.stored != nil {
+		if m.stored != "" {
 			m.facts.Store(factsCodec().Thaw(m.stored))
 			return
 		}

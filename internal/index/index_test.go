@@ -207,19 +207,19 @@ func TestEveryComposerFixtureBuildsAndDiscoversItsLaravelRuntime(t *testing.T) {
 	}
 }
 
-func encodedCache(t *testing.T, c *index.Cache) []byte {
+func readCache(t *testing.T, path string, identity []byte) *index.Cache {
 	t.Helper()
-	var b bytes.Buffer
-	if err := c.Encode(&b); err != nil {
+	c, err := index.ReadCache(path, identity)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return b.Bytes()
+	return c
 }
 
-func buildCached(t *testing.T, p *index.Project, previous *index.Cache) index.Cached {
+func buildCached(t *testing.T, p *index.Project, previous *index.Cache) (x *index.Index, written string) {
 	t.Helper()
 	scans := index.NewScans(previous)
-	built, err := index.BuildCached(p, scans)
+	x, err := index.BuildCached(p, scans, index.SaveTo(t, &written))
 	if closed := scans.Close(); closed != nil {
 		t.Error(closed)
 	}
@@ -227,44 +227,38 @@ func buildCached(t *testing.T, p *index.Project, previous *index.Cache) index.Ca
 		t.Fatalf(errBuild, p.Root(), err)
 	}
 	t.Cleanup(func() {
-		if err := built.Index.Close(); err != nil {
+		if err := x.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return built
+	return x, written
 }
 
 func TestACachedBuildReusesTheFilesThatDidNotChange(t *testing.T) {
 	identity := []byte(cacheIdentity)
 	plain := open(t, filepath.Join(fixtures, projectName))
-	cold := buildCached(t, plain, index.NewCache(identity))
-	if !cold.Changed {
+	cold, written := buildCached(t, plain, index.NewCache(identity))
+	if written == "" {
 		t.Fatal("a build from an empty cache did not change it")
 	}
-	decoded, err := index.DecodeCache(encodedCache(t, cold.Cache), identity)
-	if err != nil {
-		t.Fatal(err)
+	warm, rewritten := buildCached(t, plain, readCache(t, written, identity))
+	if rewritten != "" || warm.Stats() != cold.Stats() {
+		t.Errorf("a build from an unchanged cache: changed %v, stats %+v; want unchanged and %+v", rewritten != "", warm.Stats(), cold.Stats())
 	}
-	warm := buildCached(t, plain, decoded)
-	if warm.Changed || warm.Index.Stats() != cold.Index.Stats() {
-		t.Errorf("a build from an unchanged cache: changed %v, stats %+v; want unchanged and %+v", warm.Changed, warm.Index.Stats(), cold.Index.Stats())
-	}
-	edited := buildCached(t, overlay(t, plain, map[string]index.Overlaid{clock: index.Contents([]byte(emptyPHP))}), decoded)
-	if !edited.Changed {
+	if _, edited := buildCached(t, overlay(t, plain, map[string]index.Overlaid{clock: index.Contents([]byte(emptyPHP))}), readCache(t, written, identity)); edited == "" {
 		t.Error("a build after an edit left the cache unchanged")
 	}
 }
 
 func TestACacheOfAnotherBuildIsEmptyAndACorruptOneIsRefused(t *testing.T) {
 	identity := []byte(cacheIdentity)
-	built := buildCached(t, open(t, filepath.Join(fixtures, projectName)), index.NewCache(identity))
-	encoded := encodedCache(t, built.Cache)
-	other, err := index.DecodeCache(encoded, []byte(otherIdentity))
+	_, written := buildCached(t, open(t, filepath.Join(fixtures, projectName)), index.NewCache(identity))
+	if _, rebuilt := buildCached(t, open(t, filepath.Join(fixtures, projectName)), readCache(t, written, []byte(otherIdentity))); rebuilt == "" {
+		t.Error("a cache of another build was reused")
+	}
+	encoded, err := os.ReadFile(written)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if rebuilt := buildCached(t, open(t, filepath.Join(fixtures, projectName)), other); !rebuilt.Changed {
-		t.Error("a cache of another build was reused")
 	}
 	flipped := bytes.Clone(encoded)
 	flipped[len(flipped)/2] ^= 1
@@ -273,8 +267,12 @@ func TestACacheOfAnotherBuildIsEmptyAndACorruptOneIsRefused(t *testing.T) {
 		"truncated":   encoded[:len(encoded)/2],
 		"flipped":     flipped,
 	} {
-		if _, err := index.DecodeCache(data, identity); !errors.Is(err, index.ErrCorruptCache) {
-			t.Errorf("%s: DecodeCache = %v, want %v", name, err, index.ErrCorruptCache)
+		path := filepath.Join(t.TempDir(), filepath.Base(written))
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := index.ReadCache(path, identity); !errors.Is(err, index.ErrCorruptCache) {
+			t.Errorf("%s: ReadCache = %v, want %v", name, err, index.ErrCorruptCache)
 		}
 	}
 }

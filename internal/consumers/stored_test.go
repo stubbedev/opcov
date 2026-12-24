@@ -1,8 +1,6 @@
 package consumers
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -43,7 +41,7 @@ func thaws[T any](t *testing.T, path string, codec *frozen.Codec[T], want *T) in
 	if err != nil {
 		t.Errorf("%s: %v", path, err)
 	}
-	if block == nil {
+	if block == "" {
 		return 0
 	}
 	if got := codec.Thaw(block); !reflect.DeepEqual(got, want) {
@@ -80,6 +78,7 @@ func TestEveryStoredPartThawsAsItWasFound(t *testing.T) {
 const (
 	sharedClass   = "<?php\n\nnamespace App\\Shared;\n\n%s\n{\n%s\n}\n"
 	storingBuild  = "build"
+	resultsName   = "results.cache"
 	settledFiles  = 2100 * time.Millisecond
 	vendoredClass = "vendor/laravel/framework/src/Illuminate/Support/Arr.php"
 )
@@ -122,15 +121,20 @@ func returningProject(t *testing.T) edited {
 	return e
 }
 
-func (e edited) reusing(stored []byte) (s *Searcher, reused bool) {
+func (e edited) reusing(stored string) (s *Searcher, reused bool) {
 	e.t.Helper()
 	scans := index.NewScans(nil)
 	p, s := built(e.t, e.root, scans)
-	if stored != nil {
-		held, err := DecodeResults(stored, []byte(storingBuild))
+	if stored != "" {
+		file, held, err := ReadResults(stored, []byte(storingBuild))
 		if err != nil || held == nil {
-			e.t.Fatalf("DecodeResults = %v, %v", held, err)
+			e.t.Fatalf("ReadResults = %v, %v", held, err)
 		}
+		e.t.Cleanup(func() {
+			if err := file.Close(); err != nil {
+				e.t.Error(err)
+			}
+		})
 		donor, err := s.Reuse(held, func(changed map[string]index.Overlaid) (*index.Index, error) {
 			before, err := p.Overlaid(changed)
 			if err != nil {
@@ -152,7 +156,7 @@ func (e edited) reusing(stored []byte) (s *Searcher, reused bool) {
 	if err := scans.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	return s, slices.ContainsFunc(s.memos, func(m *memo) bool { return m.stored != nil })
+	return s, slices.ContainsFunc(s.memos, func(m *memo) bool { return m.stored != "" })
 }
 
 func (e edited) unlikeFresh(s *Searcher) []string {
@@ -161,26 +165,25 @@ func (e edited) unlikeFresh(s *Searcher) []string {
 	return unequalFacts(s, alone)
 }
 
-func (e edited) stored(s *Searcher) []byte {
+func (e edited) stored(s *Searcher) string {
 	e.t.Helper()
 	results, err := s.Results()
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	if results == nil {
-		return nil
+		return ""
 	}
-	var encoded bytes.Buffer
-	w := bufio.NewWriter(&encoded)
-	if err := errors.Join(results.Encode(w, []byte(storingBuild)), w.Flush()); err != nil {
+	path := filepath.Join(e.t.TempDir(), resultsName)
+	if err := results.Write(path, []byte(storingBuild)); err != nil {
 		e.t.Fatal(err)
 	}
-	return encoded.Bytes()
+	return path
 }
 
 func TestStoredResultsAreWhatAFreshAnalysisFinds(t *testing.T) {
 	e := returningProject(t)
-	var stored []byte
+	var stored string
 	for _, step := range []struct {
 		name   string
 		edit   func()
@@ -215,23 +218,30 @@ func TestStoredResultsAreWhatAFreshAnalysisFinds(t *testing.T) {
 		if unequal := e.unlikeFresh(s); len(unequal) > 0 {
 			t.Errorf("%s: the reused facts of %v differ from fresh ones", step.name, unequal)
 		}
-		if written := e.stored(s); written != nil {
+		if written := e.stored(s); written != "" {
 			stored = written
 		}
 	}
-	if held, err := DecodeResults(stored, []byte("another build")); held != nil || err != nil {
-		t.Errorf("results of another build decode as %v, %v", held, err)
+	if file, held, err := ReadResults(stored, []byte("another build")); file != nil || held != nil || err != nil {
+		t.Errorf("results of another build read as %v, %v, %v", file, held, err)
 	}
-	damaged := bytes.Clone(stored)
+	damaged, err := os.ReadFile(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
 	damaged[len(damaged)/2] ^= 1
-	if _, err := DecodeResults(damaged, []byte(storingBuild)); !errors.Is(err, ErrCorruptResults) {
-		t.Errorf("damaged results decode with %v, want %v", err, ErrCorruptResults)
+	path := filepath.Join(t.TempDir(), resultsName)
+	if err := os.WriteFile(path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadResults(path, []byte(storingBuild)); !errors.Is(err, ErrCorruptResults) {
+		t.Errorf("damaged results read with %v, want %v", err, ErrCorruptResults)
 	}
 }
 
 func TestAnEditInPlaceForgetsTheStoredResultsItMoves(t *testing.T) {
 	e := returningProject(t)
-	fresh, _ := e.reusing(nil)
+	fresh, _ := e.reusing("")
 	fresh.Warm()
 	s, reused := e.reusing(e.stored(fresh))
 	if !reused {
@@ -249,12 +259,12 @@ func TestAnEditInPlaceForgetsTheStoredResultsItMoves(t *testing.T) {
 
 func TestAFileNobodyUsesLeavesTheStoredResultsOfOthers(t *testing.T) {
 	e := returningProject(t)
-	fresh, _ := e.reusing(nil)
+	fresh, _ := e.reusing("")
 	fresh.Warm()
 	e.class("Alone", "class Alone", "public function make() { return new Repo(); }\npublic function pass() { return $this->make(); }")
 	s, _ := e.reusing(e.stored(fresh))
 	for i, source := range s.x.Sources() {
-		if source.Path != sharedDirectory+"Alone.php" && s.memos[i].stored == nil && !s.memos[i].unstorable {
+		if source.Path != sharedDirectory+"Alone.php" && s.memos[i].stored == "" && !s.memos[i].unstorable {
 			t.Errorf("%s is analysed again", source.Path)
 		}
 	}
@@ -265,7 +275,7 @@ func TestAFileNobodyUsesLeavesTheStoredResultsOfOthers(t *testing.T) {
 
 func TestWiringIsKeptOnlyWhileDeclarationsStay(t *testing.T) {
 	e := returningProject(t)
-	fresh, _ := e.reusing(nil)
+	fresh, _ := e.reusing("")
 	fresh.Warm()
 	stored := e.stored(fresh)
 	for _, edit := range []struct {
@@ -278,7 +288,7 @@ func TestWiringIsKeptOnlyWhileDeclarationsStay(t *testing.T) {
 		e.class("Source", "class Source", edit.body)
 		s, _ := e.reusing(stored)
 		position, _ := s.x.Position(sharedDirectory + "Repo.php")
-		if kept := s.wiringData[position] != nil; kept != edit.kept {
+		if kept := s.wiringData[position] != ""; kept != edit.kept {
 			t.Errorf("%s changed: the wiring of another file is kept: %v, want %v", edit.name, kept, edit.kept)
 		}
 		_, alone := built(t, e.root, index.NewScans(nil))

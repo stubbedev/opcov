@@ -1,8 +1,8 @@
 package index
 
 import (
-	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
@@ -20,8 +20,8 @@ type builtin struct {
 }
 
 type cachedBuiltin struct {
-	scan  []byte
-	table []byte
+	scan  string
+	table string
 }
 
 func (c cachedBuiltin) empty() bool { return len(c.scan) == 0 }
@@ -31,11 +31,11 @@ func readBuiltin() builtin {
 }
 
 func (c cachedBuiltin) decode() (builtin, error) {
-	scan, err := codex.DecodeBuiltins(bytes.Clone(c.scan), Version)
+	scan, err := codex.DecodeBuiltins([]byte(c.scan), Version)
 	if err != nil {
 		return builtin{}, fmt.Errorf(errCacheBuiltins, err)
 	}
-	table, err := builtins.DecodeTable(bytes.Clone(c.table), Version)
+	table, err := builtins.DecodeTable([]byte(c.table), Version)
 	if err != nil {
 		return builtin{}, fmt.Errorf(errCacheBuiltins, err)
 	}
@@ -43,12 +43,12 @@ func (c cachedBuiltin) decode() (builtin, error) {
 }
 
 func encodeBuiltin() (cachedBuiltin, error) {
-	var scan, table bytes.Buffer
+	var scan, table strings.Builder
 	if err := codex.EncodeBuiltins(&scan, Version); err != nil {
 		return cachedBuiltin{}, fmt.Errorf(errEncodeBuiltins, err)
 	}
 	if err := builtins.EncodeTable(&table, Version); err != nil {
 		return cachedBuiltin{}, fmt.Errorf(errEncodeBuiltins, err)
 	}
-	return cachedBuiltin{scan: scan.Bytes(), table: table.Bytes()}, nil
+	return cachedBuiltin{scan: scan.String(), table: table.String()}, nil
 }
