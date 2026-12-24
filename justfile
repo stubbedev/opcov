@@ -149,6 +149,15 @@ go-lint:
 go-test:
     go test ./...
 
+# Run the Go tests with a temporary directory reached through a symlink, as on macOS, where /tmp and /var are links.
+[script]
+go-test-symlinked:
+    work="$(mktemp -d)"
+    trap 'rm -r "$work"' EXIT
+    mkdir "$work/real"
+    ln -s real "$work/link"
+    TMPDIR="$work/link" go test ./...
+
 # Print the version every opcov artifact carries: the workspace version in Cargo.toml.
 version:
     @awk -F '"' '/^\[/ { section = $0 } section == "[workspace.package]" && $1 == "version = " { print $2; found = 1 } END { if (!found) { print "version: Cargo.toml has no [workspace.package] version" > "/dev/stderr"; exit 1 } }' Cargo.toml

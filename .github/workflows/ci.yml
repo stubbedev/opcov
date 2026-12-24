@@ -82,6 +82,8 @@ jobs:
           xilo-token: ${{ secrets.XILO_TOKEN }}
       - name: Vet, lint and test the Go packages
         run: nix develop -c just go-check
+      - name: Test the Go packages under a symlinked temporary directory
+        run: nix develop -c just go-test-symlinked
 
   miri:
     timeout-minutes: 60

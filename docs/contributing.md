@@ -203,6 +203,7 @@ extension builds set `OPCOV_ALLOW_UNRELEASED_PHP=1` (`phptForPhpSrc` in
 |---|---|---|
 | Rust unit and integration tests | `just test` (`cargo nextest run`, profiles in `.config/nextest.toml`) | `opcov-core` (CFG model, classification, plan, schema, including the golden CFG fixtures in `crates/opcov-core/tests/golden/cfg/`), the extension's pure parts |
 | Go vendoring, vet, lint and tests | `just go-check` (`go-vendor-check`, `go-vet`, `go-lint` with `.golangci.yml`, `go-test`) | the `opcov` command: every subcommand end to end in `cmd/opcov`, the packages under `internal/` |
+| Go tests under a symlinked temporary directory | `just go-test-symlinked` | projects reached through a symlink, as `/tmp` and `/var` are on macOS |
 | Lints | `just lint`, `just fmt-check`, `just deny`, `just shear` | clippy at the levels below, treefmt, the dependency policy, unused dependencies |
 | `.phpt` | `just phpt` | the extension against a real PHP, through php-src's `run-tests.php`: builds the extension with `engine-selftest` and the CLI, then runs `tests/phpt`. `tests/phpt/golden/cfg.phpt` checks that the CFG snapshots the extension builds match the golden fixtures |
 | One `.phpt` area | `just phpt-run <extension> <paths>` | for example `just phpt-run target/debug/libopcov_ext.so tests/phpt/outcomes` |
@@ -264,7 +265,7 @@ names are stable, so any of them can be made a required check.
 |---|---|---|---|
 | `ci.yml` | every pull request, push to `main` | `check-list`, `check` | `check-list` asks the flake which checks each platform declares, and `check` runs one of them per job, so they run in parallel instead of one serial `nix flake check`. x86_64 Linux runs every check: treefmt, `just lint`, `just shear`, `just test` (nextest's `ci` profile), `just deny bans licenses sources`, the overlay, and the whole `.phpt` suite for every PHP build including the clang CALL and TAILCALL builds. aarch64 Linux runs the same static checks with `phpt-php85` and `phpt-php86-zts`, since the PHP versions differ inside the engine rather than per architecture. No macOS check runs here, because GitHub often has no macOS runner free: `release.yml` builds the macOS archives |
 | | | `php-package` | `nix develop -c just php-check` (Composer needs the network, which the Nix sandbox lacks) |
-| | | `go` | `nix develop -c just go-check` (the Go modules need the network, which the Nix sandbox lacks) |
+| | | `go` | `nix develop -c just go-check` (the Go modules need the network, which the Nix sandbox lacks), then `just go-test-symlinked`, which stands in for a macOS run of the Go tests |
 | | | `miri` | `nix develop -c just miri` |
 | | | `plan`, `musl` | the musl build: `musl.yml` for every release image |
 | `musl.yml` | called by `ci.yml` and `release.yml` | `build` | for every PHP image of the release matrix, on x86_64 and aarch64: `docker/musl.Dockerfile` in the official Alpine PHP image builds the extension with the flake's nightly, runs the whole `.phpt` suite against the self-test build and packages the release build as the musl archive |
