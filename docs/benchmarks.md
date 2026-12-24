@@ -123,40 +123,39 @@ in the tables is the one recorded with the earliest sample the report uses.
 
 ## Results
 
-Measured on 2026-11-24 with a release build of opcov from commit 6d4f418
+Measured on 2026-12-24 with a release build of opcov 0.8.0 from commit 1cad599
 (`tools/measure/bench --update-baseline --write-docs`, all four workloads,
-every driver, 5 interleaved rounds, about 3 h). Machine: Intel Core i5-10400F,
-6 cores and 12 threads, `powersave` governor with turbo on (intel_pstate),
-Linux 6.18.64, 31.3 GiB RAM, PHP 8.5.13 NTS from the locked nixpkgs,
+every driver, 3 rounds). Machine: Intel Core i5-10400F, 6 cores and 12
+threads, `powersave` governor with turbo on (intel_pstate), Linux 6.18.68,
+31.3 GiB RAM, PHP 8.5.13 NTS from the locked nixpkgs,
 `kernel.perf_event_paranoid` 2, so every counter is user space only. It is a
-developer desktop that was busy with other work during the run: the load
-average was 3.09 (5.42 over 5 minutes, 7.95 over 15) at the start and between
-1 and 7 during it. Instruction counts are unaffected by that load: the five
-runs of a driver agree to within 0.01% on branchy, tiny-tests and the
-Laravel suite and within 3.4% on Carbon, whose tests depend on the clock.
-Cycles and wall time are not: their spread between runs reaches 84% (min and
-max are in the tables), so read their medians as approximate. A
-`--check` on branchy and tiny-tests right after the run passed on
-instructions and failed on cycles ([Regression check](#regression-check)).
+developer desktop that was busy with other work: the load average was 41 when
+PCOV, Xdebug and turbocov were measured, and about 5 when no coverage and opcov
+were measured again after opcov's last change. Xdebug lines on Carbon was
+measured on its own with a 30-minute limit. Instruction counts are unaffected
+by load, so the instruction ratios compare every driver. Cycles and wall time
+are not: their ratios compare opcov with no coverage, which ran at the same
+load, but not the other drivers, and their spread between runs of one driver
+is in the tables.
 
-The tables below predate the extension of the next release and end each test
-with `stop()` and `reset()`. opcov alone, one run each on a busy Intel Core
-Ultra 7 258V, PHP 8.5.13, instructions relative to no coverage in the same run:
+The tables end each test with `finish()`, which `opcov/phpunit` calls. Against
+0.7.0, opcov alone, instructions relative to no coverage in the same run:
 
-| workload | 0.7.0 | next, `stop()` and `reset()` | next, `finish()` |
-|---|---|---|---|
-| branchy | 1.99 | 1.05 | 1.05 |
-| tiny-tests | 3.87 | 4.05 | 3.17 |
-| carbon | 1.54 | 1.11 | 1.10 |
-| laravel-query-builder | 1.01 | 1.02 | 1.02 |
+| workload | 0.7.0 | 0.8.0 |
+|---|---|---|
+| branchy | 1.99 | 1.05 |
+| tiny-tests | 3.87 | 3.17 |
+| carbon | 1.54 | 1.10 |
+| laravel-query-builder | 1.01 | 1.01 |
 
-`opcov/phpunit` calls `finish()`. Code that still calls `stop()` for its result
-pays more per very small test than with 0.7.0. `bench/baseline.json` holds the last column.
+Code that still ends a test with `stop()` and `reset()` pays more per very
+small test than with 0.7.0: tiny-tests ran 4.05 times the instructions of no
+coverage that way. `bench/baseline.json` holds the 0.8.0 column.
 
 <!-- bench:php85:begin -->
-PHP 8.5.13, median of 3 runs. Machine: cpu Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz, logical cpus 12, governor powersave, turbo on (intel_pstate), kernel Linux 6.18.64, memory 31.3 GiB, perf_event_paranoid 2, load average at start 21.45 17.37 10.50.
+PHP 8.5.13, median of 3 runs. Machine: cpu Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz, logical cpus 12, governor powersave, turbo on (intel_pstate), kernel Linux 6.18.68, memory 31.3 GiB, perf_event_paranoid 2, load average at start 41.44 34.30 23.58.
 
-Drivers: PHP 8.5.13, opcov 0.1.0, pcov 1.0.12, xdebug 3.5.3, xdebug 3.5.3, turbocov 0.1.1.
+Drivers: PHP 8.5.13, opcov 0.8.0, pcov 1.0.12, xdebug 3.5.3, xdebug 3.5.3, turbocov 0.1.1.
 
 Counters: `instructions:u`, `cycles:u`, `branches:u`, `branch-misses:u`, `cache-misses:u`, `page-faults:u`, `task-clock:u`, as `perf stat` reported them.
 
@@ -166,43 +165,43 @@ Synthetic branch-heavy CPU loop: one collection around 400k calls of a function 
 
 | driver | instructions | x none | cycles | x none | branch misses | cache misses | page faults | task-clock s | wall s (min-max) | x none | peak RSS MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| no coverage | 2.374 G | 1.00 | 1.085 G | 1.00 | 2.510 M | 602.558 k | 3.381 k | 0.283 | 0.305 (0.284-0.308) | 1.00 | 37.3 |
-| opcov (lines, outcomes, loops) | 4.379 G | 1.84 | 1.830 G | 1.69 | 3.787 M | 561.374 k | 3.433 k | 0.460 | 0.475 (0.473-0.491) | 1.56 | 38.6 |
-| PCOV | 8.546 G | 3.60 | 3.165 G | 2.92 | 8.543 M | 596.074 k | 3.394 k | 0.788 | 0.804 (0.802-0.814) | 2.63 | 37.4 |
-| Xdebug (lines) | 40.946 G | 17.25 | 17.239 G | 15.88 | 47.165 M | 1.326 M | 3.527 k | 4.269 | 4.285 (4.226-4.305) | 14.03 | 38.1 |
+| no coverage | 2.374 G | 1.00 | 1.054 G | 1.00 | 2.483 M | 479.613 k | 3.386 k | 0.267 | 0.283 (0.282-0.295) | 1.00 | 37.2 |
+| opcov (lines, outcomes, loops) | 2.487 G | 1.05 | 1.111 G | 1.05 | 2.772 M | 513.344 k | 3.439 k | 0.277 | 0.292 (0.291-0.344) | 1.03 | 38.7 |
+| PCOV | 8.666 G | 3.65 | 5.733 G | 5.44 | 9.016 M | 4.966 M | 3.396 k | 1.579 | 1.838 (1.575-1.947) | 6.49 | 37.4 |
+| Xdebug (lines) | 40.947 G | 17.25 | 31.337 G | 29.74 | 49.693 M | 21.355 M | 3.538 k | 8.527 | 9.051 (8.719-9.216) | 31.94 | 38.2 |
 | Xdebug (branch) | > 15 min |  |  |  |  |  |  |  |  |  |  |
-| turbocov | 2.402 G | 1.01 | 1.074 G | 0.99 | 2.736 M | 527.149 k | 3.393 k | 0.278 | 0.293 (0.285-0.304) | 0.96 | 37.4 |
+| turbocov | 2.402 G | 1.01 | 1.830 G | 1.74 | 3.097 M | 1.476 M | 3.397 k | 0.518 | 0.606 (0.568-0.686) | 2.14 | 37.2 |
 
 | driver | allocation calls (Zend MM) | x none | bytes allocated (Zend MM) | allocation calls (USE_ZEND_ALLOC=0) | x none | bytes allocated (USE_ZEND_ALLOC=0) | PHP peak MiB | payload MiB | report MiB |
 |---|---|---|---|---|---|---|---|---|---|
-| no coverage | 40.380 k | 1.00 | 5.9 MiB | 4.578 M | 1.00 | 565.8 MiB | 2.0 | 0.00 | n/a |
-| opcov (lines, outcomes, loops) | 41.248 k | 1.02 | 6.0 MiB | 4.580 M | 1.00 | 566.2 MiB | 2.0 | 0.00 | 0.00 |
-| PCOV | 40.455 k | 1.00 | 5.9 MiB | 4.578 M | 1.00 | 567.0 MiB | 2.0 | 0.00 | n/a |
-| Xdebug (lines) | 848.339 k | 21.01 | 18.9 MiB | 46.358 M | 10.13 | 5853.9 MiB | 2.0 | 0.00 | n/a |
+| no coverage | 40.381 k | 1.00 | 5.9 MiB | 4.578 M | 1.00 | 565.8 MiB | 2.0 | 0.00 | n/a |
+| opcov (lines, outcomes, loops) | 41.158 k | 1.02 | 6.0 MiB | 4.580 M | 1.00 | 566.2 MiB | 2.0 | 0.00 | 0.00 |
+| PCOV | 40.456 k | 1.00 | 5.9 MiB | 4.578 M | 1.00 | 567.1 MiB | 2.0 | 0.00 | n/a |
+| Xdebug (lines) | 848.902 k | 21.02 | 18.9 MiB | 46.359 M | 10.13 | 5854.0 MiB | 2.0 | 0.00 | n/a |
 | Xdebug (branch) | > 15 min |  |  |  |  |  |  |  |  |
-| turbocov | 40.472 k | 1.00 | 5.9 MiB | 4.578 M | 1.00 | 566.0 MiB | 2.0 | 0.00 | n/a |
+| turbocov | 40.473 k | 1.00 | 5.9 MiB | 4.578 M | 1.00 | 566.0 MiB | 2.0 | 0.00 | n/a |
 
 #### tiny-tests
 
-20,000 tiny tests touching the same class, each bracketed by start/stop and the driver's per-test reset (opcov `reset()`, PCOV `clear()`); 20001 tests.
+20,000 tiny tests touching the same class, each bracketed by the driver's start and stop (opcov `finish()`, PCOV `collect()` and `clear()`); 20001 tests.
 
 | driver | instructions | x none | cycles | x none | branch misses | cache misses | page faults | task-clock s | wall s (min-max) | x none | peak RSS MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| no coverage | 303.188 M | 1.00 | 155.040 M | 1.00 | 628.107 k | 455.907 k | 3.458 k | 0.048 | 0.063 (0.062-0.079) | 1.00 | 37.6 |
-| opcov (lines, outcomes, loops) | 1.116 G | 3.68 | 488.368 M | 3.15 | 1.292 M | 707.027 k | 6.489 k | 0.136 | 0.155 (0.151-0.157) | 2.48 | 49.8 |
-| PCOV | 1.123 G | 3.70 | 492.312 M | 3.18 | 1.616 M | 548.583 k | 3.471 k | 0.132 | 0.147 (0.145-0.148) | 2.35 | 37.8 |
-| Xdebug (lines) | 15.472 G | 51.03 | 8.245 G | 53.18 | 20.506 M | 662.135 k | 3.897 k | 2.025 | 2.040 (2.032-2.054) | 32.56 | 39.8 |
-| Xdebug (branch) | 41.081 G | 135.50 | 59.368 G | 382.92 | 211.325 M | 767.703 M | 24.506 k | 14.586 | 14.616 (14.603-15.108) | 233.27 | 119.7 |
-| turbocov | 477.161 M | 1.57 | 219.686 M | 1.42 | 704.955 k | 462.103 k | 3.476 k | 0.065 | 0.080 (0.078-0.081) | 1.28 | 37.7 |
+| no coverage | 303.198 M | 1.00 | 156.695 M | 1.00 | 620.946 k | 407.027 k | 3.460 k | 0.048 | 0.063 (0.063-0.064) | 1.00 | 37.5 |
+| opcov (lines, outcomes, loops) | 960.322 M | 3.17 | 421.467 M | 2.69 | 1.080 M | 539.424 k | 4.701 k | 0.115 | 0.131 (0.130-0.139) | 2.07 | 43.8 |
+| PCOV | 1.129 G | 3.72 | 872.688 M | 5.57 | 1.503 M | 793.036 k | 3.480 k | 0.252 | 0.278 (0.150-0.306) | 4.38 | 37.7 |
+| Xdebug (lines) | 18.030 G | 59.47 | 13.404 G | 85.54 | 29.766 M | 10.264 M | 4.089 k | 3.595 | 3.620 (2.882-4.314) | 57.05 | 40.5 |
+| Xdebug (branch) | 45.794 G | 151.04 | 85.393 G | 544.96 | 238.896 M | 1.258 G | 31.053 k | 23.002 | 23.374 (20.054-23.508) | 368.35 | 145.7 |
+| turbocov | 477.214 M | 1.57 | 380.977 M | 2.43 | 699.328 k | 1.003 M | 3.477 k | 0.124 | 0.153 (0.128-0.200) | 2.41 | 37.6 |
 
 | driver | allocation calls (Zend MM) | x none | bytes allocated (Zend MM) | allocation calls (USE_ZEND_ALLOC=0) | x none | bytes allocated (USE_ZEND_ALLOC=0) | PHP peak MiB | payload MiB | report MiB |
 |---|---|---|---|---|---|---|---|---|---|
-| no coverage | 40.380 k | 1.00 | 5.9 MiB | 264.836 k | 1.00 | 30.3 MiB | 2.0 | 0.04 | n/a |
-| opcov (lines, outcomes, loops) | 81.243 k | 2.01 | 41.2 MiB | 946.534 k | 3.57 | 199.3 MiB | 2.0 | 17.26 | 4.29 |
-| PCOV | 40.455 k | 1.00 | 5.9 MiB | 464.997 k | 1.76 | 1457.2 MiB | 4.0 | 8.39 | n/a |
-| Xdebug (lines) | 31.347 M | 776.30 | 1119.0 MiB | 34.572 M | 130.54 | 1602.7 MiB | 2.0 | 18.30 | n/a |
-| Xdebug (branch) | 62.499 M | 1547.76 | 5584.7 MiB | 86.514 M | 326.67 | 7592.2 MiB | 4.0 | 208.36 | n/a |
-| turbocov | 40.486 k | 1.00 | 5.9 MiB | 385.078 k | 1.45 | 81.7 MiB | 2.0 | 5.72 | n/a |
+| no coverage | 40.381 k | 1.00 | 5.9 MiB | 264.892 k | 1.00 | 30.3 MiB | 2.0 | 0.04 | n/a |
+| opcov (lines, outcomes, loops) | 121.220 k | 3.00 | 17.1 MiB | 346.518 k | 1.31 | 42.1 MiB | 2.0 | 17.26 | 4.29 |
+| PCOV | 40.456 k | 1.00 | 5.9 MiB | 465.054 k | 1.76 | 1457.3 MiB | 4.0 | 8.39 | n/a |
+| Xdebug (lines) | 36.767 M | 910.51 | 1323.4 MiB | 40.313 M | 152.18 | 1862.8 MiB | 2.0 | 18.10 | n/a |
+| Xdebug (branch) | 71.039 M | 1759.22 | 5986.2 MiB | 96.294 M | 363.52 | 8128.7 MiB | 4.0 | 208.17 | n/a |
+| turbocov | 40.487 k | 1.00 | 5.9 MiB | 385.137 k | 1.45 | 81.8 MiB | 2.0 | 5.72 | n/a |
 
 #### carbon
 
@@ -210,21 +209,21 @@ Carbon's PHPUnit suite (large unit suite, many small tests, `src/Carbon` measure
 
 | driver | instructions | x none | cycles | x none | branch misses | cache misses | page faults | task-clock s | wall s (min-max) | x none | peak RSS MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| no coverage | 225.036 G | 1.00 | 160.364 G | 1.00 | 1.228 G | 169.811 M | 140.703 k | 40.623 | 41.691 (40.390-48.741) | 1.00 | 190.6 |
-| opcov (lines, outcomes, loops) | 333.479 G | 1.48 | 227.012 G | 1.42 | 1.717 G | 112.452 M | 160.997 k | 55.787 | 56.872 (56.578-57.095) | 1.36 | 270.9 |
-| PCOV | 535.605 G | 2.38 | 349.671 G | 2.18 | 3.474 G | 360.898 M | 142.854 k | 85.617 | 86.702 (86.144-90.429) | 2.08 | 197.5 |
-| Xdebug (lines) | 4971.229 G | 22.09 | 2389.669 G | 14.90 | 9.724 G | 621.804 M | 145.522 k | 581.137 | 582.294 (570.555-739.359) | 13.97 | 207.8 |
+| no coverage | 225.069 G | 1.00 | 157.034 G | 1.00 | 1.206 G | 66.360 M | 140.424 k | 38.474 | 39.577 (38.626-40.205) | 1.00 | 190.1 |
+| opcov (lines, outcomes, loops) | 247.019 G | 1.10 | 191.991 G | 1.22 | 1.461 G | 397.900 M | 145.856 k | 48.400 | 49.609 (47.808-54.280) | 1.25 | 212.3 |
+| PCOV | 534.330 G | 2.37 | 510.516 G | 3.25 | 3.832 G | 2.238 G | 142.735 k | 134.807 | 136.992 (101.300-193.627) | 3.46 | 196.8 |
+| Xdebug (lines) | 4971.782 G | 22.09 | 2695.262 G | 17.16 | 10.068 G | 4.404 G | 145.499 k | 671.132 | 674.561 (586.659-713.100) | 17.04 | 208.1 |
 | Xdebug (branch) | > 15 min |  |  |  |  |  |  |  |  |  |  |
-| turbocov | 230.560 G | 1.02 | 161.144 G | 1.00 | 1.247 G | 77.463 M | 141.839 k | 39.784 | 40.873 (40.449-41.732) | 0.98 | 195.6 |
+| turbocov | 230.546 G | 1.02 | 219.408 G | 1.40 | 1.483 G | 756.676 M | 141.369 k | 57.866 | 60.325 (55.647-67.367) | 1.52 | 193.8 |
 
 | driver | allocation calls (Zend MM) | x none | bytes allocated (Zend MM) | allocation calls (USE_ZEND_ALLOC=0) | x none | bytes allocated (USE_ZEND_ALLOC=0) | PHP peak MiB | payload MiB | report MiB |
 |---|---|---|---|---|---|---|---|---|---|
-| no coverage | 355.888 k | 1.00 | 160.3 MiB | 175.994 M | 1.00 | 29563.2 MiB | 148.5 | 0.01 | n/a |
-| opcov (lines, outcomes, loops) | 3.154 M | 8.86 | 722.8 MiB | 181.411 M | 1.03 | 33222.4 MiB | 148.5 | 130.95 | 28.90 |
-| PCOV | 355.962 k | 1.00 | 160.3 MiB | 176.722 M | 1.00 | 32609.0 MiB | 154.5 | 243.22 | n/a |
-| Xdebug (lines) | 455.225 M | 1279.12 | 21824.9 MiB | 2.880 G | 16.36 | 526547.0 MiB | 150.5 | 220.20 | n/a |
+| no coverage | 355.965 k | 1.00 | 160.4 MiB | 175.993 M | 1.00 | 29564.0 MiB | 146.5 | 0.01 | n/a |
+| opcov (lines, outcomes, loops) | 3.573 M | 10.04 | 620.3 MiB | 179.251 M | 1.02 | 32423.4 MiB | 146.5 | 130.95 | 28.91 |
+| PCOV | 356.474 k | 1.00 | 160.6 MiB | 190.219 M | 1.08 | 36325.7 MiB | 154.5 | 243.22 | n/a |
+| Xdebug (lines) | 456.970 M | 1283.75 | 21891.2 MiB | 2.882 G | 16.37 | 526650.3 MiB | 150.5 | 220.14 | n/a |
 | Xdebug (branch) | > 15 min |  |  |  |  |  |  |  |  |
-| turbocov | 473.169 k | 1.33 | 204.2 MiB | 176.727 M | 1.00 | 32405.3 MiB | 148.5 | 60.74 | n/a |
+| turbocov | 473.246 k | 1.33 | 204.3 MiB | 190.214 M | 1.08 | 36121.1 MiB | 146.5 | 60.74 | n/a |
 
 #### laravel-query-builder
 
@@ -232,21 +231,21 @@ Spatie/laravel-query-builder's Pest suite: Laravel feature tests through Orchest
 
 | driver | instructions | x none | cycles | x none | branch misses | cache misses | page faults | task-clock s | wall s (min-max) | x none | peak RSS MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| no coverage | 20.826 G | 1.00 | 17.404 G | 1.00 | 153.997 M | 104.588 M | 19.791 k | 4.486 | 4.504 (4.435-4.670) | 1.00 | 107.2 |
-| opcov (lines, outcomes, loops) | 21.121 G | 1.01 | 18.416 G | 1.06 | 157.031 M | 143.763 M | 20.433 k | 4.794 | 4.811 (4.625-5.351) | 1.07 | 110.5 |
-| PCOV | 58.158 G | 2.79 | 36.823 G | 2.12 | 290.857 M | 194.443 M | 20.064 k | 9.358 | 9.382 (9.034-9.603) | 2.08 | 107.1 |
-| Xdebug (lines) | 172.911 G | 8.30 | 96.949 G | 5.57 | 500.981 M | 286.285 M | 21.878 k | 24.218 | 24.237 (24.148-24.366) | 5.38 | 114.7 |
+| no coverage | 20.826 G | 1.00 | 16.921 G | 1.00 | 153.426 M | 97.545 M | 19.789 k | 4.331 | 4.347 (4.345-4.362) | 1.00 | 107.1 |
+| opcov (lines, outcomes, loops) | 20.975 G | 1.01 | 16.916 G | 1.00 | 155.873 M | 81.204 M | 20.299 k | 4.284 | 4.300 (4.291-4.379) | 0.99 | 110.5 |
+| PCOV | 58.159 G | 2.79 | 35.635 G | 2.11 | 291.076 M | 152.343 M | 19.999 k | 8.929 | 8.947 (8.804-10.035) | 2.06 | 106.9 |
+| Xdebug (lines) | 172.894 G | 8.30 | 99.515 G | 5.88 | 504.672 M | 350.259 M | 21.855 k | 24.833 | 24.861 (24.594-25.882) | 5.72 | 114.7 |
 | Xdebug (branch) | > 15 min |  |  |  |  |  |  |  |  |  |  |
-| turbocov | 21.100 G | 1.01 | 17.447 G | 1.00 | 154.847 M | 108.410 M | 19.850 k | 4.508 | 4.526 (4.505-4.670) | 1.01 | 107.5 |
+| turbocov | 21.100 G | 1.01 | 17.328 G | 1.02 | 155.061 M | 96.179 M | 19.849 k | 4.431 | 4.448 (4.427-4.682) | 1.02 | 107.4 |
 
 | driver | allocation calls (Zend MM) | x none | bytes allocated (Zend MM) | allocation calls (USE_ZEND_ALLOC=0) | x none | bytes allocated (USE_ZEND_ALLOC=0) | PHP peak MiB | payload MiB | report MiB |
 |---|---|---|---|---|---|---|---|---|---|
-| no coverage | 583.039 k | 1.00 | 220.9 MiB | 18.444 M | 1.00 | 3213.2 MiB | 62.5 | 0.00 | n/a |
-| opcov (lines, outcomes, loops) | 611.058 k | 1.05 | 227.6 MiB | 18.507 M | 1.00 | 3243.4 MiB | 62.5 | 1.43 | 0.24 |
-| PCOV | 583.113 k | 1.00 | 220.9 MiB | 18.456 M | 1.00 | 3289.6 MiB | 62.5 | 1.05 | n/a |
-| Xdebug (lines) | 52.695 M | 90.38 | 2333.0 MiB | 96.278 M | 5.22 | 19374.7 MiB | 66.5 | 15.90 | n/a |
+| no coverage | 583.043 k | 1.00 | 221.0 MiB | 18.444 M | 1.00 | 3213.4 MiB | 62.5 | 0.00 | n/a |
+| opcov (lines, outcomes, loops) | 623.433 k | 1.07 | 228.5 MiB | 18.485 M | 1.00 | 3236.3 MiB | 62.5 | 1.43 | 0.24 |
+| PCOV | 583.117 k | 1.00 | 221.0 MiB | 18.457 M | 1.00 | 3289.9 MiB | 62.5 | 1.05 | n/a |
+| Xdebug (lines) | 52.795 M | 90.55 | 2336.8 MiB | 96.384 M | 5.23 | 19379.7 MiB | 66.5 | 15.90 | n/a |
 | Xdebug (branch) | > 15 min |  |  |  |  |  |  |  |  |
-| turbocov | 584.008 k | 1.00 | 221.4 MiB | 18.485 M | 1.00 | 3236.9 MiB | 62.5 | 0.62 | n/a |
+| turbocov | 584.012 k | 1.00 | 221.5 MiB | 18.486 M | 1.00 | 3237.2 MiB | 62.5 | 0.62 | n/a |
 <!-- bench:php85:end -->
 
 ### Reading the results
