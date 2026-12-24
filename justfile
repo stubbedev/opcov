@@ -149,10 +149,10 @@ go-lint:
 go-test:
     go test ./...
 
-# Run the Go tests with a temporary directory reached through a symlink, as on macOS, where /tmp and /var are links.
+# Run the Go tests with a temporary directory reached through a symlink, as on macOS, where /tmp and /var are links. It sits in /tmp, since a longer TMPDIR leaves no room for a server's socket path.
 [script]
 go-test-symlinked:
-    work="$(mktemp -d)"
+    work="$(mktemp -d /tmp/opcov.XXXXXX)"
     trap 'rm -r "$work"' EXIT
     mkdir "$work/real"
     ln -s real "$work/link"
