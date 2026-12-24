@@ -26,13 +26,14 @@ final class Converter
         $filter->includeFiles(array_keys($files));
         $coverage = new CodeCoverage(new Driver($report->recordedBy), $filter);
         $coverage->excludeSubclassesOfThisClassFromUnintentionallyCoveredCodeCheck(Comparator::class);
-        $executable = new RawCoverage(branches: true);
+        $executable = new RawCoverage();
         $linesByTest = [];
         $takenByTest = [];
 
         foreach ($files as $path => $file) {
             self::verifySource($path, $file->sha256);
-            $executable->unexecuted($path, array_keys($file->lines), $file->branches);
+            $executable->unexecutedLines($path, array_keys($file->lines));
+            $executable->functions($path, $file->branches->unexecuted());
 
             foreach ($file->linesByTest() as $test => $lines) {
                 $linesByTest[$test][$path] = $lines;
@@ -53,17 +54,12 @@ final class Converter
                 continue;
             }
 
-            $executed = new RawCoverage(branches: true);
+            $executed = new RawCoverage();
 
             foreach (array_keys($lines + $taken) as $path) {
-                $executed->executed(
-                    $path,
-                    $lines[$path] ?? [],
-                    (
-                        $files[$path] ?? throw new RuntimeException(sprintf('the report has no file %s', $path))
-                    )->branches,
-                    $taken[$path] ?? [],
-                );
+                $file = $files[$path] ?? throw new RuntimeException(sprintf('the report has no file %s', $path));
+                $executed->executedLines($path, $lines[$path] ?? []);
+                $executed->functions($path, $file->branches->coverage($taken[$path] ?? []));
             }
 
             $coverage->append($executed->build(), $name);

@@ -17,6 +17,11 @@ final class Driver extends CodeCoverageDriver
     private readonly bool $collects;
 
     /**
+     * @var array<string, true>
+     */
+    private array $described = [];
+
+    /**
      * @var array<string, FileBranches>
      */
     private array $models = [];
@@ -69,23 +74,27 @@ final class Driver extends CodeCoverageDriver
     {
         $hits = \opcov\stop();
         \opcov\reset();
-        $raw = new RawCoverage($this->granularity() !== Granularity::Line);
+        $raw = new RawCoverage();
+        $branches = $this->granularity() !== Granularity::Line;
+        $undescribed = array_keys(array_diff_key($hits, $branches ? $this->models : $this->described));
 
-        $unmodelled = array_keys(array_diff_key($hits, $this->models));
+        foreach ($undescribed === [] ? [] : \opcov\executable($undescribed) as $file => $model) {
+            $this->described[$file] = true;
+            $raw->unexecutedLines($file, array_keys($model['lines']));
 
-        foreach ($unmodelled === [] ? [] : \opcov\executable($unmodelled) as $file => $model) {
-            $this->models[$file] = FileBranches::fromModel($model['functions'], $file, $file, 0);
-            $raw->unexecuted($file, array_keys($model['lines']), $this->models[$file]);
+            if ($branches) {
+                $this->models[$file] = FileBranches::fromModel($model['functions'], $file, $file, 0);
+                $raw->functions($file, $this->models[$file]->unexecuted());
+            }
         }
 
         foreach ($hits as $file => $hit) {
-            $model = $this->modelOf($file);
-            $raw->executed(
-                $file,
-                array_keys($hit['lines']),
-                $model,
-                $raw->branches ? $model->taken($hit['functions']) : [],
-            );
+            $raw->executedLines($file, array_keys($hit['lines']));
+
+            if ($branches) {
+                $model = $this->modelOf($file);
+                $raw->functions($file, $model->coverage($model->taken($hit['functions'])));
+            }
         }
 
         return $raw->build();

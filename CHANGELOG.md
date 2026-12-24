@@ -16,6 +16,8 @@ as the release notes, and refuses to release a version that has no section here.
 - `opcov consumers`, `graph` and `check` do less work after an edit: on monica a
   changed template takes about a fifth fewer instructions, and a run that
   rewrites a cache needs about 95 MB less memory.
+- `OpCov\PHPUnit\Driver` no longer reads the branches of each file when PHPUnit
+  collects line coverage only.
 
 ### Fixed
 
