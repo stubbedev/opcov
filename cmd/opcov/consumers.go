@@ -240,15 +240,11 @@ func consumersReport(matches *cli.Matches, s streams, version string) (failure.V
 		return failure.Clean, failed
 	}
 	finder := finder{root: root, version: version, store: live.Store{Identity: identity, Notices: s.err}, sources: sourcesOf(matches), routes: declared}
-	find := finder.served
+	find := finder.servedTo
 	if matches.Has(argNoServe) {
-		find = finder.inProcess
+		find = finder.search
 	}
-	result, failed := find(query)
-	if failed != nil {
-		return failure.Clean, failed
-	}
-	return failure.Clean, renderFound(s, matches.Value(argFormat), result)
+	return failure.Clean, find(query, func(result found) *failure.Failure { return renderFound(s, matches.Value(argFormat), result) })
 }
 
 type finder struct {
@@ -259,37 +255,41 @@ type finder struct {
 	routes  *routes.Routes
 }
 
-func (f finder) served(query consumers.Query) (found, *failure.Failure) {
+func (f finder) servedTo(query consumers.Query, use func(found) *failure.Failure) *failure.Failure {
 	answer, served, err := serve.Ask(f.root, f.version, query, f.routes, f.sources)
 	if err != nil {
-		return found{}, failure.NewFailed(err.Error())
+		return failure.NewFailed(err.Error())
 	}
 	if served {
-		return found{answer: answer, served: true}, nil
+		return use(found{answer: answer, served: true})
 	}
-	return f.inProcess(query)
+	return f.search(query, use)
 }
 
-func (f finder) inProcess(query consumers.Query) (found, *failure.Failure) {
-	answer, err := f.search(query)
-	if err != nil {
-		return found{}, failure.NewFailed(err.Error())
-	}
-	return found{answer: answer}, nil
-}
-
-func (f finder) search(query consumers.Query) (answer live.Answer, err error) {
+func (f finder) search(query consumers.Query, use func(found) *failure.Failure) *failure.Failure {
 	l, err := live.Open(f.root, f.sources, f.store)
 	if err != nil {
-		return live.Answer{}, err
+		return failure.NewFailed(err.Error())
 	}
-	defer func() { err = errors.Join(err, l.Close()) }()
+	answer, err := f.answer(l, query)
+	if err != nil {
+		return failure.NewFailed(errors.Join(err, l.Close()).Error())
+	}
+	used := use(found{answer: answer})
+	if err := l.Close(); err != nil && used == nil {
+		return failure.NewFailed(err.Error())
+	}
+	return used
+}
+
+func (f finder) answer(l *live.Live, query consumers.Query) (live.Answer, error) {
 	if f.routes != nil {
 		if err := l.Route(*f.routes); err != nil {
 			return live.Answer{}, err
 		}
 	}
-	if answer, err = l.Answer(query); err != nil {
+	answer, err := l.Answer(query)
+	if err != nil {
 		return live.Answer{}, err
 	}
 	return answer, l.Save()

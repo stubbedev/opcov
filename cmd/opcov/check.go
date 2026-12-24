@@ -292,11 +292,13 @@ func (c baselineCheck) run() (failure.Verdict, *failure.Failure) {
 	if digest != previous.Report() {
 		return c.rebaseline(project, files, reasonReplaced, func(tests string) string { return fmt.Sprintf(rebuiltText, tests) })
 	}
-	result, failed := c.consumers(patch)
-	if failed != nil {
+	var tree consumers.Tree
+	if failed := c.consumers(patch, func(result found) *failure.Failure {
+		tree = result.answer.Tree
+		return nil
+	}); failed != nil {
 		return failure.Clean, failed
 	}
-	tree := result.answer.Tree
 	ran, reached, failed := c.runReached(patch)
 	if failed != nil {
 		return failure.Clean, failed
@@ -310,15 +312,15 @@ func (c baselineCheck) run() (failure.Verdict, *failure.Failure) {
 	return c.gate(patch, tree, ran)
 }
 
-func (c check) consumers(patch changes.Patch) (found, *failure.Failure) {
-	find := c.finder.inProcess
+func (c check) consumers(patch changes.Patch, use func(found) *failure.Failure) *failure.Failure {
+	find := c.finder.search
 	if !c.noServe {
 		if failed := serve.Ensure(c.finder.root); failed != nil {
-			return found{}, failed
+			return failed
 		}
-		find = c.finder.served
+		find = c.finder.servedTo
 	}
-	return find(consumers.Query{Changes: changes.OfPatch(patch), Depth: c.depth})
+	return find(consumers.Query{Changes: changes.OfPatch(patch), Depth: c.depth}, use)
 }
 
 func (c uncoveredCheck) list(result found) *failure.Failure {
@@ -342,11 +344,7 @@ func (c uncoveredCheck) run() (failure.Verdict, *failure.Failure) {
 	if len(patch) == 0 {
 		return failure.Clean, c.say(headUnchanged)
 	}
-	result, failed := c.consumers(patch)
-	if failed != nil {
-		return failure.Clean, failed
-	}
-	if failed := c.list(result); failed != nil {
+	if failed := c.consumers(patch, c.list); failed != nil {
 		return failure.Clean, failed
 	}
 	state, failed := c.runCommand()
