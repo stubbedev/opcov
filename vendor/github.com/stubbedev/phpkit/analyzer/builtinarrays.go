@@ -921,6 +921,9 @@ func arrayPad(c Call) (types.Type, bool) {
 }
 
 func arrayValues(c Call) (types.Type, bool) {
+	if c.unknownArg(0) {
+		return c.Arena.List(c.Arena.Mixed(types.MixedAny), types.MaybeEmpty), true
+	}
 	return c.positioned(func(atom types.Type) types.Type {
 		if atom.Kind() == types.KindShape {
 			return c.shapePositions(atom, types.Type.Value, atom.Value())

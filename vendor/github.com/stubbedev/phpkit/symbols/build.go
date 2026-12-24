@@ -110,13 +110,19 @@ func Parse(src string, version token.Version) (*Table, error) {
 }
 
 func Build(tree *ast.File, src string, table *names.Table) *Table {
+	return BuildFor(tree.Version, tree, src, table)
+}
+
+// BuildFor is Build for source that declares what a version of PHP has in the
+// syntax of another.
+func BuildFor(version token.Version, tree *ast.File, src string, table *names.Table) *Table {
 	b := builders.Get().(*builder)
 	defer b.release()
 	b.src, b.names, b.symbolic = src, table, consteval.Symbolic(consteval.IndexRuleFor(tree.Version))
 	b.top, b.local = consteval.New(src, table, b.symbolic), consteval.New(src, table, b.symbolic)
 	b.walk(tree.Program())
 	l := b.t.layout(b.text)
-	return l.table(l.pack(b.t.sections(), b.text), tree.Version, tree.Mode)
+	return l.table(l.pack(b.t.sections(), b.text), version, tree.Mode)
 }
 
 func (b *builder) release() {

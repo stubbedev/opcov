@@ -75,6 +75,16 @@ func (a *Analyzer) varTagNames(st ast.Stmt, s *scope) {
 	}
 }
 
+// givenByStatement names the variables whose value the statement gives them, so
+// that a tag above it is not about what they held before.
+func (a *Analyzer) givenByStatement(st ast.Stmt) []string {
+	if loop, ok := ast.As[ast.Foreach](st); ok {
+		return a.assignedNames(a.variableNames(nil, loop.Key()), loop.Value())
+	}
+	names, _ := a.boundByStatement(st)
+	return names
+}
+
 func (a *Analyzer) boundByStatement(st ast.Stmt) (names []string, only bool) {
 	switch st.Kind() {
 	case ast.KindExprStmt:

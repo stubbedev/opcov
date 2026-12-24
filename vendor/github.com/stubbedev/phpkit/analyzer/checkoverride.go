@@ -22,6 +22,7 @@ const (
 	overrideParameterType  = "takes %s as parameter #%d $%s, which does not cover %s"
 	undeclaredReturn       = "an undeclared type"
 	overrideReturnType     = "returns %s, which %s does not cover"
+	overrideNotYetDeclared = "names %s, which is only declared further down when PHP compares the two"
 	overrideReturnsByValue = "returns by value, not by reference"
 	overrideStatic         = "is static"
 	overrideNotStatic      = "is not static"
@@ -330,7 +331,60 @@ func (a *Analyzer) overrideParam(o *overriding, i, j int) {
 	own, inherited := o.look.InClass(a.arena, c.Native()), a.prototypeNative(o, p.Native())
 	if a.mayRefuse(own, inherited) {
 		a.brokenOverride(o, overrideParameterType, own.Describe(), i+1, c.Name(), inherited.Describe())
+		return
 	}
+	a.overrideUnavailable(o, inherited, own)
+}
+
+// overrideUnavailable reports a class PHP has to load to compare two types while
+// the file that declares both the class and the overriding type has not yet
+// reached it.
+func (a *Analyzer) overrideUnavailable(o *overriding, narrow, wide types.Type) bool {
+	if isUnknown(wide) {
+		return false
+	}
+	for atom := range narrow.Atoms() {
+		if atom.Kind() != types.KindNamed || atom.Late() != types.Exact || a.anyOf(wide, func(t types.Type) bool {
+			return t.Kind() == types.KindNamed && strings.EqualFold(t.Class(), atom.Class())
+		}) {
+			continue
+		}
+		if named, ok := a.classNamed(atom.Class()); ok && a.declaredFurtherDown(named, o.k) {
+			a.brokenOverride(o, overrideNotYetDeclared, named.Name())
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) declaredFurtherDown(of, overriding codex.Class) bool {
+	later, earlier := of.Decl(), overriding.Decl()
+	if later.File() != earlier.File() || later.Span().Start <= earlier.Span().Start || !of.Extends(overriding.Name()) && a.declaredWhenCompiled(later) {
+		return false
+	}
+	found := 0
+	for s := range a.tree.Program().TopLevel() {
+		if at := s.Span(); at == later.Span() || at == earlier.Span() {
+			found++
+		}
+	}
+	return found == 2
+}
+
+// declaredWhenCompiled tells whether PHP may declare a type before it runs the
+// file, which it does for one that needs nothing declared at run time.
+func (a *Analyzer) declaredWhenCompiled(c codex.ClassLike) bool {
+	for range c.Interfaces() {
+		return false
+	}
+	if c.NumTraits() > 0 || c.Kind() == symbols.Enum {
+		return false
+	}
+	if c.Parent() == token.TextNone {
+		return true
+	}
+	parent, ok := a.classNamed(c.Parent())
+	return !ok || parent.Decl().File() != c.File() || parent.Decl().Span().Start < c.Span().Start && a.declaredWhenCompiled(parent.Decl())
 }
 
 func (a *Analyzer) mayRefuse(container, input types.Type) bool {
@@ -375,7 +429,7 @@ func (a *Analyzer) overrideReturns(o *overriding, from prototype) bool {
 			return false
 		}
 	} else if !a.mayRefuse(inherited, own) {
-		return false
+		return a.overrideUnavailable(o, own, inherited)
 	}
 	returned := undeclaredReturn
 	if !o.look.Member().Native().IsNil() {

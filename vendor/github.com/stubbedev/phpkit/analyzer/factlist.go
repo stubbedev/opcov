@@ -6,6 +6,7 @@ const (
 	noFact            = -1
 	scannedFacts      = 32
 	factsPerPairLimit = 16
+	factsLimit        = 1024
 )
 
 type factPair struct{ subject, variable string }
@@ -61,6 +62,10 @@ func (l *factList) append(f fact) {
 }
 
 func (l *factList) remove(at int) { l.over(slices.Delete(l.facts, at, at+1)) }
+
+// full tells whether the list takes no more facts, which bounds the cost of
+// joining a long condition over many variables.
+func (l *factList) full() bool { return len(l.facts) >= factsLimit }
 
 // after gives the first position past at that holds a fact about what f is
 // about, or noFact.

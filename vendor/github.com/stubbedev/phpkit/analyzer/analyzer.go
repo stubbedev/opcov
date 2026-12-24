@@ -1173,7 +1173,11 @@ func (a *Analyzer) inlineVars(out []written) []written {
 		if a.enabled.has(InvalidDocblockTag) {
 			a.resolvableTag(phpdoc.TagVar, subject{name: name}, typ, t.Span)
 		}
-		out = append(out, written{variable: name, valued: documented(a.expand(typ))})
+		w := written{variable: name, valued: documented(a.expand(typ))}
+		if path := t.PathName(a.src.Text); path != token.TextNone {
+			w.variable, w.path = path, true
+		}
+		out = append(out, w)
 	}
 	return out
 }

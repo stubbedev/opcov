@@ -25,7 +25,8 @@ type Index struct {
 	files        []indexed
 	unused       []fileID
 	decls        declarations
-	builtins     sync.Once
+	declared     sync.Once
+	builtins     func() *symbols.Table
 	includePaths []string
 	projectDirs  []string
 	graph        *links
@@ -43,9 +44,20 @@ type declarations struct {
 }
 
 func New(autoload *composer.Autoload, version token.Version) *Index {
+	return newIndex(autoload, version, func() *symbols.Table { return builtins.Table(version) })
+}
+
+// NewWithBuiltins makes an index on a symbol table of the builtins that a caller
+// kept from an earlier process, for the version of PHP that table is of.
+func NewWithBuiltins(autoload *composer.Autoload, table *symbols.Table) *Index {
+	return newIndex(autoload, table.Version(), func() *symbols.Table { return table })
+}
+
+func newIndex(autoload *composer.Autoload, version token.Version, builtin func() *symbols.Table) *Index {
 	seed := maphash.MakeSeed()
 	x := &Index{
 		version:   version,
+		builtins:  builtin,
 		autoload:  autoload,
 		loadOrder: map[string]int{},
 		ids:       map[string]fileID{},
@@ -106,8 +118,8 @@ func (x *Index) declare(id fileID) {
 }
 
 func (x *Index) declarations() *declarations {
-	x.builtins.Do(func() {
-		x.files[builtinsFile].table = builtins.Table(x.version)
+	x.declared.Do(func() {
+		x.files[builtinsFile].table = x.builtins()
 		x.declare(builtinsFile)
 	})
 	return &x.decls

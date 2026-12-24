@@ -35,6 +35,7 @@ type Tag struct {
 	Templates   Type
 	Variable    ast.Span
 	Member      ast.Span
+	Path        ast.Span
 	Ident       ast.Span
 	Alias       ast.Span
 	Description ast.Span
@@ -42,6 +43,12 @@ type Tag struct {
 
 func (t *Tag) VariableName(src string) string {
 	return strings.TrimPrefix(t.Variable.Text(src), token.TextVariablePrefix)
+}
+
+// PathName gives what a @var tag is about when that is a property or an offset
+// of a variable: a->b or a['b'].
+func (t *Tag) PathName(src string) string {
+	return strings.TrimPrefix(t.Path.Text(src), token.TextVariablePrefix)
 }
 
 type Doc struct {

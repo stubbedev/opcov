@@ -106,6 +106,10 @@ func fetchedFrom(key, object string) (string, bool) {
 	}
 }
 
+func (o aliasedObject) joins(object, names string) bool {
+	return len(o.key) == len(object)+len(names) && o.key[:len(object)] == object && o.key[len(object):] == names
+}
+
 func aliasClass(buf []aliasedObject, key string, edges []objectAlias) []aliasedObject {
 	class := append(buf, aliasedObject{key: key, certain: true})
 	for i := 0; i < len(class); i++ {
@@ -117,14 +121,13 @@ func aliasClass(buf []aliasedObject, key string, edges []objectAlias) []aliasedO
 				if !ok {
 					continue
 				}
-				aliased := other + names
-				if slices.ContainsFunc(class, func(c aliasedObject) bool { return c.key == aliased }) {
+				if slices.ContainsFunc(class, func(c aliasedObject) bool { return c.joins(other, names) }) {
 					continue
 				}
 				if len(class) >= objectAliasClassLimit {
 					return class[1:]
 				}
-				class = append(class, aliasedObject{key: aliased, certain: member.certain && e.certain})
+				class = append(class, aliasedObject{key: other + names, certain: member.certain && e.certain})
 			}
 			outer, _, ok := splitPropertyPath(prefix)
 			if !ok {

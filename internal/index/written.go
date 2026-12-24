@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
-	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
@@ -457,9 +456,9 @@ func (h *Hierarchy) readLendingMethods(classes []string) map[string]bool {
 	return lending
 }
 
-func builtinClasses() []string {
+func (h *Hierarchy) builtinClasses() []string {
 	var found []string
-	for class := range builtins.Table(Version).Classes() {
+	for class := range h.cb.Builtins().Classes() {
 		found = append(found, class.Name())
 	}
 	return found

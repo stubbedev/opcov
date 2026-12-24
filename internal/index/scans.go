@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/hostfs"
 
 	"github.com/stubbedev/opcov/internal/mapped"
@@ -19,7 +18,7 @@ type Scans struct {
 	snapshot *snapshot
 	mu       sync.Mutex
 	held     map[scanKey]*heldScan
-	builtins func() (*codex.File, error)
+	builtin  func() (builtin, error)
 }
 
 type scanKey struct {
@@ -36,7 +35,7 @@ type heldScan struct {
 }
 
 func NewScans(previous *Cache) *Scans {
-	s := &Scans{previous: previous, snapshot: newSnapshot(), held: map[scanKey]*heldScan{}, builtins: sync.OnceValues(previous.scannedBuiltins)}
+	s := &Scans{previous: previous, snapshot: newSnapshot(), held: map[scanKey]*heldScan{}, builtin: sync.OnceValues(previous.readBuiltin)}
 	if previous != nil {
 		s.mapped = previous.mapped
 	}
@@ -46,7 +45,7 @@ func NewScans(previous *Cache) *Scans {
 func (x *Index) Scans() *Scans {
 	s := NewScans(nil)
 	s.mapped = x.mapped.Share()
-	s.builtins = func() (*codex.File, error) { return x.codebase.Builtins(), nil }
+	s.builtin = func() (builtin, error) { return x.builtin, nil }
 	for _, f := range x.files {
 		f.source.retain()
 		held := &heldScan{file: f}

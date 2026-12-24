@@ -37,7 +37,15 @@ func (a *Analyzer) stmt(st ast.Stmt, s *scope) {
 		if v.variable == token.TextNone || v.variable == assigned {
 			continue
 		}
-		if _, exists := s.get(v.variable); exists || s.extracted() || a.fn.body.IsNil() {
+		if v.path {
+			a.annotatePath(v, a.pathBefore(v.variable, st, s), st, s)
+			continue
+		}
+		held, exists := s.get(v.variable)
+		if exists && !slices.Contains(a.givenByStatement(st), v.variable) {
+			a.checkNamedTag(v, held.valued, st, s)
+		}
+		if exists || s.extracted() || a.fn.body.IsNil() {
 			s.set(v.variable, a.annotationHeld(v, s))
 		}
 	}
@@ -46,6 +54,14 @@ func (a *Analyzer) stmt(st ast.Stmt, s *scope) {
 	a.dispatch(st, s)
 	a.followReferences(s)
 	performed()
+	if assigned != token.TextNone && !s.exited {
+		for _, v := range a.declared[mark:] {
+			if v.path && v.variable == assigned {
+				held, _ := s.get(assigned)
+				a.annotatePath(v, held.valued, st, s)
+			}
+		}
+	}
 	a.flow.evaluated = a.flow.evaluated[:evaluated]
 	a.declared, a.declaredFrom = a.declared[:mark], outer
 }
@@ -59,11 +75,42 @@ func (a *Analyzer) assignedVariable(st ast.Stmt) string {
 	if !ok {
 		return token.TextNone
 	}
-	v, ok := ast.As[ast.Variable](as.Target())
-	if !ok {
-		return token.TextNone
+	if as.Target().Kind() == ast.KindVariable {
+		return ast.VariableName(a.src.Text, ast.Narrow[ast.Variable](as.Target()))
 	}
-	return ast.VariableName(a.src.Text, v)
+	path, _ := a.pathOf(as.Target())
+	return path
+}
+
+// annotatePath gives a property or an offset of a variable the type of its tag.
+func (a *Analyzer) annotatePath(tag written, held valued, st ast.Stmt, s *scope) {
+	variable, _ := splitLabel(tag.variable)
+	if _, exists := s.get(variable); !exists {
+		return
+	}
+	a.checkNamedTag(tag, held, st, s)
+	s.setPath(tag.variable, normalized(tag.typ, held.native))
+}
+
+// pathBefore gives what a path holds before the statement that reads it.
+func (a *Analyzer) pathBefore(path string, st ast.Stmt, s *scope) (held valued) {
+	ast.Walk(st.Node(), func(n ast.Node) bool {
+		e, ok := ast.As[ast.Expr](n)
+		if !ok || !held.typ.IsNil() {
+			return held.typ.IsNil()
+		}
+		if key, ok := a.pathOf(e); ok && key == path {
+			held = a.quietly(e, s)
+		}
+		return held.typ.IsNil()
+	})
+	return held
+}
+
+func (a *Analyzer) checkNamedTag(tag written, held valued, st ast.Stmt, s *scope) {
+	if !types.Equal(a.expand(held.typ), tag.typ) {
+		a.checkVarTag(taggedValue{of: token.TextVariablePrefix + tag.variable, at: st.Span(), held: held}, tag.typ, s)
+	}
 }
 
 func (a *Analyzer) annotation(name string) (types.Type, bool) {
@@ -181,7 +228,7 @@ func (a *Analyzer) varTagFits(e ast.Expr, native, annotated types.Type) bool {
 	case native.Kind() == types.KindMixed:
 		return true
 	case a.anyOf(native, isObject) && a.allOf(native, a.iterable) && a.allOf(annotated, a.iterable):
-		return a.varTagMaybeFits(a.withoutArguments(native), annotated)
+		return a.varTagMaybeFits(a.classesOnly(native), annotated)
 	case e.Kind() == ast.KindNew || native.Kind() == types.KindEnumCase:
 		return a.check.Contains(native, annotated)
 	case fetchedOnVariable(e):
@@ -193,12 +240,12 @@ func (a *Analyzer) varTagFits(e ast.Expr, native, annotated types.Type) bool {
 	case a.allOf(native, constantValue):
 		return a.varTagMaybeFits(native, annotated)
 	}
-	return a.check.Contains(a.withoutArguments(native), annotated)
+	return a.check.Contains(a.classesOnly(native), annotated)
 }
 
-func (a *Analyzer) withoutArguments(t types.Type) types.Type {
+func (a *Analyzer) classesOnly(t types.Type) types.Type {
 	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
-		if atom.Kind() == types.KindNamed && atom.Len() > 0 {
+		if atom.Kind() == types.KindNamed && (atom.Len() > 0 || atom.Instance()) {
 			return a.arena.Named(atom.Class(), atom.Late()), true
 		}
 		return atom, true

@@ -24,8 +24,8 @@ func (x *Index) Consult(class string) error {
 	if _, ok := x.project.ClassFile(class); !ok {
 		return fmt.Errorf(errUnscanned, class, errNoFile)
 	}
-	symbolsIndex := project.New(x.project.Autoload(), Version)
-	apart := codex.NewWithBuiltins(symbolsIndex, x.codebase.Builtins())
+	symbolsIndex := project.NewWithBuiltins(x.project.Autoload(), x.builtin.table)
+	apart := codex.NewWithBuiltins(symbolsIndex, x.builtin.scan)
 	var unscanned []string
 	seen := map[string]bool{}
 	for pending := []string{class}; len(pending) > 0; pending = pending[1:] {

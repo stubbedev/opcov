@@ -483,7 +483,7 @@ func (a *Analyzer) variableNamed(name string, v ast.Expr, s *scope) types.Type {
 		if a.atFileLevel() {
 			return a.arena.Mixed(types.MixedAny)
 		}
-		return types.Type{}
+		return a.arena.UnresolvedMixed()
 	case got.maybe && !a.creates(v):
 		a.report(named(PossiblyUndefinedVariable, v.Span(), name))
 	}
@@ -1520,6 +1520,10 @@ func (a *Analyzer) destructured(value, key types.Type) types.Type {
 			if v, ok := a.arrayElement(atom, key); ok {
 				a.typeBuf = append(a.typeBuf, v)
 			}
+		case atom.Kind() == types.KindMixed && atom.Explicit():
+			a.typeBuf = append(a.typeBuf, a.arena.ExplicitMixed())
+		case atom.Kind() == types.KindMixed:
+			return a.arena.Mixed(types.MixedAny)
 		default:
 			return types.Type{}
 		}
@@ -2574,6 +2578,9 @@ func (a *Analyzer) offsetValue(d ast.ArrayDimFetch, array, key types.Type) types
 			}
 		case types.KindNamed:
 			t, ok := a.offsetCall(atom, methodOffsetGet, d, key, types.Type{})
+			if !ok && a.offsetAccessible(atom) {
+				return a.arena.Mixed(types.MixedAny)
+			}
 			if !ok {
 				return types.Type{}
 			}
@@ -2644,7 +2651,7 @@ func (a *Analyzer) arrayAccess(k codex.Class) (codex.Class, bool) {
 	if k.Extends(token.TextArrayAccess) {
 		return k, true
 	}
-	a.showsTwin([]string{k.Name()})
+	a.showsTwin(k.Name())
 	for _, e := range a.hooks.arrayAccesses {
 		if accessed, ok := e.ArrayAccess(k); ok {
 			return accessed, true

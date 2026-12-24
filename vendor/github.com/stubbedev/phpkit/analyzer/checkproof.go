@@ -306,7 +306,7 @@ func signatureless(atom types.Type) bool {
 }
 
 func (a *Analyzer) provenName(names types.Type, name ast.Expr, accessed string) {
-	if names.IsNil() {
+	if names.IsNil() && a.enabled.has(UnprovenMember) {
 		a.breach(UnprovenMember, name.Span(), msgUnprovenMember, name.Span().Text(a.src.Text), accessed)
 	}
 }

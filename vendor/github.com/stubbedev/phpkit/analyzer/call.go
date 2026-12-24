@@ -47,6 +47,7 @@ type written struct {
 	variable string
 	at       ast.Span
 	valued
+	path bool
 }
 
 type overwritten struct {
@@ -113,6 +114,8 @@ type bound struct {
 }
 
 func (b bound) absorbed() bool { return b.raw.IsNil() }
+
+func (b bound) failed() bool { return !b.absorbed() && b.raw.Unresolved() }
 
 const bindCapacity = 16
 
@@ -515,7 +518,7 @@ func (a *Analyzer) expectation(d declared, i int, args []argument) (callee, int,
 	}
 	a.inferDefaults(c, func(name string) bool { return slices.Contains(passed, name) }, &binds)
 	a.pin(binds, pins)
-	return c, j, binds, true
+	return c, j, slices.DeleteFunc(binds, bound.failed), true
 }
 
 func seeded(expected types.Type, binds []bound) bool {
@@ -570,7 +573,7 @@ func passes(expected, templates types.Type) bool {
 func (a *Analyzer) boundParams(expected types.Type, binds []bound, c callee) []types.Type {
 	params := make([]types.Type, expected.Len())
 	for k := range expected.Len() {
-		params[k] = a.unwrapped(a.expand(a.bind(expected.At(k).ParamType(), binds, c)))
+		params[k] = a.unwrapped(a.expand(a.substitute(expected.At(k).ParamType(), binds, c, returned)))
 	}
 	return params
 }
@@ -779,7 +782,9 @@ func (a *Analyzer) invoke(c callee, args []argument, at ast.Span) (types.Type, [
 	a.pin(binds, pins)
 	a.inferCondition(c, matched, &binds)
 	a.widenContravariant(binds, c.returns)
-	binds = slices.DeleteFunc(binds, func(b bound) bool { return !c.owns(b.template) || a.receiverBinds(c, b.template) })
+	binds = slices.DeleteFunc(binds, func(b bound) bool {
+		return b.failed() || !c.owns(b.template) || a.receiverBinds(c, b.template)
+	})
 	if a.observesClosures() {
 		for _, m := range matched {
 			if !m.arg.unpack && a.holdsClosure(m.arg.typ) {
@@ -850,7 +855,7 @@ func (a *Analyzer) invoke(c callee, args []argument, at ast.Span) (types.Type, [
 		case m.arg.variable == token.TextNone:
 			a.willOverwrite(m.arg.value, out)
 		default:
-			a.outs = append(a.outs, written{m.arg.variable, m.arg.span, out})
+			a.outs = append(a.outs, written{variable: m.arg.variable, at: m.arg.span, valued: out})
 		}
 	}
 	a.observeCall(c, matched, at)
@@ -861,7 +866,7 @@ func (a *Analyzer) invoke(c callee, args []argument, at ast.Span) (types.Type, [
 	}
 	returns = a.boundMembers(returns, binds, c)
 	binds = a.markReturn(c, returns, binds, at)
-	result := a.nullForVoid(a.unwrapped(a.expand(a.bind(returns, binds, c))))
+	result := a.nullForVoid(a.unwrapped(a.expand(a.substitute(returns, binds, c, returned))))
 	if a.builtin(c) {
 		result = a.declaredResult(c, a.pastEnd(c, result))
 	}
@@ -1190,6 +1195,9 @@ func yieldAll[T any](seq iter.Seq[T], yield func(T) bool) bool {
 func sameTemplate(x, y types.Type) bool { return x.Name() == y.Name() && x.Owner() == y.Owner() }
 
 func (a *Analyzer) bindTo(binds *[]bound, template, value types.Type) {
+	if a.contravariant && isUnknown(value) && !value.Explicit() {
+		return
+	}
 	inner := (*binds)[len(*binds):]
 	a.infer(template.Bound(), value, &inner)
 	value = a.fitting(template, a.arena.WithoutInstances(value), inner)
@@ -1742,12 +1750,23 @@ func (a *Analyzer) bindArgument(t types.Type, binds []bound, c callee) types.Typ
 	return a.substitute(t, binds, c, accepted)
 }
 
-type substitution struct{ whole, nested func(bound) types.Type }
+type substitution struct {
+	whole, nested func(bound) types.Type
+	undetermined  func(*types.Arena) types.Type
+}
 
 var (
-	accepted = substitution{whole: bound.inferred, nested: bound.inferred}
-	produced = substitution{whole: bound.inferred, nested: bound.generalized}
+	accepted = substitution{whole: bound.inferred, nested: bound.inferred, undetermined: implicitMixed}
+	produced = substitution{whole: bound.inferred, nested: bound.generalized, undetermined: implicitMixed}
+	returned = substitution{whole: bound.inferred, nested: bound.generalized, undetermined: (*types.Arena).ExplicitMixed}
 )
+
+func (as substitution) inArguments() substitution {
+	as.whole = as.nested
+	return as
+}
+
+func implicitMixed(ar *types.Arena) types.Type { return ar.Mixed(types.MixedAny) }
 
 func (b bound) inferred() types.Type { return b.raw }
 
@@ -1777,7 +1796,7 @@ func (a *Analyzer) substitute(t types.Type, binds []bound, c callee, as substitu
 			if limit := atom.Bound(); !limit.IsNil() {
 				return a.resolvedBound(limit, binds), true
 			}
-			return a.arena.Mixed(types.MixedAny), true
+			return as.undetermined(a.arena), true
 		case types.KindNamed:
 			if atom.Late() != types.Exact && !c.receiver.IsNil() {
 				return a.lateBound(atom, binds, c, as), true
@@ -1821,7 +1840,7 @@ func (a *Analyzer) boundArguments(atom types.Type, class string, late types.Late
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
 	for i := range atom.Len() {
-		a.typeBuf = append(a.typeBuf, a.substitute(atom.At(i), binds, c, substitution{whole: as.nested, nested: as.nested}))
+		a.typeBuf = append(a.typeBuf, a.substitute(atom.At(i), binds, c, as.inArguments()))
 	}
 	return a.arena.Named(class, late, a.typeBuf[mark:]...)
 }
@@ -2045,7 +2064,9 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 	params := a.comparatorParams(fn, a.memberParams(fn), c.Args(), args)
 	if !c.Args().RestPlaceholder() {
 		a.looseCall(fn, params, args, c.Span())
-		a.builtinCall(c.Expr(), fn.Name(), params, args)
+		if a.cb.Builtin(fn.File()) {
+			a.builtinCall(c.Expr(), fn.Name(), params, args)
+		}
 	}
 	defer a.leaveCallee(a.enterCallee(c.ID()))
 	if c.Args().RestPlaceholder() {
@@ -2676,7 +2697,6 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 	}
 	unknown := a.arena.ExplicitMixed()
 	if hasCtor && templatedParams(ctor.Member()) {
-		unknown = a.arena.Mixed(types.MixedAny)
 		switch {
 		case len(binds) > 0 || !codex.ClassKeyword(n.Class(), a.src.Text):
 		case late == types.Static:
@@ -4444,7 +4464,10 @@ func (a *Analyzer) classConstFetch(c ast.ClassConstFetch, s *scope) types.Type {
 			a.breach(ClassNameOfString, c.Span(), msgClassNameOfString, c.Class().Span().Text(a.src.Text), object)
 		}
 		a.constantFetchedOn(name, object, c.Span())
-		return a.orMixed(a.classOfObject(object))
+		if t := a.classOfObject(object); !t.IsNil() {
+			return t
+		}
+		return a.arena.UnresolvedMixed()
 	}
 	target, ok := a.class(c.Class(), s)
 	a.deprecatedClass(target, c.Class())

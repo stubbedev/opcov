@@ -72,6 +72,7 @@ type Stats struct {
 
 type Index struct {
 	project    *Project
+	builtin    builtin
 	symbols    *project.Index
 	codebase   *codex.Codebase
 	files      []scanned
@@ -185,7 +186,7 @@ func DiscoveryCaches(p *Project) ([]string, error) {
 }
 
 func assemble(p *Project, scans *Scans, walked walk) (*Index, error) {
-	builtins, err := scans.builtins()
+	builtin, err := scans.builtin()
 	if err != nil {
 		return nil, err
 	}
@@ -193,12 +194,12 @@ func assemble(p *Project, scans *Scans, walked walk) (*Index, error) {
 	for i := range files {
 		files[i].cached = cachedFile{}
 	}
-	symbolsIndex := project.New(p.Autoload(), Version)
+	symbolsIndex := project.NewWithBuiltins(p.Autoload(), builtin.table)
 	for _, f := range files {
 		symbolsIndex.Set(f.source.Abs, f.table)
 	}
-	cb := codex.NewWithBuiltins(symbolsIndex, builtins)
-	x := &Index{mapped: scans.mapped.Share(), files: files, project: p, lookups: walked.lookups, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
+	cb := codex.NewWithBuiltins(symbolsIndex, builtin.scan)
+	x := &Index{mapped: scans.mapped.Share(), files: files, project: p, builtin: builtin, lookups: walked.lookups, symbols: symbolsIndex, codebase: cb, positions: map[string]int{}, scanned: len(files), read: make(map[string]bool, len(files)), hierarchy: newHierarchy(cb, files, walked.app), unfollowed: walked.unfollowed, loaded: walked.loaded, providers: walked.providers, followed: walked.followed, configured: walked.configured, layout: walked.layout, views: walked.views, untyped: walked.untyped}
 	x.statics = x.newStaticState()
 	x.scriptDirs = walked.directories
 	for _, f := range files {
@@ -627,9 +628,7 @@ func parse(path, abs, src string, r reach) (scanned, error) {
 	}
 	f := scanned{source: source, table: table, reach: v.reach}
 	if application.Reads([]byte(src)) {
-		if err := phpfile.Inspect(v.abs, src, func(file *phpfile.File) { f.findings = application.Find(file, Version) }); err != nil {
-			return scanned{}, fmt.Errorf(errParse, v.abs, err)
-		}
+		f.findings = application.Find(phpfile.New(v.abs, src, tree, resolved), Version)
 	}
 	if v.reach.parsed() {
 		source.tree.Store(tree)

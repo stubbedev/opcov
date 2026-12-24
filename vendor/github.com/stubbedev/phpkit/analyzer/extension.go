@@ -51,7 +51,7 @@ func (c Call) Link(k int) (Link, bool) {
 		return Link{Kind: c.Kind, Callee: c.Callee, Args: c.Args}, true
 	}
 	l, ok := c.from.linkOf(c.chain, k, c.scope)
-	c.from.showsTwin([]string{l.Callee.Class}, l.Args...)
+	c.from.showsTwin(l.Callee.Class, l.Args...)
 	return l, ok
 }
 
@@ -412,7 +412,8 @@ func (a *Analyzer) hookCall(c Call, args []argument, at ast.Span) Call {
 	}
 	c.Receiver = boundReceiver(c.Receiver)
 	c.Args, c.Names = a.typeBuf[typed:len(a.typeBuf):len(a.typeBuf)], h.names[named:len(h.names):len(h.names)]
-	a.showsTwin([]string{c.Callee.Class}, append([]types.Type{c.Receiver, c.Returns}, c.Args...)...)
+	a.showsTwin(c.Callee.Class, c.Receiver, c.Returns)
+	a.showsTwin(c.Callee.Class, c.Args...)
 	c.Arena, c.Caller, c.from, c.at, c.args, c.scope, c.chain = a.arena, a.caller(), a, at, args, a.callScope, a.callObject
 	return c
 }
@@ -485,7 +486,7 @@ func (a *Analyzer) parameterOutHooks(c Call, k codex.Class, args []argument, at 
 			if arg.variable == token.TextNone {
 				a.willOverwrite(arg.value, out)
 			} else {
-				a.outs = append(a.outs, written{arg.variable, arg.span, out})
+				a.outs = append(a.outs, written{variable: arg.variable, at: arg.span, valued: out})
 			}
 			break
 		}

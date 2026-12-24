@@ -593,6 +593,8 @@ func keysKept(c Call, arg int) (types.Type, bool) {
 	}), true
 }
 
+func (c Call) unknownArg(i int) bool { return i < len(c.Args) && isUnknown(c.Args[i]) }
+
 func (c Call) arg(i int) (types.Type, bool) {
 	if i >= len(c.Args) || isUnknown(c.Args[i]) {
 		return types.Type{}, false

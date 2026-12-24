@@ -3,6 +3,7 @@ package builtins
 import (
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/builtins/internal/stubfile"
 	"github.com/stubbedev/phpkit/internal/embedphp"
+	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/symbols"
@@ -103,7 +105,7 @@ func inspect(v token.Version, use func(tree *ast.File, src string, resolved *nam
 
 func Inspect(v token.Version, use func(tree *ast.File, src string, resolved *names.Table)) {
 	inspect(v, func(tree *ast.File, src string, resolved *names.Table) {
-		tables[v].fill(func() *symbols.Table { return symbols.Build(tree, src, resolved) })
+		tables[v].fill(func() *symbols.Table { return symbols.BuildFor(v, tree, src, resolved) })
 		use(tree, src, resolved)
 	})
 }
@@ -111,9 +113,18 @@ func Inspect(v token.Version, use func(tree *ast.File, src string, resolved *nam
 func Table(v token.Version) *symbols.Table {
 	return tables[v].fill(func() *symbols.Table {
 		var t *symbols.Table
-		inspect(v, func(tree *ast.File, src string, resolved *names.Table) { t = symbols.Build(tree, src, resolved) })
+		inspect(v, func(tree *ast.File, src string, resolved *names.Table) { t = symbols.BuildFor(v, tree, src, resolved) })
 		return t
 	})
+}
+
+// EncodeTable writes the symbol table of a version for DecodeTable.
+func EncodeTable(w io.Writer, v token.Version) error { return Table(v).Encode(w, lexer.Stamp{}) }
+
+// DecodeTable reads what EncodeTable wrote, under the terms of
+// symbols.DecodeBorrowed. Bytes another build of this module wrote are ErrStale.
+func DecodeTable(data []byte, v token.Version) (*symbols.Table, error) {
+	return symbols.DecodeBorrowed(data, lexer.Stamp{}, v, lexer.ModeFile)
 }
 
 func Release(v token.Version) string { return releases[v].version }

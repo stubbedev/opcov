@@ -32,15 +32,15 @@ func (a *Analyzer) lowered(name string) loweredName {
 	if ok {
 		return id
 	}
-	lower := strings.ToLower(name)
-	id, ok = a.lowerNames[lower]
+	var buf [foldBuffer]byte
+	lower := token.AppendLowerASCII(buf[:0], name)
+	id, ok = a.lowerNames[string(lower)]
 	if !ok {
 		a.numLowerNames++
 		id = a.numLowerNames
-		lower = strings.Clone(lower)
-		a.lowerNames[lower] = id
+		a.lowerNames[string(lower)] = id
 	}
-	if name != lower {
+	if name != string(lower) {
 		a.lowerNames[strings.Clone(name)] = id
 	}
 	return id

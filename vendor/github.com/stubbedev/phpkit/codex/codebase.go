@@ -669,12 +669,14 @@ func (s *memberSet) add(r resolved) { s.out = append(s.out, r) }
 func declaredOnly(r *memberRecord) bool { return r.origin == Declared }
 func pseudoOnly(r *memberRecord) bool   { return r.origin != Declared }
 
-func hiddenProperty(r *memberRecord) bool {
-	return r.kind == symbols.Property && r.visibility == symbols.Private && r.origin == Declared
+// hidden reports whether a class keeps the member to itself, so that another of
+// that name takes its place in the classes below. A private method is inherited.
+func hidden(r *memberRecord) bool {
+	return r.kind != symbols.Method && r.visibility == symbols.Private && r.origin == Declared
 }
 
-func visibleDeclared(r *memberRecord) bool { return declaredOnly(r) && !hiddenProperty(r) }
-func pseudoOrHidden(r *memberRecord) bool  { return pseudoOnly(r) || hiddenProperty(r) }
+func visibleDeclared(r *memberRecord) bool { return declaredOnly(r) && !hidden(r) }
+func pseudoOrHidden(r *memberRecord) bool  { return pseudoOnly(r) || hidden(r) }
 
 type memberPass struct {
 	own, parent func(*memberRecord) bool

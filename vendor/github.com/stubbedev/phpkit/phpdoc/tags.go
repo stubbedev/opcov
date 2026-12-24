@@ -3,6 +3,7 @@ package phpdoc
 import (
 	"strings"
 
+	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -50,9 +51,37 @@ func (p *parser) varTag(t *Tag) {
 	}
 	if c := p.cur(); c.kind == tokVariable {
 		t.Variable = p.advance().span
+		p.path(t)
 		return
 	}
 	p.description()
+}
+
+func (p *parser) path(t *Tag) {
+	for {
+		steps := p.pathStep()
+		if steps == 0 {
+			return
+		}
+		for range steps {
+			t.Path = ast.Span{Start: t.Variable.Start, End: p.advance().span.End}
+		}
+	}
+}
+
+// pathStep gives how many tokens name the next property or offset of a path,
+// all of them written without space between them.
+func (p *parser) pathStep() int {
+	next := p.peekAt(1)
+	switch {
+	case next.space:
+		return 0
+	case p.attached(tokArrow) && next.kind == tokIdent:
+		return len([...]tokKind{tokArrow, tokIdent})
+	case p.attached(tokLeftBracket) && (next.kind == tokString || next.kind == tokInt) && p.peekAt(2).kind == tokRightBracket && !p.peekAt(2).space:
+		return len([...]tokKind{tokLeftBracket, tokString, tokRightBracket})
+	}
+	return 0
 }
 
 func (p *parser) paramTag(t *Tag) {

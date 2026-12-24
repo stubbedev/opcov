@@ -308,11 +308,11 @@ func (a *Analyzer) twinMethod(k, trait codex.Class, m ast.Method) {
 
 // showsTwin keeps the twins from sharing a method that shows an extension the
 // class.
-func (a *Analyzer) showsTwin(classes []string, shown ...types.Type) {
+func (a *Analyzer) showsTwin(class string, shown ...types.Type) {
 	if !a.twin.analysed() || a.refusedTwin {
 		return
 	}
-	a.refusedTwin = slices.Contains(classes, a.twin.class().Name()) || slices.ContainsFunc(shown, a.twin.in.names)
+	a.refusedTwin = class == a.twin.class().Name() || slices.ContainsFunc(shown, a.twin.in.names)
 }
 
 func (a *Analyzer) readsTwin(f *codex.File) {

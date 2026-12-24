@@ -14,6 +14,9 @@ type arrayEntryType struct {
 type entryFilter func(arrayEntryType) (kept arrayEntryType, always bool)
 
 func arrayFilter(c Call) (types.Type, bool) {
+	if c.unknownArg(iteratedArg) {
+		return c.Arena.MixedArray(types.MaybeEmpty), true
+	}
 	t, ok := c.arg(iteratedArg)
 	if !ok || !c.from.allOf(t, isArray) {
 		return types.Type{}, false

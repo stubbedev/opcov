@@ -435,6 +435,9 @@ func (a *Analyzer) guardedFacts(facts *factList, guards []guard, own, other *sco
 			continue
 		}
 		for _, g := range guards {
+			if facts.full() {
+				return
+			}
 			if g.subject != v.name {
 				a.addFact(facts, fact{subject: g.subject, variable: v.name, typ: v.typ, guard: g.typ, narrows: defined})
 			}
@@ -469,6 +472,9 @@ func (a *Analyzer) addFact(facts *factList, f fact) {
 	}
 	if held >= factsPerPairLimit {
 		facts.remove(oldest)
+	}
+	if facts.full() {
+		return
 	}
 	facts.append(f)
 }

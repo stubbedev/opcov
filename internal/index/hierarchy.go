@@ -89,7 +89,7 @@ func newHierarchy(cb *codex.Codebase, files []scanned, app *application.App) *Hi
 	h.classes = slices.Compact(h.classes)
 	h.descent = newDescent(cb, h.classes, files)
 	h.lendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(h.classes) })
-	h.builtinLendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(builtinClasses()) })
+	h.builtinLendingMethods = sync.OnceValue(func() map[string]bool { return h.readLendingMethods(h.builtinClasses()) })
 	return h
 }
 

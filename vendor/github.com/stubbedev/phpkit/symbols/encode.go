@@ -130,6 +130,9 @@ func (l layout) table(body []byte, version token.Version, mode lexer.Mode) *Tabl
 	return t
 }
 
+// Version is the version of PHP the table holds the declarations for.
+func (t *Table) Version() token.Version { return t.version }
+
 func (t *Table) Encode(w io.Writer, src lexer.Stamp) error {
 	h := header{Header: tableFormat.Header(cache.Source{Stamp: src, Version: t.version, Mode: t.mode}), layout: t.layout}
 	records := t.records()

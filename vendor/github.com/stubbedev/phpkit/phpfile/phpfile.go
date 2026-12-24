@@ -70,11 +70,11 @@ func open(fsys fs.FS, name, class string) (*File, error) {
 	if err != nil {
 		return nil, parser.FileError(name, err)
 	}
-	return newFile(name, src, class, tree), nil
+	return newFile(name, src, class, tree, names.Resolve(tree, src)), nil
 }
 
 func Inspect(name, src string, use func(*File)) error {
-	if err := parser.Inspect(src, token.Latest, func(tree *ast.File) { use(newFile(name, src, token.TextNone, tree)) }); err != nil {
+	if err := parser.Inspect(src, token.Latest, func(tree *ast.File) { use(New(name, src, tree, names.Resolve(tree, src))) }); err != nil {
 		return parser.FileError(name, err)
 	}
 	return nil
@@ -117,8 +117,13 @@ func Scan(files *hostfs.Reader, paths []string, interesting func(src []byte) boo
 	return nil
 }
 
-func newFile(name, src, class string, tree *ast.File) *File {
-	table := names.Resolve(tree, src)
+// New reads a file the caller has already parsed and resolved. The caller keeps
+// the tree and the table alive for as long as the file is used.
+func New(name, src string, tree *ast.File, table *names.Table) *File {
+	return newFile(name, src, token.TextNone, tree, table)
+}
+
+func newFile(name, src, class string, tree *ast.File, table *names.Table) *File {
 	opts := consteval.Symbolic(consteval.IndexRuleUnknown)
 	opts.Self = class
 	return &File{Name: name, Src: src, Tree: tree, Names: table, eval: consteval.New(src, table, opts)}

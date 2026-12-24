@@ -57,11 +57,34 @@ type flow struct {
 }
 
 func (a *Analyzer) unknownType(e ast.Expr) types.Type {
-	switch e.Kind() {
-	case ast.KindMethodCall, ast.KindStaticCall, ast.KindPropertyFetch, ast.KindStaticPropertyFetch:
+	if a.namesMissing(e) {
 		return a.arena.UnresolvedMixed()
 	}
 	return a.arena.Mixed(types.MixedAny)
+}
+
+func (a *Analyzer) namesMissing(e ast.Expr) bool {
+	var name ast.Expr
+	switch e.Kind() {
+	case ast.KindMethodCall:
+		name = ast.Narrow[ast.MethodCall](e).Name()
+	case ast.KindStaticCall:
+		name = ast.Narrow[ast.StaticCall](e).Name()
+	case ast.KindPropertyFetch:
+		name = ast.Narrow[ast.PropertyFetch](e).Name()
+	case ast.KindStaticPropertyFetch:
+		p, ok := ast.As[ast.Variable](ast.Narrow[ast.StaticPropertyFetch](e).Name())
+		return ok && ast.VariableName(a.src.Text, p) != token.TextNone
+	case ast.KindCall:
+		return ast.Narrow[ast.Call](e).Callee().Kind() == ast.KindConstFetch
+	case ast.KindConstFetch, ast.KindClassConstFetch, ast.KindArrayDimFetch, ast.KindBinary, ast.KindUnary, ast.KindCast:
+		return true
+	}
+	if name.IsNil() {
+		return false
+	}
+	_, named := codex.MemberName(name, a.src.Text)
+	return named
 }
 
 func (a *Analyzer) settle(e ast.Expr, s *scope) types.Type {
