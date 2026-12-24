@@ -418,11 +418,33 @@ frozen containers are stored in. `NewImageBuilder` and `MakeSection` fill
 sections from an allocator, `Build` seals them, `WriteFile` writes them to a
 temporary file, syncs it and renames it into place, and `OpenImage` maps the
 file back read-only. `Section[T]` returns a section as a `ConstView[T]` straight
-from the mapping, with no decoding and no Go heap. The file records a kind,
-checked on open, and the size, alignment and field layout of each section's
-type, checked by `Section`. Sections may not hold memory handles, whose addresses
-mean nothing in a file. The structure of a file is validated on open; the
-contents of its sections are trusted.
+from the mapping, with no decoding and no Go heap.
+
+A section made with `MakeSection` stays in memory until the image is closed. To
+write large data that is already elsewhere, add it with `StreamSection`, which
+takes the size and a function that writes the bytes while `WriteFile` runs, so
+that the size of the section adds nothing to peak memory:
+
+```go
+err := b.StreamSection(size, func(w io.Writer) error {
+	for _, part := range parts {
+		if _, err := io.WriteString(w, part); err != nil {
+			return err
+		}
+	}
+	return nil
+})
+```
+
+The file is the same as one written from a `MakeSection[byte]`, but only the
+file holds the bytes: `Section` returns `ErrSectionStreamed` on the image itself.
+If the function fails, or writes more or fewer bytes than announced
+(`ErrSectionSize`), `WriteFile` leaves an existing file at the path untouched.
+
+The file records a kind, checked on open, and the size, alignment and field
+layout of each section's type, checked by `Section`. Sections may not hold
+memory handles, whose addresses mean nothing in a file. The structure of a file
+is validated on open; the contents of its sections are trusted.
 
 #### Protection
 

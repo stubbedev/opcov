@@ -3,6 +3,7 @@ package mapped
 import (
 	"errors"
 	"fmt"
+	"io"
 	"sync/atomic"
 
 	memory "github.com/stubbedev/memory-go"
@@ -54,13 +55,16 @@ func Write(path, kind string, sections ...[]string) (err error) {
 		for _, part := range parts {
 			size += len(part)
 		}
-		section, err := memory.MakeSection[byte](b, size)
-		if err != nil {
-			return errors.Join(err, b.Free())
+		stream := func(w io.Writer) error {
+			for _, part := range parts {
+				if _, err := io.WriteString(w, part); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		at := 0
-		for _, part := range parts {
-			at += copy(section[at:], part)
+		if err := b.StreamSection(size, stream); err != nil {
+			return errors.Join(err, b.Free())
 		}
 	}
 	image := b.Build()
