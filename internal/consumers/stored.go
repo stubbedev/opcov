@@ -18,12 +18,12 @@ import (
 )
 
 const (
-	resultsKind = "opcov results 3"
+	resultsKind = "opcov results 4"
 
 	errLeftOver  = "%w: %d of %d stored results are there"
 	errSpare     = "%w: %d byte(s) are left over after the stored %s"
 	errImage     = "%w: %w"
-	errTexts     = "%w: the checksum of the sources does not match"
+	errTexts     = "%w: the checksum of the stored %s does not match"
 	errFreeze    = "cannot store what %s uses: %w"
 	errReturns   = "cannot read the stored return types: %w"
 	errListeners = "cannot read the stored listeners: %w"
@@ -44,6 +44,7 @@ const (
 	resultsMark = iota
 	resultsHead
 	resultsTexts
+	resultsHeard
 	resultsParts
 	resultsReturns
 	resultsListeners
@@ -53,11 +54,43 @@ const (
 type partSizes [partCount]uint32
 
 type contents struct {
-	trace    index.Trace
-	texts    []uint32
+	trace   index.Trace
+	texts   lengths
+	heard   lengths
+	untyped []string
+	paths   []string
+	parts   []partSizes
+}
+
+type lengths struct {
+	sizes    []uint32
 	checksum uint32
-	paths    []string
-	parts    []partSizes
+}
+
+func lengthsOf(all []string) lengths {
+	l := lengths{sizes: make([]uint32, len(all))}
+	for i, one := range all {
+		l.sizes[i] = uint32(len(one))
+		l.checksum = frozen.Checksum(l.checksum, one)
+	}
+	return l
+}
+
+func (l lengths) split(data, what string) ([]string, error) {
+	if frozen.Checksum(0, data) != l.checksum {
+		return nil, fmt.Errorf(errTexts, ErrCorruptResults, what)
+	}
+	split := make([]string, len(l.sizes))
+	for i, size := range l.sizes {
+		if int(size) > len(data) {
+			return nil, fmt.Errorf(errLeftOver, ErrCorruptResults, i, len(l.sizes))
+		}
+		split[i], data = data[:size], data[size:]
+	}
+	if len(data) > 0 {
+		return nil, fmt.Errorf(errSpare, ErrCorruptResults, len(data), what)
+	}
+	return split, nil
 }
 
 type storedFile [partCount]string
@@ -67,6 +100,8 @@ type storedFile [partCount]string
 type Results struct {
 	trace     index.Trace
 	texts     []string
+	heard     []string
+	untyped   []string
 	paths     []string
 	files     []storedFile
 	returns   string
@@ -164,8 +199,12 @@ func decodeResults(sections []string, identity []byte) (*Results, error) {
 		return nil, err
 	}
 	held := contentsCodec().Thaw(sections[resultsHead])
-	r := &Results{trace: held.trace, texts: make([]string, len(held.texts)), paths: held.paths, files: make([]storedFile, len(held.paths)), returns: sections[resultsReturns], listeners: sections[resultsListeners]}
-	if err := r.readTexts(sections[resultsTexts], held); err != nil {
+	r := &Results{trace: held.trace, untyped: held.untyped, paths: held.paths, files: make([]storedFile, len(held.paths)), returns: sections[resultsReturns], listeners: sections[resultsListeners]}
+	var err error
+	if r.texts, err = held.texts.split(sections[resultsTexts], "sources"); err != nil {
+		return nil, err
+	}
+	if r.heard, err = held.heard.split(sections[resultsHeard], "words"); err != nil {
 		return nil, err
 	}
 	data := sections[resultsParts]
@@ -198,24 +237,8 @@ func decodeResults(sections []string, identity []byte) (*Results, error) {
 	return r, nil
 }
 
-func (r *Results) readTexts(data string, held *contents) error {
-	if frozen.Checksum(0, data) != held.checksum {
-		return fmt.Errorf(errTexts, ErrCorruptResults)
-	}
-	for i, size := range held.texts {
-		if int(size) > len(data) {
-			return fmt.Errorf(errLeftOver, ErrCorruptResults, i, len(held.texts))
-		}
-		r.texts[i], data = data[:size], data[size:]
-	}
-	if len(data) > 0 {
-		return fmt.Errorf(errSpare, ErrCorruptResults, len(data), "sources")
-	}
-	return nil
-}
-
 func (r *Results) Write(path string, identity []byte) error {
-	held := contents{trace: r.trace, texts: make([]uint32, len(r.texts)), paths: r.paths, parts: make([]partSizes, len(r.files))}
+	held := contents{trace: r.trace, texts: lengthsOf(r.texts), heard: lengthsOf(r.heard), untyped: r.untyped, paths: r.paths, parts: make([]partSizes, len(r.files))}
 	blocks := make([]string, 0, int(partCount)*len(r.files))
 	for i, file := range r.files {
 		for one, block := range file {
@@ -223,16 +246,12 @@ func (r *Results) Write(path string, identity []byte) error {
 			blocks = append(blocks, block)
 		}
 	}
-	for i, text := range r.texts {
-		held.texts[i] = uint32(len(text))
-		held.checksum = frozen.Checksum(held.checksum, text)
-	}
 	head, err := contentsCodec().Freeze(&held)
 	if err != nil {
 		return err
 	}
 	sections := make([][]string, resultsSections)
-	sections[resultsMark], sections[resultsHead], sections[resultsTexts], sections[resultsParts], sections[resultsReturns], sections[resultsListeners] = []string{string(fingerprint(identity))}, []string{head}, r.texts, blocks, []string{r.returns}, []string{r.listeners}
+	sections[resultsMark], sections[resultsHead], sections[resultsTexts], sections[resultsHeard], sections[resultsParts], sections[resultsReturns], sections[resultsListeners] = []string{string(fingerprint(identity))}, []string{head}, r.texts, r.heard, blocks, []string{r.returns}, []string{r.listeners}
 	return mapped.Write(path, resultsKind, sections...)
 }
 
@@ -270,7 +289,11 @@ func (s *Searcher) eachStored(r *Results, visit func(i, at int)) {
 func (s *Searcher) hold(r *Results) {
 	s.eachStored(r, func(i, at int) {
 		stored := r.files[at][partFacts]
-		s.memos[i] = &memo{stored: stored, unstorable: stored == ""}
+		m := &memo{stored: stored, unstorable: stored == ""}
+		if stored != "" {
+			m.heard, m.untyped = r.heard[at], r.untyped[at]
+		}
+		s.memos[i] = m
 	})
 	s.returned = sync.OnceValue(func() *inferredReturns {
 		returns := s.inferReturns()
@@ -302,12 +325,16 @@ func (s *Searcher) Results() (*Results, error) {
 		return nil, nil
 	}
 	sources, wirings := s.x.Sources(), s.wired()
-	r := &Results{trace: trace, texts: make([]string, len(sources)), paths: make([]string, len(sources)), files: make([]storedFile, len(sources))}
+	r := &Results{trace: trace, texts: make([]string, len(sources)), heard: make([]string, len(sources)), untyped: make([]string, len(sources)), paths: make([]string, len(sources)), files: make([]storedFile, len(sources))}
 	errs := make([]error, len(sources))
 	parallel.For(len(sources), func(i int) {
 		r.texts[i], r.paths[i] = sources[i].Src, sources[i].Path
 		m, scanned := s.memos[i], s.surveys[i]
 		r.files[i] = storedFile{partFacts: m.stored, partHooks: scanned.stored, partWiring: s.wiringData[i]}
+		r.heard[i], r.untyped[i] = m.heard, m.untyped
+		if known := m.facts.Load(); known != nil {
+			r.heard[i], r.untyped[i] = known.heard(), known.untyped
+		}
 		var failed [partCount]error
 		if m.analysed() {
 			r.files[i][partFacts], failed[partFacts] = frozenPart(factsCodec(), m.facts.Load())

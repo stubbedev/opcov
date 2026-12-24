@@ -3,6 +3,7 @@ package consumers
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -74,7 +75,45 @@ type memo struct {
 	once       sync.Once
 	facts      atomic.Pointer[facts]
 	stored     string
+	heard      string
+	untyped    string
 	unstorable bool
+}
+
+const heardSeparator = "\x00"
+
+func (f *facts) heard() string {
+	var words []string
+	for _, entry := range f.resolved {
+		words = entry.reference.appendWords(words)
+	}
+	if len(words) == 0 {
+		return heardSeparator
+	}
+	slices.Sort(words)
+	return heardSeparator + strings.Join(slices.Compact(words), heardSeparator) + heardSeparator
+}
+
+type hearing []string
+
+func hearingOf(needles map[string]bool) hearing {
+	h := hearing{heardSeparator + heardSeparator}
+	for needle := range needles {
+		h = append(h, heardSeparator+needle+heardSeparator)
+	}
+	return h
+}
+
+func (h hearing) in(heard string) bool {
+	return slices.ContainsFunc(h, func(pattern string) bool { return strings.Contains(heard, pattern) })
+}
+
+func (s *Searcher) unheard(f *framework, i int, h hearing) bool {
+	if _, narrowed := f.narrowed[i]; narrowed {
+		return false
+	}
+	m := s.memos[i]
+	return m.heard != "" && m.facts.Load() == nil && !h.in(m.heard)
 }
 
 func (m *memo) known() bool { return m.stored != "" || m.facts.Load() != nil }
@@ -477,11 +516,21 @@ func (s *Searcher) ChangedUses(request target.Request, changed ChangedLines) Sea
 	f := s.framework()
 	untyped := append(slices.Clone(f.registry.untyped), s.consult(request.Targets)...)
 	m := newMatcher(f, request.Targets, changed)
-	wanted := s.wanted(request)
-	parallel.For(len(wanted), func(i int) { s.facts(wanted[i]) })
-	needles := m.needles()
+	wanted, needles := s.wanted(request), m.needles()
+	h, unheard := hearingOf(needles), make([]bool, len(wanted))
+	parallel.For(len(wanted), func(at int) {
+		if unheard[at] = s.unheard(f, wanted[at], h); !unheard[at] {
+			s.facts(wanted[at])
+		}
+	})
 	var found []Use
-	for _, i := range wanted {
+	for at, i := range wanted {
+		if unheard[at] {
+			if failure := s.memos[i].untyped; failure != "" {
+				untyped = append(untyped, Untyped{Path: s.x.Sources()[i].Path, Error: failure})
+			}
+			continue
+		}
 		source, known := s.x.Sources()[i], s.settled(f, i)
 		if known.untyped != "" {
 			untyped = append(untyped, Untyped{Path: source.Path, Error: known.untyped})

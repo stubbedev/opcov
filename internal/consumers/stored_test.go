@@ -13,6 +13,7 @@ import (
 
 	"github.com/stubbedev/opcov/internal/frozen"
 	"github.com/stubbedev/opcov/internal/index"
+	"github.com/stubbedev/opcov/internal/target"
 )
 
 var projects = filepath.Join("..", "..", "testdata", "projects")
@@ -319,5 +320,28 @@ func TestOnlyAnUnchangedProjectReusesTheStoredListeners(t *testing.T) {
 	e.class("Source", "class Source", "public function make() { return new OtherRepo(); }")
 	if edited, _ := e.reusing(stored); edited.heldListeners != "" {
 		t.Error("the stored listeners are reused after an edit")
+	}
+}
+
+func TestASearchOverStoredResultsThawsOnlyTheFilesThatMayUseTheTarget(t *testing.T) {
+	e := returningProject(t)
+	fresh, _ := e.reusing("")
+	fresh.Warm()
+	s, _ := e.reusing(e.stored(fresh))
+	wanted, err := target.Parse(`method App\Shared\Repo::fetch`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := target.Request{Targets: []target.Target{wanted}}
+	_, alone := built(t, e.root, index.NewScans(nil))
+	got, want := s.Uses(request), alone.Uses(request)
+	if len(want.Uses) == 0 {
+		t.Fatal("nothing uses the target")
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the search over stored results finds\n%+v\nwant\n%+v", got, want)
+	}
+	if !slices.ContainsFunc(s.memos, func(m *memo) bool { return m.stored != "" && m.facts.Load() == nil }) {
+		t.Error("every stored file was thawed")
 	}
 }
