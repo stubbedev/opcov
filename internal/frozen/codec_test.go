@@ -6,7 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"unsafe"
+
+	memory "github.com/stubbedev/memory-go"
 
 	"github.com/stubbedev/opcov/internal/frozen"
 )
@@ -59,7 +60,7 @@ func filled() sample {
 	}
 }
 
-func frozenSample(t *testing.T, value sample) (*frozen.Codec[sample], string) {
+func frozenSample(t testing.TB, value sample) (*frozen.Codec[sample], string) {
 	t.Helper()
 	c, err := frozen.NewCodec[sample](square{}, unit{}, nested{})
 	if err != nil {
@@ -162,7 +163,7 @@ func TestEqualValuesFreezeToTheSameBytes(t *testing.T) {
 	var stored [2]string
 	for i, garbage := range []byte{0, 0xff} {
 		var value padded
-		raw := unsafe.Slice((*byte)(unsafe.Pointer(&value)), unsafe.Sizeof(value))
+		raw := memory.BorrowValueBytes(&value)
 		for at := range raw {
 			raw[at] = garbage
 		}
@@ -222,5 +223,17 @@ func TestWhatCannotBeFrozenIsRefused(t *testing.T) {
 		if _, err := c.Freeze(&refused.value); !errors.Is(err, refused.err) {
 			t.Errorf("Freeze of %s = %v, want %v", name, err, refused.err)
 		}
+	}
+}
+
+func BenchmarkThaw(b *testing.B) {
+	for name, value := range map[string]sample{"filled": filled(), "zero": {}} {
+		b.Run(name, func(b *testing.B) {
+			c, stored := frozenSample(b, value)
+			b.ReportAllocs()
+			for b.Loop() {
+				c.Thaw(stored)
+			}
+		})
 	}
 }

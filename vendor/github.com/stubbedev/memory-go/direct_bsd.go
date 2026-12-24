@@ -21,3 +21,5 @@ func osPopulate(p unsafe.Pointer, size int) error {
 	touchPages(p, size)
 	return nil
 }
+
+func osExcludeFromDumps(unsafe.Pointer, int) error { return nil }

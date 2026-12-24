@@ -35,3 +35,7 @@ func osPopulate(p unsafe.Pointer, size int) error {
 	}
 	return err
 }
+
+func osExcludeFromDumps(p unsafe.Pointer, size int) error {
+	return unix.Madvise(unsafe.Slice((*byte)(p), size), unix.MADV_DONTDUMP)
+}

@@ -11,17 +11,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type constMapping struct {
+var osMapAlign = osPageSize
+
+type fileMapping struct {
 	p    unsafe.Pointer
 	size int
 }
 
-func mapReadOnly(f *os.File, size int) (constMapping, error) {
-	p, err := unix.MmapPtr(int(f.Fd()), 0, nil, uintptr(size), unix.PROT_READ, unix.MAP_SHARED)
-	return constMapping{p: p, size: size}, err
+func osMapFile(fd uintptr, off int64, size int, access mapAccess) (fileMapping, error) {
+	prot, flags := unix.PROT_READ, unix.MAP_SHARED
+	if access != readShared {
+		prot |= unix.PROT_WRITE
+	}
+	if access == writePrivate {
+		flags = unix.MAP_PRIVATE
+	}
+	p, err := unix.MmapPtr(int(fd), off, nil, uintptr(size), prot, flags)
+	return fileMapping{p: p, size: size}, err
 }
 
-func (m constMapping) unmap() error { return unix.MunmapPtr(m.p, uintptr(m.size)) }
+func (m fileMapping) unmap() error { return unix.MunmapPtr(m.p, uintptr(m.size)) }
 
 func syncDir(path string) error {
 	d, err := os.Open(filepath.Clean(path))

@@ -45,7 +45,7 @@ linters:
           - gosec
           - unparam
       # These files are the audited boundary between typed values and raw memory.
-      - path: ^(allocator|arena|const|direct|direct_bsd|direct_linux|direct_unix|direct_windows|guard|guard_unchecked|guarded|guarded_unix|guarded_windows|layout|memory|populate|profile|protect|region|region_file|region_file_unix|region_file_windows|const_region|filemap_unix|filemap_windows|image|live|span|string)\.go$
+      - path: ^(allocator|arena|const|direct|direct_bsd|direct_linux|direct_unix|direct_windows|guard|guard_unchecked|guarded|guarded_unix|guarded_windows|layout|memory|populate|profile|protect|region|region_file|region_file_unix|region_file_windows|const_region|const_file|borrow|filemap_unix|filemap_windows|image|live|mapping|pinned|secret|settable|span)\.go$
         linters:
           - gosec
         text: G103
@@ -64,7 +64,7 @@ linters:
         linters:
           - gosec
         text: G115
-      - path: ^(hashmap/strings|hashmap/frozen|internal/frozen/text|intern/file|intern/frozen|intern/intern|pool/pool|union/union)\.go$
+      - path: ^(intern/file|internal/raw/raw|pool/pool)\.go$
         linters:
           - gosec
         text: G103

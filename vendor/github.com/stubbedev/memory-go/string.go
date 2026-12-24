@@ -1,7 +1,5 @@
 package memory
 
-import "unsafe"
-
 // String owns off-heap UTF-8 bytes. Unlike a Go string it may be stored
 // off-heap. FreeString releases it. The zero String is empty. It is not
 // comparable, because == could only compare addresses; compare with String().
@@ -40,10 +38,7 @@ func (s String) Len() int { return s.b.Len() }
 // String returns s as a Go string without copying. The result reads freed
 // memory once s is freed or appended to, so copy it with strings.Clone to
 // keep it longer. It panics if s is already freed.
-func (s String) String() string {
-	b := s.b.Elems()
-	return unsafe.String(unsafe.SliceData(b), len(b))
-}
+func (s String) String() string { return BorrowString(s.b.Elems()) }
 
 // Bytes returns the bytes of s, valid until s is freed or appended to. It
 // panics if s is already freed.

@@ -10,8 +10,8 @@ import (
 )
 
 func mapRegionFile(f *os.File, size int) (unsafe.Pointer, uintptr, error) {
-	p, err := unix.MmapPtr(int(f.Fd()), 0, nil, uintptr(size), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-	return p, 0, err
+	m, err := osMapFile(f.Fd(), 0, size, writeShared)
+	return m.p, 0, err
 }
 
 func unmapRegionFile(_ *regionFile, p unsafe.Pointer, size, _ int) error {

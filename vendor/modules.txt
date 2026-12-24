@@ -25,9 +25,10 @@ github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer
 # github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33
 ## explicit; go 1.27.5
 github.com/stubbedev/fsd
-# github.com/stubbedev/memory-go v0.8.0
+# github.com/stubbedev/memory-go v0.10.0
 ## explicit; go 1.27.5
 github.com/stubbedev/memory-go
+github.com/stubbedev/memory-go/internal/raw
 # github.com/stubbedev/phpkit v0.0.0-20261224053200-5710f6f552c2
 ## explicit; go 1.27.5
 github.com/stubbedev/phpkit/analyzer

@@ -51,3 +51,9 @@ func osShrink(p unsafe.Pointer, size, to int) (bool, error) {
 	}
 	return true, nil
 }
+
+func osLock(p unsafe.Pointer, size int) error { return unix.Mlock(unsafe.Slice((*byte)(p), size)) }
+
+func osUnlock(p unsafe.Pointer, size int) error {
+	return unix.Munlock(unsafe.Slice((*byte)(p), size))
+}

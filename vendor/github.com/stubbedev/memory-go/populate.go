@@ -34,7 +34,7 @@ func Populate[T any](s Slice[T]) error {
 		return nil
 	}
 	s.Elems()
-	return populate(unsafe.Pointer(s.p), sizeOf[T](s.n))
+	return populate(s.p, sizeOf[T](s.n))
 }
 
 // Populate makes the current elements of r resident now, like the function

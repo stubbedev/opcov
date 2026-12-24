@@ -9,20 +9,23 @@ import (
 // ConstRef is a read-only, non-owning reference to an off-heap T: it hands out
 // copies, never a pointer to write through. It may be stored off-heap. The zero
 // ConstRef is nil.
-type ConstRef[T any] struct{ p *T }
+type ConstRef[T any] struct {
+	_ [0]*T
+	p unsafe.Pointer
+}
 
 func (ConstRef[T]) offHeap() {}
 
 // Load returns a copy of the T, valid to read as long as its owner is. It
 // panics if r is nil.
-func (r ConstRef[T]) Load() T { return *r.p }
+func (r ConstRef[T]) Load() T { return *(*T)(r.p) }
 
 // IsNil reports whether r refers to nothing.
 func (r ConstRef[T]) IsNil() bool { return r.p == nil }
 
 // Const returns a read-only reference to the T. It panics if the T is already
 // freed.
-func (p Ptr[T]) Const() ConstRef[T] { return ConstRef[T]{p: p.Value()} }
+func (p Ptr[T]) Const() ConstRef[T] { return ConstRef[T]{p: unsafe.Pointer(p.Value())} }
 
 // Const returns a read-only reference to the T.
 func (r Ref[T]) Const() ConstRef[T] { return ConstRef[T](r) }
@@ -31,7 +34,8 @@ func (r Ref[T]) Const() ConstRef[T] { return ConstRef[T](r) }
 // hands out copies, never a pointer or slice to write through. It may be stored
 // off-heap. The zero ConstView is empty.
 type ConstView[T any] struct {
-	p *T
+	_ [0]*T
+	p unsafe.Pointer
 	n int
 }
 
@@ -45,7 +49,7 @@ func (v ConstView[T]) At(i int) T { return v.elems()[i] }
 
 // Ref returns a read-only reference to element i. It panics if i is out of
 // range.
-func (v ConstView[T]) Ref(i int) ConstRef[T] { return ConstRef[T]{p: &v.elems()[i]} }
+func (v ConstView[T]) Ref(i int) ConstRef[T] { return ConstRef[T]{p: unsafe.Pointer(&v.elems()[i])} }
 
 // View returns elements [from, to). It panics if the range is out of bounds.
 func (v ConstView[T]) View(from, to int) ConstView[T] {
@@ -55,7 +59,7 @@ func (v ConstView[T]) View(from, to int) ConstView[T] {
 	if from == to {
 		return ConstView[T]{}
 	}
-	return ConstView[T]{p: &v.elems()[from], n: to - from}
+	return ConstView[T]{p: unsafe.Pointer(&v.elems()[from]), n: to - from}
 }
 
 // CopyTo copies the elements into dst, as many as fit, and returns how many it
@@ -84,11 +88,11 @@ func (v ConstView[T]) Values() iter.Seq[T] {
 	}
 }
 
-func (v ConstView[T]) elems() []T { return unsafe.Slice(v.p, v.n) }
+func (v ConstView[T]) elems() []T { return unsafe.Slice((*T)(v.p), v.n) }
 
 // ConstString returns the bytes of v as a string without copying, valid as
 // long as their owner is.
-func ConstString(v ConstView[byte]) string { return unsafe.String(v.p, v.n) }
+func ConstString(v ConstView[byte]) string { return unsafe.String((*byte)(v.p), v.n) }
 
 func constOf[T any](elems []T) ConstView[T] { return viewOf(elems).Const() }
 

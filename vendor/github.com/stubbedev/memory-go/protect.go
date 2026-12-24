@@ -82,8 +82,8 @@ func protectSlice[T any](a Allocator, s Slice[T], frozen bool) error {
 	if err != nil {
 		return err
 	}
-	if err := d.protect(unsafe.Pointer(s.p), size, frozen); err != nil {
-		return fmt.Errorf("memory: %s %d×%s at %#x: %w", verb, s.n, reflect.TypeFor[T](), uintptr(unsafe.Pointer(s.p)), err)
+	if err := d.protect(s.p, size, frozen); err != nil {
+		return fmt.Errorf("memory: %s %d×%s at %#x: %w", verb, s.n, reflect.TypeFor[T](), uintptr(s.p), err)
 	}
 	return nil
 }

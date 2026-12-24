@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"unsafe"
 )
 
 // Pinned is a Go pointer to a T on the Go heap that may be stored off-heap,
@@ -13,13 +14,16 @@ import (
 //
 // Only pointers can be pinned. To keep a func or another pointer-shaped value
 // off-heap, pin a pointer to a variable holding it, such as a *func().
-type Pinned[T any] struct{ p *T }
+type Pinned[T any] struct {
+	_ [0]*T
+	p unsafe.Pointer
+}
 
 func (Pinned[T]) offHeap() {}
 
 // Value returns the pinned pointer. It is valid until the T is unpinned;
 // using it after Unpin is not detected.
-func (p Pinned[T]) Value() *T { return p.p }
+func (p Pinned[T]) Value() *T { return (*T)(p.p) }
 
 // IsNil reports whether p refers to nothing.
 func (p Pinned[T]) IsNil() bool { return p.p == nil }
@@ -58,7 +62,7 @@ func Pin[T any](ps *Pins, p *T) Pinned[T] {
 		ps.live[p] = e
 	}
 	e.n++
-	return Pinned[T]{p: p}
+	return Pinned[T]{p: unsafe.Pointer(p)}
 }
 
 // Unpin clears *p and then releases the pin it held, so the handle being
@@ -67,7 +71,7 @@ func Pin[T any](ps *Pins, p *T) Pinned[T] {
 // the nil Pinned does nothing; unpinning a pointer ps does not hold pinned
 // panics.
 func Unpin[T any](ps *Pins, p *Pinned[T]) {
-	ptr := p.p
+	ptr := p.Value()
 	if ptr == nil {
 		return
 	}

@@ -7,8 +7,12 @@ import (
 )
 
 // Ptr owns a single off-heap T allocated by New. Free releases it. The zero
-// Ptr is nil.
-type Ptr[T any] struct{ p *T }
+// Ptr is nil. As with every handle to memory, two of them are equal, to == and to
+// reflect.DeepEqual, if they refer to the same memory, whatever it holds.
+type Ptr[T any] struct {
+	_ [0]*T
+	p unsafe.Pointer
+}
 
 func (Ptr[T]) offHeap() {}
 
@@ -16,9 +20,9 @@ func (Ptr[T]) offHeap() {}
 // the T is already freed.
 func (p Ptr[T]) Value() *T {
 	if p.p != nil {
-		checkLive(unsafe.Pointer(p.p), sizeOf[T](1))
+		checkLive(p.p, sizeOf[T](1))
 	}
-	return p.p
+	return (*T)(p.p)
 }
 
 // IsNil reports whether p refers to nothing.
@@ -26,17 +30,20 @@ func (p Ptr[T]) IsNil() bool { return p.p == nil }
 
 // Ref returns a non-owning reference to the T. It panics if the T is already
 // freed.
-func (p Ptr[T]) Ref() Ref[T] { return Ref[T]{p: p.Value()} }
+func (p Ptr[T]) Ref() Ref[T] { return Ref[T]{p: unsafe.Pointer(p.Value())} }
 
 // Ref is a non-owning reference to an off-heap T, such as an element of a
 // Slice or a value in a typedarena. It cannot be freed on its own. The zero
 // Ref is nil.
-type Ref[T any] struct{ p *T }
+type Ref[T any] struct {
+	_ [0]*T
+	p unsafe.Pointer
+}
 
 func (Ref[T]) offHeap() {}
 
 // Value returns a Go pointer to the T, valid as long as its owner is.
-func (r Ref[T]) Value() *T { return r.p }
+func (r Ref[T]) Value() *T { return (*T)(r.p) }
 
 // IsNil reports whether r refers to nothing.
 func (r Ref[T]) IsNil() bool { return r.p == nil }
@@ -44,7 +51,8 @@ func (r Ref[T]) IsNil() bool { return r.p == nil }
 // Slice owns n consecutive off-heap Ts allocated by MakeSlice or ResizeSlice.
 // FreeSlice releases them. The zero Slice is empty.
 type Slice[T any] struct {
-	p *T
+	_ [0]*T
+	p unsafe.Pointer
 	n int
 }
 
@@ -60,8 +68,8 @@ func (s Slice[T]) Elems() []T {
 	if s.n == 0 {
 		return nil
 	}
-	checkLive(unsafe.Pointer(s.p), sizeOf[T](s.n))
-	return unsafe.Slice(s.p, s.n)
+	checkLive(s.p, sizeOf[T](s.n))
+	return unsafe.Slice((*T)(s.p), s.n)
 }
 
 // Ref returns a non-owning reference to element i, valid until s is resized
@@ -70,8 +78,9 @@ func (s Slice[T]) Ref(i int) Ref[T] {
 	if uint(i) >= uint(s.n) {
 		panic(fmt.Sprintf("memory: index out of range [%d] with length %d", i, s.n))
 	}
-	checkLive(unsafe.Pointer(s.p), sizeOf[T](s.n))
-	return Ref[T]{p: (*T)(unsafe.Add(unsafe.Pointer(s.p), uintptr(i)*unsafe.Sizeof(*s.p)))}
+	checkLive(s.p, sizeOf[T](s.n))
+	var zero T
+	return Ref[T]{p: unsafe.Add(s.p, uintptr(i)*unsafe.Sizeof(zero))}
 }
 
 // New allocates a zeroed T.
@@ -84,7 +93,7 @@ func New[T any](a Allocator) (Ptr[T], error) {
 	if err != nil {
 		return Ptr[T]{}, fmt.Errorf("memory: allocate %s: %w", reflect.TypeFor[T](), err)
 	}
-	return Ptr[T]{p: (*T)(p)}, nil
+	return Ptr[T]{p: p}, nil
 }
 
 // Free releases p, which must come from New on the same allocator. Freeing a
@@ -94,7 +103,7 @@ func Free[T any](a Allocator, p Ptr[T]) error {
 	if p.IsNil() {
 		return nil
 	}
-	if err := a.free(unsafe.Pointer(p.p), sizeOf[T](1)); err != nil {
+	if err := a.free(p.p, sizeOf[T](1)); err != nil {
 		return fmt.Errorf("memory: free %s: %w", reflect.TypeFor[T](), err)
 	}
 	return nil
@@ -121,14 +130,14 @@ func ResizeSlice[T any](a Allocator, s Slice[T], n int) (Slice[T], error) {
 	if n == 0 {
 		return Slice[T]{}, FreeSlice(a, s)
 	}
-	p, err := a.realloc(unsafe.Pointer(s.p), sizeOf[T](s.n), size)
+	p, err := a.realloc(s.p, sizeOf[T](s.n), size)
 	if err != nil {
 		err = fmt.Errorf("memory: resize %d×%s to %d: %w", s.n, reflect.TypeFor[T](), n, err)
 	}
 	if p == nil {
 		return s, err
 	}
-	return Slice[T]{p: (*T)(p), n: n}, err
+	return Slice[T]{p: p, n: n}, err
 }
 
 // FreeSlice releases s. Freeing the empty Slice does nothing. Freeing s twice,
@@ -137,7 +146,7 @@ func FreeSlice[T any](a Allocator, s Slice[T]) error {
 	if s.n == 0 {
 		return nil
 	}
-	if err := a.free(unsafe.Pointer(s.p), sizeOf[T](s.n)); err != nil {
+	if err := a.free(s.p, sizeOf[T](s.n)); err != nil {
 		return fmt.Errorf("memory: free %d×%s: %w", s.n, reflect.TypeFor[T](), err)
 	}
 	return nil
@@ -146,7 +155,8 @@ func FreeSlice[T any](a Allocator, s Slice[T]) error {
 // View is a non-owning handle to consecutive off-heap Ts, such as part of a
 // Slice. It cannot be freed on its own. The zero View is empty.
 type View[T any] struct {
-	p *T
+	_ [0]*T
+	p unsafe.Pointer
 	n int
 }
 
@@ -157,7 +167,7 @@ func (v View[T]) Len() int { return v.n }
 
 // Elems returns the elements as a Go slice, valid as long as their owner is.
 // Its capacity equals its length.
-func (v View[T]) Elems() []T { return unsafe.Slice(v.p, v.n) }
+func (v View[T]) Elems() []T { return unsafe.Slice((*T)(v.p), v.n) }
 
 // View returns a non-owning handle to elements [from, to), valid until s is
 // resized or freed. It panics if the range is out of bounds or s is already
@@ -172,7 +182,7 @@ func viewOf[T any](elems []T) View[T] {
 	if len(elems) == 0 {
 		return View[T]{}
 	}
-	return View[T]{p: unsafe.SliceData(elems), n: len(elems)}
+	return View[T]{p: unsafe.Pointer(unsafe.SliceData(elems)), n: len(elems)}
 }
 
 // NewUninit is New without zeroing: the T holds whatever the memory held. Use
@@ -188,7 +198,7 @@ func NewUninit[T any](a Allocator) (Ptr[T], error) {
 	if err != nil {
 		return Ptr[T]{}, fmt.Errorf("memory: allocate %s: %w", reflect.TypeFor[T](), err)
 	}
-	return Ptr[T]{p: (*T)(p)}, nil
+	return Ptr[T]{p: p}, nil
 }
 
 // MakeSliceUninit is MakeSlice without zeroing: the elements hold whatever the
@@ -227,7 +237,7 @@ func NewFrom[T any](a Allocator, value T) (Ptr[T], error) {
 	if err != nil {
 		return Ptr[T]{}, err
 	}
-	*p.p = value
+	*(*T)(p.p) = value
 	return p, nil
 }
 
@@ -251,5 +261,5 @@ func makeSlice[T any](a Allocator, n, align int, f fill) (Slice[T], error) {
 	if err != nil {
 		return Slice[T]{}, fmt.Errorf("memory: allocate %d×%s: %w", n, reflect.TypeFor[T](), err)
 	}
-	return Slice[T]{p: (*T)(p), n: n}, nil
+	return Slice[T]{p: p, n: n}, nil
 }

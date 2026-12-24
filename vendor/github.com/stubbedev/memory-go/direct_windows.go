@@ -74,3 +74,13 @@ func osPopulate(p unsafe.Pointer, size int) error {
 	touchPages(p, size)
 	return nil
 }
+
+func osLock(p unsafe.Pointer, size int) error {
+	return windows.VirtualLock(uintptr(p), uintptr(size))
+}
+
+func osUnlock(p unsafe.Pointer, size int) error {
+	return windows.VirtualUnlock(uintptr(p), uintptr(size))
+}
+
+func osExcludeFromDumps(unsafe.Pointer, int) error { return nil }

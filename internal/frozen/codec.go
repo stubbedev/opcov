@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"unsafe"
+
+	memory "github.com/stubbedev/memory-go"
 )
 
 const (
@@ -438,7 +440,7 @@ func (s *shapes) thaw(frozen string) (base, root unsafe.Pointer) {
 	t := trailerOf(frozen)
 	words := make([]uint64, max(t.size, Alignment)/Alignment)
 	base = unsafe.Pointer(unsafe.SliceData(words))
-	copy(unsafe.Slice((*byte)(base), t.size), frozen)
+	copy(memory.BorrowBytes(words)[:t.size], frozen)
 	relocations := frozen[t.size : t.size+relocationSize*t.relocations]
 	nested := frozen[len(relocations)+int(t.size):][:t.nested]
 	var maps []unsafe.Pointer
