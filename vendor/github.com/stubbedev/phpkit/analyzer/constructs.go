@@ -1,27 +1,13 @@
 package analyzer
 
 import (
-	"strings"
-
 	"github.com/stubbedev/phpkit/ast"
-	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
 
 const paramStatus = "status"
-
-func (a *Analyzer) constructNamed(name string) (token.Kind, bool) {
-	name = lexer.TrimLeadingSeparator(name)
-	switch {
-	case strings.EqualFold(name, token.TextClone):
-		return token.Clone, a.cb.Version() >= token.PHP85
-	case strings.EqualFold(name, token.TextExit), strings.EqualFold(name, token.TextDie):
-		return token.Exit, true
-	}
-	return token.Invalid, false
-}
 
 func (a *Analyzer) constructCalled(construct token.Kind, c ast.Call, s *scope) types.Type {
 	if construct == token.Clone {

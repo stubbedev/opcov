@@ -53,6 +53,21 @@ func (a *Analyzer) sizedTo(t types.Type, size int) types.Type {
 	return sized
 }
 
+func (a *Analyzer) sizedOtherThan(t types.Type, size int) types.Type {
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindShape || atom.Unsealed() || requiredItems(atom) != atom.Len()-1 {
+			return atom, true
+		}
+		switch size {
+		case atom.Len() - 1:
+			return a.arena.Shape(atom.SpecWith(a.presentItems(atom, true))), true
+		case atom.Len():
+			return a.arena.Shape(atom.SpecWith(a.presentItems(atom, false))), true
+		}
+		return atom, true
+	})
+}
+
 func (a *Analyzer) sizedItems(list types.Type, size int) []types.Type {
 	items := make([]types.Type, size)
 	for i := range items {

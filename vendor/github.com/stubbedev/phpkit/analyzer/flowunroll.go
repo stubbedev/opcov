@@ -12,7 +12,7 @@ const (
 )
 
 func (a *Analyzer) unrolledKeys(f ast.Foreach, iterated types.Type) (int, bool) {
-	if f.ByRef() || f.Value().Kind() != ast.KindVariable || !f.Key().IsNil() && f.Key().Kind() != ast.KindVariable || iterated.IsNil() {
+	if a.infersFromValidParts() || f.ByRef() || f.Value().Kind() != ast.KindVariable || !f.Key().IsNil() && f.Key().Kind() != ast.KindVariable || iterated.IsNil() {
 		return 0, false
 	}
 	keys := 0
@@ -100,7 +100,7 @@ func (a *Analyzer) unroll(f ast.Foreach, iterated valued, keys int, s *scope) {
 	defer a.release(start)
 	var body, ends *scope
 	for shape := range iterated.typ.Atoms() {
-		entries, end := a.unrolledShape(f, shape, iterated.native, start)
+		entries, end := a.unrolledShape(f, valued{shape, iterated.native, iterated.overflows}, start)
 		if entries == nil {
 			continue
 		}
@@ -173,13 +173,13 @@ func (a *Analyzer) beyondKeys(f ast.Foreach, iterated valued, body, ends *scope)
 	a.release(head)
 }
 
-func (a *Analyzer) unrolledShape(f ast.Foreach, shape, native types.Type, s *scope) (entries, end *scope) {
+func (a *Analyzer) unrolledShape(f ast.Foreach, shape valued, s *scope) (entries, end *scope) {
 	chain := a.clone(s)
 	walked := 0
 	var held iteration
-	for item := range shape.Elems() {
+	for item := range shape.typ.Elems() {
 		iter := a.clone(chain)
-		held = a.itemIteration(shape, item, native)
+		held = a.itemIteration(shape, item)
 		a.bindIteration(f, held, iter)
 		a.collect(&entries, iter)
 		walked++

@@ -41,6 +41,7 @@ func (a *Analyzer) match(m ast.Match, s *scope) types.Type {
 	after.exited = true
 	last, silent := a.flow.last, a.silent
 	mark, nativeMark := len(a.typeBuf), len(a.nativeBuf)
+	var overflows overflow
 	for i, arm := range m.Arms().All() {
 		branch, taken := a.armTaken(&matched, arm.Conds(), rest, i == m.Arms().Len()-1)
 		if matched.settled {
@@ -51,9 +52,11 @@ func (a *Analyzer) match(m ast.Match, s *scope) types.Type {
 		a.flow.unused = a.flow.unused[:len(a.flow.unused)-1]
 		if taken.documented {
 			a.typeBuf = append(a.typeBuf, body.typ)
+			overflows |= body.overflows & overflowsTyped
 		}
 		if taken.natively {
 			a.nativeBuf = append(a.nativeBuf, body.native)
+			overflows |= body.overflows & overflowsNatively
 		}
 		branch.exited = branch.exited || body.typ.Kind() == types.KindNever && ends(arm.Body())
 		a.absorb(after, branch)
@@ -74,7 +77,7 @@ func (a *Analyzer) match(m ast.Match, s *scope) types.Type {
 	} else {
 		a.replace(s, after)
 	}
-	a.sourced = heldSource(normalized(t, native))
+	a.sourced = heldSource(normalized(t, native).overflowing(overflows))
 	return t
 }
 
@@ -145,9 +148,9 @@ func (a *Analyzer) armTruth(m *matching, cond ast.Expr, v valued) decision {
 	case a.dynamic(m.subject) || a.dynamic(cond):
 		return certainly(types.MaybeTruthy)
 	}
-	d := certainly(a.identical(m.remaining.typ, v.typ))
+	d := certainly(a.related(m.remaining, v, false, a.identical))
 	if d.truth != types.MaybeTruthy && (!m.remaining.certain() || !v.certain()) {
-		d.natively = a.identical(a.orMixed(m.remaining.native), a.orMixed(v.native))
+		d.natively = a.related(m.remaining, v, true, a.identical)
 	}
 	a.condition(cond, d)
 	return d
@@ -158,6 +161,10 @@ func (a *Analyzer) exhaustive(m ast.Match, mark int) {
 		return
 	}
 	remaining, ok := a.unmatched(m, mark)
+	if !ok {
+		remaining, ok = a.evaluatedType(m.Subject(), mark)
+		ok = ok && (remaining.Kind() == types.KindMixed && !remaining.Unresolved() || a.anyOf(remaining, unboundTemplate))
+	}
 	if !ok || remaining.Kind() == types.KindNever || a.handles(a.arena.Named(token.TextUnhandledMatch, types.Exact)) {
 		return
 	}

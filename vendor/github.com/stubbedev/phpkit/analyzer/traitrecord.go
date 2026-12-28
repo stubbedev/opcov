@@ -101,7 +101,22 @@ func (in *recorder) unionOf(first types.ID, others []otherNode, of func(otherNod
 		}
 	}
 	in.use.types = given
-	return in.arena.Union(given...).ID()
+	return in.widened(given).ID()
+}
+
+func (in *recorder) widened(given []types.Type) types.Type {
+	for len(given) > 1 {
+		half := given[:0]
+		for pair := range slices.Chunk(given, 2) {
+			joined := pair[0]
+			if len(pair) == 2 {
+				joined = in.arena.Widen(pair...)
+			}
+			half = append(half, joined)
+		}
+		given = half
+	}
+	return given[0]
 }
 
 func (in *recorder) union(x, y types.ID) types.ID {
@@ -116,7 +131,7 @@ func (in *recorder) union(x, y types.ID) types.ID {
 		if in.use.unions == nil {
 			in.use.unions = map[idPair]types.ID{}
 		}
-		union = in.arena.Union(in.typ(x), in.typ(y)).ID()
+		union = in.arena.Widen(in.typ(x), in.typ(y)).ID()
 		in.use.unions[idPair{x, y}] = union
 	}
 	return union

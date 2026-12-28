@@ -4,7 +4,8 @@ package hostfs
 
 import (
 	"os"
-	"unsafe"
+
+	memory "github.com/stubbedev/memory-go"
 )
 
 func walkHost(root string, visit Visit) error {
@@ -25,7 +26,7 @@ func walkDir(dir []byte, visit Visit) error {
 	}
 	for _, e := range entries {
 		path := appendEntry(dir, e.Name())
-		if visit(unsafe.String(unsafe.SliceData(path), len(path)), e.IsDir()) && e.IsDir() { //nolint:gosec // the path is not changed while visit runs
+		if visit(memory.BorrowString(path), e.IsDir()) && e.IsDir() {
 			if err := walkDir(path, visit); err != nil {
 				return err
 			}

@@ -361,6 +361,18 @@ func (a *Arena) nonEmptyArray(array Type) Type {
 	return a.add(n)
 }
 
+func (a *Arena) possiblyEmptyArray(array Type) Type {
+	n := *a.Import(array).n()
+	n.flags &^= flagNonEmpty
+	return a.add(n)
+}
+
+func (a *Arena) withArrayValue(array, value Type) Type {
+	n := *a.Import(array).n()
+	n.b = uint32(a.own(value))
+	return a.add(n)
+}
+
 func (a *Arena) BoundedList(key, value Type, s Size) Type {
 	return a.add(node{kind: KindList, flags: sizeFlag(s), a: a.listBound(key), b: uint32(a.own(value))})
 }

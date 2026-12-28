@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
@@ -32,6 +33,7 @@ type exit struct {
 func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 	e := exit{loop: true}
 	var iterates bool
+	var iterated types.Type
 	entry := a.isolated(s)
 	defer a.release(entry)
 	switch st.Kind() {
@@ -41,10 +43,12 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 	case ast.KindForeach:
 		f := ast.Narrow[ast.Foreach](st)
 		t := a.expr(f.Subject(), s)
+		iterated = t
 		subject := a.after(f.Subject(), t)
-		a.iterated(t, f.Subject().Span())
+		a.iterated(t, f.Subject().Span(), s)
 		a.iterationThrows(f, t)
-		if a.allOf(t, emptyShape) {
+		a.rewound(f.Subject(), t, s)
+		if a.allOf(t, types.IsEmptyShape) {
 			a.unentered(f, subject, s)
 			return
 		}
@@ -76,11 +80,12 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 	next := a.rejoin(start, back)
 	a.release(head)
 	head = next
-	deferred := a.deferredUnrolls
+	deferred, advances := a.deferredUnrolls, false
 	for round := 1; ; round++ {
 		issues, thrown, points := len(a.issues), len(a.flow.thrown), len(a.flow.points)
 		a.flow.mixed.lost = lost
 		back, out = a.pass(st, head)
+		advances = !back.exited
 		keepForeachReferences(out, back)
 		written = a.iterationWritten(st, &a.exits[len(a.exits)-1], back)
 		if iterates || st.Kind() == ast.KindForeach {
@@ -88,6 +93,9 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 			out = a.exhausted(st, back)
 		}
 		if !iterates && st.Kind() == ast.KindForeach {
+			if left := a.exits[len(a.exits)-1].scope; left != nil {
+				a.absorb(out, left)
+			}
 			unentered := a.clone(s)
 			a.neverEntered(ast.Narrow[ast.Foreach](st).Subject(), unentered)
 			a.absorb(out, unentered)
@@ -121,6 +129,9 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 		a.rewrite(f, iteration{key: e.key, value: e.value}, written, s)
 	}
 	a.leave(s)
+	if iterating && advances {
+		a.finished(f.Subject(), iterated, s)
+	}
 	switch {
 	case s.exited:
 	case st.Kind() == ast.KindFor, st.Kind() == ast.KindWhile && !iterates:
@@ -131,7 +142,7 @@ func (a *Analyzer) loop(st ast.Stmt, s *scope) {
 }
 
 func (a *Analyzer) isolated(s *scope) *scope {
-	if a.features&FeatureIsolateLoopScopes != 0 {
+	if a.features&FeatureIsolateLoopScopes != 0 && !a.infersFromValidParts() {
 		return a.clone(s)
 	}
 	entry := a.fresh()
@@ -269,22 +280,9 @@ func (a *Analyzer) rewrite(f ast.Foreach, before, written iteration, s *scope) {
 		return
 	}
 	rewritten := func(array, key, value types.Type) types.Type {
-		return a.arena.Map(array, func(atom types.Type) (types.Type, bool) {
-			if atom.Kind() == types.KindShape && !atom.Unsealed() {
-				return a.withItems(atom, func(item types.Type) types.Type {
-					return a.arena.ShapeItem(item.Key(), value, item.Optional())
-				})
-			}
-			size := types.MaybeEmpty
-			if atom.NonEmpty() {
-				size = types.NonEmptySize
-			}
-			if atom.Kind() == types.KindList {
-				return a.arena.List(value, size), true
-			}
-			return a.arena.Array(key, value, size), true
-		})
+		return a.arena.Map(array, func(atom types.Type) (types.Type, bool) { return a.revalued(atom, key, value), true })
 	}
+
 	after := certain(rewritten(array.typ, written.key.typ, written.value.typ))
 	if !array.certain() || !written.key.certain() || !written.value.certain() {
 		after = normalized(after.typ, rewritten(array.native, a.orArrayKey(written.key.native), a.orMixed(written.value.native)))
@@ -296,9 +294,23 @@ func (a *Analyzer) rewrite(f ast.Foreach, before, written iteration, s *scope) {
 	s.rewritePath(name, after)
 }
 
+func (a *Analyzer) revalued(array, key, value types.Type) types.Type {
+	switch {
+	case types.IsSealedShape(array):
+		if shape, changed := a.withItems(array, func(item types.Type) types.Type { return a.arena.ShapeItem(item.Key(), value, item.Optional()) }); changed {
+			return shape
+		}
+		return array
+	case array.Kind() == types.KindList:
+		return a.arena.List(value, sizeOf(array.NonEmpty()))
+	}
+	return a.arena.Array(key, value, sizeOf(array.NonEmpty()))
+}
+
 func (a *Analyzer) rejoin(entry, back *scope) *scope {
 	next := a.clone(entry)
 	back.vars = slices.DeleteFunc(back.vars, func(v variable) bool { return isForeachReferenceKey(v.name) && entry.find(v.name) < 0 })
+	back.facts = slices.DeleteFunc(back.facts, func(f fact) bool { return strings.Contains(f.subject, token.TextLeftParen) })
 	a.absorb(next, back)
 	a.release(back)
 	return next
@@ -413,8 +425,6 @@ func (a *Analyzer) skipped(met tested, loop ast.Stmt, s *scope) {
 
 func nonEmptyArray(t types.Type) bool { return isArray(t) && t.NonEmpty() }
 
-func emptyShape(t types.Type) bool { return sealedShape(t) && t.Len() == 0 }
-
 func (a *Analyzer) unentered(f ast.Foreach, iterated valued, s *scope) {
 	key, value := a.iterateValue(iterated)
 	a.exits = append(a.exits, exit{loop: true, final: true, key: key, value: value})
@@ -480,8 +490,8 @@ func (a *Analyzer) enter(cond ast.Expr, s *scope) (*scope, tested) {
 }
 
 func (a *Analyzer) enterTest(cond ast.Expr, s *scope) (*scope, tested) {
-	a.loopTest = cond.Span()
-	defer func() { a.loopTest = ast.Span{} }()
+	a.loopTail = conjoinedTail(cond)
+	defer func() { a.loopTail = ast.Expr{} }()
 	return a.enter(cond, s)
 }
 
@@ -534,7 +544,7 @@ func (a *Analyzer) same(x, y *scope) bool {
 		if !x.links.equal(v.links, o.links) {
 			return false
 		}
-		o.links, o.by, o.mixed, o.passed = v.links, v.by, v.mixed, v.passed
+		o.links, o.by, o.mixed, o.passed, o.partly = v.links, v.by, v.mixed, v.passed, v.partly
 		if o != v {
 			return false
 		}
@@ -545,6 +555,7 @@ func (a *Analyzer) same(x, y *scope) bool {
 func (a *Analyzer) widen(next, head *scope) {
 	next.setters = slices.DeleteFunc(next.setters, func(p setterPath) bool { return !slices.Contains(head.setters, p) })
 	in := scopeCursor{scope: head}
+	next.vars = slices.DeleteFunc(next.vars, func(v variable) bool { return v.path && !isExclusionKey(v.name) && head.find(v.name) < 0 })
 	for i := range next.vars {
 		if j := in.find(next.vars[i].name); j >= 0 {
 			next.vars[i].valued = head.vars[j].with(next.vars[i].valued, a.widenedPass)
@@ -651,5 +662,3 @@ func (a *Analyzer) collect(dst **scope, s *scope) {
 		a.absorb(*dst, s)
 	}
 }
-
-func sealedShape(t types.Type) bool { return t.Kind() == types.KindShape && !t.Unsealed() }

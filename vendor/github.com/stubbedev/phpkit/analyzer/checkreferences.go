@@ -24,14 +24,13 @@ type reference struct {
 
 type references struct {
 	params []reference
-	ends   []ast.NodeID
 }
 
 func (a *Analyzer) referencesOf(params []parameter, body ast.Block) *references {
 	if body.IsNil() || !a.reports(referenceCodes) || !slices.ContainsFunc(params, isReference) {
 		return nil
 	}
-	refs := &references{ends: endsOf(body.Stmts(), nil)}
+	refs := &references{}
 	for _, p := range params {
 		if !isReference(p) {
 			continue
@@ -40,7 +39,7 @@ func (a *Analyzer) referencesOf(params []parameter, body ast.Block) *references 
 		if next.out {
 			next.declared = p.out
 		}
-		next.declared = a.expand(a.orMixed(next.declared))
+		next.declared = a.branches(a.expand(a.orMixed(next.declared)))
 		refs.params = append(refs.params, next)
 	}
 	return refs
@@ -57,29 +56,21 @@ func endsOf(stmts ast.Nodes[ast.Stmt], ends []ast.NodeID) []ast.NodeID {
 	if !ok {
 		return append(ends, last.ID())
 	}
-	mark := len(ends)
-	ends, whole := branchEnds(branched.Then(), ends)
+	ends = append(ends, branchEnd(branched.Then()))
 	for _, other := range branched.ElseIfs().All() {
-		var ended bool
-		ends, ended = branchEnds(other.Body(), ends)
-		whole = whole && ended
+		ends = append(ends, branchEnd(other.Body()))
 	}
-	ends, ended := branchEnds(branched.Else(), ends)
-	switch {
-	case !whole:
-		return append(ends[:mark], last.ID())
-	case !ended:
+	if branched.Else().IsNil() {
 		return append(ends, last.ID())
 	}
-	return ends
+	return append(ends, branchEnd(branched.Else()))
 }
 
-func branchEnds(branch ast.Stmt, ends []ast.NodeID) ([]ast.NodeID, bool) {
-	block, ok := ast.As[ast.Block](branch)
-	if !ok || block.Stmts().Len() == 0 {
-		return ends, false
+func branchEnd(branch ast.Stmt) ast.NodeID {
+	if block, ok := ast.As[ast.Block](branch); ok && block.Stmts().Len() > 0 {
+		return block.Stmts().At(block.Stmts().Len() - 1).ID()
 	}
-	return endsOf(block.Stmts(), ends), true
+	return branch.ID()
 }
 
 func (a *Analyzer) heldReferences() *references {
@@ -99,23 +90,51 @@ func (a *Analyzer) referenceAssigned(target ast.Expr, s *scope) {
 }
 
 func (a *Analyzer) referenceWritten(name string, at ast.Span, s *scope) {
+	r, ok := a.heldReference(name)
+	if !ok {
+		return
+	}
+	if r.out {
+		s.put(variable{name: referenceWrittenKey + name, path: true})
+	}
+	a.checkReference(r, at, s)
+}
+
+func (a *Analyzer) heldReference(name string) (reference, bool) {
 	refs := a.heldReferences()
 	if refs == nil {
-		return
+		return reference{}, false
 	}
 	i := slices.IndexFunc(refs.params, func(r reference) bool { return r.name == name })
 	if i < 0 {
+		return reference{}, false
+	}
+	return refs.params[i], true
+}
+
+// annotatedReferenceAssigned checks what an assignment under a @var tag gives
+// a reference parameter, which the tag does not change.
+func (a *Analyzer) annotatedReferenceAssigned(target ast.Expr, value valued) {
+	v, ok := ast.As[ast.Variable](target)
+	if !ok || value.typ.IsNil() {
 		return
 	}
-	if refs.params[i].out {
-		s.put(variable{name: referenceWrittenKey + name, path: true})
+	if r, ok := a.heldReference(ast.VariableName(a.src.Text, v)); ok {
+		a.checkReferenceHolds(r, target.Span(), value.typ)
 	}
-	a.checkReference(refs.params[i], at, s)
 }
 
 func (a *Analyzer) checkReference(r reference, at ast.Span, s *scope) {
-	held, ok := a.referenceHeld(r, s)
-	if !ok || a.uncheckedMixed(held) || a.check.Contains(r.declared, held) {
+	held, ok := s.get(r.name)
+	if !ok || held.maybe || held.typ.IsNil() {
+		return
+	}
+	a.checkReferenceHolds(r, at, held.typ)
+}
+
+func (a *Analyzer) checkReferenceHolds(r reference, at ast.Span, t types.Type) {
+	held, ok := a.referenceType(r, t)
+	if !ok || a.unknownWritten(held) || a.check.Contains(r.declared, held) || a.strict&StrictMaybes == 0 && held.Kind() == types.KindObject && a.accepts(r.declared, held) != acceptsNone {
 		return
 	}
 	a.reportFormatted(InvalidReferenceAssignment, at, []any{r.name, a.fn.subject.String(), r.declared.String(), held.String()})
@@ -126,7 +145,11 @@ func (a *Analyzer) referenceHeld(r reference, s *scope) (types.Type, bool) {
 	if !ok || held.maybe || held.typ.IsNil() {
 		return types.Type{}, false
 	}
-	t := a.expand(held.typ)
+	return a.referenceType(r, held.typ)
+}
+
+func (a *Analyzer) referenceType(r reference, held types.Type) (types.Type, bool) {
+	t := a.expand(held)
 	if !r.variadic {
 		return t, true
 	}
@@ -138,8 +161,13 @@ func (a *Analyzer) referenceHeld(r reference, s *scope) (types.Type, bool) {
 }
 
 func (a *Analyzer) stmtEnded(st ast.Stmt, s *scope) {
-	refs := a.heldReferences()
-	if refs == nil || !slices.Contains(refs.ends, st.ID()) {
+	if s.dead > 0 || !slices.Contains(a.flow.ends[a.flow.endsFrom:], st.ID()) {
+		return
+	}
+	if !s.exited {
+		a.flow.unreturned = append(a.flow.unreturned, st.Span())
+	}
+	if a.heldReferences() == nil {
 		return
 	}
 	a.referencesLeft(s)
@@ -186,7 +214,7 @@ func (a *Analyzer) endReferences(s *scope) {
 		return
 	}
 	at := a.fn.memberStart()
-	if len(refs.ends) == 0 {
+	if len(a.flow.ends) == a.flow.endsFrom {
 		a.checkUnwritten(at, s)
 		a.referencesLeft(s)
 	}

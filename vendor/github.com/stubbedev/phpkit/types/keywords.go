@@ -279,7 +279,7 @@ var generics = map[string]generic{
 	phpdoc.KeywordNonEmptyList:     {1, 1, listOf(NonEmptySize)},
 	token.TextIterable: {1, maxArguments, func(a *Arena, args []Type) Type {
 		if len(args) == 1 {
-			return a.Iterable(a.Mixed(MixedAny), args[0])
+			return a.Iterable(a.ExplicitMixed(), args[0])
 		}
 		return a.Iterable(args[0], args[1])
 	}},

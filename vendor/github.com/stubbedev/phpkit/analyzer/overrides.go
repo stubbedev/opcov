@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"cmp"
+	"iter"
 	"slices"
 	"strings"
 
@@ -63,20 +64,26 @@ type assignment struct {
 }
 
 type bodyScan struct {
+	a     *Analyzer
+	site  bodySite
 	class *classScan
 	at    int
-	src   codex.Source
 }
 
-func (c *classScan) add(m scannedMethod, src codex.Source) {
+func (a *Analyzer) addScanned(c *classScan, m scannedMethod, src codex.Source) {
 	at := len(c.methods)
 	c.methods = slices.Grow(c.methods, 1)[:at+1]
 	held := c.methods[at]
 	m.writes, m.assigns, m.calls = held.writes[:0], held.assigns[:0], held.calls[:0]
 	c.methods[at] = m
 	c.contained = c.contained[:0]
-	b := bodyScan{class: c, at: at, src: src}
-	b.walk(m.method.Body().Node(), false)
+	declaring := a.walking.class
+	if m.trait != (codex.Class{}) {
+		declaring = m.trait
+	}
+	look, _ := declaring.Method(m.name)
+	b := bodyScan{a: a, site: bodySite{class: a.walking.class, declaring: declaring, member: look.Member(), body: m.method.Body().Node(), src: src}, class: c, at: at}
+	b.walk(b.site.body, false)
 }
 
 func (c *classScan) declaredMethod(member codex.Member) (*scannedMethod, bool) {
@@ -131,6 +138,13 @@ func addName(names []string, name string) []string {
 	return append(names, name)
 }
 
+func addNames(names []string, added iter.Seq[string]) []string {
+	for name := range added {
+		names = addName(names, name)
+	}
+	return names
+}
+
 func (b *bodyScan) walk(root ast.Node, closure bool) {
 	codex.WalkOwnCode(root, func(n ast.Node) bool {
 		switch n.Kind() {
@@ -155,11 +169,14 @@ func (b *bodyScan) walk(root ast.Node, closure bool) {
 }
 
 func (b *bodyScan) enter(n ast.Node, closure bool) {
-	codex.ThisOperands(n, b.src, b.holdThis)
+	codex.ThisOperands(n, b.site.src, b.holdThis)
+	if !b.a.lentToCall(b.site, n, func(property string) { b.wrote(property, closure) }) {
+		b.unknown(closure)
+	}
 	e := ast.Narrow[ast.Expr](n)
 	switch n.Kind() {
 	case ast.KindVariable:
-		if codex.IsThis(e, b.src.Text) && !slices.Contains(b.class.contained, n.ID()) {
+		if codex.IsThis(e, b.site.src.Text) && !slices.Contains(b.class.contained, n.ID()) {
 			b.unknown(closure)
 			b.class.thisEscapes = true
 		}
@@ -214,10 +231,10 @@ func (b *bodyScan) holdThis(e ast.Expr, use codex.ThisUse) {
 }
 
 func (b *bodyScan) methodCall(m ast.MethodCall, closure bool) {
-	if !codex.IsThis(m.Object(), b.src.Text) {
+	if !codex.IsThis(m.Object(), b.site.src.Text) {
 		return
 	}
-	name, ok := codex.MemberName(m.Name(), b.src.Text)
+	name, ok := codex.MemberName(m.Name(), b.site.src.Text)
 	if !ok {
 		b.unknown(closure)
 		return
@@ -227,10 +244,10 @@ func (b *bodyScan) methodCall(m ast.MethodCall, closure bool) {
 
 func (b *bodyScan) staticCall(c ast.StaticCall, closure bool) {
 	class := c.Class()
-	late, self := codex.SelfNamed(class, b.src)
+	late, self := codex.SelfNamed(class, b.site.src)
 	exact := false
 	switch {
-	case codex.IsThis(class, b.src.Text):
+	case codex.IsThis(class, b.site.src.Text):
 	case self:
 		exact = late == types.Exact
 	case class.Kind() == ast.KindConstFetch:
@@ -239,7 +256,7 @@ func (b *bodyScan) staticCall(c ast.StaticCall, closure bool) {
 		b.unknown(closure)
 		return
 	}
-	name, ok := codex.MemberName(c.Name(), b.src.Text)
+	name, ok := codex.MemberName(c.Name(), b.site.src.Text)
 	if !ok {
 		b.unknown(closure)
 		return
@@ -276,22 +293,26 @@ func (b *bodyScan) write(target ast.Expr, plain, closure bool) {
 	if target.Kind() != ast.KindPropertyFetch {
 		return
 	}
-	name, ok := codex.MemberName(ast.Narrow[ast.PropertyFetch](target).Name(), b.src.Text)
+	name, ok := codex.MemberName(ast.Narrow[ast.PropertyFetch](target).Name(), b.site.src.Text)
 	if !ok {
 		b.unknown(closure)
 		return
 	}
-	m := b.scanned()
-	m.writes = addName(m.writes, name)
-	switch {
-	case plain && !closure:
-		m.assigns = addName(m.assigns, name)
-	case closure:
-		b.class.closures.writes = addName(b.class.closures.writes, name)
-		fallthrough
-	default:
-		b.class.nonPlain = addName(b.class.nonPlain, name)
+	if plain && !closure {
+		m := b.scanned()
+		m.writes, m.assigns = addName(m.writes, name), addName(m.assigns, name)
+		return
 	}
+	b.wrote(name, closure)
+}
+
+func (b *bodyScan) wrote(property string, closure bool) {
+	m := b.scanned()
+	m.writes = addName(m.writes, property)
+	if closure {
+		b.class.closures.writes = addName(b.class.closures.writes, property)
+	}
+	b.class.nonPlain = addName(b.class.nonPlain, property)
 }
 
 func arrayItems(e ast.Expr) ast.Nodes[ast.ArrayItem] {
@@ -309,7 +330,7 @@ func (a *Analyzer) classScan() *classScan {
 	a.walking.scan = c
 	for i, m := range a.walking.members.All() {
 		if method, ok := ast.As[ast.Method](m); ok && !method.Body().IsNil() {
-			c.add(scannedMethod{method: method, name: method.Name().Span().Text(a.src.Text), file: a.file, at: i}, a.src)
+			a.addScanned(c, scannedMethod{method: method, name: method.Name().Span().Text(a.src.Text), file: a.file, at: i}, a.src)
 		}
 	}
 	c.own = len(c.methods)
@@ -385,7 +406,7 @@ func (a *Analyzer) scanTrait(c *classScan, name string, at int) {
 	file := trait.Decl().File()
 	in := a.fileInput(file)
 	decl := classDeclAt(in.Tree, trait.Decl().Span())
-	src := codex.Source{Text: in.Src, Names: in.Names, In: enclosing(trait)}
+	src := codex.Source{Text: in.Src, Names: in.Names, In: trait.Decl().Enclosing()}
 	for _, m := range decl.Members.All() {
 		method, ok := ast.As[ast.Method](m)
 		if !ok || method.Body().IsNil() {
@@ -393,7 +414,7 @@ func (a *Analyzer) scanTrait(c *classScan, name string, at int) {
 		}
 		scanned := scannedMethod{method: method, name: method.Name().Span().Text(in.Src), trait: trait, file: file, at: at}
 		replaced := c.index(scanned.name) >= 0
-		c.add(scanned, src)
+		a.addScanned(c, scanned, src)
 		if replaced {
 			c.methods = c.methods[:len(c.methods)-1]
 		}

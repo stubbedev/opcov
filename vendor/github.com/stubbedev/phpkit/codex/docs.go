@@ -444,7 +444,9 @@ func (s *scanner) Imported(name string, at uint32) (string, bool) { return s.nam
 
 func (s *scanner) Self() string { return s.scope.self }
 
-func (s *scanner) Parent() string { return s.scope.parent }
+func (s *scanner) Parent(a *types.Arena) (types.Type, bool) {
+	return s.source().In.ParentType(a)
+}
 
 func (s *scanner) Template(name string) (types.Type, bool) {
 	for _, group := range [...][]named{s.scope.fnTemplates, s.scope.templates} {

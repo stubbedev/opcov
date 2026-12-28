@@ -33,13 +33,14 @@ var (
 	propertyCodes       = codes(InvalidPropertyAssignmentValue, PossiblyInvalidPropertyAssignmentValue, ImplicitStringCast)
 	assignedCodes       = propertyCodes.union(codes(InvalidReferenceAssignment))
 	missingOffsetCodes  = codes(UndefinedArrayIndex, PossiblyUndefinedArrayIndex)
-	offsetCodes         = missingOffsetCodes.union(codes(InvalidArrayAccess, UnprovenOffset))
-	createdOffsetCodes  = missingOffsetCodes.union(codes(AppendRead, UnprovenOffset))
+	testedOffsetCodes   = missingOffsetCodes.union(codes(UnprovenOffset))
+	offsetCodes         = testedOffsetCodes.union(codes(InvalidArrayAccess))
+	createdOffsetCodes  = testedOffsetCodes.union(codes(AppendRead))
 	writableOffsetCodes = offsetCodes.union(createdOffsetCodes)
 )
 
 func (a *Analyzer) assignable(k codex.Class, declared types.Type, x access) {
-	if a.reports(propertyCodes) {
+	if a.reports(propertyCodes) && !a.unknownWritten(x.value) {
 		a.misassigned(k, declared, x, a.accepts(declared, x.value))
 	}
 }
@@ -63,7 +64,7 @@ func (a *Analyzer) misassigned(k codex.Class, declared types.Type, x access, fit
 
 func (a *Analyzer) stringable(atom types.Type) bool {
 	switch atom.Kind() {
-	case types.KindArray, types.KindList, types.KindShape, types.KindObject, types.KindEnumCase, types.KindCallable:
+	case types.KindArray, types.KindList, types.KindShape, types.KindObject, types.KindObjectShape, types.KindEnumCase, types.KindCallable, types.KindIterable:
 		return false
 	case types.KindNamed:
 		k, ok := a.classNamed(atom.Class())
@@ -79,9 +80,20 @@ func (a *Analyzer) stringable(atom types.Type) bool {
 	return true
 }
 
+func (a *Analyzer) refusesText(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindEnumCase:
+		return true
+	case types.KindNamed:
+		k, ok := a.classNamed(atom.Class())
+		return ok && !convertsItself(k) && !convertsNumerically(k)
+	}
+	return false
+}
+
 func anonymousObject(atom types.Type) bool {
 	switch atom.Kind() {
-	case types.KindObject:
+	case types.KindObject, types.KindObjectShape:
 		return true
 	case types.KindIntersection:
 		object := false
@@ -116,32 +128,46 @@ func (a *Analyzer) partsToCheck(t types.Type, keep func(types.Type) bool) types.
 	return t
 }
 
+var stringConversionCodes = codes(ArrayToStringConversion, ObjectToStringConversion)
+
 func (a *Analyzer) convertsToString(t types.Type, context string, at ast.Span) {
 	a.implicitToString(t, at)
 	a.provenText(t, at)
-	if a.convertsMixed(t, context, at) || isUnknown(t) || !a.enabled.has(ArrayToStringConversion) {
+	if a.convertsMixed(t, context, at) || isUnknown(t) || !a.reports(stringConversionCodes) {
 		return
 	}
 	t = a.toCheck(t, a.stringable)
-	if a.misfits(t, a.stringable) {
-		a.report(typed(ArrayToStringConversion, at, context, t))
+	if !a.misfits(t, a.stringable) {
+		return
 	}
+	code := ArrayToStringConversion
+	if a.anyReceiver(t, a.unstringableObject) {
+		code = ObjectToStringConversion
+	}
+	a.report(typed(code, at, context, t))
 }
 
-func (a *Analyzer) misfits(t types.Type, fits func(types.Type) bool) bool {
+func (a *Analyzer) unstringableObject(atom types.Type) bool {
+	return !a.stringable(atom) && !isArray(atom) && (!isIntersection(atom) || !anyPart(atom, isArray))
+}
+
+func (a *Analyzer) anyReceiver(t types.Type, test func(types.Type) bool) bool {
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
 	a.typeBuf = a.receivers(t, a.typeBuf)
-	atoms := a.typeBuf[mark:]
-	if !slices.ContainsFunc(atoms, func(atom types.Type) bool { return !fits(atom) }) {
+	return slices.ContainsFunc(a.typeBuf[mark:], test)
+}
+
+func (a *Analyzer) misfits(t types.Type, fits func(types.Type) bool) bool {
+	if !a.anyReceiver(t, func(atom types.Type) bool { return !fits(atom) }) {
 		return false
 	}
-	return a.strict&StrictMaybes != 0 || !slices.ContainsFunc(atoms, func(atom types.Type) bool { return fits(atom) || anonymousObject(atom) })
+	return a.strict&StrictMaybes != 0 || !a.anyReceiver(t, func(atom types.Type) bool { return fits(atom) || anonymousObject(atom) })
 }
 
 func (a *Analyzer) destructurable(value types.Type, at ast.Span) bool {
 	if a.checkedMixed(value) {
-		a.report(named(InvalidDestructuring, at, value.Describe()))
+		a.report(described(InvalidDestructuring, at, value))
 		return false
 	}
 	if a.strict&StrictNulls == 0 && value.IsUnion() {
@@ -150,7 +176,7 @@ func (a *Analyzer) destructurable(value types.Type, at ast.Span) bool {
 	if isUnknown(value) || !a.misfits(a.toCheck(value, a.destructurableAtom), a.destructurableAtom) {
 		return true
 	}
-	a.report(named(InvalidDestructuring, at, value.Describe()))
+	a.report(described(InvalidDestructuring, at, value))
 	return false
 }
 
@@ -182,8 +208,14 @@ func (a *Analyzer) convertsMixed(t types.Type, context string, at ast.Span) bool
 	if !a.checkedMixed(t) {
 		return false
 	}
-	a.report(typed(MixedConversion, at, context, t))
+	if !a.infersFromValidParts() || !isCast(context) {
+		a.report(typed(MixedConversion, at, context, t))
+	}
 	return true
+}
+
+func isCast(conversion string) bool {
+	return conversion == conversionCast || conversion == conversionIntCast || conversion == conversionFloatCast
 }
 
 func (a *Analyzer) interpolated(n ast.InterpolatedString, s *scope) types.Type {
@@ -295,11 +327,20 @@ const (
 	absent
 )
 
-func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type) {
+// unsetsBesideArray tells whether an unset takes an offset of what may be an
+// array or a scalar, which only Psalm reports as an access.
+func (a *Analyzer) unsetsBesideArray(container types.Type) bool {
+	return a.infersFromValidParts() && a.undefinedRead.unsets() && a.anyOf(container, isArray) && !a.anyOf(container, isString)
+}
+
+func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type, s *scope) {
+	if !isUnknown(array) && a.stopsAtUndeclared(array, d.Span(), s) {
+		return
+	}
 	array = a.openly(array)
 	if isUnknown(array) {
 		if !a.uncheckedMixed(array) {
-			a.report(typed(MixedArrayAccess, d.Span(), offsetText(d.Dim(), key, a.src.Text), array))
+			a.report(typed(MixedArrayAccess, d.Span(), offsetText(d, key, a.src.Text), array))
 		}
 		return
 	}
@@ -310,10 +351,16 @@ func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type) {
 		array = a.without(array, types.KindNull)
 	}
 	if a.offsetInaccessible(array) {
-		if a.undefinedRead == definedRead || a.offsetAccessIllegal(array) {
-			a.report(typed(InvalidArrayAccess, d.Span(), offsetText(d.Dim(), key, a.src.Text), array))
+		if a.undefinedRead == definedRead || a.offsetAccessIllegal(array) || a.unsetsBesideArray(array) {
+			a.report(typed(InvalidArrayAccess, d.Span(), offsetText(d, key, a.src.Text), array))
 		}
-		return
+		if !a.infersFromValidParts() {
+			return
+		}
+		array = a.filter(array, a.offsetAccessible)
+		if array.Kind() == types.KindNever {
+			return
+		}
 	}
 	if key.IsNil() {
 		return
@@ -334,6 +381,8 @@ func (a *Analyzer) offsetInaccessible(array types.Type) bool {
 	accessible, inaccessible := 0, 0
 	for _, atom := range a.typeBuf[mark:] {
 		switch {
+		case a.checksUndeclared(atom) && !a.partOffsetAccessible(atom):
+			inaccessible++
 		case a.offsetAccessible(atom), a.strict&StrictMaybes == 0 && a.maybeOffsetAccessible(atom):
 			accessible++
 		default:
@@ -341,6 +390,10 @@ func (a *Analyzer) offsetInaccessible(array types.Type) bool {
 		}
 	}
 	return inaccessible > 0 && (a.strict&StrictMaybes != 0 && !array.Benevolent() || accessible == 0)
+}
+
+func (a *Analyzer) partOffsetAccessible(atom types.Type) bool {
+	return isIntersection(atom) && anyPart(atom, func(part types.Type) bool { return !a.unknownObject(part) && a.offsetAccessible(part) })
 }
 
 type offsetLookup struct {
@@ -351,7 +404,11 @@ type offsetLookup struct {
 }
 
 func (a *Analyzer) missingOffset(l offsetLookup) {
-	switch a.readOffsetPresence(l.atoms, l.key) {
+	held := a.readOffsetPresence(l.atoms, l.key)
+	if held == present && a.features&FeatureCheckListsAmongShapes != 0 && a.listMayLack(l.atoms, l.key) {
+		held = maybePresent
+	}
+	switch held {
 	case absent:
 		a.report(typed(UndefinedArrayIndex, l.at, l.key.String(), l.array))
 	case maybePresent:
@@ -359,6 +416,14 @@ func (a *Analyzer) missingOffset(l offsetLookup) {
 	case present:
 		a.provenOffsets(l)
 	}
+}
+
+func (a *Analyzer) listMayLack(atoms []types.Type, key types.Type) bool {
+	return literalKey(key) &&
+		slices.ContainsFunc(atoms, func(atom types.Type) bool { return atom.Kind() == types.KindShape }) &&
+		slices.ContainsFunc(atoms, func(atom types.Type) bool {
+			return atom.Kind() == types.KindList && a.atomPresence(atom, key) != present
+		})
 }
 
 func (a *Analyzer) classNamesAsText(t types.Type) types.Type {
@@ -461,7 +526,7 @@ func (a *Analyzer) unknownKeyPresence(atoms []types.Type, offset types.Type) pre
 }
 
 func (a *Analyzer) shapeLacks(atom, key types.Type) bool {
-	return atom.Kind() == types.KindShape && !atom.Unsealed() && !key.IsNil() && a.shapeHolds(atom, key) == absent
+	return types.IsSealedShape(atom) && !key.IsNil() && a.shapeHolds(atom, key) == absent
 }
 
 func generalArrays(atoms []types.Type) bool {
@@ -534,47 +599,7 @@ func (a *Analyzer) stringKeyExcludes(atom, key types.Type) bool {
 		return true
 	}
 	name, ok := key.StringValue()
-	return ok && a.literalCallable(name) == trinaryNo
-}
-
-func (a *Analyzer) literalCallable(name string) trinary {
-	if name == token.TextNone {
-		return trinaryNo
-	}
-	if _, ok := a.cb.Function(name); ok {
-		return trinaryYes
-	}
-	if _, ok := a.constructNamed(name); ok {
-		return trinaryYes
-	}
-	class, method, ok := strings.Cut(name, token.TextDoubleColon)
-	if !ok || !classPattern(class) || !lexer.IsLabel(method) {
-		return trinaryNo
-	}
-	k, ok := a.classNamed(class)
-	if !ok {
-		return trinaryMaybe
-	}
-	look, ok := k.Method(method)
-	switch {
-	case ok && look.Member().Flags()&symbols.Static != 0:
-		return trinaryYes
-	case ok, k.Decl().Flags()&symbols.Final != 0:
-		return trinaryNo
-	}
-	return trinaryMaybe
-}
-
-func classPattern(name string) bool {
-	if name == token.TextNone || token.IsDigit(name[0]) {
-		return false
-	}
-	for i := range len(name) {
-		if c := name[i]; c != token.CharBackslash && !lexer.IsLabelChar(c) {
-			return false
-		}
-	}
-	return true
+	return ok && a.cb.NamesCallable(name) == types.AlwaysFalsy
 }
 
 func (a *Analyzer) classStringKeyExcludes(atom, key types.Type) bool {
@@ -599,18 +624,14 @@ func constant(e ast.Expr) bool {
 	return false
 }
 
-func writtenOffset(d ast.ArrayDimFetch, key types.Type, src string) string {
-	if d.Dim().IsNil() {
+func offsetText(d ast.ArrayDimFetch, key types.Type, src string) string {
+	switch {
+	case d.Dim().IsNil():
 		return appendedOffset
-	}
-	return offsetText(d.Dim(), key, src)
-}
-
-func offsetText(dim ast.Expr, key types.Type, src string) string {
-	if !key.IsNil() {
+	case !key.IsNil():
 		return key.String()
 	}
-	return dim.Span().Text(src)
+	return d.Dim().Span().Text(src)
 }
 
 func (a *Analyzer) offsetExists(array, key types.Type) bool {
@@ -666,10 +687,10 @@ func (a *Analyzer) operands(op token.Kind, l, r types.Type, at ast.Span) {
 	invalid := Issue{Code: InvalidOperand, Span: at, subject: subject{name: op.Text()}, types: [2]types.Type{l, r}}
 	given := invalid.types
 	l, r = a.operandType(l), a.operandType(r)
-	mixed := a.checkedMixed(l) || a.checkedMixed(r)
-	if !mixed && (isUnknown(l) || isUnknown(r)) {
+	if a.uncheckedMixed(l) || a.uncheckedMixed(r) {
 		return
 	}
+	mixed := isUnknown(l) || isUnknown(r)
 	if op == token.Dot {
 		if mixed {
 			a.report(invalid)
@@ -679,7 +700,7 @@ func (a *Analyzer) operands(op token.Kind, l, r types.Type, at ast.Span) {
 		if a.strict&StrictMaybes == 0 && (a.allOf(l, anonymousObject) || a.allOf(r, anonymousObject)) {
 			return
 		}
-		if a.strict&StrictMaybes != 0 && (a.anyOf(l, isArray) || a.anyOf(r, isArray)) || !a.anyOf(l, a.stringable) || !a.anyOf(r, a.stringable) {
+		if a.refusesConcatenation(l) || a.refusesConcatenation(r) {
 			invalid.types = [2]types.Type{shownOperand(given[0], l), shownOperand(given[1], r)}
 			a.report(invalid)
 		}
@@ -695,13 +716,19 @@ func (a *Analyzer) operands(op token.Kind, l, r types.Type, at ast.Span) {
 	if op == token.Pow {
 		a.provenPower(l, r, at)
 	}
-	l, r = a.operandsToCheck(op, l, r)
+	left, right := a.operandsToCheck(op, l, r)
 	keep := a.operandOf(op)
-	if !a.operationFails(op, a.operandToCheck(l, keep), a.operandToCheck(r, keep)) {
+	if a.operationFails(op, a.operandToCheck(left, keep), a.operandToCheck(right, keep)) {
+		l, r = left, right
+	} else if op != token.Plus || !a.partlyAdds(l, r) {
 		return
 	}
 	invalid.types = [2]types.Type{shownOperand(given[0], l), shownOperand(given[1], r)}
 	a.report(invalid)
+}
+
+func (a *Analyzer) refusesConcatenation(t types.Type) bool {
+	return a.strict&StrictMaybes != 0 && !a.allOf(t, a.stringable) || !a.anyOf(t, a.stringable)
 }
 
 func shownOperand(given, checked types.Type) types.Type {
@@ -815,6 +842,10 @@ func (a *Analyzer) operandsToCheck(op token.Kind, l, r types.Type) (types.Type, 
 		right = a.partsToCheck(right, func(atom types.Type) bool { return !a.operationFails(op, left, atom) })
 	}
 	return left, right
+}
+
+func (a *Analyzer) partlyAdds(l, r types.Type) bool {
+	return a.infersFromValidParts() && a.strict&StrictMaybes != 0 && (a.allOf(l, isArray) && a.partlyArray(r) || a.allOf(r, isArray) && a.partlyArray(l))
 }
 
 func (a *Analyzer) partlyArray(t types.Type) bool { return a.anyOf(t, isArray) && !a.allOf(t, isArray) }
@@ -1007,6 +1038,8 @@ func (a *Analyzer) arithmeticOperand(atom types.Type) bool {
 		return numericString(atom)
 	case types.KindClassString, types.KindClassStringLit:
 		return false
+	case types.KindArrayKey:
+		return !a.infersFromValidParts()
 	}
 	return true
 }
@@ -1111,13 +1144,16 @@ func (a *Analyzer) unsetOffset(e ast.Expr, s *scope) {
 		a.noteReleased(e, a.expr(e, s))
 	} else {
 		a.unsetWithin(e, s)
-		outer := a.enterUndefinedRead(unsetRead)
+		outer, whole := a.enterUnset(e), a.testedWhole
+		a.testedWhole = e.ID()
 		a.noteReleased(e, a.expr(e, s))
+		a.testedWhole = whole
 		a.leaveUndefinedRead(outer)
 	}
 	if path, ok := a.pathOf(e); ok {
 		s.dropPath(path)
 	}
+	a.createdBeneath(e, s)
 	d, ok := ast.As[ast.ArrayDimFetch](e)
 	if !ok {
 		return
@@ -1153,16 +1189,32 @@ func (a *Analyzer) unsetOffset(e ast.Expr, s *scope) {
 	if !ok {
 		return
 	}
-	a.rewriteOffset(dimWrite{container: name, array: container.typ, key: key.typ}, s, func() {
+	remove := func() {
 		if d.Array().Kind() == ast.KindVariable {
 			s.set(name, left)
 			a.referenceWritten(name, e.Span(), s)
 			return
 		}
 		a.overwrite(d.Array(), left, s)
-	})
-	if literalKey(key.typ) && a.holdsAnyOffset(name, s) {
+	}
+	if !literalKey(key.typ) {
+		remove()
+		return
+	}
+	a.rewriteOffset(dimWrite{container: name, array: container.typ, key: key.typ}, s, remove)
+	if a.holdsAnyOffset(name, s) {
 		a.refineNonEmpty(d.Array(), s)
+	}
+}
+
+func (a *Analyzer) createdBeneath(target ast.Expr, s *scope) {
+	for e := inner(target); !e.IsNil(); e = inner(e) {
+		if e.Kind() != ast.KindPropertyFetch || !a.reportedWithin(e.Span(), undeclaredCodes, e.Span()) {
+			continue
+		}
+		if path, ok := a.pathOf(e); ok {
+			s.narrowPath(path, certain(a.arena.Mixed(types.MixedAny)))
+		}
 	}
 }
 
@@ -1213,7 +1265,7 @@ func (a *Analyzer) withHeld(container, key, value types.Type) types.Type {
 func (a *Analyzer) withoutOffset(container, key types.Type) types.Type {
 	ar := a.arena
 	literal := literalKey(key)
-	if a.anyOf(container, scalarContainer) {
+	if !a.infersFromValidParts() && a.anyOf(container, scalarContainer) {
 		return ar.UnresolvedMixed()
 	}
 	return ar.Map(container, func(atom types.Type) (types.Type, bool) {
@@ -1275,17 +1327,19 @@ func (a *Analyzer) unsetsKey(key, itemKey types.Type) bool {
 
 var iteratorCodes = codes(InvalidIterator, PossiblyInvalidIterator)
 
-func (a *Analyzer) iterated(t types.Type, at ast.Span) {
+func (a *Analyzer) iterated(t types.Type, at ast.Span, s *scope) {
 	if a.neverIterates(t) {
-		a.report(named(EmptyIterator, at, t.Describe()))
+		a.report(described(EmptyIterator, at, t))
 	}
 	if isUnknown(t) {
 		if !a.uncheckedMixed(t) {
-			a.report(named(MixedIterator, at, t.Describe()))
+			a.report(described(MixedIterator, at, t))
 		}
 		return
 	}
-	a.checkIterable(t, at)
+	if !a.stopsAtUndeclared(t, at, s) {
+		a.checkIterable(t, at)
+	}
 }
 
 func (a *Analyzer) checkIterable(t types.Type, at ast.Span) {
@@ -1293,12 +1347,22 @@ func (a *Analyzer) checkIterable(t types.Type, at ast.Span) {
 		return
 	}
 	switch checked, fits, misses := a.iterability(t); {
-	case misses == 0:
+	case misses == 0 && !a.anyOf(checked, a.maybeIterable):
 	case fits == 0:
-		a.report(named(InvalidIterator, at, checked.Describe()))
+		a.report(described(InvalidIterator, at, checked))
 	default:
-		a.report(named(PossiblyInvalidIterator, at, checked.Describe()))
+		a.report(described(PossiblyInvalidIterator, at, checked))
 	}
+}
+
+func (a *Analyzer) maybeIterable(atom types.Type) bool {
+	return a.checksUndeclared(atom) && !a.iterableAtom(atom)
+}
+
+// checksUndeclared tells whether an object of an unknown class counts as one
+// that may lack what is asked of it, as PHPStan has it beside another type.
+func (a *Analyzer) checksUndeclared(atom types.Type) bool {
+	return a.strict&StrictMaybes != 0 && !a.infersFromValidParts() && a.unknownObject(atom)
 }
 
 func (a *Analyzer) iterability(t types.Type) (checked types.Type, fits, misses int) {
@@ -1339,12 +1403,12 @@ func (a *Analyzer) notIterable(t types.Type) bool {
 	if isUnknown(t) {
 		return a.checkedMixed(t)
 	}
-	_, fits, misses := a.iterability(t)
-	return misses > 0 && (fits == 0 || a.strict&StrictMaybes != 0)
+	checked, fits, misses := a.iterability(t)
+	return misses > 0 && (fits == 0 || a.strict&StrictMaybes != 0) || !a.allOf(checked, ofClass) && a.anyOf(checked, a.maybeIterable)
 }
 
 func (a *Analyzer) neverIterates(t types.Type) bool {
-	return a.anyOf(t, emptyShape) && a.allOf(t, func(atom types.Type) bool { return emptyShape(atom) || scalarOrNull(atom) })
+	return a.anyOf(t, types.IsEmptyShape) && a.allOf(t, func(atom types.Type) bool { return types.IsEmptyShape(atom) || scalarOrNull(atom) })
 }
 
 func (a *Analyzer) iterableAtom(atom types.Type) bool {
@@ -1368,8 +1432,8 @@ func (a *Analyzer) iterableAtom(atom types.Type) bool {
 
 var invocationCodes = codes(InvalidFunctionCall, PossiblyInvalidFunctionCall)
 
-func (a *Analyzer) invocable(t types.Type, at ast.Span) {
-	if a.uncheckedMixed(t) || !a.reports(invocationCodes) {
+func (a *Analyzer) invocable(t types.Type, at ast.Span, s *scope) {
+	if a.uncheckedMixed(t) || a.stopsAtUndeclared(t, at, s) || !a.reports(invocationCodes) {
 		return
 	}
 	t = a.toCheck(a.expand(t), a.invokes)
@@ -1392,10 +1456,14 @@ func (a *Analyzer) invocable(t types.Type, at ast.Span) {
 	}
 	switch {
 	case no > 0 && yes == 0 && maybe == 0:
-		a.report(named(InvalidFunctionCall, at, t.Describe()))
+		a.report(described(InvalidFunctionCall, at, t))
 	case (no > 0 || maybe > 0) && !a.inTrait():
-		a.report(named(PossiblyInvalidFunctionCall, at, t.Describe()))
+		a.report(described(PossiblyInvalidFunctionCall, at, t))
 	}
+}
+
+func (a *Analyzer) uninvokable(atom types.Type) bool {
+	return a.callability(atom) == types.AlwaysFalsy && (atom.Kind() != types.KindNamed || a.isFinal(atom))
 }
 
 func (a *Analyzer) callability(atom types.Type) types.Truth {
@@ -1416,7 +1484,7 @@ func (a *Analyzer) callability(atom types.Type) types.Truth {
 		}
 		return types.MaybeTruthy
 	case types.KindStringLit:
-		return a.literalCallable(atom.Literal()).truth()
+		return a.cb.NamesCallable(atom.Literal())
 	case types.KindShape:
 		return a.callableArray(atom).truth()
 	case types.KindTemplate:
@@ -1479,7 +1547,7 @@ func (a *Analyzer) stepOperand(op token.Kind, t types.Type, at ast.Span) {
 func (a *Analyzer) steps(op token.Kind, atom types.Type) bool {
 	strictDecrement := a.cb.Version() >= token.PHP83
 	switch atom.Kind() {
-	case types.KindMixed, types.KindNumeric:
+	case types.KindMixed, types.KindNumeric, types.KindArrayKey:
 		return true
 	case types.KindNull:
 		return op == token.Increment || !strictDecrement
@@ -1515,7 +1583,7 @@ func (a *Analyzer) thrown(t types.Type, at ast.Span, s *scope) {
 		return
 	}
 	t = a.expand(t)
-	if a.strict&StrictMaybes == 0 && a.allOf(t, plainObject) || a.unknownThrownClasses(t, at, s) {
+	if a.strict&StrictMaybes == 0 && a.allOf(t, plainObject) || a.undeclaredObjects(t, at, s) {
 		return
 	}
 	t = a.toCheck(t, a.throwable)
@@ -1532,9 +1600,9 @@ func (a *Analyzer) thrown(t types.Type, at ast.Span, s *scope) {
 	switch {
 	case misses == 0:
 	case fits == 0:
-		a.report(named(InvalidThrow, at, t.Describe()))
+		a.report(described(InvalidThrow, at, t))
 	default:
-		a.report(named(PossiblyInvalidThrow, at, t.Describe()))
+		a.report(described(PossiblyInvalidThrow, at, t))
 	}
 }
 
@@ -1563,31 +1631,58 @@ func (a *Analyzer) instanceTestable(atom types.Type) bool {
 	return false
 }
 
-func (a *Analyzer) unknownThrownClasses(t types.Type, at ast.Span, s *scope) bool {
+func (a *Analyzer) undeclaredObjects(t types.Type, at ast.Span, s *scope) bool {
+	t = a.expand(t)
+	if a.strict&StrictNulls == 0 && t.IsUnion() {
+		t = a.without(t, types.KindNull)
+	}
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.typeBuf = a.receivers(t, a.typeBuf)
+	objects := a.typeBuf[mark:]
+	if slices.ContainsFunc(objects, func(object types.Type) bool { return !ofClass(object) }) {
+		return false
+	}
 	unknown := false
-	for atom := range t.Atoms() {
-		if atom.Kind() == types.KindIntersection {
-			for part := range atom.Elems() {
-				unknown = a.unknownThrownClass(t, part, at, s) || unknown
-			}
+	for _, object := range objects {
+		if !isIntersection(object) {
+			unknown = a.undeclaredObject(t, object, at, s) || unknown
 			continue
 		}
-		unknown = a.unknownThrownClass(t, atom, at, s) || unknown
+		for part := range object.Elems() {
+			unknown = a.undeclaredObject(t, part, at, s) || unknown
+		}
 	}
 	return unknown
 }
 
-func (a *Analyzer) unknownThrownClass(thrown, atom types.Type, at ast.Span, s *scope) bool {
-	if atom.Kind() != types.KindNamed {
+func ofClass(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindNamed, types.KindEnumCase:
+		return true
+	case types.KindCallable:
+		return atom.Form() == types.Closure
+	case types.KindIntersection:
+		return anyPart(atom, ofClass)
+	}
+	return false
+}
+
+func (a *Analyzer) undeclaredObject(value, object types.Type, at ast.Span, s *scope) bool {
+	if object.Kind() != types.KindNamed {
 		return false
 	}
-	if k, ok := a.classNamed(atom.Class()); ok && k.Decl().Kind() != symbols.Trait {
+	if k, ok := a.classNamed(object.Class()); ok && (k.Decl().Kind() != symbols.Trait || a.inTrait()) {
 		return false
 	}
-	if !guarded(s, names.Class, atom.Class()) {
-		a.report(Issue{Code: NonExistentClass, Span: at, subject: subject{value: thrown}, name: atom.Class()})
+	if !guarded(s, names.Class, object.Class()) {
+		a.report(Issue{Code: NonExistentClass, Span: at, subject: subject{value: value}, name: object.Class()})
 	}
 	return true
+}
+
+func (a *Analyzer) stopsAtUndeclared(t types.Type, at ast.Span, s *scope) bool {
+	return !a.infersFromValidParts() && a.undeclaredObjects(t, at, s)
 }
 
 func (a *Analyzer) throwable(atom types.Type) bool {
@@ -1631,7 +1726,7 @@ func (a *Analyzer) listPresence(list, key types.Type) presence {
 var arrayKeyCodes = codes(InvalidArrayOffset, PossiblyInvalidArrayOffset)
 
 func (a *Analyzer) arrayKey(array, key types.Type, dim ast.Expr) {
-	if dim.IsNil() || isUnknown(array) || a.uncheckedMixed(key) || !a.reports(arrayKeyCodes) {
+	if dim.IsNil() || isUnknown(array) || a.uncheckedMixed(key) || a.unknownResult(key) || !a.reports(arrayKeyCodes) {
 		return
 	}
 	arrays, others := 0, 0
@@ -1657,8 +1752,28 @@ func (a *Analyzer) arrayKey(array, key types.Type, dim ast.Expr) {
 	a.invalidKey(key, fits, ok, dim)
 }
 
+func (a *Analyzer) createdKey(d ast.ArrayDimFetch, container, key types.Type) {
+	if d.Dim().IsNil() || !dimRooted(d) || a.uncheckedMixed(key) || a.unknownResult(key) || !a.reports(arrayKeyCodes) || a.anyOf(container, isArray) || !a.becomesArray(container) {
+		return
+	}
+	fits, ok := a.keyFits(key)
+	if fits == acceptsNone && a.anyOf(container, isPresent) {
+		fits = acceptsSome
+	} else if fits == acceptsSome {
+		return
+	}
+	a.invalidKey(key, fits, ok, d.Dim())
+}
+
+func (a *Analyzer) becomesArray(container types.Type) bool {
+	if a.strict&StrictNulls == 0 {
+		return a.allOf(container, isFalseOrNull)
+	}
+	return a.anyOf(container, isFalseOrNull)
+}
+
 func (a *Analyzer) literalKey(key types.Type, e ast.Expr) {
-	if a.uncheckedMixed(key) || !a.reports(arrayKeyCodes) {
+	if a.uncheckedMixed(key) || a.unknownResult(key) || !a.reports(arrayKeyCodes) {
 		return
 	}
 	fits, ok := a.keyFits(key)

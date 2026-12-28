@@ -47,6 +47,8 @@ const (
 	classHasBuilder      = `Illuminate\Database\Eloquent\HasBuilder`
 	classScope           = `Illuminate\Database\Eloquent\Attributes\Scope`
 	classQueryBuilder    = `Illuminate\Database\Query\Builder`
+	classJoinClause      = `Illuminate\Database\Query\JoinClause`
+	classJoinLateral     = `Illuminate\Database\Query\JoinLateralClause`
 	classConnection      = `Illuminate\Database\ConnectionInterface`
 	classDBFacade        = `Illuminate\Support\Facades\DB`
 	classHigherOrder     = `Illuminate\Support\HigherOrderCollectionProxy`

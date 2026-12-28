@@ -49,7 +49,7 @@ func (a *Analyzer) stmt(st ast.Stmt, s *scope) {
 			s.set(v.variable, a.annotationHeld(v, s))
 		}
 	}
-	evaluated := len(a.flow.evaluated)
+	evaluated, replaced := len(a.flow.evaluated), len(a.flow.replaced)
 	performed := a.perform(s)
 	a.dispatch(st, s)
 	a.followReferences(s)
@@ -62,7 +62,7 @@ func (a *Analyzer) stmt(st ast.Stmt, s *scope) {
 			}
 		}
 	}
-	a.flow.evaluated = a.flow.evaluated[:evaluated]
+	a.flow.evaluated, a.flow.replaced = a.flow.evaluated[:evaluated], a.flow.replaced[:replaced]
 	a.declared, a.declaredFrom = a.declared[:mark], outer
 }
 
@@ -89,7 +89,7 @@ func (a *Analyzer) annotatePath(tag written, held valued, st ast.Stmt, s *scope)
 		return
 	}
 	a.checkNamedTag(tag, held, st, s)
-	s.setPath(tag.variable, normalized(tag.typ, held.native))
+	s.setPath(tag.variable, normalized(tag.typ, held.native).overflowing(held.overflows&overflowsNatively))
 }
 
 // pathBefore gives what a path holds before the statement that reads it.
@@ -187,9 +187,21 @@ func (a *Analyzer) checkVarTag(v taggedValue, tag types.Type, s *scope) {
 		a.report(Issue{Code: MismatchingDocblockVarType, Span: v.at, name: v.of, types: [2]types.Type{tag, native}})
 		return
 	}
-	if held := a.expand(v.held.typ); !constant && a.enabled.has(MismatchedVarTag) && settled(held) && !a.varTagFits(v.expr, held, annotated) {
+	if held := a.expand(v.held.typ); !constant && a.enabled.has(MismatchedVarTag) && settledBesideTemplates(held) && !a.varTagFits(v.expr, held, annotated) {
 		a.report(Issue{Code: MismatchedVarTag, Span: v.at, name: v.of, types: [2]types.Type{tag, held}})
 	}
+}
+
+func settledBesideTemplates(t types.Type) bool {
+	if t.IsNil() {
+		return false
+	}
+	for atom := range t.Atoms() {
+		if !isTemplate(atom) && !settled(atom) {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Analyzer) loneVarTag() (types.Type, bool) {
@@ -240,7 +252,7 @@ func (a *Analyzer) varTagFits(e ast.Expr, native, annotated types.Type) bool {
 	case a.allOf(native, constantValue):
 		return a.varTagMaybeFits(native, annotated)
 	}
-	return a.check.Contains(a.classesOnly(native), annotated)
+	return a.check.ContainsCovariant(a.arena.WithoutInstances(native), annotated)
 }
 
 func (a *Analyzer) classesOnly(t types.Type) types.Type {
@@ -261,7 +273,7 @@ func overlapsAnnotation(e ast.Expr) bool {
 }
 
 func (a *Analyzer) varTagMaybeFits(native, annotated types.Type) bool {
-	if emptyShape(native) {
+	if types.IsEmptyShape(native) {
 		native = a.explicitMixedArray()
 	}
 	return a.varTagOverlaps(native, a.callableNamed(annotated, native))
@@ -270,12 +282,12 @@ func (a *Analyzer) varTagMaybeFits(native, annotated types.Type) bool {
 func (a *Analyzer) varTagOverlaps(native, annotated types.Type) bool {
 	return a.anyOf(native, func(n types.Type) bool {
 		return a.anyOf(annotated, func(t types.Type) bool {
-			if !itemTyped(n) && (n.Kind() != types.KindShape || emptyShape(n)) || !itemTyped(t) {
+			if !itemTyped(n) && (n.Kind() != types.KindShape || types.IsEmptyShape(n)) || !itemTyped(t) {
 				return a.check.Intersect(a.arena, n, t).Kind() != types.KindNever
 			}
 			nk, nv := a.keyValue(n)
 			tk, tv := a.keyValue(t)
-			return a.check.Intersect(a.arena, nk, tk).Kind() != types.KindNever && a.varTagOverlaps(nv, tv)
+			return tv.Kind() == types.KindNever || a.check.Intersect(a.arena, nk, tk).Kind() != types.KindNever && a.varTagOverlaps(nv, tv)
 		})
 	})
 }
@@ -292,7 +304,7 @@ func (a *Analyzer) varTagIterableFits(native, annotated types.Type) bool {
 	if !a.varTagMaybeFits(native, annotated) {
 		return false
 	}
-	if emptyShape(native) {
+	if types.IsEmptyShape(native) {
 		return true
 	}
 	_, value := a.keyValue(native)
@@ -300,11 +312,11 @@ func (a *Analyzer) varTagIterableFits(native, annotated types.Type) bool {
 	if !types.Equal(native, value) && !types.Equal(annotated, tagged) && a.allOf(value, a.iterable) && a.allOf(tagged, a.iterable) {
 		return a.varTagIterableFits(value, tagged)
 	}
-	return a.check.Contains(value, tagged)
+	return a.check.ContainsCovariant(value, tagged)
 }
 
 func (a *Analyzer) callableNamed(annotated, native types.Type) types.Type {
-	if native.Kind() != types.KindStringLit || a.literalCallable(native.Literal()) == trinaryNo {
+	if native.Kind() != types.KindStringLit || a.cb.NamesCallable(native.Literal()) == types.AlwaysFalsy {
 		return annotated
 	}
 	return a.arena.Map(annotated, func(atom types.Type) (types.Type, bool) {
@@ -319,7 +331,8 @@ func concreteAnnotation(t types.Type) bool {
 	switch t.Kind() {
 	case types.KindString, types.KindNull, types.KindBool, types.KindTrue, types.KindFalse, types.KindInt, types.KindIntLit, types.KindFloat, types.KindFloatLit,
 		types.KindStringLit, types.KindClassString, types.KindClassStringLit, types.KindArray, types.KindList, types.KindShape,
-		types.KindNamed, types.KindObject, types.KindMixed, types.KindScalar, types.KindNumeric, types.KindArrayKey, types.KindIterable, types.KindCallable:
+		types.KindNamed, types.KindObject, types.KindMixed, types.KindScalar, types.KindNumeric, types.KindArrayKey, types.KindIterable, types.KindCallable,
+		types.KindTemplate:
 		return true
 	}
 	return false
@@ -478,8 +491,8 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 		}
 		a.typedByCall(s, func() {
 			a.assertedBy(e, s)
-			if name, args, ok := a.calledFunction(e); ok && name == token.TextAssert && args.Args().Len() > 0 {
-				a.narrow(args.Args().At(0).Value(), s, true)
+			if test, ok := a.assertedTest(e); ok {
+				a.narrow(test, s, true)
 			}
 		})
 	case ast.KindEcho:
@@ -535,14 +548,19 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 			a.constantDefined(names.NameOf(a.src.Names, item.Name(), a.src.Text), a.expr(item.Value(), s), s)
 		}
 	case ast.KindStatic:
-		for _, v := range ast.Narrow[ast.Static](st).Vars().All() {
+		vars := ast.Narrow[ast.Static](st).Vars()
+		for _, v := range vars.All() {
 			declared := a.arena.Null()
 			if !v.Default().IsNil() {
 				declared = a.expr(v.Default(), s)
 			}
 			name := ast.VariableName(a.src.Text, v.Var())
 			a.thisNamed(name, useStatic, st.Span())
-			s.set(name, a.annotatedValue(name, certain(a.staticType(name, declared))))
+			held := a.annotatedValue(name, certain(a.staticType(name, declared)))
+			if vars.Len() == 1 {
+				held = a.annotatedValue(token.TextNone, held)
+			}
+			s.set(name, held)
 		}
 	case ast.KindUnset:
 		vars := ast.Narrow[ast.Unset](st).Vars()
@@ -558,7 +576,9 @@ func (a *Analyzer) dispatch(st ast.Stmt, s *scope) {
 				s.unset(name)
 				continue
 			}
+			a.aliasesWritten(v, s)
 			a.unsetOffset(v, s)
+			a.staticWritten(v, s)
 		}
 	}
 }
@@ -577,7 +597,7 @@ func (a *Analyzer) ifStmt(i ast.If, s *scope) {
 	case i.Else().IsNil():
 		a.typedByReplacing(i, s, then, rest)
 	}
-	elseLast := i.Else().IsNil() || throwsOnly(i.Else())
+	elseLast := a.exemptsLast() && (i.Else().IsNil() || throwsOnly(i.Else()))
 	for k, elseIf := range i.ElseIfs().All() {
 		a.flow.last = last
 		if k == n-1 && elseLast {
@@ -597,25 +617,46 @@ func (a *Analyzer) ifStmt(i ast.If, s *scope) {
 	if subject, truthy, ok := a.subjectOf(i.Cond()); ok && n == 0 && !a.assigns(i.Then().Node(), subject) && !a.assigns(i.Else().Node(), subject) {
 		a.learned = learn(a.learned, subject, truthy, then, rest)
 		a.learned = learn(a.learned, subject, !truthy, rest, then)
+	} else if call, truthy, ok := a.answered(i.Cond()); ok && n == 0 && then.find(call) >= 0 && rest.find(call) >= 0 {
+		a.learned = learn(a.learned, call, truthy, then, rest)
+		a.learned = learn(a.learned, call, !truthy, rest, then)
 	}
 	a.absorb(then, rest)
 	a.release(rest)
 	if then.dead > s.dead {
-		then.exited, then.dead, then.nativeDead = true, s.dead, s.nativeDead
+		natively := then.nativeDead > s.nativeDead
+		then.dead, then.nativeDead = s.dead, s.nativeDead
+		a.leaveDocumented(then, natively)
 	}
 	a.replace(s, then)
 	a.addFacts(s, a.learned[mark:])
 	a.learned = a.learned[:mark]
 }
 
+// leaveDocumented ends a scope that the doc types show nothing reaches. Where
+// the native types let PHP go on, so does the scope, as a dead one.
+func (a *Analyzer) leaveDocumented(s *scope, natively bool) {
+	if natively || a.strict&StrictNativeBranches == 0 {
+		s.exited = true
+		return
+	}
+	a.nativeVariables(s)
+	s.dead = max(s.dead, documentedDead)
+}
+
+func (a *Analyzer) answered(cond ast.Expr) (string, bool, bool) {
+	cond, truthy := unnegated(cond, true)
+	if !isCall(cond) {
+		return token.TextNone, false, false
+	}
+	key, ok := a.pathOf(cond)
+	return key, truthy, ok
+}
+
 func (a *Analyzer) subjectOf(cond ast.Expr) (string, bool, bool) {
-	truthy := true
-	for {
-		u, ok := ast.As[ast.Unary](cond)
-		if !ok || u.Op() != token.Bang {
-			break
-		}
-		cond, truthy = u.Operand(), !truthy
+	cond, truthy := unnegated(cond, true)
+	if e, ok := ast.As[ast.Empty](cond); ok {
+		cond, truthy = e.Operand(), !truthy
 	}
 	v, ok := ast.As[ast.Variable](cond)
 	if !ok {
@@ -648,14 +689,25 @@ func (a *Analyzer) assigns(within ast.Node, name string) bool {
 
 func (a *Analyzer) branchBody(body ast.Stmt, live uint8, s *scope) {
 	if s.dead == live {
-		a.stmt(body, s)
+		a.branchStmt(body, s)
 		return
 	}
 	throws, liveExits := a.openThrows(), a.liveExits
 	a.liveExits = len(a.exits)
-	a.stmt(body, s)
+	a.branchStmt(body, s)
 	a.liveExits = liveExits
 	a.closeThrows(throws)
+}
+
+func (a *Analyzer) branchStmt(body ast.Stmt, s *scope) {
+	skipped := s.exited
+	a.stmt(body, s)
+	if body.IsNil() || skipped {
+		return
+	}
+	if block, ok := ast.As[ast.Block](body); !ok || block.Stmts().Len() == 0 {
+		a.stmtEnded(body, s)
+	}
 }
 
 func (a *Analyzer) branch(cond ast.Expr, s *scope) *scope {
@@ -672,8 +724,33 @@ func (a *Analyzer) branch(cond ast.Expr, s *scope) *scope {
 	then := a.clone(s)
 	a.narrow(cond, then, true)
 	a.narrow(cond, s, false)
+	a.typedByLastAlternatives(cond, s)
 	excludeArm(truth, then, s)
+	a.nativelyReached(truth, then, s)
 	return then
+}
+
+// nativelyReached gives the variables of a branch that only doc types rule
+// out their native types, so that what it does is checked against what PHP
+// lets reach it.
+func (a *Analyzer) nativelyReached(truth decision, then, otherwise *scope) {
+	if a.strict&StrictNativeBranches == 0 {
+		return
+	}
+	if truth.truth == types.AlwaysFalsy && truth.natively != types.AlwaysFalsy {
+		a.nativeVariables(then)
+	}
+	if truth.truth == types.AlwaysTruthy && truth.natively != types.AlwaysTruthy {
+		a.nativeVariables(otherwise)
+	}
+}
+
+func (a *Analyzer) nativeVariables(s *scope) {
+	for i := range s.vars {
+		if v := &s.vars[i]; !v.path && v.typ.Kind() == types.KindNever && v.native.Kind() != types.KindNever {
+			v.typ = a.orMixed(v.native)
+		}
+	}
 }
 
 func excludeArm(truth decision, then, otherwise *scope) {
@@ -860,6 +937,7 @@ func (a *Analyzer) returnStmt(r ast.Return, s *scope) {
 	a.provenReturn(t, r.Span(), s)
 	a.exitPoint(r.Stmt(), outsideJumps, s)
 	a.flow.returned = append(a.flow.returned, t)
+	a.flow.overflown |= held.overflows
 	a.referencesLeft(s)
 	a.exitThrough(s)
 	s.exited = true
@@ -867,7 +945,7 @@ func (a *Analyzer) returnStmt(r ast.Return, s *scope) {
 	a.hiddenReturn(t, r.Value())
 	a.returnsMixed(r.Value(), t, s)
 	a.returnsUndeclared(r.Value(), t)
-	a.returnsConverted(r.Value(), t)
+	a.returnsConverted(t)
 	if isVoid(t) {
 		t = a.arena.Null()
 	}
@@ -876,14 +954,18 @@ func (a *Analyzer) returnStmt(r ast.Return, s *scope) {
 			t = holding
 		}
 	}
+	reported := len(a.issues)
 	a.returnedValue(t, r.Span())
+	if len(a.issues) > reported {
+		a.misreturnsLater(t)
+	}
 }
 
 func (a *Analyzer) returnedValue(t types.Type, at ast.Span) {
 	if !a.fn.returns.IsNil() && a.observingTemplates() && a.checksReturns() {
 		a.sentTo(a.declaredReturn(), t)
 	}
-	if a.fn.returns.IsNil() || !a.reports(returnCodes) || !a.checksReturns() {
+	if a.fn.returns.IsNil() || !a.reports(returnCodes) || !a.checksReturns() || a.infersFromValidParts() && a.inTraitMethod() && isUnknown(t) {
 		return
 	}
 	a.misreturned(a.fn.subject, a.declaredReturn(), t, at)
@@ -908,7 +990,7 @@ func (a *Analyzer) misreturned(by subject, declared, t types.Type, at ast.Span) 
 		}
 		issue.Code = PossiblyInvalidReturnStatement
 	default:
-		if a.fn.trait == (codex.Class{}) && a.coercesUnknown(declared, t) {
+		if !a.inTraitMethod() && a.coercesUnknown(declared, t) {
 			a.breach(MixedReturnCoercion, at, msgMixedReturnCoercion, by, t, declared)
 		}
 		return

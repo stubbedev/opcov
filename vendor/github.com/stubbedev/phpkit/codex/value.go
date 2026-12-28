@@ -187,6 +187,20 @@ type Enclosing struct {
 	Kind   symbols.ClassKind
 }
 
+func (c ClassLike) Enclosing() Enclosing {
+	return Enclosing{Self: c.Name(), Parent: c.Parent(), Kind: c.Kind()}
+}
+
+func (e Enclosing) ParentType(a *types.Arena) (types.Type, bool) {
+	switch {
+	case e.Parent != token.TextNone:
+		return a.Named(e.Parent, types.Exact), true
+	case e.Kind == symbols.Trait:
+		return a.Template(token.TextParent, e.Self, a.Object()), true
+	}
+	return types.Type{}, false
+}
+
 type ClassRef struct {
 	Name string
 	Late types.Late
@@ -375,7 +389,7 @@ func (s *scanner) array(arr ast.Array) types.Type {
 
 func (s *scanner) shapeKey(k ast.Expr) types.Type {
 	t := s.valueType(k)
-	if t.Kind() == types.KindClassConst && t.Class() != token.TextNone {
+	if t.Kind() == types.KindClassConst {
 		return t
 	}
 	return s.arena.CastKey(t)
@@ -422,7 +436,7 @@ func (j *arrayJoin) add(s *scanner, item ast.ArrayItem) {
 	a := s.arena
 	if item.Unpack() {
 		j.list = false
-		j.key, j.value = a.Union(j.key, a.ArrayKey()), a.Union(j.value, a.Mixed(types.MixedAny))
+		j.key, j.value = a.Union(j.key, a.ArrayKey()), a.UnresolvedMixed()
 		return
 	}
 	j.size = types.NonEmptySize

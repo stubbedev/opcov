@@ -10,7 +10,7 @@ import (
 const msgDuplicateKey = "the array has more than one item with key %s"
 
 func (a *Analyzer) duplicateKeys(entries []types.Type, spans []ast.Span) {
-	if len(spans) < 2 || !a.reportable(DuplicateArrayKey, spans[0]) {
+	if len(spans) < 2 || !a.reportable(Issue{Code: DuplicateArrayKey, Span: spans[0]}) {
 		return
 	}
 	seen := a.keysSeen

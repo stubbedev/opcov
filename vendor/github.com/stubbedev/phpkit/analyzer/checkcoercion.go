@@ -34,12 +34,19 @@ func (a *Analyzer) coercedArgument(issue Issue, arg argument, declared types.Typ
 }
 
 func (a *Analyzer) leavesOpen(c callee, param, given types.Type) bool {
+	if a.unsigned(given) && a.anyOf(param, types.Type.HasSignature) {
+		return false
+	}
 	open := c.class == (codex.Class{}) && isTemplate(given) || a.builtin(c) && a.anyOf(param, func(t types.Type) bool { return t.Kind() == types.KindArray && t.Key().Kind() == types.KindInt })
 	param.Walk(func(atom types.Type) bool {
 		open = open || isTemplate(atom) && (c.class == (codex.Class{}) || !c.subject.declares(atom) && ownPart(c.receiver, c.class).Len() == 0)
 		return !open
 	})
 	return open
+}
+
+func (a *Analyzer) unsigned(given types.Type) bool {
+	return a.anyOf(given, func(t types.Type) bool { return opaqueCallable(t) || plainClosure(t) })
 }
 
 func (a *Analyzer) takenFromList(value ast.Expr) bool {
@@ -62,7 +69,7 @@ func (a *Analyzer) takenFromList(value ast.Expr) bool {
 }
 
 func (a *Analyzer) coercesUnknown(declared, given types.Type) bool {
-	return a.quiet == 0 && a.reports(coercionCodes) && !isUnknown(given) && a.coercionOf(a.expand(declared), a.expand(given)) == coerced
+	return a.quiet == 0 && !a.flow.mixed.lost && a.reports(coercionCodes) && !isUnknown(given) && a.coercionOf(a.expand(declared), a.expand(given)) == coerced
 }
 
 func (a *Analyzer) declaresCoerced(returned []types.Type) bool {
@@ -82,6 +89,9 @@ func holdsUnknown(t types.Type) bool {
 }
 
 func (a *Analyzer) dependsOnItself() bool {
+	if a.fn.closure {
+		return false
+	}
 	for _, calls := range [...]iter.Seq[string]{a.fn.member.CallsAnywhere(), a.fn.member.ParentCalls()} {
 		for name := range calls {
 			if strings.EqualFold(name, a.fn.member.Name()) {
@@ -118,8 +128,32 @@ func (a *Analyzer) partCoercion(declared, given types.Type) coercion {
 		return a.arrayCoercion(declared, given)
 	case a.accepts(declared, given) == acceptsNone || a.check.Intersect(a.arena, declared, given).Kind() == types.KindNever:
 		return mismatched
+	case given.Kind() == types.KindNamed:
+		return a.argumentCoercion(declared, given)
 	}
 	return fitting
+}
+
+func (a *Analyzer) argumentCoercion(declared, given types.Type) coercion {
+	for atom := range declared.Atoms() {
+		if a.accepts(atom, given) != acceptsNone && !a.coercesArguments(atom, given) {
+			return fitting
+		}
+	}
+	return coerced
+}
+
+func (a *Analyzer) coercesArguments(declared, given types.Type) bool {
+	if declared.Kind() != types.KindNamed || declared.Len() != given.Len() || !strings.EqualFold(declared.Class(), given.Class()) {
+		return false
+	}
+	worst := fitting
+	for i := range declared.Len() {
+		if part := given.At(i); !a.anyOf(part, isArrayKey) {
+			worst = max(worst, a.coercionOf(declared.At(i), part))
+		}
+	}
+	return worst == coerced
 }
 
 func (a *Analyzer) arrayCoercion(declared, given types.Type) coercion {

@@ -16,18 +16,17 @@ const (
 	parenWords  = int(unsafe.Sizeof(parenSpan{})) / wordSize
 )
 
-//nolint:gosec // The records, node data and doc comments share one 4-byte aligned block, so a tree is a single allocation.
 func (f *File) allocate(nodes, extra, docs int) error {
 	mem, err := memory.MakeSliceUninit[uint32](&offheap.Allocator, nodes*recordWords+extra+docs*docWords)
 	if err != nil {
 		return fmt.Errorf(errAllocatingTree, nodes, err)
 	}
 	words := mem.Elems()
-	f.nodes = unsafe.Slice((*record)(unsafe.Pointer(unsafe.SliceData(words))), nodes)
+	f.nodes = memory.BorrowSlice[record](memory.BorrowBytes(words[:nodes*recordWords]))
 	words = words[nodes*recordWords:]
 	f.extra = words[:extra:extra]
 	words = words[extra:]
-	f.docs = unsafe.Slice((*DocComment)(unsafe.Pointer(unsafe.SliceData(words))), docs)
+	f.docs = memory.BorrowSlice[DocComment](memory.BorrowBytes(words))
 	f.mem = mem
 	f.cleanup = runtime.AddCleanup(f, freeUnreachable, mem)
 	return nil
@@ -43,11 +42,7 @@ func (f *File) adopt(s *sections) error {
 	return nil
 }
 
-//nolint:gosec // The cache format is the tree's own block, written and read as bytes.
-func (f *File) block() []byte {
-	words := f.mem.Elems()
-	return unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(words))), len(words)*wordSize)
-}
+func (f *File) block() []byte { return memory.BorrowBytes(f.mem.Elems()) }
 
 func freeTree(mem memory.Slice[uint32]) error {
 	if err := memory.FreeSlice(&offheap.Allocator, mem); err != nil {

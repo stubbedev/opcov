@@ -104,7 +104,7 @@ func (a *Analyzer) duplicateMember(k codex.Class, m codex.Member) {
 
 func redeclaresProperty(k codex.Class, promoted codex.Member) bool {
 	for m := range k.Decl().Members() {
-		if m.Kind() == symbols.Property && m != promoted && m.Name() == promoted.Name() && (m.Flags()&symbols.Promoted == 0 || m.Span().Start < promoted.Span().Start) {
+		if m.Kind() == symbols.Property && m != promoted && m.Origin() == codex.Declared && m.Name() == promoted.Name() && (m.Flags()&symbols.Promoted == 0 || m.Span().Start < promoted.Span().Start) {
 			return true
 		}
 	}

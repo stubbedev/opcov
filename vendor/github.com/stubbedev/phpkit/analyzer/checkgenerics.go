@@ -287,7 +287,11 @@ func (a *Analyzer) bareGenerics(t types.Type, out []types.Type) []types.Type {
 		out = a.bareGenerics(t.Value(), out)
 	case types.KindList:
 		out = a.bareGenerics(t.Value(), out)
-	case types.KindShape:
+	case types.KindClassString:
+		if of := t.Of(); !of.IsNil() {
+			out = a.bareGenerics(of, out)
+		}
+	case types.KindShape, types.KindObjectShape:
 		for i := range t.Len() {
 			out = a.bareGenerics(t.At(i).Value(), out)
 		}

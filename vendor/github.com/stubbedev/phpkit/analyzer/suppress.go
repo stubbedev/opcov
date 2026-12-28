@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -31,32 +32,74 @@ const (
 	reachStatement
 )
 
+type Pragmas uint8
+
+const (
+	PHPStanPragmas Pragmas = 1 << iota
+	PsalmPragmas
+	MagoPragmas
+
+	AllPragmas = PHPStanPragmas | PsalmPragmas | MagoPragmas
+)
+
+func (p Pragmas) In(src string) bool {
+	return slices.ContainsFunc(directives[:], func(d directive) bool { return p&d.tool != 0 && strings.Contains(src, d.text) })
+}
+
 type directive struct {
 	text  string
+	tool  Pragmas
 	reach reach
-	codes func(list string) codeSet
+	codes func(list string) silencedCodes
+}
+
+type silencedCodes struct {
+	any     codeSet
+	faulted [numFaults]codeSet
+}
+
+func (s silencedCodes) union(o silencedCodes) silencedCodes {
+	s.any = s.any.union(o.any)
+	for f := range s.faulted {
+		s.faulted[f] = s.faulted[f].union(o.faulted[f])
+	}
+	return s
+}
+
+func (s silencedCodes) empty() bool { return s == silencedCodes{} }
+
+func (s silencedCodes) cover(c Code, found faults) bool {
+	if s.any.has(c) {
+		return true
+	}
+	for f, silenced := range s.faulted {
+		if found.has(fault(f)) && !silenced.has(c) {
+			return false
+		}
+	}
+	return true
 }
 
 var directives = [...]directive{
-	{pragmaPHPStanNextLine, reachNextLine, everyCode},
-	{pragmaPHPStanLine, reachLine, everyCode},
-	{pragmaPHPStan, reachAuto, phpstanCodes},
-	{pragmaPsalm, reachStatement, psalmCodes},
-	{pragmaMagoExpect, reachStatement, magoCodes},
-	{pragmaMagoIgnore, reachStatement, magoCodes},
+	{pragmaPHPStanNextLine, PHPStanPragmas, reachNextLine, everyCode},
+	{pragmaPHPStanLine, PHPStanPragmas, reachLine, everyCode},
+	{pragmaPHPStan, PHPStanPragmas, reachAuto, phpstanCodes},
+	{pragmaPsalm, PsalmPragmas, reachStatement, psalmCodes},
+	{pragmaMagoExpect, MagoPragmas, reachStatement, magoCodes},
+	{pragmaMagoIgnore, MagoPragmas, reachStatement, magoCodes},
 }
 
-func everyCode(string) codeSet {
+func everyCode(string) silencedCodes {
 	var all codeSet
 	for c := range registeredCodes() {
 		if c != UnusedPragma {
 			all.add(c)
 		}
 	}
-	return all
+	return silencedCodes{any: all}
 }
 
-func phpstanCodes(list string) codeSet {
+func phpstanCodes(list string) silencedCodes {
 	if cut := strings.IndexByte(list, token.CharLeftParen); cut >= 0 {
 		list = list[:cut]
 	}
@@ -67,18 +110,18 @@ func phpstanCodes(list string) codeSet {
 	for id := range strings.FieldsFuncSeq(list, separator) {
 		set = set.union(identifierCodes[id])
 	}
-	return set
+	return silencedCodes{any: set}
 }
 
-func psalmCodes(list string) codeSet {
-	var set codeSet
+func psalmCodes(list string) silencedCodes {
+	var set silencedCodes
 	for name := range strings.FieldsFuncSeq(list, separator) {
 		set = set.union(psalmNames[name])
 	}
 	return set
 }
 
-func magoCodes(list string) codeSet {
+func magoCodes(list string) silencedCodes {
 	var set codeSet
 	for field := range strings.FieldsSeq(list) {
 		category, names, ok := strings.Cut(field, string(rune(token.CharColon)))
@@ -91,36 +134,60 @@ func magoCodes(list string) codeSet {
 			}
 		}
 	}
-	return set
+	return silencedCodes{any: set}
 }
 
 func separator(r rune) bool { return strings.ContainsRune(pragmaSeparators, r) }
 
-var psalmNames = func() map[string]codeSet {
-	m := make(map[string]codeSet, numCodes)
+var psalmNames = func() map[string]silencedCodes {
+	m := make(map[string]silencedCodes, numCodes)
+	silence := func(name string, c Code, covered faults) {
+		set := m[name]
+		if covered == 0 {
+			set.any.add(c)
+		}
+		for f := range set.faulted {
+			if covered.has(fault(f)) {
+				set.faulted[f].add(c)
+			}
+		}
+		m[name] = set
+	}
+	for name, reported := range PsalmIssueTypes() {
+		covered := namedFaults(name)
+		for _, c := range reported {
+			if covered != 0 && aboutSameSubject(name, c) {
+				silence(name, c, covered)
+			}
+		}
+	}
 	for c := range numCodes {
-		set := m[codeTable[c].psalm]
-		set.add(c)
-		m[codeTable[c].psalm] = set
+		name := codeTable[c].psalm
+		covered := faults(0)
+		if _, ok := faultSubjectOf(c); ok {
+			covered = namedFaults(name)
+		}
+		silence(name, c, covered)
 	}
 	return m
 }()
 
 type pragma struct {
 	from, to uint32
-	codes    codeSet
+	codes    silencedCodes
 	span     ast.Span
 	used     bool
 }
 
 type pragmas struct {
+	tools  Pragmas
 	list   []pragma
 	tokens []lexer.Token
 }
 
 func (p *pragmas) parse(tree *ast.File, src string) {
 	p.list = p.list[:0]
-	if !strings.Contains(src, pragmaPHPStan) && !strings.Contains(src, pragmaPsalm) && !strings.Contains(src, pragmaMagoExpect) && !strings.Contains(src, pragmaMagoIgnore) {
+	if !p.tools.In(src) {
 		return
 	}
 	p.tokens = lexer.AppendSyntax(p.tokens[:0], src, token.Latest)
@@ -151,6 +218,9 @@ func (p *pragmas) comment(tree *ast.File, src string, c lexer.Token, next uint32
 		}
 		line := strings.TrimRight(strings.TrimSuffix(rest[:end], token.TextBlockCommentEnd), pragmaSpace)
 		for _, d := range directives {
+			if p.tools&d.tool == 0 {
+				continue
+			}
 			list, ok := strings.CutPrefix(line, d.text)
 			if !ok || list != token.TextNone && !separator(rune(list[0])) {
 				continue
@@ -214,11 +284,18 @@ func statementAt(tree *ast.File, at uint32) (uint32, bool) {
 	return end, end > 0
 }
 
-func (p *pragmas) suppress(c Code, at ast.Span) bool {
-	for i := range p.list {
-		q := &p.list[i]
-		if q.codes.has(c) && q.from <= at.Start && at.Start < q.to {
-			q.used = true
+func (a *Analyzer) suppressed(i Issue) bool {
+	var found faults
+	for k := range a.pragmas.list {
+		p := &a.pragmas.list[k]
+		if i.Span.Start < p.from || p.to <= i.Span.Start {
+			continue
+		}
+		if found == 0 {
+			found = a.faultsOf(i)
+		}
+		if p.codes.cover(i.Code, found) {
+			p.used = true
 			return true
 		}
 	}

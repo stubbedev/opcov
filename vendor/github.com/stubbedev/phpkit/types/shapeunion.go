@@ -210,7 +210,7 @@ func (a *Arena) restOnly(shape Type) Type {
 	if shape.Len() > 0 {
 		return shape
 	}
-	key, value := a.restParams(shape)
+	key, value := a.RestParams(shape)
 	if shape.IsList() {
 		return a.List(value, MaybeEmpty)
 	}
@@ -244,7 +244,7 @@ func (a *Arena) restTakes(shape, key, value Type) bool {
 	if !shape.Unsealed() {
 		return false
 	}
-	restKey, restValue := a.restParams(shape)
+	restKey, restValue := a.RestParams(shape)
 	return !a.disjoint(restKey, key) && !a.disjoint(restValue, value)
 }
 

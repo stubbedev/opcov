@@ -112,7 +112,7 @@ func scanBuiltins(v token.Version) *File {
 	s.overlay(adding)
 	s.redeclare()
 	s.scanStub(v, coreStubs)
-	s.overlay(documenting)
+	s.overlay(stating)
 	s.redeclare()
 	return s.finish(v, mode)
 }
@@ -186,6 +186,7 @@ type overlayMode uint8
 const (
 	documenting overlayMode = iota
 	adding
+	stating
 )
 
 func (s *scanner) overlay(mode overlayMode) {
@@ -230,6 +231,15 @@ func (s *scanner) overlay(mode overlayMode) {
 	s.f.members, s.f.params, s.f.issues = s.f.members[:b.members], s.f.params[:b.params], s.f.issues[:b.issues]
 }
 
+func (s *scanner) stateNatives(into, from list) {
+	params, stated := cut(s.f.params, into), cut(s.f.params, from)
+	for i := range min(len(params), len(stated)) {
+		if params[i].native != 0 && stated[i].native != 0 {
+			params[i].native = stated[i].native
+		}
+	}
+}
+
 type redeclared struct {
 	class  uint32
 	member memberRecord
@@ -241,8 +251,11 @@ type movedParams struct {
 }
 
 func (s *scanner) complete(into *memberRecord, stub memberRecord, mode overlayMode) {
-	if mode == adding && stub.params.count > into.params.count {
+	switch {
+	case mode == adding && stub.params.count > into.params.count:
 		s.moved = append(s.moved, movedParams{into: &into.params, from: stub.params})
+	case mode == stating:
+		s.stateNatives(into.params, stub.params)
 	}
 }
 
@@ -293,7 +306,7 @@ func (s *scanner) overlayMember(into *memberRecord, stub memberRecord) {
 		into.docType = stub.docType
 	}
 	into.docFlags |= stub.docFlags
-	into.bodyFlags |= stub.bodyFlags & WeaklyPure
+	into.bodyFlags |= stub.bodyFlags & statedEffects
 	into.signature = s.mergeSignature(into.signature, stub.signature)
 	for i := range min(into.params.count, stub.params.count) {
 		param, from := &s.f.params[into.params.first+i], s.f.params[stub.params.first+i]

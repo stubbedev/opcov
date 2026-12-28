@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
+	memory "github.com/stubbedev/memory-go"
 	"golang.org/x/sys/unix"
 
 	"github.com/stubbedev/phpkit/token"
@@ -124,8 +125,8 @@ func (w *walker) descend(fd int, entries []dirEntry) error {
 	dirLength := len(w.path)
 	defer func() { w.path = w.path[:dirLength] }()
 	for _, e := range entries {
-		w.path = appendEntry(w.path[:dirLength], unsafe.String(unsafe.SliceData(w.name(e)), int(e.length))) //nolint:gosec // the name is copied into the path at once
-		if !w.visit(unsafe.String(unsafe.SliceData(w.path), len(w.path)), e.dir) || !e.dir {                //nolint:gosec // the path is not changed while visit runs
+		w.path = appendEntry(w.path[:dirLength], memory.BorrowString(w.name(e)))
+		if !w.visit(memory.BorrowString(w.path), e.dir) || !e.dir {
 			continue
 		}
 		child, err := w.openAt(fd, e)

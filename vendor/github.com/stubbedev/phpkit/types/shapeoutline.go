@@ -15,12 +15,16 @@ type shapeOutline struct {
 	plain  bool
 }
 
-func (a *Arena) outline(j joining, id ID) shapeOutline {
-	o, known := j.outlines[id]
-	if !known {
-		o = a.outlineOf(id)
-		j.outlines[id] = o
+func (a *Arena) outline(id ID) shapeOutline {
+	o, known := a.outlines[id]
+	if known {
+		return o
 	}
+	if a.outlines == nil {
+		a.outlines = map[ID]shapeOutline{}
+	}
+	o = a.outlineOf(id)
+	a.outlines[id] = o
 	return o
 }
 
@@ -45,7 +49,7 @@ func (a *Arena) plainValue(id ID) bool {
 	if a.nodes[id].kind != KindShape {
 		return plainKinds.has(a.nodes[id].kind)
 	}
-	if !a.outlineOf(id).plain {
+	if !a.outline(id).plain {
 		return false
 	}
 	for _, item := range a.list(a.nodes[id]) {
@@ -57,10 +61,10 @@ func (a *Arena) plainValue(id ID) bool {
 }
 
 func (a *Arena) unlike(j joining, x, y ID) bool {
-	if j.outlines == nil || a.nodes[x].kind != KindShape || a.nodes[y].kind != KindShape {
+	if !j.outlined || a.nodes[x].kind != KindShape || a.nodes[y].kind != KindShape {
 		return false
 	}
-	ox, oy := a.outline(j, x), a.outline(j, y)
+	ox, oy := a.outline(x), a.outline(y)
 	switch {
 	case !ox.sealed || !oy.sealed:
 		return false

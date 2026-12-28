@@ -21,6 +21,7 @@ const (
 	functionPregReplace         = "preg_replace"
 	functionPregReplaceCallback = "preg_replace_callback"
 	functionAbs                 = "abs"
+	functionHexDec              = "hexdec"
 	functionStrval              = "strval"
 	functionStrlen              = "strlen"
 	functionIntval              = "intval"
@@ -82,9 +83,10 @@ var builtinReturns = map[string]builtinReturn{
 	functionConstant:            constantNamed,
 	functionHrtime:              hrtime,
 	functionAbs:                 absolute,
+	functionHexDec:              hexParsed,
 	functionStrlen:              stringLength,
 	functionMbStrlen:            characterLength,
-	functionStrval:              convertedValue((*types.Arena).ToString),
+	functionStrval:              textValue,
 	functionIntval:              intConverted,
 	functionStrcmp:              byteDifference,
 	functionStrcasecmp:          byteDifference,
@@ -134,8 +136,8 @@ var builtinReturns = map[string]builtinReturn{
 	functionCompact:             compactVariables,
 	functionArrayReplace:        arrayReplace,
 	functionArrayMerge:          arrayMerge,
-	functionArrayPop:            arrayTake,
-	functionArrayShift:          arrayTake,
+	functionArrayPop:            lastEdge.taken,
+	functionArrayShift:          firstEdge.taken,
 	functionArrayRand:           arrayRand,
 	functionArrayChangeKeyCase:  arrayChangeKeyCase,
 	functionArrayCountValues:    arrayCountValues,
@@ -211,6 +213,7 @@ var builtinReturns = map[string]builtinReturn{
 	functionObGetContents:       buffered,
 	functionObGetLength:         buffered,
 	functionDate:                formattedTimestamp,
+	functionDateIntervalFormat:  formattedIntervalArgument,
 	functionIniGet:              iniGet,
 	functionMbInternalEncoding:  currentEncoding,
 	functionMbHTTPOutput:        currentEncoding,
@@ -238,7 +241,52 @@ func (builtinReturning) ReturnType(c Call) (types.Type, bool) {
 	if !ok {
 		return types.Type{}, false
 	}
+	if c, ok = c.inParameterOrder(); !ok {
+		return types.Type{}, false
+	}
 	return ret(c)
+}
+
+func (c Call) inParameterOrder() (Call, bool) {
+	first := slices.IndexFunc(c.args, func(arg argument) bool { return arg.name != token.TextNone })
+	if first < 0 {
+		return c, true
+	}
+	fn, ok := c.from.cb.Function(c.Callee.Name)
+	if !ok || slices.ContainsFunc(c.args, func(arg argument) bool { return arg.unpack }) {
+		return c, false
+	}
+	for first < min(len(c.args), fn.NumParams()) && c.args[first].name == fn.Param(first).Name() {
+		first++
+	}
+	left := len(c.args) - first
+	if left == 0 {
+		return c, true
+	}
+	given, givenTypes := c.args[first:], c.Args[first:]
+	args, typed := slices.Clone(c.args[:first]), slices.Clone(c.Args[:first])
+	for i := first; left > 0; i++ {
+		if i == fn.NumParams() {
+			return c, false
+		}
+		p := fn.Param(i)
+		if at := slices.IndexFunc(given, func(arg argument) bool { return arg.name == p.Name() }); at >= 0 {
+			args, typed = append(args, given[at]), append(typed, givenTypes[at])
+			left--
+			continue
+		}
+		if p.Default().IsNil() {
+			return c, false
+		}
+		def := c.from.expand(c.Arena.Import(p.Default()))
+		args, typed = append(args, argument{valued: certain(def)}), append(typed, def)
+	}
+	c.args, c.Args, c.Names = args, typed, nil
+	return c, true
+}
+
+func (c Call) position(arg argument) int {
+	return slices.IndexFunc(c.args, func(other argument) bool { return other.span == arg.span })
 }
 
 type builtinOut func(c Call, arg int) (types.Type, bool)
@@ -269,7 +317,7 @@ const (
 )
 
 var builtinOuts = map[string]builtinOut{
-	functionArrayPop:       entryRemoved,
+	functionArrayPop:       lastRemoved,
 	functionArrayShift:     firstRemoved,
 	functionArrayMultisort: multisorted,
 	functionIsCallable:     callableName,
@@ -325,7 +373,11 @@ type builtinWriting struct{}
 func (builtinWriting) Callees() []Callee { return calleesOf(builtinOuts) }
 
 func (builtinWriting) ParameterOut(c Call, arg int) (types.Type, bool) {
-	return builtinOuts[c.Callee.Name](c, arg)
+	ordered, ok := c.inParameterOrder()
+	if !ok {
+		return types.Type{}, false
+	}
+	return builtinOuts[c.Callee.Name](ordered, ordered.position(c.args[arg]))
 }
 
 func (w builtinWriting) rewritten(c Call, arg int, from valued, out types.Type) valued {
@@ -351,13 +403,34 @@ func calleesOf[V any](table map[string]V) []Callee {
 }
 
 func withBuiltins(e Extensions) Extensions {
-	e.ReturnTypes = append(slices.Clone(e.ReturnTypes), builtinReturning{}, enumReturning{}, statReturning{}, throwableReturning{}, dateReturning{}, closureReturning{})
+	e.ReturnTypes = append(slices.Clone(e.ReturnTypes), builtinReturning{}, enumReturning{}, statReturning{}, throwableReturning{}, dateReturning{}, intervalReturning{}, closureReturning{})
 	e.ParameterOuts = append(slices.Clone(e.ParameterOuts), builtinWriting{}, regexMatching{})
-	e.ParameterTypes = append(slices.Clone(e.ParameterTypes), matchReplacing{}, overloading{})
+	e.ParameterTypes = append(slices.Clone(e.ParameterTypes), matchReplacing{}, overloading{}, propertyStoring{})
 	e.Specifiers = append(slices.Clone(e.Specifiers), regexMatching{})
 	e.ClosureParams = append(slices.Clone(e.ClosureParams), builtinClosureTyping{}, comparatorTyping{})
 	e.Checks = append(slices.Clone(e.Checks), castableChecking{}, closureScopeChecking{}, arrayValuesChecking{}, defineChecking{}, classAliasChecking{}, forbiddenChecking{}, formattedChecking{}, rejectedChecking{}, regexChecking{}, arrayCallChecking{}, comparisonChecking{})
 	return e
+}
+
+func lastRemoved(c Call, arg int) (types.Type, bool) {
+	kept := sliceSpan{offset: c.Arena.IntLit(0), length: c.Arena.IntLit(-1), preserve: true}
+	if c.from.allOf(c.Args[0], popsNextKey) {
+		if left, ok := c.shapesLeft(arg, kept); ok {
+			return left, true
+		}
+	}
+	return entryRemoved(c, arg)
+}
+
+func popsNextKey(shape types.Type) bool {
+	return shape.Len() == 0 || shape.IsList() || !isInt(shape.At(shape.Len()-1).Key())
+}
+
+func (c Call) shapesLeft(arg int, kept sliceSpan) (types.Type, bool) {
+	if arg != 0 || !c.from.allOf(c.Args[0], slicesInOrder) {
+		return types.Type{}, false
+	}
+	return c.Arena.Map(c.Args[0], func(shape types.Type) (types.Type, bool) { return c.slicedShape(shape, kept), true }), true
 }
 
 func entryRemoved(c Call, arg int) (types.Type, bool) {
@@ -378,6 +451,9 @@ func entryRemoved(c Call, arg int) (types.Type, bool) {
 }
 
 func firstRemoved(c Call, arg int) (types.Type, bool) {
+	if left, ok := c.shapesLeft(arg, sliceSpan{offset: c.Arena.IntLit(1)}); ok {
+		return left, true
+	}
 	left, ok := entryRemoved(c, arg)
 	if !ok {
 		return left, false
@@ -402,7 +478,7 @@ func (c Call) added() ([]addedItem, bool) {
 		switch {
 		case !arg.unpack:
 			items = append(items, addedItem{value: t})
-		case t.Kind() == types.KindShape && !t.Unsealed():
+		case types.IsSealedShape(t):
 			for item := range t.Elems() {
 				items = append(items, addedItem{value: item.Value(), optional: item.Optional()})
 			}
@@ -640,7 +716,7 @@ func replaced(c Call, subjectArg int, replacement types.Type) (types.Type, bool)
 	}
 	ar, subject := c.Arena, c.Args[subjectArg]
 	if isUnknown(subject) {
-		return ar.Benevolent(c.Returns), true
+		return c.from.oneOf(c.Returns), true
 	}
 	var partBuf, textBuf [foldedParts]types.Type
 	parts, texts := partBuf[:0], textBuf[:0]
@@ -715,6 +791,14 @@ func convertedValue(convert func(*types.Arena, types.Type) types.Type) builtinRe
 		}
 		return convert(c.Arena, v), true
 	}
+}
+
+func textValue(c Call) (types.Type, bool) {
+	v, ok := c.arg(0)
+	if !ok {
+		return types.Type{}, false
+	}
+	return c.Arena.ToString(c.from.objectsAsText(v)), true
 }
 
 func absolute(c Call) (types.Type, bool) {
@@ -1017,6 +1101,9 @@ const (
 	explodeSeparatorArg = 0
 	explodeStringArg    = 1
 	explodeLimitArg     = 2
+	explodedTextsLimit  = 16
+	piecesWhenContained = 2
+	limitedPiecesLimit  = 3
 )
 
 func explode(c Call) (types.Type, bool) {
@@ -1031,9 +1118,9 @@ func explode(c Call) (types.Type, bool) {
 	}
 	failure := flags&types.NonEmpty == 0
 	size := types.NonEmptySize
+	limit := int64(math.MaxInt64)
 	if len(c.Args) > explodeLimitArg {
-		limit, ok := c.intArg(explodeLimitArg)
-		if !ok {
+		if limit, ok = c.intArg(explodeLimitArg); !ok {
 			return types.Type{}, false
 		}
 		if limit < 0 {
@@ -1042,14 +1129,74 @@ func explode(c Call) (types.Type, bool) {
 	}
 	var kept types.StringFlags
 	if text, ok := c.arg(explodeStringArg); ok {
+		if pieces, ok := c.from.explodedTexts(separator, text, limit); ok {
+			return pieces, true
+		}
 		held, _ := types.StringFlagsOf(text)
 		kept = held & (types.Lowercase | types.Uppercase)
 	}
-	pieces := ar.List(ar.String(kept), size)
+	piece := ar.String(kept)
+	pieces := ar.List(piece, size)
+	contained := limit >= piecesWhenContained && c.provenToContain(explodeStringArg, explodeSeparatorArg)
+	switch {
+	case contained && limit == piecesWhenContained, limit >= 0 && limit <= limitedPiecesLimit && c.from.infersFromValidParts():
+		pieces = limitedPieces(ar, piece, max(int(limit), 1), contained)
+	case contained:
+		pieces = c.from.holding(pieces, piecesWhenContained)
+	}
 	if failure {
 		return c.withFalse(pieces), true
 	}
 	return pieces, true
+}
+
+func limitedPieces(ar *types.Arena, piece types.Type, limit int, contained bool) types.Type {
+	present := 1
+	if contained {
+		present = piecesWhenContained
+	}
+	var buf [limitedPiecesLimit]types.Type
+	items := buf[:limit]
+	for i := range items {
+		items[i] = ar.ShapeItem(ar.IntLit(int64(i)), piece, i >= present)
+	}
+	return ar.Shape(types.ShapeSpec{Items: items, List: true})
+}
+
+func (a *Analyzer) explodedTexts(separator, text types.Type, limit int64) (types.Type, bool) {
+	if separator.NumAtoms()*text.NumAtoms() > explodedTextsLimit || !allAtoms(separator, constantText) || !allAtoms(text, constantText) {
+		return types.Type{}, false
+	}
+	var listBuf [explodedTextsLimit]types.Type
+	lists := listBuf[:0]
+	for by := range separator.Atoms() {
+		for atom := range text.Atoms() {
+			if by.Literal() == token.TextNone || strings.Count(atom.Literal(), by.Literal()) >= arrayCountLimit {
+				return types.Type{}, false
+			}
+			lists = append(lists, a.explodedText(atom.Literal(), by.Literal(), limit))
+		}
+	}
+	return a.arena.Union(lists...), true
+}
+
+func (a *Analyzer) explodedText(text, by string, limit int64) types.Type {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	for more := true; more; {
+		piece, rest := text, token.TextNone
+		more = false
+		if limit < 0 || int64(len(a.typeBuf)-mark)+1 < limit {
+			piece, rest, more = strings.Cut(text, by)
+		}
+		a.typeBuf = append(a.typeBuf, a.arena.StringLit(piece))
+		text = rest
+	}
+	pieces := a.typeBuf[mark:]
+	if limit < 0 {
+		pieces = pieces[:max(int64(len(pieces))+limit, 0)]
+	}
+	return constantList(a.arena, pieces)
 }
 
 func implode(c Call) (types.Type, bool) {
@@ -1065,6 +1212,9 @@ func implode(c Call) (types.Type, bool) {
 	}
 	if isUnknown(array) || !c.from.allOf(array, isArray) {
 		return types.Type{}, false
+	}
+	if text, ok := joinedLiterals(separator, array); ok {
+		return ar.StringLit(text), true
 	}
 	sep, ok := types.StringFlagsOf(separator)
 	if !ok {
@@ -1086,6 +1236,27 @@ func implode(c Call) (types.Type, bool) {
 	}
 	out |= values & sep & (types.Lowercase | types.Uppercase | types.Literal)
 	return ar.String(out), true
+}
+
+func joinedLiterals(separator, array types.Type) (string, bool) {
+	glue, ok := literalText(separator)
+	if !ok || array.Kind() != types.KindShape || array.Unsealed() {
+		return token.TextNone, false
+	}
+	var joined strings.Builder
+	first := true
+	for item := range array.Elems() {
+		text, ok := literalText(item.Value())
+		if !ok || item.Optional() {
+			return token.TextNone, false
+		}
+		if !first {
+			joined.WriteString(glue)
+		}
+		joined.WriteString(text)
+		first = false
+	}
+	return joined.String(), true
 }
 
 const (
@@ -1174,7 +1345,7 @@ func getClass(c Call) (types.Type, bool) {
 	if object.IsNil() {
 		return types.Type{}, false
 	}
-	if inTrait && a.anyOf(object, func(t types.Type) bool { return t.Kind() == types.KindNamed && t.Late() == types.This }) {
+	if inTrait && a.anyOf(object, isThisType) {
 		return ar.ClassString(types.AnyClass, types.Type{}), true
 	}
 	return ar.Map(object, func(atom types.Type) (types.Type, bool) {
@@ -1287,7 +1458,7 @@ func callUserFuncArray(c Call) (types.Type, bool) {
 		return types.Type{}, false
 	}
 	if args, listed := c.listedArguments(); listed {
-		c.passed(args)
+		return c.passed(args), true
 	}
 	return c.Arena.Mixed(types.MixedAny), true
 }
@@ -1298,7 +1469,7 @@ func (c Call) listedArguments() ([]argument, bool) {
 	}
 	literal, ok := ast.As[ast.Array](c.args[1].value)
 	if !ok {
-		return nil, false
+		return c.spreadArguments(c.args[1])
 	}
 	c.from.quiet++
 	defer func() { c.from.quiet-- }()
@@ -1320,6 +1491,15 @@ func (c Call) listedArguments() ([]argument, bool) {
 		args = append(args, at)
 	}
 	return args, true
+}
+
+// spreadArguments passes the items of an array whose type names each of them
+// the way unpacking it into the call would.
+func (c Call) spreadArguments(list argument) ([]argument, bool) {
+	if list.unpack || !c.from.allOf(list.typ, types.IsSealedShape) {
+		return nil, false
+	}
+	return []argument{{valued: list.valued, unpack: true, span: list.span}}, true
 }
 
 func pathinfo(c Call) (types.Type, bool) {
@@ -1436,6 +1616,13 @@ func (c Call) randomWithin(low, high types.Type) (types.Type, bool) {
 	return c.Arena.IntRange(within), true
 }
 
+func hexParsed(c Call) (types.Type, bool) {
+	if !c.from.infersFromValidParts() {
+		return types.Type{}, false
+	}
+	return c.Arena.Benevolent(c.Returns), true
+}
+
 func buffered(c Call) (types.Type, bool) {
 	level, ok := c.scope.buffering()
 	if !ok || !c.from.check.Contains(c.Arena.IntRange(types.Range{Min: 1, HasMin: true}), level) {
@@ -1456,7 +1643,7 @@ func classRelations(c Call) (types.Type, bool) {
 	case len(c.Args) > classAutoloadArg && c.Args[classAutoloadArg].Kind() != types.KindTrue:
 		return c.Returns, true
 	}
-	return c.Arena.Benevolent(c.Returns), true
+	return c.from.oneOf(c.Returns), true
 }
 
 func mbConvertEncoding(c Call) (types.Type, bool) {

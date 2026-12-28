@@ -29,7 +29,6 @@ const (
 	sessionDriver  = "session"
 	coreAliases    = "registerCoreContainerAliases"
 	facadeAccessor = "getFacadeAccessor"
-	macroNeedle    = macroMethod + token.TextLeftParen
 	castsNeedle    = castsMethod + token.TextLeftParen
 )
 
@@ -49,6 +48,8 @@ type App struct {
 	defaultGuard string
 	bindings     map[string][]string
 	macros       []macro
+	additions    []addition
+	ownQuery     bool
 	facades      map[string]string
 	accessors    map[string]string
 	keys         map[string]string
@@ -223,7 +224,7 @@ func (app *App) Model(class string) (discovery.Model, bool) {
 
 // Reads reports whether Discover reads a source with this text.
 func Reads(src []byte) bool {
-	if bytes.Contains(src, []byte(macroNeedle)) || bytes.Contains(src, []byte(castsNeedle)) || bytes.Contains(src, []byte(attributeNeedle)) || mentionsFacades(src) {
+	if mentionsAdditions(src) || bytes.Contains(src, []byte(castsNeedle)) || bytes.Contains(src, []byte(attributeNeedle)) || mentionsFacades(src) {
 		return true
 	}
 	if discovery.MentionsMigrations(src) {

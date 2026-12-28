@@ -3,22 +3,123 @@ package types
 import (
 	"cmp"
 	"slices"
+	"strings"
 )
 
 const (
-	unionShapesLimit = 16
-	arrayCountLimit  = 256
+	unionShapesLimit  = 16
+	unionGenericLimit = 16
+	arrayCountLimit   = 256
 )
 
-func (a *Arena) capShapes(j joining) {
-	if a.shapeCount(a.scratch[j.mark:]) <= unionShapesLimit {
+func (a *Arena) Widen(ts ...Type) Type {
+	u := a.capGeneric(a.Union(ts...))
+	if !hasArrays(u) {
+		return u
+	}
+	mark := len(a.scratch)
+	defer a.truncate(mark)
+	a.takeAtoms(a.Import(u))
+	if a.withinShapeLimits(a.scratch[mark:]) {
+		return u
+	}
+	alone := len(ts) == 1 && ts[0].a == a
+	if alone {
+		if capped, ok := a.capped[ts[0].id]; ok {
+			return a.Type(capped)
+		}
+	}
+	j := joining{mark: mark, emptyShape: holdsEmptyShape(u), outlined: true}
+	a.capGeneralArrays(j, ts)
+	a.capShapes(j)
+	out := a.unionOf(a.scratch[mark:], u, u)
+	if alone {
+		if a.capped == nil {
+			a.capped = map[ID]ID{}
+		}
+		a.capped[ts[0].id] = out.id
+	}
+	return out
+}
+
+func (a *Arena) capGeneralArrays(j joining, joined []Type) {
+	arrays := a.takeAtomsThat(j, func(t Type) bool { return generalArrays.has(t.Kind()) })
+	if len(arrays) == 0 {
 		return
 	}
+	merged := arrays[0]
+	for _, array := range arrays[1:] {
+		merged = a.mergeArrays(merged, array)
+	}
+	if !slices.ContainsFunc(joined, func(t Type) bool { return holdsAtom(t, merged) }) {
+		merged = a.withArrayValue(merged, a.Widen(merged.Value()))
+	}
+	a.insert(j, merged)
+}
+
+func holdsAtom(t, atom Type) bool {
+	for i := range t.NumAtoms() {
+		if Equal(t.Atom(i), atom) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Arena) capGeneric(u Type) Type {
+	if u.NumAtoms() <= unionGenericLimit {
+		return u
+	}
+	generic := 0
+	for i := range u.NumAtoms() {
+		if isGeneric(u.Atom(i)) {
+			generic++
+		}
+	}
+	if generic <= unionGenericLimit {
+		return u
+	}
+	mark := len(a.scratch)
+	defer a.truncate(mark)
+	a.takeAtoms(a.Import(u))
+	j := joining{mark: mark}
+	objects := a.takeAtomsThat(j, isGeneric)
+	for len(objects) > 0 {
+		merged, rest := objects[0], objects[:0]
+		for _, object := range objects[1:] {
+			if sameGeneric(merged, object) {
+				merged = a.mergeArguments(merged, object, a.Widen)
+			} else {
+				rest = append(rest, object)
+			}
+		}
+		a.insert(j, merged)
+		objects = rest
+	}
+	return a.unionOf(a.scratch[mark:], u, u)
+}
+
+func isGeneric(t Type) bool { return t.Kind() == KindNamed && t.Len() > 0 }
+
+func sameGeneric(x, y Type) bool {
+	return strings.EqualFold(x.Class(), y.Class()) && x.Late() == y.Late() && x.Len() == y.Len()
+}
+
+func hasArrays(t Type) bool {
+	for i := range t.NumAtoms() {
+		if arrayKinds.has(t.Atom(i).Kind()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Arena) capShapes(j joining) {
 	for _, step := range [...]func(*Arena, joining){(*Arena).mergeSameKeys, (*Arena).foldSharedKeys, (*Arena).degradeShapes} {
-		step(a, j)
 		if a.withinShapeLimits(a.scratch[j.mark:]) {
 			return
 		}
+		step(a, j)
 	}
 }
 
@@ -41,30 +142,57 @@ func (a *Arena) withinShapeLimits(ids []ID) bool {
 	if a.shapeCount(ids) > unionShapesLimit {
 		return false
 	}
-	values := 0
+	values, counted := 0, tally{}
 	for _, id := range ids {
-		a.Type(id).Walk(func(t Type) bool {
-			if t.Kind() == KindShape {
-				values += t.Len()
-			}
-			return values <= arrayCountLimit
-		})
+		values += counted.shapeItems(a.Type(id))
 	}
 	return values <= arrayCountLimit
 }
 
-func (a *Arena) takeShapes(j joining, take func(Type) bool) []Type {
-	var shapes []Type
+type tally struct {
+	steps int
+	items map[Type]int
+}
+
+func (c *tally) shapeItems(t Type) int {
+	if t.IsNil() {
+		return 0
+	}
+	c.steps++
+	if items, ok := c.items[t]; ok {
+		return items
+	}
+	items := 0
+	if t.Kind() == KindShape {
+		items = t.Len()
+	}
+	for child := range t.children(everyPart) {
+		if items > arrayCountLimit {
+			break
+		}
+		items += c.shapeItems(child)
+	}
+	if c.steps > sharedAfter {
+		if c.items == nil {
+			c.items = map[Type]int{}
+		}
+		c.items[t] = items
+	}
+	return items
+}
+
+func (a *Arena) takeAtomsThat(j joining, take func(Type) bool) []Type {
+	var taken []Type
 	kept := a.scratch[:j.mark]
 	for _, id := range a.scratch[j.mark:] {
-		if t := a.Type(id); t.Kind() == KindShape && !HasTemplate(t) && take(t) {
-			shapes = append(shapes, t)
+		if t := a.Type(id); take(t) {
+			taken = append(taken, t)
 			continue
 		}
 		kept = append(kept, id)
 	}
 	a.scratch = kept
-	return shapes
+	return taken
 }
 
 func (a *Arena) restore(j joining, ts ...Type) {
@@ -74,7 +202,7 @@ func (a *Arena) restore(j joining, ts ...Type) {
 }
 
 func (a *Arena) mergeSameKeys(j joining) {
-	shapes := a.takeShapes(j, func(Type) bool { return true })
+	shapes := a.takeAtomsThat(j, func(t Type) bool { return t.Kind() == KindShape })
 	slices.SortStableFunc(shapes, compareKeys)
 	for len(shapes) > 0 {
 		n := 1
@@ -82,10 +210,13 @@ func (a *Arena) mergeSameKeys(j joining) {
 			n++
 		}
 		merged := shapes[0]
-		for _, shape := range shapes[1:n] {
-			merged = a.mergeShapes(merged, shape)
+		if n > 1 {
+			for _, shape := range shapes[1:n] {
+				merged = a.mergeShapes(merged, shape)
+			}
+			merged = a.widenValues(merged)
 		}
-		a.insert(j, a.widenValues(merged))
+		a.insert(j, merged)
 		shapes = shapes[n:]
 	}
 }
@@ -125,7 +256,7 @@ func boolOrder(b bool) int {
 }
 
 func (a *Arena) foldSharedKeys(j joining) {
-	shapes := a.takeShapes(j, func(t Type) bool { return requiredItems(t) > 0 })
+	shapes := a.takeAtomsThat(j, func(t Type) bool { return t.Kind() == KindShape && t.NonEmpty() })
 	if len(shapes) == 0 {
 		return
 	}
@@ -147,19 +278,31 @@ func (a *Arena) foldSharedKeys(j joining) {
 }
 
 func (a *Arena) degradeShapes(j joining) {
-	shapes := a.takeShapes(j, func(t Type) bool { return t.Len() > 0 })
+	shapes := a.takeAtomsThat(j, func(t Type) bool { return t.Kind() == KindShape && !IsEmptyShape(t) })
 	if len(shapes) == 0 {
 		return
 	}
 	var key, value Type
 	list := true
 	for _, shape := range shapes {
-		k, v := a.arrayParams(a.Generalize(shape))
-		key, value, list = a.Union(key, k), a.Widen(value, v), list && shape.IsList()
+		k, v := a.shapeParams(shape)
+		key, value, list = a.Union(key, a.Generalize(k)), a.Widen(value, a.generalScalars(v)), list && shape.IsList()
 	}
+	degraded := a.Array(key, value, OversizedSize)
 	if list {
-		a.insert(j, a.List(value, OversizedSize))
-		return
+		degraded = a.List(value, OversizedSize)
 	}
-	a.insert(j, a.Array(key, value, OversizedSize))
+	if slices.ContainsFunc(shapes, func(t Type) bool { return !t.NonEmpty() }) {
+		degraded = a.possiblyEmptyArray(degraded)
+	}
+	a.insert(j, degraded)
+}
+
+func (a *Arena) generalScalars(t Type) Type {
+	return a.Map(t, func(atom Type) (Type, bool) {
+		if arrayKinds.has(atom.Kind()) {
+			return atom, true
+		}
+		return a.generalized(atom)
+	})
 }

@@ -33,17 +33,18 @@ func (throwableReturning) ReturnType(c Call) (types.Type, bool) {
 		if !ok {
 			return types.Type{}, false
 		}
-		codes = append(codes, errorCode(ar, k))
+		codes = append(codes, c.from.errorCode(k))
 	}
 	return ar.Union(codes...), true
 }
 
-func errorCode(ar *types.Arena, k codex.Class) types.Type {
+func (a *Analyzer) errorCode(k codex.Class) types.Type {
+	ar := a.arena
 	if m, ok := k.Decl().DeclaredMethod(methodGetCode); ok && m.Origin() == codex.PseudoMethod {
 		return ar.Import(m.DocType())
 	}
 	if k.Extends(classPDOException) || isLooselyCoded(k.Name()) {
-		return ar.Benevolent(ar.Int(), ar.String(0))
+		return a.oneOf(ar.Int(), ar.String(0))
 	}
 	return ar.Int()
 }

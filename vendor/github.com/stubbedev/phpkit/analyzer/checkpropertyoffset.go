@@ -108,11 +108,7 @@ func (a *Analyzer) offsetWrittenProperty(p writtenProperty, w offsetWritten, s *
 
 func (a *Analyzer) holdsOffset(d ast.ArrayDimFetch, s *scope) bool {
 	path, ok := a.pathOf(d.Expr())
-	if !ok {
-		return false
-	}
-	held, ok := s.get(path)
-	return ok && !held.maybe
+	return ok && s.surelyHolds(path)
 }
 
 func (a *Analyzer) missedLiteralOffset(leaf ast.ArrayDimFetch, property ast.Expr, declared, value types.Type, s *scope) bool {

@@ -50,11 +50,13 @@ type declaration struct {
 	key          callableKey
 	from, to     uint32
 	possiblyPure bool
+	writesItems  bool
 }
 
 type unusedCall struct {
 	at          ast.Span
 	name        string
+	lends       bool
 	user        codex.Class
 	first, last uint32
 }
@@ -76,12 +78,17 @@ func (f *collectedFile) dependsOnly(d declaration, on map[callableKey]bool) bool
 	return !slices.ContainsFunc(f.dependencies[d.from:d.to], func(k callableKey) bool { return !on[k] })
 }
 
+func (f *collectedFile) dependsOnAny(d declaration, of map[callableKey]bool) bool {
+	return slices.ContainsFunc(f.dependencies[d.from:d.to], func(k callableKey) bool { return of[k] })
+}
+
 type effects struct {
 	calls        int
 	accepted     []ast.NodeID
 	dependencies []callableKey
 	impure       bool
 	threw        bool
+	writesItems  bool
 }
 
 func (e *effects) accept(call ast.NodeID) {
@@ -107,7 +114,7 @@ func (a *Analyzer) Collected(file *codex.File) []Issue {
 	pure := a.pureCallables()
 	var issues []Issue
 	for _, c := range f.calls {
-		if !slices.ContainsFunc(f.calleesOf(c), func(k callableKey) bool { return !pure[k] }) {
+		if !slices.ContainsFunc(f.calleesOf(c), func(k callableKey) bool { return !pure[k] || c.lends && a.itemWriters()[k] }) {
 			issue := named(UnusedPureResult, c.at, c.name)
 			issue.Severity = a.severities[UnusedPureResult]
 			issues = append(issues, issue)
@@ -144,6 +151,25 @@ func (a *Analyzer) pureCallables() map[callableKey]bool {
 	return a.pure
 }
 
+func (a *Analyzer) itemWriters() map[callableKey]bool {
+	if a.writers != nil {
+		return a.writers
+	}
+	a.writers = map[callableKey]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, f := range a.collected {
+			for _, d := range f.declarations {
+				if !a.writers[d.key] && (d.writesItems || f.dependsOnAny(d, a.writers)) {
+					a.writers[d.key] = true
+					changed = true
+				}
+			}
+		}
+	}
+	return a.writers
+}
+
 func (a *Analyzer) collectedFile() *collectedFile {
 	path := a.file.Path()
 	f := a.collected[path]
@@ -159,7 +185,7 @@ func (a *Analyzer) declare(key callableKey, e *effects) {
 	if e != nil && !e.impure && len(e.accepted) == e.calls {
 		d.from = uint32(len(a.dependencyBuf))
 		a.dependencyBuf = append(a.dependencyBuf, e.dependencies...)
-		d.to, d.possiblyPure = uint32(len(a.dependencyBuf)), true
+		d.to, d.possiblyPure, d.writesItems = uint32(len(a.dependencyBuf)), true, e.writesItems
 	}
 	a.dropEffects(e)
 	a.declarationBuf = append(a.declarationBuf, d)
@@ -274,6 +300,7 @@ func (a *Analyzer) bodyEffects(body ast.Block, assignable func(ast.Expr) bool) *
 	ast.Walk(body, func(n ast.Node) bool {
 		if !e.impure {
 			e.impure = !a.possiblyPureNode(n, assignable)
+			e.writesItems = e.writesItems || writesItem(n)
 		}
 		switch n.Kind() {
 		case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
@@ -288,6 +315,17 @@ func (a *Analyzer) bodyEffects(body ast.Block, assignable func(ast.Expr) bool) *
 		return nil
 	}
 	return e
+}
+
+// writesItem tells whether a node writes to an item of an array: a copy of the
+// array shares the items that are references.
+func writesItem(n ast.Node) bool {
+	if loop, ok := ast.As[ast.Foreach](n); ok && loop.ByRef() {
+		return true
+	}
+	writes := false
+	codex.WriteTargets(n, func(target ast.Expr) { writes = writes || target.Kind() == ast.KindArrayDimFetch })
+	return writes
 }
 
 func (a *Analyzer) possiblyPureNode(n ast.Node, assignable func(ast.Expr) bool) bool {
@@ -379,7 +417,7 @@ func (a *Analyzer) localTarget(e ast.Expr) bool {
 
 func (a *Analyzer) destructures(e ast.Expr) bool {
 	free := true
-	for _, item := range destructuredItems(e).All() {
+	for _, item := range codex.Destructured(e).All() {
 		if item.IsNil() {
 			continue
 		}
@@ -407,13 +445,22 @@ func (a *Analyzer) readHook(p codex.Member) {
 	}
 }
 
-func (a *Analyzer) mayRunGetHook(look codex.Lookup) bool {
+type hookKind struct {
+	declared, voidThrows codex.BodyFlags
+}
+
+var (
+	getHook = hookKind{codex.GetHook, codex.VoidThrowsGetHook}
+	setHook = hookKind{codex.SetHook, codex.VoidThrowsSetHook}
+)
+
+func (a *Analyzer) mayRunHook(look codex.Lookup, hook hookKind) bool {
 	if a.cb.Version() < token.PHP84 {
 		return false
 	}
 	m := look.Member()
-	if m.Body()&codex.GetHook != 0 {
-		return m.Body()&codex.VoidThrowsGetHook == 0
+	if m.Body()&hook.declared != 0 {
+		return m.Body()&hook.voidThrows == 0
 	}
 	return m.Visibility() != symbols.Private && m.Flags()&symbols.Final == 0 && !final(look.Declaring())
 }
@@ -436,11 +483,11 @@ func (a *Analyzer) impureAt() {
 	}
 }
 
-func (a *Analyzer) collectCall(e ast.Expr, targets []declared, args []argument) {
+func (a *Analyzer) collectCall(e ast.Expr, targets []declared, args []argument, s *scope) {
 	if a.fn.effects != nil && !a.fn.effects.impure {
 		a.dependOn(e, targets, args)
 	}
-	a.possiblyUnused(e, targets)
+	a.possiblyUnused(e, targets, s)
 }
 
 func (a *Analyzer) dependOn(e ast.Expr, targets []declared, args []argument) {
@@ -485,7 +532,7 @@ func (a *Analyzer) invokedPure(c ast.Call) {
 	}
 }
 
-func (a *Analyzer) constructed(n ast.New, k codex.Class) {
+func (a *Analyzer) constructed(n ast.New, k codex.Class, s *scope) {
 	ctor, hasCtor := k.Method(token.TextConstructor)
 	if !hasCtor {
 		if a.fn.effects != nil && !a.cb.Builtin(k.Decl().File()) {
@@ -498,7 +545,7 @@ func (a *Analyzer) constructed(n ast.New, k codex.Class) {
 		a.dependOn(n.Expr(), targets, nil)
 	}
 	if !codex.ClassKeyword(n.Class(), a.src.Text) {
-		a.possiblyUnused(n.Expr(), targets)
+		a.possiblyUnused(n.Expr(), targets, s)
 	}
 }
 
@@ -570,8 +617,8 @@ func final(c codex.ClassLike) bool {
 	return c.Flags()&symbols.Final != 0 || c.Kind() == symbols.Enum
 }
 
-func (a *Analyzer) possiblyUnused(e ast.Expr, targets []declared) {
-	if len(targets) == 0 || slices.ContainsFunc(targets, undeclared) || e.ID() != a.flow.statement || a.inTrait() || !a.reportable(UnusedPureResult, e.Span()) {
+func (a *Analyzer) possiblyUnused(e ast.Expr, targets []declared, s *scope) {
+	if len(targets) == 0 || slices.ContainsFunc(targets, undeclared) || e.ID() != a.flow.statement || a.inTrait() || !a.reportable(Issue{Code: UnusedPureResult, Span: e.Span()}) {
 		return
 	}
 	d := targets[len(targets)-1]
@@ -585,6 +632,10 @@ func (a *Analyzer) possiblyUnused(e ast.Expr, targets []declared) {
 	if !ok {
 		return
 	}
+	args := callArgs(e)
+	if n, ok := ast.As[ast.New](e); ok {
+		args = n.Args()
+	}
 	f := a.collectedFile()
 	if slices.ContainsFunc(f.calls, func(c unusedCall) bool {
 		return c.at == e.Span() && c.user == a.declaring && slices.Equal(f.calleesOf(c), keys)
@@ -593,7 +644,7 @@ func (a *Analyzer) possiblyUnused(e ast.Expr, targets []declared) {
 	}
 	first := uint32(len(f.callees))
 	f.callees = append(f.callees, keys...)
-	f.calls = append(f.calls, unusedCall{at: e.Span(), name: d.name, user: a.declaring, first: first, last: uint32(len(f.callees))})
+	f.calls = append(f.calls, unusedCall{at: e.Span(), name: d.name, lends: a.lendsReferences(args, s), user: a.declaring, first: first, last: uint32(len(f.callees))})
 }
 
 func (a *Analyzer) lateOverridable(c ast.StaticCall, d declared) bool {

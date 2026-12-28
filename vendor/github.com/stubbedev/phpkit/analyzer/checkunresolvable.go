@@ -21,15 +21,33 @@ func (a *Analyzer) unresolvableType(t types.Type) bool {
 
 func (a *Analyzer) resolvableTag(tag phpdoc.TagKind, of subject, t types.Type, at ast.Span) {
 	if a.unresolvableType(t) {
-		a.breach(InvalidDocblockTag, at, msgUnresolvableTag, tag, of, t.Describe())
+		a.unresolvableTag(tag, of, t, at)
 	}
+}
+
+func (a *Analyzer) resolvableDeclared(tag phpdoc.TagKind, of subject, t types.Type, at ast.Span) {
+	if a.unresolvableDeclared(t) {
+		a.unresolvableTag(tag, of, t, at)
+	}
+}
+
+func (a *Analyzer) unresolvableDeclared(t types.Type) bool {
+	if !a.unresolvableType(t) {
+		return false
+	}
+	_, missing := a.missingConstant(t)
+	return !missing || !a.enabled.has(UnresolvableConstant)
+}
+
+func (a *Analyzer) unresolvableTag(tag phpdoc.TagKind, of subject, t types.Type, at ast.Span) {
+	a.breach(InvalidDocblockTag, at, msgUnresolvableTag, tag, of, t.Describe())
 }
 
 func (a *Analyzer) resolvableAncestors(decl codex.ClassLike) {
 	for h := range decl.Inherits() {
 		for arg := range h.Args() {
 			if a.unresolvableType(arg) {
-				a.breach(InvalidDocblockTag, headOf(decl), msgUnresolvableTag, h.Kind().Tag(), subject{name: decl.Name()}, arg.Describe())
+				a.unresolvableTag(h.Kind().Tag(), subject{name: decl.Name()}, arg, headOf(decl))
 				break
 			}
 		}
@@ -38,15 +56,13 @@ func (a *Analyzer) resolvableAncestors(decl codex.ClassLike) {
 
 func (a *Analyzer) resolvableMember(m codex.Member, of subject, at ast.Span) {
 	switch {
-	case m.Kind() == symbols.Constant:
-		a.resolvableTag(phpdoc.TagVar, of, m.DocType(), at)
-	case m.Origin() == codex.Declared && m.Kind() == symbols.Property:
-		a.resolvableTag(phpdoc.TagVar, of, m.DocType(), at)
+	case m.Origin() == codex.Declared && (m.Kind() == symbols.Constant || m.Kind() == symbols.Property):
+		a.resolvableDeclared(phpdoc.TagVar, of, m.DocType(), at)
 	case m.Origin() == codex.Declared:
-		a.resolvableTag(phpdoc.TagReturn, of, m.DocType(), at)
+		a.resolvableDeclared(phpdoc.TagReturn, of, m.DocType(), at)
 		for p := range m.Params() {
-			if t := p.DocType(); a.unresolvableType(t) {
-				a.breach(InvalidDocblockTag, at, msgUnresolvableTag, phpdoc.TagParam, subject{class: of.class, name: token.TextVariablePrefix + p.Name()}, t.Describe())
+			if t := p.DocType(); a.unresolvableDeclared(t) {
+				a.unresolvableTag(phpdoc.TagParam, subject{class: of.class, name: token.TextVariablePrefix + p.Name()}, t, at)
 			}
 		}
 	case m.Kind() == symbols.Property:

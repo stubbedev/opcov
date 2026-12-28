@@ -10,17 +10,19 @@ import (
 )
 
 const (
-	maxLiterals  = 64
-	indexedMerge = 16
+	maxLiterals   = 64
+	indexedMerge  = 16
+	searchedAtoms = 8
 )
 
 type exact struct{}
 
 func (exact) Extends(class, ancestor string) bool { return strings.EqualFold(class, ancestor) }
 func (exact) Ancestors(string) iter.Seq[string]   { return func(func(string) bool) {} }
-func (exact) Filter(string) ClassFilter           { return numClassFilters }
+func (exact) Filter(string) ClassFilter           { return AnyClass }
 func (exact) Final(string) bool                   { return false }
 func (exact) Invokable(string) bool               { return false }
+func (exact) NamesCallable(string) Truth          { return MaybeTruthy }
 func (exact) Invoked(*Arena, Type) (Type, bool)   { return Type{}, false }
 func (exact) Variance(string, int) Variance       { return Invariant }
 
@@ -54,17 +56,7 @@ func (a *Arena) NormalizeAgainst(h Hierarchy) {
 	}
 }
 
-func (a *Arena) Union(ts ...Type) Type { return a.union(ts, (*Arena).capLiterals) }
-
-func (a *Arena) Widen(ts ...Type) Type {
-	u := a.Union(ts...)
-	if !u.IsUnion() || a.withinShapeLimits(u.ids()) {
-		return u
-	}
-	return a.union(slices.Collect(u.Atoms()), (*Arena).capShapes)
-}
-
-func (a *Arena) union(ts []Type, limit func(*Arena, joining)) Type {
+func (a *Arena) Union(ts ...Type) Type {
 	for len(ts) > 0 && ts[0].IsNil() {
 		ts = ts[1:]
 	}
@@ -82,22 +74,29 @@ func (a *Arena) union(ts []Type, limit func(*Arena, joining)) Type {
 	mark := len(a.scratch)
 	defer a.truncate(mark)
 	j := joining{mark: mark, emptyShape: slices.ContainsFunc(ts, holdsEmptyShape)}
-	if first.IsUnion() {
-		a.scratch = append(a.scratch, first.ids()...)
-	} else {
-		a.scratch = append(a.scratch, first.id)
-	}
+	a.takeAtoms(first)
 	if atomsOf(ts) > manyAtoms {
 		a.insertMany(j, ts, most)
 	} else {
 		a.insertAll(j, ts, most)
 	}
-	limit(a, j)
-	atoms := a.scratch[mark:]
+	a.capLiterals(j)
+	return a.unionOf(a.scratch[mark:], first, ts...)
+}
+
+func (a *Arena) takeAtoms(t Type) {
+	if t.IsUnion() {
+		a.scratch = append(a.scratch, t.ids()...)
+	} else {
+		a.scratch = append(a.scratch, t.id)
+	}
+}
+
+func (a *Arena) unionOf(atoms []ID, held Type, ts ...Type) Type {
 	if len(atoms) == 1 {
 		return a.Type(atoms[0])
 	}
-	slices.SortFunc(atoms, func(x, y ID) int { return Compare(a.Type(x), a.Type(y)) })
+	a.sortAtoms(atoms, inOrder(held, atoms))
 	for _, t := range ts {
 		if t.Benevolent() && t.a == a && slices.Equal(t.ids(), atoms) {
 			return t
@@ -113,6 +112,37 @@ func (a *Arena) union(ts []Type, limit func(*Arena, joining)) Type {
 	}
 	joined.flags |= flagBenevolent
 	return a.withIDs(joined, u.ids())
+}
+
+func inOrder(held Type, atoms []ID) int {
+	if !held.IsUnion() {
+		return 0
+	}
+	kept := 0
+	for _, id := range held.ids() {
+		if kept < len(atoms) && atoms[kept] == id {
+			kept++
+		}
+	}
+	return kept
+}
+
+func (a *Arena) sortAtoms(atoms []ID, sorted int) {
+	if len(atoms)-sorted > searchedAtoms {
+		slices.SortFunc(atoms, func(x, y ID) int { return Compare(a.Type(x), a.Type(y)) })
+		return
+	}
+	for i := sorted; i < len(atoms); i++ {
+		x := atoms[i]
+		at, _ := slices.BinarySearchFunc(atoms[:i], x, func(atom, x ID) int {
+			if Compare(a.Type(atom), a.Type(x)) > 0 {
+				return 1
+			}
+			return -1
+		})
+		copy(atoms[at+1:i+1], atoms[at:i])
+		atoms[at] = x
+	}
 }
 
 func atomsOf(ts []Type) int {
@@ -286,7 +316,7 @@ func (a *Arena) contains(y, x ID) bool {
 type joining struct {
 	mark       int
 	emptyShape bool
-	outlines   map[ID]shapeOutline
+	outlined   bool
 }
 
 func holdsEmptyShape(t Type) bool {
@@ -645,15 +675,25 @@ func wholeFloats(r Range) bool {
 }
 
 func (a *Arena) mergeNamed(y, x Type) (Type, bool) {
-	if !strings.EqualFold(y.Class(), x.Class()) || y.Late() != x.Late() || y.Len() != x.Len() || y.Len() == 0 {
+	if !sameGeneric(y, x) || y.Len() == 0 {
 		return Type{}, false
 	}
+	h := a.normalizer().h
+	for i := range y.Len() {
+		if !Equal(y.At(i), x.At(i)) && h.Variance(y.Class(), i) != Covariant {
+			return Type{}, false
+		}
+	}
+	return a.mergeArguments(y, x, a.Union), true
+}
+
+func (a *Arena) mergeArguments(y, x Type, join func(...Type) Type) Type {
 	mark := len(a.parts)
 	defer a.drop(mark)
 	for i := range y.Len() {
-		a.parts = append(a.parts, a.Union(y.At(i), x.At(i)))
+		a.parts = append(a.parts, join(y.At(i), x.At(i)))
 	}
-	return a.named(y.Class(), y.Late(), y.n().flags&x.n().flags&flagInstance, a.parts[mark:]), true
+	return a.named(y.Class(), y.Late(), y.n().flags&x.n().flags&flagInstance, a.parts[mark:])
 }
 
 func size(nonEmpty bool) Size {
@@ -701,20 +741,11 @@ func (a *Arena) shapeParams(shape Type) (Type, Type) {
 		key, value = a.Union(key, item.Key()), a.Union(value, item.Value())
 	}
 	if shape.Unsealed() {
-		restKey, restValue := shape.Key(), shape.Value()
-		if restKey.IsNil() {
-			restKey = a.ArrayKey()
-		}
-		if restValue.IsNil() {
-			restValue = a.Mixed(MixedAny)
-		}
+		restKey, restValue := a.RestParams(shape)
 		key, value = a.Union(key, restKey), a.Union(value, restValue)
 	}
 	if key.IsNil() {
 		return a.Never(), a.Never()
-	}
-	if shape.IsList() && shape.Unsealed() {
-		key = a.Union(key, a.listKey())
 	}
 	return key, value
 }
@@ -748,8 +779,8 @@ func (a *Arena) mergeShapes(y, x Type) Type {
 		inKeyOrder(spec.Items, interleavedKeys(y, x))
 	}
 	if spec.Unsealed && !restless(y) && !restless(x) {
-		ky, vy := a.restParams(y)
-		kx, vx := a.restParams(x)
+		ky, vy := a.RestParams(y)
+		kx, vx := a.RestParams(x)
 		spec.RestValue = a.Union(vy, vx, absorbed.value)
 		if !spec.List && !anyKey(y) && !anyKey(x) {
 			spec.RestKey = a.Union(ky, kx, absorbed.key)
@@ -847,7 +878,7 @@ func (a *Arena) mergeIndexed(y, x Type, absorbed *restEntry) {
 
 func restless(shape Type) bool { return shape.Unsealed() && shape.Value().IsNil() }
 
-func (a *Arena) restParams(shape Type) (Type, Type) {
+func (a *Arena) RestParams(shape Type) (Type, Type) {
 	if !shape.Unsealed() {
 		return Type{}, Type{}
 	}

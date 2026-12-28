@@ -73,8 +73,8 @@ func (w *setterWalk) collect(look codex.Lookup) bool {
 	if m.Flags()&symbols.Static != 0 || m.Body()&w.untold != 0 || slices.Contains(w.through, m) || writesHooked(w.class, m) {
 		return false
 	}
-	callees := w.a.setterCalleesOf(w.class, look)
-	if callees.unknown {
+	callees := w.a.calleeWritesOf(w.class, look)
+	if callees.unknown() {
 		return false
 	}
 	for stored := range m.Stores() {
@@ -99,7 +99,7 @@ func (w *setterWalk) collect(look codex.Lookup) bool {
 	return true
 }
 
-func (w *setterWalk) pass(m codex.Member, passed codex.Passed, callees setterCallees) bool {
+func (w *setterWalk) pass(m codex.Member, passed codex.Passed, callees calleeWrites) bool {
 	called, ok := w.class.Method(passed.Method)
 	if !ok || passed.Arg >= called.Member().NumParams() {
 		return true
@@ -252,7 +252,7 @@ func (w *propertyWrites) in(look codex.Lookup) bool {
 		return false
 	}
 	w.visited = append(w.visited, m)
-	if m.Body()&w.untold != 0 || abstract(look) || m.Origin() != codex.Declared || writesHooked(w.class, m) || writesNamed(m, w.property) || w.a.setterCalleesOf(w.class, look).writes(w.property) {
+	if m.Body()&w.untold != 0 || abstract(look) || m.Origin() != codex.Declared || writesHooked(w.class, m) || writesNamed(m, w.property) || w.a.calleeWritesOf(w.class, look).writes(w.property) {
 		return true
 	}
 	for name := range m.CallsAnywhere() {
@@ -266,11 +266,6 @@ func (w *propertyWrites) in(look codex.Lookup) bool {
 
 func writesNamed(m codex.Member, property string) bool {
 	for name := range m.WritesAnywhere() {
-		if name == property {
-			return true
-		}
-	}
-	for name := range m.Lends() {
 		if name == property {
 			return true
 		}
@@ -377,11 +372,7 @@ func sameSetters(x, y []setterPath) bool {
 	return len(x) == len(y) && !slices.ContainsFunc(x, func(p setterPath) bool { return !slices.Contains(y, p) })
 }
 
-func (s *scope) heldPaths() []variable {
-	if len(s.setters) == 0 {
-		return s.vars
-	}
-	paths := make([]variable, 0, len(s.vars)+len(s.setters))
+func (s *scope) appendHeldPaths(paths []variable) []variable {
 	for _, v := range s.vars {
 		if _, written := s.setterPath(v.name); !written {
 			paths = append(paths, v)

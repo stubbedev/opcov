@@ -25,10 +25,11 @@ func constantNamed(c Call) (types.Type, bool) {
 	for i, constant := range constants {
 		constant = strings.TrimPrefix(constant, token.TextNamespaceSeparator)
 		if values[i], ok = c.from.constantValue(constant); !ok {
-			if builtins.LaterConstant(c.from.cb.Version(), constant) {
-				return types.Type{}, true
+			later, exists := builtins.LaterConstant(c.from.cb.Version(), constant)
+			if !exists {
+				return c.Arena.UnresolvedMixed(), true
 			}
-			return c.Arena.Mixed(types.MixedAny), true
+			values[i], _ = c.Arena.ScalarLiteral(later)
 		}
 	}
 	return c.Arena.Union(values...), true

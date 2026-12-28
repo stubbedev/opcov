@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
@@ -129,6 +130,7 @@ type declared struct {
 	name     string
 	at       ast.Span
 	kind     CallKind
+	lambda   ast.Expr
 	ok       bool
 }
 
@@ -149,8 +151,12 @@ func (a *Analyzer) declaredMethod(kind CallKind, k codex.Class, receiver types.T
 // extension knows.
 func (a *Analyzer) callableMethod(k codex.Class, receiver types.Type, name string) (codex.Lookup, bool) {
 	look, ok := k.Method(name)
-	if !ok || len(a.hooks.methods) == 0 {
-		return look, ok
+	if !ok {
+		return look, false
+	}
+	look = look.Called()
+	if len(a.hooks.methods) == 0 {
+		return look, true
 	}
 	untyped := look.Member().Origin() == codex.PseudoMethod && isUnknown(look.Member().Type())
 	if look.Visibility() == symbols.Public && !untyped {
@@ -178,6 +184,16 @@ func (a *Analyzer) askMethod(x MemberAccess) (ResolvedMethod, bool) {
 		}
 	}
 	return ResolvedMethod{}, false
+}
+
+func (a *Analyzer) magicRefuses(x MemberAccess) bool {
+	ok := a.askRefusal(x)
+	a.asked(twinAsk{kind: askedRefusal, of: x, ok: ok})
+	return ok
+}
+
+func (a *Analyzer) askRefusal(x MemberAccess) bool {
+	return slices.ContainsFunc(a.hooks.refusals, func(e RefusingExtension) bool { return e.Refuses(a.arena, x) })
 }
 
 func (a *Analyzer) extensionCalled(x MemberAccess) (ResolvedMethod, bool) {
@@ -271,7 +287,31 @@ func (a *Analyzer) readsReference(d declared, i int, name string) bool {
 		return false
 	}
 	p, ok := memberParam(d.member, i, name)
-	return ok && p.Flags()&symbols.ByRef != 0 && p.Out().IsNil()
+	return ok && p.Flags()&symbols.ByRef != 0 && p.Out().IsNil() && p.Native().Kind() != types.KindMixed
+}
+
+func (a *Analyzer) refusesUndefined(d declared, i int, name string) bool {
+	var native types.Type
+	switch {
+	case !d.ok:
+		native = a.lambdaNative(d.lambda, i, name)
+	case !a.cb.Builtin(d.member.File()):
+		p, _ := callee{params: a.declaredParams(d)}.paramFor(i, name)
+		native = p.native
+	}
+	return !native.IsNil() && a.neverNull(a.expand(native))
+}
+
+func (a *Analyzer) lambdaNative(lambda ast.Expr, i int, name string) types.Type {
+	if lambda.IsNil() {
+		return types.Type{}
+	}
+	for at, p := range lambdaParams(lambda).All() {
+		if name == token.TextNone && (at == i || p.Variadic() && at < i) || name != token.TextNone && ast.VariableName(a.src.Text, p.Var()) == name {
+			return codex.ParamNative(a.arena, a.native(p.Type()), p.Default(), a.src.Text)
+		}
+	}
+	return types.Type{}
 }
 
 func isLambda(e ast.Expr) bool {
@@ -387,6 +427,9 @@ func (a *Analyzer) argument(at *argument, arg ast.Arg, i int, s *scope, d declar
 		at.valued = a.evaluate(arg.Value(), s)
 	case isVariable && d.byRef(i, at.name):
 		at.variable = ast.VariableName(a.src.Text, v)
+		if !s.surelyHolds(at.variable) && a.refusesUndefined(d, i, at.name) {
+			a.variable(v, s)
+		}
 		at.valued = a.reference(v, at.variable, s)
 		if !d.ok || !a.cb.Builtin(d.member.File()) {
 			s.dropNative(at.variable)
@@ -481,12 +524,12 @@ func (a *Analyzer) expectedParams(d declared, i int, args []argument, s *scope) 
 	defer func() { a.params = a.params[:mark] }()
 	reserved := len(a.bindBuf)
 	defer func() { a.bindBuf = a.bindBuf[:reserved] }()
-	c, j, binds, ok := a.expectation(d, i, args)
+	c, want, binds, ok := a.expectation(d, i, args)
 	if !ok {
 		return nil
 	}
-	expected, ok := signatureOf(c.params[j].typ)
-	if !ok || a.bind(c.params[j].typ, binds, c).Explicit() {
+	expected, ok := a.commonSignature(want)
+	if !ok || a.bind(want, binds, c).Explicit() {
 		return nil
 	}
 	if passes(expected, expected.Return()) {
@@ -500,14 +543,16 @@ func (a *Analyzer) expectedParams(d declared, i int, args []argument, s *scope) 
 	return a.boundParams(expected, binds, c)
 }
 
-func (a *Analyzer) expectation(d declared, i int, args []argument) (callee, int, []bound, bool) {
+// expectation gives what the callee takes as the argument, with a condition on
+// the other arguments decided, and what they bind.
+func (a *Analyzer) expectation(d declared, i int, args []argument) (callee, types.Type, []bound, bool) {
 	c, ok := a.expectingCallee(d, args)
 	if !ok {
-		return callee{}, 0, nil, false
+		return callee{}, types.Type{}, nil, false
 	}
-	j, ok := c.paramIndex(i, args[i].name)
+	expecting, ok := c.paramFor(i, args[i].name)
 	if !ok {
-		return callee{}, 0, nil, false
+		return callee{}, types.Type{}, nil, false
 	}
 	binds := a.reserveBinds()
 	var pins []bound
@@ -520,7 +565,18 @@ func (a *Analyzer) expectation(d declared, i int, args []argument) (callee, int,
 	}
 	a.inferDefaults(c, func(name string) bool { return slices.Contains(passed, name) }, &binds)
 	a.pin(binds, pins)
-	return c, j, slices.DeleteFunc(binds, bound.failed), true
+	binds = slices.DeleteFunc(binds, bound.failed)
+	return c, a.decidedBy(args, expecting.typ, c, binds), binds, true
+}
+
+// decidedBy decides the conditions of a parameter type on the arguments.
+func (a *Analyzer) decidedBy(args []argument, want types.Type, c callee, binds []bound) types.Type {
+	if !a.anyOf(want, isConditional) {
+		return want
+	}
+	mark := len(a.pairs)
+	defer func() { a.pairs = a.pairs[:mark] }()
+	return a.conditionals(want, c, a.pair(c, args), binds)
 }
 
 func seeded(expected types.Type, binds []bound) bool {
@@ -641,6 +697,29 @@ func signatureOf(t types.Type) (types.Type, bool) {
 		}
 	}
 	return types.Type{}, false
+}
+
+// commonSignature is a signature that takes and returns what any callable of
+// the type does.
+func (a *Analyzer) commonSignature(t types.Type) (types.Type, bool) {
+	common, ok := signatureOf(t)
+	for atom := range t.Atoms() {
+		if atom.Kind() != types.KindCallable || !atom.HasSignature() || atom == common {
+			continue
+		}
+		params := make([]types.Type, atom.Len())
+		for i := range params {
+			p := atom.At(i)
+			params[i] = p
+			if i < common.Len() {
+				params[i] = a.arena.Param(types.ParamSpec{
+					Type: a.arena.Union(common.At(i).ParamType(), p.ParamType()), Name: p.Name(), ByRef: p.ByRef(), Variadic: p.Variadic(), Optional: p.Optional(),
+				})
+			}
+		}
+		common = a.arena.Callable(types.CallableSpec{Signature: true, Params: params, Return: a.arena.Union(common.Return(), atom.Return())})
+	}
+	return common, ok
 }
 
 func sharesTemplate(t, other types.Type) bool {
@@ -942,14 +1021,47 @@ func indexBound(binds []bound, template types.Type) int {
 }
 
 func (a *Analyzer) conditionals(t types.Type, c callee, matched []pairing, binds []bound) types.Type {
+	return a.conditionalsOf(t, conditionSubjects{c: c, matched: matched, binds: binds})
+}
+
+type conditionSubjects struct {
+	c        callee
+	matched  []pairing
+	binds    []bound
+	narrowed *narrowedArgument
+}
+
+type narrowedArgument struct {
+	name  string
+	typ   types.Type
+	outer *narrowedArgument
+}
+
+func (s conditionSubjects) narrowedTo(name string, t types.Type) conditionSubjects {
+	s.narrowed = &narrowedArgument{name: name, typ: t, outer: s.narrowed}
+	return s
+}
+
+func (a *Analyzer) conditionalsOf(t types.Type, s conditionSubjects) types.Type {
+	c, binds := s.c, s.binds
 	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
 		if atom.Kind() != types.KindConditional {
 			return types.Type{}, false
 		}
+		target := a.expand(a.bind(atom.Target(), binds, c))
 		subject := atom.Subject()
+		inThen, inElse := s, s
 		switch subject.Kind() {
 		case types.KindParamRef:
-			subject = a.argumentOf(subject.Name(), c, matched)
+			name := subject.Name()
+			subject = a.testedArgument(atom, name, s)
+			if !subject.IsNil() && !isUnknown(subject) {
+				holds, fails := a.check.Intersect(a.arena, subject, target), a.check.Subtract(a.arena, subject, target, &a.cases)
+				if atom.Negated() {
+					holds, fails = fails, holds
+				}
+				inThen, inElse = s.narrowedTo(name, holds), s.narrowedTo(name, fails)
+			}
 		case types.KindTemplate:
 			if raw := rawBound(binds, subject); !raw.IsNil() {
 				subject = raw
@@ -957,11 +1069,10 @@ func (a *Analyzer) conditionals(t types.Type, c callee, matched []pairing, binds
 				subject = v
 			}
 		}
-		then, otherwise := a.conditionals(atom.Then(), c, matched, binds), a.conditionals(atom.Else(), c, matched, binds)
+		then, otherwise := a.conditionalsOf(atom.Then(), inThen), a.conditionalsOf(atom.Else(), inElse)
 		if atom.Negated() {
 			then, otherwise = otherwise, then
 		}
-		target := a.bind(atom.Target(), binds, c)
 		switch {
 		case subject.Kind() == types.KindTemplate && !subject.Bound().IsNil():
 			return a.distributed(target, subject, then, otherwise), true
@@ -1025,9 +1136,45 @@ func (a *Analyzer) checkPassed(c callee, args []argument, matched []pairing, at 
 	switch {
 	case callsByName(c, matched, args):
 		a.namedArguments(c, args, matched, at)
-	case !spreads(args):
-		a.checkArity(arityOf(c, len(args), at))
+	default:
+		if given, counted := countedArguments(args); counted {
+			a.checkArity(arityOf(c, given, at))
+		}
 	}
+}
+
+// countedArguments is how many arguments a list passes, when every array it
+// unpacks has a known number of items.
+func countedArguments(args []argument) (int, bool) {
+	given := 0
+	for _, arg := range args {
+		if !arg.unpack {
+			given++
+			continue
+		}
+		items, ok := sealedLength(arg.typ)
+		if !ok {
+			return 0, false
+		}
+		given += items
+	}
+	return given, true
+}
+
+func sealedLength(t types.Type) (int, bool) {
+	n := -1
+	for atom := range t.Atoms() {
+		if !types.IsSealedShape(atom) || n >= 0 && atom.Len() != n {
+			return 0, false
+		}
+		for item := range atom.Elems() {
+			if item.Optional() {
+				return 0, false
+			}
+		}
+		n = atom.Len()
+	}
+	return n, n >= 0
 }
 
 func (a *Analyzer) paired(c callee, i int, name string) (parameter, bool) {
@@ -1200,9 +1347,6 @@ func yieldAll[T any](seq iter.Seq[T], yield func(T) bool) bool {
 func sameTemplate(x, y types.Type) bool { return x.Name() == y.Name() && x.Owner() == y.Owner() }
 
 func (a *Analyzer) bindTo(binds *[]bound, template, value types.Type) {
-	if a.contravariant && isUnknown(value) && !value.Explicit() {
-		return
-	}
 	inner := (*binds)[len(*binds):]
 	a.infer(template.Bound(), value, &inner)
 	value = a.fitting(template, a.arena.WithoutInstances(value), inner)
@@ -1870,6 +2014,9 @@ func (a *Analyzer) classArg(c callee, atom types.Type) (types.Type, bool) {
 	if raw {
 		arg = a.resolvedBound(arg, nil)
 	}
+	if limit := atom.Bound(); isUnknown(arg) && !isUnknown(limit) && a.infersFromValidParts() {
+		return a.resolvedBound(limit, nil), ok
+	}
 	return arg, ok
 }
 
@@ -1944,6 +2091,11 @@ type signatureKey struct {
 	class, name string
 }
 
+type paramsKey struct {
+	signatureKey
+	origin codex.Origin
+}
+
 func (a *Analyzer) boundNative(native types.Type, binds []bound, c callee) types.Type {
 	if native.IsNil() {
 		return native
@@ -1952,26 +2104,26 @@ func (a *Analyzer) boundNative(native types.Type, binds []bound, c callee) types
 }
 
 func (a *Analyzer) lookupParams(k codex.Class, look codex.Lookup) []parameter {
-	return a.cachedParams(signatureKey{k.Name(), look.Name()}, look.Member(), func(i int) (typ, out types.Type) {
-		return look.ParamType(a.arena, i), look.ParamOut(a.arena, i)
+	return a.cachedParams(signatureKey{k.Name(), look.Name()}, look.Member(), func(i int) (native, typ, out types.Type) {
+		return look.InClass(a.arena, look.Member().Param(i).Native()), look.ParamType(a.arena, i), look.ParamOut(a.arena, i)
 	})
 }
 
 func (a *Analyzer) memberParams(m codex.Member) []parameter {
-	return a.cachedParams(signatureKey{name: m.Name()}, m, func(i int) (typ, out types.Type) {
-		return a.arena.Import(m.Param(i).Type()), a.arena.Import(m.Param(i).Out())
+	return a.cachedParams(signatureKey{name: m.Name()}, m, func(i int) (native, typ, out types.Type) {
+		return a.arena.Import(m.Param(i).Native()), a.arena.Import(m.Param(i).Type()), a.arena.Import(m.Param(i).Out())
 	})
 }
 
-func (a *Analyzer) cachedParams(key signatureKey, m codex.Member, typesOf func(int) (typ, out types.Type)) []parameter {
+func (a *Analyzer) cachedParams(of signatureKey, m codex.Member, typesOf func(int) (native, typ, out types.Type)) []parameter {
+	key := paramsKey{of, m.Origin()}
 	if params, ok := a.signatures[key]; ok {
 		return params
 	}
 	mark := len(a.signed)
 	for i := range m.NumParams() {
 		p := m.Param(i)
-		native := a.arena.Import(p.Native())
-		typ, out := typesOf(i)
+		native, typ, out := typesOf(i)
 		next := parameter{
 			name: p.Name(), typ: a.decided(native, typ, p.Default()), out: out, def: p.Default(),
 			flags: p.Flags() | m.Flags()&symbols.Positional,
@@ -2001,7 +2153,7 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 		a.handed = handedOver
 		callable := a.expr(c.Callee(), s)
 		a.handed = handed
-		a.invocable(callable, c.Callee().Span())
+		a.invocable(callable, c.Callee().Span(), s)
 		if object := a.without(callable, types.KindNull); a.allOf(object, a.invokableObject) {
 			return a.invokeObject(c, object, s)
 		}
@@ -2012,7 +2164,9 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 			}
 			return a.closureOf(callable)
 		}
-		args := a.arguments(c.Args(), s, a.valueDeclared(callable, c.Span()))
+		called := a.valueDeclared(callable, c.Span())
+		called.lambda = c.Callee()
+		args := a.arguments(c.Args(), s, called)
 		defer a.dropArguments(args)
 		a.observeCaptures(c.Callee(), s)
 		a.invoked(callable, args)
@@ -2033,11 +2187,12 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 			return a.calledByName(callable, args, c.Span())
 		}
 		a.outsideCalled(callable, s)
+		a.referencesLent(declared{}, args, s)
 		return a.callValue(callable, args, c.Span(), subject{value: callable})
 	}
 	fn, name, ok := a.function(fetch.Name())
 	if !ok {
-		if construct, ok := a.constructNamed(name); ok {
+		if construct, ok := a.cb.Construct(name); ok {
 			return a.constructCalled(construct, c, s)
 		}
 		a.args(c.Args(), s)
@@ -2057,7 +2212,7 @@ func (a *Analyzer) call(c ast.Call, s *scope) types.Type {
 	args := a.arguments(c.Args(), s, d)
 	a.silent = outer
 	a.calledThrows(c.Expr(), d, args)
-	a.collectCall(c.Expr(), []declared{d}, args)
+	a.collectCall(c.Expr(), []declared{d}, args, s)
 	defer a.dropArguments(args)
 	a.argumentsWritten(d, args, s)
 	a.defineCalled(fn, args, s)
@@ -2134,7 +2289,7 @@ func (a *Analyzer) functionCalled(fn codex.Member, params []parameter, args []ar
 	call.Returns = a.functionReturn(call, args, at)
 	a.parameterOutHooks(call, codex.Class{}, args, at)
 	call.Returns = a.undeclaredReturn(c.returns, call.Returns)
-	a.returnedNatively(c, t, binds)
+	a.returnedNatively(c, args, t, binds)
 	return call
 }
 
@@ -2156,12 +2311,17 @@ func (a *Analyzer) functionName(t types.Type) bool {
 func (a *Analyzer) calledByName(names types.Type, args []argument, at ast.Span) types.Type {
 	mark, outs := len(a.typeBuf), len(a.outs)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
-	if names.IsUnion() {
+	joins := names.IsUnion() && a.infersFromValidParts()
+	switch {
+	case joins:
+		defer a.closeUnionCall(a.openUnionCall())
+	case names.IsUnion():
 		a.quiet++
 		defer func() { a.quiet-- }()
 	}
 	for name := range names.Atoms() {
 		fn, _ := a.cb.Function(name.Literal())
+		a.union.opened = joins
 		a.typeBuf = append(a.typeBuf, a.invokeFunction(fn, a.memberParams(fn), args, at))
 	}
 	a.outs = append(a.outs[:outs], a.mergedWrites(a.outs[outs:])...)
@@ -2215,8 +2375,12 @@ func (a *Analyzer) dynamicReturn(exts []ReturnTypeExtension, c Call, args []argu
 }
 
 func (a *Analyzer) function(name ast.Name) (codex.Member, string, bool) {
-	text := name.Span().Text(a.src.Text)
-	r, ok := a.src.Names.Lookup(name.ID())
+	return a.functionIn(a.src, name)
+}
+
+func (a *Analyzer) functionIn(src codex.Source, name ast.Name) (codex.Member, string, bool) {
+	text := name.Span().Text(src.Text)
+	r, ok := src.Names.Lookup(name.ID())
 	if !ok {
 		fn, found := a.cb.Function(text)
 		return fn, text, found
@@ -2233,7 +2397,7 @@ func (a *Analyzer) function(name ast.Name) (codex.Member, string, bool) {
 
 func (a *Analyzer) piped(b ast.Binary, s *scope) types.Type {
 	value, callable := a.expr(b.Left(), s), a.expr(b.Right(), s)
-	a.invocable(callable, b.Right().Span())
+	a.invocable(callable, b.Right().Span(), s)
 	defer a.leaveCallee(a.enterCallee(b.ID()))
 	mark := len(a.argBuf)
 	a.argBuf = append(a.argBuf, argument{typ: value, span: b.Left().Span(), value: b.Left()})
@@ -2286,6 +2450,9 @@ func (a *Analyzer) callValue(callable types.Type, args []argument, at ast.Span, 
 	if !a.allOf(a.toCheck(callable, a.invokes), a.invokes) {
 		a.quiet++
 		defer func() { a.quiet-- }()
+	}
+	if callable.Kind() != types.KindNever && a.allOf(callable, a.uninvokable) {
+		return a.arena.UnresolvedMixed()
 	}
 	callable = a.filter(callable, func(atom types.Type) bool { return a.callability(atom) != types.AlwaysFalsy })
 	if a.anyOf(callable, signatureless) {
@@ -2355,7 +2522,9 @@ func (a *Analyzer) callableParams(callable types.Type) []parameter {
 		var written types.Type
 		if p.ByRef() {
 			flags |= symbols.ByRef
-			written = a.arena.Mixed(types.MixedAny)
+			if written = p.ParamType(); written.IsNil() || !a.infersFromValidParts() {
+				written = a.arena.Mixed(types.MixedAny)
+			}
 		}
 		a.params = append(a.params, parameter{name: p.Name(), typ: p.ParamType(), def: p.ParamDefault(), flags: flags, written: written})
 	}
@@ -2369,6 +2538,11 @@ type classTarget struct {
 	late        types.Late
 	dynamic     bool
 	classString bool
+}
+
+// several tells whether no single class declares the members of the target.
+func (t classTarget) several() bool {
+	return t.receiver.NumAtoms() > 1 || t.class == (codex.Class{}) && !t.receiver.IsNil() && isIntersection(t.receiver)
 }
 
 func (a *Analyzer) class(ref ast.Expr, s *scope) (classTarget, bool) {
@@ -2393,6 +2567,22 @@ func (a *Analyzer) class(ref ast.Expr, s *scope) (classTarget, bool) {
 		return classTarget{}, false
 	}
 	return a.classOfType(a.expr(ref, s))
+}
+
+func (a *Analyzer) classAccessed(ref ast.Expr, s *scope) (classTarget, bool) {
+	target, ok := a.class(ref, s)
+	if !ok && !target.several() {
+		a.objectOfUnknownClass(target.source, ref.Span(), s)
+	}
+	return target, ok
+}
+
+func (a *Analyzer) objectOfUnknownClass(object types.Type, at ast.Span, s *scope) {
+	for atom := range object.Atoms() {
+		if atom.Kind() == types.KindNamed {
+			a.classOfAccess(atom.Class(), at, s)
+		}
+	}
 }
 
 func (a *Analyzer) classOfType(t types.Type) (classTarget, bool) {
@@ -2460,6 +2650,10 @@ func (a *Analyzer) classObject(t types.Type) (types.Type, bool) {
 	switch t.Kind() {
 	case types.KindNamed, types.KindObject:
 		return t, false
+	case types.KindObjectShape:
+		return a.arena.Object(), false
+	case types.KindIntersection:
+		return a.classNamedByParts(t)
 	case types.KindClassString:
 		if t.Of().IsNil() {
 			return a.arena.Object(), false
@@ -2471,8 +2665,42 @@ func (a *Analyzer) classObject(t types.Type) (types.Type, bool) {
 		if k, ok := a.classNamed(t.Literal()); ok {
 			return a.arena.Named(k.Name(), types.Exact), true
 		}
+	case types.KindTemplate:
+		return a.classObjects(t.Bound()), false
 	}
 	return types.Type{}, false
+}
+
+func (a *Analyzer) classNamedByParts(intersection types.Type) (types.Type, bool) {
+	var object types.Type
+	exactly := false
+	for part := range intersection.Elems() {
+		if !isClassString(part) {
+			continue
+		}
+		named, literal := a.classObject(part)
+		if !object.IsNil() {
+			named = a.check.Intersect(a.arena, object, named)
+		}
+		object, exactly = named, exactly || literal
+	}
+	if object.IsNil() {
+		return intersection, false
+	}
+	return object, exactly
+}
+
+func (a *Analyzer) classObjects(t types.Type) types.Type {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	for atom := range t.Atoms() {
+		object, _ := a.classObject(atom)
+		if object.IsNil() {
+			return types.Type{}
+		}
+		a.typeBuf = append(a.typeBuf, object)
+	}
+	return a.arena.Union(a.typeBuf[mark:]...)
 }
 
 func (a *Analyzer) className(name ast.Name, s *scope) (string, bool) {
@@ -2494,8 +2722,9 @@ func (a *Analyzer) newExpr(n ast.New, s *scope) types.Type {
 	if anonymous := n.Anonymous(); !anonymous.IsNil() {
 		return a.newAnonymous(n, anonymous, s)
 	}
-	target, ok := a.class(n.Class(), s)
+	target, ok := a.classAccessed(n.Class(), s)
 	a.stringAsClass(target.source, n.Class().Span())
+	a.memberOfUnknownClass(target.source, token.TextConstructor, n.Class().Span())
 	a.provenNew(target, n.Class())
 	switch {
 	case target.dynamic:
@@ -2530,11 +2759,14 @@ func (a *Analyzer) newExpr(n ast.New, s *scope) types.Type {
 		a.report(named(AbstractNewStatic, n.Span(), a.declaringName(k)))
 	}
 	t := a.construct(n, k, late, property, s)
-	a.constructed(n, k)
+	a.constructed(n, k, s)
 	return t
 }
 
 func (a *Analyzer) unknownInstantiated(t types.Type, at ast.Span, s *scope) {
+	if !a.allOf(t, isTextLiteral) {
+		return
+	}
 	for atom := range t.Atoms() {
 		if atom.Kind() != types.KindStringLit {
 			continue
@@ -2546,6 +2778,7 @@ func (a *Analyzer) unknownInstantiated(t types.Type, at ast.Span, s *scope) {
 }
 
 func (a *Analyzer) newDynamic(n ast.New, target classTarget, s *scope) types.Type {
+	a.dynamicNew(target.source, n.Span())
 	classes := a.instantiated(target)
 	var callee declared
 	if len(classes) > 0 {
@@ -2566,10 +2799,12 @@ func (a *Analyzer) newDynamic(n ast.New, target classTarget, s *scope) types.Typ
 		a.constructorCalled(k, ctor, a.arena.Named(k.Name(), types.Exact), args, n.Span())
 		a.dropBinds(mark)
 	}
+	thrown := a.throwingWithin(n.ID())
+	a.dynamicConstructorThrows(n, target.receiver, args)
+	thrown()
 	if len(classes) == 1 {
 		a.unusedDynamicConstruction(n, classes[0], args)
 	}
-	a.dynamicConstructorThrows(n, target.receiver, args)
 	if a.anyOf(target.receiver, isNull) {
 		return types.Type{}
 	}
@@ -2620,15 +2855,8 @@ func (a *Analyzer) instantiated(target classTarget) []codex.Class {
 		a.typeBuf = a.receivers(target.receiver, a.typeBuf)
 		objects := a.typeBuf[mark:]
 		for _, object := range objects {
-			if object.Kind() != types.KindNamed || a.subsumedAt(objects, object) {
-				continue
-			}
-			k, ok := a.classNamed(object.Class())
-			if !ok {
-				continue
-			}
-			if decl := k.Decl(); decl.Kind() != symbols.Interface && decl.Flags()&symbols.Abstract == 0 {
-				classes = append(classes, k)
+			if !a.subsumedAt(objects, object) {
+				classes = a.appendInstantiable(classes, object)
 			}
 		}
 		a.typeBuf = a.typeBuf[:mark]
@@ -2641,6 +2869,20 @@ func (a *Analyzer) instantiated(target classTarget) []codex.Class {
 			if k, ok := a.classNamed(object.Class()); ok {
 				classes = append(classes, k)
 			}
+		}
+	}
+	return classes
+}
+
+func (a *Analyzer) appendInstantiable(classes []codex.Class, object types.Type) []codex.Class {
+	switch object.Kind() {
+	case types.KindIntersection:
+		for part := range object.Elems() {
+			classes = a.appendInstantiable(classes, part)
+		}
+	case types.KindNamed:
+		if k, ok := a.classNamed(object.Class()); ok && k.Decl().Kind() != symbols.Interface && k.Decl().Flags()&symbols.Abstract == 0 {
+			classes = append(classes, k)
 		}
 	}
 	return classes
@@ -2669,6 +2911,7 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 	a.argumentsWritten(d, args, s)
 	a.constructedDate(k, args)
 	a.rejectedArguments(Callee{Class: k.Name(), Name: token.TextConstructor}, args)
+	thrown := a.throwingWithin(n.ID())
 	switch {
 	case late != types.Exact:
 		a.throwsAnything()
@@ -2680,11 +2923,14 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 		if _, limited := codex.Accepting(k.Name(), token.TextConstructor); limited {
 			a.raisedByValue(subject{class: k.Name(), name: token.TextConstructor}, args, n.Span())
 			a.throwsAnything()
+		} else if late == types.Exact {
+			a.flow.escaped = n.ID()
 		}
 		a.constructorless(k, late, args, n.Span())
 	}
+	thrown()
 	if hasCtor {
-		if late == types.Static && !a.consistentConstructor(k, ctor, hasCtor) {
+		if late == types.Static && !a.infersFromValidParts() && !a.consistentConstructor(k, ctor, hasCtor) {
 			outer := a.silence(callCodes)
 			defer func() { a.silent = outer }()
 		}
@@ -2701,14 +2947,11 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 		return object
 	}
 	unknown := a.arena.ExplicitMixed()
-	if hasCtor && templatedParams(ctor.Member()) {
-		switch {
-		case len(binds) > 0 || !codex.ClassKeyword(n.Class(), a.src.Text):
-		case late == types.Static:
-			return a.unresolvedStatic(k)
-		default:
-			return object
-		}
+	if holdsProperties(k, args) {
+		unknown = a.arena.Mixed(types.MixedAny)
+	}
+	if hasCtor && templatedParams(ctor.Member()) && len(binds) == 0 && late != types.Static && codex.ClassKeyword(n.Class(), a.src.Text) {
+		return object
 	}
 	resolved := slices.ContainsFunc(binds, func(b bound) bool { return strings.EqualFold(b.template.Owner(), k.Name()) })
 	if !resolved && !property.IsNil() {
@@ -2735,6 +2978,12 @@ func (a *Analyzer) construct(n ast.New, k codex.Class, late types.Late, property
 	return a.instanceOf(k, late, a.typeBuf[mark:]...)
 }
 
+// holdsProperties tells whether an ArrayObject takes the properties of an
+// object for its items, about which its templates say nothing.
+func holdsProperties(k codex.Class, args []argument) bool {
+	return strings.EqualFold(k.Name(), token.TextArrayObject) && len(args) > 0 && isObject(args[0].typ)
+}
+
 func templatedParams(m codex.Member) bool {
 	for p := range m.Params() {
 		if types.HasTemplate(p.Type()) {
@@ -2742,15 +2991,6 @@ func templatedParams(m codex.Member) bool {
 		}
 	}
 	return false
-}
-
-func (a *Analyzer) unresolvedStatic(k codex.Class) types.Type {
-	mark := len(a.typeBuf)
-	defer func() { a.typeBuf = a.typeBuf[:mark] }()
-	for range k.Decl().NumTemplates() {
-		a.typeBuf = append(a.typeBuf, a.arena.Mixed(types.MixedAny))
-	}
-	return a.arena.Named(k.Name(), types.Static, a.typeBuf[mark:]...)
 }
 
 func (a *Analyzer) unconstrained(t codex.Template, unknown types.Type) types.Type {
@@ -2949,6 +3189,7 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 		a.provenName(named, m.Name(), accessedMethod)
 		switch {
 		case named.IsNil():
+			a.namelessCall(m, object, s)
 			a.unknownCallee(m.Span())
 			a.args(m.Args(), s)
 			return types.Type{}
@@ -2961,6 +3202,7 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 	a.staticCalledOn(m, d)
 	a.noteCall(m.Expr(), d)
 	args := a.arguments(m.Args(), s, d)
+	guarded := a.methodGuarded(m.Object(), name, s)
 	a.calledThrows(m.Expr(), d, args)
 	defer a.dropArguments(args)
 	a.argumentsWritten(d, args, s)
@@ -2974,7 +3216,7 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 	if !resolved || nullable && !m.Nullsafe() {
 		methods = nil
 	}
-	a.collectCall(m.Expr(), methods, args)
+	a.collectCall(m.Expr(), methods, args, s)
 	if object.NumAtoms() == 1 {
 		a.pureCalled(m.Expr(), d, args)
 	}
@@ -2982,7 +3224,6 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 		a.unusedResult(m.Expr(), d, args)
 	}
 	defer a.leaveCallee(a.enterCallee(m.ID()))
-	guarded := a.methodGuarded(m.Object(), name, s)
 	if guarded {
 		outer := a.silence(codes(NonExistentMethod, NonExistentMagicMethod))
 		defer func() { a.silent = outer }()
@@ -2997,6 +3238,9 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 		}
 		return closure
 	}
+	if !guarded {
+		a.unnamedThrows(object, name, magicCalls[MethodCall], m.Span())
+	}
 	a.receiverOut = types.Type{}
 	t := a.onObjects(object, m.Nullsafe(), m.Span(), access{kind: methodAccess, name: name, args: args, at: m.Span(), object: m.Object(), linked: linked, guarded: guarded}, s)
 	if guarded && !d.ok && isUnknown(t) {
@@ -3008,11 +3252,15 @@ func (a *Analyzer) methodCallOn(m ast.MethodCall, object types.Type, linked bool
 	a.receiverOut = types.Type{}
 	a.mayThrow(s)
 	defer func() { a.flow.escaped = m.ID() }()
+	a.generatorCalled(m.Object(), object, name, s)
 	held := slices.Clone(s.setters)
 	if d.ok {
 		a.receiverWritten(m.Object(), d, s)
 	}
 	if codex.IsThis(m.Object(), a.src.Text) {
+		if !d.ok && !guarded && a.fn.inClass {
+			a.unknownMethodCalled(s)
+		}
 		a.calledOnThis(d, true, s)
 	}
 	if a.rec != nil {
@@ -3049,7 +3297,9 @@ func (a *Analyzer) methodCallNamed(m ast.MethodCall, object, named types.Type, l
 		return a.firstClass()
 	}
 	return a.eachName(named, func(name string) types.Type {
-		return a.onObjects(a.receiverNamed(m, name, object, s), m.Nullsafe(), m.Span(), access{kind: methodAccess, name: name, args: args, at: m.Span(), linked: linked}, s)
+		receiver := a.receiverNamed(m, name, object, s)
+		foundByName := receiver != object && a.anyOf(receiver, isAnyObject)
+		return a.onObjects(receiver, m.Nullsafe(), m.Span(), access{kind: methodAccess, name: name, args: args, at: m.Span(), linked: linked, guarded: foundByName}, s)
 	})
 }
 
@@ -3064,6 +3314,8 @@ func (a *Analyzer) receiverNamed(m ast.MethodCall, name string, object types.Typ
 	defer func() { a.quiet-- }()
 	return a.expr(m.Object(), as)
 }
+
+func isAnyObject(t types.Type) bool { return t.Kind() == types.KindObject }
 
 func constantNames(t types.Type) types.Type {
 	for atom := range t.Atoms() {
@@ -3174,7 +3426,7 @@ func (x access) has(k codex.Class) bool {
 func (a *Analyzer) member(x access, k codex.Class, receiver types.Type) (types.Type, bool) {
 	switch x.kind {
 	case methodAccess, staticMethodAccess:
-		return a.callMethod(callKindOf[x.kind], k, receiver, x.name, x.args, x.at)
+		return a.callMethod(k, receiver, x)
 	case methodReference:
 		return a.methodReferenced(k, receiver, x)
 	case propertyAccess:
@@ -3214,9 +3466,11 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 	}()
 	a.typeBuf = a.receivers(object, a.typeBuf)
 	end := len(a.typeBuf)
-	unchecked := !nullsafe && !object.Benevolent() && a.enabled.has(c.possiblyNull) && !a.silent.has(c.possiblyNull) && slices.ContainsFunc(a.typeBuf[mark:end], isNull)
+	possiblyNull := !nullsafe && !object.Benevolent() && a.enabled.has(c.possiblyNull) && !a.silent.has(c.possiblyNull) && slices.ContainsFunc(a.typeBuf[mark:end], isNull)
+	unchecked := possiblyNull && !a.infersFromValidParts()
 	var invalid, scalar types.Type
 	nulls, others := 0, 0
+	unknown := false
 	loose := a.strict&StrictMaybes == 0 && (x.guarded || slices.ContainsFunc(a.typeBuf[mark:end], func(atom types.Type) bool {
 		if atom.Kind() != types.KindNamed {
 			return false
@@ -3224,17 +3478,21 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 		k, ok := a.classNamed(atom.Class())
 		return ok && x.has(k)
 	}))
-	if !loose && (x.kind.calls() || a.undefinedRead != issetRead) && a.uncallableUnion(a.typeBuf[mark:end], x) {
+	partly := a.strict&StrictMaybes == 0 && a.refusedBySome(a.typeBuf[mark:end], x)
+	if !loose && (x.kind.calls() || a.undefinedRead == definedRead) && a.uncallableUnion(a.typeBuf[mark:end], x) {
 		a.report(typed(c.invalid, at, x.name, x.describing(object)))
 		return types.Type{}
 	}
-	if x.kind.calls() && a.strict&StrictMaybes != 0 && end-mark > 1 && a.lackedBySome(a.typeBuf[mark:end], x) {
+	if x.kind.calls() && a.strict&StrictMaybes != 0 && !a.infersFromValidParts() && end-mark > 1 && a.lackedBySome(a.typeBuf[mark:end], x) {
 		outer := a.silence(argumentCodes)
 		defer func() { a.silent = outer }()
 	}
-	if x.kind == propertyWrite && slices.ContainsFunc(a.typeBuf[mark:end], func(atom types.Type) bool { return isNull(atom) || notObject(atom.Kind()) }) {
+	if x.kind == propertyWrite && !a.infersFromValidParts() && slices.ContainsFunc(a.typeBuf[mark:end], func(atom types.Type) bool { return isNull(atom) || notObject(atom.Kind()) }) {
 		outer := a.silence(propertyCodes)
 		defer func() { a.silent = outer }()
+	}
+	if x.kind == propertyWrite || x.kind == propertyReplace {
+		a.shapeWritten(a.typeBuf[mark:end], x.name, x.at)
 	}
 	joins := x.kind.calls() && end-mark > 1
 	if joins {
@@ -3265,22 +3523,28 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 				others++
 				continue
 			}
-			if unchecked {
+			if possiblyNull {
 				a.report(typed(c.possiblyNull, at, x.name, x.describing(object)))
 				return types.Type{}
 			}
-			if a.strict&StrictMaybes != 0 && (!x.kind.calls() || a.onlyObject(object)) && a.undefinedRead != issetRead {
+			if a.strict&StrictMaybes != 0 && (!x.kind.calls() || a.onlyObject(object)) && a.readsMissingProperty() {
 				a.report(member(accessCodesOf[x.kind].missing, x.at, token.TextObject, x.name))
 			}
 			return types.Type{}
 		case types.KindObjectShape:
-			held := shapeProperty(atom, x.name)
-			if x.kind != propertyAccess || held.IsNil() {
-				return types.Type{}
+			item, declared := objectShapeItem(atom, x.name)
+			if (!declared || item.Optional() && !a.undefinedRead.unsets()) && !unchecked && a.checksShapeProperty(x) {
+				a.report(member(c.missing, x.at, atom.String(), x.name))
 			}
-			others++
-			a.typeBuf = append(a.typeBuf, held)
-			continue
+			if x.kind == propertyAccess && declared {
+				others++
+				a.typeBuf = append(a.typeBuf, item.Value())
+				continue
+			}
+			if possiblyNull {
+				a.report(typed(c.possiblyNull, at, x.name, x.describing(object)))
+			}
+			return types.Type{}
 		case types.KindMixed:
 			return types.Type{}
 		default:
@@ -3300,19 +3564,29 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 		}
 		if !ok {
 			if atom.Kind() == types.KindIntersection && a.missingOnEveryPart(atom, x) {
-				if unchecked {
+				if loose {
+					continue
+				}
+				if possiblyNull {
 					a.report(typed(c.possiblyNull, at, x.name, x.describing(object)))
-				} else {
+				}
+				if !unchecked {
 					a.report(member(c.missing, x.at, atom.String(), x.name))
 				}
 				return a.arena.Mixed(types.MixedAny)
 			}
+			if a.unknownObject(atom) {
+				unknown = true
+				continue
+			}
 			return types.Type{}
 		}
-		if loose && atom.Kind() == types.KindNamed && !x.has(k) {
+		if loose && atom.Kind() == types.KindNamed && !x.has(k) || partly && a.refusedBy(atom, x) {
 			continue
 		}
-		if unchecked {
+		undeclared := slices.ContainsFunc(a.typeBuf[mark:end], a.unknownObject)
+		quiet := unchecked || undeclared
+		if quiet {
 			a.quiet++
 		}
 		a.union.opened = joins
@@ -3321,11 +3595,15 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 		}
 		t, ok := a.member(x, k, receiver)
 		a.union.opened = false
-		if unchecked {
+		if quiet {
 			a.quiet--
 		}
+		if !ok && undeclared && !unchecked {
+			unknown = true
+			continue
+		}
 		if !ok {
-			if unchecked {
+			if possiblyNull {
 				a.report(typed(c.possiblyNull, at, x.name, x.describing(object)))
 			}
 			held := a.heldByOthers(a.typeBuf[mark:end], x, t, s)
@@ -3339,6 +3617,9 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 			return a.arena.Union(held, a.arena.Null())
 		}
 		a.typeBuf = append(a.typeBuf, t)
+	}
+	if unknown && len(a.typeBuf) == end {
+		return types.Type{}
 	}
 	if object.Benevolent() && others > 0 {
 		nulls, invalid = 0, types.Type{}
@@ -3367,6 +3648,19 @@ func (a *Analyzer) onObjects(object types.Type, nullsafe bool, at ast.Span, x ac
 		a.report(typed(c.possiblyNull, at, x.name, x.describing(object)))
 	}
 	return a.arena.Union(a.typeBuf[end:]...)
+}
+
+// checksShapeProperty tells whether an access is reported on an object shape
+// that does not say the property is there. Psalm lets every shape pass.
+func (a *Analyzer) checksShapeProperty(x access) bool {
+	return !x.kind.calls() && !x.guarded && a.undefinedRead != issetRead && a.strict&StrictMaybes != 0 && !a.infersFromValidParts()
+}
+
+func (a *Analyzer) unknownObject(atom types.Type) bool {
+	if isIntersection(atom) {
+		return anyPart(atom, a.unknownObject)
+	}
+	return atom.Kind() == types.KindNamed && a.undeclaredClass(atom.Class())
 }
 
 func (a *Analyzer) heldByOthers(atoms []types.Type, x access, missing types.Type, s *scope) types.Type {
@@ -3426,11 +3720,45 @@ func (a *Analyzer) lackedBySome(atoms []types.Type, x access) bool {
 	})
 }
 
+// refusedBySome tells whether an extension knows that some of the objects, but
+// not all, throw for the method.
+func (a *Analyzer) refusedBySome(atoms []types.Type, x access) bool {
+	if len(atoms) < 2 || len(a.hooks.refusals) == 0 {
+		return false
+	}
+	refusing, others := false, false
+	for _, atom := range atoms {
+		switch {
+		case isNull(atom):
+		case a.refusedBy(atom, x):
+			refusing = true
+		default:
+			others = true
+		}
+	}
+	return refusing && others
+}
+
+func (a *Analyzer) refusedBy(atom types.Type, x access) bool {
+	if atom.Kind() != types.KindNamed || x.kind != methodAccess && x.kind != methodReference {
+		return false
+	}
+	k, ok := a.classNamed(atom.Class())
+	if !ok || x.has(k) {
+		return false
+	}
+	of := accessOf(k, atom, x.name)
+	if _, extended := a.extensionMethod(of); extended {
+		return false
+	}
+	return a.magicRefuses(of)
+}
+
 func (a *Analyzer) uncallableUnion(atoms []types.Type, x access) bool {
 	uncallable := false
 	for _, atom := range atoms {
 		switch {
-		case atom.Kind() == types.KindNull, atom.Kind() == types.KindObject && a.strict&StrictMaybes != 0:
+		case atom.Kind() == types.KindNull, atom.Kind() == types.KindObject:
 		case notObject(atom.Kind()), x.kind.calls() && isStdClass(atom), atom.Kind() == types.KindCallable && atom.Form() != types.Closure:
 			uncallable = true
 		case atom.Kind() == types.KindNamed || atom.Kind() == types.KindEnumCase:
@@ -3449,7 +3777,7 @@ func (a *Analyzer) subsumedAt(atoms []types.Type, atom types.Type) bool {
 		return false
 	}
 	for _, other := range atoms {
-		if a.subclassOf(atom, other) {
+		if a.subclassOf(atom, other) && a.check.Contains(other, atom) {
 			return true
 		}
 	}
@@ -3512,27 +3840,54 @@ func (a *Analyzer) missingOnEveryPart(intersection types.Type, x access) bool {
 }
 
 func (a *Analyzer) knownClass(name string, x access, s *scope) (codex.Class, bool) {
-	k, ok := a.classNamed(name)
-	switch {
-	case ok:
-		a.classNameCase(k, name, x.at)
-	case !guarded(s, names.Class, name):
-		a.report(named(NonExistentClass, x.at, name))
+	k, ok := a.classOfAccess(name, x.at, s)
+	if !ok && x.kind.calls() && !guarded(s, names.Class, name) {
+		a.methodOfLaterClass(name, x.name, x.at)
 	}
 	return k, ok
 }
 
-func (a *Analyzer) callMethod(kind CallKind, k codex.Class, receiver types.Type, name string, args []argument, at ast.Span) (types.Type, bool) {
-	if receiver.Kind() == types.KindCallable && strings.EqualFold(name, token.TextInvoke) {
-		return a.callValue(receiver, args, at, subject{value: receiver}), true
+func (a *Analyzer) classOfAccess(name string, at ast.Span, s *scope) (codex.Class, bool) {
+	k, ok := a.classNamed(name)
+	switch {
+	case ok:
+		a.classNameCase(k, name, at)
+	case !guarded(s, names.Class, name):
+		a.report(named(NonExistentClass, at, name))
 	}
-	look, ok := a.callableMethod(k, receiver, name)
-	if !ok {
-		return a.missingMethod(kind, accessOf(k, receiver, name), args, at)
+	return k, ok
+}
+
+// methodOfLaterClass reports the method besides its class, as Psalm does for a
+// class it knows from a later PHP.
+func (a *Analyzer) methodOfLaterClass(class, method string, at ast.Span) {
+	if a.infersFromValidParts() && builtins.LaterClass(a.cb.Version(), class) {
+		a.report(member(NonExistentMethod, at, class, method))
 	}
-	a.nameCase(look.Name(), name, at)
-	a.impure(look.Member(), k, args, at)
-	return a.callLookup(kind, k, look, receiver, args, at), true
+}
+
+func (a *Analyzer) callMethod(k codex.Class, receiver types.Type, x access) (types.Type, bool) {
+	if receiver.Kind() == types.KindCallable && strings.EqualFold(x.name, token.TextInvoke) {
+		return a.callValue(receiver, x.args, x.at, subject{value: receiver}), true
+	}
+	kind := callKindOf[x.kind]
+	look, ok := a.callableMethod(k, receiver, x.name)
+	switch {
+	case ok:
+		a.nameCase(look.Name(), x.name, x.at)
+		a.impure(look.Member(), k, x.args, x.at)
+		return a.callLookup(kind, k, look, receiver, x.args, x.at), true
+	case x.guarded:
+		return a.foundMethod(kind, accessOf(k, receiver, x.name), x.args, x.at), true
+	}
+	return a.missingMethod(kind, accessOf(k, receiver, x.name), x.args, x.at)
+}
+
+func (a *Analyzer) foundMethod(kind CallKind, x MemberAccess, args []argument, at ast.Span) types.Type {
+	if t, ok := a.addedMethod(kind, x, args, at); ok {
+		return t
+	}
+	return a.arena.Mixed(types.MixedAny)
 }
 
 // forwardedReturn is the return type of a call that ends in a method of another
@@ -3551,20 +3906,29 @@ func (a *Analyzer) forwardedReturn(c Call, to Callee, args []argument, at ast.Sp
 
 var magicCalls = [...]string{MethodCall: token.TextCall, StaticCall: token.TextCallStatic}
 
-func (a *Analyzer) missingMethod(kind CallKind, x MemberAccess, args []argument, at ast.Span) (types.Type, bool) {
-	call := Call{Kind: kind, Callee: Callee{Class: x.Class.Name(), Name: x.Name}, Receiver: x.Receiver}
+func (a *Analyzer) addedMethod(kind CallKind, x MemberAccess, args []argument, at ast.Span) (types.Type, bool) {
 	if m, ok := a.extensionCalled(x); ok {
+		call := missingCall(kind, x)
 		call.Returns = a.callValue(m.Callable, args, at, subject{class: x.Class.Name(), name: x.Name})
 		call.Returns = a.forwardedReturn(call, m.Callee, args, at)
 		return a.methodHooks(call, x.Class, args, at), true
 	}
-	if t, ok := a.viaMixin(access{kind: methodAccess, name: x.Name, args: args, at: at}, x.Class, x.Receiver); ok {
+	return a.viaMixin(access{kind: methodAccess, name: x.Name, args: args, at: at}, x.Class, x.Receiver)
+}
+
+func missingCall(kind CallKind, x MemberAccess) Call {
+	return Call{Kind: kind, Callee: Callee{Class: x.Class.Name(), Name: x.Name}, Receiver: x.Receiver}
+}
+
+func (a *Analyzer) missingMethod(kind CallKind, x MemberAccess, args []argument, at ast.Span) (types.Type, bool) {
+	if t, ok := a.addedMethod(kind, x, args, at); ok {
 		return t, true
 	}
 	look, t, ok := a.magicMethod(kind, x, at)
 	if !ok {
 		return t, false
 	}
+	call := missingCall(kind, x)
 	call.Returns = a.expand(a.bind(a.memberType(look), nil, callee{receiver: x.Receiver, class: x.Class}))
 	t = a.methodHooks(call, x.Class, args, at)
 	return t, !t.IsNil()
@@ -3576,8 +3940,10 @@ func (a *Analyzer) magicMethod(kind CallKind, x MemberAccess, at ast.Span) (code
 		if open(x.Class) {
 			return codex.Lookup{}, types.Type{}, false
 		}
-		a.report(member(NonExistentMethod, at, x.Class.Name(), x.Name))
-		return codex.Lookup{}, a.arena.UnresolvedMixed(), false
+		return codex.Lookup{}, a.absentMethod(x, at), false
+	}
+	if len(a.hooks.refusals) > 0 && a.magicRefuses(x) {
+		return codex.Lookup{}, a.absentMethod(x, at), false
 	}
 	a.noteCallee(Callee{Class: x.Class.Name(), Name: look.Name()})
 	if a.features&FeatureReportMagicMethods != 0 && !open(x.Class) {
@@ -3585,6 +3951,11 @@ func (a *Analyzer) magicMethod(kind CallKind, x MemberAccess, at ast.Span) (code
 		return codex.Lookup{}, types.Type{}, false
 	}
 	return look, types.Type{}, true
+}
+
+func (a *Analyzer) absentMethod(x MemberAccess, at ast.Span) types.Type {
+	a.report(member(NonExistentMethod, at, x.Class.Name(), x.Name))
+	return a.arena.UnresolvedMixed()
 }
 
 func (a *Analyzer) methodReferenced(k codex.Class, receiver types.Type, x access) (types.Type, bool) {
@@ -3625,7 +3996,7 @@ func (a *Analyzer) callLookup(kind CallKind, k codex.Class, look codex.Lookup, r
 		call.Returns = a.receiverOut
 	}
 	returned := a.undeclaredReturn(c.returns, a.methodHooks(call, k, args, at))
-	a.returnedNatively(c, returned, binds)
+	a.returnedNatively(c, args, returned, binds)
 	return returned
 }
 
@@ -3710,7 +4081,7 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 	if t, ok := a.parentHookCall(c, s); ok {
 		return t
 	}
-	target, ok := a.class(c.Class(), s)
+	target, ok := a.classAccessed(c.Class(), s)
 	a.deprecatedClass(target, c.Class())
 	name, named := codex.MemberName(c.Name(), a.src.Text)
 	if !a.checksMethodExists(c.Class(), name) {
@@ -3726,12 +4097,16 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 			name, named = constant.Literal(), true
 		}
 	}
-	if named && target.receiver.NumAtoms() > 1 {
+	if named && target.several() {
 		return a.staticCallOnObjects(c, target, name, s)
 	}
 	if !ok || !named {
 		if named {
+			a.memberOfUnknownClass(target.source, name, c.Span())
 			a.staticAccessOnOther(staticMethodAccess, name, target, c.Span())
+		}
+		if missing, written := codex.ClassOf(c.Class(), a.src); named && written && !ok && !guarded(s, names.Class, missing.Name) {
+			a.methodOfLaterClass(missing.Name, name, c.Span())
 		}
 		a.unknownCallee(c.Span())
 		a.args(c.Args(), s)
@@ -3761,7 +4136,7 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 	a.noteCall(c.Expr(), d)
 	args := a.arguments(c.Args(), s, d)
 	a.calledThrows(c.Expr(), d, args)
-	a.collectCall(c.Expr(), []declared{d}, args)
+	a.collectCall(c.Expr(), []declared{d}, args, s)
 	defer a.dropArguments(args)
 	a.argumentsWritten(d, args, s)
 	a.pureCalled(c.Expr(), d, args)
@@ -3776,6 +4151,8 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 			if m, ok := a.extensionCalled(x); ok {
 				return a.closureOf(m.Callable)
 			}
+		} else {
+			a.unnamedStaticThrows(k, onThis, name, c.Span())
 		}
 		t, _ := a.missingMethod(StaticCall, x, args, c.Span())
 		return t
@@ -3809,7 +4186,7 @@ func (a *Analyzer) staticCall(c ast.StaticCall, s *scope) types.Type {
 		}
 	}
 	t = a.recalled(c.Expr(), d, t, s)
-	a.staticStateWritten(k, look.Member(), s)
+	a.staticStateWritten(k, look, s)
 	return t
 }
 
@@ -3853,7 +4230,7 @@ func (a *Analyzer) staticCallOnObjects(c ast.StaticCall, target classTarget, nam
 	if !resolved || nullable {
 		methods = nil
 	}
-	a.collectCall(c.Expr(), methods, args)
+	a.collectCall(c.Expr(), methods, args, s)
 	if len(methods) > 0 && !target.classString && a.purePerReceiver(methods, args) {
 		a.unusedResult(c.Expr(), d, args)
 	}
@@ -3885,12 +4262,12 @@ func (a *Analyzer) staticAccessOnOther(kind accessKind, name string, target clas
 		}
 		return
 	}
-	if source.Benevolent() || a.allOf(source, isString) {
-		return
-	}
 	checked := source
 	if a.strict&StrictNulls == 0 && !a.allOf(source, isNull) {
 		checked = withoutNull(a.arena, source)
+	}
+	if source.Benevolent() || a.allOf(checked, isString) {
+		return
 	}
 	classes, scalars := 0, 0
 	for atom := range checked.Atoms() {
@@ -3993,8 +4370,16 @@ func (a *Analyzer) firstClass() types.Type {
 
 func (a *Analyzer) propertyFetch(p ast.PropertyFetch, s *scope) types.Type {
 	link := a.enterLink()
-	object := a.receiver(p.Object(), s)
+	object := a.propertyOwner(p, s)
 	return a.leaveLink(link, a.propertyFetchOn(p, object, link.linked, s))
+}
+
+func (a *Analyzer) propertyOwner(p ast.PropertyFetch, s *scope) types.Type {
+	if a.undefinedRead != unsetRead {
+		return a.receiver(p.Object(), s)
+	}
+	defer a.leaveUndefinedRead(a.enterUnset(p.Expr()))
+	return a.receiver(p.Object(), s)
 }
 
 func (a *Analyzer) propertyFetchOn(p ast.PropertyFetch, object types.Type, linked bool, s *scope) types.Type {
@@ -4007,7 +4392,8 @@ func (a *Analyzer) propertyFetchOn(p ast.PropertyFetch, object types.Type, linke
 			} else if ok {
 				a.provenRead(object, name, p.Name().Span())
 			} else {
-				a.dynamicProperty(p.Name(), s)
+				a.dynamicPropertyNamed(p, object, a.dynamicProperty(p.Name(), s))
+				a.namelessFetch(p, object)
 			}
 			return t
 		}
@@ -4016,19 +4402,41 @@ func (a *Analyzer) propertyFetchOn(p ast.PropertyFetch, object types.Type, linke
 	if p.Nullsafe() && a.anyOf(object, isNull) {
 		defer a.leaveUndefinedRead(a.leaveReadChain())
 	}
-	if a.mayHoldUndeclared(object) {
+	name, named := codex.MemberName(p.Name(), a.src.Text)
+	if a.mayHoldUndeclared(object) || named && a.copiesProperty(p.Object(), name, s) {
 		outer := a.silence(undeclaredCodes)
 		defer func() { a.silent = outer }()
 	}
-	if name, ok := codex.MemberName(p.Name(), a.src.Text); ok {
+	if named {
 		return a.fetchNamed(p, object, name, linked, s)
 	}
-	named := constantNames(a.dynamicProperty(p.Name(), s))
-	a.provenName(named, p.Name(), accessedProperty)
-	if named.IsNil() {
+	dynamic := a.dynamicProperty(p.Name(), s)
+	a.dynamicPropertyNamed(p, object, dynamic)
+	names := constantNames(dynamic)
+	a.provenName(names, p.Name(), accessedProperty)
+	if names.IsNil() {
+		a.namelessFetch(p, object)
 		return a.arena.Mixed(types.MixedAny)
 	}
-	return a.eachName(named, func(name string) types.Type { return a.fetchNamed(p, object, name, linked, s) })
+	return a.eachName(names, func(name string) types.Type { return a.fetchNamed(p, object, name, linked, s) })
+}
+
+func (a *Analyzer) namelessCall(m ast.MethodCall, held types.Type, s *scope) {
+	if !a.checksNameless(m.Object(), held) || !isUnknown(a.openly(held)) && held.Kind() != types.KindObject || a.methodGuarded(m.Object(), token.TextNone, s) {
+		return
+	}
+	at := ast.Span{Start: m.Object().Span().Start, End: m.Name().Span().End}
+	a.report(typed(MixedMethodCall, at, m.Name().Span().Text(a.src.Text), held))
+}
+
+func (a *Analyzer) namelessFetch(p ast.PropertyFetch, held types.Type) {
+	if a.checksNameless(p.Object(), held) && isUnknown(a.openly(held)) {
+		a.report(typed(MixedPropertyAccess, p.Span(), strings.TrimPrefix(p.Name().Span().Text(a.src.Text), token.TextVariablePrefix), held))
+	}
+}
+
+func (a *Analyzer) checksNameless(object ast.Expr, held types.Type) bool {
+	return a.infersFromValidParts() && !a.uncheckedMixed(held) && !isThis(object, a.src.Text)
 }
 
 func (a *Analyzer) fetchNamed(p ast.PropertyFetch, object types.Type, name string, linked bool, s *scope) types.Type {
@@ -4052,7 +4460,7 @@ func (a *Analyzer) askProperty(x MemberAccess) (types.Type, bool) {
 
 func (a *Analyzer) property(k codex.Class, receiver types.Type, name string, at ast.Span) (types.Type, bool) {
 	a.sources.resolved++
-	look, ok := k.Property(name)
+	look, ok := a.reachedProperty(k, name, token.TextGet)
 	if ok && look.Member().Origin() != codex.Declared && look.Member().DocType().Kind() == types.KindMixed {
 		if t, ok := a.extensionProperty(accessOf(k, receiver, name)); ok {
 			return t, true
@@ -4061,11 +4469,11 @@ func (a *Analyzer) property(k codex.Class, receiver types.Type, name string, at 
 	if ok {
 		a.propertyRead(k, look, at)
 		a.readHook(look.Member())
-		if a.mayRunGetHook(look) {
+		if a.mayRunHook(look, getHook) {
 			a.throwingEffect()
 		}
 		a.memberUsed(k, look, at)
-		a.declareSource(a.boundNative(look.Member().Native(), nil, callee{receiver: receiver, class: k}))
+		a.declareSource(a.boundNative(look.Native(a.arena), nil, callee{receiver: receiver, class: k}))
 		return a.refinedProperty(accessOf(k, receiver, name), a.shapedProperty(receiver, name, a.orMixed(a.unwrapped(a.sharedPropertyType(k, look, receiver))))), true
 	}
 	if t, ok := a.enumProperty(k, receiver, name); ok {
@@ -4131,6 +4539,15 @@ func (a *Analyzer) shapedProperty(receiver types.Type, name string, declared typ
 	return declared
 }
 
+func objectShapeItem(shape types.Type, name string) (types.Type, bool) {
+	for item := range shape.Elems() {
+		if key, ok := item.Key().StringValue(); ok && key == name {
+			return item, true
+		}
+	}
+	return types.Type{}, false
+}
+
 func shapeProperty(object types.Type, name string) types.Type {
 	switch object.Kind() {
 	case types.KindIntersection:
@@ -4140,10 +4557,8 @@ func shapeProperty(object types.Type, name string) types.Type {
 			}
 		}
 	case types.KindObjectShape:
-		for item := range object.Elems() {
-			if key, ok := item.Key().StringValue(); ok && key == name {
-				return item.Value()
-			}
+		if item, ok := objectShapeItem(object, name); ok {
+			return item.Value()
 		}
 	}
 	return types.Type{}
@@ -4203,9 +4618,9 @@ func (a *Analyzer) settableType(k codex.Class, look codex.Lookup, receiver, decl
 }
 
 func (a *Analyzer) setHookValue(k codex.Class, look codex.Lookup, receiver, declared types.Type) valued {
-	c, native := callee{receiver: receiver, class: k}, look.Member().Native()
+	c, native := callee{receiver: receiver, class: k}, look.Native(a.arena)
 	if look.Member().NumParams() > 0 && !look.Member().Param(0).Native().IsNil() {
-		native = look.Member().Param(0).Native()
+		native = look.InClass(a.arena, look.Member().Param(0).Native())
 	}
 	return normalized(a.setHookType(k, look, receiver, declared), a.boundNative(native, nil, c))
 }
@@ -4268,7 +4683,7 @@ func (a *Analyzer) mixins(k codex.Class, receiver types.Type, out []types.Type) 
 }
 
 func (a *Analyzer) writeProperty(k codex.Class, receiver types.Type, x access) (types.Type, bool) {
-	look, ok := k.Property(x.name)
+	look, ok := a.reachedProperty(k, x.name, token.TextSet)
 	if !ok {
 		a.widths.unknown = true
 		if child, ok := a.xmlChild(k, x.name); ok {
@@ -4294,7 +4709,7 @@ func (a *Analyzer) writeProperty(k codex.Class, receiver types.Type, x access) (
 		a.readonlyWrite(k, look, receiver, x.at)
 	}
 	a.sources.resolved++
-	a.declareSource(a.boundNative(look.Member().Native(), nil, callee{receiver: receiver, class: k}))
+	a.declareSource(a.boundNative(look.Native(a.arena), nil, callee{receiver: receiver, class: k}))
 	declared := a.propertyType(k, look, receiver)
 	settable := a.settableType(k, look, receiver, declared)
 	a.sentTo(settable, x.value)
@@ -4305,6 +4720,11 @@ func (a *Analyzer) writeProperty(k codex.Class, receiver types.Type, x access) (
 func (a *Analyzer) assignProperty(p ast.PropertyFetch, value valued, s *scope) {
 	object := a.expr(p.Object(), s)
 	a.widths.unknown = a.widths.unknown || a.anyOf(object, mayLackProperty)
+	outer := a.silent
+	if a.pathHeldIn(p.Expr(), s) {
+		outer = a.silence(undeclaredCodes)
+	}
+	defer func() { a.silent = outer }()
 	var t types.Type
 	sources := a.enterSources()
 	written := func(name string) types.Type {
@@ -4316,7 +4736,9 @@ func (a *Analyzer) assignProperty(p ast.PropertyFetch, value valued, s *scope) {
 		t = written(name)
 	} else {
 		a.widths.unknown = true
-		named := constantNames(a.dynamicProperty(p.Name(), s))
+		name := a.dynamicProperty(p.Name(), s)
+		a.dynamicPropertyNamed(p, object, name)
+		named := constantNames(name)
 		a.provenName(named, p.Name(), accessedProperty)
 		if !named.IsNil() {
 			t = a.eachName(named, written)
@@ -4327,10 +4749,13 @@ func (a *Analyzer) assignProperty(p ast.PropertyFetch, value valued, s *scope) {
 		a.rec.expr(p.Expr(), normalized(t, declared.common()))
 	}
 	a.assignedProperty(p, value.typ)
-	a.flow.storesMixed = a.flow.storesMixed || isUnknown(value.typ)
 	if key, ok := a.pathOf(p.Expr()); ok {
-		s.setPath(key, value.each(func(t types.Type) types.Type { return a.storedProperty(object, p, t) }))
+		stored := func(t types.Type) types.Type { return a.storedProperty(object, p, t) }
+		s.setPath(key, a.refinedBy(value, stored, stored))
 		a.wroteProperty(p, key)
+		if a.infersFromValidParts() && isUnknown(a.openly(object)) {
+			s.dropPath(key)
+		}
 	}
 }
 
@@ -4362,24 +4787,26 @@ func (a *Analyzer) storedProperty(object types.Type, p ast.PropertyFetch, value 
 }
 
 func (a *Analyzer) nativelyStored(k codex.Class, name string, value types.Type) (types.Type, bool) {
-	look, ok := k.Property(name)
+	look, ok := a.reachedProperty(k, name, token.TextSet)
 	if !ok {
 		return types.Type{}, false
 	}
-	native := look.Member().Native()
-	if native.IsNil() {
+	native := look.Native(a.arena)
+	if native.IsNil() || a.infersFromValidParts() && isUnknown(value) {
 		return types.Type{}, false
 	}
-	return a.check.Intersect(a.arena, value, a.expand(a.arena.Import(native))), true
+	return a.check.Intersect(a.arena, value, a.expand(native)), true
 }
 
 func (a *Analyzer) assignStaticProperty(p ast.StaticPropertyFetch, value valued, s *scope) {
-	target, ok := a.class(p.Class(), s)
+	target, ok := a.classAccessed(p.Class(), s)
 	a.stringAsClass(target.source, p.Class().Span())
 	v, isVariable := ast.As[ast.Variable](p.Name())
 	if !isVariable {
 		a.widths.unknown = true
-		a.dynamicStaticName(p, s)
+		if names := a.dynamicStaticNames(p, s); ok && !names.IsNil() && !a.infersFromValidParts() {
+			a.eachName(names, func(name string) types.Type { return a.staticAssigned(p, target, name, value.typ) })
+		}
 		return
 	}
 	if !ok {
@@ -4388,9 +4815,8 @@ func (a *Analyzer) assignStaticProperty(p ast.StaticPropertyFetch, value valued,
 	}
 	k := target.class
 	name := ast.VariableName(a.src.Text, v)
-	x := access{kind: propertyWrite, name: name, at: p.Span(), value: value.typ, object: p.Class()}
 	sources := a.enterSources()
-	t := a.memberOf(target, func() (types.Type, bool) { return a.writeProperty(k, a.arena.Named(k.Name(), types.Exact), x) })
+	t := a.staticAssigned(p, target, name, value.typ)
 	a.leaveSources(sources)
 	if declared := a.takeSourced(); a.rec != nil {
 		a.rec.expr(p.Expr(), normalized(t, declared.common()))
@@ -4399,12 +4825,20 @@ func (a *Analyzer) assignStaticProperty(p ast.StaticPropertyFetch, value valued,
 	if !ok {
 		return
 	}
-	s.setPath(key, value.each(func(t types.Type) types.Type {
+	stored := func(t types.Type) types.Type {
 		if stored, ok := a.nativelyStored(k, name, t); ok {
 			return stored
 		}
 		return t
-	}))
+	}
+	s.setPath(key, a.refinedBy(value, stored, stored))
+}
+
+func (a *Analyzer) staticAssigned(p ast.StaticPropertyFetch, target classTarget, name string, value types.Type) types.Type {
+	x := access{kind: propertyWrite, name: name, at: p.Span(), value: value, object: p.Class()}
+	return a.memberOf(target, func() (types.Type, bool) {
+		return a.writeProperty(target.class, a.arena.Named(target.class.Name(), types.Exact), x)
+	})
 }
 
 func (a *Analyzer) enumDeclares(k codex.Class, receiver types.Type, name string) bool {
@@ -4449,16 +4883,23 @@ func (a *Analyzer) caseNames(k codex.Class, cases types.Type) types.Type {
 }
 
 func (a *Analyzer) staticPropertyFetch(p ast.StaticPropertyFetch, s *scope) types.Type {
-	target, ok := a.class(p.Class(), s)
+	target, ok := a.classAccessed(p.Class(), s)
 	a.deprecatedClass(target, p.Class())
 	a.stringAsClass(target.source, p.Class().Span())
 	v, isVariable := ast.As[ast.Variable](p.Name())
-	if isVariable && target.receiver.NumAtoms() > 1 {
+	held := ok && isVariable && holdsStatic(target.class, ast.VariableName(a.src.Text, v))
+	if !held && a.undefinedRead != issetRead {
+		a.noteThrow(a.arena.Named(token.TextError, types.Exact), thrownImplicitly, p.Span())
+	}
+	if isVariable && target.several() {
+		if target.classString {
+			outer := a.silence(codes(NonExistentProperty, NonExistentClass))
+			defer func() { a.silent = outer }()
+		}
 		return a.onObjects(target.receiver, false, p.Span(), access{kind: staticPropertyAccess, name: ast.VariableName(a.src.Text, v), at: p.Span(), described: target.source}, s)
 	}
 	if !isVariable {
-		a.dynamicStaticName(p, s)
-		return a.arena.Mixed(types.MixedAny)
+		return a.dynamicStaticFetch(p, target, ok, s)
 	}
 	name := ast.VariableName(a.src.Text, v)
 	defer a.leaveSources(a.enterSources())
@@ -4468,15 +4909,7 @@ func (a *Analyzer) staticPropertyFetch(p ast.StaticPropertyFetch, s *scope) type
 			return a.property(k, receiver, name, p.Span())
 		})
 	}
-	k, receiver := target.class, target.receiver
-	if target.late == types.Exact && strings.EqualFold(p.Class().Span().Text(a.src.Text), token.TextSelf) {
-		receiver = a.arena.Named(k.Name(), types.Static)
-	}
-	a.staticness(k, name, true, p.Span())
-	if look, found := k.Property(name); found {
-		a.privateThroughStatic(p.Class(), k, look, p.Span())
-	}
-	t := a.memberOf(target, func() (types.Type, bool) { return a.property(k, receiver, name, p.Span()) })
+	t := a.staticFetched(p, target, name)
 	if key, ok := a.pathOf(p.Expr()); ok {
 		if t, ok := a.heldAt(key, s); ok {
 			return t
@@ -4485,20 +4918,52 @@ func (a *Analyzer) staticPropertyFetch(p ast.StaticPropertyFetch, s *scope) type
 	return t
 }
 
+func holdsStatic(k codex.Class, name string) bool {
+	look, ok := k.Property(name)
+	if !ok {
+		return false
+	}
+	m := look.Member()
+	return m.Flags()&symbols.Static != 0 && (m.Native().IsNil() || !m.Value().IsNil())
+}
+
+func (a *Analyzer) staticFetched(p ast.StaticPropertyFetch, target classTarget, name string) types.Type {
+	k, receiver := target.class, target.receiver
+	if target.late == types.Exact && strings.EqualFold(p.Class().Span().Text(a.src.Text), token.TextSelf) {
+		receiver = a.arena.Named(k.Name(), types.Static)
+	}
+	a.staticness(k, name, true, p.Span())
+	if look, found := k.Property(name); found {
+		a.privateThroughStatic(p.Class(), k, look, p.Span())
+	}
+	return a.memberOf(target, func() (types.Type, bool) { return a.property(k, receiver, name, p.Span()) })
+}
+
+func (a *Analyzer) dynamicStaticFetch(p ast.StaticPropertyFetch, target classTarget, known bool, s *scope) types.Type {
+	names := a.dynamicStaticNames(p, s)
+	if !known || names.IsNil() || a.infersFromValidParts() {
+		return a.arena.Mixed(types.MixedAny)
+	}
+	defer a.leaveSources(a.enterSources())
+	return a.eachName(names, func(name string) types.Type { return a.staticFetched(p, target, name) })
+}
+
 func (a *Analyzer) classConstFetch(c ast.ClassConstFetch, s *scope) types.Type {
 	name, named := codex.MemberName(c.Name(), a.src.Text)
-	if _, isName := codex.ClassOf(c.Class(), a.src); !isName && named && strings.EqualFold(name, token.TextClass) && !codex.ClassKeyword(c.Class(), a.src.Text) {
+	_, isName := codex.ClassOf(c.Class(), a.src)
+	if !isName && named && strings.EqualFold(name, token.TextClass) && !codex.ClassKeyword(c.Class(), a.src.Text) {
 		object := a.expr(c.Class(), s)
 		if !object.IsNil() && a.allOf(object, stringLike) && c.Class().Kind() != ast.KindLiteral {
 			a.breach(ClassNameOfString, c.Span(), msgClassNameOfString, c.Class().Span().Text(a.src.Text), object)
 		}
+		a.objectOfUnknownClass(object, c.Class().Span(), s)
 		a.constantFetchedOn(name, object, c.Span())
 		if t := a.classOfObject(object); !t.IsNil() {
 			return t
 		}
 		return a.arena.UnresolvedMixed()
 	}
-	target, ok := a.class(c.Class(), s)
+	target, ok := a.classAccessed(c.Class(), s)
 	a.deprecatedClass(target, c.Class())
 	a.stringAsClass(target.source, c.Class().Span())
 	if named {
@@ -4509,10 +4974,19 @@ func (a *Analyzer) classConstFetch(c ast.ClassConstFetch, s *scope) types.Type {
 		return a.dynamicConstant(c, target, ok, s)
 	case !ok && !target.dynamic && target.late == types.Exact && !target.receiver.IsNil() && strings.EqualFold(name, token.TextClass):
 		return a.arena.ClassStringLit(target.receiver.Class())
+	case !ok && target.several() && isIntersection(target.receiver):
+		return a.memberOf(target, func() (types.Type, bool) { return a.constantOfPart(target, name, c.Span()) })
 	case !ok:
-		return a.orMixed(a.eachClass(target, func(k codex.Class, _ types.Type) (types.Type, bool) {
+		if target.several() {
+			a.objectOfUnknownClass(target.source, c.Class().Span(), s)
+		}
+		fetched := a.eachClass(target, func(k codex.Class, _ types.Type) (types.Type, bool) {
 			return a.fetchedConstant(target, k, name, c.Span())
-		}))
+		})
+		if fetched.IsNil() && isName {
+			return a.arena.UnresolvedMixed()
+		}
+		return a.orMixed(fetched)
 	}
 	k := target.class
 	if look, found := k.Constant(name); found {
@@ -4575,11 +5049,11 @@ func (a *Analyzer) constantFetchedOn(name string, t types.Type, at ast.Span) {
 		switch {
 		case isNull(atom):
 			nulls++
+		case notObject(atom.Kind()) && !isString(atom) && !isClassString(atom), maybeNoObject(atom):
+			scalars++
 		case isObject(atom):
 		case isString(atom) || isClassString(atom):
 			names++
-		case notObject(atom.Kind()):
-			scalars++
 		default:
 			return
 		}
@@ -4592,6 +5066,19 @@ func (a *Analyzer) constantFetchedOn(name string, t types.Type, at ast.Span) {
 	case names == 0 && plainObject(checked) && !strings.EqualFold(name, token.TextClass):
 		a.report(member(NonExistentClassConstant, at, token.TextObject, name))
 	}
+}
+
+// maybeNoObject tells whether the type covers arrays or strings besides objects.
+func maybeNoObject(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindCallable:
+		return !onlyClosure(atom)
+	case types.KindIterable:
+		return true
+	case types.KindIntersection:
+		return anyPart(atom, isArray)
+	}
+	return false
 }
 
 func plainObject(t types.Type) bool {
@@ -4633,6 +5120,21 @@ func (a *Analyzer) fetchedConstant(target classTarget, k codex.Class, name strin
 		return a.arena.Mixed(types.MixedAny), true
 	}
 	return a.constantResolved(k, look, a.memberType(look)), true
+}
+
+func (a *Analyzer) constantOfPart(target classTarget, name string, at ast.Span) (types.Type, bool) {
+	for part := range target.receiver.Elems() {
+		if !a.declaresConstant(part, name) {
+			continue
+		}
+		if k, ok := a.classNamed(part.Class()); ok {
+			return a.fetchedConstant(target, k, name, at)
+		}
+	}
+	if !a.unknownObject(target.receiver) {
+		a.report(member(NonExistentClassConstant, at, target.receiver.Describe(), name))
+	}
+	return a.arena.UnresolvedMixed(), false
 }
 
 func (a *Analyzer) onObject(target classTarget) bool {
@@ -4696,12 +5198,17 @@ func (a *Analyzer) classOfObject(object types.Type) types.Type {
 	if isUnknown(object) && a.infersFromValidParts() {
 		return a.arena.ClassString(types.AnyClass, types.Type{})
 	}
-	if object.IsNil() || a.allOf(object, isNull) || !a.allOf(object, func(atom types.Type) bool { return isNull(atom) || a.objectTyped(atom) }) {
+	if object.IsNil() || a.allOf(object, isNull) || !a.allOf(object, func(atom types.Type) bool {
+		return isNull(atom) || onlyClosure(atom) || a.objectTyped(atom) && !maybeNoObject(atom)
+	}) {
 		return types.Type{}
 	}
 	return a.arena.Map(object, func(atom types.Type) (types.Type, bool) {
 		if isNull(atom) {
 			return atom, true
+		}
+		if onlyClosure(atom) {
+			return a.arena.ClassStringLit(token.TextClosure), true
 		}
 		if k, ok := a.classNamed(atom.Class()); ok && atom.Kind() == types.KindNamed && a.cb.Final(k.Name()) {
 			return a.arena.ClassStringLit(k.Name()), true
@@ -4723,7 +5230,7 @@ func (a *Analyzer) constFetch(c ast.ConstFetch, s *scope) types.Type {
 		if !guarded(s, names.Constant, name) {
 			a.report(named(NonExistentConstant, c.Span(), name))
 		}
-		return a.arena.Mixed(types.MixedAny)
+		return a.arena.UnresolvedMixed()
 	}
 	a.used(usage{doc: k.Doc(), owner: k.Name(), what: subject{name: k.Name()}}, c.Span())
 	return a.heldConstant(k.Name(), a.constantType(k), a.fullyQualified(c), s)
@@ -4756,9 +5263,12 @@ func (a *Analyzer) constantType(k codex.Constant) types.Type {
 		return t
 	}
 	if t := a.expand(k.Type()); !a.anyOf(t, unresolvedConstant) {
+		if a.cb.Overridable(k) {
+			return a.arena.Generalize(t)
+		}
 		return t
 	}
-	return types.Type{}
+	return a.arena.UnresolvedMixed()
 }
 
 func unresolvedConstant(t types.Type) bool { return t.Kind() == types.KindClassConst }
@@ -4818,8 +5328,10 @@ func spreads(args []argument) bool {
 	return slices.ContainsFunc(args, func(arg argument) bool { return arg.unpack })
 }
 
+func (a *Analyzer) inTraitMethod() bool { return a.fn.trait != (codex.Class{}) }
+
 func (a *Analyzer) declaringName(k codex.Class) string {
-	if a.fn.trait != (codex.Class{}) {
+	if a.inTraitMethod() {
 		return a.fn.trait.Name()
 	}
 	return k.Name()

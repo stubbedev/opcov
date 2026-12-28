@@ -193,6 +193,12 @@ type MethodsExtension interface {
 	Method(dst *types.Arena, x MemberAccess) (ResolvedMethod, bool)
 }
 
+// RefusingExtension tells that the __call or __callStatic of a class throws for
+// a method it does not know.
+type RefusingExtension interface {
+	Refuses(dst *types.Arena, x MemberAccess) bool
+}
+
 type PropertiesExtension interface {
 	Property(dst *types.Arena, x MemberAccess) (types.Type, bool)
 }
@@ -249,6 +255,7 @@ type Extensions struct {
 	ClosureParams  []ClosureParamsExtension
 	SelfOuts       []SelfOutExtension
 	Methods        []MethodsExtension
+	Refusals       []RefusingExtension
 	Properties     []PropertiesExtension
 	PropertyTypes  []PropertyTypeExtension
 	ArrayAccesses  []ArrayAccessExtension
@@ -271,6 +278,7 @@ func join(sets ...Extensions) Extensions {
 		out.ClosureParams = append(out.ClosureParams, s.ClosureParams...)
 		out.SelfOuts = append(out.SelfOuts, s.SelfOuts...)
 		out.Methods = append(out.Methods, s.Methods...)
+		out.Refusals = append(out.Refusals, s.Refusals...)
 		out.Properties = append(out.Properties, s.Properties...)
 		out.PropertyTypes = append(out.PropertyTypes, s.PropertyTypes...)
 		out.ArrayAccesses = append(out.ArrayAccesses, s.ArrayAccesses...)
@@ -361,6 +369,7 @@ type hooks struct {
 	selfOuts       targets[SelfOutExtension]
 	checks         targets[numbered]
 	methods        []MethodsExtension
+	refusals       []RefusingExtension
 	properties     []PropertiesExtension
 	propertyTypes  []PropertyTypeExtension
 	arrayAccesses  []ArrayAccessExtension
@@ -393,7 +402,7 @@ func newHooks(e Extensions) hooks {
 		returns: prepare(e.ReturnTypes), parameterOuts: prepare(e.ParameterOuts), parameterTypes: prepare(e.ParameterTypes), specifiers: prepare(e.Specifiers), guards: prepare(e.Guards), closures: prepare(e.ClosureThis),
 		closureParams: prepare(e.ClosureParams),
 		selfOuts:      prepare(e.SelfOuts), checks: prepare(checks),
-		methods: e.Methods, properties: e.Properties, propertyTypes: e.PropertyTypes, arrayAccesses: e.ArrayAccesses, generics: e.Generics, globals: e.Globals, contracts: e.Contracts,
+		methods: e.Methods, refusals: e.Refusals, properties: e.Properties, propertyTypes: e.PropertyTypes, arrayAccesses: e.ArrayAccesses, generics: e.Generics, globals: e.Globals, contracts: e.Contracts,
 		declarations: e.Declarations,
 	}
 }

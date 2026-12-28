@@ -5,7 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"unsafe"
+
+	memory "github.com/stubbedev/memory-go"
 
 	"github.com/stubbedev/phpkit/token"
 )
@@ -89,7 +90,7 @@ func ReadFile(fsys fs.FS, abs string) ([]byte, error) { return fs.ReadFile(fsys,
 
 func ReadString(fsys fs.FS, abs string) (string, error) {
 	data, err := ReadFile(fsys, abs)
-	return unsafe.String(unsafe.SliceData(data), len(data)), err //nolint:gosec // fs.ReadFile gives the caller its own copy, so the string takes it over unchanged
+	return memory.BorrowString(data), err
 }
 
 func IsDir(fsys fs.FS, abs string) bool {

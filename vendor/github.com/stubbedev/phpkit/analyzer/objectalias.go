@@ -6,7 +6,6 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
@@ -20,6 +19,7 @@ const (
 )
 
 type objectAlias struct {
+	name    string
 	side    string
 	other   string
 	certain bool
@@ -30,13 +30,17 @@ type aliasedObject struct {
 	certain bool
 }
 
-func appendObjectAliasKey(b []byte, x, y string) []byte {
-	if x > y {
-		x, y = y, x
-	}
-	b = append(append(append(b, objectAliasPrefix...), token.TextVariablePrefix...), x...)
-	return append(append(append(b, objectAliasSeparator...), token.TextVariablePrefix...), y...)
+type aliasStacks struct {
+	edges   []objectAlias
+	classes []aliasedObject
+	keys    []string
 }
+
+func (w *aliasStacks) reset() {
+	w.edges, w.classes, w.keys = w.edges[:0], w.classes[:0], w.keys[:0]
+}
+
+func popped[T any](stack, top []T) []T { return stack[:len(stack)-len(top)] }
 
 func isObjectAliasKey(name string) bool { return strings.HasPrefix(name, objectAliasPrefix) }
 
@@ -50,27 +54,35 @@ func (e objectAlias) across(side string) (string, bool) {
 	return token.TextNone, false
 }
 
-func (s *scope) objectAliases(edges []objectAlias) []objectAlias {
+func (s *scope) pushAliases() []objectAlias {
+	mark := len(s.aliases.edges)
 	for _, v := range s.vars {
 		rest, ok := strings.CutPrefix(v.name, objectAliasPrefix)
 		if !ok {
 			continue
 		}
 		x, y, _ := strings.Cut(rest, objectAliasSeparator)
-		edges = append(edges, objectAlias{
+		s.aliases.edges = append(s.aliases.edges, objectAlias{
+			name:    v.name,
 			side:    strings.TrimPrefix(x, token.TextVariablePrefix),
 			other:   strings.TrimPrefix(y, token.TextVariablePrefix),
 			certain: !v.maybe,
 		})
 	}
-	return edges
+	return s.aliases.edges[mark:]
 }
 
+func (s *scope) popAliases(edges []objectAlias) { s.aliases.edges = popped(s.aliases.edges, edges) }
+
 func (s *scope) linkObjects(x, y string, certain bool) {
-	if x != y {
-		var buf [foldBuffer]byte
-		s.put(variable{name: s.arena.TextOf(appendObjectAliasKey(buf[:0], x, y)), path: true, maybe: !certain})
+	if x == y {
+		return
 	}
+	if x > y {
+		x, y = y, x
+	}
+	name := s.arena.Text(objectAliasPrefix, token.TextVariablePrefix, x, objectAliasSeparator, token.TextVariablePrefix, y)
+	s.put(variable{name: name, path: true, maybe: !certain})
 }
 
 func splitPropertyPath(key string) (string, string, bool) {
@@ -110,10 +122,11 @@ func (o aliasedObject) joins(object, names string) bool {
 	return len(o.key) == len(object)+len(names) && o.key[:len(object)] == object && o.key[len(object):] == names
 }
 
-func aliasClass(buf []aliasedObject, key string, edges []objectAlias) []aliasedObject {
-	class := append(buf, aliasedObject{key: key, certain: true})
-	for i := 0; i < len(class); i++ {
-		member := class[i]
+func (s *scope) pushAliasClass(key string, edges []objectAlias) []aliasedObject {
+	mark := len(s.aliases.classes)
+	s.aliases.classes = append(s.aliases.classes, aliasedObject{key: key, certain: true})
+	for i := mark; i < len(s.aliases.classes); i++ {
+		member := s.aliases.classes[i]
 		for prefix := member.key; ; {
 			names := member.key[len(prefix):]
 			for _, e := range edges {
@@ -121,13 +134,14 @@ func aliasClass(buf []aliasedObject, key string, edges []objectAlias) []aliasedO
 				if !ok {
 					continue
 				}
+				class := s.aliases.classes[mark:]
 				if slices.ContainsFunc(class, func(c aliasedObject) bool { return c.joins(other, names) }) {
 					continue
 				}
 				if len(class) >= objectAliasClassLimit {
-					return class[1:]
+					return class
 				}
-				class = append(class, aliasedObject{key: other + names, certain: member.certain && e.certain})
+				s.aliases.classes = append(s.aliases.classes, aliasedObject{key: s.arena.Text(other, names), certain: member.certain && e.certain})
 			}
 			outer, _, ok := splitPropertyPath(prefix)
 			if !ok {
@@ -136,37 +150,50 @@ func aliasClass(buf []aliasedObject, key string, edges []objectAlias) []aliasedO
 			prefix = outer
 		}
 	}
-	return class[1:]
+	return s.aliases.classes[mark:]
 }
 
-func heldObjects(key string, edges []objectAlias) []string {
-	var visitedBuf, queueBuf, memberBuf [aliasBuffer]string
-	var classBuf [aliasBuffer]aliasedObject
-	visited := append(visitedBuf[:0], key)
-	var targets []string
+func (s *scope) pushAliasesOf(key string) []aliasedObject {
+	edges := s.pushAliases()
+	class := s.pushAliasClass(key, edges)
+	s.popAliases(edges)
+	return class
+}
+
+func (s *scope) popAliasClass(class []aliasedObject) {
+	s.aliases.classes = popped(s.aliases.classes, class)
+}
+
+func (s *scope) pushHeldObjects(key string, edges []objectAlias) []string {
+	var queueBuf [aliasBuffer]string
+	mark := len(s.aliases.keys)
+	visit := func(key string) bool {
+		if slices.Contains(s.aliases.keys[mark:], key) {
+			return false
+		}
+		s.aliases.keys = append(s.aliases.keys, key)
+		return true
+	}
+	visit(key)
 	for queue := append(queueBuf[:0], key); len(queue) > 0; queue = queue[1:] {
-		members := append(memberBuf[:0], queue[0])
-		for _, m := range aliasClass(classBuf[:0], queue[0], edges) {
-			members = append(members, m.key)
-			if !slices.Contains(visited, m.key) {
-				visited = append(visited, m.key)
-				targets = append(targets, m.key)
-			}
+		members := s.pushAliasClass(queue[0], edges)
+		for _, m := range members {
+			visit(m.key)
 		}
 		for _, e := range edges {
 			for _, pair := range [...][2]string{{e.side, e.other}, {e.other, e.side}} {
 				side, other := pair[0], pair[1]
-				if slices.Contains(visited, other) || !slices.ContainsFunc(members, func(m string) bool { return heldIn(side, m) }) {
-					continue
+				if slices.ContainsFunc(members, func(m aliasedObject) bool { return heldIn(side, m.key) }) && visit(other) {
+					queue = append(queue, other)
 				}
-				visited = append(visited, other)
-				targets = append(targets, other)
-				queue = append(queue, other)
 			}
 		}
+		s.popAliasClass(members)
 	}
-	return targets
+	return s.aliases.keys[mark:]
 }
+
+func (s *scope) popKeys(keys []string) { s.aliases.keys = popped(s.aliases.keys, keys) }
 
 func heldIn(key, object string) bool {
 	names, ok := fetchedFrom(key, object)
@@ -182,9 +209,8 @@ func (s *scope) reconnectObjects(edges []objectAlias, changed func(side string) 
 	var brokenBuf [aliasBuffer]brokenAlias
 	broken := brokenBuf[:0]
 	in := scopeCursor{scope: s}
-	var keyBuf [foldBuffer]byte
 	for _, e := range edges {
-		if in.find(packed.Text(appendObjectAliasKey(keyBuf[:0], e.side, e.other))) >= 0 {
+		if in.find(e.name) >= 0 {
 			continue
 		}
 		side, survivor := e.side, e.other
@@ -196,14 +222,14 @@ func (s *scope) reconnectObjects(edges []objectAlias, changed func(side string) 
 		}
 		broken = append(broken, brokenAlias{side: side, survivor: aliasedObject{key: survivor, certain: e.certain}})
 	}
-	var classBuf [aliasBuffer]aliasedObject
 	for i, b := range broken {
 		sameSide := func(other brokenAlias) bool { return other.side == b.side }
 		if slices.ContainsFunc(broken[:i], sameSide) {
 			continue
 		}
-		class := aliasClass(classBuf[:0], b.side, edges)
+		class := s.pushAliasClass(b.side, edges)
 		r := slices.IndexFunc(class, func(m aliasedObject) bool { return !changed(m.key) })
+		s.popAliasClass(class)
 		if r < 0 {
 			continue
 		}
@@ -222,39 +248,48 @@ func replacedBy(keys []string) func(side string) bool {
 	}
 }
 
-func (s *scope) reconnectReplaced(edges []objectAlias, key string) {
+func (s *scope) replacing(key string, replace func()) {
+	edges := s.pushAliases()
+	replace()
 	if len(edges) > 0 {
 		s.reconnectObjects(edges, replacedBy([]string{key}))
 	}
+	s.popAliases(edges)
 }
 
 func (s *scope) writeObjectPath(key string, t valued, write func(key string, t valued)) {
-	var edgeBuf [aliasBuffer]objectAlias
-	edges := s.objectAliases(edgeBuf[:0])
+	edges := s.pushAliases()
 	object, name, property := splitPropertyPath(key)
 	if property {
 		s.forgetMethodResults(object)
+		s.outdateProperty(object, name, t)
 	}
 	if len(edges) == 0 {
 		write(key, t)
 		return
 	}
-	written := []string{key}
+	mark := len(s.aliases.keys)
+	s.aliases.keys = append(s.aliases.keys, key)
 	if property {
-		var classBuf [aliasBuffer]aliasedObject
-		for _, alias := range aliasClass(classBuf[:0], object, edges) {
+		class := s.pushAliasClass(object, edges)
+		for _, alias := range class[1:] {
 			s.forgetMethodResults(alias.key)
+			s.outdateProperty(alias.key, name, t)
 			aliased := s.arena.Text(alias.key, pathSeparator, name)
-			written = append(written, aliased)
+			s.aliases.keys = append(s.aliases.keys, aliased)
 			if held, ok := s.get(aliased); alias.certain && ok && held.path && !held.maybe {
 				s.replacePath(aliased, t)
 				continue
 			}
 			s.forgetPath(aliased)
 		}
+		s.popAliasClass(class)
 	}
 	write(key, t)
+	written := s.aliases.keys[mark:]
 	s.reconnectObjects(edges, replacedBy(written))
+	s.popKeys(written)
+	s.popAliases(edges)
 }
 
 func methodResult(rest string) bool {
@@ -263,24 +298,30 @@ func methodResult(rest string) bool {
 }
 
 func (s *scope) mutateObject(key string, forgotten func(rest string) bool) {
-	var edgeBuf [aliasBuffer]objectAlias
-	edges := s.objectAliases(edgeBuf[:0])
+	s.writeObject(key, forgotten, valued{})
+}
+
+func (s *scope) writeObject(key string, forgotten func(rest string) bool, written valued) {
+	edges := s.pushAliases()
 	if s.holdsBinding(key, boundByForeach) {
 		s.bind(key, boundByWrite)
 	}
 	forgotten = keepingMethodGuards(forgotten)
 	s.forgetPaths(key, forgotten)
+	s.outdate(key, forgotten, written)
 	if len(edges) == 0 {
 		return
 	}
-	targets := heldObjects(key, edges)
-	for _, target := range targets {
+	targets := s.pushHeldObjects(key, edges)
+	for _, target := range targets[1:] {
 		s.forgetPaths(target, forgotten)
+		s.outdate(target, forgotten, written)
 	}
-	targets = append(targets, key)
 	s.reconnectObjects(edges, func(side string) bool {
 		return slices.ContainsFunc(targets, func(t string) bool { return heldIn(side, t) })
 	})
+	s.popKeys(targets)
+	s.popAliases(edges)
 }
 
 func keepingMethodGuards(forgotten func(rest string) bool) func(rest string) bool {
@@ -294,7 +335,7 @@ func (a *Analyzer) linkObjectAlias(target, value ast.Expr, certain bool, s *scop
 	}
 	name := ast.VariableName(a.src.Text, v)
 	held, ok := s.get(name)
-	if !ok || a.allOf(held.typ, cannotHoldObject) {
+	if !ok || a.allOf(held.typ, a.cannotShare) {
 		return
 	}
 	a.linkAssignedObject(name, value, certain, s)
@@ -368,6 +409,12 @@ func (a *Analyzer) allProperties(holder types.Type, name string, holds func(code
 		look, ok := k.Property(name)
 		return ok && holds(look.Member())
 	})
+}
+
+// cannotShare tells whether two variables that hold the value hold nothing in
+// common: neither an object nor, where closing one is followed, a resource.
+func (a *Analyzer) cannotShare(t types.Type) bool {
+	return cannotHoldObject(t) && (a.strict&StrictBuiltins == 0 || !isResource(t))
 }
 
 func cannotHoldObject(t types.Type) bool {

@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"iter"
 	"slices"
 	"strings"
 
@@ -706,8 +707,32 @@ func (a *Analyzer) dynamicProperty(name ast.Expr, s *scope) types.Type {
 	return t
 }
 
-func (a *Analyzer) dynamicStaticName(p ast.StaticPropertyFetch, s *scope) {
-	if v, ok := ast.As[ast.VariableVariable](p.Name()); ok {
-		a.dynamicProperty(v.Name(), s)
+func (a *Analyzer) staticNames(p ast.StaticPropertyFetch, s *scope) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if v, ok := ast.As[ast.Variable](p.Name()); ok {
+			yield(ast.VariableName(a.src.Text, v))
+			return
+		}
+		if a.infersFromValidParts() {
+			return
+		}
+		a.quiet++
+		names := a.dynamicStaticNames(p, s)
+		a.quiet--
+		for name := range names.Atoms() {
+			if !yield(name.Literal()) {
+				return
+			}
+		}
 	}
+}
+
+// dynamicStaticNames gives the names a dynamic static property may have, or nil
+// where they are unknown.
+func (a *Analyzer) dynamicStaticNames(p ast.StaticPropertyFetch, s *scope) types.Type {
+	v, ok := ast.As[ast.VariableVariable](p.Name())
+	if !ok {
+		return types.Type{}
+	}
+	return constantNames(a.dynamicProperty(v.Name(), s))
 }

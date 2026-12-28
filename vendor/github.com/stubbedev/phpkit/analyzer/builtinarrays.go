@@ -178,7 +178,7 @@ func (s sliceSpan) window(n int) (from, to int) {
 }
 
 func slicesInOrder(atom types.Type) bool {
-	return atom.Kind() == types.KindShape && !atom.Unsealed() && atom.KeyOrderKnown() && requiredItems(atom) == atom.Len()
+	return types.IsSealedShape(atom) && atom.KeyOrderKnown() && requiredItems(atom) == atom.Len()
 }
 
 func arraySlice(c Call) (types.Type, bool) {
@@ -610,7 +610,7 @@ func (c Call) replacedShapes() (types.Type, bool) {
 	}
 	var items []types.Type
 	for i, t := range c.Args {
-		if c.args[i].unpack || t.IsNil() || !sealedShape(t) {
+		if c.args[i].unpack || t.IsNil() || !types.IsSealedShape(t) {
 			return types.Type{}, false
 		}
 		items = slices.AppendSeq(items, t.Elems())
@@ -696,7 +696,7 @@ func mergeable(atom types.Type) bool {
 	return isArray(atom) || isTemplate(atom)
 }
 
-func arrayTake(c Call) (types.Type, bool) {
+func (at edge) taken(c Call) (types.Type, bool) {
 	a, ok := c.arrayAt(0)
 	if !ok && len(c.Args) > 0 {
 		if read, ok := c.partlyRead(c.Args[0], c.Arena.Null()); ok && !c.from.allOf(read, isArray) {
@@ -704,10 +704,11 @@ func arrayTake(c Call) (types.Type, bool) {
 		}
 		return types.Type{}, !c.Args[0].Explicit()
 	}
+	value := c.edgeValue(c.from.filter(c.Args[0], isArray), at)
 	if a.nonEmpty {
-		return a.value, true
+		return value, true
 	}
-	return c.Arena.Union(a.value, c.Arena.Null()), true
+	return c.Arena.Union(value, c.Arena.Null()), true
 }
 
 func arrayRand(c Call) (types.Type, bool) {
@@ -835,11 +836,17 @@ func (c Call) edgeItem(t types.Type, at edge) (types.Type, bool) {
 }
 
 func (c Call) edgeValue(t types.Type, at edge) types.Type {
-	if item, ok := c.edgeItem(t, at); ok {
-		return item.Value()
+	if at == anyEdge || !c.from.allOf(t, isShape) {
+		_, value := c.from.keyValue(t)
+		return value
 	}
-	_, value := c.from.keyValue(t)
-	return value
+	return c.Arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if item, ok := c.edgeItem(atom, at); ok {
+			return item.Value(), true
+		}
+		_, value := c.from.keyValue(atom)
+		return value, true
+	})
 }
 
 func (c Call) edgeKey(t types.Type, at edge) types.Type {
@@ -869,7 +876,7 @@ func (c Call) partlyRead(t, missing types.Type) (types.Type, bool) {
 		return missing, true
 	case !c.from.allOf(t, func(atom types.Type) bool { return isArray(atom) || scalarOrNull(atom) }):
 		return types.Type{}, false
-	case t.Benevolent():
+	case t.Benevolent() || c.from.infersFromValidParts():
 		return c.from.filter(t, isArray), true
 	}
 	return c.Arena.UnresolvedMixed(), true
@@ -891,6 +898,7 @@ func (r edgeRead) returns(c Call) (types.Type, bool) {
 			return read, ok
 		}
 		t = read
+		nonEmpty = c.from.infersFromValidParts() && c.from.allOf(t, types.Type.NonEmpty)
 	}
 	if t.Kind() == types.KindShape && t.Len() == 0 {
 		return missing, true

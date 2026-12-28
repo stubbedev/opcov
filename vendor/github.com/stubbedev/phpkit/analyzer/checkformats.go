@@ -98,7 +98,7 @@ func (a *Analyzer) placeholderArray(name string, args []argument, at ast.Span) {
 	given := countRange{}
 	if len(args) > printfValuesArg {
 		values := a.expand(args[printfValuesArg].typ)
-		if !a.allOf(values, sealedShape) {
+		if !a.allOf(values, types.IsSealedShape) {
 			return
 		}
 		given.least = math.MaxInt

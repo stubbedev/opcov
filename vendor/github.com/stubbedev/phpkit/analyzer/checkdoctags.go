@@ -211,23 +211,47 @@ func (a *Analyzer) memberTemplates(m codex.Member, class codex.ClassLike, at ast
 				}
 			}
 		}
-		if m.Origin() == codex.Declared && a.enabled.has(UndeterminedTemplate) && !a.determined(m, t.Name()) {
+		if m.Origin() == codex.Declared && a.enabled.has(UndeterminedTemplate) && !a.determined(m, t.Name()) && !a.determinedAbove(m, class, t.Name()) {
 			a.breach(UndeterminedTemplate, at, msgUndeterminedParam, t.Name(), owner)
 		}
 	}
 }
 
-func (a *Analyzer) determined(m codex.Member, template string) bool {
+func (a *Analyzer) determinedAbove(m codex.Member, class codex.ClassLike, template string) bool {
+	if class == (codex.ClassLike{}) {
+		return false
+	}
+	k, known := a.classNamed(class.Name())
+	if !known {
+		return false
+	}
+	look, ok := k.Method(m.Name())
+	if !ok || look.Member() != m {
+		return false
+	}
+	for i := range m.NumParams() {
+		if holdsTemplate(a.expand(look.ParamType(a.arena, i)), template) {
+			return true
+		}
+	}
+	return false
+}
+
+func holdsTemplate(t types.Type, template string) bool {
 	found := false
-	visit := func(t types.Type) bool {
-		found = found || t.Kind() == types.KindTemplate && t.Name() == template
+	t.Walk(func(part types.Type) bool {
+		found = found || part.Kind() == types.KindTemplate && part.Name() == template
 		return !found
-	}
-	for p := range m.Params() {
-		a.expand(p.Type()).Walk(visit)
-	}
-	if returns := m.Type(); a.anyOf(returns, isConditional) {
-		returns.Walk(visit)
-	}
+	})
 	return found
+}
+
+func (a *Analyzer) determined(m codex.Member, template string) bool {
+	for p := range m.Params() {
+		if holdsTemplate(a.expand(p.Type()), template) {
+			return true
+		}
+	}
+	returns := m.Type()
+	return a.anyOf(returns, isConditional) && holdsTemplate(returns, template)
 }

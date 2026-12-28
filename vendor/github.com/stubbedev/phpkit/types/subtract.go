@@ -17,7 +17,7 @@ func (c *Checker) Subtract(dst *Arena, from, remove Type, cases Cases) Type {
 	if from.IsNil() || remove.IsNil() {
 		return dst.Import(from)
 	}
-	c.depth++
+	c.enter()
 	defer c.leave()
 	return dst.keepOrigin(c.subtract(dst, from, remove, cases), from)
 }
@@ -249,7 +249,9 @@ func (c *Checker) stringComplement(dst *Arena, x, r Type) Type {
 	return dst.Union(dst.parts[mark:]...)
 }
 
-func IsEmptyShape(t Type) bool { return t.Kind() == KindShape && t.Len() == 0 && !t.Unsealed() }
+func IsSealedShape(t Type) bool { return t.Kind() == KindShape && !t.Unsealed() }
+
+func IsEmptyShape(t Type) bool { return IsSealedShape(t) && t.Len() == 0 }
 
 func stringMinus(f StringFlags, literal string) StringFlags {
 	switch {

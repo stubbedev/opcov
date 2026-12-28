@@ -157,7 +157,7 @@ func constructed(k codex.Class) string {
 }
 
 func (a *Analyzer) discardedConstruction(n ast.New, args []argument) bool {
-	return n.ID() == a.flow.statement && a.enabled.has(UnusedPureResult) && a.sideEffectFree(n.Args().Node(), args)
+	return n.ID() == a.flow.statement && a.throwingCall != n.ID() && a.enabled.has(UnusedPureResult) && a.sideEffectFree(n.Args().Node(), args)
 }
 
 func (a *Analyzer) pureConstructor(k codex.Class, args []argument) bool {

@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unsafe"
+
+	memory "github.com/stubbedev/memory-go"
 
 	"github.com/stubbedev/phpkit/composer"
 	"github.com/stubbedev/phpkit/hostfs"
@@ -99,7 +100,7 @@ func build(r *hostfs.Reader, name string, version token.Version) (*symbols.Table
 	if err != nil {
 		return nil, hostfs.ReadError(name, err)
 	}
-	table, err := symbols.Parse(unsafe.String(unsafe.SliceData(data), len(data)), version) //nolint:gosec // symbols.Parse keeps no part of the source, and the buffer is not reused before it returns
+	table, err := symbols.Parse(memory.BorrowString(data), version)
 	if err != nil {
 		return nil, parser.FileError(name, err)
 	}

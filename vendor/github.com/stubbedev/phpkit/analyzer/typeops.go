@@ -144,7 +144,7 @@ func (a *Analyzer) keyValue(t types.Type) (types.Type, types.Type) {
 				pair(item.Key(), item.Value())
 			}
 			if atom.Unsealed() {
-				pair(a.arena.KnownKey(atom.Key()), a.orMixed(atom.Value()))
+				pair(ar.RestParams(atom))
 			}
 		case types.KindNamed:
 			pair(a.traversed(atom))
@@ -289,7 +289,7 @@ func (a *Analyzer) accepts(declared, given types.Type) acceptance {
 	if !a.anyOf(declared, callableKind) {
 		given = a.withoutOpaqueCallableParts(given)
 	}
-	if a.strict&StrictNulls == 0 && given.IsUnion() {
+	if a.strict&StrictNulls == 0 && given.IsUnion() && !isNull(declared) {
 		given = a.without(given, types.KindNull)
 	}
 	fits, opaque, misses := 0, 0, 0
@@ -299,7 +299,7 @@ func (a *Analyzer) accepts(declared, given types.Type) acceptance {
 		}
 	}
 	if a.strict&StrictMaybes == 0 && a.anyOf(given, func(atom types.Type) bool {
-		return a.lenient(atom).Kind() == types.KindNever && !a.callableMisses(declared, atom) && (!plainArray(atom) || !a.allOf(declared, neverArray))
+		return a.lenient(atom).Kind() == types.KindNever && !a.callableMisses(declared, atom) && (!plainArray(atom) || !a.allOf(declared, func(d types.Type) bool { return neverArray(d) || a.keyedApart(d, atom) }))
 	}) {
 		opaque++
 	}
@@ -343,17 +343,16 @@ func (a *Analyzer) atomAccepted(declared, atom, given types.Type) acceptance {
 	}
 	accepted := a.checkAccepts(declared, atom)
 	literal := !accepted && atom.Kind() == types.KindStringLit && a.anyOf(declared, callableString)
-	callable := trinaryYes
+	callable := types.AlwaysTruthy
 	if literal {
-		callable = a.literalCallable(atom.Literal())
+		callable = a.cb.NamesCallable(atom.Literal())
 	}
 	switch {
-	case accepted, literal && callable == trinaryYes && a.callableNameFits(declared, atom),
-		a.covered(declared, atom), a.implicitlyAccepted(declared, atom), a.withinLower(declared, atom), a.callableItemsFit(declared, atom):
+	case accepted, a.covered(declared, atom), a.implicitlyAccepted(declared, atom), a.withinLower(declared, atom), a.callableItemsFit(declared, atom, a.acceptsEvery, a.checkAccepts):
 		return acceptsAll
-	case literal && callable == trinaryMaybe && a.strict&StrictMaybes == 0:
+	case literal && callable == types.MaybeTruthy && a.strict&StrictMaybes == 0:
 		return acceptsSome
-	case literal && callable != trinaryYes:
+	case literal && callable != types.AlwaysTruthy:
 		return acceptsNone
 	case a.opaquelyAccepted(declared, atom), a.strict&StrictMaybes == 0 && a.maybeAccepted(declared, atom):
 		return acceptsSome
@@ -436,6 +435,8 @@ func (a *Analyzer) maybeAccepted(declared, given types.Type) bool {
 			return given.Kind() == types.KindObject || a.maybeArguments(d, given)
 		case types.KindIntersection:
 			return given.Kind() == types.KindObject
+		case types.KindObjectShape:
+			return a.maybeShapedObject(d, given)
 		case types.KindIntLit, types.KindTrue, types.KindFalse, types.KindNull, types.KindEnumCase:
 			return false
 		}
@@ -457,7 +458,7 @@ func (a *Analyzer) maybeAccepted(declared, given types.Type) bool {
 }
 
 func (a *Analyzer) maybeIterated(declared, given types.Type) bool {
-	if declared.NonEmpty() && emptyShape(given) {
+	if declared.NonEmpty() && types.IsEmptyShape(given) {
 		return false
 	}
 	if declared.Kind() == types.KindShape && given.Kind() != types.KindShape {
@@ -518,13 +519,73 @@ func (a *Analyzer) maybeShaped(shape, given types.Type) bool {
 	return true
 }
 
+func (a *Analyzer) maybeShapedObject(shape, object types.Type) bool {
+	if !isObject(object) && object.Kind() != types.KindObjectShape {
+		return false
+	}
+	for want := range shape.Elems() {
+		name, _ := want.Key().StringValue()
+		held := a.heldProperty(object, name)
+		switch {
+		case held.IsNil() && !want.Optional() && !a.mayHoldMore(object, name):
+			return false
+		case !held.IsNil() && a.accepts(want.Value(), held) == acceptsNone:
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Analyzer) heldProperty(object types.Type, name string) types.Type {
+	switch object.Kind() {
+	case types.KindIntersection:
+		for part := range object.Elems() {
+			if held := a.heldProperty(part, name); !held.IsNil() {
+				return held
+			}
+		}
+	case types.KindNamed:
+		held, _ := a.cb.Property(a.arena, object.Class(), name)
+		return held
+	}
+	return shapeProperty(object, name)
+}
+
+func (a *Analyzer) mayHoldMore(object types.Type, name string) bool {
+	switch object.Kind() {
+	case types.KindObject:
+		return true
+	case types.KindIntersection:
+		return anyPart(object, func(part types.Type) bool { return a.mayHoldMore(part, name) })
+	case types.KindNamed:
+		k, ok := a.classNamed(object.Class())
+		if !ok || !a.lacksProperty(k) {
+			return true
+		}
+		_, inaccessible := k.Property(name)
+		return !inaccessible && !object.Instance() && !a.cb.Final(object.Class())
+	}
+	return false
+}
+
 func (a *Analyzer) maybeArguments(declared, given types.Type) bool {
-	if given.Kind() != types.KindNamed || declared.Len() == 0 || declared.Late() != types.Exact {
+	if declared.Len() == 0 || declared.Late() != types.Exact {
+		return false
+	}
+	if given.Kind() == types.KindIntersection {
+		for part := range given.Elems() {
+			if !a.maybeArguments(declared, part) {
+				return false
+			}
+		}
+		return true
+	}
+	if given.Kind() != types.KindNamed {
 		return false
 	}
 	lifted, ok := a.cb.Lift(a.arena, given, declared.Class())
 	if !ok {
-		return false
+		return !given.Instance() && a.maybeSupertype(a.arena.Named(declared.Class(), types.Exact), given)
 	}
 	for i := range min(declared.Len(), lifted.Len()) {
 		want, got := declared.At(i), lifted.At(i)
@@ -574,7 +635,19 @@ func (a *Analyzer) maybeCalled(declared, given types.Type) bool {
 }
 
 func (a *Analyzer) uncheckedMixed(t types.Type) bool {
-	return isUnknown(t) && (a.strict&StrictMixed == 0 || !t.Explicit() && t.Mixed() != types.MixedFalsy && (a.strict&StrictImplicitMixed == 0 || t.IsNil()))
+	return isUnknown(t) && (a.flow.mixed.lost || a.strict&StrictMixed == 0 || !t.Explicit() && t.Mixed() != types.MixedFalsy && (a.strict&StrictImplicitMixed == 0 || t.IsNil()))
+}
+
+// unknownWritten tells whether a value or key is reported only for being
+// unknown where it is written or read, as Psalm does.
+func (a *Analyzer) unknownWritten(t types.Type) bool {
+	return a.uncheckedMixed(t) || a.infersFromValidParts() && isUnknown(t)
+}
+
+// unknownResult tells whether t is what Psalm makes of an operator on an
+// unknown operand: unknown, but never null.
+func (a *Analyzer) unknownResult(t types.Type) bool {
+	return a.infersFromValidParts() && nonNullMixed(t)
 }
 
 func (a *Analyzer) withinLower(declared, atom types.Type) bool {
@@ -749,6 +822,27 @@ func (a *Analyzer) templatesAsMixed(t types.Type) types.Type {
 	return a.arena.ExplicitMixed()
 }
 
+// unknownOperand tells whether Psalm knows nothing of an operand. It counts a
+// template of the code around for a value, and one of a called function, which
+// a closure takes before the call resolves it, for unknown.
+func (a *Analyzer) unknownOperand(t types.Type) bool {
+	return isUnknown(t) || a.anyOf(t, func(atom types.Type) bool {
+		return unboundTemplate(atom) && isTemplate(atom) && !a.templateInScope(atom)
+	})
+}
+
+func (a *Analyzer) templateInScope(template types.Type) bool {
+	class, method, ok := strings.Cut(template.Owner(), token.TextDoubleColon)
+	if ok {
+		return a.fn.member != (codex.Member{}) && a.fn.class != (codex.Class{}) && strings.EqualFold(method, a.fn.member.Name())
+	}
+	if a.fn.class == (codex.Class{}) {
+		return a.fn.member != (codex.Member{}) && strings.EqualFold(class, a.fn.member.Name())
+	}
+	_, ok = a.classNamed(class)
+	return ok
+}
+
 func (a *Analyzer) operandType(t types.Type) types.Type {
 	if !a.anyOf(t, func(atom types.Type) bool { return isTemplate(atom) || unboundTemplate(atom) }) {
 		return t
@@ -802,7 +896,7 @@ func (a *Analyzer) plainArrayFits(declared, array types.Type) bool {
 		case types.KindCallable:
 			return d.Form() != types.Closure && a.strict&StrictMaybes == 0
 		case types.KindArray:
-			return !traversable && (!d.NonEmpty() || array.NonEmpty())
+			return !traversable && (!d.NonEmpty() || array.NonEmpty()) && !a.keyedApart(d, array)
 		case types.KindList:
 			return array.Kind() == types.KindList && (!d.NonEmpty() || array.NonEmpty())
 		case types.KindShape:
@@ -810,6 +904,10 @@ func (a *Analyzer) plainArrayFits(declared, array types.Type) bool {
 		}
 		return isUnknown(d)
 	})
+}
+
+func (a *Analyzer) keyedApart(declared, list types.Type) bool {
+	return declared.Kind() == types.KindArray && list.Kind() == types.KindList && !a.plainKeyFits(declared.Key(), list)
 }
 
 func neverArray(t types.Type) bool {
@@ -861,7 +959,13 @@ func (a *Analyzer) widenParamFloats(t types.Type) types.Type {
 	})
 }
 
-func (a *Analyzer) callableItemsFit(declared, given types.Type) bool {
+func (a *Analyzer) acceptsEvery(declared, given types.Type) bool {
+	return a.accepts(declared, given) == acceptsAll
+}
+
+type fitness func(declared, given types.Type) bool
+
+func (a *Analyzer) callableItemsFit(declared, given types.Type, item, whole fitness) bool {
 	if given.Kind() != types.KindShape {
 		return false
 	}
@@ -871,13 +975,13 @@ func (a *Analyzer) callableItemsFit(declared, given types.Type) bool {
 		}
 		spec := given.Spec()
 		named := false
-		for i, item := range spec.Items {
-			want := itemWanted(d, item.Key())
-			if a.anyOf(want, func(w types.Type) bool { return callableKind(w) || isArray(w) }) && a.accepts(want, item.Value()) == acceptsAll {
-				spec.Items[i], named = a.arena.ShapeItem(item.Key(), want, item.Optional()), true
+		for i, held := range spec.Items {
+			want := itemWanted(d, held.Key())
+			if a.anyOf(want, func(w types.Type) bool { return callableKind(w) || isArray(w) }) && item(want, held.Value()) {
+				spec.Items[i], named = a.arena.ShapeItem(held.Key(), want, held.Optional()), true
 			}
 		}
-		return named && a.checkAccepts(d, a.arena.Shape(spec))
+		return named && whole(d, a.arena.Shape(spec))
 	})
 }
 
@@ -895,12 +999,6 @@ func itemWanted(declared, key types.Type) types.Type {
 
 func callableString(t types.Type) bool {
 	return t.Kind() == types.KindString && t.StringFlags()&types.CallableString != 0
-}
-
-func (a *Analyzer) callableNameFits(declared, name types.Type) bool {
-	return a.anyOf(declared, func(d types.Type) bool {
-		return callableString(d) && a.check.Accepts(a.arena.String(d.StringFlags()&^types.CallableString), name)
-	})
 }
 
 type namedCallee struct {
@@ -988,6 +1086,7 @@ func (a *Analyzer) calleeParams(c namedCallee) []parameter {
 }
 
 func (a *Analyzer) calleeCallable(c namedCallee, spec types.CallableSpec) types.Type {
+	spec.Pure = c.member.Doc()&codex.Pure != 0
 	if c.class == (codex.Class{}) {
 		return a.callableFrom(spec, a.calleeParams(c), a.expand(a.functionReturnType(c.member)))
 	}
@@ -1011,7 +1110,7 @@ func (a *Analyzer) implicitlyAccepted(declared, atom types.Type) bool {
 		return anyObject(atom.Of()) && a.anyOf(declared, func(d types.Type) bool { return d.Kind() == types.KindClassString && anyObject(d.Of()) })
 	case types.KindShape, types.KindArray, types.KindList:
 		return a.features&FeatureSealShapes == 0 && a.anyOf(declared, func(d types.Type) bool {
-			if !sealedShape(d) || d.IsList() {
+			if !types.IsSealedShape(d) || d.IsList() {
 				return false
 			}
 			if atom.Kind() == types.KindShape {
@@ -1057,15 +1156,31 @@ func isPlainString(t types.Type) bool { return t.Kind() == types.KindString && t
 
 func (a *Analyzer) objectsAsText(t types.Type) types.Type {
 	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
-		if atom.Kind() != types.KindNamed {
-			return types.Type{}, false
+		switch atom.Kind() {
+		case types.KindNamed:
+			if k, ok := a.classNamed(atom.Class()); ok {
+				return a.declaredReturnOf(k, atom, token.TextToString, a.arena.String(0)), true
+			}
+		case types.KindIntersection:
+			return a.intersectionAsText(atom), true
+		case types.KindTemplate:
+			if bound := a.expand(atom.Bound()); !isUnknown(bound) {
+				return a.objectsAsText(bound), true
+			}
+			return a.arena.String(0), true
 		}
-		k, ok := a.classNamed(atom.Class())
-		if !ok {
-			return types.Type{}, false
-		}
-		return a.declaredReturnOf(k, atom, token.TextToString, a.arena.String(0)), true
+		return atom, true
 	})
+}
+
+func (a *Analyzer) intersectionAsText(intersection types.Type) types.Type {
+	text := a.arena.String(0)
+	for part := range intersection.Elems() {
+		if held := a.objectsAsText(part); a.allOf(held, isString) {
+			text = a.check.Intersect(a.arena, text, held)
+		}
+	}
+	return text
 }
 
 func isStringable(t types.Type) bool {

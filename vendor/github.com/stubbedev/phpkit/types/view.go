@@ -301,6 +301,8 @@ func (t Type) Explicit() bool { return t.Kind() == KindMixed && t.has(flagExplic
 
 func (t Type) Unresolved() bool { return t.Kind() == KindMixed && t.has(flagUnresolved) }
 
+func (t Type) Narrowed() bool { return t.Kind() == KindTemplate && t.has(flagNarrowed) }
+
 func (t Type) Benevolent() bool { return t.IsUnion() && t.has(flagBenevolent) }
 
 func (t Type) narrowsBenevolently() bool { return t.Benevolent() || t.Kind() == KindArrayKey }
@@ -398,22 +400,60 @@ func (t Type) Atoms() iter.Seq[Type] {
 	}
 }
 
-func (t Type) Walk(visit func(Type) bool) {
-	if t.IsNil() || !visit(t) {
+type reach uint8
+
+const (
+	everyPart reach = iota
+	heldValues
+)
+
+func (t Type) Walk(visit func(Type) bool) { t.walked(visit, everyPart, &shared{}) }
+
+func (t Type) WalkValues(visit func(Type) bool) { t.walked(visit, heldValues, &shared{}) }
+
+func (t Type) walked(visit func(Type) bool, r reach, s *shared) {
+	if t.IsNil() {
 		return
 	}
-	n := t.n()
-	f := layouts[n.kind]
-	for _, field := range [...]struct {
-		has fields
-		id  uint32
-	}{{typeA, n.a}, {typeB, n.b}, {typeE, n.e}} {
-		if f.has(field.has) {
-			t.child(field.id).Walk(visit)
-		}
+	if _, ok := s.seen(t); ok {
+		return
 	}
-	for _, id := range t.ids() {
-		Type{t.a, id}.Walk(visit)
+	s.keep(t, t)
+	if !visit(t) {
+		return
+	}
+	for child := range t.children(r) {
+		child.walked(visit, r, s)
+	}
+}
+
+func heldFields(k Kind) fields {
+	switch k {
+	case KindUnion, KindShape:
+		return listCD
+	case KindShapeItem, KindArray, KindList:
+		return typeB
+	case KindCallable:
+		return typeA
+	}
+	return 0
+}
+
+func (t Type) children(r reach) iter.Seq[Type] {
+	return func(yield func(Type) bool) {
+		n := t.n()
+		f := layouts[n.kind]
+		if r == heldValues {
+			f = heldFields(n.kind)
+		}
+		if f.has(typeA) && !yield(t.child(n.a)) || f.has(typeB) && !yield(t.child(n.b)) || f.has(typeE) && !yield(t.child(n.e)) || !f.has(listCD) {
+			return
+		}
+		for _, id := range t.ids() {
+			if !yield(Type{t.a, id}) {
+				return
+			}
+		}
 	}
 }
 

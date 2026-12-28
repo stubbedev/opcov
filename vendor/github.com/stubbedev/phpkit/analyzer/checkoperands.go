@@ -1,16 +1,14 @@
 package analyzer
 
 import (
+	"math/bits"
+
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
 
 const (
-	functionBinDec = "bindec"
-	functionHexDec = "hexdec"
-	functionOctDec = "octdec"
-
 	msgAbsentJoined   = "%s is joined to a string, and %s becomes an empty string"
 	msgNumbersMixed   = "%s converts %s and %s to one type of number"
 	msgNumberAsString = "%s converts %s to a string"
@@ -46,6 +44,13 @@ func (a *Analyzer) convertedOperands(op token.Kind, l, r valuedOperand, at ast.S
 	}
 }
 
+func (a *Analyzer) convertedStep(op token.Kind, operand valuedOperand, at ast.Span) {
+	if a.quiet > 0 || operand.typ.IsNil() || !a.reports(codes(ImplicitNumberConversion)) || !a.insideKnownClass() || a.numberSorts(operand)&^intNumber != floatNumber {
+		return
+	}
+	a.breach(ImplicitNumberConversion, at, msgNumbersMixed, op.Text(), operand.typ.Describe(), a.arena.IntLit(1).Describe())
+}
+
 func (a *Analyzer) convertedFrom(start uint32) bool {
 	for i := len(a.issues) - 1; i >= 0 && a.issues[i].Span.Start >= start; i-- {
 		if a.issues[i].Code == ImplicitNumberConversion && a.issues[i].Span.Start == start {
@@ -70,29 +75,39 @@ func lossyAsString(atom types.Type) bool {
 }
 
 func (a *Analyzer) mixesNumbers(l, r valuedOperand) bool {
-	if l.typ.Benevolent() || r.typ.Benevolent() || a.assignedFrom(l.expr, a.parsesInteger) || a.assignedFrom(r.expr, a.parsesInteger) {
-		return false
-	}
-	for left := range l.typ.Atoms() {
-		for right := range r.typ.Atoms() {
-			if x, y := numberSort(left), numberSort(right); x != noNumber && y != noNumber && (x != y || x == anyNumber) {
-				return true
-			}
-		}
-	}
-	return false
+	left, right := a.numberSorts(l), a.numberSorts(r)
+	return left != 0 && right != 0 && (left&right&anyNumber != 0 || bits.OnesCount8(uint8(left|right)) > 1)
 }
 
-func (a *Analyzer) parsesInteger(e ast.Expr) bool {
-	name, _, ok := a.calledFunction(e)
-	return ok && (name == functionBinDec || name == functionHexDec || name == functionOctDec)
+func (a *Analyzer) numberSorts(o valuedOperand) numericSort {
+	onlyInt := o.typ.Benevolent() && !a.divided(o.expr)
+	var sorts numericSort
+	for atom := range o.typ.Atoms() {
+		if sort := numberSort(atom); !onlyInt || sort == intNumber {
+			sorts |= sort
+		}
+	}
+	return sorts
+}
+
+func (a *Analyzer) divided(e ast.Expr) bool {
+	return byDivision(e) || a.assignedFrom(e, byDivision)
+}
+
+func isArithmetic(e ast.Expr) bool {
+	b, ok := ast.As[ast.Binary](e)
+	return ok && arithmeticOperators[b.Op()]
+}
+
+func byDivision(e ast.Expr) bool {
+	b, ok := ast.As[ast.Binary](e)
+	return ok && (b.Op() == token.Slash || b.Op() == token.Pow || arithmeticOperators[b.Op()] && (byDivision(b.Left()) || byDivision(b.Right())))
 }
 
 type numericSort uint8
 
 const (
-	noNumber numericSort = iota
-	intNumber
+	intNumber numericSort = 1 << iota
 	floatNumber
 	anyNumber
 )
@@ -106,7 +121,7 @@ func numberSort(atom types.Type) numericSort {
 	case numericString(atom), atom.Kind() == types.KindNumeric:
 		return anyNumber
 	}
-	return noNumber
+	return 0
 }
 
 func (a *Analyzer) absentJoined(o valuedOperand) {

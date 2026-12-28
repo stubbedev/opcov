@@ -55,7 +55,7 @@ func (a *Analyzer) resolvableConstant(doc types.Type, of string, at ast.Span) {
 
 func (a *Analyzer) missingConstant(doc types.Type) (constant types.Type, found bool) {
 	doc.Walk(func(t types.Type) bool {
-		if !found && t.Kind() == types.KindClassConst && t.Class() != token.TextNone && a.lacksConstant(t) {
+		if !found && a.namesMissingConstant(t) {
 			constant, found = t, true
 		}
 		return !found
@@ -63,13 +63,16 @@ func (a *Analyzer) missingConstant(doc types.Type) (constant types.Type, found b
 	return constant, found
 }
 
-func (a *Analyzer) lacksConstant(t types.Type) bool {
-	if strings.IndexByte(t.Name(), token.CharAsterisk) >= 0 {
+func (a *Analyzer) namesMissingConstant(t types.Type) bool {
+	if t.Kind() != types.KindClassConst || t.Class() == token.TextNone || strings.IndexByte(t.Name(), token.CharAsterisk) >= 0 {
 		return false
 	}
 	k, ok := a.classNamed(t.Class())
 	if !ok {
 		return true
+	}
+	if t.Late() != types.Exact && !a.finalClass(k) {
+		return false
 	}
 	_, constant := k.Constant(t.Name())
 	_, enumCase := k.Case(t.Name())

@@ -51,14 +51,12 @@ func (m *migrationSources) packaged(path string) bool {
 
 func (m *migrationSources) scan(f *phpfile.File) {
 	ast.Walk(f.Tree.Program().Node(), func(n ast.Node) bool {
-		if call, ok := ast.As[ast.MethodCall](n); ok {
-			m.loaded(f, call)
-		}
+		m.loaded(f, n)
 		return true
 	})
 }
 
-func (m *migrationSources) loaded(f *phpfile.File, call ast.MethodCall) {
+func (m *migrationSources) loaded(f *phpfile.File, call ast.Node) {
 	paths, known := m.env.LoadedMigrations(f, call)
 	m.paths = append(m.paths, paths...)
 	m.unread = m.unread || !known && !slices.ContainsFunc(f.Classes(), discovery.LoadsOnlyWhatItIsTold)

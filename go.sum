@@ -4,7 +4,7 @@ github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33 h1:Cp3380joNV7F1hG1w
 github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33/go.mod h1:rb9nm2Y7EclVymrAfW2q5Y7DQgKR0BrPrRA2C7DwpGk=
 github.com/stubbedev/memory-go v0.10.0 h1:7lySaxWqaTMtVESVrHMCSVoLLRIJFuOHN+ZBdoJNsAI=
 github.com/stubbedev/memory-go v0.10.0/go.mod h1:xFfvhQ09d56u2cwLypPpEZS/iPQcZ3zW1XAUM8lp66Y=
-github.com/stubbedev/phpkit v0.0.0-20261224053200-5710f6f552c2 h1:QgVBFE6LbZzlj4Uo7D8wfc1bUwMqIUXqgdpkpjZ3N9w=
-github.com/stubbedev/phpkit v0.0.0-20261224053200-5710f6f552c2/go.mod h1:nleSRJ6cpUaytqvGlN5NfB7l+P+Ntgr8mBNFRZkkAfs=
+github.com/stubbedev/phpkit v0.0.0-20261225094042-a34029556905 h1:7bGkEa+IMAuP66TYxvU6TjTIaf5/j8Rf6ibNuS2p4p4=
+github.com/stubbedev/phpkit v0.0.0-20261225094042-a34029556905/go.mod h1:4Vh6QzFHwgPK1XhwP6zea/UW+XDzXaPRfBli6c+ZuGI=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
 golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

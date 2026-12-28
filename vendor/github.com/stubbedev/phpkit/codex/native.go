@@ -2,6 +2,7 @@ package codex
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/names"
@@ -97,8 +98,12 @@ func namedType(a *types.Arena, name ast.Name, src Source) (types.Type, bool) {
 	if ref, ok := ClassNamed(name, src); ok {
 		return a.Named(ref.Name, ref.Late), true
 	}
+	text := name.Span().Text(src.Text)
+	if strings.EqualFold(text, token.TextParent) {
+		return src.In.ParentType(a)
+	}
 	var buf [keyBuffer]byte
-	return a.Keyword(string(token.AppendLowerASCII(buf[:0], name.Span().Text(src.Text))))
+	return a.Keyword(string(token.AppendLowerASCII(buf[:0], text)))
 }
 
 var magicReturns = func() map[string]func(*types.Arena) types.Type {

@@ -30,8 +30,8 @@ func exclusion(key string) (path, class string) {
 
 // exclude remembers that an object is not one of the class, which its type
 // cannot say.
-func (a *Analyzer) exclude(object ast.Expr, class types.Type, s *scope) {
-	if !excludable(class) {
+func (a *Analyzer) exclude(object ast.Expr, removed types.Type, s *scope) {
+	if removed.IsNil() {
 		return
 	}
 	path, ok := a.objectPath(object)
@@ -39,12 +39,17 @@ func (a *Analyzer) exclude(object ast.Expr, class types.Type, s *scope) {
 		return
 	}
 	held, ok := s.get(path)
-	if !ok || held.maybe || a.relation(held.typ, class) != types.MaybeTruthy {
+	if !ok || held.maybe {
 		return
 	}
-	if key := a.exclusionOf(path, class); !s.has(key) {
-		held := documented(a.arena.True())
-		a.guarded(s, s.narrowPath(a.arena.TextOf(key), held), held.typ)
+	for class := range removed.Atoms() {
+		if !excludable(class) || a.relation(held.typ, class) != types.MaybeTruthy {
+			continue
+		}
+		if key := a.exclusionOf(path, class); !s.has(key) {
+			excluded := documented(a.arena.True())
+			a.guarded(s, s.narrowPath(a.arena.TextOf(key), excluded), excluded.typ)
+		}
 	}
 }
 
@@ -72,6 +77,21 @@ func (a *Analyzer) excluded(i ast.InstanceOf, s *scope) bool {
 	ref, named := codex.ClassOf(i.Class(), a.src)
 	path, known := a.objectPath(i.Operand())
 	return named && known && ref.Late == types.Exact && a.ruledOut(s, path, a.arena.Named(ref.Name, types.Exact))
+}
+
+// excludesAll tells whether every class of the type is one the object at the
+// path is not of, by its type or by what an instanceof ruled out.
+func (a *Analyzer) excludesAll(s *scope, object ast.Expr, held, t types.Type) bool {
+	path, ok := a.objectPath(object)
+	if !ok {
+		return false
+	}
+	for atom := range t.Atoms() {
+		if a.relation(held, atom) != types.AlwaysFalsy && !a.ruledOut(s, path, atom) {
+			return false
+		}
+	}
+	return true
 }
 
 // ruledOut tells whether an instanceof has ruled out that the object at the

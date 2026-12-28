@@ -49,10 +49,10 @@ func (a *Analyzer) factAbout(e ast.Expr) (fact, bool) {
 func (a *Analyzer) mirrorCoalesced(c ast.Binary, name string, held types.Type, s *scope) {
 	left := c.Left()
 	f, ok := a.factAbout(left)
-	if !ok {
+	if !ok || !repeatable(c.Right()) {
 		return
 	}
-	fallback, present := a.quietly(c.Right(), s).typ, a.presentType(left, s)
+	fallback, present := a.fallbackType(c, s), a.presentType(left, s)
 	if fallback.IsNil() || present.IsNil() {
 		return
 	}

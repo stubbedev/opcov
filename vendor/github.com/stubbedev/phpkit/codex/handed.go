@@ -293,7 +293,7 @@ func (s *scanner) onlyOnce(body ast.Block, handed []handedRecord) []handedRecord
 				}
 				return true
 			}
-			writeTargets(n, func(x ast.Expr) {
+			WriteTargets(n, func(x ast.Expr) {
 				if name, written := OwnState(x, s.src); written == WritesThis && name == target {
 					times++
 				}

@@ -94,7 +94,6 @@ type mixedBody struct {
 	typed                 []typedLater
 	blockStart, loopStart uint32
 	lost                  bool
-	alternative           bool
 	summed                bool
 }
 
@@ -110,7 +109,7 @@ func (a *Analyzer) mixedAssigned(target ast.Expr, value types.Type, s *scope) {
 		return
 	}
 	m := &a.flow.mixed
-	if m.lost || m.alternative {
+	if m.lost {
 		return
 	}
 	assignment, made := m.find(target)
@@ -189,18 +188,16 @@ func (a *Analyzer) argumentsTyped(d declared, args []argument, s *scope) {
 		return
 	}
 	for i, arg := range args {
-		v, isVariable := ast.As[ast.Variable](arg.value)
-		p, ok := memberParam(d.member, i, arg.name)
-		if !isVariable || !ok || arg.unpack || isUnknown(p.Native()) {
-			continue
-		}
-		if held := s.find(ast.VariableName(a.src.Text, v)); held >= 0 && (isUnknown(s.vars[held].typ) || isArrayKey(s.vars[held].typ)) {
+		if _, held := a.variablePassed(d, i, arg, s); held >= 0 && (isUnknown(s.vars[held].typ) || isArrayKey(s.vars[held].typ)) {
 			s.vars[held].passed = true
 		}
 	}
 }
 
 func (a *Analyzer) passedBefore(value ast.Expr, s *scope) bool {
+	if b, ok := ast.As[ast.Binary](value); ok && b.Op() == token.Coalesce {
+		return a.passedBefore(b.Right(), s) && !isUnknown(a.quietly(b.Left(), s).typ)
+	}
 	v, ok := ast.As[ast.Variable](value)
 	if !ok {
 		return false
@@ -209,7 +206,11 @@ func (a *Analyzer) passedBefore(value ast.Expr, s *scope) bool {
 	return ok && held.passed
 }
 
-func (v *variable) untyped() bool { return isUnknown(v.typ) && !v.passed }
+func (a *Analyzer) untyped(v *variable) bool { return a.unknownOrFalsy(v.typ) && !v.passed }
+
+func (a *Analyzer) unknownOrFalsy(t types.Type) bool {
+	return isUnknown(t) || types.Equal(t, a.refinedType(a.arena.Mixed(types.MixedAny), a.truthiness(false)))
+}
 
 func (a *Analyzer) takesUnknownClass(s *scope) bool {
 	if !a.enabled.has(MixedAssignment) {
@@ -232,41 +233,45 @@ func (a *Analyzer) enterStatement(st ast.Stmt, s *scope) (lost bool) {
 	}
 	switch st.Kind() {
 	case ast.KindExprStmt:
-		m.lost = a.dependsOnUnknownClass(ast.Narrow[ast.ExprStmt](st).Expr(), s)
+		m.lost = a.losesStatement(ast.Narrow[ast.ExprStmt](st).Expr(), s)
 	case ast.KindReturn:
-		m.lost = a.dependsOnUnknownClass(ast.Narrow[ast.Return](st).Value(), s)
+		m.lost = a.losesStatement(ast.Narrow[ast.Return](st).Value(), s)
 	case ast.KindIf:
-		m.lost = a.dependsOnUnknownClass(ast.Narrow[ast.If](st).Cond(), s)
+		m.lost = a.losesStatement(ast.Narrow[ast.If](st).Cond(), s)
 	case ast.KindForeach:
-		m.lost = a.dependsOnUnknownClass(ast.Narrow[ast.Foreach](st).Subject(), s)
+		m.lost = a.losesStatement(ast.Narrow[ast.Foreach](st).Subject(), s)
 	case ast.KindSwitch:
 		for _, c := range ast.Narrow[ast.Switch](st).Cases().All() {
-			m.lost = m.lost || a.dependsOnUnknownClass(c.Cond(), s)
+			m.lost = m.lost || a.losesStatement(c.Cond(), s)
 		}
 		return false
 	}
 	return m.lost
 }
 
-func (a *Analyzer) dependsOnUnknownClass(e ast.Expr, s *scope) bool {
+// losesStatement tells whether Psalm gives up on the statement of e and what
+// follows it: e is reached through an unknown class or a $this no class binds.
+func (a *Analyzer) losesStatement(e ast.Expr, s *scope) bool {
 	switch e.Kind() {
+	case ast.KindVariable:
+		return a.atFileLevel() && isThis(e, a.src.Text)
 	case ast.KindAssign:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.Assign](e).Value(), s)
+		return a.losesStatement(ast.Narrow[ast.Assign](e).Value(), s)
 	case ast.KindUnary:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.Unary](e).Operand(), s)
+		return a.losesStatement(ast.Narrow[ast.Unary](e).Operand(), s)
 	case ast.KindBinary:
 		b := ast.Narrow[ast.Binary](e)
-		return a.dependsOnUnknownClass(b.Left(), s) || b.Op() != token.Coalesce && a.dependsOnUnknownClass(b.Right(), s)
+		return a.losesStatement(b.Left(), s) || b.Op() != token.Coalesce && a.losesStatement(b.Right(), s)
 	case ast.KindCast:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.Cast](e).Operand(), s)
+		return a.losesStatement(ast.Narrow[ast.Cast](e).Operand(), s)
 	case ast.KindArrayDimFetch:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.ArrayDimFetch](e).Array(), s)
+		return a.losesStatement(ast.Narrow[ast.ArrayDimFetch](e).Array(), s)
 	case ast.KindTernary:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.Ternary](e).Cond(), s)
+		return a.losesStatement(ast.Narrow[ast.Ternary](e).Cond(), s)
 	case ast.KindMethodCall:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.MethodCall](e).Object(), s)
+		return a.losesStatement(ast.Narrow[ast.MethodCall](e).Object(), s)
 	case ast.KindPropertyFetch:
-		return a.dependsOnUnknownClass(ast.Narrow[ast.PropertyFetch](e).Object(), s)
+		return a.losesStatement(ast.Narrow[ast.PropertyFetch](e).Object(), s)
 	case ast.KindStaticCall:
 		return a.namesUnknownClass(ast.Narrow[ast.StaticCall](e).Class(), s)
 	case ast.KindStaticPropertyFetch:
@@ -294,7 +299,7 @@ func (a *Analyzer) assignmentKeepsType(target ast.Expr, s *scope) bool {
 		_, alone := a.annotation(token.TextNone)
 		return !tagged && !alone && (root != target || strings.IndexByte(name, token.CharUnderscore) != 0)
 	case ast.KindPropertyFetch:
-		return root == target && a.fetchesTyped(target, s) && !a.fetchedOnInferred(target)
+		return root == target && a.fetchesTyped(target, s)
 	case ast.KindStaticPropertyFetch, ast.KindArray, ast.KindList:
 		return true
 	}
@@ -307,29 +312,12 @@ func (a *Analyzer) fetchesTyped(e ast.Expr, s *scope) bool {
 	return ok && !isUnknown(p.look.Member().Type())
 }
 
-func (a *Analyzer) fetchedOnInferred(e ast.Expr) bool {
-	for e.Kind() == ast.KindPropertyFetch {
-		e = ast.Narrow[ast.PropertyFetch](e).Object()
-	}
-	v, ok := ast.As[ast.Variable](e)
-	return ok && a.takesUntyped(ast.VariableName(a.src.Text, v))
-}
-
-func (a *Analyzer) takesUntyped(name string) bool {
-	for _, p := range a.fn.head.params.All() {
-		if ast.VariableName(a.src.Text, p.Var()) == name {
-			return a.fn.closure && p.Type().IsNil()
-		}
-	}
-	return false
-}
-
 func (a *Analyzer) typedByChecks(before, then, after *scope) {
 	if !a.enabled.has(MixedAssignment) || a.quiet > 0 {
 		return
 	}
 	for i := range after.vars {
-		if v := &after.vars[i]; v.mixed != 0 && (!isUnknown(v.typ) || checkedAndPassed(then, v)) && !typedAlready(before, v) {
+		if v := &after.vars[i]; v.mixed != 0 && (!a.unknownOrFalsy(v.typ) || checkedAndPassed(then, v)) && !a.typedAlready(before, v) {
 			a.typedSince(v.name, v.mixed)
 		}
 	}
@@ -340,9 +328,43 @@ func checkedAndPassed(then *scope, v *variable) bool {
 	return ok && held.passed && held.typ != v.typ
 }
 
-func typedAlready(before *scope, v *variable) bool {
+func (a *Analyzer) typedAlready(before *scope, v *variable) bool {
 	held, ok := before.get(v.name)
-	return ok && held.mixed == v.mixed && !held.untyped()
+	return ok && held.mixed == v.mixed && !a.untyped(&held)
+}
+
+// typedByLastAlternatives takes the assignments in the operands after the first
+// || of a condition for typed when the condition types them where it is false.
+func (a *Analyzer) typedByLastAlternatives(cond ast.Expr, otherwise *scope) {
+	if !a.enabled.has(MixedAssignment) || a.quiet > 0 {
+		return
+	}
+	from, ok := lastAlternatives(cond)
+	if !ok {
+		return
+	}
+	m := &a.flow.mixed
+	for i := range otherwise.vars {
+		v := &otherwise.vars[i]
+		if v.mixed == 0 || isUnknown(v.typ) && !v.passed && v.typ.Mixed() != types.MixedTruthy {
+			continue
+		}
+		for assignment := range m.held(v.mixed) {
+			if made := &m.made[assignment]; made.target.Span().Start >= from && made.target.Span().End <= cond.Span().End {
+				made.reported = false
+			}
+		}
+	}
+}
+
+func lastAlternatives(cond ast.Expr) (from uint32, ok bool) {
+	for {
+		b, disjoined := ast.As[ast.Binary](cond)
+		if !disjoined || b.Op().Connective() != token.BooleanOr {
+			return from, ok
+		}
+		from, ok, cond = b.Right().Span().Start, true, b.Left()
+	}
 }
 
 func (a *Analyzer) typedByReplacing(i ast.If, before, then, otherwise *scope) {
@@ -351,10 +373,10 @@ func (a *Analyzer) typedByReplacing(i ast.If, before, then, otherwise *scope) {
 	}
 	for k := range otherwise.vars {
 		v := &otherwise.vars[k]
-		if v.mixed == 0 || v.untyped() || typedAlready(before, v) || !a.assigns(i.Then().Node(), v.name) {
+		if v.mixed == 0 || a.untyped(v) || a.typedAlready(before, v) || !a.assigns(i.Then().Node(), v.name) {
 			continue
 		}
-		if left, ok := then.get(v.name); then.exited || !ok || !left.untyped() || !a.flow.mixed.shared(left.mixed, v.mixed) {
+		if left, ok := then.get(v.name); then.exited || !ok || !a.untyped(&left) || !a.flow.mixed.shared(left.mixed, v.mixed) {
 			a.typedSince(v.name, v.mixed)
 		}
 	}
@@ -411,7 +433,8 @@ func (m *mixedAssignments) enterBlock(start uint32) (outer uint32) {
 	return outer
 }
 
-func (m *mixedAssignments) leaveStatement(st ast.Stmt, lost bool, s *scope) {
+func (a *Analyzer) leaveStatement(st ast.Stmt, lost bool, s *scope) {
+	m := &a.flow.mixed
 	switch st.Kind() {
 	case ast.KindWhile, ast.KindDoWhile, ast.KindFor, ast.KindForeach, ast.KindSwitch:
 		m.lost = lost
@@ -421,7 +444,7 @@ func (m *mixedAssignments) leaveStatement(st ast.Stmt, lost bool, s *scope) {
 		if made.target.Span().Start < m.blockStart {
 			return false
 		}
-		if v, ok := s.get(t.variable); s.exited || !ok || !v.untyped() || !m.holds(v.mixed, t.assignment) {
+		if v, ok := s.get(t.variable); s.exited || !ok || !a.untyped(&v) || !m.holds(v.mixed, t.assignment) {
 			made.reported = false
 		}
 		return true

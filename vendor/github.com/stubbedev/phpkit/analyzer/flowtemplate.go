@@ -96,12 +96,12 @@ func isMarker(t types.Type) bool {
 	return owner != token.TextNone && token.IsDigit(owner[0])
 }
 
-func markedSite(marker types.Type) int {
-	i, err := strconv.Atoi(marker.Owner())
+func markedSite(marker types.Type) int32 {
+	i, err := strconv.ParseInt(marker.Owner(), 10, 32)
 	if err != nil {
 		panic(err)
 	}
-	return i
+	return int32(i)
 }
 
 func containsMarker(t types.Type) bool {
@@ -132,7 +132,7 @@ func (a *Analyzer) unconstrainedSite(site *templateSite, resolve func(types.Type
 	case !isUnknown(site.template.Bound()):
 		return resolve(a.resolvedBound(site.template.Bound(), nil))
 	}
-	return a.arena.Mixed(types.MixedAny)
+	return a.arena.ExplicitMixed()
 }
 
 func (a *Analyzer) unmarked(t types.Type) types.Type {
@@ -176,10 +176,11 @@ func (a *Analyzer) templateArgument(at ast.Span, template, def, inferred, fallba
 	case covariant && !inferred.IsNil() && inferred.Kind() != types.KindNever:
 		return inferred
 	case !frame.observing:
-		if i := frame.siteOf(at, template); i >= 0 {
-			return frame.sites[i].solved
+		i := frame.siteOf(at, template)
+		if i < 0 || frame.sites[i].initial.IsNil() && !inferred.IsNil() {
+			return fallback
 		}
-		return fallback
+		return frame.sites[i].solved
 	}
 	i := frame.add(at, template, def)
 	site := &frame.sites[i]
@@ -377,7 +378,7 @@ func (a *Analyzer) observeArgumentSend(declared, given types.Type, variance type
 	}
 }
 
-func (a *Analyzer) observeMarkerSend(declared types.Type, i int, variance types.Variance, call *ast.Span) {
+func (a *Analyzer) observeMarkerSend(declared types.Type, i int32, variance types.Variance, call *ast.Span) {
 	site := &a.templates.sites[i]
 	initial := site.initial
 	if declared.Kind() == types.KindMixed {
@@ -388,14 +389,14 @@ func (a *Analyzer) observeMarkerSend(declared types.Type, i int, variance types.
 		site.unconstrained = true
 		if initial.IsNil() || initial.Kind() == types.KindNever {
 			if fixed := a.unmarked(declared); fixed.Kind() != types.KindMixed && !types.HasTemplate(fixed) {
-				a.observeFact(templateFact{site: int32(i), typ: fixed, variance: variance})
+				a.observeFact(templateFact{site: i, typ: fixed, variance: variance})
 			}
 		}
 	}
 	if hasPlainTemplate(declared) {
 		return
 	}
-	if fact := (templateFact{site: int32(i), typ: declared, variance: variance}); !a.observeFact(fact) {
+	if fact := (templateFact{site: i, typ: declared, variance: variance}); !a.observeFact(fact) {
 		return
 	}
 	if containsMarker(initial) {
@@ -437,7 +438,7 @@ func (a *Analyzer) observeLower(param, given types.Type) {
 	}
 	switch {
 	case isMarker(param):
-		a.observeFact(templateFact{site: int32(markedSite(param)), typ: given, lower: true})
+		a.observeFact(templateFact{site: markedSite(param), typ: given, lower: true})
 	case param.IsUnion():
 		for i := range given.NumAtoms() {
 			a.observeLowerUnion(param, given.Atom(i))
@@ -504,7 +505,7 @@ func (a *Analyzer) observeLowerAtom(param, given types.Type) {
 			if variance == types.Contravariant {
 				variance = types.Covariant
 			}
-			a.observeFact(templateFact{site: int32(markedSite(want)), typ: lifted.At(i), variance: variance})
+			a.observeFact(templateFact{site: markedSite(want), typ: lifted.At(i), variance: variance})
 		}
 	case a.iterable(param) && a.iterable(given):
 		wantKey, want := a.keyValue(param)
@@ -526,7 +527,7 @@ func (a *Analyzer) solveTemplates(f *templateFrame) {
 		if fact.lower || fact.variance != types.Invariant || !isMarker(fact.typ) {
 			continue
 		}
-		left, right := f.representative(fact.site), f.representative(int32(markedSite(fact.typ)))
+		left, right := f.representative(fact.site), f.representative(markedSite(fact.typ))
 		if left != right {
 			f.sites[right].merged = left
 		}
@@ -574,7 +575,7 @@ func (a *Analyzer) solvedMarkers(f *templateFrame, t types.Type) types.Type {
 	}
 	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
 		if isMarker(atom) {
-			return a.solveSite(f, int32(markedSite(atom))), true
+			return a.solveSite(f, markedSite(atom)), true
 		}
 		return types.Type{}, false
 	})
@@ -599,7 +600,7 @@ func (a *Analyzer) solution(f *templateFrame, i int32) types.Type {
 				continue
 			}
 			marker := isMarker(fact.typ)
-			if marker && f.representative(int32(markedSite(fact.typ))) == i {
+			if marker && f.representative(markedSite(fact.typ)) == i {
 				continue
 			}
 			switch {
@@ -642,7 +643,7 @@ func (a *Analyzer) withoutSelf(f *templateFrame, t types.Type, i int32) types.Ty
 		return t
 	}
 	return a.filter(t, func(atom types.Type) bool {
-		return !isMarker(atom) || f.representative(int32(markedSite(atom))) != i
+		return !isMarker(atom) || f.representative(markedSite(atom)) != i
 	})
 }
 

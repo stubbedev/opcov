@@ -14,7 +14,7 @@ var (
 )
 
 func (c *Checker) Intersect(dst *Arena, x, y Type) Type {
-	c.depth++
+	c.enter()
 	defer c.leave()
 	t := dst.keepOrigin(dst.keepOrigin(c.intersect(dst, x, y), x), y)
 	if x.IsUnion() || y.IsUnion() && x.Kind() == KindIterable {
@@ -36,6 +36,22 @@ func (c *Checker) intersect(dst *Arena, x, y Type) Type {
 	case x.a == dst && casesOfOneEnum(x, y):
 		return dst.sharedCases(x, y)
 	}
+	if !c.remembers() {
+		return c.intersectUnions(dst, x, y)
+	}
+	r := typePair{x: x, y: y, dst: dst, mode: c.mode()}
+	if met, ok := c.related.met[r]; ok {
+		return met
+	}
+	met := c.intersectUnions(dst, x, y)
+	if c.related.met == nil {
+		c.related.met = map[typePair]Type{}
+	}
+	c.related.met[r] = met
+	return met
+}
+
+func (c *Checker) intersectUnions(dst *Arena, x, y Type) Type {
 	mark := len(dst.parts)
 	defer dst.drop(mark)
 	for i := range x.NumAtoms() {
@@ -174,6 +190,11 @@ func (c *Checker) refine(dst *Arena, x, y Type) (Type, bool) {
 		return dst.intersectFloats(x, y), true
 	case xk == KindString && yk == KindString:
 		return dst.flaggedString(x.StringFlags() | y.StringFlags()), true
+	case xk == KindString && yk == KindStringLit && x.StringFlags()&CallableString != 0:
+		if !hasFlags(y.Literal(), x.StringFlags()&^CallableString) || c.h.NamesCallable(y.Literal()) == AlwaysFalsy {
+			return dst.Never(), true
+		}
+		return dst.Import(y), true
 	case xk == KindCallable && yk == KindCallable && !x.HasSignature() && !y.HasSignature():
 		return dst.Callable(CallableSpec{Form: max(x.Form(), y.Form()), Pure: x.Pure() || y.Pure(), Static: x.Static() || y.Static()}), true
 	case xk == KindCallable && yk == KindCallable && !y.HasSignature():
@@ -184,7 +205,7 @@ func (c *Checker) refine(dst *Arena, x, y Type) (Type, bool) {
 		}
 		return dst.flaggedString(y.StringFlags() | CallableString), true
 	case xk == KindCallable && yk == KindStringLit:
-		if x.Form() == Closure || isNumericString(y) {
+		if x.Form() == Closure || isNumericString(y) || c.h.NamesCallable(y.Literal()) == AlwaysFalsy {
 			return dst.Never(), true
 		}
 		return dst.Import(y), true
@@ -348,7 +369,7 @@ func (c *Checker) mayShare(x, y Type) bool {
 	case fy == InterfaceOnly:
 		return !c.final(x)
 	}
-	return fx == numClassFilters || fy == numClassFilters
+	return fx == AnyClass || fy == AnyClass
 }
 
 func (c *Checker) final(t Type) bool { return t.Instance() || c.h.Final(t.Class()) }

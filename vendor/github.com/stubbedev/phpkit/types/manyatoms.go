@@ -49,12 +49,11 @@ const (
 
 func (a *Arena) insertMany(j joining, ts []Type, held int) {
 	joined := joinedValues{ids: a.valueIDs, classes: a.lineages}
-	outlines := a.outlines
-	a.valueIDs, a.lineages, a.outlines = nil, nil, nil
+	a.valueIDs, a.lineages = nil, nil
 	if joined.ids == nil {
-		joined.ids, joined.classes, outlines = map[uint64]ID{}, map[uint64]lineage{}, map[ID]shapeOutline{}
+		joined.ids, joined.classes = map[uint64]ID{}, map[uint64]lineage{}
 	}
-	j.outlines = outlines
+	j.outlined = true
 	for _, id := range a.scratch[j.mark:] {
 		if heldLiterals.has(a.nodes[id].kind) {
 			joined.ids[a.valueHash(id)] = id
@@ -87,8 +86,7 @@ func (a *Arena) insertMany(j joining, ts []Type, held int) {
 	}
 	clear(joined.ids)
 	clear(joined.classes)
-	clear(outlines)
-	a.valueIDs, a.lineages, a.outlines = joined.ids, joined.classes, outlines
+	a.valueIDs, a.lineages = joined.ids, joined.classes
 }
 
 func joinsClassString(t Type) bool {

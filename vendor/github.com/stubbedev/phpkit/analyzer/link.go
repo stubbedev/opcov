@@ -72,6 +72,17 @@ func (t *linkTable) within(x, y, end uint32) bool {
 	return true
 }
 
+// lists tells whether the links from x to the end are those of the list.
+func (t *linkTable) lists(x, end uint32, links []link) bool {
+	for i := range links {
+		if x == end || !t.at(x).matches(&links[i]) {
+			return false
+		}
+		x = t.at(x).next
+	}
+	return x == end
+}
+
 func (t *linkTable) without(id uint32, dropped func(source string) bool) uint32 {
 	end := uint32(noLinks)
 	for at := id; at != noLinks; at = t.at(at).next {
@@ -180,7 +191,7 @@ func (a *Analyzer) followFacts(s *scope, reached []int) {
 				a.enforce(s, in.find(f.variable), f)
 			}
 		case !s.vars[i].path && types.Truthiness(held) == ordered(f.truthy, !f.truthy):
-			a.assume(s, in.find(f.variable), f)
+			a.enforce(s, in.find(f.variable), f)
 		}
 	}
 }
@@ -199,7 +210,7 @@ func (a *Analyzer) followSources(s *scope, from int) {
 			f.typ = a.reflected(mirroring{source: f.typ, held: held, tracked: i >= 0})
 		}
 		if i >= 0 && !s.vars[i].maybe && f.narrows {
-			a.propagate(s, i, propagation{held: s.vars[i].valued, source: held, guard: l.guard, typ: f.typ})
+			a.propagate(s, i, propagation{held: s.vars[i].valued, source: held, guard: l.guard, typ: f.typ, overflows: f.overflows})
 		} else {
 			a.enforce(s, i, f)
 		}
@@ -226,10 +237,10 @@ func (a *Analyzer) followMirrors(s *scope, backwards bool) {
 			}
 			if l.copies {
 				held := s.vars[i].typ
-				a.propagate(s, k, propagation{held: s.vars[k].valued, source: held, guard: held, typ: held})
+				a.propagate(s, k, propagation{held: s.vars[k].valued, source: held, guard: held, typ: held, overflows: s.vars[i].overflows})
 				continue
 			}
-			a.propagate(s, k, propagation{held: s.vars[k].valued, source: s.vars[i].typ, guard: l.guard, typ: l.typ})
+			a.propagate(s, k, propagation{held: s.vars[k].valued, source: s.vars[i].typ, guard: l.guard, typ: l.typ, overflows: l.overflows})
 		}
 	}
 }
@@ -243,6 +254,7 @@ func (v *variable) implied() {
 type propagation struct {
 	held               valued
 	source, guard, typ types.Type
+	overflows          overflow
 }
 
 const recentPropagations = 4
@@ -277,11 +289,11 @@ func (a *Analyzer) propagation(p propagation) valued {
 	if p.held.typ.IsNil() || !a.check.Contains(p.guard, p.source) {
 		return p.held
 	}
-	t := a.check.Intersect(a.arena, p.held.typ, p.typ)
-	if a.check.Contains(t, p.held.typ) {
+	narrowed := a.intersected(p.held, documented(p.typ).overflowing(p.overflows))
+	if narrowed.overflows == p.held.overflows && a.check.Contains(narrowed.typ, p.held.typ) {
 		return p.held
 	}
-	return p.held.learned(t)
+	return narrowed
 }
 
 func (a *Analyzer) reachedSource(s *scope, l *link) int {
@@ -314,76 +326,34 @@ type doubledVariable struct {
 	other  valued
 }
 
-func (a *Analyzer) joinLinks(dst, src *scope) {
+func (a *Analyzer) joinLinks(j joining) {
+	dst, src := j.dst.own, j.src.own
 	a.doubles = a.doubles[:0]
 	if !dst.linked && !src.linked {
 		return
 	}
 	dst.linked = true
 	a.marked = append(a.marked[:0], make([]bool, len(dst.vars))...)
-	in := scopeCursor{scope: src}
 	for i := range dst.vars {
 		v := &dst.vars[i]
 		if v.path {
 			continue
 		}
-		other, ok := in.get(v.name)
+		other, ok := j.dst.counterpart(i)
 		if !ok || v.maybe || other.maybe {
 			v.links = noLinks
 			continue
 		}
 		own := *v
 		v.links = a.joinedLinks(v.links, other.links, dst, src)
-		if v.links != noLinks && differ(v.valued, other.valued) && a.correlateSources(i, own, other, dst, src) {
+		if !j.narrows && v.links != noLinks && differ(v.valued, other.valued) && a.correlateSources(i, own, other, dst, src) {
 			a.double(i, v.valued, other.valued)
 		}
 	}
-	a.doubleImplied(dst, src)
 }
 
 func (a *Analyzer) double(i int, own, other valued) {
 	a.doubles = append(a.doubles, doubledVariable{at: i, joined: a.joinedPair(own, other), other: other})
-}
-
-func (a *Analyzer) doubleImplied(dst, src *scope) {
-	places, hidden, implied := a.places, a.doubles, 0
-	clear(places)
-	a.elsewhere = slices.Grow(a.elsewhere[:0], len(dst.vars))[:len(dst.vars)]
-	in := scopeCursor{scope: src}
-	for i := range dst.vars {
-		v := &dst.vars[i]
-		j := in.find(v.name)
-		if j < 0 || v.maybe || src.vars[j].maybe || !differ(v.valued, src.vars[j].valued) {
-			continue
-		}
-		places[v.name], a.elsewhere[i] = i, j
-		if len(hidden) > 0 && hidden[0].at == i {
-			hidden = hidden[1:]
-		} else if v.by.joined(src.vars[j].by) == narrowedByOther {
-			implied++
-		}
-	}
-	if implied == 0 {
-		return
-	}
-	linked, next := len(a.doubles), 0
-	theirs := a.listed.over(src.facts)
-	for _, f := range dst.facts {
-		i, ok := places[f.variable]
-		if _, differs := places[f.subject]; !ok || !differs || f.guard.IsNil() || !f.narrows {
-			continue
-		}
-		v, other := &dst.vars[i], &src.vars[a.elsewhere[i]]
-		if v.by.joined(other.by) != narrowedByOther || slices.ContainsFunc(a.doubles[:linked], func(d doubledVariable) bool { return d.at == i }) {
-			continue
-		}
-		if at := theirs.matching(f, next); at != noFact {
-			next = at + 1
-			a.double(i, v.valued, other.valued)
-			delete(places, f.variable)
-		}
-	}
-	slices.SortFunc(a.doubles, func(x, y doubledVariable) int { return x.at - y.at })
 }
 
 func differ(x, y valued) bool {
@@ -391,6 +361,9 @@ func differ(x, y valued) bool {
 }
 
 func (a *Analyzer) joinedPair(x, y valued) valued {
+	if x == y {
+		return x
+	}
 	pair := [2]valued{x, y}
 	joined, ok := a.joinedPairs[pair]
 	if !ok {
@@ -412,6 +385,9 @@ func (a *Analyzer) joinedLinks(x, y uint32, own, other *scope) uint32 {
 	added := slices.DeleteFunc(a.linkBuf[mark:], func(l link) bool {
 		return slices.ContainsFunc(a.linkBuf[:mark], func(o link) bool { return o.matches(&l) })
 	})
+	if len(added) == 0 && own.links.lists(x, end, a.linkBuf[:mark]) {
+		return x
+	}
 	joined := end
 	for _, l := range slices.Backward(a.linkBuf[:mark+len(added)]) {
 		joined = own.links.prepend(joined, l)
@@ -449,11 +425,20 @@ func (a *Analyzer) survives(l *link, held, other *scope) bool {
 }
 
 func (a *Analyzer) apartFrom(own, other types.Type) types.Type {
+	if only := a.onlyIn(own, other); only.Kind() != types.KindNever {
+		return only
+	}
+	return types.Type{}
+}
+
+// onlyIn gives what one type holds and another does not: never when it holds
+// nothing else, no type when what is left overlaps with the other.
+func (a *Analyzer) onlyIn(own, other types.Type) types.Type {
 	pair := typePair{own, other}
 	only, ok := a.apart[pair]
 	if !ok {
 		only = a.check.Subtract(a.arena, own, other, &a.cases)
-		if only.Kind() == types.KindNever || a.check.Intersect(a.arena, only, other).Kind() != types.KindNever {
+		if only.Kind() != types.KindNever && a.check.Intersect(a.arena, only, other).Kind() != types.KindNever {
 			only = types.Type{}
 		}
 		a.apart[pair] = only
@@ -482,11 +467,11 @@ func (a *Analyzer) correlateSources(i int, v, other variable, dst, src *scope) b
 			continue
 		}
 		there, here := a.apartFrom(x.typ, y.typ), a.apartFrom(y.typ, x.typ)
-		dst.learnReverse(i, x.name, there, v.typ)
-		dst.learnReverse(i, x.name, here, other.typ)
+		dst.learnReverse(i, x.name, there, v.valued)
+		dst.learnReverse(i, x.name, here, other.valued)
 		if !l.mirrors && !x.path {
-			dst.learnForward(i, x.name, a.apartFrom(v.typ, other.typ), x.typ)
-			dst.learnForward(i, x.name, a.apartFrom(other.typ, v.typ), y.typ)
+			dst.learnForward(i, x.name, a.apartFrom(v.typ, other.typ), x.valued)
+			dst.learnForward(i, x.name, a.apartFrom(other.typ, v.typ), y.valued)
 		}
 		repeats := !there.IsNil() && !here.IsNil() && types.Equal(v.typ, x.typ) && types.Equal(other.typ, y.typ)
 		switch {
@@ -500,12 +485,12 @@ func (a *Analyzer) correlateSources(i int, v, other variable, dst, src *scope) b
 	return doubled
 }
 
-func (s *scope) learnReverse(i int, source string, guard, typ types.Type) {
-	s.learnApart(i, link{subject: source, variable: s.vars[i].name, typ: typ, guard: guard, narrows: true, reverse: true})
+func (s *scope) learnReverse(i int, source string, guard types.Type, held valued) {
+	s.learnApart(i, link{subject: source, variable: s.vars[i].name, typ: held.typ, overflows: held.overflows, guard: guard, narrows: true, reverse: true})
 }
 
-func (s *scope) learnForward(i int, source string, guard, typ types.Type) {
-	s.learnApart(i, link{subject: s.vars[i].name, variable: source, typ: typ, guard: guard, narrows: true})
+func (s *scope) learnForward(i int, source string, guard types.Type, held valued) {
+	s.learnApart(i, link{subject: s.vars[i].name, variable: source, typ: held.typ, overflows: held.overflows, guard: guard, narrows: true})
 }
 
 func (s *scope) learnApart(i int, l link) {

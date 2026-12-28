@@ -32,6 +32,7 @@ type scope struct {
 	fnTemplates  []named
 	aliases      []named
 	fnAliases    []named
+	members      ast.Nodes[ast.Member]
 }
 
 type scanner struct {
@@ -57,6 +58,7 @@ type scanner struct {
 	defines      []uint32
 	next         int
 	written      []text
+	beneath      []text
 	called       []text
 	lambdaWrites []text
 	lambdaCalled []text
@@ -66,6 +68,7 @@ type scanner struct {
 	heldParams   []ast.NodeID
 	links        []ast.Expr
 	unspoiled    []string
+	referring    []referringName
 	chained      []string
 	chainedCalls []string
 	chainedBy    []chainedReturn
@@ -276,6 +279,7 @@ func (s *scanner) class(d symbols.ClassDecl, name string, nameSpan ast.Span) {
 	r.attributes = s.attributes(d.Attrs)
 	r.inherits = s.since(inherits, len(s.f.inherits))
 	first := len(s.f.members)
+	s.scope.members = d.Members
 	s.chainedBy, s.chainedCalls = s.chainedBy[:0], s.chainedCalls[:0]
 	for _, m := range d.Members.All() {
 		s.member(m)
@@ -360,19 +364,23 @@ func readsArguments(function string) bool {
 
 func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 	var flags BodyFlags
-	s.written, s.called, s.lambdaWrites, s.lambdaCalled, s.parentCalled, s.lent = s.written[:0], s.called[:0], s.lambdaWrites[:0], s.lambdaCalled[:0], s.parentCalled[:0], s.lent[:0]
-	add := func(to []text, name string) []text {
-		t := s.intern(name)
+	s.written, s.beneath, s.called, s.lambdaWrites, s.lambdaCalled, s.parentCalled, s.lent = s.written[:0], s.beneath[:0], s.called[:0], s.lambdaWrites[:0], s.lambdaCalled[:0], s.parentCalled[:0], s.lent[:0]
+	addText := func(to []text, t text) []text {
 		if slices.Contains(to, t) {
 			return to
 		}
 		return append(to, t)
 	}
+	add := func(to []text, name string) []text { return addText(to, s.intern(name)) }
 	write := func(target ast.Expr) {
-		name, written := OwnState(target, s.src)
-		flags |= written
-		if written == WritesThis {
-			s.written = add(s.written, name)
+		state := StateOf(target, token.TextThis, s.src)
+		flags |= state.Written
+		switch {
+		case state.Written != WritesThis:
+		case state.Beneath:
+			s.beneath = add(s.beneath, state.Property)
+		default:
+			s.written = add(s.written, state.Property)
 		}
 	}
 	lambdaWrite := func(target ast.Expr) {
@@ -383,10 +391,7 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 		}
 	}
 	lend := func(e ast.Expr) {
-		if e.Kind() != ast.KindPropertyFetch && e.Kind() != ast.KindArrayDimFetch {
-			return
-		}
-		name, written := OwnState(e, s.src)
+		name, written := LentState(e, s.src)
 		flags |= written & WritesUnnamed
 		if written == WritesThis {
 			s.lent = add(s.lent, name)
@@ -421,7 +426,6 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 			if runsUnnamed(n) {
 				flags |= writesUnnamed
 			}
-			flags |= s.loopsInto(n)
 			lentBy(n, lend)
 			flags |= lentToCall(n, s.src)
 			switch n.Kind() {
@@ -434,10 +438,9 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 					if runsUnnamed(c) {
 						flags |= WritesUnnamed
 					}
-					flags |= s.loopsInto(c)
 					lentBy(c, lend)
 					flags |= lentToCall(c, s.src)
-					writeTargets(c, lambdaWrite)
+					WriteTargets(c, lambdaWrite)
 					if name, called, ok := s.memberCall(c); ok {
 						if name != token.TextNone {
 							s.lambdaCalled = add(s.lambdaCalled, name)
@@ -462,6 +465,8 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 				}
 			case ast.KindNew:
 				flags |= RunsOutside
+			case ast.KindThrow:
+				flags |= Throws
 			}
 			if name, called, ok := s.memberCall(n); ok {
 				if name != token.TextNone {
@@ -472,7 +477,7 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 			if name, ok := s.parentCall(n); ok {
 				s.parentCalled = add(s.parentCalled, name)
 			}
-			writeTargets(n, write)
+			WriteTargets(n, write)
 			return true
 		})
 		if onlyReads {
@@ -490,7 +495,12 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 		s.f.names = append(s.f.names, names...)
 		return s.since(first, len(s.f.names))
 	}
-	return bodyRecord{writes: kept(s.written), calls: kept(s.called), lambdaWrites: kept(s.lambdaWrites), lambdaCalls: kept(s.lambdaCalled), parentCalls: kept(s.parentCalled), lent: kept(s.lent)}, flags
+	replaced := len(s.written)
+	for _, property := range s.beneath {
+		s.written = addText(s.written, property)
+	}
+	writes := kept(s.written)
+	return bodyRecord{writes: writes, replaces: s.since(int(writes.first), int(writes.first)+replaced), calls: kept(s.called), lambdaWrites: kept(s.lambdaWrites), lambdaCalls: kept(s.lambdaCalled), parentCalls: kept(s.parentCalled), lent: kept(s.lent)}, flags
 }
 
 func (s *scanner) keepBody(b bodyRecord) uint32 {
@@ -580,16 +590,35 @@ func changesState(n ast.Node, src string) bool {
 		if ast.Narrow[ast.Assign](n).ByRef() {
 			return true
 		}
+	case ast.KindArrayItem:
+		if ast.Narrow[ast.ArrayItem](n).ByRef() {
+			return true
+		}
 	}
 	changed := false
-	writeTargets(n, func(target ast.Expr) { changed = changed || target.Kind() != ast.KindVariable })
+	WriteTargets(n, func(target ast.Expr) { changed = changed || target.Kind() != ast.KindVariable })
 	return changed
 }
 
-func writeTargets(n ast.Node, write func(ast.Expr)) {
+// WriteTargets gives every expression that a node writes.
+func WriteTargets(n ast.Node, write func(ast.Expr)) {
 	switch n.Kind() {
 	case ast.KindAssign:
-		write(ast.Narrow[ast.Assign](n).Target())
+		if assign := ast.Narrow[ast.Assign](n); assignTargets(assign.Target(), write) || assign.ByRef() {
+			write(assign.Value())
+		}
+	case ast.KindArrayItem:
+		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
+			write(item.Value())
+		}
+	case ast.KindForeach:
+		loop := ast.Narrow[ast.Foreach](n)
+		if !loop.Key().IsNil() {
+			write(loop.Key())
+		}
+		if assignTargets(loop.Value(), write) || loop.ByRef() {
+			write(loop.Subject())
+		}
 	case ast.KindPostfix:
 		write(ast.Narrow[ast.Postfix](n).Operand())
 	case ast.KindUnary:
@@ -601,6 +630,35 @@ func writeTargets(n ast.Node, write func(ast.Expr)) {
 			write(v)
 		}
 	}
+}
+
+// assignTargets writes every item of a destructuring target, and tells whether one
+// of them becomes a reference into the value.
+func assignTargets(target ast.Expr, write func(ast.Expr)) bool {
+	items := Destructured(target)
+	if items.Len() == 0 {
+		write(target)
+		return false
+	}
+	refers := false
+	for _, item := range items.All() {
+		if !item.IsNil() {
+			refers = assignTargets(item.Value(), write) || item.ByRef() || refers
+		}
+	}
+	return refers
+}
+
+// Destructured gives the items that an assignment to the target spreads its value
+// over.
+func Destructured(target ast.Expr) ast.Nodes[ast.ArrayItem] {
+	switch target.Kind() {
+	case ast.KindList:
+		return ast.Narrow[ast.List](target).Items()
+	case ast.KindArray:
+		return ast.Narrow[ast.Array](target).Items()
+	}
+	return ast.Nodes[ast.ArrayItem]{}
 }
 
 func (s *scanner) memberCall(n ast.Node) (name string, flags BodyFlags, ok bool) {
@@ -707,70 +765,65 @@ func lentToCall(n ast.Node, src string) BodyFlags {
 		return 0
 	}
 	for _, arg := range args.Args().All() {
-		if _, written := OwnState(arg.Value(), src); written != 0 {
+		if _, written := LentState(arg.Value(), src); written != 0 {
 			return LendsToCalls
 		}
 	}
 	return 0
 }
 
-func (s *scanner) loopsInto(n ast.Node) BodyFlags {
-	loop, ok := ast.As[ast.Foreach](n)
+func lentBy(n ast.Node, lend func(ast.Expr)) {
+	call, ok := ast.As[ast.Call](n)
 	if !ok {
-		return 0
+		return
 	}
-	_, key := OwnState(loop.Key(), s.src)
-	_, value := OwnState(loop.Value(), s.src)
-	if key|value != 0 {
-		return WritesUnnamed
+	for _, arg := range call.Args().Args().All() {
+		lend(arg.Value())
 	}
-	return 0
 }
 
-func lentBy(n ast.Node, lend func(ast.Expr)) {
-	switch n.Kind() {
-	case ast.KindCall:
-		for _, arg := range ast.Narrow[ast.Call](n).Args().Args().All() {
-			lend(arg.Value())
-		}
-	case ast.KindArrayItem:
-		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
-			lend(item.Value())
-		}
-	case ast.KindAssign:
-		if as := ast.Narrow[ast.Assign](n); as.ByRef() {
-			lend(as.Value())
-		}
-	case ast.KindForeach:
-		if loop := ast.Narrow[ast.Foreach](n); loop.ByRef() {
-			lend(loop.Subject())
-		}
+func LentState(arg ast.Expr, src string) (string, BodyFlags) {
+	if arg.Kind() != ast.KindPropertyFetch && arg.Kind() != ast.KindArrayDimFetch {
+		return noProperty, 0
 	}
+	return OwnState(arg, src)
 }
 
 func OwnState(target ast.Expr, src string) (string, BodyFlags) {
+	state := StateOf(target, token.TextThis, src)
+	return state.Property, state.Written
+}
+
+type StateWrite struct {
+	Property string
+	Written  BodyFlags
+	Beneath  bool
+}
+
+func StateOf(target ast.Expr, variable, src string) StateWrite {
+	beneath := false
 	for {
 		switch target.Kind() {
 		case ast.KindPropertyFetch:
 			fetch := ast.Narrow[ast.PropertyFetch](target)
 			v, ok := ast.As[ast.Variable](fetch.Object())
 			if !ok {
-				target = fetch.Object()
+				target, beneath = fetch.Object(), true
 				continue
 			}
-			if ast.VariableName(src, v) != token.TextThis {
-				return noProperty, 0
+			if ast.VariableName(src, v) != variable {
+				return StateWrite{}
 			}
 			if name, ok := ast.As[ast.IdentifierExpr](fetch.Name()); ok {
-				return name.Span().Text(src), WritesThis
+				return StateWrite{Property: name.Span().Text(src), Written: WritesThis, Beneath: beneath}
 			}
-			return noProperty, WritesThis | writesUnnamed
+			return StateWrite{Written: WritesThis | writesUnnamed}
 		case ast.KindArrayDimFetch:
 			target = ast.Narrow[ast.ArrayDimFetch](target).Array()
 		case ast.KindStaticPropertyFetch, ast.KindArray, ast.KindList:
-			return noProperty, WritesThis | writesUnnamed
+			return StateWrite{Written: WritesThis | writesUnnamed}
 		default:
-			return noProperty, 0
+			return StateWrite{}
 		}
 	}
 }
@@ -817,6 +870,9 @@ func (s *scanner) callable(sig signature) memberRecord {
 	for range doc.TagsOf(phpdoc.TagWeaklyPure) {
 		r.bodyFlags |= WeaklyPure
 	}
+	for range doc.TagsOf(phpdoc.TagWritesThis) {
+		r.bodyFlags |= StatesWritingThis
+	}
 	if t, ok := BestTag(doc, phpdoc.TagReturn, s.src, AnyName); ok {
 		r.docType = s.docType(t.Type)
 	}
@@ -843,6 +899,7 @@ func (s *scanner) method(m ast.Method) {
 	r.span = m.Span()
 	body, bodyFlags := s.body(m.Body())
 	body.handed = s.handed(m, bodyFlags)
+	s.keptReferences(m.Params(), s.f.params[r.params.first:], m.Body())
 	r.body, r.bodyFlags = s.keepBody(body), r.bodyFlags|bodyFlags
 	if len(s.chained) > 0 {
 		s.chainedBy = append(s.chainedBy, chainedReturn{member: len(s.f.members), calls: s.since(len(s.chainedCalls), len(s.chainedCalls)+len(s.chained))})
@@ -895,6 +952,7 @@ func (s *scanner) function(f ast.FunctionDecl) {
 	r := s.callable(signature{name: f.Name(), owner: templateOwner{member: name}, doc: f.Doc(), attrs: f.Attrs(), params: f.Params(), returns: f.ReturnType(), byRef: f.ByRef()})
 	r.name, r.span = s.intern(name), f.Span()
 	body, flags := s.body(f.Body())
+	s.keptReferences(f.Params(), s.f.params[r.params.first:], f.Body())
 	r.body, r.bodyFlags = s.keepBody(body), r.bodyFlags|flags
 	s.f.functions = append(s.f.functions, r)
 	s.scope.fnTemplates = s.scope.fnTemplates[:0]

@@ -223,7 +223,7 @@ func (a *Arena) offsetAtom(container, key Type) (Type, bool) {
 		if item, ok := findItem(container, k, 0); ok {
 			return item.Value(), true
 		}
-		_, rest := a.restParams(container)
+		_, rest := a.RestParams(container)
 		return rest, !rest.IsNil()
 	}
 	return Type{}, false

@@ -39,7 +39,14 @@ const extraArguments = "arguments"
 
 type Option uint8
 
-const ParseModelCastsMethod Option = 1 << iota
+const (
+	ParseModelCastsMethod Option = 1 << iota
+	// ReportUnknownBuilderMethods reports a method that an Eloquent builder does
+	// not know. Laravel lets any code add one, so this holds only when every file
+	// that does is among the sources of the project and no method name that adds
+	// one comes from another file or from outside the code.
+	ReportUnknownBuilderMethods
+)
 
 func (app *App) Extend(cb *codex.Codebase) analyzer.Extender {
 	concrete := concretes(cb, app)
@@ -53,10 +60,14 @@ func (app *App) Extend(cb *codex.Codebase) analyzer.Extender {
 		}
 		r.returns = slices.Concat(r.containerReturns(), r.authReturns(), r.eloquentReturns(), r.columnReturns(), r.collectionReturns(), r.supportReturns(), r.factoryReturns())
 		r.retyped = r.eloquentParameterTypes()
+		var refusals []analyzer.RefusingExtension
+		if r.options&ReportUnknownBuilderMethods != 0 {
+			refusals = append(refusals, r)
+		}
 		return analyzer.Extensions{
 			ReturnTypes:    extension.ReturnTypes(r.returns),
 			ParameterTypes: extension.ParameterTypes(r.retyped),
-			Methods:        []analyzer.MethodsExtension{r}, Properties: []analyzer.PropertiesExtension{r},
+			Methods:        []analyzer.MethodsExtension{r}, Refusals: refusals, Properties: []analyzer.PropertiesExtension{r},
 			ClosureThis:   []analyzer.ClosureThisExtension{macroThis{r}},
 			ClosureParams: extension.ClosureParamTypes(modelEventClosures()),
 			ArrayAccesses: []analyzer.ArrayAccessExtension{r}, Generics: []analyzer.GenericsExtension{r},

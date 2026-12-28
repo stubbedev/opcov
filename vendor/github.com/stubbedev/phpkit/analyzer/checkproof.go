@@ -31,12 +31,13 @@ const (
 	msgUnprovenCast    = "%s turns %s into an int, which can leave the integer range"
 	msgUnprovenOperand = "nothing shows that %s can be applied to %s and %s"
 	msgUnprovenWrite   = "nothing shows that the readonly property %s::$%s is not set yet"
+	msgReferencedWrite = "a write through a reference leaves %s holding %s, declared %s"
 )
 
 var provenByOthers = codes(MismatchedVarTag, UninitializedProperty, UnsetProperty, UninitializedRead, UnprovenArgument, MissingThrowsDocblock)
 
 func (c *Config) EnableProofRules() {
-	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins | StrictAliases
+	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins | StrictAliases | StrictNativeBranches
 	c.enableGroup(proofRules)
 	for code := range registeredCodes() {
 		if provenByOthers.has(code) {
@@ -46,20 +47,8 @@ func (c *Config) EnableProofRules() {
 }
 
 func (a *Analyzer) provenRange(op token.Kind, l, r types.Type, at ast.Span) {
-	if !a.reports(codes(PossibleIntegerOverflow)) || isUnknown(l) || isUnknown(r) {
-		return
-	}
-	left, right := a.filter(a.asNumber(l), isInt), a.filter(a.asNumber(r), isInt)
-	if left.Kind() == types.KindNever || right.Kind() == types.KindNever {
-		return
-	}
-	for x := range left.Atoms() {
-		for y := range right.Atoms() {
-			if !staysInteger(op, extent(x), extent(y)) {
-				a.breach(PossibleIntegerOverflow, at, msgIntegerOverflow, l, op.Text(), r)
-				return
-			}
-		}
+	if a.reports(codes(PossibleIntegerOverflow)) && !a.staysInteger(op, l, r) {
+		a.breach(PossibleIntegerOverflow, at, msgIntegerOverflow, l, op.Text(), r)
 	}
 }
 
@@ -76,12 +65,12 @@ func (a *Analyzer) provenOperation(op token.Kind, left, right ast.Expr, l, r typ
 }
 
 func (a *Analyzer) provenStep(op token.Kind, operand ast.Expr, held types.Type, s *scope) {
-	by, limit := token.Plus, belowKey
+	limit := belowKey
 	if op == token.Decrement {
-		by, limit = token.Minus, aboveKey
+		limit = aboveKey
 	}
 	if a.reports(codes(PossibleIntegerOverflow)) && !a.holdsLimit(limit, operand, s) {
-		a.provenRange(by, held, a.arena.IntLit(1), operand.Span())
+		a.provenRange(stepOperator(op), held, a.arena.IntLit(1), operand.Span())
 	}
 }
 
@@ -125,39 +114,6 @@ func (a *Analyzer) limitTo(limit string, e ast.Expr, s *scope) {
 	if key, ok := a.limitKey(limit, e); ok {
 		s.narrowPath(key, documented(a.arena.True()))
 	}
-}
-
-func extent(integer types.Type) types.Range {
-	r := integer.Range()
-	if !r.HasMin {
-		r.Min = math.MinInt64
-	}
-	if !r.HasMax {
-		r.Max = math.MaxInt64
-	}
-	return r
-}
-
-func staysInteger(op token.Kind, x, y types.Range) bool {
-	fits := func(l, r int64) bool {
-		_, ok := checkedIntOp(op, l, r)
-		return ok
-	}
-	switch op {
-	case token.Plus:
-		return fits(x.Min, y.Min) && fits(x.Max, y.Max)
-	case token.Minus:
-		return fits(x.Min, y.Max) && fits(x.Max, y.Min)
-	case token.Asterisk:
-		return fits(x.Min, y.Min) && fits(x.Min, y.Max) && fits(x.Max, y.Min) && fits(x.Max, y.Max)
-	case token.Pow:
-		_, low := powChecked(x.Min, y.Max)
-		_, high := powChecked(x.Max, y.Max)
-		return y.Min >= 0 && low && high
-	case token.Slash:
-		return x.Min > math.MinInt64 || y.Min > -1 || y.Max < -1
-	}
-	return true
 }
 
 func (a *Analyzer) provenOffsets(l offsetLookup) {
@@ -325,9 +281,10 @@ func (a *Analyzer) provenNew(target classTarget, class ast.Expr) {
 		}
 		if object.Kind() == types.KindNamed {
 			k, ok := a.classNamed(object.Class())
-			if ctor, hasCtor := k.Method(token.TextConstructor); ok && k.Decl().Kind() == symbols.Class &&
-				k.Decl().Flags()&symbols.Abstract == 0 && a.consistentConstructor(k, ctor, hasCtor) {
-				continue
+			if ok && k.Decl().Kind() == symbols.Class && k.Decl().Flags()&symbols.Abstract == 0 {
+				if ctor, hasCtor := k.Method(token.TextConstructor); a.consistentConstructor(k, ctor, hasCtor) {
+					continue
+				}
 			}
 		}
 		a.breach(UnprovenMember, class.Span(), msgUnprovenNew, atom)
@@ -453,4 +410,16 @@ func (a *Analyzer) hiddenFrom(c callee, pair types.Type) bool {
 	}
 	named, ok := a.namedCallee(pair)
 	return ok && named.class != (codex.Class{}) && named.look.Visibility() != symbols.Public && (c.class == (codex.Class{}) || !c.class.Extends(named.look.Declaring().Name()))
+}
+
+// provenReferencedWrite reports a write through a reference that leaves a
+// property holding what its declared type does not take.
+func (a *Analyzer) provenReferencedWrite(property ast.Expr, held types.Type, s *scope) {
+	if !a.reports(codes(UnprovenWrite)) || a.reportedWithin(property.Span(), codes(UnprovenWrite), property.Span()) {
+		return
+	}
+	declared := a.targetPropertyType(property, s)
+	if !declared.IsNil() && a.accepts(declared, held) != acceptsAll {
+		a.breach(UnprovenWrite, property.Span(), msgReferencedWrite, property.Span().Text(a.src.Text), held, declared)
+	}
 }

@@ -15,7 +15,11 @@ import (
 
 var untypedLambdaCodes = codes(MissingClosureParameterType, MissingClosureReturnType, MixedArrayOffset)
 
-const msgArrayKeyCoercion = "the key %s may not be one that %s holds"
+const (
+	everyParameter = math.MaxUint32
+
+	msgArrayKeyCoercion = "the key %s may not be one that %s holds"
+)
 
 type handing uint8
 
@@ -34,6 +38,7 @@ type lambdaPlace struct {
 type lambdaHead struct {
 	hinted uint32
 	doc    ast.Span
+	read   bool
 }
 
 func (a *Analyzer) argumentPlace(d declared, i int, args []argument) lambdaPlace {
@@ -42,13 +47,13 @@ func (a *Analyzer) argumentPlace(d declared, i int, args []argument) lambdaPlace
 	}
 	c, ok := a.expectingCallee(d, args)
 	if !ok {
-		return lambdaPlace{hinted: math.MaxUint32}
+		return a.unexpectedPlace()
 	}
-	j, ok := c.paramIndex(i, args[i].name)
+	p, ok := c.paramFor(i, args[i].name)
 	if !ok {
 		return lambdaPlace{}
 	}
-	return a.typedPlace(c.params[j].typ, !d.ok || d.member.File().Path() != builtins.Path)
+	return a.typedPlace(a.decidedBy(args, p.typ, c, nil), !d.ok || d.member.File().Path() != builtins.Path)
 }
 
 func (a *Analyzer) returnedPlace(value ast.Expr) lambdaPlace {
@@ -73,13 +78,37 @@ func (a *Analyzer) typedPlace(t types.Type, complete bool) lambdaPlace {
 	if signature, ok := signatureOf(t); ok {
 		return lambdaPlace{hinted: uint32(signature.Len())}
 	}
-	if complete && a.anyOf(t, isCallable) {
+	callable := a.anyOf(t, isCallable)
+	switch {
+	case !complete && (callable && !a.anyOf(t, isClosure) || isUnknown(t) && !t.Explicit()):
+		return lambdaPlace{hinted: everyParameter}
+	case callable:
 		return lambdaPlace{}
 	}
-	return lambdaPlace{hinted: math.MaxUint32}
+	return a.unexpectedPlace()
+}
+
+func (a *Analyzer) unexpectedPlace() lambdaPlace {
+	if a.flow.mixed.lost || !a.insideKnownClass() {
+		return lambdaPlace{hinted: everyParameter}
+	}
+	return lambdaPlace{}
+}
+
+func (a *Analyzer) itemsPlace(array types.Type) lambdaPlace {
+	place := a.unexpectedPlace()
+	array.Walk(func(part types.Type) bool {
+		if part.Kind() == types.KindCallable && part.HasSignature() {
+			place.hinted = everyParameter
+		}
+		return place.hinted == 0
+	})
+	return place
 }
 
 func isCallable(t types.Type) bool { return t.Kind() == types.KindCallable }
+
+func isClosure(t types.Type) bool { return isCallable(t) && t.Form() == types.Closure }
 
 func (a *Analyzer) lambdaHead(lambda ast.Expr) lambdaHead {
 	place := a.closurePlace
@@ -89,14 +118,58 @@ func (a *Analyzer) lambdaHead(lambda ast.Expr) lambdaHead {
 	}
 	head := lambdaHead{hinted: place.hinted}
 	if a.handed == handedInArray {
-		head.hinted = math.MaxUint32
+		head.hinted = a.itemPlace.hinted
 	}
 	doc, ok := a.tree.DocBefore(lambda.Span().Start)
 	if !ok {
 		doc, _ = a.tree.DocBefore(place.assigned)
 	}
 	head.doc = doc
+	if doc != (ast.Span{}) && a.infersFromValidParts() {
+		a.lambdaDoc.Parse(a.src.Text, doc)
+		head.read = true
+	}
 	return head
+}
+
+// lambdaParam gives the type that the docblock of a lambda declares for one of
+// its parameters.
+func (a *Analyzer) lambdaParam(head lambdaHead, name string) types.Type {
+	if !head.read {
+		return types.Type{}
+	}
+	return a.lambdaTag(phpdoc.TagParam, name)
+}
+
+func (a *Analyzer) lambdaDocReturn(head lambdaHead) types.Type {
+	if !head.read {
+		return types.Type{}
+	}
+	return a.lambdaTag(phpdoc.TagReturn, codex.AnyName)
+}
+
+func (a *Analyzer) lambdaReturnSpan(native ast.Type, head lambdaHead, lambda ast.Span) ast.Span {
+	if head.read {
+		if t, ok := codex.BestTag(&a.lambdaDoc, phpdoc.TagReturn, a.src.Text, codex.AnyName); ok {
+			return t.Span
+		}
+	}
+	if !native.IsNil() {
+		return native.Span()
+	}
+	return lambda
+}
+
+func (a *Analyzer) lambdaTag(kind phpdoc.TagKind, name string) types.Type {
+	tag, ok := codex.BestTag(&a.lambdaDoc, kind, a.src.Text, name)
+	if !ok {
+		return types.Type{}
+	}
+	t, err := a.arena.FromDoc(tag.Type, docScope{a.src.Names, a.src.In, &a.fn, a.arena})
+	if err != nil {
+		return types.Type{}
+	}
+	return a.expand(t)
 }
 
 func (a *Analyzer) untypedLambdaParam(p ast.Param, head lambdaHead, i int) {
@@ -119,11 +192,15 @@ func (a *Analyzer) documents(doc ast.Span, text string) bool {
 }
 
 func (a *Analyzer) mixedKey(array, key types.Type, d ast.ArrayDimFetch, s *scope) {
-	if d.Dim().IsNil() || !a.reports(codes(MixedArrayOffset)) || !isUnknown(array) && !a.allOf(array, isArray) ||
+	if d.Dim().IsNil() || !a.reports(codes(MixedArrayOffset)) || !isUnknown(array) && !a.anyOf(array, a.keyedByOffset) ||
 		!isUnknown(key) && !a.sumsUntyped(d.Dim(), s) || a.passedBefore(d.Dim(), s) || a.flow.mixed.lost || !a.insideKnownClass() {
 		return
 	}
 	a.report(named(MixedArrayOffset, d.Span(), d.Array().Span().Text(a.src.Text)))
+}
+
+func (a *Analyzer) keyedByOffset(atom types.Type) bool {
+	return !isNull(atom) && a.offsetAccessible(atom)
 }
 
 func (a *Analyzer) mixedItemKey(key types.Type, array ast.Span) {
@@ -132,13 +209,47 @@ func (a *Analyzer) mixedItemKey(key types.Type, array ast.Span) {
 	}
 }
 
-func (a *Analyzer) coercedKey(array, key types.Type, d ast.ArrayDimFetch) {
-	if a.quiet > 0 || !a.enabled.has(ArrayKeyCoercion) || !a.anyOf(key, isArrayKey) {
+func (a *Analyzer) coercedKey(array, key types.Type, d ast.ArrayDimFetch, s *scope) {
+	if a.quiet > 0 || !a.enabled.has(ArrayKeyCoercion) {
+		return
+	}
+	if a.undefinedRead == definedRead && isArray(array) && isUnknown(key) && !a.uncheckedMixed(key) && !holdsNarrowKeys(array) && a.partlyKeyed(d.Dim(), s) {
+		a.breach(ArrayKeyCoercion, d.Span(), msgArrayKeyCoercion, key, array)
+		return
+	}
+	if !a.anyOf(key, isArrayKey) {
 		return
 	}
 	if v, ok := ast.As[ast.Variable](d.Dim()); a.allOf(array, holdsNarrowKeys) && (!ok || !a.provenOffset(ast.VariableName(a.src.Text, v))) {
 		a.breach(ArrayKeyCoercion, d.Span(), msgArrayKeyCoercion, key, array)
 	}
+}
+
+// partlyKey tells whether one path assigned an unknown value and the other a
+// key, of which the join says no more than that it is unknown.
+func partlyKey(x, y *variable) bool {
+	return x.mixed != y.mixed && (isUnknown(x.typ) && arrayKeyed(y.typ) || isUnknown(y.typ) && arrayKeyed(x.typ))
+}
+
+func arrayKeyed(t types.Type) bool {
+	if t.IsNil() {
+		return false
+	}
+	for atom := range t.Atoms() {
+		if !isInt(atom) && !isString(atom) && !isArrayKey(atom) && !isNull(atom) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Analyzer) partlyKeyed(key ast.Expr, s *scope) bool {
+	v, ok := ast.As[ast.Variable](key)
+	if !ok {
+		return false
+	}
+	held, ok := s.get(ast.VariableName(a.src.Text, v))
+	return ok && held.partly && isUnknown(held.typ)
 }
 
 func holdsNarrowKeys(array types.Type) bool {
@@ -156,7 +267,7 @@ func (a *Analyzer) sumsUntyped(e ast.Expr, s *scope) bool {
 		return arithmeticOperators[b.Op()] && (a.sumsUntyped(b.Left(), s) || a.sumsUntyped(b.Right(), s))
 	case ast.KindVariable:
 		held, ok := s.get(ast.VariableName(a.src.Text, ast.Narrow[ast.Variable](e)))
-		return ok && held.untyped()
+		return ok && a.untyped(&held)
 	}
 	return false
 }
@@ -184,23 +295,32 @@ func (a *Analyzer) provenOffset(name string) bool {
 	return proven
 }
 
+// decidability tells whether parts of a union have a known and an open
+// truthiness. Psalm holds the ints of a union as one part, and its arrays.
+type decidability struct{ decided, open bool }
+
+func (d decidability) wholly() bool { return d.decided && !d.open }
+
 func (a *Analyzer) riskyOperand(e ast.Expr, t types.Type) {
 	if !t.IsUnion() || !a.reports(codes(RiskyTruthyFalsyComparison)) || !a.insideKnownClass() || a.holdsEveryScalar(t) || t.Benevolent() || e.Kind() == ast.KindTernary || a.untypedCall(e) {
 		return
 	}
-	var decided, open, decidedInt, openInt bool
+	var others, ints, arrays decidability
 	for atom := range t.Atoms() {
 		if isUnknown(atom) || unresolved(atom) || atom.Kind() == types.KindTemplate {
 			return
 		}
 		clear := isBoolean(atom) || atom.Kind() == types.KindClassString || a.truthOf(atom) != types.MaybeTruthy
-		if isInt(atom) {
-			decidedInt, openInt = decidedInt || clear, openInt || !clear
-			continue
+		part := &others
+		switch {
+		case isInt(atom):
+			part = &ints
+		case isArray(atom):
+			part = &arrays
 		}
-		decided, open = decided || clear, open || !clear
+		part.decided, part.open = part.decided || clear, part.open || !clear
 	}
-	if (open || openInt) && (decided || decidedInt && !openInt) && !a.assignedFrom(e, a.callsRebound) {
+	if (others.open || ints.open || arrays.open) && (others.decided || ints.wholly() || arrays.wholly()) && !a.assignedFrom(e, a.callsRebound) {
 		a.report(named(RiskyTruthyFalsyComparison, e.Span(), t.Describe()))
 	}
 }

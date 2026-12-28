@@ -46,7 +46,9 @@ func (a *Analyzer) callableArray(shape types.Type) trinary {
 	}
 	target = a.expand(target)
 	switch {
-	case !a.anyOf(target, namesObject), !a.anyOf(method, func(t types.Type) bool { return isUnknown(t) || isTemplate(t) || isString(t) }):
+	case !a.anyOf(target, namesObject), !a.anyOf(method, func(t types.Type) bool {
+		return isUnknown(t) || isTemplate(t) || isString(t) || t.Kind() == types.KindArrayKey
+	}):
 		return trinaryNo
 	case !a.allOf(method, func(t types.Type) bool { return t.Kind() == types.KindStringLit }):
 		return trinaryMaybe
@@ -116,18 +118,36 @@ func (a *Analyzer) calledOn(target types.Type, method string) (called, exists tr
 	return trinaryYes, trinaryYes
 }
 
-type methodTest func(a *Analyzer, k codex.Class, object bool, method string) types.Truth
+type memberTest func(a *Analyzer, k codex.Class, object bool, name string) types.Truth
 
-func (a *Analyzer) methodTruth(args ast.ArgList, mark int) types.Truth {
-	if args.Args().Len() <= methodExistsName {
+func (a *Analyzer) existsTruth(args ast.ArgList, mark int, test memberTest) types.Truth {
+	if args.Args().Len() <= testedMemberArg {
 		return types.MaybeTruthy
 	}
 	target, ok := a.evaluatedType(args.Args().At(0).Value(), mark)
-	method, named := a.evaluatedType(args.Args().At(methodExistsName).Value(), mark)
-	if !ok || !named || method.Kind() != types.KindStringLit {
+	member, named := a.evaluatedType(args.Args().At(testedMemberArg).Value(), mark)
+	if !ok || !named || member.Kind() != types.KindStringLit {
 		return types.MaybeTruthy
 	}
-	return a.testMethod(target, method.Literal(), (*Analyzer).hasMethod)
+	return a.testMember(target, member.Literal(), test)
+}
+
+func (a *Analyzer) propertyTruth(args ast.ArgList, mark int) types.Truth {
+	if args.Args().Len() == 0 {
+		return types.MaybeTruthy
+	}
+	if owner, ok := a.evaluatedType(args.Args().At(0).Value(), mark); !ok || !a.allOf(owner, isObject) {
+		return types.MaybeTruthy
+	}
+	return a.existsTruth(args, mark, (*Analyzer).hasProperty)
+}
+
+func (a *Analyzer) hasProperty(k codex.Class, _ bool, property string) types.Truth {
+	look, ok := k.Property(property)
+	if ok && look.Member().Origin() == codex.Declared && (look.Visibility() != symbols.Private || a.finalClass(k)) {
+		return types.AlwaysTruthy
+	}
+	return types.MaybeTruthy
 }
 
 func (a *Analyzer) pairTruth(pair ast.Expr, mark int) types.Truth {
@@ -139,16 +159,16 @@ func (a *Analyzer) pairTruth(pair ast.Expr, mark int) types.Truth {
 	if !ok || method.Kind() != types.KindStringLit || !a.allOf(target, isObject) {
 		return types.MaybeTruthy
 	}
-	return a.testMethod(target, method.Literal(), (*Analyzer).callsMethod)
+	return a.testMember(target, method.Literal(), (*Analyzer).callsMethod)
 }
 
-func (a *Analyzer) testMethod(target types.Type, method string, test methodTest) types.Truth {
+func (a *Analyzer) testMember(target types.Type, name string, test memberTest) types.Truth {
 	if !settled(target) {
 		return types.MaybeTruthy
 	}
 	truth, first := types.MaybeTruthy, true
 	for atom := range target.Atoms() {
-		has := a.testMethodOf(atom, method, test)
+		has := a.testMemberOf(atom, name, test)
 		if !first && has != truth {
 			return types.MaybeTruthy
 		}
@@ -157,15 +177,15 @@ func (a *Analyzer) testMethod(target types.Type, method string, test methodTest)
 	return truth
 }
 
-func (a *Analyzer) testMethodOf(target types.Type, method string, test methodTest) types.Truth {
+func (a *Analyzer) testMemberOf(target types.Type, name string, test memberTest) types.Truth {
 	switch target.Kind() {
 	case types.KindTemplate:
-		return a.testMethod(target.Bound(), method, test)
+		return a.testMember(target.Bound(), name, test)
 	case types.KindClassString:
-		return a.testMethod(target.Of(), method, test)
+		return a.testMember(target.Of(), name, test)
 	case types.KindIntersection:
 		for part := range target.Elems() {
-			if a.testMethodOf(part, method, test) == types.AlwaysTruthy {
+			if a.testMemberOf(part, name, test) == types.AlwaysTruthy {
 				return types.AlwaysTruthy
 			}
 		}
@@ -179,7 +199,7 @@ func (a *Analyzer) testMethodOf(target types.Type, method string, test methodTes
 	if !ok {
 		return types.MaybeTruthy
 	}
-	return test(a, k, isObject(target), method)
+	return test(a, k, isObject(target), name)
 }
 
 func declaredMethod(k codex.Class, method string) (codex.Lookup, bool) {

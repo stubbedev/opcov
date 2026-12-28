@@ -7,6 +7,8 @@ import (
 	"sync"
 	"unsafe"
 
+	memory "github.com/stubbedev/memory-go"
+
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
 	"github.com/stubbedev/phpkit/internal/cache"
@@ -60,7 +62,7 @@ type header struct {
 	sum  uint32
 }
 
-func (h *header) bytes() []byte { return packed.Of(h) }
+func (h *header) bytes() []byte { return memory.BorrowValueBytes(h) }
 
 func (h *header) checksum() uint32 {
 	return cache.Checksum(h.bytes()[:headerSummed])
@@ -107,8 +109,8 @@ const numRecords = 9
 
 func (r *records) sections() [numRecords][]byte {
 	return [numRecords][]byte{
-		packed.Bytes(r.classes), packed.Bytes(r.members), packed.Bytes(r.params), packed.Bytes(r.functions),
-		packed.Bytes(r.constants), packed.Bytes(r.includes), packed.Bytes(r.aliases), packed.Bytes(r.parts), packed.Bytes(r.names),
+		memory.BorrowBytes(r.classes), memory.BorrowBytes(r.members), memory.BorrowBytes(r.params), memory.BorrowBytes(r.functions),
+		memory.BorrowBytes(r.constants), memory.BorrowBytes(r.includes), memory.BorrowBytes(r.aliases), memory.BorrowBytes(r.parts), memory.BorrowBytes(r.names),
 	}
 }
 
@@ -137,7 +139,7 @@ func (t *Table) Encode(w io.Writer, src lexer.Stamp) error {
 	h := header{Header: tableFormat.Header(cache.Source{Stamp: src, Version: t.version, Mode: t.mode}), layout: t.layout}
 	records := t.records()
 	parts := records.sections()
-	sections := append(parts[:], packed.TextBytes(t.text))
+	sections := append(parts[:], memory.BorrowStringBytes(t.text))
 	for _, s := range sections {
 		h.body = cache.Update(h.body, s)
 	}

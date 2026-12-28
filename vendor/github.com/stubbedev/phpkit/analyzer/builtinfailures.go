@@ -3,49 +3,13 @@ package analyzer
 import "github.com/stubbedev/phpkit/types"
 
 const (
-	functionConvertUudecode   = "convert_uudecode"
-	functionGetBrowser        = "get_browser"
-	functionGlob              = "glob"
 	functionPack              = "pack"
-	functionRealpath          = "realpath"
 	functionStreamGetContents = "stream_get_contents"
-	functionStrpbrk           = "strpbrk"
 	functionUnpack            = "unpack"
 )
 
-var toleratedFailures = map[string]bool{
-	functionArrayCombine:             true,
-	functionBase64Decode:             true,
-	functionClassImplements:          true,
-	functionClassParents:             true,
-	functionClassUses:                true,
-	functionConvertUudecode:          true,
-	functionGetBrowser:               true,
-	functionGlob:                     true,
-	functionJSONEncode:               true,
-	functionKey:                      true,
-	functionMbConvertEncoding:        true,
-	functionPack:                     true,
-	functionPregGrep:                 true,
-	functionPregMatch:                true,
-	functionPregMatchAll:             true,
-	functionPregReplace:              true,
-	functionPregReplaceCallback:      true,
-	functionPregReplaceCallbackArray: true,
-	functionPregSplit:                true,
-	functionRealpath:                 true,
-	functionStrchr:                   true,
-	functionStreamGetContents:        true,
-	functionStristr:                  true,
-	functionStrpbrk:                  true,
-	functionStrrchr:                  true,
-	functionStrstr:                   true,
-	functionSubstr:                   true,
-	functionUnpack:                   true,
-}
-
 func (a *Analyzer) withFailure(function string, returned types.Type) types.Type {
-	if a.features&FeatureReportBuiltinFailures == 0 || !returned.Benevolent() || toleratedFailures[function] ||
+	if a.features&FeatureReportBuiltinFailures == 0 || !returned.Benevolent() || function == functionStreamGetContents ||
 		!a.anyOf(returned, isFalseAtom) && !a.anyOf(returned, isNull) || a.anyOf(returned, isFloat) {
 		return returned
 	}

@@ -451,6 +451,10 @@ func charSpec(c byte) spec {
 	return spec{text, text}
 }
 
+func castSpec(php, name string) spec {
+	return spec{php, TextLeftParen + name + TextRightParen}
+}
+
 var specs = [NumKinds]spec{
 	Invalid:               {php: phpInvalid},
 	InlineHTML:            {php: phpInlineHTML},
@@ -562,14 +566,14 @@ var specs = [NumKinds]spec{
 	PropertyConst:  {phpPropertyConst, TextPropertyConst},
 	TraitConst:     {phpTraitConst, TextTraitConst},
 
-	IntCast:    {php: phpIntCast},
-	FloatCast:  {php: phpFloatCast},
-	StringCast: {php: phpStringCast},
-	ArrayCast:  {php: phpArrayCast},
-	ObjectCast: {php: phpObjectCast},
-	BoolCast:   {php: phpBoolCast},
-	UnsetCast:  {php: phpUnsetCast},
-	VoidCast:   {php: phpVoidCast},
+	IntCast:    castSpec(phpIntCast, TextInt),
+	FloatCast:  castSpec(phpFloatCast, TextFloat),
+	StringCast: castSpec(phpStringCast, TextString),
+	ArrayCast:  castSpec(phpArrayCast, TextArray),
+	ObjectCast: castSpec(phpObjectCast, TextObject),
+	BoolCast:   castSpec(phpBoolCast, TextBool),
+	UnsetCast:  castSpec(phpUnsetCast, TextUnset),
+	VoidCast:   castSpec(phpVoidCast, TextVoid),
 
 	Attribute:                         {phpAttribute, TextAttribute},
 	PlusEqual:                         {phpPlusEqual, TextPlusEqual},

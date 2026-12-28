@@ -243,7 +243,7 @@ func (s stringSet) prefix() string {
 
 func (s stringSet) has(f StringFlags) bool {
 	for c := range s.constants.all() {
-		if literalFlags(c)&f != f {
+		if !hasFlags(c, f) {
 			return false
 		}
 	}

@@ -20,6 +20,7 @@ import (
 type Findings struct {
 	version     token.Version
 	macros      []macro
+	additions   []addition
 	bindings    []foundBinding
 	constructed []string
 	contextuals []ContextualBinding
@@ -27,6 +28,7 @@ type Findings struct {
 	models      []foundModel
 	attributes  []foundAttribute
 	migrates    bool
+	ownQuery    bool
 	arena       *types.Arena
 }
 
@@ -55,9 +57,12 @@ type Held func(path string) (*Findings, bool)
 // Find reads one file for Discover.
 func Find(f *phpfile.File, version token.Version) *Findings {
 	found := &Findings{version: version}
-	found.walk(f, f.Tree.Program().Node(), nil)
+	found.walk(f, f.Tree.Program().Node(), place{})
 	if slices.ContainsFunc(found.bindings, foundBinding.unknown) {
 		found.constructed = everyConstructed(f)
+	}
+	if addsByName(f) {
+		found.additions = append(found.additions, addition{})
 	}
 	if found.arena != nil {
 		found.arena.Freeze()
@@ -98,6 +103,8 @@ func everyConstructed(f *phpfile.File) []string {
 // add takes in what a file told. Later declarations win.
 func (app *App) add(found *Findings) {
 	app.macros = append(app.macros, found.macros...)
+	app.additions = append(app.additions, found.additions...)
+	app.ownQuery = app.ownQuery || found.ownQuery
 	app.contextuals = append(app.contextuals, found.contextuals...)
 	for _, b := range found.bindings {
 		app.bindFound(b, found.constructed)

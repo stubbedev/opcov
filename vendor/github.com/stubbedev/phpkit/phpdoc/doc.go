@@ -3,8 +3,10 @@ package phpdoc
 import (
 	"iter"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -61,6 +63,23 @@ type Doc struct {
 	nodes       []node
 	lists       []TypeID
 	p           parser
+}
+
+var docs = sync.Pool{New: func() any { return new(Doc) }}
+
+func Inspect(use func(*Doc)) {
+	d := docs.Get().(*Doc)
+	defer d.release()
+	use(d)
+}
+
+func (d *Doc) release() {
+	clear(d.Errors)
+	*d = Doc{
+		Tags: packed.Emptied(d.Tags), Errors: d.Errors[:0], nodes: packed.Emptied(d.nodes), lists: packed.Emptied(d.lists),
+		p: parser{toks: packed.Emptied(d.p.toks), stack: packed.Emptied(d.p.stack), lower: d.p.lower},
+	}
+	docs.Put(d)
 }
 
 func (d *Doc) Parse(src string, comment ast.Span) {

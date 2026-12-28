@@ -32,6 +32,9 @@ type constructorRun struct {
 	class    string
 	property string
 	exposed  bool
+	// callsSettled says that no method the constructor calls on $this sets the
+	// property.
+	callsSettled bool
 }
 
 func (u *memberUses) unsetByConstructor(p usedProperty) bool {
@@ -210,6 +213,7 @@ func (i *constructorRun) untouched(root ast.Node) bool {
 
 func (i *constructorRun) touched(root ast.Node) bool {
 	src, found := i.a.src.Text, false
+	var settled ast.NodeID
 	codex.WalkOwnCode(root, func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindPropertyFetch:
@@ -217,8 +221,12 @@ func (i *constructorRun) touched(root ast.Node) bool {
 			if _, named := codex.MemberName(fetch.Name(), src); named && codex.IsThis(fetch.Object(), src) {
 				return false
 			}
+		case ast.KindMethodCall:
+			if i.callsSettled {
+				settled = ast.Narrow[ast.MethodCall](n).Object().ID()
+			}
 		case ast.KindVariable:
-			found = found || ast.VariableName(src, ast.Narrow[ast.Variable](n)) == token.TextThis
+			found = found || n.ID() != settled && ast.VariableName(src, ast.Narrow[ast.Variable](n)) == token.TextThis
 		case ast.KindStaticCall:
 			found = found || !codex.ParentNamed(ast.Narrow[ast.StaticCall](n).Class(), i.a.src)
 		case ast.KindAssign:

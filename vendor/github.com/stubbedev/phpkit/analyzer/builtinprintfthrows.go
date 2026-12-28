@@ -229,7 +229,7 @@ func (c thrownCall) arrayValuesThrow(from, required int, uses []printfUse) types
 	}
 	values := c.args[from]
 	shape := values.typ
-	known := values.value.Kind() == ast.KindArray && shape.Kind() == types.KindShape && !shape.Unsealed() && requiredItems(shape) == shape.Len()
+	known := values.value.Kind() == ast.KindArray && types.IsSealedShape(shape) && requiredItems(shape) == shape.Len()
 	if required > 0 && (!known || shape.Len() < required) {
 		return c.class(token.TextValueError)
 	}

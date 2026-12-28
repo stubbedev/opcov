@@ -12,7 +12,7 @@ import (
 
 const (
 	msgInitializationCheck   = "property %s::$%s cannot be null, so the check only finds out whether it was ever set"
-	msgUninitializedProperty = "property %s::$%s has no default value and the constructor never sets it"
+	msgUninitializedProperty = "property %s::$%s has no default value and the constructor does not always set it"
 
 	neverAwaitsValue = symbols.Static | symbols.Promoted | symbols.Abstract | symbols.Unreadable | symbols.Unwritable
 )
@@ -36,7 +36,7 @@ func (a *Analyzer) initializationCheck(e ast.Expr, s *scope) {
 
 var initializationCodes = codes(UninitializedProperty, UnsetProperty)
 
-func (a *Analyzer) uninitializedProperties(k codex.Class, head ast.Span) {
+func (a *Analyzer) uninitializedProperties(k codex.Class, members ast.Nodes[ast.Member], head ast.Span) {
 	if !a.reports(initializationCodes) || k.Decl().Kind() != symbols.Class || anonymousClass(k) || !a.ancestorsKnown(k) {
 		return
 	}
@@ -49,9 +49,13 @@ func (a *Analyzer) uninitializedProperties(k codex.Class, head ast.Span) {
 	if constructed = constructed && !a.cb.Builtin(constructor.Declaring().File()); constructed {
 		run.follow(constructor.Member())
 	}
+	body, _ := a.ownConstructor(k, members)
 	for look := range k.Members() {
 		m := look.Member()
-		if m.Kind() != symbols.Property || !a.awaitsValue(look) || run.writes(m.Name()) {
+		if m.Kind() != symbols.Property || !a.awaitsValue(look) {
+			continue
+		}
+		if run.writes(m.Name()) && (body.IsNil() || run.writesBesides(constructor.Member(), m.Name()) || !a.skips(body, look)) {
 			continue
 		}
 		switch declared := look.Declaring().Name() == k.Name(); {
@@ -59,10 +63,21 @@ func (a *Analyzer) uninitializedProperties(k codex.Class, head ast.Span) {
 			a.breach(UninitializedProperty, memberHead(m), msgUninitializedProperty, k.Name(), m.Name())
 		case declared:
 			a.breach(UnsetProperty, memberHead(m), msgUninitializedProperty, k.Name(), m.Name())
-		case constructed && (look.Visibility() != symbols.Private || look.Declaring().Kind() == symbols.Trait):
+		case look.Visibility() != symbols.Private || look.Declaring().Kind() == symbols.Trait:
 			a.breach(UnsetProperty, head, msgUninitializedProperty, k.Name(), m.Name())
 		}
 	}
+}
+
+// skips tells whether the constructor can end without setting the property. A
+// private property that is unset where it returns early may be one that the class
+// only reads once it is set.
+func (a *Analyzer) skips(constructor ast.Block, property codex.Lookup) bool {
+	a.quiet++
+	defer func() { a.quiet-- }()
+	run := constructorRun{a: a, property: property.Name(), callsSettled: true}
+	state := run.run(constructor.Stmts())
+	return state == uninitialized || state == leaves && property.Visibility() != symbols.Private
 }
 
 func (a *Analyzer) readBeforeSet(k codex.Class, members ast.Nodes[ast.Member]) {
@@ -143,6 +158,10 @@ func (r *constructorReach) followAncestors(name string) {
 
 func (r *constructorReach) writes(property string) bool {
 	return slices.ContainsFunc(r.followed, func(m codex.Member) bool { return writesNamed(m, property) })
+}
+
+func (r *constructorReach) writesBesides(constructor codex.Member, property string) bool {
+	return slices.ContainsFunc(r.followed, func(m codex.Member) bool { return m != constructor && writesNamed(m, property) })
 }
 
 func (a *Analyzer) ancestorsKnown(k codex.Class) bool {

@@ -121,6 +121,7 @@ func (s *scope) detach(name string) {
 	if i := s.find(name); i >= 0 {
 		s.vars[i].alias = 0
 	}
+	s.letGo(name)
 }
 
 func (s *scope) replaceSlots(variable string) {
@@ -279,6 +280,7 @@ func (a *Analyzer) fill(r slotReference, value valued, s *scope) {
 		s.forgetPath(r.root)
 		return
 	}
+	a.provenReferencedWrite(r.property, filled.typ, s)
 	a.quiet++
 	a.overwrite(r.property, filled, s)
 	a.quiet--

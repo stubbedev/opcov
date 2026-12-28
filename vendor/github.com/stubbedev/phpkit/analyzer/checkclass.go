@@ -32,7 +32,7 @@ const (
 	throwablesOnly       = "Exception and Error"
 )
 
-func (a *Analyzer) classShape(k codex.Class, head ast.Span) {
+func (a *Analyzer) classShape(k codex.Class, members ast.Nodes[ast.Member], head ast.Span) {
 	a.ancestorKinds(k, head)
 	a.readonlyMismatch(k, head)
 	a.magicSerialization(k, head)
@@ -40,7 +40,7 @@ func (a *Analyzer) classShape(k codex.Class, head ast.Span) {
 	a.implementations(k, head)
 	a.ambiguousConstants(k, head)
 	a.contracts(k, head)
-	a.uninitializedProperties(k, head)
+	a.uninitializedProperties(k, members, head)
 	if k.Decl().Kind() == symbols.Enum {
 		a.enumShape(k, head)
 	}
@@ -80,6 +80,7 @@ func (a *Analyzer) usedTraits(k codex.Class, use ast.TraitUse) {
 		}
 		a.classNameCase(trait, r.Name, name.Span())
 		a.classUsed(trait, use.Span())
+		a.inheritsGeneric(k.Decl(), trait.Name(), use.Span())
 		a.traitsCompose(k, trait, name.Span())
 	}
 }

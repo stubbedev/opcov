@@ -65,6 +65,7 @@ const (
 	InvalidArrayAccess
 	InvalidOperand
 	ArrayToStringConversion
+	ObjectToStringConversion
 	DeprecatedUsage
 	InternalUsage
 	MissingThrowsDocblock
@@ -185,6 +186,7 @@ const (
 	RepeatedAttribute
 	NotAnAttribute
 	MissingArgument
+	SkippedArgument
 	DuplicateArgument
 	DisallowedNamedArgument
 	RequiredAfterOptional
@@ -293,6 +295,7 @@ const (
 	InvalidLiteralArgument
 	MixedStringOffsetAssignment
 	UnsafeGenericInstantiation
+	UnsafeDynamicInstantiation
 	UnusedConstructor
 	ImmutableDependency
 	MutableDependency
@@ -454,6 +457,7 @@ const (
 	codeInvalidArrayAccess                     = "invalid-array-access"
 	codeInvalidOperand                         = "invalid-operand"
 	codeArrayToStringConversion                = "array-to-string-conversion"
+	codeObjectToStringConversion               = "object-to-string-conversion"
 	codeDeprecatedUsage                        = "deprecated-usage"
 	codeInternalUsage                          = "internal-usage"
 	codeMissingThrowsDocblock                  = "missing-throws-docblock"
@@ -565,6 +569,7 @@ const (
 	codeRepeatedAttribute                      = "repeated-attribute"
 	codeNotAnAttribute                         = "not-an-attribute"
 	codeMissingArgument                        = "missing-argument"
+	codeSkippedArgument                        = "skipped-argument"
 	codeDuplicateArgument                      = "duplicate-argument"
 	codeDisallowedNamedArgument                = "disallowed-named-argument"
 	codeRequiredAfterOptional                  = "required-after-optional"
@@ -682,6 +687,7 @@ const (
 	codeInvalidLiteralArgument                 = "invalid-literal-argument"
 	codeMixedStringOffsetAssignment            = "mixed-string-offset-assignment"
 	codeUnsafeGenericInstantiation             = "unsafe-generic-instantiation"
+	codeUnsafeDynamicInstantiation             = "unsafe-dynamic-instantiation"
 	codeUnusedConstructor                      = "unused-constructor"
 	codeImmutableDependency                    = "immutable-dependency"
 	codeMutableDependency                      = "mutable-dependency"
@@ -838,6 +844,7 @@ const (
 	psalmInvalidArrayAccess                     = "InvalidArrayAccess"
 	psalmInvalidOperand                         = "InvalidOperand"
 	psalmArrayToStringConversion                = "InvalidCast"
+	psalmObjectToStringConversion               = psalmArrayToStringConversion
 	psalmDeprecatedUsage                        = "DeprecatedMethod"
 	psalmInternalUsage                          = "InternalMethod"
 	psalmMissingThrowsDocblock                  = "MissingThrowsDocblock"
@@ -1204,6 +1211,7 @@ const (
 	msgInvalidArrayAccess              = "offset %s accessed on %s"
 	msgInvalidOperand                  = "%s on %s and %s"
 	msgArrayToStringConversion         = "%s converts %s to a string"
+	msgObjectToStringConversion        = "%s cannot convert %s to a string"
 	msgDeprecatedUsage                 = "%s is deprecated"
 	msgForbiddenFunction               = "%s() is a debugging or shell function"
 	msgInternalUsage                   = "%s is internal"
@@ -1313,6 +1321,7 @@ const (
 	msgRepeatedAttribute               = "#[%s] is repeated but is not repeatable"
 	msgNotAnAttribute                  = "%s is used as an attribute but is not an attribute class"
 	msgMissingArgument                 = "%s is called without its required parameter $%s"
+	msgSkippedArgument                 = "%s has no known default for its skipped parameter $%s"
 	msgDuplicateArgument               = "%s is given its parameter $%s twice"
 	msgDisallowedNamedArgument         = "%s is given %s by name, which @no-named-arguments forbids"
 	msgRequiredAfterOptional           = "required parameter $%s follows the optional $%s, which PHP %s deprecates"
@@ -1377,6 +1386,7 @@ const (
 	shapeSubjectName
 	shapeSubjectNameType
 	shapeNameTypes
+	shapeType
 )
 
 type codeInfo struct {
@@ -1439,6 +1449,7 @@ var codeTable = [MaxCodes]codeInfo{
 	InvalidArrayAccess:                     {codeInvalidArrayAccess, psalmInvalidArrayAccess, 3, shapeNameType, msgInvalidArrayAccess},
 	InvalidOperand:                         {codeInvalidOperand, psalmInvalidOperand, 2, shapeReturn, msgInvalidOperand},
 	ArrayToStringConversion:                {codeArrayToStringConversion, psalmArrayToStringConversion, 2, shapeNameType, msgArrayToStringConversion},
+	ObjectToStringConversion:               {codeObjectToStringConversion, psalmObjectToStringConversion, 2, shapeNameType, msgObjectToStringConversion},
 	DeprecatedUsage:                        {codeDeprecatedUsage, psalmDeprecatedUsage, optional, shapeName, msgDeprecatedUsage},
 	InternalUsage:                          {codeInternalUsage, psalmInternalUsage, 2, shapeName, msgInternalUsage},
 	MissingThrowsDocblock:                  {codeMissingThrowsDocblock, psalmMissingThrowsDocblock, optional, shapeNameType, msgMissingThrowsDocblock},
@@ -1460,12 +1471,12 @@ var codeTable = [MaxCodes]codeInfo{
 	EmptyReturn:                            {codeEmptyReturn, psalmEmptyReturn, 3, shapeNameType, msgEmptyReturn},
 	NeverReturnStatement:                   {codeNeverReturnStatement, psalmNeverReturnStatement, 0, shapeName, msgNeverReturnStatement},
 	UnknownParamTag:                        {codeUnknownParamTag, psalmUnknownParamTag, 2, shapeFormatted, msgSpecific},
-	InvalidIterator:                        {codeInvalidIterator, psalmInvalidIterator, 3, shapeName, msgInvalidIterator},
-	PossiblyInvalidIterator:                {codePossiblyInvalidIterator, psalmPossiblyInvalidIterator, 7, shapeName, msgPossiblyInvalidIterator},
-	InvalidFunctionCall:                    {codeInvalidFunctionCall, psalmInvalidFunctionCall, 2, shapeName, msgInvalidFunctionCall},
-	PossiblyInvalidFunctionCall:            {codePossiblyInvalidFunctionCall, psalmPossiblyInvalidFunctionCall, 7, shapeName, msgPossiblyInvalidFunctionCall},
-	InvalidThrow:                           {codeInvalidThrow, psalmInvalidThrow, 3, shapeName, msgInvalidThrow},
-	PossiblyInvalidThrow:                   {codePossiblyInvalidThrow, psalmPossiblyInvalidThrow, 7, shapeName, msgPossiblyInvalidThrow},
+	InvalidIterator:                        {codeInvalidIterator, psalmInvalidIterator, 3, shapeType, msgInvalidIterator},
+	PossiblyInvalidIterator:                {codePossiblyInvalidIterator, psalmPossiblyInvalidIterator, 7, shapeType, msgPossiblyInvalidIterator},
+	InvalidFunctionCall:                    {codeInvalidFunctionCall, psalmInvalidFunctionCall, 2, shapeType, msgInvalidFunctionCall},
+	PossiblyInvalidFunctionCall:            {codePossiblyInvalidFunctionCall, psalmPossiblyInvalidFunctionCall, 7, shapeType, msgPossiblyInvalidFunctionCall},
+	InvalidThrow:                           {codeInvalidThrow, psalmInvalidThrow, 3, shapeType, msgInvalidThrow},
+	PossiblyInvalidThrow:                   {codePossiblyInvalidThrow, psalmPossiblyInvalidThrow, 7, shapeType, msgPossiblyInvalidThrow},
 	InvalidUnaryOperand:                    {codeInvalidUnaryOperand, psalmInvalidUnaryOperand, 2, shapeNameType, msgInvalidUnaryOperand},
 	InvalidComparison:                      {codeInvalidComparison, psalmInvalidComparison, 2, shapeReturn, msgInvalidComparison},
 	NonNullableCoalesce:                    {codeNonNullableCoalesce, psalmNonNullableCoalesce, 1, shapeName, msgNonNullableCoalesce},
@@ -1495,7 +1506,7 @@ var codeTable = [MaxCodes]codeInfo{
 	MixedMethodCall:                        {codeMixedMethodCall, psalmMixedMethodCall, mixedLevel, shapeNameType, msgInvalidMethodCall},
 	MixedPropertyAccess:                    {codeMixedPropertyAccess, psalmMixedPropertyFetch, mixedLevel, shapeNameType, msgInvalidPropertyAccess},
 	MixedArrayAccess:                       {codeMixedArrayAccess, psalmMixedArrayAccess, mixedLevel, shapeNameType, msgInvalidArrayAccess},
-	MixedIterator:                          {codeMixedIterator, psalmMixedIterator, mixedLevel, shapeName, msgInvalidIterator},
+	MixedIterator:                          {codeMixedIterator, psalmMixedIterator, mixedLevel, shapeType, msgInvalidIterator},
 	MixedConversion:                        {codeMixedConversion, psalmMixedConversion, mixedLevel, shapeNameType, msgMixedConversion},
 	InvalidClassConstantFetch:              {codeInvalidClassConstantFetch, psalmClassConstantFetch, 2, shapeNameType, msgInvalidConstantFetch},
 	PossiblyNullClassConstantFetch:         {codePossiblyNullClassConstantFetch, psalmClassConstantFetch, 8, shapeNameType, msgPossiblyNullConstantFetch},
@@ -1521,7 +1532,7 @@ var codeTable = [MaxCodes]codeInfo{
 	MismatchingDocblockPropertyType:        {codeMismatchingDocblockPropertyType, psalmMismatchingDocblockPropertyType, 2, shapeReturn, msgMismatchingDocblockPropertyType},
 	IncompatiblePropertyType:               {codeIncompatiblePropertyType, psalmIncompatiblePropertyType, 3, shapeReturn, msgIncompatiblePropertyType},
 	UnreadProperty:                         {codeUnreadProperty, psalmUnreadProperty, 4, shapeMember, msgUnreadProperty},
-	InvalidDestructuring:                   {codeInvalidDestructuring, psalmInvalidDestructuring, 3, shapeName, msgInvalidDestructuring},
+	InvalidDestructuring:                   {codeInvalidDestructuring, psalmInvalidDestructuring, 3, shapeType, msgInvalidDestructuring},
 	InvalidOffsetWrite:                     {codeInvalidOffsetWrite, psalmInvalidOffsetWrite, 3, shapeNameType, msgInvalidOffsetWrite},
 	InvalidOffsetValue:                     {codeInvalidOffsetValue, psalmInvalidOffsetValue, 3, shapeNameType, msgInvalidOffsetValue},
 	InvalidAncestorType:                    {codeInvalidAncestorType, psalmInvalidAncestorType, 2, shapeFormatted, msgInvalidAncestorType},
@@ -1529,8 +1540,8 @@ var codeTable = [MaxCodes]codeInfo{
 	UnwrittenProperty:                      {codeUnwrittenProperty, psalmUnwrittenProperty, 4, shapeMember, msgUnwrittenProperty},
 	ExcessTypeArguments:                    {codeExcessTypeArguments, psalmExcessTypeArguments, 2, shapeFormatted, msgExcessTypeArguments},
 	InvalidOffsetUnset:                     {codeInvalidOffsetUnset, psalmInvalidOffsetUnset, 0, shapeNameType, msgInvalidOffsetUnset},
-	EmptyIterator:                          {codeEmptyIterator, psalmEmptyIterator, 4, shapeName, msgEmptyIterator},
-	InvalidArrayUnpacking:                  {codeInvalidArrayUnpacking, psalmInvalidArrayUnpacking, 3, shapeName, msgInvalidArrayUnpacking},
+	EmptyIterator:                          {codeEmptyIterator, psalmEmptyIterator, 4, shapeType, msgEmptyIterator},
+	InvalidArrayUnpacking:                  {codeInvalidArrayUnpacking, psalmInvalidArrayUnpacking, 3, shapeType, msgInvalidArrayUnpacking},
 	StringKeyUnpacking:                     {codeStringKeyUnpacking, psalmInvalidArrayUnpacking, 3, shapeFormatted, msgStringKeyUnpacking},
 	InvalidArgumentUnpacking:               {codeInvalidArgumentUnpacking, psalmInvalidArgumentUnpacking, 5, shapeSubjectName, msgInvalidArgumentUnpacking},
 	ExcessAliasTypeArguments:               {codeExcessAliasTypeArguments, psalmExcessAliasTypeArguments, 0, shapeFormatted, msgExcessAliasTypeArguments},
@@ -1559,6 +1570,7 @@ var codeTable = [MaxCodes]codeInfo{
 	RepeatedAttribute:                      {codeRepeatedAttribute, psalmInvalidNoDiscard, 0, shapeName, msgRepeatedAttribute},
 	NotAnAttribute:                         {codeNotAnAttribute, psalmInvalidNoDiscard, 0, shapeName, msgNotAnAttribute},
 	MissingArgument:                        {codeMissingArgument, psalmTooFewArguments, 0, shapeSubjectName, msgMissingArgument},
+	SkippedArgument:                        {codeSkippedArgument, psalmTooFewArguments, 0, shapeSubjectName, msgSkippedArgument},
 	DuplicateArgument:                      {codeDuplicateArgument, psalmInvalidNamedArgument, 0, shapeSubjectName, msgDuplicateArgument},
 	DisallowedNamedArgument:                {codeDisallowedNamedArgument, psalmNamedArgumentNotAllowed, 0, shapeSubjectName, msgDisallowedNamedArgument},
 	RequiredAfterOptional:                  {codeRequiredAfterOptional, psalmDeprecatedSyntax, 0, shapeFormatted, msgRequiredAfterOptional},
@@ -1667,6 +1679,7 @@ var codeTable = [MaxCodes]codeInfo{
 	InvalidLiteralArgument:                 {codeInvalidLiteralArgument, psalmInvalidLiteralArgument, psalmRules, shapeFormatted, msgSpecific},
 	MixedStringOffsetAssignment:            {codeMixedStringOffsetAssignment, psalmMixedStringOffsetAssignment, psalmRules, shapeFormatted, msgSpecific},
 	UnsafeGenericInstantiation:             {codeUnsafeGenericInstantiation, psalmUnsafeGenericInstantiation, psalmRules, shapeFormatted, msgSpecific},
+	UnsafeDynamicInstantiation:             {codeUnsafeDynamicInstantiation, psalmUnsafeNewStatic, psalmRules, shapeFormatted, msgSpecific},
 	UnusedConstructor:                      {codeUnusedConstructor, psalmUnusedConstructor, optional, shapeFormatted, msgSpecific},
 	ImmutableDependency:                    {codeImmutableDependency, psalmImmutableDependency, psalmRules, shapeFormatted, msgSpecific},
 	MutableDependency:                      {codeMutableDependency, psalmMutableDependency, psalmRules, shapeFormatted, msgSpecific},
@@ -1871,6 +1884,14 @@ type Issue struct {
 
 func (i Issue) RestsOnPHPDoc() bool { return i.documented }
 
+func (i Issue) tellsSame(other Issue) bool {
+	if i.Code != other.Code || i.Span != other.Span {
+		return false
+	}
+	return i.subject == other.subject && i.name == other.name && i.position == other.position && i.counts == other.counts &&
+		types.Equal(i.types[0], other.types[0]) && types.Equal(i.types[1], other.types[1]) || i.Message() == other.Message()
+}
+
 func (i Issue) Message() string {
 	info := &codeTable[i.Code]
 	switch info.shape {
@@ -1892,6 +1913,8 @@ func (i Issue) Message() string {
 		return fmt.Sprintf(info.format, i.subject, i.name)
 	case shapeSubjectNameType:
 		return fmt.Sprintf(info.format, i.subject, i.name, i.types[0].Describe())
+	case shapeType:
+		return fmt.Sprintf(info.format, i.types[0].Describe())
 	case shapeFormatted:
 		return i.name
 	}
@@ -1922,6 +1945,10 @@ func named(code Code, at ast.Span, name string) Issue {
 
 func member(code Code, at ast.Span, class, name string) Issue {
 	return Issue{Code: code, Span: at, subject: subject{class: class, name: name}}
+}
+
+func described(code Code, at ast.Span, t types.Type) Issue {
+	return Issue{Code: code, Span: at, types: [2]types.Type{t}}
 }
 
 func typed(code Code, at ast.Span, name string, t types.Type) Issue {

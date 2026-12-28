@@ -10,8 +10,9 @@ import (
 	"sync"
 	"unsafe"
 
+	memory "github.com/stubbedev/memory-go"
+
 	"github.com/stubbedev/phpkit/internal/cache"
-	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/token"
 )
@@ -65,7 +66,7 @@ type header struct {
 	sum      uint32
 }
 
-func (h *header) bytes() []byte { return packed.Of(h) }
+func (h *header) bytes() []byte { return memory.BorrowValueBytes(h) }
 
 func (h *header) checksum() uint32 {
 	return cache.Checksum(h.bytes()[:headerSummed])
@@ -98,7 +99,7 @@ func (f *File) Encode(w io.Writer, src lexer.Stamp) error {
 	}
 	buf := make([]byte, headerSize, headerSize+h.diagnosticsSize())
 	buf = appendDiagnostics(buf, f.Errors, f.Warnings)
-	sections := [...][]byte{packed.Bytes(f.nodes), packed.Bytes(f.extra), packed.Bytes(f.docs)}
+	sections := [...][]byte{memory.BorrowBytes(f.nodes), memory.BorrowBytes(f.extra), memory.BorrowBytes(f.docs)}
 	h.body = cache.Checksum(buf[headerSize:])
 	for _, section := range sections {
 		h.body = cache.Update(h.body, section)

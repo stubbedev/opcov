@@ -36,7 +36,7 @@ func (a *Analyzer) nameCertainty(name types.Type) (trinary, bool) {
 		}
 		return trinaryMaybe, true
 	case types.KindStringLit:
-		return a.literalCallable(name.Literal()), true
+		return trinaryOf(a.cb.NamesCallable(name.Literal())), true
 	case types.KindClassString:
 		return trinaryMaybe, true
 	case types.KindShape:
@@ -51,11 +51,11 @@ func (a *Analyzer) nameAcceptedBy(callable, name types.Type, certainty trinary) 
 		return acceptsNone
 	case certainty == trinaryMaybe:
 		return acceptsSome
-	case !callable.HasSignature():
+	case !callable.HasSignature() && !callable.Pure():
 		return acceptsAll
 	}
-	c, ok := a.namedCallee(name)
-	if !ok || c.class != (codex.Class{}) && c.look.Visibility() != symbols.Public {
+	c, ok := a.reachableCallee(name)
+	if !ok {
 		return acceptsAll
 	}
 	fit := a.accepts(callable, a.arena.MapSignature(a.calleeCallable(c, types.CallableSpec{}), sameType, a.neverIfUnknown))
@@ -63,6 +63,40 @@ func (a *Analyzer) nameAcceptedBy(callable, name types.Type, certainty trinary) 
 		return acceptsAll
 	}
 	return fit
+}
+
+func (a *Analyzer) reachableCallee(name types.Type) (namedCallee, bool) {
+	c, ok := a.namedCallee(name)
+	return c, ok && (c.class == (codex.Class{}) || c.look.Visibility() == symbols.Public)
+}
+
+func (a *Analyzer) covers(declared, value types.Type) bool {
+	return a.allOf(value, func(atom types.Type) bool {
+		return a.check.Contains(declared, atom) ||
+			a.anyOf(declared, func(d types.Type) bool { return callableKind(d) && a.coversName(d, atom) }) ||
+			a.callableItemsFit(declared, atom, a.covers, a.check.Contains)
+	})
+}
+
+func (a *Analyzer) coversName(callable, name types.Type) bool {
+	certainty, ok := a.nameCertainty(name)
+	switch {
+	case !ok, certainty != trinaryYes, callable.Form() == types.Closure:
+		return false
+	case !callable.HasSignature() && !callable.Pure():
+		return true
+	}
+	c, ok := a.reachableCallee(name)
+	if !ok {
+		return true
+	}
+	signature := a.calleeCallable(c, types.CallableSpec{})
+	return a.check.Contains(callable, signature) && (!a.cb.Builtin(c.member.File()) || !passesTooMany(callable, signature))
+}
+
+func passesTooMany(caller, called types.Type) bool {
+	n := called.Len()
+	return n < caller.Len() && (n == 0 || !called.At(n-1).Variadic())
 }
 
 func (a *Analyzer) maybeInvokable(object types.Type) bool {

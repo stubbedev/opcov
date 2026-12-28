@@ -78,6 +78,7 @@ const (
 	TextNamespaceSeparator     = string(rune(CharBackslash))
 	TextLeftParen              = string(rune(CharLeftParen))
 	TextRightParen             = string(rune(CharRightParen))
+	TextPercent                = string(rune(CharPercent))
 	TextObjectOperator         = "->"
 	TextNullsafeObjectOperator = "?->"
 	TextEllipsis               = "..."
@@ -314,6 +315,7 @@ const (
 	TextPsalmExternalMutationFree = `Psalm\ExternalMutationFree`
 	TextDeprecatedClass           = "Deprecated"
 	TextArrayAccess               = "ArrayAccess"
+	TextArrayObject               = "ArrayObject"
 	TextCountable                 = "Countable"
 	TextThrowable                 = "Throwable"
 	TextDivisionByZero            = "DivisionByZeroError"

@@ -339,7 +339,7 @@ func (a *Analyzer) fetchedProperty(e ast.Expr, s *scope) (fetchedProperty, bool)
 		}
 		name, p.class, p.receiver = ast.VariableName(a.src.Text, v), target.class, target.receiver
 	}
-	look, ok := p.class.Property(name)
+	look, ok := a.reachedProperty(p.class, name, token.TextGet)
 	p.look = look
 	return p, ok
 }
@@ -357,7 +357,7 @@ func (a *Analyzer) mayBeUninitialized(e ast.Expr, p fetchedProperty, s *scope) b
 
 func (a *Analyzer) fetchable(e ast.Expr, p fetchedProperty) bool {
 	m := p.look.Member()
-	q := visibilityQuery{receiver: p.class, owner: p.look.Declaring(), kind: symbols.Property, name: p.look.Name()}
+	q := p.query()
 	static := m.Flags()&symbols.Static != 0
 	return m.Origin() != codex.PseudoProperty && static == (e.Kind() == ast.KindStaticPropertyFetch) &&
 		(q.owner.Name() == p.class.Name() || a.visible(q, p.look.Visibility()))
@@ -406,16 +406,26 @@ func (a *Analyzer) ownAssignment(statement ast.Stmt, property string) (ast.Expr,
 	if !ok {
 		return ast.Expr{}, false
 	}
-	assign, ok := ast.As[ast.Assign](e.Expr())
-	if !ok || assign.Op() != token.Equals {
-		return ast.Expr{}, false
+	for assign, ok := ast.As[ast.Assign](e.Expr()); ok && assign.Op() == token.Equals; assign, ok = ast.As[ast.Assign](assign.Value()) {
+		if a.targetsOwn(assign.Target(), property) {
+			return assign.Value(), true
+		}
 	}
-	fetch, ok := ast.As[ast.PropertyFetch](assign.Target())
+	return ast.Expr{}, false
+}
+
+func (a *Analyzer) targetsOwn(target ast.Expr, property string) bool {
+	for _, item := range codex.Destructured(target).All() {
+		if !item.IsNil() && a.targetsOwn(item.Value(), property) {
+			return true
+		}
+	}
+	fetch, ok := ast.As[ast.PropertyFetch](target)
 	if !ok || !isThis(fetch.Object(), a.src.Text) {
-		return ast.Expr{}, false
+		return false
 	}
 	name, ok := codex.MemberName(fetch.Name(), a.src.Text)
-	return assign.Value(), ok && name == property
+	return ok && name == property
 }
 
 func returns(statement ast.Stmt) bool {

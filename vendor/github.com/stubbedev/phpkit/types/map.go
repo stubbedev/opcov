@@ -5,14 +5,15 @@ type Mapping func(atom Type) (Type, bool)
 type mapping struct {
 	replace     Mapping
 	renormalize bool
+	shared      *shared
 }
 
 func (a *Arena) Map(t Type, replace Mapping) Type {
-	return a.mapped(t, mapping{replace: replace})
+	return a.mapped(t, mapping{replace: replace, shared: &shared{}})
 }
 
 func (a *Arena) Normalize(t Type) Type {
-	return a.mapped(t, mapping{replace: unreplaced, renormalize: true})
+	return a.mapped(t, mapping{replace: unreplaced, renormalize: true, shared: &shared{}})
 }
 
 func unreplaced(Type) (Type, bool) { return Type{}, false }
@@ -21,6 +22,15 @@ func (a *Arena) mapped(t Type, m mapping) Type {
 	if t.IsNil() {
 		return t
 	}
+	if done, ok := m.shared.seen(t); ok {
+		return done
+	}
+	out := a.mappedOnce(t, m)
+	m.shared.keep(t, out)
+	return out
+}
+
+func (a *Arena) mappedOnce(t Type, m mapping) Type {
 	if !t.IsUnion() {
 		if replaced, ok := m.replace(t); ok {
 			return a.Import(replaced)
@@ -73,7 +83,7 @@ func (a *Arena) mapped(t Type, m mapping) Type {
 	mark := len(a.parts)
 	for _, id := range t.all() {
 		child := Type{t.a, id}
-		sub := a.mapped(child, m)
+		sub := a.mappedMember(src.kind, child, m)
 		changed = changed || sub.a != child.a || sub.id != child.id
 		a.parts = append(a.parts, sub)
 	}
@@ -89,6 +99,38 @@ func (a *Arena) mapped(t Type, m mapping) Type {
 	}
 	a.drop(mark)
 	return out
+}
+
+// mappedMember keeps the names of the properties of an object shape.
+func (a *Arena) mappedMember(of Kind, member Type, m mapping) Type {
+	if of != KindObjectShape {
+		return a.mapped(member, m)
+	}
+	return a.withValue(member, a.mapped(member.Value(), m))
+}
+
+func (a *Arena) withValue(item, value Type) Type {
+	if item.a == a && value == item.Value() {
+		return item
+	}
+	return a.ShapeItem(item.Key(), value, item.Optional())
+}
+
+// MapProperties gives an object shape with other values for its properties.
+func (a *Arena) MapProperties(shape Type, value func(name string, held Type) Type) Type {
+	mark := len(a.parts)
+	defer a.drop(mark)
+	changed := false
+	for item := range shape.Elems() {
+		name, _ := item.Key().StringValue()
+		mapped := a.withValue(item, value(name, item.Value()))
+		changed = changed || mapped != item
+		a.parts = append(a.parts, mapped)
+	}
+	if !changed {
+		return shape
+	}
+	return a.ObjectShape(a.parts[mark:], shape.Unsealed())
 }
 
 func (a *Arena) drop(mark int) { a.parts = a.parts[:mark] }

@@ -8,7 +8,9 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
+	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/phpfile"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -28,7 +30,7 @@ const (
 	packageTools         = `Spatie\LaravelPackageTools\`
 )
 
-var migrationNeedles = [...][]byte{[]byte(LoadMigrationsMethod), []byte(runsMigrationsMethod), []byte(migratorKey), []byte(migratorName)}
+var migrationNeedles = [...][]byte{[]byte(LoadMigrationsMethod), []byte(runsMigrationsMethod), []byte(migratorKey), []byte(migratorName), []byte(pathOption)}
 
 // MentionsMigrations reports whether src may register migrations, which
 // LoadedMigrations tells from its calls.
@@ -43,36 +45,67 @@ func LoadsOnlyWhatItIsTold(class string) bool {
 }
 
 // LoadedMigrations gives the paths call registers, when it is a service
-// provider's loadMigrationsFrom(), the migrator's path() or runsMigrations() of
-// a package. known is false when the source does not tell every path.
-func (e Environment) LoadedMigrations(f *phpfile.File, call ast.MethodCall) (paths []string, known bool) {
-	param, registers := registeredIn(f, call)
-	switch {
-	case !registers:
+// provider's loadMigrationsFrom(), the migrator's path(), runsMigrations() of a
+// package or an Artisan call of a command that migrates with --path. known is
+// false when the source does not tell every path.
+func (e Environment) LoadedMigrations(f *phpfile.File, call ast.Node) (paths []string, known bool) {
+	r := registrationOf(f, call)
+	switch r.kind {
+	case notRegistering:
 		return nil, true
-	case param == token.TextNone:
+	case registersUnread:
 		return nil, false
+	case registersPaths:
+		return e.registered(f, r)
 	}
-	return e.registered(f, call, param)
+	return e.migrated(f, r)
 }
 
 // RegistersMigrations reports whether LoadedMigrations has something to tell
 // of call.
-func RegistersMigrations(f *phpfile.File, call ast.MethodCall) bool {
-	_, registers := registeredIn(f, call)
-	return registers
+func RegistersMigrations(f *phpfile.File, call ast.Node) bool {
+	return registrationOf(f, call).kind != notRegistering
 }
 
-func registeredIn(f *phpfile.File, call ast.MethodCall) (param string, registers bool) {
-	switch {
-	case f.Is(call.Name(), runsMigrationsMethod):
-		return token.TextNone, true
-	case f.Is(call.Name(), LoadMigrationsMethod) && f.IsThis(call.Object()):
-		return loadedPathsParam, true
-	case f.Is(call.Name(), migratorPathMethod) && isMigrator(f, call.Object()):
-		return migratorPathParam, true
+type registrationKind uint8
+
+const (
+	notRegistering registrationKind = iota
+	registersUnread
+	registersPaths
+	runsCommand
+)
+
+type registration struct {
+	kind     registrationKind
+	args     ast.ArgList
+	param    string
+	input    commandInput
+	position int
+	command  string
+}
+
+func registrationOf(f *phpfile.File, n ast.Node) registration {
+	switch n.Kind() {
+	case ast.KindMethodCall:
+		call := ast.Narrow[ast.MethodCall](n)
+		switch {
+		case f.Is(call.Name(), runsMigrationsMethod):
+			return registration{kind: registersUnread}
+		case f.Is(call.Name(), LoadMigrationsMethod) && f.IsThis(call.Object()):
+			return registration{kind: registersPaths, args: call.Args(), param: loadedPathsParam}
+		case f.Is(call.Name(), migratorPathMethod) && isMigrator(f, call.Object()):
+			return registration{kind: registersPaths, args: call.Args(), param: migratorPathParam}
+		case f.IsThis(call.Object()):
+			return commandRegistration(f, call.Name(), call.Args(), thisCallers[:])
+		}
+	case ast.KindStaticCall:
+		call := ast.Narrow[ast.StaticCall](n)
+		if isArtisan(f.ClassName(call.Class())) {
+			return commandRegistration(f, call.Name(), call.Args(), artisanCallers[:])
+		}
 	}
-	return token.TextNone, false
+	return registration{}
 }
 
 // isMigrator tells the migrator by how it is taken from the container. A
@@ -107,8 +140,8 @@ func namesMigrator(f *phpfile.File, x ast.Expr) bool {
 	return ok && (name == migratorKey || strings.EqualFold(strings.TrimPrefix(name, token.TextNamespaceSeparator), migratorClass))
 }
 
-func (e Environment) registered(f *phpfile.File, call ast.MethodCall, param string) (paths []string, known bool) {
-	x, ok := call.Args().Find(0, param, f.Src)
+func (e Environment) registered(f *phpfile.File, r registration) (paths []string, known bool) {
+	x, ok := r.args.Find(r.position, r.param, f.Src)
 	if !ok {
 		return nil, false
 	}
@@ -128,8 +161,8 @@ func (e Environment) registered(f *phpfile.File, call ast.MethodCall, param stri
 }
 
 func (e Environment) absolute(path string) string {
-	if filepath.IsAbs(path) {
-		return filepath.Clean(path)
+	if symbols.PathBaseOf(path) == symbols.Absolute {
+		return hostfs.OnVolumeOf(path, e.Root)
 	}
 	return filepath.Join(e.Root, path)
 }

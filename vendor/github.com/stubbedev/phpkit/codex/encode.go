@@ -7,6 +7,8 @@ import (
 	"sync"
 	"unsafe"
 
+	memory "github.com/stubbedev/memory-go"
+
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/internal/cache"
 	"github.com/stubbedev/phpkit/internal/packed"
@@ -18,7 +20,7 @@ import (
 
 const (
 	encodingMagic     = "phpcdx\x00\x01"
-	encodingFormat    = 12
+	encodingFormat    = 16
 	encodingName      = "codex file"
 	headerSize        = int(unsafe.Sizeof(header{}))
 	headerSummed      = int(unsafe.Offsetof(header{}.sum))
@@ -80,7 +82,7 @@ type header struct {
 	_    uint32
 }
 
-func (h *header) bytes() []byte { return packed.Of(h) }
+func (h *header) bytes() []byte { return memory.BorrowValueBytes(h) }
 
 func (h *header) checksum() uint32 {
 	return cache.Checksum(h.bytes()[:headerSummed])
@@ -133,11 +135,11 @@ func pack(r *records, text []byte, arena *types.Arena, body []byte) {
 	nodes, lists, arenaText := arena.Sections()
 	at := 0
 	for _, s := range [...][]byte{
-		packed.Bytes(r.classes), packed.Bytes(r.members), packed.Bytes(r.params), packed.Bytes(r.functions),
-		packed.Bytes(r.signatures), packed.Bytes(r.bodies), packed.Bytes(r.templates),
-		packed.Bytes(r.inherits), packed.Bytes(r.aliases), packed.Bytes(r.adaptations), packed.Bytes(r.attributes), packed.Bytes(r.asserts),
-		packed.Bytes(r.constants), packed.Bytes(r.issues), packed.Bytes(r.names), packed.Bytes(r.handed),
-		packed.Bytes(r.ids), packed.Bytes(r.fnAliases), nodes, lists, text, arenaText,
+		memory.BorrowBytes(r.classes), memory.BorrowBytes(r.members), memory.BorrowBytes(r.params), memory.BorrowBytes(r.functions),
+		memory.BorrowBytes(r.signatures), memory.BorrowBytes(r.bodies), memory.BorrowBytes(r.templates),
+		memory.BorrowBytes(r.inherits), memory.BorrowBytes(r.aliases), memory.BorrowBytes(r.adaptations), memory.BorrowBytes(r.attributes), memory.BorrowBytes(r.asserts),
+		memory.BorrowBytes(r.constants), memory.BorrowBytes(r.issues), memory.BorrowBytes(r.names), memory.BorrowBytes(r.handed),
+		memory.BorrowBytes(r.ids), memory.BorrowBytes(r.fnAliases), nodes, lists, text, arenaText,
 	} {
 		at += copy(body[at:], s)
 	}

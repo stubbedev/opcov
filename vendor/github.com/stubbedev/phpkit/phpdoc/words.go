@@ -57,6 +57,7 @@ const (
 	nameAllMethodsPure                  = "all-methods-pure"
 	nameAllMethodsImpure                = "all-methods-impure"
 	nameWeaklyPure                      = "weakly-pure"
+	nameWritesThis                      = "writes-this"
 	nameMutationFree                    = "mutation-free"
 	nameExternalMutationFree            = "external-mutation-free"
 	nameIfThisIs                        = "if-this-is"

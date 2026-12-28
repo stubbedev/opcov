@@ -73,7 +73,7 @@ func (a *Analyzer) follow(d declared) types.Type {
 	}
 	a.followedCalls, f.followed = sources.calls, true
 	a.body(f, body, s)
-	return a.flow.result
+	return a.flow.result.typ
 }
 
 func (a *Analyzer) enterFollowed() func() {
@@ -112,7 +112,7 @@ func (a *Analyzer) followedEntry(d declared) (function, ast.Block, *scope, bool)
 	default:
 		k = declaring
 	}
-	a.src.In, a.declaring = enclosing(k), k
+	a.src.In, a.declaring = k.Decl().Enclosing(), k
 	f, s, ok := a.methodEntry(k, trait, m)
 	return f, m.Body(), s, ok
 }

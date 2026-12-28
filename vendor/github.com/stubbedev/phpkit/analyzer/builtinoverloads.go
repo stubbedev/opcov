@@ -10,6 +10,10 @@ const (
 
 	localeNames     = 1
 	localeFallbacks = 2
+
+	methodSetValue  = "setValue"
+	storedInto      = 0
+	storedArguments = 2
 )
 
 var overloadedParameters = map[string]func(c Call, param int) (types.Type, bool){
@@ -49,7 +53,11 @@ func itemsParameter(c Call, param int) (types.Type, bool) {
 	if param != typing.arg {
 		return types.Type{}, false
 	}
-	passed, ok := typing.types(c)
+	ordered, ok := c.inParameterOrder()
+	if !ok {
+		return types.Type{}, false
+	}
+	passed, ok := typing.types(ordered)
 	if !ok {
 		return types.Type{}, false
 	}
@@ -76,4 +84,17 @@ func localeParameter(c Call, param int) (types.Type, bool) {
 	}
 	names := c.Arena.MixedArray(types.MaybeEmpty)
 	return c.Arena.Union(names, name, c.Arena.Null()), true
+}
+
+type propertyStoring struct{}
+
+func (propertyStoring) Callees() []Callee {
+	return []Callee{{Class: token.TextReflectionProp, Name: methodSetValue}}
+}
+
+func (propertyStoring) ParameterType(c Call, param int) (types.Type, bool) {
+	if param != storedInto || len(c.args) < storedArguments {
+		return types.Type{}, false
+	}
+	return c.Arena.Union(c.Arena.Object(), c.Arena.Null()), true
 }

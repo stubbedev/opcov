@@ -313,6 +313,9 @@ function fread($stream, $length) {}
 /** @param int<1, 2147483647> $timeout */
 function ftp_connect($hostname, $port, $timeout) {}
 
+/** @param int<1, 2147483647> $timeout */
+function ftp_ssl_connect($hostname, $port, $timeout) {}
+
 /** @param int<0, max> $size */
 function ftruncate($stream, $size) {}
 
@@ -1221,7 +1224,11 @@ function mime_content_type($filename) {}
  */
 function msgfmt_format_message($locale, $pattern, $values) {}
 
-/** @throws \ErrorException */
+/**
+ * @throws \ErrorException
+ * @throws \Error
+ * @throws \TypeError
+ */
 function msgpack_unpack($str, $object) {}
 
 /** @throws \ErrorException */
@@ -3027,9 +3034,6 @@ class ZipArchive
 
 class DOMNode
 {
-    /** @throws \Error */
-    public function __construct() {}
-
     /**
      * @throws \Error
      * @throws \ValueError
@@ -3041,36 +3045,6 @@ class DOMNode
      * @throws \ValueError
      */
     public function C14NFile($uri, $exclusive, $withComments, $xpath, $nsPrefixes) {}
-}
-
-class DOMCharacterData
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class DOMEntity
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class DOMNotation
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class DOMDocumentType
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class PDOStatement
-{
-    /** @throws \Error */
-    public function __construct() {}
 }
 
 class Directory
@@ -3085,37 +3059,16 @@ class Generator
     public function __construct() {}
 }
 
+class Iterator
+{
+    /** @throws \Error */
+    public function current() {}
+
+    /** @throws \Error */
+    public function key() {}
+}
+
 class WeakReference
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class IntlIterator
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class IntlPartsIterator
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class ReflectionUnionType
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class ReflectionIntersectionType
-{
-    /** @throws \Error */
-    public function __construct() {}
-}
-
-class ReflectionNamedType
 {
     /** @throws \Error */
     public function __construct() {}
@@ -3621,6 +3574,13 @@ class MessagePack
 
     /** @throws \ErrorException */
     public function setOption($option, $value) {}
+
+    /**
+     * @throws \ErrorException
+     * @throws \Error
+     * @throws \TypeError
+     */
+    public function unpack($str, $object) {}
 }
 
 class MessagePackUnpacker
@@ -3986,8 +3946,17 @@ class Set
      */
     public function join($glue) {}
 
-    /** @throws \ErrorException */
+    /**
+     * @throws \ErrorException
+     * @throws \TypeError
+     */
     public function sum() {}
+
+    /** @throws \ErrorException */
+    public function sort($comparator) {}
+
+    /** @throws \ErrorException */
+    public function sorted($comparator) {}
 }
 
 class Stack
@@ -4022,8 +3991,17 @@ class Vector
      */
     public function join($glue) {}
 
-    /** @throws \ErrorException */
+    /**
+     * @throws \ErrorException
+     * @throws \TypeError
+     */
     public function sum() {}
+
+    /** @throws \ErrorException */
+    public function sort($comparator) {}
+
+    /** @throws \ErrorException */
+    public function sorted($comparator) {}
 }
 
 class Map
@@ -4033,6 +4011,24 @@ class Map
      * @throws \TypeError
      */
     public function filter($callback) {}
+
+    /**
+     * @throws \ErrorException
+     * @throws \TypeError
+     */
+    public function sum() {}
+
+    /** @throws \ErrorException */
+    public function ksort($comparator) {}
+
+    /** @throws \ErrorException */
+    public function ksorted($comparator) {}
+
+    /** @throws \ErrorException */
+    public function sort($comparator) {}
+
+    /** @throws \ErrorException */
+    public function sorted($comparator) {}
 }
 
 class Deque
@@ -4049,8 +4045,17 @@ class Deque
      */
     public function join($glue) {}
 
-    /** @throws \ErrorException */
+    /**
+     * @throws \ErrorException
+     * @throws \TypeError
+     */
     public function sum() {}
+
+    /** @throws \ErrorException */
+    public function sort($comparator) {}
+
+    /** @throws \ErrorException */
+    public function sorted($comparator) {}
 }
 
 }
@@ -4225,8 +4230,9 @@ class Table
     public static function getMetrics($key, $from, $to, $namespace) {}
 
     /**
-     * @param string|int|array<string|int> $pattern
+     * @param scalar|null|\Stringable $pattern
      * @throws \ErrorException
+     * @throws \Error
      */
     public static function keys($pattern, $namespace) {}
 
@@ -4235,6 +4241,26 @@ class Table
      * @param int<1, max> $retention
      */
     public static function recordMetrics($key, $resolution, $retention, $metrics, $timestamp, $namespace) {}
+}
+
+}
+
+namespace Relay\Cluster {
+
+class FullscanGenerator
+{
+    /** @throws \Error */
+    public function __construct() {}
+}
+
+}
+
+namespace Relay\Table {
+
+class FullscanGenerator
+{
+    /** @throws \Error */
+    public function __construct() {}
 }
 
 }
@@ -4363,15 +4389,24 @@ function coreSpanEnd($span) {}
 
 /**
  * @param resource $connection
+ * @throws \TypeError
  * @throws \ArgumentCountError
  */
-function createDocumentScanResult($connection, $bucket, $scope, $collection, $scan_type, $options) {}
+function createDocumentScanResult(mixed $connection, mixed $bucket, mixed $scope, mixed $collection, mixed $scan_type, $options) {}
 
-/** @param resource $transactions */
-function createTransactionContext($transactions, $configuration) {}
+/**
+ * @param resource $transactions
+ * @throws \TypeError
+ * @throws \ArgumentCountError
+ */
+function createTransactionContext(mixed $transactions, $configuration) {}
 
-/** @param resource $connection */
-function createTransactions($connection, $configuration) {}
+/**
+ * @param resource $connection
+ * @throws \TypeError
+ * @throws \ArgumentCountError
+ */
+function createTransactions(mixed $connection, $configuration) {}
 
 /** @param resource $connection */
 function diagnostics($connection, $reportId, $options) {}

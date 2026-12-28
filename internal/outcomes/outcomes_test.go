@@ -288,7 +288,7 @@ func TestALoopThatMayBeEmptyNamesNoNonEmptyType(t *testing.T) {
 	source := loopsProject.source(t, path)
 	for target, want := range map[string]string{
 		"splitLookup":      "list<non-empty-string>",
-		"explodedByLookup": "list<lowercase-string>",
+		"explodedByLookup": "list<''>",
 		"offsetByLookup":   "list<2>",
 		"besidesKey":       "array<'b', 1>",
 		"character":        "string",

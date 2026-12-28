@@ -9,7 +9,6 @@ import (
 	memory "github.com/stubbedev/memory-go"
 
 	"github.com/stubbedev/phpkit/internal/offheap"
-	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -220,7 +219,7 @@ func writeNodes[T View[T]](b *Builder, n int, id func(int) NodeID) Nodes[T] {
 
 func (b *Builder) seal(root Program) (*File, error) {
 	words, at := b.reserve(len(b.parens) * parenWords)
-	copy(packed.Bytes(words), packed.Bytes(b.parens))
+	copy(memory.BorrowBytes(words), memory.BorrowBytes(b.parens))
 	b.file.root, b.file.parensAt = root.id, at
 	return b.file, b.err
 }

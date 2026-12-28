@@ -118,6 +118,13 @@ func Table(v token.Version) *symbols.Table {
 	})
 }
 
+// LaterClass reports whether PHP got the class only after v.
+func LaterClass(v token.Version, name string) bool {
+	_, now := Table(v).Class(name)
+	_, latest := Table(token.Latest).Class(name)
+	return latest && !now
+}
+
 // EncodeTable writes the symbol table of a version for DecodeTable.
 func EncodeTable(w io.Writer, v token.Version) error { return Table(v).Encode(w, lexer.Stamp{}) }
 

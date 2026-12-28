@@ -9,13 +9,13 @@ import (
 const generalizedDepthLimit = 2
 
 func (a *Analyzer) bothShaped(before, after types.Type) bool {
-	return a.anyOf(before, sealedShape) && a.anyOf(after, sealedShape) && !a.anyOf(before, generalArray)
+	return a.anyOf(before, types.IsSealedShape) && a.anyOf(after, types.IsSealedShape) && !a.anyOf(before, generalArray)
 }
 
-func unshaped(t types.Type) bool { return !sealedShape(t) }
+func unshaped(t types.Type) bool { return !types.IsSealedShape(t) }
 
 func (a *Analyzer) widenedShapes(before, after types.Type, depth int) types.Type {
-	grown := a.grownShapes(a.filter(before, sealedShape), a.filter(after, sealedShape), depth)
+	grown := a.grownShapes(a.filter(before, types.IsSealedShape), a.filter(after, types.IsSealedShape), depth)
 	was, now := a.filter(before, unshaped), a.filter(after, unshaped)
 	switch {
 	case now.Kind() == types.KindNever:
@@ -28,17 +28,17 @@ func (a *Analyzer) widenedShapes(before, after types.Type, depth int) types.Type
 
 func (a *Analyzer) grownShapes(before, after types.Type, depth int) types.Type {
 	empties := splitsEmptyShape(before) && splitsEmptyShape(after)
-	if !empties || !a.anyOf(before, emptyShape) && !a.anyOf(after, emptyShape) {
+	if !empties || !a.anyOf(before, types.IsEmptyShape) && !a.anyOf(after, types.IsEmptyShape) {
 		return a.grownKeys(before, after, depth)
 	}
-	filled := func(atom types.Type) bool { return !emptyShape(atom) }
+	filled := func(atom types.Type) bool { return !types.IsEmptyShape(atom) }
 	return a.arena.Union(a.grownKeys(a.filter(before, filled), a.filter(after, filled), depth), a.arena.Shape(types.ShapeSpec{}))
 }
 
 func splitsEmptyShape(shapes types.Type) bool {
 	filled := false
 	for atom := range shapes.Atoms() {
-		if !atom.NonEmpty() && !emptyShape(atom) {
+		if !atom.NonEmpty() && !types.IsEmptyShape(atom) {
 			return false
 		}
 		filled = filled || atom.NonEmpty()

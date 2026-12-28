@@ -241,7 +241,7 @@ func (f *File) parenSpan(id NodeID) Span {
 func (f *File) parenSpans() []parenSpan {
 	var parens []parenSpan
 	words := f.extra[f.parensAt:]
-	packed.Cut(&parens, packed.Bytes(words), uint32(len(words)/parenWords))
+	packed.Cut(&parens, memory.BorrowBytes(words), uint32(len(words)/parenWords))
 	return parens
 }
 

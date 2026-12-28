@@ -90,11 +90,13 @@ func (a *Analyzer) memberMissingTypes(decl codex.ClassLike, in codex.Class) {
 				typ = look.Type(a.arena)
 			}
 			where := subject{class: in.Name(), name: a.arena.Text(token.TextVariablePrefix, m.Name())}
-			if isImplicit(typ) {
+			if a.statesNothing(typ) {
 				a.report(named(MissingPropertyType, memberHead(m), where.String()))
 				continue
 			}
 			a.iterableValues(typ, missingType{where, place{tag: whereType}, memberHead(m)})
+		case m.Kind() == symbols.Constant:
+			a.iterableValues(m.DocType(), missingType{subject{class: in.Name(), name: m.Name()}, place{tag: whereType}, memberHead(m)})
 		}
 	}
 }
@@ -139,7 +141,7 @@ func (a *Analyzer) functionMissingTypes(fn codex.Member) {
 }
 
 func (a *Analyzer) parameterMissingTypes(p codex.Param, t types.Type, where subject, at ast.Span) {
-	if p.Native().IsNil() && isImplicit(t) {
+	if p.Native().IsNil() && a.statesNothing(t) {
 		a.report(Issue{Code: MissingParameterType, Span: at, subject: where, name: p.Name()})
 		return
 	}
@@ -147,7 +149,7 @@ func (a *Analyzer) parameterMissingTypes(p codex.Param, t types.Type, where subj
 }
 
 func (a *Analyzer) returnMissingTypes(native, t types.Type, where subject, at ast.Span) {
-	if native.IsNil() && isImplicit(t) {
+	if native.IsNil() && a.statesNothing(t) {
 		a.report(named(MissingReturnType, at, where.String()))
 		return
 	}
@@ -163,6 +165,14 @@ func varTagMissingType(variable string, at ast.Span) missingType {
 
 func isImplicit(t types.Type) bool {
 	return t.IsNil() || t.Kind() == types.KindMixed && t.Mixed() == types.MixedAny && !t.Explicit()
+}
+
+func (a *Analyzer) statesNothing(t types.Type) bool {
+	return isImplicit(t) || a.anyOf(t, a.meaningless)
+}
+
+func (a *Analyzer) meaningless(t types.Type) bool {
+	return t.Kind() == types.KindOperator && a.misappliedOperator(t) || a.namesMissingConstant(t)
 }
 
 func (a *Analyzer) iterableValues(t types.Type, m missingType) {
@@ -220,6 +230,10 @@ func valueless(t types.Type, out []types.Type) []types.Type {
 	case types.KindList:
 		if isImplicit(t.Value()) {
 			out = append(out, t)
+		}
+	case types.KindClassString:
+		if of := t.Of(); !of.IsNil() {
+			out = valueless(of, out)
 		}
 	case types.KindShape, types.KindObjectShape:
 		for item := range t.Elems() {

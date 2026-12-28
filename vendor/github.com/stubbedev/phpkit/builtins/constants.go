@@ -28,13 +28,14 @@ func Constant(v token.Version, name string) (consteval.Value, bool) {
 	return consteval.Value{}, false
 }
 
-func LaterConstant(v token.Version, name string) bool {
+// LaterConstant gives the value of a constant that only a version after v has.
+func LaterConstant(v token.Version, name string) (consteval.Value, bool) {
 	for c := range constantsNamed(name) {
 		if v < c.from {
-			return true
+			return c.value(), true
 		}
 	}
-	return false
+	return consteval.Value{}, false
 }
 
 func constantsNamed(name string) iter.Seq[constant] {

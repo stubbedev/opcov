@@ -19,6 +19,7 @@ const (
 	msgMethodContract    = "abstract method %s::%s() does not say what its implementations may change"
 	msgCircular          = "%s inherits from itself"
 	msgGenericNewStatic  = "new static() in generic %s is unsafe: a subclass can fix the type arguments"
+	msgDynamicNew        = "the class instantiated here may be a subclass of %s, which can change the constructor"
 )
 
 var contractCodes = codes(ImmutableDependency, MutableDependency)
@@ -143,6 +144,50 @@ func (a *Analyzer) genericNewStatic(k codex.Class, at ast.Span) {
 	if a.fn.member != (codex.Member{}) && mentionsStatic(a.fn.member.Type()) {
 		a.breach(UnsafeGenericInstantiation, at, msgGenericNewStatic, a.declaringName(k))
 	}
+}
+
+func (a *Analyzer) dynamicNew(source types.Type, at ast.Span) {
+	if !a.enabled.has(UnsafeDynamicInstantiation) {
+		return
+	}
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	for i := range source.NumAtoms() {
+		created, byName := source.Atom(i), false
+		if created.Kind() == types.KindClassString {
+			created, byName = created.Of(), true
+		}
+		a.typeBuf = a.receivers(created, a.typeBuf[:mark])
+		for _, object := range a.typeBuf[mark:] {
+			if name, unsafe := a.changeableConstructor(object, byName); unsafe {
+				a.breach(UnsafeDynamicInstantiation, at, msgDynamicNew, name)
+				return
+			}
+		}
+	}
+}
+
+func (a *Analyzer) changeableConstructor(object types.Type, byName bool) (string, bool) {
+	changeable := token.TextNone
+	fixes := func(part types.Type) bool {
+		k, ok := a.classNamed(part.Class())
+		if !ok {
+			return false
+		}
+		if k.Decl().Kind() == symbols.Class && (byName || !a.cb.Builtin(k.Decl().File())) {
+			changeable = k.Name()
+		}
+		ctor, hasCtor := k.Method(token.TextConstructor)
+		return a.consistentConstructor(k, ctor, hasCtor)
+	}
+	fixed := false
+	switch {
+	case isIntersection(object):
+		fixed = anyPart(object, func(part types.Type) bool { return part.Kind() == types.KindNamed && fixes(part) })
+	case object.Kind() == types.KindNamed:
+		fixed = fixes(object)
+	}
+	return changeable, !fixed && changeable != token.TextNone
 }
 
 func mentionsStatic(t types.Type) bool {

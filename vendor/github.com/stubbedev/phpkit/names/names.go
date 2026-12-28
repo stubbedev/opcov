@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	memory "github.com/stubbedev/memory-go"
+
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/internal/intern"
 	"github.com/stubbedev/phpkit/internal/packed"
@@ -100,9 +102,9 @@ func (r *resolver) resolve(prev *Table, tree *ast.File, src string, reused []ast
 func (r *resolver) pack() *Table {
 	entries, scopes, imports := uint32(len(r.entries)), uint32(len(r.scopes)), uint32(len(r.imports))
 	block := packed.Block(packed.Size[entry](entries) + packed.Size[scope](scopes) + packed.Size[importAt](imports) + len(r.text))
-	at := copy(block, packed.Bytes(r.entries))
-	at += copy(block[at:], packed.Bytes(r.scopes))
-	at += copy(block[at:], packed.Bytes(r.imports))
+	at := copy(block, memory.BorrowBytes(r.entries))
+	at += copy(block[at:], memory.BorrowBytes(r.scopes))
+	at += copy(block[at:], memory.BorrowBytes(r.imports))
 	copy(block[at:], r.text)
 	t := &Table{shapeLength: uint32(len(r.scoped.text))}
 	t.text = packed.Text(packed.Cut(&t.imports, packed.Cut(&t.scopes, packed.Cut(&t.entries, block, entries), scopes), imports))

@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -23,7 +24,12 @@ const (
 
 var guardTopics = [...]string{names.Function: guardFunctionTopic, names.Constant: guardConstantTopic, names.Class: guardClassTopic}
 
-const foldBuffer = 64
+const (
+	foldBuffer = 64
+	thisMember = token.TextThis + pathSeparator
+)
+
+var rebuildingMethods = [...]string{token.TextSleep, token.TextSerializeMethod, token.TextUnserializeMethod, token.TextCloneMethod}
 
 func appendTopic(dst []byte, topic string) []byte {
 	return append(append(append(dst, guardMark), topic...), guardMark)
@@ -134,4 +140,64 @@ func (a *Analyzer) callsNamed(c ast.Call, function string) bool {
 	}
 	called, _, found := a.calledFunction(c.Expr())
 	return found && strings.EqualFold(called, function)
+}
+
+func (a *Analyzer) constructedBy(k codex.Class, constructor ast.Block, s *scope, dst []variable) []variable {
+	if s.exited || rebuilt(k) || returns(constructor.Stmt()) || clonesWith(a.walking.members) {
+		return dst
+	}
+	for _, v := range s.vars {
+		if a.settledProperty(k, v) {
+			dst = append(dst, v)
+		}
+	}
+	return dst
+}
+
+func (a *Analyzer) settledProperty(k codex.Class, v variable) bool {
+	name, own := strings.CutPrefix(v.name, thisMember)
+	if !own || !v.path || v.maybe || v.typ.IsNil() {
+		return false
+	}
+	look, ok := k.Property(name)
+	if !ok || !nativelyReadonly(look.Member()) {
+		return false
+	}
+	declared := a.expand(a.memberType(look))
+	return !types.Equal(v.typ, declared) && a.check.Contains(declared, v.typ)
+}
+
+func rebuilt(k codex.Class) bool {
+	return slices.ContainsFunc(rebuildingMethods[:], func(name string) bool {
+		_, ok := k.Method(name)
+		return ok
+	})
+}
+
+func clonesWith(members ast.Nodes[ast.Member]) bool {
+	found := false
+	visit := func(n ast.Node) bool {
+		if c, ok := ast.As[ast.Clone](n); ok && !c.Args().IsNil() {
+			args := c.Args().Args()
+			found = found || args.Len() > 1 || args.Len() == 1 && args.At(0).Unpack()
+		}
+		return !found
+	}
+	for _, m := range members.All() {
+		ast.Walk(m, visit)
+	}
+	return found
+}
+
+func setsReadonly(k codex.Class) bool {
+	for m := range k.Decl().Members() {
+		if m.Kind() == symbols.Property && nativelyReadonly(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func nativelyReadonly(m codex.Member) bool {
+	return m.Flags()&(symbols.Readonly|symbols.Static) == symbols.Readonly
 }

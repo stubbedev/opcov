@@ -19,7 +19,7 @@ func (u printfUse) String() string {
 	if u.kind != printfValueUse {
 		return string(rune(token.CharAsterisk))
 	}
-	return string(rune(token.CharPercent)) + string(rune(u.specifier))
+	return token.TextPercent + string(rune(u.specifier))
 }
 
 func (a *Analyzer) placeholderValues(name string, valuesAt int, args []argument, at ast.Span) {

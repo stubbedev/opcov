@@ -78,6 +78,8 @@ func (c *Codebase) expandAtom(dst *types.Arena, atom types.Type, e expansion) (t
 		return c.namedConstant(dst, atom)
 	case types.KindShape:
 		return c.constKeyed(dst, atom)
+	case types.KindIntersection:
+		return c.openShapes(dst, atom, e)
 	case types.KindClassString:
 		if unresolvable(atom) {
 			return dst.Mixed(types.MixedAny), true
@@ -85,6 +87,52 @@ func (c *Codebase) expandAtom(dst *types.Arena, atom types.Type, e expansion) (t
 	}
 	return types.Type{}, false
 }
+
+func (c *Codebase) openShapes(dst *types.Arena, intersection types.Type, e expansion) (types.Type, bool) {
+	if !holdsArrays(intersection) {
+		return types.Type{}, false
+	}
+	parts := make([]types.Type, 0, intersection.Len())
+	for part := range intersection.Elems() {
+		parts = append(parts, c.expand(dst, part, e.deeper()))
+	}
+	rest := slices.IndexFunc(parts, isGenericArray)
+	if rest < 0 || !slices.ContainsFunc(parts, types.IsSealedShape) {
+		return types.Type{}, false
+	}
+	check := c.checkers.Get().(*types.Checker)
+	defer c.checkers.Put(check)
+	opened := parts[rest]
+	for at, part := range parts {
+		if at == rest {
+			continue
+		}
+		if types.IsSealedShape(part) {
+			part = opening(dst, part, parts[rest])
+		}
+		opened = check.Intersect(dst, opened, part)
+	}
+	return opened, opened.Kind() != types.KindNever
+}
+
+func holdsArrays(intersection types.Type) bool {
+	for part := range intersection.Elems() {
+		switch part.Kind() {
+		case types.KindArray, types.KindShape, types.KindAlias, types.KindAppliedAlias:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func opening(dst *types.Arena, shape, rest types.Type) types.Type {
+	spec := shape.Spec()
+	spec.List, spec.Unsealed, spec.RestKey, spec.RestValue = false, true, rest.Key(), rest.Value()
+	return dst.Shape(spec)
+}
+
+func isGenericArray(t types.Type) bool { return t.Kind() == types.KindArray }
 
 func unresolvable(t types.Type) bool {
 	return t.Kind() == types.KindClassString && t.Of().HoldsNonObjects()
@@ -133,7 +181,7 @@ func (c *Codebase) literalKey(dst *types.Arena, constant types.Type) types.Type 
 	if !ok {
 		return types.Type{}
 	}
-	switch key := dst.CastKey(value); key.Kind() {
+	switch key := dst.CastKey(c.Expand(dst, value)); key.Kind() {
 	case types.KindIntLit, types.KindStringLit, types.KindClassStringLit:
 		return key
 	}

@@ -258,6 +258,33 @@ class SplMaxHeap extends SplHeap
 }
 
 /**
+ * @template TStart
+ * @template TResume
+ * @template TReturn
+ * @template TSuspend
+ */
+final class Fiber
+{
+    /**
+     * @param TStart ...$args
+     * @return TSuspend|null
+     */
+    public function start(mixed ...$args): mixed {}
+
+    /**
+     * @param TResume $value
+     * @return TSuspend|null
+     */
+    public function resume(mixed $value = null): mixed {}
+
+    /** @return TSuspend|null */
+    public function throw(Throwable $exception): mixed {}
+
+    /** @return TReturn */
+    public function getReturn(): mixed {}
+}
+
+/**
  * @template TKey of object
  * @template TValue
  * @implements ArrayAccess<TKey, TValue>
@@ -352,7 +379,7 @@ function array_flip(array $array): array {}
  * @param Traversable<TKey, TValue>|array<TKey, TValue> $iterator
  * @return array<TKey, TValue>
  */
-function iterator_to_array(Traversable|array $iterator, bool $preserve_keys = true): array {}
+function iterator_to_array($iterator, bool $preserve_keys = true): array {}
 
 /** @return list<string> */
 function explode(string $separator, string $string, int $limit = PHP_INT_MAX): array {}
@@ -377,6 +404,9 @@ function preg_match_all(string $pattern, string $subject, &$matches = null, int 
 
 /** @return int<0, max> */
 function strlen(string $string): int {}
+
+/** @return int<0, max> */
+function inflate_get_read_len($context) {}
 
 /**
  * @return non-falsy-string|false
@@ -791,7 +821,7 @@ class RecursiveDirectoryIterator extends FilesystemIterator implements Recursive
 /** @return string|null */
 function sapi_windows_cp_conv(int|string $in_codepage, int|string $out_codepage, string $subject): ?string {}
 
-/** @return array{timed_out: bool, blocked: bool, eof: bool, unread_bytes: int, stream_type: string, wrapper_type: string, wrapper_data?: mixed, mode: string, seekable: bool, uri?: string, mediatype?: string, base64?: bool, crypto?: array{protocol: string, cipher_name: string, cipher_bits: int, cipher_version: string, alpn_protocol?: string}} */
+/** @return array{timed_out?: bool, blocked?: bool, eof?: bool, unread_bytes: int, stream_type: string, wrapper_type?: string, wrapper_data?: mixed, mode: string, seekable: bool, uri?: string, mediatype?: string, charset?: string, base64?: bool, crypto?: array{protocol: string, cipher_name: string, cipher_bits: int, cipher_version: string, alpn_protocol?: string}} */
 function stream_get_meta_data($stream): array {}
 
 /** @return array{notification?: string, options: array<mixed>} */
@@ -809,8 +839,85 @@ function lzf_compress($data) {}
 /** @return array|false */
 function mailparse_uudecode_all($fp) {}
 
+/**
+ * @param int $port
+ * @param bool $tcp_port
+ * @param int $persistent
+ * @param float $weight
+ * @param int $timeout
+ * @param bool $retry_interval
+ * @param callable|null $status
+ */
+function memcache_add_server($memcache, $host, $port, $tcp_port, $persistent, $weight, $timeout, $retry_interval, $status, $failure_callback) {}
+
+/** @return ($errors_and_or_warnings is 0|1|2 ? array|null : false) */
+function sqlsrv_errors($errors_and_or_warnings = SQLSRV_ERR_ALL) {}
+
+/** @return array|false */
+function gnupg_gettrustlist($res, $pattern) {}
+
+/** @param array $options */
+function gnupg_init($options) {}
+
+/** @param bool $secret_only */
+function gnupg_keyinfo($res, $pattern, $secret_only) {}
+
 /** @return array|false|null */
-function sqlsrv_errors() {}
+function gnupg_listsignatures($res, $kyeid) {}
+
+class gnupg
+{
+    /** @param array $options */
+    public function __construct($options) {}
+
+    /** @return array|false */
+    public function gettrustlist($pattern) {}
+
+    /** @param bool $secret_only */
+    public function keyinfo($pattern, $secret_only) {}
+
+    /** @return array|false|null */
+    public function listsignatures($kyeid) {}
+}
+
+/** @param callable|null $callback */
+function mailparse_msg_extract_part($fp, $msgbody, $callback) {}
+
+/** @param callable|null $callback */
+function mailparse_msg_extract_part_file($fp, $filename, $callback) {}
+
+/** @param callable|null $callback */
+function mailparse_msg_extract_whole_part_file($fp, $filename, $callback) {}
+
+/**
+ * @param string|null $class_name
+ * @param array|null $ctor_params
+ */
+function sqlsrv_fetch_object($stmt, $class_name, $ctor_params, $row, $offset) {}
+
+/**
+ * @param string|null $passphrase
+ * @param string|null $local_username
+ */
+function ssh2_auth_hostbased_file($session, $username, $hostname, $pubkeyfile, $privkeyfile, $passphrase, $local_username) {}
+
+/** @param string $passphrase */
+function ssh2_auth_pubkey($session, $username, $pubkey, $privkey, $passphrase) {}
+
+/**
+ * @param array|null $methods
+ * @param array|null $callbacks
+ */
+function ssh2_connect($host, $port, $methods, $callbacks) {}
+
+/**
+ * @param string|null $pty
+ * @param array|null $env
+ */
+function ssh2_exec($session, $command, $pty, $env, $width, $height, $width_height_type) {}
+
+/** @param array|null $env */
+function ssh2_shell($session, $termtype, $env, $width, $height, $width_height_type) {}
 
 /** @return object|false */
 function swoole_get_object_by_handle(int $handle) {}
@@ -867,6 +974,24 @@ class EvLoop
      * @param callable $callback
      */
     public function periodic($offset, $interval, $reschedule_cb, $callback, $data, $priority) {}
+}
+
+class MemcachePool
+{
+    /** @param float $timeout */
+    public function addserver($host, $tcp_port, $udp_port, $persistent, $weight, $timeout, $retry_interval, $status): bool {}
+
+    /** @param callable|null $failure_callback */
+    public function setserverparams(string $host, int $tcp_port, float $timeout, int $retry_interval, bool $status, $failure_callback): bool {}
+}
+
+class Memcache extends MemcachePool
+{
+    /**
+     * @param float $timeout
+     * @param callable|null $failure_callback
+     */
+    public function addserver($host, $tcp_port, $persistent, $weight, $timeout, $retry_interval, $status, $failure_callback): bool {}
 }
 
 class ZMQContext
@@ -978,12 +1103,62 @@ class Number
 }
 }
 
+namespace parallel {
+
+final class Sync
+{
+    /** @param string|int|float|bool|null $value */
+    public function __construct($value) {}
+
+    /** @return string|int|float|bool|null */
+    public function get() {}
+
+    /** @param string|int|float|bool|null $value */
+    public function set($value) {}
+}
+}
+
 namespace Ds {
 
+/** @template TValue */
+class Deque
+{
+    /** @param callable(TValue): bool $callback */
+    public function filter(callable $callback) {}
+}
+
+/**
+ * @template TKey
+ * @template TValue
+ */
 class Map
 {
+    /** @param callable(TKey, TValue): bool $callback */
+    public function filter(callable $callback) {}
+
     /** @return array|\stdClass */
     public function jsonSerialize() {}
+}
+
+/** @template TValue */
+interface Sequence
+{
+    /** @param callable(TValue): bool $callback */
+    public function filter(callable $callback);
+}
+
+/** @template TValue */
+class Set
+{
+    /** @param callable(TValue): bool $predicate */
+    public function filter(callable $predicate) {}
+}
+
+/** @template TValue */
+class Vector
+{
+    /** @param callable(TValue): bool $callback */
+    public function filter(callable $callback) {}
 }
 }
 

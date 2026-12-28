@@ -20,8 +20,10 @@ const undecided = types.AlwaysFalsy + 1
 
 var undecidable = decision{types.MaybeTruthy, types.MaybeTruthy}
 
+// openDecision leaves the truth of an expression to its type.
+var openDecision = decision{undecided, undecided}
+
 func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types.Type, decision) {
-	open := decision{undecided, undecided}
 	var truth decision
 	switch e.Kind() {
 	case ast.KindInstanceOf:
@@ -30,44 +32,61 @@ func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types
 		if truth.truth == types.MaybeTruthy && a.excluded(i, s) {
 			truth = certainly(types.AlwaysFalsy)
 		}
-		a.condition(e, truth)
+		if a.traitScope() && isThis(i.Operand(), a.src.Text) {
+			a.fn.asksUser = a.fn.asksUser || truth.truth != types.MaybeTruthy
+		} else {
+			a.condition(e, truth)
+		}
 	case ast.KindBinary:
-		truth = a.binaryTruth(ast.Narrow[ast.Binary](e), t, mark)
+		truth = a.binaryTruth(ast.Narrow[ast.Binary](e), t, mark, s)
 	case ast.KindUnary:
 		u := ast.Narrow[ast.Unary](e)
 		if u.Op() != token.Bang {
-			return t, open
+			return t, openDecision
 		}
 		a.condition(e, a.ownTruth(u.Operand(), mark).negated())
 		truth = a.sideTruth(u.Operand(), mark).negated()
 		t = a.arena.Bool()
 	case ast.KindCall, ast.KindMethodCall, ast.KindStaticCall:
-		if name, args, ok := a.calledFunction(e); ok && name == token.TextAssert && args.Args().Len() > 0 {
-			a.condition(e, a.ownTruth(args.Args().At(0).Value(), mark))
-			return t, open
+		if test, ok := a.assertedTest(e); ok {
+			a.condition(e, a.ownTruth(test, mark))
+			return t, openDecision
 		}
 		truth = a.decide(mark, func() types.Truth { return a.callTruth(e, mark, s) })
-		if truth.truth == types.MaybeTruthy && t.Kind() == types.KindTrue && a.assertsEquality(e) {
-			truth = certainly(types.AlwaysTruthy)
+		if truth.truth == types.MaybeTruthy && a.assertsEquality(e) {
+			switch t.Kind() {
+			case types.KindTrue:
+				truth = certainly(types.AlwaysTruthy)
+			case types.KindFalse:
+				truth = decision{types.AlwaysFalsy, types.MaybeTruthy}
+			}
 		}
 		if truth.truth == types.MaybeTruthy {
-			return t, open
+			return t, openDecision
 		}
 		if a.checked(e) {
 			a.condition(e, truth)
 		}
+		if a.asksVersion(e) || t.Kind() == types.KindVoid {
+			return t, openDecision
+		}
 	case ast.KindTernary:
 		a.condition(e, a.ownTruth(ast.Narrow[ast.Ternary](e).Cond(), mark))
-		return t, open
+		return t, openDecision
 	case ast.KindMatch:
 		a.exhaustive(ast.Narrow[ast.Match](e), mark)
-		return t, open
+		return t, openDecision
 	case ast.KindThrow:
 		return t, undecidable
 	default:
-		return t, open
+		return t, openDecision
 	}
 	return a.truthType(t, truth.truth), truth
+}
+
+func (a *Analyzer) asksVersion(e ast.Expr) bool {
+	name, _, ok := a.calledFunction(e)
+	return ok && (name == functionMethodExists || name == functionPropertyExists || name == functionIsA)
 }
 
 func (a *Analyzer) truthOf(t types.Type) types.Truth {
@@ -92,10 +111,10 @@ func (a *Analyzer) truthType(t types.Type, truth types.Truth) types.Type {
 func (a *Analyzer) condition(e ast.Expr, d decision) {
 	code := ImpossibleCondition
 	switch {
-	case d.truth == types.MaybeTruthy || !a.reports(conditionCodes) || a.inTrait():
+	case d.truth == types.MaybeTruthy || !a.reports(conditionCodes) || a.inTrait() || a.otherVersion:
 		return
 	case d.truth == types.AlwaysTruthy:
-		if e.ID() == a.flow.last {
+		if e.ID() == a.flow.last || a.checksOverflow(e) {
 			return
 		}
 		code = RedundantCondition
@@ -103,6 +122,11 @@ func (a *Analyzer) condition(e ast.Expr, d decision) {
 	issue := named(code, e.Span(), e.Span().Text(a.src.Text))
 	issue.documented = d.truth != d.natively
 	a.report(issue)
+}
+
+func (a *Analyzer) checksOverflow(e ast.Expr) bool {
+	_, args, ok := a.calledFunction(e)
+	return ok && a.infersFromValidParts() && args.Args().Len() == 1 && a.assignedFrom(args.Args().At(0).Value(), isArithmetic)
 }
 
 func (a *Analyzer) inTrait() bool {
@@ -120,9 +144,11 @@ func (a *Analyzer) ownTruth(e ast.Expr, mark int) decision {
 	return a.sideTruth(e, mark)
 }
 
-func checkedApart(e ast.Expr) bool {
+func checkedApart(e ast.Expr) bool { return e.Kind() == ast.KindTernary || tests(e) }
+
+func tests(e ast.Expr) bool {
 	switch e.Kind() {
-	case ast.KindInstanceOf, ast.KindTernary, ast.KindIsset, ast.KindEmpty:
+	case ast.KindInstanceOf, ast.KindIsset, ast.KindEmpty:
 		return true
 	case ast.KindUnary:
 		return ast.Narrow[ast.Unary](e).Op() == token.Bang
@@ -247,14 +273,14 @@ func (a *Analyzer) relation(t, against types.Type) types.Truth {
 	return types.MaybeTruthy
 }
 
-func (a *Analyzer) binaryTruth(b ast.Binary, held types.Type, mark int) decision {
-	truth := undecidable
+func (a *Analyzer) binaryTruth(b ast.Binary, held types.Type, mark int, s *scope) decision {
+	var truth decision
 	switch b.Op() {
 	case token.IsIdentical:
-		truth = a.decide(mark, func() types.Truth { return a.identity(b, mark) })
+		truth = a.decide(mark, func() types.Truth { return a.identity(b, mark, s) })
 		a.condition(b.Expr(), truth)
 	case token.IsNotIdentical:
-		truth = a.decide(mark, func() types.Truth { return negate(a.identity(b, mark)) })
+		truth = a.decide(mark, func() types.Truth { return negate(a.identity(b, mark, s)) })
 		a.condition(b.Expr(), truth)
 	case token.IsEqual:
 		truth = a.decide(mark, func() types.Truth { return a.looseEquality(b, mark) })
@@ -274,6 +300,8 @@ func (a *Analyzer) binaryTruth(b ast.Binary, held types.Type, mark int) decision
 		truth = a.logical(b, mark, types.AlwaysTruthy)
 	case token.Xor:
 		truth = a.exclusive(b, mark)
+	default:
+		return openDecision
 	}
 	return truth
 }
@@ -284,24 +312,61 @@ func (a *Analyzer) comparison(b ast.Binary, mark int) types.Truth {
 	if !lok || !rok || a.dynamic(b.Left()) || a.dynamic(b.Right()) {
 		return types.MaybeTruthy
 	}
-	lr, ok := intBounds(l)
-	if !ok {
-		return types.MaybeTruthy
-	}
-	rr, ok := intBounds(r)
-	if !ok {
-		return types.MaybeTruthy
-	}
 	switch b.Op() {
 	case token.GreaterThan:
-		lr, rr = rr, lr
-		fallthrough
-	case token.LessThan:
-		return ordered(lr.HasMax && rr.HasMin && lr.Max < rr.Min, lr.HasMin && rr.HasMax && lr.Min >= rr.Max)
+		return a.less(r, l)
 	case token.IsGreaterOrEqual:
-		lr, rr = rr, lr
+		return negate(a.less(l, r))
+	case token.IsSmallerOrEqual:
+		return negate(a.less(r, l))
 	}
-	return ordered(lr.HasMax && rr.HasMin && lr.Max <= rr.Min, lr.HasMin && rr.HasMax && lr.Min > rr.Max)
+	return a.less(l, r)
+}
+
+func (a *Analyzer) less(l, r types.Type) types.Truth {
+	ls, okLeft := a.splitOrdered(l)
+	rs, okRight := a.splitOrdered(r)
+	if !okLeft || !okRight {
+		return types.MaybeTruthy
+	}
+	always, never := true, true
+	for _, left := range ls {
+		for _, right := range rs {
+			if left.IsNil() || right.IsNil() {
+				continue
+			}
+			truth := lessAsInts
+			if a.anyOf(left, isBooleanOrNull) || a.anyOf(right, isBooleanOrNull) {
+				truth = lessAsBooleans
+			}
+			of := truth(left, right)
+			always, never = always && of == types.AlwaysTruthy, never && of == types.AlwaysFalsy
+		}
+	}
+	return ordered(always, never)
+}
+
+func lessAsBooleans(l, r types.Type) types.Truth {
+	left, right := types.Truthiness(l), types.Truthiness(r)
+	return ordered(left == types.AlwaysFalsy && right == types.AlwaysTruthy, left == types.AlwaysTruthy || right == types.AlwaysFalsy)
+}
+
+func lessAsInts(l, r types.Type) types.Truth {
+	lr, _ := intBounds(l)
+	rr, _ := intBounds(r)
+	return ordered(lr.HasMax && rr.HasMin && lr.Max < rr.Min, lr.HasMin && rr.HasMax && lr.Min >= rr.Max)
+}
+
+func isBooleanOrNull(t types.Type) bool { return isBoolean(t) || isNull(t) }
+
+func (a *Analyzer) splitOrdered(t types.Type) ([2]types.Type, bool) {
+	if _, ok := intBounds(t); ok {
+		return [2]types.Type{t}, true
+	}
+	if t.IsNil() || !a.anyOf(t, isInt) || !a.allOf(t, func(atom types.Type) bool { return isInt(atom) || isBooleanOrNull(atom) }) {
+		return [2]types.Type{}, false
+	}
+	return [2]types.Type{a.filter(t, isInt), a.filter(t, isBooleanOrNull)}, true
 }
 
 func ordered(always, never bool) types.Truth {
@@ -351,7 +416,7 @@ func negate(t types.Truth) types.Truth {
 	return t
 }
 
-func (a *Analyzer) identity(b ast.Binary, mark int) types.Truth {
+func (a *Analyzer) identity(b ast.Binary, mark int, s *scope) types.Truth {
 	l, lok := a.evaluatedType(b.Left(), mark)
 	r, rok := a.evaluatedType(b.Right(), mark)
 	if !lok || !rok || a.dynamic(b.Left()) || a.dynamic(b.Right()) {
@@ -360,7 +425,31 @@ func (a *Analyzer) identity(b ast.Binary, mark int) types.Truth {
 	if a.allOf(r, isNull) && a.maybeUnset(b.Left(), mark) || a.allOf(l, isNull) && a.maybeUnset(b.Right(), mark) {
 		return types.MaybeTruthy
 	}
-	return a.identical(l, r)
+	truth := a.related(a.evaluated(b.Left(), mark), a.evaluated(b.Right(), mark), a.flow.natively, a.identical)
+	if truth == types.MaybeTruthy && (a.namesRuledOutClass(b.Left(), r, s) || a.namesRuledOutClass(b.Right(), l, s)) {
+		return types.AlwaysFalsy
+	}
+	return truth
+}
+
+// namesRuledOutClass tells whether the class of an object is compared with
+// names of classes only, each of which an instanceof ruled out for the object.
+func (a *Analyzer) namesRuledOutClass(probing ast.Expr, names types.Type, s *scope) bool {
+	object, p, ok := a.probed(probing)
+	if !ok || p != probeClass {
+		return false
+	}
+	path, ok := a.objectPath(object)
+	if !ok {
+		return false
+	}
+	for atom := range names.Atoms() {
+		class, named := a.classObject(atom)
+		if !named || !a.ruledOut(s, path, class) {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Analyzer) identical(l, r types.Type) types.Truth {
@@ -432,12 +521,10 @@ func (a *Analyzer) withoutNativeType(class, property string) bool {
 }
 
 func (a *Analyzer) looseEquality(b ast.Binary, mark int) types.Truth {
-	l, lok := a.evaluatedType(b.Left(), mark)
-	r, rok := a.evaluatedType(b.Right(), mark)
-	if !lok || !rok || a.dynamic(b.Left()) || a.dynamic(b.Right()) {
+	if a.dynamic(b.Left()) || a.dynamic(b.Right()) {
 		return types.MaybeTruthy
 	}
-	return a.looseRelation(l, r)
+	return a.related(a.evaluated(b.Left(), mark), a.evaluated(b.Right(), mark), a.flow.natively, a.looseRelation)
 }
 
 func (a *Analyzer) looseRelation(l, r types.Type) types.Truth {
@@ -476,6 +563,9 @@ func (a *Analyzer) atomsLooselyEqual(x, y types.Type) types.Truth {
 				return ordered(equal, !equal)
 			}
 		}
+	}
+	if isInt(x) && isFloat(y) && beyondFloat(x, y) || isInt(y) && isFloat(x) && beyondFloat(y, x) {
+		return types.AlwaysFalsy
 	}
 	switch enumX, enumY := a.isEnum(x), a.isEnum(y); {
 	case unknownClassString(x) && isBoolean(y):
@@ -526,7 +616,19 @@ func (a *Analyzer) castsToNumber(text, number types.Type) bool {
 }
 
 func (a *Analyzer) neverLooselyEqual(t, other types.Type) bool {
-	return a.cb.Version() >= token.PHP80 && isInt(t) && nonNumericText(other) || numberOrString(t) && isArray(other) || isObject(t) && other.Kind() == types.KindNull
+	return a.cb.Version() >= token.PHP80 && isInt(t) && (nonNumericText(other) || fractional(other)) || isObject(t) && isString(other) && a.equalToText(t).Kind() == types.KindNever || numberOrString(t) && isArray(other) || isObject(t) && other.Kind() == types.KindNull
+}
+
+func fractional(t types.Type) bool {
+	n, ok := t.ScalarValue()
+	return ok && (isNumber(t) || numericText(t)) && !math.IsInf(n.FloatCast(), 0) && n.FloatCast() != math.Trunc(n.FloatCast())
+}
+
+func (a *Analyzer) equalToText(object types.Type) types.Type {
+	if a.cb.Version() < token.PHP80 || !a.refusesText(object) {
+		return object
+	}
+	return a.check.Intersect(a.arena, object, a.arena.Named(token.TextStringable, types.Exact))
 }
 
 func (a *Analyzer) neverNamesClass(class, other types.Type) bool {
@@ -642,17 +744,27 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 		switch name {
 		case functionInArray:
 			return a.membershipTruth(args, mark)
+		case functionArrayKeyExists, functionKeyExists:
+			return a.keyTruth(args, mark, s)
 		case functionMethodExists:
-			return a.methodTruth(args, mark)
+			return a.existsTruth(args, mark, (*Analyzer).hasMethod)
+		case functionPropertyExists:
+			return a.propertyTruth(args, mark)
 		case functionIsA:
 			return a.isATruth(args, mark)
+		case functionIsSubclassOf:
+			return a.isSubclassTruth(args, mark)
 		}
 		if name == functionIsCallable && args.Args().Len() > 0 && args.Args().At(0).Value().Kind() == ast.KindArray {
 			return a.pairTruth(args.Args().At(0).Value(), mark)
 		}
 	}
 	call, ok := a.asserting.at(e.ID())
-	if !ok || !call.asserts || !a.allOf(a.branches(call.declared.member.Type()), isBoolean) {
+	if !ok || !call.asserts {
+		return types.MaybeTruthy
+	}
+	want, tells := a.toldBy(call.declared.member.Type())
+	if !tells {
 		return types.MaybeTruthy
 	}
 	site := callSiteOf(e)
@@ -665,13 +777,12 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 	assertedMark := len(a.flow.asserted)
 	truth, seen := types.AlwaysTruthy, false
 	kindExists, autoloads := classExistsKinds[token.ToLowerASCII(call.declared.member.Name())]
-	for _, target := range a.asserted(call, site, argTypes, codex.AssertsIfTrue) {
-		if target.kind != codex.AssertsIfTrue || target.equality && !autoloads {
+	for _, target := range a.asserted(call, site, argTypes, want) {
+		if target.kind != want || target.equality && !autoloads {
 			continue
 		}
 		seen = true
-		arg := argTypes[target.index]
-		if target.unresolved || !a.known(arg) || !a.narrowable(assigned(target.arg)) && !shortCircuits(assigned(target.arg)) {
+		if target.unresolved || !a.known(target.given) || !a.testable(assigned(target.arg), call.declared.member) {
 			truth = types.MaybeTruthy
 			continue
 		}
@@ -679,7 +790,14 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 			_, call.held = a.pathType(d.Expr(), s)
 			a.asserting.put(e.ID(), call)
 		}
-		relation := a.relation(arg, target.typ)
+		tested := a.evaluated(target.arg, mark)
+		if !letsOverflowIn(target.native) {
+			tested.overflows = inRange
+		}
+		relation := a.related(tested, certain(target.typ), a.flow.natively, a.relation)
+		if relation == types.MaybeTruthy && a.excludesAll(s, assigned(target.arg), a.withOverflow(tested), target.typ) {
+			relation = types.AlwaysFalsy
+		}
 		if target.negated {
 			relation = negate(relation)
 		}
@@ -696,7 +814,7 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 		}
 	}
 	a.flow.asserted = a.flow.asserted[:assertedMark]
-	member, membered := a.memberTruth(call, site, argTypes, s)
+	member, membered := a.memberTruth(call, site, argTypes, s, want)
 	truth, seen = both(truth, member), seen || membered
 	a.typeBuf = a.typeBuf[:typeMark]
 	if autoloads && len(argTypes) > 0 && a.namesOtherKind(argTypes[0], kindExists) {
@@ -706,6 +824,29 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 		return types.MaybeTruthy
 	}
 	return truth
+}
+
+func (a *Analyzer) testable(e ast.Expr, test codex.Member) bool {
+	switch {
+	case a.narrowable(e) || shortCircuits(e):
+		return true
+	case throughCall(e) || a.infersFromValidParts() && strings.EqualFold(test.Name(), functionIsCallable):
+		return false
+	}
+	switch e.Kind() {
+	case ast.KindClassConstFetch:
+		return !a.infersFromValidParts()
+	case ast.KindInclude, ast.KindEval, ast.KindYield, ast.KindYieldFrom:
+		return false
+	}
+	return true
+}
+
+func (a *Analyzer) toldBy(returned types.Type) (want codex.AssertKind, tells bool) {
+	if !returned.IsNil() && returned.Kind() == types.KindVoid {
+		return codex.Asserts, true
+	}
+	return codex.AssertsIfTrue, a.allOf(a.branches(returned), isBoolean)
 }
 
 // assertsEquality tells whether the outcome of a call narrows its argument only
@@ -734,9 +875,9 @@ func both(x, y types.Truth) types.Truth {
 	return x
 }
 
-func (a *Analyzer) memberTruth(call asserting, site callSite, argTypes []types.Type, s *scope) (truth types.Truth, seen bool) {
+func (a *Analyzer) memberTruth(call asserting, site callSite, argTypes []types.Type, s *scope, want codex.AssertKind) (truth types.Truth, seen bool) {
 	truth = types.AlwaysTruthy
-	for target := range a.memberTargets(call, site, argTypes, codex.AssertsIfTrue) {
+	for target := range a.memberTargets(call, site, argTypes, want) {
 		if target.equality {
 			continue
 		}
@@ -780,7 +921,7 @@ func (a *Analyzer) membershipTruth(args ast.ArgList, mark int) types.Truth {
 	if literal && a.itemComparisonsUndecided(list.At(0).Value(), items) {
 		return types.MaybeTruthy
 	}
-	switch a.membershipRelation(needle, values) {
+	switch a.related(a.evaluated(list.At(0).Value(), mark), certain(values), a.flow.natively, a.membershipRelation) {
 	case types.AlwaysFalsy:
 		return types.AlwaysFalsy
 	case types.AlwaysTruthy:
@@ -789,6 +930,46 @@ func (a *Analyzer) membershipTruth(args ast.ArgList, mark int) types.Truth {
 		}
 	}
 	return types.MaybeTruthy
+}
+
+func (a *Analyzer) holdsKey(array, index ast.Expr, held, offset types.Type, s *scope) bool {
+	if a.infersFromValidParts() || !pure(index) || !a.narrowable(array) || !a.known(held) || !a.allOf(held, generalArray) {
+		return false
+	}
+	path, ok := s.get(a.dimKey(array, index))
+	return ok && !path.maybe && (path.bound == boundByKeyTest || literalKey(offset) && a.neverNull(path.typ))
+}
+
+func (a *Analyzer) keyTruth(args ast.ArgList, mark int, s *scope) types.Truth {
+	list := args.Args()
+	if list.Len() != 2 || list.At(0).Unpack() || list.At(1).Unpack() {
+		return types.MaybeTruthy
+	}
+	offset, _ := a.evaluatedType(list.At(0).Value(), mark)
+	array, _ := a.evaluatedType(list.At(1).Value(), mark)
+	if a.holdsKey(list.At(1).Value(), list.At(0).Value(), array, offset, s) {
+		return types.AlwaysTruthy
+	}
+	if offset.IsNil() || !a.allOf(offset, literalKey) || !a.known(array) || !a.allOf(array, isArray) {
+		return types.MaybeTruthy
+	}
+	key := a.arena.CastKey(offset)
+	switch {
+	case a.offsetExists(array, key) && !a.infersFromValidParts():
+		return types.AlwaysTruthy
+	case a.allOf(array, func(atom types.Type) bool { return a.lacksEvery(atom, key) }):
+		return types.AlwaysFalsy
+	}
+	return types.MaybeTruthy
+}
+
+func (a *Analyzer) lacksEvery(array, keys types.Type) bool {
+	if a.infersFromValidParts() && (generalArray(array) || array.Len() == 0) {
+		return false
+	}
+	return a.allOf(keys, func(key types.Type) bool {
+		return a.shapeLacks(array, key) || generalArray(array) && a.generalArrayLacks(array, key)
+	})
 }
 
 func (a *Analyzer) itemComparisonsUndecided(needle ast.Expr, haystack ast.Array) bool {

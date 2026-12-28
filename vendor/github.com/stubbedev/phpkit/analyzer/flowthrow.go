@@ -248,6 +248,7 @@ func (a *Analyzer) noteThrow(t types.Type, origin throwOrigin, at ast.Span) {
 func (a *Analyzer) declaredThrows(m codex.Member, at ast.Span) {
 	if !tagged(m) {
 		a.throwsAnything()
+		a.leaks(m, at)
 		return
 	}
 	mark := len(a.typeBuf)
@@ -265,24 +266,98 @@ func (a *Analyzer) calledThrows(e ast.Expr, d declared, args []argument) {
 		return
 	}
 	a.flow.noted = append(a.flow.noted, e.ID())
-	explicit := a.explicitThrows
-	defer func() {
-		if a.explicitThrows != explicit {
-			a.throwingCall = e.ID()
-		}
-	}()
+	written := callArgs(e)
+	if written.RestPlaceholder() {
+		return
+	}
+	defer a.throwingWithin(e.ID())()
+	a.convertedThrows(d, args, e.Span())
+	if a.invokesCallback(written, d) {
+		a.callbackThrows(d, args, e.Span())
+		return
+	}
+	a.declaredCallThrows(d, args, e.Span())
+}
+
+func (a *Analyzer) declaredCallThrows(d declared, args []argument, at ast.Span) {
 	switch {
-	case a.invokesCallback(callArgs(e), d) || d.kind == FunctionCall && a.takesCallback(d.member):
-		a.raisedByCalled(d, args, e.Span())
-		a.throwsAnything()
+	case d.kind == FunctionCall && a.takesCallback(d.member):
+		a.callbackThrows(d, args, at)
 	case !a.cb.Builtin(d.member.File()) && d.kind == FunctionCall:
-		a.declaredThrows(d.member, e.Span())
+		a.declaredThrows(d.member, at)
 	case !a.cb.Builtin(d.member.File()):
-		a.declaredThrows(a.inheritedThrows(d.look), e.Span())
+		a.declaredThrows(a.inheritedThrows(d.look), at)
 	case d.kind == FunctionCall:
-		a.builtinFunctionThrows(d.member, args, e.Span())
+		a.builtinFunctionThrows(d.member, args, at)
 	default:
-		a.builtinMethodThrows(d.look, args, e.Span())
+		a.builtinMethodThrows(d.look, args, at)
+	}
+}
+
+func (a *Analyzer) callbackThrows(d declared, args []argument, at ast.Span) {
+	a.raisedByCalled(d, args, at)
+	mark := len(a.argBuf)
+	defer func() { a.argBuf = a.argBuf[:mark] }()
+	callee, passed, ok := a.forwardedCall(d, args)
+	if !ok {
+		a.throwsAnything()
+		return
+	}
+	a.declaredCallThrows(callee, passed, at)
+}
+
+func (a *Analyzer) forwardedCall(d declared, args []argument) (declared, []argument, bool) {
+	if d.kind != FunctionCall || len(args) == 0 || args[firstArg].unpack || args[firstArg].name != token.TextNone {
+		return declared{}, nil, false
+	}
+	var passed []argument
+	switch d.member.Name() {
+	case functionCallUserFunc:
+		passed = args[secondArg:]
+	case functionCallUserFuncArray:
+		if len(args) != secondArg+1 {
+			return declared{}, nil, false
+		}
+		listed, ok := a.listedItems(args[secondArg])
+		if !ok {
+			return declared{}, nil, false
+		}
+		passed = listed
+	default:
+		return declared{}, nil, false
+	}
+	c, ok := a.knownCallee(args[firstArg].typ)
+	if !ok {
+		return declared{}, nil, false
+	}
+	kind := FunctionCall
+	if c.class != (codex.Class{}) {
+		kind = MethodCall
+	}
+	return declared{member: c.member, look: c.look, class: c.class, name: c.member.Name(), kind: kind, ok: true}, passed, true
+}
+
+func (a *Analyzer) listedItems(list argument) ([]argument, bool) {
+	if list.unpack || list.name != token.TextNone || !types.IsSealedShape(list.typ) {
+		return nil, false
+	}
+	mark := len(a.argBuf)
+	for item := range list.typ.Elems() {
+		if item.Optional() {
+			return nil, false
+		}
+		name, _ := item.Key().StringValue()
+		a.argBuf = append(a.argBuf, argument{name: name, typ: item.Value(), span: list.span})
+	}
+	return a.argBuf[mark:len(a.argBuf):len(a.argBuf)], true
+}
+
+func (a *Analyzer) throwingWithin(id ast.NodeID) func() {
+	explicit := a.explicitThrows
+	return func() {
+		if a.explicitThrows != explicit {
+			a.throwingCall = id
+		}
 	}
 }
 
@@ -299,6 +374,7 @@ func (a *Analyzer) constructorThrows(n ast.New, k codex.Class, ctor codex.Lookup
 		a.declaredThrows(documented, n.Span())
 	case n.Expr().ID() != a.flow.throwing || !k.Extends(token.TextThrowable):
 		a.throwsAnything()
+		a.leaks(m, n.Span())
 	}
 }
 
@@ -452,6 +528,7 @@ func (a *Analyzer) inert(t types.Type) bool {
 
 func (a *Analyzer) iterationThrows(f ast.Foreach, iterated types.Type) {
 	defer a.noteThrown(f.Stmt().ID(), a.entersThrowing())
+	a.traversalThrows(iterated, !f.Key().IsNil(), f.Subject().Span())
 	if !a.inert(iterated) {
 		a.impureAt()
 	}
@@ -720,7 +797,11 @@ func (a *Analyzer) throw(span ast.Span, thrown types.Type) {
 	if a.quiet > 0 || !a.enabled.has(MissingThrowsDocblock) || !settled(thrown) || a.catchesAround(thrown) {
 		return
 	}
-	a.flow.thrown = append(a.flow.thrown, throwSite{span: span, typ: thrown})
+	site := throwSite{span: span, typ: thrown}
+	if n := len(a.flow.thrown); n > 0 && a.flow.thrown[n-1] == site || a.reportedWithin(span, codes(UncaughtError), span) {
+		return
+	}
+	a.flow.thrown = append(a.flow.thrown, site)
 }
 
 func (a *Analyzer) catchesAround(thrown types.Type) bool {
@@ -738,6 +819,7 @@ func (a *Analyzer) undeclaredThrows(mark int) {
 	}
 	member, ok := a.current()
 	if !ok {
+		a.undeclarableThrows(a.flow.thrown[mark:])
 		return
 	}
 	typeMark := len(a.typeBuf)
@@ -746,11 +828,25 @@ func (a *Analyzer) undeclaredThrows(mark int) {
 	}
 	declared := a.typeBuf[typeMark:]
 	for _, site := range a.flow.thrown[mark:] {
-		if !a.declares(declared, site.typ) && !a.reportedWithin(site.span, codes(UncaughtError), site.span) {
+		if !a.declares(declared, site.typ) {
 			a.report(typed(MissingThrowsDocblock, site.span, a.fn.subject.String(), site.typ))
 		}
 	}
 	a.typeBuf = a.typeBuf[:typeMark]
+}
+
+// undeclarableThrows checks the errors that a closure or a property hook throws,
+// for which only a hook has a place to declare them.
+func (a *Analyzer) undeclarableThrows(sites []throwSite) {
+	if a.fn.hooked != token.TextNone {
+		look, _ := a.fn.class.Property(a.fn.hooked)
+		if look.Member().Body()&(codex.ThrowingGetHook|codex.ThrowingSetHook) != 0 {
+			return
+		}
+	}
+	for _, site := range sites {
+		a.provenCaught(site.typ, site.span)
+	}
 }
 
 func (a *Analyzer) declares(declared []types.Type, thrown types.Type) bool {

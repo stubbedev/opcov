@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/types"
 )
 
@@ -46,7 +47,7 @@ func (a *Analyzer) relateParts(target ast.Expr, value types.Type, s *scope) {
 // boundParts lists the variables a destructuring binds to a literal key,
 // leaving out one that holds something else than the part.
 func (a *Analyzer) boundParts(target ast.Expr, value types.Type, parts []boundPart, s *scope) []boundPart {
-	for i, item := range destructuredItems(target).All() {
+	for i, item := range codex.Destructured(target).All() {
 		if item.IsNil() || len(parts) == cap(parts) {
 			continue
 		}

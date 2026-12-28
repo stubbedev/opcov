@@ -51,6 +51,10 @@ const (
 	functionSocketAddrinfoLookup   = "socket_addrinfo_lookup"
 	classNumberFormatter           = "NumberFormatter"
 	methodCreate                   = "create"
+	classRelayTable                = `Relay\Table`
+	methodRecordMetrics            = "recordMetrics"
+	statsFieldMarks                = "+~="
+	mostStatsFields                = 256
 
 	packCodes           = "aAhHcCsSnvlLNViIqQJPfgGdeExXZ@"
 	packRepeats         = "0123456789*"
@@ -172,7 +176,7 @@ var raisedErrors = map[string]raisedError{
 	functionSessionSetCookieParams: raises(func(c thrownCall) bool { return len(c.args) == secondArg || c.holds(firstArg, isInt) }),
 	functionForwardStaticCall:      {token.TextError, func(c thrownCall) bool { return c.from.fn.inClass }},
 	functionForwardStaticCallArray: {token.TextError, func(c thrownCall) bool { return c.from.fn.inClass && passesKnownList(c) }},
-	token.TextDefine:               {token.TextErrorException, func(c thrownCall) bool { return c.holds(firstArg, c.from.undefinedConstant) }},
+	token.TextDefine:               {token.TextErrorException, definesFirst},
 	functionCallUserFuncArray:      {token.TextError, func(c thrownCall) bool { return passesKnownList(c) && c.holds(firstArg, c.from.knownCallback) }},
 	functionNumfmtCreate:           raises(namesLocale),
 	functionSocketAddrinfoLookup:   raises(func(c thrownCall) bool { return c.absentOr(thirdArg, addressHints) }),
@@ -184,6 +188,29 @@ var raisedByMethods = map[builtinMethod]raisedError{
 	{classSplFileObject, functionFputcsv}:     controlsCSV(secondArg),
 	{classSplFileObject, methodSetCSVControl}: controlsCSV(firstArg),
 	{classNumberFormatter, methodCreate}:      raises(namesLocale),
+	{classRelayTable, methodRecordMetrics}:    raises(recordsMetrics),
+}
+
+// recordsMetrics tells whether Relay\Table::recordMetrics() is given a
+// retention that is a multiple of the resolution, and fields it can keep.
+func recordsMetrics(c thrownCall) bool {
+	return c.holds(thirdArg, func(retention types.Type) bool {
+		return isIntLit(retention) && c.holds(secondArg, func(resolution types.Type) bool {
+			return isIntLit(resolution) && resolution.IntValue() > 0 && retention.IntValue()%resolution.IntValue() == 0
+		})
+	}) && c.holds(fourthArg, statsFields)
+}
+
+func statsFields(atom types.Type) bool {
+	if !types.IsSealedShape(atom) || !atom.NonEmpty() || atom.Len() > mostStatsFields {
+		return false
+	}
+	for item := range atom.Elems() {
+		if name, ok := item.Key().StringValue(); !ok || name == token.TextNone || strings.IndexByte(statsFieldMarks, name[0]) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // controlsCSV is for the functions that take a separator, an enclosure and an
@@ -197,7 +224,7 @@ func controlsCSV(at int) raisedError {
 // passesKnownList tells whether the arguments of an array are known and have
 // no names, so that they can be checked against the callback.
 func passesKnownList(c thrownCall) bool {
-	return c.holds(secondArg, func(atom types.Type) bool { return sealedShape(atom) && atom.IsList() })
+	return c.holds(secondArg, func(atom types.Type) bool { return types.IsSealedShape(atom) && atom.IsList() })
 }
 
 // knownCallback tells whether the parameters of a callback are known.
@@ -230,7 +257,7 @@ func isASCIILetter(r rune) bool { return r <= unicode.MaxASCII && token.IsLetter
 var addressHintKeys = strings.Fields(addressHintNames)
 
 func addressHints(atom types.Type) bool {
-	if !sealedShape(atom) {
+	if !types.IsSealedShape(atom) {
 		return false
 	}
 	for item := range atom.Elems() {
@@ -331,18 +358,28 @@ func (a *Analyzer) raisedByValue(by subject, args []argument, at ast.Span) {
 }
 
 func (a *Analyzer) raises(raised types.Type, by subject, at ast.Span) {
+	a.explicitThrows++
 	if a.anyOf(raised, isWarning) {
 		a.unprovenCall(by.String(), at)
 	}
 	a.provenCaught(raised, at)
 }
 
-func (a *Analyzer) undefinedConstant(name types.Type) bool {
-	if !isTextLiteral(name) {
+// definesFirst tells whether a define() cannot find its constant defined
+// already: it declares the constant once, outside of any function, or under a
+// defined() guard.
+func definesFirst(c thrownCall) bool {
+	if len(c.args) == 0 || c.args[firstArg].value.IsNil() {
 		return false
 	}
-	known, ok := a.cb.Constant(name.Literal())
-	return !ok || !a.cb.Builtin(known.File())
+	name, ok := c.args[firstArg].typ.StringValue()
+	if !ok {
+		return false
+	}
+	if known, ok := c.from.cb.Constant(name); ok && c.from.cb.Builtin(known.File()) {
+		return false
+	}
+	return c.from.fn.body.IsNil() && c.from.cb.DefinesFirst(name, c.from.file.Path(), c.args[firstArg].value.Span())
 }
 
 // stated tells whether the builtin accepts some values and not only fails for

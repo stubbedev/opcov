@@ -59,7 +59,7 @@ func (a *Arena) fold(op Operator, l, r Type) (Type, bool) {
 			if !ok {
 				return Type{}, false
 			}
-			t, ok := a.scalarLiteral(v)
+			t, ok := a.ScalarLiteral(v)
 			if !ok {
 				return Type{}, false
 			}
@@ -87,7 +87,7 @@ func (a *Arena) MapConstants(t Type, apply func(consteval.Value) (consteval.Valu
 			if !ok {
 				return Type{}, true
 			}
-			literal, ok := a.scalarLiteral(v)
+			literal, ok := a.ScalarLiteral(v)
 			if !ok {
 				return Type{}, true
 			}
@@ -125,7 +125,7 @@ func (t Type) ScalarValue() (consteval.Value, bool) {
 	return consteval.Value{}, false
 }
 
-func (a *Arena) scalarLiteral(v consteval.Value) (Type, bool) {
+func (a *Arena) ScalarLiteral(v consteval.Value) (Type, bool) {
 	switch v.Kind() {
 	case consteval.Null:
 		return a.Null(), true

@@ -14,7 +14,7 @@ type staticVar struct {
 }
 
 func (a *Analyzer) staticSites(body ast.Block) []staticVar {
-	if a.features&FeatureStaticVariablesFromUsages == 0 {
+	if a.features&FeatureStaticVariablesFromUsages == 0 || a.infersFromValidParts() {
 		return nil
 	}
 	var sites []staticVar
@@ -96,5 +96,86 @@ func (a *Analyzer) staticType(name string, declared types.Type) types.Type {
 		}
 		return v.typ
 	}
+	if a.infersFromValidParts() && a.keepsInitializer(name) {
+		return declared
+	}
 	return a.arena.Mixed(types.MixedAny)
+}
+
+// keepsInitializer tells whether nothing in the function writes the static
+// variable, so that it holds what it started with in every call. Psalm takes
+// any argument it is part of as a write, as the parameter may be by reference.
+func (a *Analyzer) keepsInitializer(name string) bool {
+	if a.fn.body.IsNil() {
+		return false
+	}
+	u := variableUses{a: a}
+	ast.Walk(a.fn.body.Node(), u.visit)
+	if u.opaque {
+		return false
+	}
+	w := staticWrites{a: a, name: name}
+	ast.Walk(a.fn.body.Node(), w.visit)
+	return !w.found
+}
+
+type staticWrites struct {
+	a     *Analyzer
+	name  string
+	found bool
+}
+
+func (w *staticWrites) visit(n ast.Node) bool {
+	switch n.Kind() {
+	case ast.KindArrowFunction, ast.KindFunctionDecl:
+		return false
+	case ast.KindClosure:
+		for _, use := range ast.Narrow[ast.Closure](n).Uses().All() {
+			w.found = w.found || use.ByRef() && ast.VariableName(w.a.src.Text, use.Var()) == w.name
+		}
+		return false
+	case ast.KindAssign:
+		as := ast.Narrow[ast.Assign](n)
+		w.writes(as.Target().Node())
+		if as.ByRef() {
+			w.writes(as.Value().Node())
+		}
+	case ast.KindUnary, ast.KindPostfix:
+		if operand, _, steps := stepped(ast.Narrow[ast.Expr](n)); steps {
+			w.writes(operand.Node())
+		}
+	case ast.KindArg:
+		w.writes(ast.Narrow[ast.Arg](n).Value().Node())
+	case ast.KindArrayItem:
+		if item := ast.Narrow[ast.ArrayItem](n); item.ByRef() {
+			w.writes(item.Value().Node())
+		}
+	case ast.KindForeach:
+		f := ast.Narrow[ast.Foreach](n)
+		w.writes(f.Key().Node())
+		w.writes(f.Value().Node())
+		if f.ByRef() {
+			w.writes(f.Subject().Node())
+		}
+	case ast.KindCatch:
+		w.writes(ast.Narrow[ast.Catch](n).Var().Node())
+	case ast.KindUnset, ast.KindGlobal:
+		w.writes(n)
+	}
+	return !w.found && !isDeclaration(n)
+}
+
+func (w *staticWrites) writes(target ast.Node) {
+	if target.IsNil() {
+		return
+	}
+	ast.Walk(target, func(n ast.Node) bool {
+		switch n.Kind() {
+		case ast.KindClosure, ast.KindArrowFunction:
+			return false
+		case ast.KindVariable:
+			w.found = w.found || ast.VariableName(w.a.src.Text, ast.Narrow[ast.Variable](n)) == w.name
+		}
+		return !w.found && !isDeclaration(n)
+	})
 }

@@ -38,6 +38,16 @@ func (t trinary) truth() types.Truth {
 	return types.MaybeTruthy
 }
 
+func trinaryOf(t types.Truth) trinary {
+	switch t {
+	case types.AlwaysTruthy:
+		return trinaryYes
+	case types.AlwaysFalsy:
+		return trinaryNo
+	}
+	return trinaryMaybe
+}
+
 func isTrue(t types.Type) trinary  { return likelihood(t, types.KindTrue) }
 func isFalse(t types.Type) trinary { return likelihood(t, types.KindFalse) }
 

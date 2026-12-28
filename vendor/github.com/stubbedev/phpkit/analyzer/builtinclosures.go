@@ -55,10 +55,11 @@ func (builtinClosureTyping) Callees() []Callee { return calleesOf(builtinClosure
 
 func (builtinClosureTyping) ClosureParams(c Call, arg int) ([]types.Type, bool) {
 	typing := builtinClosureParams[c.Callee.Name]
-	if arg != typing.arg {
+	ordered, ok := c.inParameterOrder()
+	if !ok || ordered.position(c.args[arg]) != typing.arg {
 		return nil, false
 	}
-	return typing.types(c)
+	return typing.types(ordered)
 }
 
 func (c Call) iterated() (key, value types.Type, ok bool) {
@@ -97,7 +98,7 @@ func mappedParams(c Call) ([]types.Type, bool) {
 			continue
 		}
 		for atom := range c.Args[i].Atoms() {
-			if sealedShape(atom) {
+			if types.IsSealedShape(atom) {
 				for item := range atom.Elems() {
 					a.typeBuf = append(a.typeBuf, item.Value())
 				}
@@ -121,7 +122,7 @@ func mappedParams(c Call) ([]types.Type, bool) {
 }
 
 func (a *Analyzer) largestSize(array types.Type) (int, bool) {
-	if array.IsNil() || !a.allOf(array, sealedShape) {
+	if array.IsNil() || !a.allOf(array, types.IsSealedShape) {
 		return 0, false
 	}
 	size := 0

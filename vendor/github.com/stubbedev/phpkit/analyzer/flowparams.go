@@ -17,7 +17,10 @@ func (a *Analyzer) memberType(look codex.Lookup) types.Type {
 	if a.cb.Builtin(m.File()) {
 		return look.Type(a.arena)
 	}
-	return a.described(look.InClass(a.arena, m.Native()), look.Type(a.arena))
+	if m.Native().Kind() == types.KindVoid && codex.ImpliesReturn(m.Name()) {
+		return a.arena.Void()
+	}
+	return look.Decided(a.arena, a.described)
 }
 
 func (a *Analyzer) decided(native, doc, def types.Type) types.Type {

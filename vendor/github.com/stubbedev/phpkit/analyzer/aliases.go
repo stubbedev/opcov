@@ -32,6 +32,7 @@ func (a *Analyzer) anythingRan(s *scope) {
 	for _, name := range a.fn.globals {
 		s.set(name, documented(a.annotated(name, a.global(name, a.arena.Mixed(types.MixedAny)))))
 	}
+	a.keptWritten(s)
 }
 
 // reachableWritten forgets the properties that code outside of the function can
@@ -125,15 +126,14 @@ func (a *Analyzer) aliasesWritten(target ast.Expr, s *scope) {
 	if !ok {
 		return
 	}
-	name, named := codex.MemberName(p.Name(), a.src.Text)
+	spelled := p.Name().Span().Text(a.src.Text)
 	a.quiet++
 	object := a.expr(p.Object(), s)
+	names := a.writtenNames(p.Name(), s)
 	a.quiet--
-	var classBuf [aliasBuffer]aliasedObject
-	var edgeBuf [aliasBuffer]objectAlias
-	written := classBuf[:0]
-	if key, ok := a.pathOf(p.Object()); ok {
-		written = aliasClass(written, key, s.objectAliases(edgeBuf[:0]))
+	var written []aliasedObject
+	if key, ok := a.stateKey(p.Object()); ok {
+		written = s.pushAliasesOf(key)
 	}
 	a.forgetMembers(s, func(root, rest string) bool {
 		key := root + rest
@@ -146,9 +146,11 @@ func (a *Analyzer) aliasesWritten(target ast.Expr, s *scope) {
 				return false
 			}
 			holder := key[:at+i]
-			label, _ := splitLabel(key[at+i+len(pathSeparator):])
-			at += i + len(pathSeparator) + len(label)
-			if named && label != name || slices.ContainsFunc(written, func(w aliasedObject) bool { return w.certain && w.key == holder }) {
+			at += i + len(pathSeparator)
+			label := propertyLabel(key[at:])
+			at += len(label)
+			if !a.mayNameSame(label, names, s) ||
+				label == spelled && slices.ContainsFunc(written, func(w aliasedObject) bool { return w.certain && w.key == holder }) {
 				continue
 			}
 			if held, ok := s.get(holder); !ok || a.mayBeSame(held.typ, object) {
@@ -156,6 +158,40 @@ func (a *Analyzer) aliasesWritten(target ast.Expr, s *scope) {
 			}
 		}
 		return false
+	})
+	s.popAliasClass(written)
+}
+
+func (a *Analyzer) writtenNames(name ast.Expr, s *scope) types.Type {
+	if text, ok := codex.MemberName(name, a.src.Text); ok {
+		return a.arena.StringLit(text)
+	}
+	return constantNames(a.expr(name, s))
+}
+
+func propertyLabel(text string) string {
+	member, _ := strings.CutPrefix(text, token.TextVariablePrefix)
+	label, _ := splitLabel(member)
+	return text[:len(text)-len(member)+len(label)]
+}
+
+// mayNameSame tells whether the property a path spells as label may be one of
+// names, which is nil for a name known only at run time.
+func (a *Analyzer) mayNameSame(label string, names types.Type, s *scope) bool {
+	if names.IsNil() {
+		return true
+	}
+	variable, dynamic := strings.CutPrefix(label, token.TextVariablePrefix)
+	if !dynamic {
+		return a.anyOf(names, func(name types.Type) bool { return name.Literal() == label })
+	}
+	held, ok := s.get(variable)
+	if !ok {
+		return true
+	}
+	read := constantNames(held.typ)
+	return read.IsNil() || a.anyOf(names, func(name types.Type) bool {
+		return a.anyOf(read, func(other types.Type) bool { return other.Literal() == name.Literal() })
 	})
 }
 
@@ -212,28 +248,47 @@ func (a *Analyzer) givenCode(d declared, args []argument) bool {
 // walkedByReference types an array whose values a callback took by reference,
 // through which it can write any value.
 func walkedByReference(c Call, arg int) (types.Type, bool) {
-	if arg != iteratedArg || c.from.strict&StrictAliases == 0 || len(c.Args) <= iterationCallArg ||
-		c.from.allOf(c.Args[iterationCallArg], c.from.takesValue) {
+	if arg != iteratedArg || len(c.Args) <= iterationCallArg {
 		return types.Type{}, false
+	}
+	callback, written := c.Args[iterationCallArg], c.Arena.Mixed(types.MixedAny)
+	switch {
+	case c.from.strict&StrictAliases != 0:
+		if c.from.allOf(callback, c.from.takesValue) {
+			return types.Type{}, false
+		}
+	case !c.from.anyOf(callback, c.from.takesReference):
+		return types.Type{}, false
+	default:
+		written = c.Arena.UnresolvedMixed()
+	}
+	if left, known := c.from.leftBy(c.args[iterationCallArg].value); known && c.Callee.Name == functionArrayWalk {
+		written = left.typ
 	}
 	return c.Arena.Map(c.Args[arg], func(atom types.Type) (types.Type, bool) {
 		if !isArray(atom) {
 			return types.Type{}, false
 		}
-		size := types.MaybeEmpty
-		if atom.NonEmpty() {
-			size = types.NonEmptySize
-		}
 		key, _ := c.from.keyValue(atom)
-		return c.Arena.Array(key, c.Arena.Mixed(types.MixedAny), size), true
+		return c.from.revalued(atom, key, written), true
 	}), true
 }
 
 func (a *Analyzer) takesValue(callable types.Type) bool {
+	callable, known := a.knownSignature(callable)
+	return known && (callable.Len() == 0 || !callable.At(0).ByRef())
+}
+
+func (a *Analyzer) takesReference(callable types.Type) bool {
+	callable, known := a.knownSignature(callable)
+	return known && callable.Len() > 0 && callable.At(0).ByRef()
+}
+
+func (a *Analyzer) knownSignature(callable types.Type) (types.Type, bool) {
 	if callable.Kind() != types.KindCallable {
 		callable, _ = a.namedCallable(callable)
 	}
-	return !callable.IsNil() && callable.HasSignature() && (callable.Len() == 0 || !callable.At(0).ByRef())
+	return callable, !callable.IsNil() && callable.HasSignature()
 }
 
 func (w *ownWalk) onlyReads(class codex.Class) bool {

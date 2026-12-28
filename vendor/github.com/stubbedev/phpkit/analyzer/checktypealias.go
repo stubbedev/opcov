@@ -191,8 +191,10 @@ func (a *Analyzer) misappliedOperator(t types.Type) bool {
 		switch operand := a.expand(a.arena.Import(atom.At(0))); atom.Operator() {
 		case types.KeyOf, types.ValueOf:
 			found = a.allOf(operand, isScalar)
-		case types.IntMask:
-			found = !a.allOf(operand, isIntLit)
+		case types.IntMask, types.IntMaskOf:
+			for bits := range atom.Elems() {
+				found = found || !a.allOf(a.expand(a.arena.Import(bits)), isIntLit)
+			}
 		case types.OffsetOf:
 			key := a.expand(a.arena.Import(atom.At(1)))
 			found = operand.Kind() == types.KindShape && literalKey(key) && a.offsetPresence(operand, key) == absent
@@ -210,7 +212,7 @@ func (a *Analyzer) contradicts(t types.Type) bool {
 			r := atom.Range()
 			found = found || r.HasMin && r.HasMax && r.Min > r.Max
 		case types.KindIntersection:
-			found = found || a.disjoint(atom.Elems())
+			found = found || !a.mergesShapes(atom) && a.disjoint(atom.Elems())
 		case types.KindClassString:
 			of := atom.Of()
 			found = found || !of.IsNil() && !a.namesObjects(of)
@@ -223,7 +225,7 @@ func (a *Analyzer) contradicts(t types.Type) bool {
 func (a *Analyzer) namesObjects(t types.Type) bool {
 	t = a.expand(a.templateBounds(a.arena.Import(t)))
 	return isUnknown(t) || a.allOf(t, func(atom types.Type) bool {
-		return isObject(atom) || atom.Kind() == types.KindIntersection || unresolved(atom)
+		return isObject(atom) || onlyClosure(atom) || unresolved(atom)
 	})
 }
 

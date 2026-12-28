@@ -30,6 +30,9 @@ const (
 	// write it has run, or the same property of what may be the same object is
 	// written.
 	StrictAliases
+	// StrictNativeBranches checks a branch that only doc types rule out with
+	// the native types its variables have there.
+	StrictNativeBranches
 )
 
 type Feature uint64
@@ -81,6 +84,9 @@ const (
 	// FeatureTrustCallables keeps what is known of $this when a callable the
 	// analyzer cannot see runs.
 	FeatureTrustCallables
+	// FeatureCheckListsAmongShapes reports an item that a shape holds and a list
+	// in union with it may lack.
+	FeatureCheckListsAmongShapes
 )
 
 const BleedingEdge = FeatureStaticVariablesFromUsages | FeatureClosureSignaturesFromUsages |
@@ -126,12 +132,13 @@ type Config struct {
 	Strict     Strictness
 	Features   Feature
 	Extenders  []Extender
+	Pragmas    Pragmas
 	Analysed   func(path string) bool
 	Load       func(path string) Input
 }
 
 func Configure(level Level) Config {
-	var c Config
+	c := Config{Pragmas: AllPragmas}
 	for code := range registeredCodes() {
 		if codeTable[code].level <= level {
 			c.Severities[code] = Error
@@ -160,7 +167,7 @@ func (c *Config) EnableStrictRules() {
 func (c *Config) EnablePsalmRules() {
 	c.Features |= FeatureReportPurityOverrides | FeatureIgnoreClosedResources | FeatureCheckForeachReferences |
 		FeatureReportMagicMethods | FeatureReportMagicProperties | FeatureReportBuiltinFailures | FeatureCheckCallableUnions |
-		FeatureInferFromValidParts | FeatureReportConditionsOnce | FeatureCheckInstantiatedTypes
+		FeatureInferFromValidParts | FeatureReportConditionsOnce | FeatureCheckInstantiatedTypes | FeatureCheckListsAmongShapes
 	c.Extenders = append(slices.Clone(c.Extenders), RuntimeValues)
 	c.enableGroup(psalmRules)
 	c.Severities[DeprecatedUsage] = Error
@@ -206,8 +213,6 @@ func (s codeSet) intersects(o codeSet) bool {
 	}
 	return false
 }
-
-func (s codeSet) empty() bool { return s == codeSet{} }
 
 func codes(cs ...Code) codeSet {
 	var s codeSet

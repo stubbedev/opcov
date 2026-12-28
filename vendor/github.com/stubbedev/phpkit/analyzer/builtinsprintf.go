@@ -34,7 +34,7 @@ const (
 	printfExpUpper      = 'E'
 	printfSpecifiers    = "bcdeEfFgGhHosuxX%"
 	printfSigns         = "+-"
-	printfEscaped       = string(rune(token.CharPercent)) + string(rune(token.CharPercent))
+	printfEscaped       = token.TextPercent + token.TextPercent
 	printfTrue          = "1"
 	printfZero          = string(rune(token.CharDigitZero))
 	printfScalarsLimit  = 256
@@ -125,7 +125,7 @@ func (a *Analyzer) parsePrintf(format string) printfFormat {
 }
 
 func printfPiece(text string) string {
-	return strings.ReplaceAll(text, printfEscaped, string(rune(token.CharPercent)))
+	return strings.ReplaceAll(text, printfEscaped, token.TextPercent)
 }
 
 func printfPosition(format string, i int) (int, int, bool) {
@@ -341,7 +341,7 @@ func (c Call) printfValues() printfCall {
 	}
 	_, value := c.from.keyValue(values)
 	call := printfCall{c: c, values: []types.Type{value}}
-	if values.Kind() == types.KindShape && !values.Unsealed() && requiredItems(values) == values.Len() {
+	if types.IsSealedShape(values) && requiredItems(values) == values.Len() {
 		call.count, call.known = values.Len(), true
 	}
 	return call

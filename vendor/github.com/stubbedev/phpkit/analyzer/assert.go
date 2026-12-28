@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"iter"
-	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
@@ -228,6 +227,14 @@ func (a *Analyzer) assertedBy(e ast.Expr, s *scope) {
 	a.applyAssertions(e, s, codex.Asserts)
 }
 
+func (a *Analyzer) assertedTest(e ast.Expr) (ast.Expr, bool) {
+	name, args, ok := a.calledFunction(e)
+	if !ok || name != token.TextAssert || args.Args().Len() == 0 {
+		return ast.Expr{}, false
+	}
+	return args.Args().At(0).Value(), true
+}
+
 func (a *Analyzer) applyAssertions(e ast.Expr, s *scope, want codex.AssertKind) {
 	a.withCallTypes(e, s, func(call asserting, site callSite, argTypes []types.Type, receiver types.Type) {
 		told := (!call.specs.empty() || call.guarded) && a.specify(call, site, argTypes, receiver, s, want)
@@ -334,29 +341,26 @@ func (a *Analyzer) memberAssertions(call asserting, site callSite, argTypes []ty
 func (a *Analyzer) memberTargets(call asserting, site callSite, argTypes []types.Type, want codex.AssertKind) iter.Seq[assertedArg] {
 	return func(yield func(assertedArg) bool) {
 		m := call.declared.member
-		var c callee
-		var binds []bound
+		mark := len(a.pairs)
+		defer func() { a.pairs = a.pairs[:mark] }()
+		var given assertionArguments
 		for n := range m.NumAssertions() {
 			assertion := m.Assertion(n)
 			negated, applies := a.applying(m, assertion, want)
 			if !applies || !memberTarget(assertion) {
 				continue
 			}
-			if c.params == nil {
-				c, binds = a.assertionBinds(call, site, argTypes)
+			if given.c.params == nil {
+				given = a.assertionArguments(call, site, argTypes)
 			}
 			object := site.object
 			if assertion.Target() != token.TextThis {
-				i := slices.IndexFunc(c.params, func(p parameter) bool { return p.name == assertion.Target() })
-				if i < 0 || i >= site.args.Args().Len() {
-					continue
-				}
-				object = site.args.Args().At(i).Value()
+				object = given.argumentFor(assertion.Target())
 			}
 			if object.IsNil() {
 				continue
 			}
-			target := a.assertedType(call.declared, assertion, c, binds)
+			target := a.assertedType(call.declared, assertion, given)
 			target.arg, target.negated = object, negated
 			target.member = access{kind: propertyAccess, name: assertion.Member(), at: object.Span()}
 			if assertion.Call() {
@@ -369,13 +373,13 @@ func (a *Analyzer) memberTargets(call asserting, site callSite, argTypes []types
 	}
 }
 
-func (a *Analyzer) assertedType(d declared, assertion codex.Assertion, c callee, binds []bound) assertedArg {
+func (a *Analyzer) assertedType(d declared, assertion codex.Assertion, given assertionArguments) assertedArg {
 	declared, unresolved := assertion.Type(), false
 	if d.kind != FunctionCall && types.HasTemplate(declared) {
 		declared = d.look.InClass(a.arena, declared)
 		unresolved = d.class.Decl().NumTemplates() > 0 && ownPart(d.receiver, d.class).Len() == 0
 	}
-	return assertedArg{typ: a.expand(a.bind(declared, binds, c)), kind: assertion.Kind(), equality: assertion.Equality(), unresolved: unresolved}
+	return assertedArg{typ: a.expand(a.resolvedAssertion(declared, given)), kind: assertion.Kind(), equality: assertion.Equality(), unresolved: unresolved}
 }
 
 func (a *Analyzer) memberKey(base string, member access) string {
@@ -411,7 +415,8 @@ func (a *Analyzer) refineMember(object ast.Expr, member access, s *scope, r refi
 
 type assertedArg struct {
 	arg        ast.Expr
-	index      int
+	given      types.Type
+	native     types.Type
 	typ        types.Type
 	kind       codex.AssertKind
 	member     access
@@ -420,24 +425,53 @@ type assertedArg struct {
 	unresolved bool
 }
 
-func (a *Analyzer) assertionBinds(call asserting, site callSite, argTypes []types.Type) (callee, []bound) {
-	var binds []bound
-	c := callee{params: a.declaredParams(call.declared), receiver: call.declared.receiver, class: call.declared.class}
+type assertionArguments struct {
+	c       callee
+	matched []pairing
+	binds   []bound
+}
+
+func (a *Analyzer) assertionArguments(call asserting, site callSite, argTypes []types.Type) assertionArguments {
+	given := assertionArguments{c: callee{params: a.declaredParams(call.declared), receiver: call.declared.receiver, class: call.declared.class}}
+	mark := len(a.pairs)
 	for i, arg := range site.args.Args().All() {
+		if arg.Unpack() {
+			break
+		}
 		name := token.TextNone
 		if !arg.Name().IsNil() {
 			name = arg.Name().Span().Text(a.src.Text)
 		}
-		if p, ok := c.paramFor(i, name); ok && i < len(argTypes) {
-			a.infer(p.typ, argTypes[i], &binds)
+		if p, ok := given.c.paramFor(i, name); ok && i < len(argTypes) {
+			a.pairs = append(a.pairs, pairing{param: p, arg: argument{value: arg.Value(), typ: argTypes[i]}, position: i + 1})
+			a.infer(p.typ, argTypes[i], &given.binds)
 		}
 	}
-	return c, binds
+	given.matched = a.pairs[mark:]
+	return given
+}
+
+func (g assertionArguments) argumentFor(param string) ast.Expr {
+	for i := range g.matched {
+		if g.matched[i].param.name == param {
+			return g.matched[i].arg.value
+		}
+	}
+	return ast.Expr{}
+}
+
+func (a *Analyzer) resolvedAssertion(asserted types.Type, given assertionArguments) types.Type {
+	t := a.bind(asserted, given.binds, given.c)
+	if !a.anyOf(t, isConditional) {
+		return t
+	}
+	return a.conditionals(t, given.c, given.matched, given.binds)
 }
 
 func (a *Analyzer) asserted(call asserting, site callSite, argTypes []types.Type, want codex.AssertKind) []assertedArg {
-	mark := len(a.flow.asserted)
-	c, binds := a.assertionBinds(call, site, argTypes)
+	mark, pairMark := len(a.flow.asserted), len(a.pairs)
+	defer func() { a.pairs = a.pairs[:pairMark] }()
+	var given assertionArguments
 	_, autoload := classExistsKinds[token.ToLowerASCII(call.declared.member.Name())]
 	m := call.declared.member
 	for n := range m.NumAssertions() {
@@ -446,12 +480,16 @@ func (a *Analyzer) asserted(call asserting, site callSite, argTypes []types.Type
 		if !applies || memberTarget(assertion) {
 			continue
 		}
-		for i, p := range c.params {
-			if p.name != assertion.Target() || i >= site.args.Args().Len() || autoload && (constantText(argTypes[i]) || negated && isUnknown(argTypes[i])) {
+		if given.c.params == nil {
+			given = a.assertionArguments(call, site, argTypes)
+		}
+		for i := range given.matched {
+			matched := &given.matched[i]
+			if matched.param.name != assertion.Target() || autoload && (constantText(matched.arg.typ) || negated && isUnknown(matched.arg.typ)) {
 				continue
 			}
-			target := a.assertedType(call.declared, assertion, c, binds)
-			target.arg, target.index, target.negated = site.args.Args().At(i).Value(), i, negated
+			target := a.assertedType(call.declared, assertion, given)
+			target.arg, target.given, target.native, target.negated = matched.arg.value, matched.arg.typ, matched.param.native, negated
 			a.flow.asserted = append(a.flow.asserted, target)
 		}
 	}

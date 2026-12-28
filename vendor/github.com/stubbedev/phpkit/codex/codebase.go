@@ -330,6 +330,27 @@ func (c *Codebase) Constant(name string) (Constant, bool) {
 	return Constant{}, false
 }
 
+// DefinesFirst tells whether the define() whose name argument is at nameSpan
+// of path can only find its constant undefined: it is guarded by defined(), or
+// it is the one declaration of the constant.
+func (c *Codebase) DefinesFirst(name, path string, nameSpan ast.Span) bool {
+	declared := c.index.Constants(name)
+	for _, d := range declared {
+		if d.Path == path && d.Symbol.NameSpan() == nameSpan {
+			return len(declared) == 1 || d.Symbol.Flags()&symbols.Guarded != 0
+		}
+	}
+	return false
+}
+
+func (c *Codebase) Overridable(k Constant) bool {
+	if c.Builtin(k.File()) {
+		return false
+	}
+	declared := c.index.Constants(k.Name())
+	return len(declared) > 1 || len(declared) == 1 && declared[0].Symbol.Flags()&symbols.Guarded != 0
+}
+
 type ancestor struct {
 	cls  *class
 	args list
@@ -562,6 +583,16 @@ func (c ClassLike) DeclaredMethod(name string) (Member, bool) {
 		}
 	}
 	return Member{}, false
+}
+
+func (c ClassLike) tagged(kind symbols.MemberKind, name string) (uint32, bool) {
+	own := c.r().members
+	for i := own.first; i < own.first+own.count; i++ {
+		if r := &c.f.members[i]; r.origin != Declared && r.kind == kind && kind.CompareName(c.f.str(r.name), name) == 0 {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 func (cl *class) addAncestor(p *class, args list) bool {
@@ -933,6 +964,18 @@ func (k Class) ArgsOf(ancestorName string) ([]types.Type, bool) {
 	return slices.Clip(cut(k.c.args, args)), true
 }
 
+func (k Class) ArgOf(dst *types.Arena, ancestorName string, template types.Type) types.Type {
+	i := k.c.ancestorIndex(ancestorName)
+	if i == ownClass {
+		return template
+	}
+	from := k.c.ancestors[i]
+	if arg, ok := from.cls.decl.argOf(cut(k.c.args, from.args), template); ok {
+		return dst.Import(arg)
+	}
+	return template
+}
+
 func (k Class) Binding(dst *types.Arena, named types.Type) types.Mapping {
 	decl := k.c.decl
 	if decl.NumTemplates() == 0 {
@@ -990,6 +1033,11 @@ func (k Class) MethodFrom(declared Member) (Lookup, bool) {
 			return look, true
 		}
 	}
+	for look := range k.Members() {
+		if look.Member() == declared {
+			return look, true
+		}
+	}
 	return Lookup{}, false
 }
 
@@ -1012,6 +1060,26 @@ func (l Lookup) Member() Member                 { return l.c.memberOf(&l.r) }
 func (l Lookup) Name() string                   { return l.r.name }
 func (l Lookup) Visibility() symbols.Visibility { return l.r.visibility }
 func (l Lookup) Final() bool                    { return l.r.final || l.Member().Flags()&symbols.Final != 0 }
+
+func (l Lookup) Called() Lookup {
+	if l.Member().Flags()&symbols.Abstract != 0 || l.Declaring().Kind() == symbols.Interface {
+		if tagged, ok := l.Tagged(); ok {
+			return tagged
+		}
+	}
+	return l
+}
+
+func (l Lookup) Tagged() (Lookup, bool) {
+	for o := owner(ownClass); o <= l.r.owner; o++ {
+		if at, ok := l.c.declaring(o).tagged(l.r.kind, l.r.name); ok {
+			tagged := l.r
+			tagged.member, tagged.owner, tagged.docs, tagged.docsOwner = at, o, at, o
+			return Lookup{l.c, tagged}, true
+		}
+	}
+	return l, false
+}
 
 // Restrictions tell that the property cannot be read or cannot be written. A
 // virtual one that lacks a hook still has what its parents give it.
@@ -1046,6 +1114,9 @@ func (l Lookup) inClass(dst *types.Arena, t types.Type, o owner) types.Type {
 		if atom.Kind() == types.KindClassConst && (trait || atom.Late() != types.Exact) && strings.EqualFold(atom.Class(), decl.Name()) {
 			return dst.ClassConst(l.c.decl.Name(), atom.Late(), atom.Name()), true
 		}
+		if trait && isTraitParent(atom, decl) {
+			return l.c.parentType(dst), true
+		}
 		if atom.Kind() != types.KindNamed || !strings.EqualFold(atom.Class(), decl.Name()) || !trait && atom.Late() == types.Exact {
 			return decl.argOf(args, atom)
 		}
@@ -1061,10 +1132,24 @@ func (l Lookup) inClass(dst *types.Arena, t types.Type, o owner) types.Type {
 	return dst.Map(t, into)
 }
 
+func isTraitParent(atom types.Type, trait ClassLike) bool {
+	return atom.Kind() == types.KindTemplate && atom.Name() == token.TextParent && strings.EqualFold(atom.Owner(), trait.Name())
+}
+
+func (c *class) parentType(dst *types.Arena) types.Type {
+	if parent, ok := c.decl.Enclosing().ParentType(dst); ok {
+		return parent
+	}
+	return dst.Object()
+}
+
 func (l Lookup) Type(dst *types.Arena) types.Type {
 	m := l.Member()
-	if doc := l.docType(); !doc.IsNil() {
-		return l.decided(dst, m.Native(), l.inClass(dst, doc, l.r.docsOwner))
+	if doc, o := l.docType(); !doc.IsNil() {
+		if o == l.r.owner {
+			return l.inClass(dst, doc, o)
+		}
+		return l.decided(dst, m.Native(), l.inClass(dst, doc, o))
 	}
 	if native := m.Native(); !native.IsNil() || l.r.kind != symbols.Constant {
 		return l.inClass(dst, native, l.r.owner)
@@ -1072,11 +1157,42 @@ func (l Lookup) Type(dst *types.Arena) types.Type {
 	return l.inClass(dst, m.Value(), l.r.owner)
 }
 
+func (l Lookup) Decided(dst *types.Arena, decide func(native, doc types.Type) types.Type) types.Type {
+	native := l.Member().Native()
+	doc, o := l.docType()
+	if doc.IsNil() || o != l.r.owner || l.Declaring().Kind() == symbols.Trait {
+		return decide(l.inClass(dst, native, l.r.owner), l.Type(dst))
+	}
+	return l.inClass(dst, decide(dst.Import(native), dst.Import(doc)), l.r.owner)
+}
+
 func (l Lookup) Documented() bool { return !l.c.docsOf(&l.r).DocType().IsNil() }
 
-func (l Lookup) docType() types.Type {
+func (l Lookup) docType() (types.Type, owner) {
 	docs := l.c.docsOf(&l.r)
-	if doc := docs.DocType(); !doc.IsNil() || l.r.docsOwner == l.r.owner || !l.c.cb.Builtin(docs.File()) {
+	if doc := docs.DocType(); !doc.IsNil() {
+		return doc, l.r.docsOwner
+	}
+	if l.r.docsOwner != l.r.owner {
+		return l.inheritedType(docs), l.r.docsOwner
+	}
+	if l.r.kind != symbols.Method || !documented(docs) {
+		return types.Type{}, l.r.owner
+	}
+	for _, a := range l.c.ancestors {
+		r, ok := a.overridden(l.r.kind, l.r.name)
+		if !ok || r.visibility == symbols.Private {
+			continue
+		}
+		if doc := l.inheritedType(a.cls.docsOf(r)); !doc.IsNil() {
+			return doc, owner(l.c.ancestorIndex(a.cls.declaring(r.docsOwner).Name()))
+		}
+	}
+	return types.Type{}, l.r.owner
+}
+
+func (l Lookup) inheritedType(docs Member) types.Type {
+	if doc := docs.DocType(); !doc.IsNil() || !l.c.cb.Builtin(docs.File()) || l.c.cb.Builtin(l.Member().File()) {
 		return doc
 	}
 	return docs.Native()
@@ -1090,7 +1206,7 @@ func (l Lookup) ValueType(dst *types.Arena) types.Type {
 }
 
 func (l Lookup) decided(dst *types.Arena, native, doc types.Type) types.Type {
-	if l.r.docsOwner == l.r.owner || native.IsNil() {
+	if native.IsNil() {
 		return doc
 	}
 	own := l.inClass(dst, native, l.r.owner)
@@ -1123,6 +1239,8 @@ func (l Lookup) beneathMagic() (types.Type, owner) {
 func (l Lookup) InClass(dst *types.Arena, declared types.Type) types.Type {
 	return l.inClass(dst, declared, l.r.owner)
 }
+
+func (l Lookup) Native(dst *types.Arena) types.Type { return l.InClass(dst, l.Member().Native()) }
 
 func (l Lookup) IfThisIs(dst *types.Arena) types.Type {
 	return l.inClass(dst, l.c.docsOf(&l.r).IfThisIs(), l.r.docsOwner)

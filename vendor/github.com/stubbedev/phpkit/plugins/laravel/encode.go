@@ -6,6 +6,8 @@ import (
 	"sync"
 	"unsafe"
 
+	memory "github.com/stubbedev/memory-go"
+
 	"github.com/stubbedev/phpkit/internal/cache"
 	"github.com/stubbedev/phpkit/internal/codec"
 	"github.com/stubbedev/phpkit/internal/packed"
@@ -17,7 +19,7 @@ import (
 
 const (
 	encodingMagic      = "phplrv\x00\x01"
-	encodingFormat     = 1
+	encodingFormat     = 2
 	encodingName       = "file of Laravel findings"
 	headerSize         = int(unsafe.Sizeof(header{}))
 	headerSummed       = int(unsafe.Offsetof(header{}.sum))
@@ -40,7 +42,7 @@ type header struct {
 	sum  uint32
 }
 
-func (h *header) checksum() uint32 { return cache.Checksum(packed.Of(h)[:headerSummed]) }
+func (h *header) checksum() uint32 { return cache.Checksum(memory.BorrowValueBytes(h)[:headerSummed]) }
 
 func (h *header) intact() bool { return h.sum == h.checksum() }
 
@@ -54,7 +56,7 @@ func (found *Findings) Encode(w io.Writer, path string, src lexer.Stamp) error {
 		body:   cache.Checksum(c.Data()),
 	}
 	h.sum = h.checksum()
-	for _, part := range [...][]byte{packed.Of(&h), c.Data()} {
+	for _, part := range [...][]byte{memory.BorrowValueBytes(&h), c.Data()} {
 		if _, err := w.Write(part); err != nil {
 			return fmt.Errorf(errEncoding, err)
 		}
@@ -73,7 +75,7 @@ func DecodeFindings(data []byte, path string, src lexer.Stamp, version token.Ver
 
 func decodeFindings(data []byte, path string, src lexer.Stamp, version token.Version) (*Findings, error) {
 	var h header
-	if copy(packed.Of(&h), data) < headerSize {
+	if copy(memory.BorrowValueBytes(&h), data) < headerSize {
 		return nil, cache.ErrCorrupt
 	}
 	if err := h.Check(findingsFormat, cache.Source{Stamp: src, Version: version}, h.intact); err != nil {
@@ -95,11 +97,17 @@ func decodeFindings(data []byte, path string, src lexer.Stamp, version token.Ver
 
 func (found *Findings) code(c *codec.Codec) {
 	c.Flag(&found.migrates)
+	c.Flag(&found.ownQuery)
 	found.arena = codeArena(c, found.arena)
 	codec.List(c, &found.macros, func(c *codec.Codec, m *macro) {
 		c.Text(&m.class)
 		c.Text(&m.name)
 		found.codeType(c, &m.signature)
+	})
+	codec.List(c, &found.additions, func(c *codec.Codec, a *addition) {
+		c.Text(&a.class)
+		c.Text(&a.maker)
+		c.Text(&a.name)
 	})
 	codec.List(c, &found.bindings, func(c *codec.Codec, b *foundBinding) {
 		c.Text(&b.abstract)

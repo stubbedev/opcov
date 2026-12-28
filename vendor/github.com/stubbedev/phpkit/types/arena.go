@@ -1,7 +1,6 @@
 package types
 
 import (
-	"bytes"
 	"slices"
 
 	"github.com/stubbedev/phpkit/internal/intern"
@@ -88,6 +87,8 @@ type builder struct {
 	places    []int
 	constants [2][]string
 	watch     *Watch
+	copying   copying
+	capped    map[ID]ID
 }
 
 func NewArena() *Arena {
@@ -101,6 +102,9 @@ func (a *Arena) Reset() {
 	a.nodes, a.lists, a.text = append(a.nodes, node{}), packed.Emptied(a.lists), packed.Emptied(a.text)
 	a.texts.Reset()
 	clear(a.seen)
+	clear(a.outlines)
+	a.copying = copying{}
+	clear(a.capped)
 }
 
 func (a *Arena) Empty() bool { return a.Len() == 0 && len(a.lists) == 0 && len(a.text) == 0 }
@@ -109,6 +113,7 @@ func (a *Arena) Adopt(from *Arena) {
 	a.nodes, a.lists, a.text = append(a.nodes[:0], from.nodes...), append(a.lists[:0], from.lists...), append(a.text[:0], from.text...)
 	a.seen = nil
 	a.texts.Reset()
+	clear(a.outlines)
 }
 
 func (a *Arena) Freeze() {
@@ -204,7 +209,7 @@ func (a *Arena) same(x, y node) bool {
 	}
 	xc, yc := x.c, y.c
 	x.c, y.c = 0, 0
-	return x == y && bytes.Equal(packed.Bytes(a.lists[xc:xc+x.d]), packed.Bytes(a.lists[yc:yc+y.d]))
+	return x == y && slices.Equal(a.lists[xc:xc+x.d], a.lists[yc:yc+y.d])
 }
 
 func (a *Arena) inherited(n node) flag {
@@ -326,6 +331,21 @@ func (a *Arena) Import(t Type) Type {
 	if t.a == a || t.IsNil() {
 		return t
 	}
+	c := &a.copying
+	if c.depth == 0 {
+		c.shared = shared{}
+	}
+	if done, ok := c.seen(t); ok {
+		return done
+	}
+	c.depth++
+	out := a.copied(t)
+	c.depth--
+	c.keep(t, out)
+	return out
+}
+
+func (a *Arena) copied(t Type) Type {
 	src := *t.n()
 	n := src
 	f := layouts[n.kind]
@@ -355,6 +375,9 @@ func (a *Arena) Import(t Type) Type {
 	defer a.truncate(mark)
 	if n.flags&flagApart != 0 && !a.apart {
 		return a.rejoined(n, a.scratch[mark:])
+	}
+	if n.kind == KindUnion && !a.apart {
+		a.sortAtoms(a.scratch[mark:], 0)
 	}
 	return a.withIDs(n, a.scratch[mark:])
 }

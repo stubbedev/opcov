@@ -149,6 +149,9 @@ func (a *Analyzer) checkArgument(issue Issue) {
 }
 
 func (a *Analyzer) argumentCode(declared, given types.Type) (code Code, rejected bool) {
+	if a.infersFromValidParts() && isUnknown(given) && !a.uncheckedMixed(given) && a.anyOf(declared, unboundTemplate) {
+		return InvalidArgument, true
+	}
 	switch a.accepts(declared, given) {
 	case acceptsNone:
 		return InvalidArgument, true

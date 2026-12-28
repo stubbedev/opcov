@@ -5,6 +5,8 @@ import (
 	"io"
 	"reflect"
 
+	memory "github.com/stubbedev/memory-go"
+
 	"github.com/stubbedev/phpkit/internal/cache"
 	"github.com/stubbedev/phpkit/internal/packed"
 )
@@ -24,7 +26,7 @@ func (p Packed) WordSize() int { return packed.Size[node](p.Nodes) + packed.Size
 func (a *Arena) Size() int { return a.Packed().WordSize() + len(a.text) }
 
 func (a *Arena) Sections() (nodes, lists, text []byte) {
-	return packed.Bytes(a.nodes), packed.Bytes(a.lists), a.text
+	return memory.BorrowBytes(a.nodes), memory.BorrowBytes(a.lists), a.text
 }
 
 func (a *Arena) Unpack(p Packed, words, text []byte) []byte {

@@ -52,7 +52,9 @@ func (regexMatching) Callees() []Callee {
 }
 
 func (r regexMatching) ParameterOut(c Call, arg int) (types.Type, bool) {
-	if arg != pregMatchesArg {
+	out := c.args[arg]
+	c, ok := c.inParameterOrder()
+	if !ok || c.position(out) != pregMatchesArg {
 		return types.Type{}, false
 	}
 	if c.Callee.Name == functionPregMatchAll {
@@ -75,12 +77,21 @@ func (r regexMatching) Specify(c Call, when codex.AssertKind) []Narrowing {
 	default:
 		return nil
 	}
-	var narrowed []Narrowing
-	if subject, ok := c.matchedSubject(outcome); ok {
-		narrowed = append(narrowed, Narrowing{Arg: pregSubjectArg, Type: subject})
+	ordered, ok := c.inParameterOrder()
+	if !ok {
+		return nil
 	}
-	if t, ok := c.matches(c.Callee.Name == functionPregMatchAll, outcome); ok && len(c.Args) > pregMatchesArg {
-		narrowed = append(narrowed, Narrowing{Arg: pregMatchesArg, Type: t})
+	var narrowed []Narrowing
+	narrow := func(param int, t types.Type) {
+		if at := c.position(ordered.args[param]); at >= 0 {
+			narrowed = append(narrowed, Narrowing{Arg: at, Type: t})
+		}
+	}
+	if subject, ok := ordered.matchedSubject(outcome); ok {
+		narrow(pregSubjectArg, subject)
+	}
+	if t, ok := ordered.matches(c.Callee.Name == functionPregMatchAll, outcome); ok && len(ordered.Args) > pregMatchesArg {
+		narrow(pregMatchesArg, t)
 	}
 	return narrowed
 }
@@ -136,7 +147,8 @@ type matchReplacing struct{}
 func (matchReplacing) Callees() []Callee { return []Callee{{Name: functionPregCallback}} }
 
 func (matchReplacing) ParameterType(c Call, param int) (types.Type, bool) {
-	if param != pregCallbackArg || len(c.Args) > pregCallbackArg && !isClosureOrUnknown(c.Args[pregCallbackArg]) {
+	c, ok := c.inParameterOrder()
+	if !ok || param != pregCallbackArg || c.from.infersFromValidParts() || len(c.Args) > pregCallbackArg && !isClosureOrUnknown(c.Args[pregCallbackArg]) {
 		return types.Type{}, false
 	}
 	pattern, ok := c.arg(pregPatternArg)

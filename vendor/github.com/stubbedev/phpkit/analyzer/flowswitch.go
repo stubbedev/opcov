@@ -41,7 +41,14 @@ func (a *Analyzer) switchStmt(sw ast.Switch, s *scope) {
 		a.block(c.Stmts(), branch)
 		a.replace(after, branch)
 	}
-	if !matched.exhausted {
+	switch {
+	case !matched.exhausted:
+		a.absorb(after, rest)
+	case !matched.natively.exhausted && a.strict&StrictNativeBranches != 0:
+		if v, ok := ast.As[ast.Variable](assigned(matched.subject)); ok && !matched.remaining.native.IsNil() {
+			rest.set(ast.VariableName(a.src.Text, v), certain(matched.remaining.native))
+		}
+		a.leaveDocumented(rest, false)
 		a.absorb(after, rest)
 	}
 	a.replace(s, after)
@@ -83,6 +90,7 @@ func (a *Analyzer) caseBranch(m *switched, c ast.Case, subject types.Type, rest 
 		m.pass(a, value.typ)
 	}
 	if !m.conditions {
+		a.narrowProbed(m.subject, c.Cond(), value.typ, branch, rest)
 		a.sizeMatched(m.subject, value.typ, branch)
 		a.definesCompared(m.subject, c.Cond(), branch)
 		a.definesCompared(m.subject, c.Cond(), rest)
@@ -97,9 +105,9 @@ func (a *Analyzer) caseTruth(m *switched, cond ast.Expr, value valued) decision 
 	if m.settled || a.dynamic(m.subject) || a.dynamic(cond) {
 		return undecidable
 	}
-	d := certainly(a.looseRelation(m.remaining.typ, value.typ))
+	d := certainly(a.related(m.remaining, value, false, a.looseRelation))
 	if d.truth != types.MaybeTruthy && (!m.remaining.certain() || !value.certain()) {
-		d.natively = a.looseRelation(a.orMixed(m.remaining.native), a.orMixed(value.native))
+		d.natively = a.related(m.remaining, value, true, a.looseRelation)
 	}
 	return d
 }
@@ -115,14 +123,14 @@ func (m *switched) pass(a *Analyzer, value types.Type) {
 }
 
 func (a *Analyzer) refineCase(subject ast.Expr, to valued, s *scope) {
-	if !settled(to.typ) {
+	if to.typ.Kind() != types.KindNever && !settled(to.typ) {
 		return
 	}
-	native := to.native
-	if !settled(native) {
+	native := a.withNativeOverflow(to)
+	if native.Kind() != types.KindNever && !settled(native) {
 		native = a.arena.Mixed(types.MixedAny)
 	}
-	a.refine(subject, s, refinement{to: to.typ, native: native, exact: true})
+	a.refine(subject, s, refinement{to: a.withOverflow(to), native: native, exact: true})
 }
 
 func (a *Analyzer) matchingCase(subject, value types.Type) types.Type {
