@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
-	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/types"
 
@@ -192,7 +191,7 @@ func (f *file) mapped(call ast.MethodCall) (types.Type, bool) {
 	}
 	callback := args.At(0).Value()
 	s, isClosure := f.functions[callback.ID()]
-	if !isClosure || f.generator(callback) || len(s.returns) == 0 || f.returnsOf(s) != 0 {
+	if !isClosure || ast.HasYield(callback) || len(s.returns) == 0 || f.returnsOf(s) != 0 {
 		return types.Type{}, false
 	}
 	closure := f.result.TypeOf(callback.ID())
@@ -200,15 +199,6 @@ func (f *file) mapped(call ast.MethodCall) (types.Type, bool) {
 		return types.Type{}, false
 	}
 	return closure.Return(), true
-}
-
-func (f *file) generator(callback ast.Expr) bool {
-	yields := false
-	codex.WalkOwnCode(callback.Node(), func(n ast.Node) bool {
-		yields = yields || n.Kind() == ast.KindYield || n.Kind() == ast.KindYieldFrom
-		return !yields
-	})
-	return yields
 }
 
 func (f *file) groupsEveryRow(call ast.MethodCall) bool {

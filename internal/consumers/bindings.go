@@ -224,20 +224,9 @@ func callbackReturns(e ast.Expr) (params ast.Nodes[ast.Param], returned []ast.Ex
 		return fn.Params(), []ast.Expr{fn.Body()}
 	case ast.KindClosure:
 		fn := ast.Narrow[ast.Closure](e)
-		return fn.Params(), returnsOf(fn.Body().Node())
+		return fn.Params(), index.Returned(fn.Body())
 	}
 	return ast.Nodes[ast.Param]{}, nil
-}
-
-func returnsOf(body ast.Node) []ast.Expr {
-	var returned []ast.Expr
-	codex.WalkOwnCode(body, func(n ast.Node) bool {
-		if ret, ok := ast.As[ast.Return](n); ok && !ret.Value().IsNil() {
-			returned = append(returned, ret.Value())
-		}
-		return n.Kind() != ast.KindClosure && n.Kind() != ast.KindArrowFunction
-	})
-	return returned
 }
 
 func (s *wiringScan) hinted(e ast.Expr) []string {

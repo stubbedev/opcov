@@ -94,7 +94,7 @@ func classesReturnedBy(s *Source, class string, method ast.Method) ([]string, bo
 	for _, param := range method.Params().All() {
 		r.spoiled[ast.VariableName(s.Src, param.Var())] = true
 	}
-	returned := returns(method.Body().Node())
+	returned := Returned(method.Body())
 	ast.Walk(method.Body().Node(), r.variables)
 	for _, value := range returned {
 		if !r.read(value) {

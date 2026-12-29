@@ -119,7 +119,7 @@ func readModelBodies(s *Source) modelBodies {
 				return
 			}
 			name := method.Name().Span().Text(s.Src)
-			returned := returns(method.Body().Node())
+			returned := Returned(method.Body())
 			if strings.EqualFold(name, CastsMethod) {
 				b.casts[strings.ToLower(class.Name())] = r.casts(returned)
 				return
@@ -140,17 +140,13 @@ func readModelBodies(s *Source) modelBodies {
 	return b
 }
 
-func returns(body ast.Node) []ast.Expr {
+func Returned(body ast.Block) []ast.Expr {
 	var found []ast.Expr
-	codex.WalkOwnCode(body, func(n ast.Node) bool {
-		if n.Kind() == ast.KindClosure || n.Kind() == ast.KindArrowFunction {
-			return false
+	for returned := range ast.Returns(body) {
+		if value := returned.Value(); !value.IsNil() {
+			found = append(found, value)
 		}
-		if returned, ok := ast.As[ast.Return](n); ok && !returned.Value().IsNil() {
-			found = append(found, returned.Value())
-		}
-		return true
-	})
+	}
 	return found
 }
 
@@ -293,7 +289,7 @@ func (r *bodyReader) getter(returned ast.Expr) (string, bool) {
 		return r.returnedClass(arrow.ReturnType(), []ast.Expr{arrow.Body()})
 	case ast.KindClosure:
 		closure := ast.Narrow[ast.Closure](callback)
-		return r.returnedClass(closure.ReturnType(), returns(closure.Body().Node()))
+		return r.returnedClass(closure.ReturnType(), Returned(closure.Body()))
 	}
 	return "", false
 }

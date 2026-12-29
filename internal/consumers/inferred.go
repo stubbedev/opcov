@@ -479,7 +479,7 @@ func ownBodies(source *index.Source) iter.Seq[ownBody] {
 }
 
 func returnedBy(dst *types.Arena, block ast.Block, result *analyzer.Result) types.Type {
-	values := returnsOf(block.Node())
+	values := index.Returned(block)
 	returned := make([]types.Type, 0, len(values)+1)
 	for _, value := range values {
 		typ := result.TypeOf(value.ID())
@@ -501,7 +501,7 @@ func returnedBy(dst *types.Arena, block ast.Block, result *analyzer.Result) type
 func isMixed(atom types.Type) bool { return atom.Kind() == types.KindMixed }
 
 func traceable(block ast.Block) bool {
-	if len(returnsOf(block.Node())) == 0 {
+	if len(index.Returned(block)) == 0 || ast.HasYield(block) {
 		return false
 	}
 	found := false
@@ -518,22 +518,16 @@ func traceable(block ast.Block) bool {
 		}
 		return !found
 	})
-	codex.WalkOwnCode(block.Node(), func(n ast.Node) bool {
-		found = found || n.Kind() == ast.KindYield || n.Kind() == ast.KindYieldFrom
-		return !found && n.Kind() != ast.KindClosure && n.Kind() != ast.KindArrowFunction
-	})
 	return !found
 }
 
 func mayReturnNothing(block ast.Block) bool {
-	bare := false
-	codex.WalkOwnCode(block.Node(), func(n ast.Node) bool {
-		if returned, ok := ast.As[ast.Return](n); ok {
-			bare = bare || returned.Value().IsNil()
+	for returned := range ast.Returns(block) {
+		if returned.Value().IsNil() {
+			return true
 		}
-		return n.Kind() != ast.KindClosure && n.Kind() != ast.KindArrowFunction
-	})
-	return bare || !leaves(block)
+	}
+	return !leaves(block)
 }
 
 func leaves(block ast.Block) bool {

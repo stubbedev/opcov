@@ -7,6 +7,8 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/token"
+
+	"github.com/stubbedev/opcov/internal/index"
 )
 
 const deepestFlow = 16
@@ -247,7 +249,7 @@ func (s *wiringScan) returnedBuilders(called string, args ast.ArgList, in *flowF
 		frame.given[ast.VariableName(s.source.Src, param.Var())] = flowValue{value, in}
 		at++
 	}
-	returned := returnsOf(method.Body().Node())
+	returned := index.Returned(method.Body())
 	var found []contextualBuilder
 	for _, value := range returned {
 		built, read := s.contextualBuilders(value, frame)

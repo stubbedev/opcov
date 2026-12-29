@@ -223,7 +223,7 @@ func (s *Searcher) resolvedByAttribute(attribute string) (Classes, error) {
 			return true
 		}
 		if method.Span() == found.Member().Span() && !method.Body().IsNil() {
-			for _, value := range returnsOf(method.Body().Node()) {
+			for _, value := range index.Returned(method.Body()) {
 				resolved = resolved.and(classesOf(result.TypeOf(value.ID()), declaring, readObjects))
 			}
 		}

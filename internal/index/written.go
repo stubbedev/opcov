@@ -89,17 +89,14 @@ func Rewrites(n ast.Node, rewritten func(ast.Expr)) {
 }
 
 func lentByReturning(body ast.Node, rewritten func(ast.Expr)) {
-	codex.WalkOwnCode(body, func(n ast.Node) bool {
-		switch n.Kind() {
-		case ast.KindClosure, ast.KindArrowFunction:
-			return false
-		case ast.KindReturn:
-			rewrittenBy(ast.Narrow[ast.Return](n).Value(), rewritten)
-		case ast.KindYield:
-			rewrittenBy(ast.Narrow[ast.Yield](n).Value(), rewritten)
+	for returned := range ast.Returns(body) {
+		rewrittenBy(returned.Value(), rewritten)
+	}
+	for yielded := range ast.Yields(body) {
+		if y, ok := ast.As[ast.Yield](yielded); ok {
+			rewrittenBy(y.Value(), rewritten)
 		}
-		return true
-	})
+	}
 }
 
 func RewritesOrLends(n ast.Node, rewritten func(ast.Expr)) {
