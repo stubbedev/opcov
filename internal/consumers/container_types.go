@@ -267,6 +267,9 @@ func (t containerTypes) made(c analyzer.Call) (types.Type, bool) {
 			return types.Type{}, false
 		}
 		made, ok := t.resolves(text)
+		if _, named := t.table().spelled(text); !ok && !named {
+			return c.Arena.Mixed(types.MixedAny), true
+		}
 		if !ok {
 			return types.Type{}, false
 		}
