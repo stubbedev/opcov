@@ -13,6 +13,7 @@ var digitRanges = [...]digitRange{
 	{token.CharUpperA, token.CharUpperZ},
 }
 
+// Increment does what ++ does, and tells whether the result is known.
 func Increment(v Value) (Value, bool) {
 	switch v.kind {
 	case Bool:
@@ -30,6 +31,7 @@ func Increment(v Value) (Value, bool) {
 	return Binary(token.Plus, v, IntValue(1))
 }
 
+// Decrement does what -- does, and tells whether the result is known.
 func Decrement(v Value) (Value, bool) {
 	switch v.kind {
 	case Bool, Null:

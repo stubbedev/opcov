@@ -1,6 +1,8 @@
 package analyzer
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -15,6 +17,9 @@ const (
 	paramDelimiter        = "delimiter"
 	alwaysQuoted          = ".\\+*?[^]$(){}=!<>|:-#"
 	msgMissingDelimiter   = "preg_quote() needs the delimiter %s of the pattern to quote it"
+	repeatedText          = functionStrRepeat + "(%s, %d)"
+	joinedTexts           = " . "
+	escapedDollar         = `\$`
 	msgDifferentDelimiter = "preg_quote() quotes the delimiter %s, but the pattern uses %s"
 )
 
@@ -41,11 +46,11 @@ type regexChecking struct{}
 
 func (regexChecking) Callees() []Callee { return calleesOf(patternPlaces) }
 
-var patternCodes = codes(InvalidRegex, UnescapedPatternDelimiter)
+var patternCodes = codes(InvalidRegex, UnescapedPatternDelimiter, ExponentialPattern)
 
 func (regexChecking) CheckCall(c Call) {
 	a := c.from
-	fn, ok := a.cb.Function(c.Callee.Name)
+	fn, ok := a.functionSeen(c.Callee.Name)
 	if !ok || !a.reports(patternCodes) {
 		return
 	}
@@ -66,6 +71,13 @@ func (regexChecking) CheckCall(c Call) {
 		for _, p := range patterns {
 			if err := pcre.Check(p); err != nil {
 				c.Report(InvalidRegex, WholeCall, p, err.Error())
+				continue
+			}
+			if !a.enabled.has(ExponentialPattern) {
+				continue
+			}
+			if r, ok := pcre.Exponential(p); ok {
+				c.Report(ExponentialPattern, WholeCall, c.Callee.Name, p, asExpression(r))
 			}
 		}
 	}
@@ -86,6 +98,23 @@ func (regexChecking) CheckCall(c Call) {
 			}
 		}
 	}
+}
+
+// asExpression writes the input as PHP code that gives it.
+func asExpression(r pcre.Runaway) string {
+	parts := make([]string, 0, 3)
+	if r.Start != token.TextNone {
+		parts = append(parts, doubleQuoted(r.Start))
+	}
+	parts = append(parts, fmt.Sprintf(repeatedText, doubleQuoted(r.Repeated), r.Times))
+	if r.End != token.TextNone {
+		parts = append(parts, doubleQuoted(r.End))
+	}
+	return strings.Join(parts, joinedTexts)
+}
+
+func doubleQuoted(text string) string {
+	return strings.ReplaceAll(strconv.Quote(text), token.TextVariablePrefix, escapedDollar)
 }
 
 func (a *Analyzer) quotedPatterns(pattern ast.Expr, place patternPlace) {

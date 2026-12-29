@@ -121,6 +121,8 @@ func (s *scanner) paramDocFlags(doc *phpdoc.Doc, name string) ParamDocFlags {
 	return flags
 }
 
+// BestTag gives the tag of a kind that says most: one with a prefix such as psalm- wins over one
+// without. Pass AnyName for a tag of any variable.
 func BestTag(doc *phpdoc.Doc, kind phpdoc.TagKind, src, variable string) (*phpdoc.Tag, bool) {
 	var best *phpdoc.Tag
 	for t := range doc.TagsOf(kind) {
@@ -409,8 +411,7 @@ func (s *scanner) pseudoMethod(t *phpdoc.Tag) {
 	defer func() { s.scope.fnTemplates = s.scope.fnTemplates[:0] }()
 	if !t.Templates.IsNil() {
 		templates := s.declaredTemplates(t.Templates, templateOwner{class: s.scope.self, member: name}, &s.scope.fnTemplates)
-		s.f.signatures = append(s.f.signatures, signatureRecord{templates: templates})
-		r.signature = uint32(len(s.f.signatures))
+		r.signature = s.signed(signatureRecord{templates: templates})
 	}
 	first := len(s.f.params)
 	for p := range t.Type.Elems() {

@@ -9,13 +9,16 @@ import (
 
 const taintStep = noOp
 
+// Program is an expression compiled to be run any number of times.
 type Program struct {
 	code    code
 	steps   []int32
 	result  int32
 	returns bool
+	limit   int
 }
 
+// Prepare compiles the top level of a file so that it can run many times.
 func Prepare(tree *ast.File, src string, table *names.Table) *Program {
 	scratch := scratchCode.Get().(*code)
 	p := compiler{src: src, names: table, code: scratch}.program(tree)
@@ -47,7 +50,7 @@ func (c compiler) program(tree *ast.File) *Program {
 			ast.KindFunctionDecl, ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
 		default:
 			c.push(taintStep)
-			mayReturn = mayReturn || containsReturn(s.Node())
+			mayReturn = mayReturn || ast.HasReturn(s)
 		}
 	}
 	if mayReturn {
@@ -57,7 +60,7 @@ func (c compiler) program(tree *ast.File) *Program {
 }
 
 func (c compiler) returning(result int32) *Program {
-	p := &Program{result: result, returns: true}
+	p := &Program{result: result, returns: true, limit: arrayLimit(c.src)}
 	if c.code.ops[result].kind != opConst {
 		p.steps = slices.Clone(c.code.stack)
 	}
@@ -65,11 +68,12 @@ func (c compiler) returning(result int32) *Program {
 	return p
 }
 
+// Run gives what the file returns, and false when it returns nothing.
 func (p *Program) Run(opts Options) (Value, bool) {
 	if !p.returns {
 		return Value{}, false
 	}
-	m := machine{opts: opts}
+	m := machine{opts: opts, limit: p.limit}
 	for _, step := range p.steps {
 		if step == taintStep {
 			m.taint()
@@ -78,18 +82,4 @@ func (p *Program) Run(opts Options) (Value, bool) {
 		m.eval(&p.code, step)
 	}
 	return m.eval(&p.code, p.result), true
-}
-
-func containsReturn(n ast.Node) bool {
-	found := false
-	ast.Walk(n, func(n ast.Node) bool {
-		switch n.Kind() {
-		case ast.KindReturn:
-			found = true
-		case ast.KindClosure, ast.KindArrowFunction, ast.KindFunctionDecl, ast.KindClassDecl:
-			return false
-		}
-		return !found
-	})
-	return found
 }

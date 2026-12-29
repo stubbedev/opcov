@@ -17,7 +17,7 @@ func (a *Analyzer) constructCalled(construct token.Kind, c ast.Call, s *scope) t
 	if c.Args().RestPlaceholder() {
 		return a.closureFrom(types.CallableOrigin{}, target.params, target.returns)
 	}
-	args := a.arguments(c.Args(), s, declared{})
+	args := a.arguments(c.Args(), s, declared{construct: true})
 	defer a.dropArguments(args)
 	defer a.dropBinds(len(a.keptBinds))
 	a.invoke(target, args, c.Span())

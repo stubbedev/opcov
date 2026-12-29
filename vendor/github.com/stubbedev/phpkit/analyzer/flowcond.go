@@ -3,6 +3,7 @@ package analyzer
 import (
 	"iter"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -20,8 +21,43 @@ const undecided = types.AlwaysFalsy + 1
 
 var undecidable = decision{types.MaybeTruthy, types.MaybeTruthy}
 
-// openDecision leaves the truth of an expression to its type.
 var openDecision = decision{undecided, undecided}
+
+// concludeWithKeys decides a comparison or a call with each key that a foreach reads as
+// a string taken for an int too.
+func (a *Analyzer) concludeWithKeys(e ast.Expr, t types.Type, mark int, s *scope) (types.Type, decision) {
+	if e.Kind() != ast.KindBinary && e.Kind() != ast.KindCall {
+		return a.conclude(e, t, mark, s)
+	}
+	operands := a.flow.evaluated[mark:]
+	var read []evaluation
+	for i, operand := range operands {
+		e, ok := ast.As[ast.Expr](a.tree.Node(operand.id))
+		if !ok {
+			continue
+		}
+		if key := a.keyRead(e, operand.valued, s); key != operand.valued {
+			if read == nil {
+				read = slices.Clone(operands)
+			}
+			operands[i].valued = key
+		}
+	}
+	t, truth := a.conclude(e, t, mark, s)
+	copy(a.flow.evaluated[mark:], read)
+	if read != nil && (truth.truth == types.MaybeTruthy || truth.truth == undecided) && a.allOf(t, isBoolean) {
+		t = a.arena.Bool()
+	}
+	return t, truth
+}
+
+// keyRead adds int to a string that is read as a key.
+func (a *Analyzer) keyRead(e ast.Expr, held valued, s *scope) valued {
+	if !a.mayBeIntKey(e, held.typ, s) {
+		return held
+	}
+	return held.each(func(t types.Type) types.Type { return a.arena.Union(a.arena.Int(), t) })
+}
 
 func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types.Type, decision) {
 	var truth decision
@@ -43,6 +79,11 @@ func (a *Analyzer) conclude(e ast.Expr, t types.Type, mark int, s *scope) (types
 		u := ast.Narrow[ast.Unary](e)
 		if u.Op() != token.Bang {
 			return t, openDecision
+		}
+		if a.ruledOutKey(u.Operand(), s) {
+			truth = certainly(types.AlwaysTruthy)
+			a.condition(e, truth)
+			break
 		}
 		a.condition(e, a.ownTruth(u.Operand(), mark).negated())
 		truth = a.sideTruth(u.Operand(), mark).negated()
@@ -90,10 +131,18 @@ func (a *Analyzer) asksVersion(e ast.Expr) bool {
 }
 
 func (a *Analyzer) truthOf(t types.Type) types.Truth {
-	if !settled(t) || a.anyOf(t, unknownClassString) {
+	if !settled(t) || a.anyOf(t, unknownClassString) || a.anyOf(t, a.holdsXML) {
 		return types.MaybeTruthy
 	}
 	return types.Truthiness(t)
+}
+
+func (a *Analyzer) holdsXML(atom types.Type) bool {
+	if atom.Kind() != types.KindNamed {
+		return false
+	}
+	k, ok := a.classNamed(atom.Class())
+	return ok && k.Extends(token.TextSimpleXMLElement)
 }
 
 func unknownClassString(t types.Type) bool { return t.Kind() == types.KindClassString }
@@ -126,7 +175,7 @@ func (a *Analyzer) condition(e ast.Expr, d decision) {
 
 func (a *Analyzer) checksOverflow(e ast.Expr) bool {
 	_, args, ok := a.calledFunction(e)
-	return ok && a.infersFromValidParts() && args.Args().Len() == 1 && a.assignedFrom(args.Args().At(0).Value(), isArithmetic)
+	return ok && a.infersAsPsalm() && args.Args().Len() == 1 && a.assignedFrom(args.Args().At(0).Value(), isArithmetic)
 }
 
 func (a *Analyzer) inTrait() bool {
@@ -171,15 +220,13 @@ func (a *Analyzer) checked(e ast.Expr) bool {
 		return false
 	}
 	_, _, member := a.membershipCall(e)
-	return member || call.asserts && !testsProperty(e)
+	return member || call.asserts && !testsChain(e)
 }
 
-func testsProperty(call ast.Expr) bool {
+func testsChain(call ast.Expr) bool {
 	args := callSiteOf(call).args.Args()
-	return args.Len() > 0 && decidedAround(assigned(args.At(0).Value()))
+	return args.Len() > 0 && shortCircuits(assigned(args.At(0).Value()))
 }
-
-func decidedAround(tested ast.Expr) bool { return isPropertyFetch(tested) || shortCircuits(tested) }
 
 func settled(t types.Type) bool {
 	if t.IsNil() {
@@ -188,7 +235,7 @@ func settled(t types.Type) bool {
 	for i := range t.NumAtoms() {
 		switch atom := t.Atom(i); atom.Kind() {
 		case types.KindMixed:
-			if atom.Subtracted().IsNil() {
+			if atom.Subtracted().IsNil() && atom.Mixed() != types.MixedTruthy {
 				return false
 			}
 		case types.KindTemplate:
@@ -241,22 +288,22 @@ func isPropertyFetch(e ast.Expr) bool {
 }
 
 func (a *Analyzer) instanceTruth(i ast.InstanceOf, mark int) types.Truth {
-	operand, ok := a.evaluatedType(i.Operand(), mark)
-	if !ok || !a.known(operand) {
+	tested := a.evaluated(i.Operand(), mark)
+	if operand := a.followedType(evaluation{valued: tested}); !a.known(operand) {
 		return types.MaybeTruthy
 	}
 	if ref, ok := codex.ClassOf(i.Class(), a.src); ok {
 		if _, ok := a.classNamed(ref.Name); !ok {
 			return types.MaybeTruthy
 		}
-		return a.relation(operand, a.arena.Named(ref.Name, ref.Late))
+		return a.related(tested, certain(a.referred(ref)), a.flow.natively, a.relation)
 	}
 	class, _ := a.evaluatedType(i.Class(), mark)
-	object, certain := a.classObject(class)
+	object, sure := a.classObject(class)
 	if object.IsNil() {
 		return types.MaybeTruthy
 	}
-	if truth := a.relation(operand, object); truth != types.AlwaysTruthy || certain {
+	if truth := a.related(tested, certain(object), a.flow.natively, a.relation); truth != types.AlwaysTruthy || sure {
 		return truth
 	}
 	return types.MaybeTruthy
@@ -267,7 +314,7 @@ func (a *Analyzer) relation(t, against types.Type) types.Truth {
 	switch {
 	case a.check.Contains(against, t):
 		return types.AlwaysTruthy
-	case a.check.Intersect(a.arena, t, against).Kind() == types.KindNever:
+	case a.check.Disjoint(t, against):
 		return types.AlwaysFalsy
 	}
 	return types.MaybeTruthy
@@ -283,14 +330,14 @@ func (a *Analyzer) binaryTruth(b ast.Binary, held types.Type, mark int, s *scope
 		truth = a.decide(mark, func() types.Truth { return negate(a.identity(b, mark, s)) })
 		a.condition(b.Expr(), truth)
 	case token.IsEqual:
-		truth = a.decide(mark, func() types.Truth { return a.looseEquality(b, mark) })
+		truth = a.decide(mark, func() types.Truth { return a.looseEquality(b, mark, s) })
 		a.condition(b.Expr(), truth)
 	case token.IsNotEqual:
-		truth = a.decide(mark, func() types.Truth { return negate(a.looseEquality(b, mark)) })
+		truth = a.decide(mark, func() types.Truth { return negate(a.looseEquality(b, mark, s)) })
 		a.condition(b.Expr(), truth)
 	case token.LessThan, token.IsSmallerOrEqual, token.GreaterThan, token.IsGreaterOrEqual:
 		truth = certainly(types.Truthiness(held))
-		if truth.truth == types.MaybeTruthy {
+		if truth.truth == types.MaybeTruthy || a.missableSince(mark) {
 			truth = a.decide(mark, func() types.Truth { return a.comparison(b, mark) })
 		}
 		a.condition(b.Expr(), truth)
@@ -312,6 +359,7 @@ func (a *Analyzer) comparison(b ast.Binary, mark int) types.Truth {
 	if !lok || !rok || a.dynamic(b.Left()) || a.dynamic(b.Right()) {
 		return types.MaybeTruthy
 	}
+	l, r = a.orMissed(l, a.evaluated(b.Left(), mark).missable), a.orMissed(r, a.evaluated(b.Right(), mark).missable)
 	switch b.Op() {
 	case token.GreaterThan:
 		return a.less(r, l)
@@ -324,6 +372,9 @@ func (a *Analyzer) comparison(b ast.Binary, mark int) types.Truth {
 }
 
 func (a *Analyzer) less(l, r types.Type) types.Truth {
+	if a.allOf(l, isTextLiteral) && a.allOf(r, isTextLiteral) || a.allOf(l, isNumberLiteral) && a.allOf(r, isNumberLiteral) {
+		return lessAsConstants(l, r)
+	}
 	ls, okLeft := a.splitOrdered(l)
 	rs, okRight := a.splitOrdered(r)
 	if !okLeft || !okRight {
@@ -341,6 +392,23 @@ func (a *Analyzer) less(l, r types.Type) types.Truth {
 			}
 			of := truth(left, right)
 			always, never = always && of == types.AlwaysTruthy, never && of == types.AlwaysFalsy
+		}
+	}
+	return ordered(always, never)
+}
+
+func isNumberLiteral(atom types.Type) bool {
+	return isIntLit(atom) || atom.Kind() == types.KindFloatLit && !math.IsNaN(atom.FloatValue())
+}
+
+func lessAsConstants(l, r types.Type) types.Truth {
+	always, never := true, true
+	for left := range l.Atoms() {
+		x, _ := left.ScalarValue()
+		for right := range r.Atoms() {
+			y, _ := right.ScalarValue()
+			order, _ := consteval.LooseOrder(x, y)
+			always, never = always && order < 0, never && order >= 0
 		}
 	}
 	return ordered(always, never)
@@ -391,11 +459,14 @@ func intBounds(t types.Type) (types.Range, bool) {
 			out = r
 			continue
 		}
-		out.HasMin = out.HasMin && r.HasMin
-		out.HasMax = out.HasMax && r.HasMax
-		out.Min, out.Max = min(out.Min, r.Min), max(out.Max, r.Max)
+		out = hull(out, r)
 	}
 	return out, !t.IsNil()
+}
+
+// hull gives the smallest range that holds two.
+func hull(x, y types.Range) types.Range {
+	return types.Range{Min: min(x.Min, y.Min), Max: max(x.Max, y.Max), HasMin: x.HasMin && y.HasMin, HasMax: x.HasMax && y.HasMax}
 }
 
 func isBoolean(t types.Type) bool {
@@ -425,15 +496,19 @@ func (a *Analyzer) identity(b ast.Binary, mark int, s *scope) types.Truth {
 	if a.allOf(r, isNull) && a.maybeUnset(b.Left(), mark) || a.allOf(l, isNull) && a.maybeUnset(b.Right(), mark) {
 		return types.MaybeTruthy
 	}
-	truth := a.related(a.evaluated(b.Left(), mark), a.evaluated(b.Right(), mark), a.flow.natively, a.identical)
-	if truth == types.MaybeTruthy && (a.namesRuledOutClass(b.Left(), r, s) || a.namesRuledOutClass(b.Right(), l, s)) {
-		return types.AlwaysFalsy
-	}
-	return truth
+	return a.related(a.evaluated(b.Left(), mark), a.evaluated(b.Right(), mark), a.flow.natively, func(l, r types.Type) types.Truth {
+		truth := a.identical(l, r)
+		if truth == types.MaybeTruthy && (a.identityRuledOut(b.Left(), l, r, s) || a.identityRuledOut(b.Right(), r, l, s)) {
+			return types.AlwaysFalsy
+		}
+		return truth
+	})
 }
 
-// namesRuledOutClass tells whether the class of an object is compared with
-// names of classes only, each of which an instanceof ruled out for the object.
+func (a *Analyzer) identityRuledOut(e ast.Expr, held, with types.Type, s *scope) bool {
+	return a.namesRuledOutClass(e, with, s) || a.excludesAll(s, assigned(e), held, with, a.identical)
+}
+
 func (a *Analyzer) namesRuledOutClass(probing ast.Expr, names types.Type, s *scope) bool {
 	object, p, ok := a.probed(probing)
 	if !ok || p != probeClass {
@@ -462,7 +537,7 @@ func (a *Analyzer) identical(l, r types.Type) types.Truth {
 	if constantValue(l) && types.Equal(l, r) {
 		return types.AlwaysTruthy
 	}
-	if a.check.Intersect(a.arena, l, r).Kind() == types.KindNever && !a.mayNameSameClass(l, r) {
+	if a.check.Disjoint(l, r) && !a.mayNameSameClass(l, r) {
 		return types.AlwaysFalsy
 	}
 	return types.MaybeTruthy
@@ -473,7 +548,7 @@ func nonNullMixed(t types.Type) bool {
 }
 
 func (a *Analyzer) mayNameSameClass(l, r types.Type) bool {
-	if !unknownClassString(l) && !unknownClassString(r) || !a.allOf(l, namesClass) || !a.allOf(r, namesClass) {
+	if !unknownClassString(l) && !unknownClassString(r) || !a.allOf(l, a.mayNameClass) || !a.allOf(r, a.mayNameClass) {
 		return false
 	}
 	left, _ := a.classObject(l)
@@ -481,10 +556,17 @@ func (a *Analyzer) mayNameSameClass(l, r types.Type) bool {
 	if left.IsNil() || right.IsNil() || !a.known(left) || !a.known(right) {
 		return true
 	}
-	return a.check.Intersect(a.arena, a.exact(left), a.exact(right)).Kind() != types.KindNever
+	return !a.check.Disjoint(a.exact(left), a.exact(right))
 }
 
-func namesClass(t types.Type) bool { return stringLike(t) && types.Truthiness(t) != types.AlwaysFalsy }
+// mayNameClass tells whether code may give a class the name. PHP refuses reserved words, also
+// behind a namespace and as an alias, but no other text.
+func (a *Analyzer) mayNameClass(t types.Type) bool {
+	if !stringLike(t) || types.Truthiness(t) == types.AlwaysFalsy {
+		return false
+	}
+	return t.Kind() != types.KindStringLit || !token.IsReservedClassName(lexer.LastSegment(t.Literal()), a.cb.Version())
+}
 
 func constantValue(t types.Type) bool { return literal(t) || t.Kind() == types.KindClassStringLit }
 
@@ -497,7 +579,7 @@ func (a *Analyzer) undeclaredProperty(e ast.Expr, mark int) bool {
 	switch e.Kind() {
 	case ast.KindPropertyFetch:
 		p := ast.Narrow[ast.PropertyFetch](e)
-		name, ok := codex.MemberName(p.Name(), a.src.Text)
+		name, ok := codex.PropertyName(p, a.src.Text)
 		object, evaluated := a.evaluatedType(p.Object(), mark)
 		return ok && evaluated && a.anyOf(object, func(atom types.Type) bool {
 			return atom.Kind() == types.KindNamed && a.withoutNativeType(atom.Class(), name)
@@ -520,11 +602,17 @@ func (a *Analyzer) withoutNativeType(class, property string) bool {
 	return ok && look.Member().Native().IsNil()
 }
 
-func (a *Analyzer) looseEquality(b ast.Binary, mark int) types.Truth {
+func (a *Analyzer) looseEquality(b ast.Binary, mark int, s *scope) types.Truth {
 	if a.dynamic(b.Left()) || a.dynamic(b.Right()) {
 		return types.MaybeTruthy
 	}
-	return a.related(a.evaluated(b.Left(), mark), a.evaluated(b.Right(), mark), a.flow.natively, a.looseRelation)
+	return a.related(a.evaluated(b.Left(), mark), a.evaluated(b.Right(), mark), a.flow.natively, func(l, r types.Type) types.Truth {
+		truth := a.looseRelation(l, r)
+		if truth == types.MaybeTruthy && (a.excludesText(s, assigned(b.Left()), l, r) || a.excludesText(s, assigned(b.Right()), r, l)) {
+			return types.AlwaysFalsy
+		}
+		return truth
+	})
 }
 
 func (a *Analyzer) looseRelation(l, r types.Type) types.Truth {
@@ -564,6 +652,9 @@ func (a *Analyzer) atomsLooselyEqual(x, y types.Type) types.Truth {
 			}
 		}
 	}
+	if isInt(x) && isInt(y) {
+		return ordered(false, a.check.Disjoint(x, y))
+	}
 	if isInt(x) && isFloat(y) && beyondFloat(x, y) || isInt(y) && isFloat(x) && beyondFloat(y, x) {
 		return types.AlwaysFalsy
 	}
@@ -578,10 +669,14 @@ func (a *Analyzer) atomsLooselyEqual(x, y types.Type) types.Truth {
 		return types.Truthiness(y)
 	case enumY && isBoolean(x):
 		return types.Truthiness(x)
+	case isBoolean(y) && a.alwaysTrueObject(x):
+		return types.Truthiness(y)
+	case isBoolean(x) && a.alwaysTrueObject(y):
+		return types.Truthiness(x)
 	case equalsEmptyArray(x, y), equalsEmptyArray(y, x):
 		return types.AlwaysTruthy
 	case enumX && (scalarOrNull(y) || isArray(y)), enumY && (scalarOrNull(x) || isArray(x)),
-		(enumX || enumY || isInt(x) && isInt(y) || comparedAsText(x, y)) && a.check.Intersect(a.arena, x, y).Kind() == types.KindNever,
+		(enumX || enumY || comparedAsText(x, y)) && a.check.Disjoint(x, y),
 		a.neverLooselyEqual(x, y), a.neverLooselyEqual(y, x), a.neverNamesClass(x, y), a.neverNamesClass(y, x):
 		return types.AlwaysFalsy
 	}
@@ -616,7 +711,23 @@ func (a *Analyzer) castsToNumber(text, number types.Type) bool {
 }
 
 func (a *Analyzer) neverLooselyEqual(t, other types.Type) bool {
-	return a.cb.Version() >= token.PHP80 && isInt(t) && (nonNumericText(other) || fractional(other)) || isObject(t) && isString(other) && a.equalToText(t).Kind() == types.KindNever || numberOrString(t) && isArray(other) || isObject(t) && other.Kind() == types.KindNull
+	return a.cb.Version() >= token.PHP80 && isInt(t) && (nonNumericText(other) || fractional(other)) || isObject(t) && isString(other) && a.equalToText(t).Kind() == types.KindNever || numberOrString(t) && isArray(other) || isObject(t) && other.Kind() == types.KindNull || isObject(t) && isArray(other) && !refusesArrays(t) || isNumber(other) && a.alwaysTrueObject(t) && !a.holdsOne(other)
+}
+
+func refusesArrays(object types.Type) bool {
+	return isNamed(object) && token.EqualFoldASCII(object.Class(), token.TextGMP)
+}
+
+func (a *Analyzer) alwaysTrueObject(atom types.Type) bool {
+	if !isNamed(atom) {
+		return false
+	}
+	_, ok := a.classNamed(atom.Class())
+	return ok && !a.check.MaybeFalsyObject(atom.Class())
+}
+
+func (a *Analyzer) holdsOne(number types.Type) bool {
+	return a.check.Contains(number, a.arena.IntLit(1)) || a.check.Contains(number, a.arena.FloatLit(1))
 }
 
 func fractional(t types.Type) bool {
@@ -725,18 +836,40 @@ func (a *Analyzer) sideTruth(e ast.Expr, mark int) decision {
 }
 
 func (a *Analyzer) evaluatedTruth(ev evaluation) decision {
+	if ev.doubted {
+		return undecidable
+	}
 	if ev.truth != undecided {
 		return ev.decision
 	}
-	truth := a.truthOf(ev.typ)
+	truth := a.truthOfValue(ev.valued, ev.typ)
 	if ev.certain() {
 		return decision{truth, truth}
 	}
-	return decision{truth, a.truthOf(ev.native)}
+	return decision{truth, a.truthOfValue(ev.valued, ev.native)}
+}
+
+func (a *Analyzer) truthOfValue(v valued, t types.Type) types.Truth {
+	truth := a.truthOf(t)
+	if v.missable && truth == types.AlwaysTruthy {
+		return types.MaybeTruthy
+	}
+	return truth
 }
 
 func (a *Analyzer) reportedSide(e ast.Expr, truth types.Truth) bool {
 	return truth != types.MaybeTruthy && (!a.checked(e) || isCall(e) || a.features&FeatureReportConditionsOnce != 0)
+}
+
+func (a *Analyzer) listTruth(args ast.ArgList, mark int) types.Truth {
+	if args.Args().Len() == 0 {
+		return types.MaybeTruthy
+	}
+	tested := a.evaluated(args.Args().At(0).Value(), mark)
+	if !a.known(tested.typ) {
+		return types.MaybeTruthy
+	}
+	return a.related(tested, certain(a.anyList()), a.flow.natively, a.relation)
 }
 
 func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
@@ -745,18 +878,20 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 		case functionInArray:
 			return a.membershipTruth(args, mark)
 		case functionArrayKeyExists, functionKeyExists:
-			return a.keyTruth(args, mark, s)
+			return a.unlessMissed(a.keyTruth(args, mark, s), args, mark)
 		case functionMethodExists:
 			return a.existsTruth(args, mark, (*Analyzer).hasMethod)
 		case functionPropertyExists:
 			return a.propertyTruth(args, mark)
 		case functionIsA:
-			return a.isATruth(args, mark)
+			return a.unlessMissed(a.isATruth(args, mark), args, mark)
 		case functionIsSubclassOf:
-			return a.isSubclassTruth(args, mark)
+			return a.unlessMissed(a.isSubclassTruth(args, mark), args, mark)
+		case functionArrayIsList:
+			return a.listTruth(args, mark)
 		}
 		if name == functionIsCallable && args.Args().Len() > 0 && args.Args().At(0).Value().Kind() == ast.KindArray {
-			return a.pairTruth(args.Args().At(0).Value(), mark)
+			return a.pairTruth(args.Args().At(0).Value(), mark, s)
 		}
 	}
 	call, ok := a.asserting.at(e.ID())
@@ -786,8 +921,8 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 			truth = types.MaybeTruthy
 			continue
 		}
-		if d, ok := ast.As[ast.ArrayDimFetch](target.arg); ok && !call.held {
-			_, call.held = a.pathType(d.Expr(), s)
+		if tested := target.arg; !call.held && (tested.Kind() == ast.KindArrayDimFetch || isPropertyFetch(tested)) {
+			_, call.held = a.pathType(tested, s)
 			a.asserting.put(e.ID(), call)
 		}
 		tested := a.evaluated(target.arg, mark)
@@ -795,7 +930,7 @@ func (a *Analyzer) callTruth(e ast.Expr, mark int, s *scope) types.Truth {
 			tested.overflows = inRange
 		}
 		relation := a.related(tested, certain(target.typ), a.flow.natively, a.relation)
-		if relation == types.MaybeTruthy && a.excludesAll(s, assigned(target.arg), a.withOverflow(tested), target.typ) {
+		if relation == types.MaybeTruthy && a.excludesAll(s, assigned(target.arg), a.orMissed(a.withOverflow(tested), tested.missable), target.typ, a.relation) {
 			relation = types.AlwaysFalsy
 		}
 		if target.negated {
@@ -830,12 +965,12 @@ func (a *Analyzer) testable(e ast.Expr, test codex.Member) bool {
 	switch {
 	case a.narrowable(e) || shortCircuits(e):
 		return true
-	case throughCall(e) || a.infersFromValidParts() && strings.EqualFold(test.Name(), functionIsCallable):
+	case throughCall(e) || a.infersAsPsalm() && strings.EqualFold(test.Name(), functionIsCallable):
 		return false
 	}
 	switch e.Kind() {
 	case ast.KindClassConstFetch:
-		return !a.infersFromValidParts()
+		return !a.infersAsPsalm()
 	case ast.KindInclude, ast.KindEval, ast.KindYield, ast.KindYieldFrom:
 		return false
 	}
@@ -856,7 +991,7 @@ func (a *Analyzer) assertsEquality(e ast.Expr) bool {
 	if !ok || !call.asserts {
 		return false
 	}
-	m := call.declared.member
+	m := call.tags
 	for n := range m.NumAssertions() {
 		if assertion := m.Assertion(n); assertion.Kind() != codex.AssertsIfTrue || !assertion.Equality() {
 			return false
@@ -933,7 +1068,7 @@ func (a *Analyzer) membershipTruth(args ast.ArgList, mark int) types.Truth {
 }
 
 func (a *Analyzer) holdsKey(array, index ast.Expr, held, offset types.Type, s *scope) bool {
-	if a.infersFromValidParts() || !pure(index) || !a.narrowable(array) || !a.known(held) || !a.allOf(held, generalArray) {
+	if a.infersAsPsalm() || !pure(index) || !a.narrowable(array) || !a.known(held) || !a.allOf(held, generalArray) {
 		return false
 	}
 	path, ok := s.get(a.dimKey(array, index))
@@ -955,7 +1090,7 @@ func (a *Analyzer) keyTruth(args ast.ArgList, mark int, s *scope) types.Truth {
 	}
 	key := a.arena.CastKey(offset)
 	switch {
-	case a.offsetExists(array, key) && !a.infersFromValidParts():
+	case a.offsetExists(array, key) && !a.infersAsPsalm():
 		return types.AlwaysTruthy
 	case a.allOf(array, func(atom types.Type) bool { return a.lacksEvery(atom, key) }):
 		return types.AlwaysFalsy
@@ -964,7 +1099,7 @@ func (a *Analyzer) keyTruth(args ast.ArgList, mark int, s *scope) types.Truth {
 }
 
 func (a *Analyzer) lacksEvery(array, keys types.Type) bool {
-	if a.infersFromValidParts() && (generalArray(array) || array.Len() == 0) {
+	if a.infersAsPsalm() && (generalArray(array) || array.Len() == 0) {
 		return false
 	}
 	return a.allOf(keys, func(key types.Type) bool {
@@ -1142,6 +1277,13 @@ func (a *Analyzer) namesOtherKind(t types.Type, exists func(symbols.ClassKind) b
 
 func constantText(t types.Type) bool {
 	return t.Kind() == types.KindStringLit || t.Kind() == types.KindClassStringLit
+}
+
+func nameIn(text types.Type) string {
+	if text.Kind() == types.KindClassStringLit {
+		return text.Class()
+	}
+	return text.Literal()
 }
 
 func (a *Analyzer) assignmentDecides(as ast.Assign, relation types.Truth, s *scope) bool {

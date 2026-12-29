@@ -12,13 +12,13 @@ import (
 
 type manifest struct {
 	Config      map[string]json.RawMessage `json:"config"`
-	Autoload    rules                      `json:"autoload"`
-	AutoloadDev rules                      `json:"autoload-dev"`
+	Autoload    manifestRules              `json:"autoload"`
+	AutoloadDev manifestRules              `json:"autoload-dev"`
 	IncludePath []string                   `json:"include-path"`
 	Extra       json.RawMessage            `json:"extra"`
 }
 
-type rules struct {
+type manifestRules struct {
 	PSR4     map[string]paths `json:"psr-4"`
 	PSR0     map[string]paths `json:"psr-0"`
 	Classmap []string         `json:"classmap"`
@@ -56,8 +56,7 @@ func readManifest(fsys fs.FS, name string) (manifest, []byte, error) {
 	return m, data, nil
 }
 
-func (a *Autoload) addManifest(root string, m manifest) {
-	sets := []rules{m.Autoload, m.AutoloadDev}
+func (r manifestRules) in(root string) Rules {
 	join := func(dirs []string) []string {
 		out := make([]string, len(dirs))
 		for i, d := range dirs {
@@ -65,26 +64,39 @@ func (a *Autoload) addManifest(root string, m manifest) {
 		}
 		return out
 	}
-	merge := func(pick func(rules) map[string]paths) map[string][]string {
+	ruled := func(prefixes map[string]paths) []Rule {
+		out := make([]Rule, 0, len(prefixes))
+		for _, prefix := range slices.Sorted(maps.Keys(prefixes)) {
+			out = append(out, Rule{Prefix: prefix, Dirs: join(prefixes[prefix])})
+		}
+		return out
+	}
+	return Rules{PSR4: ruled(r.PSR4), PSR0: ruled(r.PSR0), ClassMap: join(r.Classmap), Files: join(r.Files)}
+}
+
+func (m manifest) root(dir string) RootRules {
+	return RootRules{Autoload: m.Autoload.in(dir), AutoloadDev: m.AutoloadDev.in(dir)}
+}
+
+func (a *Autoload) addManifest(m manifest) {
+	merge := func(pick func(Rules) []Rule, add func(prefix string, dirs []string)) {
 		merged := map[string][]string{}
-		for _, r := range sets {
-			for prefix, dirs := range pick(r) {
-				merged[prefix] = append(merged[prefix], join(dirs)...)
+		for _, r := range [...]Rules{a.root.Autoload, a.root.AutoloadDev} {
+			for _, rule := range pick(r) {
+				merged[rule.Prefix] = append(merged[rule.Prefix], rule.Dirs...)
 			}
 		}
-		return merged
+		for _, prefix := range slices.Backward(slices.Sorted(maps.Keys(merged))) {
+			add(prefix, merged[prefix])
+		}
 	}
-	psr4 := merge(func(r rules) map[string]paths { return r.PSR4 })
-	for _, prefix := range slices.Backward(slices.Sorted(maps.Keys(psr4))) {
-		a.addPSR4(prefix, psr4[prefix])
+	merge(func(r Rules) []Rule { return r.PSR4 }, a.addPSR4)
+	merge(func(r Rules) []Rule { return r.PSR0 }, a.addPSR0)
+	for _, r := range [...]Rules{a.root.Autoload, a.root.AutoloadDev} {
+		a.classPaths = append(a.classPaths, r.ClassMap...)
+		a.files = append(a.files, r.Files...)
 	}
-	psr0 := merge(func(r rules) map[string]paths { return r.PSR0 })
-	for _, prefix := range slices.Backward(slices.Sorted(maps.Keys(psr0))) {
-		a.addPSR0(prefix, psr0[prefix])
+	for _, dir := range m.IncludePath {
+		a.includePaths = append(a.includePaths, resolve(a.layout.Dir, dir))
 	}
-	for _, r := range sets {
-		a.classPaths = append(a.classPaths, join(r.Classmap)...)
-		a.files = append(a.files, join(r.Files)...)
-	}
-	a.includePaths = join(m.IncludePath)
 }

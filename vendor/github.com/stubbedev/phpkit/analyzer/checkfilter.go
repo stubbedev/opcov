@@ -56,7 +56,7 @@ func (a *Analyzer) checkFilter(c callee, matched []pairing) {
 func (a *Analyzer) filterFailures(c callee, options argument) {
 	flags := options.typ
 	if flags.Kind() == types.KindShape {
-		flags, _ = shapeItem(flags, a.arena.StringLit(filterFlagsKey))
+		flags, _ = a.shapeItem(flags, a.arena.StringLit(filterFlagsKey))
 	}
 	if flags.IsNil() || flags.Kind() != types.KindIntLit {
 		return
@@ -83,7 +83,7 @@ func (f filtering) redundant(options types.Type) (redundantSetting, bool) {
 				if name, ok := f.unsupportedOption(known, item.Value()); ok {
 					return redundantSetting{name, filterUnsupported}, true
 				}
-				_, hasDefault = shapeItem(item.Value(), f.call.Arena.StringLit(token.TextDefault))
+				_, hasDefault = f.call.from.shapeItem(item.Value(), f.call.Arena.StringLit(token.TextDefault))
 			default:
 				return redundantSetting{key.Literal(), filterUnreadKey}, true
 			}

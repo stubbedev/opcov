@@ -19,7 +19,7 @@ import (
 
 const (
 	encodingMagic  = "phpsym\x00\x01"
-	encodingFormat = 6
+	encodingFormat = 7
 	encodingName   = "symbol table"
 	headerSize     = int(unsafe.Sizeof(header{}))
 	headerSummed   = int(unsafe.Offsetof(header{}.sum))
@@ -135,6 +135,7 @@ func (l layout) table(body []byte, version token.Version, mode lexer.Mode) *Tabl
 // Version is the version of PHP the table holds the declarations for.
 func (t *Table) Version() token.Version { return t.version }
 
+// Encode writes the table for Decode, with the stamp of the source that it is of.
 func (t *Table) Encode(w io.Writer, src lexer.Stamp) error {
 	h := header{Header: tableFormat.Header(cache.Source{Stamp: src, Version: t.version, Mode: t.mode}), layout: t.layout}
 	records := t.records()
@@ -155,6 +156,8 @@ func (t *Table) Encode(w io.Writer, src lexer.Stamp) error {
 	return nil
 }
 
+// Decode reads what Encode wrote. It fails when that is of another source, version, mode or
+// format.
 func Decode(r io.Reader, src lexer.Stamp, version token.Version, mode lexer.Mode) (*Table, error) {
 	var h header
 	if err := cache.ReadFull(r, h.bytes()); err != nil {

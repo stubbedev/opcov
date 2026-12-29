@@ -78,6 +78,7 @@ func (h *header) diagnosticsSize() int {
 	return int(h.errors+h.warnings)*diagnosticSize + int(h.messages)
 }
 
+// Encode writes the tree for Decode, with the stamp of the source that it is of.
 func (f *File) Encode(w io.Writer, src lexer.Stamp) error {
 	f.checkOpen()
 	h := header{
@@ -134,6 +135,8 @@ func appendDiagnostics(buf []byte, lists ...[]Error) []byte {
 	return buf
 }
 
+// Decode reads what Encode wrote. It fails when that is of another source, version, mode or
+// format.
 func Decode(r io.Reader, src lexer.Stamp, version token.Version, mode lexer.Mode) (*File, error) {
 	var h header
 	if err := cache.ReadFull(r, h.bytes()); err != nil {

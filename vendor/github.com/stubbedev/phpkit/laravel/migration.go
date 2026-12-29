@@ -89,7 +89,7 @@ func (r *migrationReader) stmt(s ast.Stmt) {
 		r.ifStmt(ast.Narrow[ast.If](s))
 	default:
 		r.branch(func() { r.children(s.Node()) })
-		if returns(s.Node()) {
+		if ast.HasReturn(s) {
 			r.check(op{})
 		}
 	}
@@ -116,7 +116,7 @@ func (r *migrationReader) ifStmt(i ast.If) {
 		r.stmt(i.Else())
 	}
 	r.when = outer
-	if !returns(i.Stmt().Node()) {
+	if !ast.HasReturn(i) {
 		return
 	}
 	if readable && i.ElseIfs().Len() == 0 && i.Else().IsNil() {
@@ -124,20 +124,6 @@ func (r *migrationReader) ifStmt(i ast.If) {
 		return
 	}
 	r.check(op{})
-}
-
-func returns(within ast.Node) bool {
-	found := false
-	ast.Walk(within, func(n ast.Node) bool {
-		switch n.Kind() {
-		case ast.KindReturn:
-			found = true
-		case ast.KindClosure:
-			return false
-		}
-		return !found
-	})
-	return found
 }
 
 func (r *migrationReader) guard(cond ast.Expr) (op, bool) {

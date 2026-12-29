@@ -23,8 +23,10 @@ const (
 	intWrap         = 1 << 64
 )
 
+// UnknownValue stands for whatever could not be evaluated.
 func UnknownValue() Value { return Value{kind: Unknown} }
 
+// StringCast converts as (string) does, and tells whether the result is known.
 func (v Value) StringCast() (string, bool) {
 	if v.kind == Array {
 		return arrayText, true
@@ -32,6 +34,7 @@ func (v Value) StringCast() (string, bool) {
 	return v.concatText()
 }
 
+// BoolCast converts as (bool) does, and tells whether the result is known.
 func (v Value) BoolCast() (bool, bool) {
 	switch v.kind {
 	case Null:
@@ -116,6 +119,7 @@ func (v Value) number() Value {
 	return IntValue(0)
 }
 
+// FloatCast converts a value that is known as (float) does.
 func (v Value) FloatCast() float64 {
 	n := v.number()
 	if n.kind == Int {
@@ -125,6 +129,7 @@ func (v Value) FloatCast() float64 {
 	return f
 }
 
+// IntCast converts a value that is known as (int) does.
 func (v Value) IntCast() int64 {
 	n := v.number()
 	if n.kind == Int {
@@ -161,6 +166,7 @@ func (v Value) arithmetic() (Value, bool) {
 	return v.number(), true
 }
 
+// NumericString gives the number that a numeric string is in arithmetic.
 func NumericString(s string) (Value, bool) {
 	if !lexer.IsNumeric(s) {
 		return Value{}, false

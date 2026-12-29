@@ -61,7 +61,7 @@ func (a *Analyzer) convertedFrom(start uint32) bool {
 }
 
 func (a *Analyzer) numberAsString(op token.Kind, o valuedOperand) {
-	if !o.typ.Benevolent() && a.anyOf(o.typ, lossyAsString) {
+	if a.anyOf(o.typ, lossyAsString) && (!o.typ.Benevolent() || a.divided(o.expr)) {
 		a.breach(ImplicitNumberConversion, o.expr.Span(), msgNumberAsString, op.Text(), o.typ.Describe())
 	}
 }
@@ -101,7 +101,11 @@ func isArithmetic(e ast.Expr) bool {
 
 func byDivision(e ast.Expr) bool {
 	b, ok := ast.As[ast.Binary](e)
-	return ok && (b.Op() == token.Slash || b.Op() == token.Pow || arithmeticOperators[b.Op()] && (byDivision(b.Left()) || byDivision(b.Right())))
+	if !ok {
+		return false
+	}
+	passesOperands := b.Op() == token.Coalesce || arithmeticOperators[b.Op()]
+	return b.Op() == token.Slash || b.Op() == token.Pow || passesOperands && (byDivision(b.Left()) || byDivision(b.Right()))
 }
 
 type numericSort uint8
@@ -141,35 +145,14 @@ func (a *Analyzer) absentJoined(o valuedOperand) {
 }
 
 func (a *Analyzer) provenElsewhere(operand ast.Expr) bool {
-	v, ok := ast.As[ast.Variable](operand)
-	if !ok {
+	if _, ok := ast.As[ast.Variable](operand); !ok {
 		name, _, called := a.calledFunction(operand)
 		return called && name == functionArrayReduce
 	}
-	if a.fn.lambda && (a.fn.head.closure == (ast.Span{}) || !a.infersFromValidParts()) {
+	if a.fn.lambda != noLambda && (a.fn.head.closure == (ast.Span{}) || !a.infersAsPsalm()) {
 		return true
 	}
-	proven := false
-	proves := func(e ast.Expr) {
-		w, ok := ast.As[ast.Variable](e)
-		proven = proven || ok && ast.VariableName(a.src.Text, w) == ast.VariableName(a.src.Text, v)
-	}
-	ast.Walk(a.fn.body, func(n ast.Node) bool {
-		if proven || n.Span().Start >= operand.Span().Start {
-			return false
-		}
-		switch n.Kind() {
-		case ast.KindArg:
-			proves(ast.Narrow[ast.Arg](n).Value())
-		case ast.KindBinary:
-			if b := ast.Narrow[ast.Binary](n); b.Op() == token.IsEqual || b.Op() == token.IsNotEqual {
-				proves(b.Left())
-				proves(b.Right())
-			}
-		}
-		return true
-	})
-	return proven
+	return false
 }
 
 var formattedFrom = map[string]int{token.TextSprintf: 1, functionPrintf: 1, functionFprintf: 2}
@@ -183,7 +166,7 @@ func (formattedChecking) CheckCall(c Call) {
 		return
 	}
 	for i := formattedFrom[c.Callee.Name]; i < len(c.args); i++ {
-		if arg := c.args[i]; !arg.unpack {
+		if arg := c.args[i]; !arg.unpack && !arg.passed {
 			c.from.absentJoined(valuedOperand{arg.typ, arg.value})
 		}
 	}

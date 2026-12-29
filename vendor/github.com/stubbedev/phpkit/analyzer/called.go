@@ -2,7 +2,6 @@ package analyzer
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -44,14 +43,14 @@ func (a *Analyzer) calledOnThis(d declared, late bool, s *scope) {
 		return
 	}
 	exactly := !late || runsExactly(d)
-	if a.fn.exit != nil && d.member.Body()&codex.WritesThis != 0 {
-		a.writes = append(a.writes, token.TextThis)
-	}
-	known := true
 	if a.fn.inClass && d.member.Flags()&symbols.Static == 0 {
-		known = a.thisWritten(d, exactly, s)
+		a.thisWritten(d, exactly, s)
 	}
 	exit := a.calledExitOf(d, exactly)
+	if exit.from == exit.to {
+		return
+	}
+	known := !a.fn.inClass || a.ownWritesKnown(d, exactly)
 	for _, w := range a.calledPaths[exit.from:exit.to] {
 		if a.fn.exit != nil {
 			a.writes = append(a.writes, w.variable)
@@ -62,6 +61,7 @@ func (a *Analyzer) calledOnThis(d declared, late bool, s *scope) {
 		property, _ := propertyOf(strings.TrimPrefix(w.variable, token.TextThis))
 		if overridden, ok := a.overrideAssigned(property); ok {
 			s.setPath(w.variable, w.with(certain(overridden), a.unionOf))
+			s.doubtObject(w.variable)
 		}
 	}
 }
@@ -72,7 +72,7 @@ func (a *Analyzer) calledExitOf(d declared, exactly bool) calledExit {
 	}
 	c := a.classScan()
 	m, ok := c.declaredMethod(d.member)
-	if !ok || !c.walkedBefore(m, a.walking.current) {
+	if !ok || !c.walkedBefore(m, a.walking.current) || a.assignsNothing(d.class, d.look) {
 		return calledExit{}
 	}
 	return a.walkOf(m)
@@ -111,20 +111,21 @@ func (a *Analyzer) walkCalled(m *scannedMethod) calledExit {
 	a.quiet--
 	a.absorb(exit, s)
 	from := len(a.calledPaths)
+	a.calledNames.reset()
 	for _, key := range a.writes[mark:] {
-		if slices.ContainsFunc(a.calledPaths[from:], func(w written) bool { return w.variable == key }) {
+		if a.calledNames.number(key) < len(a.calledPaths)-from {
 			continue
 		}
 		w := written{variable: key}
 		property, _ := propertyOf(strings.TrimPrefix(key, token.TextThis))
-		if v, ok := exit.get(key); ok && v.path && !exit.exited && !types.HasTemplate(v.typ) && !lambdaWritten(a.walking.class, property) {
+		if v, ok := exit.get(key); ok && v.path && !exit.exited && !types.HasTemplate(v.typ) && !a.lambdaWritten(a.walking.class).has(property) {
 			w.valued = v.valued
 		}
 		a.calledPaths = append(a.calledPaths, w)
 	}
 	a.writes = a.writes[:mark]
-	a.release(s)
 	a.release(exit)
+	a.leaveBody(s)
 	assignedFrom := len(a.calledAssigned)
 	a.calledAssigned = append(a.calledAssigned, a.assigned[assigned:]...)
 	a.assigned = a.assigned[:assigned]
@@ -138,24 +139,50 @@ func (a *Analyzer) enterFile(f *codex.File) func() {
 	in := a.fileInput(f)
 	tree, src, file, asserted, anonymous, names, outer := a.tree, a.src, a.file, a.asserting, a.anonymous, a.memberNames, a.flow
 	a.tree, a.src.Text, a.src.Names, a.file = in.Tree, in.Src, in.Names, in.Scan
-	a.asserting, a.anonymous, a.memberNames, a.flow = newAssertingCalls(), nil, nil, flow{ends: a.flow.ends[len(a.flow.ends):], unreturned: a.flow.unreturned[len(a.flow.unreturned):]}
+	a.asserting, a.anonymous, a.memberNames, a.flow = newAssertingCalls(), nil, nil, a.innerFlow()
 	return func() {
 		a.tree, a.src, a.file, a.asserting, a.anonymous, a.memberNames, a.flow = tree, src, file, asserted, anonymous, names, outer
 	}
 }
 
-func (a *Analyzer) readable(f *codex.File) bool { return f == a.file || a.load != nil }
+func (a *Analyzer) innerFlow() flow {
+	return flow{ends: a.flow.ends[len(a.flow.ends):], unreturned: a.flow.unreturned[len(a.flow.unreturned):]}
+}
+
+// readable tells whether the bodies of a file are at hand. Config.Load gives an
+// empty input for a file of which only the declarations are kept.
+func (a *Analyzer) readable(f *codex.File) bool {
+	return f == a.file || a.load != nil && !a.cb.Builtin(f) && a.loadedInput(f).Tree != nil
+}
+
+// followable tells whether calls into a file are followed to learn what they do to
+// properties and arguments, which is done in analysed files alone.
+func (a *Analyzer) followable(f *codex.File) bool {
+	return f == a.file || a.analysed(f.Path()) && a.readable(f)
+}
 
 func (a *Analyzer) fileInput(f *codex.File) Input {
 	a.readsTwin(f)
 	if f == a.file {
 		return a.input()
 	}
+	return a.loadedInput(f)
+}
+
+func (a *Analyzer) loadedInput(f *codex.File) Input {
+	a.ask(f, AskBodies)
 	path := f.Path()
 	if in, ok := a.loaded[path]; ok && in.Scan == f {
 		return in
 	}
+	if _, asked := a.bodiless[f]; asked {
+		return Input{}
+	}
 	in := a.load(path)
+	if in.Tree == nil {
+		a.bodiless[f] = struct{}{}
+		return Input{}
+	}
 	if in.Scan != f {
 		panic(fmt.Sprintf(errLoadedScan, path))
 	}
@@ -173,7 +200,7 @@ func (a *Analyzer) assignedProperty(p ast.PropertyFetch, value types.Type) {
 	if a.fn.exit == nil {
 		return
 	}
-	if name, ok := codex.MemberName(p.Name(), a.src.Text); ok {
+	if name, ok := codex.PropertyName(p, a.src.Text); ok {
 		a.assigned = append(a.assigned, assignment{property: name, typ: value})
 	}
 }

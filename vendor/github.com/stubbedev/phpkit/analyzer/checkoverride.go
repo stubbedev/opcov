@@ -13,20 +13,7 @@ import (
 )
 
 const (
-	overrideMissing        = "misses parameter #%d $%s"
-	overrideByRef          = "takes parameter #%d $%s by reference"
-	overrideNotByRef       = "takes parameter #%d $%s by value, not by reference"
-	overrideRequired       = "requires parameter #%d $%s"
-	overrideVariadic       = "makes parameter #%d $%s variadic"
-	overrideNotVariadic    = "makes parameter #%d $%s not variadic"
-	overrideParameterType  = "takes %s as parameter #%d $%s, which does not cover %s"
-	undeclaredReturn       = "an undeclared type"
-	overrideReturnType     = "returns %s, which %s does not cover"
 	overrideNotYetDeclared = "names %s, which is only declared further down when PHP compares the two"
-	overrideReturnsByValue = "returns by value, not by reference"
-	overrideStatic         = "is static"
-	overrideNotStatic      = "is not static"
-	overrideAbstract       = "is abstract"
 
 	overloadedBuiltins = "|pdo::query|pdostatement::fetchall|pdostatement::setfetchmode|intlcalendar::set|memcache::get|memcachepool::get" +
 		"|reflectionproperty::setvalue|snmp::get|snmp::getnext|snmp::set|xsltprocessor::setparameter|zmqsocket::send|"
@@ -36,11 +23,13 @@ const (
 var overrideCodes = codes(IncompatibleOverride, LessVisibleOverride, IncompatibleTentativeReturn, ParameterNameMismatch, ImpureOverride, ImmutableDependency)
 
 type overriding struct {
+	a    *Analyzer
 	k    codex.Class
 	look codex.Lookup
 	prototype
-	head   ast.Span
-	broken bool
+	head                  ast.Span
+	broken                bool
+	inheriting, returning seenPrototype
 }
 
 // prototype is a method another one must be compatible with, and the type that
@@ -48,6 +37,12 @@ type overriding struct {
 type prototype struct {
 	owner codex.Class
 	look  codex.Lookup
+}
+
+// overridingOf reuses the one that was compared before.
+func (a *Analyzer) overridingOf(k codex.Class, look codex.Lookup, p prototype, head ast.Span) *overriding {
+	a.overriding = overriding{a: a, k: k, look: look, prototype: p, head: head, inheriting: seenPrototype{a, k, p}}
+	return &a.overriding
 }
 
 func (o *overriding) inherited() string { return o.prototype.look.Declaring().Name() }
@@ -60,10 +55,11 @@ func (a *Analyzer) overrideSignature(k codex.Class, look codex.Lookup, head ast.
 	}
 	documented := false
 	for p := range a.methodPrototypes(k, look) {
-		o := &overriding{k: k, look: look, prototype: p, head: head}
+		o := a.overridingOf(k, look, p, head)
 		if a.breaksSignature(o) {
 			return true
 		}
+		a.overrideThrows(o)
 		if documented {
 			continue
 		}
@@ -101,7 +97,7 @@ func (a *Analyzer) inheritedSignatures(k codex.Class, head ast.Span) {
 		}
 		a.finalOverride(k, look, head)
 		for p := range a.methodPrototypes(k, look) {
-			if o := (&overriding{k: k, look: look, prototype: p, head: head}); a.breaksSignature(o) {
+			if o := a.overridingOf(k, look, p, head); a.breaksSignature(o) {
 				break
 			}
 		}
@@ -110,7 +106,7 @@ func (a *Analyzer) inheritedSignatures(k codex.Class, head ast.Span) {
 
 func (a *Analyzer) requiredSignatures(k, of codex.Class, head ast.Span) {
 	for required := range of.Members() {
-		if required.Member().Kind() != symbols.Method || required.Member().Origin() != codex.Declared || !abstract(required) {
+		if required.Member().Kind() != symbols.Method || required.Member().Origin() != codex.Declared || !required.Abstract() {
 			continue
 		}
 		look, ok := k.Method(required.Name())
@@ -118,40 +114,68 @@ func (a *Analyzer) requiredSignatures(k, of codex.Class, head ast.Span) {
 			continue
 		}
 		if owner, ok := a.classNamed(required.Declaring().Name()); ok {
-			a.breaksSignature(&overriding{k: k, look: look, prototype: prototype{owner: owner, look: required}, head: head})
+			o := a.overridingOf(k, look, prototype{owner, required}, head)
+			a.breaksSignature(o)
+			a.overrideThrows(o)
 		}
 	}
 }
 
 func (a *Analyzer) breaksSignature(o *overriding) bool {
-	child, parent := o.look.Member(), o.prototype.look.Member()
-	if o.owner.Decl().Kind() != symbols.Trait && o.look.Visibility() > o.prototype.look.Visibility() {
-		a.reportFormatted(LessVisibleOverride, o.head, []any{o.k.Name(), o.look.Name(), o.look.Visibility(), o.inherited(), o.prototype.look.Visibility()})
-		o.broken = true
+	parent := o.prototype.look.Member()
+	given, wanted := o.look.Signature(), o.inheriting.signature()
+	given.Abstract = given.Abstract && o.k.Decl().Kind() != symbols.Interface
+	if o.owner.Decl().Kind() == symbols.Trait {
+		wanted.Visibility = symbols.Private
 	}
-	switch childStatic, parentStatic := child.Flags()&symbols.Static != 0, parent.Flags()&symbols.Static != 0; {
-	case childStatic && !parentStatic:
-		a.brokenOverride(o, overrideStatic)
-	case !childStatic && parentStatic:
-		a.brokenOverride(o, overrideNotStatic)
-	}
-	if o.k.Decl().Kind() != symbols.Interface && abstract(o.look) && !abstract(o.prototype.look) {
-		a.brokenOverride(o, overrideAbstract)
-	}
-	if parent.Flags()&symbols.ByRef != 0 && child.Flags()&symbols.ByRef == 0 {
-		a.brokenOverride(o, overrideReturnsByValue)
+	fitting := codex.Fitting{Arena: a.arena, Version: a.cb.Version(), Types: o}
+	for m := range fitting.Modifiers(given, wanted) {
+		if m.Kind == codex.LessVisible {
+			a.reportFormatted(LessVisibleOverride, o.head, []any{o.k.Name(), o.look.Name(), given.Visibility, o.inherited(), wanted.Visibility})
+			o.broken = true
+		} else {
+			a.brokenOverride(o, m.String())
+		}
 	}
 	if a.cb.Builtin(parent.File()) && strings.Contains(overloadedBuiltins, overloadSeparator+strings.ToLower(o.inherited()+token.TextDoubleColon+o.look.Name())+overloadSeparator) {
 		return true
 	}
-	a.overrideParams(o)
-	a.overrideReturn(o)
+	for m := range fitting.Parameters(given, wanted) {
+		a.brokenOverride(o, m.String())
+	}
+	a.overrideReturn(o, fitting, given)
 	return o.broken
 }
 
-func (a *Analyzer) brokenOverride(o *overriding, format string, values ...any) {
+// Refuses leaves out classes that are not known.
+func (o *overriding) Refuses(wanted, given types.Type) bool {
+	if o.a.anyOf(wanted, o.a.unknownClass) || o.a.anyOf(given, o.a.unknownClass) || o.a.check.Contains(wanted, given) {
+		o.a.overrideUnavailable(o, given, wanted)
+		return false
+	}
+	return true
+}
+
+// seenPrototype is a method as the class sees it that overrides it.
+type seenPrototype struct {
+	a *Analyzer
+	k codex.Class
+	prototype
+}
+
+func (s *seenPrototype) InClass(_ *types.Arena, declared types.Type) types.Type {
+	return s.a.inContext(s.k, s.owner, declared)
+}
+
+func (s *seenPrototype) signature() codex.Signature {
+	signature := s.look.Signature()
+	signature.Seen = s
+	return signature
+}
+
+func (a *Analyzer) brokenOverride(o *overriding, how string) {
 	o.broken = true
-	a.reportFormatted(IncompatibleOverride, o.head, []any{o.k.Name(), o.look.Name(), fmt.Sprintf(format, values...), o.inherited()})
+	a.reportFormatted(IncompatibleOverride, o.head, []any{o.k.Name(), o.look.Name(), how, o.inherited()})
 }
 
 // methodPrototypes gives the methods of its interfaces, of the traits it uses and
@@ -199,7 +223,7 @@ func (a *Analyzer) parentPrototype(k codex.Class, method string) (prototype, boo
 	p := prototype{owner, inherited}
 	if strings.EqualFold(method, token.TextConstructor) {
 		p = a.rootPrototype(p)
-		return p, abstract(p.look)
+		return p, p.look.Abstract()
 	}
 	return p, true
 }
@@ -234,7 +258,7 @@ func (a *Analyzer) inheritedInterface(k codex.Class, name string) bool {
 
 func (a *Analyzer) rootPrototype(p prototype) prototype {
 climb:
-	for !abstract(p.look) {
+	for !p.look.Abstract() {
 		for from := range a.interfacePrototypes(p.owner, p.look.Name()) {
 			p = from
 			break climb
@@ -256,92 +280,12 @@ climb:
 	return p
 }
 
-func (a *Analyzer) overrideParams(o *overriding) {
-	child, parent := o.look.Member(), o.prototype.look.Member()
-	afterVariadic := false
-	for i := range parent.NumParams() {
-		p := parent.Param(i)
-		if i >= child.NumParams() {
-			a.brokenOverride(o, overrideMissing, i+1, p.Name())
-			continue
-		}
-		c := child.Param(i)
-		switch childRef, parentRef := c.Flags()&symbols.ByRef != 0, p.Flags()&symbols.ByRef != 0; {
-		case childRef && !parentRef:
-			a.brokenOverride(o, overrideByRef, i+1, c.Name())
-		case !childRef && parentRef:
-			a.brokenOverride(o, overrideNotByRef, i+1, c.Name())
-		}
-		childVariadic, optional := c.Flags()&symbols.Variadic != 0, optionalFrom(child, i)
-		if p.Flags()&symbols.Variadic != 0 {
-			afterVariadic = true
-			if !childVariadic {
-				last := child.NumParams() == i+1
-				switch {
-				case !optional && last:
-					a.brokenOverride(o, overrideNotVariadic, i+1, c.Name())
-					continue
-				case !optional:
-					a.brokenOverride(o, overrideRequired, i+1, c.Name())
-					continue
-				case last:
-					a.brokenOverride(o, overrideNotVariadic, i+1, c.Name())
-				}
-			}
-		} else if childVariadic {
-			if a.cb.Version() < token.PHP80 {
-				a.brokenOverride(o, overrideVariadic, i+1, c.Name())
-				continue
-			}
-			for j := i; j < parent.NumParams(); j++ {
-				a.overrideParam(o, i, j)
-			}
-			break
-		}
-		if optionalFrom(parent, i) && !optional {
-			a.brokenOverride(o, overrideRequired, i+1, c.Name())
-		}
-		a.overrideParam(o, i, i)
-	}
-	for i := parent.NumParams(); i < child.NumParams(); i++ {
-		c := child.Param(i)
-		switch {
-		case i == child.NumParams()-1 && afterVariadic && c.Flags()&symbols.Variadic == 0:
-			a.brokenOverride(o, overrideNotVariadic, i+1, c.Name())
-		case !optionalFrom(child, i):
-			a.brokenOverride(o, overrideRequired, i+1, c.Name())
-		}
-	}
-}
-
-func optionalFrom(m codex.Member, i int) bool {
-	for ; i < m.NumParams(); i++ {
-		if m.Param(i).Flags()&symbols.Optional == 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func (a *Analyzer) overrideParam(o *overriding, i, j int) {
-	c, p := o.look.Member().Param(i), o.prototype.look.Member().Param(j)
-	if c.Native().IsNil() || isUnknown(c.Native()) {
-		return
-	}
-	own, inherited := o.look.InClass(a.arena, c.Native()), a.prototypeNative(o, p.Native())
-	if a.mayRefuse(own, inherited) {
-		a.brokenOverride(o, overrideParameterType, own.Describe(), i+1, c.Name(), inherited.Describe())
-		return
-	}
-	a.overrideUnavailable(o, inherited, own)
-}
-
 // overrideUnavailable reports a class PHP has to load to compare two types while
 // the file that declares both the class and the overriding type has not yet
 // reached it.
-func (a *Analyzer) overrideUnavailable(o *overriding, narrow, wide types.Type) bool {
+func (a *Analyzer) overrideUnavailable(o *overriding, narrow, wide types.Type) {
 	if isUnknown(wide) {
-		return false
+		return
 	}
 	for atom := range narrow.Atoms() {
 		if atom.Kind() != types.KindNamed || atom.Late() != types.Exact || a.anyOf(wide, func(t types.Type) bool {
@@ -350,11 +294,10 @@ func (a *Analyzer) overrideUnavailable(o *overriding, narrow, wide types.Type) b
 			continue
 		}
 		if named, ok := a.classNamed(atom.Class()); ok && a.declaredFurtherDown(named, o.k) {
-			a.brokenOverride(o, overrideNotYetDeclared, named.Name())
-			return true
+			a.brokenOverride(o, fmt.Sprintf(overrideNotYetDeclared, named.Name()))
+			return
 		}
 	}
-	return false
 }
 
 func (a *Analyzer) declaredFurtherDown(of, overriding codex.Class) bool {
@@ -387,59 +330,37 @@ func (a *Analyzer) declaredWhenCompiled(c codex.ClassLike) bool {
 	return !ok || parent.Decl().File() != c.File() || parent.Decl().Span().Start < c.Span().Start && a.declaredWhenCompiled(parent.Decl())
 }
 
-func (a *Analyzer) mayRefuse(container, input types.Type) bool {
-	return !a.anyOf(container, a.unknownClass) && !a.anyOf(input, a.unknownClass) && !a.check.Contains(container, input)
-}
-
-func (a *Analyzer) prototypeNative(o *overriding, native types.Type) types.Type {
-	if native.IsNil() {
-		return a.arena.Mixed(types.MixedAny)
-	}
-	return a.inContext(o.k, o.owner, native)
-}
-
-func (a *Analyzer) overrideReturn(o *overriding) {
+func (a *Analyzer) overrideReturn(o *overriding, fitting codex.Fitting, given codex.Signature) {
 	if unenforcedReturn(o.look.Member()) {
 		return
 	}
 	root := a.rootPrototype(prototype{o.k, o.look})
 	overridesBuiltin := a.cb.Builtin(o.prototype.look.Member().File())
-	if a.cb.Builtin(root.look.Member().File()) && (overridesBuiltin || !unenforcedReturn(o.prototype.look.Member())) && a.overrideReturns(o, root) {
+	if a.cb.Builtin(root.look.Member().File()) && (overridesBuiltin || !unenforcedReturn(o.prototype.look.Member())) && a.overrideReturns(o, root, fitting, given) {
 		return
 	}
 	if !overridesBuiltin || root.look.Member().Native().IsNil() {
-		a.overrideReturns(o, o.prototype)
+		a.overrideReturns(o, o.prototype, fitting, given)
 	}
 }
 
 func unenforcedReturn(m codex.Member) bool { return m.Doc()&codex.ReturnTypeWillChange != 0 }
 
-func (a *Analyzer) overrideReturns(o *overriding, from prototype) bool {
-	native := from.look.Member().Native()
-	if native.IsNil() {
-		return false
-	}
-	own := a.arena.Mixed(types.MixedAny)
-	if declared := o.look.Member().Native(); !declared.IsNil() {
-		own = o.look.InClass(a.arena, declared)
-	}
-	inherited := a.inContext(o.k, from.owner, native)
-	if inherited.Kind() == types.KindMixed {
-		if !o.look.Member().Native().IsNil() && own.Kind() != types.KindVoid {
-			return false
+// overrideReturns tells whether something was reported of the type that is returned.
+func (a *Analyzer) overrideReturns(o *overriding, from prototype, fitting codex.Fitting, given codex.Signature) bool {
+	broken := o.broken
+	o.broken = false
+	o.returning = seenPrototype{a, o.k, from}
+	wanted := o.returning.signature()
+	for m := range fitting.Returns(given, wanted) {
+		if a.cb.Builtin(wanted.Member.File()) && unenforcedReturn(wanted.Member) {
+			o.broken = true
+			a.reportFormatted(IncompatibleTentativeReturn, o.head, []any{subject{class: o.k.Name(), name: o.look.Name()}, m.ReturnedText(), wanted.Member.Native()})
+		} else {
+			a.brokenOverride(o, m.String())
 		}
-	} else if !a.mayRefuse(inherited, own) {
-		return a.overrideUnavailable(o, own, inherited)
 	}
-	returned := undeclaredReturn
-	if !o.look.Member().Native().IsNil() {
-		returned = own.Describe()
-	}
-	if a.cb.Builtin(from.look.Member().File()) && unenforcedReturn(from.look.Member()) {
-		o.broken = true
-		a.reportFormatted(IncompatibleTentativeReturn, o.head, []any{subject{class: o.k.Name(), name: o.look.Name()}, returned, native})
-	} else {
-		a.brokenOverride(o, overrideReturnType, returned, inherited.Describe())
-	}
-	return true
+	reported := o.broken
+	o.broken = o.broken || broken
+	return reported
 }

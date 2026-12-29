@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Type is a type in an Arena. The zero Type is none: IsNil tells it.
 type Type struct {
 	a  *Arena
 	id ID
@@ -22,12 +23,16 @@ func (t Type) n() *node {
 	return &t.a.nodes[t.id]
 }
 
+// IsNil tells of the zero Type, which stands for no type at all.
 func (t Type) IsNil() bool { return t.a == nil || t.id == 0 }
 
+// Arena gives the arena that owns the type.
 func (t Type) Arena() *Arena { return t.a }
 
+// ID is that of the type in its arena.
 func (t Type) ID() ID { return t.id }
 
+// Kind tells what the type is, and so which of the other methods have something to say.
 func (t Type) Kind() Kind { return t.n().kind }
 
 func (t Type) is(s kindSet) bool { return s.has(t.Kind()) }
@@ -45,6 +50,7 @@ func (t Type) Mixed() MixedKind { return MixedKind(t.n().aux) }
 
 func (t Type) IntValue() int64 { n := t.n(); return int64(join(n.a, n.b)) }
 
+// Range gives the bounds of an int type.
 func (t Type) Range() Range {
 	switch t.Kind() {
 	case KindIntLit:
@@ -78,8 +84,11 @@ func (t Type) NumberValue() (float64, bool) {
 
 func (t Type) FloatRange() (FloatRange, bool) {
 	r, ok := t.floatOrdinals()
-	if !ok {
+	switch {
+	case !ok:
 		return FloatRange{}, false
+	case t.Kind() == KindFloatLit:
+		return FloatRange{Min: t.FloatValue(), Max: t.FloatValue()}, true
 	}
 	return FloatRange{Min: ordinalFloat(r.Min), Max: ordinalFloat(r.Max)}, true
 }
@@ -106,12 +115,16 @@ func (t Type) StringFlags() StringFlags {
 	return StringFlags(t.n().a)
 }
 
+// Truthy tells whether a string or scalar type leaves out the values that are false in a
+// condition.
 func (t Type) Truthy() bool { return t.has(flagTruthy) }
 
 func (t Type) Filter() ClassFilter { return ClassFilter(t.n().aux) }
 
+// Late tells whether a class stands for self, static or parent.
 func (t Type) Late() Late { return Late(t.n().aux) }
 
+// Instance tells whether the object is of just this class, not of one that extends it.
 func (t Type) Instance() bool { return t.Kind() == KindNamed && t.has(flagInstance) }
 
 func (t Type) OwnTemplates() bool { return t.Kind() == KindNamed && t.has(flagOwnTemplates) }
@@ -129,11 +142,25 @@ func (t Type) Form() CallableForm {
 	return AnyCallable
 }
 
-func (t Type) Pure() bool         { return t.callable(callablePure) }
+func (t Type) Pure() bool   { return t.callable(callablePure) }
+func (t Type) Impure() bool { return t.callable(callableImpure) }
+
+// HasSignature tells whether the parameters and the result of a callable are known.
 func (t Type) HasSignature() bool { return t.callable(callableSignature) }
 func (t Type) Static() bool       { return t.callable(callableStatic) }
 func (t Type) NoDiscard() bool    { return t.callable(callableNoDiscard) }
 
+func (t Type) Purity() Purity {
+	switch {
+	case t.Pure():
+		return Pure
+	case t.Impure():
+		return Impure
+	}
+	return UnknownPurity
+}
+
+// Origin gives the function or method that a callable was made of.
 func (t Type) Origin() (CallableOrigin, bool) {
 	if t.Kind() != KindCallable || t.n().e == 0 {
 		return CallableOrigin{}, false
@@ -165,6 +192,7 @@ func (t Type) second() string {
 
 func (t Type) Literal() string { return t.text() }
 
+// Class gives the class of an object, a case, a constant or a literal class-string.
 func (t Type) Class() string {
 	if t.Kind() == KindTemplate {
 		return token.TextNone
@@ -187,6 +215,7 @@ func (t Type) Owner() string {
 	return t.second()
 }
 
+// Bound gives what a template must be.
 func (t Type) Bound() Type {
 	if t.Kind() != KindTemplate {
 		return Type{}
@@ -208,6 +237,8 @@ func (t Type) Body() Type {
 	return t.child(t.n().a)
 }
 
+// Level tells which of the recursive types around it a KindRecursion stands for, the nearest
+// first.
 func (t Type) Level() uint32 {
 	if t.Kind() != KindRecursion {
 		return 0
@@ -215,6 +246,7 @@ func (t Type) Level() uint32 {
 	return t.n().a
 }
 
+// Subtracted gives what an object or mixed is known not to be.
 func (t Type) Subtracted() Type {
 	if !subtractingKinds.has(t.Kind()) {
 		return Type{}
@@ -222,6 +254,7 @@ func (t Type) Subtracted() Type {
 	return t.child(t.n().a)
 }
 
+// Of gives the T of class-string<T>.
 func (t Type) Of() Type {
 	if t.Kind() != KindClassString {
 		return Type{}
@@ -229,6 +262,8 @@ func (t Type) Of() Type {
 	return t.child(t.n().a)
 }
 
+// Key gives the type of the keys of an array or iterable, and of a shape those that are not
+// listed. A list has a KeyBound instead.
 func (t Type) Key() Type {
 	if !t.is(keyedKinds) {
 		return Type{}
@@ -243,6 +278,7 @@ func (t Type) KeyBound() Type {
 	return t.child(t.n().a)
 }
 
+// Value gives the type of the values of an array, and of a shape those that are not listed.
 func (t Type) Value() Type {
 	if !t.is(valuedKinds) {
 		return Type{}
@@ -250,6 +286,7 @@ func (t Type) Value() Type {
 	return t.child(t.n().b)
 }
 
+// Return gives the result of a callable.
 func (t Type) Return() Type {
 	if t.Kind() != KindCallable {
 		return Type{}
@@ -257,6 +294,7 @@ func (t Type) Return() Type {
 	return t.child(t.n().a)
 }
 
+// ParamType gives the type of a parameter, which is an element of a callable.
 func (t Type) ParamType() Type {
 	if t.Kind() != KindParam {
 		return Type{}
@@ -288,25 +326,57 @@ func (t Type) NonEmpty() bool {
 
 func (t Type) Oversized() bool { return t.has(flagOversized) }
 
+// Optional tells of an item or a parameter that may be missing.
 func (t Type) Optional() bool { return t.has(flagOptional) }
 func (t Type) ByRef() bool    { return t.has(flagByRef) }
 func (t Type) Variadic() bool { return t.has(flagVariadic) }
+
+// Unsealed tells of a shape that may have items it does not list.
 func (t Type) Unsealed() bool { return t.has(flagUnsealed) }
 
 func (t Type) KeyOrderKnown() bool { return !t.has(flagUnorderedKeys) }
 
+// Fallback tells of a constant that is looked up in the global namespace too.
 func (t Type) Fallback() bool { return t.has(flagFallback) }
 
+// Explicit tells of the mixed that a docblock spells out.
 func (t Type) Explicit() bool { return t.Kind() == KindMixed && t.has(flagExplicit) }
 
+// Unresolved tells of the mixed that stands for what was not found.
 func (t Type) Unresolved() bool { return t.Kind() == KindMixed && t.has(flagUnresolved) }
+
+// Untold tells of the mixed of which nothing is known, not even that it was left undeclared.
+func (t Type) Untold() bool { return t.Kind() == KindMixed && t.has(flagUntold) }
 
 func (t Type) Narrowed() bool { return t.Kind() == KindTemplate && t.has(flagNarrowed) }
 
+// Benevolent tells of a union that is accepted where one of its members is.
 func (t Type) Benevolent() bool { return t.IsUnion() && t.has(flagBenevolent) }
+
+func (t Type) UnprovenKey() bool {
+	if !t.Benevolent() {
+		return false
+	}
+	for atom := range t.Atoms() {
+		if atom.Kind() == KindIntersection && holdsFreePart(atom) {
+			return true
+		}
+	}
+	return false
+}
+
+func holdsFreePart(intersection Type) bool {
+	for part := range intersection.Elems() {
+		if isFreeTemplate(part) {
+			return true
+		}
+	}
+	return false
+}
 
 func (t Type) narrowsBenevolently() bool { return t.Benevolent() || t.Kind() == KindArrayKey }
 
+// IsList tells whether the keys are 0, 1, 2 and so on.
 func (t Type) IsList() bool {
 	switch t.Kind() {
 	case KindList:
@@ -343,6 +413,8 @@ func (t Type) templateIDs() []ID {
 	return t.all()[:t.n().b]
 }
 
+func (t Type) NumTemplates() int { return len(t.templateIDs()) }
+
 func (t Type) Templates() iter.Seq[Type] {
 	return func(yield func(Type) bool) {
 		for _, id := range t.templateIDs() {
@@ -353,10 +425,14 @@ func (t Type) Templates() iter.Seq[Type] {
 	}
 }
 
+// Len gives how many elements the type has.
 func (t Type) Len() int { return len(t.ids()) }
 
+// At gives an element.
 func (t Type) At(i int) Type { return Type{t.a, t.ids()[i]} }
 
+// Elems gives the parts of a type in order: the arguments of a class, the items of a shape,
+// the parameters of a callable, or the members of a union or intersection.
 func (t Type) Elems() iter.Seq[Type] {
 	return func(yield func(Type) bool) {
 		for _, id := range t.ids() {
@@ -367,6 +443,7 @@ func (t Type) Elems() iter.Seq[Type] {
 	}
 }
 
+// NumAtoms gives how many Atoms there are.
 func (t Type) NumAtoms() int {
 	switch {
 	case t.IsNil():
@@ -377,6 +454,7 @@ func (t Type) NumAtoms() int {
 	return 1
 }
 
+// Atom gives one of the Atoms.
 func (t Type) Atom(i int) Type {
 	if t.IsUnion() {
 		return t.At(i)
@@ -384,6 +462,7 @@ func (t Type) Atom(i int) Type {
 	return t
 }
 
+// Atoms gives the members of a union, and for any other type the type itself.
 func (t Type) Atoms() iter.Seq[Type] {
 	return func(yield func(Type) bool) {
 		if !t.IsUnion() {
@@ -407,6 +486,8 @@ const (
 	heldValues
 )
 
+// Walk visits the type and all types in it, each once. Where visit is false it leaves out the
+// parts of that type.
 func (t Type) Walk(visit func(Type) bool) { t.walked(visit, everyPart, &shared{}) }
 
 func (t Type) WalkValues(visit func(Type) bool) { t.walked(visit, heldValues, &shared{}) }
@@ -425,6 +506,24 @@ func (t Type) walked(visit func(Type) bool, r reach, s *shared) {
 	for child := range t.children(r) {
 		child.walked(visit, r, s)
 	}
+}
+
+// WiderThan tells whether a type is written with more than so many parts, each counted as
+// often as it occurs.
+func (t Type) WiderThan(parts int) bool { return t.without(parts) < 0 }
+
+func (t Type) without(parts int) int {
+	if t.IsNil() {
+		return parts
+	}
+	parts--
+	for child := range t.children(everyPart) {
+		if parts < 0 {
+			break
+		}
+		parts = child.without(parts)
+	}
+	return parts
 }
 
 func heldFields(k Kind) fields {
@@ -457,6 +556,7 @@ func (t Type) children(r reach) iter.Seq[Type] {
 	}
 }
 
+// StringValue gives the text of a literal string.
 func (t Type) StringValue() (string, bool) {
 	switch t.Kind() {
 	case KindStringLit:

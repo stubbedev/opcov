@@ -197,7 +197,7 @@ func vprintfThrows(formatAt int) builtinThrow {
 
 func (c thrownCall) printfFormat(formatAt int, uses []printfUse) ([]printfUse, int, bool) {
 	for i, arg := range c.args {
-		if arg.name != token.TextNone || i <= formatAt && arg.unpack {
+		if arg.named() || i <= formatAt && arg.unpack {
 			return nil, 0, false
 		}
 	}

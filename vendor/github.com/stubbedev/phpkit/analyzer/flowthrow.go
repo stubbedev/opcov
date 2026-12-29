@@ -13,15 +13,31 @@ import (
 )
 
 type catching struct {
-	caught types.Type
-	scope  *scope
-	throws throwFrame
+	caught  types.Type
+	scope   *scope
+	throws  throwFrame
+	clauses clauseRange
 }
 
+// finalizing is a try with a finally: the states that what is thrown leaves it with,
+// those of what else leaves it, and of these the jumps that go on after the finally.
 type finalizing struct {
-	scope   *scope
+	thrown  *scope
+	left    *scope
+	jumps   []jumping
 	catches int
 	exits   int
+}
+
+// landing is where a jump goes: behind the statement it leaves, or to its next round.
+type landing struct {
+	exit int
+	next bool
+}
+
+type jumping struct {
+	to    landing
+	scope *scope
 }
 
 type covering struct {
@@ -34,24 +50,60 @@ func (a *Analyzer) covering() covering {
 }
 
 func (a *Analyzer) enterFinal() {
-	left := a.fresh()
-	left.exited = true
-	a.flow.finals = append(a.flow.finals, finalizing{scope: left, catches: len(a.flow.catches), exits: len(a.exits)})
+	thrown, left := a.fresh(), a.fresh()
+	thrown.exited, left.exited = true, true
+	a.flow.finals = append(a.flow.finals, finalizing{thrown: thrown, left: left, catches: len(a.flow.catches), exits: len(a.exits)})
 }
 
-func (a *Analyzer) leaveFinal() *scope {
+func (a *Analyzer) leaveFinal() finalizing {
 	n := len(a.flow.finals) - 1
-	left := a.flow.finals[n].scope
+	f := a.flow.finals[n]
 	a.flow.finals = a.flow.finals[:n]
-	return left
+	a.absorb(f.left, f.thrown)
+	return f
 }
 
-func (a *Analyzer) leaveThrough(target int, s *scope) {
-	for _, f := range a.flow.finals[a.flow.base.finals:] {
-		if target < f.exits {
-			a.absorb(f.scope, s)
+// leftAsOne makes everything that left a try leave its finally with the state that
+// the finally has for all of it.
+func (a *Analyzer) leftAsOne(f finalizing, left *scope) {
+	if !f.thrown.exited {
+		a.replace(f.thrown, a.clone(left))
+	}
+	for _, j := range f.jumps {
+		a.replace(j.scope, a.clone(left))
+	}
+}
+
+// afterFinally brings what left a try by a throw or a jump to where it goes, as the
+// finally leaves it, which it walks for each unless that is known already.
+func (a *Analyzer) afterFinally(body ast.Block, f finalizing, walks bool) {
+	defer a.release(f.thrown)
+	if !f.thrown.exited && (a.catching() || a.fn.thrown != nil) {
+		if walks {
+			a.finalized(body, f.thrown)
+		}
+		if !f.thrown.exited {
+			a.mayThrow(f.thrown)
 		}
 	}
+	for _, j := range f.jumps {
+		if walks {
+			a.finalized(body, j.scope)
+		}
+		if !j.scope.exited {
+			a.arrive(j.to, j.scope)
+		}
+		a.release(j.scope)
+	}
+}
+
+// finalized walks a finally again for one state. What it may throw is told by the walk for all.
+func (a *Analyzer) finalized(body ast.Block, s *scope) {
+	leaving, anything, open := len(a.flow.leaving), a.flow.anything, a.flow.open
+	a.quiet++
+	a.block(body.Stmts(), s)
+	a.quiet--
+	a.flow.leaving, a.flow.anything, a.flow.open = a.flow.leaving[:leaving], anything, open
 }
 
 type throwSite struct {
@@ -62,6 +114,8 @@ type throwSite struct {
 type throwOrigin uint8
 
 const (
+	msgDestructorThrows = "%s lets %s out wherever the object is dropped, where no @throws can tell"
+
 	thrownDirectly throwOrigin = iota
 	thrownTagged
 	thrownImplicitly
@@ -72,17 +126,20 @@ type throwPoint struct {
 	without types.Type
 	origin  throwOrigin
 	at      ast.Span
+	// unstated is of what code throws that rec.unstated has, or of a property that has a value
+	// unless code that is not read unsets it. Result.Throws does not list it.
+	unstated bool
 }
 
 func (p throwPoint) open() bool { return p.origin >= thrownTagged }
 
 type throwFrame struct {
-	from     int
-	anything bool
+	from, leaving, unstated int
+	anything, open          bool
 }
 
 var (
-	throwPointCodes = codes(DeadCatch, AlreadyCaught, TooWideThrowsType, ThrowsVoidViolated)
+	throwPointCodes = codes(DeadCatch, AlreadyCaught, TooWideThrowsType, ThrowsVoidViolated, OpenTransaction)
 	deadCatchCodes  = codes(DeadCatch, AlreadyCaught)
 	tooWideCodes    = codes(TooWideThrowsType)
 	throwsVoidCodes = codes(ThrowsVoidViolated)
@@ -93,62 +150,72 @@ func (a *Analyzer) enterTry(t ast.Try, s *scope) bool {
 	if t.Catches().Len() == 0 {
 		return false
 	}
-	mark := len(a.typeBuf)
+	mark, clauses := len(a.typeBuf), len(a.flow.clauses)
 	for _, c := range t.Catches().All() {
+		clause := clauseStates{known: true}
+		from := len(a.typeBuf)
 		for _, name := range c.Types().All() {
-			if class, ok := a.className(name, s); ok {
-				a.typeBuf = append(a.typeBuf, a.arena.Named(class, types.Exact))
+			class, ok := a.className(name, s)
+			if !ok {
+				clause.known = false
+				continue
 			}
+			k, declared := a.classNamed(class)
+			clause.known = clause.known && declared
+			clause.builtin = clause.builtin || declared && a.cb.Builtin(k.Decl().File())
+			a.typeBuf = append(a.typeBuf, a.arena.Named(class, types.Exact))
 		}
+		clause.caught = a.arena.Union(a.typeBuf[from:]...)
+		a.flow.clauses = append(a.flow.clauses, clause)
 	}
 	states := a.fresh()
 	states.exited = true
 	caught := a.arena.Union(a.typeBuf[mark:]...)
-	a.flow.catches = append(a.flow.catches, catching{caught: caught, scope: states, throws: a.openThrows()})
+	a.flow.catches = append(a.flow.catches, catching{caught: caught, scope: states, throws: a.openThrows(), clauses: clauseRange{from: clauses, to: len(a.flow.clauses)}})
 	a.flow.covers = append(a.flow.covers, caught)
 	a.typeBuf = a.typeBuf[:mark]
 	return true
 }
 
-func (a *Analyzer) leaveTry(t ast.Try) (*scope, unreachable) {
+// leaveTry gives what the body of a try may leave its catches with, and notes
+// for each of them whether it is dead.
+func (a *Analyzer) leaveTry(t ast.Try, body *scope) *scope {
 	n := len(a.flow.catches) - 1
 	c := a.flow.catches[n]
 	a.flow.catches = a.flow.catches[:n]
-	dead := a.deadCatches(t, a.flow.points[c.throws.from:])
+	a.deadCatches(t, a.flow.points[c.throws.from:])
+	a.openTransaction(t, a.flow.points[c.throws.from:], body)
 	a.uncaught(t, c.throws)
 	if !a.check.Contains(c.caught, a.arena.Named(token.TextThrowable, types.Exact)) {
 		a.mayThrow(c.scope)
+	} else if a.traces() {
+		a.rec.unstated = a.rec.unstated[:c.throws.unstated]
 	}
-	return c.scope, dead
+	return c.scope
 }
 
-type unreachable uint64
-
-const unreachableClauses = 64
-
-func (u unreachable) has(clause int) bool { return clause < unreachableClauses && u&(1<<clause) != 0 }
-
 func (a *Analyzer) uncaught(t ast.Try, outer throwFrame) {
-	implicit := a.flow.anything
-	a.flow.anything = outer.anything
-	if !a.enabled.intersects(throwPointCodes) {
+	implicit, unstated := a.flow.anything, !a.flow.open
+	a.flow.anything, a.flow.open = outer.anything, outer.open
+	if !a.followsThrows() {
 		return
 	}
 	throwable := a.arena.Named(token.TextThrowable, types.Exact)
 	if implicit {
-		a.flow.points = append(a.flow.points, throwPoint{typ: throwable, origin: thrownImplicitly})
+		a.flow.points = append(a.flow.points, throwPoint{typ: throwable, origin: thrownImplicitly, unstated: unstated})
 	}
 	end := len(a.flow.points)
 	for i := outer.from; i < end; i++ {
 		p := a.flow.points[i]
 		for atom := range p.typ.Atoms() {
-			a.escapeCatches(t, throwPoint{typ: atom, without: p.without, origin: p.origin, at: p.at}, throwable)
+			a.escapeCatches(t, throwPoint{typ: atom, without: p.without, origin: p.origin, at: p.at, unstated: p.unstated}, throwable)
 		}
 	}
 	a.flow.points = append(a.flow.points[:outer.from], a.flow.points[end:]...)
 }
 
 func (a *Analyzer) escapeCatches(t ast.Try, p throwPoint, throwable types.Type) {
+	a.caughtBefore.Reset()
 	for _, c := range t.Catches().All() {
 		catchesAll := false
 		for _, name := range c.Types().All() {
@@ -159,7 +226,7 @@ func (a *Analyzer) escapeCatches(t ast.Try, p throwPoint, throwable types.Type) 
 			if _, known := a.classNamed(r.Name); !known {
 				continue
 			}
-			caught := a.arena.Named(r.Name, types.Exact)
+			caught := a.referred(r)
 			catchesAll = catchesAll || a.check.Contains(caught, throwable)
 			p = a.removeCaught(p, caught)
 		}
@@ -171,18 +238,25 @@ func (a *Analyzer) escapeCatches(t ast.Try, p throwPoint, throwable types.Type) 
 		}
 		p.origin = thrownImplicitly
 	}
+	if removed := a.caughtBefore.Held(); len(removed) > 0 {
+		p.without = a.arena.Union(p.without, a.arena.Union(removed...))
+	}
 	a.flow.points = append(a.flow.points, p)
 }
 
+// removeCaught takes a class that is caught out of what is thrown. What only
+// leaves a part of it is added to the classes caught before.
 func (a *Analyzer) removeCaught(p throwPoint, caught types.Type) throwPoint {
 	switch {
-	case p.typ.Kind() == types.KindNever, !p.without.IsNil() && a.check.Contains(p.without, caught):
+	case p.typ.Kind() == types.KindNever, !p.without.IsNil() && a.check.Contains(p.without, caught), a.check.ContainedIn(&a.caughtBefore, caught):
 	case a.check.Contains(caught, p.typ):
 		p.typ, p.without = a.arena.Never(), types.Type{}
+		a.caughtBefore.Reset()
 	case p.typ.Kind() == types.KindNamed && strings.EqualFold(p.typ.Class(), token.TextThrowable) && throwableHalf(caught) != token.TextNone:
 		p.typ, p.without = a.arena.Named(throwableHalf(caught), types.Exact), types.Type{}
+		a.caughtBefore.Reset()
 	case a.check.Contains(p.typ, caught):
-		p.without = a.arena.Union(p.without, caught)
+		a.caughtBefore.Add(caught)
 	}
 	return p
 }
@@ -207,16 +281,22 @@ func (a *Analyzer) uncovered() func() {
 }
 
 func (a *Analyzer) openThrows() throwFrame {
-	f := throwFrame{from: len(a.flow.points), anything: a.flow.anything}
-	a.flow.anything = false
+	f := throwFrame{from: len(a.flow.points), anything: a.flow.anything, open: a.flow.open}
+	if a.traces() {
+		f.leaving, f.unstated = len(a.rec.leaving), len(a.rec.unstated)
+	}
+	a.flow.anything, a.flow.open = false, false
 	return f
 }
 
 func (a *Analyzer) closeThrows(f throwFrame) {
-	a.flow.points, a.flow.anything = a.flow.points[:f.from], f.anything
+	a.flow.points, a.flow.anything, a.flow.open = a.flow.points[:f.from], f.anything, f.open
+	if a.traces() {
+		a.rec.leaving, a.rec.unstated = a.rec.leaving[:f.leaving], a.rec.unstated[:f.unstated]
+	}
 }
 
-func (a *Analyzer) throwsAnything() { a.flow.anything, a.flow.threw = true, true }
+func (a *Analyzer) throwsAnything() { a.flow.anything, a.flow.open, a.flow.threw = true, true, true }
 
 func (a *Analyzer) throwsType(t types.Type, origin throwOrigin, at ast.Span) {
 	a.provenCaught(t, at)
@@ -224,6 +304,9 @@ func (a *Analyzer) throwsType(t types.Type, origin throwOrigin, at ast.Span) {
 }
 
 func (a *Analyzer) noteThrow(t types.Type, origin throwOrigin, at ast.Span) {
+	if a.flow.unreached {
+		return
+	}
 	if origin != thrownImplicitly {
 		a.impureAt()
 		a.explicitThrows++
@@ -239,18 +322,29 @@ func (a *Analyzer) noteThrow(t types.Type, origin throwOrigin, at ast.Span) {
 			a.throw(at, atom)
 		}
 	}
+	a.notePoint(throwPoint{typ: t, origin: origin, at: at})
+}
+
+func (a *Analyzer) notePoint(p throwPoint) {
+	if a.flow.unreached {
+		return
+	}
 	a.flow.threw = true
-	if a.enabled.intersects(throwPointCodes) {
-		a.flow.points = append(a.flow.points, throwPoint{typ: t, origin: origin, at: at})
+	if a.followsThrows() {
+		a.flow.points = append(a.flow.points, p)
 	}
 }
 
-func (a *Analyzer) declaredThrows(m codex.Member, at ast.Span) {
+func (a *Analyzer) declaredThrows(m codex.Code, callee Callee, at ast.Span) {
 	if !tagged(m) {
-		a.throwsAnything()
+		a.throwsUnstated(m, callee)
 		a.leaks(m, at)
 		return
 	}
+	a.taggedThrows(m, at)
+}
+
+func (a *Analyzer) taggedThrows(m codex.Code, at ast.Span) {
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
 	for t := range m.Throws() {
@@ -258,6 +352,14 @@ func (a *Analyzer) declaredThrows(m codex.Member, at ast.Span) {
 	}
 	if t := a.arena.Union(a.typeBuf[mark:]...); t.Kind() != types.KindVoid {
 		a.throwsType(t, thrownTagged, at)
+	}
+}
+
+func (a *Analyzer) knownThrows(c codex.Code, at ast.Span) {
+	if tagged(c) {
+		a.taggedThrows(c, at)
+	} else {
+		a.leaks(c, at)
 	}
 }
 
@@ -270,8 +372,10 @@ func (a *Analyzer) calledThrows(e ast.Expr, d declared, args []argument) {
 	if written.RestPlaceholder() {
 		return
 	}
+	a.throwsAtMost(e, d, args)
 	defer a.throwingWithin(e.ID())()
-	a.convertedThrows(d, args, e.Span())
+	a.convertedRuns(d, args, e.Span())
+	a.handedThrows(d, args, e.Span())
 	if a.invokesCallback(written, d) {
 		a.callbackThrows(d, args, e.Span())
 		return
@@ -283,10 +387,8 @@ func (a *Analyzer) declaredCallThrows(d declared, args []argument, at ast.Span) 
 	switch {
 	case d.kind == FunctionCall && a.takesCallback(d.member):
 		a.callbackThrows(d, args, at)
-	case !a.cb.Builtin(d.member.File()) && d.kind == FunctionCall:
-		a.declaredThrows(d.member, at)
 	case !a.cb.Builtin(d.member.File()):
-		a.declaredThrows(a.inheritedThrows(d.look), at)
+		a.declaredThrows(a.throwsOf(d), d.callee(), at)
 	case d.kind == FunctionCall:
 		a.builtinFunctionThrows(d.member, args, at)
 	default:
@@ -300,6 +402,10 @@ func (a *Analyzer) callbackThrows(d declared, args []argument, at ast.Span) {
 	defer func() { a.argBuf = a.argBuf[:mark] }()
 	callee, passed, ok := a.forwardedCall(d, args)
 	if !ok {
+		if d.kind == FunctionCall && a.cb.Builtin(d.member.File()) {
+			a.builtinThrowsUntold(d.member, a.thrownCall(d.member, args))
+			return
+		}
 		a.throwsAnything()
 		return
 	}
@@ -326,15 +432,8 @@ func (a *Analyzer) forwardedCall(d declared, args []argument) (declared, []argum
 	default:
 		return declared{}, nil, false
 	}
-	c, ok := a.knownCallee(args[firstArg].typ)
-	if !ok {
-		return declared{}, nil, false
-	}
-	kind := FunctionCall
-	if c.class != (codex.Class{}) {
-		kind = MethodCall
-	}
-	return declared{member: c.member, look: c.look, class: c.class, name: c.member.Name(), kind: kind, ok: true}, passed, true
+	callee, ok := a.calleeOf(args[firstArg].typ)
+	return callee, passed, ok
 }
 
 func (a *Analyzer) listedItems(list argument) ([]argument, bool) {
@@ -365,27 +464,28 @@ func (a *Analyzer) constructorThrows(n ast.New, k codex.Class, ctor codex.Lookup
 	m, documented := ctor.Member(), a.inheritedThrows(ctor)
 	throws, extended := builtinMemberThrow(ctor)
 	a.raisedByMethod(ctor, args, n.Span())
+	a.handedThrows(declared{member: m, look: ctor, class: k, kind: MethodCall, ok: true}, args, n.Span())
 	switch {
 	case a.invokesCallback(codex.ConstructorArgs(n), declared{member: m}):
 		a.throwsAnything()
 	case a.cb.Builtin(m.File()) && extended:
-		a.extensionThrows(throws, thrownCall{from: a, args: args}, n.Span())
+		a.extensionThrows(throws, a.thrownCall(m, args), n.Span())
 	case tagged(documented):
-		a.declaredThrows(documented, n.Span())
+		a.taggedThrows(documented, n.Span())
 	case n.Expr().ID() != a.flow.throwing || !k.Extends(token.TextThrowable):
-		a.throwsAnything()
-		a.leaks(m, n.Span())
+		a.throwsUnstated(m.Code(), calleeOn(k, ctor))
+		a.leaks(m.Code(), n.Span())
 	}
 }
 
-func (a *Analyzer) inheritedThrows(look codex.Lookup) codex.Member {
+func (a *Analyzer) inheritedThrows(look codex.Lookup) codex.Code {
 	if from := look.ThrowsDoc(); !a.cb.Builtin(from.File()) {
-		return from
+		return from.Code()
 	}
-	return look.Member()
+	return look.Member().Code()
 }
 
-func tagged(m codex.Member) bool {
+func tagged(m codex.Code) bool {
 	for range m.Throws() {
 		return true
 	}
@@ -429,7 +529,7 @@ func (a *Analyzer) takesCallback(m codex.Member) bool {
 		if p.Doc()&codex.LaterInvoked != 0 {
 			continue
 		}
-		if a.anyOf(a.arena.Import(p.Type()), func(t types.Type) bool { return t.Kind() == types.KindCallable || plainClosure(t) }) {
+		if a.takesCallable(p) {
 			return true
 		}
 	}
@@ -447,7 +547,9 @@ func (a *Analyzer) throwsAt(e ast.Expr, mark int, s *scope) {
 		}
 	case ast.KindThrow:
 		operand := ast.Narrow[ast.Throw](e).Operand()
-		if thrown, ok := a.evaluatedType(operand, mark); ok {
+		if thrown, ok := a.evaluatedType(operand, mark); ok && a.breaksPromise(thrown, s) {
+			return
+		} else if ok {
 			a.noteThrow(thrown, thrownDirectly, e.Span())
 		} else {
 			a.throwsAnything()
@@ -462,7 +564,9 @@ func (a *Analyzer) throwsAt(e ast.Expr, mark int, s *scope) {
 		if ast.Narrow[ast.Binary](e).Op() == token.Pipe {
 			a.throwsAnything()
 		}
-	case ast.KindInclude, ast.KindEval, ast.KindYield, ast.KindYieldFrom, ast.KindPropertyFetch:
+	case ast.KindPropertyFetch:
+		a.readThrows(ast.Narrow[ast.PropertyFetch](e), mark)
+	case ast.KindInclude, ast.KindEval, ast.KindYield, ast.KindYieldFrom:
 		a.throwsAnything()
 	case ast.KindMatch:
 		a.matchThrows(ast.Narrow[ast.Match](e), mark)
@@ -476,7 +580,7 @@ func (a *Analyzer) unnotedCall(e ast.Expr) {
 			return
 		}
 	}
-	a.throwsAnything()
+	a.throwsAsCalled(e)
 }
 
 func singleReceiver(t types.Type) bool {
@@ -496,6 +600,8 @@ func (a *Analyzer) assignThrows(target ast.Expr, mark int, s *scope) {
 		if !a.inertOperand(ast.Narrow[ast.ArrayDimFetch](target).Array(), mark, s) {
 			a.throwsAnything()
 		}
+	case target.Kind() == ast.KindPropertyFetch:
+		a.propertyThrows()
 	default:
 		a.throwsAnything()
 	}
@@ -528,7 +634,11 @@ func (a *Analyzer) inert(t types.Type) bool {
 
 func (a *Analyzer) iterationThrows(f ast.Foreach, iterated types.Type) {
 	defer a.noteThrown(f.Stmt().ID(), a.entersThrowing())
-	a.traversalThrows(iterated, !f.Key().IsNil(), f.Subject().Span())
+	reads := readsItems
+	if !f.Key().IsNil() {
+		reads = readsKeys
+	}
+	a.traversalRuns(iterated, reads, f.Subject().Span())
 	if !a.inert(iterated) {
 		a.impureAt()
 	}
@@ -541,7 +651,7 @@ func plainTarget(e ast.Expr) bool { return e.Kind() == ast.KindVariable }
 
 func (a *Analyzer) implicitToString(t types.Type, at ast.Span) {
 	if !a.inert(t) {
-		a.conversionThrows(t, at)
+		a.conversionRuns(t, at)
 		a.impureConversion(t, at)
 		a.throwsAnything()
 		a.impurity |= effectful
@@ -549,17 +659,51 @@ func (a *Analyzer) implicitToString(t types.Type, at ast.Span) {
 	}
 }
 
-func (a *Analyzer) conversionThrows(t types.Type, at ast.Span) {
+func (a *Analyzer) breaksPromise(thrown types.Type, s *scope) bool {
+	return a.strict&StrictNativeBranches != 0 && s.dead > 0 && a.check.Contains(a.arena.Named(token.TextTypeError, types.Exact), thrown)
+}
+
+func (a *Analyzer) returnedTextThrows(accepted, given types.Type, at ast.Span) {
+	if given.IsNil() || !a.reports(codes(UncaughtError)) || !a.anyOf(accepted, isPlainString) {
+		return
+	}
+	for atom := range given.Atoms() {
+		if !a.check.Contains(accepted, atom) && a.conversionFails(atom) {
+			a.throwsType(a.arena.Named(token.TextTypeError, types.Exact), thrownTagged, at)
+			return
+		}
+	}
+}
+
+func (a *Analyzer) conversionFails(atom types.Type) bool {
+	fails := false
+	a.eachMethod(atom, token.TextToString, func(_ codex.Class, look codex.Lookup) {
+		throws := a.inheritedThrows(look)
+		if !tagged(throws) {
+			fails = fails || len(a.leakedBy(throws)) > 0
+			return
+		}
+		for t := range throws.Throws() {
+			fails = fails || a.arena.Import(t).Kind() != types.KindVoid
+		}
+	})
+	return fails
+}
+
+func (a *Analyzer) conversionRuns(t types.Type, at ast.Span) {
 	if t.IsNil() {
 		return
 	}
+	a.needsPlain(t)
+	a.unknownRuns(t, token.TextToString)
 	for atom := range t.Atoms() {
 		if atom.Kind() != types.KindNamed {
 			continue
 		}
 		if k, ok := a.classNamed(atom.Class()); ok {
 			if look, ok := k.Method(token.TextToString); ok {
-				a.declaredThrows(a.inheritedThrows(look), at)
+				a.knownThrows(a.inheritedThrows(look), at)
+				a.implicitlyWrites(declaredOn(atom, k, look))
 			}
 		}
 	}
@@ -586,22 +730,24 @@ func nonZero(atom types.Type) bool {
 }
 
 type catchClause struct {
-	past, caught     []types.Type
+	caught           []types.Type
 	thrown, fallback bool
 }
 
-func (a *Analyzer) deadCatches(t ast.Try, points []throwPoint) unreachable {
-	if !a.enabled.intersects(throwPointCodes) {
-		return 0
+// deadCatches notes for each clause whether nothing reaches it.
+func (a *Analyzer) deadCatches(t ast.Try, points []throwPoint) {
+	if !a.followsThrows() {
+		a.flow.dead = append(a.flow.dead, make([]bool, t.Catches().Len())...)
+		return
 	}
 	reporting := a.fn.trait == (codex.Class{}) && a.reports(deadCatchCodes)
-	var dead unreachable
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.caughtBefore.Reset()
 	throwable := a.arena.Named(token.TextThrowable, types.Exact)
 	open := a.flow.anything || anyOpen(points)
-	for at, c := range t.Catches().All() {
-		clause := len(a.typeBuf)
+	for _, c := range t.Catches().All() {
+		a.typeBuf = a.typeBuf[:mark]
 		reached := false
 		for _, name := range c.Types().All() {
 			r, ok := codex.ClassNamed(name, a.src)
@@ -612,10 +758,10 @@ func (a *Analyzer) deadCatches(t ast.Try, points []throwPoint) unreachable {
 			if _, known := a.classNamed(r.Name); !known {
 				reached = true
 			}
-			a.typeBuf = append(a.typeBuf, a.arena.Named(r.Name, types.Exact))
+			a.typeBuf = append(a.typeBuf, a.referred(r))
 		}
-		cl := catchClause{past: a.typeBuf[mark:clause], caught: a.typeBuf[clause:]}
-		cl.thrown = !a.declares(cl.past, throwable) && (a.flow.anything || a.remain(cl.past, points))
+		cl := catchClause{caught: a.typeBuf[mark:]}
+		cl.thrown = !a.check.ContainedIn(&a.caughtBefore, throwable) && (a.flow.anything || a.remain(points))
 		cl.fallback = a.declares(cl.caught, throwable) && !cl.thrown && open
 		i := 0
 		for _, name := range c.Types().All() {
@@ -628,26 +774,26 @@ func (a *Analyzer) deadCatches(t ast.Try, points []throwPoint) unreachable {
 			case a.caughtIn(caught, cl, points, throwable):
 				reached = true
 			case !reporting:
-			case a.declares(cl.past, caught):
+			case a.check.ContainedIn(&a.caughtBefore, caught):
 				a.report(named(AlreadyCaught, name.Span(), caught.Class()))
 			default:
 				a.report(named(DeadCatch, name.Span(), caught.Class()))
 			}
 		}
 		a.noteUncaught(c, !reached)
-		if !reached && at < unreachableClauses {
-			dead |= 1 << at
+		a.flow.dead = append(a.flow.dead, !reached)
+		for _, caught := range cl.caught {
+			a.caughtBefore.Add(caught)
 		}
 	}
-	return dead
 }
 
 func anyOpen(points []throwPoint) bool {
 	return slices.ContainsFunc(points, throwPoint.open)
 }
 
-func (a *Analyzer) remain(past []types.Type, points []throwPoint) bool {
-	return slices.ContainsFunc(points, func(p throwPoint) bool { return p.open() || !a.declares(past, p.typ) })
+func (a *Analyzer) remain(points []throwPoint) bool {
+	return slices.ContainsFunc(points, func(p throwPoint) bool { return p.open() || !a.check.ContainedIn(&a.caughtBefore, p.typ) })
 }
 
 func (a *Analyzer) caughtIn(caught types.Type, cl catchClause, points []throwPoint, throwable types.Type) bool {
@@ -656,17 +802,17 @@ func (a *Analyzer) caughtIn(caught types.Type, cl catchClause, points []throwPoi
 		return cl.thrown || cl.fallback
 	case a.declares(cl.caught, throwable):
 		return cl.fallback
-	case a.declares(cl.past, caught):
+	case a.check.ContainedIn(&a.caughtBefore, caught):
 		return false
 	}
-	return a.flow.anything || slices.ContainsFunc(points, func(p throwPoint) bool { return !a.declares(cl.past, p.typ) && a.overlaps(caught, p) })
+	return a.flow.anything || slices.ContainsFunc(points, func(p throwPoint) bool { return !a.check.ContainedIn(&a.caughtBefore, p.typ) && a.overlaps(caught, p) })
 }
 
 func (a *Analyzer) overlaps(t types.Type, p throwPoint) bool {
 	if !p.without.IsNil() && a.check.Contains(p.without, t) {
 		return false
 	}
-	return a.check.Intersect(a.arena, t, p.typ).Kind() != types.KindNever
+	return !a.check.Disjoint(t, p.typ)
 }
 
 func (a *Analyzer) tooWideThrows(points []throwPoint) {
@@ -707,7 +853,7 @@ func (a *Analyzer) voidThrows(points []throwPoint) {
 	}
 }
 
-func declaresVoidThrows(m codex.Member) bool {
+func declaresVoidThrows(m codex.Code) bool {
 	declared := false
 	for t := range m.Throws() {
 		if t.Kind() != types.KindVoid {
@@ -783,13 +929,16 @@ func requiresAncestor(c codex.ClassLike) bool {
 	return false
 }
 
-func (a *Analyzer) mayThrow(s *scope) {
+func (a *Analyzer) mayThrow(s *scope) { a.mayThrowAtMost(s, thrownAtMost{}) }
+
+func (a *Analyzer) mayThrowAtMost(s *scope, thrown thrownAtMost) {
 	catches := len(a.flow.catches)
-	for i := len(a.flow.finals) - 1; i >= a.flow.base.finals && a.flow.finals[i].catches == catches; i-- {
-		a.absorb(a.flow.finals[i].scope, s)
-	}
-	if catches > a.flow.base.catches {
-		a.absorb(a.flow.catches[catches-1].scope, s)
+	if n := len(a.flow.finals) - 1; n >= a.flow.base.finals && a.flow.finals[n].catches == catches {
+		a.absorb(a.flow.finals[n].thrown, s)
+	} else if catches > a.flow.base.catches {
+		a.reachCatches(a.flow.catches[catches-1], s, thrown)
+	} else if a.fn.thrown != nil {
+		a.fn.thrown.throwing(a, s)
 	}
 }
 
@@ -817,36 +966,35 @@ func (a *Analyzer) undeclaredThrows(mark int) {
 	if len(a.flow.thrown) == mark || !a.reports(codes(MissingThrowsDocblock)) {
 		return
 	}
-	member, ok := a.current()
+	from, ok := a.throwing()
 	if !ok {
-		a.undeclarableThrows(a.flow.thrown[mark:])
+		for _, site := range a.flow.thrown[mark:] {
+			a.provenCaught(site.typ, site.span)
+		}
 		return
 	}
 	typeMark := len(a.typeBuf)
-	for t := range member.Throws() {
+	for t := range from.Throws() {
 		a.typeBuf = append(a.typeBuf, a.expand(a.arena.Import(t)))
 	}
 	declared := a.typeBuf[typeMark:]
 	for _, site := range a.flow.thrown[mark:] {
-		if !a.declares(declared, site.typ) {
+		switch {
+		case !a.declares(declared, site.typ):
 			a.report(typed(MissingThrowsDocblock, site.span, a.fn.subject.String(), site.typ))
+		case a.fn.inClass && destructor(from.Member) && a.reports(codes(UncaughtError)):
+			a.breach(UncaughtError, site.span, msgDestructorThrows, a.fn.subject, site.typ)
 		}
 	}
 	a.typeBuf = a.typeBuf[:typeMark]
 }
 
-// undeclarableThrows checks the errors that a closure or a property hook throws,
-// for which only a hook has a place to declare them.
-func (a *Analyzer) undeclarableThrows(sites []throwSite) {
-	if a.fn.hooked != token.TextNone {
-		look, _ := a.fn.class.Property(a.fn.hooked)
-		if look.Member().Body()&(codex.ThrowingGetHook|codex.ThrowingSetHook) != 0 {
-			return
-		}
+func (a *Analyzer) throwing() (codex.Code, bool) {
+	if a.fn.hooked != token.TextNone && !a.inClosure() {
+		return a.fn.throws, true
 	}
-	for _, site := range sites {
-		a.provenCaught(site.typ, site.span)
-	}
+	m, ok := a.current()
+	return m.Code(), ok
 }
 
 func (a *Analyzer) declares(declared []types.Type, thrown types.Type) bool {
@@ -863,8 +1011,7 @@ func (a *Analyzer) current() (codex.Member, bool) {
 	case a.inClosure(), a.fn.inClass && a.fn.member == (codex.Member{}):
 		return codex.Member{}, false
 	case a.fn.inClass:
-		look, ok := a.fn.class.Method(a.fn.subject.name)
-		return look.Member(), ok
+		return methodOf(a.fn.class, a.fn.subject.name)
 	}
-	return a.cb.Function(a.fn.subject.name)
+	return a.functionSeen(a.fn.subject.name)
 }

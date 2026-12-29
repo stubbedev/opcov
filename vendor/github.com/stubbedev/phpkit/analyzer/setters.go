@@ -70,37 +70,38 @@ func (w *setterWalk) follow(look codex.Lookup) {
 func (w *setterWalk) collect(look codex.Lookup) bool {
 	m := look.Member()
 	w.a.readsTwin(m.File())
-	if m.Flags()&symbols.Static != 0 || m.Body()&w.untold != 0 || slices.Contains(w.through, m) || writesHooked(w.class, m) {
+	if m.Flags()&symbols.Static != 0 || m.Body(w.a).Flags()&w.untold != 0 || slices.Contains(w.through, m) || w.a.writesHooked(w.class, m) {
 		return false
 	}
 	callees := w.a.calleeWritesOf(w.class, look)
 	if callees.unknown() {
 		return false
 	}
-	for stored := range m.Stores() {
-		if ownProperty(w.class, look, stored.Property) && !callees.writes(stored.Property) && !w.a.laterWritten(w.class, m, stored.Property, w.untold, codex.Member{}) {
+	for stored := range m.Body(w.a).Stores() {
+		if w.a.ownProperty(w.class, look, stored.Property) && !callees.writes(stored.Property) && !w.a.laterWritten(w.class, look, stored.Property, w.untold, codex.Member{}) {
 			w.writes = append(w.writes, setterWrite{property: stored.Property, param: stored.Param})
 		}
 	}
 	w.through = append(w.through, m)
-	if m.Body()&codex.ReturnsThis == 0 && returnsThisOn(w.class, look, nil) {
-		for passed := range m.PassesThroughChain() {
-			if !w.pass(m, passed, callees) {
+	if m.Body(w.a).Flags()&codex.ReturnsThis == 0 && w.a.returnsThisOn(w.class, look, nil) {
+		for passed := range m.Body(w.a).PassesThroughChain() {
+			if !w.pass(look, passed, callees) {
 				return false
 			}
 		}
 		return true
 	}
-	for passed := range m.Passes() {
-		if !w.pass(m, passed, callees) {
+	for passed := range m.Body(w.a).Passes() {
+		if !w.pass(look, passed, callees) {
 			return false
 		}
 	}
 	return true
 }
 
-func (w *setterWalk) pass(m codex.Member, passed codex.Passed, callees calleeWrites) bool {
-	called, ok := w.class.Method(passed.Method)
+func (w *setterWalk) pass(caller codex.Lookup, passed codex.Passed, callees calleeWrites) bool {
+	m := caller.Member()
+	called, ok := w.a.methodCalledFrom(w.class, caller, passed.Method)
 	if !ok || passed.Arg >= called.Member().NumParams() {
 		return true
 	}
@@ -111,7 +112,7 @@ func (w *setterWalk) pass(m codex.Member, passed codex.Passed, callees calleeWri
 	w.follow(called)
 	kept := w.writes[:mark]
 	for _, write := range w.writes[mark:] {
-		if write.param == passed.Arg && !writesNamed(m, write.property) && !callees.writes(write.property) && !w.a.laterWritten(w.class, m, write.property, w.untold, called.Member()) {
+		if write.param == passed.Arg && !w.a.writesNamed(m, write.property) && !callees.writes(write.property) && !w.a.laterWritten(w.class, caller, write.property, w.untold, called.Member()) {
 			kept = append(kept, setterWrite{property: write.property, param: passed.Param})
 		}
 	}
@@ -119,7 +120,7 @@ func (w *setterWalk) pass(m codex.Member, passed codex.Passed, callees calleeWri
 	return true
 }
 
-func ownProperty(k codex.Class, method codex.Lookup, property string) bool {
+func (a *Analyzer) ownProperty(k codex.Class, method codex.Lookup, property string) bool {
 	look, ok := k.Property(property)
 	switch {
 	case !ok || look.Member().Flags()&symbols.Static != 0:
@@ -129,7 +130,7 @@ func ownProperty(k codex.Class, method codex.Lookup, property string) bool {
 	case look.Visibility() == symbols.Private:
 		return ownCode(k, look) && ownCode(k, method)
 	}
-	for m := range method.Declaring().Members() {
+	for m := range method.Declaring().Members(a) {
 		if m.Kind() == symbols.Property && m.Visibility() == symbols.Private && m.Name() == property {
 			return false
 		}
@@ -142,22 +143,24 @@ func (a *Analyzer) setterUntold(k codex.Class) codex.BodyFlags {
 		return untold
 	}
 	untold := codex.WritesUnnamed
-	if !final(k.Decl()) || handsThisOut(k) {
+	if !final(k.Decl()) || a.handsThisOut(k) {
 		untold |= codex.RunsOutside
 	}
 	a.setterUntolds[k.Name()] = untold
 	return untold
 }
 
-func handsThisOut(k codex.Class) bool {
-	handsOut := func(m codex.Member) bool { return m.Kind() == symbols.Method && m.Body()&codex.HandsThisOut != 0 }
+func (a *Analyzer) handsThisOut(k codex.Class) bool {
+	handsOut := func(m codex.Member) bool {
+		return m.Kind() == symbols.Method && m.Body(a).Flags()&codex.HandsThisOut != 0
+	}
 	for look := range k.Members() {
 		if handsOut(look.Member()) {
 			return true
 		}
 	}
 	for ancestor := range k.Ancestors() {
-		for m := range ancestor.Members() {
+		for m := range ancestor.Members(a) {
 			if handsOut(m) {
 				return true
 			}
@@ -166,10 +169,11 @@ func handsThisOut(k codex.Class) bool {
 	return false
 }
 
-func (a *Analyzer) laterWritten(k codex.Class, m codex.Member, property string, untold codex.BodyFlags, writer codex.Member) bool {
+func (a *Analyzer) laterWritten(k codex.Class, caller codex.Lookup, property string, untold codex.BodyFlags, writer codex.Member) bool {
+	m := caller.Member()
 	a.readsTwin(m.File())
-	for name := range m.CallsAnywhere() {
-		called, ok := k.Method(name)
+	for name := range m.Body(a).CallsAnywhere() {
+		called, ok := a.methodCalledFrom(k, caller, name)
 		if !ok || called.Member() != writer && (&propertyWrites{a: a, class: k, property: property, untold: untold}).in(called) {
 			return true
 		}
@@ -185,12 +189,12 @@ func (a *Analyzer) setterReceiver(object ast.Expr, inner fluentCall) (fluentCall
 	return fluentCall{object: key, certain: true}, ok
 }
 
-func fluentReturned(call ast.Expr, on fluentCall, called declared, returned types.Type) fluentCall {
+func (a *Analyzer) fluentReturned(call ast.Expr, on fluentCall, called declared, returned types.Type) fluentCall {
 	if !called.ok {
 		return fluentCall{}
 	}
 	switch {
-	case returnsThisOn(called.class, called.look, nil):
+	case a.returnsThisOn(called.class, called.look, nil):
 	case returned.Kind() == types.KindNamed && strings.EqualFold(returned.Class(), called.class.Name()):
 		on.certain = false
 	default:
@@ -199,18 +203,23 @@ func fluentReturned(call ast.Expr, on fluentCall, called declared, returned type
 	return fluentCall{call: call, object: on.object, certain: on.certain}
 }
 
-func returnsThisOn(k codex.Class, look codex.Lookup, through []codex.Member) bool {
+// longestReturned is the most methods that hand on what another one of them returns, up to one
+// that returns $this, for which that is found out.
+const longestReturned = 16
+
+func (a *Analyzer) returnsThisOn(k codex.Class, look codex.Lookup, through []codex.Member) bool {
+	a.returnsFollowed++
 	m := look.Member()
-	if m.Body()&codex.ReturnsThis != 0 {
+	if m.Body(a).Flags()&codex.ReturnsThis != 0 {
 		return true
 	}
-	if m.Flags()&symbols.Static != 0 || slices.Contains(through, m) {
+	if m.Flags()&symbols.Static != 0 || len(through) == longestReturned || slices.Contains(through, m) {
 		return false
 	}
 	chained := false
-	for name := range m.ReturnedChain() {
-		called, ok := k.Method(name)
-		if !ok || called.Member().Flags()&symbols.Static != 0 || !dispatchedFrom(k, look, called) || !returnsThisOn(k, called, append(through, m)) {
+	for name := range m.Body(a).ReturnedChain() {
+		called, ok := a.methodCalledFrom(k, look, name)
+		if !ok || called.Member().Flags()&symbols.Static != 0 || !a.dispatchedFrom(k, look, called) || !a.returnsThisOn(k, called, append(through, m)) {
 			return false
 		}
 		chained = true
@@ -218,16 +227,23 @@ func returnsThisOn(k codex.Class, look codex.Lookup, through []codex.Member) boo
 	return chained
 }
 
-func dispatchedFrom(k codex.Class, caller, called codex.Lookup) bool {
+func (a *Analyzer) dispatchedFrom(k codex.Class, caller, called codex.Lookup) bool {
 	if called.Visibility() == symbols.Private {
 		return strings.EqualFold(called.Declaring().Name(), caller.Declaring().Name())
 	}
-	for m := range caller.Declaring().Members() {
-		if m.Kind() == symbols.Method && m.Visibility() == symbols.Private && strings.EqualFold(m.Name(), called.Name()) {
-			return false
-		}
+	if own, ok := a.methodBeside(caller, called); ok && own.Visibility() == symbols.Private {
+		return false
 	}
 	return final(k.Decl()) || called.Member().Flags()&symbols.Final != 0
+}
+
+// methodBeside gives the method that what declares the caller has itself under the name of the
+// one that is called.
+func (a *Analyzer) methodBeside(caller, called codex.Lookup) (codex.Member, bool) {
+	if m := called.Member(); called.Declaring() == caller.Declaring() && strings.EqualFold(m.Name(), called.Name()) {
+		return m, true
+	}
+	return caller.Declaring().DeclaredMethod(a, called.Name())
 }
 
 func (a *Analyzer) settersKept(held []setterPath, object string, called declared) []setterPath {
@@ -252,11 +268,11 @@ func (w *propertyWrites) in(look codex.Lookup) bool {
 		return false
 	}
 	w.visited = append(w.visited, m)
-	if m.Body()&w.untold != 0 || abstract(look) || m.Origin() != codex.Declared || writesHooked(w.class, m) || writesNamed(m, w.property) || w.a.calleeWritesOf(w.class, look).writes(w.property) {
+	if m.Body(w.a).Flags()&w.untold != 0 || look.Abstract() || m.Origin() != codex.Declared || w.a.writesHooked(w.class, m) || w.a.writesNamed(m, w.property) || w.a.calleeWritesOf(w.class, look).writes(w.property) {
 		return true
 	}
-	for name := range m.CallsAnywhere() {
-		called, ok := w.class.Method(name)
+	for name := range m.Body(w.a).CallsAnywhere() {
+		called, ok := w.a.methodCalledFrom(w.class, look, name)
 		if !ok || w.in(called) {
 			return true
 		}
@@ -264,8 +280,8 @@ func (w *propertyWrites) in(look codex.Lookup) bool {
 	return false
 }
 
-func writesNamed(m codex.Member, property string) bool {
-	for name := range m.WritesAnywhere() {
+func (a *Analyzer) writesNamed(m codex.Member, property string) bool {
+	for name := range m.Body(a).WritesAnywhere() {
 		if name == property {
 			return true
 		}
@@ -273,9 +289,9 @@ func writesNamed(m codex.Member, property string) bool {
 	return false
 }
 
-func writesHooked(k codex.Class, m codex.Member) bool {
-	for name := range m.WritesAnywhere() {
-		if look, ok := k.Property(name); ok && look.Member().Body()&codex.HookedProperty != 0 {
+func (a *Analyzer) writesHooked(k codex.Class, m codex.Member) bool {
+	for name := range m.Body(a).WritesAnywhere() {
+		if look, ok := k.Property(name); ok && look.Member().Stated()&codex.HookedProperty != 0 {
 			return true
 		}
 	}
@@ -368,14 +384,19 @@ func (a *Analyzer) joinSetters(dst, src *scope) []setterPath {
 	return joined
 }
 
+// keepSetters keeps only what the other scope knows of setters as well.
+func (s *scope) keepSetters(other *scope) {
+	s.setters = slices.DeleteFunc(s.setters, func(p setterPath) bool { return !slices.Contains(other.setters, p) })
+}
+
 func sameSetters(x, y []setterPath) bool {
 	return len(x) == len(y) && !slices.ContainsFunc(x, func(p setterPath) bool { return !slices.Contains(y, p) })
 }
 
 func (s *scope) appendHeldPaths(paths []variable) []variable {
-	for _, v := range s.vars {
+	for _, v := range s.vars.all() {
 		if _, written := s.setterPath(v.name); !written {
-			paths = append(paths, v)
+			paths = append(paths, *v)
 		}
 	}
 	for _, p := range s.setters {

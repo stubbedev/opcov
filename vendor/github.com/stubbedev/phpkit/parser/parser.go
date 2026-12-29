@@ -67,12 +67,17 @@ type input struct {
 	mode    lexer.Mode
 }
 
+// FileError says which file could not be parsed.
 func FileError(name string, err error) error { return fmt.Errorf(errFile, name, err) }
 
+// Parse parses a file of PHP and text. There is a tree also where the syntax is wrong: Errors
+// of the tree tells of it, and what could not be read is a bad node. It fails only for a
+// source that is too large.
 func Parse(src string, version token.Version) (*ast.File, error) {
 	return run(input{src, version, lexer.ModeFile})
 }
 
+// ParseCode parses PHP without an opening tag, as eval() takes it.
 func ParseCode(src string, version token.Version) (*ast.File, error) {
 	return run(input{src, version, lexer.ModeCode})
 }

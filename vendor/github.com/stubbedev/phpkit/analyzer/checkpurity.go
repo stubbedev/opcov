@@ -133,12 +133,33 @@ func (a *Analyzer) impure(callee codex.Member, class codex.Class, args []argumen
 		return
 	}
 	a.impurity |= impurity
-	if a.fn.pure && a.enabled.has(ImpureFunctionCall) && !a.weaklyPure(callee, class, args) {
+	if (a.fn.pure || a.mutates(callee, class)) && a.enabled.has(ImpureFunctionCall) && !a.weaklyPure(callee, class, args) {
 		a.report(named(ImpureFunctionCall, at, a.fn.subject.String()))
 	}
 }
 
+func (a *Analyzer) mutates(callee codex.Member, class codex.Class) bool {
+	if a.inheritsPurity() || a.fn.member == (codex.Member{}) || a.fn.lambda != noLambda || a.fn.member.Doc()&codex.MutationFree == 0 || class == (codex.Class{}) || a.cb.Builtin(callee.File()) {
+		return false
+	}
+	return contractOf(callee, class.Decl()).Allowed()&^codex.ReadsProperties != 0 && (!constructor(callee) || !a.setsOnlyThis(callee))
+}
+
+func (a *Analyzer) setsOnlyThis(m codex.Member) bool {
+	if m.Body(a).Flags()&(codex.RunsOutside|codex.WritesUnnamed) != 0 {
+		return false
+	}
+	for range m.Body(a).Calls() {
+		return false
+	}
+	for range m.Body(a).ParentCalls() {
+		return false
+	}
+	return true
+}
+
 func (a *Analyzer) unknownCallee(at ast.Span) {
+	a.runForeign()
 	if a.fn.pure && a.enabled.has(ImpureFunctionCall) {
 		a.report(named(ImpureFunctionCall, at, a.fn.subject.String()))
 	}
@@ -149,7 +170,7 @@ func (a *Analyzer) impureConversion(t types.Type, at ast.Span) {
 		return
 	}
 	for atom := range t.Atoms() {
-		if atom.Kind() == types.KindMixed && atom.Explicit() && a.check.Intersect(a.arena, atom, a.arena.Object()).Kind() != types.KindNever {
+		if atom.Kind() == types.KindMixed && atom.Explicit() && !a.check.Disjoint(atom, a.arena.Object()) {
 			a.unknownCallee(at)
 			return
 		}
@@ -168,7 +189,10 @@ func (a *Analyzer) impureConversion(t types.Type, at ast.Span) {
 }
 
 func (a *Analyzer) weaklyPure(m codex.Member, class codex.Class, args []argument) bool {
-	if pure, _ := a.purityOf(m, class); pure || m.Body()&codex.WeaklyPure != 0 || a.meetsConditions(m, args) {
+	if pure, _ := a.purityOf(m, class); pure || m.Stated()&codex.WeaklyPure != 0 || a.meetsConditions(m, args) {
+		return true
+	}
+	if !a.inheritsPurity() && m.Body(a).Flags()&codex.ReturnsProperty != 0 {
 		return true
 	}
 	if !a.cb.Builtin(m.File()) {
@@ -182,6 +206,16 @@ func (a *Analyzer) weaklyPure(m codex.Member, class codex.Class, args []argument
 	return false
 }
 
+func documentedPurity(m codex.Member) types.Purity {
+	switch {
+	case m.Doc()&codex.Pure != 0:
+		return types.Pure
+	case m.Doc()&codex.Impure != 0:
+		return types.Impure
+	}
+	return types.UnknownPurity
+}
+
 func (a *Analyzer) purityOf(m codex.Member, class codex.Class) (pure, known bool) {
 	if class == (codex.Class{}) {
 		return declaredPurity(m.Doc(), 0, false)
@@ -190,16 +224,18 @@ func (a *Analyzer) purityOf(m codex.Member, class codex.Class) (pure, known bool
 	if look, ok := class.Method(m.Name()); ok {
 		owner = look.Declaring().Doc()
 	}
-	for ancestor := range class.Ancestors() {
-		if doc&(codex.Pure|codex.Impure) != 0 {
+	for _, overridden := range class.DeclaredAbove(m.Name()) {
+		if doc&(codex.Pure|codex.Impure) != 0 || !a.inheritsPurity() {
 			break
 		}
-		if overridden, ok := ancestor.DeclaredMethod(m.Name()); ok && overridden.Visibility() != symbols.Private && !a.cb.Builtin(overridden.File()) {
+		if overridden.Visibility() != symbols.Private && !a.cb.Builtin(overridden.File()) {
 			doc |= overridden.Doc()
 		}
 	}
 	return declaredPurity(doc, owner, constructor(m) || m.Type().Kind() != types.KindVoid)
 }
+
+func (a *Analyzer) inheritsPurity() bool { return !a.infersAsPsalm() }
 
 func (a *Analyzer) checkedPure(m codex.Member, class codex.Class) bool {
 	pure, known := a.purityOf(m, class)
@@ -307,7 +343,7 @@ func (a *Analyzer) overridePurity(o *overriding) {
 	for k, look := range a.overridden(o.k, o.look.Name()) {
 		if pure, _ := a.purityOf(look.Member(), k); pure || conditional(look.Member()) {
 			who := subject{class: o.k.Name(), name: o.look.Name()}
-			a.breach(ImpureOverride, o.head, msgImpureOverride, who, subject{class: look.Declaring().Name(), name: look.Name()})
+			a.breach(ImpureOverride, o.head, msgImpureOverride, who, calledMethod(look))
 			return
 		}
 	}

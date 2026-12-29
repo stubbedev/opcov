@@ -48,6 +48,7 @@ var (
 	quoter     = strings.NewReplacer(token.TextNamespaceSeparator, escapedBackslash, quote, escapedQuote)
 )
 
+// Aliases are the classes that short names stand for.
 type Aliases map[string]string
 
 func (a Aliases) Source() string {

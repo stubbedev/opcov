@@ -1523,6 +1523,8 @@ func addIdentifier(id identifier) {
 	identifierCodes[id.name] = identifierCodes[id.name].union(codes(id.codes...))
 }
 
+// PHPStanIdentifiers gives each identifier of a PHPStan error with the codes that stand for
+// it.
 func PHPStanIdentifiers() iter.Seq2[string, []Code] { return identifiers(phpstanIdentifiers) }
 
 func identifiers(list []identifier) iter.Seq2[string, []Code] {

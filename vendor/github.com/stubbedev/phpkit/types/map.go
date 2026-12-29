@@ -1,18 +1,40 @@
 package types
 
+// Mapping gives what takes the place of a type, or false to go on within it.
 type Mapping func(atom Type) (Type, bool)
 
 type mapping struct {
 	replace     Mapping
 	renormalize bool
+	lenient     bool
+	strict      bool
+	decimalKeys bool
+	widens      bool
 	shared      *shared
 }
 
+// Map replaces the types that replace knows, also inside others.
 func (a *Arena) Map(t Type, replace Mapping) Type {
+	defer a.Relate().Done()
 	return a.mapped(t, mapping{replace: replace, shared: &shared{}})
 }
 
+// MapWider is Map for a replace that gives types that hold more. It leaves what a type is known
+// not to be as it is, as a type that excludes more holds less.
+func (a *Arena) MapWider(t Type, replace Mapping) Type {
+	defer a.Relate().Done()
+	return a.mapped(t, mapping{replace: replace, widens: true, shared: &shared{}})
+}
+
+// Strict takes the leniency from every union in a type.
+func (a *Arena) Strict(t Type) Type {
+	defer a.Relate().Done()
+	return a.mapped(t, mapping{replace: unreplaced, strict: true, shared: &shared{}})
+}
+
+// Normalize builds the type again from its parts, for another setting of the arena.
 func (a *Arena) Normalize(t Type) Type {
+	defer a.Relate().Done()
 	return a.mapped(t, mapping{replace: unreplaced, renormalize: true, shared: &shared{}})
 }
 
@@ -47,10 +69,10 @@ func (a *Arena) mappedOnce(t Type, m mapping) Type {
 		}
 		out := t
 		switch {
-		case (changed || m.renormalize) && t.Benevolent():
+		case m.lenient, (changed || m.renormalize) && t.Benevolent() && !m.strict:
 			out = a.Benevolent(a.parts[mark:]...)
-		case changed || m.renormalize:
-			out = a.Union(a.parts[mark:]...)
+		case changed || m.renormalize || m.strict && t.Benevolent():
+			out = a.UnionInMixed(a.parts[mark:]...)
 		}
 		a.drop(mark)
 		return out
@@ -67,7 +89,10 @@ func (a *Arena) mappedOnce(t Type, m mapping) Type {
 			continue
 		}
 		child := t.child(*field.at)
-		sub := a.mapped(child, m)
+		sub := a.mappedChild(n.kind, child, m)
+		if m.decimalKeys && field.at == &n.a && holdsKeys(n.kind) {
+			sub = a.withDecimalKeys(child, sub)
+		}
 		changed = changed || sub.a != child.a || sub.id != child.id
 		*field.at = uint32(a.own(sub))
 	}
@@ -101,7 +126,17 @@ func (a *Arena) mappedOnce(t Type, m mapping) Type {
 	return out
 }
 
-// mappedMember keeps the names of the properties of an object shape.
+func (a *Arena) mappedChild(of Kind, child Type, m mapping) Type {
+	if !subtractingKinds.has(of) {
+		return a.mapped(child, m)
+	}
+	if m.widens {
+		return child
+	}
+	m.shared = &shared{}
+	return a.exactly(func() Type { return a.mapped(child, m) })
+}
+
 func (a *Arena) mappedMember(of Kind, member Type, m mapping) Type {
 	if of != KindObjectShape {
 		return a.mapped(member, m)
@@ -116,7 +151,7 @@ func (a *Arena) withValue(item, value Type) Type {
 	return a.ShapeItem(item.Key(), value, item.Optional())
 }
 
-// MapProperties gives an object shape with other values for its properties.
+// MapProperties replaces the types of the items of a shape.
 func (a *Arena) MapProperties(shape Type, value func(name string, held Type) Type) Type {
 	mark := len(a.parts)
 	defer a.drop(mark)
@@ -150,15 +185,24 @@ func (a *Arena) rebuilt(from Type, n node) Type {
 	return a.add(n)
 }
 
+// MapSignature replaces the parameters and the result of a callable.
 func (a *Arena) MapSignature(callable Type, params, returns func(Type) Type) Type {
-	return a.rebuildSignature(callable, CallableSpec{Form: callable.Form(), Pure: callable.Pure(), Static: callable.Static(), NoDiscard: callable.NoDiscard()}, params, returns)
+	return a.rebuildSignature(callable, CallableSpec{Form: callable.Form(), Purity: callable.Purity(), Static: callable.Static(), NoDiscard: callable.NoDiscard()}, params, returns)
+}
+
+func (a *Arena) Instantiate(callable Type, value func(Type) Type) Type {
+	return a.signature(callable, nil, CallableSpec{Form: callable.Form(), Purity: callable.Purity(), Static: callable.Static(), NoDiscard: callable.NoDiscard()}, value, value)
 }
 
 func (a *Arena) rebuildSignature(callable Type, as CallableSpec, params, returns func(Type) Type) Type {
+	return a.signature(callable, callable.templateIDs(), as, params, returns)
+}
+
+func (a *Arena) signature(callable Type, own []ID, as CallableSpec, params, returns func(Type) Type) Type {
 	mark := len(a.parts)
 	defer a.drop(mark)
-	for tpl := range callable.Templates() {
-		a.parts = append(a.parts, tpl)
+	for _, id := range own {
+		a.parts = append(a.parts, Type{callable.a, id})
 	}
 	templates := len(a.parts)
 	for p := range callable.Elems() {

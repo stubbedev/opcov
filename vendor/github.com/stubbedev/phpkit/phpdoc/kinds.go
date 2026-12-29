@@ -284,4 +284,6 @@ var tagNames = func() map[string]tagName {
 
 func (k TagKind) String() string { return tagSpecs[k].label }
 
+// Modelled tells whether phpkit makes use of the tag: it does not of an unknown one, @since
+// and @removed.
 func (k TagKind) Modelled() bool { return k != TagOther && k != TagSince && k != TagRemoved }

@@ -20,8 +20,6 @@ const (
 	conversionCast          = "(string)"
 	conversionIntCast       = "(int)"
 	conversionFloatCast     = "(float)"
-	classGMP                = "GMP"
-	classBcNumber           = "BcMath\\Number"
 )
 
 var extraOffsetAccessible = [...]string{
@@ -40,7 +38,8 @@ var (
 )
 
 func (a *Analyzer) assignable(k codex.Class, declared types.Type, x access) {
-	if a.reports(propertyCodes) && !a.unknownWritten(x.value) {
+	a.textRuns(declared, x.value, x.at)
+	if a.reports(propertyCodes) && (!a.unknownWritten(x.value) || a.uncheckedMixed(x.value) && a.ruledOutOfMixed(declared, x.value)) {
 		a.misassigned(k, declared, x, a.accepts(declared, x.value))
 	}
 }
@@ -111,7 +110,7 @@ func anonymousObject(atom types.Type) bool {
 }
 
 func convertsNumerically(k codex.Class) bool {
-	return k.Extends(classGMP) || k.Extends(classBcNumber)
+	return k.Extends(token.TextGMP) || k.Extends(token.TextBcNumber)
 }
 
 func (a *Analyzer) toCheck(t types.Type, keep func(types.Type) bool) types.Type {
@@ -208,7 +207,7 @@ func (a *Analyzer) convertsMixed(t types.Type, context string, at ast.Span) bool
 	if !a.checkedMixed(t) {
 		return false
 	}
-	if !a.infersFromValidParts() || !isCast(context) {
+	if !a.infersAsPsalm() || !isCast(context) {
 		a.report(typed(MixedConversion, at, context, t))
 	}
 	return true
@@ -226,6 +225,9 @@ func (a *Analyzer) interpolated(n ast.InterpolatedString, s *scope) types.Type {
 		t := a.expr(part, s)
 		if part.Kind() != ast.KindStringPart {
 			a.convertsToString(t, conversionInterpolation, part.Span())
+			if start := part.Span().Start; strings.HasPrefix(a.src.Text[start:], token.TextDollarOpenCurlyBraces) && a.src.Text[start-1] != token.CharLeftBrace {
+				a.deprecatedForm(part.Span(), writtenBraces, token.PHP82)
+			}
 		}
 		return a.objectsAsText(t)
 	})
@@ -327,10 +329,22 @@ const (
 	absent
 )
 
-// unsetsBesideArray tells whether an unset takes an offset of what may be an
-// array or a scalar, which only Psalm reports as an access.
 func (a *Analyzer) unsetsBesideArray(container types.Type) bool {
-	return a.infersFromValidParts() && a.undefinedRead.unsets() && a.anyOf(container, isArray) && !a.anyOf(container, isString)
+	return a.infersAsPsalm() && a.undefinedRead.unsets() && a.anyOf(container, isArray) && !a.anyOf(container, isString)
+}
+
+func (a *Analyzer) callLeavesNoType(e ast.Expr, s *scope) bool {
+	if !a.infersAsPsalm() {
+		return false
+	}
+	switch e.Kind() {
+	case ast.KindMethodCall:
+		return a.undefinedRead == issetRead && isUnknown(a.quietlyApart(ast.Narrow[ast.MethodCall](e).Object(), s).typ)
+	case ast.KindStaticCall:
+		class := ast.Narrow[ast.StaticCall](e).Class()
+		return !writtenClass(class) && a.allOf(a.quietlyApart(class, s).typ, func(atom types.Type) bool { return isUnknown(atom) || isString(atom) })
+	}
+	return false
 }
 
 func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type, s *scope) {
@@ -339,8 +353,8 @@ func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type, s *sco
 	}
 	array = a.openly(array)
 	if isUnknown(array) {
-		if !a.uncheckedMixed(array) {
-			a.report(typed(MixedArrayAccess, d.Span(), offsetText(d, key, a.src.Text), array))
+		if !a.uncheckedMixed(array) && !a.leavesUnread(d.Array(), s) && !a.callLeavesNoType(d.Array(), s) {
+			a.misaccessed(MixedArrayAccess, d, key, array)
 		}
 		return
 	}
@@ -352,9 +366,9 @@ func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type, s *sco
 	}
 	if a.offsetInaccessible(array) {
 		if a.undefinedRead == definedRead || a.offsetAccessIllegal(array) || a.unsetsBesideArray(array) {
-			a.report(typed(InvalidArrayAccess, d.Span(), offsetText(d, key, a.src.Text), array))
+			a.misaccessed(InvalidArrayAccess, d, key, array)
 		}
-		if !a.infersFromValidParts() {
+		if !a.infersAsPsalm() {
 			return
 		}
 		array = a.filter(array, a.offsetAccessible)
@@ -371,7 +385,10 @@ func (a *Analyzer) offsetRead(d ast.ArrayDimFetch, array, key types.Type, s *sco
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
 	a.typeBuf = a.receivers(a.toCheck(array, a.offsetAccessible), a.typeBuf)
-	a.missingOffset(offsetLookup{atoms: a.typeBuf[mark:], array: array, key: key, at: d.Span()})
+	if a.undefinedRead == definedRead && a.infersAsPsalm() && !constant(d.Array()) && a.allOf(key, a.validArrayKey) {
+		a.invalidKey(key, a.keyHeld(array, key), true, d.Dim())
+	}
+	a.missingOffset(offsetLookup{atoms: a.typeBuf[mark:], array: array, key: key, at: d.Span(), keepsOpen: a.keepsOpen(d.Array(), array, s), read: d, in: s})
 }
 
 func (a *Analyzer) offsetInaccessible(array types.Type) bool {
@@ -401,29 +418,44 @@ type offsetLookup struct {
 	array types.Type
 	key   types.Type
 	at    ast.Span
+	// keepsOpen tells that writes under unknown keys opened the shape of the array.
+	keepsOpen bool
+	// read is what looks up, in a scope, unless that takes an array apart.
+	read ast.ArrayDimFetch
+	in   *scope
+}
+
+// keepsOpen tells whether the code before opened the shape of an array, which is no more
+// than an array with some known items where shapes are not sealed.
+func (a *Analyzer) keepsOpen(array ast.Expr, held types.Type, s *scope) bool {
+	return a.features&FeatureSealShapes == 0 && a.allOf(held, isOpenShape) && a.anyOf(a.quietly(array, s).native, isOpenShape)
 }
 
 func (a *Analyzer) missingOffset(l offsetLookup) {
 	held := a.readOffsetPresence(l.atoms, l.key)
-	if held == present && a.features&FeatureCheckListsAmongShapes != 0 && a.listMayLack(l.atoms, l.key) {
+	if held == present && a.listMayLack(l.atoms, l.key) {
 		held = maybePresent
 	}
 	switch held {
 	case absent:
 		a.report(typed(UndefinedArrayIndex, l.at, l.key.String(), l.array))
 	case maybePresent:
-		a.report(typed(PossiblyUndefinedArrayIndex, l.at, l.key.String(), l.array))
+		if l.keepsOpen {
+			a.provenOffsets(l)
+		} else if !l.array.Benevolent() || a.allOf(l.array, isArray) {
+			a.report(typed(PossiblyUndefinedArrayIndex, l.at, l.key.String(), l.array))
+		}
 	case present:
 		a.provenOffsets(l)
 	}
 }
 
 func (a *Analyzer) listMayLack(atoms []types.Type, key types.Type) bool {
-	return literalKey(key) &&
-		slices.ContainsFunc(atoms, func(atom types.Type) bool { return atom.Kind() == types.KindShape }) &&
-		slices.ContainsFunc(atoms, func(atom types.Type) bool {
-			return atom.Kind() == types.KindList && a.atomPresence(atom, key) != present
-		})
+	return slices.ContainsFunc(atoms, isShape) && slices.ContainsFunc(atoms, func(atom types.Type) bool { return a.leavesOut(atom, key) })
+}
+
+func (a *Analyzer) leavesOut(array, key types.Type) bool {
+	return a.features&FeatureCheckListsAmongShapes != 0 && array.Kind() == types.KindList && literalKey(key) && a.atomPresence(array, key) != present
 }
 
 func (a *Analyzer) classNamesAsText(t types.Type) types.Type {
@@ -509,9 +541,12 @@ func (a *Analyzer) unknownKeyPresence(atoms []types.Type, offset types.Type) pre
 	found, missing := false, false
 	for _, atom := range atoms {
 		for key := range offset.Atoms() {
-			if elementless(atom) || a.shapeLacks(atom, a.arena.CastKey(key)) || atom.Kind() == types.KindArray && a.lacksLiteral(atom, key) {
+			switch {
+			case elementless(atom) || a.shapeLacks(atom, a.arena.CastKey(key)) || a.lacksLiteral(atom, key):
 				missing = true
-			} else {
+			case !offset.Benevolent() && a.keyedOtherThan(atom, key):
+				found, missing = true, true
+			default:
 				found = true
 			}
 		}
@@ -530,9 +565,7 @@ func (a *Analyzer) shapeLacks(atom, key types.Type) bool {
 }
 
 func generalArrays(atoms []types.Type) bool {
-	return !slices.ContainsFunc(atoms, func(atom types.Type) bool {
-		return atom.Kind() != types.KindArray && atom.Kind() != types.KindList
-	})
+	return !slices.ContainsFunc(atoms, func(atom types.Type) bool { return !generalArray(atom) })
 }
 
 func (a *Analyzer) generalArrayPresence(atoms []types.Type, raw types.Type) (found, missing bool) {
@@ -549,7 +582,23 @@ func (a *Analyzer) generalArrayPresence(atoms []types.Type, raw types.Type) (fou
 
 func (a *Analyzer) lacksLiteral(array, offset types.Type) bool {
 	key := a.arena.CastKey(offset)
-	return literalKey(key) && a.generalArrayLacks(array, key)
+	return generalArray(array) && literalKey(key) && a.generalArrayLacks(array, key)
+}
+
+// keyedOtherThan tells whether a key is no int where a list is read, or an int where all
+// keys are strings. PHP finds an element only where it converts the key.
+func (a *Analyzer) keyedOtherThan(array, offset types.Type) bool {
+	switch array.Kind() {
+	case types.KindList:
+		return scalarOrNull(offset) && !isInt(offset)
+	case types.KindArray:
+		return isInt(offset) && a.allOf(array.Key(), wordKey)
+	}
+	return false
+}
+
+func wordKey(key types.Type) bool {
+	return isString(key) && key.StringFlags()&(types.Numeric|types.DecimalInt) == 0
 }
 
 func (a *Analyzer) generalArrayLacks(atom, key types.Type) bool {
@@ -624,6 +673,12 @@ func constant(e ast.Expr) bool {
 	return false
 }
 
+func (a *Analyzer) misaccessed(code Code, d ast.ArrayDimFetch, key, container types.Type) {
+	if a.reports(codes(code)) {
+		a.report(typed(code, d.Span(), offsetText(d, key, a.src.Text), container))
+	}
+}
+
 func offsetText(d ast.ArrayDimFetch, key types.Type, src string) string {
 	switch {
 	case d.Dim().IsNil():
@@ -641,7 +696,7 @@ func (a *Analyzer) offsetExists(array, key types.Type) bool {
 	key = a.arena.CastKey(key)
 	return a.allOf(a.unfolded(array), func(atom types.Type) bool {
 		return atom.Kind() == types.KindShape && a.allOf(key, func(k types.Type) bool {
-			item, ok := shapeEntry(atom, k)
+			item, ok := a.arena.ItemOf(atom, k)
 			return ok && !item.Optional()
 		})
 	})
@@ -650,7 +705,7 @@ func (a *Analyzer) offsetExists(array, key types.Type) bool {
 func (a *Analyzer) shapePresence(shape, key types.Type) presence {
 	seen, missing, optional := false, false, false
 	for i := range key.NumAtoms() {
-		item, ok := shapeEntry(shape, key.Atom(i))
+		item, ok := a.arena.ItemOf(shape, key.Atom(i))
 		switch {
 		case !ok && shape.Unsealed() && a.keyPresence(shape.Key(), key.Atom(i)) != absent:
 			optional = true
@@ -671,22 +726,13 @@ func (a *Analyzer) shapePresence(shape, key types.Type) presence {
 	return present
 }
 
-func shapeEntry(shape, key types.Type) (types.Type, bool) {
-	for i := range shape.Len() {
-		if item := shape.At(i); types.Equal(item.Key(), key) {
-			return item, true
-		}
-	}
-	return types.Type{}, false
-}
-
 func (a *Analyzer) operands(op token.Kind, l, r types.Type, at ast.Span) {
 	if l.IsNil() || r.IsNil() || l.Kind() == types.KindNever || r.Kind() == types.KindNever || !a.enabled.has(InvalidOperand) {
 		return
 	}
 	invalid := Issue{Code: InvalidOperand, Span: at, subject: subject{name: op.Text()}, types: [2]types.Type{l, r}}
 	given := invalid.types
-	l, r = a.operandType(l), a.operandType(r)
+	l, r = a.operandType(a.uncalled(l)), a.operandType(a.uncalled(r))
 	if a.uncheckedMixed(l) || a.uncheckedMixed(r) {
 		return
 	}
@@ -713,14 +759,12 @@ func (a *Analyzer) operands(op token.Kind, l, r types.Type, at ast.Span) {
 		a.report(invalid)
 		return
 	}
-	if op == token.Pow {
-		a.provenPower(l, r, at)
-	}
 	left, right := a.operandsToCheck(op, l, r)
 	keep := a.operandOf(op)
 	if a.operationFails(op, a.operandToCheck(left, keep), a.operandToCheck(right, keep)) {
 		l, r = left, right
 	} else if op != token.Plus || !a.partlyAdds(l, r) {
+		a.provenOperands(op, l, r, at)
 		return
 	}
 	invalid.types = [2]types.Type{shownOperand(given[0], l), shownOperand(given[1], r)}
@@ -825,7 +869,7 @@ func (a *Analyzer) hasNoResult(op token.Kind, l, r types.Type) bool {
 	if !numericOperators[op] || isUnknown(l) || isUnknown(r) || l.Kind() == types.KindNever || r.Kind() == types.KindNever {
 		return false
 	}
-	l, r = a.operandsToCheck(op, l, r)
+	l, r = a.operandsToCheck(op, a.uncalled(l), a.uncalled(r))
 	return a.operationFails(op, l, r)
 }
 
@@ -845,7 +889,7 @@ func (a *Analyzer) operandsToCheck(op token.Kind, l, r types.Type) (types.Type, 
 }
 
 func (a *Analyzer) partlyAdds(l, r types.Type) bool {
-	return a.infersFromValidParts() && a.strict&StrictMaybes != 0 && (a.allOf(l, isArray) && a.partlyArray(r) || a.allOf(r, isArray) && a.partlyArray(l))
+	return a.infersAsPsalm() && a.strict&StrictMaybes != 0 && (a.allOf(l, isArray) && a.partlyArray(r) || a.allOf(r, isArray) && a.partlyArray(l))
 }
 
 func (a *Analyzer) partlyArray(t types.Type) bool { return a.anyOf(t, isArray) && !a.allOf(t, isArray) }
@@ -873,7 +917,13 @@ func (a *Analyzer) operationFails(op token.Kind, l, r types.Type) bool {
 			return !a.allOf(l, isString) || !a.allOf(r, isString)
 		}
 	}
-	return !a.allOf(l, a.arithmeticOperand) || !a.allOf(r, a.arithmeticOperand) || divides(op) && a.zeroDivisor(r)
+	return !a.calculable(l) || !a.calculable(r) || divides(op) && a.zeroDivisor(r)
+}
+
+// calculable takes an array-key for a number only on its own: PHPStan lets it pass as a loose
+// type, which it no longer is beside a null where every part of a type counts.
+func (a *Analyzer) calculable(t types.Type) bool {
+	return a.allOf(t, a.arithmeticOperand) && (a.strict&StrictMaybes == 0 || !t.IsUnion() || !a.anyOf(t, isArrayKey))
 }
 
 type numberObject struct {
@@ -886,7 +936,7 @@ type numberObject struct {
 
 var numberObjects = [...]numberObject{
 	{
-		class: classGMP,
+		class: token.TextGMP,
 		ops: [token.NumKinds]bool{
 			token.Plus: true, token.Minus: true, token.Asterisk: true, token.Slash: true, token.Pow: true, token.Percent: true,
 			token.Ampersand: true, token.BitwiseOr: true, token.BitwiseXor: true, token.ShiftLeft: true, token.ShiftRight: true,
@@ -895,7 +945,7 @@ var numberObjects = [...]numberObject{
 		comparesFloats: true,
 	},
 	{
-		class: classBcNumber,
+		class: token.TextBcNumber,
 		since: token.PHP84,
 		ops: [token.NumKinds]bool{
 			token.Plus: true, token.Minus: true, token.Asterisk: true, token.Slash: true, token.Pow: true, token.Percent: true,
@@ -1039,7 +1089,7 @@ func (a *Analyzer) arithmeticOperand(atom types.Type) bool {
 	case types.KindClassString, types.KindClassStringLit:
 		return false
 	case types.KindArrayKey:
-		return !a.infersFromValidParts()
+		return !a.infersAsPsalm()
 	}
 	return true
 }
@@ -1117,11 +1167,15 @@ func (a *Analyzer) checkUnsetOffset(d ast.ArrayDimFetch, s *scope) bool {
 	key := a.expr(d.Dim(), read)
 	a.quiet--
 	a.release(read)
-	if isUnknown(container) || isUnknown(key) || !a.lacksOffset(container, key) {
+	if isUnknown(container) || !a.unsetsText(container) && (isUnknown(key) || !a.lacksOffset(container, key)) {
 		return false
 	}
 	a.report(typed(InvalidOffsetUnset, d.Span(), key.String(), container))
 	return true
+}
+
+func (a *Analyzer) unsetsText(container types.Type) bool {
+	return a.infersAsPsalm() && a.anyOf(container, isString)
 }
 
 func (a *Analyzer) lacksOffset(container, key types.Type) bool {
@@ -1137,6 +1191,10 @@ func (a *Analyzer) lacksOffset(container, key types.Type) bool {
 }
 
 func (a *Analyzer) unsetOffset(e ast.Expr, s *scope) {
+	a.onlyAssigned(e, s)
+	if v, ok := dimRoot(e); ok {
+		s.unlink(ast.VariableName(a.src.Text, v))
+	}
 	if _, offset := ast.As[ast.ArrayDimFetch](e); offset {
 		a.propertyOffsetModified(e, s)
 	}
@@ -1167,6 +1225,9 @@ func (a *Analyzer) unsetOffset(e ast.Expr, s *scope) {
 		a.impureAt()
 	}
 	if !ok {
+		if v, ok := dimRoot(e); ok {
+			s.variableWritten(ast.VariableName(a.src.Text, v))
+		}
 		return
 	}
 	left := container.with(key, a.withoutOffset)
@@ -1201,7 +1262,7 @@ func (a *Analyzer) unsetOffset(e ast.Expr, s *scope) {
 		remove()
 		return
 	}
-	a.rewriteOffset(dimWrite{container: name, array: container.typ, key: key.typ}, s, remove)
+	a.rewriteOffset(dimWrite{container: name, array: container.typ, key: key.typ, count: countMayShrink}, s, remove)
 	if a.holdsAnyOffset(name, s) {
 		a.refineNonEmpty(d.Array(), s)
 	}
@@ -1219,9 +1280,9 @@ func (a *Analyzer) createdBeneath(target ast.Expr, s *scope) {
 }
 
 func (a *Analyzer) holdsAnyOffset(container string, s *scope) bool {
-	return slices.ContainsFunc(s.vars, func(v variable) bool {
+	return s.vars.any(pathVariable, func(v *variable) bool {
 		offset, below := strings.CutPrefix(v.name, container)
-		return v.path && below && strings.HasPrefix(offset, dimOpen) && a.neverNull(v.typ)
+		return below && strings.HasPrefix(offset, dimOpen) && a.neverNull(v.typ)
 	})
 }
 
@@ -1238,6 +1299,8 @@ func (a *Analyzer) unsetIn(d ast.ArrayDimFetch, s *scope) (key, container valued
 	return key, container, !isUnknown(container.typ) && !key.typ.IsNil()
 }
 
+// withHeld gives a container one of whose items lost an offset. Where the item was not there
+// or was null, PHP leaves it so.
 func (a *Analyzer) withHeld(container, key, value types.Type) types.Type {
 	ar := a.arena
 	return ar.Map(container, func(atom types.Type) (types.Type, bool) {
@@ -1247,31 +1310,46 @@ func (a *Analyzer) withHeld(container, key, value types.Type) types.Type {
 			for i, item := range spec.Items {
 				switch {
 				case types.Equal(item.Key(), key):
-					spec.Items[i] = ar.ShapeItem(item.Key(), value, item.Optional())
-				case a.unsetsKey(key, item.Key()):
-					spec.Items[i] = ar.ShapeItem(item.Key(), ar.Union(item.Value(), value), item.Optional())
+					spec.Items[i] = ar.ShapeItem(item.Key(), a.leftIn(item.Value(), value), item.Optional())
+				case a.check.MayBeKey(key, item.Key()):
+					spec.Items[i] = ar.ShapeItem(item.Key(), ar.Union(item.Value(), a.leftIn(item.Value(), value)), item.Optional())
 				}
 			}
 			return ar.Shape(spec), true
 		case types.KindList:
-			return ar.BoundedList(atom.KeyBound(), ar.Union(atom.Value(), value), sizeOf(atom.NonEmpty())), true
+			return ar.BoundedList(atom.KeyBound(), ar.Union(atom.Value(), a.leftIn(atom.Value(), value)), sizeOf(atom.NonEmpty())), true
 		case types.KindArray:
-			return ar.Array(atom.Key(), ar.Union(atom.Value(), value), sizeOf(atom.NonEmpty())), true
+			return ar.Array(atom.Key(), ar.Union(atom.Value(), a.leftIn(atom.Value(), value)), sizeOf(atom.NonEmpty())), true
 		}
 		return atom, true
 	})
 }
 
+// leftIn takes the null out of what unset() left in an item that is never null, as it only
+// stands for the item not being there.
+func (a *Analyzer) leftIn(held, left types.Type) types.Type {
+	if isUnknown(held) || a.anyOf(held, isNull) {
+		return left
+	}
+	return a.nonNull(left)
+}
+
 func (a *Analyzer) withoutOffset(container, key types.Type) types.Type {
 	ar := a.arena
 	literal := literalKey(key)
-	if !a.infersFromValidParts() && a.anyOf(container, scalarContainer) {
+	if !a.infersAsPsalm() && a.anyOf(container, scalarContainer) {
 		return ar.UnresolvedMixed()
 	}
-	return ar.Map(container, func(atom types.Type) (types.Type, bool) {
+	return ar.Map(a.uncalled(container), func(atom types.Type) (types.Type, bool) {
 		switch atom.Kind() {
 		case types.KindShape:
 			return a.shapeWithoutOffset(atom, key, literal), true
+		case types.KindIntersection:
+			parts := make([]types.Type, 0, atom.Len())
+			for part := range atom.Elems() {
+				parts = append(parts, a.withoutOffset(part, key))
+			}
+			return ar.Intersection(parts...), true
 		case types.KindArray, types.KindList:
 			arrayKey, value := a.keyValue(atom)
 			switch {
@@ -1279,7 +1357,7 @@ func (a *Analyzer) withoutOffset(container, key types.Type) types.Type {
 				return ar.Array(arrayKey, value, types.MaybeEmpty), true
 			case !a.check.Contains(arrayKey, key):
 				return atom, true
-			case arrayKey.Kind() == types.KindArrayKey:
+			case arrayKey.Kind() == types.KindArrayKey, a.greatestIndex(arrayKey, key):
 				return ar.Array(arrayKey, value, types.MaybeEmpty), true
 			}
 			if left := a.check.Subtract(ar, arrayKey, key, &a.cases); left.Kind() != types.KindNever {
@@ -1291,6 +1369,13 @@ func (a *Analyzer) withoutOffset(container, key types.Type) types.Type {
 	})
 }
 
+// greatestIndex tells whether no key of an array is greater than one, which then tells
+// what comes after them also when its item is gone.
+func (a *Analyzer) greatestIndex(keys, key types.Type) bool {
+	bound, ok := intBounds(a.filter(keys, isInt))
+	return ok && bound.HasMax && key.Kind() == types.KindIntLit && bound.Max == key.IntValue()
+}
+
 func scalarContainer(t types.Type) bool {
 	return !isNull(t) && !isArray(t) && notObject(t.Kind())
 }
@@ -1299,13 +1384,13 @@ func (a *Analyzer) shapeWithoutOffset(shape, key types.Type, literal bool) types
 	ar := a.arena
 	spec := shape.Spec()
 	items := make([]types.Type, 0, len(spec.Items))
-	changed := false
+	changed := spec.Unsealed && (spec.RestKey.IsNil() || !a.check.Disjoint(key, spec.RestKey))
 	for _, item := range spec.Items {
 		switch {
 		case literal && types.Equal(item.Key(), key):
 			changed = true
 			continue
-		case !literal && !item.Optional() && a.unsetsKey(key, item.Key()):
+		case !literal && a.check.MayBeKey(key, item.Key()):
 			changed = true
 			item = ar.ShapeItem(item.Key(), item.Value(), true)
 		}
@@ -1315,14 +1400,37 @@ func (a *Analyzer) shapeWithoutOffset(shape, key types.Type, literal bool) types
 		return shape
 	}
 	spec.Items, spec.List, spec.NonEmpty = items, false, false
-	return ar.Shape(spec)
+	left := ar.Shape(spec)
+	if next, ok := a.nextKeyKept(shape, left); ok {
+		spec.NextKey = next
+		return ar.Shape(spec)
+	}
+	return left
 }
 
-func (a *Analyzer) unsetsKey(key, itemKey types.Type) bool {
-	if a.allOf(key, literalKey) {
-		return a.anyOf(key, func(atom types.Type) bool { return types.Equal(atom, itemKey) })
+// nextKeyKept gives the key that appending to a shape goes on from where another one is
+// left of it, unless what is left tells as much.
+func (a *Analyzer) nextKeyKept(shape, left types.Type) (next types.Type, kept bool) {
+	if shape.Unsealed() {
+		return types.Type{}, false
 	}
-	return a.check.Contains(key, itemKey)
+	var before, after [spareIndexes]int64
+	counted, ok := a.nextIndexes(before[:0], shape)
+	if !ok {
+		return a.arena.Int(), true
+	}
+	if told, ok := a.nextIndexes(after[:0], left); ok && slices.Equal(told, counted) {
+		return types.Type{}, false
+	}
+	return a.oneOfIndexes(counted), true
+}
+
+func (a *Analyzer) oneOfIndexes(indexes []int64) types.Type {
+	index := a.arena.Never()
+	for _, i := range indexes {
+		index = a.arena.Union(index, a.arena.IntLit(i))
+	}
+	return index
 }
 
 var iteratorCodes = codes(InvalidIterator, PossiblyInvalidIterator)
@@ -1359,10 +1467,8 @@ func (a *Analyzer) maybeIterable(atom types.Type) bool {
 	return a.checksUndeclared(atom) && !a.iterableAtom(atom)
 }
 
-// checksUndeclared tells whether an object of an unknown class counts as one
-// that may lack what is asked of it, as PHPStan has it beside another type.
 func (a *Analyzer) checksUndeclared(atom types.Type) bool {
-	return a.strict&StrictMaybes != 0 && !a.infersFromValidParts() && a.unknownObject(atom)
+	return a.strict&StrictMaybes != 0 && !a.infersAsPsalm() && a.unknownObject(atom)
 }
 
 func (a *Analyzer) iterability(t types.Type) (checked types.Type, fits, misses int) {
@@ -1437,6 +1543,10 @@ func (a *Analyzer) invocable(t types.Type, at ast.Span, s *scope) {
 		return
 	}
 	t = a.toCheck(a.expand(t), a.invokes)
+	if a.infersAsPsalm() && callableOfUnknownTemplate(t) {
+		a.report(described(PossiblyInvalidFunctionCall, at, t))
+		return
+	}
 	var yes, no, maybe int
 	for atom := range t.Atoms() {
 		if a.uncheckedMixed(atom) || a.uncheckedTemplate(atom) {
@@ -1460,6 +1570,18 @@ func (a *Analyzer) invocable(t types.Type, at ast.Span, s *scope) {
 	case (no > 0 || maybe > 0) && !a.inTrait():
 		a.report(described(PossiblyInvalidFunctionCall, at, t))
 	}
+}
+
+func callableOfUnknownTemplate(t types.Type) bool {
+	if t.Kind() != types.KindIntersection || !isCallable(t.At(0)) || isClosure(t.At(0)) {
+		return false
+	}
+	for part := range t.Elems() {
+		if unboundTemplate(part) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) uninvokable(atom types.Type) bool {
@@ -1515,15 +1637,18 @@ func (a *Analyzer) unaryOperand(u ast.Unary, given types.Type) {
 		a.report(typed(InvalidUnaryOperand, u.Span(), u.Op().Text(), given))
 		return
 	}
-	check := a.arithmeticOperand
+	check, surely := a.arithmeticOperand, a.surelyNumeric
 	if u.Op() == token.Tilde {
 		check = func(atom types.Type) bool {
 			return isNumber(atom) || isString(atom) || atom.Kind() == types.KindArrayKey
 		}
+		surely = check
 	}
 	if !a.anyOf(a.toCheck(t, check), check) {
 		a.report(typed(InvalidUnaryOperand, u.Span(), u.Op().Text(), given))
+		return
 	}
+	a.provenOperand(u.Op(), t, surely, u.Span())
 }
 
 func (a *Analyzer) stepOperand(op token.Kind, t types.Type, at ast.Span) {
@@ -1538,7 +1663,11 @@ func (a *Analyzer) stepOperand(op token.Kind, t types.Type, at ast.Span) {
 	if a.strict&StrictNulls == 0 && t.IsUnion() && !steps(a.arena.Null()) {
 		t = a.without(t, types.KindNull)
 	}
-	if isUnknown(t) || !a.misfits(a.toCheck(t, steps), steps) {
+	if isUnknown(t) {
+		return
+	}
+	if !a.misfits(a.toCheck(t, steps), steps) {
+		a.provenOperand(op, t, func(atom types.Type) bool { return atom.Kind() != types.KindArrayKey && steps(atom) }, at)
 		return
 	}
 	a.report(typed(InvalidStepOperand, at, op.Text(), t))
@@ -1566,7 +1695,7 @@ func (a *Analyzer) steps(op token.Kind, atom types.Type) bool {
 	if op == token.Increment {
 		deprecated = a.cb.Version() >= token.PHP85
 	}
-	return !deprecated || numericString(atom)
+	return !deprecated && !a.infersAsPsalm() || numericString(atom)
 }
 
 func (a *Analyzer) steppedObject(class string) bool {
@@ -1579,7 +1708,7 @@ func (a *Analyzer) steppedObject(class string) bool {
 var throwCodes = codes(InvalidThrow, PossiblyInvalidThrow)
 
 func (a *Analyzer) thrown(t types.Type, at ast.Span, s *scope) {
-	if a.uncheckedMixed(t) || !a.reports(throwCodes) {
+	if a.uncheckedMixed(t) || isUnknown(t) && a.infersAsPsalm() || !a.reports(throwCodes) {
 		return
 	}
 	t = a.expand(t)
@@ -1632,6 +1761,9 @@ func (a *Analyzer) instanceTestable(atom types.Type) bool {
 }
 
 func (a *Analyzer) undeclaredObjects(t types.Type, at ast.Span, s *scope) bool {
+	if a.anyOf(t, isArray) {
+		return false
+	}
 	t = a.expand(t)
 	if a.strict&StrictNulls == 0 && t.IsUnion() {
 		t = a.without(t, types.KindNull)
@@ -1682,7 +1814,7 @@ func (a *Analyzer) undeclaredObject(value, object types.Type, at ast.Span, s *sc
 }
 
 func (a *Analyzer) stopsAtUndeclared(t types.Type, at ast.Span, s *scope) bool {
-	return !a.infersFromValidParts() && a.undeclaredObjects(t, at, s)
+	return !a.infersAsPsalm() && a.undeclaredObjects(t, at, s)
 }
 
 func (a *Analyzer) throwable(atom types.Type) bool {
@@ -1752,6 +1884,39 @@ func (a *Analyzer) arrayKey(array, key types.Type, dim ast.Expr) {
 	a.invalidKey(key, fits, ok, dim)
 }
 
+func (a *Analyzer) keyHeld(array, key types.Type) acceptance {
+	if a.allOf(array, isListed) {
+		if a.anyOf(key, isString) && !a.openKey(key) {
+			return acceptsSome
+		}
+		return startsBefore(key)
+	}
+	if array.IsUnion() || array.Kind() != types.KindArray || a.anyOf(key, isUnknown) || a.keysByValue(array.Key()) {
+		return acceptsAll
+	}
+	fits := a.accepts(array.Key(), key)
+	if fits == acceptsNone && a.accepts(key, array.Key()) != acceptsNone {
+		return acceptsSome
+	}
+	return fits
+}
+
+func (a *Analyzer) keysByValue(keys types.Type) bool {
+	return isUnknown(keys) || a.anyOf(keys, func(key types.Type) bool {
+		return isTemplate(key) || literalKey(key) || key.Kind() == types.KindClassStringLit || key.Kind() == types.KindInt && key.Range() != types.Range{}
+	})
+}
+
+func startsBefore(position types.Type) acceptance {
+	if position.Kind() != types.KindInt {
+		return acceptsAll
+	}
+	if r := position.Range(); r.HasMin && r.Min < 0 && (!r.HasMax || r.Max >= 0) {
+		return acceptsSome
+	}
+	return acceptsAll
+}
+
 func (a *Analyzer) createdKey(d ast.ArrayDimFetch, container, key types.Type) {
 	if d.Dim().IsNil() || !dimRooted(d) || a.uncheckedMixed(key) || a.unknownResult(key) || !a.reports(arrayKeyCodes) || a.anyOf(container, isArray) || !a.becomesArray(container) {
 		return
@@ -1759,7 +1924,7 @@ func (a *Analyzer) createdKey(d ast.ArrayDimFetch, container, key types.Type) {
 	fits, ok := a.keyFits(key)
 	if fits == acceptsNone && a.anyOf(container, isPresent) {
 		fits = acceptsSome
-	} else if fits == acceptsSome {
+	} else if fits == acceptsSome && !a.reports(codes(UnprovenOffset)) {
 		return
 	}
 	a.invalidKey(key, fits, ok, d.Dim())
@@ -1790,8 +1955,14 @@ func (a *Analyzer) invalidKey(key types.Type, fits acceptance, known bool, e ast
 	}
 }
 
+func (a *Analyzer) neverRefusedAsKey(key types.Type) bool {
+	return a.check.Disjoint(key, a.arena.MixedArray(types.MaybeEmpty)) && a.check.Disjoint(key, a.arena.Object())
+}
+
+// keyFits tells how a key fits an array. PHP takes all but arrays and objects, while PHPStan
+// reports an unknown key also where both are ruled out.
 func (a *Analyzer) keyFits(key types.Type) (acceptance, bool) {
-	if kind := key.Kind(); kind == types.KindIntLit || kind == types.KindStringLit {
+	if kind := key.Kind(); kind == types.KindIntLit || kind == types.KindStringLit || a.infersUndeclared() && isUnknown(key) && a.neverRefusedAsKey(key) {
 		return acceptsAll, true
 	}
 	if isUnknown(key) {

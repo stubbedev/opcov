@@ -85,6 +85,8 @@ func pluralStudly(value string) string {
 	return value[:last] + plural(value[last:])
 }
 
+// DefaultTable gives the table that Eloquent takes for a model without one, and false if it
+// cannot tell the plural.
 func DefaultTable(class string) (string, bool) {
 	base := classBasename(class)
 	if !isASCII(base) {

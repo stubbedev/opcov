@@ -4,23 +4,47 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
+	"slices"
 
 	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/token"
 )
 
-const installedFile = "installed.json"
+const (
+	installedFile  = "installed.json"
+	emptyJSONArray = "[]"
+)
 
+// Package is a package that is installed.
 type Package struct {
-	Name  string
-	Dir   string
-	Extra json.RawMessage
+	Name string
+	Dir  string
+	// Requires are the names of the packages and extensions that it says it needs, sorted.
+	Requires []string
+	Extra    json.RawMessage
+}
+
+// required reads the names of an object, and none where PHP wrote an empty array.
+type required []string
+
+func (r *required) UnmarshalJSON(data []byte) error {
+	if string(data) == emptyJSONArray {
+		return nil
+	}
+	var versions map[string]json.RawMessage
+	if err := json.Unmarshal(data, &versions); err != nil {
+		return err
+	}
+	*r = slices.Sorted(maps.Keys(versions))
+	return nil
 }
 
 type installedPackage struct {
 	Name        string          `json:"name"`
 	InstallPath string          `json:"install-path"`
+	Require     required        `json:"require"`
 	Extra       json.RawMessage `json:"extra"`
 }
 
@@ -42,6 +66,8 @@ func (p *installed) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// Installed reads the packages that Composer lists in the vendor directory, with where each
+// of them is.
 func Installed(fsys fs.FS, vendorDir string) ([]Package, error) {
 	dir := mapsDir(vendorDir)
 	name := filepath.Join(dir, installedFile)
@@ -59,7 +85,7 @@ func Installed(fsys fs.FS, vendorDir string) ([]Package, error) {
 		if p.InstallPath != token.TextNone {
 			pkgDir = resolve(dir, p.InstallPath)
 		}
-		packages[i] = Package{Name: p.Name, Dir: pkgDir, Extra: p.Extra}
+		packages[i] = Package{Name: p.Name, Dir: pkgDir, Requires: p.Require, Extra: p.Extra}
 	}
 	return packages, nil
 }

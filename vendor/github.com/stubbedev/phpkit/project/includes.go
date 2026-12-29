@@ -4,8 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
+	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/consteval"
 	"github.com/stubbedev/phpkit/hostfs"
 	"github.com/stubbedev/phpkit/lexer"
@@ -98,6 +100,8 @@ func (x *Index) evaluation(order precedence) evaluation {
 	return evaluation{x, order, map[string]bool{}}
 }
 
+// ConstantValue gives the text of a constant where the project defines it as one that is
+// known.
 func (x *Index) ConstantValue(name string) (string, bool) {
 	return x.evaluation(x.precedence()).constantValue(lexer.TrimLeadingSeparator(name))
 }
@@ -110,7 +114,7 @@ func (e evaluation) constantValue(name string) (string, bool) {
 	e.seen[key] = true
 	defer delete(e.seen, key)
 	constants := &e.x.declarations().constants
-	if d, ok := chosen(constants, e.x.files, name, constantPolicy, e.order); ok {
+	if d, ok := chosen(constants, e.x.files, name, anywhere, constantValuePolicy, e.order); ok {
 		return e.declared(d)
 	}
 	return e.agreed(constants.matches(e.x.files, name))
@@ -279,6 +283,38 @@ func entryDirs(in map[string][]string, file string) []string {
 	return slices.Compact(dirs)
 }
 
+// IncludesBy tells whether the path of any include is written with a constant, by itself or
+// through other constants. The case of the name is not looked at.
+func (x *Index) IncludesBy(constant string) bool {
+	var named []string
+	add := func(parts []consteval.Part) {
+		for _, p := range parts {
+			if (p.Kind == consteval.PartConstant || p.Kind == consteval.PartConstantOrGlobal) && !slices.Contains(named, p.Text) {
+				named = append(named, p.Text)
+			}
+		}
+	}
+	for _, id := range x.ids {
+		for include := range x.files[id].table.Includes() {
+			add(include.Parts())
+		}
+	}
+	for followed := 0; followed < len(named); {
+		full := named[followed]
+		followed++
+		for _, name := range [...]string{full, lexer.LastSegment(full)} {
+			if token.EqualFoldASCII(name, constant) {
+				return true
+			}
+			for _, d := range x.Constants(name) {
+				add(d.Symbol.Parts())
+			}
+		}
+	}
+	return false
+}
+
+// Includes gives the files of the project that a file includes by itself, in order.
 func (x *Index) Includes(file string) []string {
 	f, ok := x.indexed(file)
 	if !ok {
@@ -295,6 +331,26 @@ func (x *Index) Includes(file string) []string {
 	return files
 }
 
+// IncludedAt gives the file that the code at a place of a file includes, where the path says
+// which one that is without the working directory or the include path.
+func (x *Index) IncludedAt(file string, at ast.Span) (string, bool) {
+	f, ok := x.indexed(file)
+	if !ok {
+		return token.TextNone, false
+	}
+	i := uint32(sort.Search(int(f.table.NumIncludes()), func(i int) bool { return f.table.IncludeAt(uint32(i)).Span().Start >= at.Start }))
+	if i == f.table.NumIncludes() || f.table.IncludeAt(i).Span() != at {
+		return token.TextNone, false
+	}
+	path, ok := x.evaluation(x.precedence()).value(f.path, f.table.IncludeAt(i).Parts())
+	if !ok || symbols.PathBaseOf(path) != symbols.Absolute {
+		return token.TextNone, false
+	}
+	to, ok := x.indexed(hostfs.OnVolumeOf(path, f.path))
+	return to.path, ok
+}
+
+// IncludedBy gives the files of the project that include a file.
 func (x *Index) IncludedBy(file string) []string {
 	f, ok := x.indexed(file)
 	if !ok {

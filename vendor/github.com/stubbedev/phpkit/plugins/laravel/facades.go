@@ -256,7 +256,7 @@ func returnsGiven(f *phpfile.File, x ast.Expr) bool {
 	case ast.KindClosure:
 		fn := ast.Narrow[ast.Closure](x)
 		params = fn.Params()
-		codex.WalkOwnCode(fn.Body().Node(), func(n ast.Node) bool {
+		ast.WalkOwnCode(fn.Body().Node(), func(n ast.Node) bool {
 			if ret, ok := ast.As[ast.Return](n); ok {
 				returned = append(returned, ret.Value())
 			}

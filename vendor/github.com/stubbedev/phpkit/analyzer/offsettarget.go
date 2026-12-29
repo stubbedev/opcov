@@ -12,11 +12,27 @@ const nextOffset = 1
 type offsetTarget struct {
 	ast.ArrayDimFetch
 	tracked bool
+	count   countChange
 }
 
-func (a *Analyzer) offsetTarget(d ast.ArrayDimFetch, key types.Type, s *scope) offsetTarget {
+func (a *Analyzer) offsetTarget(d ast.ArrayDimFetch, container, key types.Type, s *scope) offsetTarget {
 	_, tracked := a.pathType(d.Expr(), s)
-	return offsetTarget{d, tracked || !d.Dim().IsNil() && (a.staysWithin(d, key, s) || a.iteratesTracked(d, key, s))}
+	at := offsetTarget{ArrayDimFetch: d, tracked: tracked}
+	if d.Dim().IsNil() {
+		return at
+	}
+	if a.provesIndexes() && !container.IsNil() && a.allOf(container, types.Type.IsList) {
+		switch {
+		case a.staysBelowCount(d, key, lastIndex, s):
+			at.tracked, at.count = true, countStays
+			return at
+		case a.staysBelowCount(d, key, atCount, s):
+			at.tracked = true
+			return at
+		}
+	}
+	at.tracked = tracked || a.staysWithin(d, key, s) || a.iteratesTracked(d, key, s)
+	return at
 }
 
 func (a *Analyzer) staysWithin(d ast.ArrayDimFetch, key types.Type, s *scope) bool {
@@ -42,12 +58,23 @@ func (a *Analyzer) staysWithin(d ast.ArrayDimFetch, key types.Type, s *scope) bo
 	return false
 }
 
-// holdsEdge tells whether the offset is the first or last key of the array it is
-// in, which holds something there unless it is empty.
 func (a *Analyzer) holdsEdge(d ast.ArrayDimFetch, array types.Type) bool {
 	name, args, ok := a.calledFunction(d.Dim())
 	return ok && (name == functionArrayKeyFirst || name == functionArrayKeyLast) && a.passesArray(args, d) &&
 		a.allOf(array, isArray) && types.Truthiness(array) == types.AlwaysTruthy
+}
+
+// rememberEdge knows the item at a key that array_key_first() or array_key_last() gave of an
+// array that is not empty.
+func (a *Analyzer) rememberEdge(value, key ast.Expr, s *scope) {
+	name, args, ok := a.calledFunction(value)
+	if !ok || name != functionArrayKeyFirst && name != functionArrayKeyLast || args.Args().Len() == 0 {
+		return
+	}
+	array := args.Args().At(0).Value()
+	if held := a.quietly(array, s).typ; a.allOf(held, isArray) && types.Truthiness(held) == types.AlwaysTruthy {
+		a.trackExisting(array, key, a.quietly(key, s).typ, s)
+	}
 }
 
 func (a *Analyzer) passesArray(args ast.ArgList, d ast.ArrayDimFetch) bool {

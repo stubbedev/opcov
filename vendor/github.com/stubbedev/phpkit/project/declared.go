@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/phpkit/symbols"
 )
 
+// Decl is a declaration and the file it is in.
 type Decl[S any] struct {
 	Path   string
 	Symbol S
@@ -139,7 +140,17 @@ func (d *declared[S]) matches(files []indexed, name string) []Decl[S] {
 	return all
 }
 
-func chosen[S declaration](d *declared[S], files []indexed, name string, p policy[S], order precedence) (Decl[S], bool) {
+// once tells whether there is one declaration of a name, and no more.
+func (d *declared[S]) once(files []indexed, name string) bool {
+	_, next, ok := d.matching(files, d.heads[d.hash(name)], name)
+	if !ok {
+		return false
+	}
+	_, _, more := d.matching(files, next, name)
+	return !more
+}
+
+func chosen[S declaration](d *declared[S], files []indexed, name, from string, p policy[S], order precedence) (Decl[S], bool) {
 	first, next, ok := d.matching(files, d.heads[d.hash(name)], name)
 	if !ok {
 		return Decl[S]{}, false
@@ -154,5 +165,5 @@ func chosen[S declaration](d *declared[S], files []indexed, name string, p polic
 	if onePath {
 		return first, true
 	}
-	return choose(d.matches(files, name), p, order)
+	return choose(d.matches(files, name), from, p, order)
 }

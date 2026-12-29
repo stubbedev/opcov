@@ -32,9 +32,7 @@ type constructorRun struct {
 	class    string
 	property string
 	exposed  bool
-	// callsSettled says that no method the constructor calls on $this sets the
-	// property.
-	callsSettled bool
+	path     *constructorPath
 }
 
 func (u *memberUses) unsetByConstructor(p usedProperty) bool {
@@ -54,7 +52,7 @@ func (u *memberUses) promotedAssigned() {
 	if !u.constructed || !u.a.reports(codes(ReadonlyPropertyWrite, ReadonlyDocWrite)) {
 		return
 	}
-	for m := range u.class.Decl().Members() {
+	for m := range u.class.Decl().Members(u.a) {
 		if m.Kind() != symbols.Property || m.Origin() != codex.Declared || m.Flags()&symbols.Promoted == 0 {
 			continue
 		}
@@ -102,8 +100,20 @@ func (i *constructorRun) statement(statement ast.Stmt) initState {
 		return i.run(ast.Narrow[ast.Block](statement).Stmts())
 	case ast.KindIf:
 		return i.branches(ast.Narrow[ast.If](statement))
+	case ast.KindUnset:
+		if i.unsets(ast.Narrow[ast.Unset](statement)) {
+			return uninitialized
+		}
+	case ast.KindForeach:
+		if loop := ast.Narrow[ast.Foreach](statement); i.path != nil && loop.Subject().Kind() == ast.KindVariable && i.touched(loop.Body().Node()) {
+			return uninitialized
+		}
 	case ast.KindReturn:
-		if i.untouched(statement.Node()) {
+		value := ast.Narrow[ast.Return](statement).Value()
+		if state := i.passes(value); state != uninitialized {
+			return state
+		}
+		if i.path != nil && codex.IsThis(value, i.a.src.Text) || i.untouched(statement.Node()) {
 			return leaves
 		}
 		return mayBeInitialized
@@ -112,11 +122,14 @@ func (i *constructorRun) statement(statement ast.Stmt) initState {
 		if e.Kind() == ast.KindThrow || e.Kind() == ast.KindExit {
 			return throwsOut
 		}
-		if value, ok := i.a.ownAssignment(statement, i.property); ok {
+		if value, ok := i.a.ownAssignment(statement, i.property); ok && !i.outside() {
 			if i.untouched(value.Node()) {
 				return initialized
 			}
 			return mayBeInitialized
+		}
+		if state := i.passes(e); state != uninitialized {
+			return state
 		}
 	}
 	if i.untouched(statement.Node()) {
@@ -125,8 +138,17 @@ func (i *constructorRun) statement(statement ast.Stmt) initState {
 	return mayBeInitialized
 }
 
+func (i *constructorRun) unsets(statement ast.Unset) bool {
+	for _, target := range statement.Vars().All() {
+		if i.fetches(target.Node()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (i *constructorRun) branches(branch ast.If) initState {
-	if !i.untouched(branch.Cond().Node()) {
+	if i.path != nil && i.mentioned(branch.Cond().Node()) || !i.untouched(branch.Cond().Node()) {
 		return mayBeInitialized
 	}
 	merged := i.branch(branch.Then())
@@ -144,19 +166,23 @@ func (i *constructorRun) branches(branch ast.If) initState {
 
 func (i *constructorRun) branch(body ast.Stmt) initState {
 	state := i.statement(body)
-	if state == uninitialized && mayNotReturn(body) {
+	if state == uninitialized && i.mayNotReturn(body) {
 		return mayBeInitialized
 	}
 	return state
 }
 
-func mayNotReturn(body ast.Stmt) bool {
+func (i *constructorRun) mayNotReturn(body ast.Stmt) bool {
 	if block, ok := ast.As[ast.Block](body); ok {
 		statements := block.Stmts()
-		return statements.Len() > 0 && mayNotReturn(statements.At(statements.Len()-1))
+		return statements.Len() > 0 && i.mayNotReturn(statements.At(statements.Len()-1))
 	}
 	e, ok := ast.As[ast.ExprStmt](body)
-	return ok && canThrow(e.Expr())
+	if !ok || !canThrow(e.Expr()) {
+		return false
+	}
+	look, own := i.callee(e.Expr().Node())
+	return !own || i.abandons(look)
 }
 
 func joinInitStates(x, y initState) initState {
@@ -175,10 +201,10 @@ func joinInitStates(x, y initState) initState {
 
 func (i *constructorRun) fetches(n ast.Node) bool {
 	fetch, ok := ast.As[ast.PropertyFetch](n)
-	if !ok || !codex.IsThis(fetch.Object(), i.a.src.Text) {
+	if !ok || i.outside() || !codex.IsThis(fetch.Object(), i.a.src.Text) {
 		return false
 	}
-	name, named := codex.MemberName(fetch.Name(), i.a.src.Text)
+	name, named := codex.PropertyName(fetch, i.a.src.Text)
 	return named && name == i.property
 }
 
@@ -195,7 +221,7 @@ func (i *constructorRun) untouched(root ast.Node) bool {
 	if i.touched(root) {
 		return false
 	}
-	codex.WalkOwnCode(root, func(n ast.Node) bool {
+	ast.WalkOwnCode(root, func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindIsset, ast.KindEmpty, ast.KindClosure, ast.KindArrowFunction:
 			return false
@@ -214,21 +240,25 @@ func (i *constructorRun) untouched(root ast.Node) bool {
 func (i *constructorRun) touched(root ast.Node) bool {
 	src, found := i.a.src.Text, false
 	var settled ast.NodeID
-	codex.WalkOwnCode(root, func(n ast.Node) bool {
+	ast.WalkOwnCode(root, func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindPropertyFetch:
 			fetch := ast.Narrow[ast.PropertyFetch](n)
-			if _, named := codex.MemberName(fetch.Name(), src); named && codex.IsThis(fetch.Object(), src) {
+			if _, named := codex.PropertyName(fetch, src); named && codex.IsThis(fetch.Object(), src) {
 				return false
 			}
 		case ast.KindMethodCall:
-			if i.callsSettled {
-				settled = ast.Narrow[ast.MethodCall](n).Object().ID()
+			if i.path != nil {
+				found, settled = found || i.sets(n), ast.Narrow[ast.MethodCall](n).Object().ID()
 			}
 		case ast.KindVariable:
 			found = found || n.ID() != settled && ast.VariableName(src, ast.Narrow[ast.Variable](n)) == token.TextThis
 		case ast.KindStaticCall:
-			found = found || !codex.ParentNamed(ast.Narrow[ast.StaticCall](n).Class(), i.a.src)
+			if _, own := i.callee(n); own {
+				found = found || i.sets(n)
+			} else {
+				found = found || !codex.ParentNamed(ast.Narrow[ast.StaticCall](n).Class(), i.a.src)
+			}
 		case ast.KindAssign:
 			found = found || i.mentioned(ast.Narrow[ast.Assign](n).Target().Node())
 		case ast.KindUnset:
@@ -246,7 +276,7 @@ func (i *constructorRun) assignedAgain(statement ast.Stmt) {
 	if i.read != UninitializedReadonlyProperty {
 		return
 	}
-	codex.WalkOwnCode(statement.Node(), func(n ast.Node) bool {
+	ast.WalkOwnCode(statement.Node(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindClosure, ast.KindArrowFunction:
 			return false

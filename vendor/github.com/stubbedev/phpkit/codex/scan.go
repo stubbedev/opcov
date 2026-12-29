@@ -2,6 +2,7 @@ package codex
 
 import (
 	"cmp"
+	"hash/maphash"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,14 +38,18 @@ type scope struct {
 
 type scanner struct {
 	path         string
+	version      token.Version
 	src          string
 	names        *names.Table
 	arena        *types.Arena
 	joining      *types.Arena
 	spare        *types.Arena
+	joinedKeys   []types.Type
+	joinedValues []types.Type
 	f            records
 	text         []byte
 	interned     intern.Set
+	scopeNames   []scopeName
 	doc          phpdoc.Doc
 	classDoc     phpdoc.Doc
 	paramDoc     phpdoc.Doc
@@ -67,21 +72,27 @@ type scanner struct {
 	heldThis     []ast.NodeID
 	heldParams   []ast.NodeID
 	links        []ast.Expr
+	inner        innerCall
 	unspoiled    []string
 	referring    []referringName
 	chained      []string
 	chainedCalls []string
 	chainedBy    []chainedReturn
+	methods      map[uint64]int
+	seed         maphash.Seed
 	redeclared   []redeclared
 	spareMembers []memberRecord
 	items        []types.Type
 	moved        []movedParams
+	moving       moving
+	moveProperty func(ast.Expr)
+	unset        []text
 }
 
 var scanners = sync.Pool{New: func() any {
-	s := &scanner{interned: intern.New(), arena: types.NewArena(), joining: types.NewArena(), spare: types.NewArena()}
+	s := &scanner{interned: intern.New(), arena: types.NewArena(), joining: types.NewArena(), spare: types.NewArena(), methods: map[uint64]int{}, seed: maphash.MakeSeed()}
 	s.arena.KeepArraysApart(true)
-	s.visit = s.node
+	s.visit, s.moveProperty = s.node, s.movedProperty
 	return s
 }}
 
@@ -91,10 +102,12 @@ const (
 	noProperty         = ""
 )
 
+// AnonymousClassName makes the name that a class without one has in the codebase.
 func AnonymousClassName(path string, start uint32) string {
 	return anonymousPrefix + path + anonymousSeparator + strconv.FormatUint(uint64(start), 10)
 }
 
+// ParseAnonymousClassName gives the place of a class from its AnonymousClassName.
 func ParseAnonymousClassName(name string) (string, uint32, bool) {
 	rest, ok := strings.CutPrefix(name, anonymousPrefix)
 	if !ok {
@@ -111,6 +124,23 @@ func ParseAnonymousClassName(name string) (string, uint32, bool) {
 	return path, uint32(start), true
 }
 
+// classKey is what a codebase holds a class by: its name in lower case, as PHP does not tell
+// names apart by it, but that of an anonymous class as it is, since it has a path in it.
+func classKey(name string) string {
+	if strings.HasPrefix(name, anonymousPrefix) {
+		return name
+	}
+	return token.ToLowerASCII(name)
+}
+
+func appendClassKey(dst []byte, name string) []byte {
+	if strings.HasPrefix(name, anonymousPrefix) {
+		return append(dst, name...)
+	}
+	return token.AppendLowerASCII(dst, name)
+}
+
+// Scan reads the declarations of a file with their types and docblocks.
 func Scan(path string, tree *ast.File, src string, resolved *names.Table, table *symbols.Table) *File {
 	s := scanners.Get().(*scanner)
 	defer s.release()
@@ -118,6 +148,7 @@ func Scan(path string, tree *ast.File, src string, resolved *names.Table, table 
 	s.open(src, resolved, table)
 	s.f.strictTypes = declaresStrictTypes(tree, src)
 	ast.Walk(tree.Program(), s.visit)
+	s.runsInScope(tree.Program())
 	return s.finish(tree.Version, tree.Mode)
 }
 
@@ -159,6 +190,8 @@ func declaresStrictTypes(tree *ast.File, src string) bool {
 }
 
 func (s *scanner) finish(version token.Version, mode lexer.Mode) *File {
+	s.f.unsetNames = s.unsetNames()
+	s.f.movedNames = s.movedNames()
 	l := layoutOf(&s.f, len(s.text), s.arena)
 	body := packed.Block(l.size())
 	pack(&s.f, s.text, s.arena, body)
@@ -169,13 +202,15 @@ func (s *scanner) release() {
 	s.interned.Reset()
 	s.arena.Reset()
 	s.path, s.src, s.names, s.table, s.defines, s.next = token.TextNone, token.TextNone, nil, nil, s.defines[:0], 0
+	s.unset = s.unset[:0]
 	s.f = records{
 		classes: s.f.classes[:0], members: s.f.members[:0], params: s.f.params[:0], templates: s.f.templates[:0],
 		inherits: s.f.inherits[:0], aliases: s.f.aliases[:0], adaptations: s.f.adaptations[:0], attributes: s.f.attributes[:0], asserts: s.f.asserts[:0],
 		functions: s.f.functions[:0], constants: s.f.constants[:0], issues: s.f.issues[:0], names: s.f.names[:0], handed: s.f.handed[:0], ids: s.f.ids[:0],
-		signatures: s.f.signatures[:0], bodies: s.f.bodies[:0], fnAliases: s.f.fnAliases[:0],
+		signatures: s.f.signatures[:0], bodies: s.f.bodies[:0], bodyNames: s.f.bodyNames[:0], fnAliases: s.f.fnAliases[:0],
 	}
 	s.text = s.text[:0]
+	s.moving = moving{classes: s.moving.classes[:0], named: s.moving.named[:0]}
 	s.base = base{classOrder: s.base.classOrder[:0], functionOrder: s.base.functionOrder[:0]}
 	s.clearScope()
 	scanners.Put(s)
@@ -190,6 +225,7 @@ func (s *scanner) node(n ast.Node) bool {
 		if !decl.Name.IsNil() {
 			s.class(decl, names.NameOf(s.names, decl.Name, s.src), decl.Name.Span())
 		}
+		s.moving.enter(len(s.f.classes)-1, decl.Span.End)
 		return true
 	}
 	switch n.Kind() {
@@ -204,6 +240,17 @@ func (s *scanner) node(n ast.Node) bool {
 		s.constants(ast.Narrow[ast.Const](n))
 	case ast.KindCall:
 		s.define(ast.Narrow[ast.Call](n))
+	case ast.KindStaticCall, ast.KindMethodCall, ast.KindAssign, ast.KindForeach, ast.KindPostfix, ast.KindUnary, ast.KindArrayItem, ast.KindArg:
+		s.movedName(n)
+	case ast.KindUnset:
+		s.movedName(n)
+		s.unsets(ast.Narrow[ast.Unset](n))
+	case ast.KindClosure, ast.KindArrowFunction:
+		s.moving.end = max(s.moving.end, n.Span().End)
+	case ast.KindArray:
+		s.callableArray(ast.Narrow[ast.Array](n))
+	case ast.KindLiteral:
+		s.callableString(ast.Narrow[ast.Literal](n))
 	}
 	return true
 }
@@ -362,8 +409,18 @@ func readsArguments(function string) bool {
 	return false
 }
 
-func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
+func (s *scanner) holdsThis(id ast.NodeID) bool {
+	for _, held := range slices.Backward(s.heldThis) {
+		if held == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags, StatedFlags) {
 	var flags BodyFlags
+	var stated StatedFlags
 	s.written, s.beneath, s.called, s.lambdaWrites, s.lambdaCalled, s.parentCalled, s.lent = s.written[:0], s.beneath[:0], s.called[:0], s.lambdaWrites[:0], s.lambdaCalled[:0], s.parentCalled[:0], s.lent[:0]
 	addText := func(to []text, t text) []text {
 		if slices.Contains(to, t) {
@@ -397,7 +454,7 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 			s.lent = add(s.lent, name)
 		}
 	}
-	s.heldThis = s.heldThis[:0]
+	s.heldThis, s.inner = s.heldThis[:0], innerCall{}
 	src := s.source()
 	holdThis := func(e ast.Expr, use ThisUse) {
 		s.heldThis = append(s.heldThis, e.ID())
@@ -406,22 +463,33 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 		}
 	}
 	var returned ast.Expr
-	returnsThis, returnsOther := false, false
+	returnsThis, returnsOther, givesThis := false, false, false
 	s.chained = s.chained[:0]
 	scanThis := func(n ast.Node) {
 		ThisOperands(n, src, holdThis)
-		if !IsThis(ast.Narrow[ast.Expr](n), s.src) || slices.Contains(s.heldThis, n.ID()) {
+		if !IsThis(ast.Narrow[ast.Expr](n), s.src) || s.holdsThis(n.ID()) {
 			return
 		}
-		flags |= WritesThis | WritesAnyProperty | LetsThisOut
-		if returned.IsNil() || n.ID() != returned.ID() {
-			flags |= HandsThisOut | WritesUnnamed
+		flags |= WritesThis | LetsThisOut
+		if !returned.IsNil() && n.ID() == returned.ID() {
+			givesThis = true
+			return
 		}
+		flags |= HandsThisOut | writesUnnamed
 	}
 	if !body.IsNil() {
-		onlyReads := true
-		WalkOwnCode(body.Node(), func(n ast.Node) bool {
-			onlyReads = onlyReads && !changesState(n, s.src)
+		onlyReads, thrown := true, uint32(0)
+		ast.WalkOwnCode(body.Node(), func(n ast.Node) bool {
+			switch end := n.Span().End; {
+			case !changesState(n, s.src):
+			case end <= thrown:
+				flags |= WritesToThrow
+			default:
+				onlyReads = false
+			}
+			if asksValue(n, s.src) {
+				flags |= AsksValues
+			}
 			scanThis(n)
 			if runsUnnamed(n) {
 				flags |= writesUnnamed
@@ -430,7 +498,7 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 			flags |= lentToCall(n, s.src)
 			switch n.Kind() {
 			case ast.KindClosure, ast.KindArrowFunction:
-				WalkOwnCode(n, func(c ast.Node) bool {
+				ast.WalkOwnCode(n, func(c ast.Node) bool {
 					if c.Kind() == ast.KindFunctionDecl {
 						return false
 					}
@@ -461,12 +529,15 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 			case ast.KindCall:
 				flags |= RunsOutside
 				if fetch, ok := ast.As[ast.ConstFetch](ast.Narrow[ast.Call](n).Callee()); ok && readsArguments(fetch.Name().Span().Text(s.src)) {
-					flags |= ReadsArguments
+					stated |= ReadsArguments
 				}
 			case ast.KindNew:
 				flags |= RunsOutside
 			case ast.KindThrow:
 				flags |= Throws
+				thrown = max(thrown, n.Span().End)
+			case ast.KindTry:
+				flags |= Catches
 			}
 			if name, called, ok := s.memberCall(n); ok {
 				if name != token.TextNone {
@@ -483,6 +554,9 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 		if onlyReads {
 			flags |= OnlyReads
 		}
+		if givesThis && flags&HandsThisOut != 0 {
+			flags |= WritesAnyProperty
+		}
 	}
 	switch {
 	case !returnsThis || returnsOther:
@@ -491,29 +565,63 @@ func (s *scanner) body(body ast.Block) (bodyRecord, BodyFlags) {
 		flags |= ReturnsThis
 	}
 	kept := func(names []text) list {
-		first := len(s.f.names)
-		s.f.names = append(s.f.names, names...)
-		return s.since(first, len(s.f.names))
+		first := len(s.f.bodyNames)
+		for _, name := range names {
+			s.f.bodyNames = append(s.f.bodyNames, bodyName(name))
+		}
+		return s.since(first, len(s.f.bodyNames))
 	}
 	replaced := len(s.written)
 	for _, property := range s.beneath {
 		s.written = addText(s.written, property)
 	}
 	writes := kept(s.written)
-	return bodyRecord{writes: writes, replaces: s.since(int(writes.first), int(writes.first)+replaced), calls: kept(s.called), lambdaWrites: kept(s.lambdaWrites), lambdaCalls: kept(s.lambdaCalled), parentCalls: kept(s.parentCalled), lent: kept(s.lent)}, flags
+	return bodyRecord{writes: writes, replaces: s.since(int(writes.first), int(writes.first)+replaced), calls: kept(s.called), lambdaWrites: kept(s.lambdaWrites), lambdaCalls: kept(s.lambdaCalled), parentCalls: kept(s.parentCalled), lent: kept(s.lent)}, flags, stated
 }
 
-func (s *scanner) keepBody(b bodyRecord) uint32 {
+func (s *scanner) returnsProperty(body ast.Block) bool {
+	if body.IsNil() || body.Stmts().Len() != 1 {
+		return false
+	}
+	returned, ok := ast.As[ast.Return](body.Stmts().At(0))
+	if !ok {
+		return false
+	}
+	fetch, ok := ast.As[ast.PropertyFetch](returned.Value())
+	return ok && IsThis(fetch.Object(), s.src) && fetch.Name().Kind() == ast.KindIdentifierExpr
+}
+
+func (s *scanner) alwaysCallsThis(body ast.Block) bool {
+	if body.IsNil() {
+		return false
+	}
+	found := false
+	for _, statement := range body.Stmts().All() {
+		if statement.Kind() != ast.KindExprStmt {
+			continue
+		}
+		ast.WalkOwnCode(statement.Node(), func(n ast.Node) bool {
+			call, ok := ast.As[ast.MethodCall](n)
+			found = found || ok && IsThis(call.Object(), s.src)
+			return !found
+		})
+	}
+	return found
+}
+
+func (s *scanner) keepBody(b bodyRecord) bodyPlace {
 	if b == noBody {
 		return 0
 	}
 	s.f.bodies = append(s.f.bodies, b)
-	return uint32(len(s.f.bodies))
+	return bodyPlace(len(s.f.bodies))
 }
 
 type chainedReturn struct {
-	member int
-	calls  list
+	member      int
+	calls       list
+	settled     bool
+	returnsThis bool
 }
 
 func (s *scanner) chainedOnThis(e ast.Expr) bool {
@@ -539,42 +647,113 @@ func (s *scanner) chainedOnThis(e ast.Expr) bool {
 	}
 }
 
+type chainedMethods struct {
+	*scanner
+	members []memberRecord
+	first   int
+	final   bool
+}
+
 func (s *scanner) returnsThisThrough(members []memberRecord, first int, final bool) {
-	returnsThis := func(name string) bool {
-		for _, m := range members {
-			if m.kind == symbols.Method && strings.EqualFold(string(s.text[m.name.at:m.name.at+m.name.length]), name) {
-				return m.flags&symbols.Static == 0 && m.bodyFlags&ReturnsThis != 0 && (final || m.flags&symbols.Final != 0 || m.visibility == symbols.Private)
-			}
-		}
-		return false
+	if len(s.chainedBy) == 0 {
+		return
 	}
-	for changed := true; changed; {
-		changed = false
-		s.chainedBy = slices.DeleteFunc(s.chainedBy, func(c chainedReturn) bool {
-			if !slices.ContainsFunc(cut(s.chainedCalls, c.calls), func(name string) bool { return !returnsThis(name) }) {
-				m := &members[c.member-first]
-				m.bodyFlags |= ReturnsThis
-				if m.body > 0 {
-					s.ownChained(s.f.bodies[m.body-1].handed)
-				}
-				changed = true
-				return true
-			}
-			return false
-		})
+	methods := chainedMethods{scanner: s, members: members, first: first, final: final}
+	methods.index()
+	for i := range s.chainedBy {
+		methods.settle(i)
 	}
 	for _, c := range s.chainedBy {
-		start := len(s.f.names)
-		for _, name := range cut(s.chainedCalls, c.calls) {
-			s.f.names = append(s.f.names, s.intern(name))
+		if c.returnsThis {
+			continue
 		}
-		m, chained := &members[c.member-first], s.since(start, len(s.f.names))
+		start := len(s.f.bodyNames)
+		for _, name := range cut(s.chainedCalls, c.calls) {
+			s.f.bodyNames = append(s.f.bodyNames, bodyName(s.intern(name)))
+		}
+		m, chained := &members[c.member-first], s.since(start, len(s.f.bodyNames))
 		if m.body == 0 {
 			m.body = s.keepBody(bodyRecord{chained: chained})
 			continue
 		}
 		s.f.bodies[m.body-1].chained = chained
 	}
+}
+
+func (m chainedMethods) index() {
+	clear(m.methods)
+	for i, r := range slices.Backward(m.members) {
+		if r.kind == symbols.Method {
+			m.methods[m.hash(m.nameOf(r))] = i
+		}
+	}
+}
+
+func (s *scanner) hash(name string) uint64 { return maphash.Bytes(s.seed, s.lowered(name)) }
+
+func (s *scanner) nameOf(r memberRecord) string { return packed.Text(s.bytes(r.name)) }
+
+func (m chainedMethods) named(name string) (int, bool) {
+	i, ok := m.methods[m.hash(name)]
+	if !ok || strings.EqualFold(m.nameOf(m.members[i]), name) {
+		return i, ok
+	}
+	i = slices.IndexFunc(m.members, func(r memberRecord) bool {
+		return r.kind == symbols.Method && strings.EqualFold(m.nameOf(r), name)
+	})
+	return i, i >= 0
+}
+
+// settle finds out whether the method returns $this. One that comes back to
+// itself does not.
+func (m chainedMethods) settle(chained int) {
+	c := &m.chainedBy[chained]
+	if c.settled {
+		return
+	}
+	c.settled = true
+	for _, name := range cut(m.chainedCalls, c.calls) {
+		if !m.returnsThis(name) {
+			return
+		}
+	}
+	c.returnsThis = true
+	method := &m.members[c.member-m.first]
+	method.bodyFlags |= ReturnsThis
+	if method.body > 0 {
+		m.ownChained(m.f.bodies[method.body-1].handed)
+	}
+}
+
+func (m chainedMethods) returnsThis(name string) bool {
+	i, ok := m.named(name)
+	if !ok {
+		return false
+	}
+	method := &m.members[i]
+	if method.flags&symbols.Static != 0 || !m.final && method.flags&symbols.Final == 0 && method.visibility != symbols.Private {
+		return false
+	}
+	if chained, ok := slices.BinarySearchFunc(m.chainedBy, i+m.first, func(c chainedReturn, member int) int { return c.member - member }); ok {
+		m.settle(chained)
+	}
+	return method.bodyFlags&ReturnsThis != 0
+}
+
+// OnlyReadsIn tells whether code changes nothing outside of itself and calls nothing.
+func OnlyReadsIn(body ast.Node, src string) bool {
+	return OnlyReadsBeside(body, src, func(ast.Node) bool { return false })
+}
+
+// OnlyReadsBeside is OnlyReadsIn for code that may do more where harmless tells that it
+// changes nothing.
+func OnlyReadsBeside(body ast.Node, src string, harmless func(ast.Node) bool) bool {
+	reads := !body.IsNil()
+	ast.WalkOwnCode(body, func(n ast.Node) bool {
+		reads = reads && (harmless(n) || !changesState(n, src) && n.Kind() != ast.KindMethodCall)
+		return reads
+	})
+	return reads
 }
 
 func changesState(n ast.Node, src string) bool {
@@ -600,11 +779,78 @@ func changesState(n ast.Node, src string) bool {
 	return changed
 }
 
-// WriteTargets gives every expression that a node writes.
+// AsksValuesIn tells whether code does something to a value that makes PHP call a method if
+// the value is an object.
+func AsksValuesIn(body ast.Node, src string) bool {
+	asks := false
+	ast.WalkOwnCode(body, func(n ast.Node) bool {
+		asks = asks || asksValue(n, src)
+		return !asks
+	})
+	return asks
+}
+
+// asksValue tells whether code compares, writes out, looks into or converts a value.
+func asksValue(n ast.Node, src string) bool {
+	switch n.Kind() {
+	case ast.KindEcho, ast.KindPrint, ast.KindInterpolatedString, ast.KindSwitch, ast.KindList:
+		return true
+	case ast.KindArrayDimFetch:
+		switch ast.Narrow[ast.ArrayDimFetch](n).Array().Kind() {
+		case ast.KindClassConstFetch, ast.KindConstFetch, ast.KindArray:
+			return false
+		}
+		return true
+	case ast.KindPropertyFetch:
+		fetch := ast.Narrow[ast.PropertyFetch](n)
+		return !IsThis(fetch.Object(), src) || fetch.Name().Kind() != ast.KindIdentifierExpr
+	case ast.KindCast:
+		return ast.Narrow[ast.Cast](n).Token() == token.StringCast
+	case ast.KindBinary:
+		return AsksOperands(ast.Narrow[ast.Binary](n).Op())
+	case ast.KindAssign:
+		assign := ast.Narrow[ast.Assign](n)
+		return assign.Op() == token.ConcatEqual || Destructured(assign.Target()).Len() > 0
+	}
+	return false
+}
+
+// AsksOperands tells whether an operator calls a method of an operand that is an object, as
+// those of arithmetic do not: they throw.
+func AsksOperands(op token.Kind) bool {
+	switch op {
+	case token.Dot, token.IsEqual, token.IsNotEqual, token.LessThan, token.IsSmallerOrEqual, token.GreaterThan, token.IsGreaterOrEqual, token.Spaceship:
+		return true
+	}
+	return false
+}
+
+func namesString(t ast.Type, src string) bool {
+	names := false
+	if !t.IsNil() {
+		ast.Walk(t.Node(), func(n ast.Node) bool {
+			names = names || n.Kind() == ast.KindNamedType && strings.EqualFold(n.Span().Text(src), token.TextString)
+			return !names
+		})
+	}
+	return names
+}
+
+// convertsResult tells whether PHP makes a string of an object that is returned, as it does
+// where the file does not declare strict types.
+func (s *scanner) convertsResult(returns ast.Type) BodyFlags {
+	if s.f.strictTypes || !namesString(returns, s.src) {
+		return 0
+	}
+	return AsksValues
+}
+
+// WriteTargets gives each expression that a node writes to by itself, as the target of an
+// assignment.
 func WriteTargets(n ast.Node, write func(ast.Expr)) {
 	switch n.Kind() {
 	case ast.KindAssign:
-		if assign := ast.Narrow[ast.Assign](n); assignTargets(assign.Target(), write) || assign.ByRef() {
+		if assign := ast.Narrow[ast.Assign](n); AssignTargets(assign.Target(), write) || assign.ByRef() {
 			write(assign.Value())
 		}
 	case ast.KindArrayItem:
@@ -616,7 +862,7 @@ func WriteTargets(n ast.Node, write func(ast.Expr)) {
 		if !loop.Key().IsNil() {
 			write(loop.Key())
 		}
-		if assignTargets(loop.Value(), write) || loop.ByRef() {
+		if AssignTargets(loop.Value(), write) || loop.ByRef() {
 			write(loop.Subject())
 		}
 	case ast.KindPostfix:
@@ -632,9 +878,9 @@ func WriteTargets(n ast.Node, write func(ast.Expr)) {
 	}
 }
 
-// assignTargets writes every item of a destructuring target, and tells whether one
-// of them becomes a reference into the value.
-func assignTargets(target ast.Expr, write func(ast.Expr)) bool {
+// AssignTargets gives each part of what is assigned to and tells whether any takes
+// a reference to a part of the value.
+func AssignTargets(target ast.Expr, write func(ast.Expr)) bool {
 	items := Destructured(target)
 	if items.Len() == 0 {
 		write(target)
@@ -643,14 +889,13 @@ func assignTargets(target ast.Expr, write func(ast.Expr)) bool {
 	refers := false
 	for _, item := range items.All() {
 		if !item.IsNil() {
-			refers = assignTargets(item.Value(), write) || item.ByRef() || refers
+			refers = AssignTargets(item.Value(), write) || item.ByRef() || refers
 		}
 	}
 	return refers
 }
 
-// Destructured gives the items that an assignment to the target spreads its value
-// over.
+// Destructured gives the items of a target that takes an array apart, and none for another.
 func Destructured(target ast.Expr) ast.Nodes[ast.ArrayItem] {
 	switch target.Kind() {
 	case ast.KindList:
@@ -702,11 +947,22 @@ func (s *scanner) ownCall(call ast.MethodCall) (string, BodyFlags) {
 	case !named:
 		return token.TextNone, RunsOutside
 	}
-	var rooted bool
-	if s.links, rooted = s.thisChain(call.Object(), s.links[:0]); rooted {
+	rooted := s.inner.rooted
+	if call.ID() != s.inner.id {
+		s.links, rooted = s.thisChain(call.Object(), s.links[:0])
+	}
+	s.inner = innerCall{id: call.Object().ID(), rooted: rooted}
+	if rooted {
 		return name.Span().Text(s.src), RunsOutside
 	}
 	return token.TextNone, RunsOutside
+}
+
+// innerCall is the call that the last one was made on, which is visited next
+// and starts from $this when the last one does.
+type innerCall struct {
+	id     ast.NodeID
+	rooted bool
 }
 
 func (s *scanner) thisChain(e ast.Expr, links []ast.Expr) ([]ast.Expr, bool) {
@@ -794,6 +1050,7 @@ func OwnState(target ast.Expr, src string) (string, BodyFlags) {
 	return state.Property, state.Written
 }
 
+// StateWrite is a write to a property of an object, or to what is Beneath it.
 type StateWrite struct {
 	Property string
 	Written  BodyFlags
@@ -864,17 +1121,17 @@ func (s *scanner) callable(sig signature) memberRecord {
 	flags, d.throws, d.asserts = docFlags(doc), s.typeTags(doc, phpdoc.TagThrows), s.assertions(doc)
 	r.docFlags |= flags | Commented
 	r.flags |= positional(doc)
-	if len(doc.Errors) > 0 {
-		r.bodyFlags |= MalformedDoc
-	}
 	for range doc.TagsOf(phpdoc.TagWeaklyPure) {
-		r.bodyFlags |= WeaklyPure
+		r.stated |= WeaklyPure
 	}
 	for range doc.TagsOf(phpdoc.TagWritesThis) {
-		r.bodyFlags |= StatesWritingThis
+		r.stated |= StatesWritingThis
 	}
 	if t, ok := BestTag(doc, phpdoc.TagReturn, s.src, AnyName); ok {
 		r.docType = s.docType(t.Type)
+	}
+	for t := range doc.TagsMatchingGlobals(phpdoc.TagReturn) {
+		d.globalReturn = s.docType(t.Type)
 	}
 	if t, ok := BestTag(doc, phpdoc.TagSelfOut, s.src, AnyName); ok {
 		d.selfOut = s.docType(t.Type)
@@ -883,10 +1140,7 @@ func (s *scanner) callable(sig signature) memberRecord {
 		d.ifThisIs = s.docType(t.Type)
 	}
 	d.allows = memberCapabilities(doc, s.src)
-	if d != (signatureRecord{}) {
-		s.f.signatures = append(s.f.signatures, d)
-		r.signature = uint32(len(s.f.signatures))
-	}
+	r.signature = s.signed(d)
 	return r
 }
 
@@ -897,10 +1151,18 @@ func (s *scanner) method(m ast.Method) {
 		params: m.Params(), returns: m.ReturnType(), byRef: m.ByRef(),
 	})
 	r.span = m.Span()
-	body, bodyFlags := s.body(m.Body())
+	body, bodyFlags, stated := s.body(m.Body())
 	body.handed = s.handed(m, bodyFlags)
+	bodyFlags |= s.convertsResult(m.ReturnType())
 	s.keptReferences(m.Params(), s.f.params[r.params.first:], m.Body())
-	r.body, r.bodyFlags = s.keepBody(body), r.bodyFlags|bodyFlags
+	s.calledParams(m.Params(), s.f.params[r.params.first:], m.Body(), stated)
+	if m.Params().Len() == 0 && s.returnsProperty(m.Body()) {
+		bodyFlags |= ReturnsProperty
+	}
+	if strings.EqualFold(name, token.TextConstructor) && s.alwaysCallsThis(m.Body()) {
+		bodyFlags |= AlwaysCallsThis
+	}
+	r.body, r.bodyFlags, r.stated = s.keepBody(body), bodyFlags, r.stated|stated
 	if len(s.chained) > 0 {
 		s.chainedBy = append(s.chainedBy, chainedReturn{member: len(s.f.members), calls: s.since(len(s.chainedCalls), len(s.chainedCalls)+len(s.chained))})
 		s.chainedCalls, s.chained = append(s.chainedCalls, s.chained...), s.chained[:0]
@@ -928,8 +1190,8 @@ func (s *scanner) promoted(p ast.Param, param *paramRecord) {
 	r := memberRecord{
 		kind: symbols.Property, name: param.name, span: p.Span(), nameSpan: p.Var().Span(),
 		native: param.native, docType: param.docType, value: param.def,
-		visibility: vis, setVisibility: set, flags: flags | symbols.Promoted, bodyFlags: s.hooks(p.Hooks()),
-		attributes: s.attributes(p.Attrs()),
+		visibility: vis, setVisibility: set, flags: flags | symbols.Promoted, stated: s.hooks(p.Hooks()),
+		attributes: s.attributes(p.Attrs()), signature: s.hookThrows(p.Hooks()),
 	}
 	if p.Hooks().Len() > 0 {
 		r.params, r.flags = s.setHookParam(p.Hooks()), r.flags|s.hookedAccess(p.Hooks(), ast.VariableName(s.src, p.Var()))
@@ -951,9 +1213,11 @@ func (s *scanner) function(f ast.FunctionDecl) {
 	name := names.NameOf(s.names, f.Name(), s.src)
 	r := s.callable(signature{name: f.Name(), owner: templateOwner{member: name}, doc: f.Doc(), attrs: f.Attrs(), params: f.Params(), returns: f.ReturnType(), byRef: f.ByRef()})
 	r.name, r.span = s.intern(name), f.Span()
-	body, flags := s.body(f.Body())
+	body, flags, stated := s.body(f.Body())
+	flags |= s.convertsResult(f.ReturnType())
 	s.keptReferences(f.Params(), s.f.params[r.params.first:], f.Body())
-	r.body, r.bodyFlags = s.keepBody(body), r.bodyFlags|flags
+	s.calledParams(f.Params(), s.f.params[r.params.first:], f.Body(), stated)
+	r.body, r.bodyFlags, r.stated = s.keepBody(body), flags, r.stated|stated
 	s.f.functions = append(s.f.functions, r)
 	s.scope.fnTemplates = s.scope.fnTemplates[:0]
 }
@@ -1006,13 +1270,13 @@ func (s *scanner) property(p ast.Property) {
 		}
 	}
 	hooks, attributes := s.hooks(p.Hooks()), s.attributes(p.Attrs())
-	setParam := s.setHookParam(p.Hooks())
+	setParam, throws := s.setHookParam(p.Hooks()), s.hookThrows(p.Hooks())
 	for _, item := range p.Items().All() {
 		name := ast.VariableName(s.src, item.Var())
 		s.f.members = append(s.f.members, memberRecord{
 			kind: symbols.Property, name: s.intern(name),
 			span: p.Span(), nameSpan: item.Var().Span(), native: native, docType: docType, value: s.value(item.Default()),
-			visibility: vis, setVisibility: set, flags: flags | s.hookedAccess(p.Hooks(), name), docFlags: docs, bodyFlags: hooks, attributes: attributes, params: setParam,
+			visibility: vis, setVisibility: set, flags: flags | s.hookedAccess(p.Hooks(), name), docFlags: docs, stated: hooks, attributes: attributes, params: setParam, signature: throws,
 		})
 	}
 }
@@ -1059,43 +1323,48 @@ func (s *scanner) hookedAccess(hooks ast.Nodes[ast.PropertyHook], property strin
 	return access
 }
 
-func (s *scanner) hooks(hooks ast.Nodes[ast.PropertyHook]) BodyFlags {
-	var flags BodyFlags
+func (s *scanner) hooks(hooks ast.Nodes[ast.PropertyHook]) StatedFlags {
+	var flags StatedFlags
 	if hooks.Len() > 0 {
 		flags |= HookedProperty
 	}
 	for _, h := range hooks.All() {
 		get := IsHook(h, token.TextHookGet, s.src)
 		flags |= s.hookFlags(h, get)
-		doc, ok := s.parse(&s.paramDoc, h.Doc())
-		if !ok {
-			continue
-		}
-		throws, void := s.throwsSomething(doc), s.throwsVoid(doc)
-		switch {
-		case get:
-			if docFlags(doc)&Impure != 0 {
-				flags |= ImpureGetHook
-			}
-			if throws {
-				flags |= ThrowingGetHook
-			}
-			if void {
-				flags |= VoidThrowsGetHook
-			}
-		case IsHook(h, token.TextHookSet, s.src):
-			if throws {
-				flags |= ThrowingSetHook
-			}
-			if void {
-				flags |= VoidThrowsSetHook
-			}
+		if doc, ok := s.parse(&s.paramDoc, h.Doc()); ok && get && docFlags(doc)&Impure != 0 {
+			flags |= ImpureGetHook
 		}
 	}
 	return flags
 }
 
-func (s *scanner) hookFlags(h ast.PropertyHook, get bool) BodyFlags {
+func (s *scanner) hookThrows(hooks ast.Nodes[ast.PropertyHook]) uint32 {
+	if hooks.Len() == 0 {
+		return 0
+	}
+	first := len(s.f.ids)
+	declared := func(name string) {
+		for _, h := range hooks.All() {
+			if doc, ok := s.parse(&s.paramDoc, h.Doc()); ok && IsHook(h, name, s.src) {
+				s.typeTags(doc, phpdoc.TagThrows)
+			}
+		}
+	}
+	declared(token.TextHookGet)
+	byGetter := len(s.f.ids) - first
+	declared(token.TextHookSet)
+	return s.signed(signatureRecord{throws: s.since(first, len(s.f.ids)), throwsOfGetter: uint16(byGetter)})
+}
+
+func (s *scanner) signed(d signatureRecord) uint32 {
+	if d == (signatureRecord{}) {
+		return 0
+	}
+	s.f.signatures = append(s.f.signatures, d)
+	return uint32(len(s.f.signatures))
+}
+
+func (s *scanner) hookFlags(h ast.PropertyHook, get bool) StatedFlags {
 	flags, final, abstract := SetHook, FinalSetHook, AbstractSetHook
 	if get {
 		flags, final, abstract = GetHook, FinalGetHook, AbstractGetHook
@@ -1110,30 +1379,6 @@ func (s *scanner) hookFlags(h ast.PropertyHook, get bool) BodyFlags {
 		flags |= final
 	}
 	return flags
-}
-
-func (s *scanner) throwsSomething(doc *phpdoc.Doc) bool {
-	for t := range doc.TagsOf(phpdoc.TagThrows) {
-		if id := s.docType(t.Type); id != 0 && s.arena.Type(id).Kind() != types.KindVoid {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *scanner) throwsVoid(doc *phpdoc.Doc) bool {
-	declared := false
-	for t := range doc.TagsOf(phpdoc.TagThrows) {
-		id := s.docType(t.Type)
-		if id == 0 {
-			continue
-		}
-		if s.arena.Type(id).Kind() != types.KindVoid {
-			return false
-		}
-		declared = true
-	}
-	return declared
 }
 
 func (s *scanner) classConst(c ast.ClassConst) {
@@ -1242,13 +1487,31 @@ func (s *scanner) attributeFlags(groups ast.Nodes[ast.AttributeGroup]) DocFlags 
 	for _, g := range groups.All() {
 		for _, attr := range g.Attrs().All() {
 			name := s.attributeName(attr)
-			flags |= attributeFlagOf[string(s.lowered(name))]
+			if flag := attributeFlagOf[string(s.lowered(name))]; flag != Deprecated || s.deprecates(attr.Args()) {
+				flags |= flag
+			}
 			if s.path == builtins.Path && strings.EqualFold(name, token.TextJetBrainsPure) && s.mayReadGlobalScope(attr.Args()) {
 				flags |= ReadsStateOnly
 			}
 		}
 	}
 	return flags
+}
+
+func (s *scanner) deprecates(args ast.ArgList) bool {
+	if s.path != builtins.Path {
+		return true
+	}
+	for _, arg := range args.Args().All() {
+		if name := arg.Name(); name.IsNil() || name.Span().Text(s.src) != token.TextSince {
+			continue
+		}
+		text, _ := ast.StringValue(arg.Value(), s.src)
+		if since, err := token.ParseVersion(text); err == nil {
+			return since <= s.version
+		}
+	}
+	return true
 }
 
 func (s *scanner) mayReadGlobalScope(args ast.ArgList) bool {

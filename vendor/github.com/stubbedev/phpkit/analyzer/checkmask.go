@@ -37,7 +37,7 @@ func (a *Analyzer) maskBits(e ast.Expr, held types.Type, s *scope) (int64, bool)
 		return 0, false
 	}
 	name := ast.VariableName(a.src.Text, v)
-	if !s.holdsBinding(name, boundByParameter) {
+	if !s.holdsPassed(name) {
 		return 0, false
 	}
 	for p := range a.fn.member.Params() {

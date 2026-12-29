@@ -49,7 +49,7 @@ func (a *Analyzer) unusedAtoms(declared, used types.Type) iter.Seq[types.Type] {
 			return
 		}
 		for atom := range declared.Atoms() {
-			if isTemplate(atom) || isUnknown(atom) || a.namesUnknown(atom) || a.reaches(atom, used) {
+			if isTemplate(atom) || isUnknown(atom) || a.namesUnknown(atom) || a.reaches(atom, used) || closedResource(atom) && a.anyOf(used, isResource) {
 				continue
 			}
 			if !yield(atom) {
@@ -77,12 +77,14 @@ func (a *Analyzer) tooWideBool(declared, used types.Type, at ast.Span, of subjec
 }
 
 func (a *Analyzer) reaches(atom, used types.Type) bool {
-	return a.anyOf(used, func(t types.Type) bool { return a.check.Intersect(a.arena, atom, t).Kind() != types.KindNever })
+	return a.anyOf(used, func(t types.Type) bool { return !a.check.Disjoint(atom, t) })
 }
 
+// indefinite tells whether a type may be anything declared. One that is only known not to be
+// null still leaves out the null.
 func (a *Analyzer) indefinite(t types.Type) bool {
-	return isUnknown(t) || a.anyOf(t, func(atom types.Type) bool {
-		return isUnknown(atom) || isTemplate(atom) || atom.Kind() == types.KindVoid || a.namesUnknown(atom)
+	return isUnknown(t) && !nonNullMixed(t) || a.anyOf(t, func(atom types.Type) bool {
+		return isUnknown(atom) && !nonNullMixed(atom) || isTemplate(atom) || atom.Kind() == types.KindVoid || a.namesUnknown(atom)
 	})
 }
 
@@ -104,7 +106,7 @@ func (a *Analyzer) tooWideReturn(returned []types.Type) {
 	if !declared.IsUnion() && declared.Kind() != types.KindBool {
 		return
 	}
-	actual := a.orOverflown(a.inferredReturn(returned), a.flow.overflown&overflowsTyped != 0)
+	actual := a.keptAs(a.fn.member.Native(), a.orMissed(a.orOverflown(a.inferredReturn(returned), a.flow.overflown&overflowsTyped != 0), a.flow.missable))
 	if a.repeatsConstant(declared, actual) {
 		return
 	}
@@ -140,8 +142,8 @@ func (a *Analyzer) returnsKeyword(body ast.Block) bool {
 }
 
 func (a *Analyzer) tooWideLambda(declared types.Type, returned valued, at ast.Span) {
-	actual := a.withOverflow(returned)
 	declared = a.expand(declared)
+	actual := a.keptAs(declared, a.orMissed(a.withOverflow(returned), returned.missable))
 	if a.enabled.has(TooWideReturnType) && actual.Kind() != types.KindNull && !actual.IsNil() {
 		for atom := range a.unusedAtoms(declared, actual) {
 			a.reportFormatted(TooWideReturnType, ast.Span{Start: at.Start, End: at.Start}, []any{token.TextFunction, atom.String()})
@@ -152,6 +154,7 @@ func (a *Analyzer) tooWideLambda(declared types.Type, returned valued, at ast.Sp
 type propertyWidth struct {
 	member   codex.Member
 	class    codex.Class
+	native   types.Type
 	declared types.Type
 	assigned []types.Type
 }
@@ -166,7 +169,7 @@ func (a *Analyzer) propertyWidths(k codex.Class, members ast.Nodes[ast.Member]) 
 	if !a.reports(codes(TooWidePropertyType, TooWideBool)) || k.Decl().Kind() != symbols.Class {
 		return widths
 	}
-	for m := range k.Decl().Members() {
+	for m := range k.Decl().Members(a) {
 		if m.Kind() != symbols.Property || m.Origin() != codex.Declared || m.Visibility() != symbols.Private || m.Flags()&symbols.Promoted != 0 {
 			continue
 		}
@@ -178,7 +181,7 @@ func (a *Analyzer) propertyWidths(k codex.Class, members ast.Nodes[ast.Member]) 
 		if !declared.IsUnion() && (declared.Kind() != types.KindBool || !a.narrowsBool(m.Native(), m.DocType())) {
 			continue
 		}
-		widths.properties = append(widths.properties, propertyWidth{member: m, class: k, declared: declared})
+		widths.properties = append(widths.properties, propertyWidth{member: m, class: k, native: look.Native(a.arena), declared: declared})
 	}
 	if len(widths.properties) == 0 {
 		return widths
@@ -224,8 +227,8 @@ func (a *Analyzer) traitsWrite(decl codex.ClassLike, property string) bool {
 		if !ok {
 			return true
 		}
-		for m := range trait.Decl().Members() {
-			for written := range m.WritesAnywhere() {
+		for m := range trait.Decl().Members(a) {
+			for written := range m.Body(a).WritesAnywhere() {
 				if written == property {
 					return true
 				}
@@ -251,6 +254,53 @@ func (w *propertyWidths) find(k codex.Class, name string) *propertyWidth {
 	return nil
 }
 
+// widthReferenced notes what a callee may leave in a property that it takes by reference.
+func (a *Analyzer) widthReferenced(d declared, i int, arg ast.Arg, s *scope) {
+	if len(a.widths.properties) == 0 || d.prefersReference() {
+		return
+	}
+	value := arg.Value()
+	for value.Kind() == ast.KindArrayDimFetch {
+		value = ast.Narrow[ast.ArrayDimFetch](value).Array()
+	}
+	if !isPropertyFetch(value) {
+		return
+	}
+	a.quiet++
+	p, ok := a.fetchedProperty(value, s)
+	a.quiet--
+	if !ok {
+		return
+	}
+	width := a.widths.find(p.class, p.look.Name())
+	if width == nil {
+		return
+	}
+	left := width.declared
+	if value == arg.Value() {
+		left = a.leftByReference(d, i, arg, left)
+	}
+	width.assigned = append(width.assigned, left)
+}
+
+func (a *Analyzer) leftByReference(d declared, i int, arg ast.Arg, held types.Type) types.Type {
+	if !d.ok {
+		return held
+	}
+	param, ok := memberParam(d.member, i, a.argumentName(arg))
+	if !ok {
+		return held
+	}
+	left := param.Out()
+	if left.IsNil() {
+		left = param.Type()
+	}
+	if left.IsNil() || isUnknown(left) {
+		return held
+	}
+	return a.expand(a.templateBounds(a.arena.Import(left)))
+}
+
 func (a *Analyzer) tooWideProperties() {
 	if a.widths.unknown {
 		return
@@ -259,11 +309,11 @@ func (a *Analyzer) tooWideProperties() {
 		if len(w.assigned) == 0 {
 			continue
 		}
-		assigned, at := a.arena.Union(w.assigned...), memberHead(w.member)
+		assigned, at := a.keptAs(w.native, a.arena.Union(w.assigned...)), memberHead(w.member)
 		if assigned.IsNil() {
 			continue
 		}
-		if !a.tooWide(w.declared, assigned) || a.traitsWrite(w.class.Decl(), w.member.Name()) {
+		if !a.tooWide(w.declared, assigned) || a.traitsWrite(w.class.Decl(), w.member.Name()) || a.handsOut(w.class, w.member.Name()) {
 			continue
 		}
 		a.tooWideBool(w.declared, assigned, at, subject{class: w.class.Name(), name: token.TextVariablePrefix + w.member.Name()})

@@ -106,6 +106,8 @@ func (e *effects) depend(call ast.NodeID, dependencies []callableKey) {
 	}
 }
 
+// Collected gives the issues of a file that only the whole project shows, such as an unused
+// public member. Ask once all files have been analysed.
 func (a *Analyzer) Collected(file *codex.File) []Issue {
 	f := a.collected[file.Path()]
 	if f == nil {
@@ -259,6 +261,77 @@ func passesReference(m codex.Member, args []argument) bool {
 	return false
 }
 
+// argumentsLent gives the arguments of a call to which the callee may be given a reference:
+// those that code may keep one to, and those a builtin function writes. What the few of
+// these that keep one write later is what they are declared to write.
+func (a *Analyzer) argumentsLent(call ast.Node, lends, writes func(ast.Expr)) {
+	lendsAll := func(args ast.ArgList) {
+		for _, arg := range args.Args().All() {
+			lends(arg.Value())
+		}
+	}
+	byName := func(name ast.Expr, args ast.ArgList) {
+		if text, named := codex.MemberName(name, a.src.Text); !named || a.cb.TakesReferences(text) {
+			lendsAll(args)
+		}
+	}
+	switch call.Kind() {
+	case ast.KindMethodCall:
+		c := ast.Narrow[ast.MethodCall](call)
+		byName(c.Name(), c.Args())
+	case ast.KindStaticCall:
+		c := ast.Narrow[ast.StaticCall](call)
+		byName(c.Name(), c.Args())
+	case ast.KindNew:
+		if n := ast.Narrow[ast.New](call); a.constructorMayRefer(n) {
+			lendsAll(codex.ConstructorArgs(n))
+		}
+	case ast.KindCall:
+		c := ast.Narrow[ast.Call](call)
+		fetch, ok := ast.As[ast.ConstFetch](c.Callee())
+		if !ok {
+			lendsAll(c.Args())
+			return
+		}
+		fn, _, found := a.function(fetch.Name())
+		if !found {
+			lendsAll(c.Args())
+			return
+		}
+		a.functionLent(fn, c.Args(), lends, writes)
+	}
+}
+
+func (a *Analyzer) constructorMayRefer(n ast.New) bool {
+	ref, named := codex.ClassOf(n.Class(), a.src)
+	if !named {
+		return true
+	}
+	k, ok := a.classNamed(ref.Name)
+	if !ok {
+		return true
+	}
+	look, ok := k.Method(token.TextConstructor)
+	return ok && takesReference(look.Member())
+}
+
+func (a *Analyzer) functionLent(fn codex.Member, args ast.ArgList, lends, writes func(ast.Expr)) {
+	if !takesReference(fn) {
+		return
+	}
+	for i, arg := range args.Args().All() {
+		switch {
+		case arg.Unpack() || !arg.Name().IsNil():
+			lends(arg.Value())
+		case !byRefParam(fn, i):
+		case a.cb.Builtin(fn.File()):
+			writes(arg.Value())
+		default:
+			lends(arg.Value())
+		}
+	}
+}
+
 func possiblyPure(m codex.Member) bool {
 	return m.Doc()&(codex.Pure|codex.Impure) == 0 && m.NumAssertions() == 0 && !takesReference(m) && !declaresThrows(m)
 }
@@ -283,9 +356,8 @@ func mayHaveSideEffects(m codex.Member) bool {
 func isThisType(t types.Type) bool { return t.Kind() == types.KindNamed && t.Late() == types.This }
 
 func inheritsPurity(k codex.Class, name string) bool {
-	for ancestor := range k.Ancestors() {
-		m, ok := ancestor.DeclaredMethod(name)
-		if ok && (ancestor.Doc()&(codex.AllMethodsPure|codex.AllMethodsImpure) != 0 || !possiblyPure(m) || !constructor(m) && !mayHaveSideEffects(m)) {
+	for ancestor, m := range k.DeclaredAbove(name) {
+		if ancestor.Doc()&(codex.AllMethodsPure|codex.AllMethodsImpure) != 0 || !possiblyPure(m) || !constructor(m) && !mayHaveSideEffects(m) {
 			return true
 		}
 	}
@@ -317,8 +389,52 @@ func (a *Analyzer) bodyEffects(body ast.Block, assignable func(ast.Expr) bool) *
 	return e
 }
 
-// writesItem tells whether a node writes to an item of an array: a copy of the
-// array shares the items that are references.
+// mayWriteItems tells whether a body may write items of an array that it holds a copy of,
+// also through another variable or a function that it calls.
+func (a *Analyzer) mayWriteItems(body ast.Node) bool {
+	writes := false
+	ast.Walk(body, func(n ast.Node) bool {
+		switch n.Kind() {
+		case ast.KindAssign:
+			writes = ast.Narrow[ast.Assign](n).ByRef()
+		case ast.KindArrayItem:
+			writes = ast.Narrow[ast.ArrayItem](n).ByRef()
+		case ast.KindParam:
+			writes = ast.Narrow[ast.Param](n).ByRef()
+		case ast.KindMethodCall, ast.KindStaticCall, ast.KindNew:
+			writes = true
+		case ast.KindCall:
+			writes = !a.leavesGivenItems(ast.Narrow[ast.Call](n))
+		}
+		writes = writes || writesItem(n)
+		return !writes
+	})
+	return writes
+}
+
+// leavesGivenItems tells whether a builtin function is called that is given no code to run
+// and no reference to write to.
+func (a *Analyzer) leavesGivenItems(c ast.Call) bool {
+	fetch, ok := ast.As[ast.ConstFetch](c.Callee())
+	if !ok {
+		return false
+	}
+	fn, _, found := a.function(fetch.Name())
+	if !found || !a.cb.Builtin(fn.File()) || takesReference(fn) {
+		return false
+	}
+	for p := range fn.Params() {
+		if a.anyOf(a.arena.Import(p.Type()), isCallable) {
+			return false
+		}
+	}
+	return true
+}
+
+func isWrittenLambda(e ast.Expr) bool {
+	return e.Kind() == ast.KindClosure || e.Kind() == ast.KindArrowFunction
+}
+
 func writesItem(n ast.Node) bool {
 	if loop, ok := ast.As[ast.Foreach](n); ok && loop.ByRef() {
 		return true
@@ -435,40 +551,46 @@ func (a *Analyzer) thisProperty(e ast.Expr) bool {
 	return ok && !p.Nullsafe() && codex.IsThis(p.Object(), a.src.Text) && p.Name().Kind() == ast.KindIdentifierExpr
 }
 
-func (a *Analyzer) readHook(p codex.Member) {
-	hooks := p.Body()
-	if hooks&codex.ImpureGetHook != 0 {
+func (a *Analyzer) readHook(p codex.Member, at ast.Span) {
+	if p.Stated()&codex.ImpureGetHook != 0 {
 		a.impurity |= effectful
-	}
-	if hooks&(codex.ImpureGetHook|codex.ThrowingGetHook) != 0 {
 		a.impureAt()
 	}
+	a.hookThrows(p, getHook, at)
 }
 
 type hookKind struct {
-	declared, voidThrows codex.BodyFlags
+	declared codex.StatedFlags
+	accessor codex.Accessor
 }
 
 var (
-	getHook = hookKind{codex.GetHook, codex.VoidThrowsGetHook}
-	setHook = hookKind{codex.SetHook, codex.VoidThrowsSetHook}
+	getHook = hookKind{codex.GetHook, codex.Getter}
+	setHook = hookKind{codex.SetHook, codex.Setter}
 )
+
+func (h hookKind) of(p codex.Member) codex.Code { return codex.Code{Member: p, Accessor: h.accessor} }
+
+func (a *Analyzer) hookThrows(p codex.Member, hook hookKind, at ast.Span) {
+	if p.Stated()&hook.declared != 0 && a.fn.hooked != p.Name() {
+		a.knownThrows(hook.of(p), at)
+	}
+}
 
 func (a *Analyzer) mayRunHook(look codex.Lookup, hook hookKind) bool {
 	if a.cb.Version() < token.PHP84 {
 		return false
 	}
 	m := look.Member()
-	if m.Body()&hook.declared != 0 {
-		return m.Body()&hook.voidThrows == 0
+	if m.Stated()&hook.declared != 0 {
+		return !declaresVoidThrows(hook.of(m))
 	}
-	return m.Visibility() != symbols.Private && m.Flags()&symbols.Final == 0 && !final(look.Declaring())
+	return overridable(look)
 }
 
-func (a *Analyzer) writeHook(p codex.Member) {
-	if p.Body()&codex.ThrowingSetHook != 0 {
-		a.impureAt()
-	}
+func overridable(look codex.Lookup) bool {
+	m := look.Member()
+	return m.Visibility() != symbols.Private && m.Flags()&symbols.Final == 0 && !final(look.Declaring())
 }
 
 func (a *Analyzer) throwingEffect() {
@@ -533,6 +655,11 @@ func (a *Analyzer) invokedPure(c ast.Call) {
 }
 
 func (a *Analyzer) constructed(n ast.New, k codex.Class, s *scope) {
+	if destructs(k) {
+		a.impurity |= effectful
+		a.impureAt()
+		return
+	}
 	ctor, hasCtor := k.Method(token.TextConstructor)
 	if !hasCtor {
 		if a.fn.effects != nil && !a.cb.Builtin(k.Decl().File()) {
@@ -648,9 +775,5 @@ func (a *Analyzer) possiblyUnused(e ast.Expr, targets []declared, s *scope) {
 }
 
 func (a *Analyzer) lateOverridable(c ast.StaticCall, d declared) bool {
-	fetch, ok := ast.As[ast.ConstFetch](c.Class())
-	if !ok || !strings.EqualFold(fetch.Name().Span().Text(a.src.Text), token.TextStatic) {
-		return false
-	}
-	return !exactTarget(d.member, d.look.Declaring()) && !final(d.class.Decl())
+	return namesLateClass(c, a.src.Text) && !exactTarget(d.member, d.look.Declaring()) && !final(d.class.Decl())
 }

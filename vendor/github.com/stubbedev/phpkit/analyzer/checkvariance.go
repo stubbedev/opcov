@@ -65,7 +65,7 @@ func (a *Analyzer) classVariance(k codex.Class, contexts []codex.Class) {
 }
 
 func (a *Analyzer) memberVariance(decl codex.ClassLike, in codex.Class) {
-	for m := range decl.Members() {
+	for m := range decl.Members(a) {
 		if m.Origin() != codex.Declared || m.Visibility() == symbols.Private {
 			continue
 		}
@@ -77,7 +77,7 @@ func (a *Analyzer) memberVariance(decl codex.ClassLike, in codex.Class) {
 			}
 			where := subject{class: in.Name(), name: m.Name()}
 			for i := range m.NumParams() {
-				a.variance(look.ParamType(a.arena, i), types.Contravariant, varianceSite{in, inParameter, m.Param(i).Name(), where, memberHead(m)})
+				a.variance(a.memberParamType(look, i), types.Contravariant, varianceSite{in, inParameter, m.Param(i).Name(), where, memberHead(m)})
 			}
 			a.variance(look.Type(a.arena), types.Covariant, varianceSite{in, inReturn, token.TextNone, where, memberHead(m)})
 		case symbols.Property:

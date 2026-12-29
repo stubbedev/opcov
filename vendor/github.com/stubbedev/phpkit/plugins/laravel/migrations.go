@@ -3,7 +3,6 @@ package laravel
 import (
 	"errors"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,36 +16,35 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
-const msgNoHostname = "a migration path does not depend on the host"
+const msgNoHostname = "the name of the host is not known"
 
 var errNoHostname = errors.New(msgNoHostname)
 
 // migrationSources are where the application keeps its migrations. unread is
-// set when a provider registers a path its source does not tell.
+// set when a provider registers a path its source does not tell. What a file that
+// is packaged registers counts only when its provider runs, which loadedBy tells.
 type migrationSources struct {
-	env    discovery.Environment
-	vendor string
-	paths  []string
-	unread bool
+	env      discovery.Environment
+	packaged func(path string) bool
+	paths    []string
+	unread   bool
 }
 
 func migrationsOf(p plugins.Project) migrationSources {
-	root := p.Autoload.Dir()
-	return migrationSources{
-		env: discovery.Environment{Root: root, Env: p.Host.Environ.Lookup, Version: p.Version, Host: consteval.Host{
-			Realpath: func(path string) (string, error) { return filepath.Clean(path), nil },
-			Hostname: func() (string, error) { return token.TextNone, errNoHostname },
-		}},
-		vendor: p.Autoload.VendorDir(),
-		paths:  []string{discovery.MigrationsDir(root)},
-	}
+	return migrationSources{env: EnvironmentOf(p), packaged: p.Autoload.Vendored, paths: []string{discovery.MigrationsDir(p.Autoload.Dir())}}
 }
 
-// packaged reports whether a package holds the file. What it registers counts
-// only when its provider runs, which loadedBy tells.
-func (m *migrationSources) packaged(path string) bool {
-	_, packaged := hostfs.Within(m.vendor, path)
-	return packaged
+// EnvironmentOf gives what the code of a project may read of where it runs, but the name of the
+// host, which is not known.
+func EnvironmentOf(p plugins.Project) discovery.Environment {
+	return discovery.Environment{Root: p.Autoload.Dir(), Env: p.Host.Environ.Lookup, Version: p.Version, Host: consteval.Host{
+		Realpath: func(path string) (string, error) {
+			path = p.Autoload.Physical(path)
+			_, err := fs.Stat(p.Host.FS, hostfs.Name(path))
+			return path, err
+		},
+		Hostname: func() (string, error) { return token.TextNone, errNoHostname },
+	}}
 }
 
 func (m *migrationSources) scan(f *phpfile.File) {

@@ -41,9 +41,11 @@ func (a *Analyzer) writeBackOffset(w offsetWritten, held valued, s *scope) {
 		}
 		a.writing.depth++
 	}
+	computed := a.enterComputed(w.at.Array())
 	a.quiet++
 	a.assign(w.at.Array(), stored, s)
 	a.quiet--
+	a.flow.computed = computed
 	a.writing = outer
 }
 
@@ -79,7 +81,7 @@ func (a *Analyzer) offsetWrittenProperty(p writtenProperty, w offsetWritten, s *
 	base := declared
 	if declared.IsUnion() {
 		base = a.filter(declared, func(atom types.Type) bool {
-			return a.check.Intersect(a.arena, atom, w.container.typ).Kind() != types.KindNever
+			return !a.check.Disjoint(atom, w.container.typ)
 		})
 	}
 	if !w.at.Dim().IsNil() && isUnknown(w.key.typ) && a.allOf(base, isString) {
@@ -132,7 +134,7 @@ func (a *Analyzer) declaredAt(e, property ast.Expr, declared types.Type, s *scop
 		return types.Type{}
 	}
 	if arrays.Kind() == types.KindShape {
-		item, _ := shapeItem(arrays, key)
+		item, _ := a.shapeItem(arrays, key)
 		return item
 	}
 	_, value := a.keyValue(arrays)

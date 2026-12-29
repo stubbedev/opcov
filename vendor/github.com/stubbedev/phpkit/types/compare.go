@@ -9,18 +9,22 @@ import (
 
 var interned = kinds(KindIntLit, KindStringLit, KindClassStringLit)
 
+// Equal tells whether two types, of any arenas, are built the same.
 func Equal(x, y Type) bool {
-	if x.a == y.a {
-		if x.id == y.id {
-			return true
-		}
-		if k := x.Kind(); k == y.Kind() && interned.has(k) {
-			return false
-		}
+	if idsTell(x, y) {
+		return x.id == y.id
 	}
 	return Compare(x, y) == 0
 }
 
+// idsTell tells whether two types are equal only when they have the same ID, as those
+// of one arena are unless they hold something that Compare leaves out or finds equal
+// to something else.
+func idsTell(x, y Type) bool {
+	return x.a == y.a && (x.id == y.id || (x.n().flags|y.n().flags)&alikeFlags == 0)
+}
+
+// Compare orders types, of any arenas, the same way in each run.
 func Compare(x, y Type) int {
 	if x.a == y.a && x.id == y.id {
 		return 0
@@ -104,6 +108,7 @@ func compareBound(hasX bool, x int64, hasY bool, y int64, open int) int {
 	return open
 }
 
+// Truth is yes, no or not known.
 type Truth uint8
 
 const (
@@ -112,6 +117,7 @@ const (
 	AlwaysFalsy
 )
 
+// Truthiness tells whether every, no or some value of the type is true in a condition.
 func Truthiness(t Type) Truth {
 	result, first := MaybeTruthy, true
 	for at := range t.NumAtoms() {
@@ -132,7 +138,7 @@ func Truthiness(t Type) Truth {
 }
 
 var (
-	alwaysTruthy = kinds(KindTrue, KindClassString, KindClassStringLit, KindResource, KindObject, KindObjectShape, KindNamed, KindEnumCase, KindCallable)
+	alwaysTruthy = kinds(KindTrue, KindClassString, KindClassStringLit, KindResource, KindObject, KindObjectShape, KindEnumCase, KindCallable)
 	alwaysFalsy  = kinds(KindNull, KindVoid, KindFalse)
 )
 
@@ -145,6 +151,10 @@ func atomTruth(t Type) Truth {
 		return AlwaysFalsy
 	}
 	switch k {
+	case KindNamed:
+		if !maybeFalsyObject(t.Class()) {
+			return AlwaysTruthy
+		}
 	case KindMixed:
 		return [...]Truth{MixedAny: MaybeTruthy, MixedNonNull: MaybeTruthy, MixedTruthy: AlwaysTruthy, MixedFalsy: AlwaysFalsy}[t.Mixed()]
 	case KindScalar:
@@ -184,6 +194,17 @@ func atomTruth(t Type) Truth {
 		}
 	}
 	return MaybeTruthy
+}
+
+var falsyObjects = [...]string{token.TextSimpleXMLElement, token.TextSimpleXMLIterator, token.TextGMP, token.TextBcNumber}
+
+func maybeFalsyObject(class string) bool {
+	for _, falsy := range falsyObjects {
+		if token.EqualFoldASCII(class, falsy) {
+			return true
+		}
+	}
+	return false
 }
 
 func truthOf(truthy bool) Truth {

@@ -33,7 +33,7 @@ func (a *Analyzer) magicScope() magicScope {
 	return magicScope{
 		class:    a.fn.inClass,
 		trait:    a.traitScope(),
-		function: a.fn.subject.name != token.TextNone || a.fn.closure || a.fn.lambda,
+		function: a.fn.subject.name != token.TextNone || a.fn.closure || a.fn.lambda != noLambda,
 	}
 }
 

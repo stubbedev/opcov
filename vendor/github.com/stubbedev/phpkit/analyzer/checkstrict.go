@@ -38,6 +38,7 @@ const (
 	msgLooseFilter        = "array_filter compares loosely without a callback"
 	msgImplicitArray      = "array $%s is created implicitly"
 	msgSwitchTypeMismatch = "a case of type %s never matches a subject of type %s"
+	msgSwitchConverted    = "a case of type %s and a subject of type %s match only when PHP converts one of them"
 )
 
 var strictArguments = map[string]int{
@@ -48,7 +49,7 @@ var strictArguments = map[string]int{
 }
 
 func (a *Analyzer) booleanOperand(t types.Type, context string, at ast.Span) {
-	if t.IsNil() || t.Kind() == types.KindNever && a.infersFromValidParts() || !a.enabled.has(NonBooleanCondition) {
+	if t.IsNil() || t.Kind() == types.KindNever || !a.reports(codes(NonBooleanCondition)) {
 		return
 	}
 	if isUnknown(t) {
@@ -146,8 +147,53 @@ func (a *Analyzer) checkDynamicName(name ast.Expr, t types.Type, accessed string
 	}
 }
 
-func (a *Analyzer) uselessCast(c ast.Cast, operand types.Type) {
-	if isUnknown(operand) || operand.Kind() == types.KindNever || !a.enabled.has(UselessCast) {
+// mayBeIntKey tells whether an expression is the key of an array that a foreach or a function
+// reads, where PHP gives an int for a string such as "5".
+func (a *Analyzer) mayBeIntKey(e ast.Expr, held types.Type, s *scope) bool {
+	if !a.anyOf(held, mayBecomeInteger) {
+		return false
+	}
+	if name, args, called := a.calledFunction(e); called {
+		return keyReaders[name] && args.Args().Len() > iteratedArg && a.readsIntKeys(args.Args().At(iteratedArg).Value(), s)
+	}
+	v, ok := ast.As[ast.Variable](e)
+	if !ok {
+		return false
+	}
+	name := ast.VariableName(a.src.Text, v)
+	names := func(target ast.Expr) bool {
+		v, ok := ast.As[ast.Variable](target)
+		return ok && ast.VariableName(a.src.Text, v) == name
+	}
+	return s.holdsBinding(name, boundByForeach) && slices.ContainsFunc(a.exits[a.fn.exits:], func(e exit) bool {
+		f, loops := ast.As[ast.Foreach](e.stmt)
+		if !loops {
+			return false
+		}
+		if names(f.Key()) {
+			return a.readsIntKeys(f.Subject(), s)
+		}
+		called, args, ok := a.calledFunction(f.Subject())
+		return ok && called == functionArrayKeys && args.Args().Len() > iteratedArg && names(f.Value()) && a.readsIntKeys(args.Args().At(iteratedArg).Value(), s)
+	})
+}
+
+// keyReaders are the functions that give a key of the array they are given first.
+var keyReaders = map[string]bool{functionArrayKeyFirst: true, functionArrayKeyLast: true, functionKey: true}
+
+func (a *Analyzer) readsIntKeys(array ast.Expr, s *scope) bool {
+	return a.hidesIntKeys(a.expand(a.quietly(array, s).typ))
+}
+
+// hidesIntKeys tells whether the keys of an iterable are declared as strings only. Where
+// ints are declared too, a string is one that a test left over.
+func (a *Analyzer) hidesIntKeys(t types.Type) bool {
+	key, _ := a.keyValue(t)
+	return a.allOf(key, isString) && a.anyOf(t, func(atom types.Type) bool { return isArray(atom) || takesIterable(atom) })
+}
+
+func (a *Analyzer) uselessCast(c ast.Cast, operand types.Type, s *scope) {
+	if isUnknown(operand) || operand.Kind() == types.KindNever || !a.reports(codes(UselessCast)) {
 		return
 	}
 	var held func(types.Type) bool
@@ -167,23 +213,29 @@ func (a *Analyzer) uselessCast(c ast.Cast, operand types.Type) {
 	default:
 		return
 	}
-	if a.allOf(operand, held) {
+	if a.allOf(operand, held) && !a.mayBeIntKey(c.Operand(), operand, s) {
 		a.breach(UselessCast, c.Span(), msgUselessCast, c.Token().Text(), operand.Describe())
 	}
 }
 
 func (a *Analyzer) numericOperands(op token.Kind, l, r types.Type, at ast.Span) {
-	if !a.enabled.has(NonNumericOperand) || !arithmeticOperators[op] || op == token.Plus && a.anyOf(l, isArray) && a.anyOf(r, isArray) {
+	numeric := arithmeticOperators[op] || bitwiseOperators[op] && a.infersAsPsalm()
+	if !a.enabled.has(NonNumericOperand) || !numeric || op == token.Plus && a.anyOf(l, isArray) && a.anyOf(r, isArray) {
 		return
 	}
 	a.numericOperand(op, l, at)
+	if a.infersAsPsalm() && a.allOf(l, holdsNothing) {
+		return
+	}
 	a.numericOperand(op, r, at)
 }
+
+func holdsNothing(t types.Type) bool { return isNull(t) || isFalseAtom(t) }
 
 var arithmeticOperators = map[token.Kind]bool{token.Plus: true, token.Minus: true, token.Asterisk: true, token.Slash: true, token.Percent: true, token.Pow: true}
 
 func (a *Analyzer) numericOperand(op token.Kind, t types.Type, at ast.Span) {
-	if t.IsNil() || !a.enabled.has(NonNumericOperand) || isUnknown(t) || t.Kind() == types.KindNever || a.anyOf(t, notConvertible) {
+	if t.IsNil() || !a.reports(codes(NonNumericOperand)) || isUnknown(t) || t.Kind() == types.KindNever || a.anyOf(t, notConvertible) {
 		return
 	}
 	if a.misfits(a.checkedPart(t, numericOperandAtom), numericOperandAtom) {
@@ -406,12 +458,19 @@ func (a *Analyzer) implicitArray(as ast.Assign, s *scope) {
 }
 
 func (a *Analyzer) caseMatches(subject, value types.Type, at ast.Span) {
+	a.comparedRuns(subject, value, at)
+	a.provenComparison(token.IsEqual, subject, value, at)
 	if subject.IsNil() || value.IsNil() || !a.enabled.has(SwitchTypeMismatch) {
 		return
 	}
-	if a.unrelated(subject, value) {
-		a.breach(SwitchTypeMismatch, at, msgSwitchTypeMismatch, value.Describe(), subject.Describe())
+	if !a.unrelated(subject, value) {
+		return
 	}
+	format := msgSwitchTypeMismatch
+	if a.looseRelation(subject, value) != types.AlwaysFalsy {
+		format = msgSwitchConverted
+	}
+	a.breach(SwitchTypeMismatch, at, format, value.Describe(), subject.Describe())
 }
 
 type forbiddenChecking struct{}

@@ -499,7 +499,7 @@ func (p *parser) primary() ast.Expr {
 	case token.Isset:
 		p.next()
 		p.expect(token.LeftParen)
-		vars := p.exprList(token.RightParen)
+		vars := p.someExprs()
 		p.expect(token.RightParen)
 		for _, v := range vars.All() {
 			p.issetOperand(v)
@@ -518,7 +518,7 @@ func (p *parser) primary() ast.Expr {
 		p.next()
 		var args ast.ArgList
 		if p.peek() == token.LeftParen {
-			args = p.args()
+			args = p.exitArgs()
 		}
 		return p.b.AddExit(ast.ExitData{Args: args, Span: p.span(start)}).Expr()
 	case token.New:
@@ -695,6 +695,9 @@ func (p *parser) staticMember(class ast.Expr, start uint32) ast.Expr {
 	if fetch, ok := ast.As[ast.ConstFetch](class); ok && p.peek() != token.Class {
 		p.classReferenceName(fetch.Name())
 	}
+	if class.Parenthesized() || class.Kind() == ast.KindArray {
+		p.classValue(class)
+	}
 	if p.keywordStartsNextStatement() || p.classStartsNextStatement() {
 		return p.missingClassMember(class, start, nameStart)
 	}
@@ -727,7 +730,9 @@ func (p *parser) staticMember(class ast.Expr, start uint32) ast.Expr {
 
 func (p *parser) classConstFetch(class, name ast.Expr, start uint32) ast.Expr {
 	if fetch, ok := ast.As[ast.ConstFetch](class); ok {
-		p.relativeClassConstName(fetch.Name())
+		if !token.EqualFoldASCII(name.Span().Text(p.src), token.TextClass) {
+			p.relativeClassName(fetch.Name())
+		}
 	}
 	return p.addClassConstFetch(class, name, start)
 }
@@ -954,6 +959,13 @@ func (p *parser) exprList(end token.Kind) ast.Nodes[ast.Expr] {
 	return exprs.Finish()
 }
 
+func (p *parser) someExprs() ast.Nodes[ast.Expr] {
+	if p.peek() == token.RightParen {
+		p.unexpected(msgExpected + descExpression)
+	}
+	return p.exprList(token.RightParen)
+}
+
 func (p *parser) array(short bool) ast.Expr {
 	start, faults, target := p.start(), len(p.faults), noTarget
 	if short {
@@ -1139,6 +1151,7 @@ func (p *parser) classReference() ast.Expr {
 		p.expect(token.RightParen)
 		p.requires(token.PHP80, start, featureExpressionClassName)
 		p.b.Parenthesize(inner, p.span(start))
+		p.classValue(inner)
 		return inner
 	default:
 		e = p.simpleVariable()
@@ -1192,8 +1205,12 @@ func (p *parser) closure(start uint32, attrs ast.Nodes[ast.AttributeGroup], stat
 	}
 	params := p.params()
 	p.noPromotion(params)
+	for _, param := range params.All() {
+		p.reboundType(param.Type())
+	}
 	if arrow {
 		returnType := p.returnType()
+		p.reboundType(returnType)
 		if p.isType(returnType, token.TextNever) {
 			p.requiresAt(token.PHP82, returnType.Span(), featureNeverArrow)
 		}
@@ -1209,11 +1226,25 @@ func (p *parser) closure(start uint32, attrs ast.Nodes[ast.AttributeGroup], stat
 		uses = p.closureUses()
 	}
 	returnType := p.returnType()
+	p.reboundType(returnType)
 	body := p.functionBody(uses)
 	if byRef {
 		p.nullsafeResults(body)
 	}
 	return p.b.AddClosure(ast.ClosureData{Attrs: attrs, Static: static, ByRef: byRef, Params: params, Uses: uses, ReturnType: returnType, Body: body, Span: p.span(start)}).Expr()
+}
+
+func (p *parser) exitArgs() ast.ArgList {
+	args := p.args()
+	if p.version >= token.PHP84 {
+		return args
+	}
+	list := args.Args()
+	single := list.Len() == 0 || list.Len() == 1 && list.At(0).Name().IsNil() && !list.At(0).Unpack()
+	if args.CreatesClosure() || !single || p.toks[p.pos-2].Kind == token.Comma {
+		p.requiresAt(token.PHP84, args.Span(), featureExitArguments)
+	}
+	return args
 }
 
 func (p *parser) closureUses() ast.Nodes[ast.ClosureUse] {

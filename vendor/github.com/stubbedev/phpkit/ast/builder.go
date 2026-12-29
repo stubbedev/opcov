@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Builder makes a File node by node, children first.
 type Builder struct {
 	file *File
 	work *workspace
@@ -112,6 +113,7 @@ func (b *Builder) reserve(n int) ([]uint32, uint32) {
 	return b.extra[at:], uint32(at)
 }
 
+// AddDoc takes the comments in the order of the source.
 func (b *Builder) AddDoc(d DocComment) {
 	if len(b.docs) == cap(b.docs) {
 		docs, err := grow(&b.work.docs, b.docs, 1)
@@ -127,6 +129,8 @@ func (b *Builder) AddDoc(d DocComment) {
 
 func (b *Builder) Docs() []DocComment { return b.docs }
 
+// Parenthesize records that parentheses stand around an expression, from outer.Start to
+// outer.End. Of several around the same one the last call counts.
 func (b *Builder) Parenthesize(e Expr, outer Span) {
 	b.file.nodes[e.id].flags |= 1 << parenthesizedBit
 	at := len(b.parens)
@@ -152,6 +156,8 @@ func (b *Builder) addParens(at int, spans ...parenSpan) {
 	b.parens = slices.Insert(b.parens, at, spans...)
 }
 
+// Destructure turns a [...] that turned out to be assigned to into a list, with all such
+// arrays in it. Any other expression stays as it is.
 func (b *Builder) Destructure(e Expr) Expr {
 	arr, ok := As[Array](e)
 	if !ok || !arr.Short() {
@@ -160,6 +166,7 @@ func (b *Builder) Destructure(e Expr) Expr {
 	return b.AddList(ListData{Span: arr.Span(), Short: true, Items: b.DestructureItems(arr.Items())}).Expr()
 }
 
+// DestructureItems is Destructure for the value of each item, which it changes in place.
 func (b *Builder) DestructureItems(items Nodes[ArrayItem]) Nodes[ArrayItem] {
 	for _, item := range items.All() {
 		if !item.IsNil() {
@@ -175,6 +182,8 @@ type NodesBuilder[T View[T]] struct {
 	level int
 }
 
+// StartNodes begins a list whose length is not known yet. Lists nest: one that is started
+// within another is finished first.
 func StartNodes[T View[T]](b *Builder) NodesBuilder[T] {
 	b.open++
 	return NodesBuilder[T]{b: b, from: len(b.stack), level: b.open}
@@ -201,6 +210,7 @@ func (l NodesBuilder[T]) checkOpen() {
 	}
 }
 
+// NodesOf makes a list of nodes that are all there. StartNodes is for those that are not.
 func NodesOf[T View[T]](b *Builder, items []T) Nodes[T] {
 	return writeNodes[T](b, len(items), func(i int) NodeID { return items[i].base().id })
 }
@@ -239,6 +249,8 @@ func (b *Builder) View(root Program, use func(*File)) error {
 	return nil
 }
 
+// Finish gives the tree memory of its own, which Close frees, and starts the next one. View
+// lends a tree without copying it.
 func (b *Builder) Finish(root Program) (*File, error) {
 	f, err := b.seal(root)
 	defer b.start()

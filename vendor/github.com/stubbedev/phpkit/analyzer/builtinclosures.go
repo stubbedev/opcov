@@ -1,6 +1,10 @@
 package analyzer
 
-import "github.com/stubbedev/phpkit/types"
+import (
+	"github.com/stubbedev/phpkit/builtins"
+	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
+)
 
 const (
 	functionArrayFilter = "array_filter"
@@ -27,26 +31,27 @@ const (
 type closureParams struct {
 	arg   int
 	types func(c Call) ([]types.Type, bool)
+	known func(c Call) int
 }
 
 var builtinClosureParams = map[string]closureParams{
-	functionArrayFilter:  {iterationCallArg, filteredParams},
-	functionArrayFind:    {iterationCallArg, valueKeyParams},
-	functionArrayFindKey: {iterationCallArg, valueKeyParams},
-	functionArrayAny:     {iterationCallArg, valueKeyParams},
-	functionArrayAll:     {iterationCallArg, valueKeyParams},
+	functionArrayFilter:  {iterationCallArg, filteredParams, func(c Call) int { return min(c.knownIterated(), 1) }},
+	functionArrayFind:    {iterationCallArg, valueKeyParams, Call.knownIterated},
+	functionArrayFindKey: {iterationCallArg, valueKeyParams, Call.knownIterated},
+	functionArrayAny:     {iterationCallArg, valueKeyParams, Call.knownIterated},
+	functionArrayAll:     {iterationCallArg, valueKeyParams, Call.knownIterated},
 	functionArrayWalk: {iterationCallArg, func(c Call) ([]types.Type, bool) {
 		key, value, ok := c.iterated()
 		return c.walkedParams(key, value, ok)
-	}},
+	}, Call.knownWalked},
 	functionArrayWalkRecursive: {iterationCallArg, func(c Call) ([]types.Type, bool) {
 		key, value, ok := c.iterated()
 		if ok {
 			key, value = c.from.leaves(key, value, 0)
 		}
 		return c.walkedParams(key, value, ok)
-	}},
-	functionArrayMap: {mapperArg, mappedParams},
+	}, Call.knownLeaves},
+	functionArrayMap: {mapperArg, mappedParams, knownMapped},
 }
 
 type builtinClosureTyping struct{}
@@ -165,4 +170,62 @@ func (c Call) walkedParams(key, value types.Type, ok bool) ([]types.Type, bool) 
 		params = append(params, extra)
 	}
 	return params, true
+}
+
+const valueAndKey = 2
+
+func (a *Analyzer) knownClosureParams(d declared, i int, args []argument) (int, bool) {
+	if d.kind != FunctionCall || !d.ok || d.member.File().Path() != builtins.Path || args[i].name != token.TextNone {
+		return 0, false
+	}
+	typing, ok := builtinClosureParams[d.member.Name()]
+	if !ok || typing.arg != i {
+		return 0, false
+	}
+	c := a.hookCall(Call{Kind: d.kind, Callee: d.callee()}, args, d.at)
+	defer a.dropCall(c)
+	return typing.known(c), true
+}
+
+func (c Call) knownIterated() int {
+	if len(c.Args) == iterationCallArg+1 && isUnknown(c.Args[iteratedArg]) {
+		return 0
+	}
+	return valueAndKey
+}
+
+func (c Call) knownWalked() int {
+	if c.from.allOf(c.Args[iteratedArg], isArray) {
+		return valueAndKey
+	}
+	return 0
+}
+
+func (c Call) knownLeaves() int {
+	if c.knownWalked() == 0 {
+		return 0
+	}
+	key, value := c.from.iterate(c.Args[iteratedArg])
+	if _, leaves := c.from.leaves(key, value, 0); c.from.anyOf(leaves, mightBeArray) {
+		return 0
+	}
+	return valueAndKey
+}
+
+func mightBeArray(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindMixed, types.KindIterable, types.KindCallable, types.KindTemplate:
+		return true
+	}
+	return false
+}
+
+func knownMapped(c Call) int {
+	known := 0
+	for _, array := range c.Args[mappedArgs:] {
+		if !isUnknown(array) {
+			known++
+		}
+	}
+	return known
 }

@@ -48,11 +48,8 @@ func (a *Analyzer) dictatedConstructor(k codex.Class) bool {
 	if _, attribute := a.attributeFlags(k); attribute {
 		return true
 	}
-	for ancestor := range k.Ancestors() {
-		if ancestor.Kind() != symbols.Interface {
-			continue
-		}
-		if _, declared := ancestor.DeclaredMethod(token.TextConstructor); declared {
+	for ancestor := range k.DeclaredAbove(token.TextConstructor) {
+		if ancestor.Kind() == symbols.Interface {
 			return true
 		}
 	}

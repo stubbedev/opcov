@@ -138,7 +138,7 @@ var (
 	psalmOperand           = []Code{InvalidOperand, NonNumericOperand, InvalidStepOperand}
 	psalmConvertedOperand  = append([]Code{ImplicitNumberConversion, InvalidArrayUnpacking}, psalmOperand...)
 	psalmSignature         = []Code{IncompatibleOverride, IncompatibleParameterType, IncompatibleReturnType}
-	psalmArgument          = []Code{InvalidArgument, PossiblyInvalidArgument}
+	psalmArgument          = []Code{InvalidArgument, PossiblyInvalidArgument, InvalidArgumentUnpacking}
 	psalmReturnDeclaration = append(slices.Clip(psalmReturnStatement), InvalidReturnDeclaration)
 	psalmReturnStatement   = []Code{InvalidReturnStatement, PossiblyInvalidReturnStatement}
 	psalmTextConversion    = []Code{ArrayToStringConversion, ObjectToStringConversion}
@@ -146,7 +146,7 @@ var (
 	psalmPropertyAccess    = []Code{NullPropertyAccess, PossiblyNullPropertyAccess, InvalidPropertyAccess, PossiblyInvalidPropertyAccess}
 	psalmAlwaysOrNever     = []Code{RedundantCondition, ImpossibleCondition}
 	psalmAlwaysHolds       = []Code{RedundantCondition, RedundantIsset, NonNullableCoalesce}
-	psalmPropertyValue     = []Code{InvalidPropertyAssignmentValue, PossiblyInvalidPropertyAssignmentValue}
+	psalmPropertyValue     = []Code{InvalidPropertyAssignmentValue, PossiblyInvalidPropertyAssignmentValue, InvalidPropertyDefault}
 	psalmUnsetProperties   = []Code{UninitializedProperty, UnsetProperty, UninitializedReadonlyProperty}
 	psalmUndefinedIndex    = []Code{UndefinedArrayIndex, PossiblyUndefinedArrayIndex}
 	psalmArrayOffset       = []Code{InvalidArrayOffset, PossiblyInvalidArrayOffset}
@@ -155,6 +155,7 @@ var (
 	psalmSignatureParam    = []Code{IncompatibleParameterType}
 	psalmSignatureReturn   = []Code{IncompatibleReturnType}
 	psalmNonExistentProp   = []Code{NonExistentProperty}
+	psalmAnyMissingProp    = []Code{NonExistentProperty, NonExistentMagicProperty}
 	psalmNonExistentMeth   = []Code{NonExistentMethod}
 	psalmNonExistentClass  = []Code{NonExistentClass}
 )
@@ -164,18 +165,18 @@ var psalmIssueTypes = []identifier{
 	{psalmUndefinedGlobalVariable, undefinedVariable},
 	{psalmPossiblyUndefinedVariable, undefinedVariable},
 	{psalmPossiblyUndefinedGlobalVariable, undefinedVariable},
-	{psalmUndefinedClass, append([]Code{EnumInstantiation, InvalidAncestorKind, InvalidTraitUse}, psalmNonExistentClass...)},
-	{psalmUndefinedDocblockClass, psalmNonExistentClass},
+	{psalmUndefinedClass, append([]Code{EnumInstantiation, InvalidAncestorKind, InvalidTraitUse, NonExistentMethod}, psalmNonExistentClass...)},
+	{psalmUndefinedDocblockClass, append([]Code{InvalidThrowsTag}, psalmNonExistentClass...)},
 	{psalmUndefinedAttributeClass, psalmNonExistentClass},
 	{psalmUndefinedTrait, append([]Code{InvalidAncestorKind}, psalmNonExistentClass...)},
 	{psalmUndefinedFunction, []Code{NonExistentFunction}},
-	{psalmUndefinedMethod, psalmNonExistentMeth},
+	{psalmUndefinedMethod, append([]Code{InvalidMethodCall}, psalmNonExistentMeth...)},
 	{psalmUndefinedInterfaceMethod, psalmNonExistentMeth},
 	{psalmUndefinedMagicMethod, []Code{NonExistentMagicMethod}},
 	{psalmPossiblyUndefinedMethod, psalmNonExistentMeth},
-	{psalmUndefinedPropertyFetch, psalmNonExistentProp},
-	{psalmUndefinedPropertyAssignment, psalmNonExistentProp},
-	{psalmUndefinedThisPropertyFetch, []Code{NonExistentProperty, NonExistentMagicProperty}},
+	{psalmUndefinedPropertyFetch, psalmAnyMissingProp},
+	{psalmUndefinedPropertyAssignment, psalmAnyMissingProp},
+	{psalmUndefinedThisPropertyFetch, psalmAnyMissingProp},
 	{psalmUndefinedThisPropertyAssignment, psalmNonExistentProp},
 	{psalmUndefinedMagicPropertyFetch, []Code{NonExistentMagicProperty}},
 	{psalmUndefinedMagicPropertyAssignment, []Code{NonExistentMagicProperty}},
@@ -250,13 +251,13 @@ var psalmIssueTypes = []identifier{
 	{psalmInvalidArrayOffset, append([]Code{UndefinedArrayIndex, AbsentCoalescedOffset, InvalidDestructuring}, psalmArrayOffset...)},
 	{psalmPossiblyInvalidArrayOffset, append(slices.Clip(psalmArrayOffset), psalmUndefinedIndex...)},
 	{psalmMixedArrayOffset, []Code{MixedArrayOffset}},
-	{psalmInvalidArrayAccess, []Code{InvalidArrayAccess, InvalidDestructuring}},
+	{psalmInvalidArrayAccess, []Code{InvalidArrayAccess, InvalidOffsetUnset, InvalidDestructuring}},
 	{psalmPossiblyInvalidArrayAccess, []Code{InvalidArrayAccess, InvalidDestructuring, MixedArrayAccess}},
 	{psalmNullArrayAccess, []Code{InvalidArrayAccess}},
 	{psalmPossiblyNullArrayAccess, append([]Code{InvalidArrayAccess, InvalidDestructuring}, psalmUndefinedIndex...)},
 	{psalmMixedArrayAccess, []Code{MixedArrayAccess, InvalidDestructuring}},
-	{psalmInvalidArrayAssignment, []Code{InvalidArrayAccess}},
-	{psalmPossiblyInvalidArrayAssignment, []Code{InvalidArrayAccess}},
+	{psalmInvalidArrayAssignment, []Code{InvalidArrayAccess, InvalidOffsetUnset}},
+	{psalmPossiblyInvalidArrayAssignment, []Code{InvalidArrayAccess, InvalidOffsetUnset}},
 	{psalmMixedArrayAssignment, []Code{InvalidArrayAccess, MixedArrayAccess}},
 	{psalmInvalidOperand, psalmConvertedOperand},
 	{psalmPossiblyInvalidOperand, psalmConvertedOperand},
@@ -300,7 +301,7 @@ var psalmIssueTypes = []identifier{
 	{psalmInvalidNoDiscard, []Code{InvalidAttributeTarget, RepeatedAttribute, NotAnAttribute, InvalidNoDiscard}},
 	{psalmNamedArgumentNotAllowed, []Code{DisallowedNamedArgument}},
 	{psalmDeprecatedSyntax, []Code{RequiredAfterOptional, DeprecatedSyntax}},
-	{psalmDeprecatedInterface, []Code{MissingMagicSerialization}},
+	{psalmDeprecatedInterface, []Code{MissingMagicSerialization, DeprecatedUsage, LaterDeprecated}},
 	{psalmMethodSignatureMustProvideReturnType, []Code{IncompatibleTentativeReturn}},
 	{psalmPrivateFinalMethod, []Code{FinalPrivateMethod}},
 	{psalmInvalidClone, []Code{InvalidClone}},
@@ -323,7 +324,7 @@ var psalmIssueTypes = []identifier{
 	{psalmParentNotFound, []Code{OutsideClassScope}},
 	{psalmStringIncrement, psalmOperand},
 	{psalmIncorrectNameCase, []Code{IncorrectNameCase}},
-	{psalmIncorrectClassCase, []Code{IncorrectClassCase}},
+	{psalmIncorrectClassCase, []Code{IncorrectClassCase, IncorrectNameCase}},
 	{psalmInvalidDeclare, []Code{InvalidDeclare}},
 	{psalmLooseComparison, []Code{LooseComparison}},
 	{psalmLooseFunctionCall, []Code{LooseFunctionCall}},
@@ -335,21 +336,21 @@ var psalmIssueTypes = []identifier{
 	{psalmDisallowedConstruct, []Code{DisallowedConstruct, ForbiddenFunction}},
 	{psalmDuplicateArrayKey, []Code{DuplicateArrayKey}},
 	{psalmUnusedMethod, []Code{UnusedMethod}},
-	{psalmRedundantFunctionCall, []Code{RedundantFunctionCall}},
+	{psalmRedundantFunctionCall, []Code{RedundantFunctionCall, ArrayValuesOfList}},
 	{psalmInvalidDocblockTag, []Code{InvalidDocblockTag}},
 	{psalmLessVisibleOverride, []Code{LessVisibleOverride}},
-	{psalmInvalidVariableName, []Code{InvalidVariableName}},
+	{psalmInvalidVariableName, append([]Code{InvalidVariableName}, undefinedVariable...)},
 	{psalmExtensionRequirementViolation, []Code{MissingRequiredAncestor}},
 	{psalmImplementationRequirementViolation, []Code{MissingRequiredAncestor}},
 	{psalmInheritorViolation, []Code{DisallowedSubtype}},
-	{psalmTooManyTemplateParams, []Code{ExcessTypeArguments}},
+	{psalmTooManyTemplateParams, []Code{ExcessTypeArguments, InvalidAncestorType}},
 	{psalmEmptyArrayAccess, []Code{UndefinedArrayIndex}},
 	{psalmNullArrayOffset, []Code{UndefinedArrayIndex}},
-	{psalmDeprecatedUsage, []Code{DeprecatedUsage}},
-	{psalmDeprecatedClass, []Code{DeprecatedUsage}},
-	{psalmDeprecatedFunction, []Code{DeprecatedUsage}},
+	{psalmDeprecatedUsage, []Code{DeprecatedUsage, LaterDeprecated}},
+	{psalmDeprecatedClass, []Code{DeprecatedUsage, LaterDeprecated}},
+	{psalmDeprecatedFunction, []Code{DeprecatedUsage, LaterDeprecated}},
 	{psalmDeprecatedProperty, []Code{DeprecatedUsage}},
-	{psalmDeprecatedConstant, []Code{DeprecatedUsage}},
+	{psalmDeprecatedConstant, []Code{DeprecatedUsage, LaterDeprecated}},
 	{psalmRawObjectIteration, []Code{InvalidIterator}},
 	{psalmPossibleRawObjectIteration, []Code{PossiblyInvalidIterator}},
 	{psalmMixedClone, []Code{InvalidClone}},
@@ -363,13 +364,13 @@ var psalmIssueTypes = []identifier{
 	{psalmUnusedPureResult, []Code{UnusedPureResult}},
 	{psalmImpureMethodCall, []Code{ImpureFunctionCall}},
 	{psalmImpureStaticVariable, []Code{ImpureStateAccess}},
-	{psalmImpureStateAccess, []Code{ImpureStateAccess}},
+	{psalmImpureStateAccess, []Code{ImpureStateAccess, ImpurePropertyWrite}},
 	{psalmImpureGlobalVariable, []Code{ImpureStateAccess}},
 	{psalmImpurePropertyWrite, []Code{ImpurePropertyWrite}},
 	{psalmImpureByReferenceAssignment, []Code{ImpurePropertyWrite}},
 	{psalmRiskyTruthyFalsyComparison, []Code{RiskyTruthyFalsyComparison}},
 	{psalmParameterNameMismatch, []Code{ParameterNameMismatch}},
-	{psalmCallableByReferenceMismatch, psalmArgument},
+	{psalmCallableByReferenceMismatch, []Code{CallbackTakesReference}},
 	{psalmDeprecatedTrait, []Code{DeprecatedUsage}},
 	{psalmFalseOperand, psalmOperand},
 	{psalmNullOperand, psalmOperand},
@@ -414,7 +415,7 @@ var psalmIssueTypes = []identifier{
 	{psalmUninitializedProperty, psalmUnsetProperties},
 	{psalmUninitializedReadonlyProperty, psalmUnsetProperties},
 	{psalmInitializationCheck, []Code{InitializationCheck, RedundantIsset, NonNullableCoalesce}},
-	{psalmMissingReturnStatement, append(slices.Clip(psalmReturnDeclaration), MissingReturnStatement)},
+	{psalmMissingReturnStatement, append(slices.Clip(psalmReturnDeclaration), MissingReturnStatement, MixedReturnCoercion)},
 	{psalmImplicitStringCast, []Code{ImplicitStringCast}},
 	{psalmUnresolvableConstant, []Code{UnresolvableConstant}},
 	{psalmUndefinedTypeAlias, []Code{UndefinedTypeAlias}},
@@ -437,4 +438,12 @@ var psalmIssueTypes = []identifier{
 	{psalmDuplicateFunction, []Code{DuplicateFunction}},
 }
 
+// PsalmIssueTypes gives each issue type of Psalm with the codes that stand for it.
 func PsalmIssueTypes() iter.Seq2[string, []Code] { return identifiers(psalmIssueTypes) }
+
+// PsalmRestated gives the issue type that Psalm has already reported where it reports this one
+// too: of a value of which a part is unknown it says that it does not match the declared return
+// type, and that it is unknown.
+func PsalmRestated(issueType string) (string, bool) {
+	return psalmInvalidReturnStatement, issueType == psalmMixedReturnStatement
+}

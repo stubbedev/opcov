@@ -27,9 +27,6 @@ var (
 	queryNeedles    = [...][]byte{[]byte(queryNamespace), []byte(token.TextExtends)}
 )
 
-// addition is a method a class may be given at run time and whose signature is
-// not known. Without a name it stands for any method, without a class for any
-// class. With a maker the class is the one that method of class returns.
 type addition struct{ class, maker, name string }
 
 func mentionsAdditions(src []byte) bool {
@@ -46,8 +43,6 @@ func mentionsAdditions(src []byte) bool {
 	return true
 }
 
-// ownMacros tells whether the class is one that keeps the macros of the
-// builders, so that what it does to itself is how it takes in those of others.
 func ownMacros(class string) bool {
 	return strings.EqualFold(class, classEloquentBuilder) || strings.EqualFold(class, classMacroable)
 }
@@ -76,8 +71,6 @@ func (found *Findings) macrosWritten(f *phpfile.File, in place, target ast.Expr)
 	}
 }
 
-// declaresQuery tells whether the class is a query builder of its own, which a
-// connection may give in place of the one of the framework.
 func declaresQuery(f *phpfile.File, class string, decl symbols.ClassDecl) bool {
 	if decl.Parent.IsNil() || buildsQueries(class) {
 		return false
@@ -90,9 +83,6 @@ func buildsQueries(class string) bool {
 	return slices.ContainsFunc(queryBuilders[:], func(builder string) bool { return strings.EqualFold(builder, class) })
 }
 
-// addsByName tells whether the file may add a method by a call it does not
-// write out: it holds a callable that names macro() or mixin(), or one of these
-// names while it calls methods by names it computes.
 func addsByName(f *phpfile.File) bool {
 	if !strings.Contains(f.Src, macroMethod) && !strings.Contains(f.Src, mixinMethod) || slices.ContainsFunc(f.Classes(), ownMacros) {
 		return false

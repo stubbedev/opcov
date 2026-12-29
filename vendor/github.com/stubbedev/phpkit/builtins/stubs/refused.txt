@@ -1,0 +1,169 @@
+array_chunk 1:8.1
+array_fill 1:8.1
+array_rand 0:8.1
+base_convert 1:8.1 2:8.1
+bcadd 2:8.5
+bccomp 2:8.5
+bcmul 2:8.5
+bcscale 0:8.5
+bcsub 2:8.5
+bind_textdomain_codeset 0:8.5
+bindtextdomain 0:8.5
+bzcompress 1:8.5 2:8.5
+cal_days_in_month 0:8.5 1:8.5 2:8.5
+cal_from_jd 1:8.5
+cal_info 0:8.5
+cal_to_jd 0:8.5
+chunk_split 1:8.1
+count 1:8.1
+count_chars 1:8.1
+date_sunrise 1:8.1
+date_sunset 1:8.1
+dba_open 0:8.5 2:8.5 4:8.5 5:8.5
+dba_popen 0:8.5 2:8.5 4:8.5 5:8.5
+dcgettext 0:8.5
+dcngettext 0:8.5
+dgettext 0:8.5
+dirname 1:8.1
+dngettext 0:8.5
+easter_date 0:8.5
+easter_days 0:8.5
+exif_imagetype 0:8.5
+explode 0:8.1
+file 0:8.1
+file_get_contents 0:8.1 4:8.1
+filter_has_var 0:8.1
+fopen 0:8.1
+get_headers 0:8.1
+get_meta_tags 0:8.1
+gmp_abs 0:8.5
+gmp_add 0:8.5 1:8.5
+gmp_and 0:8.5 1:8.5
+gmp_binomial 0:8.5 1:8.5
+gmp_cmp 0:8.5 1:8.5
+gmp_com 0:8.5
+gmp_div 0:8.5 2:8.5
+gmp_div_q 0:8.5 2:8.5
+gmp_div_qr 0:8.5 2:8.5
+gmp_div_r 0:8.5 2:8.5
+gmp_divexact 0:8.5
+gmp_export 0:8.5
+gmp_fact 0:8.5
+gmp_gcd 0:8.5 1:8.5
+gmp_gcdext 0:8.5 1:8.5
+gmp_hamdist 0:8.5 1:8.5
+gmp_init 0:8.5
+gmp_intval 0:8.5
+gmp_invert 0:8.5
+gmp_jacobi 0:8.5 1:8.5
+gmp_kronecker 0:8.5 1:8.5
+gmp_lcm 0:8.5 1:8.5
+gmp_legendre 0:8.5 1:8.5
+gmp_mod 0:8.5
+gmp_mul 0:8.5 1:8.5
+gmp_neg 0:8.5
+gmp_nextprime 0:8.5
+gmp_or 0:8.5 1:8.5
+gmp_perfect_power 0:8.5
+gmp_perfect_square 0:8.5
+gmp_popcount 0:8.5
+gmp_pow 0:8.5 1:8.5
+gmp_powm 0:8.5 1:8.5
+gmp_prob_prime 0:8.5
+gmp_random_bits 0:8.5
+gmp_random_range 0:8.5 1:8.5
+gmp_random_seed 0:8.5
+gmp_scan0 0:8.5 1:8.5
+gmp_scan1 0:8.5 1:8.5
+gmp_sign 0:8.5
+gmp_sqrt 0:8.5
+gmp_sqrtrem 0:8.5
+gmp_strval 0:8.5 1:8.5
+gmp_sub 0:8.5 1:8.5
+gmp_testbit 0:8.5 1:8.5
+gmp_xor 0:8.5 1:8.5
+grapheme_extract 2:8.5
+grapheme_levenshtein 2:8.5 3:8.5 4:8.5
+grapheme_str_split 1:8.5
+grapheme_substr 1:8.5 2:8.5
+gzcompress 1:8.1
+gzdecode 1:8.1
+gzdeflate 1:8.1
+gzencode 1:8.1
+gzfile 0:8.1
+gzinflate 1:8.1
+gzopen 0:8.1
+gzuncompress 1:8.1
+hash_file 1:8.1
+idn_to_ascii 0:8.5 2:8.5
+idn_to_utf8 0:8.5 2:8.5
+imagecreatefromavif 0:8.5
+imagecreatefrombmp 0:8.5
+imagecreatefromgd 0:8.5
+imagecreatefromgd2 0:8.5
+imagecreatefromgd2part 0:8.5 3:8.5 4:8.5
+imagecreatefromgif 0:8.5
+imagecreatefromjpeg 0:8.5
+imagecreatefrompng 0:8.5
+imagecreatefromtga 0:8.5
+imagecreatefromwbmp 0:8.5
+imagecreatefromwebp 0:8.5
+imagecreatefromxbm 0:8.5
+imagecreatefromxpm 0:8.5
+imageloadfont 0:8.5
+imap_mail 0:8.5 1:8.5
+intltz_create_enumeration 0:8.5
+intltz_create_time_zone_id_enumeration 0:8.5 2:8.5
+intltz_get_equivalent_id 1:8.5
+jewishtojd 2:8.5
+json_encode 2:8.4
+json_validate 2:8.3
+mb_convert_case 1:8.1
+mb_detect_encoding 1:8.1
+mb_ord 0:8.1
+mb_substr_count 1:8.1
+md5_file 0:8.1
+metaphone 1:8.1
+oci_password_change 1:8.5 2:8.5 3:8.5
+ocipasswordchange 1:8.5 2:8.5 3:8.5
+openssl_cipher_iv_length 0:8.1
+openssl_cipher_key_length 0:8.2
+openssl_decrypt 1:8.1
+openssl_pbkdf2 2:8.1
+openssl_pkey_derive 2:8.1
+openssl_random_pseudo_bytes 0:8.1
+parse_ini_file 0:8.1
+random_bytes 0:8.1
+readgzfile 0:8.1
+scandir 0:8.1
+sha1_file 0:8.1
+simdjson_decode 2:8.5
+simdjson_is_valid 1:8.5
+simdjson_key_count 2:8.5
+simdjson_key_exists 2:8.5
+simdjson_key_value 3:8.5
+sizeof 1:8.1
+snmp_set_oid_numeric_print 0:8.5
+snmp_set_oid_output_format 0:8.5
+socket_create_listen 0:8.5
+socket_strerror 0:8.5
+str_decrement 0:8.3
+str_getcsv 1:8.4 2:8.4
+str_increment 0:8.3
+str_repeat 1:8.1
+str_split 1:8.1
+str_word_count 1:8.1
+strncasecmp 2:8.1
+strncmp 2:8.1
+strpbrk 1:8.1
+substr_compare 3:8.1
+substr_count 1:8.1
+textdomain 0:8.5
+tidy_parse_file 0:8.5
+tidy_repair_file 0:8.5
+transliterator_create 1:8.5
+transliterator_create_from_rules 1:8.5
+unixtojd 0:8.5
+xmlwriter_open_uri 0:8.1
+zip_open 0:8.5
+zlib_decode 1:8.1

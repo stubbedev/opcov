@@ -105,8 +105,12 @@ func (n *writeNotes) leave(outer noteMarks) {
 }
 
 type bodyHead struct {
-	params     ast.Nodes[ast.Param]
-	uses       ast.Nodes[ast.ClosureUse]
+	params ast.Nodes[ast.Param]
+	uses   ast.Nodes[ast.ClosureUse]
+	shared []string
+	// captures hold what the variables captured by reference may hold whenever the closure
+	// runs, where the function lists all that is written to them.
+	captures   []written
 	returnsRef bool
 	constructs bool
 	hinted     uint32
@@ -125,7 +129,7 @@ func (a *Analyzer) reportsWrites(feature Feature, found codeSet) bool {
 }
 
 func (a *Analyzer) noteSame(target ast.Expr, value valued, written bool, s *scope) {
-	if a.tracksWrites() && a.quiet == 0 {
+	if a.tracksWrites() && a.tells() {
 		a.flow.notes.same.remember(target.ID(), !written && a.alreadyHeld(target, value, s))
 	}
 }
@@ -212,13 +216,27 @@ func dimRoot(e ast.Expr) (ast.Variable, bool) {
 }
 
 func (a *Analyzer) assign(target ast.Expr, value valued, s *scope) {
+	a.sweptWritten(target, s)
+	a.put(target, value, s)
+}
+
+// put is assign for what a target comes to hold through something that refers to it.
+func (a *Analyzer) put(target ast.Expr, value valued, s *scope) {
+	if v, ok := dimRoot(target); ok {
+		if name := ast.VariableName(a.src.Text, v); superglobals[name] && s.find(name) < 0 {
+			a.superglobalHeld(name, s)
+		}
+	}
 	a.aliasesWritten(target, s)
 	a.assignTracked(target, value, s)
+	a.inferredAssigned(target, value, s)
 	a.globalAssigned(target, value, s)
 	a.referenceAssigned(target, s)
 	a.foreachReferenceAssigned(target, s)
 	a.hookedAssigned(target, s)
 	a.staticWritten(target, s)
+	a.crowdedWritten(target, s)
+	a.handedWritten(target, value, s)
 }
 
 func (a *Analyzer) assignTracked(target ast.Expr, value valued, s *scope) {
@@ -238,6 +256,9 @@ func (a *Analyzer) assignTracked(target ast.Expr, value valued, s *scope) {
 		a.flow.notes.escaped.remember(target.ID(), a.anyOf(held.typ, a.destructible))
 		return
 	}
+	if a.writesReference(target, s) {
+		a.flow.notes.escaped.remember(target.ID(), true)
+	}
 	before, found := s.get(name)
 	replaced := !found || a.anyOf(before.typ, takesOffsets)
 	a.assignTarget(target, value, s)
@@ -247,6 +268,14 @@ func (a *Analyzer) assignTracked(target ast.Expr, value valued, s *scope) {
 		replaced = !a.writeFails(d, before.typ, key, value.typ)
 	}
 	a.flow.notes.arrays.remember(target.ID(), replaced && (a.allOf(after.typ, isArray) || a.allOf(after.typ, isString)))
+}
+
+func (a *Analyzer) writesReference(target ast.Expr, s *scope) bool {
+	if s.references.live() == 0 {
+		return false
+	}
+	at, ok := a.assignedSlot(target)
+	return ok && len(s.beneath(at)) > 0
 }
 
 func takesOffsets(t types.Type) bool { return isArray(t) || isString(t) || isNull(t) }
@@ -322,11 +351,7 @@ func (a *Analyzer) destructible(t types.Type) bool {
 		return a.anyOf(t.Bound(), a.destructible)
 	case types.KindNamed:
 		k, ok := a.classNamed(t.Class())
-		if !ok {
-			return false
-		}
-		_, declared := k.Method(token.TextDestructor)
-		return declared
+		return ok && destructs(k)
 	case types.KindIntersection:
 		for part := range t.Elems() {
 			if a.destructible(part) {
@@ -335,6 +360,11 @@ func (a *Analyzer) destructible(t types.Type) bool {
 		}
 	}
 	return false
+}
+
+func destructs(k codex.Class) bool {
+	_, declared := k.Method(token.TextDestructor)
+	return declared
 }
 
 func (a *Analyzer) deadWrites(body ast.Block) {
@@ -357,6 +387,7 @@ func (a *Analyzer) deadWrites(body ast.Block) {
 			w.names[i].escaped, w.names[i].doubted = true, true
 		}
 	}
+	w.shareReferences()
 	w.settleUses()
 	a.unusedInputs(body, w)
 	if a.reportsWrites(FeatureReportDeadWrites, deadWriteCodes) {

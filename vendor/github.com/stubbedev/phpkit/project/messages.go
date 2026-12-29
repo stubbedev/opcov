@@ -9,4 +9,5 @@ const (
 
 	errSupplied          = "project: parsing the supplied source of %s at %s: %w"
 	errSuppliedElsewhere = "project: the source supplied at %s does not declare %s"
+	errSuppliedBinding   = "project: the supplied source of %s at %s binds a closure into %s"
 )

@@ -48,6 +48,18 @@ func (p *parser) constFetch(start uint32) ast.Expr {
 	return p.b.AddConstFetch(ast.ConstFetchData{Name: name, Span: p.span(start)}).Expr()
 }
 
+func (p *parser) keywordName(kind token.Kind) ast.Name {
+	t := p.next()
+	return p.b.AddName(ast.NameData{Span: ast.Span{Start: t.Start, End: t.End}, Token: kind})
+}
+
+func (p *parser) namespaceName() ast.Name {
+	if k := p.peek(); p.version >= token.PHP80 && k != token.Identifier && k.IsSemiReserved() {
+		return p.keywordName(token.Identifier)
+	}
+	return p.nameOf(isDeclarableName)
+}
+
 func (p *parser) keywordFetch(start uint32, kind token.Kind) ast.Expr {
 	name := p.b.AddName(ast.NameData{Span: p.span(start), Token: kind})
 	return p.b.AddConstFetch(ast.ConstFetchData{Name: name, Span: p.span(start)}).Expr()

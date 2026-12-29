@@ -89,6 +89,7 @@ const (
 	int64Size              = 8
 )
 
+// PredefinedConstant gives the type of a constant of PHP whose value depends on where it runs.
 func PredefinedConstant(a *types.Arena, name string) (types.Type, bool) {
 	switch name {
 	case constantPHPVersion, constantPHPBuildDate, constantPHPOS, constantPHPExtensionDir, constantPHPPrefix,

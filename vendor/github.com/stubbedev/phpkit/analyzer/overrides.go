@@ -46,9 +46,9 @@ type classScan struct {
 	handsOutClosures bool
 	thisEscapes      bool
 	overrides        []overrideWrite
-	letOut           ownWrites
+	letOut           ownUse
 	letOutKnown      bool
-	outside          ownWrites
+	outside          ownUse
 	outsideKnown     bool
 }
 
@@ -82,7 +82,7 @@ func (a *Analyzer) addScanned(c *classScan, m scannedMethod, src codex.Source) {
 		declaring = m.trait
 	}
 	look, _ := declaring.Method(m.name)
-	b := bodyScan{a: a, site: bodySite{class: a.walking.class, declaring: declaring, member: look.Member(), body: m.method.Body().Node(), src: src}, class: c, at: at}
+	b := bodyScan{a: a, site: bodySite{ownedBy: siteOwner{class: a.walking.class, declaring: declaring}, member: look.Member(), body: m.method.Body().Node(), src: src}, class: c, at: at}
 	b.walk(b.site.body, false)
 }
 
@@ -146,7 +146,7 @@ func addNames(names []string, added iter.Seq[string]) []string {
 }
 
 func (b *bodyScan) walk(root ast.Node, closure bool) {
-	codex.WalkOwnCode(root, func(n ast.Node) bool {
+	ast.WalkOwnCode(root, func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindFunctionDecl:
 			return false
@@ -293,7 +293,7 @@ func (b *bodyScan) write(target ast.Expr, plain, closure bool) {
 	if target.Kind() != ast.KindPropertyFetch {
 		return
 	}
-	name, ok := codex.MemberName(ast.Narrow[ast.PropertyFetch](target).Name(), b.site.src.Text)
+	name, ok := codex.PropertyName(ast.Narrow[ast.PropertyFetch](target), b.site.src.Text)
 	if !ok {
 		b.unknown(closure)
 		return
@@ -371,13 +371,12 @@ func (a *Analyzer) leaveWalk(outer walking) {
 }
 
 func (c *classScan) empty() {
-	methods := c.methods[:cap(c.methods)]
-	for i := range methods {
-		methods[i].empty()
+	for i := range c.methods {
+		c.methods[i].empty()
 	}
 	c.closures.empty()
 	*c = classScan{
-		methods: methods[:0], positions: c.positions[:0], ranked: emptied(c.ranked), closures: c.closures,
+		methods: c.methods[:0], positions: c.positions[:0], ranked: emptied(c.ranked), closures: c.closures,
 		nonPlain: emptied(c.nonPlain), handedOut: emptied(c.handedOut), contained: c.contained[:0], overrides: emptied(c.overrides),
 	}
 }
@@ -406,7 +405,7 @@ func (a *Analyzer) scanTrait(c *classScan, name string, at int) {
 	file := trait.Decl().File()
 	in := a.fileInput(file)
 	decl := classDeclAt(in.Tree, trait.Decl().Span())
-	src := codex.Source{Text: in.Src, Names: in.Names, In: trait.Decl().Enclosing()}
+	src := codex.Source{Path: in.Scan.Path(), Text: in.Src, Names: in.Names, In: trait.Decl().Enclosing()}
 	for _, m := range decl.Members.All() {
 		method, ok := ast.As[ast.Method](m)
 		if !ok || method.Body().IsNil() {
@@ -436,6 +435,15 @@ func classDeclAt(tree *ast.File, at ast.Span) symbols.ClassDecl {
 
 func (a *Analyzer) overrideWrites(c *classScan) {
 	k := a.walking.class
+	var properties []string
+	for look := range k.OwnMembers() {
+		if look.Member().Kind() == symbols.Property && look.Member().Flags()&symbols.Static == 0 && ownWritten(k, look) {
+			properties = append(properties, look.Name())
+		}
+	}
+	if len(properties) == 0 {
+		return
+	}
 	parent, hasParent := a.cb.Class(k.Decl().Parent())
 	for look := range k.Members() {
 		if look.Member().Kind() != symbols.Method || look.Visibility() == symbols.Private || strings.EqualFold(look.Name(), token.TextConstructor) {
@@ -450,18 +458,13 @@ func (a *Analyzer) overrideWrites(c *classScan) {
 				continue
 			}
 		}
-		c.overrides = a.overrideWritesOf(c, look.Name(), c.overrides)
+		c.overrides = a.overrideWritesOf(c, look.Name(), properties, c.overrides)
 	}
 }
 
-func (a *Analyzer) overrideWritesOf(c *classScan, root string, out []overrideWrite) []overrideWrite {
-	k := a.walking.class
+func (a *Analyzer) overrideWritesOf(c *classScan, root string, properties []string, out []overrideWrite) []overrideWrite {
 	written, escapes, known := a.collectWrites(c, root)
-	for look := range k.Members() {
-		property := look.Name()
-		if look.Member().Kind() != symbols.Property || !ownCode(k, look) || look.Member().Flags()&symbols.Static != 0 || !ownWritten(k, look) {
-			continue
-		}
+	for _, property := range properties {
 		if known && !slices.Contains(written, property) {
 			continue
 		}
@@ -552,10 +555,10 @@ func (a *Analyzer) collectWrites(c *classScan, root string) ([]string, bool, boo
 			continue
 		}
 		visited = append(visited, call.name)
-		if scanned.unknown || m.Body()&codex.WritesAnyProperty != 0 {
+		if scanned.unknown || m.Body(a).GivesThis() || m.Body(a).Flags()&codex.WritesAnyProperty != 0 {
 			return nil, false, false
 		}
-		escapes = escapes || m.Body()&codex.RunsOutside != 0
+		escapes = escapes || m.Body(a).Flags()&codex.RunsOutside != 0
 		for _, name := range scanned.writes {
 			written = addName(written, name)
 		}

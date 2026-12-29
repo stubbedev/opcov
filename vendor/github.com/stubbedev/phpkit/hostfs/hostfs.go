@@ -29,6 +29,8 @@ func ReadError(name string, err error) error { return fmt.Errorf(errReading, nam
 
 func ListError(dir string, err error) error { return fmt.Errorf(errListing, dir, err) }
 
+// OS is the file system of the host as an fs.FS, in which every path has the name that Name
+// gives.
 func OS() fs.FS { return host{} }
 
 func (host) Open(name string) (fs.File, error) {
@@ -86,18 +88,24 @@ func absOf(op, name string) (string, error) {
 	return Abs(name), nil
 }
 
+// ReadFile takes a path of the host and not a name of the fs.FS, as every function here does
+// that has abs.
 func ReadFile(fsys fs.FS, abs string) ([]byte, error) { return fs.ReadFile(fsys, Name(abs)) }
 
+// ReadString is ReadFile without copying what was read.
 func ReadString(fsys fs.FS, abs string) (string, error) {
 	data, err := ReadFile(fsys, abs)
 	return memory.BorrowString(data), err
 }
 
+// IsDir is false when it cannot be told.
 func IsDir(fsys fs.FS, abs string) bool {
 	info, err := fs.Stat(fsys, Name(abs))
 	return err == nil && info.IsDir()
 }
 
+// OnVolumeOf cleans a path and gives it the volume of ref where it has none, as \\dir has on
+// Windows.
 func OnVolumeOf(p, ref string) string {
 	if filepath.VolumeName(p) == token.TextNone {
 		p = filepath.VolumeName(ref) + p

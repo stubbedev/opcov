@@ -30,14 +30,42 @@ func (a *Analyzer) vantage() vantage {
 	return vantageOutside
 }
 
-type visibilityQuery struct {
-	receiver codex.Class
-	owner    codex.ClassLike
-	kind     symbols.MemberKind
-	name     string
+// findMember finds a member of a class by its name, which may be inherited.
+type findMember func(k codex.Class, name string) (codex.Lookup, bool)
+
+// ownPrivate finds a private member that the code of a class has in the class itself.
+func ownPrivate(k codex.Class, name string, find findMember) (codex.Lookup, bool) {
+	look, ok := find(k, name)
+	return look, ok && look.Visibility() == symbols.Private && ownCode(k, look)
 }
 
-func (a *Analyzer) visible(q visibilityQuery, v symbols.Visibility) bool {
+// reachedOn gives the class whose member the code around reaches on an object of a class.
+func (a *Analyzer) reachedOn(k codex.Class, name string, find findMember) codex.Class {
+	if a.vantage() != vantageClass {
+		return k
+	}
+	return reachedFrom(a.fn.class, k, name, find)
+}
+
+// reachedFrom gives the class whose member code of the scope reaches on an object of a class.
+// To an ancestor that is the ancestor itself, where it has a private one of the name: what the
+// object has instead does not replace that. The private ones of a trait are those of the
+// classes that use it.
+func reachedFrom(scope, k codex.Class, name string, find findMember) codex.Class {
+	if scope.Decl().Kind() == symbols.Trait || strings.EqualFold(scope.Name(), k.Name()) || !k.Extends(scope.Name()) {
+		return k
+	}
+	own, private := ownPrivate(scope, name, find)
+	if !private {
+		return k
+	}
+	if look, ok := find(k, name); ok && look.Member() == own.Member() && look.Declaring().Kind() != symbols.Trait {
+		return k
+	}
+	return scope
+}
+
+func (a *Analyzer) visible(k codex.Class, look codex.Lookup, v symbols.Visibility) bool {
 	if v == symbols.Public {
 		return true
 	}
@@ -47,73 +75,129 @@ func (a *Analyzer) visible(q visibilityQuery, v symbols.Visibility) bool {
 	case vantageOutside:
 		return false
 	}
-	return a.visibleFrom(a.fn.class, q, v) || a.fn.outer != (codex.Class{}) && a.visibleFrom(a.fn.outer, q, v)
+	return k.Shows(look, v, a.fn.class) || a.fn.outer != (codex.Class{}) && k.Shows(look, v, a.fn.outer)
 }
 
-func (a *Analyzer) visibleFrom(scope codex.Class, q visibilityQuery, v symbols.Visibility) bool {
-	if q.owner.Kind() == symbols.Trait {
-		return scope.Extends(q.owner.Name()) || q.receiver.Extends(scope.Name())
-	}
-	if v == symbols.Private {
-		return strings.EqualFold(scope.Name(), q.owner.Name())
-	}
-	if scope.Extends(q.owner.Name()) || a.cb.Extends(q.owner.Name(), scope.Name()) {
-		return true
-	}
-	for anc := range q.receiver.Ancestors() {
-		if scope.Extends(anc.Name()) && declaresMember(anc, q.kind, q.name) {
-			return true
-		}
-	}
-	return false
-}
-
-func declaresMember(c codex.ClassLike, kind symbols.MemberKind, name string) bool {
-	for m := range c.Members() {
-		if m.Kind() == kind && kind.CompareName(m.Name(), name) == 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Analyzer) hidden(q visibilityQuery, v symbols.Visibility, magic string) bool {
-	if a.visible(q, v) {
+func (a *Analyzer) hidden(k codex.Class, look codex.Lookup, v symbols.Visibility, magic string) bool {
+	if a.visible(k, look, v) {
 		return false
 	}
-	_, ok := q.receiver.Method(magic)
+	_, ok := k.Method(magic)
 	return !ok
 }
 
 func (a *Analyzer) reachedProperty(k codex.Class, name, magic string) (codex.Lookup, bool) {
-	look, ok := k.Property(name)
-	if !ok || look.Visibility() == symbols.Public || look.Member().Flags()&symbols.Static != 0 || a.visible(propertyQuery(k, look), look.Visibility()) {
+	look, ok := a.ownedProperty(k, name)
+	if !ok || look.Visibility() == symbols.Public || look.Member().Flags()&symbols.Static != 0 || a.visible(k, look, look.Visibility()) {
 		return look, ok
 	}
 	if _, handled := k.Method(magic); handled {
-		look, _ = look.Tagged()
+		return look.Tagged()
 	}
 	return look, true
 }
 
-func propertyQuery(k codex.Class, look codex.Lookup) visibilityQuery {
-	return visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Property, name: look.Name()}
+// answers reports whether something of a class answers for a member that it does not declare.
+type answers func(a *Analyzer, k codex.Class) bool
+
+// owned gives a member that a class can have. A tag names none where nothing answers
+// for it, so what a parent declares is left.
+func (a *Analyzer) owned(k codex.Class, name string, find findMember, answered answers) (codex.Lookup, bool) {
+	look, ok := find(k, name)
+	if !ok || look.Member().Origin() == codex.Declared || answered(a, k) {
+		return look, ok
+	}
+	parent, ok := a.classNamed(k.Decl().Parent())
+	if !ok {
+		return codex.Lookup{}, false
+	}
+	return a.owned(parent, name, find, answered)
+}
+
+func (a *Analyzer) ownedProperty(k codex.Class, name string) (codex.Lookup, bool) {
+	return a.owned(k, name, codex.Class.Property, (*Analyzer).holdsUndeclared)
+}
+
+// holdsUndeclared reports whether an object of the class can have a property that
+// it does not declare.
+func (a *Analyzer) holdsUndeclared(k codex.Class) bool {
+	if k.Decl().Kind() == symbols.Enum {
+		return false
+	}
+	if a.cb.Version() < token.PHP82 {
+		return true
+	}
+	for _, magic := range [...]string{token.TextGet, token.TextSet, token.TextIssetMethod} {
+		if _, ok := k.Method(magic); ok {
+			return true
+		}
+	}
+	return a.takesDynamicProperties(k) || a.requires(k, (*Analyzer).holdsUndeclared)
+}
+
+// takesDynamicProperties reports whether a property may be created on an object of the class, which
+// is deprecated for others.
+func (a *Analyzer) takesDynamicProperties(k codex.Class) bool {
+	return k.Extends(token.TextStdClass) || k.Extends(token.TextSimpleXMLElement) || lineage(k, allowsDynamicProperties) ||
+		a.requires(k, (*Analyzer).takesDynamicProperties)
+}
+
+// answersCalls reports whether __call() runs for a method that an object of the class lacks.
+func (a *Analyzer) answersCalls(k codex.Class) bool {
+	_, ok := declaredMethod(k, token.TextCall)
+	return ok || a.requires(k, (*Analyzer).answersCalls)
+}
+
+// answersStaticCalls reports whether a static call from here of a method that the class
+// lacks runs __callStatic(), or __call() on the object of the code around.
+func (a *Analyzer) answersStaticCalls(k codex.Class) bool {
+	if _, ok := declaredMethod(k, token.TextCallStatic); ok {
+		return true
+	}
+	return a.fn.inClass && !a.fn.static && a.withinHierarchyOf(k) && a.answersCalls(k) || a.requires(k, (*Analyzer).answersStaticCalls)
+}
+
+// requires reports whether a class that every user of the class has to extend answers.
+func (a *Analyzer) requires(k codex.Class, answered answers) bool {
+	if a.requiresOne(k.Decl(), answered) {
+		return true
+	}
+	for ancestor := range k.Ancestors() {
+		if a.requiresOne(ancestor, answered) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) requiresOne(c codex.ClassLike, answered answers) bool {
+	for h := range c.Inherits() {
+		if h.Kind() != codex.InheritRequireExtends {
+			continue
+		}
+		if required, ok := a.classNamed(h.Name()); !ok || answered(a, required) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) methodAccess(k codex.Class, look codex.Lookup, at ast.Span) {
-	q := visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Method, name: look.Name()}
-	if a.enabled.has(InaccessibleMethod) && a.hidden(q, look.Visibility(), token.TextCall) {
+	if a.enabled.has(InaccessibleMethod) && a.hidden(k, look, look.Visibility(), token.TextCall) {
 		a.report(member(InaccessibleMethod, at, k.Name(), look.Name()))
 	}
 }
 
 func (a *Analyzer) propertyRead(k codex.Class, look codex.Lookup, at ast.Span) {
-	q := propertyQuery(k, look)
-	if a.enabled.has(InaccessibleProperty) && !a.mayBeAbsent(look.Declaring()) && a.hidden(q, look.Visibility(), token.TextGet) {
+	if a.enabled.has(InaccessibleProperty) && !a.mayBeAbsent(look.Declaring()) && a.hidden(k, look, look.Visibility(), token.TextGet) {
 		a.report(member(InaccessibleProperty, at, a.accessedClass(k, look), look.Name()))
 	} else if look.Restrictions()&symbols.Unreadable != 0 {
 		a.report(member(UnreadableProperty, at, k.Name(), look.Name()))
 	}
+}
+
+func (a *Analyzer) hiddenForWrites(k codex.Class, look codex.Lookup) bool {
+	return a.visible(k, look, look.Visibility()) && !a.visible(k, look, look.Member().SetVisibility())
 }
 
 func (a *Analyzer) propertyWritable(k codex.Class, look codex.Lookup, at ast.Span) bool {
@@ -121,8 +205,7 @@ func (a *Analyzer) propertyWritable(k codex.Class, look codex.Lookup, at ast.Spa
 	if a.cb.Version() >= token.PHP84 {
 		v = look.Member().SetVisibility()
 	}
-	q := propertyQuery(k, look)
-	if a.visible(q, v) {
+	if a.visible(k, look, v) {
 		if look.Restrictions()&symbols.Unwritable != 0 {
 			a.report(member(UnwritableProperty, at, k.Name(), look.Name()))
 		}
@@ -148,8 +231,7 @@ func (a *Analyzer) accessedClass(k codex.Class, look codex.Lookup) string {
 }
 
 func (a *Analyzer) constantAccess(k codex.Class, look codex.Lookup, at ast.Span) {
-	q := visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Constant, name: look.Name()}
-	if a.enabled.has(InaccessibleClassConstant) && !a.visible(q, look.Visibility()) {
+	if a.enabled.has(InaccessibleClassConstant) && !a.visible(k, look, look.Visibility()) {
 		a.report(member(InaccessibleClassConstant, at, k.Name(), look.Name()))
 	}
 }
@@ -271,7 +353,7 @@ var namedArgumentCodes = codes(InvalidNamedArgument, MissingArgument, SkippedArg
 
 func callsByName(c callee, pairs []pairing, args []argument) bool {
 	return !slices.ContainsFunc(c.params, func(p parameter) bool { return p.name == token.TextNone }) &&
-		(slices.ContainsFunc(args, func(arg argument) bool { return arg.name != token.TextNone || unpacksNames(arg) }) ||
+		(slices.ContainsFunc(args, func(arg argument) bool { return arg.named() || unpacksNames(arg) }) ||
 			slices.ContainsFunc(pairs, func(m pairing) bool { return m.arg.name != token.TextNone }))
 }
 
@@ -325,6 +407,7 @@ func (a *Analyzer) namedArguments(c callee, args []argument, pairs []pairing, at
 			a.report(Issue{Code: DuplicateArgument, Span: m.arg.span, subject: c.subject, name: m.param.name})
 		}
 	}
+	a.namedMaybe(c, args, pairs, at)
 	last := lastPassed(c.params, pairs)
 	for i, p := range c.params {
 		switch {
@@ -333,6 +416,27 @@ func (a *Analyzer) namedArguments(c callee, args []argument, pairs []pairing, at
 			a.report(Issue{Code: MissingArgument, Span: at, subject: c.subject, name: p.name})
 		case i < last && !p.def.IsNil() && isUnknown(p.def) && a.cb.Builtin(c.member.File()):
 			a.report(Issue{Code: SkippedArgument, Span: at, subject: c.subject, name: p.name})
+		}
+	}
+}
+
+func (a *Analyzer) namedMaybe(c callee, args []argument, pairs []pairing, at ast.Span) {
+	if !a.reports(codes(UnprovenCall)) {
+		return
+	}
+	for _, p := range c.params {
+		if p.flags&(symbols.Optional|symbols.Variadic) != 0 {
+			continue
+		}
+		for _, arg := range args {
+			if !arg.unpack {
+				continue
+			}
+			item := itemOf(arg.typ, a.arena.StringLit(p.name))
+			if !item.IsNil() && item.Optional() || !types.IsSealedShape(arg.typ) && !hasPair(pairs, p.name) {
+				a.unprovenCall(c.subject, at)
+				return
+			}
 		}
 	}
 }

@@ -21,8 +21,8 @@ type exitPoint struct {
 }
 
 func (a *Analyzer) exitPoint(st ast.Stmt, target int, s *scope) {
-	if st.Kind() != ast.KindExprStmt || ast.Narrow[ast.ExprStmt](st).Expr().Kind() != ast.KindThrow {
-		a.leaveThrough(target, s)
+	if target == outsideJumps && (st.Kind() != ast.KindExprStmt || ast.Narrow[ast.ExprStmt](st).Expr().Kind() != ast.KindThrow) {
+		a.arrive(landing{exit: target}, s)
 	}
 	if a.flow.finallies > 0 {
 		a.flow.leaving = append(a.flow.leaving, exitPoint{st, target})

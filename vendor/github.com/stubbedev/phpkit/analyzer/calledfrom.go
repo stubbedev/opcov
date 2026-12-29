@@ -105,7 +105,7 @@ func (c *callerScan) member(m ast.Member) {
 }
 
 func (c *callerScan) mentions(root ast.Node) {
-	codex.WalkOwnCode(root, func(n ast.Node) bool {
+	ast.WalkOwnCode(root, func(n ast.Node) bool {
 		c.mentioned(n)
 		return true
 	})
@@ -118,7 +118,7 @@ func (c *callerScan) mentioned(n ast.Node) {
 }
 
 func (c *callerScan) walk(root ast.Node, caller string, lambda bool) {
-	codex.WalkOwnCode(root, func(n ast.Node) bool {
+	ast.WalkOwnCode(root, func(n ast.Node) bool {
 		c.mentioned(n)
 		switch n.Kind() {
 		case ast.KindFunctionDecl:
@@ -157,7 +157,7 @@ func (c *callerScan) call(method ast.Expr, own bool, caller string, lambda bool)
 
 func (c *callerScan) unnamedCallable(pair ast.Array) bool {
 	items := pair.Items()
-	if items.Len() != callablePairItems || items.At(0).IsNil() || items.At(1).IsNil() {
+	if items.Len() != codex.CallablePairItems || items.At(0).IsNil() || items.At(1).IsNil() {
 		return false
 	}
 	if _, named := ast.StringValue(items.At(1).Value(), c.src.Text); named {

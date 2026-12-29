@@ -82,7 +82,7 @@ type filterResult struct {
 }
 
 var (
-	filterCommonFlags  = []string{filterRequireScalar, filterRequireArray, filterForceArray, constantFilterThrow}
+	filterCommonFlags  = []string{filterRequireScalar, filterRequireArray, filterForceArray, filterThrowOnFailure}
 	filterStripFlags   = []string{filterStripLow, filterStripHigh, filterStripBacktick, filterEncodeHigh}
 	filterRangeOptions = []string{filterOptionMinimum, filterOptionMaximum}
 	filterRawFlags     = append([]string{filterEmptyStringNull, filterEncodeLow, filterEncodeAmp}, filterStripFlags...)
@@ -152,7 +152,7 @@ func (c Call) filterArg(i int, missing string) (int64, bool) {
 }
 
 func (a *Analyzer) intConstant(name string) (int64, bool) {
-	k, ok := a.cb.Constant(name)
+	k, ok := a.constantSeen(name)
 	if !ok || k.Type().Kind() != types.KindIntLit {
 		return 0, false
 	}

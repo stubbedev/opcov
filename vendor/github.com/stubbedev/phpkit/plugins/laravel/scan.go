@@ -19,8 +19,6 @@ const (
 	builderArg  = 1
 )
 
-// place is where a node stands: the class around it and the classes the
-// parameters of its method are typed with.
 type place struct {
 	class  string
 	params map[string]string
@@ -33,8 +31,6 @@ func (p place) called(f *phpfile.File, class ast.Expr) string {
 	return f.ClassName(class)
 }
 
-// receiver is what a method is called on: an object of the class, or with a
-// maker what that method of the class returns.
 type receiver struct{ class, maker string }
 
 func (p place) receiver(f *phpfile.File, object ast.Expr) receiver {
@@ -104,9 +100,6 @@ func paramClasses(f *phpfile.File, params ast.Nodes[ast.Param]) map[string]strin
 	return classes
 }
 
-// methodsAdded takes in a call that gives a class a method at run time. The
-// first arguments the class passes to the method by itself are no part of its
-// signature.
 func (found *Findings) methodsAdded(f *phpfile.File, in place, to receiver, method ast.Expr, list ast.ArgList, passed int) {
 	args := list.Args()
 	switch {

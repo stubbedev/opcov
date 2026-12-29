@@ -2,13 +2,13 @@ package analyzer
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/phpdoc"
-	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -36,14 +36,18 @@ type lambdaPlace struct {
 }
 
 type lambdaHead struct {
-	hinted uint32
-	doc    ast.Span
-	read   bool
+	hinted    uint32
+	doc       ast.Span
+	read      bool
+	templates []types.Type
 }
 
 func (a *Analyzer) argumentPlace(d declared, i int, args []argument) lambdaPlace {
 	if !a.reports(untypedLambdaCodes) {
 		return lambdaPlace{}
+	}
+	if known, ok := a.knownClosureParams(d, i, args); ok {
+		return lambdaPlace{hinted: uint32(known)}
 	}
 	c, ok := a.expectingCallee(d, args)
 	if !ok {
@@ -64,7 +68,7 @@ func (a *Analyzer) returnedPlace(value ast.Expr) lambdaPlace {
 }
 
 func (a *Analyzer) returnedParams(value ast.Expr) []types.Type {
-	if !isLambda(value) || a.fn.returns.IsNil() || !a.infersFromValidParts() {
+	if !isLambda(value) || a.fn.returns.IsNil() || !a.infersAsPsalm() {
 		return nil
 	}
 	signature, ok := signatureOf(a.declaredReturn())
@@ -72,6 +76,14 @@ func (a *Analyzer) returnedParams(value ast.Expr) []types.Type {
 		return nil
 	}
 	return a.boundParams(signature, nil, callee{})
+}
+
+func (a *Analyzer) returnedReturn(value ast.Expr) types.Type {
+	if !closureLiteral(value) || a.fn.returns.IsNil() || !a.infersAsPsalm() || a.declaredReturn().IsUnion() {
+		return types.Type{}
+	}
+	signature, _ := signatureOf(a.declaredReturn())
+	return signature.Return()
 }
 
 func (a *Analyzer) typedPlace(t types.Type, complete bool) lambdaPlace {
@@ -110,42 +122,37 @@ func isCallable(t types.Type) bool { return t.Kind() == types.KindCallable }
 
 func isClosure(t types.Type) bool { return isCallable(t) && t.Form() == types.Closure }
 
+func isNoClosure(t types.Type) bool { return !isClosure(t) }
+
 func (a *Analyzer) lambdaHead(lambda ast.Expr) lambdaHead {
 	place := a.closurePlace
 	a.closurePlace = lambdaPlace{}
-	if !a.reports(untypedLambdaCodes) {
+	if !a.infersAsPsalm() && !a.reports(untypedLambdaCodes) {
 		return lambdaHead{}
-	}
-	head := lambdaHead{hinted: place.hinted}
-	if a.handed == handedInArray {
-		head.hinted = a.itemPlace.hinted
 	}
 	doc, ok := a.tree.DocBefore(lambda.Span().Start)
 	if !ok {
 		doc, _ = a.tree.DocBefore(place.assigned)
 	}
-	head.doc = doc
-	if doc != (ast.Span{}) && a.infersFromValidParts() {
-		a.lambdaDoc.Parse(a.src.Text, doc)
-		head.read = true
+	head := a.readLambdaDoc(doc)
+	head.hinted = place.hinted
+	if a.handed == handedInArray {
+		head.hinted = a.itemPlace.hinted
+		if slices.Contains(a.strays, lambda.ID()) {
+			head.hinted = a.unexpectedPlace().hinted
+		}
 	}
 	return head
 }
 
-// lambdaParam gives the type that the docblock of a lambda declares for one of
-// its parameters.
 func (a *Analyzer) lambdaParam(head lambdaHead, name string) types.Type {
-	if !head.read {
-		return types.Type{}
-	}
-	return a.lambdaTag(phpdoc.TagParam, name)
+	t, _ := a.lambdaTag(head, phpdoc.TagParam, name)
+	return a.expand(t)
 }
 
 func (a *Analyzer) lambdaDocReturn(head lambdaHead) types.Type {
-	if !head.read {
-		return types.Type{}
-	}
-	return a.lambdaTag(phpdoc.TagReturn, codex.AnyName)
+	t, _ := a.lambdaTag(head, phpdoc.TagReturn, codex.AnyName)
+	return a.expand(t)
 }
 
 func (a *Analyzer) lambdaReturnSpan(native ast.Type, head lambdaHead, lambda ast.Span) ast.Span {
@@ -160,18 +167,6 @@ func (a *Analyzer) lambdaReturnSpan(native ast.Type, head lambdaHead, lambda ast
 	return lambda
 }
 
-func (a *Analyzer) lambdaTag(kind phpdoc.TagKind, name string) types.Type {
-	tag, ok := codex.BestTag(&a.lambdaDoc, kind, a.src.Text, name)
-	if !ok {
-		return types.Type{}
-	}
-	t, err := a.arena.FromDoc(tag.Type, docScope{a.src.Names, a.src.In, &a.fn, a.arena})
-	if err != nil {
-		return types.Type{}
-	}
-	return a.expand(t)
-}
-
 func (a *Analyzer) untypedLambdaParam(p ast.Param, head lambdaHead, i int) {
 	if uint32(i) < head.hinted || !p.Type().IsNil() || !a.enabled.has(MissingClosureParameterType) {
 		return
@@ -181,8 +176,12 @@ func (a *Analyzer) untypedLambdaParam(p ast.Param, head lambdaHead, i int) {
 	}
 }
 
+func (a *Analyzer) whollyMixed(t types.Type) bool {
+	return isUnknown(t) && !t.Joined() && !a.flow.mixed.lost && a.insideKnownClass()
+}
+
 func (a *Analyzer) untypedLambdaReturn(declared ast.Type, head lambdaHead, inferred types.Type, at ast.Span) {
-	if declared.IsNil() && (a.handed == notHanded || a.flow.mixedResult) && a.enabled.has(MissingClosureReturnType) && !a.documents(head.doc, phpdoc.TagReturn.String()) {
+	if declared.IsNil() && (a.handed == notHanded || a.flow.mixedResult) && a.reports(codes(MissingClosureReturnType)) && !a.documents(head.doc, phpdoc.TagReturn.String()) {
 		a.report(named(MissingClosureReturnType, at, inferred.Describe()))
 	}
 }
@@ -213,20 +212,18 @@ func (a *Analyzer) coercedKey(array, key types.Type, d ast.ArrayDimFetch, s *sco
 	if a.quiet > 0 || !a.enabled.has(ArrayKeyCoercion) {
 		return
 	}
-	if a.undefinedRead == definedRead && isArray(array) && isUnknown(key) && !a.uncheckedMixed(key) && !holdsNarrowKeys(array) && a.partlyKeyed(d.Dim(), s) {
+	if isUnknown(key) && !a.uncheckedMixed(key) && (a.undefinedRead == definedRead && isArray(array) && !holdsNarrowKeys(array) && a.partlyKeyed(d.Dim(), s) || a.joinedKey(array, key, d, s)) {
 		a.breach(ArrayKeyCoercion, d.Span(), msgArrayKeyCoercion, key, array)
 		return
 	}
-	if !a.anyOf(key, isArrayKey) {
+	if !a.openKey(key) || !a.allOf(a.filter(array, func(atom types.Type) bool { return !isFalseOrNull(atom) }), holdsNarrowKeys) {
 		return
 	}
-	if v, ok := ast.As[ast.Variable](d.Dim()); a.allOf(array, holdsNarrowKeys) && (!ok || !a.provenOffset(ast.VariableName(a.src.Text, v))) {
+	if _, held := a.pathHeld(d.Expr(), s); !held {
 		a.breach(ArrayKeyCoercion, d.Span(), msgArrayKeyCoercion, key, array)
 	}
 }
 
-// partlyKey tells whether one path assigned an unknown value and the other a
-// key, of which the join says no more than that it is unknown.
 func partlyKey(x, y *variable) bool {
 	return x.mixed != y.mixed && (isUnknown(x.typ) && arrayKeyed(y.typ) || isUnknown(y.typ) && arrayKeyed(x.typ))
 }
@@ -243,6 +240,14 @@ func arrayKeyed(t types.Type) bool {
 	return true
 }
 
+func (a *Analyzer) joinedKey(array, key types.Type, d ast.ArrayDimFetch, s *scope) bool {
+	if !key.Joined() || !key.Subtracted().IsNil() || !a.anyOf(array, func(atom types.Type) bool { return isArray(atom) && !types.IsEmptyShape(atom) }) {
+		return false
+	}
+	_, held := a.pathHeld(d.Expr(), s)
+	return !held
+}
+
 func (a *Analyzer) partlyKeyed(key ast.Expr, s *scope) bool {
 	v, ok := ast.As[ast.Variable](key)
 	if !ok {
@@ -252,9 +257,17 @@ func (a *Analyzer) partlyKeyed(key ast.Expr, s *scope) bool {
 	return ok && held.partly && isUnknown(held.typ)
 }
 
+func isListed(array types.Type) bool {
+	return array.Kind() == types.KindList || array.Kind() == types.KindShape && array.IsList() && array.Len() > 0
+}
+
 func holdsNarrowKeys(array types.Type) bool {
-	if array.Kind() != types.KindArray {
-		return array.Kind() == types.KindList
+	switch array.Kind() {
+	case types.KindList, types.KindShape:
+		return isListed(array)
+	case types.KindArray:
+	default:
+		return false
 	}
 	accepted := array.Key().Kind()
 	return accepted == types.KindString || accepted == types.KindInt
@@ -272,43 +285,22 @@ func (a *Analyzer) sumsUntyped(e ast.Expr, s *scope) bool {
 	return false
 }
 
-func (a *Analyzer) provenOffset(name string) bool {
-	proven := false
-	names := func(n ast.Node) bool {
-		v, ok := ast.As[ast.Variable](n)
-		proven = proven || ok && ast.VariableName(a.src.Text, v) == name
-		return !proven
-	}
-	ast.Walk(a.fn.body, func(n ast.Node) bool {
-		switch n.Kind() {
-		case ast.KindIsset:
-			ast.Walk(n, names)
-		case ast.KindAssign:
-			names(ast.Narrow[ast.Assign](n).Target().Node())
-		case ast.KindBinary:
-			if b := ast.Narrow[ast.Binary](n); b.Op() == token.Coalesce {
-				ast.Walk(b.Left(), names)
-			}
-		}
-		return !proven
-	})
-	return proven
-}
-
-// decidability tells whether parts of a union have a known and an open
-// truthiness. Psalm holds the ints of a union as one part, and its arrays.
 type decidability struct{ decided, open bool }
 
 func (d decidability) wholly() bool { return d.decided && !d.open }
 
 func (a *Analyzer) riskyOperand(e ast.Expr, t types.Type) {
-	if !t.IsUnion() || !a.reports(codes(RiskyTruthyFalsyComparison)) || !a.insideKnownClass() || a.holdsEveryScalar(t) || t.Benevolent() || e.Kind() == ast.KindTernary || a.untypedCall(e) {
+	if !t.IsUnion() || !a.reports(codes(RiskyTruthyFalsyComparison)) || !a.insideKnownClass() || t.Benevolent() || a.untypedCall(e) {
 		return
 	}
+	scalar := a.holdsEveryScalar(t)
 	var others, ints, arrays decidability
 	for atom := range t.Atoms() {
 		if isUnknown(atom) || unresolved(atom) || atom.Kind() == types.KindTemplate {
 			return
+		}
+		if scalar && isBoolean(atom) {
+			continue
 		}
 		clear := isBoolean(atom) || atom.Kind() == types.KindClassString || a.truthOf(atom) != types.MaybeTruthy
 		part := &others
@@ -324,6 +316,27 @@ func (a *Analyzer) riskyOperand(e ast.Expr, t types.Type) {
 		a.report(named(RiskyTruthyFalsyComparison, e.Span(), t.Describe()))
 	}
 }
+
+func (a *Analyzer) takenType(e ast.Expr, t types.Type, s *scope) types.Type {
+	if !isUnknown(t) || !a.reports(codes(RiskyTruthyFalsyComparison)) {
+		return t
+	}
+	if v, held := a.heldVariable(e, s); held && v.passed() {
+		return a.arena.Type(v.taken)
+	}
+	return t
+}
+
+func (a *Analyzer) emptyOperand(e ast.Expr, s *scope) types.Type {
+	t := a.expr(e, s)
+	d, ok := ast.As[ast.ArrayDimFetch](e)
+	if !ok || isUnknown(t) || !a.reports(codes(RiskyTruthyFalsyComparison)) || a.exists(e, s) || a.assignedFrom(d.Array(), buildsArray) {
+		return a.takenType(e, t, s)
+	}
+	return a.arena.Union(t, a.arena.Null())
+}
+
+func buildsArray(e ast.Expr) bool { return e.Kind() == ast.KindArray }
 
 func (a *Analyzer) assignedFrom(e ast.Expr, source func(ast.Expr) bool) bool {
 	v, ok := ast.As[ast.Variable](e)
@@ -347,12 +360,12 @@ func (a *Analyzer) callsRebound(e ast.Expr) bool {
 		return false
 	}
 	var name ast.Expr
-	rebinding := methodBind
+	rebinding := token.TextBind
 	switch callee := call.Callee(); callee.Kind() {
 	case ast.KindStaticCall:
 		name = ast.Narrow[ast.StaticCall](callee).Name()
 	case ast.KindMethodCall:
-		name, rebinding = ast.Narrow[ast.MethodCall](callee).Name(), methodBindTo
+		name, rebinding = ast.Narrow[ast.MethodCall](callee).Name(), token.TextBindTo
 	default:
 		return false
 	}
@@ -361,11 +374,12 @@ func (a *Analyzer) callsRebound(e ast.Expr) bool {
 }
 
 func (a *Analyzer) insideKnownClass() bool {
-	if a.fn.class == (codex.Class{}) {
-		return true
-	}
-	at := a.fn.class.Decl().Span()
-	for c := range a.fn.class.Decl().File().Classes() {
+	return !a.hidesAsPsalm() || a.fn.class == (codex.Class{}) || a.insideKnownClasses(a.fn.class.Decl())
+}
+
+func (a *Analyzer) insideKnownClasses(decl codex.ClassLike) bool {
+	at := decl.Span()
+	for c := range decl.File().Classes() {
 		if c.Span().Start > at.Start || c.Span().End < at.End {
 			continue
 		}
@@ -386,7 +400,7 @@ func (a *Analyzer) untypedCall(e ast.Expr) bool {
 	if !ok {
 		return false
 	}
-	fn, ok := a.cb.Function(name)
+	fn, ok := a.functionSeen(name)
 	return ok && fn.Type().IsNil()
 }
 
@@ -398,16 +412,13 @@ func (a *Analyzer) overrideNames(o *overriding) {
 	if !a.enabled.has(ParameterNameMismatch) || strings.HasPrefix(o.look.Name(), magicPrefix) {
 		return
 	}
-	child, parent := o.look.Member(), o.prototype.look.Member()
-	if parent.Flags()&symbols.Positional != 0 || strings.EqualFold(o.inherited(), token.TextArrayAccess) {
+	if strings.EqualFold(o.inherited(), token.TextArrayAccess) {
 		return
 	}
-	for i := range min(child.NumParams(), parent.NumParams()) {
-		c, p := child.Param(i), parent.Param(i)
-		if c.Name() == p.Name() || c.Flags()&symbols.Variadic != 0 || a.inheritsParamName(o.k, o.look.Name(), i, c.Name()) {
-			continue
+	for m := range (codex.Fitting{}).Renames(codex.Signature{Member: o.look.Member()}, codex.Signature{Member: o.prototype.look.Member()}) {
+		if !a.inheritsParamName(o.k, o.look.Name(), m.At-1, m.Param.Name()) {
+			a.reportFormatted(ParameterNameMismatch, m.Param.Span(), []any{subject{class: o.look.Declaring().Name(), name: o.look.Name()}, m.Param.Name(), m.Instead.Name()})
 		}
-		a.reportFormatted(ParameterNameMismatch, c.Span(), []any{subject{class: o.look.Declaring().Name(), name: o.look.Name()}, c.Name(), p.Name()})
 	}
 }
 

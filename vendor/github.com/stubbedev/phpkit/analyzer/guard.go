@@ -54,9 +54,9 @@ func guarded(s *scope, sym names.Symbol, name string) bool {
 }
 
 func (s *scope) appendGuards(dst []variable) []variable {
-	for _, v := range s.vars {
-		if v.path && (strings.HasPrefix(v.name, classGuards) || strings.HasPrefix(v.name, functionGuards) || isConstantKey(v.name)) {
-			dst = append(dst, v)
+	for _, v := range s.vars.of(markedVariable) {
+		if strings.HasPrefix(v.name, classGuards) || strings.HasPrefix(v.name, functionGuards) || isConstantKey(v.name) {
+			dst = append(dst, *v)
 		}
 	}
 	return dst
@@ -102,11 +102,9 @@ func (a *Analyzer) narrowGuard(e ast.Expr, s *scope) {
 		return
 	}
 	arg := args.Args().At(0).Value()
-	if c, ok := ast.As[ast.ClassConstFetch](arg); ok {
-		if ref, ok := codex.ClassOf(c.Class(), a.src); ok && strings.EqualFold(c.Name().Span().Text(a.src.Text), token.TextClass) {
-			s.narrowPath(guardKey(g, ref.Name), valued{})
-			return
-		}
+	if class, ok := a.classFetched(arg); ok {
+		s.narrowPath(guardKey(g, class), valued{})
+		return
 	}
 	a.quiet++
 	t := a.expr(arg, s)
@@ -119,6 +117,15 @@ func (a *Analyzer) narrowGuard(e ast.Expr, s *scope) {
 	}
 }
 
+func (a *Analyzer) classFetched(e ast.Expr) (string, bool) {
+	c, ok := ast.As[ast.ClassConstFetch](e)
+	if !ok || !strings.EqualFold(c.Name().Span().Text(a.src.Text), token.TextClass) {
+		return token.TextNone, false
+	}
+	ref, ok := codex.ClassOf(c.Class(), a.src)
+	return ref.Name, ok
+}
+
 func (a *Analyzer) silencedArguments(name string) codeSet {
 	if sym, ok := symbols.ExistenceCheck(name); ok && sym == names.Class {
 		return classCodes
@@ -126,16 +133,29 @@ func (a *Analyzer) silencedArguments(name string) codeSet {
 	return codeSet{}
 }
 
-func (a *Analyzer) callsNamed(c ast.Call, function string) bool {
-	fetch, ok := ast.As[ast.ConstFetch](c.Callee())
-	if !ok {
+// writesByName tells whether a call may write to any variable of the function it is in.
+func (a *Analyzer) writesByName(c ast.Call) bool {
+	name, ok := a.calleeName(c)
+	if !ok || !codex.WritesByName(name, c.Args()) {
 		return false
 	}
-	name := fetch.Name().Span().Text(a.src.Text)
-	if r, ok := a.src.Names.Lookup(fetch.Name().ID()); ok {
-		name = r.Effective()
+	called, _, found := a.calledFunction(c.Expr())
+	return found && codex.WritesByName(called, c.Args())
+}
+
+func (a *Analyzer) calleeName(c ast.Call) (string, bool) {
+	fetch, ok := ast.As[ast.ConstFetch](c.Callee())
+	if !ok {
+		return token.TextNone, false
 	}
-	if !strings.EqualFold(name, function) {
+	if r, ok := a.src.Names.Lookup(fetch.Name().ID()); ok {
+		return r.Effective(), true
+	}
+	return fetch.Name().Span().Text(a.src.Text), true
+}
+
+func (a *Analyzer) callsNamed(c ast.Call, function string) bool {
+	if name, ok := a.calleeName(c); !ok || !strings.EqualFold(name, function) {
 		return false
 	}
 	called, _, found := a.calledFunction(c.Expr())
@@ -143,12 +163,12 @@ func (a *Analyzer) callsNamed(c ast.Call, function string) bool {
 }
 
 func (a *Analyzer) constructedBy(k codex.Class, constructor ast.Block, s *scope, dst []variable) []variable {
-	if s.exited || rebuilt(k) || returns(constructor.Stmt()) || clonesWith(a.walking.members) {
+	if s.exited || rebuilt(k) || ast.HasReturn(constructor) || clonesWith(a.walking.members) {
 		return dst
 	}
-	for _, v := range s.vars {
-		if a.settledProperty(k, v) {
-			dst = append(dst, v)
+	for _, v := range s.vars.of(pathVariable) {
+		if a.settledProperty(k, *v) {
+			dst = append(dst, *v)
 		}
 	}
 	return dst
@@ -189,8 +209,8 @@ func clonesWith(members ast.Nodes[ast.Member]) bool {
 	return found
 }
 
-func setsReadonly(k codex.Class) bool {
-	for m := range k.Decl().Members() {
+func (a *Analyzer) setsReadonly(k codex.Class) bool {
+	for m := range k.Decl().Members(a) {
 		if m.Kind() == symbols.Property && nativelyReadonly(m) {
 			return true
 		}

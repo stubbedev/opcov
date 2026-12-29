@@ -23,7 +23,7 @@ func (p *parser) attributeGroup() ast.AttributeGroup {
 	attrs := ast.StartNodes[ast.Attribute](p.b)
 	for {
 		attrStart := p.start()
-		d := ast.AttributeData{Name: p.name()}
+		d := ast.AttributeData{Name: p.attributeName()}
 		if p.peek() == token.LeftParen {
 			d.Args = p.args()
 			p.attributeArgs(d.Args)
@@ -37,6 +37,16 @@ func (p *parser) attributeGroup() ast.AttributeGroup {
 	list := attrs.Finish()
 	p.expect(token.RightBracket)
 	return p.b.AddAttributeGroup(ast.AttributeGroupData{Attrs: list, Span: p.span(start)})
+}
+
+func (p *parser) attributeName() ast.Name {
+	if p.peek() == token.Static {
+		return p.keywordName(token.Static)
+	}
+	n := p.name()
+	p.classReferenceName(n)
+	p.relativeClassName(n)
+	return n
 }
 
 func isModifier(k token.Kind) bool {
@@ -295,11 +305,10 @@ func (p *parser) namedType() ast.Type {
 	var name ast.Name
 	switch k := p.peek(); k {
 	case token.Array, token.Callable, token.Static:
-		p.next()
+		name = p.keywordName(k)
 		if k == token.Static {
 			p.requires(token.PHP80, start, featureStaticReturnType)
 		}
-		name = p.b.AddName(ast.NameData{Span: p.span(start), Token: k})
 	default:
 		name = p.name()
 		p.qualifiedTypeName(name)
@@ -344,7 +353,7 @@ func (p *parser) classReferenceName(n ast.Name) {
 	}
 }
 
-func (p *parser) relativeClassConstName(n ast.Name) {
+func (p *parser) relativeClassName(n ast.Name) {
 	if word, single := p.qualifiedWord(n); single && n.Token() == token.NameRelative && p.version >= token.PHP81 && token.IsClassFetchWord(word) {
 		p.invalidClassName(n)
 	}
@@ -433,8 +442,17 @@ func (p *parser) declaredNames(role string) ast.Nodes[ast.Name] {
 
 func (p *parser) reservedName(n ast.Name, role string) {
 	p.classReferenceName(n)
-	if text := n.Span().Text(p.src); n.Token() == token.Identifier && (token.EqualFoldASCII(text, token.TextSelf) || token.EqualFoldASCII(text, token.TextParent)) {
-		p.errorAt(n.Span(), fmt.Sprintf(msgReservedClassName, quoted(text), role))
+	word, single := p.qualifiedWord(n)
+	if (n.Token() == token.Identifier || single && n.Token() == token.NameRelative) && token.IsClassFetchWord(word) {
+		p.errorAt(n.Span(), fmt.Sprintf(msgReservedClassName, quoted(word), role))
+	}
+}
+
+func (p *parser) adaptedName(n ast.Name) {
+	if p.version >= token.PHP80 {
+		p.reservedName(n, roleTrait)
+	} else {
+		p.classReferenceName(n)
 	}
 }
 
@@ -736,7 +754,7 @@ func (p *parser) isHook(name ast.Identifier, hook string) bool {
 
 func (p *parser) traitUse(start uint32, doc ast.Span) ast.Member {
 	p.next()
-	d := ast.TraitUseData{Doc: doc, Traits: p.classNames()}
+	d := ast.TraitUseData{Doc: doc, Traits: p.declaredNames(roleTrait)}
 	if p.accept(token.LeftBrace) {
 		adaptations := ast.StartNodes[ast.TraitAdaptation](p.b)
 		for p.peek() != token.RightBrace && p.peek() != eof {
@@ -758,13 +776,16 @@ func (p *parser) adaptation() ast.TraitAdaptation {
 	var d ast.TraitAdaptationData
 	if n := p.nameTokens(); n > 0 && p.peekAt(n) == token.DoubleColon {
 		d.Trait = p.name()
-		p.classReferenceName(d.Trait)
+		p.adaptedName(d.Trait)
 		p.next()
 	}
 	d.Method = p.memberName()
 	switch {
 	case p.accept(token.InsteadOf):
-		d.InsteadOf = p.classNames()
+		d.InsteadOf = p.names()
+		for _, n := range d.InsteadOf.All() {
+			p.adaptedName(n)
+		}
 	case p.expect(token.As):
 		if k := p.peek(); isModifier(k) && k != token.Var {
 			d.Modifier = p.modifier()
@@ -777,12 +798,4 @@ func (p *parser) adaptation() ast.TraitAdaptation {
 	p.expect(token.Semicolon)
 	d.Span = p.span(start)
 	return p.b.AddTraitAdaptation(d)
-}
-
-func (p *parser) classNames() ast.Nodes[ast.Name] {
-	names := p.names()
-	for _, n := range names.All() {
-		p.classReferenceName(n)
-	}
-	return names
 }

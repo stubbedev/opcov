@@ -55,6 +55,8 @@ func (s *scanner) valueType(e ast.Expr) types.Type {
 		return s.propertyFetch(ast.Narrow[ast.PropertyFetch](e))
 	case ast.KindArray:
 		return s.array(ast.Narrow[ast.Array](e))
+	case ast.KindArrayDimFetch:
+		return s.item(ast.Narrow[ast.ArrayDimFetch](e))
 	case ast.KindUnary:
 		return s.unary(ast.Narrow[ast.Unary](e))
 	case ast.KindBinary:
@@ -178,9 +180,10 @@ func (s *scanner) constFetch(fetch ast.ConstFetch) types.Type {
 }
 
 func (s *scanner) source() Source {
-	return Source{s.src, s.names, Enclosing{Self: s.scope.self, Parent: s.scope.parent, Kind: s.scope.kind}}
+	return Source{s.path, s.src, s.names, Enclosing{Self: s.scope.self, Parent: s.scope.parent, Kind: s.scope.kind}}
 }
 
+// Enclosing is the class around a node, which self and parent stand for.
 type Enclosing struct {
 	Self   string
 	Parent string
@@ -201,11 +204,14 @@ func (e Enclosing) ParentType(a *types.Arena) (types.Type, bool) {
 	return types.Type{}, false
 }
 
+// ClassRef is a class that is named in code. Late tells that it is that of static or $this.
 type ClassRef struct {
 	Name string
 	Late types.Late
 }
 
+// ClassOf gives the class that an expression names before a double colon, and false for one that
+// is computed.
 func ClassOf(e ast.Expr, src Source) (ClassRef, bool) {
 	if fetch, ok := ast.As[ast.ConstFetch](e); ok && !e.Parenthesized() {
 		return ClassNamed(fetch.Name(), src)
@@ -228,6 +234,7 @@ func ParentNamed(e ast.Expr, src Source) bool {
 	return ClassKeyword(e, src.Text)
 }
 
+// ClassNamed gives the class that a name stands for, with self, static and parent.
 func ClassNamed(name ast.Name, src Source) (ClassRef, bool) {
 	if r, ok := src.Names.Lookup(name.ID()); ok {
 		return ClassRef{Name: r.Name}, true
@@ -339,7 +346,7 @@ func (s *scanner) binary(b ast.Binary) types.Type {
 }
 
 func (s *scanner) folded(op types.Operator, l, r types.Type) types.Type {
-	if deferredValue(l) || deferredValue(r) {
+	if deferredValue(l) || deferredValue(r) || op == types.Sum && l.Kind() == types.KindShape && r.Kind() == types.KindShape {
 		return s.arena.Operator(op, l, r)
 	}
 	t, _ := s.arena.Binary(op, l, r)
@@ -350,24 +357,105 @@ func deferredValue(t types.Type) bool {
 	return t.Kind() == types.KindClassConst || t.Kind() == types.KindOperator
 }
 
+func (s *scanner) item(fetch ast.ArrayDimFetch) types.Type {
+	array, key := s.valueType(fetch.Array()), s.valueType(fetch.Dim())
+	if array.IsNil() || key.IsNil() {
+		return types.Type{}
+	}
+	if deferredValue(array) || deferredValue(key) {
+		return s.arena.Operator(types.Item, array, key)
+	}
+	return s.arena.Item(array, key)
+}
+
 func (s *scanner) array(arr ast.Array) types.Type {
-	a := s.arena
 	items := arr.Items()
 	if items.Len() > maxShapeItems {
 		return s.generalArray(items)
 	}
+	var array types.Type
+	for at := 0; at < items.Len() || array.IsNil(); {
+		if item, ok := unpackedAt(items, at); ok {
+			spread := s.valueType(item.Value())
+			if spread.IsNil() {
+				return s.generalArray(items)
+			}
+			if array.IsNil() {
+				array = s.arena.Shape(types.ShapeSpec{})
+			}
+			array = s.spread(array, spread)
+			at++
+			continue
+		}
+		run, ok := s.shapeRun(items, at)
+		switch {
+		case !ok:
+			return s.generalArray(items)
+		case array.IsNil():
+			array = run.shape
+		case run.numbered:
+			return s.generalArray(items)
+		default:
+			array = s.spread(array, run.shape)
+		}
+		at = run.end
+	}
+	return array
+}
+
+func unpackedAt(items ast.Nodes[ast.ArrayItem], at int) (ast.ArrayItem, bool) {
+	if at >= items.Len() {
+		return ast.ArrayItem{}, false
+	}
+	item := items.At(at)
+	return item, !item.IsNil() && item.Unpack()
+}
+
+func (s *scanner) spread(array, spread types.Type) types.Type {
+	if deferredValue(array) || deferredValue(spread) || keyedByConstant(array) || keyedByConstant(spread) {
+		return s.arena.Operator(types.Spread, array, spread)
+	}
+	return s.arena.Spread(array, spread)
+}
+
+func keyedByConstant(t types.Type) bool {
+	if t.Kind() != types.KindShape {
+		return false
+	}
+	for item := range t.Elems() {
+		if constantKey(item) {
+			return true
+		}
+	}
+	return false
+}
+
+type shapeRun struct {
+	shape    types.Type
+	end      int
+	numbered bool
+}
+
+func (s *scanner) shapeRun(items ast.Nodes[ast.ArrayItem], from int) (shapeRun, bool) {
+	a := s.arena
 	mark := len(s.items)
 	defer func() { s.items = s.items[:mark] }()
+	run := shapeRun{end: from}
 	next, list, constants := int64(0), true, false
-	for _, item := range items.All() {
-		if item.IsNil() || item.Unpack() || item.ByRef() {
-			return s.generalArray(items)
+	for ; run.end < items.Len(); run.end++ {
+		item := items.At(run.end)
+		if item.IsNil() || item.ByRef() {
+			return shapeRun{}, false
+		}
+		if item.Unpack() {
+			break
 		}
 		key := a.IntLit(next)
 		if k := item.Key(); !k.IsNil() {
 			key = s.shapeKey(k)
+			run.numbered = run.numbered || key.Kind() == types.KindIntLit || key.Kind() == types.KindClassConst
 		} else if constants {
-			return s.generalArray(items)
+			return shapeRun{}, false
 		}
 		switch key.Kind() {
 		case types.KindIntLit:
@@ -378,13 +466,14 @@ func (s *scanner) array(arr ast.Array) types.Type {
 		case types.KindClassConst:
 			list, constants = false, true
 		default:
-			return s.generalArray(items)
+			return shapeRun{}, false
 		}
 		value := s.orMixed(s.valueType(item.Value()))
 		s.items = append(s.items, a.ShapeItem(key, value, false))
 	}
 	shape := s.items[mark:]
-	return a.Shape(types.ShapeSpec{Items: shape, List: list && len(shape) > 0})
+	run.shape = a.Shape(types.ShapeSpec{Items: shape, List: list && len(shape) > 0})
+	return run, true
 }
 
 func (s *scanner) shapeKey(k ast.Expr) types.Type {
@@ -403,7 +492,9 @@ func (s *scanner) orMixed(t types.Type) types.Type {
 }
 
 func (s *scanner) generalArray(items ast.Nodes[ast.ArrayItem]) types.Type {
-	j := arrayJoin{list: true, size: types.MaybeEmpty, limit: minJoinSize}
+	keys, values := len(s.joinedKeys), len(s.joinedValues)
+	defer func() { s.joinedKeys, s.joinedValues = s.joinedKeys[:keys], s.joinedValues[:values] }()
+	j := arrayJoin{keys: keys, values: values, list: true, size: types.MaybeEmpty, limit: minJoinSize}
 	if s.arena == s.joining {
 		for _, item := range items.All() {
 			j.add(s, item)
@@ -423,10 +514,10 @@ func (s *scanner) generalArray(items ast.Nodes[ast.ArrayItem]) types.Type {
 }
 
 type arrayJoin struct {
-	key, value types.Type
-	list       bool
-	size       types.Size
-	limit      int
+	keys, values int
+	list         bool
+	size         types.Size
+	limit        int
 }
 
 func (j *arrayJoin) add(s *scanner, item ast.ArrayItem) {
@@ -436,7 +527,8 @@ func (j *arrayJoin) add(s *scanner, item ast.ArrayItem) {
 	a := s.arena
 	if item.Unpack() {
 		j.list = false
-		j.key, j.value = a.Union(j.key, a.ArrayKey()), a.UnresolvedMixed()
+		s.joinedKeys = append(s.joinedKeys, a.ArrayKey())
+		s.joinedValues = append(s.joinedValues[:j.values], a.UnresolvedMixed())
 		return
 	}
 	j.size = types.NonEmptySize
@@ -447,23 +539,31 @@ func (j *arrayJoin) add(s *scanner, item ast.ArrayItem) {
 			k = a.ArrayKey()
 		}
 	}
-	j.key, j.value = a.Union(j.key, k), a.Union(j.value, s.orMixed(s.valueType(item.Value())))
+	v := s.orMixed(s.valueType(item.Value()))
+	s.joinedKeys, s.joinedValues = append(s.joinedKeys, k), append(s.joinedValues, v)
+}
+
+func (j *arrayJoin) joined(s *scanner) (key, value types.Type) {
+	return s.arena.Union(s.joinedKeys[j.keys:]...), s.arena.Union(s.joinedValues[j.values:]...)
 }
 
 func (j *arrayJoin) compact(s *scanner) {
 	if s.joining.Size() < j.limit {
 		return
 	}
+	key, value := j.joined(s)
 	s.joining, s.spare = s.spare, s.joining
 	s.joining.Reset()
 	s.arena = s.joining
-	j.key, j.value = s.joining.Import(j.key), s.joining.Import(j.value)
+	s.joinedKeys = append(s.joinedKeys[:j.keys], s.joining.Import(key))
+	s.joinedValues = append(s.joinedValues[:j.values], s.joining.Import(value))
 	j.limit = max(minJoinSize, compactedGrowth*s.joining.Size())
 }
 
 func (j *arrayJoin) array(s *scanner) types.Type {
+	key, value := j.joined(s)
 	if j.list {
-		return s.arena.List(s.orMixed(j.value), j.size)
+		return s.arena.List(s.orMixed(value), j.size)
 	}
-	return s.arena.Array(s.orMixed(j.key), s.orMixed(j.value), j.size)
+	return s.arena.Array(s.orMixed(key), s.orMixed(value), j.size)
 }

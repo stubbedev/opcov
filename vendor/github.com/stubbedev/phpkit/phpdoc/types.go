@@ -31,6 +31,7 @@ type node struct {
 	count    uint32
 }
 
+// Type is a type as it is written in a doc comment. codex makes a types.Type of it.
 type Type struct {
 	d  *Doc
 	id TypeID
@@ -51,6 +52,7 @@ func (t Type) Kind() TypeKind { return t.node().kind }
 
 func (t Type) Span() ast.Span { return t.node().span }
 
+// Text is the type as written. String gives it in one form.
 func (t Type) Text() string {
 	if t.IsNil() {
 		return token.TextNone
@@ -58,6 +60,7 @@ func (t Type) Text() string {
 	return t.Span().Text(t.d.src)
 }
 
+// VariableName is Text without a leading $.
 func (t Type) VariableName() string { return strings.TrimPrefix(t.Text(), token.TextVariablePrefix) }
 
 func (t Type) has(f flag) bool { return t.node().flags&f != 0 }
@@ -82,8 +85,11 @@ func (t Type) pick(s kindSet, id TypeID) Type {
 	return Type{t.d, id}
 }
 
+// Inner is what ?T, T[], T[K], a parameter of a callable and an argument with a variance
+// hold: T.
 func (t Type) Inner() Type { return t.pick(innerKinds, t.node().a) }
 
+// Base is the name before the <, { or ( of a generic type, a shape or a callable.
 func (t Type) Base() Type {
 	base := t.pick(baseKinds, t.node().a)
 	if t.Kind() == KindCallable && base.Kind() == KindGeneric {
@@ -92,6 +98,7 @@ func (t Type) Base() Type {
 	return base
 }
 
+// Templates gives the template types that a callable declares.
 func (t Type) Templates() iter.Seq[Type] {
 	return func(yield func(Type) bool) {
 		if head := t.pick(callableKinds, t.node().a); head.Kind() == KindGeneric {
@@ -100,6 +107,7 @@ func (t Type) Templates() iter.Seq[Type] {
 	}
 }
 
+// Key is that of an item of a shape, or the K of T[K].
 func (t Type) Key() Type {
 	if t.Kind() == KindOffset {
 		return t.pick(offsetKinds, t.node().b)
@@ -107,12 +115,16 @@ func (t Type) Key() Type {
 	return t.pick(shapeItemKinds, t.node().a)
 }
 
+// Value is the type of an item of a shape. That of T[] is Inner.
 func (t Type) Value() Type { return t.pick(shapeItemKinds, t.node().b) }
 
+// Return is what a callable returns.
 func (t Type) Return() Type { return t.pick(callableKinds, t.node().b) }
 
+// Class is the A of A::B.
 func (t Type) Class() Type { return t.pick(constFetchKinds, t.node().a) }
 
+// Name is the B of A::B, or the variable of a parameter of a callable.
 func (t Type) Name() Type { return t.pick(nameKinds, t.node().b) }
 
 func (t Type) part(s kindSet, i int) Type {
@@ -123,15 +135,22 @@ func (t Type) part(s kindSet, i int) Type {
 	return Type{t.d, t.d.lists[n.list+uint32(i)]}
 }
 
+// Subject is the S of the conditional type (S is T ? A : B), of which Target is T, Then is A
+// and Else is B.
 func (t Type) Subject() Type { return t.part(conditionalKinds, conditionSubject) }
 func (t Type) Target() Type  { return t.part(conditionalKinds, conditionTarget) }
 func (t Type) Then() Type    { return t.part(conditionalKinds, conditionThen) }
 func (t Type) Else() Type    { return t.part(conditionalKinds, conditionElse) }
 
-func (t Type) Bound() Type   { return t.part(templateKinds, templateBound) }
+// Bound is what a template type of a callable is limited to by of or as.
+func (t Type) Bound() Type { return t.part(templateKinds, templateBound) }
+
+// Lower is what a template type of a callable is limited to by super.
 func (t Type) Lower() Type   { return t.part(templateKinds, templateLower) }
 func (t Type) Default() Type { return t.part(templateKinds, templateDefault) }
 
+// Elems gives the members of a union or an intersection, the arguments of a generic type,
+// the items of a shape and the parameters of a callable.
 func (t Type) Elems() iter.Seq[Type] {
 	return func(yield func(Type) bool) {
 		n := t.node()
@@ -146,6 +165,7 @@ func (t Type) Elems() iter.Seq[Type] {
 	}
 }
 
+// Len is the number of Elems.
 func (t Type) Len() int {
 	if !listKinds.has(t.Kind()) {
 		return 0
@@ -153,12 +173,18 @@ func (t Type) Len() int {
 	return int(t.node().count)
 }
 
+// Optional tells that an item of a shape or a parameter may be left out.
 func (t Type) Optional() bool { return t.has(flagOptional) }
 func (t Type) ByRef() bool    { return t.has(flagByRef) }
 func (t Type) Variadic() bool { return t.has(flagVariadic) }
-func (t Type) Negated() bool  { return t.has(flagNegated) }
+
+// Negated tells that a conditional type asks with is not.
+func (t Type) Negated() bool { return t.has(flagNegated) }
+
+// Unsealed tells that a shape ends in ... and may have other items.
 func (t Type) Unsealed() bool { return t.has(flagUnsealed) }
 
+// DefaultsToNull tells that a parameter of a @method has the default null.
 func (t Type) DefaultsToNull() bool { return t.has(flagNullDefault) }
 
 func (t Type) Variance() Variance { return t.node().variance }
@@ -177,6 +203,8 @@ const (
 	templateParts
 )
 
+// String writes the type in one form, however it is spaced and put in parentheses in the
+// source.
 func (t Type) String() string {
 	var b strings.Builder
 	t.format(&b)

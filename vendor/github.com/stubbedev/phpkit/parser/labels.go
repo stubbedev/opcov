@@ -2,7 +2,6 @@ package parser
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -16,20 +15,21 @@ type functionNames struct {
 	captured int
 	statics  []ast.Span
 	labels   []ast.Span
-	gotos    []ast.Span
-	loops    []ast.Span
-	finals   []ast.Span
-	leaves   []leave
+	loops    regions
+	finals   regions
+	jumps    []jump
+	first    map[string]ast.Span
 }
 
-// leave is a break or continue and how many loops it ends.
-type leave struct {
-	at     ast.Span
-	levels int
+// jump is a goto, or a break or continue and how many loops it ends.
+type jump struct {
+	at      ast.Span
+	toLabel bool
+	levels  int
 }
 
 func (n functionNames) emptied() functionNames {
-	return functionNames{statics: n.statics[:0], labels: n.labels[:0], gotos: n.gotos[:0], loops: n.loops[:0], finals: n.finals[:0], leaves: n.leaves[:0]}
+	return functionNames{statics: n.statics[:0], labels: n.labels[:0], loops: n.loops[:0], finals: n.finals[:0], jumps: n.jumps[:0], first: n.first}
 }
 
 func (n *functionNames) enter(node ast.Node, src string) bool {
@@ -41,17 +41,17 @@ func (n *functionNames) enter(node ast.Node, src string) bool {
 	case ast.KindLabel:
 		n.labels = append(n.labels, ast.Narrow[ast.Label](node).Name().Span())
 	case ast.KindGoto:
-		n.gotos = append(n.gotos, ast.Narrow[ast.Goto](node).Label().Span())
+		n.jumps = append(n.jumps, jump{at: ast.Narrow[ast.Goto](node).Label().Span(), toLabel: true})
 	case ast.KindWhile, ast.KindDoWhile, ast.KindFor, ast.KindForeach, ast.KindSwitch:
-		n.loops = append(n.loops, node.Span())
+		n.loops = n.loops.with(node.Span())
 	case ast.KindTry:
 		if finally := ast.Narrow[ast.Try](node).Finally(); !finally.IsNil() {
-			n.finals = append(n.finals, finally.Span())
+			n.finals = n.finals.with(finally.Span())
 		}
 	case ast.KindBreak:
-		n.leaves = append(n.leaves, leave{at: node.Span(), levels: jumpedLevels(ast.Narrow[ast.Break](node).Levels(), src)})
+		n.jumps = append(n.jumps, jump{at: node.Span(), levels: jumpedLevels(ast.Narrow[ast.Break](node).Levels(), src)})
 	case ast.KindContinue:
-		n.leaves = append(n.leaves, leave{at: node.Span(), levels: jumpedLevels(ast.Narrow[ast.Continue](node).Levels(), src)})
+		n.jumps = append(n.jumps, jump{at: node.Span(), levels: jumpedLevels(ast.Narrow[ast.Continue](node).Levels(), src)})
 	}
 	return true
 }
@@ -97,27 +97,42 @@ func (p *parser) fileNames() {
 }
 
 func (p *parser) checkNames() {
-	n := p.inFunction
+	n := &p.inFunction
+	if n.first == nil {
+		n.first = map[string]ast.Span{}
+	}
+	defer clear(n.first)
 	if p.version >= token.PHP83 {
 		for i, v := range n.statics {
-			if i >= n.captured && repeats(n.statics[:i], v, p.src) {
+			if n.repeats(v, p.src) && i >= n.captured {
 				p.errorAt(v, fmt.Sprintf(msgRepeatedStatic, v.Text(p.src)))
 			}
 		}
+		clear(n.first)
 	}
-	for i, label := range n.labels {
-		if repeats(n.labels[:i], label, p.src) {
+	for _, label := range n.labels {
+		if n.repeats(label, p.src) {
 			p.errorAt(label, fmt.Sprintf(msgRepeatedLabel, quoted(label.Text(p.src))))
 		}
 	}
-	for _, jump := range n.gotos {
-		if n.entersLoop(jump, p.src) {
-			p.errorAt(jump, msgGotoIntoLoop)
+	n.loops.nest()
+	n.finals.nest()
+	for _, j := range n.jumps {
+		switch {
+		case j.toLabel:
+			p.checkGoto(j.at)
+		case n.leavesFinally(j):
+			p.errorAt(j.at, msgLeavesFinally)
 		}
 	}
-	for _, finally := range n.finals {
-		p.finallyJumps(finally)
+}
+
+func (n *functionNames) repeats(name ast.Span, src string) bool {
+	_, repeated := n.first[name.Text(src)]
+	if !repeated {
+		n.first[name.Text(src)] = name
 	}
+	return repeated
 }
 
 func (p *parser) enterNamed(n ast.Node) bool { return p.inFunction.enter(n, p.src) }
@@ -133,44 +148,44 @@ func jumpedLevels(levels ast.Expr, src string) int {
 	return n
 }
 
-func (p *parser) finallyJumps(finally ast.Span) {
-	n := p.inFunction
-	for _, jump := range n.gotos {
-		label, ok := n.labelNamed(jump, p.src)
-		switch from := surrounds(finally, jump); {
-		case !ok || from == surrounds(finally, label):
-		case from:
-			p.errorAt(jump, msgLeavesFinally)
-		default:
-			p.errorAt(jump, msgGotoIntoFinally)
+// checkGoto reports a goto into a loop, or one that leaves or enters a finally
+// block. PHP tells of the first try whose finally block is around only one end.
+func (p *parser) checkGoto(at ast.Span) {
+	n := &p.inFunction
+	label, ok := n.first[at.Text(p.src)]
+	if !ok {
+		return
+	}
+	if loop := n.loops.around(label); loop != outside && !surrounds(n.loops[loop].at, at) {
+		p.errorAt(at, msgGotoIntoLoop)
+		return
+	}
+	finals := n.finals
+	from, to := finals.around(at), finals.around(label)
+	left, entered := outside, outside
+	for from != to {
+		if finals.depth(from) >= finals.depth(to) {
+			left, from = from, finals[from].outer
+		} else {
+			entered, to = to, finals[to].outer
 		}
 	}
-	for _, jump := range n.leaves {
-		if !surrounds(finally, jump.at) {
-			continue
-		}
-		within := 0
-		for _, loop := range n.loops {
-			if surrounds(finally, loop) && surrounds(loop, jump.at) {
-				within++
-			}
-		}
-		if within < jump.levels && n.loopsAround(finally) {
-			p.errorAt(jump.at, msgLeavesFinally)
-		}
+	switch {
+	case left != outside && (entered == outside || finals[left].order < finals[entered].order):
+		p.errorAt(at, msgLeavesFinally)
+	case entered != outside:
+		p.errorAt(at, msgGotoIntoFinally)
 	}
 }
 
-func (n functionNames) loopsAround(at ast.Span) bool {
-	return slices.ContainsFunc(n.loops, func(loop ast.Span) bool { return surrounds(loop, at) })
-}
-
-func (n functionNames) labelNamed(jump ast.Span, src string) (ast.Span, bool) {
-	i := slices.IndexFunc(n.labels, func(label ast.Span) bool { return label.Text(src) == jump.Text(src) })
-	if i < 0 {
-		return ast.Span{}, false
+func (n *functionNames) leavesFinally(j jump) bool {
+	ended := n.loops.depth(n.loops.around(j.at)) - j.levels
+	for i := n.finals.around(j.at); i != outside; i = n.finals[i].outer {
+		if loops := n.loops.depth(n.loops.around(n.finals[i].at)); loops > 0 && ended < loops {
+			return true
+		}
 	}
-	return n.labels[i], true
+	return false
 }
 
 func (p *parser) nestedClasses(body ast.Block) {
@@ -186,22 +201,4 @@ func (p *parser) nestedClasses(body ast.Block) {
 		}
 		return true
 	})
-}
-
-func repeats(before []ast.Span, named ast.Span, src string) bool {
-	for _, other := range before {
-		if other.Text(src) == named.Text(src) {
-			return true
-		}
-	}
-	return false
-}
-
-func (n functionNames) entersLoop(jump ast.Span, src string) bool {
-	label, ok := n.labelNamed(jump, src)
-	return ok && slices.ContainsFunc(n.loops, func(loop ast.Span) bool { return surrounds(loop, label) && !surrounds(loop, jump) })
-}
-
-func surrounds(outer, inner ast.Span) bool {
-	return outer.Start <= inner.Start && inner.End <= outer.End
 }

@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"math"
 	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -47,9 +48,16 @@ func (a *Analyzer) capturedByRef(e ast.Expr) bool {
 	return false
 }
 
-func (a *Analyzer) checkOffsetWrite(d ast.ArrayDimFetch, container, key, value types.Type, s *scope) {
+func (a *Analyzer) writtenKey(container, key types.Type, d ast.ArrayDimFetch, s *scope) {
 	if !a.reportedWithin(d.Span(), codes(MixedArrayOffset), d.Span()) {
 		a.mixedKey(container, key, d, s)
+	}
+}
+
+func (a *Analyzer) checkOffsetWrite(d ast.ArrayDimFetch, container, key, value types.Type, s *scope) {
+	a.writtenKey(container, key, d, s)
+	if d.Dim().IsNil() {
+		a.appendedTo(container, d.Span())
 	}
 	if !d.Dim().IsNil() && (!isUnknown(key) || !a.capturedByRef(d.Expr())) && !a.reportedWithin(d.Span(), arrayKeyCodes, d.Dim().Span()) {
 		a.arrayKey(container, key, d.Dim())
@@ -62,9 +70,10 @@ func (a *Analyzer) checkOffsetWrite(d ast.ArrayDimFetch, container, key, value t
 		return
 	}
 	if a.writtenOffsetInaccessible(d, container, s) {
-		a.report(typed(InvalidArrayAccess, d.Span(), offsetText(d, key, a.src.Text), container))
+		a.misaccessed(InvalidArrayAccess, d, key, container)
 	} else {
 		a.checkWrittenKey(d, container, key)
+		a.provenPosition(d, container, key)
 		a.checkWrittenValue(d, container, value)
 	}
 	for {
@@ -96,7 +105,7 @@ func (a *Analyzer) checkFailedContainers(d ast.ArrayDimFetch, s *scope) {
 			a.quiet++
 			key := a.expr(d.Dim(), s)
 			a.quiet--
-			a.report(typed(MixedArrayAccess, d.Span(), offsetText(d, key, a.src.Text), a.arena.Mixed(types.MixedAny)))
+			a.misaccessed(MixedArrayAccess, d, key, a.arena.Mixed(types.MixedAny))
 		}
 		d = inner
 	}
@@ -151,19 +160,70 @@ func (a *Analyzer) checkWrittenValue(d ast.ArrayDimFetch, container, value types
 	}
 }
 
+// provenPosition reports a write to a string at what may be a position before its start: PHP
+// warns and leaves the string as it is. It makes a string longer to write past the end.
+func (a *Analyzer) provenPosition(d ast.ArrayDimFetch, container, key types.Type) {
+	if !a.anyOf(key, mayCountFromEnd) || !a.reports(codes(UnprovenOffset)) {
+		return
+	}
+	for atom := range container.Atoms() {
+		if isString(atom) && !a.startsAfter(atom, key) {
+			a.breach(UnprovenOffset, d.Span(), msgUnprovenOffset, key, container)
+			return
+		}
+	}
+}
+
+func mayCountFromEnd(key types.Type) bool { return isInt(key) && !nonNegative(key) }
+
+// startsAfter tells whether a string is long enough for a position counted from its end.
+func (a *Analyzer) startsAfter(text, key types.Type) bool {
+	length := int64(0)
+	switch {
+	case text.Kind() == types.KindStringLit:
+		length = int64(len(text.Literal()))
+	case text.NonEmpty():
+		length = 1
+	}
+	return a.allOf(key, func(atom types.Type) bool {
+		within, bounded := intBounds(atom)
+		return !bounded || within.HasMin && within.Min >= -length
+	})
+}
+
 // provenByte reports what a string offset cannot store as it is: PHP throws for
 // an empty string and drops all but the first byte of a longer one.
 func (a *Analyzer) provenByte(value types.Type, at ast.Span) {
-	if isUnknown(value) || !a.reports(codes(UncaughtError, UnprovenOffset)) {
-		return
-	}
+	value = a.orMixed(value)
 	text := a.arena.ToString(value)
 	if !a.allOf(text, nonEmptyText) {
+		a.throwingEffect()
 		a.provenCaught(a.arena.Named(token.TextError, types.Exact), at)
 	}
 	if !a.allOf(text, oneByte) {
 		a.breach(UnprovenOffset, at, msgOnlyFirstByte, value)
 	}
+}
+
+// onlyAssigned notes the Error that PHP throws where an offset of a string is anything but
+// read or assigned to: unset, referred to, or worked out anew from what it holds.
+func (a *Analyzer) onlyAssigned(target ast.Expr, s *scope) {
+	d, ok := ast.As[ast.ArrayDimFetch](target)
+	if !ok || d.Dim().IsNil() || a.fn.effects == nil && !a.reports(codes(UncaughtError)) {
+		return
+	}
+	read := s
+	if !repeatable(d.Array()) {
+		read = a.clone(s)
+		defer a.release(read)
+	}
+	if container := a.quietly(d.Array(), read).typ; container.IsNil() || !a.anyOf(container, isString) {
+		return
+	}
+	thrown := a.arena.Named(token.TextError, types.Exact)
+	a.throwingEffect()
+	a.noteThrow(thrown, thrownImplicitly, target.Span())
+	a.provenCaught(thrown, target.Span())
 }
 
 func (a *Analyzer) checkCoalescedOffsetValue(target ast.Expr, value types.Type, s *scope) {
@@ -272,7 +332,7 @@ func (a *Analyzer) arrayMayHold(atom, key types.Type) bool {
 			return a.shapePresence(atom, key) != absent
 		}
 		k, _ := a.keyValue(atom)
-		return a.check.Intersect(a.arena, k, key).Kind() != types.KindNever
+		return !a.check.Disjoint(k, key)
 	case types.KindList:
 		return !a.allOf(key, neverInteger) && a.listPresence(atom, key) != absent
 	case types.KindArray:
@@ -297,9 +357,15 @@ func (a *Analyzer) checkWrittenKey(d ast.ArrayDimFetch, container, key types.Typ
 		key = a.arena.Null()
 	}
 	within := func(fits func(types.Type) bool) bool { return a.keyWithin(key, fits) }
-	if !a.rejectsWrite(container, func(atom types.Type) offsetFit { return a.keyFit(atom, within) }) {
+	if !a.rejectsWrite(container, func(atom types.Type) offsetFit {
+		if d.Dim().IsNil() && countedOut(atom) {
+			return offsetRejected
+		}
+		return a.keyFit(atom, within)
+	}) {
 		return
 	}
+	a.throwingEffect()
 	name := appendedOffset
 	if !d.Dim().IsNil() {
 		name = key.Describe()
@@ -307,8 +373,55 @@ func (a *Analyzer) checkWrittenKey(d ast.ArrayDimFetch, container, key types.Typ
 	a.report(typed(InvalidOffsetWrite, d.Span(), name, container))
 }
 
+// appendedTo notes the Error that PHP throws for an item without a key where the array may
+// have the largest one. It is left to the report on the write where the array surely has it.
+func (a *Analyzer) appendedTo(array types.Type, at ast.Span) {
+	if array.IsNil() || !a.anyOf(array, a.mayBeCountedOut) {
+		return
+	}
+	a.throwingEffect()
+	thrown := a.arena.Named(token.TextError, types.Exact)
+	a.noteThrow(thrown, thrownImplicitly, at)
+	if a.anyOf(array, countedOut) {
+		a.noteLeaving(thrown)
+		return
+	}
+	a.provenCaught(thrown, at)
+}
+
+func (a *Analyzer) mayBeCountedOut(array types.Type) bool {
+	if !isArray(array) || array.IsList() {
+		return false
+	}
+	for item := range array.Elems() {
+		if isLastKey(item.Key()) {
+			return true
+		}
+	}
+	key := array.Key()
+	return !key.IsNil() && a.anyOf(key, isLastKey)
+}
+
+func isLastKey(key types.Type) bool {
+	return key.Kind() == types.KindIntLit && key.IntValue() == math.MaxInt64
+}
+
+// countedOut tells whether an array has the largest key there is, after which PHP has none
+// for an item that is appended and throws an Error.
+func countedOut(array types.Type) bool {
+	if !types.KeyedShape(array) {
+		return false
+	}
+	for item := range array.Elems() {
+		if isLastKey(item.Key()) && !item.Optional() {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Analyzer) rejectsWrite(container types.Type, fit func(types.Type) offsetFit) bool {
-	if a.infersFromValidParts() {
+	if a.infersAsPsalm() {
 		container = a.filter(container, func(atom types.Type) bool { return atom.Kind() != types.KindNamed })
 	}
 	if isUnknown(container) {
@@ -340,7 +453,7 @@ func (a *Analyzer) keyFit(container types.Type, within func(fits func(types.Type
 	case isArray(container), isNull(container):
 		return offsetAccepted
 	case isString(container):
-		return offsetFits(within(isInt))
+		return offsetFits(within(func(key types.Type) bool { return isInt(key) || key.Kind() == types.KindArrayKey }))
 	}
 	return a.offsetSetFit(container, offsetSetKey, func(declared types.Type) bool {
 		return within(func(atom types.Type) bool {

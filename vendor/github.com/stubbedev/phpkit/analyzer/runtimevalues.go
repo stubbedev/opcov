@@ -1,6 +1,10 @@
 package analyzer
 
 import (
+	"strings"
+
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -29,6 +33,8 @@ const (
 	envAppDebug = "APP_DEBUG"
 )
 
+// RuntimeValues types what depends on the running process, such as the superglobals, as Psalm
+// does.
 func RuntimeValues() Extensions {
 	return Extensions{
 		ReturnTypes:   []ReturnTypeExtension{runtimeReturning{}},
@@ -84,7 +90,7 @@ func (runtimeReturning) ReturnType(c Call) (types.Type, bool) {
 	case functionGetDefinedConstants:
 		return definedConstants(c), true
 	case functionGetObjectVars:
-		return c.Arena.Array(c.Arena.String(0), c.Arena.Mixed(types.MixedAny), types.MaybeEmpty), true
+		return c.Arena.Array(c.propertyNames(), c.Arena.Mixed(types.MixedAny), types.MaybeEmpty), true
 	case functionPregGrep:
 		return matchingValues(c)
 	case methodFetchAll:
@@ -93,8 +99,51 @@ func (runtimeReturning) ReturnType(c Call) (types.Type, bool) {
 	return pdoAttribute(c), true
 }
 
+// propertyNames gives the keys of the properties of an object as an array. PHP makes an
+// int of the name of a dynamic property such as "5".
+func (c Call) propertyNames() types.Type {
+	object, ok := c.arg(0)
+	switch {
+	case ok && c.from.allOf(object, c.from.refusesDynamicProperties):
+		return c.Arena.String(types.NonEmpty | types.NonDecimalInt)
+	case ok && c.from.hidesAsPsalm() && c.from.allOf(object, c.from.declaresProperties):
+		return c.Arena.String(0)
+	}
+	return c.Arena.ArrayKey()
+}
+
+// refusesDynamicProperties tells whether PHP throws where an object gets a property that
+// its class does not declare.
+func (a *Analyzer) refusesDynamicProperties(atom types.Type) bool {
+	if atom.Kind() != types.KindNamed {
+		return false
+	}
+	k, ok := a.classNamed(atom.Class())
+	return ok && (k.Decl().Kind() == symbols.Enum || k.Decl().Flags()&symbols.Readonly != 0)
+}
+
+func (a *Analyzer) declaresProperties(atom types.Type) bool {
+	if atom.Kind() != types.KindNamed {
+		return atom.Kind() == types.KindObject
+	}
+	k, ok := a.classNamed(atom.Class())
+	if !ok || k.Extends(token.TextStdClass) || k.Decl().Kind() == symbols.Interface {
+		return false
+	}
+	return !lineage(k, allowsDynamicProperties)
+}
+
+func allowsDynamicProperties(c codex.ClassLike) bool {
+	for attr := range c.Attributes() {
+		if strings.EqualFold(attr.Name(), token.TextDynamicProperties) {
+			return true
+		}
+	}
+	return false
+}
+
 func quotientAndRemainder(ar *types.Arena) types.Type {
-	number := ar.Class(classGMP)
+	number := ar.Class(token.TextGMP)
 	return ar.Shape(types.ShapeSpec{Items: []types.Type{ar.ShapeItem(ar.IntLit(0), number, false), ar.ShapeItem(ar.IntLit(1), number, false)}, List: true})
 }
 

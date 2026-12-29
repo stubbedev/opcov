@@ -32,15 +32,16 @@ const (
 	throwablesOnly       = "Exception and Error"
 )
 
-func (a *Analyzer) classShape(k codex.Class, members ast.Nodes[ast.Member], head ast.Span) {
+func (a *Analyzer) classShape(k codex.Class, head ast.Span) {
 	a.ancestorKinds(k, head)
+	a.deprecatedAncestors(k, head)
 	a.readonlyMismatch(k, head)
 	a.magicSerialization(k, head)
 	a.traversableDirectly(k, head)
 	a.implementations(k, head)
 	a.ambiguousConstants(k, head)
 	a.contracts(k, head)
-	a.uninitializedProperties(k, members, head)
+	a.uninitializedProperties(k, head)
 	if k.Decl().Kind() == symbols.Enum {
 		a.enumShape(k, head)
 	}
@@ -55,6 +56,28 @@ func (a *Analyzer) ancestorKinds(k codex.Class, head ast.Span) {
 	}
 	for name := range decl.Interfaces() {
 		a.ancestorKind(k, name, relation, symbols.Interface, head)
+	}
+}
+
+// deprecatedAncestors reports the interfaces a class names itself, and for Psalm those too that
+// it has from others, but none of an interface.
+func (a *Analyzer) deprecatedAncestors(k codex.Class, head ast.Span) {
+	if !a.reports(deprecatedUsage) {
+		return
+	}
+	parent, _ := a.classNamed(k.Decl().Parent())
+	a.deprecatedClassNamed(parent, head)
+	if a.infersAsPsalm() {
+		for ancestor := range k.Ancestors() {
+			if k.Decl().Kind() != symbols.Interface && ancestor.Kind() == symbols.Interface {
+				a.deprecatedNamed(ancestor, head)
+			}
+		}
+		return
+	}
+	for name := range k.Decl().Interfaces() {
+		implemented, _ := a.classNamed(name)
+		a.deprecatedClassNamed(implemented, head)
 	}
 }
 
@@ -121,7 +144,7 @@ func (a *Analyzer) enumShape(k codex.Class, head ast.Span) {
 	}
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
-	for m := range k.Decl().Members() {
+	for m := range k.Decl().Members(a) {
 		switch {
 		case m.Origin() != codex.Declared:
 		case m.Kind() == symbols.Property:
@@ -229,11 +252,11 @@ func (a *Analyzer) implementations(k codex.Class, head ast.Span) {
 }
 
 func (a *Analyzer) repeatedInterfaces(k codex.Class, head ast.Span) {
-	var seen []codex.Class
+	var seen []string
 	if decl := k.Decl(); decl.Kind() == symbols.Enum {
 		for _, name := range [...]string{token.TextUnitEnum, token.TextBackedEnum} {
 			if of, ok := a.classNamed(name); ok && impliedByEnum(decl, name) {
-				seen = append(seen, of)
+				seen = append(seen, of.Name())
 			}
 		}
 	}
@@ -242,11 +265,11 @@ func (a *Analyzer) repeatedInterfaces(k codex.Class, head ast.Span) {
 		if !ok {
 			continue
 		}
-		if slices.Contains(seen, of) {
+		if slices.Contains(seen, of.Name()) {
 			a.breach(InvalidImplementation, head, msgRepeatedInterface, k.Name(), of.Name())
 			return
 		}
-		seen = append(seen, of)
+		seen = append(seen, of.Name())
 	}
 }
 
@@ -258,8 +281,8 @@ func (a *Analyzer) ambiguousConstants(k codex.Class, head ast.Span) {
 	if !a.enabled.has(AmbiguousConstantInheritance) {
 		return
 	}
-	for look := range k.Members() {
-		if look.Member().Kind() != symbols.Constant || look.Declaring() == k.Decl() || look.Visibility() == symbols.Private {
+	for look := range a.unchecked(k, ambiguousInheritance) {
+		if look.Declaring() == k.Decl() {
 			continue
 		}
 		if other, ok := a.otherConstant(k, look); ok {
@@ -269,15 +292,16 @@ func (a *Analyzer) ambiguousConstants(k codex.Class, head ast.Span) {
 }
 
 func (a *Analyzer) otherConstant(k codex.Class, look codex.Lookup) (codex.ClassLike, bool) {
+	if look.Member().Kind() != symbols.Constant || look.Visibility() == symbols.Private {
+		return codex.ClassLike{}, false
+	}
 	from := look.Declaring()
 	for anc := range k.Ancestors() {
 		if anc == from || anc.Kind() == symbols.Trait || a.cb.Extends(from.Name(), anc.Name()) || a.cb.Extends(anc.Name(), from.Name()) {
 			continue
 		}
-		for m := range anc.Members() {
-			if m.Kind() == symbols.Constant && m.Name() == look.Name() && m.Visibility() != symbols.Private {
-				return anc, true
-			}
+		if other, ok := a.cb.Declared(anc).Constant(look.Name()); ok && other.Declaring() == anc && other.Visibility() != symbols.Private {
+			return anc, true
 		}
 	}
 	return codex.ClassLike{}, false

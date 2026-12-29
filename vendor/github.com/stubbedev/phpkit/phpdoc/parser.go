@@ -20,11 +20,13 @@ type parser struct {
 	stack   []TypeID
 	lower   []byte
 	heading ast.Span
+	globals ast.Span
 }
 
 type state struct {
 	pos, depth, nodes, lists, errs, stack int
 	lenient                               bool
+	globals                               ast.Span
 }
 
 type sequence uint8
@@ -56,8 +58,9 @@ func (p *parser) tag(t *Tag) {
 	name, t.Prefix = lookupTag(t.Name.Text(p.d.src))
 	t.Kind, t.Variance = name.kind, name.variance
 	spec := &tagSpecs[t.Kind]
-	p.toks, p.pos, p.depth, p.failed, p.stack = p.toks[:0], 0, 0, false, p.stack[:0]
-	p.lenient = !spec.reported.has(t.Prefix)
+	p.toks, p.pos, p.depth, p.failed, p.stack, p.globals = p.toks[:0], 0, 0, false, p.stack[:0], ast.Span{}
+	reported := spec.reported.has(t.Prefix)
+	p.lenient = !reported
 	for {
 		next := s.next()
 		p.toks = append(p.toks, next)
@@ -66,8 +69,14 @@ func (p *parser) tag(t *Tag) {
 		}
 	}
 	spec.grammar(p, t)
-	if p.failed {
+	switch {
+	case p.failed:
 		t.Flags |= TagInvalid
+	case p.globals != ast.Span{}:
+		t.Flags |= TagInvalid | TagMatchesGlobals
+		if reported {
+			p.d.Errors = append(p.d.Errors, ast.Error{Span: p.globals, Message: msgGlobalWildcard})
+		}
 	}
 	if rest := p.toks[p.pos]; rest.kind != tokEnd {
 		t.Description = ast.Span{Start: rest.span.Start, End: t.Span.End}
@@ -190,7 +199,7 @@ func (p *parser) failsQuietly() bool {
 }
 
 func (p *parser) try() state {
-	s := state{p.pos, p.depth, len(p.d.nodes), len(p.d.lists), len(p.d.Errors), len(p.stack), p.lenient}
+	s := state{p.pos, p.depth, len(p.d.nodes), len(p.d.lists), len(p.d.Errors), len(p.stack), p.lenient, p.globals}
 	p.lenient = true
 	return s
 }
@@ -198,7 +207,7 @@ func (p *parser) try() state {
 func (p *parser) keep(s state) { p.lenient = s.lenient }
 
 func (p *parser) restore(s state) {
-	p.pos, p.depth, p.failed, p.lenient = s.pos, s.depth, false, s.lenient
+	p.pos, p.depth, p.failed, p.lenient, p.globals = s.pos, s.depth, false, s.lenient, s.globals
 	p.d.nodes, p.d.lists, p.d.Errors, p.stack = p.d.nodes[:s.nodes], p.d.lists[:s.lists], p.d.Errors[:s.errs], p.stack[:s.stack]
 }
 
@@ -398,6 +407,9 @@ func (p *parser) named() TypeID {
 	c := p.advance()
 	if p.at(tokDoubleColon) {
 		return p.postfix(p.constFetch(c))
+	}
+	if p.attached(tokStar) && p.nameKind(c) == KindName {
+		return p.postfix(p.globalConstants())
 	}
 	base := p.leaf(p.nameKind(c), c)
 	switch {
@@ -781,6 +793,15 @@ func (p *parser) constFetch(class tok) TypeID {
 	}
 	name := p.add(node{kind: KindConstName, span: p.spanFrom(start)})
 	return p.add(node{kind: KindConstFetch, a: classID, b: name, span: p.spanFrom(class.span.Start)})
+}
+
+func (p *parser) globalConstants() TypeID {
+	p.globals = p.errorSpan()
+	p.pos--
+	start := p.cur().span.Start
+	p.constName()
+	name := p.add(node{kind: KindConstName, span: p.spanFrom(start)})
+	return p.add(node{kind: KindConstFetch, b: name, span: p.spanFrom(start)})
 }
 
 func (p *parser) constName() bool {

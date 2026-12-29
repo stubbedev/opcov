@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -17,27 +18,37 @@ const (
 	unsetKey = "\\unset\\"
 
 	msgIntegerOverflow = "%s %s %s can leave the integer range and become a float"
+	msgCalledOverflow  = "%s of %s can leave the integer range and become a float"
 	msgUnprovenOffset  = "nothing shows that the offset %s exists on %s"
 	msgNumericKey      = "the key %s may be a decimal integer, which PHP stores as an int"
 	msgUnprovenVarTag  = "nothing shows that %s has the type %s of its @var: it is %s"
 	msgUnprovenReturn  = "nothing shows that %s returns %s in the case where it returns %s"
 	msgUncaughtError   = "%s can be thrown here, and nothing catches or declares it"
 	msgUnprovenCall    = "nothing shows that %s accepts these arguments"
-	msgUnprovenPassed  = "nothing shows that %s can be called the way %s calls $%s, which is %s"
+	msgUnprovenPassed  = "nothing shows that %s can be called the way %s calls %s, which is %s"
 	msgUnprovenMember  = "nothing shows that %s names %s that exists"
+	msgUnprovenTag     = "only a tag names %s: nothing shows that %s answers for it"
 	msgUnprovenNew     = "nothing shows that a class %s names can be created with these arguments"
 	msgUnprovenSetter  = "%s::__set() does not have to make $%s a property that can be read"
+	msgUnprovenWritten = "%s cannot be written from everywhere, while %s can"
+	msgUnprovenStatic  = "%s is not static, while %s declares it as static"
+	msgUnprovenReplace = "%s has the type %s, while %s stands for it with the type %s"
 	msgUnprovenText    = "%s is converted to a string, which warns for NAN"
 	msgUnprovenCast    = "%s turns %s into an int, which can leave the integer range"
+	msgUnprovenNumber  = "%s turns %s into a number, which PHP warns about for an object"
 	msgUnprovenOperand = "nothing shows that %s can be applied to %s and %s"
+	msgUnprovenUnary   = "nothing shows that %s can be applied to %s"
 	msgUnprovenWrite   = "nothing shows that the readonly property %s::$%s is not set yet"
 	msgReferencedWrite = "a write through a reference leaves %s holding %s, declared %s"
 )
 
 var provenByOthers = codes(MismatchedVarTag, UninitializedProperty, UnsetProperty, UninitializedRead, UnprovenArgument, MissingThrowsDocblock)
 
+// EnableProofRules turns off FeatureInferUndeclared, since what a body gives is no
+// declaration to prove anything from. Who wants both sets it afterwards.
 func (c *Config) EnableProofRules() {
-	c.Strict |= StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins | StrictAliases | StrictNativeBranches
+	c.Strict |= everyStrictness
+	c.Features = c.Features&^FeatureInferUndeclared | FeatureCheckSpreadKeys
 	c.enableGroup(proofRules)
 	for code := range registeredCodes() {
 		if provenByOthers.has(code) {
@@ -76,17 +87,16 @@ func (a *Analyzer) provenStep(op token.Kind, operand ast.Expr, held types.Type, 
 
 func isOneLit(t types.Type) bool { return t.Kind() == types.KindIntLit && t.IntValue() == 1 }
 
-func (a *Analyzer) limitKey(limit string, e ast.Expr) (string, bool) {
+func (a *Analyzer) heldName(e ast.Expr) (string, bool) {
 	if v, ok := ast.As[ast.Variable](e); ok {
-		return limit + token.TextVariablePrefix + ast.VariableName(a.src.Text, v), true
+		return ast.VariableName(a.src.Text, v), true
 	}
-	path, ok := a.pathOf(e)
-	return limit + token.TextVariablePrefix + path, ok
+	return a.pathOf(e)
 }
 
 func (a *Analyzer) holdsLimit(limit string, e ast.Expr, s *scope) bool {
-	key, ok := a.limitKey(limit, e)
-	return ok && s.find(key) >= 0
+	path, ok := a.heldName(e)
+	return ok && s.findLabelled(limit, path) >= 0
 }
 
 func (a *Analyzer) limitApart(b ast.Binary, s *scope, truthy bool) {
@@ -97,7 +107,7 @@ func (a *Analyzer) limitApart(b ast.Binary, s *scope, truthy bool) {
 	if !truthy {
 		op = negated[op]
 	}
-	if !a.allOf(a.quietly(left, s).typ, isInt) || !a.allOf(a.quietly(right, s).typ, isInt) {
+	if !a.allOf(a.quietlyApart(left, s).typ, isInt) || !a.allOf(a.quietlyApart(right, s).typ, isInt) {
 		return
 	}
 	switch op {
@@ -111,8 +121,8 @@ func (a *Analyzer) limitApart(b ast.Binary, s *scope, truthy bool) {
 }
 
 func (a *Analyzer) limitTo(limit string, e ast.Expr, s *scope) {
-	if key, ok := a.limitKey(limit, e); ok {
-		s.narrowPath(key, documented(a.arena.True()))
+	if path, ok := a.heldName(e); ok {
+		s.narrowPath(a.arena.Text(limit, token.TextVariablePrefix, path), documented(a.arena.True()))
 	}
 }
 
@@ -122,7 +132,7 @@ func (a *Analyzer) provenOffsets(l offsetLookup) {
 	}
 	key := a.arena.CastKey(l.key)
 	for _, atom := range l.atoms {
-		if !a.provesOffset(atom, key) {
+		if !a.provesOffset(atom, key) && !a.provesIndex(atom, key, l) {
 			a.breach(UnprovenOffset, l.at, msgUnprovenOffset, l.key, l.array)
 			return
 		}
@@ -148,6 +158,33 @@ func (a *Analyzer) provesOffset(atom, key types.Type) bool {
 func (a *Analyzer) provenKey(key types.Type, at ast.Span) {
 	if a.reports(codes(PossiblyNumericKey)) && !key.IsNil() && a.anyOf(key, mayBecomeInteger) && !a.reportedWithin(at, codes(PossiblyNumericKey), at) {
 		a.breach(PossiblyNumericKey, at, msgNumericKey, key)
+	}
+}
+
+// keyedByValues are the functions that make keys of the items of the array they are given first.
+var keyedByValues = map[string]bool{
+	functionArrayFlip: true, functionArrayFillKeys: true, functionArrayCombine: true, functionArrayCountValues: true,
+}
+
+func (a *Analyzer) provenKeysOf(name string, args []argument) {
+	if !a.reports(codes(PossiblyNumericKey)) || len(args) == 0 || slices.ContainsFunc(args, func(arg argument) bool { return arg.unpack }) {
+		return
+	}
+	items := a.itemTypes(args[iteratedArg].typ)
+	switch {
+	case items.IsNil():
+	case keyedByValues[name]:
+		a.provenKey(a.expand(items), args[iteratedArg].span)
+	case name == functionArrayColumn && len(args) > columnIndexArg:
+		index := a.arena.CastKey(args[columnIndexArg].typ)
+		for row := range a.expand(items).Atoms() {
+			if !isArray(row) || index.IsNil() {
+				continue
+			}
+			if key, held := a.arrayElement(row, index); held {
+				a.provenKey(a.expand(key), args[columnIndexArg].span)
+			}
+		}
 	}
 }
 
@@ -182,7 +219,7 @@ func (a *Analyzer) returnsInEveryCase(declared, t types.Type, s *scope) bool {
 		})
 	}
 	truth := types.MaybeTruthy
-	if subject := declared.Subject(); subject.Kind() == types.KindParamRef && s.holdsBinding(subject.Name(), boundByParameter) {
+	if subject := declared.Subject(); subject.Kind() == types.KindParamRef && s.holdsPassed(subject.Name()) {
 		held, _ := s.get(subject.Name())
 		truth = a.relation(a.orMixed(held.typ), a.expand(declared.Target()))
 	}
@@ -226,15 +263,20 @@ func (a *Analyzer) declaredResult(c callee, result types.Type) types.Type {
 }
 
 func (a *Analyzer) provenCaught(thrown types.Type, at ast.Span) {
-	if !a.reports(codes(UncaughtError)) {
+	a.noteLeaving(thrown)
+	if a.flow.unreached || !a.reports(codes(UncaughtError)) {
 		return
 	}
-	failure, asserted := a.arena.Named(token.TextError, types.Exact), a.arena.Named(token.TextAssertionError, types.Exact)
+	asserted := a.arena.Named(token.TextAssertionError, types.Exact)
 	for atom := range thrown.Atoms() {
-		if a.check.Contains(failure, atom) && !a.check.Contains(asserted, atom) && !a.handles(atom) && !a.reportedWithin(at, codes(UncaughtError), at) {
+		if a.isError(atom) && !a.check.Contains(asserted, atom) && !a.catchesAround(atom) && !a.declaresThrown(atom) && !a.reportedWithin(at, codes(UncaughtError), at) {
 			a.breach(UncaughtError, at, msgUncaughtError, atom)
 		}
 	}
+}
+
+func (a *Analyzer) isError(thrown types.Type) bool {
+	return a.check.Contains(a.arena.Named(token.TextError, types.Exact), thrown)
 }
 
 func (a *Analyzer) provenCall(c callee, args []argument, matched []pairing, at ast.Span) {
@@ -247,12 +289,12 @@ func (a *Analyzer) provenCall(c callee, args []argument, matched []pairing, at a
 	a.silent = silent
 	if len(a.issues) > before {
 		a.issues = a.issues[:before]
-		a.unprovenCall(c.subject.String(), at)
+		a.unprovenCall(c.subject, at)
 	}
 }
 
-func (a *Analyzer) unprovenCall(called string, at ast.Span) {
-	if !a.reportedWithin(at, codes(UnprovenCall), at) {
+func (a *Analyzer) unprovenCall(called subject, at ast.Span) {
+	if a.reports(codes(UnprovenCall)) && !a.reportedWithin(at, codes(UnprovenCall), at) {
 		a.breach(UnprovenCall, at, msgUnprovenCall, called)
 	}
 }
@@ -265,6 +307,41 @@ func (a *Analyzer) provenName(names types.Type, name ast.Expr, accessed string) 
 	if names.IsNil() && a.enabled.has(UnprovenMember) {
 		a.breach(UnprovenMember, name.Span(), msgUnprovenMember, name.Span().Text(a.src.Text), accessed)
 	}
+}
+
+var answersOf = [...]answers{MethodCall: (*Analyzer).answersCalls, StaticCall: (*Analyzer).answersStaticCalls}
+
+// trustsTags reports whether a method that only a tag of the class names can be called.
+func (a *Analyzer) trustsTags(kind CallKind, k codex.Class) bool {
+	return !a.enabled.has(UnprovenMember) || answersOf[kind](a, k)
+}
+
+// provenMethod reports the call of a method that a tag names and that nothing declares or
+// answers for.
+func (a *Analyzer) provenMethod(kind CallKind, k codex.Class, receiver types.Type, name string, at ast.Span) {
+	if a.enabled.has(UnprovenMember) {
+		a.provenTagged(NonExistentMethod, MemberAccess{Class: k, Receiver: receiver, Name: name}, codex.Class.Method, answersOf[kind], at)
+	}
+}
+
+func (a *Analyzer) provenProperty(k codex.Class, receiver types.Type, name string, at ast.Span) {
+	if a.enabled.has(UnprovenMember) && a.undefinedRead == definedRead {
+		a.provenTagged(NonExistentProperty, MemberAccess{Class: k, Receiver: receiver, Name: name}, codex.Class.Property, (*Analyzer).holdsUndeclared, at)
+	}
+}
+
+func (a *Analyzer) provenTagged(missing Code, x MemberAccess, find findMember, answered answers, at ast.Span) {
+	if open(x.Class) || answered(a, x.Class) {
+		return
+	}
+	if _, ok := a.owned(x.Class, x.Name, find, answered); ok {
+		return
+	}
+	if final(x.Class.Decl()) || x.Receiver.Instance() {
+		a.report(member(missing, at, x.Class.Name(), x.Name))
+		return
+	}
+	a.breach(UnprovenMember, at, msgUnprovenTag, subject{class: x.Class.Name(), name: x.Name}, x.Class.Name())
 }
 
 // provenNew reports the creation of a class that a string names, which may be
@@ -300,9 +377,28 @@ func (a *Analyzer) provenShift(by types.Type, at ast.Span) {
 }
 
 func (a *Analyzer) provenInteger(by string, t types.Type, at ast.Span) {
-	if !t.IsNil() && a.reports(codes(UnprovenCast)) && a.anyOf(t, leavesIntegers) {
+	if !t.IsNil() && a.reports(codes(UnprovenCast)) && a.anyOf(t, leavesIntegers) && !a.reportedWithin(at, codes(UnprovenCast), at) {
 		a.breach(UnprovenCast, at, msgUnprovenCast, by, t)
 	}
+}
+
+// provenNumber reports what may be an object that PHP warns about when it makes it a
+// number.
+func (a *Analyzer) provenNumber(by string, to token.Kind, t types.Type, at ast.Span) {
+	if t.IsNil() || !a.reports(codes(UnprovenCast)) || a.reportedWithin(at, codes(UnprovenCast), at) {
+		return
+	}
+	if a.anyOf(a.unbound(t), func(atom types.Type) bool { return a.refusesNumber(atom, to) }) {
+		a.breach(UnprovenCast, at, msgUnprovenNumber, by, t)
+	}
+}
+
+func (a *Analyzer) refusesNumber(atom types.Type, to token.Kind) bool {
+	if atom.Kind() != types.KindNamed {
+		return isObject(atom) || atom.Kind() == types.KindCallable
+	}
+	identified := to == token.IntCast && (strings.EqualFold(atom.Class(), token.TextCurlHandle) || strings.EqualFold(atom.Class(), token.TextCurlMultiHandle))
+	return !identified && !a.convertsToNumber(atom.Class())
 }
 
 // provenRead reports the read of a property that only __set was given.
@@ -326,7 +422,7 @@ func (a *Analyzer) provenRead(object types.Type, name string, at ast.Span) {
 // provenText reports floats that can be NAN, which PHP warns about when it
 // makes them a string.
 func (a *Analyzer) provenText(t types.Type, at ast.Span) {
-	if !t.IsNil() && a.cb.Version() >= token.PHP85 && a.reports(codes(UnprovenCast)) && a.anyOf(t, canBeNaN) {
+	if !t.IsNil() && a.cb.Version() >= token.PHP85 && a.reports(codes(UnprovenCast)) && a.anyOf(t, canBeNaN) && !a.reportedWithin(at, codes(UnprovenCast), at) {
 		a.breach(UnprovenCast, at, msgUnprovenText, t)
 	}
 }
@@ -359,8 +455,12 @@ func (a *Analyzer) awaitWrites(f function, s *scope) {
 	if !a.enabled.has(UnprovenWrite) || f.static || !settlesReadonly(f.subject.name) {
 		return
 	}
-	for m := range f.class.Decl().Members() {
-		if m.Kind() == symbols.Property && m.Flags()&symbols.Readonly != 0 && m.Flags()&(symbols.Promoted|symbols.Static) == 0 {
+	set := symbols.Static
+	if !strings.EqualFold(f.subject.name, token.TextCloneMethod) {
+		set |= symbols.Promoted
+	}
+	for m := range f.class.Decl().Members(a) {
+		if m.Kind() == symbols.Property && m.Flags()&symbols.Readonly != 0 && m.Flags()&set == 0 {
 			s.narrowPath(unsetKey+m.Name(), documented(a.arena.True()))
 		}
 	}
@@ -371,11 +471,11 @@ func settlesReadonly(method string) bool {
 }
 
 func (a *Analyzer) provenWrite(p ast.PropertyFetch, name string, s *scope) {
-	if !a.reports(codes(UnprovenWrite)) || !codex.IsThis(p.Object(), a.src.Text) || !a.fn.inClass || a.reportedWithin(p.Span(), codes(ReadonlyPropertyWrite), p.Span()) {
+	look, ok := a.ownReadonly(p, name)
+	if !ok {
 		return
 	}
-	look, ok := a.fn.class.Property(name)
-	if !ok || look.Member().Flags()&symbols.Readonly == 0 {
+	if _, named := codex.PropertyName(p, a.src.Text); named && a.flow.filled == p.ID() {
 		return
 	}
 	if a.inClosure() || a.inLoop() || s.find(unsetKey+name) < 0 {
@@ -384,12 +484,145 @@ func (a *Analyzer) provenWrite(p ast.PropertyFetch, name string, s *scope) {
 	s.dropPath(unsetKey + name)
 }
 
-func (a *Analyzer) provenPower(base, exponent types.Type, at ast.Span) {
-	if !a.reports(codes(UnprovenOperand)) || a.allOf(base, a.arithmeticOperand) && a.allOf(exponent, a.arithmeticOperand) {
+// ownReadonly gives the readonly property of $this that is written, where nothing was reported
+// of the write yet.
+func (a *Analyzer) ownReadonly(p ast.PropertyFetch, name string) (codex.Lookup, bool) {
+	if !a.reports(codes(UnprovenWrite)) || !codex.IsThis(p.Object(), a.src.Text) || !a.fn.inClass || a.reportedWithin(p.Span(), codes(ReadonlyPropertyWrite), p.Span()) {
+		return codex.Lookup{}, false
+	}
+	look, ok := a.fn.class.Property(name)
+	return look, ok && look.Member().Flags()&symbols.Readonly != 0
+}
+
+// provenSettling reports a call of a method that sets readonly properties, like __clone(), where
+// not PHP itself or the same method of a child calls it: PHP lets them be set once.
+func (a *Analyzer) provenSettling(d declared, at ast.Span) {
+	if !a.reports(codes(UnprovenWrite)) || !d.ok || !settlesReadonly(d.name) || d.kind == StaticCall && strings.EqualFold(d.name, a.fn.subject.name) {
 		return
 	}
-	if _, _, overloaded := a.numberObjectOperation(token.Pow, base, exponent); !overloaded {
-		a.breach(UnprovenOperand, at, msgUnprovenOperand, token.Pow.Text(), base, exponent)
+	name, ok := a.readonlySet(d)
+	if !ok {
+		return
+	}
+	property, _ := d.class.Property(name)
+	a.breach(UnprovenWrite, at, msgUnprovenWrite, property.Declaring().Name(), name)
+}
+
+func (a *Analyzer) readonlySet(d declared) (string, bool) {
+	isReadonly := func(name string) bool {
+		property, ok := d.class.Property(name)
+		return ok && property.Member().Flags()&symbols.Readonly != 0 && !a.onlyFills(d.class, property)
+	}
+	for p := range d.member.Params() {
+		if p.Flags()&symbols.Promoted != 0 && isReadonly(p.Name()) {
+			return p.Name(), true
+		}
+	}
+	look, ok := runBy(d.class, d.look)
+	if !ok || !walkable(d.class, look) {
+		return token.TextNone, false
+	}
+	for name := range a.methodUses.found[a.useOf(d.class, look, useAsk{kind: propertiesWritten})].properties.all() {
+		if isReadonly(name) {
+			return name, true
+		}
+	}
+	return token.TextNone, false
+}
+
+// provenFill is provenWrite for a target of ??=, which leaves a property alone that is set to
+// anything but null.
+func (a *Analyzer) provenFill(target ast.Expr, s *scope) {
+	p, ok := ast.As[ast.PropertyFetch](target)
+	if !ok {
+		return
+	}
+	name, ok := codex.PropertyName(p, a.src.Text)
+	if !ok {
+		return
+	}
+	if look, ok := a.ownReadonly(p, name); ok && a.fillsOnce(look) {
+		s.dropPath(unsetKey + name)
+		return
+	}
+	a.provenWrite(p, name, s)
+}
+
+// fillsOnce tells whether ??= never writes a property that is set: one that takes no null holds
+// none once it was written.
+func (a *Analyzer) fillsOnce(property codex.Lookup) bool {
+	return a.neverNull(property.Native(a.arena))
+}
+
+// onlyFills tells whether all the code of a class that writes a property does so by ??=, which
+// leaves it alone when it runs again.
+func (a *Analyzer) onlyFills(k codex.Class, property codex.Lookup) bool {
+	if !a.fillsOnce(property) {
+		return false
+	}
+	for look := range k.Members() {
+		m := look.Member()
+		if m.Kind() != symbols.Method || m.Origin() != codex.Declared || m.Flags()&symbols.Abstract != 0 || !slices.Contains(slices.Collect(m.Body(a).WritesAnywhere()), property.Name()) {
+			continue
+		}
+		if site, ok := a.methodSite(k, look); !ok || !fillsOnly(site, property.Name()) {
+			return false
+		}
+	}
+	return true
+}
+
+func fillsOnly(site bodySite, property string) bool {
+	fills := true
+	ast.Walk(site.body, func(n ast.Node) bool {
+		if as, ok := ast.As[ast.Assign](n); ok && as.Op() == token.CoalesceEqual {
+			return fills
+		}
+		codex.WriteTargets(n, func(target ast.Expr) {
+			p, ok := ast.As[ast.PropertyFetch](itemRoot(target))
+			if !ok {
+				return
+			}
+			name, named := codex.PropertyName(p, site.src.Text)
+			fills = fills && named && name != property
+		})
+		return fills
+	})
+	return fills
+}
+
+func (a *Analyzer) provenOperands(op token.Kind, l, r types.Type, at ast.Span) {
+	if !a.reports(codes(UnprovenOperand)) || a.allOf(l, a.surelyNumeric) && a.allOf(r, a.surelyNumeric) || a.operatesOnItself(op, l, r) {
+		return
+	}
+	if _, _, overloaded := a.numberObjectOperation(op, l, r); !overloaded {
+		a.breach(UnprovenOperand, at, msgUnprovenOperand, op.Text(), l, r)
+	}
+}
+
+func (a *Analyzer) operatesOnItself(op token.Kind, l, r types.Type) bool {
+	switch op {
+	case token.Plus:
+		return a.allOf(l, isArray) && a.allOf(r, isArray)
+	case token.Ampersand, token.BitwiseOr, token.BitwiseXor:
+		return a.allOf(l, isString) && a.allOf(r, isString)
+	}
+	return false
+}
+
+func (a *Analyzer) surelyNumeric(atom types.Type) bool {
+	switch atom.Kind() {
+	case types.KindArrayKey:
+		return false
+	case types.KindTemplate:
+		return a.allOf(a.expand(atom.Bound()), a.surelyNumeric)
+	}
+	return a.arithmeticOperand(atom)
+}
+
+func (a *Analyzer) provenOperand(op token.Kind, t types.Type, fits func(types.Type) bool, at ast.Span) {
+	if a.reports(codes(UnprovenOperand)) && !a.allOf(t, fits) {
+		a.breach(UnprovenOperand, at, msgUnprovenUnary, op.Text(), t)
 	}
 }
 
@@ -399,21 +632,26 @@ func (a *Analyzer) provenCallable(c callee, passed Issue) {
 		return
 	}
 	signed := a.anyOf(want, func(atom types.Type) bool { return atom.Kind() == types.KindCallable && atom.HasSignature() })
-	if signed && a.anyOf(given, signatureless) || a.anyOf(given, func(atom types.Type) bool { return a.hiddenFrom(c, atom) }) {
-		a.breach(UnprovenCall, passed.Span, msgUnprovenPassed, given, c.subject, passed.name, want)
+	if (signed || a.callsUnstated(c, passed.name)) && a.anyOf(given, signatureless) || a.anyOf(given, func(atom types.Type) bool { return a.hiddenFrom(c, atom) }) {
+		a.breach(UnprovenCall, passed.Span, msgUnprovenPassed, given, c.subject, passed.parameter(), want)
 	}
 }
 
-func (a *Analyzer) hiddenFrom(c callee, pair types.Type) bool {
-	if pair.Kind() != types.KindShape || c.member == (codex.Member{}) || a.cb.Builtin(c.member.File()) {
+func (a *Analyzer) hiddenFrom(c callee, name types.Type) bool {
+	if name.Kind() != types.KindShape && name.Kind() != types.KindStringLit || c.member == (codex.Member{}) {
 		return false
 	}
-	named, ok := a.namedCallee(pair)
-	return ok && named.class != (codex.Class{}) && named.look.Visibility() != symbols.Public && (c.class == (codex.Class{}) || !c.class.Extends(named.look.Declaring().Name()))
+	named, ok := a.namedCallee(name)
+	if !ok || named.class == (codex.Class{}) || named.look.Visibility() == symbols.Public {
+		return false
+	}
+	owner := named.look.Declaring()
+	if a.cb.Builtin(c.member.File()) {
+		return !a.visible(named.class, named.look, named.look.Visibility())
+	}
+	return c.class == (codex.Class{}) || !c.class.Extends(owner.Name())
 }
 
-// provenReferencedWrite reports a write through a reference that leaves a
-// property holding what its declared type does not take.
 func (a *Analyzer) provenReferencedWrite(property ast.Expr, held types.Type, s *scope) {
 	if !a.reports(codes(UnprovenWrite)) || a.reportedWithin(property.Span(), codes(UnprovenWrite), property.Span()) {
 		return
@@ -422,4 +660,87 @@ func (a *Analyzer) provenReferencedWrite(property ast.Expr, held types.Type, s *
 	if !declared.IsNil() && a.accepts(declared, held) != acceptsAll {
 		a.breach(UnprovenWrite, property.Span(), msgReferencedWrite, property.Span().Text(a.src.Text), held, declared)
 	}
+}
+
+func (a *Analyzer) provenReplacement(in codex.Class, look codex.Lookup, magic string, at ast.Span) {
+	if !a.reports(codes(UnprovenMember)) || look.Visibility() == symbols.Private {
+		return
+	}
+	parent, ok := a.classNamed(in.Decl().Parent())
+	if !ok || inheritsMember(parent, look.Member()) {
+		return
+	}
+	handler, ok := parent.Method(magic)
+	if !ok {
+		return
+	}
+	given, promised := a.expand(a.memberType(look)), a.expand(a.memberType(handler))
+	if a.accepts(promised, given) != acceptsAll {
+		a.breach(UnprovenMember, at, msgUnprovenReplace, subject{class: in.Name(), name: look.Name()}, given, subject{class: handler.Declaring().Name(), name: handler.Name()}, promised)
+	}
+}
+
+func (a *Analyzer) provenTags(k codex.Class, head ast.Span) {
+	if !a.reports(codes(UnprovenMember)) {
+		return
+	}
+	parent, extends := a.classNamed(k.Decl().Parent())
+	if extends {
+		a.tagsReplaced(k, parent, head)
+	}
+	for name := range k.Decl().Interfaces() {
+		if of, ok := a.classNamed(name); ok && (!extends || !parent.Extends(of.Name())) {
+			a.tagsReplaced(k, of, head)
+		}
+	}
+}
+
+func (a *Analyzer) tagsReplaced(k, of codex.Class, head ast.Span) {
+	for _, tag := range a.handsDown(of, taggedInheritance) {
+		origin := tag.Member().Origin()
+		find := k.Property
+		if origin == codex.PseudoMethod {
+			find = k.Method
+		}
+		look, ok := find(tag.Name())
+		if !ok || look.Member().Origin() != codex.Declared || look.Visibility() != symbols.Public {
+			continue
+		}
+		at := head
+		if look.Declaring() == k.Decl() {
+			at = memberHead(look.Member())
+		}
+		own, tagged := subject{class: k.Name(), name: look.Name()}, subject{class: tag.Declaring().Name(), name: tag.Name()}
+		given, promised := a.seenThrough(k, k, look), a.seenThrough(k, of, tag)
+		reads, writes := origin != codex.PseudoPropertyWrite, origin == codex.PseudoProperty || origin == codex.PseudoPropertyWrite
+		switch {
+		case writes && restrictsWrites(look):
+			a.breach(UnprovenMember, at, msgUnprovenWritten, own, tagged)
+		case tag.Member().Flags()&symbols.Static != 0 && look.Member().Flags()&symbols.Static == 0:
+			a.breach(UnprovenMember, at, msgUnprovenStatic, own, tagged)
+		case reads && a.accepts(promised, given) != acceptsAll, writes && a.accepts(given, promised) != acceptsAll:
+			a.breach(UnprovenMember, at, msgUnprovenReplace, own, given, tagged, promised)
+		}
+	}
+}
+
+func (a *Analyzer) seenThrough(k, of codex.Class, look codex.Lookup) types.Type {
+	t := a.expand(a.inContext(k, of, a.memberType(look)))
+	if look.Member().Kind() == symbols.Property {
+		return t
+	}
+	params := slices.Clone(a.lookupParams(of, look))
+	for i, p := range params {
+		params[i].typ = a.expand(a.inContext(k, of, p.typ))
+	}
+	return a.callableFrom(types.CallableSpec{}, params, t)
+}
+
+func inheritsMember(k codex.Class, m codex.Member) (inherits bool) {
+	if m.Kind() == symbols.Property {
+		_, inherits = k.Property(m.Name())
+	} else {
+		_, inherits = k.Method(m.Name())
+	}
+	return inherits
 }

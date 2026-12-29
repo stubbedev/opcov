@@ -18,12 +18,12 @@ const (
 	arrayKeysNeedle = 1
 )
 
-var arrayCallCodes = codes(SortWithoutEffect, TooFewReplacements, ImpossibleHaystackValue)
+var arrayCallCodes = codes(SortWithoutEffect, TooFewReplacements, ImpossibleHaystackValue, ChangedBehaviour)
 
 var arrayCallChecks = map[string]func(c boundCall){
 	functionArsort:      sortKeepsKeys,
 	functionAsort:       sortKeepsKeys,
-	functionKrsort:      sortKeepsKeys,
+	functionKrsort:      sortsKeysBackwards,
 	functionNatcasesort: sortKeepsKeys,
 	functionNatsort:     sortKeepsKeys,
 	functionUasort:      sortKeepsKeys,
@@ -42,6 +42,8 @@ var arrayCallChecks = map[string]func(c boundCall){
 	functionInArray:     searches(0, 1),
 	functionArraySearch: searches(0, 1),
 	functionArrayKeys:   searches(arrayKeysNeedle, 0),
+
+	functionRange: rangeChanged,
 }
 
 type arrayCallChecking struct{}
@@ -93,7 +95,13 @@ func (c boundCall) alreadySorted(array types.Type) (string, bool) {
 	return msgSortsSingle, c.from.itemsAtMost(array, 1)
 }
 
+func sortsKeysBackwards(c boundCall) {
+	sortKeepsKeys(c)
+	keySortChanged(c, true)
+}
+
 func sortsKeys(c boundCall) {
+	keySortChanged(c, false)
 	flags, given := c.typeAt(sortFlagsArgument)
 	keepsLists := !given || c.from.allOf(flags.typ, keepsListOrder)
 	c.sortsNothing(func(array types.Type) (string, bool) {

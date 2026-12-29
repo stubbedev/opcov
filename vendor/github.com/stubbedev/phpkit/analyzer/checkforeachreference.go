@@ -1,10 +1,10 @@
 package analyzer
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/internal/packed"
 	"github.com/stubbedev/phpkit/token"
 )
 
@@ -16,8 +16,12 @@ const (
 
 func isForeachReferenceKey(name string) bool { return strings.HasPrefix(name, foreachReferenceKey) }
 
+func isLinkKey(name string) bool {
+	return isObjectAliasKey(name) || strings.HasPrefix(name, sharedValueKey)
+}
+
 func survivesJoin(name string) bool {
-	return isObjectAliasKey(name) || isForeachReferenceKey(name) || isSharedCellKey(name) || isValueStateKey(name) || isKeptKey(name)
+	return isObjectAliasKey(name) || isForeachReferenceKey(name) || isSharedCellKey(name) || isValueStateKey(name) || isKeptKey(name) || strings.HasPrefix(name, reboundKey) || isHandedKey(name) || name == createdKey || strings.HasPrefix(name, extractedKey)
 }
 
 func (a *Analyzer) foreachReferenceLeft(st ast.Stmt, s *scope) {
@@ -30,16 +34,22 @@ func (a *Analyzer) foreachReferenceLeft(st ast.Stmt, s *scope) {
 	}
 }
 
+func (s *scope) findForeachReference(key string) int {
+	names := s.vars.names
+	names.key = append(append(names.key[:0], foreachReferenceKey...), key...)
+	return s.vars.find(packed.Text(names.key))
+}
+
 func keepForeachReferences(s, back *scope) {
-	for _, v := range back.vars {
+	for _, v := range back.vars.of(markedVariable) {
 		if isForeachReferenceKey(v.name) && s.find(v.name) < 0 {
-			s.vars = append(s.vars, v)
+			s.vars.put(*v)
 		}
 	}
 }
 
 func (a *Analyzer) foreachReference(target ast.Expr, s *scope) int {
-	if !slices.ContainsFunc(s.vars, func(v variable) bool { return isForeachReferenceKey(v.name) }) {
+	if s.vars.count(markedVariable) == 0 {
 		return -1
 	}
 	for target.Kind() == ast.KindArrayDimFetch {
@@ -49,14 +59,7 @@ func (a *Analyzer) foreachReference(target ast.Expr, s *scope) int {
 	if !ok {
 		return -1
 	}
-	return heldForeachReference(key, s)
-}
-
-func heldForeachReference(key string, s *scope) int {
-	return slices.IndexFunc(s.vars, func(v variable) bool {
-		referred, ok := strings.CutPrefix(v.name, foreachReferenceKey)
-		return ok && referred == key
-	})
+	return s.findForeachReference(key)
 }
 
 func (a *Analyzer) foreachReferenceAssigned(target ast.Expr, s *scope) {
@@ -66,7 +69,7 @@ func (a *Analyzer) foreachReferenceAssigned(target ast.Expr, s *scope) {
 }
 
 func (a *Analyzer) foreachReferenceWritten(name string, at ast.Span, s *scope) {
-	if a.quiet == 0 && a.enabled.has(ForeachReferenceOverwrite) && heldForeachReference(name, s) >= 0 {
+	if a.quiet == 0 && a.enabled.has(ForeachReferenceOverwrite) && s.findForeachReference(name) >= 0 {
 		a.breach(ForeachReferenceOverwrite, at, msgForeachReferenceOverwrite, token.TextVariablePrefix+name)
 	}
 }
@@ -76,6 +79,6 @@ func (a *Analyzer) foreachReferenceUnset(target ast.Expr, s *scope) {
 		return
 	}
 	if i := a.foreachReference(target, s); i >= 0 {
-		s.vars = slices.Delete(s.vars, i, i+1)
+		s.vars.remove(i)
 	}
 }

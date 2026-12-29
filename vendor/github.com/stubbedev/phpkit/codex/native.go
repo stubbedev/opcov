@@ -20,6 +20,7 @@ func (s *scanner) native(t ast.Type) types.ID {
 	return out.ID()
 }
 
+// ParamNative gives the declared type of a parameter, which a default of null makes nullable.
 func ParamNative(a *types.Arena, native types.Type, def ast.Expr, src string) types.Type {
 	fetch, ok := ast.As[ast.ConstFetch](def)
 	if native.IsNil() || !ok {
@@ -28,15 +29,19 @@ func ParamNative(a *types.Arena, native types.Type, def ast.Expr, src string) ty
 	if null, ok := KeywordConstant(a, fetch.Name().Span().Text(src)); !ok || null.Kind() != types.KindNull {
 		return native
 	}
-	return a.Union(native, a.Null())
+	return a.UnionInMixed(native, a.Null())
 }
 
+// Source is the text that a node is from, and what its names stand for. In is the class around
+// the node.
 type Source struct {
+	Path  string
 	Text  string
 	Names *names.Table
 	In    Enclosing
 }
 
+// NativeType gives the type that a declaration in code stands for.
 func NativeType(a *types.Arena, t ast.Type, src Source) (types.Type, bool) {
 	switch t.Kind() {
 	case ast.KindNamedType:

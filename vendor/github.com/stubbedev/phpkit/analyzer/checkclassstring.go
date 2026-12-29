@@ -5,6 +5,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
 
@@ -35,9 +36,41 @@ func (a *Analyzer) literalAsClass(e ast.Expr, own, compared types.Type) {
 }
 
 func (a *Analyzer) memberOfUnknownClass(source types.Type, method string, at ast.Span) {
-	if a.infersFromValidParts() && a.enabled.has(MixedMethodCall) && !source.IsNil() && namesUnknownClass(source) {
+	if a.infersAsPsalm() && a.enabled.has(MixedMethodCall) && !source.IsNil() && namesUnknownClass(source) {
 		a.report(typed(MixedMethodCall, at, method, source))
 	}
+}
+
+// memberOfAnyObject reports a static member of what may be any object, or the class of any, in
+// which nothing promises it. Psalm says so of every method, by memberOfUnknownClass.
+func (a *Analyzer) memberOfAnyObject(kind accessKind, source types.Type, name string, at ast.Span) {
+	if a.infersAsPsalm() || source.IsNil() || !a.allOf(source, namesAnyObject) || !a.readsMissingProperty() {
+		return
+	}
+	if source.Kind() != types.KindClassString && a.strict&StrictMaybes == 0 {
+		return
+	}
+	class := source
+	if class.Kind() == types.KindClassString {
+		class = class.Of()
+	}
+	owner := token.TextObject
+	if isTemplate(class) {
+		owner = class.Name()
+	}
+	a.report(member(accessCodesOf[kind].missing, at, owner, name))
+}
+
+// namesAnyObject tells of an object and of the name of a class that nothing but that is known
+// of. A plain class-string is taken for the class it is meant to be.
+func namesAnyObject(atom types.Type) bool {
+	if atom.Kind() == types.KindClassString {
+		atom = atom.Of()
+	}
+	if !atom.IsNil() && isTemplate(atom) {
+		atom = atom.Bound()
+	}
+	return !atom.IsNil() && plainObject(atom)
 }
 
 func namesUnknownClass(source types.Type) bool {
@@ -75,23 +108,40 @@ func (a *Analyzer) checksMethodExists(class ast.Expr, method string) bool {
 	if class.Kind() == ast.KindName || !a.reports(codes(StringAsClass)) {
 		return false
 	}
-	checked := false
-	ast.Walk(a.fn.body, func(n ast.Node) bool {
-		if call, ok := ast.As[ast.Call](n); ok && !checked {
-			checked = a.methodExistsOn(call, class.Span().Text(a.src.Text), method)
-		}
-		return !checked
-	})
-	return checked
+	if a.fn.found.tested == nil {
+		a.fn.found.tested = a.methodsTested(a.fn.body)
+	}
+	return a.fn.found.tested[testedMethod{class: class.Span().Text(a.src.Text), folded: strings.ToLower(method)}]
 }
 
-func (a *Analyzer) methodExistsOn(call ast.Call, class, method string) bool {
+// testedMethod is a method that a body asks method_exists() about, with the class as it is written.
+type testedMethod struct {
+	class, folded string
+}
+
+func (a *Analyzer) methodsTested(body ast.Block) map[testedMethod]bool {
+	a.searches(body.Node())
+	tested := map[testedMethod]bool{}
+	ast.Walk(body, func(n ast.Node) bool {
+		if call, ok := ast.As[ast.Call](n); ok {
+			if m, ok := a.methodTested(call); ok {
+				tested[m] = true
+			}
+		}
+		return true
+	})
+	return tested
+}
+
+func (a *Analyzer) methodTested(call ast.Call) (testedMethod, bool) {
 	fetch, direct := ast.As[ast.ConstFetch](call.Callee())
 	args := call.Args().Args()
-	if !direct || args.Len() <= testedMemberArg || args.At(0).Value().Span().Text(a.src.Text) != class {
-		return false
+	if !direct || args.Len() <= testedMemberArg {
+		return testedMethod{}, false
 	}
-	tested, literal := ast.As[ast.Literal](args.At(testedMemberArg).Value())
-	fn, _, found := a.function(fetch.Name())
-	return literal && found && fn.Name() == functionMethodExists && strings.EqualFold(codex.LiteralType(a.arena, tested, a.src.Text).Literal(), method)
+	method, literal := ast.As[ast.Literal](args.At(testedMemberArg).Value())
+	if fn, _, found := a.function(fetch.Name()); !literal || !found || fn.Name() != functionMethodExists {
+		return testedMethod{}, false
+	}
+	return testedMethod{class: args.At(0).Value().Span().Text(a.src.Text), folded: strings.ToLower(codex.LiteralType(a.arena, method, a.src.Text).Literal())}, true
 }

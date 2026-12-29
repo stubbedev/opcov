@@ -120,12 +120,12 @@ func (c Call) conditionFilter(params ast.Nodes[ast.Param], cond ast.Expr, by fil
 		if byKey {
 			s.set(keyName, documented(e.key))
 		}
-		outer := a.rec
+		outer, anything, open := a.rec, a.flow.anything, a.flow.open
 		a.rec = nil
 		a.quiet++
 		body, _ := a.enter(cond, s)
 		a.quiet--
-		a.rec = outer
+		a.rec, a.flow.anything, a.flow.open = outer, anything, open
 		defer func() {
 			a.release(body)
 			a.release(s)
@@ -157,7 +157,7 @@ func (a *Analyzer) predicate(callback types.Type) (declared, bool) {
 		return declared{}, false
 	}
 	if origin.Class == token.TextNone {
-		fn, ok := a.cb.Function(origin.Function)
+		fn, ok := a.functionSeen(origin.Function)
 		return declared{kind: FunctionCall, member: fn}, ok
 	}
 	k, ok := a.classNamed(origin.Class)
@@ -228,7 +228,7 @@ func (c Call) filteredEntries(atom types.Type, filter entryFilter) types.Type {
 		}
 	}
 	spec := atom.SpecWith(c.from.typeBuf[mark:])
-	spec.List, spec.NonEmpty = false, false
+	spec.List, spec.NonEmpty, spec.NextKey = false, false, types.Type{}
 	if spec.Unsealed {
 		rest, _ := filter(arrayEntryType{spec.RestKey, spec.RestValue})
 		spec.RestKey, spec.RestValue = rest.key, rest.value

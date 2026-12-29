@@ -42,7 +42,7 @@ func substringBounds(size, offset int64, length types.Type) (from, to int64, ok 
 	case length.IntValue() < 0:
 		to = size + length.IntValue()
 	default:
-		to = min(from+length.IntValue(), size)
+		to = from + min(length.IntValue(), size-from)
 	}
 	return from, to, from <= to
 }

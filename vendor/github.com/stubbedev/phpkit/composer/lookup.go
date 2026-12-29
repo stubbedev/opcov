@@ -15,6 +15,8 @@ const (
 	pearSeparator = string(rune(token.CharUnderscore))
 )
 
+// Candidates gives the files in which Composer looks for a class, in that order. They need
+// not exist.
 func (a *Autoload) Candidates(class string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		if file, ok := a.classFile(class); ok {
@@ -63,6 +65,7 @@ func psr0Path(class string) string {
 		strings.ReplaceAll(class[last:], pearSeparator, token.TextPathSeparator) + token.TextSourceExtension
 }
 
+// ClassesAt gives the classes for which Composer may load a file, by its path alone.
 func (a *Autoload) ClassesAt(file string) []string {
 	classes := slices.Clone(a.classesIn(file))
 	slices.Sort(classes)
@@ -154,8 +157,11 @@ func psr0Classes(dir, stem string) iter.Seq[string] {
 	}
 }
 
+// Files gives the files that are loaded with every request, by the files rule.
 func (a *Autoload) Files() []string { return slices.Clone(a.files) }
 
+// Roots gives the directories and files that have everything the rules lead to, without
+// those within another one.
 func (a *Autoload) Roots() []string {
 	all := slices.Concat(a.psr4Fallback, a.psr0Fallback, a.classPaths, a.files)
 	if a.loader != token.TextNone {

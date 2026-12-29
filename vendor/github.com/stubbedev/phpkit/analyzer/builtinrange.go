@@ -14,7 +14,6 @@ import (
 const (
 	rangeStepAt           = 2
 	rangeDefaultStep      = 1
-	preciseIntLimit       = 1 << 53
 	rangeSizeLimit        = 0x2000000
 	rangeLengthThreshold  = 50
 	rangeIntegerStepLimit = 1 << 63
@@ -91,7 +90,7 @@ func rangeReturn(c Call) (types.Type, bool) {
 					continue
 				}
 				var ok bool
-				values, ok = r.call(ar, values[:0])
+				values, ok = r.callIn(version, ar, values[:0])
 				switch {
 				case !ok && r.rejects(version, rangeRejected) != rangeRejected:
 					undecided = true
@@ -165,6 +164,8 @@ func (a *Analyzer) generalRange(start, end, step types.Type) types.Type {
 		value = ar.IntRange(bounds(hull))
 	case a.allOf(hull, isFloat):
 		value = ar.Float()
+	case text && flags&types.Numeric != 0 && a.cb.Version() >= token.PHP83 && a.mayBeDigits(start) && a.mayBeDigits(end):
+		value = ar.Union(ar.Int(), ar.Float(), ar.String(types.Numeric))
 	case a.allOf(hull, isNumber), text && flags&types.Numeric != 0:
 		value = ar.Union(ar.Int(), ar.Float())
 	case text:
@@ -173,6 +174,15 @@ func (a *Analyzer) generalRange(start, end, step types.Type) types.Type {
 		value = ar.Benevolent(ar.Int(), ar.Float(), ar.String(0))
 	}
 	return ar.List(value, types.NonEmptySize)
+}
+
+// mayBeDigits tells whether a bound may be a text of one digit. Between two of them range() gives
+// texts since PHP 8.3.
+func (a *Analyzer) mayBeDigits(bound types.Type) bool {
+	return a.anyOf(bound, func(t types.Type) bool {
+		text, literal := t.StringValue()
+		return literal && len(text) == 1 || !literal && isString(t)
+	})
 }
 
 func (r rangeArgs) longType(ar *types.Arena, version token.Version, steps types.Type, values []types.Type) types.Type {
@@ -242,6 +252,49 @@ func moreSpecific(ar *types.Arena, t types.Type) types.Type {
 		}
 		return ar.Generalize(atom), true
 	})
+}
+
+// callIn gives the values that range() gives in a version.
+func (r rangeArgs) callIn(version token.Version, ar *types.Arena, dst []types.Type) ([]types.Type, bool) {
+	if version < token.PHP83 {
+		return r.callBefore83(ar, dst)
+	}
+	return r.call(ar, dst)
+}
+
+// callBefore83 looks at the types of the arguments alone, so that a number and a text are taken as
+// integers, and one digit is a number like any other.
+func (r rangeArgs) callBefore83(ar *types.Arena, dst []types.Type) ([]types.Type, bool) {
+	st, stepped := rangeStepOf(r.step)
+	st.negative = false
+	first, texts := r.start.StringValue()
+	last, text := r.end.StringValue()
+	texts = texts && text && first != token.TextNone && last != token.TextNone
+	floats := r.step.Kind() == types.KindFloatLit
+	if texts {
+		s, startNumber := numericValue(first)
+		e, endNumber := numericValue(last)
+		floats = floats || s.input == rangeDouble || e.input == rangeDouble
+		if !floats && !startNumber && !endNumber {
+			if !stepped {
+				return dst, false
+			}
+			return characterRange(ar, first[0], last[0], st, dst)
+		}
+	}
+	start, _ := r.start.ScalarValue()
+	end, _ := r.end.ScalarValue()
+	if floats || !texts && (r.start.Kind() == types.KindFloatLit || r.end.Kind() == types.KindFloatLit) {
+		s, e := start.FloatCast(), end.FloatCast()
+		if math.IsInf(s, 0) || math.IsInf(e, 0) || !stepped && s != e {
+			return dst, false
+		}
+		return doubleRange(ar, s, e, st, dst)
+	}
+	if !stepped {
+		return dst, false
+	}
+	return longRange(ar, start.IntCast(), end.IntCast(), st, dst)
 }
 
 func (r rangeArgs) call(ar *types.Arena, dst []types.Type) ([]types.Type, bool) {
@@ -477,7 +530,7 @@ func (a *Analyzer) rangeMightThrow(r rangeArgs) bool {
 	runtime := rangeUndecided
 	if !ok || length <= arrayCountLimit {
 		mark := len(a.typeBuf)
-		values, accepted := r.call(a.arena, a.typeBuf)
+		values, accepted := r.callIn(a.cb.Version(), a.arena, a.typeBuf)
 		a.typeBuf = values[:mark]
 		runtime = rangeAccepted
 		if !accepted {
@@ -556,7 +609,7 @@ func imprecise(t types.Type) bool {
 func beyondPrecise(t types.Type) bool {
 	if t.Kind() == types.KindIntLit {
 		v := t.IntValue()
-		return v < -preciseIntLimit || v > preciseIntLimit
+		return v < -types.PreciseIntLimit || v > types.PreciseIntLimit
 	}
-	return math.Abs(rangeNumber(t)) > preciseIntLimit
+	return math.Abs(rangeNumber(t)) > types.PreciseIntLimit
 }

@@ -38,6 +38,7 @@ const (
 	urlPortBits = 16
 )
 
+// Function is a function that the evaluator may call.
 type Function struct {
 	MinArgs, MaxArgs int
 	Call             func(args []Value) Value
@@ -45,10 +46,13 @@ type Function struct {
 
 func (fn Function) accepts(args int) bool { return args >= fn.MinArgs && args <= fn.MaxArgs }
 
+// Functions are the functions that the evaluator may call, by their names in lower case.
 type Functions map[string]Function
 
+// FunctionKey gives the key of a function in Functions.
 func FunctionKey(name string) string { return token.ToLowerASCII(name) }
 
+// MethodKey gives the key of a static method in Functions.
 func MethodKey(class, method string) string { return string(appendMethodKey(nil, class, method)) }
 
 func appendMethodKey(dst []byte, class, method string) []byte {
@@ -57,6 +61,7 @@ func appendMethodKey(dst []byte, class, method string) []byte {
 	return token.AppendLowerASCII(dst, method)
 }
 
+// Strict makes a function that is unknown when one of its arguments is.
 func Strict(minArgs, maxArgs int, call func(args []Value) Value) Function {
 	return Function{MinArgs: minArgs, MaxArgs: maxArgs, Call: func(args []Value) Value {
 		for _, arg := range args {
@@ -68,12 +73,15 @@ func Strict(minArgs, maxArgs int, call func(args []Value) Value) Function {
 	}}
 }
 
+// Host is what functions such as realpath() read of the machine.
 type Host struct {
 	Realpath func(path string) (string, error)
+	// Hostname fails where the name is not known, which gethostname() then is not either.
 	Hostname func() (string, error)
 	Platform Platform
 }
 
+// OSHost is the machine that this program runs on.
 func OSHost() Host { return Host{Realpath: realpath, Hostname: os.Hostname, Platform: hostPlatform()} }
 
 func realpath(path string) (string, error) {
@@ -84,6 +92,7 @@ func realpath(path string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
+// Builtins gives the functions of PHP that can be evaluated without running it.
 func Builtins(h Host, v token.Version) Functions {
 	return Functions{
 		explodeName:       Strict(2, 2, explode),
@@ -112,7 +121,7 @@ func Builtins(h Host, v token.Version) Functions {
 		gethostnameName: Strict(0, 0, func([]Value) Value {
 			name, err := h.Hostname()
 			if err != nil {
-				return BoolValue(false)
+				return UnknownValue()
 			}
 			return StringValue(name)
 		}),
@@ -180,10 +189,10 @@ func implode(args []Value) Value {
 	if list.kind != Array || !list.Complete() {
 		return UnknownValue()
 	}
-	parts := make([]string, len(list.items))
+	parts, length := make([]string, len(list.items)), 0
 	for i, item := range list.items {
 		s, ok := scalarText(item.Value)
-		if !ok {
+		if length += len(s) + len(sep); !ok || length > maxText {
 			return UnknownValue()
 		}
 		parts[i] = s

@@ -65,20 +65,27 @@ func (a *Analyzer) declarations(k codex.Class, decl symbols.ClassDecl, contexts 
 	a.aliasClasses(k.Decl(), head)
 	a.importedAliases(k.Decl(), head)
 	a.finalParent(k, head)
-	a.classShape(k, decl.Members, head)
+	a.classShape(k, head)
 	a.inheritedGenerics(k, head)
 	a.unimplemented(k, head)
 	a.inheritedSignatures(k, head)
+	a.provenTags(k, head)
+	a.overrideHookThrows(k, head)
 	a.enumCases(k)
-	for m := range k.Decl().Members() {
+	for m := range k.Decl().Members(a) {
 		if m.Origin() != codex.Declared {
 			a.memberGenerics(k, m, head)
 			a.knownClasses(m, head)
 		}
 	}
 	for _, member := range decl.Members.All() {
-		if property, ok := ast.As[ast.Property](member); ok {
+		switch member.Kind() {
+		case ast.KindProperty:
+			property := ast.Narrow[ast.Property](member)
 			a.resolvable(property.Type(), property.Items().At(0).Var().Span().Text(a.src.Text))
+		case ast.KindClassConst:
+			constant := ast.Narrow[ast.ClassConst](member)
+			a.resolvable(constant.Type(), constant.Items().At(0).Name().Span().Text(a.src.Text))
 		}
 	}
 }
@@ -140,7 +147,7 @@ func (a *Analyzer) overridesHook(in codex.Class, look codex.Lookup, h ast.Proper
 		hook, lacking = codex.SetHook, symbols.Unwritable
 	}
 	for inherited := range a.prototypes(in, look.Member()) {
-		if body := inherited.Member().Body(); body&hook != 0 || body&codex.HookedProperty == 0 && inherited.Restrictions()&lacking == 0 {
+		if body := inherited.Member().Stated(); body&hook != 0 || body&codex.HookedProperty == 0 && inherited.Restrictions()&lacking == 0 {
 			return true
 		}
 	}
@@ -148,7 +155,10 @@ func (a *Analyzer) overridesHook(in codex.Class, look codex.Lookup, h ast.Proper
 }
 
 func (a *Analyzer) memberDeclarations(decl codex.ClassLike, in codex.Class) {
-	for m := range decl.Members() {
+	if in.Decl() == decl {
+		a.promotedAgain(in)
+	}
+	for m := range decl.Members(a) {
 		if in.Decl() == decl && m.Origin() == codex.Declared {
 			a.duplicateMember(in, m)
 			if m.Kind() == symbols.Property {
@@ -165,16 +175,25 @@ func (a *Analyzer) memberDeclarations(decl codex.ClassLike, in codex.Class) {
 			a.finalPrivate(in, m)
 			a.publicMagic(in, m)
 			a.overrides(in, look, memberHead(m), a.overrideSignature(in, look, memberHead(m)))
+			if !constructor(m) {
+				a.provenReplacement(in, look, token.TextCall, memberHead(m))
+			}
+			if m.Flags()&symbols.Static != 0 {
+				a.provenReplacement(in, look, token.TextCallStatic, memberHead(m))
+			}
 			a.docblockSignature(m, func(t types.Type) types.Type { return look.InClass(a.arena, t) }, memberHead(m))
 			a.assertTags(m, a.lookupParams(in, look), a.assertedThis(in, m), memberHead(m))
 			a.memberGenerics(in, m, memberHead(m))
-			a.knownClasses(m, memberHead(m))
+			a.knownInheritedClasses(look, memberHead(m))
 		case m.Kind() == symbols.Property:
 			look, ok := in.Property(m.Name())
 			if !ok || look.Member() != m {
 				continue
 			}
 			a.docblockProperty(in, m)
+			if m.Flags()&symbols.Static == 0 {
+				a.provenReplacement(in, look, token.TextGet, memberHead(m))
+			}
 			if decl.Kind() != symbols.Trait {
 				a.overriddenProperty(in, look)
 				a.propertyOverrides(in, m)
@@ -221,7 +240,14 @@ func (a *Analyzer) overriddenProperty(k codex.Class, look codex.Lookup) {
 		return
 	}
 	own, inherited := a.memberType(look), a.inContext(k, owner, a.memberType(overridden))
-	if isUnknown(inherited) || a.anyOf(own, a.unknownClass) || a.anyOf(inherited, a.unknownClass) || a.check.Contains(a.expand(inherited), a.expand(own)) {
+	if a.anyOf(own, a.unknownClass) || a.anyOf(inherited, a.unknownClass) {
+		return
+	}
+	fits := a.narrows
+	if a.infersAsPsalm() || a.features&FeatureReportMaybesInSignatures != 0 {
+		fits = a.keeps
+	}
+	if fits(a.expand(inherited), a.expand(own)) {
 		return
 	}
 	where := subject{class: k.Name(), name: token.TextVariablePrefix + look.Name()}
@@ -302,7 +328,35 @@ func (a *Analyzer) knownAncestor(name string, head ast.Span, s *scope) {
 }
 
 func (a *Analyzer) knownClasses(m codex.Member, at ast.Span) {
+	a.signatureClasses(m, at, func(i int) types.Type { return m.Param(i).DocType() }, m.DocType())
+}
+
+// knownInheritedClasses also looks at the types a method takes from the one it overrides. Psalm
+// reports those where they are written only.
+func (a *Analyzer) knownInheritedClasses(look codex.Lookup, at ast.Span) {
+	m := look.Member()
+	if a.infersAsPsalm() || !a.enabled.has(NonExistentClass) {
+		a.knownClasses(m, at)
+		return
+	}
+	returned := m.DocType()
+	if returned.IsNil() {
+		returned = look.Type(a.arena)
+	}
+	a.signatureClasses(m, at, func(i int) types.Type {
+		if doc := m.Param(i).DocType(); !doc.IsNil() {
+			return doc
+		}
+		return a.memberParamType(look, i)
+	}, returned)
+}
+
+func (a *Analyzer) signatureClasses(m codex.Member, at ast.Span, paramDoc func(i int) types.Type, returned types.Type) {
 	a.resolvableConstants(m, at)
+	for i := range m.NumParams() {
+		a.deprecatedInTypes(m.Param(i).Native(), paramDoc(i), m.Param(i).Span())
+	}
+	a.deprecatedInTypes(m.Native(), returned, at)
 	if !a.enabled.has(NonExistentClass) {
 		return
 	}
@@ -310,18 +364,19 @@ func (a *Analyzer) knownClasses(m codex.Member, at ast.Span) {
 	if m.Origin() != codex.Declared {
 		traitUse = InvalidDocblockTag
 	}
-	for p := range m.Params() {
+	for i := range m.NumParams() {
+		p := m.Param(i)
 		where := at
 		if m.Origin() == codex.Declared || p.Flags()&symbols.Promoted != 0 {
 			where = p.Span()
 		}
 		here := subject{class: m.Name(), name: p.Name()}
-		a.typeClasses(here, where, p.Native(), p.DocType(), traitUse)
+		a.typeClasses(here, where, p.Native(), paramDoc(i), traitUse)
 		a.docClasses(here, p.Out(), traitUse, where)
 	}
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
-	if unknown := a.unknownClasses(m.Native(), m.DocType()); len(unknown) > 0 {
+	if unknown := a.unknownClasses(m.Native(), returned); len(unknown) > 0 {
 		a.reportUnknownClasses(subject{class: m.Name()}, a.returnTypeSpan(m, at), unknown, traitUse)
 	}
 }
@@ -428,6 +483,10 @@ func (a *Analyzer) collectUnknown(t types.Type) bool {
 		}
 		return true
 	}
+	if t.Kind() == types.KindTemplate && !a.infersAsPsalm() {
+		t.Bound().Walk(a.visitUnknown)
+		return true
+	}
 	if t.Kind() != types.KindNamed || seenClass(a.typeBuf[a.unknownFrom:], t.Class()) {
 		return true
 	}
@@ -463,7 +522,7 @@ func (a *Analyzer) ancestorMethod(anc codex.ClassLike, name string) (codex.Class
 }
 
 func (a *Analyzer) forwardsDocumented(k codex.Class, m codex.Member) bool {
-	if m.Origin() != codex.PseudoMethod || !a.infersFromValidParts() || k.Decl().Kind() != symbols.Class {
+	if m.Origin() != codex.PseudoMethod || !a.infersAsPsalm() || k.Decl().Kind() != symbols.Class {
 		return false
 	}
 	kind := MethodCall
@@ -565,11 +624,11 @@ func (a *Analyzer) unrelated(x, y types.Type) bool {
 	if !a.checkable(x) || !a.checkable(y) || x.Kind() == types.KindNever || y.Kind() == types.KindNever {
 		return false
 	}
-	return a.check.Intersect(a.arena, a.expand(x), a.expand(y)).Kind() == types.KindNever
+	return a.check.Disjoint(a.expand(x), a.expand(y))
 }
 
 func (a *Analyzer) disjointSignatures(x, y types.Type) bool {
-	if a.unrelated(x, y) {
+	if a.unrelated(x, y) || inSomeBranch(x, y, a.disjointSignatures) || a.disjointItems(x, y) {
 		return true
 	}
 	if x.Kind() != types.KindCallable || y.Kind() != types.KindCallable || !x.HasSignature() || !y.HasSignature() {
@@ -583,18 +642,73 @@ func (a *Analyzer) disjointSignatures(x, y types.Type) bool {
 	return !x.Return().IsNil() && !y.Return().IsNil() && a.disjointSignatures(a.boundsOnly(x.Return()), a.boundsOnly(y.Return()))
 }
 
+// disjointItems tells whether only the empty array is of both types, which no signature means.
+func (a *Analyzer) disjointItems(x, y types.Type) bool {
+	return generalArray(x) && generalArray(y) &&
+		(a.disjointSignatures(x.Key(), y.Key()) || a.disjointSignatures(x.Value(), y.Value()))
+}
+
 func (a *Analyzer) exceedsSignature(wide, narrow types.Type) bool {
 	if a.features&FeatureReportMaybesInSignatures == 0 {
 		return false
 	}
-	if a.missesConditional(wide, narrow) {
+	if a.missesConditional(wide, narrow) || !a.infersAsPsalm() && (a.missesBranch(wide, narrow) || inSomeBranch(wide, narrow, a.exceedsSignature)) {
 		return true
 	}
-	wide, narrow = a.expand(a.boundsOnly(wide)), a.expand(a.boundsOnly(narrow))
+	replaced := isTemplate
+	if a.infersAsPsalm() {
+		replaced = declaredByMember
+	}
+	wide, narrow = a.expand(a.withBounds(wide, replaced)), a.expand(a.withBounds(narrow, replaced))
 	if a.anyOf(wide, isConditional) || a.anyOf(narrow, isConditional) {
 		return false
 	}
-	return !a.anyOf(wide, a.unknownClass) && !a.anyOf(narrow, a.unknownClass) && !a.check.Contains(wide, narrow)
+	if a.anyOf(wide, a.unknownClass) || a.anyOf(narrow, a.unknownClass) || a.check.Contains(wide, narrow) {
+		return false
+	}
+	return !a.infersAsPsalm() || !a.check.Contains(a.withBounds(wide, func(atom types.Type) bool { return isTemplate(atom) && unboundTemplate(atom) }), narrow)
+}
+
+// inSomeBranch tells whether two types that depend on the same question about an argument
+// relate so for one of its answers.
+func inSomeBranch(x, y types.Type, relate func(x, y types.Type) bool) bool {
+	if !isConditional(x) || !isConditional(y) || !types.Equal(x.Subject(), y.Subject()) || !types.Equal(x.Target(), y.Target()) {
+		return false
+	}
+	met, unmet := whereHeld(y)
+	if x.Negated() {
+		met, unmet = unmet, met
+	}
+	return relate(x.Then(), met) || relate(x.Else(), unmet)
+}
+
+// whereHeld gives what a conditional type is where its condition holds, and where it does not.
+func whereHeld(t types.Type) (met, unmet types.Type) {
+	if t.Negated() {
+		return t.Else(), t.Then()
+	}
+	return t.Then(), t.Else()
+}
+
+func declaredByMember(atom types.Type) bool {
+	return isTemplate(atom) && strings.Contains(atom.Owner(), token.TextDoubleColon)
+}
+
+// missesBranch tells whether a type that depends on an argument may come out as one that does
+// not hold what an override gives whatever the argument is.
+func (a *Analyzer) missesBranch(wide, narrow types.Type) bool {
+	return a.anyOf(wide, isConditional) && a.anyOf(narrow, func(atom types.Type) bool {
+		return !isConditional(atom) && !a.unknownClass(atom) && !a.holdsInEachBranch(wide, atom)
+	})
+}
+
+func (a *Analyzer) holdsInEachBranch(wide, atom types.Type) bool {
+	return a.anyOf(wide, func(part types.Type) bool {
+		if isConditional(part) {
+			return a.holdsInEachBranch(part.Then(), atom) && a.holdsInEachBranch(part.Else(), atom)
+		}
+		return a.unknownClass(part) || a.check.Contains(a.expand(part), a.expand(atom))
+	})
 }
 
 func (a *Analyzer) missesConditional(wide, narrow types.Type) bool {
@@ -648,12 +762,14 @@ func undecidedArgument(atom types.Type) bool {
 	return projected || isConditional(atom)
 }
 
-func (a *Analyzer) boundsOnly(t types.Type) types.Type {
+func (a *Analyzer) boundsOnly(t types.Type) types.Type { return a.withBounds(t, isTemplate) }
+
+func (a *Analyzer) withBounds(t types.Type, replaced func(types.Type) bool) types.Type {
 	return a.arena.Map(a.orMixed(t), func(atom types.Type) (types.Type, bool) {
-		if !isTemplate(atom) {
-			return types.Type{}, false
+		if !replaced(atom) {
+			return atom, isTemplate(atom)
 		}
-		return a.boundsOnly(atom.Bound()), true
+		return a.withBounds(atom.Bound(), replaced), true
 	})
 }
 
@@ -665,10 +781,10 @@ func (a *Analyzer) compatible(k codex.Class, look codex.Lookup, ak codex.Class, 
 	if a.enabled.has(IncompatibleReturnType) {
 		child, inherited := a.memberType(look), a.inContext(k, ak, a.memberType(parent))
 		if nativeOnly {
-			child, inherited = a.arena.Import(m.Native()), a.arena.Import(p.Native())
+			child, inherited = look.Native(a.arena), a.inContext(k, ak, parent.Native(a.arena))
 		}
 		if inherited.Kind() != types.KindVoid && a.disjointSignatures(child, inherited) || a.breaksInvariance(inherited, child) || inherited.Kind() == types.KindNever && !isUnknown(child) && child.Kind() != types.KindNever ||
-			!m.DocType().IsNil() && !returnsNothing(inherited) && a.exceedsSignature(inherited, child) {
+			!returnsNothing(inherited) && a.exceedsSignature(inherited, child) {
 			a.report(Issue{Code: IncompatibleReturnType, Span: head, subject: subject, types: [2]types.Type{child, inherited}})
 		}
 	}
@@ -676,22 +792,27 @@ func (a *Analyzer) compatible(k codex.Class, look codex.Lookup, ak codex.Class, 
 		return
 	}
 	for i := range min(m.NumParams(), p.NumParams()) {
-		child, inherited := look.ParamType(a.arena, i), a.inContext(k, ak, parent.ParamType(a.arena, i))
-		stated := !m.Param(i).DocType().IsNil()
-		if !stated && p.Origin() == codex.PseudoMethod && !m.Param(i).Native().IsNil() {
-			child, stated = look.InClass(a.arena, m.Param(i).Native()), true
+		child, inherited := a.acceptedParamType(look, i), a.inContext(k, ak, a.acceptedParamType(parent, i))
+		if m.Param(i).DocType().IsNil() && p.Origin() == codex.PseudoMethod && !m.Param(i).Native().IsNil() {
+			child = look.InClass(a.arena, m.Param(i).Native())
 		}
 		if nativeOnly {
-			child, inherited = a.arena.Import(m.Param(i).Native()), a.arena.Import(p.Param(i).Native())
+			child, inherited = look.InClass(a.arena, m.Param(i).Native()), a.inContext(k, ak, parent.InClass(a.arena, p.Param(i).Native()))
 		}
-		if a.disjointSignatures(child, inherited) || !constructs && (a.breaksInvariance(child, inherited) || stated && a.exceedsSignature(child, inherited)) {
+		if a.disjointSignatures(child, inherited) || !constructs && (a.breaksInvariance(child, inherited) || a.exceedsSignature(child, inherited)) {
 			a.report(Issue{Code: IncompatibleParameterType, Span: a.parameterSpan(m, i, head), subject: subject, name: m.Param(i).Name(), types: [2]types.Type{child, inherited}})
 		}
 	}
 }
 
+// acceptedParamType is what a parameter takes where it widens the native type and leaves the
+// doc type to the method it overrides.
+func (a *Analyzer) acceptedParamType(look codex.Lookup, i int) types.Type {
+	return a.describedParam(look.InClass(a.arena, look.Member().Param(i).Native()), a.memberParamType(look, i))
+}
+
 func (a *Analyzer) parameterSpan(m codex.Member, i int, head ast.Span) ast.Span {
-	if a.infersFromValidParts() && head == memberHead(m) {
+	if a.infersAsPsalm() && head == memberHead(m) {
 		return m.Param(i).Span()
 	}
 	return head
@@ -774,7 +895,7 @@ func (a *Analyzer) unimplemented(k codex.Class, head ast.Span) {
 		return
 	}
 	postpones := decl.Kind() == symbols.Class && decl.Flags()&symbols.Abstract != 0
-	for look := range k.Members() {
+	for look := range a.unchecked(k, unfinishedInheritance) {
 		m := look.Member()
 		private := look.Visibility() == symbols.Private && look.Declaring().Kind() == symbols.Trait
 		if postpones && !private || private && a.inherits(k, look) {
@@ -787,7 +908,7 @@ func (a *Analyzer) unimplemented(k codex.Class, head ast.Span) {
 			a.unimplementedHooks(k, look, head)
 			continue
 		}
-		if m.Kind() != symbols.Method || !abstract(look) {
+		if m.Kind() != symbols.Method || !look.Abstract() {
 			continue
 		}
 		owner := look.Declaring().Name()
@@ -811,13 +932,13 @@ func (a *Analyzer) inherits(k codex.Class, look codex.Lookup) bool {
 
 // hookNeeds collects, from the class outwards, the hooks its property still lacks.
 type hookNeeds struct {
-	provided, missing codex.BodyFlags
+	provided, missing codex.StatedFlags
 	getter, setter    string
 }
 
 func (n *hookNeeds) declaration(look codex.Lookup) {
 	m, owner := look.Member(), look.Declaring()
-	abstracts := m.Body() & abstractHooks
+	abstracts := m.Stated() & abstractHooks
 	missing := abstracts &^ (n.provided | n.missing)
 	n.missing |= missing
 	if missing&codex.AbstractGetHook != 0 {
@@ -837,14 +958,32 @@ func (n *hookNeeds) declaration(look codex.Lookup) {
 	}
 }
 
+// settled tells whether no declaration further out can add to what is known.
+func (n *hookNeeds) settled() bool { return n.provided|n.missing == abstractHooks }
+
 func (a *Analyzer) unimplementedHooks(k codex.Class, look codex.Lookup, head ast.Span) {
 	if a.cb.Version() < token.PHP84 || !a.enabled.has(UnimplementedProperty) {
 		return
 	}
+	needs := a.hooksLacked(k, look)
+	if needs.getter != token.TextNone {
+		a.breach(UnimplementedProperty, head, msgUnimplementedProperty, k.Name(), token.TextHookGet, needs.getter, look.Name())
+	}
+	if needs.setter != token.TextNone {
+		a.breach(UnimplementedProperty, head, msgUnimplementedProperty, k.Name(), token.TextHookSet, needs.setter, look.Name())
+	}
+}
+
+// hooksLacked tells which hooks of a property no declaration of it gives.
+func (a *Analyzer) hooksLacked(k codex.Class, look codex.Lookup) hookNeeds {
 	var needs hookNeeds
 	needs.declaration(look)
 	for _, interfaces := range [...]bool{false, true} {
 		for anc := range k.Ancestors() {
+			if needs.settled() {
+				return needs
+			}
+			a.hooksSought++
 			if (anc.Kind() == symbols.Interface) != interfaces {
 				continue
 			}
@@ -857,12 +996,7 @@ func (a *Analyzer) unimplementedHooks(k codex.Class, look codex.Lookup, head ast
 			}
 		}
 	}
-	if needs.getter != token.TextNone {
-		a.breach(UnimplementedProperty, head, msgUnimplementedProperty, k.Name(), token.TextHookGet, needs.getter, look.Name())
-	}
-	if needs.setter != token.TextNone {
-		a.breach(UnimplementedProperty, head, msgUnimplementedProperty, k.Name(), token.TextHookSet, needs.setter, look.Name())
-	}
+	return needs
 }
 
 func descendsFromEnum(k codex.Class) bool {
@@ -877,20 +1011,16 @@ func descendsFromEnum(k codex.Class) bool {
 	return false
 }
 
-func abstract(look codex.Lookup) bool {
-	return look.Member().Flags()&symbols.Abstract != 0 || look.Declaring().Kind() == symbols.Interface
-}
-
 func (a *Analyzer) enumCases(k codex.Class) {
 	backing := k.Decl().Backing()
 	if k.Decl().Kind() != symbols.Enum || backing.IsNil() || !a.enabled.has(InvalidEnumCaseValue) {
 		return
 	}
-	for m := range k.Decl().Members() {
+	for m := range k.Decl().Members(a) {
 		if m.Kind() != symbols.Case {
 			continue
 		}
-		if value := m.Value(); !isUnknown(value) && !a.check.Contains(backing, value) {
+		if value := a.expand(a.arena.Import(m.Value())); !isUnknown(value) && !a.check.Contains(backing, value) {
 			a.report(typed(InvalidEnumCaseValue, m.NameSpan(), m.Name(), value))
 		}
 	}
@@ -918,11 +1048,14 @@ func unresolvedDoc(t types.Type) bool { return unresolved(t) || t.Kind() == type
 // beyondNative tells whether a docblock promises values that the native type of
 // the same declaration refuses.
 func (a *Analyzer) beyondNative(native, doc types.Type) bool {
-	if isUnknown(native) || doc.IsNil() || isUnknown(doc) && !doc.Explicit() || a.anyOf(doc, a.unknownClass) {
+	if isUnknown(native) || doc.IsNil() || isUnknown(doc) && !doc.Explicit() {
 		return false
 	}
-	doc = a.expand(a.templateBounds(doc))
-	return !a.anyOf(doc, unresolvedDoc) && !a.check.Contains(a.expand(a.arena.Import(native)), doc)
+	doc, native = a.expand(a.templateBounds(doc)), a.expand(a.arena.Import(native))
+	if a.anyOf(doc, a.unknownClass) && !a.allOf(native, func(atom types.Type) bool { return isNull(atom) || notObject(atom.Kind()) }) {
+		return false
+	}
+	return !a.anyOf(doc, unresolvedDoc) && !a.check.Contains(native, doc)
 }
 
 func (a *Analyzer) mismatched(native, doc types.Type) bool {
@@ -1007,16 +1140,29 @@ func (a *Analyzer) defaults(where subject, declared types.Type, p codex.Param) {
 	}
 }
 
+func (a *Analyzer) holdsDefault(property, def types.Type) bool {
+	if a.infersAsPsalm() && !unresolved(property) {
+		return a.accepts(property, def) == acceptsAll
+	}
+	return a.accepts(a.boundsOnly(property), def) != acceptsNone
+}
+
+// startsNull tells whether the null of a property that only a docblock types passes for the
+// mark of a value that comes later, as PHPStan takes it.
+func (a *Analyzer) startsNull(m codex.Member, def types.Type) bool {
+	return m.Native().IsNil() && def.Kind() == types.KindNull && !a.infersAsPsalm() && !a.enabled.has(UnprovenWrite)
+}
+
 func (a *Analyzer) propertyDefault(k codex.Class, m codex.Member) {
 	def := a.expand(a.arena.Import(m.Value()))
-	if def.IsNil() || !a.enabled.has(InvalidPropertyDefault) || m.Native().IsNil() && def.Kind() == types.KindNull || unresolved(def) {
+	if def.IsNil() || !a.enabled.has(InvalidPropertyDefault) || a.startsNull(m, def) || unresolved(def) {
 		return
 	}
 	declared := m.Type()
 	if look, ok := k.Property(m.Name()); ok && look.Member() == m {
 		declared = a.memberType(look)
 	}
-	if isUnknown(declared) || a.accepts(a.boundsOnly(declared), def) != acceptsNone {
+	if isUnknown(declared) || a.holdsDefault(declared, def) {
 		return
 	}
 	a.report(Issue{Code: InvalidPropertyDefault, Span: memberHead(m), subject: subject{name: k.Name()}, name: m.Name(), types: [2]types.Type{def, declared}})

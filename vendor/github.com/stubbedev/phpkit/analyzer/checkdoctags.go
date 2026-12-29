@@ -39,7 +39,7 @@ func (a *Analyzer) classTags(decl codex.ClassLike) {
 			}
 		}
 	}
-	for m := range decl.Members() {
+	for m := range decl.Members(a) {
 		if m.Kind() != symbols.Method {
 			continue
 		}
@@ -54,7 +54,7 @@ func (a *Analyzer) classTags(decl codex.ClassLike) {
 		return
 	}
 	a.resolvableAncestors(decl)
-	for m := range decl.Members() {
+	for m := range decl.Members(a) {
 		at := memberHead(m)
 		if m.Origin() != codex.Declared {
 			at = headOf(decl)
@@ -230,7 +230,7 @@ func (a *Analyzer) determinedAbove(m codex.Member, class codex.ClassLike, templa
 		return false
 	}
 	for i := range m.NumParams() {
-		if holdsTemplate(a.expand(look.ParamType(a.arena, i)), template) {
+		if holdsTemplate(a.expand(a.memberParamType(look, i)), template) {
 			return true
 		}
 	}

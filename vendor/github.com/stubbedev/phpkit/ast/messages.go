@@ -7,6 +7,8 @@ const (
 	msgListsInterleaved    = "ast: list %d used while list %d is open"
 	msgGraftOutside        = "ast: grafted subtree refers to %d outside [%d,%d)"
 
+	errSyntax = "%s:%d:%d: %s"
+
 	errAllocatingTree = "allocating a syntax tree of %d nodes: %w"
 	errFreeingTree    = "freeing the syntax tree: %w"
 	errFreeingBuilder = "freeing a syntax tree builder: %w"

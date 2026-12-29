@@ -203,6 +203,7 @@ type Column struct {
 	Options  []string
 }
 
+// Presence tells whether something is there, or that it is not known.
 type Presence uint8
 
 const (
@@ -217,6 +218,7 @@ type ModelKey struct {
 	ForeignKey string
 }
 
+// ModelKeys gives the table and the keys of a model, which foreignIdFor() reads.
 type ModelKeys func(class string) (ModelKey, Presence)
 
 type schemaColumn struct {
@@ -230,6 +232,7 @@ type schemaTable struct {
 	createdIn runSlot
 }
 
+// Schema is the tables that migrations make.
 type Schema struct {
 	tables map[string]schemaTable
 	open   bool
@@ -292,6 +295,7 @@ type op struct {
 	slot     runSlot
 }
 
+// Migrations are the migrations of an application in the order in which they run.
 type Migrations struct {
 	ops   []op
 	slots runSlot
@@ -780,6 +784,7 @@ func (r *migrationReader) options(x ast.Expr) []string {
 	return out
 }
 
+// ForeignKey gives the column that Eloquent takes to refer to a model.
 func ForeignKey(class, key string) (string, bool) {
 	snaked, ok := snake([]consteval.Value{consteval.StringValue(classBasename(class))}).Text()
 	return snaked + keySeparator + key, ok

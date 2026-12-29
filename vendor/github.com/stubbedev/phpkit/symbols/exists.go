@@ -13,6 +13,7 @@ var existenceChecks = map[string]names.Symbol{
 	token.TextInterfaceExists: names.Class, token.TextTraitExists: names.Class, token.TextEnumExists: names.Class,
 }
 
+// ExistenceCheck gives what a function such as class_exists() or defined() asks for.
 func ExistenceCheck(function string) (names.Symbol, bool) {
 	function = lexer.TrimLeadingSeparator(function)
 	if len(function) > existenceBuffer {

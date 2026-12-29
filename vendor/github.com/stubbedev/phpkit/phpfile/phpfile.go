@@ -34,6 +34,7 @@ const (
 
 var ErrNotStatic = errors.New(msgNotStatic)
 
+// File is a source file parsed and with its names resolved.
 type File struct {
 	Name  string
 	Src   string
@@ -42,12 +43,15 @@ type File struct {
 	eval  consteval.Evaluator
 }
 
+// MissingClass is the error of a class that no file has, which is an fs.ErrNotExist.
 func MissingClass(class string) error { return fmt.Errorf(errNoClass, class, fs.ErrNotExist) }
 
 func MissingMethod(name, class, method string) error {
 	return fmt.Errorf(errNoMethod, name, class, method)
 }
 
+// OpenClass opens the first file that Composer looks for a class in, without checking that
+// it declares it. The class is what self names in values.
 func OpenClass(fsys fs.FS, autoload *composer.Autoload, class string) (*File, error) {
 	for candidate := range autoload.Candidates(class) {
 		f, err := open(fsys, candidate, class)
@@ -59,6 +63,7 @@ func OpenClass(fsys fs.FS, autoload *composer.Autoload, class string) (*File, er
 	return nil, MissingClass(class)
 }
 
+// Open reads a file as the latest version of PHP. Close frees its tree.
 func Open(fsys fs.FS, name string) (*File, error) { return open(fsys, name, token.TextNone) }
 
 func open(fsys fs.FS, name, class string) (*File, error) {
@@ -73,6 +78,7 @@ func open(fsys fs.FS, name, class string) (*File, error) {
 	return newFile(name, src, class, tree, names.Resolve(tree, src)), nil
 }
 
+// Inspect lends the file of a source to use, after which its tree is gone.
 func Inspect(name, src string, use func(*File)) error {
 	if err := parser.Inspect(src, token.Latest, func(tree *ast.File) { use(New(name, src, tree, names.Resolve(tree, src))) }); err != nil {
 		return parser.FileError(name, err)
@@ -85,6 +91,8 @@ type scanned struct {
 	err error
 }
 
+// Scan reads files in parallel and calls use, in the order of paths, for those whose source
+// is interesting. The file is gone once use returns.
 func Scan(files *hostfs.Reader, paths []string, interesting func(src []byte) bool, use func(*File)) error {
 	out := make([]scanned, len(paths))
 	parallel.For(len(paths), scanGrain, func(w int) func(int) {
@@ -131,11 +139,14 @@ func newFile(name, src, class string, tree *ast.File, table *names.Table) *File 
 
 func (f *File) Close() error { return f.Tree.Close() }
 
+// Eval gives the value of an expression, and whether it is known without running the file.
 func (f *File) Eval(x ast.Expr) (consteval.Value, bool) {
 	v := f.eval.Eval(x)
 	return v, v.Known()
 }
 
+// Returned gives the array that a file such as a configuration returns, after following the
+// assignments before it. Anything else is an ErrNotStatic.
 func (f *File) Returned() (ast.Array, error) {
 	for _, s := range f.Tree.Program().Stmts().All() {
 		ret, ok := ast.As[ast.Return](s)
@@ -151,6 +162,7 @@ func (f *File) Returned() (ast.Array, error) {
 	return ast.Array{}, f.NotStatic(f.Tree.Program().Node())
 }
 
+// Item finds the first item of an array with a key that Text gives.
 func (f *File) Item(a ast.Array, key string) (ast.Expr, bool) {
 	for _, item := range a.Items().All() {
 		if text, ok := f.Text(item.Key()); ok && text == key {
@@ -160,6 +172,7 @@ func (f *File) Item(a ast.Array, key string) (ast.Expr, bool) {
 	return ast.Expr{}, false
 }
 
+// ArrayItem is Item for one that is written as an array.
 func (f *File) ArrayItem(a ast.Array, key string) (ast.Array, bool) {
 	if a.IsNil() {
 		return ast.Array{}, false
@@ -171,6 +184,7 @@ func (f *File) ArrayItem(a ast.Array, key string) (ast.Array, bool) {
 	return ast.As[ast.Array](x)
 }
 
+// TextItem is the Text of an Item.
 func (f *File) TextItem(a ast.Array, key string) (string, bool) {
 	x, ok := f.Item(a, key)
 	if !ok {
@@ -179,6 +193,7 @@ func (f *File) TextItem(a ast.Array, key string) (string, bool) {
 	return f.Text(x)
 }
 
+// BoolItem gives the value of an Item, and whether that is known and a bool.
 func (f *File) BoolItem(a ast.Array, key string) (bool, bool) {
 	x, ok := f.Item(a, key)
 	if !ok {
@@ -191,6 +206,7 @@ func (f *File) BoolItem(a ast.Array, key string) (bool, bool) {
 	return v.Bool()
 }
 
+// Literal gives the string that an expression is known to be.
 func (f *File) Literal(x ast.Expr) (string, bool) {
 	v, ok := f.Eval(x)
 	if !ok {
@@ -199,6 +215,7 @@ func (f *File) Literal(x ast.Expr) (string, bool) {
 	return v.Text()
 }
 
+// Text is Literal, and for a call env(name, default) the default.
 func (f *File) Text(x ast.Expr) (string, bool) {
 	if v, ok := f.Eval(x); ok {
 		return v.Text()
@@ -215,6 +232,7 @@ func (f *File) Text(x ast.Expr) (string, bool) {
 	return f.Text(args.At(envDefaultAt).Value())
 }
 
+// Method finds the first method with a name in any class of the file.
 func (f *File) Method(name string) (ast.Method, bool) {
 	var found ast.Method
 	ast.Walk(f.Tree.Program().Node(), func(n ast.Node) bool {
@@ -227,6 +245,8 @@ func (f *File) Method(name string) (ast.Method, bool) {
 	return found, !found.IsNil()
 }
 
+// ClassName gives the full name of a class that an expression names, and none for any other
+// expression.
 func (f *File) ClassName(x ast.Expr) string {
 	fetch, ok := ast.As[ast.ConstFetch](x)
 	if !ok {
@@ -239,6 +259,7 @@ func (f *File) ClassName(x ast.Expr) string {
 	return r.Name
 }
 
+// Declared gives the full name of a class. An anonymous one has none.
 func (f *File) Declared(decl symbols.ClassDecl) (string, bool) {
 	if decl.Name.IsNil() {
 		return token.TextNone, false
@@ -284,6 +305,7 @@ func (f *File) Inherited() []string {
 	return out
 }
 
+// TypeName gives the full name of the class that a type names.
 func (f *File) TypeName(t ast.Type) (string, bool) {
 	named, ok := ast.As[ast.NamedType](t)
 	if !ok {
@@ -293,6 +315,8 @@ func (f *File) TypeName(t ast.Type) (string, bool) {
 	return r.Name, ok
 }
 
+// Function gives the name of a called function in lower case. One without a namespace is
+// taken as the global one.
 func (f *File) Function(fetch ast.ConstFetch) string {
 	r, ok := f.Names.Lookup(fetch.Name().ID())
 	if !ok {
@@ -301,6 +325,8 @@ func (f *File) Function(fetch ast.ConstFetch) string {
 	return strings.ToLower(r.Effective())
 }
 
+// Merges tells whether a call is one of array_merge(), array_replace() or their recursive
+// forms.
 func (f *File) Merges(call ast.Call) bool {
 	fetch, ok := ast.As[ast.ConstFetch](call.Callee())
 	if !ok {
@@ -313,6 +339,7 @@ func (f *File) Merges(call ast.Call) bool {
 	return false
 }
 
+// Identifier gives the name of a member, and none when that is computed.
 func (f *File) Identifier(x ast.Expr) string {
 	id, ok := ast.As[ast.IdentifierExpr](x)
 	if !ok {
@@ -321,6 +348,7 @@ func (f *File) Identifier(x ast.Expr) string {
 	return id.Span().Text(f.Src)
 }
 
+// Is tells whether an expression is the identifier name, without regard to case.
 func (f *File) Is(x ast.Expr, name string) bool {
 	id, ok := ast.As[ast.IdentifierExpr](x)
 	return ok && strings.EqualFold(id.Span().Text(f.Src), name)
@@ -335,6 +363,7 @@ func (f *File) IsThis(x ast.Expr) bool {
 	return ok && f.Variable(v) == token.TextThis
 }
 
+// NotStatic makes the ErrNotStatic of a node, with its source.
 func (f *File) NotStatic(n ast.Node) error {
 	return fmt.Errorf(errAt, f.Name, n.Span().Text(f.Src), ErrNotStatic)
 }

@@ -141,13 +141,17 @@ func appendKey[T string | []byte](dst []byte, alias T, sym Symbol) []byte {
 
 func (t *Table) view() view { return view{t.text, t.imports} }
 
+// Class gives the full name that a class name has when it is written at an offset, as in a
+// docblock.
 func (t *Table) Class(name string, at uint32) string {
 	res, _ := t.view().resolve(t.scopes.at(at), reference{text: name, form: formOf(name), sym: Class, at: at})
 	return res.String()
 }
 
+// Imported gives the full name that a use statement gives to a name written at an offset.
 func (t *Table) Imported(name string, at uint32) (string, bool) {
 	return t.view().imported(t.scopes.at(at), Class, name, at)
 }
 
+// Namespace gives the namespace at an offset, without a leading separator.
 func (t *Table) Namespace(at uint32) string { return t.scopes.at(at).namespace.in(t.text) }

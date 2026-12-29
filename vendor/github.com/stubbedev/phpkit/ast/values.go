@@ -7,6 +7,8 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// ReturnedArray gives the array that the first return outside of any block gives, as in a
+// configuration file.
 func (f *File) ReturnedArray() (Array, bool) {
 	for _, stmt := range f.Program().Stmts().All() {
 		if ret, ok := As[Return](stmt); ok {
@@ -16,6 +18,7 @@ func (f *File) ReturnedArray() (Array, bool) {
 	return Array{}, false
 }
 
+// TopLevel gives the statements of the file and those in its namespace blocks.
 func (p Program) TopLevel() iter.Seq[Stmt] {
 	return func(yield func(Stmt) bool) {
 		for _, s := range p.Stmts().All() {
@@ -35,6 +38,7 @@ func (p Program) TopLevel() iter.Seq[Stmt] {
 	}
 }
 
+// StringValue gives what a quoted string without variables stands for.
 func StringValue(e Expr, src string) (string, bool) {
 	lit, ok := As[Literal](e)
 	if !ok || lit.Token() != token.ConstantString {

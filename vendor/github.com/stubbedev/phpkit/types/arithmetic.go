@@ -1,6 +1,8 @@
 package types
 
 import (
+	"iter"
+
 	"github.com/stubbedev/phpkit/consteval"
 	"github.com/stubbedev/phpkit/token"
 )
@@ -20,6 +22,7 @@ var binaryTokens = [numOperators]token.Kind{
 	BitwiseXor:    token.BitwiseXor,
 }
 
+// BinaryOperator gives the operator that a token stands for between two values.
 func BinaryOperator(op token.Kind) (Operator, bool) {
 	op = op.Canonical()
 	for o, k := range binaryTokens {
@@ -32,11 +35,33 @@ func BinaryOperator(op token.Kind) (Operator, bool) {
 
 func (op Operator) Binary() bool { return binaryTokens[op] != token.Invalid }
 
+// Binary gives the type of l op r, and false where the operands do not tell it.
 func (a *Arena) Binary(op Operator, l, r Type) (Type, bool) {
 	if op == Concatenation {
 		return a.Concat(l, r), true
 	}
 	return a.fold(op, l, r)
+}
+
+// ResultOf gives what an operator makes of two numbers, and false if one is no number.
+func (a *Arena) ResultOf(op Operator, l, r Type) (Type, bool) {
+	if !within(l, operandKinds) || !within(r, operandKinds) {
+		return Type{}, false
+	}
+	switch op {
+	case Remainder, LeftShift, RightShift:
+		return a.Int(), true
+	case Difference, Product, Quotient, Power:
+		return a.Benevolent(a.Int(), a.Float()), true
+	case Sum:
+		if within(l, scalarKinds) || within(r, scalarKinds) {
+			return a.Benevolent(a.Int(), a.Float()), true
+		}
+	}
+	if within(l, intKinds) && within(r, intKinds) {
+		return a.Int(), true
+	}
+	return a.Mixed(MixedAny), true
 }
 
 func (a *Arena) fold(op Operator, l, r Type) (Type, bool) {
@@ -69,32 +94,43 @@ func (a *Arena) fold(op Operator, l, r Type) (Type, bool) {
 	return a.Union(a.parts[mark:]...), true
 }
 
+// MapConstants applies a function to each value of a type that has only constant scalars.
 func (a *Arena) MapConstants(t Type, apply func(consteval.Value) (consteval.Value, bool)) (mapped Type, constant bool) {
-	if t.IsNil() || !allAtoms(t, constantScalar) {
+	if !t.Constant() {
 		return Type{}, false
 	}
 	mark := len(a.parts)
 	defer a.drop(mark)
-	for i := range t.NumAtoms() {
-		values := [2]consteval.Value{consteval.BoolValue(false), consteval.BoolValue(true)}
-		held := values[:]
-		if atom := t.Atom(i); atom.Kind() != KindBool {
-			held = held[:1]
-			held[0], _ = atom.constantValue()
+	for value := range t.Constants() {
+		v, ok := apply(value)
+		if !ok {
+			return Type{}, true
 		}
-		for _, value := range held {
-			v, ok := apply(value)
-			if !ok {
-				return Type{}, true
-			}
-			literal, ok := a.ScalarLiteral(v)
-			if !ok {
-				return Type{}, true
-			}
-			a.parts = append(a.parts, literal)
+		literal, ok := a.ScalarLiteral(v)
+		if !ok {
+			return Type{}, true
 		}
+		a.parts = append(a.parts, literal)
 	}
 	return a.Union(a.parts[mark:]...), true
+}
+
+// Constant tells whether Constants gives all values of the type.
+func (t Type) Constant() bool { return !t.IsNil() && allAtoms(t, constantScalar) }
+
+// Constants gives the constant scalars among the values of the type, both for bool.
+func (t Type) Constants() iter.Seq[consteval.Value] {
+	return func(yield func(consteval.Value) bool) {
+		for atom := range t.Atoms() {
+			if atom.Kind() == KindBool {
+				if !yield(consteval.BoolValue(false)) || !yield(consteval.BoolValue(true)) {
+					return
+				}
+			} else if value, ok := atom.constantValue(); ok && !yield(value) {
+				return
+			}
+		}
+	}
 }
 
 func constantScalar(t Type) bool {
@@ -109,6 +145,7 @@ func (t Type) constantValue() (consteval.Value, bool) {
 	return t.ScalarValue()
 }
 
+// ScalarValue gives the one value that the type has, when it is a constant scalar.
 func (t Type) ScalarValue() (consteval.Value, bool) {
 	switch t.Kind() {
 	case KindNull:
@@ -125,6 +162,7 @@ func (t Type) ScalarValue() (consteval.Value, bool) {
 	return consteval.Value{}, false
 }
 
+// ScalarLiteral gives the type that has only the value v, which must be a scalar.
 func (a *Arena) ScalarLiteral(v consteval.Value) (Type, bool) {
 	switch v.Kind() {
 	case consteval.Null:

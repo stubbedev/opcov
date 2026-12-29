@@ -7,6 +7,7 @@ import (
 
 func IsDigit(c byte) bool { return c >= CharDigitZero && c <= CharDigitNine }
 
+// AppendLowerASCII is ToLowerASCII into a buffer, which it gives back.
 func AppendLowerASCII[S ~string | ~[]byte](dst []byte, s S) []byte {
 	start := len(dst)
 	dst = append(dst, s...)
@@ -16,6 +17,8 @@ func AppendLowerASCII[S ~string | ~[]byte](dst []byte, s S) []byte {
 	return dst
 }
 
+// ToLowerASCII leaves every byte above 127 as it is, as PHP does for names. It allocates
+// only when something changes.
 func ToLowerASCII(s string) string { return mapASCII(s, IsUpperASCII, LowerASCII) }
 
 func ToUpperASCII(s string) string { return mapASCII(s, IsLowerASCII, UpperASCII) }
@@ -36,6 +39,7 @@ func mapASCII(s string, changes func(byte) bool, to func(byte) byte) string {
 	return s
 }
 
+// CompareFoldASCII orders as strings.Compare does after ToLowerASCII, without allocating.
 func CompareFoldASCII[A, B ~string | ~[]byte](a A, b B) int {
 	for i := range min(len(a), len(b)) {
 		if x, y := LowerASCII(a[i]), LowerASCII(b[i]); x != y {

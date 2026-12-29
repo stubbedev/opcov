@@ -18,36 +18,64 @@ type evaluation struct {
 	undeclared bool
 }
 
+type yielded struct{ key, value types.Type }
+
 type flow struct {
-	evaluated    []evaluation
-	replaced     []replacedValue
-	optional     int
-	last         ast.NodeID
-	introduced   ast.NodeID
-	statement    ast.NodeID
-	voided       ast.NodeID
-	unused       []ast.NodeID
-	unusedAt     int
-	catches      []catching
-	base         covering
-	covers       []types.Type
-	coverFrom    int
-	thrown       []throwSite
-	points       []throwPoint
-	anything     bool
-	threw        bool
-	natively     bool
-	noted        []ast.NodeID
-	throwing     ast.NodeID
-	escaped      ast.NodeID
+	doubts     bool
+	evaluated  []evaluation
+	sought     int
+	replaced   []replacedValue
+	optional   int
+	last       ast.NodeID
+	introduced ast.NodeID
+	statement  ast.NodeID
+	voided     ast.NodeID
+	unreached  bool
+	unused     []ast.NodeID
+	unusedAt   int
+	catches    []catching
+	clauses    []clauseStates
+	atMost     thrownAtMost
+	base       covering
+	covers     []types.Type
+	dead       []bool
+	coverFrom  int
+	thrown     []throwSite
+	points     []throwPoint
+	anything   bool
+	// open tells that anything may be thrown here by more than the code that rec.unstated has.
+	open     bool
+	threw    bool
+	natively bool
+	noted    []ast.NodeID
+	throwing ast.NodeID
+	escaped  ast.NodeID
+	// first is what is evaluated before it comes to its place in the statement.
+	first ast.NodeID
+	// iterating is what a foreach gives the next item of an array, which it still holds with
+	// the ones before.
+	iterating ast.NodeID
+	// computed is a target that is given what is computed from its own value, or what was
+	// written to a part of it or through a reference: no object is let go for that.
+	computed ast.NodeID
+	// filled is a target of ??=, of whose write provenFill tells.
+	filled ast.NodeID
+	// fresh is a target that is given a value where it surely holds nothing.
+	fresh ast.NodeID
+	// spared is the path of a target that lets nothing go where the next statement writes it.
+	spared string
+	// kept is an expression whose object a variable takes at once.
+	kept         ast.NodeID
 	returnedTest ast.NodeID
 	asserted     []assertedArg
 	uses         []variableUse
 	aliases      uint32
 	returned     []types.Type
+	yielded      []yielded
 	overflown    overflow
+	doubtful     bool
+	missable     bool
 	mixed        mixedAssignments
-	mixedReturns int
 	mixedResult  bool
 	undeclared   types.Type
 	converted    types.Type
@@ -59,9 +87,15 @@ type flow struct {
 	endsFrom     int
 	unreturned   []ast.Span
 	finals       []finalizing
+	leftThrown   []*thrownCaptures
 }
 
-func (a *Analyzer) unknownType(e ast.Expr) types.Type {
+func (a *Analyzer) unknownType(e ast.Expr, s *scope) types.Type {
+	if v, ok := dimRoot(e); ok {
+		if held, _ := s.get(ast.VariableName(a.src.Text, v)); held.nothingKnown() {
+			return a.arena.UntoldMixed()
+		}
+	}
 	if a.namesMissing(e) {
 		return a.arena.UnresolvedMixed()
 	}
@@ -94,26 +128,44 @@ func (a *Analyzer) namesMissing(e ast.Expr) bool {
 
 func (a *Analyzer) settle(e ast.Expr, s *scope) types.Type {
 	mark := len(a.flow.evaluated)
-	if taken, ok := s.effectOf(e); ok {
+	if taken, ok := s.effectOf(e); ok && (writes(e) || !a.rerunning) {
 		a.flow.evaluated = append(a.flow.evaluated, taken)
 		if a.rerunning {
 			a.writeAgain(e, taken, s)
 		}
 		return taken.typ
 	}
-	threw := a.entersThrowing()
-	outer := a.sources
+	if a.quiet > 0 {
+		if kept, spent := a.rereads.spentExpr(e); spent {
+			a.flow.evaluated = append(a.flow.evaluated, kept)
+			return kept.typ
+		}
+	}
+	threw, unreached, around := a.entersThrowing(), a.entersScope(s), a.entersWithin(s)
+	outer, using := a.sources, a.entersUse(e.ID())
 	t := a.exprType(e, s)
 	if t.IsNil() && !a.creates(e) && !fetchesConstant(e) {
-		t = a.unknownType(e)
+		t = a.unknownType(e, s)
+	}
+	if a.followsResources() {
+		t = a.perhapsClosed(e, t, s)
 	}
 	a.sources = outer
 	sources := a.takeSourced()
 	v := a.valueOf(e, t, sources, mark, s)
-	t, truth := a.conclude(e, t, mark, s)
+	truth, doubted := undecidable, a.flow.doubts && a.doubtedSince(mark) && a.isDoubted(e, mark, s)
+	if doubted && !isLogical(e) {
+		t = a.unlessDecided(t)
+		if m, ok := ast.As[ast.Match](e); ok && !a.comparesDoubted(m, mark) {
+			a.exhaustive(m, mark)
+		}
+	} else {
+		t, truth = a.concludeWithKeys(e, t, mark, s)
+	}
 	v = a.concluded(v, t, truth)
+	v.doubted = v.doubted || doubted && !givesOwn(e)
 	if a.rec != nil && sources.resolved > 0 {
-		a.noteFact(e, factEnforced, factDocumented, sources.declares(t))
+		a.noteFact(e, factEnforced, factDocumented, sources.declares(a.arena.Unjoined(t)))
 	}
 	operand, op, steps := stepped(e)
 	if steps && !a.peeking() {
@@ -122,37 +174,52 @@ func (a *Analyzer) settle(e ast.Expr, s *scope) types.Type {
 	if as, ok := ast.As[ast.Assign](e); ok && as.ByRef() {
 		a.propertyReferenced(as.Value(), s)
 		a.link(as, s)
+		a.writtenByName(as.Value(), s)
 	}
-	if len(s.references) > 0 {
+	if s.references.live() > 0 {
 		a.followChanges(e, s)
 	}
-	if a.extracts(e) {
-		a.extract(ast.Narrow[ast.Call](e), mark, s)
+	if c, ok := ast.As[ast.Call](e); ok && a.writesByName(c) {
+		a.extract(c, mark, s)
 	}
-	if delta, ok := a.bufferDelta(e); ok {
-		level, known := s.buffering()
-		if !known {
-			level = a.arena.IntRange(types.Range{HasMin: true})
+	if name, _, ok := a.calledFunction(e); ok {
+		a.functionRan(name, s)
+	}
+	escaped := a.flow.escaped == e.ID()
+	a.flow.escaped = 0
+	if canThrow(e) && !escaped || !a.peeking() && a.catching() && a.propertyMayThrow(e, mark) {
+		left := a.leftByThrowing(e, s)
+		a.mayThrowAtMost(left, a.expressionThrowsAtMost(e, mark))
+		if left != s {
+			a.release(left)
 		}
-		s.buffer(a.arithmetic(token.Plus, level, a.arena.IntLit(delta)))
-	}
-	if canThrow(e) && a.flow.escaped != e.ID() || !a.peeking() && a.catching() && a.propertyMayThrow(e, mark) {
-		a.mayThrow(s)
 	}
 	a.throwsAt(e, mark, s)
-	a.implicitThrows(e, mark, s)
+	a.implicitCalls(e, mark, s)
+	a.opensByProperty(e)
+	a.followedOperation(e, mark, s)
+	ran := a.ranImplicitly || a.foreign.implicitly
+	a.implicitlyRan(s, e.Node())
+	if as, ok := ast.As[ast.Assign](e); ok && ran {
+		a.noteOutwritten(as.Target(), s)
+	}
+	a.within, a.useSite = around, using
 	a.noteThrown(e.ID(), threw)
+	a.flow.unreached = unreached
+	v = a.handedOn(e, v)
 	undeclared := a.undeclaredProperty(e, mark)
+	a.noteDeclared(e, v.typ, undeclared)
 	result := evaluation{e.ID(), v, truth, undeclared}
 	a.flow.evaluated = append(a.flow.evaluated[:mark], result)
-	if (steps || compounds(e)) && !a.peeking() {
+	if a.quiet > 0 {
+		a.rereads.keepExpr(result)
+	}
+	if (steps || compounds(e) || a.flow.first == e.ID()) && !a.peeking() {
 		s.effects = append(s.effects, result)
 	}
-	return t
+	return v.typ
 }
 
-// writeAgain stores what a compound write or a step left in its operand, for a
-// scope that also joins the paths that never ran it.
 func (a *Analyzer) writeAgain(e ast.Expr, taken evaluation, s *scope) {
 	operand, op, steps := stepped(e)
 	switch {
@@ -213,21 +280,28 @@ func (a *Analyzer) step(operand ast.Expr, op token.Kind, s *scope) {
 		if current, ok := s.get(name); ok {
 			a.provenStep(op, operand, current.typ, s)
 			next := a.steppedValue(op, current.valued)
-			s.set(name, next)
+			a.indexStepped(name, op, s, func() { s.set(name, next) })
 			a.mixedAssigned(operand, next.typ, s)
 			a.referenceWritten(name, operand.Span(), s)
 			a.foreachReferenceWritten(name, operand.Span(), s)
+			a.handedWritten(operand, next, s)
 		}
 		return
 	}
+	a.onlyAssigned(operand, s)
 	rec := a.rec
 	a.rec = nil
 	held := a.quietly(operand, s)
 	a.rec = rec
+	if d, ok := ast.As[ast.ArrayDimFetch](operand); ok {
+		a.writtenKey(a.quietly(d.Array(), s).typ, a.quietly(d.Dim(), s).typ, d, s)
+	}
 	a.provenStep(op, operand, held.typ, s)
 	next := a.steppedValue(op, held)
 	a.propertyModified(operand, s)
+	outer := a.enterComputed(operand)
 	a.overwrite(operand, next, s)
+	a.flow.computed = outer
 	a.mixedAssigned(operand, next.typ, s)
 }
 
@@ -254,90 +328,17 @@ func (a *Analyzer) stepped(op token.Kind, t types.Type) types.Type {
 	if next, constant := a.arena.MapConstants(t, step); constant {
 		return next
 	}
-	if !a.allOf(t, stringLike) {
-		return a.operation(by, t, one)
-	}
-	switch {
-	case a.allOf(t, literalString):
-		return a.arena.String(types.Literal)
-	case a.allOf(t, numericString):
-		return a.arena.Benevolent(a.arena.Int(), a.arena.Float())
-	}
-	return a.arena.Benevolent(a.arena.String(0), a.arena.Int(), a.arena.Float())
-}
-
-func literalString(t types.Type) bool {
-	flags, _ := types.StringFlagsOf(t)
-	return flags&types.Literal != 0
-}
-
-func (a *Analyzer) extracts(e ast.Expr) bool {
-	c, ok := ast.As[ast.Call](e)
-	if !ok {
-		return false
-	}
-	callee := c.Callee().Span().Text(a.src.Text)
-	if len(callee) < len(token.TextExtract) || !strings.EqualFold(callee[len(callee)-len(token.TextExtract):], token.TextExtract) {
-		return false
-	}
-	name, _, ok := a.calledFunction(e)
-	return ok && name == token.TextExtract
-}
-
-func (a *Analyzer) extract(c ast.Call, mark int, s *scope) {
-	args := c.Args().Args()
-	if args.Len() == 0 {
-		s.extract()
-		return
-	}
-	arrays, ok := a.evaluatedType(args.At(0).Value(), mark)
-	if !ok || !a.allOf(arrays, func(t types.Type) bool { return t.Kind() == types.KindShape }) {
-		s.extract()
-		return
-	}
-	var extracted []extractedVariable
-	for shape := range arrays.Atoms() {
-		for item := range shape.Elems() {
-			name, ok := item.Key().StringValue()
-			if !ok {
-				continue
-			}
-			i := slices.IndexFunc(extracted, func(v extractedVariable) bool { return v.name == name })
-			if i < 0 {
-				extracted = append(extracted, extractedVariable{name: name, typ: item.Value()})
-				i = len(extracted) - 1
-			} else {
-				extracted[i].typ = a.arena.Union(extracted[i].typ, item.Value())
-			}
-			extracted[i].shapes++
-			extracted[i].optional = extracted[i].optional || item.Optional()
+	if isUnknown(t) && !a.infersUndeclared() {
+		number := a.operation(by, t, one)
+		switch {
+		case op == token.Increment || a.neverNull(t):
+			return number
+		case isUnknown(number):
+			return a.arena.UnionInMixed(a.arena.Null(), number)
 		}
+		return a.arena.Benevolent(a.arena.Null(), number)
 	}
-	for _, v := range extracted {
-		if !v.optional && v.shapes == arrays.NumAtoms() {
-			s.set(v.name, documented(v.typ))
-			continue
-		}
-		a.assignPossibly(v.name, documented(v.typ), s)
-	}
-}
-
-func (a *Analyzer) assignPossibly(name string, t valued, s *scope) {
-	prior, defined := s.get(name)
-	if defined {
-		t = prior.with(t, a.either)
-	}
-	s.set(name, t)
-	if !defined || prior.maybe {
-		s.possibly(name)
-	}
-}
-
-type extractedVariable struct {
-	name     string
-	typ      types.Type
-	shapes   int
-	optional bool
+	return a.steppedAtoms(op, t)
 }
 
 func (a *Analyzer) link(as ast.Assign, s *scope) {
@@ -353,11 +354,12 @@ func (a *Analyzer) link(as ast.Assign, s *scope) {
 	if ti < 0 || si < 0 {
 		return
 	}
-	if s.vars[si].alias == 0 {
+	if s.vars.at(si).alias == 0 {
 		a.flow.aliases++
-		s.vars[si].alias = a.flow.aliases
+		s.vars.edit(si).alias = a.flow.aliases
 	}
-	s.vars[ti].alias = s.vars[si].alias
+	s.vars.edit(ti).alias = s.vars.at(si).alias
+	s.vars.edit(ti).exposed = s.vars.at(si).exposed
 }
 
 func canThrow(e ast.Expr) bool {
@@ -410,7 +412,7 @@ func (a *Analyzer) hookMayThrow(fetch ast.PropertyFetch, hook hookKind, mark int
 		if !ok {
 			return undeclared
 		}
-		look, ok := k.Property(name)
+		look, ok := a.reachedOn(k, name, codex.Class.Property).Property(name)
 		if !ok {
 			return undeclared
 		}
@@ -420,10 +422,14 @@ func (a *Analyzer) hookMayThrow(fetch ast.PropertyFetch, hook hookKind, mark int
 
 func (a *Analyzer) evaluatedType(e ast.Expr, mark int) (types.Type, bool) {
 	ev, ok := a.evaluation(e, mark)
+	return a.followedType(ev), ok
+}
+
+func (a *Analyzer) followedType(ev evaluation) types.Type {
 	if a.flow.natively {
-		return ev.native, ok
+		return ev.native
 	}
-	return ev.typ, ok
+	return ev.typ
 }
 
 func (a *Analyzer) evaluation(e ast.Expr, mark int) (evaluation, bool) {
@@ -431,12 +437,30 @@ func (a *Analyzer) evaluation(e ast.Expr, mark int) (evaluation, bool) {
 		return evaluation{}, false
 	}
 	id := e.ID()
-	for _, ev := range a.flow.evaluated[mark:] {
+	for i, ev := range a.flow.evaluated[mark:] {
 		if ev.id == id {
+			a.flow.sought += i + 1
 			return ev, true
 		}
 	}
+	a.flow.sought += len(a.flow.evaluated) - mark
 	return evaluation{}, false
+}
+
+// evaluationsInTurn finds the evaluations of many parts of one expression that are
+// asked for in the order they were evaluated in.
+func (a *Analyzer) evaluationsInTurn(mark int) func(ast.Expr) (evaluation, bool) {
+	at := mark
+	return func(e ast.Expr) (evaluation, bool) {
+		for i := at; i < len(a.flow.evaluated); i++ {
+			if a.flow.evaluated[i].id == e.ID() {
+				a.flow.sought += i + 1 - at
+				at = i + 1
+				return a.flow.evaluated[i], true
+			}
+		}
+		return a.evaluation(e, mark)
+	}
 }
 
 func (a *Analyzer) truthAfter(e ast.Expr) decision {
@@ -448,11 +472,15 @@ func (a *Analyzer) truthAfter(e ast.Expr) decision {
 }
 
 func (a *Analyzer) walkBody(body ast.Block, s *scope) {
-	base, thrown, returned, mixedReturns := a.flow.base, len(a.flow.thrown), len(a.flow.returned), a.flow.mixedReturns
-	undeclared, converted, overflown := a.flow.undeclared, a.flow.converted, a.flow.overflown
-	a.flow.base, a.flow.undeclared, a.flow.converted, a.flow.overflown = a.covering(), types.Type{}, types.Type{}, inRange
+	base, thrown, returned := a.flow.base, len(a.flow.thrown), len(a.flow.returned)
+	undeclared, converted, overflown, doubtful, missable := a.flow.undeclared, a.flow.converted, a.flow.overflown, a.flow.doubtful, a.flow.missable
+	a.flow.base, a.flow.undeclared, a.flow.converted, a.flow.overflown, a.flow.doubtful, a.flow.missable = a.covering(), types.Type{}, types.Type{}, inRange, false, false
 	defer a.uncovered()()
-	throws := a.openThrows()
+	defer a.leavesReach(a.entersBody())
+	outside := a.flow.leftThrown
+	a.flow.leftThrown = outside[len(outside):]
+	defer func() { a.flow.leftThrown = outside }()
+	throws, scopes := a.openThrows(), a.recordedScopes()
 	notes := a.flow.notes.nest()
 	a.resetReferences()
 	endsFrom, unreturned := a.flow.endsFrom, len(a.flow.unreturned)
@@ -461,11 +489,18 @@ func (a *Analyzer) walkBody(body ast.Block, s *scope) {
 	mixed := a.flow.mixed.nest()
 	a.flow.mixed.lost = mixed.lost && a.inClosure() || a.takesUnknownClass(s)
 	a.repeatedInBlock(body.Stmts())
-	a.jumpsBack(body.Stmts(), s)
+	a.jumpsBack(body.Node(), body.Stmts(), s)
 	a.block(body.Stmts(), s)
+	a.dropJumps()
+	s.exited = s.exited || s.nativeDead > 0 && a.infersAsPsalm()
 	a.reportMixedAssignments(mixed)
+	if !s.exited {
+		a.provenPromises(ast.Expr{}, a.arena.Null(), a.fn.end(), s)
+	}
 	a.endReferences(s)
 	if !s.exited {
+		a.spentLeft(a.fn.end(), s)
+		a.returnedNoReference(a.fn.end())
 		if s.dead == 0 || a.fn.member == (codex.Member{}) || !a.fn.member.Native().IsNil() {
 			a.missingReturn(body, a.flow.returned[returned:], a.flow.unreturned[unreturned:])
 		}
@@ -476,15 +511,15 @@ func (a *Analyzer) walkBody(body ast.Block, s *scope) {
 	a.flow.result = valued{}
 	if a.inClosure() || a.fn.followed {
 		ends := a.flow.returned[returned:]
-		if !s.exited && slices.ContainsFunc(ends, returnsValue) {
+		if !s.exited && !a.fn.returns.IsNil() && slices.ContainsFunc(ends, returnsValue) {
 			ends = ends[:len(ends)-1]
 		}
 		result := a.inferredReturn(ends)
-		a.flow.mixedResult = len(ends) > 0 && a.flow.mixedReturns-mixedReturns == len(a.flow.returned)-returned
+		a.flow.mixedResult = a.whollyMixed(result)
 		if a.generator() {
-			result = a.generatorOf(a.fn.generated, result)
+			result = a.generatorOf(result)
 		}
-		a.flow.result = certain(result).overflowing(a.flow.overflown)
+		a.flow.result = certain(result).overflowing(a.flow.overflown).doubting(a.flow.doubtful).missing(a.flow.missable)
 		if a.inClosure() {
 			a.returnDeclaration(ends)
 		}
@@ -494,10 +529,11 @@ func (a *Analyzer) walkBody(body ast.Block, s *scope) {
 		a.generatorDeclaration()
 	}
 	a.flow.returned, a.flow.undeclared, a.flow.converted = a.flow.returned[:returned], undeclared, converted
-	a.flow.mixedReturns, a.flow.overflown = mixedReturns, overflown
+	a.flow.overflown, a.flow.doubtful, a.flow.missable = overflown, doubtful, missable
 	a.undeclaredThrows(thrown)
 	a.tooWideThrows(a.flow.points[throws.from:])
 	a.voidThrows(a.flow.points[throws.from:])
+	a.notesThrown(body.Node(), throws, bodyEnd{falls: !s.exited, released: a.notesReleased(body.Node(), scopes, s, everyVariable)})
 	a.closeThrows(throws)
 	a.flow.thrown, a.flow.base = a.flow.thrown[:thrown], base
 	a.unused(body)
@@ -527,13 +563,18 @@ func (a *Analyzer) block(stmts ast.Nodes[ast.Stmt], s *scope) {
 			a.report(named(UnreachableCode, st.Span(), terminator(last, a.src.Text)))
 			live = false
 		}
+		if a.knownForeign() {
+			return
+		}
 		if !s.exited {
 			a.flow.last = 0
 			if i+1 < stmts.Len() && a.exemptsLast() {
 				a.flow.last = lastCondition(st, stmts.At(i+1))
 			}
 			lost := a.enterStatement(st, s)
+			run := a.rereads.enterRun()
 			a.stmt(st, s)
+			a.rereads.run = run
 			a.noteEnd(st, s.exited)
 			if i+1 == stmts.Len() {
 				a.stmtEnded(st, s)
@@ -571,19 +612,30 @@ func (a *Analyzer) land(label string, s *scope) {
 	}
 }
 
-func (a *Analyzer) jumpsBack(stmts ast.Nodes[ast.Stmt], s *scope) {
+func (a *Analyzer) jumpsBack(body ast.Node, stmts ast.Nodes[ast.Stmt], s *scope) {
 	if !a.repeatsLabel(stmts) {
 		return
 	}
+	reading := a.enterRereads(body.ID())
+	defer a.leaveRereads()
+	first, start := 1, a.clone(s)
+	if from, resumed := a.keptJumps(reading); resumed {
+		first = widenAfter
+		if a.generalizeUnsettled(start, from) {
+			a.release(start)
+			return
+		}
+	}
+	defer func() { a.keepJumps(reading, start) }()
 	issues, thrown, points := len(a.issues), len(a.flow.thrown), len(a.flow.points)
-	returned, mixedReturns := len(a.flow.returned), a.flow.mixedReturns
+	returned := len(a.flow.returned)
 	a.quiet++
 	defer func() {
 		a.quiet--
-		a.flow.returned, a.flow.mixedReturns = a.flow.returned[:returned], mixedReturns
+		a.flow.returned = a.flow.returned[:returned]
 	}()
-	for round := 1; round <= maxPasses; round++ {
-		pass := a.clone(s)
+	for round := first; ; round++ {
+		pass := a.clone(start)
 		stop := a.perform(pass)
 		a.block(stmts, pass)
 		stop()
@@ -598,15 +650,35 @@ func (a *Analyzer) jumpsBack(stmts ast.Nodes[ast.Stmt], s *scope) {
 				}
 			}
 		}
-		converged := slices.EqualFunc(a.fn.back, back, func(x, y jumped) bool { return x.sameLabel(y) && a.same(x.scope, y.scope) })
-		for _, j := range a.fn.back {
-			a.release(j.scope)
+		converged := a.sameJumps(a.fn.back, back)
+		if !converged && !a.goesOn(reading, round) {
+			back = a.generalizedJumps(back)
+			converged = a.sameJumps(a.fn.back, back)
 		}
+		a.releaseJumps(a.fn.back)
 		a.fn.back = back
 		if converged {
 			return
 		}
 	}
+}
+
+func (a *Analyzer) sameJumps(x, y []jumped) bool {
+	return slices.EqualFunc(x, y, func(x, y jumped) bool { return x.sameLabel(y) && a.same(x.scope, y.scope) })
+}
+
+// generalizedJumps joins each jump with the one to the same label the round before, and
+// keeps those that only that round made.
+func (a *Analyzer) generalizedJumps(back []jumped) []jumped {
+	for _, held := range a.fn.back {
+		if i := slices.IndexFunc(back, held.sameLabel); i >= 0 {
+			a.generalizeUnsettled(back[i].scope, held.scope)
+			continue
+		}
+		back = append(back, jumped{label: held.label, scope: a.clone(held.scope)})
+	}
+	slices.SortFunc(back, func(x, y jumped) int { return strings.Compare(x.label, y.label) })
+	return back
 }
 
 func (j jumped) sameLabel(o jumped) bool { return j.label == o.label }
@@ -652,7 +724,7 @@ func reachable(st ast.Stmt) bool {
 	return !isDeclaration(st.Node())
 }
 
-func (a *Analyzer) exemptsLast() bool { return !a.infersFromValidParts() }
+func (a *Analyzer) exemptsLast() bool { return !a.infersAsPsalm() }
 
 func lastCondition(st, next ast.Stmt) ast.NodeID {
 	i, ok := ast.As[ast.If](st)
@@ -749,11 +821,11 @@ func (a *Analyzer) missingReturn(body ast.Block, returned []types.Type, ends []a
 	if a.fn.returns.IsNil() || !a.reports(codes(MissingReturnStatement)) || a.generator() {
 		return
 	}
-	declared := a.declaredReturn()
-	if a.anyOf(declared, returnsNothing) && !a.mixedNeedsReturn(declared) {
+	declared, native := a.writtenReturn()
+	if declared.Kind() != types.KindNever && (native.Kind() == types.KindVoid || a.anyOf(declared, returnsNothing) && !a.mixedNeedsReturn(declared, native)) {
 		return
 	}
-	if len(ends) == 0 || a.infersFromValidParts() {
+	if len(ends) == 0 || a.infersAsPsalm() {
 		a.report(typed(MissingReturnStatement, a.missingReturnSpan(body, declared, returned), a.fn.subject.String(), declared))
 		return
 	}
@@ -763,7 +835,7 @@ func (a *Analyzer) missingReturn(body ast.Block, returned []types.Type, ends []a
 }
 
 func (a *Analyzer) missingReturnSpan(body ast.Block, declared types.Type, returned []types.Type) ast.Span {
-	if len(returned) == 0 && !a.fn.closure && a.infersFromValidParts() && !a.anyOf(declared, isNull) {
+	if len(returned) == 0 && !a.fn.closure && a.fn.member != (codex.Member{}) && a.infersAsPsalm() && !a.anyOf(declared, isNull) {
 		return a.returnDeclarationSpan(a.fn.member)
 	}
 	if n := body.Stmts().Len(); n > 0 {
@@ -772,11 +844,21 @@ func (a *Analyzer) missingReturnSpan(body ast.Block, declared types.Type, return
 	return body.Span()
 }
 
-func (a *Analyzer) mixedNeedsReturn(declared types.Type) bool {
+func (a *Analyzer) writtenReturn() (declared, native types.Type) {
+	m := a.fn.member
+	if m == (codex.Member{}) {
+		return a.declaredReturn(), types.Type{}
+	}
+	if doc := m.DocType(); a.infersAsPsalm() && !doc.IsNil() && codex.ImpliesReturn(m.Name()) {
+		return a.expand(a.arena.Import(doc)), types.Type{}
+	}
+	return a.declaredReturn(), m.Native()
+}
+
+func (a *Analyzer) mixedNeedsReturn(declared, native types.Type) bool {
 	if declared.Kind() != types.KindMixed || a.fn.member == (codex.Member{}) {
 		return false
 	}
-	native := a.fn.member.Native()
 	return native.Kind() == types.KindMixed || native.IsNil() && declared.Explicit() && a.features&FeatureReportMixedMissingReturn != 0
 }
 
@@ -792,18 +874,48 @@ var bufferDeltas = map[string]int64{
 	functionObStart: 1, functionObGetClean: -1, functionObGetFlush: -1, functionObEndClean: -1, functionObEndFlush: -1,
 }
 
-func (a *Analyzer) bufferDelta(e ast.Expr) (int64, bool) {
-	name, _, ok := a.calledFunction(e)
-	if !ok {
-		return 0, false
+const (
+	functionFopen           = "fopen"
+	functionFile            = "file"
+	functionFileGetContents = "file_get_contents"
+	functionReadfile        = "readfile"
+	functionCopy            = "copy"
+	functionGetHeaders      = "get_headers"
+
+	responseHeaders = "http_response_header"
+)
+
+// opensURLs holds the functions that open a URL. PHP then sets a variable of its own in the
+// scope of the caller.
+var opensURLs = map[string]bool{
+	functionFopen: true, functionFile: true, functionFileGetContents: true, functionReadfile: true,
+	functionCopy: true, functionGetHeaders: true, functionLoadXMLFile: true,
+}
+
+func (a *Analyzer) functionRan(name string, s *scope) {
+	if delta, ok := bufferDeltas[name]; ok {
+		level, known := s.buffering()
+		if !known {
+			level = a.arena.IntRange(types.Range{HasMin: true})
+		}
+		s.buffer(a.arithmetic(token.Plus, level, a.arena.IntLit(delta)))
 	}
-	delta, ok := bufferDeltas[name]
-	return delta, ok
+	if opensURLs[name] {
+		s.maySet(responseHeaders)
+	}
 }
 
 func (a *Analyzer) generate(key, value types.Type) {
-	a.fn.generated[0] = a.arena.Union(a.fn.generated[0], key)
-	a.fn.generated[1] = a.arena.Union(a.fn.generated[1], value)
+	a.flow.yielded = append(a.flow.yielded, yielded{key: key, value: value})
+}
+
+func (a *Analyzer) joinedYields(part func(yielded) types.Type) types.Type {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	for _, y := range a.flow.yielded[a.fn.yieldedFrom:] {
+		a.typeBuf = append(a.typeBuf, part(y))
+	}
+	return a.arena.Union(a.typeBuf[mark:]...)
 }
 
 func (a *Analyzer) yieldedPart(e ast.Expr, t types.Type, absent func(*types.Arena) types.Type) types.Type {
@@ -834,6 +946,8 @@ func (a *Analyzer) generatorPart(t types.Type, part int) types.Type {
 	return a.arena.Union(a.typeBuf[mark:]...)
 }
 
-func (a *Analyzer) generatorOf(generated [2]types.Type, returned types.Type) types.Type {
-	return a.arena.Named(token.TextGenerator, types.Exact, a.orMixed(generated[0]), a.orMixed(generated[1]), a.arena.Mixed(types.MixedAny), a.orMixed(returned))
+func (a *Analyzer) generatorOf(returned types.Type) types.Type {
+	key := a.joinedYields(func(y yielded) types.Type { return y.key })
+	value := a.joinedYields(func(y yielded) types.Type { return y.value })
+	return a.arena.Named(token.TextGenerator, types.Exact, a.orMixed(key), a.orMixed(value), a.arena.Mixed(types.MixedAny), a.orMixed(returned))
 }

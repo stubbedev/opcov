@@ -6,6 +6,8 @@ const PrefixLimit = 128
 
 var prefixable = kinds(KindString, KindClassString)
 
+// Prefix gives the text that every string of the type starts with, and false when none is
+// known.
 func (t Type) Prefix() (string, bool) {
 	prefix := token.TextNone
 	for at := range t.NumAtoms() {
@@ -87,6 +89,7 @@ func (a *Arena) reprefixed(t Type, prefix func(atom Type) string) Type {
 	return a.withIDs(n, a.scratch[mark:])
 }
 
+// Prefixed gives the strings of t that start with prefix.
 func (a *Arena) Prefixed(t Type, prefix string) Type {
 	if prefix == token.TextNone {
 		return a.Import(t)

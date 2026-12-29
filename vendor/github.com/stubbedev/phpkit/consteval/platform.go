@@ -32,6 +32,7 @@ func hostPlatform() Platform {
 	return Unix
 }
 
+// Constant gives a constant of PHP that differs between operating systems, such as PHP_EOL.
 func (p Platform) Constant(name string) (Value, bool) {
 	t := platformTexts[p]
 	switch name {

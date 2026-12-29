@@ -77,7 +77,7 @@ func (a *Analyzer) partApart(value types.Type, i int, key types.Type) types.Type
 	}
 	for j := range value.NumAtoms() {
 		other := a.destructured(value.Atom(j), key)
-		if j != i && (other.IsNil() || a.check.Intersect(a.arena, own, other).Kind() != types.KindNever) {
+		if j != i && (other.IsNil() || !a.check.Disjoint(own, other)) {
 			return types.Type{}
 		}
 	}

@@ -19,6 +19,7 @@ const (
 	msgFilterEmpty       = "array_filter() has no effect on the empty array %s"
 	msgFilterSame        = "array_filter() keeps every value of %s, which holds no falsy values"
 	msgFilterAlwaysEmpty = "array_filter() removes every value of %s, which holds falsy values only"
+	msgLowerSame         = "strtolower() keeps %s as it is, which holds no uppercase letters"
 	msgPrinted           = "%s() prints its result, so its return value says nothing; pass true as the second argument to return it"
 	msgNeedsVariable     = "%s is passed by reference to $%s, which only takes a variable"
 	msgReadonlyReference = "readonly property %s::$%s is passed by reference to $%s"
@@ -29,6 +30,10 @@ func (a *Analyzer) builtinCall(e ast.Expr, name string, params []parameter, args
 	if values, ok := formattedFrom[name]; ok {
 		a.placeholderValues(name, values, args, e.Span())
 	}
+	a.provenResultInteger(name, args, e.Span())
+	a.provenKeysOf(name, args)
+	a.convertedNumbers(name, params, args)
+	a.callsWithRest(name, args, e.Span())
 	switch name {
 	case token.TextSprintf, functionPrintf, functionVsprintf, functionVprintf, functionSscanf, functionFscanf:
 		a.formatArguments(name, args, e.Span())
@@ -36,6 +41,18 @@ func (a *Analyzer) builtinCall(e ast.Expr, name string, params []parameter, args
 		a.filtersNothing(args, e.Span())
 	case functionPrintR, functionVarExport, functionHighlightString:
 		a.printedResult(e, name, params, args)
+	case functionStrToLower:
+		a.lowersNothing(args, e.Span())
+	}
+}
+
+func (a *Analyzer) lowersNothing(args []argument, at ast.Span) {
+	if !a.infersAsPsalm() || len(args) != 1 || args[0].unpack || !a.enabled.has(RedundantFunctionCall) {
+		return
+	}
+	text := a.expand(args[0].typ)
+	if lowercaseString(text) {
+		a.breach(RedundantFunctionCall, at, msgLowerSame, text)
 	}
 }
 
@@ -74,11 +91,7 @@ func (a *Analyzer) passedByReference(d declared, i int, arg ast.Arg, s *scope) {
 	if !a.enabled.has(InvalidPassByReference) || !d.ok || arg.Unpack() || d.prefersReference() {
 		return
 	}
-	name := token.TextNone
-	if !arg.Name().IsNil() {
-		name = arg.Name().Span().Text(a.src.Text)
-	}
-	param, ok := memberParam(d.member, i, name)
+	param, ok := memberParam(d.member, i, a.argumentName(arg))
 	if !ok {
 		return
 	}
@@ -97,6 +110,13 @@ func (a *Analyzer) passedByReference(d declared, i int, arg ast.Arg, s *scope) {
 	default:
 		a.referenceModifies(p, value.Span())
 	}
+}
+
+func (a *Analyzer) argumentName(arg ast.Arg) string {
+	if arg.Name().IsNil() {
+		return token.TextNone
+	}
+	return arg.Name().Span().Text(a.src.Text)
 }
 
 func (d declared) prefersReference() bool {
@@ -140,11 +160,18 @@ func (a *Analyzer) calledMember(e ast.Expr, s *scope) (codex.Member, bool) {
 		target, ok := a.class(c.Class(), s)
 		a.quiet--
 		if named && ok {
-			look, found := target.class.Method(name)
-			return look.Member(), found
+			return methodOf(target.class, name)
 		}
 	}
 	return codex.Member{}, false
+}
+
+func methodOf(k codex.Class, name string) (codex.Member, bool) {
+	look, ok := k.Method(name)
+	if !ok {
+		return codex.Member{}, false
+	}
+	return look.Member(), true
 }
 
 func (a *Analyzer) refersToResult(as ast.Assign, s *scope) {

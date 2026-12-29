@@ -9,8 +9,6 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
-const functionConstant = "constant"
-
 func constantNamed(c Call) (types.Type, bool) {
 	name, ok := c.arg(0)
 	if !ok {

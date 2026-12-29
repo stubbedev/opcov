@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
+// Code is a kind of issue.
 type Code uint16
 
 const (
@@ -345,6 +346,7 @@ const (
 	MixedArgumentCoercion
 	MixedReturnCoercion
 	MixedPropertyCoercion
+	CallbackTakesReference
 	PossiblyNullConcatenation
 	PossiblyFalseConcatenation
 	ImplicitNumberConversion
@@ -394,6 +396,9 @@ const (
 	UnprovenCast
 	UnprovenWrite
 	UnprovenOperand
+	UnprovenAssertion
+	SpentValue
+	KeptReference
 	NonPublicMagicMethod
 	InvalidNativeType
 	UnimplementedProperty
@@ -402,6 +407,14 @@ const (
 	InvalidClassAlias
 	NonVariableReferenceAssignment
 	InvalidEval
+	BufferingInOutputHandler
+	LaterDeprecated
+	RefusedByPHP
+	SwappedArguments
+	ExponentialPattern
+	OpenTransaction
+	FailingArgument
+	ChangedBehaviour
 	numCodes
 )
 
@@ -573,6 +586,7 @@ const (
 	codeDuplicateArgument                      = "duplicate-argument"
 	codeDisallowedNamedArgument                = "disallowed-named-argument"
 	codeRequiredAfterOptional                  = "required-after-optional"
+	codeLaterDeprecated                        = "later-deprecated"
 	codeDeprecatedSyntax                       = "deprecated-syntax"
 	codeMissingMagicSerialization              = "missing-magic-serialization"
 	codeIncompatibleTentativeReturn            = "incompatible-tentative-return"
@@ -737,6 +751,7 @@ const (
 	codeMixedArgumentCoercion                  = "mixed-argument-coercion"
 	codeMixedReturnCoercion                    = "mixed-return-coercion"
 	codeMixedPropertyCoercion                  = "mixed-property-coercion"
+	codeCallbackTakesReference                 = "callback-takes-reference"
 	codePossiblyNullConcatenation              = "possibly-null-concatenation"
 	codeImplicitNumberConversion               = "implicit-number-conversion"
 	codeForbiddenFunction                      = "forbidden-function"
@@ -786,6 +801,15 @@ const (
 	codeUnprovenCast                           = "unproven-cast"
 	codeUnprovenWrite                          = "unproven-write"
 	codeUnprovenOperand                        = "unproven-operand"
+	codeUnprovenAssertion                      = "unproven-assertion"
+	codeSpentValue                             = "spent-value"
+	codeRefusedByPHP                           = "refused-by-php"
+	codeKeptReference                          = "kept-reference"
+	codeSwappedArguments                       = "swapped-arguments"
+	codeExponentialPattern                     = "exponential-pattern"
+	codeOpenTransaction                        = "open-transaction"
+	codeFailingArgument                        = "failing-argument"
+	codeChangedBehaviour                       = "changed-behaviour"
 	codeNonPublicMagicMethod                   = "non-public-magic-method"
 	codeInvalidNativeType                      = "invalid-native-type"
 	codeUnimplementedProperty                  = "unimplemented-property"
@@ -793,6 +817,7 @@ const (
 	codeInvalidImplementation                  = "invalid-implementation"
 	codeNonVariableReferenceAssignment         = "non-variable-reference-assignment"
 	codeInvalidEval                            = "invalid-eval"
+	codeBufferingInOutputHandler               = "buffering-in-output-handler"
 	codeInvalidClassAlias                      = "invalid-class-alias"
 
 	psalmInvalidDocblock                        = "InvalidDocblock"
@@ -943,17 +968,17 @@ const (
 	psalmInvalidClone                           = "InvalidClone"
 	psalmInvalidPassByReference                 = "InvalidPassByReference"
 	psalmReservedWord                           = "ReservedWord"
-	psalmInvalidOffsetUnset                     = ""
+	psalmInvalidOffsetUnset                     = psalmInvalidArrayAssignment
 	psalmEmptyIterator                          = ""
 	psalmInvalidArrayUnpacking                  = psalmInvalidOperand
-	psalmInvalidArgumentUnpacking               = ""
+	psalmInvalidArgumentUnpacking               = psalmInvalidArgument
 	psalmExcessAliasTypeArguments               = ""
 	psalmAliasTypeArgumentOutOfBound            = ""
 	psalmIncompleteAliasTypeArguments           = ""
 	psalmUnresolvableArgument                   = "NoValue"
 	psalmUnusedAssignment                       = ""
 	psalmOverwrittenAssignment                  = ""
-	psalmInvalidStepOperand                     = ""
+	psalmInvalidStepOperand                     = psalmStringIncrement
 	psalmUnusedExpression                       = ""
 	psalmUnusedAssignmentFlow                   = ""
 	psalmUnreadVariable                         = ""
@@ -1145,6 +1170,15 @@ const (
 	psalmUnprovenCast                           = ""
 	psalmUnprovenWrite                          = ""
 	psalmUnprovenOperand                        = ""
+	psalmUnprovenAssertion                      = ""
+	psalmSpentValue                             = ""
+	psalmRefusedByPHP                           = ""
+	psalmKeptReference                          = ""
+	psalmSwappedArguments                       = ""
+	psalmOpenTransaction                        = ""
+	psalmFailingArgument                        = ""
+	psalmChangedBehaviour                       = ""
+	psalmExponentialPattern                     = ""
 	psalmNonPublicMagicMethod                   = ""
 	psalmInvalidNativeType                      = ""
 	psalmUnimplementedProperty                  = ""
@@ -1152,6 +1186,7 @@ const (
 	psalmInvalidImplementation                  = ""
 	psalmNonVariableReferenceAssignment         = ""
 	psalmInvalidEval                            = "ParseError"
+	psalmBufferingInOutputHandler               = ""
 	psalmInvalidClassAlias                      = ""
 
 	msgUndefinedVariable               = "variable $%s is not defined"
@@ -1201,6 +1236,7 @@ const (
 	msgOverrideFinalMethod             = "method %s::%s() is final and cannot be overridden"
 	msgNonVariableReferenceAssignment  = "%s does not return a reference, so nothing can refer to its result"
 	msgInvalidEval                     = "eval cannot compile this code: %s"
+	msgBufferingInOutputHandler        = "%s runs in what ob_start registers, where PHP refuses it with a fatal error"
 	msgInvalidClassAlias               = "%s is reserved, so it cannot be the alias of a class"
 	msgExtendFinalClass                = "class %s is final and cannot be extended"
 	msgMissingOverrideAttribute        = "%s overrides an inherited member but is not marked #[Override]"
@@ -1282,20 +1318,22 @@ const (
 	msgUnknownVarTagVariable           = "@var names $%s, which this statement neither assigns nor can read"
 	msgRequiredTemplateAfterOptional   = "template type %s of %s has no default but follows %s, which has one"
 	msgMismatchingDocblockPropertyType = "@var of property %s is %s, which its native type %s does not allow"
-	msgIncompatiblePropertyType        = "property %s is %s, which is not within the overridden %s"
+	msgIncompatiblePropertyType        = "property %s is %s, which does not match the overridden %s"
 	msgUnreadProperty                  = "private property %s::$%s is never read"
 	msgInvalidDestructuring            = "destructuring %s, which might be no array"
 	msgInvalidOffsetWrite              = "offset %s cannot be written to %s"
 	msgInvalidOffsetValue              = "%s does not accept %s"
 	msgInvalidAncestorType             = "%s in @%s is no generic class"
 	msgInvalidRegex                    = "regex %s cannot be compiled: %s"
+	msgChangedBehaviour                = "%s() %s since PHP %s"
+	msgExponentialPattern              = "%s() tries exponentially many ways to match %s and fails on %s"
 	msgUnwrittenProperty               = "private property %s::$%s is never written"
 	msgExcessTypeArguments             = "%s gives %d type arguments, but %s takes %d"
 	msgInvalidOffsetUnset              = "offset %s cannot be unset on %s"
 	msgEmptyIterator                   = "foreach over %s, which is always empty"
-	msgInvalidArrayUnpacking           = "unpacking %s into an array, which is not iterable"
+	msgInvalidArrayUnpacking           = "unpacking %[2]s into an array, %[1]s"
 	msgStringKeyUnpacking              = "unpacking %s into %s, which PHP %s is the first to allow with string keys"
-	msgInvalidArgumentUnpacking        = "the arguments of %s unpack %s, which is not iterable"
+	msgInvalidArgumentUnpacking        = "the arguments of %[1]s unpack %[3]s, %[2]s"
 	msgExcessAliasTypeArguments        = "in a type alias, " + msgExcessTypeArguments
 	msgAliasTypeArgumentOutOfBound     = "in a type alias, " + msgTemplateArgumentOutOfBound
 	msgIncompleteAliasTypeArguments    = "in a type alias, " + msgIncompleteTypeArguments
@@ -1541,9 +1579,9 @@ var codeTable = [MaxCodes]codeInfo{
 	ExcessTypeArguments:                    {codeExcessTypeArguments, psalmExcessTypeArguments, 2, shapeFormatted, msgExcessTypeArguments},
 	InvalidOffsetUnset:                     {codeInvalidOffsetUnset, psalmInvalidOffsetUnset, 0, shapeNameType, msgInvalidOffsetUnset},
 	EmptyIterator:                          {codeEmptyIterator, psalmEmptyIterator, 4, shapeType, msgEmptyIterator},
-	InvalidArrayUnpacking:                  {codeInvalidArrayUnpacking, psalmInvalidArrayUnpacking, 3, shapeType, msgInvalidArrayUnpacking},
+	InvalidArrayUnpacking:                  {codeInvalidArrayUnpacking, psalmInvalidArrayUnpacking, 3, shapeNameType, msgInvalidArrayUnpacking},
 	StringKeyUnpacking:                     {codeStringKeyUnpacking, psalmInvalidArrayUnpacking, 3, shapeFormatted, msgStringKeyUnpacking},
-	InvalidArgumentUnpacking:               {codeInvalidArgumentUnpacking, psalmInvalidArgumentUnpacking, 5, shapeSubjectName, msgInvalidArgumentUnpacking},
+	InvalidArgumentUnpacking:               {codeInvalidArgumentUnpacking, psalmInvalidArgumentUnpacking, 5, shapeSubjectNameType, msgInvalidArgumentUnpacking},
 	ExcessAliasTypeArguments:               {codeExcessAliasTypeArguments, psalmExcessAliasTypeArguments, 0, shapeFormatted, msgExcessAliasTypeArguments},
 	AliasTypeArgumentOutOfBound:            {codeAliasTypeArgumentOutOfBound, psalmAliasTypeArgumentOutOfBound, 0, shapeFormatted, msgAliasTypeArgumentOutOfBound},
 	IncompleteAliasTypeArguments:           {codeIncompleteAliasTypeArguments, psalmIncompleteAliasTypeArguments, 0, shapeFormatted, msgIncompleteAliasTypeArguments},
@@ -1565,7 +1603,7 @@ var codeTable = [MaxCodes]codeInfo{
 	UnreadableProperty:                     {codeUnreadableProperty, psalmInvalidPropertyFetch, 0, shapeMember, msgUnreadableProperty},
 	InvalidSetHookParameter:                {codeInvalidSetHookParameter, psalmInvalidPropertyDefault, 0, shapeNameTypes, msgInvalidSetHookParameter},
 	TraitConstantAccess:                    {codeTraitConstantAccess, psalmConstantDeclarationInTrait, 0, shapeMember, msgTraitConstantAccess},
-	InvalidConstantName:                    {codeInvalidConstantName, psalmInvalidClassConstantType, 0, shapeNameType, msgInvalidConstantName},
+	InvalidConstantName:                    {codeInvalidConstantName, psalmInvalidClassConstantType, 0, shapeFormatted, msgSpecific},
 	InvalidAttributeTarget:                 {codeInvalidAttributeTarget, psalmInvalidNoDiscard, 0, shapeFormatted, msgInvalidAttributeTarget},
 	RepeatedAttribute:                      {codeRepeatedAttribute, psalmInvalidNoDiscard, 0, shapeName, msgRepeatedAttribute},
 	NotAnAttribute:                         {codeNotAnAttribute, psalmInvalidNoDiscard, 0, shapeName, msgNotAnAttribute},
@@ -1574,6 +1612,7 @@ var codeTable = [MaxCodes]codeInfo{
 	DuplicateArgument:                      {codeDuplicateArgument, psalmInvalidNamedArgument, 0, shapeSubjectName, msgDuplicateArgument},
 	DisallowedNamedArgument:                {codeDisallowedNamedArgument, psalmNamedArgumentNotAllowed, 0, shapeSubjectName, msgDisallowedNamedArgument},
 	RequiredAfterOptional:                  {codeRequiredAfterOptional, psalmDeprecatedSyntax, 0, shapeFormatted, msgRequiredAfterOptional},
+	LaterDeprecated:                        {codeLaterDeprecated, psalmDeprecatedUsage, psalmRules, shapeFormatted, msgDeprecatedSyntax},
 	DeprecatedSyntax:                       {codeDeprecatedSyntax, psalmDeprecatedSyntax, 0, shapeFormatted, msgDeprecatedSyntax},
 	MissingMagicSerialization:              {codeMissingMagicSerialization, psalmDeprecatedInterface, 0, shapeMember, msgMissingMagicSerialization},
 	IncompatibleTentativeReturn:            {codeIncompatibleTentativeReturn, psalmMethodSignatureMustProvideReturnType, 0, shapeFormatted, msgIncompatibleTentativeReturn},
@@ -1729,6 +1768,7 @@ var codeTable = [MaxCodes]codeInfo{
 	MixedArgumentCoercion:                  {codeMixedArgumentCoercion, psalmMixedArgumentTypeCoercion, psalmRules, shapeFormatted, msgSpecific},
 	MixedReturnCoercion:                    {codeMixedReturnCoercion, psalmMixedReturnTypeCoercion, psalmRules, shapeFormatted, msgSpecific},
 	MixedPropertyCoercion:                  {codeMixedPropertyCoercion, psalmMixedPropertyTypeCoercion, psalmRules, shapeFormatted, msgSpecific},
+	CallbackTakesReference:                 {codeCallbackTakesReference, psalmCallableByReferenceMismatch, psalmRules, shapeFormatted, msgSpecific},
 	PossiblyNullConcatenation:              {codePossiblyNullConcatenation, psalmPossiblyNullOperand, psalmRules, shapeFormatted, msgSpecific},
 	ImplicitNumberConversion:               {codeImplicitNumberConversion, psalmImplicitNumberConversion, psalmRules, shapeFormatted, msgSpecific},
 	ForbiddenFunction:                      {codeForbiddenFunction, psalmForbiddenFunction, psalmRules, shapeFormatted, msgForbiddenFunction},
@@ -1778,6 +1818,15 @@ var codeTable = [MaxCodes]codeInfo{
 	UnprovenCast:                           {codeUnprovenCast, psalmUnprovenCast, proofRules, shapeFormatted, msgSpecific},
 	UnprovenWrite:                          {codeUnprovenWrite, psalmUnprovenWrite, proofRules, shapeFormatted, msgSpecific},
 	UnprovenOperand:                        {codeUnprovenOperand, psalmUnprovenOperand, proofRules, shapeFormatted, msgSpecific},
+	UnprovenAssertion:                      {codeUnprovenAssertion, psalmUnprovenAssertion, proofRules, shapeFormatted, msgSpecific},
+	SpentValue:                             {codeSpentValue, psalmSpentValue, proofRules, shapeFormatted, msgSpecific},
+	RefusedByPHP:                           {codeRefusedByPHP, psalmRefusedByPHP, proofRules, shapeFormatted, msgSpecific},
+	KeptReference:                          {codeKeptReference, psalmKeptReference, proofRules, shapeFormatted, msgSpecific},
+	SwappedArguments:                       {codeSwappedArguments, psalmSwappedArguments, optional, shapeFormatted, msgSpecific},
+	ExponentialPattern:                     {codeExponentialPattern, psalmExponentialPattern, optional, shapeFormatted, msgExponentialPattern},
+	OpenTransaction:                        {codeOpenTransaction, psalmOpenTransaction, optional, shapeFormatted, msgSpecific},
+	FailingArgument:                        {codeFailingArgument, psalmFailingArgument, 0, shapeFormatted, msgSpecific},
+	ChangedBehaviour:                       {codeChangedBehaviour, psalmChangedBehaviour, optional, shapeFormatted, msgChangedBehaviour},
 	NonPublicMagicMethod:                   {codeNonPublicMagicMethod, psalmNonPublicMagicMethod, 0, shapeMember, msgNonPublicMagicMethod},
 	InvalidNativeType:                      {codeInvalidNativeType, psalmInvalidNativeType, 0, shapeFormatted, msgSpecific},
 	UnimplementedProperty:                  {codeUnimplementedProperty, psalmUnimplementedProperty, 0, shapeFormatted, msgSpecific},
@@ -1785,6 +1834,7 @@ var codeTable = [MaxCodes]codeInfo{
 	InvalidImplementation:                  {codeInvalidImplementation, psalmInvalidImplementation, 0, shapeFormatted, msgSpecific},
 	NonVariableReferenceAssignment:         {codeNonVariableReferenceAssignment, psalmNonVariableReferenceAssignment, 0, shapeFormatted, msgNonVariableReferenceAssignment},
 	InvalidEval:                            {codeInvalidEval, psalmInvalidEval, 0, shapeFormatted, msgInvalidEval},
+	BufferingInOutputHandler:               {codeBufferingInOutputHandler, psalmBufferingInOutputHandler, 0, shapeFormatted, msgBufferingInOutputHandler},
 	InvalidClassAlias:                      {codeInvalidClassAlias, psalmInvalidClassAlias, 0, shapeFormatted, msgInvalidClassAlias},
 }
 
@@ -1794,6 +1844,8 @@ const (
 	errCodesExhausted = "analyzer: registering %q: all %d codes are taken"
 )
 
+// CodeSpec describes a Code: its name, the Level from which on it is reported, the text of its
+// message and what PHPStan calls it.
 type CodeSpec struct {
 	Name    string
 	Level   Level
@@ -1806,6 +1858,8 @@ var registry = struct {
 	next int
 }{next: int(numCodes)}
 
+// RegisterCode adds a code for the issues of an extension. It panics when the name is taken or
+// MaxCodes are in use.
 func RegisterCode(spec CodeSpec) Code {
 	registry.Lock()
 	defer registry.Unlock()
@@ -1834,8 +1888,10 @@ func registeredCodes() iter.Seq[Code] {
 	}
 }
 
+// String is the name of the code in reports, baselines and Config, such as undefined-variable.
 func (c Code) String() string { return codeTable[c].name }
 
+// ParseCode finds the code whose String is name.
 func ParseCode(name string) (Code, bool) {
 	for c := range registeredCodes() {
 		if codeTable[c].name == name {
@@ -1865,9 +1921,17 @@ func (s subject) String() string {
 	case !s.value.IsNil():
 		return s.value.Describe()
 	case s.class != token.TextNone:
-		return s.class + token.TextDoubleColon + s.name
+		var buf [foldBuffer]byte
+		return string(s.appendName(buf[:0]))
 	}
 	return s.name
+}
+
+func (s subject) appendName(dst []byte) []byte {
+	if s.class != token.TextNone {
+		dst = append(append(dst, s.class...), token.TextDoubleColon...)
+	}
+	return append(dst, s.name...)
 }
 
 type Issue struct {
@@ -1882,6 +1946,7 @@ type Issue struct {
 	counts     [2]int
 }
 
+// RestsOnPHPDoc tells whether the issue would be gone if a docblock were wrong.
 func (i Issue) RestsOnPHPDoc() bool { return i.documented }
 
 func (i Issue) tellsSame(other Issue) bool {
@@ -1892,6 +1957,7 @@ func (i Issue) tellsSame(other Issue) bool {
 		types.Equal(i.types[0], other.types[0]) && types.Equal(i.types[1], other.types[1]) || i.Message() == other.Message()
 }
 
+// Message describes the issue in one line without its place.
 func (i Issue) Message() string {
 	info := &codeTable[i.Code]
 	switch info.shape {
@@ -1965,6 +2031,9 @@ const (
 	superRequest = "_REQUEST"
 	superEnv     = "_ENV"
 )
+
+// Superglobal tells whether a variable of this name is the same in every function.
+func Superglobal(name string) bool { return superglobals[name] }
 
 var superglobals = map[string]bool{
 	token.TextGlobals: true, superServer: true, superGet: true, superPost: true, superFiles: true,

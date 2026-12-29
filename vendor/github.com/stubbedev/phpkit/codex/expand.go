@@ -1,8 +1,11 @@
 package codex
 
 import (
+	"iter"
+	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/symbols"
@@ -11,29 +14,87 @@ import (
 )
 
 const (
-	wildcard    = string(rune(token.CharAsterisk))
-	maxExpanded = 32
+	wildcard      = string(rune(token.CharAsterisk))
+	maxExpanded   = 128
+	maxExpansions = 1 << 14
+	expandedAfter = 64
+	maxReapplied  = 4
 )
 
+// Expand replaces the parts of a type that stand for others, such as Foo::*, key-of<T> and
+// type aliases.
 func (c *Codebase) Expand(dst *types.Arena, t types.Type) types.Type {
-	return c.expand(dst, t, expansion{})
+	known := expandedTypes.Get().(*expanded)
+	defer func() {
+		known.steps, known.open = 0, math.MaxInt
+		clear(known.done)
+		expandedTypes.Put(known)
+	}()
+	return c.expandOnce(dst, t, expansion{known: known})
 }
 
 type expansion struct {
 	depth   int
 	aliases []types.Type
+	known   *expanded
 }
 
-func (e expansion) deeper() expansion { return expansion{e.depth + 1, e.aliases} }
+type expanded struct {
+	steps int
+	open  int
+	done  map[types.Type]types.Type
+}
+
+var expandedTypes = sync.Pool{New: func() any { return &expanded{open: math.MaxInt, done: map[types.Type]types.Type{}} }}
+
+func (e expansion) deeper() expansion {
+	e.depth++
+	return e
+}
 
 func (e expansion) expanding(alias types.Type) bool {
-	return slices.ContainsFunc(e.aliases, func(t types.Type) bool { return types.Equal(t, alias) })
+	at := slices.IndexFunc(e.aliases, func(t types.Type) bool { return types.Equal(t, alias) })
+	if at < 0 {
+		return false
+	}
+	e.known.open = min(e.known.open, at)
+	return true
+}
+
+func (e expansion) reapplying(ref types.Type) bool {
+	times := 0
+	for _, t := range e.aliases {
+		if t.Kind() == types.KindAppliedAlias && types.Equal(t.Alias(), ref) {
+			times++
+		}
+	}
+	return times >= maxReapplied
 }
 
 func (c *Codebase) expand(dst *types.Arena, t types.Type, e expansion) types.Type {
-	if e.depth > maxExpanded {
-		return dst.Import(t)
+	known := e.known
+	if done, ok := known.done[t]; ok {
+		return done
 	}
+	known.steps++
+	if e.depth > maxExpanded || known.steps > maxExpansions {
+		return dst.ExplicitMixed()
+	}
+	around := known.open
+	known.open = math.MaxInt
+	out := c.expandOnce(dst, t, e)
+	if known.open < len(e.aliases) {
+		known.open = min(known.open, around)
+		return out
+	}
+	known.open = around
+	if known.steps > expandedAfter {
+		known.done[t] = out
+	}
+	return out
+}
+
+func (c *Codebase) expandOnce(dst *types.Arena, t types.Type, e expansion) types.Type {
 	return dst.Map(t, func(atom types.Type) (types.Type, bool) {
 		switch atom.Kind() {
 		case types.KindAlias, types.KindAppliedAlias:
@@ -55,6 +116,9 @@ func (c *Codebase) expandAlias(dst *types.Arena, atom types.Type, e expansion) (
 	if atom.Kind() == types.KindAppliedAlias {
 		ref, applied = atom.Alias(), atom
 	}
+	if e.reapplying(ref) {
+		return dst.ExplicitMixed(), true
+	}
 	body, ok := c.alias(dst, ref, applied)
 	if !ok {
 		return atom, true
@@ -75,6 +139,9 @@ func (c *Codebase) expandAtom(dst *types.Arena, atom types.Type, e expansion) (t
 	case types.KindOperator:
 		return c.operator(dst, atom, e)
 	case types.KindNamed:
+		if original, ok := c.Aliased(atom.Class()); ok {
+			return dst.WithClass(atom, original), true
+		}
 		return c.namedConstant(dst, atom)
 	case types.KindShape:
 		return c.constKeyed(dst, atom)
@@ -193,7 +260,7 @@ func (c *Codebase) namedConstant(dst *types.Arena, atom types.Type) (types.Type,
 	if atom.Len() > 0 || atom.Late() != types.Exact || !constantShaped(name) {
 		return types.Type{}, false
 	}
-	if _, ok := c.index.Class(name); ok {
+	if _, ok := c.d.index.Class(name); ok {
 		return types.Type{}, false
 	}
 	return c.constantType(dst, name, lexer.LastSegment(name))
@@ -201,14 +268,42 @@ func (c *Codebase) namedConstant(dst *types.Arena, atom types.Type) (types.Type,
 
 func (c *Codebase) constantType(dst *types.Arena, candidates ...string) (types.Type, bool) {
 	for _, name := range candidates {
-		if k, ok := c.Constant(name); ok {
-			if t, ok := PredefinedConstant(dst, k.Name()); ok {
+		if strings.Contains(name, wildcard) {
+			if t, ok := c.constantsMatching(dst, name); ok {
 				return t, true
 			}
-			return k.Type(), !k.Type().IsNil()
+			continue
+		}
+		if k, ok := c.Constant(name); ok {
+			t := k.valueType(dst)
+			return t, !t.IsNil()
 		}
 	}
 	return types.Type{}, false
+}
+
+func (k Constant) valueType(dst *types.Arena) types.Type {
+	if t, ok := PredefinedConstant(dst, k.Name()); ok {
+		return t
+	}
+	return k.Type()
+}
+
+func (c *Codebase) constantsMatching(dst *types.Arena, pattern string) (types.Type, bool) {
+	c.noteName(ofAllConstants, token.TextNone)
+	var found []types.Type
+	namespace := len(pattern) - len(lexer.LastSegment(pattern))
+	for name := range c.d.index.ConstantNames() {
+		if len(name)-len(lexer.LastSegment(name)) != namespace || !matches(pattern, name) {
+			continue
+		}
+		if k, ok := c.Constant(name); ok {
+			if t := k.valueType(dst); !t.IsNil() {
+				found = append(found, t)
+			}
+		}
+	}
+	return dst.Union(found...), len(found) > 0
 }
 
 func constantShaped(name string) bool {
@@ -291,6 +386,8 @@ func (c *Codebase) classConst(dst *types.Arena, atom types.Type) (types.Type, bo
 	return k.constants(dst, pattern, Lookup.ValueType)
 }
 
+// LateConstant gives what the constants of a class that a pattern matches may hold in it or in a
+// class below it.
 func (c *Codebase) LateConstant(dst *types.Arena, class, pattern string) (types.Type, bool) {
 	k, ok := c.Class(class)
 	if !ok {
@@ -302,7 +399,7 @@ func (c *Codebase) LateConstant(dst *types.Arena, class, pattern string) (types.
 func (k Class) lateConstant(dst *types.Arena, pattern string, known bool) types.Type {
 	decl := k.Decl()
 	extended := !known || decl.Kind() == symbols.Interface || decl.Flags()&symbols.Abstract != 0
-	if strings.Contains(pattern, wildcard) && extended && !k.c.cb.Final(decl.Name()) {
+	if strings.Contains(pattern, wildcard) && extended && !k.by.Final(decl.Name()) {
 		return dst.Mixed(types.MixedAny)
 	}
 	t, ok := k.constants(dst, pattern, Lookup.Type)
@@ -317,10 +414,7 @@ const constantsBuffer = 8
 func (k Class) constants(dst *types.Arena, pattern string, typeOf func(Lookup, *types.Arena) types.Type) (types.Type, bool) {
 	var buf [constantsBuffer]types.Type
 	found := buf[:0]
-	for l := range k.Members() {
-		if !matches(pattern, l.Name()) {
-			continue
-		}
+	for l := range k.matching(pattern) {
 		switch l.Member().Kind() {
 		case symbols.Case:
 			found = append(found, dst.EnumCase(l.Declaring().Name(), l.Name()))
@@ -336,11 +430,35 @@ func (k Class) constants(dst *types.Arena, pattern string, typeOf func(Lookup, *
 	return dst.Union(found...), true
 }
 
+// matching gives the constants and cases of a name, or the members of all names that a pattern
+// stands for.
+func (k Class) matching(pattern string) iter.Seq[Lookup] {
+	return func(yield func(Lookup) bool) {
+		if !strings.Contains(pattern, wildcard) {
+			for _, kind := range [...]symbols.MemberKind{symbols.Constant, symbols.Case} {
+				if l, ok := k.Member(kind, pattern); ok && !yield(l) {
+					return
+				}
+			}
+			return
+		}
+		for l := range k.Members() {
+			if matches(pattern, l.Name()) && !yield(l) {
+				return
+			}
+		}
+	}
+}
+
 func (c *Codebase) operator(dst *types.Arena, op types.Type, e expansion) (types.Type, bool) {
 	if op.Operator().Binary() {
-		return dst.Binary(op.Operator(), c.expand(dst, op.At(0), e.deeper()), c.expand(dst, op.At(1), e.deeper()))
+		return c.binary(dst, op.Operator(), c.expand(dst, op.At(0), e.deeper()), c.expand(dst, op.At(1), e.deeper()))
 	}
 	switch op.Operator() {
+	case types.Item:
+		return dst.Item(c.expand(dst, op.At(0), e.deeper()), c.expand(dst, op.At(1), e.deeper())), true
+	case types.Spread:
+		return dst.Spread(c.expand(dst, op.At(0), e.deeper()), c.expand(dst, op.At(1), e.deeper())), true
 	case types.ClassOr:
 		if _, ok := c.Class(op.At(0).Class()); ok {
 			return op.At(0), true
@@ -367,6 +485,20 @@ func (c *Codebase) operator(dst *types.Arena, op types.Type, e expansion) (types
 	return dst.Union(parts...), true
 }
 
+func (c *Codebase) binary(dst *types.Arena, op types.Operator, l, r types.Type) (types.Type, bool) {
+	if result, ok := dst.Binary(op, l, r); ok {
+		return result, true
+	}
+	if op == types.Sum {
+		check := c.checkers.Get().(*types.Checker)
+		defer c.checkers.Put(check)
+		if sum, ok := check.ArrayPlus(dst, l, r); ok {
+			return sum, true
+		}
+	}
+	return dst.ResultOf(op, l, r)
+}
+
 func (c *Codebase) project(dst *types.Arena, op types.Operator, atom types.Type) (types.Type, bool) {
 	switch atom.Kind() {
 	case types.KindShape:
@@ -378,7 +510,7 @@ func (c *Codebase) project(dst *types.Arena, op types.Operator, atom types.Type)
 			return dst.Never(), true
 		}
 		return dst.Union(parts...), op == types.KeyOf || op == types.ValueOf
-	case types.KindArray, types.KindList:
+	case types.KindArray, types.KindList, types.KindIterable:
 		key := atom.Key()
 		if atom.Kind() == types.KindList {
 			key = dst.IntRange(types.Range{HasMin: true})

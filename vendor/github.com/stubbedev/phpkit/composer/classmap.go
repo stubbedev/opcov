@@ -20,6 +20,7 @@ type classTable struct {
 	src     string
 	dirs    baseDirs
 	entries []classEntry
+	links   links
 }
 
 func scanClassTable(s entryScanner, dirs baseDirs) (classTable, bool) {
@@ -65,7 +66,7 @@ func (t *classTable) find(class string) (int, bool) {
 func (t *classTable) class(e classEntry) string { return unquote(t.text(e.class)) }
 
 func (t *classTable) file(e classEntry) string {
-	return t.dirs.resolve(entryPath{at: e.file, base: e.base, phar: e.phar}, t.src)
+	return t.links.physical(t.dirs.resolve(entryPath{at: e.file, base: e.base, phar: e.phar}, t.src))
 }
 
 func (t *classTable) lookup(class string) (string, bool) {

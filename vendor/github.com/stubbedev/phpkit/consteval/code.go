@@ -31,6 +31,7 @@ const (
 	opTernary
 	opMatch
 	opCall
+	opMember
 	opDiscard
 )
 
@@ -62,6 +63,7 @@ type code struct {
 	values    []Value
 	constants []names.Resolved
 	variables []string
+	members   []Member
 	keys      []byte
 	stack     []int32
 	pending   []pendingEntry
@@ -71,9 +73,10 @@ func (c *code) reset() {
 	clear(c.values)
 	clear(c.constants)
 	clear(c.variables)
+	clear(c.members)
 	c.ops, c.kids, c.entries, c.keys = c.ops[:0], c.kids[:0], c.entries[:0], c.keys[:0]
 	c.stack = c.stack[:0]
-	c.values, c.constants, c.variables = c.values[:0], c.constants[:0], c.variables[:0]
+	c.values, c.constants, c.variables, c.members = c.values[:0], c.constants[:0], c.variables[:0], c.members[:0]
 }
 
 func (c *code) clone() code {
@@ -84,6 +87,7 @@ func (c *code) clone() code {
 		values:    slices.Clone(c.values),
 		constants: slices.Clone(c.constants),
 		variables: slices.Clone(c.variables),
+		members:   slices.Clone(c.members),
 		keys:      slices.Clone(c.keys),
 	}
 }

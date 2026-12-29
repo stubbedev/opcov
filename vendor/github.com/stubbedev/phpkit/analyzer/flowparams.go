@@ -9,7 +9,7 @@ func (a *Analyzer) functionReturnType(fn codex.Member) types.Type {
 	if a.cb.Builtin(fn.File()) {
 		return a.arena.Import(fn.Type())
 	}
-	return a.described(a.arena.Import(fn.Native()), a.arena.Import(fn.DocType()))
+	return a.documented(a.arena.Import(fn.Native()), a.arena.Import(fn.DocType()))
 }
 
 func (a *Analyzer) memberType(look codex.Lookup) types.Type {
@@ -20,18 +20,50 @@ func (a *Analyzer) memberType(look codex.Lookup) types.Type {
 	if m.Native().Kind() == types.KindVoid && codex.ImpliesReturn(m.Name()) {
 		return a.arena.Void()
 	}
+	if a.infersAsPsalm() {
+		if doc := look.GlobalReturn(a.arena); !doc.IsNil() {
+			return a.described(look.Native(a.arena), doc)
+		}
+	}
+	if !m.DocType().IsNil() {
+		return look.Decided(a.arena, a.documented)
+	}
 	return look.Decided(a.arena, a.described)
 }
 
 func (a *Analyzer) decided(native, doc, def types.Type) types.Type {
-	t := a.described(native, doc)
-	if def.Kind() == types.KindNull && settled(t) && a.neverNull(t) {
+	t := a.describedParam(native, doc)
+	if def.Kind() == types.KindNull && (native.IsNil() && !t.IsNil() && isUnknown(t) || settled(t) && a.neverNull(t)) {
 		return a.arena.Union(t, a.arena.Null())
 	}
 	return t
 }
 
 func isNull(t types.Type) bool { return t.Kind() == types.KindNull }
+
+func (a *Analyzer) describedParam(native, doc types.Type) types.Type {
+	if a.infersAsPsalm() && takesIterable(native) && !doc.IsNil() && a.allOf(doc, isArray) {
+		return doc
+	}
+	return a.described(native, doc)
+}
+
+func takesIterable(native types.Type) bool { return native.Kind() == types.KindIterable }
+
+// documented joins the native type of a declaration with its own doc type, not one it
+// inherits.
+func (a *Analyzer) documented(native, doc types.Type) types.Type {
+	return a.described(a.describedPart(native, doc), doc)
+}
+
+// describedPart gives what is left of a native union beside the doc type of the same
+// declaration. Psalm drops what the doc type is silent about, except null.
+func (a *Analyzer) describedPart(native, doc types.Type) types.Type {
+	if !a.hidesAsPsalm() || !native.IsUnion() || doc.IsNil() || !settled(native) || !settled(doc) || !a.check.Contains(native, a.expand(doc)) {
+		return native
+	}
+	return a.filter(native, func(atom types.Type) bool { return isNull(atom) || !a.check.Disjoint(atom, doc) })
+}
 
 func (a *Analyzer) described(native, doc types.Type) types.Type {
 	switch {
@@ -53,7 +85,7 @@ func (a *Analyzer) described(native, doc types.Type) types.Type {
 	if !nullable && a.anyOf(doc, isNull) {
 		doc = a.without(doc, types.KindNull)
 	}
-	if a.without(native, types.KindNull).Kind() == types.KindIterable {
+	if takesIterable(a.without(native, types.KindNull)) {
 		doc = a.arena.Map(doc, func(atom types.Type) (types.Type, bool) {
 			if atom.Kind() != types.KindArray {
 				return atom, true
@@ -82,7 +114,7 @@ func (a *Analyzer) described(native, doc types.Type) types.Type {
 			switch {
 			case a.check.Contains(n, d):
 				containing |= 1 << j
-			case a.check.Intersect(a.arena, n, d).Kind() != types.KindNever:
+			case !a.check.Disjoint(n, d):
 				overlapping |= 1 << j
 			}
 		}

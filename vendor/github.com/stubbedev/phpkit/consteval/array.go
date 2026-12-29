@@ -12,6 +12,8 @@ const (
 	noSlot       = -1
 )
 
+// IndexRule tells which key an item without one gets after a negative one: 0 before PHP 8.0, and
+// the next one since.
 type IndexRule uint8
 
 const (
@@ -20,6 +22,7 @@ const (
 	IndexRuleAfterLargest
 )
 
+// IndexRuleFor gives the key that an item without one gets in a version of PHP.
 func IndexRuleFor(v token.Version) IndexRule {
 	if v < token.PHP80 {
 		return IndexRuleFromZero
@@ -27,6 +30,8 @@ func IndexRuleFor(v token.Version) IndexRule {
 	return IndexRuleAfterLargest
 }
 
+// ArrayBuilder makes an array as PHP does: with its keys normalized, and numbers for items that
+// have none.
 type ArrayBuilder struct {
 	items         []Item
 	index         map[itemKey]int
@@ -39,10 +44,13 @@ type ArrayBuilder struct {
 	shared        bool
 }
 
+// NewArrayBuilder makes an empty array with room for size items.
 func NewArrayBuilder(size int, rule IndexRule) ArrayBuilder {
 	return ArrayBuilder{items: make([]Item, 0, size), rule: rule}
 }
 
+// NewArrayBuilderFrom starts from the items of v. Null counts as empty, and anything else as
+// an array of unknown items.
 func NewArrayBuilderFrom(v Value, rule IndexRule) ArrayBuilder {
 	if v.kind == Null {
 		return NewArrayBuilder(0, rule)
@@ -160,16 +168,20 @@ func (b *ArrayBuilder) slot(key Value) int {
 	return b.place(key)
 }
 
+// Push adds an item without a key, as $array[] does.
 func (b *ArrayBuilder) Push(value Value) { b.items[b.nextSlot()].Value = value }
 
 func (b *ArrayBuilder) pushUnknown(value Value) { b.items[b.placeUnknown()].Value = value }
 
+// Set gives the item at key a value.
 func (b *ArrayBuilder) Set(key, value Value) {
 	if i := b.slot(key); i != noSlot {
 		b.items[i].Value = value
 	}
 }
 
+// Merge adds the items of an array as ... does in an array: text keys replace, numbers are
+// counted on.
 func (b *ArrayBuilder) Merge(from Value) {
 	if from.kind != Array {
 		b.partial = true
@@ -188,9 +200,10 @@ func (b *ArrayBuilder) Merge(from Value) {
 	}
 }
 
+// Value gives the array built so far. The builder may go on.
 func (b *ArrayBuilder) Value() Value {
 	b.shared = true
-	return Value{kind: Array, partial: b.partial, items: b.items}
+	return arrayValue(b.items, b.partial)
 }
 
 func listValue(values ...Value) Value {

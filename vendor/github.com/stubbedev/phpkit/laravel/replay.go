@@ -30,6 +30,7 @@ func (o outcome) within(outer outcome) outcome {
 	return o
 }
 
+// Schema runs the migrations and gives the tables that are left.
 func (m Migrations) Schema(keys ModelKeys) Schema {
 	s := Schema{tables: map[string]schemaTable{}}
 	outcomes := make([]outcome, m.slots+1)

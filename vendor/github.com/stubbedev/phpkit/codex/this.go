@@ -4,10 +4,11 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
-	"github.com/stubbedev/phpkit/symbols"
+	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/token"
 )
 
+// ThisUse tells whether code keeps $this to itself.
 type ThisUse uint8
 
 const (
@@ -15,16 +16,31 @@ const (
 	ThisLetOut
 )
 
+// IsThis tells whether an expression is $this.
 func IsThis(e ast.Expr, src string) bool {
 	v, ok := ast.As[ast.Variable](e)
 	return ok && ast.VariableName(src, v) == token.TextThis
 }
 
+// MemberName gives the name of a member where the code writes it out.
 func MemberName(e ast.Expr, src string) (string, bool) {
 	if e.Kind() != ast.KindIdentifierExpr {
 		return token.TextNone, false
 	}
 	return e.Span().Text(src), true
+}
+
+// PropertyName gives the name of a property that is written as a name, or as a
+// string that could have been written as one: $object->{'name'}.
+func PropertyName(f ast.PropertyFetch, src string) (string, bool) {
+	if name, ok := MemberName(f.Name(), src); ok {
+		return name, true
+	}
+	name, ok := ast.StringValue(f.Name(), src)
+	if !ok || !lexer.IsLabel(name) {
+		return token.TextNone, false
+	}
+	return name, true
 }
 
 func IsHook(h ast.PropertyHook, name, src string) bool {
@@ -36,7 +52,7 @@ func BackingFetch(n ast.Node, property, src string) (ast.PropertyFetch, bool) {
 	if !ok || f.Nullsafe() || !IsThis(f.Object(), src) {
 		return ast.PropertyFetch{}, false
 	}
-	name, named := MemberName(f.Name(), src)
+	name, named := PropertyName(f, src)
 	return f, named && name == property
 }
 
@@ -103,18 +119,4 @@ func ConstructorArgs(n ast.New) ast.ArgList {
 		return anonymous.Args()
 	}
 	return n.Args()
-}
-
-func WalkOwnCode(root ast.Node, enter func(ast.Node) bool) {
-	var own func(ast.Node) bool
-	own = func(n ast.Node) bool {
-		if _, ok := symbols.ClassDeclOf(n); !ok || n.ID() == root.ID() {
-			return enter(n)
-		}
-		if decl, ok := ast.As[ast.ClassDecl](n); ok && !decl.Args().IsNil() {
-			ast.Walk(decl.Args(), own)
-		}
-		return false
-	}
-	ast.Walk(root, own)
 }

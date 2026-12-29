@@ -32,8 +32,10 @@ type Part struct {
 	Text string
 }
 
+// Parts gives the known texts and the unknown pieces that a text is joined from.
 func (v Value) Parts() ([]Part, bool) { return v.AppendParts(nil) }
 
+// AppendParts appends the Parts to dst.
 func (v Value) AppendParts(dst []Part) ([]Part, bool) {
 	switch v.kind {
 	case Composite:
@@ -58,8 +60,11 @@ func composite(left, right Value) (Value, bool) {
 	if joined, ok = right.AppendParts(joined); !ok {
 		return Value{}, false
 	}
-	parts := joined[:0]
+	parts, weight := joined[:0], 0
 	for _, p := range joined {
+		if weight += 1 + len(p.Text); weight > maxText {
+			return Value{}, false
+		}
 		if last := len(parts) - 1; p.Kind == PartText && last >= 0 && parts[last].Kind == PartText {
 			parts[last].Text += p.Text
 			continue

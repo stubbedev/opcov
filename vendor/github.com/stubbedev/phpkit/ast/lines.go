@@ -8,8 +8,11 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Lines finds the line and column of an offset.
 type Lines []uint32
 
+// NewLines finds where each line starts, after \n, \r\n or \r. Lines and columns count from
+// 0.
 func NewLines(src string) Lines {
 	starts := make(Lines, 1, len(src)/32+1)
 	for at := 0; ; {
@@ -22,11 +25,14 @@ func NewLines(src string) Lines {
 	}
 }
 
+// Position gives the column in bytes.
 func (l Lines) Position(offset uint32) (line, col int) {
 	line = sort.Search(len(l), func(i int) bool { return l[i] > offset }) - 1
 	return line, int(offset - l[line])
 }
 
+// Offset takes the column in bytes. A place beyond the end of a line gives its end, and
+// inside is false when there is no such line or either number is negative.
 func (l Lines) Offset(src string, line, col int) (off uint32, inside bool) {
 	if line >= len(l) {
 		return uint32(len(src)), false
@@ -47,11 +53,14 @@ func (l Lines) end(src string, line int) uint32 {
 	return end
 }
 
+// UTF16Position gives the column in UTF-16 units, as the Language Server Protocol counts by
+// default.
 func (l Lines) UTF16Position(src string, offset uint32) (line, col int) {
 	line, _ = l.Position(offset)
 	return line, utf16Units(src[l[line]:offset])
 }
 
+// UTF16Offset is Offset for a column in UTF-16 units.
 func (l Lines) UTF16Offset(src string, line, col int) (off uint32, inside bool) {
 	if line >= len(l) {
 		return uint32(len(src)), false

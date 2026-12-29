@@ -30,7 +30,7 @@ func (a *Arena) outline(id ID) shapeOutline {
 
 func (a *Arena) outlineOf(id ID) shapeOutline {
 	n := a.nodes[id]
-	if n.kind != KindShape || n.d == 0 || n.flags&(flagUnsealed|flagTemplate) != 0 {
+	if n.kind != KindShape || n.d == 0 || n.a != 0 || n.flags&(flagUnsealed|flagTemplate) != 0 {
 		return shapeOutline{}
 	}
 	o := shapeOutline{sealed: true, plain: n.flags&flagUnorderedKeys == 0}
@@ -61,6 +61,9 @@ func (a *Arena) plainValue(id ID) bool {
 }
 
 func (a *Arena) unlike(j joining, x, y ID) bool {
+	if a.signed && a.losesSignature(x, y) {
+		return true
+	}
 	if !j.outlined || a.nodes[x].kind != KindShape || a.nodes[y].kind != KindShape {
 		return false
 	}

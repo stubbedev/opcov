@@ -42,7 +42,11 @@ func (comparisonChecking) CheckCall(c Call) {
 	}
 	defer call.release()
 	l, r, ok := comparedValuesOf[c.Callee.Name](call)
-	if ok && a.comparisonConverts(l, r) {
+	if !ok {
+		return
+	}
+	a.comparedRuns(l, r, c.at)
+	if a.comparisonConverts(l, r) {
 		c.report(UnprovenOperand, WholeCall, false, fmt.Sprintf(msgUnprovenComparison, c.Callee.Name, l.Describe(), r.Describe()))
 	}
 }

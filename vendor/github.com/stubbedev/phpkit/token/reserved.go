@@ -15,8 +15,11 @@ var (
 	}
 )
 
+// IsBuiltinType tells whether a name in a type is no class. Self, parent and static are not
+// among them.
 func IsBuiltinType(name string, v Version) bool { return inSince(builtinTypes, name, v) }
 
+// IsReservedClassName tells whether no class may have the name in that version.
 func IsReservedClassName(name string, v Version) bool { return inSince(reservedClassNames, name, v) }
 
 // IsSpecialConstant reports whether name is a constant no code can declare.
@@ -24,6 +27,7 @@ func IsSpecialConstant(name string) bool {
 	return EqualFoldASCII(name, TextNull) || EqualFoldASCII(name, TextTrue) || EqualFoldASCII(name, TextFalse)
 }
 
+// IsClassFetchWord tells whether a name is self, parent or static.
 func IsClassFetchWord(name string) bool {
 	return EqualFoldASCII(name, TextSelf) || EqualFoldASCII(name, TextParent) || EqualFoldASCII(name, TextStatic)
 }

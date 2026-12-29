@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -12,6 +13,7 @@ const (
 	msgImplicitStringCast = "%s is converted to a string by its __toString() method"
 	msgArrayToNumber      = "%s of %s gives 0 or 1, depending on whether the array is empty"
 	msgFractionDropped    = "%s converts %s to an int, which loses part of its value"
+	syntaxLossyOperand    = "%s converting %s to an int, which loses part of its value,"
 )
 
 func (a *Analyzer) arrayToNumber(t types.Type, conversion string, at ast.Span) {
@@ -29,10 +31,14 @@ var integerOperators = [token.NumKinds]bool{
 
 func (a *Analyzer) fractionDropped(op token.Kind, t types.Type, at ast.Span) {
 	a.provenInteger(op.Text(), t, at)
-	if t.IsNil() || !a.enabled.has(ImplicitFloatToIntCast) || !a.anyOf(t, losesAsInt) {
-		return
+	loses := func(atom types.Type) bool { return losesAsInt(atom) || op != token.Tilde && fractional(atom) }
+	switch {
+	case t.IsNil():
+	case a.enabled.has(ImplicitFloatToIntCast) && a.anyOf(t, losesAsInt):
+		a.breach(ImplicitFloatToIntCast, at, msgFractionDropped, op.Text(), t.Describe())
+	case a.reports(codes(DeprecatedSyntax)) && a.allOf(t, loses):
+		a.deprecatedSyntax(at, fmt.Sprintf(syntaxLossyOperand, op.Text(), t.Describe()), token.PHP81)
 	}
-	a.breach(ImplicitFloatToIntCast, at, msgFractionDropped, op.Text(), t.Describe())
 }
 
 func losesAsInt(atom types.Type) bool {

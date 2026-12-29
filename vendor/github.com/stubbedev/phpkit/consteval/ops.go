@@ -51,6 +51,7 @@ var binaryOps = [token.NumKinds]func(left, right Value) Value{
 	token.BitwiseXor: integerOp(func(l, r int64) Value { return IntValue(l ^ r) }),
 }
 
+// Binary applies an operator to two values. It tells whether the result is known.
 func Binary(op token.Kind, left, right Value) (Value, bool) {
 	apply := binaryOps[op.Canonical()]
 	if apply == nil {
@@ -110,7 +111,7 @@ func relation(test func(left, right Value) (bool, bool), want bool) func(left, r
 
 func ordered(accept func(order int) bool) func(left, right Value) Value {
 	return func(left, right Value) Value {
-		order, known := looseCompare(left, right)
+		order, known := LooseOrder(left, right)
 		return boolOrUnknown(accept(order), known)
 	}
 }

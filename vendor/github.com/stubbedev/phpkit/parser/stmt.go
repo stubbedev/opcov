@@ -198,7 +198,7 @@ func (p *parser) statementBody() ast.Stmt {
 	case token.Unset:
 		p.next()
 		p.expect(token.LeftParen)
-		vars := p.exprList(token.RightParen)
+		vars := p.someExprs()
 		p.expect(token.RightParen)
 		p.endStatement()
 		for _, v := range vars.All() {
@@ -615,15 +615,9 @@ func (p *parser) declare() ast.Stmt {
 	p.next()
 	p.expect(token.LeftParen)
 	directives := ast.StartNodes[ast.DeclareDirective](p.b)
-	for p.peek() != token.RightParen && p.peek() != eof {
-		dirStart := p.start()
-		name := p.identifier()
-		p.expect(token.Equals)
-		value := p.expr()
-		directives.Add(p.b.AddDeclareDirective(ast.DeclareDirectiveData{Name: name, Value: value, Span: p.span(dirStart)}))
-		if !p.accept(token.Comma) {
-			break
-		}
+	directives.Add(p.directive())
+	for p.accept(token.Comma) && p.peek() != eof {
+		directives.Add(p.directive())
 	}
 	d := ast.DeclareData{Directives: directives.Finish()}
 	p.expect(token.RightParen)
@@ -638,6 +632,21 @@ func (p *parser) declare() ast.Stmt {
 	}
 	d.Span = p.span(start)
 	return p.b.AddDeclare(d).Stmt()
+}
+
+func (p *parser) directive() ast.DeclareDirective {
+	start := p.start()
+	name := p.identifier()
+	p.expect(token.Equals)
+	value := p.expr()
+	return p.b.AddDeclareDirective(ast.DeclareDirectiveData{Name: name, Value: value, Span: p.span(start)})
+}
+
+func (p *parser) reservedNamespace(name string) bool {
+	if p.version < token.PHP80 {
+		return token.IsClassFetchWord(name)
+	}
+	return token.EqualFoldASCII(name, token.Namespace.Text())
 }
 
 type namespaceScope struct {
@@ -696,7 +705,10 @@ func (p *parser) namespace() ast.Stmt {
 	p.next()
 	var d ast.NamespaceData
 	if p.peek() != token.LeftBrace {
-		d.Name = p.nameOf(isDeclarableName)
+		d.Name = p.namespaceName()
+		if text := d.Name.Span().Text(p.src); p.reservedNamespace(text) {
+			p.errorAt(d.Name.Span(), fmt.Sprintf(msgReservedClassName, quoted(text), roleNamespace))
+		}
 	}
 	if p.peek() == token.LeftBrace {
 		d.Braced = true
@@ -778,7 +790,8 @@ func (p *parser) importedName(name ast.Name, alias ast.Identifier) {
 func (p *parser) catchType() ast.Name {
 	n := p.name()
 	p.classReferenceName(n)
-	if n.Token() != token.NameFullyQualified && token.IsClassFetchWord(n.Span().Text(p.src)) {
+	word, single := p.qualifiedWord(n)
+	if n.Token() != token.NameFullyQualified && (single || n.Token() == token.Identifier) && token.IsClassFetchWord(word) {
 		p.errorAt(n.Span(), msgCaughtClass)
 	}
 	return n

@@ -10,16 +10,36 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/internal/packed"
+	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/types"
 )
 
+// Result is what the analysis of a file found. What it lends is valid until the analyzer reads
+// the next file.
 type Result struct {
 	issues     []Issue
 	inspection *inspection
 }
 
+// Issues gives what is wrong in the file, without what comments suppress.
 func (r Result) Issues() []Issue { return r.issues }
 
+// AppendIssues appends the issues to kept, with their types and names copied
+// to dst, so that they outlive the next run of the analyzer.
+func (r Result) AppendIssues(kept []Issue, dst *types.Arena) []Issue {
+	kept = slices.Grow(kept, len(r.issues))
+	for _, i := range r.issues {
+		i.name = dst.Text(i.name)
+		i.subject = subject{class: dst.Text(i.subject.class), name: dst.Text(i.subject.name), value: dst.Import(i.subject.value)}
+		for t := range i.types {
+			i.types[t] = dst.Import(i.types[t])
+		}
+		kept = append(kept, i)
+	}
+	return kept
+}
+
+// Variable is a variable in scope at a place. Possibly tells that it may not be set.
 type Variable struct {
 	Name     string
 	Type     types.Type
@@ -35,6 +55,8 @@ type entryRange struct{ first, last uint32 }
 
 type inspection struct {
 	tree    *ast.File
+	src     string
+	namesAt *names.Table
 	arena   *types.Arena
 	types   nodeTypes
 	natives []nativeType
@@ -45,9 +67,24 @@ type inspection struct {
 	paths   []scopeEntry
 	calls   []callRange
 	callees []calleeRef
+	ruled   []ruledStatement
+	// later traces what the code uses, where that was not recorded, and outdated tells that
+	// it cannot be any more.
+	later    *tracing
+	outdated bool
 }
 
-type calleeRef struct{ class, name types.TextRef }
+// calleeRef is what a node uses. Direct tells that the node calls it, as Callees gives it.
+type calleeRef struct {
+	// class and name are places in the names of the inspection.
+	class, name uint32
+	// from is the expression whose value is called, where that is a closure or not known.
+	from   ast.NodeID
+	kind   UseKind
+	direct bool
+	// why is of a use that is not known, whose class and name are those of its doubt.
+	why Unknown
+}
 
 const nodesPerWord = 32
 
@@ -118,6 +155,8 @@ type recordedNode struct {
 
 type recorder struct {
 	inspection
+	// traced tells that it records what Uses needs.
+	traced  bool
 	nodes   []recordedNode
 	imports types.Importer
 	nameIDs map[string]uint32
@@ -129,22 +168,32 @@ type recorder struct {
 	staged  *types.Arena
 	texts   []issueTexts
 	held    []variable
+	leaving []types.Type
+	// unstated is the code of the project that runs without telling what it throws.
+	unstated   []resolution
+	destructed destructedClasses
+	released   []types.ID
+	bodies     []scopeRange
+	reach      Reach
 }
 
 type issueTexts struct{ name, class, subject types.TextRef }
 
-func (in *recorder) begin(tree *ast.File, from, dst *types.Arena) {
+func (in *recorder) begin(of Input, from, dst *types.Arena, traced bool) {
+	in.traced = traced
 	to := dst
 	if dst.Empty() {
 		to = in.staged
 	}
-	in.tree, in.arena = tree, to
-	in.nodes = slices.Grow(in.nodes[:0], tree.NumNodes())[:tree.NumNodes()]
+	in.tree, in.src, in.namesAt, in.arena = of.Tree, of.Src, of.Names, to
+	in.nodes = slices.Grow(in.nodes[:0], of.Tree.NumNodes())[:of.Tree.NumNodes()]
 	clear(in.nodes)
+	in.reach = Reached
 	in.imports.Reset(from, to)
 }
 
 func (in *recorder) finish(issues []Issue, dst *types.Arena) Result {
+	in.finishRuled()
 	in.finishScopes()
 	in.finishCalls()
 	in.finishNodes()
@@ -163,7 +212,7 @@ func (in *recorder) finish(issues []Issue, dst *types.Arena) Result {
 }
 
 func (in *inspection) packed() *inspection {
-	kept := &inspection{tree: in.tree, arena: in.arena}
+	kept := &inspection{tree: in.tree, src: in.src, namesAt: in.namesAt, arena: in.arena}
 	rest := packed.Block(in.size())
 	rest = packed.Move(&kept.types.words, rest, in.types.words)
 	rest = packed.Move(&kept.types.ids, rest, in.types.ids)
@@ -174,14 +223,15 @@ func (in *inspection) packed() *inspection {
 	rest = packed.Move(&kept.vars, rest, in.vars)
 	rest = packed.Move(&kept.paths, rest, in.paths)
 	rest = packed.Move(&kept.calls, rest, in.calls)
-	packed.Move(&kept.callees, rest, in.callees)
+	rest = packed.Move(&kept.callees, rest, in.callees)
+	packed.Move(&kept.ruled, rest, in.ruled)
 	return kept
 }
 
 func (in *inspection) size() int {
 	return len(memory.BorrowBytes(in.types.words)) + len(memory.BorrowBytes(in.types.ids)) + len(memory.BorrowBytes(in.natives)) + len(memory.BorrowBytes(in.facts)) +
 		len(memory.BorrowBytes(in.scopes)) + len(memory.BorrowBytes(in.names)) + len(memory.BorrowBytes(in.vars)) + len(memory.BorrowBytes(in.paths)) +
-		len(memory.BorrowBytes(in.calls)) + len(memory.BorrowBytes(in.callees))
+		len(memory.BorrowBytes(in.calls)) + len(memory.BorrowBytes(in.callees)) + len(memory.BorrowBytes(in.ruled))
 }
 
 func (in *recorder) finishNodes() {
@@ -190,7 +240,7 @@ func (in *recorder) finishNodes() {
 		if n.native != n.typ {
 			in.natives = append(in.natives, nativeType{node: ast.NodeID(i), typ: n.native})
 		}
-		if fact := n.fact &^ factEvaluated; fact != 0 {
+		if fact := n.fact &^ passingFacts; fact != 0 {
 			in.facts = append(in.facts, factedNode{node: ast.NodeID(i), fact: fact})
 		}
 	}
@@ -198,12 +248,13 @@ func (in *recorder) finishNodes() {
 
 func (in *recorder) release() {
 	clear(in.sites)
+	clear(in.unstated)
 	clear(in.nameIDs)
 	in.imports.Reset(nil, nil)
 	in.staged.Reset()
 	in.nodes, in.texts = packed.Emptied(in.nodes), in.texts[:0]
-	in.inspection = inspection{types: nodeTypes{words: in.types.words[:0], ids: in.types.ids[:0]}, natives: in.natives[:0], facts: in.facts[:0], scopes: in.scopes[:0], names: in.names[:0], vars: in.vars[:0], paths: in.paths[:0], calls: in.calls[:0], callees: in.callees[:0]}
-	in.sites, in.passes = in.sites[:0], 0
+	in.inspection = inspection{types: nodeTypes{words: in.types.words[:0], ids: in.types.ids[:0]}, natives: in.natives[:0], facts: in.facts[:0], scopes: in.scopes[:0], names: in.names[:0], vars: in.vars[:0], paths: in.paths[:0], calls: in.calls[:0], callees: in.callees[:0], ruled: in.ruled[:0]}
+	in.sites, in.passes, in.leaving, in.unstated, in.destructed, in.bodies = in.sites[:0], 0, in.leaving[:0], in.unstated[:0], destructedClasses{}, in.bodies[:0]
 }
 
 func (in *recorder) keepIssue(i *Issue) {
@@ -222,10 +273,13 @@ func (in *recorder) bindIssue(i *Issue, texts issueTexts) {
 	}
 }
 
+// calleeSite is one evaluation of a node. Direct tells it apart as the resolving of the
+// call that the node writes, which has a site also where nothing is found.
 type calleeSite struct {
-	node ast.NodeID
-	pass uint32
-	user uint32
+	node   ast.NodeID
+	pass   uint32
+	user   uint32
+	direct bool
 }
 
 type calleeFrame struct {
@@ -236,6 +290,9 @@ type calleeFrame struct {
 type resolution struct {
 	site   calleeSite
 	callee Callee
+	kind   UseKind
+	from   ast.NodeID
+	doubt  doubt
 }
 
 type callRange struct {
@@ -247,8 +304,10 @@ func (a *Analyzer) enterCallee(n ast.NodeID) calleeFrame {
 	outer := calleeFrame{site: a.calleeSite, sources: a.enterSources()}
 	if a.rec != nil {
 		a.rec.passes++
-		a.calleeSite = calleeSite{node: n, pass: a.rec.passes, user: a.rec.user}
-		a.rec.sites = append(a.rec.sites, resolution{site: a.calleeSite})
+		a.calleeSite = calleeSite{node: n, pass: a.rec.passes, user: a.rec.user, direct: true}
+		if a.rec.traced {
+			a.rec.sites = append(a.rec.sites, resolution{site: a.calleeSite})
+		}
 	}
 	return outer
 }
@@ -260,27 +319,30 @@ func (a *Analyzer) leaveCallee(outer calleeFrame) {
 
 func (a *Analyzer) noteCallee(c Callee) {
 	a.sources.resolved++
-	if a.rec != nil {
+	if a.traces() {
 		a.rec.sites = append(a.rec.sites, resolution{site: a.calleeSite, callee: c})
 	}
 }
 
 func (in *recorder) finishCalls() {
 	slices.SortStableFunc(in.sites, func(x, y resolution) int {
-		return cmp.Or(cmp.Compare(x.site.node, y.site.node), cmp.Compare(x.site.pass, y.site.pass))
+		return cmp.Or(cmp.Compare(x.site.node, y.site.node), compareBool(x.site.direct, y.site.direct), cmp.Compare(x.site.pass, y.site.pass))
 	})
 	for end := len(in.sites); end > 0; {
 		node := in.sites[end-1].site.node
-		first := uint32(len(in.callees))
+		first, unresolved := uint32(len(in.callees)), false
 		for end > 0 && in.sites[end-1].site.node == node {
 			latest := in.sites[end-1].site
 			start := end - 1
 			for start > 0 && in.sites[start-1].site == latest {
 				start--
 			}
-			in.addCallees(in.sites[start:end], first)
-			for end = start; end > 0 && in.sites[end-1].site.node == node && in.sites[end-1].site.user == latest.user; end-- {
+			unresolved = in.addCallees(start, end, first) || unresolved
+			for end = start; latest.direct && end > 0 && in.sites[end-1].site.node == node && in.sites[end-1].site.direct && in.sites[end-1].site.user == latest.user; end-- {
 			}
+		}
+		if unresolved && !slices.ContainsFunc(in.callees[first:], func(c calleeRef) bool { return c.kind == UseCall && c.why != 0 }) {
+			in.addCallee(resolution{kind: UseCall, doubt: doubt{why: UnknownValue}}, first)
 		}
 		if last := uint32(len(in.callees)); last > first {
 			in.calls = append(in.calls, callRange{node: node, first: first, last: last})
@@ -289,12 +351,57 @@ func (in *recorder) finishCalls() {
 	slices.Reverse(in.calls)
 }
 
-func (in *recorder) addCallees(sites []resolution, first uint32) {
+// addCallees adds what one pass noted of a node, and tells whether that is a call of which it
+// found nothing.
+func (in *recorder) addCallees(start, end int, first uint32) (unresolved bool) {
+	sites := in.sites[start:end]
+	unresolved = sites[0].site.direct && in.writesCall(sites[0].site.node) && !in.callsValue(start)
 	for _, r := range sites {
-		if r.callee != (Callee{}) && !slices.ContainsFunc(in.callees[first:], func(c calleeRef) bool { return in.callee(c) == r.callee }) {
-			in.callees = append(in.callees, calleeRef{class: in.arena.Intern(r.callee.Class), name: in.arena.Intern(r.callee.Name)})
+		if r.site.direct {
+			if r.callee == (Callee{}) {
+				continue
+			}
+			r.kind, unresolved = in.directUse(r.site.node), false
+		}
+		in.addCallee(r, first)
+	}
+	if node := sites[0].site.node; in.nodes[node].fact&factModified != 0 {
+		in.addModified(first)
+	}
+	return unresolved
+}
+
+// callsValue tells whether the node of a site calls a value that is noted by itself.
+func (in *recorder) callsValue(at int) bool {
+	node := in.sites[at].site.node
+	for _, r := range slices.Backward(in.sites[:at]) {
+		if r.site.node != node {
+			return false
+		}
+		if r.from != 0 && r.kind == UseCall {
+			return true
 		}
 	}
+	return false
+}
+
+func (in *recorder) addCallee(r resolution, first uint32) {
+	named := r.callee
+	if r.doubt.why != 0 {
+		named = Callee{Class: r.doubt.class, Name: r.doubt.method}
+	}
+	in.addRef(calleeRef{class: in.name(named.Class), name: in.name(named.Name), from: r.from, kind: r.kind, direct: r.site.direct, why: r.doubt.why}, first)
+}
+
+// addRef adds what a node uses to those from the first on, once.
+func (in *recorder) addRef(added calleeRef, first uint32) {
+	for i, c := range in.callees[first:] {
+		if c.kind == added.kind && c.from == added.from && c.class == added.class && c.name == added.name && c.why == added.why {
+			in.callees[int(first)+i].direct = c.direct || added.direct
+			return
+		}
+	}
+	in.callees = append(in.callees, added)
 }
 
 type nodeFact uint8
@@ -305,6 +412,12 @@ const (
 	factEnforced
 	factDocumented
 	factEvaluated
+	factModified
+	// factReferred is of an argument that the callee takes by reference.
+	factReferred
+	// factReferenceKept is of one whose reference may outlive the call.
+	factReferenceKept
+	passingFacts = factEvaluated | factModified
 )
 
 func (in *recorder) entered(n ast.NodeID) {
@@ -316,6 +429,13 @@ func (in *recorder) entered(n ast.NodeID) {
 func (in *recorder) evaluated(e ast.Expr, t valued) {
 	in.entered(e.ID())
 	in.expr(e, t)
+}
+
+// defined notes what a variable holds where it is given a value.
+func (a *Analyzer) defined(v ast.Variable, value valued) {
+	if a.rec != nil {
+		a.rec.evaluated(v.Expr(), value)
+	}
 }
 
 func (in *recorder) reevaluated(e ast.Expr, t valued) {
@@ -334,6 +454,18 @@ func (in *recorder) expr(e ast.Expr, t valued) {
 		n.native = in.arena.Mixed(types.MixedAny).ID()
 	default:
 		n.native = in.imports.Import(t.native).ID()
+	}
+}
+
+// definedIn is defined with what the scope holds of the variable.
+func (a *Analyzer) definedIn(v ast.Variable, s *scope) {
+	if a.rec == nil {
+		return
+	}
+	if i := s.find(ast.VariableName(a.src.Text, v)); i >= 0 {
+		held := s.vars.at(i).valued
+		held.typ = a.orMixed(held.typ)
+		a.rec.evaluated(v.Expr(), held)
 	}
 }
 
@@ -367,10 +499,13 @@ func (r Result) holds(n ast.NodeID, yes, no nodeFact) bool {
 	return f&yes != 0 && f&no == 0
 }
 
+// OffsetExists tells of an array access whether its key is known to be there.
 func (r Result) OffsetExists(n ast.NodeID) bool {
 	return r.holds(n, factOffsetExists, factOffsetMissable)
 }
 
+// Enforced tells whether PHP itself makes sure of the type of an expression, so that no
+// docblock can be wrong about it.
 func (r Result) Enforced(n ast.NodeID) bool { return r.holds(n, factEnforced, factDocumented) }
 
 func (in *recorder) stmt(st ast.Stmt, s *scope) {
@@ -378,48 +513,69 @@ func (in *recorder) stmt(st ast.Stmt, s *scope) {
 	if n := len(in.scopes); n > 0 {
 		vars, paths = in.scopes[n-1].vars, in.scopes[n-1].paths
 	}
-	in.vars, vars = in.recordEntries(in.vars, vars, s.vars, inspectedLocal)
-	held := s.vars
+	locals, held := extending(in.vars, vars), extending(in.paths, paths)
+	for _, v := range s.vars.all() {
+		switch {
+		case !v.path:
+			locals.add(in.entry(v))
+		case len(s.setters) == 0 && inspectedPath(v):
+			held.add(in.entry(v))
+		}
+	}
 	if len(s.setters) > 0 {
 		in.held = s.appendHeldPaths(in.held[:0])
-		held = in.held
+		for i := range in.held {
+			if v := &in.held[i]; inspectedPath(v) {
+				held.add(in.entry(v))
+			}
+		}
 	}
-	in.paths, paths = in.recordEntries(in.paths, paths, held, inspectedPath)
+	in.vars, vars = locals.finished()
+	in.paths, paths = held.finished()
 	in.scopes = append(in.scopes, statementScope{stmt: st.ID(), vars: vars, paths: paths})
 }
 
-func inspectedLocal(v variable) bool { return !v.path }
-
-func inspectedPath(v variable) bool {
-	return v.path && v.name != extractedKey && v.name != bufferKey && !strings.HasPrefix(v.name, referenceWrittenKey) && !survivesJoin(v.name) && !isConstantKey(v.name) && !isExclusionKey(v.name)
+func inspectedPath(v *variable) bool {
+	return v.path && v.name != bufferKey && !strings.HasPrefix(v.name, referenceWrittenKey) && !survivesJoin(v.name) && !isConstantKey(v.name) && !isExclusionKey(v.name) && !isMarginKey(v.name) && !strings.HasSuffix(v.name, readSuffix)
 }
 
-func (in *recorder) recordEntries(entries []scopeEntry, previous entryRange, vars []variable, keep func(variable) bool) ([]scopeEntry, entryRange) {
+func (in *recorder) entry(v *variable) scopeEntry {
+	return entryOf(in.name(v.name), in.imports.Import(v.typ).ID(), v.maybe)
+}
+
+// entryExtension appends what a scope holds to the entries, unless those of the
+// scope before start with the same.
+type entryExtension struct {
+	entries            []scopeEntry
+	first, shared, end uint32
+}
+
+func extending(entries []scopeEntry, previous entryRange) entryExtension {
 	end := uint32(len(entries))
-	first, shared := end, uint32(0)
 	if previous.last == end {
-		first = previous.first
+		return entryExtension{entries: entries, first: previous.first, end: end}
 	}
-	for _, v := range vars {
-		if !keep(v) {
-			continue
+	return entryExtension{entries: entries, first: end, end: end}
+}
+
+func (e *entryExtension) add(item scopeEntry) {
+	if e.first+e.shared < e.end {
+		if e.entries[e.first+e.shared] == item {
+			e.shared++
+			return
 		}
-		item := entryOf(in.name(v.name), in.imports.Import(v.typ).ID(), v.maybe)
-		if first+shared < end {
-			if entries[first+shared] == item {
-				shared++
-				continue
-			}
-			entries = append(entries, entries[first:first+shared]...)
-			first, end = end, end+shared
-		}
-		entries = append(entries, item)
+		e.entries = append(e.entries, e.entries[e.first:e.first+e.shared]...)
+		e.first, e.end = e.end, e.end+e.shared
 	}
-	last := uint32(len(entries))
-	if first+shared < end {
-		last = first + shared
+	e.entries = append(e.entries, item)
+}
+
+func (e *entryExtension) finished() ([]scopeEntry, entryRange) {
+	last := uint32(len(e.entries))
+	if e.first+e.shared < e.end {
+		last = e.first + e.shared
 	}
-	return entries, entryRange{first: first, last: last}
+	return e.entries, entryRange{first: e.first, last: last}
 }
 
 func (in *recorder) name(name string) uint32 {
@@ -433,6 +589,8 @@ func (in *recorder) name(name string) uint32 {
 	in.names, in.nameIDs[name] = append(in.names, in.arena.Intern(name)), id
 	return id
 }
+
+func (in *inspection) nameAt(id uint32) string { return in.arena.TextAt(in.names[id]) }
 
 func (in *recorder) finishScopes() {
 	in.scopes = latestScopes(in.scopes)
@@ -464,26 +622,31 @@ func (in *recorder) reachable(entries []scopeEntry, span func(*statementScope) *
 	return kept
 }
 
+// Callees gives the functions and methods that a call names, one for each class its object may
+// have. Uses also gives those that PHP calls by itself.
 func (r Result) Callees(n ast.NodeID) []Callee {
-	if r.inspection == nil {
+	if r = r.traced(); r.inspection == nil {
 		return nil
 	}
-	calls := r.inspection.calls
-	i, ok := slices.BinarySearchFunc(calls, n, func(c callRange, id ast.NodeID) int { return cmp.Compare(c.node, id) })
-	if !ok {
-		return nil
-	}
-	callees := make([]Callee, 0, calls[i].last-calls[i].first)
-	for _, c := range r.inspection.callees[calls[i].first:calls[i].last] {
-		callees = append(callees, r.inspection.callee(c))
+	found, _ := r.inspection.called(n)
+	var callees []Callee
+	for _, c := range r.inspection.callees[found.first:found.last] {
+		if c.direct {
+			callees = append(callees, r.inspection.callee(c))
+		}
 	}
 	return callees
 }
 
 func (in *inspection) callee(c calleeRef) Callee {
-	return Callee{Class: in.arena.TextAt(c.class), Name: in.arena.TextAt(c.name)}
+	if c.why != 0 {
+		return Callee{}
+	}
+	return Callee{Class: in.nameAt(c.class), Name: in.nameAt(c.name)}
 }
 
+// TypeOf gives the type of an expression, from docblocks and native types, and a nil Type
+// where the code never runs.
 func (r Result) TypeOf(n ast.NodeID) types.Type {
 	if r.inspection == nil {
 		return types.Type{}
@@ -491,6 +654,7 @@ func (r Result) TypeOf(n ast.NodeID) types.Type {
 	return r.inspection.typeOf(n)
 }
 
+// NativeTypeOf gives the type of an expression by what PHP enforces, without docblocks.
 func (r Result) NativeTypeOf(n ast.NodeID) types.Type {
 	if r.inspection == nil {
 		return types.Type{}
@@ -514,6 +678,7 @@ func (in *inspection) typ(id types.ID) types.Type {
 	return in.arena.Type(id)
 }
 
+// TypeAt gives the innermost expression at an offset that has a type.
 func (r Result) TypeAt(offset uint32) (ast.Node, types.Type) {
 	var found ast.Node
 	var t types.Type
@@ -525,6 +690,7 @@ func (r Result) TypeAt(offset uint32) (ast.Node, types.Type) {
 	return found, t
 }
 
+// Variables gives the variables as a statement starts, and false for one that never runs.
 func (r Result) Variables(stmt ast.NodeID) ([]Variable, bool) {
 	s, ok := r.scope(stmt)
 	if !ok {
@@ -533,6 +699,8 @@ func (r Result) Variables(stmt ast.NodeID) ([]Variable, bool) {
 	return r.inspection.variables(r.inspection.vars, s.vars), true
 }
 
+// Paths gives the properties and array items with a known type of their own as a statement
+// starts, such as $this->name after a check.
 func (r Result) Paths(stmt ast.NodeID) ([]Variable, bool) {
 	s, ok := r.scope(stmt)
 	if !ok {
@@ -556,11 +724,12 @@ func (r Result) scope(stmt ast.NodeID) (statementScope, bool) {
 func (in *inspection) variables(entries []scopeEntry, span entryRange) []Variable {
 	vars := make([]Variable, 0, span.last-span.first)
 	for _, e := range entries[span.first:span.last] {
-		vars = append(vars, Variable{Name: in.arena.TextAt(in.names[e.name()]), Type: in.typ(e.typ), Possibly: e.possibly()})
+		vars = append(vars, Variable{Name: in.nameAt(e.name()), Type: in.typ(e.typ), Possibly: e.possibly()})
 	}
 	return vars
 }
 
+// VariablesAt gives the variables as the innermost statement at an offset starts.
 func (r Result) VariablesAt(offset uint32) []Variable {
 	var at statementScope
 	r.innermost(offset, func(n ast.Node) {

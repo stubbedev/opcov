@@ -8,6 +8,8 @@ func IsLineBreak(c byte) bool { return c == CharNewline || c == CharCarriageRetu
 
 func HasLineBreak(s string) bool { return strings.ContainsAny(s, lineBreaks) }
 
+// LineBreak finds the first line break: where it is and where the next line starts. Both are
+// -1 when there is none.
 func LineBreak(s string) (at, next int) {
 	at = strings.IndexAny(s, lineBreaks)
 	switch {
@@ -19,6 +21,7 @@ func LineBreak(s string) (at, next int) {
 	return at, at + 1
 }
 
+// NumLines counts what follows the last line break as a line, also when it is empty.
 func NumLines(s string) int {
 	for n := 1; ; n++ {
 		_, next := LineBreak(s)

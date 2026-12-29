@@ -3,6 +3,7 @@ package analyzer
 import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -11,6 +12,13 @@ type valued struct {
 	typ       types.Type
 	native    types.Type
 	overflows overflow
+	// doubted tells that an unknown callee may have replaced the value.
+	doubted bool
+	// missable tells that the value was read from an item that may not be there, for which PHP
+	// gives null.
+	missable bool
+	// yieldsMissable tells the same of what a closure gives when it is called.
+	yieldsMissable bool
 }
 
 func certain(t types.Type) valued { return valued{typ: t, native: t} }
@@ -26,20 +34,30 @@ func normalized(t, native types.Type) valued {
 
 func (v valued) certain() bool { return v.typ == v.native }
 
+func (v valued) alike(other valued) bool {
+	sameNative := v.native == other.native || !v.native.IsNil() && !other.native.IsNil() && types.Equal(v.native, other.native)
+	return sameNative && types.Equal(v.typ, other.typ) && v.overflows == other.overflows && v.doubted == other.doubted && v.missable == other.missable && v.yieldsMissable == other.yieldsMissable
+}
+
 func (v valued) learned(t types.Type) valued {
 	native := v.native
 	if v.certain() {
 		native = t
 	}
-	return valued{typ: t, native: native, overflows: v.overflows.of(t, native)}
+	return valued{typ: t, native: native, overflows: v.overflows.of(t, native), doubted: v.doubted, missable: v.missable, yieldsMissable: v.yieldsMissable}
+}
+
+// onlyDoubts tells whether a value is the one before, but in doubt now.
+func (v valued) onlyDoubts(before valued) bool {
+	return v.doubted && !before.doubted && v.doubting(false) == before
 }
 
 func (v valued) each(derive func(types.Type) types.Type) valued {
 	t := derive(v.typ)
 	if v.certain() {
-		return certain(t).overflowing(v.overflows)
+		return certain(t).overflowing(v.overflows).doubting(v.doubted).missing(v.missable).yielding(v.yieldsMissable)
 	}
-	return normalized(t, derive(v.native)).overflowing(v.overflows)
+	return normalized(t, derive(v.native)).overflowing(v.overflows).doubting(v.doubted).missing(v.missable).yielding(v.yieldsMissable)
 }
 
 func (v valued) overflowing(overflows overflow) valued {
@@ -47,15 +65,37 @@ func (v valued) overflowing(overflows overflow) valued {
 	return v
 }
 
+func (v valued) doubting(doubted bool) valued {
+	v.doubted = doubted
+	return v
+}
+
+// missing notes whether the value may be null only for want of an item. A type that has null
+// itself does not leave that open, unless null is all that is left.
+func (v valued) missing(missable bool) valued {
+	v.missable = missable && (v.typ.Kind() == types.KindNull || !hasNull(v.typ))
+	return v
+}
+
+func (v valued) yielding(missable bool) valued {
+	v.yieldsMissable = missable
+	return v
+}
+
 func (v valued) with(other valued, combine func(x, y types.Type) types.Type) valued {
-	t, overflows := combine(v.typ, other.typ), v.overflows|other.overflows
+	if joined, ok := joinedMissable(v, other, combine); ok {
+		return joined
+	}
+	joined, t := valued{}, combine(v.typ, other.typ)
 	switch {
 	case v.certain() && other.certain():
-		return certain(t).overflowing(overflows)
+		joined = certain(t)
 	case v.native.IsNil() || other.native.IsNil():
-		return documented(t).overflowing(overflows)
+		joined = documented(t)
+	default:
+		joined = normalized(t, combine(v.native, other.native))
 	}
-	return normalized(t, combine(v.native, other.native)).overflowing(overflows)
+	return joined.overflowing(v.overflows | other.overflows).doubting(v.doubted || other.doubted).missing(v.missesWith(other)).yielding(v.yieldsMissable || other.yieldsMissable)
 }
 
 func (a *Analyzer) unionOf(x, y types.Type) types.Type { return a.arena.Union(x, y) }
@@ -100,17 +140,20 @@ func (a *Analyzer) concluded(v valued, t types.Type, d decision) valued {
 }
 
 type nativeSources struct {
-	union     types.Type
-	native    types.Type
-	resolved  uint32
-	declared  uint32
-	known     uint32
-	held      bool
-	overflows overflow
+	union          types.Type
+	native         types.Type
+	resolved       uint32
+	declared       uint32
+	known          uint32
+	held           bool
+	doubted        bool
+	missable       bool
+	yieldsMissable bool
+	overflows      overflow
 }
 
 func heldSource(v valued) nativeSources {
-	return nativeSources{native: v.native, held: true, overflows: v.overflows}
+	return nativeSources{native: v.native, held: true, overflows: v.overflows, doubted: v.doubted, missable: v.missable, yieldsMissable: v.yieldsMissable}
 }
 
 func (n nativeSources) declares(t types.Type) bool {
@@ -132,7 +175,7 @@ func (a *Analyzer) enterSources() nativeSources {
 
 func (a *Analyzer) leaveSources(outer nativeSources) {
 	if a.sourced.held {
-		a.sources.native, a.sources.held, a.sources.overflows = a.sourced.native, true, a.sourced.overflows
+		a.sources = nativeSources{union: a.sources.union, resolved: a.sources.resolved, declared: a.sources.declared, known: a.sources.known, native: a.sourced.native, held: true, overflows: a.sourced.overflows, doubted: a.sourced.doubted, missable: a.sourced.missable, yieldsMissable: a.sourced.yieldsMissable}
 	}
 	a.sourced, a.sources = a.sources, outer
 }
@@ -171,7 +214,7 @@ func (a *Analyzer) outWritten(p parameter, out types.Type, c callee) valued {
 }
 
 func (a *Analyzer) returnedNatively(c callee, args []argument, returned types.Type, binds []bound) {
-	declared := a.boundNative(c.member.Native(), binds, c)
+	declared := a.boundNative(a.nativeInClass(c), binds, c)
 	if letsOverflowIn(declared) && returnsFromCallback(c) {
 		a.sources.overflows |= calledOverflow(args)
 	}
@@ -180,6 +223,19 @@ func (a *Analyzer) returnedNatively(c callee, args []argument, returned types.Ty
 		native = returned
 	}
 	a.sourceDeclared(declared, native)
+}
+
+// nativeInClass is the native return type in the class that is called: self in a trait
+// names the class that uses it.
+func (a *Analyzer) nativeInClass(c callee) types.Type {
+	native := c.member.Native()
+	if c.class == (codex.Class{}) || !a.anyOf(native, isNamed) {
+		return native
+	}
+	if look, ok := c.class.MethodFrom(c.member); ok && look.Declaring().Kind() == symbols.Trait {
+		return look.Native(a.arena)
+	}
+	return native
 }
 
 func independent(t types.Type) bool { return settled(t) && !types.HasTemplate(t) }
@@ -203,7 +259,7 @@ func (a *Analyzer) after(e ast.Expr, t types.Type) valued {
 func (a *Analyzer) accessed(object ast.Expr, x access, s *scope) valued {
 	a.quiet++
 	defer func() { a.quiet-- }()
-	on := a.evaluate(object, s)
+	on := a.quietlyApart(object, s)
 	outer := a.enterSources()
 	t := a.orMixed(a.onObjects(on.typ, false, object.Span(), x, s))
 	a.leaveSources(outer)
@@ -265,24 +321,34 @@ func (a *Analyzer) containerForWrite(d ast.ArrayDimFetch, held valued, s *scope)
 func (a *Analyzer) iterateValue(v valued) (valued, valued) {
 	key, value := a.iterate(v.typ)
 	if v.certain() {
-		return certain(key), certain(value).overflowing(v.overflows)
+		return v.given(certain(key), certain(value))
 	}
 	nativeKey, nativeValue := a.iterate(v.native)
-	return normalized(key, nativeKey), normalized(value, nativeValue).overflowing(v.overflows)
+	return v.given(normalized(key, nativeKey), normalized(value, nativeValue))
 }
 
 func (a *Analyzer) itemIteration(shape valued, item types.Type) iteration {
-	key, value := item.Key(), item.Value()
-	if shape.certain() {
-		return iteration{key: certain(key), value: certain(value).overflowing(shape.overflows)}
+	key, value := certain(item.Key()), certain(item.Value())
+	if !shape.certain() {
+		key, value = a.nativeItem(shape.native, item)
 	}
-	if shape.native.Kind() == types.KindShape {
-		if held, ok := shapeItem(shape.native, key); ok {
-			return iteration{key: certain(key), value: normalized(value, held).overflowing(shape.overflows)}
+	key, value = shape.given(key, value)
+	return iteration{key: key, value: value}
+}
+
+func (a *Analyzer) nativeItem(native, item types.Type) (key, value valued) {
+	if native.Kind() == types.KindShape {
+		if held, ok := a.shapeItem(native, item.Key()); ok {
+			return certain(item.Key()), normalized(item.Value(), held)
 		}
 	}
-	nativeKey, nativeValue := a.iterate(shape.native)
-	return iteration{key: normalized(key, nativeKey), value: normalized(value, nativeValue).overflowing(shape.overflows)}
+	nativeKey, nativeValue := a.iterate(native)
+	return normalized(item.Key(), nativeKey), normalized(item.Value(), nativeValue)
+}
+
+// given passes on to a key and an item what is known of the value they come from.
+func (v valued) given(key, value valued) (valued, valued) {
+	return key.doubting(v.doubted), value.overflowing(v.overflows).doubting(v.doubted)
 }
 
 func (a *Analyzer) evaluated(e ast.Expr, mark int) valued {
@@ -292,15 +358,18 @@ func (a *Analyzer) evaluated(e ast.Expr, mark int) valued {
 
 func (a *Analyzer) valueOf(e ast.Expr, t types.Type, sources nativeSources, mark int, s *scope) valued {
 	if sources.held {
-		return normalized(t, sources.native).overflowing(sources.overflows)
+		return normalized(t, sources.native).overflowing(sources.overflows).doubting(sources.doubted).missing(sources.missable).yielding(sources.yieldsMissable)
 	}
 	if v, ok := ast.As[ast.Variable](e); ok {
 		if held, ok := s.get(ast.VariableName(a.src.Text, v)); ok {
-			return normalized(t, held.native).overflowing(held.overflows)
+			if held.nothingKnown() {
+				held.native = t
+			}
+			return normalized(t, held.native).overflowing(held.overflows).doubting(held.doubted).missing(held.missable || held.maybe && a.atFileLevel()).yielding(held.yieldsMissable)
 		}
 		return certain(t)
 	}
-	value := normalized(t, a.nativeOf(e, t, sources, mark, s))
+	value := normalized(t, a.nativeOf(e, t, sources, mark, s)).doubting(sources.doubted).missing(!a.anyOf(t, isNull) && (sources.missable || a.readsMissable(e, mark)))
 	if mayOverflow(t) {
 		value = value.overflowing(a.overflowsOf(e, mark) | sources.overflows)
 	}
@@ -330,7 +399,7 @@ func (a *Analyzer) nativeOf(e ast.Expr, t types.Type, sources nativeSources, mar
 		return a.chainedNatively(m.Object(), m.Nullsafe(), t, access{kind: methodAccess, name: name}, sources, mark)
 	case ast.KindPropertyFetch:
 		p := ast.Narrow[ast.PropertyFetch](e)
-		name, _ := codex.MemberName(p.Name(), a.src.Text)
+		name, _ := codex.PropertyName(p, a.src.Text)
 		return a.chainedNatively(p.Object(), p.Nullsafe(), t, access{kind: propertyAccess, name: name}, sources, mark)
 	case ast.KindBinary:
 		if ast.Narrow[ast.Binary](e).Op() == token.Pipe && sources.resolved > 0 {
@@ -373,7 +442,7 @@ func (a *Analyzer) composedNatively(e ast.Expr, t types.Type, sources nativeSour
 		case a.anyOf(array.native, isObject):
 			return a.fetchedNatively(array, access{kind: methodAccess, name: methodOffsetGet}, sources)
 		}
-		return a.offsetValue(d, array.native, a.evaluated(d.Dim(), mark).native)
+		return a.offsetValue(offsetSiteOf(d), array.native, a.evaluated(d.Dim(), mark).native)
 	case ast.KindClassConstFetch:
 		if fetchedOnVariable(e) {
 			return a.classOfObject(a.evaluated(ast.Narrow[ast.ClassConstFetch](e).Class(), mark).native)
@@ -388,14 +457,10 @@ func (a *Analyzer) composedNatively(e ast.Expr, t types.Type, sources nativeSour
 }
 
 func (a *Analyzer) nativelyFrom(mark int) func(ast.Expr) types.Type {
-	at, end := mark, len(a.flow.evaluated)
+	evaluated := a.evaluationsInTurn(mark)
 	return func(e ast.Expr) types.Type {
-		for ; at < end; at++ {
-			if ev := &a.flow.evaluated[at]; ev.id == e.ID() {
-				return ev.native
-			}
-		}
-		return types.Type{}
+		ev, _ := evaluated(e)
+		return ev.native
 	}
 }
 
@@ -506,7 +571,10 @@ func (a *Analyzer) memberNatively(receiver types.Type, x access) types.Type {
 	if !ok {
 		return types.Type{}
 	}
-	look, ok := x.lookup(k)
+	if x.onObject() {
+		k = a.reachedOn(k, x.name, x.finds())
+	}
+	look, ok := x.finds()(k, x.name)
 	if !ok {
 		return types.Type{}
 	}

@@ -11,39 +11,50 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Hierarchy is what a Checker asks about classes. A codex.Codebase is one.
 type Hierarchy interface {
 	Extends(class, ancestor string) bool
-	// Ancestors gives every class and interface that the class extends, without itself.
+	// Ancestors gives every class and interface that the class extends, without
+	// itself. An alias extends the class it names.
 	Ancestors(class string) iter.Seq[string]
 	Filter(class string) ClassFilter
 	Final(class string) bool
 	Invokable(class string) bool
 	NamesCallable(name string) Truth
+	// NamesClass tells whether PHP finds a class by the text, which depends on what is loaded
+	// where the code writes the name in another case.
+	NamesClass(text string) Truth
 	Invoked(dst *Arena, named Type) (Type, bool)
 	Lift(dst *Arena, named Type, ancestor string) (Type, bool)
 	Variance(class string, i int) Variance
 	Property(dst *Arena, class, name string) (Type, bool)
 }
 
+// Checker compares types. It serves one goroutine at a time.
 type Checker struct {
 	h           Hierarchy
 	scratch     *Arena
+	classes     *lineages
 	known       wellKnown
 	depth       int
 	assumed     []assumption
 	accepting   bool
-	sameArity   bool
+	normalizing bool
 	covariant   bool
 	strictMixed StrictMixed
+	strictKeys  bool
+	strictLate  bool
 	related     related
 }
 
+// StrictMixed tells which kinds of mixed are not accepted for every type.
 type StrictMixed uint8
 
 const (
 	NoStrictMixed StrictMixed = iota
 	ExplicitStrictMixed
 	EveryStrictMixed
+	StrictMixedAndTemplates
 )
 
 type assumption struct{ y, x Type }
@@ -51,7 +62,7 @@ type assumption struct{ y, x Type }
 const scratchLimit = 1 << 12
 
 type wellKnown struct {
-	mixed, nonNull, null, yes, no, boolean, integer, float, str, numericStr, arrayKey, object, listKey, properties, falsy, voidOrNull, callableArray Type
+	mixed, nonNull, null, yes, no, boolean, integer, float, str, numericStr, arrayKey, object, listKey, properties, falsy, falsyNonNull, voidOrNull, callableArray, anyArray, scalar, resource, closedResource Type
 }
 
 func knownIn(s *Arena) wellKnown {
@@ -63,15 +74,27 @@ func knownIn(s *Arena) wellKnown {
 	k.properties = s.Array(k.str, k.mixed, MaybeEmpty)
 	k.callableArray = s.CallableArray()
 	k.voidOrNull = s.Union(s.Void(), k.null)
+	k.falsyNonNull = s.falseyValue()
 	k.falsy = s.falsey()
+	k.anyArray, k.scalar = s.MixedArray(MaybeEmpty), s.Scalar()
+	k.resource, k.closedResource = s.Resource(AnyResource), s.Resource(ClosedResource)
 	return k
 }
 
+// NewChecker makes a checker that asks h how classes extend each other. It serves one
+// goroutine at a time.
 func NewChecker(h Hierarchy) *Checker {
 	c := &Checker{h: h}
 	c.prepare()
 	return c
 }
+
+// Consult is Arena.Consult for a checker.
+func (c *Checker) Consult(h Hierarchy) { c.h = h }
+
+func (c *Checker) KeepTemplateKeysApart(apart bool) { c.strictKeys = apart }
+
+func (c *Checker) CompareLateArguments(compare bool) { c.strictLate = compare }
 
 func (c *Checker) prepare() {
 	c.scratch = NewArena()
@@ -79,12 +102,14 @@ func (c *Checker) prepare() {
 	c.known = knownIn(c.scratch)
 }
 
+// Contains tells whether every value of input is one of container.
 func (c *Checker) Contains(container, input Type) bool {
 	c.enter()
 	defer c.leave()
 	return c.contains(container, input)
 }
 
+// ContainsCovariant is Contains with the arguments of all templates taken as covariant.
 func (c *Checker) ContainsCovariant(container, input Type) bool {
 	outer := c.covariant
 	c.covariant = true
@@ -92,6 +117,8 @@ func (c *Checker) ContainsCovariant(container, input Type) bool {
 	return c.Contains(container, input)
 }
 
+// Accepts tells whether input may be passed where container is declared: as Contains, but
+// mixed fits everywhere.
 func (c *Checker) Accepts(container, input Type) bool {
 	outer := c.accepting
 	c.accepting = true
@@ -99,6 +126,7 @@ func (c *Checker) Accepts(container, input Type) bool {
 	return c.Contains(container, input)
 }
 
+// AcceptsStrictMixed is Accepts without the leave for the kinds of mixed in strict.
 func (c *Checker) AcceptsStrictMixed(container, input Type, strict StrictMixed) bool {
 	outer := c.strictMixed
 	c.strictMixed = strict
@@ -113,15 +141,14 @@ func (c *Checker) AcceptsJointly(dst *Arena, container, input Type, strict Stric
 	return c.Subtract(dst, input, container, cases).Kind() == KindNever
 }
 
-func (c *Checker) enter() {
-	if c.depth == 0 {
-		c.related = related{}
-	}
-	c.depth++
-}
+func (c *Checker) enter() { c.depth++ }
 
 func (c *Checker) leave() {
-	if c.depth--; c.depth == 0 && c.scratch.Len() > scratchLimit {
+	if c.depth--; c.depth > 0 {
+		return
+	}
+	c.related.forget()
+	if c.scratch.Len() > scratchLimit {
 		c.scratch.Reset()
 		c.known = knownIn(c.scratch)
 	}
@@ -137,7 +164,7 @@ func (c *Checker) contains(container, input Type) bool {
 	if casesOfOneEnum(container, input) {
 		return holdsCases(container, input)
 	}
-	if !c.remembers() {
+	if !c.remembers(container, input) {
 		return c.containsAtoms(container, input)
 	}
 	r := typePair{x: container, y: input, mode: c.mode()}
@@ -145,10 +172,7 @@ func (c *Checker) contains(container, input Type) bool {
 		return held
 	}
 	held := c.containsAtoms(container, input)
-	if c.related.contained == nil {
-		c.related.contained = map[typePair]bool{}
-	}
-	c.related.contained[r] = held
+	keepRelated(&c.related.contained, r, held)
 	return held
 }
 
@@ -205,9 +229,12 @@ func (c *Checker) atomIn(container, x Type) bool {
 	if x.Kind() == KindNever || c.accepting && container.Kind() == KindNever {
 		return true
 	}
-	for at := range container.NumAtoms() {
-		y := container.Atom(at)
-		if c.atom(y, x) {
+	n := container.NumAtoms()
+	if n > searchedAtoms && holdsAtom(container, x) {
+		return true
+	}
+	for at := container.sharing(0, n, x); at < n; at = container.sharing(at+1, n, x) {
+		if c.atom(container.Atom(at), x) {
 			return true
 		}
 	}
@@ -223,10 +250,12 @@ func (c *Checker) atomIn(container, x Type) bool {
 		return true
 	}
 	switch x.Kind() {
+	case KindMixed:
+		return !x.Subtracted().IsNil() && (container.IsUnion() || wholeKinds.has(container.Kind())) && c.exhausted(container, x.Subtracted(), x.Mixed())
 	case KindShape:
 		return c.accepting && container.IsUnion() && c.splitItemIn(container, x)
 	case KindIterable:
-		parts := c.iterableParts(c.scratch, x)
+		parts := c.IterableParts(c.scratch, x)
 		return container.IsUnion() && !holdsKind(container, KindIterable) && c.contains(container, parts[0]) && c.contains(container, parts[1])
 	case KindRecursive:
 		return c.assuming(container, x, func() bool { return c.contains(container, c.scratch.Unfold(x)) })
@@ -296,7 +325,7 @@ func (c *Checker) atom(y, x Type) bool {
 	switch y.Kind() {
 	case KindMixed:
 		subtracted := y.Subtracted()
-		return c.inMixed(y.Mixed(), x) && (subtracted.IsNil() || c.accepting || c.intersect(c.scratch, x, subtracted).Kind() == KindNever)
+		return c.inMixed(y.Mixed(), x) && (subtracted.IsNil() || c.accepting || c.disjoint(x, subtracted))
 	case KindBool:
 		return boolKinds.has(x.Kind())
 	case KindInt:
@@ -309,8 +338,6 @@ func (c *Checker) atom(y, x Type) bool {
 		return x.Kind() == KindClassStringLit && x.Class() == y.Literal()
 	case KindClassString:
 		return c.inClassString(y, x)
-	case KindClassStringLit:
-		return x.Kind() == KindClassStringLit && strings.EqualFold(x.Class(), y.Class())
 	case KindScalar:
 		return scalarIn(y, x)
 	case KindNumeric:
@@ -318,19 +345,19 @@ func (c *Checker) atom(y, x Type) bool {
 	case KindArrayKey:
 		return arrayKeyKinds.has(x.Kind())
 	case KindResource:
-		return x.Kind() == KindResource && (y.Resource() == AnyResource || y.Resource() == x.Resource())
+		return x.Kind() == KindResource && (y.Resource() == x.Resource() || y.Resource() == AnyResource && x.Resource() == OpenResource)
 	case KindObject:
 		if !objectKinds.has(x.Kind()) && (x.Kind() != KindCallable || x.Form() != Closure) {
 			return false
 		}
 		subtracted := y.Subtracted()
-		return subtracted.IsNil() || c.intersect(c.scratch, x, subtracted).Kind() == KindNever
+		return subtracted.IsNil() || c.disjoint(x, subtracted)
 	case KindObjectShape:
 		return c.inObjectShape(y, x)
 	case KindNamed:
 		return c.inNamed(y, x)
 	case KindEnumCase:
-		return x.Kind() == KindEnumCase && strings.EqualFold(x.Class(), y.Class()) && x.Name() == y.Name()
+		return x.Kind() == KindEnumCase && sameCase(x, y)
 	case KindIntersection:
 		for at := range y.Len() {
 			part := y.At(at)
@@ -417,7 +444,7 @@ func (c *Checker) inMixed(k MixedKind, x Type) bool {
 		return true
 	case MixedNonNull:
 		switch x.Kind() {
-		case KindNull, KindVoid:
+		case KindNull, KindVoid, KindRecursive:
 			return false
 		case KindMixed:
 			return x.Mixed() == MixedNonNull || x.Mixed() == MixedTruthy
@@ -457,6 +484,8 @@ func (c *Checker) stringIn(want StringFlags, x Type) bool {
 	return false
 }
 
+// StringFlagsOf gives the flags that all strings of the type have, and false when it has other
+// values.
 func StringFlagsOf(t Type) (StringFlags, bool) {
 	all := ^StringFlags(0)
 	for at := range t.NumAtoms() {
@@ -524,6 +553,18 @@ func isNumericString(x Type) bool {
 	return false
 }
 
+func narrowsTemplate(template, x Type) bool {
+	if x.Kind() != KindIntersection {
+		return sameTemplate(template, x)
+	}
+	for part := range x.Elems() {
+		if !sameTemplate(template, part) && (part.Kind() != KindMixed || falsyMixed(part)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Checker) narrowsMember(container, x Type) bool {
 	for at := range container.NumAtoms() {
 		y := container.Atom(at)
@@ -544,30 +585,39 @@ func scalarIn(y, x Type) bool {
 func filterIn(want, got ClassFilter) bool { return want == AnyClass || want == got }
 
 func (c *Checker) inClassString(y, x Type) bool {
+	if x.Kind() != KindClassString {
+		names := c.namesIn(y, x)
+		return names == AlwaysTruthy || names == MaybeTruthy && c.accepting
+	}
+	if !filterIn(y.Filter(), x.Filter()) {
+		return false
+	}
+	of, given := y.Of(), x.Of()
+	if given.IsNil() {
+		given = c.known.object
+	}
+	return of.IsNil() || isMixed(of) || c.contains(of, given)
+}
+
+// namesIn tells whether a string names one of the classes that a class-string may.
+func (c *Checker) namesIn(classString, x Type) Truth {
+	names, class := AlwaysTruthy, x
 	switch x.Kind() {
 	case KindStringLit:
-		class := lexer.TrimLeadingSeparator(x.Literal())
-		if !c.h.Extends(class, class) {
-			return false
+		name := lexer.TrimLeadingSeparator(x.Literal())
+		if names = c.h.NamesClass(name); names == AlwaysFalsy {
+			return AlwaysFalsy
 		}
-		return c.inClassString(y, c.scratch.ClassStringLit(class))
+		class = c.scratch.ClassStringLit(name)
 	case KindClassStringLit:
-		if !filterIn(y.Filter(), c.h.Filter(x.Class())) {
-			return false
-		}
-		of := y.Of()
-		return of.IsNil() || c.atomIn(of, c.scratch.Named(x.Class(), Exact))
-	case KindClassString:
-		if !filterIn(y.Filter(), x.Filter()) {
-			return false
-		}
-		of, given := y.Of(), x.Of()
-		if given.IsNil() {
-			given = c.known.object
-		}
-		return of.IsNil() || isMixed(of) || c.contains(of, given)
+	default:
+		return AlwaysFalsy
 	}
-	return false
+	of := classString.Of()
+	if !filterIn(classString.Filter(), c.h.Filter(class.Class())) || !of.IsNil() && !c.atomIn(of, c.scratch.Named(class.Class(), Exact)) {
+		return AlwaysFalsy
+	}
+	return names
 }
 
 func (c *Checker) inNamed(y, x Type) bool {
@@ -580,13 +630,13 @@ func (c *Checker) inNamed(y, x Type) bool {
 	default:
 		return false
 	}
-	if !c.h.Extends(x.Class(), y.Class()) {
+	if !strings.EqualFold(x.Class(), y.Class()) && !c.h.Extends(x.Class(), y.Class()) {
 		return false
 	}
 	if y.Instance() && (!strings.EqualFold(x.Class(), y.Class()) || !c.final(x)) {
 		return false
 	}
-	if y.Late() != Exact && x.Late() == Exact && !c.h.Final(x.Class()) && (c.accepting || !x.Instance() || y.Len() > 0) {
+	if y.Late() != Exact && x.Late() == Exact && (!c.h.Final(x.Class()) || !strings.EqualFold(x.Class(), y.Class())) {
 		return false
 	}
 	if y.Late() == This && x.Late() != This {
@@ -595,7 +645,8 @@ func (c *Checker) inNamed(y, x Type) bool {
 	if y.Late() == Static && y.Len() > 0 && !y.OwnTemplates() && !c.h.Final(y.Class()) && (x.Late() == This || x.Late() == Static && (x.Len() == 0 || x.OwnTemplates()) || c.accepting && x.Late() != Static) {
 		return false
 	}
-	if y.Len() == 0 || y.Late() == Exact && x.Late() != Exact || y.OwnTemplates() && x.Late() != Exact && c.h.Final(y.Class()) {
+	late := y.Late() == Exact && x.Late() != Exact
+	if y.Len() == 0 || late && !c.strictLate || y.OwnTemplates() && x.Late() != Exact && c.h.Final(y.Class()) {
 		return true
 	}
 	lifted, ok := c.h.Lift(c.scratch, x, y.Class())
@@ -625,18 +676,20 @@ func (c *Checker) inNamed(y, x Type) bool {
 		if y.Late() == Static && c.accepting && got.Explicit() {
 			excused = Invariant
 		}
-		if c.lenientMixed(want, variance) || !c.covariant && (inherited && isMixed(got) || c.lenientMixed(got, excused)) || got.IsNil() || got.Kind() == KindNever {
+		if c.lenientMixed(want, variance) || !c.covariant && (inherited && isMixed(got) || !c.normalizing && c.lenientMixed(got, excused)) || got.IsNil() || got.Kind() == KindNever {
 			continue
 		}
 		var fits bool
 		switch {
+		case late && got.Kind() == KindTemplate && c.contains(want, got.Bound()):
+			fits = true
 		case want.Kind() == KindNever:
 			fits = variance == Contravariant
-		case variance == Invariant && (isMixed(want) && isFreeTemplate(got) || want.Kind() == KindObject && isAnyObjectTemplate(got)):
+		case variance == Invariant && (narrowsTemplate(want, got) || isMixed(want) && isFreeTemplate(got) || want.Kind() == KindObject && isAnyObjectTemplate(got)):
 			fits = true
 		case excused == Invariant && holdsFreeTemplate(want) && isMixed(got):
 		case variance == Covariant:
-			fits = c.contains(want, got)
+			fits = c.contains(want, got) || c.takenForKey(want, got)
 		case variance == Contravariant:
 			fits = c.contains(got, want)
 		default:
@@ -677,6 +730,9 @@ func (c *Checker) lenientMixed(t Type, variance Variance) bool {
 
 func (c *Checker) BenevolentKey(key, other Type) bool {
 	template := key.Kind() == KindTemplate
+	if template && c.strictKeys && !HasTemplate(other) {
+		return false
+	}
 	if template {
 		key = key.Bound()
 	}
@@ -685,11 +741,15 @@ func (c *Checker) BenevolentKey(key, other Type) bool {
 	}
 	for at := range other.NumAtoms() {
 		x := other.Atom(at)
-		if x.Kind() != KindTemplate && c.atomIn(key, x) || template && x.Kind() == KindTemplate && c.intersect(c.scratch, key, x.Bound()).Kind() != KindNever {
+		if isFreeTemplate(x) && c.strictMixed != StrictMixedAndTemplates || x.Kind() != KindTemplate && c.atomIn(key, x) || template && x.Kind() == KindTemplate && !c.disjoint(key, x.Bound()) {
 			return true
 		}
 	}
 	return false
+}
+
+func (c *Checker) takenForKey(key, given Type) bool {
+	return c.accepting && key.Kind() == KindArrayKey && c.BenevolentKey(key, given)
 }
 
 func (c *Checker) benevolentGiven(key, declared Type) bool {
@@ -699,12 +759,12 @@ func (c *Checker) benevolentGiven(key, declared Type) bool {
 	if key.Kind() == KindTemplate {
 		return c.BenevolentKey(key, declared)
 	}
-	if key.Kind() != KindArrayKey {
+	if key.Kind() != KindArrayKey || c.strictKeys && HasTemplate(declared) {
 		return false
 	}
 	for at := range declared.NumAtoms() {
 		x := declared.Atom(at)
-		if x.Kind() == KindTemplate && c.intersect(c.scratch, key, x.Bound()).Kind() != KindNever || c.atomIn(key, x) {
+		if x.Kind() == KindTemplate && !c.disjoint(key, x.Bound()) || c.atomIn(key, x) {
 			return true
 		}
 	}
@@ -771,7 +831,7 @@ func (c *Checker) arrayKeyIn(container, key Type) bool {
 
 func (c *Checker) strictKey(key Type) bool {
 	switch c.strictMixed {
-	case EveryStrictMixed:
+	case EveryStrictMixed, StrictMixedAndTemplates:
 		return c.accepting && (key.Kind() == KindMixed || key.Kind() == KindArrayKey)
 	case ExplicitStrictMixed:
 		return c.accepting && key.Explicit()
@@ -781,19 +841,30 @@ func (c *Checker) strictKey(key Type) bool {
 
 func (c *Checker) keyIn(container, key Type) bool {
 	switch {
+	case Equal(container, key):
+		return true
 	case c.strictKey(key):
-		return isMixed(container) || c.contains(container, c.known.integer) && c.contains(container, c.known.str)
+		return isMixed(container) || c.holdsEveryKey(container)
 	case key.Kind() == KindMixed:
 		key = c.known.arrayKey
-	case key.Kind() == KindTemplate && freeBound(key.Bound()):
-		return c.contains(container, c.known.integer) && c.contains(container, c.known.str)
+	case holdsFreeTemplate(key):
+		key = c.scratch.ReadKey(key)
+	case c.accepting && c.strictMixed != NoStrictMixed && key.UnprovenKey():
+		return isMixed(container) || c.strictMixed == ExplicitStrictMixed && c.holdsEveryKey(container)
 	}
 	return c.contains(container, key)
+}
+
+func (c *Checker) holdsEveryKey(container Type) bool {
+	return c.contains(container, c.known.integer) && c.contains(container, c.known.str)
 }
 
 func (c *Checker) inList(y, x Type) bool {
 	if y.NonEmpty() && !x.NonEmpty() || !x.IsList() {
 		return false
+	}
+	if x.Kind() == KindShape && !x.Unsealed() && !c.accepting {
+		return c.itemsIn(y, x)
 	}
 	key, value := c.arrayParams(x)
 	if bound := y.KeyBound(); !bound.IsNil() && !c.contains(bound, key) {
@@ -817,7 +888,7 @@ func (c *Checker) inIterable(y, x Type) bool {
 		if lifted.Len() < traversableArgs {
 			return c.accepting || isMixed(y.Key()) && isMixed(y.Value())
 		}
-		return c.argumentIn(y.Key(), lifted.At(0)) && c.argumentIn(y.Value(), lifted.At(1))
+		return (c.argumentIn(y.Key(), lifted.At(0)) || c.takenForKey(y.Key(), lifted.At(0))) && c.argumentIn(y.Value(), lifted.At(1))
 	}
 	return false
 }
@@ -847,10 +918,10 @@ func (c *Checker) inShape(y, x Type) bool {
 	}
 	switch x.Kind() {
 	case KindShape:
-		if y.IsList() && !x.IsList() || y.KeyOrderKnown() && x.KeyOrderKnown() && !sharesKeyOrder(y, x) || ordersKeys(y) && !x.KeyOrderKnown() {
+		if y.IsList() && !x.IsList() || ordersKeys(y) && !x.KeyOrderKnown() || apartByLength(y, x) {
 			return false
 		}
-		return c.shapeItemsIn(y, x)
+		return c.shapeItemsIn(y, x) && (!y.KeyOrderKnown() || !x.KeyOrderKnown() || sharesKeyOrder(y, x))
 	case KindArray, KindList:
 		if !y.Unsealed() || y.IsList() && x.Kind() != KindList {
 			return false
@@ -868,6 +939,12 @@ func (c *Checker) inShape(y, x Type) bool {
 	return false
 }
 
+// apartByLength tells whether x surely has an item y has no room for, or lacks one
+// that y requires.
+func apartByLength(y, x Type) bool {
+	return x.Len() > y.Len() && !y.Unsealed() || y.Len() > x.Len() && requiredItems(y) > x.Len()
+}
+
 func (c *Checker) restParams(shape Type) (Type, Type) {
 	key, value := shape.Key(), shape.Value()
 	if key.IsNil() {
@@ -882,18 +959,13 @@ func (c *Checker) restParams(shape Type) (Type, Type) {
 	return key, value
 }
 
-func findItem(shape, key Type, near int) (Type, bool) {
-	at, ok := keyPosition(shape, key, near)
-	if !ok {
-		return Type{}, false
-	}
-	return shape.At(at), true
-}
-
 func (c *Checker) shapeItemsIn(y, x Type) bool {
+	inX, inY := keyLookup{shape: x}, keyLookup{shape: y}
+	defer inX.release()
+	defer inY.release()
 	for at := range y.Len() {
 		want := y.At(at)
-		got, ok := findItem(x, want.Key(), at)
+		got, ok := inX.item(want.Key(), at)
 		switch {
 		case ok:
 			if got.Optional() && !want.Optional() || !c.contains(want.Value(), got.Value()) {
@@ -910,7 +982,7 @@ func (c *Checker) shapeItemsIn(y, x Type) bool {
 	}
 	for at := range x.Len() {
 		got := x.At(at)
-		if _, ok := findItem(y, got.Key(), at); ok {
+		if inY.holds(got.Key(), at) {
 			continue
 		}
 		if !y.Unsealed() {
@@ -943,13 +1015,16 @@ func (c *Checker) inCallable(y, x Type) bool {
 		if !y.HasSignature() {
 			return closure || c.h.Invokable(x.Class())
 		}
-		return !closure && c.invokedIn(y, x)
+		if closure {
+			return c.accepting
+		}
+		return c.invokedIn(y, x)
 	case KindString, KindStringLit:
 		return y.Form() == AnyCallable && !y.Pure() && !y.HasSignature() && c.stringIn(CallableString, x)
 	default:
 		return false
 	}
-	if y.Form() == Closure && x.Form() != Closure || y.Pure() && !x.Pure() || y.Static() && !x.Static() {
+	if y.Form() == Closure && x.Form() != Closure || y.Pure() && !x.Pure() || y.Impure() && x.Pure() || y.Static() && !x.Static() {
 		return false
 	}
 	if !y.HasSignature() {
@@ -982,8 +1057,11 @@ func (a *Arena) neverIfMixed(t Type) Type {
 }
 
 func (c *Checker) signatureIn(y, x Type) bool {
-	if c.sameArity && x.Len() < y.Len() {
+	if c.normalizing && x.Len() < y.Len() {
 		return false
+	}
+	if x.NumTemplates() > 0 && y.NumTemplates() == 0 {
+		x = c.scratch.Instantiate(x, func(t Type) Type { return c.scratch.bounded(x, t) })
 	}
 	n := x.Len()
 	if lastVariadic(x) {
@@ -998,7 +1076,7 @@ func (c *Checker) signatureIn(y, x Type) bool {
 			continue
 		}
 		want := y.At(i)
-		if optionalParam(want) && !optionalParam(got) || !c.contains(got.ParamType(), want.ParamType()) {
+		if optionalParam(want) && !optionalParam(got) || !c.sendable(got.ParamType(), want.ParamType()) {
 			return false
 		}
 	}
@@ -1007,9 +1085,35 @@ func (c *Checker) signatureIn(y, x Type) bool {
 		return true
 	case ret.Kind() == KindVoid:
 		return c.contains(c.known.voidOrNull, x.Return())
+	case ret.Kind() == KindNever:
+		return x.Return().Kind() == KindNever || c.accepting && c.strictMixed == NoStrictMixed && x.Return().Kind() == KindMixed
 	default:
 		return c.contains(ret, x.Return())
 	}
+}
+
+func (c *Checker) sendable(taken, sent Type) bool {
+	if c.strictMixed == StrictMixedAndTemplates && isFreeTemplate(taken) && sent.Kind() == KindMixed {
+		return false
+	}
+	return c.contains(taken, sent)
+}
+
+func (a *Arena) bounded(callable, t Type) Type {
+	return a.Map(t, func(atom Type) (Type, bool) {
+		if atom.Kind() != KindTemplate {
+			return Type{}, false
+		}
+		for own := range callable.Templates() {
+			if sameTemplate(own, atom) {
+				if bound := atom.Bound(); !bound.IsNil() {
+					return a.Import(bound), true
+				}
+				return a.Mixed(MixedAny), true
+			}
+		}
+		return atom, true
+	})
 }
 
 func optionalParam(p Type) bool { return p.Optional() || p.Variadic() }

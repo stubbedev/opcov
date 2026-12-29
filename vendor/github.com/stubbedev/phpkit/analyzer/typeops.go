@@ -37,6 +37,10 @@ func isArray(t types.Type) bool {
 	return false
 }
 
+func plainMixed(t types.Type) bool {
+	return t.Kind() == types.KindMixed && t.Mixed() == types.MixedAny && t.Subtracted().IsNil()
+}
+
 func isInt(t types.Type) bool { return t.Kind() == types.KindInt || t.Kind() == types.KindIntLit }
 
 func isFloat(t types.Type) bool { return t.Kind() == types.KindFloat || t.Kind() == types.KindFloatLit }
@@ -62,6 +66,10 @@ func (a *Analyzer) callableMisses(declared, atom types.Type) bool {
 }
 
 func scalarOrNull(t types.Type) bool { return isScalar(t) || t.Kind() == types.KindNull }
+
+func isBoolLit(t types.Type) bool {
+	return t.Kind() == types.KindTrue || t.Kind() == types.KindFalse
+}
 
 func stringLike(t types.Type) bool {
 	return isString(t) || t.Kind() == types.KindClassString || t.Kind() == types.KindClassStringLit
@@ -102,8 +110,11 @@ func (a *Analyzer) filter(t types.Type, keep func(types.Type) bool) types.Type {
 			a.typeBuf = append(a.typeBuf, atom)
 		}
 	}
-	if len(a.typeBuf) == mark {
+	switch kept := len(a.typeBuf) - mark; {
+	case kept == 0:
 		return a.arena.Never()
+	case kept == t.NumAtoms() && !t.Benevolent():
+		return a.arena.Import(t)
 	}
 	return a.arena.Union(a.typeBuf[mark:]...)
 }
@@ -124,16 +135,47 @@ func (a *Analyzer) without(t types.Type, k types.Kind) types.Type {
 	return a.filter(t, func(atom types.Type) bool { return atom.Kind() != k })
 }
 
+func (a *Analyzer) readKey(array types.Type) types.Type {
+	if a.infersAsPsalm() {
+		return a.arena.KnownKey(array.Key())
+	}
+	return a.arena.ReadKey(array.Key())
+}
+
 func (a *Analyzer) keyValue(t types.Type) (types.Type, types.Type) {
-	ar := a.arena
 	mark := len(a.typeBuf)
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.addEntries(t)
+	entries := len(a.typeBuf) - mark
+	if entries == 0 {
+		return a.arena.Never(), a.arena.Never()
+	}
+	key := a.arena.Union(a.entryColumn(mark, entries, entryKey)...)
+	return key, a.arena.Widen(a.entryColumn(mark, entries, entryValue)...)
+}
+
+// iteratedValue is what keyValue gives beside the key, which it does not join.
+func (a *Analyzer) iteratedValue(t types.Type) types.Type {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	a.addEntries(t)
+	entries := len(a.typeBuf) - mark
+	if entries == 0 {
+		return a.arena.Never()
+	}
+	return a.arena.Widen(a.entryColumn(mark, entries, entryValue)...)
+}
+
+// addEntries adds the keys and values of what is iterated to the buffer, as entryColumn
+// takes them.
+func (a *Analyzer) addEntries(t types.Type) {
+	ar := a.arena
 	pair := func(k, v types.Type) { a.typeBuf = append(a.typeBuf, types.Type{}, k, v) }
 	for i := range t.NumAtoms() {
 		atom := t.Atom(i)
 		switch atom.Kind() {
 		case types.KindArray:
-			pair(ar.KnownKey(atom.Key()), atom.Value())
+			pair(a.readKey(atom), atom.Value())
 		case types.KindIterable:
 			pair(atom.Key(), atom.Value())
 		case types.KindList:
@@ -160,12 +202,6 @@ func (a *Analyzer) keyValue(t types.Type) (types.Type, types.Type) {
 			pair(ar.Mixed(types.MixedAny), ar.Mixed(types.MixedAny))
 		}
 	}
-	entries := len(a.typeBuf) - mark
-	if entries == 0 {
-		return ar.Never(), ar.Never()
-	}
-	key := ar.Union(a.entryColumn(mark, entries, entryKey)...)
-	return key, ar.Widen(a.entryColumn(mark, entries, entryValue)...)
 }
 
 func (a *Analyzer) intersectedPair(intersection types.Type) (types.Type, types.Type) {
@@ -182,13 +218,10 @@ func (a *Analyzer) intersectedPair(intersection types.Type) (types.Type, types.T
 	return ar.Mixed(types.MixedAny), ar.Mixed(types.MixedAny)
 }
 
+func holdsCallable(t types.Type) bool { return callableKind(t) || callableIntersection(t) }
+
 func callableIntersection(t types.Type) bool {
-	for part := range t.Elems() {
-		if callableKind(part) {
-			return true
-		}
-	}
-	return false
+	return isIntersection(t) && anyPart(t, callableKind)
 }
 
 func (a *Analyzer) iterable(atom types.Type) bool {
@@ -212,12 +245,19 @@ func (a *Analyzer) iterable(atom types.Type) bool {
 
 func (a *Analyzer) traversed(named types.Type) (types.Type, types.Type) {
 	key, value := a.arena.Mixed(types.MixedAny), a.arena.Mixed(types.MixedAny)
-	if lifted, ok := a.cb.Lift(a.arena, named, token.TextTraversable); ok && lifted.Len() >= 2 {
+	lifted, ok := a.cb.Lift(a.arena, named, token.TextTraversable)
+	switch {
+	case ok && lifted.Len() >= 2:
 		key, value = lifted.At(0), lifted.At(1)
+	case ok && lifted.Len() == 1:
+		value = lifted.At(0)
 	}
 	k, ok := a.classNamed(named.Class())
 	if ok && k.Extends(token.TextDOMNamedNodeMap) {
 		return a.arena.ExplicitMixed(), value
+	}
+	if ok && k.Extends(token.TextIteratorAggregate) {
+		return a.aggregated(k, named, key, value)
 	}
 	if !isUnknown(key) && !isUnknown(value) || !ok || !k.Extends(token.TextIterator) {
 		return key, value
@@ -229,6 +269,64 @@ func (a *Analyzer) traversed(named types.Type) (types.Type, types.Type) {
 		value = a.declaredReturnOf(k, named, methodCurrent, value)
 	}
 	return key, value
+}
+
+// aggregated gives what iterating an aggregate yields. PHP iterates what getIterator()
+// returns, so one that the project declares counts before the arguments of a builtin parent.
+func (a *Analyzer) aggregated(k codex.Class, named, key, value types.Type) (types.Type, types.Type) {
+	look, ok := k.Method(methodGetIterator)
+	if !ok || a.cb.Builtin(look.Declaring().File()) {
+		return key, value
+	}
+	unknown := a.arena.ExplicitMixed()
+	ownKey, ownValue := unknown, unknown
+	if iterator := a.declaredReturnOf(k, named, methodGetIterator, unknown); a.allOf(iterator, a.isIterator) {
+		ownKey, ownValue = a.keyValue(iterator)
+	}
+	stated := a.statesIterated(k)
+	if isUnknown(ownKey) && (stated || isUnknown(key)) {
+		ownKey = key
+	}
+	if isUnknown(ownValue) && (stated || isUnknown(value)) {
+		ownValue = value
+	}
+	return ownKey, ownValue
+}
+
+func (a *Analyzer) isIterator(atom types.Type) bool {
+	if atom.Kind() != types.KindNamed {
+		return false
+	}
+	k, ok := a.classNamed(atom.Class())
+	return ok && k.Extends(token.TextIterator)
+}
+
+// statesIterated tells whether the project states type arguments for a parent that is iterated.
+func (a *Analyzer) statesIterated(k codex.Class) bool {
+	if a.statesParentIterated(k.Decl()) {
+		return true
+	}
+	for decl := range k.Ancestors() {
+		if a.statesParentIterated(decl) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) statesParentIterated(decl codex.ClassLike) bool {
+	if a.cb.Builtin(decl.File()) {
+		return false
+	}
+	for h := range decl.Inherits() {
+		if h.NumArgs() == 0 {
+			continue
+		}
+		if parent, ok := a.classNamed(h.Name()); ok && parent.Extends(token.TextTraversable) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Analyzer) declaredReturnOf(k codex.Class, receiver types.Type, method string, fallback types.Type) types.Type {
@@ -263,7 +361,56 @@ func (a *Analyzer) iterate(t types.Type) (types.Type, types.Type) {
 }
 
 func (a *Analyzer) accepts(declared, given types.Type) acceptance {
-	if isUnknown(declared) || given.IsNil() || a.uncheckedMixed(given) {
+	if a.infersAsPsalm() && a.overfeedsItem(declared, given) {
+		return acceptsNone
+	}
+	if a.infersAsPsalm() && !isUnknown(declared) && a.anyOf(given, mayRefuseArguments) {
+		declared = a.expand(declared)
+		others := a.filter(given, func(atom types.Type) bool { return !mayRefuseArguments(atom) || !overfeeds(declared, atom) })
+		switch {
+		case others == given:
+		case others.Kind() == types.KindNever, a.acceptsNamed(declared, others) == acceptsNone:
+			return acceptsNone
+		default:
+			return acceptsSome
+		}
+	}
+	return a.acceptsNamed(declared, given)
+}
+
+func (a *Analyzer) overfeedsItem(declared, given types.Type) bool {
+	if !a.anyOf(declared, isArray) || !a.anyOf(given, isArray) || !a.allOf(declared, func(atom types.Type) bool { return isArray(atom) || scalarOrNull(atom) }) {
+		return false
+	}
+	_, wanted := a.keyValue(declared)
+	if !a.anyOf(wanted, types.Type.HasSignature) {
+		return false
+	}
+	_, items := a.keyValue(given)
+	return a.anyOf(items, func(item types.Type) bool { return mayRefuseArguments(item) && overfeeds(wanted, item) })
+}
+
+func mayRefuseArguments(t types.Type) bool {
+	return t.Kind() == types.KindCallable && t.Form() == types.AnyCallable && t.HasSignature() && (t.Len() == 0 || !t.At(t.Len()-1).Variadic())
+}
+
+func overfeeds(declared, callable types.Type) bool {
+	for d := range declared.Atoms() {
+		if !scalarOrNull(d) && (d.Kind() != types.KindCallable || !d.HasSignature() || d.Len() <= callable.Len()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Analyzer) acceptsNamed(declared, given types.Type) acceptance {
+	if isUnknown(declared) || given.IsNil() {
+		return acceptsAll
+	}
+	if a.uncheckedMixed(given) {
+		if a.ruledOutOfMixed(declared, given) {
+			return acceptsNone
+		}
 		return acceptsAll
 	}
 	if given.Benevolent() {
@@ -283,6 +430,12 @@ func (a *Analyzer) accepts(declared, given types.Type) acceptance {
 		declared, given = a.widenFloats(declared), a.widenParamFloats(given)
 	}
 	declared = a.looseCallables(declared)
+	if a.infersAsPsalm() && a.anyOf(declared, a.keyedByTemplate) {
+		given = a.listsKeyedByInt(given)
+	}
+	if a.takesKeysForTemplate(declared, given) {
+		return acceptsSome
+	}
 	if a.checkAccepts(declared, given) {
 		return acceptsAll
 	}
@@ -336,7 +489,7 @@ func (a *Analyzer) accepts(declared, given types.Type) acceptance {
 }
 
 func (a *Analyzer) atomAccepted(declared, atom, given types.Type) acceptance {
-	if a.anyOf(declared, callableKind) {
+	if a.anyOf(declared, holdsCallable) {
 		if fit, named := a.nameAccepted(declared, atom, given); named {
 			return fit
 		}
@@ -348,7 +501,7 @@ func (a *Analyzer) atomAccepted(declared, atom, given types.Type) acceptance {
 		callable = a.cb.NamesCallable(atom.Literal())
 	}
 	switch {
-	case accepted, a.covered(declared, atom), a.implicitlyAccepted(declared, atom), a.withinLower(declared, atom), a.callableItemsFit(declared, atom, a.acceptsEvery, a.checkAccepts):
+	case accepted, a.covered(declared, atom), a.implicitlyAccepted(declared, atom), a.withinLower(declared, atom), a.callableItemsFit(declared, atom, a.acceptsEvery, a.checkAccepts), a.acceptsUnionBound(declared, atom):
 		return acceptsAll
 	case literal && callable == types.MaybeTruthy && a.strict&StrictMaybes == 0:
 		return acceptsSome
@@ -356,21 +509,29 @@ func (a *Analyzer) atomAccepted(declared, atom, given types.Type) acceptance {
 		return acceptsNone
 	case a.opaquelyAccepted(declared, atom), a.strict&StrictMaybes == 0 && a.maybeAccepted(declared, atom):
 		return acceptsSome
-	case atom.Oversized() && a.maybeAccepted(declared, atom):
+	case atom.Oversized() && !a.infersAsPsalm() && a.maybeAccepted(declared, atom):
 		return acceptsAll
 	}
 	return acceptsNone
 }
 
+func (a *Analyzer) acceptsUnionBound(declared, atom types.Type) bool {
+	return isTemplate(atom) && atom.Bound().IsUnion() && a.accepts(declared, atom.Bound()) == acceptsAll
+}
+
 func (a *Analyzer) withoutOpaqueCallableParts(given types.Type) types.Type {
 	return a.arena.Map(given, func(atom types.Type) (types.Type, bool) {
-		if atom.Kind() != types.KindIntersection {
+		if !isIntersection(atom) || !anyPart(atom, opaqueCallable) {
 			return atom, true
 		}
 		mark := len(a.typeBuf)
 		defer func() { a.typeBuf = a.typeBuf[:mark] }()
 		for part := range atom.Elems() {
-			if !opaqueCallable(part) {
+			switch {
+			case opaqueCallable(part):
+			case isArray(part):
+				a.typeBuf = append(a.typeBuf, a.arena.CallableArray())
+			default:
 				a.typeBuf = append(a.typeBuf, part)
 			}
 		}
@@ -378,7 +539,10 @@ func (a *Analyzer) withoutOpaqueCallableParts(given types.Type) types.Type {
 		case 0:
 			return atom, true
 		case 1:
-			return parts[0], true
+			if !unboundTemplate(parts[0]) {
+				return parts[0], true
+			}
+			return atom, true
 		}
 		return a.arena.Intersection(a.typeBuf[mark:]...), true
 	})
@@ -411,6 +575,8 @@ func (a *Analyzer) checkAccepts(declared, given types.Type) bool {
 
 func (a *Analyzer) strictMixed() types.StrictMixed {
 	switch {
+	case a.strict&StrictImplicitMixed != 0 && a.infersAsPsalm():
+		return types.StrictMixedAndTemplates
 	case a.strict&StrictImplicitMixed != 0:
 		return types.EveryStrictMixed
 	case a.strict&StrictMixed != 0:
@@ -420,8 +586,11 @@ func (a *Analyzer) strictMixed() types.StrictMixed {
 }
 
 func (a *Analyzer) maybeAccepted(declared, given types.Type) bool {
-	if isTemplate(given) && given.Bound().IsUnion() {
+	if isTemplate(given) && (given.Bound().IsUnion() || given.Bound().Kind() == types.KindObject) {
 		return a.accepts(declared, given.Bound()) != acceptsNone
+	}
+	if narrowedTemplate(given) || opaqueCallable(given) || isIntersection(given) && anyPart(given, opaqueCallable) {
+		return !a.check.Disjoint(declared, given)
 	}
 	called := given
 	if named, ok := a.namedCallable(given); ok {
@@ -453,7 +622,7 @@ func (a *Analyzer) maybeAccepted(declared, given types.Type) bool {
 		case d.Kind() == types.KindCallable && called.Kind() == types.KindCallable && d.HasSignature() && called.HasSignature():
 			return a.maybeCalled(d, called)
 		}
-		return a.check.Intersect(a.arena, d, given).Kind() != types.KindNever
+		return !a.check.Disjoint(d, given)
 	})
 }
 
@@ -486,12 +655,12 @@ func (a *Analyzer) maybeIterated(declared, given types.Type) bool {
 }
 
 func (a *Analyzer) maybeFirst(key types.Type) bool {
-	return a.check.Intersect(a.arena, a.expand(key), a.arena.IntLit(0)).Kind() != types.KindNever
+	return !a.check.Disjoint(a.expand(key), a.arena.IntLit(0))
 }
 
 func (a *Analyzer) maybeItems(declared, given types.Type) bool {
 	for want := range declared.Elems() {
-		got, held := shapeItem(given, want.Key())
+		got, held := a.shapeItem(given, want.Key())
 		switch {
 		case held && a.accepts(want.Value(), got) == acceptsNone:
 			return false
@@ -506,7 +675,7 @@ func (a *Analyzer) maybeShaped(shape, given types.Type) bool {
 	key, value := a.keyValue(given)
 	for i := range shape.Len() {
 		item := shape.At(i)
-		if a.check.Intersect(a.arena, key, item.Key()).Kind() == types.KindNever {
+		if a.check.Disjoint(key, item.Key()) {
 			if item.Optional() {
 				continue
 			}
@@ -611,7 +780,7 @@ func (a *Analyzer) maybeSupertype(super, sub types.Type) bool {
 	if a.anyOf(super, isTemplate) || a.anyOf(sub, isTemplate) {
 		return a.accepts(super, sub) != acceptsNone
 	}
-	return a.check.Intersect(a.arena, a.expand(super), a.expand(sub)).Kind() != types.KindNever
+	return !a.check.Disjoint(a.expand(super), a.expand(sub))
 }
 
 func (a *Analyzer) maybeCalled(declared, given types.Type) bool {
@@ -619,7 +788,7 @@ func (a *Analyzer) maybeCalled(declared, given types.Type) bool {
 		return true
 	}
 	for i := declared.Len(); i < given.Len(); i++ {
-		if extra := given.At(i); !extra.Optional() && !extra.Variadic() {
+		if !omittable(given.At(i)) {
 			return false
 		}
 	}
@@ -627,27 +796,30 @@ func (a *Analyzer) maybeCalled(declared, given types.Type) bool {
 		return false
 	}
 	for i := range min(declared.Len(), given.Len()) {
-		if a.accepts(given.At(i).ParamType(), declared.At(i).ParamType()) == acceptsNone {
+		if omittable(declared.At(i)) && !omittable(given.At(i)) || a.accepts(given.At(i).ParamType(), declared.At(i).ParamType()) == acceptsNone {
 			return false
 		}
 	}
 	return true
 }
 
+// ruledOutOfMixed tells whether a test left nothing of an unknown value that is declared, as
+// is_string() does where it fails.
+func (a *Analyzer) ruledOutOfMixed(declared, mixed types.Type) bool {
+	subtracted := mixed.Subtracted()
+	return !subtracted.IsNil() && a.check.Contains(subtracted, a.expand(declared))
+}
+
 func (a *Analyzer) uncheckedMixed(t types.Type) bool {
-	return isUnknown(t) && (a.flow.mixed.lost || a.strict&StrictMixed == 0 || !t.Explicit() && t.Mixed() != types.MixedFalsy && (a.strict&StrictImplicitMixed == 0 || t.IsNil()))
+	return isUnknown(t) && (t.Untold() || a.flow.mixed.lost || a.strict&StrictMixed == 0 || !t.Explicit() && t.Mixed() != types.MixedFalsy && (a.strict&StrictImplicitMixed == 0 || t.IsNil()))
 }
 
-// unknownWritten tells whether a value or key is reported only for being
-// unknown where it is written or read, as Psalm does.
 func (a *Analyzer) unknownWritten(t types.Type) bool {
-	return a.uncheckedMixed(t) || a.infersFromValidParts() && isUnknown(t)
+	return a.uncheckedMixed(t) || a.infersAsPsalm() && isUnknown(t)
 }
 
-// unknownResult tells whether t is what Psalm makes of an operator on an
-// unknown operand: unknown, but never null.
 func (a *Analyzer) unknownResult(t types.Type) bool {
-	return a.infersFromValidParts() && nonNullMixed(t)
+	return a.infersAsPsalm() && nonNullMixed(t)
 }
 
 func (a *Analyzer) withinLower(declared, atom types.Type) bool {
@@ -691,6 +863,8 @@ func (a *Analyzer) covered(declared, atom types.Type) bool {
 	return a.check.AcceptsJointly(a.arena, declared, atom, a.strictMixed(), &a.cases)
 }
 
+func omittable(param types.Type) bool { return param.Optional() || param.Variadic() }
+
 func (a *Analyzer) lenient(atom types.Type) types.Type {
 	if a.uncheckedArray(atom) {
 		return a.arena.Never()
@@ -705,9 +879,9 @@ func (a *Analyzer) uncheckedArray(t types.Type) bool {
 func (a *Analyzer) lenientAtom(atom types.Type) (types.Type, bool) {
 	switch {
 	case a.uncheckedMixed(atom), unboundTemplate(atom) && a.strict&StrictMixed == 0, unresolved(atom),
-		a.strict&StrictMaybes == 0 && (opaqueCallable(atom) || plainClosure(atom)):
+		a.strict&StrictMaybes == 0 && plainClosure(atom):
 		return a.arena.Never(), true
-	case isTemplate(atom):
+	case isTemplate(atom), narrowedTemplate(atom):
 		return atom, true
 	case atom.Kind() == types.KindNamed && atom.Len() > 0:
 		return a.lenientArgs(atom)
@@ -719,9 +893,10 @@ func (a *Analyzer) lenientAtom(atom types.Type) (types.Type, bool) {
 	return types.Type{}, false
 }
 
-func (a *Analyzer) lenientArg(t types.Type) types.Type {
-	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
-		if atom.Kind() == types.KindArrayKey || a.uncheckedArray(atom) {
+func (a *Analyzer) lenientArg(named, arg types.Type) types.Type {
+	anyKey := !a.infersAsPsalm() || named.Instance()
+	return a.arena.Map(arg, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() == types.KindArrayKey && anyKey || a.uncheckedArray(atom) {
 			return a.arena.Never(), true
 		}
 		return a.lenientAtom(atom)
@@ -746,7 +921,7 @@ func (a *Analyzer) lenientArgs(named types.Type) (types.Type, bool) {
 	var first types.Type
 	for i := range named.Len() {
 		if arg := named.At(i); !isUnknown(arg) && !isTemplate(arg) {
-			if l := a.lenientArg(arg); l != arg {
+			if l := a.lenientArg(named, arg); l != arg {
 				changed, first = i, l
 				break
 			}
@@ -763,7 +938,7 @@ func (a *Analyzer) lenientArgs(named types.Type) (types.Type, bool) {
 		case i == changed:
 			arg = first
 		case i > changed && !isUnknown(arg) && !isTemplate(arg):
-			arg = a.lenientArg(arg)
+			arg = a.lenientArg(named, arg)
 		}
 		a.typeBuf = append(a.typeBuf, arg)
 	}
@@ -822,9 +997,6 @@ func (a *Analyzer) templatesAsMixed(t types.Type) types.Type {
 	return a.arena.ExplicitMixed()
 }
 
-// unknownOperand tells whether Psalm knows nothing of an operand. It counts a
-// template of the code around for a value, and one of a called function, which
-// a closure takes before the call resolves it, for unknown.
 func (a *Analyzer) unknownOperand(t types.Type) bool {
 	return isUnknown(t) || a.anyOf(t, func(atom types.Type) bool {
 		return unboundTemplate(atom) && isTemplate(atom) && !a.templateInScope(atom)
@@ -844,10 +1016,27 @@ func (a *Analyzer) templateInScope(template types.Type) bool {
 }
 
 func (a *Analyzer) operandType(t types.Type) types.Type {
+	t = a.provenParts(t)
 	if !a.anyOf(t, func(atom types.Type) bool { return isTemplate(atom) || unboundTemplate(atom) }) {
 		return t
 	}
 	return a.expand(a.templateBounds(a.templatesAsMixed(t)))
+}
+
+func (a *Analyzer) provenParts(t types.Type) types.Type {
+	if !a.anyOf(t, narrowedTemplate) {
+		return t
+	}
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if narrowedTemplate(atom) {
+			for part := range atom.Elems() {
+				if part.Kind() != types.KindMixed && !unboundTemplate(part) {
+					return part, true
+				}
+			}
+		}
+		return atom, true
+	})
 }
 
 func (a *Analyzer) widestTemplates(t types.Type) types.Type {
@@ -879,6 +1068,10 @@ func unboundTemplate(t types.Type) bool {
 	return true
 }
 
+func narrowedTemplate(t types.Type) bool {
+	return isIntersection(t) && anyPart(t, unboundTemplate)
+}
+
 func plainClosure(t types.Type) bool {
 	return t.Kind() == types.KindNamed && t.Len() == 0 && strings.EqualFold(t.Class(), token.TextClosure)
 }
@@ -906,12 +1099,43 @@ func (a *Analyzer) plainArrayFits(declared, array types.Type) bool {
 	})
 }
 
+func (a *Analyzer) keyedByTemplate(t types.Type) bool {
+	return (t.Kind() == types.KindArray || t.Kind() == types.KindIterable) && isTemplate(t.Key())
+}
+
+func (a *Analyzer) listsKeyedByInt(t types.Type) types.Type {
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindList {
+			return atom, true
+		}
+		size := types.MaybeEmpty
+		if atom.NonEmpty() {
+			size = types.NonEmptySize
+		}
+		return a.arena.Array(a.arena.Int(), atom.Value(), size), true
+	})
+}
+
+func (a *Analyzer) takesKeysForTemplate(declared, given types.Type) bool {
+	return given.IsUnion() && a.strict&StrictMaybes != 0 && a.anyOf(given, func(atom types.Type) bool {
+		return atom.Kind() == types.KindArray && a.anyOf(atom.Key(), isTemplate)
+	}) && a.anyOf(given, func(atom types.Type) bool {
+		return atom.Kind() == types.KindArray && plainArray(atom) && !a.anyOf(declared, func(d types.Type) bool {
+			if !a.iterable(d) {
+				return isUnknown(d)
+			}
+			key, _ := a.keyValue(d)
+			return a.accepts(key, a.arena.Union(a.arena.Int(), a.arena.String(0))) == acceptsAll
+		})
+	})
+}
+
 func (a *Analyzer) keyedApart(declared, list types.Type) bool {
 	return declared.Kind() == types.KindArray && list.Kind() == types.KindList && !a.plainKeyFits(declared.Key(), list)
 }
 
 func neverArray(t types.Type) bool {
-	return scalarOrNull(t) || t.Kind() == types.KindNamed || onlyClosure(t)
+	return scalarOrNull(t) || isObject(t) || onlyClosure(t)
 }
 
 func (a *Analyzer) plainKeyFits(declared, array types.Type) bool {
@@ -943,6 +1167,8 @@ func (a *Analyzer) widenFloats(t types.Type) types.Type {
 		switch atom.Kind() {
 		case types.KindFloat:
 			return a.arena.Union(a.arena.Int(), atom), true
+		case types.KindNamed:
+			return atom, true
 		case types.KindCallable:
 			return a.arena.MapSignature(atom, a.widenParamFloats, a.widenFloats), true
 		}
@@ -1005,6 +1231,8 @@ type namedCallee struct {
 	member codex.Member
 	class  codex.Class
 	look   codex.Lookup
+	// object is the type of the object that is called itself, if one is.
+	object types.Type
 }
 
 func (a *Analyzer) namedCallee(atom types.Type) (namedCallee, bool) {
@@ -1013,8 +1241,14 @@ func (a *Analyzer) namedCallee(atom types.Type) (namedCallee, bool) {
 		if class, method, ok := strings.Cut(atom.Literal(), token.TextDoubleColon); ok {
 			return a.namedMethod(class, method)
 		}
-		fn, ok := a.cb.Function(atom.Literal())
+		fn, ok := a.functionSeen(atom.Literal())
 		return namedCallee{member: fn}, ok
+	case types.KindNamed:
+		if a.invokableObject(atom) {
+			callee, ok := a.namedMethod(atom.Class(), token.TextInvoke)
+			callee.object = atom
+			return callee, ok
+		}
 	case types.KindShape:
 		target, method, ok := callableParts(atom)
 		if !ok || method.Kind() != types.KindStringLit {
@@ -1024,7 +1258,14 @@ func (a *Analyzer) namedCallee(atom types.Type) (namedCallee, bool) {
 		if !ok {
 			return namedCallee{}, false
 		}
-		callee, ok := a.namedMethod(class, method.Literal())
+		k, ok := a.classNamed(class)
+		if !ok {
+			return namedCallee{}, false
+		}
+		if target.Kind() != types.KindClassString {
+			k = a.reachedOn(k, method.Literal(), codex.Class.Method)
+		}
+		callee, ok := methodCallee(k, method.Literal())
 		return callee, ok && (target.Kind() != types.KindClassString || callee.member.Flags()&symbols.Static != 0)
 	}
 	return namedCallee{}, false
@@ -1063,6 +1304,10 @@ func (a *Analyzer) namedMethod(class, method string) (namedCallee, bool) {
 	if !ok {
 		return namedCallee{}, false
 	}
+	return methodCallee(k, method)
+}
+
+func methodCallee(k codex.Class, method string) (namedCallee, bool) {
 	look, ok := k.Method(method)
 	if !ok {
 		return namedCallee{}, false
@@ -1086,11 +1331,25 @@ func (a *Analyzer) calleeParams(c namedCallee) []parameter {
 }
 
 func (a *Analyzer) calleeCallable(c namedCallee, spec types.CallableSpec) types.Type {
-	spec.Pure = c.member.Doc()&codex.Pure != 0
+	spec.Purity = documentedPurity(c.member)
 	if c.class == (codex.Class{}) {
 		return a.callableFrom(spec, a.calleeParams(c), a.expand(a.functionReturnType(c.member)))
 	}
-	return a.callableFrom(spec, a.calleeParams(c), a.expand(a.bind(a.memberType(c.look), nil, callee{receiver: a.arena.Named(c.class.Name(), types.Exact), class: c.class})))
+	on := callee{receiver: c.object, class: c.class}
+	if spec.Origin != (types.CallableOrigin{}) {
+		on.callable = a.firstClass()
+	}
+	if c.object.IsNil() {
+		on.receiver = a.arena.Named(c.class.Name(), types.Exact)
+		return a.callableFrom(spec, a.calleeParams(c), a.expand(a.bind(a.memberType(c.look), nil, on)))
+	}
+	mark := len(a.params)
+	defer func() { a.params = a.params[:mark] }()
+	for _, p := range a.calleeParams(c) {
+		p.typ = a.bindArgument(p.typ, nil, on)
+		a.params = append(a.params, p)
+	}
+	return a.callableFrom(spec, a.params[mark:], a.expand(a.bind(a.memberType(c.look), nil, on)))
 }
 
 func (c namedCallee) origin() types.CallableOrigin {
@@ -1149,7 +1408,7 @@ func (a *Analyzer) keysOf(given, declared types.Type) types.Type {
 			}
 		}
 	}
-	return a.arena.Shape(types.ShapeSpec{Items: a.typeBuf[mark:], UnorderedKeys: true})
+	return a.arena.Shape(types.ShapeSpec{Items: a.typeBuf[mark:], List: given.IsList() && isList(a.typeBuf[mark:]), UnorderedKeys: true})
 }
 
 func isPlainString(t types.Type) bool { return t.Kind() == types.KindString && t.StringFlags() == 0 }
@@ -1199,6 +1458,8 @@ func convertsItself(k codex.Class) bool {
 	_, ok := k.Method(token.TextToString)
 	return ok
 }
+
+func isNamed(t types.Type) bool { return t.Kind() == types.KindNamed }
 
 func isObject(t types.Type) bool {
 	switch t.Kind() {

@@ -170,8 +170,8 @@ func (a *Analyzer) attributeCall(attr ast.Attribute, k codex.Class) {
 }
 
 func (a *Analyzer) outsideBodies(of string, run func(*scope)) {
-	s := a.fresh()
-	defer a.release(s)
+	s := a.enterBody()
+	defer a.leaveBody(s)
 	f := function{subject: subject{name: of}}
 	if k := a.declaring; k != (codex.Class{}) {
 		f.subject.class, f.class, f.inClass = k.Name(), k, true

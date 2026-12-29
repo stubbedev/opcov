@@ -80,6 +80,9 @@ func (p assertedPath) String() string {
 	if p.member != token.TextNone {
 		name += token.TextObjectOperator + p.member
 	}
+	if p.call {
+		name += calledSuffix
+	}
 	return name
 }
 
@@ -139,7 +142,7 @@ func (a *Analyzer) assertedMember(on types.Type, x access) (held types.Type, dec
 		_, magic := k.Method(token.TextGet)
 		return types.Type{}, magic
 	}
-	return look.Type(a.arena), true
+	return a.propertyType(k, look, on), true
 }
 
 func (a *Analyzer) assertsOutsideFunctions(k codex.Class, decl symbols.ClassDecl) {
@@ -195,6 +198,14 @@ func pathAsserted(assertion codex.Assertion) assertedPath {
 	return assertedPath{assertion.Target(), assertion.Member(), assertion.Call()}
 }
 
+func (p assertedPath) access() access {
+	x := access{kind: propertyAccess, name: p.member}
+	if p.call {
+		x.kind = methodAccess
+	}
+	return x
+}
+
 func (a *Analyzer) weakerAsserts(o *overriding, parent codex.Lookup, want codex.AssertKind) {
 	for i := range parent.Member().NumAssertions() {
 		assertion := parent.Member().Assertion(i)
@@ -209,7 +220,7 @@ func (a *Analyzer) weakerAsserts(o *overriding, parent codex.Lookup, want codex.
 			}
 			overriding.target = o.look.Member().Param(at).Name()
 			if path.member == token.TextNone {
-				start = a.expand(a.templateBounds(parent.ParamType(a.arena, at)))
+				start = a.expand(a.templateBounds(a.memberParamType(parent, at)))
 			}
 		} else if path.target != token.TextThis {
 			continue

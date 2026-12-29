@@ -59,7 +59,7 @@ func (c compiler) foldIf(pure bool, start mark, i int32) int32 {
 	if !pure {
 		return i
 	}
-	m := machine{}
+	m := machine{limit: arrayLimit(c.src)}
 	v := m.eval(c.code, i)
 	if m.undecided {
 		return i
@@ -101,7 +101,15 @@ func (c compiler) compile(x ast.Expr) int32 {
 	case ast.KindConstFetch:
 		return c.constFetch(ast.Narrow[ast.ConstFetch](x))
 	case ast.KindClassConstFetch:
-		return c.constant(c.classConstant(ast.Narrow[ast.ClassConstFetch](x)))
+		return c.classConstant(ast.Narrow[ast.ClassConstFetch](x))
+	case ast.KindPropertyFetch:
+		fetch := ast.Narrow[ast.PropertyFetch](x)
+		return c.ofThis(MemberProperty, fetch.Object(), fetch.Name(), ast.ArgList{})
+	case ast.KindStaticPropertyFetch:
+		return c.staticProperty(ast.Narrow[ast.StaticPropertyFetch](x))
+	case ast.KindMethodCall:
+		call := ast.Narrow[ast.MethodCall](x)
+		return c.ofThis(MemberMethod, call.Object(), call.Name(), call.Args())
 	case ast.KindArray:
 		return c.array(ast.Narrow[ast.Array](x))
 	case ast.KindVariable:
@@ -432,13 +440,12 @@ func (c compiler) call(x ast.Call) int32 {
 }
 
 func (c compiler) staticCall(x ast.StaticCall) int32 {
-	class, ok := className(c.names, x.Class())
-	if !ok {
+	class, ok := c.memberClass(x.Class())
+	name, named := ast.As[ast.IdentifierExpr](x.Name())
+	if !ok || !named {
 		return c.unknown()
 	}
-	from := int32(len(c.code.keys))
-	c.code.keys = appendMethodKey(c.code.keys, class, x.Name().Span().Text(c.src))
-	return c.callTo(op{kind: opCall, c: from, d: int32(len(c.code.keys))}, x.Args())
+	return c.member(Member{Kind: MemberStaticMethod, Class: class, Name: name.Span().Text(c.src)}, x.Args())
 }
 
 func (c compiler) callTo(call op, list ast.ArgList) int32 {

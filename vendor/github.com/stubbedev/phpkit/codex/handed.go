@@ -27,46 +27,48 @@ type handedRecord struct {
 	via    handedVia
 }
 
+// Stored says that a method stores a parameter in a property.
 type Stored struct {
 	Property string
 	Param    int
 }
 
+// Passed says that a method passes a parameter on to another one.
 type Passed struct {
 	Method string
 	Param  int
 	Arg    int
 }
 
-func (m Member) Stores() iter.Seq[Stored] {
+func (b Body) Stores() iter.Seq[Stored] {
 	return func(yield func(Stored) bool) {
-		for _, h := range m.handed() {
-			if h.arg == handedStored && !yield(Stored{Property: m.f.str(h.target), Param: int(h.param)}) {
+		for _, h := range b.handed() {
+			if h.arg == handedStored && !yield(Stored{Property: b.m.f.str(h.target), Param: int(h.param)}) {
 				return
 			}
 		}
 	}
 }
 
-func (m Member) Passes() iter.Seq[Passed] { return m.passes(handedOwn, handedOwn) }
+func (b Body) Passes() iter.Seq[Passed] { return b.passes(handedOwn, handedOwn) }
 
-func (m Member) ParentPasses() iter.Seq[Passed] { return m.passes(handedParent, handedParent) }
+func (b Body) ParentPasses() iter.Seq[Passed] { return b.passes(handedParent, handedParent) }
 
-func (m Member) PassesThroughChain() iter.Seq[Passed] { return m.passes(handedOwn, handedChained) }
+func (b Body) PassesThroughChain() iter.Seq[Passed] { return b.passes(handedOwn, handedChained) }
 
-func (m Member) passes(via, or handedVia) iter.Seq[Passed] {
+func (b Body) passes(via, or handedVia) iter.Seq[Passed] {
 	return func(yield func(Passed) bool) {
-		for _, h := range m.handed() {
-			if h.arg != handedStored && (h.via == via || h.via == or) && !yield(Passed{Method: m.f.str(h.target), Param: int(h.param), Arg: int(h.arg)}) {
+		for _, h := range b.handed() {
+			if h.arg != handedStored && (h.via == via || h.via == or) && !yield(Passed{Method: b.m.f.str(h.target), Param: int(h.param), Arg: int(h.arg)}) {
 				return
 			}
 		}
 	}
 }
 
-func (m Member) handed() []handedRecord {
-	l := m.body().handed
-	return m.f.handed()[l.first : l.first+l.count]
+func (b Body) handed() []handedRecord {
+	l := b.r().handed
+	return b.m.f.handed()[l.first : l.first+l.count]
 }
 
 func (s *scanner) handed(m ast.Method, flags BodyFlags) list {
@@ -246,7 +248,7 @@ func (s *scanner) paramOf(x ast.Expr) (uint32, bool) {
 
 func leaves(st ast.Stmt) bool {
 	left := false
-	WalkOwnCode(st.Node(), func(n ast.Node) bool {
+	ast.WalkOwnCode(st.Node(), func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindClosure, ast.KindArrowFunction, ast.KindFunctionDecl:
 			return false
@@ -286,7 +288,7 @@ func (s *scanner) onlyOnce(body ast.Block, handed []handedRecord) []handedRecord
 			return true
 		}
 		target, times := string(s.text[h.target.at:h.target.at+h.target.length]), 0
-		WalkOwnCode(body.Node(), func(n ast.Node) bool {
+		ast.WalkOwnCode(body.Node(), func(n ast.Node) bool {
 			if h.arg != handedStored {
 				if name, ok := s.callsThrough(n, h.via); ok && strings.EqualFold(name, target) {
 					times++

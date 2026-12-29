@@ -44,7 +44,7 @@ func (a *Analyzer) formatArguments(name string, args []argument, at ast.Span) {
 		return
 	}
 	for _, arg := range args {
-		if arg.unpack || arg.name != token.TextNone {
+		if arg.unpack || arg.named() {
 			return
 		}
 	}

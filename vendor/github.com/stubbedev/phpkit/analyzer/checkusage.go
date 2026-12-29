@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/symbols"
@@ -14,24 +15,56 @@ import (
 
 const anonymousConstruction = "new class"
 
-var usageCodes = codes(DeprecatedUsage, InternalUsage)
+var (
+	usageCodes      = codes(DeprecatedUsage, InternalUsage, LaterDeprecated)
+	deprecatedUsage = codes(DeprecatedUsage, LaterDeprecated)
+)
 
 type usage struct {
 	doc   codex.DocFlags
+	file  *codex.File
 	owner string
+	kind  string
 	what  subject
 }
 
 func (a *Analyzer) used(u usage, at ast.Span) {
-	if u.doc&(codex.Deprecated|codex.Internal) == 0 || !a.reports(usageCodes) {
+	if !a.reports(usageCodes) {
 		return
 	}
-	if u.doc&codex.Deprecated != 0 {
+	if u.doc&codex.Deprecated == 0 {
+		a.laterDeprecated(u, at)
+	} else if !a.deprecatedOnlyHere(u.file) {
 		a.report(named(DeprecatedUsage, at, u.what.String()))
 	}
 	if u.doc&codex.Internal != 0 && !strings.EqualFold(rootNamespace(u.owner), a.rootNamespaceAt(at)) {
 		a.report(named(InternalUsage, at, u.what.String()))
 	}
+}
+
+func (a *Analyzer) laterDeprecated(u usage, at ast.Span) {
+	if !a.enabled.has(LaterDeprecated) || !a.cb.Builtin(u.file) {
+		return
+	}
+	declared := u.what
+	if declared.class != token.TextNone {
+		declared.class = u.owner
+	}
+	if since, ok := builtins.DeprecatedSince(u.kind, declared.String()); ok {
+		a.deprecatedLater(at, u.what.String(), since)
+	}
+}
+
+// deprecatedLater leaves out code that asks for the version of PHP, which may
+// never run in the one that deprecates it.
+func (a *Analyzer) deprecatedLater(at ast.Span, written string, since token.Version) {
+	if !a.fn.asksVersion {
+		a.reportFormatted(LaterDeprecated, at, []any{written, since})
+	}
+}
+
+func (a *Analyzer) deprecatedOnlyHere(file *codex.File) bool {
+	return a.elsewhere.only && a.cb.Builtin(file)
 }
 
 func (a *Analyzer) rootNamespaceAt(at ast.Span) string {
@@ -48,28 +81,147 @@ func rootNamespace(name string) string {
 }
 
 func (a *Analyzer) classUsed(k codex.Class, at ast.Span) {
-	a.used(usage{doc: k.Decl().Doc(), owner: k.Name(), what: subject{name: k.Name()}}, at)
+	a.used(usage{doc: k.Decl().Doc(), file: k.Decl().File(), owner: k.Name(), kind: builtins.KindClass, what: subject{name: k.Name()}}, at)
 }
 
 func (a *Analyzer) deprecatedClass(target classTarget, ref ast.Expr) {
-	k := target.class
-	if !a.enabled.has(DeprecatedUsage) || k == (codex.Class{}) || k.Decl().Kind() == symbols.Trait || codex.ClassKeyword(ref, a.src.Text) || strings.EqualFold(k.Name(), a.src.In.Self) {
+	if !codex.ClassKeyword(ref, a.src.Text) {
+		a.deprecatedClassNamed(target.class, ref.Span())
+	}
+}
+
+func (a *Analyzer) deprecatedClassNamed(k codex.Class, at ast.Span) {
+	if k != (codex.Class{}) {
+		a.deprecatedNamed(k.Decl(), at)
+	}
+}
+
+func (a *Analyzer) deprecatedNamed(decl codex.ClassLike, at ast.Span) {
+	if decl.Kind() == symbols.Trait || strings.EqualFold(decl.Name(), a.src.In.Self) {
 		return
 	}
-	if k.Decl().Doc()&codex.Deprecated != 0 {
-		a.report(named(DeprecatedUsage, ref.Span(), k.Name()))
+	a.used(usage{doc: decl.Doc() & codex.Deprecated, file: decl.File(), owner: decl.Name(), kind: builtins.KindClass, what: subject{name: decl.Name()}}, at)
+}
+
+// deprecatedInTypes reports the deprecated classes that the types of a declaration name, which
+// Psalm takes for a use of them.
+func (a *Analyzer) deprecatedInTypes(native, doc types.Type, at ast.Span) {
+	if !a.infersAsPsalm() || !a.reports(deprecatedUsage) {
+		return
 	}
+	if doc.IsNil() {
+		doc = native
+	}
+	doc.Walk(func(part types.Type) bool {
+		if part.Kind() == types.KindNamed {
+			k, _ := a.classNamed(part.Class())
+			a.deprecatedClassNamed(k, at)
+		}
+		return true
+	})
 }
 
 func (a *Analyzer) memberUsed(k codex.Class, look codex.Lookup, at ast.Span) {
-	a.used(usage{doc: look.Member().Doc(), owner: look.Declaring().Name(), what: subject{class: k.Name(), name: look.Name()}}, at)
+	a.used(usage{doc: look.Member().Doc(), file: look.Member().File(), owner: look.Declaring().Name(), kind: look.Member().Kind().String(), what: subject{class: k.Name(), name: look.Name()}}, at)
 }
 
-func (a *Analyzer) unusedResult(e ast.Expr, d declared, args []argument) {
+func (a *Analyzer) deprecatedCallbacks(m codex.Member, args []argument) {
+	if !a.reports(deprecatedUsage) {
+		return
+	}
+	for i, arg := range args {
+		if a.handsCallback(m, i, arg) {
+			a.deprecatedCallback(arg.typ, arg.span)
+		}
+	}
+}
+
+func (a *Analyzer) deprecatedCallback(callable types.Type, at ast.Span) {
+	if !a.reports(deprecatedUsage) || callable.IsNil() {
+		return
+	}
+	c, ok := a.namedCallee(callable)
+	if !ok {
+		return
+	}
+	if pairsClassName(callable) {
+		a.deprecatedClassNamed(c.class, at)
+	}
+	u := usage{doc: c.member.Doc() & codex.Deprecated, file: c.member.File(), owner: c.member.Name(), kind: builtins.KindFunction, what: subject{class: c.origin().Class, name: c.member.Name()}}
+	if c.class != (codex.Class{}) {
+		u.owner, u.kind = c.look.Declaring().Name(), c.member.Kind().String()
+	}
+	a.used(u, at)
+}
+
+func pairsClassName(callable types.Type) bool {
+	target, _, ok := callableParts(callable)
+	return !ok || isTextLiteral(target)
+}
+
+func (a *Analyzer) deprecatedFunctionCall(fn codex.Member, args []argument, at ast.Span) {
+	if a.reports(deprecatedUsage) && a.cb.Builtin(fn.File()) && !a.elsewhere.only {
+		a.deprecatedCall(FunctionCall, codex.DeprecatedCalls(token.TextNone, fn.Name()), args, at)
+		a.deprecatedArguments(fn, args, at)
+	}
+}
+
+func (a *Analyzer) deprecatedMethodCall(kind CallKind, look codex.Lookup, receiver types.Type, args []argument, at ast.Span) {
+	if a.reports(deprecatedUsage) && a.cb.Builtin(look.Member().File()) && !a.elsewhere.only {
+		a.deprecatedCall(kind, codex.DeprecatedCalls(look.Declaring().Name(), look.Name()), args, at)
+		a.missingConstantRead(look, receiver, args, at)
+		a.serializedFetch(look, args, at)
+	}
+}
+
+func (a *Analyzer) deprecatedCall(kind CallKind, ways []codex.DeprecatedCall, args []argument, at ast.Span) {
+	for _, way := range ways {
+		if kind != StaticCall && way.Takes.Flags()&symbols.Static != 0 || !a.surelyCalls(way.Takes, args) {
+			continue
+		}
+		if a.cb.Version() >= way.Since {
+			a.report(named(DeprecatedUsage, at, way.Written))
+		} else {
+			a.deprecatedLater(at, way.Written, way.Since)
+		}
+	}
+}
+
+func (a *Analyzer) surelyCalls(way codex.Member, args []argument) bool {
+	for i, arg := range args {
+		p, ok := memberParam(way, i, arg.name)
+		if !ok || arg.unpack {
+			return false
+		}
+		if taken := a.arena.Import(p.DocType()); !taken.IsNil() && !a.surelyWithin(taken, arg.typ) {
+			return false
+		}
+	}
+	for i := range way.NumParams() {
+		if p := way.Param(i); p.Default().IsNil() && !givenFor(args, i, p.Name()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Analyzer) surelyWithin(taken, given types.Type) bool {
+	return !isUnknown(given) && given.Kind() != types.KindNever &&
+		a.allOf(a.expand(given), func(atom types.Type) bool { return a.check.Contains(taken, atom) })
+}
+
+func givenFor(args []argument, i int, name string) bool {
+	return i < len(args) && args[i].name == token.TextNone || slices.ContainsFunc(args, func(arg argument) bool { return arg.name == name })
+}
+
+func (a *Analyzer) unusedResult(e ast.Expr, d declared, args []argument, s *scope) {
 	if !d.ok || e.ID() != a.flow.statement || a.throwingCall == e.ID() || !a.enabled.has(UnusedPureResult) || referencesCallee(e) {
 		return
 	}
-	if m := d.member; a.callImpurity(m, args)&noticeable != 0 || !onlyReturns(m) || !a.sideEffectFree(argumentsOf(e), args) {
+	if m := d.member; a.callImpurity(m, args)&noticeable != 0 || !onlyReturns(m) || !a.sideEffectFree(argumentsOf(e), args) || a.anyOf(a.expand(m.Type()), a.destructible) {
+		return
+	}
+	if a.lendsReferences(callArgs(e), s) && !a.leavesItems(d, args) {
 		return
 	}
 	a.report(named(UnusedPureResult, e.Span(), d.name))
@@ -135,7 +287,7 @@ func (a *Analyzer) ownTarget(e ast.Expr) bool {
 }
 
 func (a *Analyzer) unusedConstruction(n ast.New, k codex.Class, args []argument) {
-	if !a.discardedConstruction(n, args) || !a.pureConstructor(k, args) {
+	if !a.discardedConstruction(n, args) || !a.pureConstructor(k, args) || destructs(k) {
 		return
 	}
 	a.report(named(UnusedPureResult, n.Span(), constructed(k)))
@@ -143,7 +295,7 @@ func (a *Analyzer) unusedConstruction(n ast.New, k codex.Class, args []argument)
 
 func (a *Analyzer) unusedDynamicConstruction(n ast.New, k codex.Class, args []argument) {
 	_, hasCtor := k.Method(token.TextConstructor)
-	if !a.discardedConstruction(n, args) || !a.sideEffectFree(n.Class().Node(), nil) || !hasCtor && k.Decl().Flags()&symbols.Final == 0 || !a.pureConstructor(k, args) {
+	if !a.discardedConstruction(n, args) || !a.sideEffectFree(n.Class().Node(), nil) || !hasCtor && k.Decl().Flags()&symbols.Final == 0 || !a.pureConstructor(k, args) || destructs(k) {
 		return
 	}
 	a.report(named(UnusedPureResult, n.Span(), constructed(k)))
@@ -208,7 +360,7 @@ const conditionallyPure = codex.PureUnlessCallableIsImpure | codex.PureUnlessPar
 
 func (a *Analyzer) pureCall(m codex.Member, args []argument) bool {
 	if m.Doc()&codex.Pure != 0 {
-		return true
+		return a.filtersPurely(m, args)
 	}
 	if !conditional(m) {
 		return false
@@ -240,7 +392,7 @@ func (a *Analyzer) pureCalled(e ast.Expr, d declared, args []argument) {
 func (a *Analyzer) callImpurity(m codex.Member, args []argument) impurity {
 	switch {
 	case a.pureCall(m, args):
-		if m.Body()&codex.WeaklyPure != 0 {
+		if m.Stated()&codex.WeaklyPure != 0 {
 			return leavesError
 		}
 		return effectless
@@ -367,7 +519,7 @@ func (a *Analyzer) inertConstruction(n ast.New) bool {
 		return false
 	}
 	k, ok := a.classNamed(r.Name)
-	if !ok {
+	if !ok || destructs(k) {
 		return false
 	}
 	ctor, hasCtor := k.Method(token.TextConstructor)
@@ -400,7 +552,7 @@ func (a *Analyzer) namesPureFunction(t types.Type, args []argument) bool {
 	if !a.functionName(t) {
 		return false
 	}
-	fn, ok := a.cb.Function(t.Literal())
+	fn, ok := a.functionSeen(t.Literal())
 	return ok && a.pureCall(fn, args) && onlyReturns(fn)
 }
 

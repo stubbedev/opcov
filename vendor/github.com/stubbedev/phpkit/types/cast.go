@@ -17,10 +17,13 @@ var (
 	floatConversion = conversion{kept: floatKinds, plain: (*Arena).Float, convert: (*Arena).floatOf}
 )
 
+// ToInt gives the type of (int) $value.
 func (a *Arena) ToInt(t Type) Type { return a.converted(t, intConversion) }
 
+// ToFloat gives the type of (float) $value.
 func (a *Arena) ToFloat(t Type) Type { return a.converted(t, floatConversion) }
 
+// ToBool gives the type of (bool) $value.
 func (a *Arena) ToBool(t Type) Type {
 	if t.IsNil() {
 		return a.Bool()

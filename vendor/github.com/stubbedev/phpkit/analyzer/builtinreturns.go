@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -34,6 +36,7 @@ const (
 	functionPregSplit           = "preg_split"
 	functionMbOrd               = "mb_ord"
 	functionMbChr               = "mb_chr"
+	functionMbSubstitute        = "mb_substitute_character"
 	functionIteratorToArray     = "iterator_to_array"
 	functionArrayKeyFirst       = "array_key_first"
 	functionArrayKeyLast        = "array_key_last"
@@ -51,10 +54,16 @@ const (
 	functionJoin                = "join"
 	functionSubstrReplace       = "substr_replace"
 	functionStrtr               = "strtr"
+	functionNumberFormat        = "number_format"
 	functionClassImplements     = "class_implements"
 	functionClassUses           = "class_uses"
 	functionClassParents        = "class_parents"
 	classAutoloadArg            = 1
+	decimalPointArg             = 2
+	thousandsArg                = 3
+	writtenInfinity             = "inf"
+	writtenNegativeInfinity     = "-inf"
+	writtenNaN                  = "nan"
 	functionMbConvertEncoding   = "mb_convert_encoding"
 	encodingFromArg             = 2
 	encodingDetect              = "auto"
@@ -78,12 +87,16 @@ var builtinReturns = map[string]builtinReturn{
 	functionStrIReplace:         replacedAt(2, 1),
 	functionPregReplace:         replacedAt(2, 1),
 	functionPregReplaceCallback: replacedAt(2, noReplacement),
+	functionPregFilter:          replacedAt(2, 1),
 	functionSubstrReplace:       replacedAt(0, 1),
 	functionStrtr:               translated,
-	functionConstant:            constantNamed,
+	token.TextConstantFunction:  constantNamed,
 	functionHrtime:              hrtime,
+	functionTimeOfDay:           timeOfDay,
 	functionAbs:                 absolute,
+	functionPow:                 raised,
 	functionHexDec:              hexParsed,
+	functionStrRepeat:           strRepeat,
 	functionStrlen:              stringLength,
 	functionMbStrlen:            characterLength,
 	functionStrval:              textValue,
@@ -109,6 +122,7 @@ var builtinReturns = map[string]builtinReturn{
 	functionPregSplit:           pregSplit,
 	functionMbOrd:               mbEncoded,
 	functionMbChr:               characterOf,
+	functionMbSubstitute:        substituteCharacter,
 	functionIteratorToArray:     iteratorToArray,
 	functionArrayKeyFirst:       edgeRead{at: firstEdge, key: true, missing: (*types.Arena).Null}.returns,
 	functionArrayKeyLast:        edgeRead{at: lastEdge, key: true, missing: (*types.Arena).Null}.returns,
@@ -133,7 +147,8 @@ var builtinReturns = map[string]builtinReturn{
 	functionArrayFillKeys:       arrayFillKeys,
 	functionArrayChunk:          arrayChunk,
 	functionArrayColumn:         arrayColumn,
-	functionCompact:             compactVariables,
+	token.TextCompact:           compactVariables,
+	token.TextGetDefinedVars:    definedVariables,
 	functionArrayReplace:        arrayReplace,
 	functionArrayMerge:          arrayMerge,
 	functionArrayPop:            lastEdge.taken,
@@ -141,8 +156,8 @@ var builtinReturns = map[string]builtinReturn{
 	functionArrayRand:           arrayRand,
 	functionArrayChangeKeyCase:  arrayChangeKeyCase,
 	functionArrayCountValues:    arrayCountValues,
-	functionArraySum:            arrayArithmetic,
-	functionArrayProduct:        arrayArithmetic,
+	functionArraySum:            accumulated{op: token.Plus}.returns,
+	functionArrayProduct:        accumulated{op: token.Asterisk, initial: 1}.returns,
 	functionArrayDiff:           comparedArrays{values: true}.returns,
 	functionArrayDiffKey:        comparedArrays{keys: true}.returns,
 	functionArrayDiffAssoc:      comparedArrays{keys: true, values: true}.returns,
@@ -172,6 +187,7 @@ var builtinReturns = map[string]builtinReturn{
 	functionMax:                 minMax,
 	functionGetenv:              getenv,
 	functionGetClass:            getClass,
+	functionGettype:             typeNameOf,
 	functionGetCalledClass:      getCalledClass,
 	functionCallUserFunc:        callUserFunc,
 	functionCallUserFuncArray:   callUserFuncArray,
@@ -188,6 +204,7 @@ var builtinReturns = map[string]builtinReturn{
 	functionParseURL:            parseURL,
 	functionMicrotime:           microtime,
 	functionVersionCompare:      versionCompare,
+	functionPHPVersion:          phpVersion,
 	functionStrWordCount:        strWordCount,
 	functionRandomInt:           randomInt,
 	functionSubstr:              substring(byteSubstring),
@@ -202,8 +219,9 @@ var builtinReturns = map[string]builtinReturn{
 	functionFloor:               rounding{low: math.Floor, high: math.Floor}.returns,
 	functionObGetClean:          buffered,
 	functionJSONEncode:          jsonThrowing(jsonEncodeFlagsArg),
-	functionJSONDecode:          jsonThrowing(jsonDecodeFlagsArg),
+	functionJSONDecode:          jsonDecoded,
 	functionObGetFlush:          buffered,
+	functionNumberFormat:        groupedNumber,
 	functionClassImplements:     classRelations,
 	functionClassUses:           classRelations,
 	functionClassParents:        classRelations,
@@ -230,6 +248,8 @@ var builtinReturns = map[string]builtinReturn{
 	functionArrayUintersect:       arrayKeptFirst,
 	functionArrayUintersectAssoc:  arrayKeptFirst,
 	functionArrayUintersectUassoc: arrayKeptFirst,
+
+	functionPregReplaceCallbackArray: replacedByEach,
 }
 
 type builtinReturning struct{}
@@ -248,41 +268,53 @@ func (builtinReturning) ReturnType(c Call) (types.Type, bool) {
 }
 
 func (c Call) inParameterOrder() (Call, bool) {
-	first := slices.IndexFunc(c.args, func(arg argument) bool { return arg.name != token.TextNone })
-	if first < 0 {
+	if !slices.ContainsFunc(c.args, argument.named) {
 		return c, true
 	}
 	fn, ok := c.from.cb.Function(c.Callee.Name)
-	if !ok || slices.ContainsFunc(c.args, func(arg argument) bool { return arg.unpack }) {
+	if !ok {
 		return c, false
 	}
-	for first < min(len(c.args), fn.NumParams()) && c.args[first].name == fn.Param(first).Name() {
-		first++
+	args, bound, ok := c.from.inParameterOrder(fn, c.args)
+	if !ok {
+		return c, false
 	}
-	left := len(c.args) - first
-	if left == 0 {
-		return c, true
-	}
-	given, givenTypes := c.args[first:], c.Args[first:]
-	args, typed := slices.Clone(c.args[:first]), slices.Clone(c.Args[:first])
-	for i := first; left > 0; i++ {
-		if i == fn.NumParams() {
-			return c, false
+	typed := make([]types.Type, len(args))
+	for i, at := range bound {
+		if typed[i] = args[i].typ; at != unboundArgument {
+			typed[i] = c.Args[at]
 		}
-		p := fn.Param(i)
-		if at := slices.IndexFunc(given, func(arg argument) bool { return arg.name == p.Name() }); at >= 0 {
-			args, typed = append(args, given[at]), append(typed, givenTypes[at])
-			left--
-			continue
-		}
-		if p.Default().IsNil() {
-			return c, false
-		}
-		def := c.from.expand(c.Arena.Import(p.Default()))
-		args, typed = append(args, argument{valued: certain(def)}), append(typed, def)
 	}
 	c.args, c.Args, c.Names = args, typed, nil
 	return c, true
+}
+
+func (arg argument) named() bool { return arg.name != token.TextNone }
+
+func (a *Analyzer) inParameterOrder(m codex.Member, args []argument) (ordered []argument, bound []int, ok bool) {
+	if spreads(args) {
+		return nil, nil, false
+	}
+	if bound, ok = boundArguments(nil, m, args); !ok {
+		return nil, nil, false
+	}
+	ordered = make([]argument, len(bound))
+	for i, at := range bound {
+		if at != unboundArgument {
+			if args[at].named() && m.Param(i).Flags()&symbols.Variadic != 0 {
+				return nil, nil, false
+			}
+			ordered[i] = args[at]
+			ordered[i].name = token.TextNone
+			continue
+		}
+		def := m.Param(i).Default()
+		if def.IsNil() {
+			return nil, nil, false
+		}
+		ordered[i] = argument{valued: certain(a.expand(a.arena.Import(def)))}
+	}
+	return ordered, bound, true
 }
 
 func (c Call) position(arg argument) int {
@@ -403,27 +435,44 @@ func calleesOf[V any](table map[string]V) []Callee {
 }
 
 func withBuiltins(e Extensions) Extensions {
-	e.ReturnTypes = append(slices.Clone(e.ReturnTypes), builtinReturning{}, enumReturning{}, statReturning{}, throwableReturning{}, dateReturning{}, intervalReturning{}, closureReturning{})
+	e.ReturnTypes = append(slices.Clone(e.ReturnTypes), builtinReturning{}, enumReturning{}, statReturning{}, throwableReturning{}, reflectionReturning{}, dateReturning{}, intervalReturning{}, closureReturning{}, elementReturning{})
 	e.ParameterOuts = append(slices.Clone(e.ParameterOuts), builtinWriting{}, regexMatching{})
 	e.ParameterTypes = append(slices.Clone(e.ParameterTypes), matchReplacing{}, overloading{}, propertyStoring{})
 	e.Specifiers = append(slices.Clone(e.Specifiers), regexMatching{})
 	e.ClosureParams = append(slices.Clone(e.ClosureParams), builtinClosureTyping{}, comparatorTyping{})
-	e.Checks = append(slices.Clone(e.Checks), castableChecking{}, closureScopeChecking{}, arrayValuesChecking{}, defineChecking{}, classAliasChecking{}, forbiddenChecking{}, formattedChecking{}, rejectedChecking{}, regexChecking{}, arrayCallChecking{}, comparisonChecking{})
+	e.Checks = append(slices.Clone(e.Checks), castableChecking{}, closureScopeChecking{}, arrayValuesChecking{}, failingChecking{}, defineChecking{}, classAliasChecking{}, forbiddenChecking{}, formattedChecking{}, rejectedChecking{}, regexChecking{}, arrayCallChecking{}, comparisonChecking{}, outputHandlerChecking{})
 	return e
 }
 
 func lastRemoved(c Call, arg int) (types.Type, bool) {
-	kept := sliceSpan{offset: c.Arena.IntLit(0), length: c.Arena.IntLit(-1), preserve: true}
-	if c.from.allOf(c.Args[0], popsNextKey) {
-		if left, ok := c.shapesLeft(arg, kept); ok {
-			return left, true
-		}
+	if arg != 0 || !c.from.allOf(c.Args[0], slicesInOrder) {
+		return entryRemoved(c, arg)
 	}
-	return entryRemoved(c, arg)
+	kept := sliceSpan{offset: c.Arena.IntLit(0), length: c.Arena.IntLit(-1), preserve: true}
+	return c.Arena.Map(c.Args[0], func(shape types.Type) (types.Type, bool) {
+		spec := c.slicedShape(shape, kept).Spec()
+		spec.NextKey = c.nextKeyPopped(shape)
+		return c.Arena.Shape(spec), true
+	}), true
 }
 
-func popsNextKey(shape types.Type) bool {
-	return shape.Len() == 0 || shape.IsList() || !isInt(shape.At(shape.Len()-1).Key())
+// nextKeyPopped gives the key that appending to a shape goes on from once its last item
+// is taken: that one again if it was the last key that was added, or the same as before.
+func (c Call) nextKeyPopped(shape types.Type) types.Type {
+	var buf [spareIndexes]int64
+	counted, ok := c.from.nextIndexes(buf[:0], shape)
+	if !ok {
+		return c.Arena.Int()
+	}
+	if shape.Len() > 0 {
+		last, isIndex := intKey(shape.At(shape.Len() - 1))
+		for i, index := range counted {
+			if isIndex && last == index-1 {
+				counted[i] = last
+			}
+		}
+	}
+	return c.from.oneOfIndexes(counted)
 }
 
 func (c Call) shapesLeft(arg int, kept sliceSpan) (types.Type, bool) {
@@ -444,9 +493,9 @@ func entryRemoved(c Call, arg int) (types.Type, bool) {
 	return c.Arena.Map(arrays, func(atom types.Type) (types.Type, bool) {
 		key, value := c.from.keyValue(atom)
 		if atom.IsList() {
-			return c.Arena.BoundedList(c.Arena.ListKey(atom), value, types.MaybeEmpty), true
+			return c.Arena.CountingLike(c.Arena.BoundedList(c.Arena.ListKey(atom), value, types.MaybeEmpty), atom), true
 		}
-		return c.Arena.Array(key, value, types.MaybeEmpty), true
+		return c.Arena.Array(c.Arena.EveryKey(atom, key), value, types.MaybeEmpty), true
 	}), true
 }
 
@@ -466,6 +515,8 @@ func firstRemoved(c Call, arg int) (types.Type, bool) {
 	}), true
 }
 
+// addedItem is what an argument adds to an array. Before PHP 8.0, null and scalars that are
+// unpacked into arguments add nothing, where later versions throw.
 type addedItem struct {
 	value              types.Type
 	optional, repeated bool
@@ -475,17 +526,20 @@ func (c Call) added() ([]addedItem, bool) {
 	var items []addedItem
 	for i, arg := range c.args[1:] {
 		t := c.Args[i+1]
-		switch {
-		case !arg.unpack:
+		if !arg.unpack {
 			items = append(items, addedItem{value: t})
-		case types.IsSealedShape(t):
-			for item := range t.Elems() {
-				items = append(items, addedItem{value: item.Value(), optional: item.Optional()})
-			}
-		default:
-			_, value := c.from.keyValue(t)
-			items = append(items, addedItem{value, !c.from.allOf(t, types.Type.NonEmpty), true})
+			continue
 		}
+		spread := c.from.withoutScalars(t)
+		skipped := spread != t && c.from.cb.Version() < token.PHP80
+		if types.IsSealedShape(spread) {
+			for item := range spread.Elems() {
+				items = append(items, addedItem{value: item.Value(), optional: skipped || item.Optional()})
+			}
+			continue
+		}
+		_, value := c.from.keyValue(spread)
+		items = append(items, addedItem{value, skipped || !c.from.allOf(spread, types.Type.NonEmpty), true})
 	}
 	return items, len(items) > 0
 }
@@ -495,9 +549,24 @@ func (a *Analyzer) appendedItems(array types.Type, items []addedItem) types.Type
 		array = a.unshaped(array)
 	}
 	for _, item := range items {
-		array = a.unlessOptional(array, a.appended(array, item.value), item.optional)
+		added := a.appended(array, item.value)
+		if item.repeated {
+			added = a.countedOn(a.unshaped(a.arena.Unbounded(added)))
+		}
+		array = a.unlessOptional(array, added, item.optional)
 	}
 	return array
+}
+
+// countedOn gives arrays that any number of further items may have been appended to.
+func (a *Analyzer) countedOn(arrays types.Type) types.Type {
+	return a.arena.Map(arrays, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() != types.KindArray || atom.IsList() {
+			return atom, true
+		}
+		key, value := a.keyValue(atom)
+		return a.arena.Array(a.arena.Union(key, a.appendedKeys(atom, key)), value, types.NonEmptySize), true
+	})
 }
 
 func (a *Analyzer) unlessOptional(without, with types.Type, optional bool) types.Type {
@@ -514,9 +583,9 @@ func (a *Analyzer) unshaped(arrays types.Type) types.Type {
 		}
 		key, value := a.keyValue(atom)
 		if atom.IsList() {
-			return a.arena.List(value, sizeOf(atom.NonEmpty())), true
+			return a.arena.CountingLike(a.arena.List(value, sizeOf(atom.NonEmpty())), atom), true
 		}
-		return a.arena.Array(key, value, sizeOf(atom.NonEmpty())), true
+		return a.arena.Array(a.arena.EveryKey(atom, key), value, sizeOf(atom.NonEmpty())), true
 	})
 }
 
@@ -590,7 +659,7 @@ func itemsSpliced(c Call, arg int) (types.Type, bool) {
 		case types.IsEmptyShape(replacement) && span.fromStart() && span.toEnd():
 			return replacement, true
 		}
-		replacedKey, replaced := c.from.keyValue(replacement)
+		replacedKey, replaced := c.from.keyValue(c.Arena.Map(replacement, func(items types.Type) (types.Type, bool) { return c.itemsInOrder(items), true }))
 		key, value := c.from.keyValue(atom)
 		size := sizeOf(c.from.allOf(replacement, types.Type.NonEmpty))
 		if value = c.Arena.Union(value, replaced); c.from.allOf(key, isInt) {
@@ -732,16 +801,23 @@ func replaced(c Call, subjectArg int, replacement types.Type) (types.Type, bool)
 	if len(texts) > 0 {
 		parts = append(parts, ar.String(replacedFlags(ar.Union(texts...), replacement)))
 	}
-	for i := range c.Returns.NumAtoms() {
-		if atom := c.Returns.Atom(i); atom.Kind() == types.KindNull {
-			parts = append(parts, atom)
-			break
-		}
+	if !c.from.allOf(subject, isArray) && c.from.anyOf(c.Returns, isNull) {
+		parts = append(parts, ar.Null())
 	}
 	if len(parts) == 0 {
 		return types.Type{}, false
 	}
 	return ar.Union(parts...), true
+}
+
+// replacedByEach gives null for an array only before PHP 8.0, where no patterns at all
+// were an error.
+func replacedByEach(c Call) (types.Type, bool) {
+	t, ok := replaced(c, 1, types.Type{})
+	if ok && c.from.cb.Version() < token.PHP80 {
+		t = c.Arena.Union(t, c.Arena.Null())
+	}
+	return t, ok
 }
 
 func (c Call) replacement(replaceArg int) types.Type {
@@ -860,15 +936,6 @@ func absoluteFloats(ar *types.Arena, atom types.Type) types.Type {
 	return ar.FloatRange(types.FloatRange{Max: max(-r.Min, r.Max)})
 }
 
-func arraySearch(c Call) (types.Type, bool) {
-	haystack, ok := c.arg(1)
-	if !ok || !c.from.allOf(haystack, isArray) {
-		return types.Type{}, false
-	}
-	key, _ := c.from.keyValue(haystack)
-	return c.Arena.Union(key, c.Arena.False()), true
-}
-
 func base64Decode(c Call) (types.Type, bool) {
 	if len(c.Args) > 1 && c.Args[1].Kind() != types.KindFalse {
 		return types.Type{}, false
@@ -892,7 +959,7 @@ func countChars(c Call) (types.Type, bool) {
 func pregSplit(c Call) (types.Type, bool) {
 	ar := c.Arena
 	for _, at := range [...]int{pregSplitLimitArg, pregSplitFlagsArg} {
-		if at < len(c.Args) && !c.from.infersFromValidParts() && !c.from.allOf(c.Args[at], func(t types.Type) bool { return isInt(t) || isString(t) }) {
+		if at < len(c.Args) && !c.from.infersAsPsalm() && !c.from.allOf(c.Args[at], func(t types.Type) bool { return isInt(t) || isString(t) }) {
 			return ar.Mixed(types.MixedAny), true
 		}
 	}
@@ -930,6 +997,9 @@ func nonEmptyString(t types.Type) bool {
 }
 
 func mbEncoded(c Call) (types.Type, bool) {
+	if c.from.infersAsPsalm() {
+		return types.Type{}, false
+	}
 	if len(c.Args) <= mbEncodingArg {
 		return c.from.without(c.Returns, types.KindFalse), true
 	}
@@ -1101,7 +1171,6 @@ const (
 	explodeSeparatorArg = 0
 	explodeStringArg    = 1
 	explodeLimitArg     = 2
-	explodedTextsLimit  = 16
 	piecesWhenContained = 2
 	limitedPiecesLimit  = 3
 )
@@ -1139,7 +1208,7 @@ func explode(c Call) (types.Type, bool) {
 	pieces := ar.List(piece, size)
 	contained := limit >= piecesWhenContained && c.provenToContain(explodeStringArg, explodeSeparatorArg)
 	switch {
-	case contained && limit == piecesWhenContained, limit >= 0 && limit <= limitedPiecesLimit && c.from.infersFromValidParts():
+	case contained && limit == piecesWhenContained, limit >= 0 && limit <= limitedPiecesLimit && c.from.infersAsPsalm():
 		pieces = limitedPieces(ar, piece, max(int(limit), 1), contained)
 	case contained:
 		pieces = c.from.holding(pieces, piecesWhenContained)
@@ -1164,10 +1233,10 @@ func limitedPieces(ar *types.Arena, piece types.Type, limit int, contained bool)
 }
 
 func (a *Analyzer) explodedTexts(separator, text types.Type, limit int64) (types.Type, bool) {
-	if separator.NumAtoms()*text.NumAtoms() > explodedTextsLimit || !allAtoms(separator, constantText) || !allAtoms(text, constantText) {
+	if separator.NumAtoms()*text.NumAtoms() > pairedAtomsLimit || !allAtoms(separator, constantText) || !allAtoms(text, constantText) {
 		return types.Type{}, false
 	}
-	var listBuf [explodedTextsLimit]types.Type
+	var listBuf [pairedAtomsLimit]types.Type
 	lists := listBuf[:0]
 	for by := range separator.Atoms() {
 		for atom := range text.Atoms() {
@@ -1197,6 +1266,13 @@ func (a *Analyzer) explodedText(text, by string, limit int64) types.Type {
 		pieces = pieces[:max(int64(len(pieces))+limit, 0)]
 	}
 	return constantList(a.arena, pieces)
+}
+
+func raised(c Call) (types.Type, bool) {
+	if len(c.Args) != 2 || !c.from.allOf(c.Args[0], isNumber) || !c.from.allOf(c.Args[1], isNumber) {
+		return types.Type{}, false
+	}
+	return c.from.operation(token.Pow, c.Args[0], c.Args[1]), true
 }
 
 func implode(c Call) (types.Type, bool) {
@@ -1234,8 +1310,28 @@ func implode(c Call) (types.Type, bool) {
 			out |= types.NonEmpty
 		}
 	}
+	out |= separated(sep, array)
 	out |= values & sep & (types.Lowercase | types.Uppercase | types.Literal)
 	return ar.String(out), true
+}
+
+// separated tells what the separators alone make of the joined text: they stand between the
+// items even where every item is empty.
+func separated(separator types.StringFlags, array types.Type) types.StringFlags {
+	fewest := math.MaxInt
+	for atom := range array.Atoms() {
+		if atom.Kind() != types.KindShape {
+			return 0
+		}
+		fewest = min(fewest, requiredItems(atom))
+	}
+	switch separators := fewest - 1; {
+	case separators > 0 && separator&types.NonFalsy != 0, separators > 1 && emptiness(separator) != 0:
+		return types.NonFalsy
+	case separators > 0 && emptiness(separator) != 0:
+		return types.NonEmpty
+	}
+	return 0
 }
 
 func joinedLiterals(separator, array types.Type) (string, bool) {
@@ -1247,7 +1343,7 @@ func joinedLiterals(separator, array types.Type) (string, bool) {
 	first := true
 	for item := range array.Elems() {
 		text, ok := literalText(item.Value())
-		if !ok || item.Optional() {
+		if !ok || item.Optional() || joined.Len()+len(glue)+len(text) > types.TextLimit {
 			return token.TextNone, false
 		}
 		if !first {
@@ -1271,7 +1367,6 @@ const (
 	functionJSONDecode        = "json_decode"
 	constantJSONThrow         = "JSON_THROW_ON_ERROR"
 	jsonEncodeFlagsArg        = 1
-	jsonDecodeFlagsArg        = 3
 	functionGetenv            = "getenv"
 	functionCallUserFunc      = "call_user_func"
 	functionCallUserFuncArray = "call_user_func_array"
@@ -1291,6 +1386,7 @@ const (
 	functionMbStrSplit        = "mb_str_split"
 	functionParseURL          = "parse_url"
 	functionVersionCompare    = "version_compare"
+	functionPHPVersion        = "phpversion"
 	functionStrWordCount      = "str_word_count"
 	functionRandomInt         = "random_int"
 	functionMtRand            = "mt_rand"
@@ -1329,6 +1425,29 @@ func getCalledClass(c Call) (types.Type, bool) {
 	return c.Arena.False(), !c.from.fn.inClass
 }
 
+// typeNameOf gives the names of the types that the value may have.
+func typeNameOf(c Call) (types.Type, bool) {
+	a := c.from
+	if len(c.args) == 0 || c.args[0].typ.IsNil() || c.args[0].doubted || a.infersAsPsalm() {
+		return types.Type{}, false
+	}
+	value := a.withOverflow(c.args[0].valued)
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	for _, name := range sortedTypeNames {
+		if !a.check.Disjoint(value, typeNames[name](c.Arena)) {
+			a.typeBuf = append(a.typeBuf, c.Arena.StringLit(name))
+		}
+	}
+	if !a.check.Disjoint(value, c.Arena.Resource(types.AnyResource)) || !a.check.Disjoint(value, c.Arena.Resource(types.ClosedResource)) {
+		a.typeBuf = append(a.typeBuf, c.Arena.StringLit(typeNameClosedResource))
+	}
+	if a.anyOf(value, func(atom types.Type) bool { return atom.Kind() == types.KindMixed }) {
+		a.typeBuf = append(a.typeBuf, c.Arena.StringLit(typeNameUnknown))
+	}
+	return c.Arena.Union(a.typeBuf[mark:]...), len(a.typeBuf) > mark
+}
+
 func getClass(c Call) (types.Type, bool) {
 	a, ar := c.from, c.Arena
 	inTrait := a.traitScope()
@@ -1344,6 +1463,9 @@ func getClass(c Call) (types.Type, bool) {
 	object := c.Args[0]
 	if object.IsNil() {
 		return types.Type{}, false
+	}
+	if object.Kind() == types.KindNever {
+		return object, true
 	}
 	if inTrait && a.anyOf(object, isThisType) {
 		return ar.ClassString(types.AnyClass, types.Type{}), true
@@ -1440,26 +1562,41 @@ func callUserFunc(c Call) (types.Type, bool) {
 		return types.Type{}, false
 	}
 	if !c.from.allOf(c.Args[0], c.from.invokes) {
+		c.from.releaseClosures(c.Args[0])
 		return c.Arena.ExplicitMixed(), true
 	}
 	return c.passed(c.args[1:]), true
 }
 
 func (c Call) passed(args []argument) types.Type {
-	callable := c.Args[0]
-	if closure, ok := c.from.closureOfCallable(callable); ok {
+	return c.from.callPassed(c.Args[0], args, c.at)
+}
+
+func (a *Analyzer) callPassed(callable types.Type, args []argument, at ast.Span) types.Type {
+	if a.anyOf(callable, signatureless) {
+		a.unprovenCall(subject{value: callable}, at)
+	}
+	if closure, ok := a.closureOfCallable(callable); ok {
 		callable = closure
 	}
-	return c.from.callValue(callable, args, c.at, subject{value: callable})
+	if a.infersUndeclared() {
+		a.invoked(callable, args)
+	}
+	return a.callValue(callable, args, at, subject{value: callable})
 }
 
 func callUserFuncArray(c Call) (types.Type, bool) {
-	if len(c.args) == 0 || c.args[0].unpack || !c.from.allOf(c.Args[0], c.from.invokes) {
+	if len(c.args) == 0 || c.args[0].unpack {
+		return types.Type{}, false
+	}
+	if !c.from.allOf(c.Args[0], c.from.invokes) {
+		c.from.releaseClosures(c.Args[0])
 		return types.Type{}, false
 	}
 	if args, listed := c.listedArguments(); listed {
 		return c.passed(args), true
 	}
+	c.from.releaseClosures(c.Args[0])
 	return c.Arena.Mixed(types.MixedAny), true
 }
 
@@ -1493,8 +1630,6 @@ func (c Call) listedArguments() ([]argument, bool) {
 	return args, true
 }
 
-// spreadArguments passes the items of an array whose type names each of them
-// the way unpacking it into the call would.
 func (c Call) spreadArguments(list argument) ([]argument, bool) {
 	if list.unpack || !c.from.allOf(list.typ, types.IsSealedShape) {
 		return nil, false
@@ -1526,7 +1661,11 @@ func strSplit(c Call) (types.Type, bool) {
 	if !ok {
 		return types.Type{}, false
 	}
-	return c.Arena.List(c.Arena.String(types.NonEmpty), sizeOf(c.from.allOf(subject, nonEmptyString))), true
+	full := c.from.allOf(subject, nonEmptyString)
+	if !full && c.from.cb.Version() < token.PHP82 && token.EqualFoldASCII(c.Callee.Name, functionStrSplit) {
+		return c.Arena.List(c.Arena.String(0), types.NonEmptySize), true
+	}
+	return c.Arena.List(c.Arena.String(types.NonEmpty), sizeOf(full)), true
 }
 
 func parseURL(c Call) (types.Type, bool) {
@@ -1553,17 +1692,6 @@ func parseURL(c Call) (types.Type, bool) {
 		item(urlPass, text), item(urlPath, text), item(urlQuery, text), item(urlFragment, text),
 	}})
 	return ar.Union(shape, ar.False()), true
-}
-
-func versionCompare(c Call) (types.Type, bool) {
-	ar := c.Arena
-	if len(c.Args) < 3 {
-		return ar.IntRange(types.Range{Min: -versionCompareResult, Max: versionCompareResult, HasMin: true, HasMax: true}), true
-	}
-	if _, ok := c.arg(2); !ok || c.from.anyOf(c.Args[2], func(t types.Type) bool { return t.Kind() == types.KindNull }) {
-		return types.Type{}, false
-	}
-	return ar.Bool(), true
 }
 
 func strWordCount(c Call) (types.Type, bool) {
@@ -1617,7 +1745,7 @@ func (c Call) randomWithin(low, high types.Type) (types.Type, bool) {
 }
 
 func hexParsed(c Call) (types.Type, bool) {
-	if !c.from.infersFromValidParts() {
+	if !c.from.infersAsPsalm() {
 		return types.Type{}, false
 	}
 	return c.Arena.Benevolent(c.Returns), true
@@ -1632,18 +1760,46 @@ func buffered(c Call) (types.Type, bool) {
 }
 
 func classRelations(c Call) (types.Type, bool) {
+	returns, typed := c.Returns, false
+	if c.from.infersAsPsalm() {
+		classes := c.from.without(returns, types.KindFalse).Value()
+		returns, typed = c.Arena.Union(c.Arena.Array(classes, classes, types.MaybeEmpty), c.Arena.False()), true
+	}
 	of, ok := c.arg(0)
 	switch {
 	case !ok:
-		return types.Type{}, false
+		return returns, typed
 	case c.from.allOf(of, isObject):
-		return c.from.without(c.Returns, types.KindFalse), true
+		return c.from.without(returns, types.KindFalse), true
 	case !c.from.allOf(of, func(t types.Type) bool { return isObject(t) || isClassString(t) }):
-		return types.Type{}, false
+		return returns, typed
 	case len(c.Args) > classAutoloadArg && c.Args[classAutoloadArg].Kind() != types.KindTrue:
-		return c.Returns, true
+		return returns, true
+	case c.from.infersAsPsalm():
+		return c.from.without(returns, types.KindFalse), true
 	}
-	return c.from.oneOf(c.Returns), true
+	return c.Arena.Benevolent(returns), true
+}
+
+// groupedNumber is number_format(). What it writes is a number again where nothing stands
+// between the thousands, and nothing or a dot before the decimals, but for a float that is
+// not finite.
+func groupedNumber(c Call) (types.Type, bool) {
+	point, pointed := c.arg(decimalPointArg)
+	between, grouped := c.arg(thousandsArg)
+	if !pointed || !grouped || !c.from.allOf(point, separatesDecimals) || !c.from.allOf(between, isEmptyText) {
+		return types.Type{}, false
+	}
+	ar := c.Arena
+	numeric := ar.String(types.Numeric)
+	if number, ok := c.arg(0); ok && c.from.allOf(number, isInt) {
+		return numeric, true
+	}
+	return c.from.oneOf(numeric, ar.StringLit(writtenInfinity), ar.StringLit(writtenNegativeInfinity), ar.StringLit(writtenNaN)), true
+}
+
+func separatesDecimals(atom types.Type) bool {
+	return isNull(atom) || isEmptyText(atom) || isTextLiteral(atom) && atom.Literal() == token.Dot.Text()
 }
 
 func mbConvertEncoding(c Call) (types.Type, bool) {

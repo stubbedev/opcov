@@ -83,7 +83,7 @@ var safeCalls = map[string]safeCall{
 	functionMtRand:              ordersBounds,
 	functionGetClass:            func(c thrownCall) bool { return len(c.args) > 0 && c.holds(firstArg, isObject) },
 	functionGetCalledClass:      func(c thrownCall) bool { return c.from.fn.inClass },
-	functionConstant:            func(c thrownCall) bool { return len(c.args) > 0 && c.from.namesConstants(c.args[firstArg].typ) },
+	token.TextConstantFunction:  func(c thrownCall) bool { return len(c.args) > 0 && c.from.namesConstants(c.args[firstArg].typ) },
 	functionMbConvertEncoding: func(c thrownCall) bool {
 		return c.holds(secondArg, knownEncoding) && c.absentOr(thirdArg, knownEncoding)
 	},
@@ -144,16 +144,6 @@ func nonEmptyText(atom types.Type) bool {
 }
 
 func namesFile(atom types.Type) bool { return withoutNul(atom) && nonEmptyText(atom) }
-
-func withoutNul(atom types.Type) bool {
-	switch {
-	case isTextLiteral(atom):
-		return !strings.Contains(atom.Literal(), nulByte)
-	case atom.Kind() == types.KindString:
-		return numericString(atom)
-	}
-	return isNumber(atom)
-}
 
 func parsesText(c thrownCall) bool { return c.holds(secondArg, withoutNul) }
 

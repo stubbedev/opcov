@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/token"
@@ -84,6 +85,14 @@ func characterOf(c Call) (types.Type, bool) {
 	return c.from.without(c.Returns, types.KindFalse), true
 }
 
+// substituteCharacter leaves out the bool that only setting the character gives.
+func substituteCharacter(c Call) (types.Type, bool) {
+	if set, ok := c.arg(0); len(c.args) > 0 && (!ok || !c.from.allOf(set, isNull)) {
+		return types.Type{}, false
+	}
+	return c.from.without(c.Returns, types.KindBool), true
+}
+
 func unshiftedCount(c Call) (types.Type, bool) {
 	if len(c.args) > 1 && !c.args[1].unpack {
 		return types.Type{}, false
@@ -127,6 +136,17 @@ func (a *Analyzer) renumberedKeys(array types.Type, size types.Size) types.Type 
 	return a.arena.Array(key, value, size)
 }
 
+// recountedKey gives the keys of an array once the items that have no string as key are
+// counted anew behind others, so that nothing tells how many come first.
+func (a *Analyzer) recountedKey(key types.Type) types.Type {
+	return a.arena.Map(key, func(atom types.Type) (types.Type, bool) {
+		if atom.Kind() == types.KindIntLit || atom.Kind() == types.KindInt && !types.Equal(atom, a.arena.Int()) {
+			return a.arena.IntRange(types.Range{HasMin: true}), true
+		}
+		return atom, true
+	})
+}
+
 func (a *Analyzer) reorderedShape(shape types.Type) types.Type {
 	if shape.Len() < 2 {
 		return shape
@@ -160,16 +180,29 @@ func (a *Analyzer) builtinWrites(by subject, given, declared types.Type) types.T
 var onlyReads = map[string]bool{
 	functionEnd: true, functionPrev: true, functionNext: true, functionReset: true,
 	functionArrayWalk: true, functionArrayWalkRecursive: true, functionStreamSelect: true,
-	functionMysqliStmtBindParams: true, methodBindParams: true, methodBindParam: true,
+	functionMysqliStmtBindParams: true, methodBindParams: true, methodBindParam: true, token.TextExtract: true,
 }
 
+var positionMethods = [...]string{methodCurrent, methodKey, methodSend, methodThrow}
+
 func readsPosition(c callee) bool {
-	return c.subject.class != token.TextNone && (strings.EqualFold(c.subject.name, methodCurrent) || strings.EqualFold(c.subject.name, methodKey))
+	return c.subject.class != token.TextNone && givesPositionBy(c.subject.name)
+}
+
+// givesPositionBy tells of the methods that give what an iterator is at, or a generator once it
+// has run on.
+func givesPositionBy(method string) bool {
+	return slices.ContainsFunc(positionMethods[:], func(name string) bool { return strings.EqualFold(name, method) })
 }
 
 func (a *Analyzer) pastEnd(c callee, result types.Type) types.Type {
-	if result.Kind() == types.KindNever && readsPosition(c) {
+	switch {
+	case !readsPosition(c):
+		return result
+	case result.Kind() == types.KindNever:
 		return a.arena.Null()
+	case a.infersAsPsalm() && !c.class.Extends(token.TextFilterIterator):
+		return a.arena.Union(result, a.arena.Null())
 	}
 	return result
 }

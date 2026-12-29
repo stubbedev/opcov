@@ -9,8 +9,6 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
-// overflow tells of a value typed as an integer whether an operation that made
-// it may have left the integer range, which PHP answers with a float.
 type overflow uint8
 
 const (
@@ -106,9 +104,9 @@ const (
 	maxArrayItems      = 1 << 31
 )
 
-func (a *Analyzer) whichever(t types.Type, overflows bool) iter.Seq[types.Type] {
+func (a *Analyzer) whichever(t types.Type, overflows, missable bool) iter.Seq[types.Type] {
 	return func(yield func(types.Type) bool) {
-		if !yield(t) || !overflows || !holdsInt(t) {
+		if !yield(t) || missable && !yield(a.arena.Null()) || !overflows || !holdsInt(t) {
 			return
 		}
 		if yield(a.arena.FloatRange(types.FloatRange{Min: math.Inf(-1), Max: -firstAboveIntegers})) {
@@ -123,11 +121,11 @@ func (a *Analyzer) related(l, r valued, natively bool, relation func(l, r types.
 		left, right, bit = a.orMixed(l.native), a.orMixed(r.native), overflowsNatively
 	}
 	truth := relation(left, right)
-	if truth == types.MaybeTruthy || (l.overflows|r.overflows)&bit == 0 {
+	if truth == types.MaybeTruthy || (l.overflows|r.overflows)&bit == 0 && !l.missable && !r.missable {
 		return truth
 	}
-	for x := range a.whichever(left, l.overflows&bit != 0) {
-		for y := range a.whichever(right, r.overflows&bit != 0) {
+	for x := range a.whichever(left, l.overflows&bit != 0, l.missable) {
+		for y := range a.whichever(right, r.overflows&bit != 0, r.missable) {
 			if relation(x, y) != truth {
 				return types.MaybeTruthy
 			}
@@ -147,9 +145,7 @@ func (a *Analyzer) withNativeOverflow(v valued) types.Type {
 func (a *Analyzer) refinedBy(v valued, typed, natively func(types.Type) types.Type) valued {
 	t, typedOverflow := a.refinedOverflown(v.typ, v.overflows&overflowsTyped, typed)
 	native, nativeOverflow := a.refinedOverflown(v.native, v.overflows&overflowsNatively, natively)
-	refined := normalized(t, native)
-	refined.overflows = typedOverflow | nativeOverflow
-	return refined
+	return normalized(t, native).overflowing(typedOverflow | nativeOverflow).doubting(v.doubted).missing(v.missable && typed(a.arena.Null()).Kind() != types.KindNever)
 }
 
 func (a *Analyzer) refinedOverflown(t types.Type, overflows overflow, derive func(types.Type) types.Type) (types.Type, overflow) {
@@ -297,10 +293,11 @@ func (a *Analyzer) overflowsOf(e ast.Expr, mark int) overflow {
 	case ast.KindArrayDimFetch:
 		return a.evaluated(ast.Narrow[ast.ArrayDimFetch](e).Array(), mark).overflows
 	case ast.KindArray:
-		items := inRange
+		items, evaluated := inRange, a.evaluationsInTurn(mark)
 		for _, item := range ast.Narrow[ast.Array](e).Items().All() {
 			if !item.IsNil() {
-				items |= a.evaluated(item.Value(), mark).overflows
+				ev, _ := evaluated(item.Value())
+				items |= ev.overflows
 			}
 		}
 		return items
@@ -334,24 +331,36 @@ func (a *Analyzer) calledOverflows(call ast.Expr, mark int) overflow {
 	if args.Args().Len() != 1 {
 		return passed
 	}
-	given := a.evaluated(args.Args().At(0).Value(), mark).typ
-	switch name {
-	case functionAbs:
-		if a.staysInteger(token.Minus, a.arena.IntLit(0), given) {
-			return passed
-		}
-	case functionArraySum:
-		if a.foldStaysInteger(token.Plus, a.arena.IntLit(0), given) {
-			return passed
-		}
-	case functionArrayProduct:
-		if a.foldStaysInteger(token.Asterisk, a.arena.IntLit(1), given) {
-			return passed
-		}
-	default:
+	if a.resultStaysInteger(name, a.evaluated(args.Args().At(0).Value(), mark).typ) {
 		return passed
 	}
 	return overflowsBoth
+}
+
+func (a *Analyzer) resultStaysInteger(name string, given types.Type) bool {
+	switch name {
+	case functionAbs:
+		return a.staysInteger(token.Minus, a.arena.IntLit(0), given)
+	case functionArraySum:
+		return a.foldStaysInteger(token.Plus, a.arena.IntLit(0), given)
+	case functionArrayProduct:
+		return a.foldStaysInteger(token.Asterisk, a.arena.IntLit(1), given)
+	}
+	return true
+}
+
+func (a *Analyzer) provenResultInteger(name string, args []argument, at ast.Span) {
+	if !passesOverflow[name] || len(args) != 1 || args[firstArg].unpack || !a.reports(codes(PossibleIntegerOverflow)) || isUnknown(args[firstArg].typ) {
+		return
+	}
+	given := args[firstArg].typ
+	items := a.itemTypes(given)
+	if items.IsNil() {
+		items = given
+	}
+	if !a.anyOf(a.asNumber(items), isFloat) && !a.resultStaysInteger(name, given) {
+		a.breach(PossibleIntegerOverflow, at, msgCalledOverflow, name, given)
+	}
 }
 
 func (a *Analyzer) foldStaysInteger(op token.Kind, identity, array types.Type) bool {
@@ -393,18 +402,13 @@ func letsOverflowIn(native types.Type) bool {
 }
 
 func (a *Analyzer) testedArgument(conditional types.Type, name string, s conditionSubjects) types.Type {
-	for n := s.narrowed; n != nil; n = n.outer {
-		if n.name == name {
-			return n.typ
-		}
-	}
 	given := a.argumentOf(name, s.c, s.matched)
 	if !a.allOf(conditional.Then(), isBoolean) || !a.allOf(conditional.Else(), isBoolean) {
 		return given
 	}
 	for i := range s.matched {
 		if m := &s.matched[i]; m.param.name == name {
-			return a.orOverflown(given, m.arg.overflows&overflowsTyped != 0 && letsOverflowIn(m.param.native))
+			return a.orMissed(a.orOverflown(given, m.arg.overflows&overflowsTyped != 0 && letsOverflowIn(m.param.native)), m.arg.missable)
 		}
 	}
 	return given

@@ -127,7 +127,7 @@ func sameText(x, y types.Type) trinary {
 
 func literalText(t types.Type) (string, bool) {
 	value, ok := t.ScalarValue()
-	if !ok {
+	if !ok || isFloat(t) && t.FloatValue() == 0 {
 		return token.TextNone, false
 	}
 	return value.StringCast()

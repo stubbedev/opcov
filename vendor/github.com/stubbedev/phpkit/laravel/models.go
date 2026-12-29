@@ -130,12 +130,14 @@ type Relation struct {
 	Related string
 }
 
+// UnreadCast is a cast that was not understood.
 type UnreadCast struct {
 	Attribute string
 	Expr      ast.NodeID
 	Caster    CasterCall
 }
 
+// CastTable are the casts of a model. Partial tells that there may be others.
 type CastTable struct {
 	Casts   map[string]string
 	Unread  []UnreadCast
@@ -145,6 +147,7 @@ type CastTable struct {
 // Read reports whether every cast the table can hold is in Casts or Unread.
 func (t CastTable) Read() bool { return t.Casts != nil && !t.Partial }
 
+// Model is what the class of an Eloquent model says of its table.
 type Model struct {
 	Table              string
 	PrimaryKey         string

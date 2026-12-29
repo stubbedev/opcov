@@ -342,12 +342,18 @@ function array_values(array $array): array {}
  * @template TOut
  * @param callable(TIn, mixed...): TOut $callback
  * @param array<TKey, TIn> $array
- * @return (TKey is int<0, max> ? list<TOut> : array<TKey, TOut>)
+ * @return ($array is list ? list<TOut> : array<TKey, TOut>)
  */
 function array_map(?callable $callback, array $array, array ...$arrays): array {}
 
 /** @return true|null */
 function newrelic_disable_autorum() {}
+
+/** @param resource|closed-resource $resource */
+function get_resource_id($resource): int {}
+
+/** @param resource|closed-resource $resource */
+function get_resource_type($resource): string {}
 
 /**
  * @template TKey of array-key
@@ -361,9 +367,13 @@ function array_filter(array $array, ?callable $callback = null, int $mode = 0): 
  * @template TKey of array-key
  * @template TValue
  * @param array<TKey, TValue> ...$arrays
- * @return (TKey is int ? list<TValue> : array<TKey, TValue>)
+ * @return array<TKey, TValue>
+ * @no-named-arguments
  */
 function array_merge(array ...$arrays): array {}
+
+/** @no-named-arguments */
+function array_merge_recursive(array ...$arrays): array {}
 
 /**
  * @template TKey of array-key
@@ -404,6 +414,9 @@ function preg_match_all(string $pattern, string $subject, &$matches = null, int 
 
 /** @return int<0, max> */
 function strlen(string $string): int {}
+
+/** @param-out int $still_running */
+function curl_multi_exec($multi_handle, &$still_running) {}
 
 /** @return int<0, max> */
 function inflate_get_read_len($context) {}
@@ -464,6 +477,13 @@ function is_long(mixed $value): bool {}
 /** @phpstan-assert-if-true float $value */
 function is_double(mixed $value): bool {}
 
+/**
+ * @param-later-invoked-callable $callback
+ * @param callable $callback
+ * @impure
+ */
+function register_tick_function(callable $callback, mixed ...$args): bool {}
+
 /** @phpstan-assert-if-true callable $value */
 function is_callable(mixed $value, bool $syntax_only = false, &$callable_name = null): bool {}
 
@@ -510,6 +530,12 @@ class DateTime implements DateTimeInterface
 
     /** @return static */
     public function setTimezone(DateTimeZone $timezone): DateTime {}
+}
+
+class DateTimeZone
+{
+    /** @return list<array{ts: int, time: string, offset: int, isdst: bool, abbr: string}>|false */
+    public function getTransitions(int $timestampBegin = PHP_INT_MIN, int $timestampEnd = 2147483647): array|false {}
 }
 
 class DateTimeImmutable implements DateTimeInterface
@@ -593,17 +619,67 @@ class DateTimeImmutable implements DateTimeInterface
     public function diff(DateTimeInterface $targetObject, bool $absolute = false): DateInterval {}
 }
 
+class PDOStatement
+{
+    /**
+     * @return resource|scalar|null
+     * @throws PDOException
+     */
+    public function fetchColumn(int $column = 0): mixed {}
+}
+
+class NumberFormatter
+{
+    /** @return ($type is 3 ? float|false : int|false) */
+    public function parse(string $string, int $type = NumberFormatter::TYPE_DOUBLE, &$offset = null): int|float|false {}
+}
+
+class IntlChar
+{
+    /** @param callable(int, int, string): mixed $callback */
+    public static function enumCharNames(int|string $start, int|string $end, callable $callback, int $type = IntlChar::UNICODE_CHAR_NAME): ?bool {}
+
+    /** @param callable(int, int, int): mixed $callback */
+    public static function enumCharTypes(callable $callback): void {}
+}
+
 class ReflectionClass implements Reflector, Stringable
 {
+    /**
+     * @template TParent of object
+     * @param class-string<TParent>|ReflectionClass<TParent> $class
+     * @phpstan-assert-if-true =self<TParent> $this
+     */
+    public function isSubclassOf(ReflectionClass|string $class): bool {}
+
+    /**
+     * @template TInterface of string
+     * @param TInterface|ReflectionClass<object> $interface
+     * @phpstan-assert-if-true =class-string<new<TInterface>> $this->getName()
+     */
+    public function implementsInterface(ReflectionClass|string $interface): bool {}
+
     /**
      * @template TAttribute of object
      * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
      */
     public function getAttributes(?string $name = null, int $flags = 0): array {}
+
+    /** @return int|false */
+    public function getStartLine(): int|false {}
+
+    /** @return int|false */
+    public function getEndLine(): int|false {}
 }
 
 class ReflectionClassConstant implements Reflector, Stringable
 {
+    /** @var class-string */
+    public string $class;
+
+    /** @param class-string|object $class */
+    public function __construct(object|string $class, string $constant) {}
+
     /**
      * @template TAttribute of object
      * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
@@ -613,6 +689,12 @@ class ReflectionClassConstant implements Reflector, Stringable
 
 abstract class ReflectionFunctionAbstract implements Reflector, Stringable
 {
+    /** @return int|false */
+    public function getStartLine(): int|false {}
+
+    /** @return int|false */
+    public function getEndLine(): int|false {}
+
     /**
      * @template TAttribute of object
      * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
@@ -620,6 +702,7 @@ abstract class ReflectionFunctionAbstract implements Reflector, Stringable
     public function getAttributes(?string $name = null, int $flags = 0): array {}
 }
 
+/** @psalm-immutable */
 class ReflectionParameter implements Reflector, Stringable
 {
     /**
@@ -629,8 +712,20 @@ class ReflectionParameter implements Reflector, Stringable
     public function getAttributes(?string $name = null, int $flags = 0): array {}
 }
 
+class ReflectionMethod extends ReflectionFunctionAbstract
+{
+    /** @var class-string */
+    public string $class;
+}
+
 class ReflectionProperty implements Reflector, Stringable
 {
+    /** @var class-string */
+    public string $class;
+
+    /** @param class-string|object $class */
+    public function __construct(object|string $class, string $property) {}
+
     /**
      * @template TAttribute of object
      * @return ($name is class-string<TAttribute> ? list<ReflectionAttribute<TAttribute>> : list<ReflectionAttribute<object>>)
@@ -665,10 +760,65 @@ class ReflectionIntersectionType extends ReflectionType
     public function getTypes(): array {}
 }
 
+/**
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template TIterator as Iterator<TKey, TValue>
+ * @extends FilterIterator<TKey, TValue, TIterator>
+ */
+class CallbackFilterIterator extends FilterIterator
+{
+    /** @param Iterator<TKey, TValue> $iterator */
+    public function __construct($iterator, $callback) {}
+}
+
+/**
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template TIterator as RecursiveIterator<TKey, TValue>
+ * @extends CallbackFilterIterator<TKey, TValue, TIterator>
+ */
+class RecursiveCallbackFilterIterator extends CallbackFilterIterator
+{
+    /** @param RecursiveIterator<TKey, TValue> $iterator */
+    public function __construct($iterator, $callback) {}
+}
+
+/**
+ * @template TKey
+ * @template TValue
+ * @template TIterator as Iterator<TKey, TValue>
+ * @extends FilterIterator<TKey, TValue, TIterator>
+ */
+class RegexIterator extends FilterIterator
+{
+}
+
+class Exception implements Throwable
+{
+    /** @var string */
+    protected $message;
+}
+
 class DOMElement extends DOMNode
 {
     /** @var string */
     public $localName;
+}
+
+class DOMDocument extends DOMNode
+{
+    /** @param non-empty-string $filename */
+    public function load(string $filename, int $options = 0) {}
+
+    /** @param non-empty-string $source */
+    public function loadXML(string $source, int $options = 0) {}
+
+    /** @param non-empty-string $source */
+    public function loadHTML(string $source, int $options = 0) {}
+
+    /** @param non-empty-string $filename */
+    public function loadHTMLFile(string $filename, int $options = 0) {}
 }
 
 class DOMAttr extends DOMNode
@@ -760,7 +910,10 @@ class DirectoryIterator extends SplFileInfo implements SeekableIterator
     /** @psalm-capabilities read-props */
     public function current() {}
 
-    /** @psalm-capabilities read-props */
+    /**
+     * @return int|string
+     * @psalm-capabilities read-props
+     */
     public function key() {}
 
     /** @psalm-capabilities read-props */
@@ -787,7 +940,10 @@ class FilesystemIterator extends DirectoryIterator
     /** @psalm-capabilities read-props */
     public function current() {}
 
-    /** @psalm-capabilities read-props */
+    /**
+     * @return string
+     * @psalm-capabilities read-props
+     */
     public function key() {}
 
     /** @psalm-capabilities read-props */
@@ -849,6 +1005,9 @@ function mailparse_uudecode_all($fp) {}
  * @param callable|null $status
  */
 function memcache_add_server($memcache, $host, $port, $tcp_port, $persistent, $weight, $timeout, $retry_interval, $status, $failure_callback) {}
+
+/** @return ($type is 3 ? float|false : int|false) */
+function numfmt_parse(NumberFormatter $formatter, string $string, int $type = NumberFormatter::TYPE_DOUBLE, &$offset = null): int|float|false {}
 
 /** @return ($errors_and_or_warnings is 0|1|2 ? array|null : false) */
 function sqlsrv_errors($errors_and_or_warnings = SQLSRV_ERR_ALL) {}
@@ -949,6 +1108,17 @@ class EventHttpRequest
     public function getUri() {}
 }
 
+class IntlBreakIterator
+{
+    public function getPartsIterator(int $type = IntlPartsIterator::KEY_SEQUENTIAL) {}
+}
+
+class IntlIterator implements Iterator
+{
+    /** @return int */
+    public function key(): mixed {}
+}
+
 class EvPeriodic
 {
     /**
@@ -1010,6 +1180,39 @@ class MessagePackUnpacker
 {
     /** @param-out int $offset */
     public function execute($str, &$offset) {}
+}
+
+class Imagick
+{
+    /** @return string|false */
+    public function getFont() {}
+
+    /** @return array{x: float, y: float, z: float} */
+    public function getImageBluePrimary() {}
+
+    /** @return array<int, array{mean: float, minima: float, maxima: float, standardDeviation: float, depth: int}> */
+    public function getImageChannelStatistics() {}
+
+    /** @return array{x: float, y: float, z: float} */
+    public function getImageGreenPrimary() {}
+
+    /** @return string|false */
+    public function getImageProperty() {}
+
+    /** @return array{x: float, y: float, z: float} */
+    public function getImageRedPrimary() {}
+
+    /** @return array{x: float, y: float, z: float} */
+    public function getImageWhitePoint() {}
+
+    /** @return array{imageName: string, mimetype: string, format: string, units: string, colorSpace: string, type: string, compression: string, fileSize: string, geometry: array{width: int<0, max>, height: int<0, max>}, resolution: array{x: float, y: float}, signature: string, rawOutput?: string} */
+    public function identifyImage() {}
+
+    /** @return Imagick */
+    public function previewImages() {}
+
+    /** @return array{quantumDepthLong: int<0, max>, quantumDepthString: non-falsy-string} */
+    public static function getQuantumDepth() {}
 }
 
 class ImagickDraw
@@ -1098,6 +1301,9 @@ namespace BcMath {
 
 class Number
 {
+    /** @param int|numeric-string $num */
+    public function __construct(string|int $num) {}
+
     /** @return array{\BcMath\Number, \BcMath\Number} */
     public function divmod($num) {}
 }
@@ -1181,4 +1387,49 @@ function memory() {}
 
 /** @return array|null */
 function waiting() {}
+}
+
+namespace Relay {
+
+class Table
+{
+    /** @throws \Relay\TableMetricsSchemaException */
+    public static function recordMetrics() {}
+}
+}
+
+namespace MongoDB\Driver {
+
+class ClientEncryption
+{
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function addKeyAltName() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function createDataKey() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function deleteKey() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function encrypt() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function encryptExpression() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function getKey() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function getKeyByAltName() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function getKeys() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function removeKeyAltName() {}
+
+    /** @throws \MongoDB\Driver\Exception\InvalidArgumentException|\MongoDB\Driver\Exception\RuntimeException */
+    public function rewrapManyDataKey() {}
+}
 }

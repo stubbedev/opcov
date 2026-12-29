@@ -3,6 +3,7 @@ package phpdoc
 const (
 	msgExpected       = "phpdoc: expected %s, found %s"
 	msgMixedOperators = "phpdoc: | and & need parentheses to be combined"
+	msgGlobalWildcard = "phpdoc: only the constants of a class can be matched with a wildcard"
 	msgEndOfTag       = "the end of the tag"
 	descType          = "a type"
 	descName          = "a name"

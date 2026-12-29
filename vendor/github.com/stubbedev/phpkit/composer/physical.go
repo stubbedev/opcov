@@ -16,19 +16,37 @@ import (
 const maxSymlinks = 40
 
 type physicalPaths struct {
-	fsys fs.FS
-	dirs map[string]bool
+	fsys  fs.FS
+	dirs  map[string]bool
+	links links
 }
 
-func newPhysicalPaths(fsys fs.FS) physicalPaths { return physicalPaths{fsys, map[string]bool{}} }
+type openLink struct {
+	from    string
+	pending int
+}
 
-func (r physicalPaths) resolve(base, p string) (string, error) {
+func newPhysicalPaths(fsys fs.FS) *physicalPaths {
+	return &physicalPaths{fsys: fsys, dirs: map[string]bool{}}
+}
+
+func (r *physicalPaths) resolve(base, p string) (string, error) {
 	resolved := base
 	if root, rest, ok := rootOf(p, base); ok {
 		resolved, p = root, rest
 	}
 	pending := splitPath(p)
-	for links := 0; len(pending) > 0; {
+	var open []openLink
+	for followed := 0; ; {
+		for len(open) > 0 && len(pending) == open[len(open)-1].pending {
+			if r.dirs[resolved] {
+				r.links = append(r.links, link{from: open[len(open)-1].from, to: resolved})
+			}
+			open = open[:len(open)-1]
+		}
+		if len(pending) == 0 {
+			return resolved, nil
+		}
 		name := pending[0]
 		pending = pending[1:]
 		switch name {
@@ -41,6 +59,10 @@ func (r physicalPaths) resolve(base, p string) (string, error) {
 		next := filepath.Join(resolved, name)
 		if r.dirs[next] {
 			resolved = next
+			continue
+		}
+		if to, known := r.links.at(next); known {
+			resolved = to
 			continue
 		}
 		info, err := fs.Lstat(r.fsys, hostfs.Name(next))
@@ -56,7 +78,7 @@ func (r physicalPaths) resolve(base, p string) (string, error) {
 			resolved = next
 			continue
 		}
-		if links++; links > maxSymlinks {
+		if followed++; followed > maxSymlinks {
 			return unresolved(next, pending), nil
 		}
 		target, err := fs.ReadLink(r.fsys, hostfs.Name(next))
@@ -66,9 +88,22 @@ func (r physicalPaths) resolve(base, p string) (string, error) {
 		if root, rest, ok := rootOf(target, resolved); ok {
 			resolved, target = root, rest
 		}
+		open = append(open, openLink{from: next, pending: len(pending)})
 		pending = append(splitPath(target), pending...)
 	}
-	return resolved, nil
+}
+
+// isDir tells whether a path is a directory itself and no link to one, if none leads to its parent.
+func (r *physicalPaths) isDir(at string) bool {
+	if known, seen := r.dirs[at]; seen {
+		return known
+	}
+	info, err := fs.Lstat(r.fsys, hostfs.Name(at))
+	is := err == nil && info.IsDir()
+	if is {
+		r.dirs[at] = true
+	}
+	return is
 }
 
 func unresolved(prefix string, rest []string) string {

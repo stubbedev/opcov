@@ -17,17 +17,26 @@ type calleeKey struct {
 }
 
 type bodySite struct {
-	class     codex.Class
-	declaring codex.Class
-	member    codex.Member
-	body      ast.Node
-	src       codex.Source
+	// ownedBy is empty for a function and for a lambda: owner tells whether there is one.
+	ownedBy siteOwner
+	member  codex.Member
+	body    ast.Node
+	src     codex.Source
+}
+
+// siteOwner has the class of the object that a method runs on, and the one that declares it.
+type siteOwner struct{ class, declaring codex.Class }
+
+// owner gives the classes of a method. The body of a function has none.
+func (site bodySite) owner() (siteOwner, bool) {
+	return site.ownedBy, site.ownedBy != siteOwner{}
 }
 
 type calleeWrites struct {
 	lent     []string
 	unnamed  bool
 	ancestor bool
+	named    []string
 }
 
 func (c calleeWrites) unknown() bool { return c.unnamed || c.ancestor }
@@ -38,7 +47,7 @@ func (c calleeWrites) writes(property string) bool {
 
 func (a *Analyzer) calleeWritesOf(k codex.Class, look codex.Lookup) calleeWrites {
 	m := look.Member()
-	if !m.LendsProperties() && m.Body()&codex.CallsNamedClass == 0 {
+	if !m.Body(a).LendsProperties() && m.Body(a).Flags()&codex.CallsNamedClass == 0 {
 		return calleeWrites{}
 	}
 	a.readsTwin(m.File())
@@ -51,16 +60,8 @@ func (a *Analyzer) calleeWritesOf(k codex.Class, look codex.Lookup) calleeWrites
 	return c
 }
 
-// calleeWritesHere leaves a method of another file unread.
-func (a *Analyzer) calleeWritesHere(k codex.Class, look codex.Lookup) calleeWrites {
-	if look.Member().File() != a.file {
-		return calleeWrites{unnamed: true}
-	}
-	return a.calleeWritesOf(k, look)
-}
-
 func (a *Analyzer) calleeWritesAnalysed(k codex.Class, look codex.Lookup) calleeWrites {
-	if !a.analysed(look.Member().File().Path()) {
+	if !a.followable(look.Member().File()) {
 		return calleeWrites{unnamed: true}
 	}
 	return a.calleeWritesOf(k, look)
@@ -73,11 +74,13 @@ func (a *Analyzer) walkCallees(k codex.Class, look codex.Lookup) calleeWrites {
 		return calleeWrites{unnamed: true}
 	}
 	var c calleeWrites
-	codex.WalkOwnCode(site.body, func(n ast.Node) bool {
+	ast.WalkOwnCode(site.body, func(n ast.Node) bool {
 		if call, ok := ast.As[ast.StaticCall](n); ok && a.callsAncestorMethod(site, call) {
 			c.ancestor = true
+		} else if ok && a.callsOwnMethod(site, call) {
+			c.named = addName(c.named, call.Name().Span().Text(site.src.Text))
 		}
-		if !c.unnamed && m.LendsProperties() {
+		if !c.unnamed && m.Body(a).LendsProperties() {
 			c.unnamed = !a.lentToCall(site, n, func(property string) { c.lent = addName(c.lent, property) })
 		}
 		return !c.unnamed
@@ -86,32 +89,41 @@ func (a *Analyzer) walkCallees(k codex.Class, look codex.Lookup) calleeWrites {
 }
 
 func (a *Analyzer) methodSite(k codex.Class, look codex.Lookup) (bodySite, bool) {
-	m := look.Member()
 	declaring, ok := a.cb.Class(look.Declaring().Name())
-	if !ok || !a.readable(m.File()) {
+	if !ok {
 		return bodySite{}, false
 	}
-	in := a.fileInput(m.File())
-	src := codex.Source{Text: in.Src, Names: in.Names, In: declaring.Decl().Enclosing()}
-	return bodySite{class: k, declaring: declaring, member: m, body: declarationAt[ast.Method](in.Tree, m.Span()).Body().Node(), src: src}, true
+	site, tree, ok := a.siteIn(k, declaring)
+	if ok {
+		site.member = look.Member()
+		site.body = declarationAt[ast.Method](tree, site.member.Span()).Body().Node()
+	}
+	return site, ok
+}
+
+// siteIn gives what the code of a class, or of a trait of it, is read with, and its file.
+func (a *Analyzer) siteIn(k, declaring codex.Class) (site bodySite, tree *ast.File, ok bool) {
+	file := declaring.Decl().File()
+	if !a.readable(file) {
+		return bodySite{}, nil, false
+	}
+	in := a.fileInput(file)
+	src := codex.Source{Path: in.Scan.Path(), Text: in.Src, Names: in.Names, In: declaring.Decl().Enclosing()}
+	return bodySite{ownedBy: siteOwner{class: k, declaring: declaring}, src: src}, in.Tree, true
 }
 
 func (a *Analyzer) siteOf(d declared) (bodySite, bool) {
 	m := d.member
-	if a.cb.Builtin(m.File()) || !a.analysed(m.File().Path()) {
+	if !a.followable(m.File()) {
 		return bodySite{}, false
 	}
-	var site bodySite
-	ok := a.readable(m.File())
-	switch {
-	case !ok:
-	case d.kind == FunctionCall:
-		in := a.fileInput(m.File())
-		site = bodySite{member: m, body: declarationAt[ast.FunctionDecl](in.Tree, m.Span()).Body().Node(), src: codex.Source{Text: in.Src, Names: in.Names}}
-	default:
-		site, ok = a.methodSite(d.class, d.look)
+	if d.kind != FunctionCall {
+		site, ok := a.methodSite(d.class, d.look)
+		return site, ok && !site.body.IsNil()
 	}
-	return site, ok && !site.body.IsNil()
+	in := a.fileInput(m.File())
+	site := bodySite{member: m, body: declarationAt[ast.FunctionDecl](in.Tree, m.Span()).Body().Node(), src: codex.Source{Path: in.Scan.Path(), Text: in.Src, Names: in.Names}}
+	return site, !site.body.IsNil()
 }
 
 func (a *Analyzer) lentToCall(site bodySite, n ast.Node, lend func(property string)) bool {
@@ -187,6 +199,12 @@ func (a *Analyzer) siteTargets(site bodySite, n ast.Node, targets []declared) ([
 		if !ok {
 			return nil, false
 		}
+		owner, owned := site.owner()
+		if name, named := codex.MemberName(call.Name(), site.src.Text); named && owned {
+			for i, k := range classes {
+				classes[i] = reachedFrom(owner.declaring, k, name, codex.Class.Method)
+			}
+		}
 		return methodsNamed(classes, call.Name(), site.src.Text, targets)
 	case ast.KindStaticCall:
 		call := ast.Narrow[ast.StaticCall](n)
@@ -229,15 +247,16 @@ func methodsNamed(classes []codex.Class, name ast.Expr, src string, targets []de
 }
 
 func (a *Analyzer) siteClass(site bodySite, e ast.Expr) (codex.Class, bool) {
+	owner, owned := site.owner()
 	if codex.IsThis(e, site.src.Text) {
-		return site.class, true
+		return owner.class, owned
 	}
 	ref, ok := codex.ClassOf(e, site.src)
 	switch {
 	case !ok:
 		return codex.Class{}, false
-	case site.declaring != (codex.Class{}) && strings.EqualFold(ref.Name, site.declaring.Name()):
-		return site.class, true
+	case owned && strings.EqualFold(ref.Name, owner.declaring.Name()):
+		return owner.class, true
 	}
 	return a.cb.Class(ref.Name)
 }
@@ -250,18 +269,20 @@ func (a *Analyzer) siteCreated(site bodySite, created ast.New) (codex.Class, boo
 }
 
 func (a *Analyzer) siteReceivers(site bodySite, object ast.Expr) ([]codex.Class, bool) {
+	owner, owned := site.owner()
 	if codex.IsThis(object, site.src.Text) {
-		return []codex.Class{site.class}, true
+		return []codex.Class{owner.class}, owned
 	}
 	var declared types.Type
 	switch object.Kind() {
 	case ast.KindVariable:
 		name := ast.VariableName(site.src.Text, ast.Narrow[ast.Variable](object))
-		uses, kept := site.receiverUses(name)
+		uses, kept := a.receiverUses(site, name)
+		if !kept || site.member == (codex.Member{}) {
+			return nil, false
+		}
 		param, isParam := parameterNamed(site.member, name)
 		switch {
-		case !kept:
-			return nil, false
 		case !isParam && uses.assignments == 1:
 			return a.siteReceivers(site, uses.value)
 		case isParam && uses.assignments == 0 && param.Flags()&(symbols.ByRef|symbols.Variadic) == 0:
@@ -273,10 +294,10 @@ func (a *Analyzer) siteReceivers(site bodySite, object ast.Expr) ([]codex.Class,
 	case ast.KindPropertyFetch:
 		fetch := ast.Narrow[ast.PropertyFetch](object)
 		name, named := ast.As[ast.IdentifierExpr](fetch.Name())
-		if !named || !codex.IsThis(fetch.Object(), site.src.Text) {
+		if !named || !owned || !codex.IsThis(fetch.Object(), site.src.Text) {
 			return nil, false
 		}
-		look, ok := site.class.Property(name.Span().Text(site.src.Text))
+		look, ok := owner.class.Property(name.Span().Text(site.src.Text))
 		if !ok {
 			return nil, false
 		}
@@ -299,38 +320,10 @@ func parameterNamed(m codex.Member, name string) (codex.Param, bool) {
 	return codex.Param{}, false
 }
 
-func (site bodySite) receiverUses(variable string) (objectUses, bool) {
-	var held []ast.NodeID
-	var uses objectUses
-	kept := true
-	ast.Walk(site.body, func(n ast.Node) bool {
-		switch n.Kind() {
-		case ast.KindAssign:
-			as := ast.Narrow[ast.Assign](n)
-			if v, ok := ast.As[ast.Variable](as.Target()); ok && ast.VariableName(site.src.Text, v) == variable && as.Op() == token.Equals && !as.ByRef() {
-				held = append(held, v.ID())
-				uses = objectUses{value: as.Value(), assignments: uses.assignments + 1}
-			}
-		case ast.KindMethodCall:
-			held = append(held, ast.Narrow[ast.MethodCall](n).Object().ID())
-		case ast.KindPropertyFetch:
-			held = append(held, ast.Narrow[ast.PropertyFetch](n).Object().ID())
-		case ast.KindVariableVariable:
-			kept = false
-		case ast.KindVariable:
-			kept = kept && (ast.VariableName(site.src.Text, ast.Narrow[ast.Variable](n)) != variable || slices.Contains(held, n.ID()))
-		case ast.KindCall:
-			callee := ast.Narrow[ast.Call](n).Callee().Span().Text(site.src.Text)
-			kept = kept && !strings.EqualFold(callee[strings.LastIndexByte(callee, token.CharBackslash)+1:], token.TextExtract)
-		}
-		return kept
-	})
-	return uses, kept
-}
-
 func (a *Analyzer) callsAncestorMethod(site bodySite, call ast.StaticCall) bool {
 	class, ok := a.siteClass(site, call.Class())
-	if !ok || strings.EqualFold(class.Name(), site.class.Name()) || !site.class.Extends(class.Name()) {
+	owner, owned := site.owner()
+	if !ok || !owned || strings.EqualFold(class.Name(), owner.class.Name()) || !owner.class.Extends(class.Name()) {
 		return false
 	}
 	var few [fewTargets]declared
@@ -338,14 +331,24 @@ func (a *Analyzer) callsAncestorMethod(site bodySite, call ast.StaticCall) bool 
 	return !found || targets[0].member.Flags()&symbols.Static == 0
 }
 
+// callsOwnMethod tells whether a call that names a class calls a method of the object itself.
+func (a *Analyzer) callsOwnMethod(site bodySite, call ast.StaticCall) bool {
+	class, ok := a.siteClass(site, call.Class())
+	owner, owned := site.owner()
+	if !ok || !owned || call.Name().Kind() != ast.KindIdentifierExpr || !strings.EqualFold(class.Name(), owner.class.Name()) {
+		return false
+	}
+	look, declared := class.Method(call.Name().Span().Text(site.src.Text))
+	return !declared || look.Member().Flags()&symbols.Static == 0
+}
+
 func declarationAt[T ast.View[T]](tree *ast.File, at ast.Span) T {
 	var found T
-	ast.Walk(tree.Program(), func(n ast.Node) bool {
-		if decl, ok := ast.As[T](n); ok && decl.Span() == at {
-			found = decl
+	ast.Covering(tree, at, func(n ast.Node) bool {
+		if n.Span() == at {
+			found, _ = ast.As[T](n)
 		}
-		span := n.Span()
-		return found.IsNil() && span.Start <= at.Start && at.End <= span.End
+		return found.IsNil()
 	})
 	return found
 }

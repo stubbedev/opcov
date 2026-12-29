@@ -81,7 +81,7 @@ func (a *Analyzer) resolvableReturn(c callee, returns types.Type, binds []bound,
 	}
 	found := false
 	returns.Walk(func(t types.Type) bool {
-		if !found && t.Kind() == types.KindIntersection && types.HasTemplate(t) {
+		if !found && t.Kind() == types.KindIntersection && types.HasTemplate(t) && !holdsStandIn(t) {
 			if bound := a.expand(a.bind(t, binds, c)); bound.Kind() == types.KindNever || !types.HasTemplate(bound) && a.contradicts(bound) {
 				found = true
 				a.breach(UnresolvableReturn, at, msgUnresolvableReturn, c.subject, t.Describe())

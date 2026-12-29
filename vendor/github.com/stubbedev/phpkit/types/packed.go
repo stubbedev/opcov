@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/phpkit/internal/packed"
 )
 
+// Packed has the sizes of the sections of an arena that is written to a file.
 type Packed struct {
 	Nodes uint32
 	Lists uint32

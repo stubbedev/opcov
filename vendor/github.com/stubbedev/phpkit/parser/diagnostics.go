@@ -86,6 +86,8 @@ func (p *parser) unexpected(detail string) {
 	p.errors = append(p.errors, ast.Error{Span: span, Message: msgSyntaxError + quote + found + quote + separator + detail})
 }
 
+// BreaksSyntax tells whether PHP refuses to parse the file for the error, rather than to
+// compile it.
 func BreaksSyntax(e ast.Error) bool {
 	return strings.HasPrefix(e.Message, msgSyntaxError) || strings.HasPrefix(e.Message, internalErrorPrefix) || lexer.IsErrorMessage(e.Message)
 }

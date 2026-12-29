@@ -148,7 +148,7 @@ func (matchReplacing) Callees() []Callee { return []Callee{{Name: functionPregCa
 
 func (matchReplacing) ParameterType(c Call, param int) (types.Type, bool) {
 	c, ok := c.inParameterOrder()
-	if !ok || param != pregCallbackArg || c.from.infersFromValidParts() || len(c.Args) > pregCallbackArg && !isClosureOrUnknown(c.Args[pregCallbackArg]) {
+	if !ok || param != pregCallbackArg || c.from.infersAsPsalm() || len(c.Args) > pregCallbackArg && !isClosureOrUnknown(c.Args[pregCallbackArg]) {
 		return types.Type{}, false
 	}
 	pattern, ok := c.arg(pregPatternArg)
@@ -230,7 +230,6 @@ func (m regexMatch) shape(ar *types.Arena, p *pcre.Pattern) (types.Type, bool) {
 	if m.outcome == matched {
 		subject = textType(ar, []pcre.Text{p.Subject})
 	}
-	trailing := p.TrailingOptionals()
 	optionalTop, hasOptionalTop := p.OnlyOptionalTopLevelGroup()
 	alternation, hasAlternation := p.OnlyTopLevelAlternation()
 	if p.DuplicateNames() {
@@ -241,18 +240,18 @@ func (m regexMatch) shape(ar *types.Arena, p *pcre.Pattern) (types.Type, bool) {
 	}
 	switch {
 	case !m.all && m.outcome == matched && hasOptionalTop:
-		combined := m.build(ar, p.WithRequired(optionalTop), subject, trailing)
+		combined := m.build(ar, p.WithRequired(optionalTop), subject, nil)
 		if m.unmatchedAsNull() {
 			return combined, true
 		}
 		return ar.Union(m.subjectOnly(ar, subject), combined), true
 	case !m.all && !hasOptionalTop && hasAlternation:
-		return m.alternatives(ar, p, alternation, subject, trailing), true
+		return m.alternatives(ar, p, alternation, subject), true
 	}
-	return m.build(ar, p, subject, trailing), true
+	return m.build(ar, p, subject, nil), true
 }
 
-func (m regexMatch) alternatives(ar *types.Arena, p *pcre.Pattern, alternation int, subject types.Type, trailing int) types.Type {
+func (m regexMatch) alternatives(ar *types.Arena, p *pcre.Pattern, alternation int, subject types.Type) types.Type {
 	alt := p.Alternation(alternation)
 	var parts []types.Type
 	optionalAlternation := false
@@ -272,11 +271,17 @@ func (m regexMatch) alternatives(ar *types.Arena, p *pcre.Pattern, alternation i
 				before = false
 			case before && !p.Groups[i].ResetsCounter():
 				combo = combo.WithUnmatched(i, unmatchedText(m.flags))
-			case p.Groups[i].Alternation() == alternation && !m.unmatchedAsNull():
+			case p.Groups[i].Alternation() == alternation || p.CapturedIn(i, removed):
 				removed = append(removed, i)
 			}
 		}
-		parts = append(parts, m.buildWithout(ar, combo, subject, trailing, removed))
+		if m.unmatchedAsNull() {
+			for _, i := range removed {
+				combo = combo.WithUnmatched(i, unmatchedText(m.flags))
+			}
+			removed = nil
+		}
+		parts = append(parts, m.build(ar, combo, subject, removed))
 	}
 	if !m.unmatchedAsNull() && (alt.Branches != alt.Combinations() || optionalAlternation) {
 		parts = append(parts, m.subjectOnly(ar, subject))
@@ -298,11 +303,8 @@ func (m regexMatch) subjectOnly(ar *types.Arena, subject types.Type) types.Type 
 	return ar.Shape(types.ShapeSpec{Items: []types.Type{item}, List: true})
 }
 
-func (m regexMatch) build(ar *types.Arena, p *pcre.Pattern, subject types.Type, trailing int) types.Type {
-	return m.buildWithout(ar, p, subject, trailing, nil)
-}
-
-func (m regexMatch) buildWithout(ar *types.Arena, p *pcre.Pattern, subject types.Type, trailing int, removed []int) types.Type {
+func (m regexMatch) build(ar *types.Arena, p *pcre.Pattern, subject types.Type, removed []int) types.Type {
+	trailing := p.TrailingOptionals(removed)
 	items := append(make([]types.Type, 0, 1+len(p.Groups)), ar.ShapeItem(ar.IntLit(0), m.subjectValue(ar, subject), !m.all && m.outcome != matched))
 	list := true
 	count := len(p.Groups) - len(removed)
@@ -385,7 +387,7 @@ func (m regexMatch) groupValue(ar *types.Arena, p *pcre.Pattern, g int, trailing
 	} else {
 		value = m.value(ar, text)
 	}
-	if m.outcome == matched && !trailingOptional && m.unmatchedAsNull() && !optional {
+	if m.outcome == matched && !trailingOptional && m.unmatchedAsNull() && !optional && !isNull(text) {
 		value = withoutNull(ar, value)
 	}
 	return value

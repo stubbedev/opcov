@@ -2,12 +2,14 @@ package lexer
 
 import "github.com/stubbedev/phpkit/token"
 
+// IsNumeric tells what is_numeric() does of a string.
 func IsNumeric(s string) bool {
 	s = s[skipNumericSpace(s, 0):]
 	number := len(LeadingNumber(s))
 	return number > 0 && skipNumericSpace(s, number) == len(s)
 }
 
+// LeadingNumber gives the number that s starts with, as (int) and (float) read it.
 func LeadingNumber(s string) string {
 	i := skipSign(s, 0)
 	whole := digitsFrom(s, i)

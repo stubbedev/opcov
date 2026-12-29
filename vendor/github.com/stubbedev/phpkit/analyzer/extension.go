@@ -18,11 +18,14 @@ const (
 	StaticCall
 )
 
+// Callee is a function, or a method if it has a Class.
 type Callee struct {
 	Class string
 	Name  string
 }
 
+// Call is a call that an extension is asked about. Args are the types of what is given, and Names
+// the names that arguments were given by.
 type Call struct {
 	Kind     CallKind
 	Callee   Callee
@@ -40,12 +43,15 @@ type Call struct {
 	param    types.Type
 }
 
+// Link is a call of the chain that a Call is made on.
 type Link struct {
 	Kind   CallKind
 	Callee Callee
 	Args   []types.Type
 }
 
+// Link gives the call k steps up a chain of calls, as with() in $x->with(1)->get(): 0 is the
+// call itself.
 func (c Call) Link(k int) (Link, bool) {
 	if k == 0 {
 		return Link{Kind: c.Kind, Callee: c.Callee, Args: c.Args}, true
@@ -62,6 +68,7 @@ const (
 
 const errUnformatted = "analyzer: %s is not a registered code and cannot be reported by an extension"
 
+// Report adds an issue at argument arg of the call.
 func (c Call) Report(code Code, arg int, values ...any) {
 	c.report(code, arg, false, values...)
 }
@@ -82,10 +89,13 @@ func (c Call) report(code Code, arg int, documented bool, values ...any) {
 	c.from.reportWith(Issue{Code: code, Span: at, documented: documented}, values)
 }
 
+// Span is that of the whole call.
 func (c Call) Span() ast.Span { return c.at }
 
+// File gives the file that holds the call.
 func (c Call) File() Input { return c.from.input() }
 
+// Guarded tells whether a condition before the call established g.
 func (c Call) Guarded(g Guard) bool {
 	var buf [foldBuffer]byte
 	return c.scope.has(appendGuardKey(buf[:0], g))
@@ -107,7 +117,7 @@ func (a *Analyzer) reportWith(issue Issue, values []any) {
 }
 
 func (a *Analyzer) input() Input {
-	return Input{Tree: a.tree, Src: a.src.Text, Names: a.src.Names, Scan: a.file}
+	return Input{Tree: a.tree, Src: a.src.Text, Names: a.src.Names, Scan: a.file, Asks: a.asks.own}
 }
 
 type DeclarationKind uint8
@@ -118,6 +128,7 @@ const (
 	FunctionDeclaration
 )
 
+// Declaration is what a DeclarationExtension checks.
 type Declaration struct {
 	Kind   DeclarationKind
 	Class  codex.Class
@@ -126,17 +137,23 @@ type Declaration struct {
 	from   *Analyzer
 }
 
+// Report adds an issue at a place in the file of the declaration.
 func (d Declaration) Report(code Code, at ast.Span, values ...any) {
 	d.from.reportFormatted(code, at, values)
 }
 
+// File gives the file that holds the declaration.
 func (d Declaration) File() Input { return d.from.input() }
 
+// Guard is a fact that a call found, as that a key is there: about the Subject, within a Topic
+// that the extension names.
 type Guard struct {
 	Topic   string
 	Subject string
 }
 
+// Narrowing says that an argument of a call has a Type if the call gave true or false, or that it
+// has not if Negated. Link is the call of the chain that it was given to.
 type Narrowing struct {
 	Link    int
 	Arg     int
@@ -144,65 +161,77 @@ type Narrowing struct {
 	Negated bool
 }
 
+// Targeted names the functions and methods that an extension is asked about.
 type Targeted interface {
 	Callees() []Callee
 }
 
+// ReturnTypeExtension tells what a call gives, where its declaration cannot.
 type ReturnTypeExtension interface {
 	Targeted
 	ReturnType(c Call) (types.Type, bool)
 }
 
+// TypeSpecifyingExtension tells what is known of the arguments of a call by its result.
 type TypeSpecifyingExtension interface {
 	Targeted
 	Specify(c Call, when codex.AssertKind) []Narrowing
 }
 
+// ParameterOutExtension tells what an argument that is passed by reference holds after a call.
 type ParameterOutExtension interface {
 	Targeted
 	ParameterOut(c Call, arg int) (types.Type, bool)
 }
 
+// ParameterTypeExtension tells what a parameter takes in a particular call.
 type ParameterTypeExtension interface {
 	Targeted
 	ParameterType(c Call, param int) (types.Type, bool)
 }
 
+// ClosureThisExtension tells what $this is in a closure that is given to a call.
 type ClosureThisExtension interface {
 	Targeted
 	ClosureThis(c Call, arg int) (types.Type, bool)
 }
 
+// ClosureParamsExtension tells what a call gives to a closure that it takes.
 type ClosureParamsExtension interface {
 	Targeted
 	ClosureParams(c Call, arg int) ([]types.Type, bool)
 }
 
+// MemberAccess is the use of a member by its Name on a Receiver.
 type MemberAccess struct {
 	Class    codex.Class
 	Receiver types.Type
 	Name     string
 }
 
+// ResolvedMethod is what a method that no class declares does: its signature, and the method that
+// is really called.
 type ResolvedMethod struct {
 	Callable types.Type
 	Callee   Callee
 }
 
+// MethodsExtension gives the methods that a class answers to without declaring them.
 type MethodsExtension interface {
 	Method(dst *types.Arena, x MemberAccess) (ResolvedMethod, bool)
 }
 
-// RefusingExtension tells that the __call or __callStatic of a class throws for
-// a method it does not know.
+// RefusingExtension tells of methods that a class does not have, though it has a __call().
 type RefusingExtension interface {
 	Refuses(dst *types.Arena, x MemberAccess) bool
 }
 
+// PropertiesExtension gives the properties that a class answers to without declaring them.
 type PropertiesExtension interface {
 	Property(dst *types.Arena, x MemberAccess) (types.Type, bool)
 }
 
+// PropertyTypeExtension tells the type of a declared property better than its declaration.
 type PropertyTypeExtension interface {
 	PropertyType(dst *types.Arena, x MemberAccess, declared types.Type) (types.Type, bool)
 }
@@ -219,33 +248,41 @@ type GenericsExtension interface {
 	TypeArguments(k codex.Class) int
 }
 
+// GlobalsExtension gives the types of global variables.
 type GlobalsExtension interface {
 	Global(dst *types.Arena, name string) (types.Type, bool)
 }
 
+// ContractExtension tells of functions whose parameters are given by what calls them, so that one
+// that is not used is no issue.
 type ContractExtension interface {
 	Contracted(fn Callee) bool
 }
 
+// SelfOutExtension tells what an object is after a call of its method.
 type SelfOutExtension interface {
 	Targeted
 	SelfOut(c Call) (types.Type, bool)
 }
 
+// CallCheckExtension reports issues of its own about calls.
 type CallCheckExtension interface {
 	Targeted
 	CheckCall(c Call)
 }
 
+// GuardingExtension tells which facts hold if a call gave true or false.
 type GuardingExtension interface {
 	Targeted
 	Guards(c Call, when codex.AssertKind) []Guard
 }
 
+// DeclarationExtension reports issues of its own about classes and members.
 type DeclarationExtension interface {
 	CheckDeclaration(d Declaration)
 }
 
+// Extensions are the extensions of an analyzer by what they are asked.
 type Extensions struct {
 	ReturnTypes    []ReturnTypeExtension
 	ParameterOuts  []ParameterOutExtension
@@ -495,7 +532,7 @@ func (a *Analyzer) parameterOutHooks(c Call, k codex.Class, args []argument, at 
 			if arg.variable == token.TextNone {
 				a.willOverwrite(arg.value, out)
 			} else {
-				a.outs = append(a.outs, written{variable: arg.variable, at: arg.span, valued: out})
+				a.outs = append(a.outs, written{variable: arg.variable, at: arg.span, valued: out, extended: a.keepsItems(c.Callee.Name)})
 			}
 			break
 		}

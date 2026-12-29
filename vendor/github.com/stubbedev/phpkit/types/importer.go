@@ -2,16 +2,19 @@ package types
 
 import "github.com/stubbedev/phpkit/internal/packed"
 
+// Importer brings types from one arena into another, each part once.
 type Importer struct {
 	from, to *Arena
 	ids      []ID
 }
 
+// Reset makes the importer copy from one arena to another.
 func (i *Importer) Reset(from, to *Arena) {
 	clear(i.ids)
 	i.from, i.to, i.ids = from, to, i.ids[:0]
 }
 
+// Import copies a type, once for each that is asked for again.
 func (i *Importer) Import(t Type) Type {
 	if t.a != i.from || t.IsNil() {
 		return i.to.Import(t)

@@ -28,7 +28,7 @@ func (a *Analyzer) clonedCall(passed ast.ArgList, at ast.Span, s *scope) types.T
 	if passed.RestPlaceholder() {
 		return a.closureFrom(types.CallableOrigin{}, target.params, target.returns)
 	}
-	args := a.arguments(passed, s, declared{})
+	args := a.arguments(passed, s, declared{construct: true})
 	defer a.dropArguments(args)
 	defer a.dropBinds(len(a.keptBinds))
 	a.invoke(target, args, at)
@@ -95,7 +95,7 @@ func (a *Analyzer) cloneAccess(object types.Type, at ast.Span) {
 			continue
 		}
 		look, ok := k.Method(token.TextCloneMethod)
-		if ok && !a.visible(visibilityQuery{receiver: k, owner: look.Declaring(), kind: symbols.Method, name: look.Name()}, look.Visibility()) {
+		if ok && !a.visible(k, look, look.Visibility()) {
 			a.report(member(InaccessibleMethod, at, k.Name(), look.Name()))
 		}
 	}

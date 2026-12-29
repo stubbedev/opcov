@@ -26,7 +26,7 @@ func (a *Analyzer) breach(code Code, at ast.Span, format string, values ...any) 
 	if a.quiet > 0 || !a.enabled.has(code) {
 		return
 	}
-	a.reportFormatted(code, at, []any{fmt.Sprintf(format, values...)})
+	a.report(Issue{Code: code, Span: at, name: fmt.Sprintf(format, values...)})
 }
 
 func (a *Analyzer) memberRules(in codex.Class, decl symbols.ClassDecl) {

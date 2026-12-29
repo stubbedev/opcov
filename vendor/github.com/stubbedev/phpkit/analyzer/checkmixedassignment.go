@@ -20,7 +20,7 @@ type mixedAssignment struct {
 	reported bool
 }
 
-type mixedHolding struct{ assignment, next uint32 }
+type mixedHolding struct{ assignment, next, size uint32 }
 
 type typedLater struct {
 	variable   string
@@ -31,6 +31,7 @@ type mixedAssignments struct {
 	mixedBody
 	made     []mixedAssignment
 	holdings []mixedHolding
+	added    int
 }
 
 func (m *mixedAssignments) find(target ast.Expr) (uint32, bool) {
@@ -43,8 +44,17 @@ func (m *mixedAssignments) find(target ast.Expr) (uint32, bool) {
 }
 
 func (m *mixedAssignments) hold(assignment, next uint32) uint32 {
-	m.holdings = append(m.holdings, mixedHolding{assignment, next})
+	m.added++
+	m.holdings = append(m.holdings, mixedHolding{assignment, next, m.size(next) + 1})
 	return uint32(len(m.holdings))
+}
+
+// size gives how many assignments a holding is made of.
+func (m *mixedAssignments) size(id uint32) uint32 {
+	if id == 0 {
+		return 0
+	}
+	return m.holdings[id-1].size
 }
 
 func (m *mixedAssignments) held(id uint32) iter.Seq[uint32] {
@@ -69,8 +79,14 @@ func (m *mixedAssignments) holds(id, assignment uint32) bool {
 }
 
 func (m *mixedAssignments) joined(x, y uint32) uint32 {
-	if x == y {
+	if m.extends(x, y) {
 		return x
+	}
+	if m.extends(y, x) {
+		return y
+	}
+	if m.size(x) < m.size(y) {
+		x, y = y, x
 	}
 	for assignment := range m.held(y) {
 		if !m.holds(x, assignment) {
@@ -80,6 +96,15 @@ func (m *mixedAssignments) joined(x, y uint32) uint32 {
 	return x
 }
 
+// extends tells whether one holding is another with assignments added to it, which are held
+// after those of what they are added to.
+func (m *mixedAssignments) extends(id, base uint32) bool {
+	for id > base {
+		id = m.holdings[id-1].next
+	}
+	return id == base
+}
+
 func (m *mixedAssignments) shared(x, y uint32) bool {
 	for assignment := range m.held(x) {
 		if m.holds(y, assignment) {
@@ -87,6 +112,14 @@ func (m *mixedAssignments) shared(x, y uint32) bool {
 		}
 	}
 	return false
+}
+
+func keepAssignmentsFromBefore(before, after *scope) {
+	for i, v := range after.vars.apart(&before.vars) {
+		if held, ok := before.get(v.name); ok && !held.maybe && v.mixed != 0 && v.mixed != held.mixed {
+			after.vars.edit(i).mixed = held.mixed
+		}
+	}
 }
 
 type mixedBody struct {
@@ -102,7 +135,9 @@ func (m *mixedAssignments) nest() (outer mixedBody) {
 	return outer
 }
 
-func (m *mixedAssignments) reset() { *m = mixedAssignments{made: m.made[:0], holdings: m.holdings[:0]} }
+func (m *mixedAssignments) reset() {
+	*m = mixedAssignments{made: m.made[:0], holdings: m.holdings[:0], added: m.added}
+}
 
 func (a *Analyzer) mixedAssigned(target ast.Expr, value types.Type, s *scope) {
 	if !a.enabled.has(MixedAssignment) {
@@ -113,8 +148,8 @@ func (a *Analyzer) mixedAssigned(target ast.Expr, value types.Type, s *scope) {
 		return
 	}
 	assignment, made := m.find(target)
-	if !isUnknown(value) && (!m.summed || !destructures(target)) || s.dead > 0 || !a.insideKnownClass() || !a.assignmentKeepsType(target, s) {
-		if made && a.quiet == 0 {
+	if !isUnknown(value) && (!m.summed || !destructures(target)) || !a.insideKnownClass() || !a.assignmentKeepsType(target, s) {
+		if made && a.tells() {
 			m.made[assignment].reported = false
 		}
 		return
@@ -123,12 +158,12 @@ func (a *Analyzer) mixedAssigned(target ast.Expr, value types.Type, s *scope) {
 		assignment = uint32(len(m.made))
 		m.made = append(m.made, mixedAssignment{target: target})
 	}
-	if a.quiet == 0 {
+	if a.tells() {
 		m.made[assignment].reported = true
 	}
 	if v, ok := ast.As[ast.Variable](target); ok {
 		if i := s.find(ast.VariableName(a.src.Text, v)); i >= 0 {
-			s.vars[i].mixed = m.hold(assignment, 0)
+			s.vars.edit(i).mixed = m.hold(assignment, 0)
 		}
 	}
 }
@@ -141,13 +176,6 @@ func (a *Analyzer) mixedItem(target ast.Expr, array, item types.Type, s *scope) 
 	if !isUnknown(array) && !a.flow.mixed.summed && !isPropertyFetch(target) {
 		a.mixedAssigned(target, item, s)
 	}
-}
-
-func (a *Analyzer) unlessUnknownClass(e ast.Expr, value types.Type, s *scope) types.Type {
-	if n, ok := ast.As[ast.New](e); ok && a.enabled.has(MixedAssignment) && a.namesUnknownClass(n.Class(), s) {
-		return a.arena.Mixed(types.MixedAny)
-	}
-	return value
 }
 
 func (a *Analyzer) fetchesOwnItem(e ast.Expr) bool {
@@ -169,15 +197,6 @@ func (a *Analyzer) initialized(target ast.Expr, held types.Type, s *scope) bool 
 	return false
 }
 
-func (a *Analyzer) losesDocumentedItems(c callee) {
-	if !a.enabled.has(MixedAssignment) || c.returns.Kind() != types.KindArray || !isUnknown(c.returns.Value()) || c.class == (codex.Class{}) {
-		return
-	}
-	if look, ok := c.class.Method(c.subject.name); ok && look.MalformedDoc() {
-		a.flow.mixed.lost = true
-	}
-}
-
 func (a *Analyzer) sumsUnknown(e ast.Expr, s *scope) bool {
 	b, ok := ast.As[ast.Binary](e)
 	return ok && b.Op() == token.Plus && (isUnknown(a.quietly(b.Left(), s).typ) || isUnknown(a.quietly(b.Right(), s).typ))
@@ -188,8 +207,8 @@ func (a *Analyzer) argumentsTyped(d declared, args []argument, s *scope) {
 		return
 	}
 	for i, arg := range args {
-		if _, held := a.variablePassed(d, i, arg, s); held >= 0 && (isUnknown(s.vars[held].typ) || isArrayKey(s.vars[held].typ)) {
-			s.vars[held].passed = true
+		if p, held := a.variablePassed(d, i, arg, s); held >= 0 && isUnknown(s.vars.at(held).typ) {
+			s.vars.edit(held).taken = a.arena.Import(p.Native()).ID()
 		}
 	}
 }
@@ -198,22 +217,30 @@ func (a *Analyzer) passedBefore(value ast.Expr, s *scope) bool {
 	if b, ok := ast.As[ast.Binary](value); ok && b.Op() == token.Coalesce {
 		return a.passedBefore(b.Right(), s) && !isUnknown(a.quietly(b.Left(), s).typ)
 	}
-	v, ok := ast.As[ast.Variable](value)
-	if !ok {
-		return false
-	}
-	held, ok := s.get(ast.VariableName(a.src.Text, v))
-	return ok && held.passed
+	v, held := a.heldVariable(value, s)
+	return held && v.passed()
 }
 
-func (a *Analyzer) untyped(v *variable) bool { return a.unknownOrFalsy(v.typ) && !v.passed }
+func (a *Analyzer) heldVariable(e ast.Expr, s *scope) (variable, bool) {
+	v, ok := ast.As[ast.Variable](e)
+	if !ok {
+		return variable{}, false
+	}
+	return s.get(ast.VariableName(a.src.Text, v))
+}
+
+func (a *Analyzer) untyped(v *variable) bool { return a.unknownOrFalsy(v.typ) && !v.passed() }
 
 func (a *Analyzer) unknownOrFalsy(t types.Type) bool {
-	return isUnknown(t) || types.Equal(t, a.refinedType(a.arena.Mixed(types.MixedAny), a.truthiness(false)))
+	return isUnknown(t) || a.isFalsyMixed(t, types.MixedAny) || a.isFalsyMixed(t, types.MixedNonNull)
+}
+
+func (a *Analyzer) isFalsyMixed(t types.Type, of types.MixedKind) bool {
+	return types.Equal(t, a.refinedType(a.arena.Mixed(of), a.truthiness(false)))
 }
 
 func (a *Analyzer) takesUnknownClass(s *scope) bool {
-	if !a.enabled.has(MixedAssignment) {
+	if !a.givesUp() || a.initializesProperties() || a.capturesReferences() {
 		return false
 	}
 	mark := len(a.typeBuf)
@@ -226,9 +253,18 @@ func (a *Analyzer) takesUnknownClass(s *scope) bool {
 	return false
 }
 
+func (a *Analyzer) capturesReferences() bool {
+	for _, use := range a.fn.head.uses.All() {
+		if use.ByRef() {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Analyzer) enterStatement(st ast.Stmt, s *scope) (lost bool) {
 	m := &a.flow.mixed
-	if m.lost || !a.enabled.has(MixedAssignment) {
+	if m.lost || !a.givesUp() {
 		return m.lost
 	}
 	switch st.Kind() {
@@ -249,12 +285,26 @@ func (a *Analyzer) enterStatement(st ast.Stmt, s *scope) (lost bool) {
 	return m.lost
 }
 
-// losesStatement tells whether Psalm gives up on the statement of e and what
-// follows it: e is reached through an unknown class or a $this no class binds.
+func (a *Analyzer) leavesUnread(e ast.Expr, s *scope) bool {
+	return a.givesUp() && a.losesStatement(e, s)
+}
+
+// givesUp tells whether mixed values go unreported after an unknown class, as they do
+// in Psalm.
+func (a *Analyzer) givesUp() bool { return a.hidesAsPsalm() && a.enabled.has(MixedAssignment) }
+
+// hidesAsPsalm tells whether what Psalm does not look at goes unreported. The proof
+// rules, which alone set StrictCallees, leave nothing out.
+func (a *Analyzer) hidesAsPsalm() bool { return a.infersAsPsalm() && a.strict&StrictCallees == 0 }
+
 func (a *Analyzer) losesStatement(e ast.Expr, s *scope) bool {
 	switch e.Kind() {
 	case ast.KindVariable:
-		return a.atFileLevel() && isThis(e, a.src.Text)
+		if !isThis(e, a.src.Text) {
+			return false
+		}
+		_, bound := s.get(token.TextThis)
+		return !bound || a.atFileLevel()
 	case ast.KindAssign:
 		return a.losesStatement(ast.Narrow[ast.Assign](e).Value(), s)
 	case ast.KindUnary:
@@ -265,9 +315,15 @@ func (a *Analyzer) losesStatement(e ast.Expr, s *scope) bool {
 	case ast.KindCast:
 		return a.losesStatement(ast.Narrow[ast.Cast](e).Operand(), s)
 	case ast.KindArrayDimFetch:
-		return a.losesStatement(ast.Narrow[ast.ArrayDimFetch](e).Array(), s)
+		d := ast.Narrow[ast.ArrayDimFetch](e)
+		return a.losesStatement(d.Array(), s) || a.losesStatement(d.Dim(), s)
 	case ast.KindTernary:
-		return a.losesStatement(ast.Narrow[ast.Ternary](e).Cond(), s)
+		t := ast.Narrow[ast.Ternary](e)
+		return a.losesStatement(t.Cond(), s) || a.losesStatement(t.Then(), s) || a.losesStatement(t.Else(), s)
+	case ast.KindMatch:
+		return a.losesMatch(ast.Narrow[ast.Match](e), s)
+	case ast.KindThrow:
+		return a.losesStatement(ast.Narrow[ast.Throw](e).Operand(), s)
 	case ast.KindMethodCall:
 		return a.losesStatement(ast.Narrow[ast.MethodCall](e).Object(), s)
 	case ast.KindPropertyFetch:
@@ -282,9 +338,65 @@ func (a *Analyzer) losesStatement(e ast.Expr, s *scope) bool {
 	return false
 }
 
+func (a *Analyzer) losesMatch(m ast.Match, s *scope) bool {
+	if a.losesStatement(m.Subject(), s) {
+		return true
+	}
+	for _, arm := range m.Arms().All() {
+		for _, cond := range arm.Conds().All() {
+			if a.losesStatement(cond, s) {
+				return true
+			}
+		}
+		if a.losesStatement(arm.Body(), s) {
+			return true
+		}
+	}
+	return false
+}
+
+// enterElseIf gives up from here on what follows, where the condition names an unknown class.
+func (a *Analyzer) enterElseIf(cond ast.Expr, s *scope) {
+	m := &a.flow.mixed
+	m.lost = m.lost || a.givesUp() && a.losesStatement(cond, s)
+}
+
 func (a *Analyzer) namesUnknownClass(ref ast.Expr, s *scope) bool {
 	r, ok := codex.ClassOf(ref, a.src)
-	return ok && !guarded(s, names.Class, r.Name) && a.undeclaredClass(r.Name)
+	return ok && !guarded(s, names.Class, r.Name) && a.undeclaredClass(r.Name) && !a.inRepeatedLoop()
+}
+
+func (a *Analyzer) inRepeatedLoop() bool {
+	return slices.ContainsFunc(a.exits[a.fn.exits:], func(e exit) bool { return e.loop && !endsInBreak(e.stmt) && repeatsWrites(e.stmt) })
+}
+
+func repeatsWrites(loop ast.Stmt) bool {
+	repeats := false
+	writes := func(ast.Expr) { repeats = true }
+	passes := func(args ast.ArgList) {
+		for _, arg := range args.Args().All() {
+			_, held := root(arg.Value())
+			repeats = repeats || held
+		}
+	}
+	ast.Walk(loop.Node(), func(n ast.Node) bool {
+		if n != loop.Node() {
+			codex.WriteTargets(n, writes)
+		}
+		switch n.Kind() {
+		case ast.KindCall:
+			passes(ast.Narrow[ast.Call](n).Args())
+		case ast.KindStaticCall:
+			passes(ast.Narrow[ast.StaticCall](n).Args())
+		case ast.KindMethodCall:
+			call := ast.Narrow[ast.MethodCall](n)
+			_, held := root(call.Object())
+			repeats = repeats || held
+			passes(call.Args())
+		}
+		return !repeats
+	})
+	return repeats
 }
 
 func (a *Analyzer) assignmentKeepsType(target ast.Expr, s *scope) bool {
@@ -312,20 +424,33 @@ func (a *Analyzer) fetchesTyped(e ast.Expr, s *scope) bool {
 	return ok && !isUnknown(p.look.Member().Type())
 }
 
-func (a *Analyzer) typedByChecks(before, then, after *scope) {
+func (a *Analyzer) typedByChecks(cond ast.Expr, before, after *scope) {
 	if !a.enabled.has(MixedAssignment) || a.quiet > 0 {
 		return
 	}
-	for i := range after.vars {
-		if v := &after.vars[i]; v.mixed != 0 && (!a.unknownOrFalsy(v.typ) || checkedAndPassed(then, v)) && !a.typedAlready(before, v) {
+	from, disjoined := lastAlternatives(cond)
+	rederived := disjoined && assignsSince(cond, from)
+	reached := after.vars.apart(&before.vars)
+	if rederived {
+		reached = after.vars.all()
+	}
+	for _, v := range reached {
+		if v.mixed == 0 || v.by == narrowedByOther {
+			continue
+		}
+		typed := !a.unknownOrFalsy(v.typ) || rederived && v.typ.Mixed() == types.MixedTruthy
+		if typed && !a.typedAlready(before, v) {
 			a.typedSince(v.name, v.mixed)
 		}
 	}
 }
 
-func checkedAndPassed(then *scope, v *variable) bool {
-	held, ok := then.get(v.name)
-	return ok && held.passed && held.typ != v.typ
+func assignsSince(cond ast.Expr, from uint32) (found bool) {
+	ast.Walk(cond.Node(), func(n ast.Node) bool {
+		found = found || n.Kind() == ast.KindAssign && n.Span().Start >= from
+		return !found
+	})
+	return found
 }
 
 func (a *Analyzer) typedAlready(before *scope, v *variable) bool {
@@ -333,8 +458,6 @@ func (a *Analyzer) typedAlready(before *scope, v *variable) bool {
 	return ok && held.mixed == v.mixed && !a.untyped(&held)
 }
 
-// typedByLastAlternatives takes the assignments in the operands after the first
-// || of a condition for typed when the condition types them where it is false.
 func (a *Analyzer) typedByLastAlternatives(cond ast.Expr, otherwise *scope) {
 	if !a.enabled.has(MixedAssignment) || a.quiet > 0 {
 		return
@@ -344,9 +467,8 @@ func (a *Analyzer) typedByLastAlternatives(cond ast.Expr, otherwise *scope) {
 		return
 	}
 	m := &a.flow.mixed
-	for i := range otherwise.vars {
-		v := &otherwise.vars[i]
-		if v.mixed == 0 || isUnknown(v.typ) && !v.passed && v.typ.Mixed() != types.MixedTruthy {
+	for _, v := range otherwise.vars.all() {
+		if v.mixed == 0 || isUnknown(v.typ) && !v.passed() && v.typ.Mixed() != types.MixedTruthy {
 			continue
 		}
 		for assignment := range m.held(v.mixed) {
@@ -371,9 +493,11 @@ func (a *Analyzer) typedByReplacing(i ast.If, before, then, otherwise *scope) {
 	if !a.enabled.has(MixedAssignment) || a.quiet > 0 {
 		return
 	}
-	for k := range otherwise.vars {
-		v := &otherwise.vars[k]
-		if v.mixed == 0 || a.untyped(v) || a.typedAlready(before, v) || !a.assigns(i.Then().Node(), v.name) {
+	for _, v := range otherwise.vars.apart(&before.vars) {
+		if v.mixed == 0 || a.untyped(v) || v.by == narrowedByOther || a.typedAlready(before, v) || !a.assigns(i.Then().Node(), v.name) {
+			continue
+		}
+		if tested, ok := a.assignmentTo(v.name, i.Cond().Node(), i.Cond().Span().End); ok && a.assignedBefore(v.name, tested) {
 			continue
 		}
 		if left, ok := then.get(v.name); then.exited || !ok || !a.untyped(&left) || !a.flow.mixed.shared(left.mixed, v.mixed) {
@@ -383,15 +507,14 @@ func (a *Analyzer) typedByReplacing(i ast.If, before, then, otherwise *scope) {
 }
 
 func (a *Analyzer) typedByCall(s *scope, assert func()) {
-	if !a.enabled.has(MixedAssignment) || a.quiet > 0 || !slices.ContainsFunc(s.vars, func(v variable) bool { return v.mixed != 0 && isUnknown(v.typ) }) {
+	if !a.enabled.has(MixedAssignment) || a.quiet > 0 || !s.vars.any(anyVariable, func(v *variable) bool { return v.mixed != 0 && isUnknown(v.typ) }) {
 		assert()
 		return
 	}
 	before := a.clone(s)
 	defer a.release(before)
 	assert()
-	for i := range s.vars {
-		v := &s.vars[i]
+	for _, v := range s.vars.apart(&before.vars) {
 		if held, ok := before.get(v.name); ok && v.mixed != 0 && isUnknown(held.typ) && held.typ != v.typ {
 			a.typedSince(v.name, v.mixed)
 		}
@@ -401,12 +524,33 @@ func (a *Analyzer) typedByCall(s *scope, assert func()) {
 func (a *Analyzer) typedSince(name string, held uint32) {
 	m := &a.flow.mixed
 	for assignment := range m.held(held) {
-		if m.made[assignment].target.Span().Start >= m.blockStart {
+		switch target := m.made[assignment].target; {
+		case target.Span().Start >= m.blockStart:
 			m.made[assignment].reported = false
-		} else {
+		case !a.assignedBefore(name, target):
 			m.typed = append(m.typed, typedLater{name, assignment})
 		}
 	}
+}
+
+func (a *Analyzer) assignedBefore(name string, target ast.Expr) bool {
+	_, assigned := a.assignmentTo(name, a.fn.body.Node(), target.Span().Start)
+	return assigned || takes(a.fn.head.params, name, a.src.Text)
+}
+
+func (a *Analyzer) assignmentTo(name string, in ast.Node, end uint32) (target ast.Expr, ok bool) {
+	assigned := func(written ast.Expr) {
+		if v, named := ast.As[ast.Variable](written); !ok && named && written.Span().Start < end && ast.VariableName(a.src.Text, v) == name {
+			target, ok = written, true
+		}
+	}
+	ast.Walk(in, func(n ast.Node) bool {
+		if n.Span().Start < end {
+			codex.WriteTargets(n, assigned)
+		}
+		return !ok && n.Span().Start < end
+	})
+	return target, ok
 }
 
 func repeatedFrom(loop ast.Stmt) uint32 {
@@ -462,63 +606,22 @@ func (a *Analyzer) reportMixedAssignments(outer mixedBody) {
 	m.mixedBody = outer
 }
 
-func (a *Analyzer) returnsMixed(value ast.Expr, t types.Type, s *scope) {
-	if a.inClosure() && a.whollyMixed(value, t, s) {
-		a.flow.mixedReturns++
+func endsInBreak(loop ast.Stmt) bool {
+	var body ast.Stmt
+	switch loop.Kind() {
+	case ast.KindWhile:
+		body = ast.Narrow[ast.While](loop).Body()
+	case ast.KindDoWhile:
+		body = ast.Narrow[ast.DoWhile](loop).Body()
+	case ast.KindFor:
+		body = ast.Narrow[ast.For](loop).Body()
+	case ast.KindForeach:
+		body = ast.Narrow[ast.Foreach](loop).Body()
 	}
-}
-
-func (a *Analyzer) whollyMixed(e ast.Expr, t types.Type, s *scope) bool {
-	return a.enabled.has(MissingClosureReturnType) && isUnknown(t) && !a.flow.mixed.lost && a.insideKnownClass() && a.everyBranchMixed(e, s)
-}
-
-func (a *Analyzer) documentsNoReturn(m ast.MethodCall, object types.Type) bool {
-	if object.Kind() != types.KindNamed {
-		return false
+	block, ok := ast.As[ast.Block](body)
+	if !ok {
+		return body.Kind() == ast.KindBreak
 	}
-	k, ok := a.classNamed(object.Class())
-	name, named := codex.MemberName(m.Name(), a.src.Text)
-	if !ok || !named {
-		return false
-	}
-	look, ok := a.callableMethod(k, object, name)
-	return ok && isUnknown(a.memberType(look))
-}
-
-func returnsAnything(t types.Type) bool {
-	return isUnknown(t) || opaqueCallable(t) || plainClosure(t)
-}
-
-func (a *Analyzer) everyBranchMixed(e ast.Expr, s *scope) bool {
-	mixed := func(branch ast.Expr) bool {
-		return isUnknown(a.quietly(branch, s).typ) && a.everyBranchMixed(branch, s)
-	}
-	switch e.Kind() {
-	case ast.KindTernary:
-		t := ast.Narrow[ast.Ternary](e)
-		return (t.Then().IsNil() || mixed(t.Then())) && mixed(t.Else())
-	case ast.KindMatch:
-		for _, arm := range ast.Narrow[ast.Match](e).Arms().All() {
-			if arm.Body().Kind() != ast.KindThrow && !mixed(arm.Body()) {
-				return false
-			}
-		}
-	case ast.KindBinary:
-		b := ast.Narrow[ast.Binary](e)
-		return b.Op() == token.Coalesce && mixed(b.Right())
-	case ast.KindVariable:
-		return !a.provenOffset(ast.VariableName(a.src.Text, ast.Narrow[ast.Variable](e)))
-	case ast.KindCall:
-		if name, _, ok := a.calledFunction(e); ok {
-			fn, found := a.cb.Function(name)
-			return found && !a.cb.Builtin(fn.File()) && isUnknown(fn.Type())
-		}
-		return a.allOf(a.quietly(ast.Narrow[ast.Call](e).Callee(), s).typ, returnsAnything)
-	case ast.KindMethodCall:
-		m := ast.Narrow[ast.MethodCall](e)
-		return a.documentsNoReturn(m, a.quietly(m.Object(), s).typ) || mixed(m.Object())
-	case ast.KindStaticCall:
-		return false
-	}
-	return true
+	stmts := block.Stmts()
+	return stmts.Len() > 0 && stmts.At(stmts.Len()-1).Kind() == ast.KindBreak
 }

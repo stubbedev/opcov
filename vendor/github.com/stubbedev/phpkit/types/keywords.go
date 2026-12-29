@@ -10,11 +10,15 @@ import (
 )
 
 const (
-	decimalDigits = "0123456789"
+	DecimalDigits = "0123456789"
 	unbounded     = 1<<31 - 1
 	templateArgs  = 3
 )
 
+// PreciseIntLimit is up to where a float holds every integer.
+const PreciseIntLimit = 1 << 53
+
+// ArrayKeyLit gives the key that PHP makes of a string: '1' becomes 1.
 func (a *Arena) ArrayKeyLit(key string) Type {
 	if v, ok := canonicalInt(key); ok {
 		return a.IntLit(v)
@@ -24,7 +28,7 @@ func (a *Arena) ArrayKeyLit(key string) Type {
 
 func canonicalInt(key string) (int64, bool) {
 	digits := strings.TrimPrefix(key, string(rune(token.CharMinus)))
-	if len(digits) == 0 || strings.TrimLeft(digits, decimalDigits) != token.TextNone {
+	if len(digits) == 0 || strings.TrimLeft(digits, DecimalDigits) != token.TextNone {
 		return 0, false
 	}
 	if digits[0] == token.CharDigitZero && (len(digits) > 1 || len(digits) != len(key)) {
@@ -34,6 +38,7 @@ func canonicalInt(key string) (int64, bool) {
 	return v, err == nil
 }
 
+// Keyword gives the type of a word that docblocks reserve, written in lower case.
 func (a *Arena) Keyword(lower string) (Type, bool) {
 	build, ok := keywordTypes[lower]
 	if !ok {
@@ -42,6 +47,7 @@ func (a *Arena) Keyword(lower string) (Type, bool) {
 	return build(a), true
 }
 
+// CastKey gives the key that an array has after $array[$value].
 func (a *Arena) CastKey(t Type) Type {
 	if !t.IsUnion() {
 		return a.castKeyAtom(t)
@@ -79,7 +85,12 @@ func (a *Arena) castKeyAtom(t Type) Type {
 		return a.Import(t)
 	case KindBool:
 		return a.IntRange(Range{Min: 0, Max: 1, HasMin: true, HasMax: true})
-	case KindFloat, KindFloatLit:
+	case KindFloatLit:
+		if whole := math.Trunc(t.FloatValue()); math.Abs(whole) <= PreciseIntLimit {
+			return a.IntLit(int64(whole))
+		}
+		return a.Int()
+	case KindFloat:
 		return a.Int()
 	case KindArrayKey, KindMixed:
 		return a.ArrayKey()
@@ -87,11 +98,23 @@ func (a *Arena) castKeyAtom(t Type) Type {
 		if b := t.Bound(); !b.IsNil() && allAtoms(b, keyBound) {
 			return a.Import(t)
 		}
+	case KindIntersection:
+		for part := range t.Elems() {
+			if keyBound(part) {
+				return a.Import(t)
+			}
+		}
 	}
 	return Type{}
 }
 
 func (a *Arena) anyCallable() Type { return a.Callable(CallableSpec{}) }
+
+func (a *Arena) callableObject() Type { return a.Intersection(a.Object(), a.anyCallable()) }
+
+func (a *Arena) callableArray() Type {
+	return a.Intersection(a.MixedArray(NonEmptySize), a.anyCallable())
+}
 
 func stringOf(f StringFlags) func(*Arena) Type { return func(a *Arena) Type { return a.String(f) } }
 
@@ -131,10 +154,10 @@ var callableKeywords = [...]struct {
 	spec       CallableSpec
 }{
 	{token.TextCallable, token.TextCallable, CallableSpec{}},
-	{phpdoc.KeywordPureCallable, phpdoc.KeywordPureCallable, CallableSpec{Pure: true}},
-	{phpdoc.KeywordPureClosure, phpdoc.TextPureClosure, CallableSpec{Form: Closure, Pure: true}},
+	{phpdoc.KeywordPureCallable, phpdoc.KeywordPureCallable, CallableSpec{Purity: Pure}},
+	{phpdoc.KeywordPureClosure, phpdoc.TextPureClosure, CallableSpec{Form: Closure, Purity: Pure}},
 	{phpdoc.KeywordStaticClosure, phpdoc.TextStaticClosure, CallableSpec{Form: Closure, Static: true}},
-	{phpdoc.KeywordStaticPureClosure, phpdoc.TextStaticPureClosure, CallableSpec{Form: Closure, Pure: true, Static: true}},
+	{phpdoc.KeywordStaticPureClosure, phpdoc.TextStaticPureClosure, CallableSpec{Form: Closure, Purity: Pure, Static: true}},
 }
 
 func withTables(m map[string]func(*Arena) Type) map[string]func(*Arena) Type {
@@ -161,7 +184,7 @@ func callableBase(word string) (CallableSpec, bool) {
 
 func callableWord(t Type) string {
 	for _, k := range callableKeywords {
-		if k.spec.Form == t.Form() && k.spec.Pure == t.Pure() && k.spec.Static == t.Static() {
+		if k.spec.Form == t.Form() && (k.spec.Purity == Pure) == t.Pure() && k.spec.Static == t.Static() {
 			return k.text
 		}
 	}
@@ -234,8 +257,8 @@ var keywordTypes = withTables(map[string]func(*Arena) Type{
 	phpdoc.KeywordInterfaceString:         classString(InterfaceOnly),
 	phpdoc.KeywordTraitString:             classString(TraitOnly),
 	phpdoc.KeywordEnumString:              classString(EnumOnly),
-	phpdoc.KeywordCallableObject:          func(a *Arena) Type { return a.Intersection(a.Object(), a.anyCallable()) },
-	phpdoc.KeywordCallableArray:           func(a *Arena) Type { return a.Intersection(a.MixedArray(NonEmptySize), a.anyCallable()) },
+	phpdoc.KeywordCallableObject:          (*Arena).callableObject,
+	phpdoc.KeywordCallableArray:           (*Arena).callableArray,
 	phpdoc.KeywordEmptyScalar: func(a *Arena) Type {
 		return a.Union(a.False(), a.IntLit(0), a.FloatLit(0), a.StringLit(token.TextNone), a.StringLit(falsyDigit))
 	},
@@ -243,8 +266,10 @@ var keywordTypes = withTables(map[string]func(*Arena) Type{
 	phpdoc.KeywordStringNotStringable: func(a *Arena) Type { return a.String(0) },
 })
 
-func (a *Arena) falsey() Type {
-	return a.Union(a.Null(), a.False(), a.IntLit(0), a.FloatLit(0), a.StringLit(token.TextNone), a.StringLit(falsyDigit), a.Shape(ShapeSpec{}))
+func (a *Arena) falsey() Type { return a.Union(a.Null(), a.falseyValue()) }
+
+func (a *Arena) falseyValue() Type {
+	return a.Union(a.False(), a.IntLit(0), a.FloatLit(0), a.StringLit(token.TextNone), a.StringLit(falsyDigit), a.Shape(ShapeSpec{}))
 }
 
 func arrayOf(s Size) func(*Arena, []Type) Type {

@@ -31,6 +31,7 @@ const (
 
 var envReference = lazyRegexp(envReferencePattern)
 
+// Layout is where Composer keeps the files of a project.
 type Layout struct {
 	Dir             string
 	VendorDir       string
@@ -51,6 +52,8 @@ type Layout struct {
 
 type probes [numProbes]string
 
+// Lock is the path of the composer.lock that belongs to the manifest, whether it exists or
+// not.
 func (l Layout) Lock() string {
 	if base, ok := strings.CutSuffix(l.Manifest, manifestExtension); ok {
 		return base + lockExtension
@@ -58,6 +61,8 @@ func (l Layout) Lock() string {
 	return l.Manifest + lockExtension
 }
 
+// Inputs gives the files whose change may change what Load gives, also those that do not
+// exist.
 func (l Layout) Inputs() []string {
 	inputs := make([]string, 0, 10+numProbes+int(numGenerated))
 	inputs = append(inputs, l.Manifest)
@@ -79,63 +84,76 @@ func (l Layout) Inputs() []string {
 	return inputs
 }
 
+// EnvInputs gives the environment variables whose change may change the layout.
 func (l Layout) EnvInputs() EnvInputs {
 	return EnvInputs{Names: unpackEnvNames(l.envNames), Prefixes: unpackEnvNames(l.envPrefixes)}
 }
 
+// Locate finds the manifest and the vendor directory of a project as Composer does, with its
+// environment variables and global configuration.
 func Locate(host Host, dir string) (Layout, error) {
-	layout, _, err := locate(host, dir)
+	layout, _, err := LocateRules(host, dir)
 	return layout, err
 }
 
-func locate(host Host, dir string) (Layout, manifest, error) {
+// LocateRules is Locate that also gives the rules of the manifest, of which the paths are as
+// it states them: Autoload.Root has them without symbolic links.
+func LocateRules(host Host, dir string) (Layout, RootRules, error) {
+	layout, m, _, err := locate(host, dir)
+	if err != nil {
+		return layout, RootRules{}, err
+	}
+	return layout, m.root(layout.Dir), nil
+}
+
+func locate(host Host, dir string) (Layout, manifest, *physicalPaths, error) {
 	if !filepath.IsAbs(dir) {
-		return Layout{}, manifest{}, fmt.Errorf(errNotAbsolute, dir)
+		return Layout{}, manifest{}, nil, fmt.Errorf(errNotAbsolute, dir)
 	}
 	paths := newPhysicalPaths(host.FS)
 	dir, err := paths.resolve(dir, dir)
 	if err != nil {
-		return Layout{}, manifest{}, err
+		return Layout{}, manifest{}, nil, err
 	}
 	l := &locator{host: host, paths: paths, env: &envReads{env: host.Environ}, dir: dir}
 	name, fromEnv, err := l.manifestName()
 	if err != nil {
-		return Layout{}, manifest{}, err
+		return Layout{}, manifest{}, nil, err
 	}
 	m, data, err := readManifest(host.FS, name)
 	if err != nil && fromEnv && hostfs.IsDir(host.FS, name) {
 		err = fmt.Errorf(errManifestDir, manifestEnv, name, ErrManifestDir)
 	}
 	if err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	l.manifest = m
 	if err := l.createConfig(); err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	created := maps.Clone(l.config)
 	realManifest, err := paths.resolve(filepath.Dir(name), filepath.Base(name))
 	if err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	if err := l.mergeProject(filepath.Join(filepath.Dir(realManifest), authFile)); err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	vendorDir, err := l.vendorDir()
 	if err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	if err := l.createHTTPDownloader(); err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	if err := checkRootPackage(data, projectRootVersion(l.env)); err != nil {
-		return Layout{}, m, fmt.Errorf(errInFile, name, err)
+		return Layout{}, m, nil, fmt.Errorf(errInFile, name, err)
 	}
 	if err := l.createInstallers(); err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	if err := l.checkGlobalComposer(created, filepath.Dir(name)); err != nil {
-		return Layout{}, m, err
+		return Layout{}, m, nil, err
 	}
 	layout := Layout{
 		Dir: l.dir, VendorDir: vendorDir, Manifest: name, GlobalConfig: l.global,
@@ -144,7 +162,7 @@ func locate(host Host, dir string) (Layout, manifest, error) {
 	}
 	copy(layout.probes[:], l.probed)
 	layout.envNames, layout.envPrefixes = l.env.packed()
-	return layout, m, nil
+	return layout, m, paths, nil
 }
 
 type factoryDirs struct {
@@ -155,7 +173,7 @@ type factoryDirs struct {
 
 type locator struct {
 	host            Host
-	paths           physicalPaths
+	paths           *physicalPaths
 	env             *envReads
 	dir             string
 	manifest        manifest

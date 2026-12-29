@@ -32,6 +32,48 @@ func callableParts(shape types.Type) (types.Type, types.Type, bool) {
 	return parts[callableTarget], parts[callableMethod], true
 }
 
+func isCallableArray(atom types.Type) bool {
+	_, callable := callableArrayPart(atom)
+	return callable
+}
+
+// callableArrayPart gives what an array that can be called is besides.
+func callableArrayPart(atom types.Type) (types.Type, bool) {
+	if atom.Kind() != types.KindIntersection {
+		return types.Type{}, false
+	}
+	var array types.Type
+	callable := false
+	for part := range atom.Elems() {
+		if isArray(part) {
+			array = part
+		}
+		callable = callable || part.Kind() == types.KindCallable
+	}
+	return array, callable && !array.IsNil()
+}
+
+// uncalled gives an array that can be called as the array that it is, which a write makes of it.
+func (a *Analyzer) uncalled(t types.Type) types.Type {
+	return a.uncalledAs(t, func(array types.Type) types.Type {
+		spec := a.arena.CallableArray().Spec()
+		spec.List, spec.UnorderedKeys = false, true
+		return a.check.Intersect(a.arena, array, a.arena.Shape(spec))
+	})
+}
+
+func (a *Analyzer) uncalledAs(t types.Type, plain func(array types.Type) types.Type) types.Type {
+	if t.IsNil() || !a.anyOf(t, isCallableArray) {
+		return t
+	}
+	return a.arena.Map(t, func(atom types.Type) (types.Type, bool) {
+		if array, callable := callableArrayPart(atom); callable {
+			return plain(array), true
+		}
+		return atom, true
+	})
+}
+
 func callablePart(key types.Type) bool {
 	return key.Kind() == types.KindIntLit && key.IntValue() >= callableTarget && key.IntValue() <= callableMethod
 }
@@ -150,7 +192,7 @@ func (a *Analyzer) hasProperty(k codex.Class, _ bool, property string) types.Tru
 	return types.MaybeTruthy
 }
 
-func (a *Analyzer) pairTruth(pair ast.Expr, mark int) types.Truth {
+func (a *Analyzer) pairTruth(pair ast.Expr, mark int, s *scope) types.Truth {
 	shape, ok := a.evaluatedType(pair, mark)
 	if !ok || shape.Kind() != types.KindShape {
 		return types.MaybeTruthy
@@ -159,7 +201,11 @@ func (a *Analyzer) pairTruth(pair ast.Expr, mark int) types.Truth {
 	if !ok || method.Kind() != types.KindStringLit || !a.allOf(target, isObject) {
 		return types.MaybeTruthy
 	}
-	return a.testMember(target, method.Literal(), (*Analyzer).callsMethod)
+	truth := a.testMember(target, method.Literal(), (*Analyzer).callsMethod)
+	if truth == types.AlwaysTruthy && a.quietlyApart(ast.Narrow[ast.Array](pair).Items().At(0).Value(), s).missable {
+		return types.MaybeTruthy
+	}
+	return truth
 }
 
 func (a *Analyzer) testMember(target types.Type, name string, test memberTest) types.Truth {
@@ -281,10 +327,15 @@ func (a *Analyzer) classResponds(class string, receiver types.Type, method strin
 	if !ok {
 		return response{method: trinaryMaybe}
 	}
-	if look, ok := k.Method(method); ok {
+	kind := StaticCall
+	if isObject(receiver) {
+		kind = MethodCall
+	}
+	tagged := a.trustsTags(kind, k)
+	if look, ok := k.Method(method); ok && (tagged || look.Member().Origin() == codex.Declared) {
 		return response{trinaryYes, look.Member().Flags()&symbols.Static != 0}
 	}
-	if _, ok := a.extensionMethod(accessOf(k, receiver, method)); ok || a.mixesInMethod(k, receiver, method) {
+	if _, ok := a.extensionMethod(accessOf(k, receiver, method)); ok || tagged && a.mixesInMethod(k, receiver, method) {
 		return response{trinaryYes, true}
 	}
 	if k.Decl().Flags()&symbols.Final != 0 {

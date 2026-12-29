@@ -1,6 +1,7 @@
 package types
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/token"
@@ -13,6 +14,7 @@ var (
 	deferred     = unresolved | kinds(KindRecursive)
 )
 
+// Intersect gives the type of the values that are both of x and of y, built in dst.
 func (c *Checker) Intersect(dst *Arena, x, y Type) Type {
 	c.enter()
 	defer c.leave()
@@ -27,38 +29,280 @@ func (c *Checker) Intersect(dst *Arena, x, y Type) Type {
 	return t
 }
 
+// Disjoint tells whether no value is of both types, as Intersect giving never
+// does, but builds no type for it and stops at the first two atoms that meet.
+func (c *Checker) Disjoint(x, y Type) bool {
+	c.enter()
+	defer c.leave()
+	return c.disjoint(x, y)
+}
+
+func (c *Checker) disjoint(x, y Type) bool {
+	switch {
+	case x.IsNil(), y.IsNil():
+		return c.intersect(c.scratch, x, y).Kind() == KindNever
+	case !x.IsUnion() && !y.IsUnion():
+		return !c.meet(x, y)
+	case x.a == y.a && casesOfOneEnum(x, y):
+		return x.a.sharedCases(x, y).Kind() == KindNever
+	case x.NumAtoms() == 1 && x.Kind() != KindNever && holdsAtom(y, x):
+		return false
+	case x.NumAtoms()*y.NumAtoms() > manyAtoms:
+		if x.NumAtoms() > y.NumAtoms() {
+			x, y = y, x
+		}
+		return c.manyDisjoint(x, y)
+	}
+	for atom := range x.Atoms() {
+		if !c.outside(atom, y) {
+			return false
+		}
+	}
+	return true
+}
+
+// takeLineages takes the buffer for lineages, which comparing some atoms asks
+// for once more.
+func (c *Checker) takeLineages() *lineages {
+	classes := c.classes
+	c.classes = nil
+	if classes == nil {
+		return newLineages()
+	}
+	return classes
+}
+
+func (c *Checker) leaveLineages(classes *lineages) {
+	classes.reset()
+	c.classes = classes
+}
+
+func (c *Checker) outside(atom, t Type) bool {
+	n := t.NumAtoms()
+	for at := t.sharing(0, n, atom); at < n; at = t.sharing(at+1, n, atom) {
+		if c.meet(atom, t.Atom(at)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Checker) meet(x, y Type) bool {
+	switch xk, yk := x.Kind(), y.Kind(); {
+	case intKinds.has(xk) && intKinds.has(yk):
+		return !intersectRanges(x.Range(), y.Range()).empty()
+	case xk == KindEnumCase && yk == KindEnumCase:
+		return sameCase(x, y)
+	case literalKeys.has(xk) && literalKeys.has(yk):
+		return Equal(x, y)
+	case xk == KindShape && yk == KindShape:
+		return c.shapesMeet(x, y)
+	case xk == KindNamed && yk == KindNamed && c.unrelated(x, y):
+		return false
+	}
+	return c.intersectAtoms(c.scratch, x, y).Kind() != KindNever
+}
+
+// shapesMeet tells whether Intersect gives a shape for two. One that needs an item
+// of no value is still shared with a shape that contains it.
+func (c *Checker) shapesMeet(x, y Type) bool {
+	return c.allItemsMeet(x, y) || (needsNever(x) || needsNever(y)) && (c.contains(y, x) || c.contains(x, y))
+}
+
+func needsNever(shape Type) bool {
+	for item := range shape.Elems() {
+		if !item.Optional() && item.Value().Kind() == KindNever {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Checker) allItemsMeet(x, y Type) bool {
+	if !inSameKeyOrder(x, y) {
+		return false
+	}
+	some, met := c.itemsMeet(x, y)
+	if !met {
+		return false
+	}
+	some, met = c.othersMeet(y, x, some)
+	return met && (some || !x.NonEmpty() && !y.NonEmpty() || x.Unsealed() && y.Unsealed())
+}
+
+// itemsMeet tells whether no item keeps the shapes apart, and whether an array of
+// both may hold any of the items. Once it may, an item that need not be there is passed: it
+// keeps them apart only where the other shape needs it, which othersMeet looks at.
+func (c *Checker) itemsMeet(from, other Type) (some, met bool) {
+	others := keyLookup{shape: other}
+	defer others.release()
+	for at := range from.Len() {
+		item := from.At(at)
+		if some && item.Optional() {
+			continue
+		}
+		match, _ := others.item(item.Key(), at)
+		if value, optional := c.facing(item, match, other); !c.disjoint(item.Value(), value) {
+			some = true
+		} else if !optional {
+			return some, false
+		}
+	}
+	return some, true
+}
+
+// othersMeet does the same for the items of the other shape that itemsMeet did not look at.
+func (c *Checker) othersMeet(from, other Type, some bool) (_, met bool) {
+	others := keyLookup{shape: other}
+	defer others.release()
+	for at := range from.Len() {
+		item := from.At(at)
+		if some && item.Optional() {
+			continue
+		}
+		match, found := others.item(item.Key(), at)
+		if found && (item.Optional() || !match.Optional()) {
+			continue
+		}
+		if value, optional := c.facing(item, match, other); !c.disjoint(value, item.Value()) {
+			some = true
+		} else if !optional {
+			return some, false
+		}
+	}
+	return some, true
+}
+
+// facing gives what another shape holds at the key of an item, and whether arrays
+// of both shapes may lack it.
+func (c *Checker) facing(item, match, other Type) (value Type, optional bool) {
+	if !match.IsNil() {
+		return match.Value(), item.Optional() && match.Optional()
+	}
+	if other.Unsealed() {
+		if key, rest := c.restParams(other); !c.disjoint(key, item.Key()) {
+			return rest, item.Optional()
+		}
+	}
+	return c.scratch.Never(), item.Optional()
+}
+
+// manyDisjoint compares a class with those classes of the other type it may
+// extend or be extended by, and other atoms with all.
+func (c *Checker) manyDisjoint(x, y Type) bool {
+	if shareAtom(x, y) {
+		return false
+	}
+	classes := c.takeLineages()
+	defer c.leaveLineages(classes)
+	related := false
+	for atom := range x.Atoms() {
+		if c.onlyRelated(atom) {
+			classes.trace(c.h, atom)
+			classes.hold()
+			related = true
+		} else if !c.outside(atom, y) {
+			return false
+		}
+	}
+	if !related {
+		return true
+	}
+	for atom := range y.Atoms() {
+		if c.onlyRelated(atom) {
+			if classes.trace(c.h, atom); !classes.meets() {
+				continue
+			}
+		}
+		if !c.outside(atom, x) {
+			return false
+		}
+	}
+	return true
+}
+
+// shareAtom tells whether two unions have an atom in common, which both keep in the order of
+// Compare.
+func shareAtom(x, y Type) bool {
+	for i, k := 0, 0; i < x.NumAtoms() && k < y.NumAtoms(); {
+		switch order := Compare(x.Atom(i), y.Atom(k)); {
+		case order < 0:
+			i++
+		case order > 0:
+			k++
+		case x.Atom(i).Kind() != KindNever:
+			return true
+		default:
+			i++
+		}
+	}
+	return false
+}
+
+// onlyRelated tells whether t is a class that shares objects with another such
+// class only when one extends the other.
+func (c *Checker) onlyRelated(t Type) bool {
+	if t.Kind() != KindNamed {
+		return false
+	}
+	of := c.h.Filter(t.Class())
+	return of != InterfaceOnly && of != AnyClass
+}
+
+// unrelated tells whether two objects are of classes that no object can have both of.
+func (c *Checker) unrelated(x, y Type) bool {
+	return !strings.EqualFold(x.Class(), y.Class()) && c.onlyRelated(x) && c.onlyRelated(y) &&
+		!c.h.Extends(x.Class(), y.Class()) && !c.h.Extends(y.Class(), x.Class())
+}
+
 func (c *Checker) intersect(dst *Arena, x, y Type) Type {
 	switch {
 	case x.IsNil():
 		return dst.Import(y)
 	case y.IsNil(), x.NumAtoms() > 1 && Equal(x, y):
 		return dst.Import(x)
+	case x.a == dst && hasCase(x, y):
+		return y
 	case x.a == dst && casesOfOneEnum(x, y):
 		return dst.sharedCases(x, y)
 	}
-	if !c.remembers() {
+	if !c.remembers(x, y) {
 		return c.intersectUnions(dst, x, y)
 	}
-	r := typePair{x: x, y: y, dst: dst, mode: c.mode()}
+	r := typePair{x: x, y: y, dst: dst, exact: dst.exact, mode: c.mode()}
 	if met, ok := c.related.met[r]; ok {
 		return met
 	}
 	met := c.intersectUnions(dst, x, y)
-	if c.related.met == nil {
-		c.related.met = map[typePair]Type{}
-	}
-	c.related.met[r] = met
+	keepRelated(&c.related.met, r, met)
 	return met
 }
 
 func (c *Checker) intersectUnions(dst *Arena, x, y Type) Type {
+	if shared, ok := dst.sharedInts(x, y); ok {
+		return shared
+	}
 	mark := len(dst.parts)
 	defer dst.drop(mark)
-	for i := range x.NumAtoms() {
-		for j := range y.NumAtoms() {
-			t := c.intersectAtoms(dst, x.Atom(i), y.Atom(j))
-			dst.parts = append(dst.parts, t)
+	if x.NumAtoms() > searchedAtoms && onlyOf(y, searchedKinds) {
+		n := x.NumAtoms()
+		for atom := range y.Atoms() {
+			for at := x.sharing(0, n, atom); at < n; at = x.sharing(at+1, n, atom) {
+				t := c.intersectAtoms(dst, x.Atom(at), atom)
+				dst.parts = append(dst.parts, t)
+			}
 		}
+	} else {
+		n := y.NumAtoms()
+		for atom := range x.Atoms() {
+			for at := y.sharing(0, n, atom); at < n; at = y.sharing(at+1, n, atom) {
+				t := c.intersectAtoms(dst, atom, y.Atom(at))
+				dst.parts = append(dst.parts, t)
+			}
+		}
+	}
+	if len(dst.parts) == mark {
+		return dst.Never()
 	}
 	if x.narrowsBenevolently() || y.narrowsBenevolently() {
 		return dst.Benevolent(dst.parts[mark:]...)
@@ -79,16 +323,16 @@ func (c *Checker) intersectKinds(dst *Arena, x, y Type) Type {
 	case x.Kind() == KindClassString && y.Kind() == KindClassString:
 		return c.intersectClassStrings(dst, x, y)
 	case falsyMixed(y) && x.Kind() == KindMixed && !falsyMixed(x):
-		return c.falsyOf(dst, x)
+		return c.falsyOfMixed(dst, x)
 	case falsyMixed(x) && y.Kind() == KindMixed && !falsyMixed(y):
-		return c.falsyOf(dst, y)
+		return c.falsyOfMixed(dst, y)
 	case c.rawOf(x, y):
 		return dst.Import(y)
 	case c.rawOf(y, x):
 		return dst.Import(x)
-	case c.contains(y, x):
+	case !boundOf(x, y) && c.contains(y, x):
 		return dst.Import(x)
-	case c.contains(x, y):
+	case !boundOf(y, x) && c.contains(x, y):
 		return dst.Import(y)
 	}
 	if parts, n := c.split(x); n > 0 {
@@ -98,14 +342,14 @@ func (c *Checker) intersectKinds(dst *Arena, x, y Type) Type {
 		return c.intersectParts(dst, parts[:n], x)
 	}
 	if x.Kind() == KindIterable && y.Kind() != KindIterable {
-		parts := c.iterableParts(dst, x)
+		parts := c.splitIterable(dst, x, c.provenKey(dst, x))
 		return c.intersectParts(dst, parts[:], y)
 	}
 	if y.Kind() == KindIterable && x.Kind() != KindIterable {
-		parts := c.iterableParts(dst, y)
+		parts := c.splitIterable(dst, y, c.provenKey(dst, y))
 		return c.intersectParts(dst, parts[:], x)
 	}
-	if c.boundExcludes(dst, x, y) || c.boundExcludes(dst, y, x) || c.memberExcludes(dst, x, y) || c.memberExcludes(dst, y, x) {
+	if c.boundExcludes(x, y) || c.boundExcludes(y, x) || c.memberExcludes(x, y) || c.memberExcludes(y, x) {
 		return dst.Never()
 	}
 	if narrowsBound(x, y) {
@@ -129,6 +373,12 @@ func (c *Checker) intersectKinds(dst *Arena, x, y Type) Type {
 	return dst.Never()
 }
 
+// boundOf tells whether an unknown value meets a known type, which tells more of it than what
+// it lacks.
+func boundOf(unknown, known Type) bool {
+	return unknown.Kind() == KindMixed && known.Kind() != KindMixed
+}
+
 func narrowsBound(template, by Type) bool {
 	if template.Kind() != KindTemplate || freeBound(template.Bound()) {
 		return false
@@ -144,17 +394,17 @@ func (c *Checker) rawOf(raw, generic Type) bool {
 	return raw.Kind() == KindNamed && generic.Kind() == KindNamed && raw.Len() == 0 && generic.Len() > 0 && c.contains(raw, generic)
 }
 
-func (c *Checker) boundExcludes(dst *Arena, template, other Type) bool {
+func (c *Checker) boundExcludes(template, other Type) bool {
 	bound := template.Bound()
-	return !bound.IsNil() && !deferred.has(other.Kind()) && c.intersect(dst, bound, other).Kind() == KindNever
+	return !bound.IsNil() && !deferred.has(other.Kind()) && c.disjoint(bound, other)
 }
 
-func (c *Checker) memberExcludes(dst *Arena, intersection, other Type) bool {
+func (c *Checker) memberExcludes(intersection, other Type) bool {
 	if intersection.Kind() != KindIntersection || deferred.has(other.Kind()) {
 		return false
 	}
 	for member := range intersection.Elems() {
-		if c.intersect(dst, member, other).Kind() == KindNever {
+		if c.disjoint(member, other) {
 			return true
 		}
 	}
@@ -196,9 +446,9 @@ func (c *Checker) refine(dst *Arena, x, y Type) (Type, bool) {
 		}
 		return dst.Import(y), true
 	case xk == KindCallable && yk == KindCallable && !x.HasSignature() && !y.HasSignature():
-		return dst.Callable(CallableSpec{Form: max(x.Form(), y.Form()), Pure: x.Pure() || y.Pure(), Static: x.Static() || y.Static()}), true
+		return dst.Callable(CallableSpec{Form: max(x.Form(), y.Form()), Purity: max(x.Purity(), y.Purity()), Static: x.Static() || y.Static()}), true
 	case xk == KindCallable && yk == KindCallable && !y.HasSignature():
-		return dst.refineCallable(x, CallableSpec{Form: y.Form(), Pure: y.Pure(), Static: y.Static()}), true
+		return dst.refineCallable(x, CallableSpec{Form: y.Form(), Purity: y.Purity(), Static: y.Static()}), true
 	case xk == KindCallable && yk == KindString:
 		if x.Form() == Closure {
 			return dst.Never(), true
@@ -215,7 +465,7 @@ func (c *Checker) refine(dst *Arena, x, y Type) (Type, bool) {
 		}
 		return dst.refineCallable(x, CallableSpec{Form: Closure}), true
 	case xk == KindClassString && classNames.has(yk):
-		if !c.contains(dst.ClassString(x.Filter(), c.anyLate(dst, x.Of())), y) {
+		if c.namesIn(dst.ClassString(x.Filter(), dst.nameable(x.Of())), y) == AlwaysFalsy {
 			return dst.Never(), true
 		}
 		return dst.Import(y), true
@@ -234,7 +484,7 @@ func (c *Checker) refine(dst *Arena, x, y Type) (Type, bool) {
 
 func (a *Arena) refineCallable(signature Type, with CallableSpec) Type {
 	with.Form = max(with.Form, signature.Form())
-	with.Pure = with.Pure || signature.Pure()
+	with.Purity = max(with.Purity, signature.Purity())
 	with.Static = with.Static || signature.Static()
 	return a.rebuildSignature(a.Import(signature), with, sameParam, sameParam)
 }
@@ -251,6 +501,15 @@ func (c *Checker) refineMixed(dst *Arena, k MixedKind, y Type) (Type, bool) {
 	return Type{}, false
 }
 
+// falsyOfMixed leaves a value that is an object rather than a scalar as it is, since an
+// object of some builtin classes is falsy.
+func (c *Checker) falsyOfMixed(dst *Arena, m Type) Type {
+	if lacked := m.Subtracted(); m.Mixed() != MixedTruthy && !lacked.IsNil() && c.contains(lacked, c.known.scalar) && !c.disjoint(m, c.known.object) {
+		return dst.Import(m)
+	}
+	return c.falsyOf(dst, m)
+}
+
 func (c *Checker) falsyOf(dst *Arena, y Type) Type {
 	mark := len(dst.parts)
 	defer dst.drop(mark)
@@ -260,18 +519,39 @@ func (c *Checker) falsyOf(dst *Arena, y Type) Type {
 			dst.parts = append(dst.parts, dst.Import(falsy))
 		}
 	}
+	for atom := range y.Atoms() {
+		if atom.Kind() == KindNamed && c.maybeFalsy(atom.Class()) {
+			dst.parts = append(dst.parts, dst.Import(atom))
+		}
+	}
 	if len(dst.parts) == mark {
 		return dst.Never()
 	}
 	return dst.Union(dst.parts[mark:]...)
 }
 
-func (c *Checker) anyLate(dst *Arena, of Type) Type {
-	return dst.Map(of, func(atom Type) (Type, bool) {
+func (c *Checker) maybeFalsy(class string) bool {
+	return maybeFalsyObject(class) || c.h.Extends(class, token.TextSimpleXMLElement)
+}
+
+func (c *Checker) MaybeFalsyObject(class string) bool {
+	return c.maybeFalsy(class) || slices.ContainsFunc(falsyObjects[:], func(falsy string) bool { return c.h.Extends(falsy, class) })
+}
+
+// nameable gives the objects whose classes a class-string may name: any that a template can stand
+// for, and those of the class that static is declared in.
+func (a *Arena) nameable(of Type) Type {
+	return a.Map(of, func(atom Type) (Type, bool) {
+		if atom.Kind() == KindTemplate {
+			if freeBound(atom.Bound()) {
+				return a.Object(), true
+			}
+			return a.Import(atom.Bound()), true
+		}
 		if atom.Kind() != KindNamed || atom.Late() == Exact {
 			return Type{}, false
 		}
-		return dst.Named(atom.Class(), Exact), true
+		return a.Named(atom.Class(), Exact), true
 	})
 }
 
@@ -286,8 +566,10 @@ func intersectRanges(x, y Range) Range {
 	return r
 }
 
+func (r Range) empty() bool { return r.HasMin && r.HasMax && r.Min > r.Max }
+
 func (a *Arena) rangeOrNever(r Range) Type {
-	if r.HasMin && r.HasMax && r.Min > r.Max {
+	if r.empty() {
 		return a.Never()
 	}
 	return a.IntRange(r)
@@ -315,20 +597,51 @@ func constrainingOf(classString Type) Type {
 	return Type{}
 }
 
+// intersectNamed gives what two types of one class share. An object of exactly that
+// class may also be what static or $this stands for, which is often written without the
+// arguments of the class.
 func (c *Checker) intersectNamed(dst *Arena, x, y Type) (Type, bool) {
-	if !strings.EqualFold(x.Class(), y.Class()) || x.Len() != y.Len() || x.Late() != y.Late() {
+	late := x.Late() != y.Late()
+	if !strings.EqualFold(x.Class(), y.Class()) || late && !x.Instance() && !y.Instance() {
+		return Type{}, false
+	}
+	if x.Len() < y.Len() {
+		x, y = y, x
+	}
+	if x.Len() != y.Len() && (!late || y.Len() > 0) {
 		return Type{}, false
 	}
 	mark := len(dst.parts)
 	defer dst.drop(mark)
+	mayGiveNone := c.traverses(x)
 	for i := range x.Len() {
-		arg := c.intersect(dst, x.At(i), y.At(i))
-		if arg.Kind() == KindNever {
-			return arg, true
+		arg := x.At(i)
+		if i < y.Len() {
+			arg = c.intersect(dst, arg, y.At(i))
 		}
-		dst.parts = append(dst.parts, arg)
+		if arg.Kind() == KindNever && !mayGiveNone {
+			return dst.Never(), true
+		}
+		dst.parts = append(dst.parts, dst.Import(arg))
 	}
-	return dst.named(x.Class(), x.Late(), (x.n().flags|y.n().flags)&flagInstance, dst.parts[mark:]), true
+	return dst.named(x.Class(), max(x.Late(), y.Late()), (x.n().flags|y.n().flags)&flagInstance, dst.parts[mark:]), true
+}
+
+// traverses tells whether an object gives items one by one, which is of any type of items when it
+// gives none.
+func (c *Checker) traverses(t Type) bool {
+	return strings.EqualFold(t.Class(), token.TextTraversable) || c.h.Extends(t.Class(), token.TextTraversable)
+}
+
+func (c *Checker) mayBeCallableArray(callable, array Type) bool {
+	if callable.Form() == Closure || !arrayKinds.has(array.Kind()) {
+		return false
+	}
+	if array.Kind() == KindShape {
+		return c.intersect(c.scratch, c.known.callableArray, array).Kind() != KindNever
+	}
+	_, value := c.arrayParams(array)
+	return c.intersect(c.scratch, c.known.str, value).Kind() != KindNever
 }
 
 func (c *Checker) overlaps(x, y Type) bool {
@@ -343,9 +656,9 @@ func (c *Checker) overlaps(x, y Type) bool {
 	case yk == KindNamed:
 		return !c.final(y) && overlapKinds.has(xk)
 	case xk == KindCallable:
-		return overlapKinds.has(yk) || arrayKinds.has(yk) && x.Form() != Closure
+		return overlapKinds.has(yk) || c.mayBeCallableArray(x, y)
 	case yk == KindCallable:
-		return overlapKinds.has(xk) || arrayKinds.has(xk) && y.Form() != Closure
+		return overlapKinds.has(xk) || c.mayBeCallableArray(y, x)
 	}
 	return overlapKinds.has(xk) && overlapKinds.has(yk)
 }
@@ -386,8 +699,11 @@ func (c *Checker) intersectArrays(dst *Arena, x, y Type) Type {
 	}
 	kx, vx := c.iterableParams(x)
 	ky, vy := c.iterableParams(y)
-	key, value := c.intersect(dst, kx, ky), c.intersect(dst, vx, vy)
+	key, value := c.intersectKeys(dst, kx, ky), c.intersect(dst, vx, vy)
 	nonEmpty := x.NonEmpty() || y.NonEmpty()
+	if xk == KindIterable && yk == KindIterable {
+		return dst.Iterable(key, value)
+	}
 	if key.Kind() == KindNever || value.Kind() == KindNever {
 		if nonEmpty {
 			return dst.Never()
@@ -398,10 +714,18 @@ func (c *Checker) intersectArrays(dst *Arena, x, y Type) Type {
 	switch {
 	case xk == KindList || yk == KindList:
 		return dst.List(value, s)
-	case xk == KindArray || yk == KindArray:
-		return dst.Array(key, value, s)
 	}
-	return dst.Iterable(key, value)
+	return dst.Array(key, value, s)
+}
+
+func (c *Checker) intersectKeys(dst *Arena, x, y Type) Type {
+	switch {
+	case isFreeTemplate(x) && y.Kind() == KindArrayKey:
+		return dst.Import(x)
+	case isFreeTemplate(y) && x.Kind() == KindArrayKey:
+		return dst.Import(y)
+	}
+	return c.intersect(dst, x, y)
 }
 
 func (c *Checker) iterableParams(x Type) (Type, Type) {
@@ -420,7 +744,7 @@ func (c *Checker) shapeWithin(dst *Arena, shape, container Type) Type {
 	defer dst.drop(mark)
 	for item := range shape.Elems() {
 		v := c.intersect(dst, item.Value(), value)
-		if !c.contains(key, item.Key()) || v.Kind() == KindNever {
+		if c.disjoint(key, item.Key()) || v.Kind() == KindNever {
 			if !item.Optional() {
 				return dst.Never()
 			}
@@ -429,7 +753,7 @@ func (c *Checker) shapeWithin(dst *Arena, shape, container Type) Type {
 		t := dst.ShapeItem(item.Key(), v, item.Optional())
 		dst.parts = append(dst.parts, t)
 	}
-	spec := ShapeSpec{Items: dst.parts[mark:], List: shape.IsList() || container.Kind() == KindList, Unsealed: shape.Unsealed(), NonEmpty: shape.NonEmpty() || container.NonEmpty(), UnorderedKeys: !shape.KeyOrderKnown()}
+	spec := ShapeSpec{Items: dst.parts[mark:], List: shape.IsList() || container.Kind() == KindList, Unsealed: shape.Unsealed(), NonEmpty: shape.NonEmpty() || container.NonEmpty(), UnorderedKeys: !shape.KeyOrderKnown(), NextKey: shape.NextKey()}
 	if spec.Unsealed && !restless(shape) {
 		restKey, restValue := c.restParams(shape)
 		spec.RestValue = c.intersect(dst, restValue, value)
@@ -441,7 +765,7 @@ func (c *Checker) shapeWithin(dst *Arena, shape, container Type) Type {
 }
 
 func (c *Checker) intersectShapes(dst *Arena, x, y Type) Type {
-	if x.KeyOrderKnown() && y.KeyOrderKnown() && !sharesKeyOrder(x, y) {
+	if !inSameKeyOrder(x, y) {
 		return dst.Never()
 	}
 	mark := len(dst.parts)
@@ -469,27 +793,21 @@ func (c *Checker) intersectShapes(dst *Arena, x, y Type) Type {
 	return dst.Shape(spec)
 }
 
+func inSameKeyOrder(x, y Type) bool {
+	return !x.KeyOrderKnown() || !y.KeyOrderKnown() || sharesKeyOrder(x, y)
+}
+
 func (c *Checker) intersectItems(dst *Arena, from, other Type, shared bool) bool {
+	others := keyLookup{shape: other}
+	defer others.release()
 	for at := range from.Len() {
 		item := from.At(at)
-		match, found := findItem(other, item.Key(), at)
+		match, found := others.item(item.Key(), at)
 		if found && !shared {
 			continue
 		}
-		value, optional := item.Value(), item.Optional()
-		switch {
-		case found:
-			value, optional = c.intersect(dst, value, match.Value()), optional && match.Optional()
-		case other.Unsealed():
-			restKey, restValue := c.restParams(other)
-			if !c.contains(restKey, item.Key()) {
-				value = dst.Never()
-				break
-			}
-			value = c.intersect(dst, value, restValue)
-		default:
-			value = dst.Never()
-		}
+		value, optional := c.facing(item, match, other)
+		value = c.intersect(dst, item.Value(), value)
 		if value.Kind() == KindNever {
 			if !optional {
 				return false

@@ -14,6 +14,7 @@ var filters = [...]types.ClassFilter{
 	symbols.Class: types.ClassOnly, symbols.Interface: types.InterfaceOnly, symbols.Trait: types.TraitOnly, symbols.Enum: types.EnumOnly,
 }
 
+// Extends tells whether a class is, extends, implements or is an alias of ancestor.
 func (c *Codebase) Extends(class, ancestor string) bool {
 	k, ok := c.Class(class)
 	return ok && k.Extends(ancestor)
@@ -23,6 +24,9 @@ func (c *Codebase) Ancestors(class string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		k, ok := c.Class(class)
 		if !ok {
+			return
+		}
+		if original, aliased := c.Aliased(class); aliased && !yield(original) {
 			return
 		}
 		for ancestor := range k.Ancestors() {
@@ -55,6 +59,21 @@ func (c *Codebase) Invokable(class string) bool {
 	return ok
 }
 
+// NamesClass tells whether PHP finds a class by the text. A class that is loaded is found in
+// any case, but a class loader looks for the file or the alias by the name as it is written:
+// in another case than declared it is only certain of what is loaded before all else.
+func (c *Codebase) NamesClass(text string) types.Truth {
+	text = lexer.TrimLeadingSeparator(text)
+	k, ok := c.Class(text)
+	switch {
+	case !ok:
+		return types.AlwaysFalsy
+	case k.Name() == text, c.d.builtin(k.Decl().File()), c.d.index.FindsClass(text):
+		return types.AlwaysTruthy
+	}
+	return types.MaybeTruthy
+}
+
 func (c *Codebase) NamesCallable(name string) types.Truth {
 	if name == token.TextNone {
 		return types.AlwaysFalsy
@@ -83,6 +102,8 @@ func (c *Codebase) NamesCallable(name string) types.Truth {
 	return types.MaybeTruthy
 }
 
+// Construct gives the token of what is written like a function but is part of the language: exit,
+// die and clone.
 func (c *Codebase) Construct(name string) (token.Kind, bool) {
 	name = lexer.TrimLeadingSeparator(name)
 	switch {
@@ -106,6 +127,7 @@ func classPattern(name string) bool {
 	return true
 }
 
+// Invoked gives the signature of the __invoke() of an object.
 func (c *Codebase) Invoked(dst *types.Arena, named types.Type) (types.Type, bool) {
 	k, ok := c.Class(named.Class())
 	if !ok {
@@ -146,6 +168,7 @@ func (c *Codebase) Variance(class string, i int) types.Variance {
 	return types.Invariant
 }
 
+// Lift gives an object as one of a class above it, with the templates of that.
 func (c *Codebase) Lift(dst *types.Arena, named types.Type, ancestor string) (types.Type, bool) {
 	k, ok := c.Class(named.Class())
 	if !ok {
@@ -156,7 +179,8 @@ func (c *Codebase) Lift(dst *types.Arena, named types.Type, ancestor string) (ty
 	}
 	args, ok := k.ArgsOf(ancestor)
 	if !ok {
-		return types.Type{}, false
+		original, aliased := c.Aliased(ancestor)
+		return named, aliased && strings.EqualFold(k.Name(), original)
 	}
 	lifted := make([]types.Type, len(args))
 	for i, arg := range args {

@@ -8,17 +8,14 @@ import (
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
-	"github.com/stubbedev/phpkit/types"
 )
 
 const (
-	functionCompact        = "compact"
-	functionGetDefinedVars = "get_defined_vars"
-	ignoredPrefix          = "_"
-	unusedPrefix           = "unused"
+	ignoredPrefix = "_"
+	unusedPrefix  = "unused"
 )
 
-var scopeBoundFunctions = [...]string{functionCompact, token.TextExtract, token.TextFuncGetArg, token.TextFuncGetArgs, token.TextFuncNumArgs, functionGetDefinedVars}
+var scopeBoundFunctions = [...]string{token.TextCompact, token.TextExtract, token.TextFuncGetArg, token.TextFuncGetArgs, token.TextFuncNumArgs, token.TextGetDefinedVars}
 
 var unusedCodes = codes(UnusedVariable, UnusedParameter)
 
@@ -38,14 +35,19 @@ type variableUses struct {
 	args   bool
 }
 
+// variableUses starts a walk that notes in list, which is empty, what a body does with its
+// variables.
+func (a *Analyzer) variableUses(list []variableUse) variableUses {
+	a.useNames.reset()
+	return variableUses{a: a, list: list}
+}
+
 func (u *variableUses) entry(name string) int {
-	for i := range u.list {
-		if u.list[i].name == name {
-			return i
-		}
+	at := u.a.useNames.number(name)
+	if at == len(u.list) {
+		u.list = append(u.list, variableUse{name: name})
 	}
-	u.list = append(u.list, variableUse{name: name})
-	return len(u.list) - 1
+	return at
 }
 
 func (u *variableUses) readName(name string) { u.list[u.entry(name)].read = true }
@@ -79,19 +81,20 @@ func (u *variableUses) call(c ast.Call) {
 	if !ok {
 		return
 	}
+	if codex.WritesByName(name, args) {
+		u.opaque = true
+		return
+	}
 	var buf [foldBuffer]byte
 	switch string(token.AppendLowerASCII(buf[:0], name)) {
-	case token.TextExtract, functionGetDefinedVars:
+	case token.TextGetDefinedVars:
 		u.opaque = true
 	case token.TextFuncGetArgs, token.TextFuncGetArg, token.TextFuncNumArgs:
 		u.args = true
-	case functionCompact:
-		for _, arg := range args.Args().All() {
-			if lit, ok := ast.As[ast.Literal](arg.Value()); ok {
-				if t := codex.LiteralType(u.a.arena, lit, u.a.src.Text); t.Kind() == types.KindStringLit {
-					u.readName(t.Literal())
-				}
-			}
+	case token.TextCompact:
+		names, _ := u.a.compactedNames(args)
+		for _, name := range names {
+			u.readName(name)
 		}
 	}
 }
@@ -118,9 +121,9 @@ func (a *Analyzer) unused(body ast.Block) {
 	if !ok {
 		return
 	}
-	u := variableUses{a: a, list: a.flow.uses[:0]}
+	u := a.variableUses(a.flow.uses[:0])
 	for p := range member.Params() {
-		u.list = append(u.list, variableUse{name: p.Name(), written: p.Span(), param: p.Flags()&(symbols.ByRef|symbols.Promoted) == 0})
+		u.list[u.entry(p.Name())] = variableUse{name: p.Name(), written: p.Span(), param: p.Flags()&(symbols.ByRef|symbols.Promoted) == 0}
 	}
 	params := len(u.list)
 	ast.Walk(body.Node(), u.visit)
@@ -149,9 +152,9 @@ func (a *Analyzer) unusedClosureParameters(params ast.Nodes[ast.Param], body ast
 	if params.Len() == 0 || !a.reports(codes(UnusedClosureParameter)) {
 		return
 	}
-	u := variableUses{a: a, list: a.flow.uses[:0]}
+	u := a.variableUses(a.flow.uses[:0])
 	for _, p := range params.All() {
-		u.list = append(u.list, variableUse{name: ast.VariableName(a.src.Text, p.Var())})
+		u.entry(ast.VariableName(a.src.Text, p.Var()))
 	}
 	declared := len(u.list)
 	ast.Walk(body, u.visit)
@@ -195,7 +198,7 @@ func (a *Analyzer) overridesAncestor() bool {
 		if strings.EqualFold(ancestor.Name(), k.Name()) {
 			continue
 		}
-		if declaresMember(ancestor, symbols.Method, a.fn.subject.name) {
+		if ancestor.Declares(a, symbols.Method, a.fn.subject.name) {
 			return true
 		}
 	}

@@ -41,6 +41,9 @@ func Read(root project.Root) (Project, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Project{}, fmt.Errorf(errPackages, root.Dir, err)
 	}
+	for i := range packages {
+		packages[i].Dir = autoload.Physical(packages[i].Dir)
+	}
 	return Project{Host: root.Host, Autoload: autoload, Packages: packages, Sources: sources, Version: root.Version}, nil
 }
 

@@ -1,8 +1,6 @@
 package analyzer
 
 import (
-	"slices"
-
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
@@ -15,33 +13,64 @@ type passedObject struct {
 	param codex.Param
 }
 
+// passedWalk is the walk of a body for what it does to an object that it is passed. Lowest is
+// the oldest parameter still walked that the object comes to.
 type passedWalk struct {
-	a       *Analyzer
-	pending []passedObject
-	own     paramWritten
+	a      *Analyzer
+	own    paramWritten
+	lowest int
+}
+
+// passedUses keeps what is found of parameters, and which of them are still walked.
+type passedUses struct {
+	places  map[codex.Param]int
+	found   []passedUse
+	walking []int
+}
+
+type passedUse struct {
+	paramWritten
+	lowest int
+}
+
+func (u *passedUses) reset() {
+	clear(u.places)
+	clear(u.found)
+	u.found = u.found[:0]
 }
 
 type paramWritten struct {
-	ownWrites
-	computed []string
+	ownUse
+	computed propertySet
 }
 
 func (w paramWritten) computes(rest string) bool {
 	property, isProperty := propertyOf(rest)
-	return isProperty && slices.Contains(w.computed, property)
+	return isProperty && w.computed.has(property)
 }
 
 func (a *Analyzer) passedWrites(passed passedObject) paramWritten {
 	a.readsTwin(passed.to.member.File())
-	if own, ok := a.paramWrites[passed.param]; ok {
-		return own
+	return a.passedUses.found[a.passedUse(passed)].paramWritten
+}
+
+func (a *Analyzer) passedUse(passed passedObject) int {
+	u := &a.passedUses
+	if at, ok := u.places[passed.param]; ok {
+		return at
 	}
-	w := passedWalk{a: a, pending: []passedObject{passed}}
-	for i := 0; i < len(w.pending) && !w.own.unknown; i++ {
-		w.follow(w.pending[i])
+	at, depth := len(u.found), len(u.walking)
+	u.places[passed.param], u.found, u.walking = at, append(u.found, passedUse{lowest: depth}), append(u.walking, at)
+	w := passedWalk{a: a, lowest: depth}
+	w.follow(passed)
+	if u.found[at] = (passedUse{paramWritten: w.own, lowest: w.lowest}); w.lowest < depth {
+		return at
 	}
-	a.paramWrites[passed.param] = w.own
-	return w.own
+	for _, together := range u.walking[depth:] {
+		u.found[together] = passedUse{paramWritten: w.own, lowest: missing}
+	}
+	u.walking = u.walking[:depth]
+	return at
 }
 
 func (w *passedWalk) follow(object passedObject) {
@@ -50,7 +79,8 @@ func (w *passedWalk) follow(object passedObject) {
 		w.own.unknown = !w.a.cb.Builtin(object.to.member.File()) || w.a.writesArguments(object.to)
 		return
 	}
-	codex.WalkOwnCode(site.body, func(n ast.Node) bool {
+	w.a.searches(site.body.Node())
+	ast.WalkOwnCode(site.body, func(n ast.Node) bool {
 		w.enter(site, object.param, n)
 		return !w.own.unknown
 	})
@@ -103,12 +133,12 @@ func (w *passedWalk) wrote(target ast.Expr, param codex.Param, site bodySite, by
 	}
 	switch {
 	case state.Beneath:
-		w.own.properties = addName(w.own.properties, state.Property)
+		w.own.properties = w.a.withProperty(w.own.properties, state.Property)
 	case computesValue(by):
-		w.own.computed = addName(w.own.computed, state.Property)
+		w.own.computed = w.a.withProperty(w.own.computed, state.Property)
 	default:
-		w.own.properties = addName(w.own.properties, state.Property)
-		w.own.replaced = addName(w.own.replaced, state.Property)
+		w.own.properties = w.a.withProperty(w.own.properties, state.Property)
+		w.own.replaced = w.a.withProperty(w.own.replaced, state.Property)
 	}
 }
 
@@ -139,8 +169,8 @@ func (w *passedWalk) called(site bodySite, param codex.Param, call ast.MethodCal
 		}
 		own := w.a.declaredWrites(target.class, target.look)
 		w.own.unknown = w.own.unknown || own.unknown
-		w.own.properties = addNames(w.own.properties, slices.Values(own.properties))
-		w.own.replaced = addNames(w.own.replaced, slices.Values(own.replaced))
+		w.own.properties = w.own.properties.with(own.properties)
+		w.own.replaced = w.own.replaced.with(own.replaced)
 	}
 }
 
@@ -182,10 +212,16 @@ func (w *passedWalk) passedOn(site bodySite, param codex.Param, n ast.Node, is f
 	}
 }
 
+// pass adds what is done to the object where it is passed on.
 func (w *passedWalk) pass(object passedObject) {
-	if !slices.ContainsFunc(w.pending, func(known passedObject) bool { return known.param == object.param }) {
-		w.pending = append(w.pending, object)
+	next := &w.a.passedUses.found[w.a.passedUse(object)]
+	if next.lowest != missing {
+		w.lowest = min(w.lowest, next.lowest)
 	}
+	w.own.unknown = w.own.unknown || next.unknown
+	w.own.properties = w.own.properties.with(next.properties)
+	w.own.replaced = w.own.replaced.with(next.replaced)
+	w.own.computed = w.own.computed.with(next.computed)
 }
 
 func (a *Analyzer) classesOf(declared types.Type) ([]codex.Class, bool) {

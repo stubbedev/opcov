@@ -54,6 +54,14 @@ func (a *Analyzer) classNameCase(k codex.Class, written string, at ast.Span) {
 	a.breach(code, at, msgNameCase, k.Name(), written)
 }
 
+func (a *Analyzer) importedCase(written string, at ast.Span) {
+	if k, ok := a.classNamed(written); ok {
+		a.classNameCase(k, written, at)
+		return
+	}
+	a.prefixedClass(written, at)
+}
+
 func (a *Analyzer) nameCase(declared, written string, at ast.Span) {
 	if a.enabled.has(IncorrectNameCase) && miscased(declared, written) {
 		a.breach(IncorrectNameCase, at, msgNameCase, declared, written)

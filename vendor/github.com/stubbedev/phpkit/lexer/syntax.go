@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Checkpoint is a token from which the lexer can start again.
 type Checkpoint struct {
 	Token  uint32
 	Offset uint32
@@ -17,11 +18,13 @@ type Syntax struct {
 	Checkpoints []Checkpoint
 }
 
+// Unchanged counts the tokens at both ends that an edit left as they were.
 type Unchanged struct {
 	Head int
 	Tail int
 }
 
+// Edit is a change of the source: what was from Start to OldEnd is now up to NewEnd.
 type Edit struct {
 	Start  int
 	OldEnd int
@@ -32,6 +35,7 @@ func (e Edit) Shift() int { return e.NewEnd - e.OldEnd }
 
 const compareChunk = 64
 
+// Diff finds the one part in which two texts differ.
 func Diff(before, after string) Edit {
 	prefix := commonPrefix(before, after)
 	suffix := commonSuffix(before[prefix:], after[prefix:])

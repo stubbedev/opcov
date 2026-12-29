@@ -78,13 +78,17 @@ var (
 	floatKinds       = kinds(KindFloat, KindFloatLit)
 	stringKinds      = kinds(KindString, KindStringLit, KindClassString, KindClassStringLit)
 	boolKinds        = kinds(KindBool, KindTrue, KindFalse)
+	literalKeys      = kinds(KindIntLit, KindStringLit)
+	literalKinds     = kinds(KindIntLit, KindFloatLit, KindStringLit)
 	constantKinds    = kinds(KindIntLit, KindFloatLit, KindStringLit, KindClassStringLit, KindTrue, KindFalse, KindNull, KindEnumCase, KindShape)
 	scalarKinds      = intKinds | floatKinds | stringKinds | boolKinds | kinds(KindScalar, KindNumeric, KindArrayKey)
+	operandKinds     = scalarKinds | kinds(KindMixed, KindNull, KindClassConst)
 	numericKinds     = intKinds | floatKinds | kinds(KindNumeric)
 	arrayKeyKinds    = intKinds | stringKinds | kinds(KindArrayKey)
 	unresolved       = kinds(KindTemplate, KindConditional, KindIntersection, KindOperator, KindClassConst, KindAlias, KindAppliedAlias)
 )
 
+// MixedKind tells what is known of a mixed.
 type MixedKind uint8
 
 const (
@@ -94,6 +98,7 @@ const (
 	MixedFalsy
 )
 
+// StringFlags are what is known of a string: that it is not empty, is numeric, and so on.
 type StringFlags uint16
 
 const (
@@ -110,6 +115,7 @@ const (
 
 const decimalFlags = DecimalInt | NonDecimalInt
 
+// ClassFilter tells which kind of class a class-string names.
 type ClassFilter uint8
 
 const (
@@ -121,6 +127,7 @@ const (
 	numClassFilters
 )
 
+// Late tells a class from static and $this, which are of a class below in one.
 type Late uint8
 
 const (
@@ -144,11 +151,20 @@ const (
 	Closure
 )
 
+type Purity uint8
+
+const (
+	UnknownPurity Purity = iota
+	Impure
+	Pure
+)
+
 type callableBits uint8
 
 const (
 	callableClosure callableBits = 1 << iota
 	callablePure
+	callableImpure
 	callableSignature
 	callableStatic
 	callableNoDiscard
@@ -192,6 +208,8 @@ const (
 	BitwiseAnd
 	BitwiseOr
 	BitwiseXor
+	Item
+	Spread
 	numOperators
 )
 
@@ -215,12 +233,20 @@ const (
 	flagOversized
 	flagInstance
 	flagUnorderedKeys
+	flagCountsOn
 	flagOwnTemplates
 	flagPrefixed
 	flagUnresolved
 	flagApart
 	flagNarrowed
+	flagJoined
+	flagJoinedNull
+	flagJoinedItems
+	flagBesideUntyped
+	flagAlike
+	flagUntold
 
-	derivedFlags = flagTemplate | flagPrefixed
-	mixedOrigin  = flagExplicit | flagUnresolved
+	derivedFlags = flagTemplate | flagPrefixed | flagAlike
+	alikeFlags   = flagPrefixed | flagAlike
+	mixedOrigin  = flagExplicit | flagUnresolved | flagUntold | joinedOrigin
 )

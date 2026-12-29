@@ -17,12 +17,15 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Host is what is read of the machine: its files, its environment and the home directory of the
+// user.
 type Host struct {
 	FS         fs.FS
 	Environ    Environment
 	PasswdHome func() (string, error)
 }
 
+// OSHost is the machine that the program runs on. Tests give Load a Host of their own.
 func OSHost() Host {
 	return Host{FS: hostfs.OS(), Environ: Environ(os.Environ()), PasswdHome: passwdHome}
 }
@@ -35,6 +38,8 @@ func passwdHome() (string, error) {
 	return u.HomeDir, nil
 }
 
+// Source tells whether an Autoload is from the files that Composer generated or from
+// composer.json.
 type Source uint8
 
 const (
@@ -58,6 +63,7 @@ type rule struct {
 	dirs   []string
 }
 
+// Autoload finds the files of classes as the autoloader of Composer does.
 type Autoload struct {
 	source        Source
 	layout        Layout
@@ -76,6 +82,8 @@ type Autoload struct {
 	files         []string
 	includePaths  []string
 	extra         json.RawMessage
+	links         links
+	root          RootRules
 }
 
 func isAbsolute(p string) bool {
@@ -89,30 +97,43 @@ func resolve(base, p string) string {
 	return hostfs.OnVolumeOf(p, base)
 }
 
+// Load reads how Composer finds the classes of the project at dir, an absolute path: from
+// the maps in its vendor directory, or from its composer.json when there are none.
 func Load(host Host, dir string) (*Autoload, error) {
-	layout, m, err := locate(host, dir)
+	layout, m, paths, err := locate(host, dir)
 	if err != nil {
 		return nil, err
 	}
-	a := &Autoload{layout: layout, extra: m.Extra, psr4At: map[string]int{}, classMap: map[string]string{}}
+	a := &Autoload{layout: layout, extra: m.Extra, root: m.root(layout.Dir), psr4At: map[string]int{}, classMap: map[string]string{}}
 	switch err := a.readGenerated(host.FS, mapsDir(layout.VendorDir)); {
 	case errors.Is(err, errNotGenerated):
 		a.source = Manifest
-		a.addManifest(layout.Dir, m)
+		a.addManifest(m)
 	case err != nil:
+		return nil, err
+	}
+	if err := a.followLinks(paths); err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
-func (a *Autoload) Source() Source         { return a.source }
-func (a *Autoload) Layout() Layout         { return a.layout }
-func (a *Autoload) Dir() string            { return a.layout.Dir }
-func (a *Autoload) VendorDir() string      { return a.layout.VendorDir }
+// Source tells whether the rules are from the maps that Composer generated or from
+// composer.json, which knows nothing of the dependencies.
+func (a *Autoload) Source() Source    { return a.source }
+func (a *Autoload) Layout() Layout    { return a.layout }
+func (a *Autoload) Dir() string       { return a.layout.Dir }
+func (a *Autoload) VendorDir() string { return a.layout.VendorDir }
+
+// Authoritative tells that a class which is not in the class map is not looked for.
 func (a *Autoload) Authoritative() bool    { return a.authoritative }
 func (a *Autoload) IncludePaths() []string { return append([]string(nil), a.includePaths...) }
+
+// Extra is the extra section of composer.json.
 func (a *Autoload) Extra() json.RawMessage { return slices.Clone(a.extra) }
 
+// AddPSR4 adds a rule, for which prefix ends in a backslash or is empty and the directories
+// are absolute.
 func (a *Autoload) AddPSR4(prefix string, dirs ...string) error {
 	if prefix != token.TextNone && !strings.HasSuffix(prefix, token.TextNamespaceSeparator) {
 		return fmt.Errorf(errPrefix, prefix, ErrRule)
@@ -122,17 +143,18 @@ func (a *Autoload) AddPSR4(prefix string, dirs ...string) error {
 		if !filepath.IsAbs(dir) {
 			return fmt.Errorf(errRelativeDir, dir, prefix, ErrRule)
 		}
-		clean[i] = filepath.Clean(dir)
+		clean[i] = a.Physical(dir)
 	}
 	a.addPSR4(prefix, clean)
 	return nil
 }
 
+// AddClassMap sets the file of a class, an absolute path, before any that the class had.
 func (a *Autoload) AddClassMap(class, file string) error {
 	if !filepath.IsAbs(file) {
 		return fmt.Errorf(errRelativeFile, file, class, ErrRule)
 	}
-	a.mapClass(lexer.TrimLeadingSeparator(class), filepath.Clean(file))
+	a.mapClass(lexer.TrimLeadingSeparator(class), a.Physical(file))
 	return nil
 }
 

@@ -29,6 +29,7 @@ var calls = map[string]func(*builder, ast.Call){
 
 var functionScopes = [ast.NumKinds]bool{ast.KindFunctionDecl: true, ast.KindMethod: true, ast.KindClosure: true, ast.KindArrowFunction: true}
 
+// ClassDecl is the head of a class, interface, trait or enum, whichever it is.
 type ClassDecl struct {
 	Kind       ClassKind
 	Name       ast.Identifier
@@ -43,6 +44,8 @@ type ClassDecl struct {
 	Attrs      ast.Nodes[ast.AttributeGroup]
 }
 
+// ClassDeclOf reads the declaration of a class, an anonymous class, an interface, a trait or
+// an enum in one form.
 func ClassDeclOf(n ast.Node) (ClassDecl, bool) {
 	read := classDecls[n.Kind()]
 	if read == nil {
@@ -85,6 +88,8 @@ type builder struct {
 	text       []byte
 	scratch    []consteval.Part
 	guards     []guard
+	asked      []string
+	chained    ast.NodeID
 	interned   intern.Set
 	classFlags Flags
 }
@@ -101,6 +106,7 @@ var builders = sync.Pool{New: func() any {
 	return b
 }}
 
+// Parse builds the table of a source. Build does it for a tree that is there.
 func Parse(src string, version token.Version) (*Table, error) {
 	var table *Table
 	err := parser.Inspect(src, version, func(tree *ast.File) {
@@ -109,6 +115,7 @@ func Parse(src string, version token.Version) (*Table, error) {
 	return table, err
 }
 
+// Build lists what a file declares and includes. The table keeps nothing of the tree.
 func Build(tree *ast.File, src string, table *names.Table) *Table {
 	return BuildFor(tree.Version, tree, src, table)
 }
@@ -128,6 +135,7 @@ func BuildFor(version token.Version, tree *ast.File, src string, table *names.Ta
 func (b *builder) release() {
 	b.interned.Reset()
 	b.src, b.names, b.scope, b.symbolic = token.TextNone, nil, nil, consteval.Options{}
+	b.chained = 0
 	b.top, b.local = consteval.Evaluator{}, consteval.Evaluator{}
 	b.t = records{
 		classes: b.t.classes[:0], members: b.t.members[:0], params: b.t.params[:0], functions: b.t.functions[:0],
@@ -135,7 +143,8 @@ func (b *builder) release() {
 	}
 	clear(b.scratch[:cap(b.scratch)])
 	clear(b.guards[:cap(b.guards)])
-	b.text, b.scratch, b.guards = b.text[:0], b.scratch[:0], b.guards[:0]
+	clear(b.asked[:cap(b.asked)])
+	b.text, b.scratch, b.guards, b.asked = b.text[:0], b.scratch[:0], b.guards[:0], b.asked[:0]
 	builders.Put(b)
 }
 
@@ -251,6 +260,7 @@ func (b *builder) runs(n ast.Node) {
 			g.body = i.Else().Span()
 			b.guards = append(b.guards, g)
 		}
+		b.ask(i.Cond())
 	case ast.KindElseIf:
 		e := ast.Narrow[ast.ElseIf](n)
 		b.guardWhenUndefined(e.Cond(), e.Body().Span())
@@ -258,7 +268,7 @@ func (b *builder) runs(n ast.Node) {
 		bin := ast.Narrow[ast.Binary](n)
 		switch bin.Op() {
 		case token.BooleanAnd, token.And:
-			b.guardWhenUndefined(bin.Left(), bin.Right().Span())
+			b.guardChain(bin)
 		case token.BooleanOr, token.Or:
 			if g, ok := b.checked(bin.Left()); ok {
 				g.body = bin.Right().Span()
@@ -266,6 +276,35 @@ func (b *builder) runs(n ast.Node) {
 			}
 		}
 	}
+}
+
+// guardChain guards what follows each operand of a chain of && by it, when the
+// outermost && is visited, which comes first.
+func (b *builder) guardChain(outer ast.Binary) {
+	visited := outer.ID() == b.chained
+	b.chained = 0
+	if left, ok := conjunction(outer.Left()); ok {
+		b.chained = left.ID()
+	}
+	if visited {
+		return
+	}
+	end := outer.Span().End
+	for bin := outer; ; {
+		follows := ast.Span{Start: bin.Right().Span().Start, End: end}
+		left, ok := conjunction(bin.Left())
+		if !ok {
+			b.guardWhenUndefined(bin.Left(), follows)
+			return
+		}
+		b.guardWhenUndefined(left.Right(), follows)
+		bin = left
+	}
+}
+
+func conjunction(e ast.Expr) (ast.Binary, bool) {
+	bin, ok := ast.As[ast.Binary](e)
+	return bin, ok && (bin.Op() == token.BooleanAnd || bin.Op() == token.And)
 }
 
 func (b *builder) guardWhenUndefined(cond ast.Expr, body ast.Span) {
@@ -277,11 +316,23 @@ func (b *builder) guardWhenUndefined(cond ast.Expr, body ast.Span) {
 			b.guards = append(b.guards, g)
 		}
 	case ast.KindBinary:
-		bin := ast.Narrow[ast.Binary](cond.Node())
-		if op := bin.Op(); op == token.BooleanAnd || op == token.And {
+		if bin, ok := conjunction(cond); ok {
 			b.guardWhenUndefined(bin.Left(), body)
 			b.guardWhenUndefined(bin.Right(), body)
 		}
+	}
+}
+
+// ask notes the constants without which code does not run. Where one is defined after it,
+// other code may have given it another value.
+func (b *builder) ask(cond ast.Expr) {
+	if bin, ok := conjunction(cond); ok {
+		b.ask(bin.Left())
+		b.ask(bin.Right())
+		return
+	}
+	if g, ok := b.checked(cond); ok && g.sym == names.Constant {
+		b.asked = append(b.asked, g.name)
 	}
 }
 
@@ -367,10 +418,13 @@ func VisibilityOf(k token.Kind) (Visibility, bool) {
 	return v - 1, v != 0
 }
 
+// Modifiers gives the visibility, that for writing, as SetVisibility tells, and the flags.
 func Modifiers(ms ast.Nodes[ast.Modifier]) (Visibility, Visibility, Flags) {
 	return PropertyModifiers(ms, 0)
 }
 
+// PropertyModifiers is Modifiers for a property, which is readonly when the flags of its
+// class say so.
 func PropertyModifiers(ms ast.Nodes[ast.Modifier], class Flags) (Visibility, Visibility, Flags) {
 	vis, set := Public, Public
 	flags := class & Readonly
@@ -584,6 +638,9 @@ func (b *builder) define(c ast.Call) {
 	if b.guarded(c.Span(), names.Constant, name) {
 		flags |= Guarded
 	}
+	if slices.ContainsFunc(b.asked, func(asked string) bool { return names.SameName(names.Constant, asked, name) }) {
+		flags |= Asked
+	}
 	b.t.constants = append(packed.Reserve(b.t.constants, 1), constantRecord{
 		name: b.internString(name), span: c.Span(), nameSpan: args.At(0).Value().Span(), value: spanOf(args.At(1).Value()),
 		parts: b.valueParts(args.At(1).Value()), flags: flags,
@@ -609,7 +666,7 @@ func (b *builder) classAlias(c ast.Call) {
 }
 
 func (b *builder) include(inc ast.Include) {
-	r := includeRecord{kind: inc.Token(), span: inc.Span()}
+	r := includeRecord{kind: inc.Token(), span: inc.Span(), local: b.scope == &b.local}
 	if v := b.scope.Eval(inc.Operand()); v.Known() {
 		var p string
 		r.base, p = includePath(v)
@@ -654,6 +711,7 @@ func includePath(v consteval.Value) (PathBase, string) {
 	return PathBaseOf(s), filepath.Clean(s)
 }
 
+// PathBaseOf tells what PHP takes the path of an include as relative to.
 func PathBaseOf(s string) PathBase {
 	switch {
 	case s == token.TextNone:

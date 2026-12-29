@@ -48,7 +48,7 @@ func modelBuilder(cb *codex.Codebase, k codex.Class, arena *types.Arena) string 
 
 func useBuilder(cb *codex.Codebase, k codex.Class) (types.Type, bool) {
 	if look, ok := k.Method(builderFromAttribute); ok {
-		for call := range look.Member().Calls() {
+		for call := range look.Member().Body(cb).Calls() {
 			if strings.EqualFold(call, resolveClassAttribute) {
 				return inheritedAttributeArg(cb, k, classUseBuilder, useBuilderParam)
 			}

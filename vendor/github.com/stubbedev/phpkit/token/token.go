@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 )
 
+// Version is a minor version of PHP.
 type Version uint8
 
 var ErrFutureVersion = errors.New(msgFutureVersion)
@@ -27,8 +28,10 @@ const (
 	Latest = PHP86
 )
 
+// ParseVersion takes major.minor, with or without more behind it. One before 7.4 counts as
+// PHP74 and a later PHP 8 than is known as Latest. One after PHP 8 is an error.
 func ParseVersion(s string) (Version, error) {
-	parts := strings.SplitN(s, versionSeparator, 3)
+	parts := strings.SplitN(s, VersionSeparator, 3)
 	if len(parts) < 2 {
 		return 0, fmt.Errorf(errVersionFormat, s)
 	}
@@ -49,10 +52,10 @@ func ParseVersion(s string) (Version, error) {
 }
 
 const (
-	versionSeparator   = "."
+	VersionSeparator   = "."
 	versionOnwards     = "+"
-	majorIDStep        = 10000
-	minorIDStep        = 100
+	MajorIDStep        = 10000
+	MinorIDStep        = 100
 	msgFutureVersion   = "a major version after PHP 8"
 	errVersionFormat   = "PHP version %q: want major.minor"
 	errVersionNumber   = errVersionFormat + ": %w"
@@ -61,11 +64,13 @@ const (
 
 func (v Version) String() string {
 	major, minor := v.parts()
-	return major + versionSeparator + minor
+	return major + VersionSeparator + minor
 }
 
+// Onwards is String with a plus, as in 8.1+.
 func (v Version) Onwards() string { return v.String() + versionOnwards }
 
+// Digits is String without the dot, as in 81.
 func (v Version) Digits() string {
 	major, minor := v.parts()
 	return major + minor
@@ -83,9 +88,10 @@ func (v Version) numbers() (major, minor int) {
 	return 8, int(v - PHP80)
 }
 
+// ID is the PHP_VERSION_ID of the first release.
 func (v Version) ID() int64 {
 	major, minor := v.numbers()
-	return int64(major)*majorIDStep + int64(minor)*minorIDStep
+	return int64(major)*MajorIDStep + int64(minor)*MinorIDStep
 }
 
 type Kind uint8
@@ -644,6 +650,8 @@ var specs = [NumKinds]spec{
 	Ampersand:    charSpec(CharAmpersand),
 }
 
+// String is the name that PHP gives the token, as token_name() does, or the character for
+// one that has none.
 func (k Kind) String() string {
 	return specs[k].php
 }
@@ -667,6 +675,7 @@ var introduced = [NumKinds]Version{
 	AmpersandNotFollowedByVarOrVararg: PHP81,
 }
 
+// Canonical is Ampersand for both tokens that PHP makes of it, and any other kind as it is.
 func (k Kind) Canonical() Kind {
 	switch k {
 	case AmpersandFollowedByVarOrVararg, AmpersandNotFollowedByVarOrVararg:
@@ -675,6 +684,8 @@ func (k Kind) Canonical() Kind {
 	return k
 }
 
+// Connective is BooleanAnd for && and and, BooleanOr for || and or, and Invalid for any
+// other.
 func (k Kind) Connective() Kind {
 	switch k {
 	case BooleanAnd, And:
@@ -685,14 +696,17 @@ func (k Kind) Connective() Kind {
 	return Invalid
 }
 
+// Text is how the token is written, and empty where that differs from one to the next.
 func (k Kind) Text() string {
 	return specs[k].text
 }
 
+// In tells whether PHP has the token in a version.
 func (k Kind) In(v Version) bool {
 	return introduced[k] <= v
 }
 
+// IsCharacter tells whether token_get_all() gives the token as a string and not as an array.
 func (k Kind) IsCharacter() bool {
 	return specs[k].php == specs[k].text
 }
@@ -701,6 +715,7 @@ func (k Kind) IsTrivia() bool {
 	return k == Whitespace || k == Comment || k == DocComment
 }
 
+// IsAssignment tells whether the token is = or one such as +=.
 func (k Kind) IsAssignment() bool {
 	return k == Equals || k >= PlusEqual && k <= PowEqual
 }
@@ -709,8 +724,9 @@ func (k Kind) IsVisibility() bool {
 	return k == Public || k == Protected || k == Private
 }
 
+// IsSemiReserved tells whether a member may have the token as its name.
 func (k Kind) IsSemiReserved() bool {
-	return k == Identifier || k >= Abstract && k <= TraitConst
+	return k == Identifier || k >= Abstract && k <= TraitConst && k != HaltCompiler
 }
 
 const LongestKeyword = len(TextHaltCompiler)
@@ -755,6 +771,8 @@ var keywords = func() (t keywordTable) {
 	return t
 }()
 
+// Keyword finds the kind of a word, without regard to case, in the latest version: Kind.In
+// tells for others.
 func Keyword(label string) (Kind, bool) {
 	if len(label) == 0 || len(label) > LongestKeyword || label[0] >= utf8.RuneSelf {
 		return Invalid, false
@@ -829,6 +847,8 @@ var loneCharacters = func() (alone [256]Kind) {
 	return alone
 }()
 
+// Punctuator gives the longest operator or character that src, which is not empty, starts
+// with, and its length.
 func Punctuator(src string, v Version) (Kind, int) {
 	if k := loneCharacters[src[0]]; k != Invalid {
 		return k, 1
@@ -856,6 +876,7 @@ var modifierSets = func() map[string]Kind {
 	return m
 }()
 
+// ModifierSet finds the kind of private(set) and the like, in lower case without spaces.
 func ModifierSet(lower string) (Kind, bool) {
 	k, ok := modifierSets[lower]
 	return k, ok

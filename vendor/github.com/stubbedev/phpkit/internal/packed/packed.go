@@ -2,6 +2,7 @@ package packed
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"unsafe"
 
@@ -78,4 +79,34 @@ func Reserve[S ~[]T, T any](s S, n int) S {
 		return s
 	}
 	return slices.Grow(s, max(n, 2*cap(s)-len(s)))
+}
+
+// Same compares records, or a struct that holds slices of them, field by field.
+// What points into something else is known to refer, which compares what it stands
+// for.
+func Same(x, y reflect.Value, refer func(x, y reflect.Value) (same, known bool)) bool {
+	if same, known := refer(x, y); known {
+		return same
+	}
+	switch x.Kind() {
+	case reflect.Struct:
+		for i := range x.NumField() {
+			if !Same(x.Field(i), y.Field(i), refer) {
+				return false
+			}
+		}
+		return true
+	case reflect.Slice:
+		if x.Len() != y.Len() {
+			return false
+		}
+		for i := range x.Len() {
+			if !Same(x.Index(i), y.Index(i), refer) {
+				return false
+			}
+		}
+		return true
+	default:
+		return x.Equal(y)
+	}
 }

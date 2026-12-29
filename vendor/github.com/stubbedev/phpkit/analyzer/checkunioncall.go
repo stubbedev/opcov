@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"math"
+	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/phpdoc"
@@ -18,11 +19,16 @@ type arity struct {
 }
 
 type unionCall struct {
-	opened    bool
 	from      int
 	calls     []joinedCall
 	params    []parameter
-	arguments []Issue
+	arguments []unionArgument
+}
+
+type unionArgument struct {
+	Issue
+	coercedTo types.Type
+	reported  bool
 }
 
 type joinedCall struct {
@@ -41,8 +47,8 @@ func (a *Analyzer) openUnionCall() unionMark {
 }
 
 func (a *Analyzer) takeUnionCall() bool {
-	opened := a.union.opened
-	a.union.opened = false
+	opened := a.unionOpened
+	a.unionOpened = false
 	return opened
 }
 
@@ -52,7 +58,43 @@ func (a *Analyzer) closeUnionCall(mark unionMark) {
 	}
 	a.union.calls, a.union.from = a.union.calls[:a.union.from], mark.from
 	arguments := a.union.arguments[mark.arguments:]
-	for i, issue := range arguments {
+	if a.infersAsPsalm() {
+		a.checkEachArgument(arguments)
+	} else {
+		a.checkJoinedArguments(arguments)
+	}
+	a.union.arguments = a.union.arguments[:mark.arguments]
+}
+
+func (a *Analyzer) dropTakenByOne(mark unionMark) {
+	arguments := a.union.arguments[mark.arguments:]
+	kept := slices.DeleteFunc(arguments, func(arg unionArgument) bool {
+		declared, given := arg.types[0], arg.types[1]
+		return !isUnknown(given) && a.accepts(declared, given) != acceptsAll && a.widerThan(given, declared) &&
+			slices.ContainsFunc(arguments, func(other unionArgument) bool {
+				return other.Span == arg.Span && a.accepts(other.types[0], given) == acceptsAll
+			})
+	})
+	a.union.arguments = a.union.arguments[:mark.arguments+len(kept)]
+}
+
+func (a *Analyzer) checkEachArgument(arguments []unionArgument) {
+	for i := range arguments {
+		if arg := &arguments[i]; !reportedAt(arguments, arg.Span) {
+			arg.reported = a.checkArgument(arg.Issue)
+		}
+	}
+	for i := range arguments {
+		if arg := &arguments[i]; !arg.coercedTo.IsNil() && !reportedAt(arguments, arg.Span) {
+			arg.reported = true
+			a.coercedArgument(arg.Issue, arg.coercedTo)
+		}
+	}
+}
+
+func (a *Analyzer) checkJoinedArguments(arguments []unionArgument) {
+	for i, arg := range arguments {
+		issue := arg.Issue
 		if sharesSpan(arguments[:i], issue) {
 			continue
 		}
@@ -66,7 +108,6 @@ func (a *Analyzer) closeUnionCall(mark unionMark) {
 		a.typeBuf = a.typeBuf[:buffered]
 		a.checkArgument(issue)
 	}
-	a.union.arguments = a.union.arguments[:mark.arguments]
 }
 
 func (a *Analyzer) joinCallee(c callee, args []argument, at ast.Span) {
@@ -107,7 +148,11 @@ func (a *Analyzer) checkJoined(call joinedCall) {
 	a.pairs, a.union.params = a.pairs[:mark], a.union.params[:call.params]
 }
 
-func sharesSpan(issues []Issue, issue Issue) bool {
+func reportedAt(arguments []unionArgument, at ast.Span) bool {
+	return slices.ContainsFunc(arguments, func(arg unionArgument) bool { return arg.reported && arg.Span == at })
+}
+
+func sharesSpan(issues []unionArgument, issue Issue) bool {
 	for i := range issues {
 		if issues[i].Span == issue.Span {
 			return true
@@ -141,15 +186,16 @@ func (a *Analyzer) checkArity(n arity) {
 	}
 }
 
-func (a *Analyzer) checkArgument(issue Issue) {
-	if code, rejected := a.argumentCode(issue.types[0], issue.types[1]); rejected {
-		issue.Code = code
+func (a *Analyzer) checkArgument(issue Issue) (rejected bool) {
+	issue.Code, rejected = a.argumentCode(issue.types[0], issue.types[1])
+	if rejected {
 		a.report(issue)
 	}
+	return rejected
 }
 
 func (a *Analyzer) argumentCode(declared, given types.Type) (code Code, rejected bool) {
-	if a.infersFromValidParts() && isUnknown(given) && !a.uncheckedMixed(given) && a.anyOf(declared, unboundTemplate) {
+	if a.infersAsPsalm() && isUnknown(given) && !a.uncheckedMixed(given) && a.anyOf(declared, unboundTemplate) {
 		return InvalidArgument, true
 	}
 	switch a.accepts(declared, given) {

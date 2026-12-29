@@ -67,6 +67,8 @@ type resolver struct {
 
 var resolvers = sync.Pool{New: func() any { return &resolver{interned: intern.New()} }}
 
+// Resolve finds the full name of every class, function and constant that a file names or
+// declares.
 func Resolve(tree *ast.File, src string) *Table {
 	return Update(nil, tree, src, nil)
 }
@@ -82,6 +84,8 @@ func Inspect(tree *ast.File, src string, use func(*Table)) {
 	use(&r.lent)
 }
 
+// Update resolves the names of a file that was edited, taking what lies in the reused parts
+// from prev.
 func Update(prev *Table, tree *ast.File, src string, reused []ast.Relocation) *Table {
 	r := resolvers.Get().(*resolver)
 	defer r.release()

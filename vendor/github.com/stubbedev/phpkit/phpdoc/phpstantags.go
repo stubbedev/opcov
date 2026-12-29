@@ -30,12 +30,15 @@ var phpstanTags = func() map[string]struct{} {
 	return known
 }()
 
+// UnknownPHPStanTag tells whether a name without its @ starts with phpstan- and is not one
+// that PHPStan has.
 func UnknownPHPStanTag(name string) bool {
 	rest, prefixed := strings.CutPrefix(name, prefixPHPStan)
 	_, known := phpstanTags[rest]
 	return prefixed && !known
 }
 
+// NamesUnknownPHPStanTag tells whether any tag in a text is an UnknownPHPStanTag.
 func NamesUnknownPHPStanTag(text string) bool {
 	for {
 		at := strings.Index(text, TextPHPStanTag)

@@ -219,8 +219,8 @@ func (c *composition) collisions(same []broughtMethod) {
 	held := same[0]
 	for _, m := range same[1:] {
 		switch {
-		case m.look.Member() == held.look.Member() && m.visibility == held.visibility, abstract(m.look):
-		case abstract(held.look):
+		case m.look.Member() == held.look.Member() && m.visibility == held.visibility, m.look.Abstract():
+		case held.look.Abstract():
 			held = m
 		default:
 			c.breach(m.from.at, msgTraitCollision, m.from.Name(), m.look.Name(), held.from.Name(), held.look.Name(), c.k.Name())

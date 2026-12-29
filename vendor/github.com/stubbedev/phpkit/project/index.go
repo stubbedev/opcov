@@ -1,7 +1,9 @@
 package project
 
 import (
+	"cmp"
 	"hash/maphash"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Index has what the files of a project declare, by name.
 type Index struct {
 	version      token.Version
 	autoload     *composer.Autoload
@@ -34,7 +37,10 @@ type Index struct {
 	supply       supplies
 }
 
-const builtinsFile fileID = 0
+const (
+	builtinsFile fileID = 0
+	anywhere            = token.TextNone
+)
 
 type declarations struct {
 	classes   declared[symbols.ClassSymbol]
@@ -43,6 +49,7 @@ type declarations struct {
 	constants declared[symbols.ConstantSymbol]
 }
 
+// New makes an empty index over the symbols of PHP itself.
 func New(autoload *composer.Autoload, version token.Version) *Index {
 	return newIndex(autoload, version, func() *symbols.Table { return builtins.Table(version) })
 }
@@ -86,6 +93,7 @@ type indexed struct {
 	table *symbols.Table
 }
 
+// Set puts the symbols of a file in place of those it had.
 func (x *Index) Set(path string, t *symbols.Table) {
 	x.Remove(path)
 	id := fileID(len(x.files))
@@ -104,10 +112,17 @@ func (x *Index) Set(path string, t *symbols.Table) {
 func (x *Index) indexed(path string) (indexed, bool) {
 	id, ok := x.ids[hostfs.Key(path)]
 	if !ok {
+		id, ok = x.ids[hostfs.Key(x.Physical(path))]
+	}
+	if !ok {
 		return indexed{}, false
 	}
 	return x.files[id], true
 }
+
+// Physical gives the path under which a file is to be set, for one that may lead through the
+// symbolic links of the project.
+func (x *Index) Physical(path string) string { return physical(x.autoload, path) }
 
 func (x *Index) declare(id fileID) {
 	d := &x.decls
@@ -125,6 +140,7 @@ func (x *Index) declarations() *declarations {
 	return &x.decls
 }
 
+// Remove takes the symbols of a file out.
 func (x *Index) Remove(path string) {
 	key := hostfs.Key(path)
 	id, ok := x.ids[key]
@@ -143,11 +159,14 @@ func (x *Index) Remove(path string) {
 	x.forgetSupplied()
 }
 
+// SetLoadOrder names the files that run before all others, which decides between two
+// declarations of a name.
 func (x *Index) SetLoadOrder(files []string) {
 	x.loadFirst = slices.Clone(files)
 	x.graph = nil
 }
 
+// Table gives the symbols of a file, also of one that SupplyClasses made.
 func (x *Index) Table(path string) (*symbols.Table, bool) {
 	if f, ok := x.indexed(path); ok {
 		return f.table, true
@@ -156,8 +175,10 @@ func (x *Index) Table(path string) (*symbols.Table, bool) {
 	return c.table, ok
 }
 
+// Len gives how many files the index has.
 func (x *Index) Len() int { return len(x.ids) }
 
+// AutoloadFile gives the file of the index in which Composer looks for a class.
 func (x *Index) AutoloadFile(class string) (string, bool) {
 	if x.autoload == nil {
 		return token.TextNone, false
@@ -182,21 +203,26 @@ type located interface{ Span() ast.Span }
 
 type policy[S located] struct {
 	autoloaded func() (string, bool)
+	runsIn     func(S) bool
 	undecided  func([]Decl[S]) (Decl[S], bool)
 }
 
 var (
-	aliasPolicy    = policy[symbols.AliasSymbol]{notAutoloaded, onlyWhere(alwaysRuns[symbols.AliasSymbol])}
-	functionPolicy = policy[symbols.FunctionSymbol]{notAutoloaded, onlyWhere(unguarded[symbols.FunctionSymbol])}
-	constantPolicy = policy[symbols.ConstantSymbol]{notAutoloaded, onlyWhere(unguarded[symbols.ConstantSymbol])}
+	aliasPolicy         = policy[symbols.AliasSymbol]{notAutoloaded, alwaysRuns[symbols.AliasSymbol], lastPath[symbols.AliasSymbol]}
+	functionPolicy      = policy[symbols.FunctionSymbol]{notAutoloaded, unguarded[symbols.FunctionSymbol], lastUnguarded[symbols.FunctionSymbol]}
+	constantPolicy      = policy[symbols.ConstantSymbol]{notAutoloaded, unguarded[symbols.ConstantSymbol], lastUnguarded[symbols.ConstantSymbol]}
+	constantValuePolicy = policy[symbols.ConstantSymbol]{notAutoloaded, unguarded[symbols.ConstantSymbol], onlyUnguarded[symbols.ConstantSymbol]}
 )
-
-func onlyWhere[S any](keep func(S) bool) func([]Decl[S]) (Decl[S], bool) {
-	return func(decls []Decl[S]) (Decl[S], bool) { return only(decls, keep) }
-}
 
 func lastPath[S any](decls []Decl[S]) (Decl[S], bool) {
 	return slices.MaxFunc(decls, func(a, b Decl[S]) int { return strings.Compare(a.Path, b.Path) }), true
+}
+
+func lastUnguarded[S flagged](decls []Decl[S]) (Decl[S], bool) {
+	guards := func(d Decl[S]) symbols.Flags { return d.Symbol.Flags() & symbols.Guarded }
+	return slices.MaxFunc(decls, func(a, b Decl[S]) int {
+		return cmp.Or(cmp.Compare(guards(b), guards(a)), strings.Compare(a.Path, b.Path))
+	}), true
 }
 
 type precedence struct {
@@ -219,10 +245,10 @@ func earliest[S any](decls []Decl[S], rank func(Decl[S]) (uint32, bool)) (Decl[S
 	return decls[first], true
 }
 
-func only[S any](decls []Decl[S], keep func(S) bool) (Decl[S], bool) {
+func onlyUnguarded[S flagged](decls []Decl[S]) (Decl[S], bool) {
 	found := -1
 	for i, d := range decls {
-		if !keep(d.Symbol) {
+		if !unguarded(d.Symbol) {
 			continue
 		}
 		if found >= 0 {
@@ -236,7 +262,10 @@ func only[S any](decls []Decl[S], keep func(S) bool) (Decl[S], bool) {
 	return decls[found], true
 }
 
-func choose[S located](decls []Decl[S], p policy[S], order precedence) (Decl[S], bool) {
+func choose[S located](decls []Decl[S], from string, p policy[S], order precedence) (Decl[S], bool) {
+	if i := slices.IndexFunc(decls, func(d Decl[S]) bool { return d.Path == from && p.runsIn(d.Symbol) }); i >= 0 {
+		return decls[i], true
+	}
 	if file, ok := p.autoloaded(); ok {
 		if i := slices.IndexFunc(decls, func(d Decl[S]) bool { return d.Path == file }); i >= 0 {
 			return decls[i], true
@@ -256,6 +285,7 @@ func choose[S located](decls []Decl[S], p policy[S], order precedence) (Decl[S],
 	return p.undecided(decls)
 }
 
+// Classes gives every declaration of a class.
 func (x *Index) Classes(name string) []Decl[symbols.ClassSymbol] {
 	name = lexer.TrimLeadingSeparator(name)
 	if decls := x.declarations().classes.matches(x.files, name); len(decls) > 0 {
@@ -267,13 +297,14 @@ func (x *Index) Classes(name string) []Decl[symbols.ClassSymbol] {
 	return nil
 }
 
+// Class gives the declaration of a class that PHP would load.
 func (x *Index) Class(name string) (Decl[symbols.ClassSymbol], bool) {
 	return x.class(lexer.TrimLeadingSeparator(name), nil)
 }
 
 func (x *Index) class(name string, seen map[string]bool) (Decl[symbols.ClassSymbol], bool) {
 	autoloaded := func() (string, bool) { return x.AutoloadFile(name) }
-	if d, ok := chosen(&x.declarations().classes, x.files, name, policy[symbols.ClassSymbol]{autoloaded, lastPath[symbols.ClassSymbol]}, x.precedence()); ok {
+	if d, ok := chosen(&x.declarations().classes, x.files, name, anywhere, policy[symbols.ClassSymbol]{autoloaded, alwaysRuns[symbols.ClassSymbol], lastPath[symbols.ClassSymbol]}, x.precedence()); ok {
 		return d, true
 	}
 	if d, ok := x.aliased(name, seen); ok {
@@ -283,7 +314,7 @@ func (x *Index) class(name string, seen map[string]bool) (Decl[symbols.ClassSymb
 }
 
 func (x *Index) aliased(name string, seen map[string]bool) (Decl[symbols.ClassSymbol], bool) {
-	alias, ok := chosen(&x.declarations().aliases, x.files, name, aliasPolicy, x.precedence())
+	alias, ok := chosen(&x.declarations().aliases, x.files, name, anywhere, aliasPolicy, x.precedence())
 	if !ok {
 		return Decl[symbols.ClassSymbol]{}, false
 	}
@@ -298,22 +329,83 @@ func (x *Index) aliased(name string, seen map[string]bool) (Decl[symbols.ClassSy
 	return x.class(alias.Symbol.Original(), seen)
 }
 
+// Aliases gives the calls of class_alias() that make a name.
 func (x *Index) Aliases(name string) []Decl[symbols.AliasSymbol] {
 	return x.declarations().aliases.matches(x.files, lexer.TrimLeadingSeparator(name))
 }
 
+// FindsClass tells whether PHP certainly finds a class that the project has by a name in the case it
+// is written in: one that is declared so, as a class or by class_alias(), or that the files
+// declare which run before all others.
+func (x *Index) FindsClass(name string) bool {
+	name = lexer.TrimLeadingSeparator(name)
+	return slices.ContainsFunc(x.Classes(name), func(d Decl[symbols.ClassSymbol]) bool {
+		_, first := x.loadOrder[hostfs.Key(d.Path)]
+		return d.Symbol.Name() == name || first && unguarded(d.Symbol)
+	}) || slices.ContainsFunc(x.Aliases(name), func(d Decl[symbols.AliasSymbol]) bool { return d.Symbol.Name() == name })
+}
+
+// OnlyClass tells whether a class has one declaration, and no more.
+func (x *Index) OnlyClass(name string) bool {
+	name = lexer.TrimLeadingSeparator(name)
+	d := x.declarations().classes
+	if _, _, declared := d.matching(x.files, d.heads[d.hash(name)], name); declared {
+		return d.once(x.files, name)
+	}
+	_, supplied := x.supplied(name)
+	return supplied
+}
+
+// OnlyFunction is OnlyClass for a function.
+func (x *Index) OnlyFunction(name string) bool {
+	return x.declarations().functions.once(x.files, lexer.TrimLeadingSeparator(name))
+}
+
+// Functions gives every declaration of a function.
 func (x *Index) Functions(name string) []Decl[symbols.FunctionSymbol] {
 	return x.declarations().functions.matches(x.files, lexer.TrimLeadingSeparator(name))
 }
 
+// Function gives the declaration of a function that is used where several are.
 func (x *Index) Function(name string) (Decl[symbols.FunctionSymbol], bool) {
-	return chosen(&x.declarations().functions, x.files, lexer.TrimLeadingSeparator(name), functionPolicy, x.precedence())
+	return x.FunctionFrom(anywhere, name)
 }
 
+// FunctionFrom gives the declaration that a call in file reaches: one in the same file goes
+// first.
+func (x *Index) FunctionFrom(file, name string) (Decl[symbols.FunctionSymbol], bool) {
+	return chosen(&x.declarations().functions, x.files, lexer.TrimLeadingSeparator(name), file, functionPolicy, x.precedence())
+}
+
+// Constants gives every definition of a constant.
 func (x *Index) Constants(name string) []Decl[symbols.ConstantSymbol] {
 	return x.declarations().constants.matches(x.files, lexer.TrimLeadingSeparator(name))
 }
 
+// ConstantNames gives the names of all constants that the files define.
+func (x *Index) ConstantNames() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		x.declarations()
+		for _, f := range x.files {
+			if f.table == nil {
+				continue
+			}
+			for k := range f.table.Constants() {
+				if !yield(k.Name()) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Constant gives the definition of a constant that is used where several are.
 func (x *Index) Constant(name string) (Decl[symbols.ConstantSymbol], bool) {
-	return chosen(&x.declarations().constants, x.files, lexer.TrimLeadingSeparator(name), constantPolicy, x.precedence())
+	return x.ConstantFrom(anywhere, name)
+}
+
+// ConstantFrom gives the definition that a use in file reaches: one in the same file goes
+// first.
+func (x *Index) ConstantFrom(file, name string) (Decl[symbols.ConstantSymbol], bool) {
+	return chosen(&x.declarations().constants, x.files, lexer.TrimLeadingSeparator(name), file, constantPolicy, x.precedence())
 }

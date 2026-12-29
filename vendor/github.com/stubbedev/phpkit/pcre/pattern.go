@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Text is what is known of the text that a part of a pattern matches.
 type Text struct {
 	Null     bool
 	Literals []string
@@ -30,8 +31,12 @@ type Group struct {
 	forcedBranch   bool
 }
 
+// ResetsCounter tells that the group is in a (?|...), whose branches number their groups
+// alike.
 func (g Group) ResetsCounter() bool { return g.resetsCounter }
 
+// Alternation is the number of the alternation that the group is a branch of or in one, for
+// Pattern.Alternation, and negative when there is none.
 func (g Group) Alternation() int { return g.alternation }
 
 type container struct {
@@ -44,9 +49,11 @@ type container struct {
 
 type Alternation struct {
 	Branches int
+	repeated bool
 	groups   [][]int
 }
 
+// Pattern is what is known of the groups of a regular expression.
 type Pattern struct {
 	Groups       []Group
 	Subject      Text
@@ -55,10 +62,16 @@ type Pattern struct {
 }
 
 const (
-	none          = -1
-	literalsLimit = 100
+	none             = -1
+	literalsLimit    = 100
+	alternativeLimit = 1024
+	repeatedLimit    = 1024
+	leastWalked      = 1 << 12
+	walkedPerNode    = 16
 )
 
+// Parse reads the capturing groups of a pattern and what they match. It gives ErrUnsupported
+// for syntax that the package does not know.
 func Parse(pattern string) (*Pattern, error) {
 	body, modifiers, err := split(pattern)
 	if err != nil {
@@ -108,7 +121,16 @@ func (r walk) mightBeEmptyLiteral() bool {
 }
 
 func (r walk) withLiterals(l []string, constant bool) walk {
+	if len(l) > alternativeLimit {
+		l, constant = nil, false
+	}
 	r.literals, r.constant = l, constant
+	return r
+}
+
+func (r walk) unknown() walk {
+	r = r.withLiterals(nil, false)
+	r.numeric = no
 	return r
 }
 
@@ -116,6 +138,7 @@ type walker struct {
 	nodes    []node
 	extended bool
 	caseless bool
+	walked   int
 }
 
 type frame struct {
@@ -171,7 +194,7 @@ func (w *walker) groups(out *Pattern, n int, f frame, namedOnly bool) {
 		f.repeated = f.repeated || nd.max == unbounded || nd.max > 1
 	}
 	if nd.kind == kindAlternation {
-		out.alternations = append(out.alternations, Alternation{Branches: len(nd.children), groups: make([][]int, len(nd.children))})
+		out.alternations = append(out.alternations, Alternation{Branches: len(nd.children), repeated: f.repeated, groups: make([][]int, len(nd.children))})
 		f.alternation = len(out.alternations) - 1
 		for i, c := range nd.children {
 			f.branch = i
@@ -222,13 +245,14 @@ func (w *walker) text(n int, constants bool) []Text {
 
 func (w *walker) walk(n int, inClass bool, r walk) walk {
 	nd := w.nodes[n]
+	if w.walked++; w.walked > leastWalked+walkedPerNode*len(w.nodes) {
+		return r.unknown()
+	}
 	switch nd.kind {
 	case kindAssertion, kindNegatedAssertion:
 		return r
 	case kindCondition:
-		r = r.withLiterals(nil, false)
-		r.numeric = no
-		return r
+		return r.unknown()
 	case kindConcat:
 		if !r.optional && len(nd.children) > 0 {
 			meaningful := 0
@@ -335,7 +359,9 @@ func (w *walker) alternative(nd node, inClass bool, r walk) walk {
 			next, nextConstant = nil, false
 			continue
 		}
-		next = combine(next, prefix, child.literals)
+		if next = combine(next, prefix, child.literals); len(next) > alternativeLimit {
+			next, nextConstant = nil, false
+		}
 	}
 	r = r.withLiterals(next, nextConstant)
 	r.nonEmpty, r.nonFalsy, r.numeric = r.nonEmpty.or(nonEmpty), r.nonFalsy.or(nonFalsy), r.numeric.and(numeric)
@@ -400,11 +426,20 @@ func repeat(literals []string, low, high int) ([]string, bool) {
 	if low == 0 {
 		collect(token.TextNone)
 	}
-	current := []string{token.TextNone}
-	for k := 1; k <= high; k++ {
+	current, from := []string{token.TextNone}, 1
+	if len(literals) == 1 && low > from {
+		if len(literals[0])*low > repeatedLimit {
+			return nil, false
+		}
+		current, from = []string{strings.Repeat(literals[0], low-1)}, low
+	}
+	for k := from; k <= high; k++ {
 		var next []string
 		for _, prefix := range current {
 			for _, l := range literals {
+				if len(prefix)+len(l) > repeatedLimit {
+					return nil, false
+				}
 				next = append(next, prefix+l)
 			}
 			if len(next) > literalsLimit {
@@ -510,7 +545,16 @@ const (
 	posixCntrl  = "[:cntrl:]"
 	posixSpace  = "[:space:]"
 	posixPunct  = "[:punct:]"
-	posixWords  = "[:alpha:] [:alnum:] [:upper:] [:lower:] [:word:] [:ascii:] [:print:] [:xdigit:] [:graph:]"
+	posixAlpha  = "[:alpha:]"
+	posixAlnum  = "[:alnum:]"
+	posixUpper  = "[:upper:]"
+	posixLower  = "[:lower:]"
+	posixWord   = "[:word:]"
+	posixASCII  = "[:ascii:]"
+	posixPrint  = "[:print:]"
+	posixXdigit = "[:xdigit:]"
+	posixGraph  = "[:graph:]"
+	posixWords  = posixAlpha + posixAlnum + posixUpper + posixLower + posixWord + posixASCII + posixPrint + posixXdigit + posixGraph
 	letterText  = "a"
 	blankText   = " \t"
 	cntrlText   = "\x00\x1F"
@@ -520,7 +564,7 @@ const (
 	wordEscape  = "\\w"
 
 	typesWithoutDigits = "DWshvR"
-	posixWithoutDigits = "[:alpha:] [:upper:] [:lower:] [:blank:] [:cntrl:] [:space:] [:punct:]"
+	posixWithoutDigits = posixAlpha + posixUpper + posixLower + posixBlank + posixCntrl + posixSpace + posixPunct
 	anyChar            = "."
 )
 
@@ -579,6 +623,8 @@ func (w *walker) literal(n int, literals *[]string, constant *bool, appendLitera
 	return token.TextNone, false
 }
 
+// Optional tells whether the pattern can match without the group. Groups are counted from 0
+// here and in all methods, which is one less than in PHP.
 func (p *Pattern) Optional(g int) bool {
 	group := p.Groups[g]
 	switch {
@@ -624,14 +670,34 @@ func (p *Pattern) topLevel(g int) bool {
 	return true
 }
 
-func (p *Pattern) TrailingOptionals() int {
+// CapturedIn tells whether the group is within one of the groups outer.
+func (p *Pattern) CapturedIn(g int, outer []int) bool {
+	for c := p.Groups[g].parent; c != none; c = p.containers[c].parent {
+		if k := p.containers[c].capture; k != none && slices.Contains(outer, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// TrailingOptionals counts the optional groups at the end, which preg_match() leaves out of
+// $matches when they do not match. Those that are removed do not count.
+func (p *Pattern) TrailingOptionals(removed []int) int {
 	n := 0
-	for i := len(p.Groups) - 1; i >= 0 && p.Optional(i); i-- {
-		n++
+	for i := range slices.Backward(p.Groups) {
+		switch {
+		case slices.Contains(removed, i):
+		case !p.Optional(i):
+			return n
+		default:
+			n++
+		}
 	}
 	return n
 }
 
+// OnlyOptionalTopLevelGroup gives the only group that is not within another one, if it is
+// optional.
 func (p *Pattern) OnlyOptionalTopLevelGroup() (int, bool) {
 	found := none
 	for i := range p.Groups {
@@ -646,13 +712,15 @@ func (p *Pattern) OnlyOptionalTopLevelGroup() (int, bool) {
 	return found, found != none
 }
 
+// OnlyTopLevelAlternation gives the alternation that all groups are in which are not within
+// another group, if there is one and it is not repeated.
 func (p *Pattern) OnlyTopLevelAlternation() (int, bool) {
 	found := none
 	for i, g := range p.Groups {
 		if !p.topLevel(i) {
 			continue
 		}
-		if g.alternation == none || g.optionalQuant {
+		if g.alternation == none || p.alternations[g.alternation].repeated {
 			return none, false
 		}
 		if found == none {
@@ -666,6 +734,7 @@ func (p *Pattern) OnlyTopLevelAlternation() (int, bool) {
 
 func (p *Pattern) Alternation(a int) Alternation { return p.alternations[a] }
 
+// Combinations counts the branches that have groups.
 func (a Alternation) Combinations() int {
 	n := 0
 	for _, g := range a.groups {
@@ -676,8 +745,10 @@ func (a Alternation) Combinations() int {
 	return n
 }
 
+// Branch gives the groups of a branch.
 func (a Alternation) Branch(i int) []int { return a.groups[i] }
 
+// ResetsCounter tells whether Group.ResetsCounter holds for any group.
 func (p *Pattern) ResetsCounter() bool {
 	for _, g := range p.Groups {
 		if g.resetsCounter {
@@ -687,6 +758,7 @@ func (p *Pattern) ResetsCounter() bool {
 	return false
 }
 
+// DuplicateNames tells whether two groups have the same name.
 func (p *Pattern) DuplicateNames() bool {
 	seen := map[string]bool{}
 	for _, g := range p.Groups {
@@ -701,18 +773,24 @@ func (p *Pattern) DuplicateNames() bool {
 	return false
 }
 
+// WithRequired gives the pattern as it is when the group matched. What the group is in then
+// makes none of those within it optional.
 func (p *Pattern) WithRequired(g int) *Pattern {
 	out := p.clone()
 	out.Groups[g].forcedRequired = true
 	return out
 }
 
+// WithBranchMatched gives the pattern as it is when the branch matched that the group is in.
+// The group is optional only if it is so within the branch.
 func (p *Pattern) WithBranchMatched(g int) *Pattern {
 	out := p.clone()
 	out.Groups[g].forcedBranch = true
 	return out
 }
 
+// WithUnmatched gives the pattern as it is when the group did not match and its item is
+// there all the same, with the text.
 func (p *Pattern) WithUnmatched(g int, text Text) *Pattern {
 	out := p.clone()
 	out.Groups[g].forcedRequired = true
@@ -720,6 +798,8 @@ func (p *Pattern) WithUnmatched(g int, text Text) *Pattern {
 	return out
 }
 
+// InOptionalAlternation tells whether the alternation that the group is in may be left out
+// as a whole.
 func (p *Pattern) InOptionalAlternation(g int) bool {
 	group := p.Groups[g]
 	if group.alternation == none {

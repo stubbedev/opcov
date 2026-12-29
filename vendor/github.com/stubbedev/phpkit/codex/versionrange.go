@@ -4,6 +4,7 @@ import "github.com/stubbedev/phpkit/token"
 
 const versionRangeSeparator = "-"
 
+// VersionRange is the versions of PHP from From to To, both included.
 type VersionRange struct {
 	From, To token.Version
 }

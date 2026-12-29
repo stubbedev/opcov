@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"cmp"
 	"iter"
+	"slices"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -12,6 +14,7 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
+// DocFlags are what tags without a type say of a declaration.
 type DocFlags uint16
 
 const (
@@ -33,6 +36,7 @@ const (
 	ReturnTypeWillChange
 )
 
+// ParamDocFlags are what tags without a type say of a parameter.
 type ParamDocFlags uint16
 
 const (
@@ -43,45 +47,59 @@ const (
 	TypedByProperty
 	KeptByReference
 	KeptUntyped
+	HandedOn
+	OnlyCalled
 )
 
-type BodyFlags uint32
+// StatedFlags tell what a member states, and what its body does that others may rest on
+// without asking for it.
+type StatedFlags uint16
 
 const (
-	ReadsArguments BodyFlags = 1 << iota
-	WritesThis
-	WritesAnyProperty
-	RunsOutside
+	ReadsArguments StatedFlags = 1 << iota
 	ImpureGetHook
-	ThrowingGetHook
-	ThrowingSetHook
-	LetsThisOut
-	VoidThrowsGetHook
-	VoidThrowsSetHook
-	WritesUnnamed
 	HookedProperty
-	ReturnsThis
-	HandsThisOut
-	CallsNamedClass
-	LendsToCalls
 	GetHook
 	SetHook
 	FinalGetHook
 	FinalSetHook
 	RefGetHook
 	WeaklyPure
-	MalformedDoc
 	AbstractGetHook
 	AbstractSetHook
-	OnlyReads
 	StatesWritingThis
-	Throws
+	NamedByMoved
 )
 
 const statedEffects = WeaklyPure | StatesWritingThis
 
+// BodyFlags tell what a body does, which Member.Body gives.
+type BodyFlags uint16
+
+const (
+	WritesThis BodyFlags = 1 << iota
+	WritesAnyProperty
+	RunsOutside
+	LetsThisOut
+	WritesUnnamed
+	ReturnsThis
+	HandsThisOut
+	CallsNamedClass
+	LendsToCalls
+	OnlyReads
+	Throws
+	ReturnsProperty
+	AlwaysCallsThis
+	WritesToThrow
+	Catches
+	// AsksValues tells that code does something to a value for which PHP calls a method if
+	// the value is an object.
+	AsksValues
+)
+
 const writesUnnamed = WritesAnyProperty | WritesUnnamed
 
+// Origin tells a declared member from one that a doc comment tells of.
 type Origin uint8
 
 const (
@@ -92,6 +110,7 @@ const (
 	PseudoMethod
 )
 
+// AssertKind tells when an assertion holds: always, or if the call gave true or false.
 type AssertKind uint8
 
 const (
@@ -100,6 +119,7 @@ const (
 	AssertsIfFalse
 )
 
+// InheritKind tells which relation to a class above a doc comment gives.
 type InheritKind uint8
 
 const (
@@ -159,9 +179,16 @@ type memberRecord struct {
 	origin        Origin
 	flags         symbols.Flags
 	docFlags      DocFlags
-	body          uint32
+	body          bodyPlace
+	stated        StatedFlags
 	bodyFlags     BodyFlags
 }
+
+// bodyPlace is one more than the place of a body among those of its file, or none.
+type bodyPlace uint32
+
+// bodyName is a name that a body holds, which are apart from those that are declared.
+type bodyName text
 
 type bodyRecord struct {
 	writes       list
@@ -178,13 +205,14 @@ type bodyRecord struct {
 var noBody bodyRecord
 
 type signatureRecord struct {
-	templates list
-	throws    list
-	asserts   list
-	selfOut   types.ID
-	ifThisIs  types.ID
-	allows    Capabilities
-	_         [2]uint8
+	templates      list
+	throws         list
+	asserts        list
+	selfOut        types.ID
+	ifThisIs       types.ID
+	globalReturn   types.ID
+	allows         Capabilities
+	throwsOfGetter uint16
 }
 
 type paramRecord struct {
@@ -289,8 +317,12 @@ type records struct {
 	ids         []types.ID
 	signatures  []signatureRecord
 	bodies      []bodyRecord
+	bodyNames   []bodyName
 	fnAliases   []functionAliasRecord
 	strictTypes bool
+	unsetNames  uint32
+	movedNames  uint32
+	scope       fileScope
 }
 
 type section[T any] list
@@ -315,9 +347,11 @@ type sections struct {
 	names       section[text]
 	handed      section[handedRecord]
 	ids         section[types.ID]
+	bodyNames   section[bodyName]
 	fnAliases   section[functionAliasRecord]
 }
 
+// File is all that a file declares, packed. It keeps nothing of the tree that it was read from.
 type File struct {
 	classes    []classRecord
 	members    []memberRecord
@@ -333,6 +367,9 @@ type File struct {
 	version     token.Version
 	mode        lexer.Mode
 	strictTypes bool
+	unsetNames  uint32
+	movedNames  uint32
+	scope       fileScope
 }
 
 func (f *File) templates() []templateRecord { return f.sections.templates.of(f.body) }
@@ -357,6 +394,8 @@ func (f *File) handed() []handedRecord { return f.sections.handed.of(f.body) }
 
 func (f *File) ids() []types.ID { return f.sections.ids.of(f.body) }
 
+func (f *File) bodyNames() []bodyName { return f.sections.bodyNames.of(f.body) }
+
 func (f *File) fnAliases() []functionAliasRecord { return f.sections.fnAliases.of(f.body) }
 
 func (f *File) records() records {
@@ -378,8 +417,12 @@ func (f *File) records() records {
 		ids:         f.ids(),
 		signatures:  f.signatures,
 		bodies:      f.bodies,
+		bodyNames:   f.bodyNames(),
 		fnAliases:   f.fnAliases(),
 		strictTypes: f.strictTypes,
+		unsetNames:  f.unsetNames,
+		movedNames:  f.movedNames,
+		scope:       f.scope,
 	}
 }
 
@@ -410,16 +453,6 @@ func (f *File) nameList(l list) iter.Seq[string] {
 	return span(l, func(i uint32) string { return f.str(f.names()[i]) })
 }
 
-func (f *File) nameLists(yield func(string) bool, lists ...list) {
-	for _, l := range lists {
-		for _, name := range cut(f.names(), l) {
-			if !yield(f.str(name)) {
-				return
-			}
-		}
-	}
-}
-
 func (f *File) typeList(l list) iter.Seq[types.Type] {
 	return span(l, func(i uint32) types.Type { return f.typ(f.ids()[i]) })
 }
@@ -429,6 +462,20 @@ func (f *File) Arena() *types.Arena { return &f.arena }
 func (f *File) Path() string { return f.path }
 
 func (f *File) StrictTypes() bool { return f.strictTypes }
+
+// MovedNames are the members that closures of the file write, call or hand to a
+// call and the methods that its callables name, as the closures may be bound to
+// any class and the callables called in it. Those that the class around the code
+// has itself are not among them but marked as NamedByMoved.
+func (f *File) MovedNames() iter.Seq[string] {
+	return f.nameList(list{first: f.sections.names.count - f.movedNames, count: f.movedNames})
+}
+
+// UnsetNames are the properties that the file unsets, with token.TextNone for those whose
+// name it computes.
+func (f *File) UnsetNames() iter.Seq[string] {
+	return f.nameList(list{first: f.sections.names.count - f.movedNames - f.unsetNames, count: f.unsetNames})
+}
 
 func (f *File) Classes() iter.Seq[ClassLike] {
 	return func(yield func(ClassLike) bool) {
@@ -440,8 +487,46 @@ func (f *File) Classes() iter.Seq[ClassLike] {
 	}
 }
 
+// ClassAt returns the class declared at the span. Classes are kept in the order
+// they start in.
+func (f *File) ClassAt(at ast.Span) (ClassLike, bool) {
+	i, ok := slices.BinarySearchFunc(f.classes, at.Start, func(c classRecord, start uint32) int { return cmp.Compare(c.span.Start, start) })
+	return ClassLike{f, uint32(i)}, ok
+}
+
 func (f *File) Functions() iter.Seq[Member] {
 	return all(len(f.functions), func(i uint32) Member { return Member{f, i, fileFunctions} })
+}
+
+// FunctionAt returns the function declared at the span. Functions are kept in the
+// order they start in.
+func (f *File) FunctionAt(at ast.Span) (Member, bool) {
+	i, ok := slices.BinarySearchFunc(f.functions, at.Start, func(r memberRecord, start uint32) int { return cmp.Compare(r.span.Start, start) })
+	return Member{f, uint32(i), fileFunctions}, ok
+}
+
+// Around gives the class and the function, or the member of the class, whose declaration
+// holds the offset, the innermost where they are nested. Each is none where there is none.
+func (f *File) Around(offset uint32) (class ClassLike, member Member) {
+	holds := func(at ast.Span) bool { return at.Start <= offset && offset < at.End }
+	for c := range f.Classes() {
+		if holds(c.Span()) {
+			class = c
+		}
+	}
+	if class != (ClassLike{}) {
+		for m := range class.members() {
+			if m.Origin() == Declared && holds(m.Span()) && (member == (Member{}) || m.Kind() == symbols.Method) {
+				member = m
+			}
+		}
+	}
+	for fn := range f.Functions() {
+		if holds(fn.Span()) && (class == (ClassLike{}) || fn.Span().Start > class.Span().Start) {
+			class, member = ClassLike{}, fn
+		}
+	}
+	return class, member
 }
 
 func (f *File) Constants() iter.Seq[Constant] {
@@ -452,6 +537,8 @@ func (f *File) Issues() iter.Seq[Issue] {
 	return all(int(f.sections.issues.count), func(i uint32) Issue { return Issue{f, i} })
 }
 
+// ClassLike is a class, interface, trait or enum as it is written, without what it inherits.
+// Codebase.Class gives it with that.
 type ClassLike struct {
 	f *File
 	i uint32
@@ -476,6 +563,18 @@ func (c ClassLike) Traits() iter.Seq[string]     { return c.f.nameList(c.r().tra
 func (c ClassLike) Mixins() iter.Seq[types.Type] { return c.f.typeList(c.r().mixins) }
 func (c ClassLike) Backing() types.Type          { return c.f.typ(c.r().backing) }
 
+func (c ClassLike) KeepsConstructor() bool {
+	if c.Kind() == symbols.Class && c.Doc()&ConsistentConstructor != 0 {
+		return true
+	}
+	for m := range c.members() {
+		if m.Kind() == symbols.Method && strings.EqualFold(m.Name(), token.TextConstructor) {
+			return c.Kind() == symbols.Interface || m.Flags()&symbols.Abstract != 0
+		}
+	}
+	return false
+}
+
 func (c ClassLike) Templates() iter.Seq[Template] {
 	return span(c.r().templates, func(i uint32) Template { return Template{c.f, i} })
 }
@@ -496,7 +595,7 @@ func (c ClassLike) Attributes() iter.Seq[Attribute] {
 	return span(c.r().attributes, func(i uint32) Attribute { return Attribute{c.f, i} })
 }
 
-func (c ClassLike) Members() iter.Seq[Member] {
+func (c ClassLike) members() iter.Seq[Member] {
 	return span(c.r().members, func(i uint32) Member { return Member{c.f, i, classMembers} })
 }
 
@@ -507,6 +606,7 @@ const (
 	fileFunctions
 )
 
+// Member is a function, method, property, constant or enum case as it is written.
 type Member struct {
 	f    *File
 	i    uint32
@@ -528,49 +628,7 @@ func (m Member) SetVisibility() symbols.Visibility { return m.r().setVisibility 
 func (m Member) Origin() Origin                    { return m.r().origin }
 func (m Member) Flags() symbols.Flags              { return m.r().flags }
 func (m Member) Doc() DocFlags                     { return m.r().docFlags }
-func (m Member) Body() BodyFlags                   { return m.r().bodyFlags }
-
-func (m Member) Writes() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().writes) }
-}
-
-func (m Member) Replaces() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().replaces) }
-}
-
-func (m Member) Calls() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().calls) }
-}
-
-func (m Member) LambdaWrites() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().lambdaWrites) }
-}
-
-func (m Member) LambdaCalls() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().lambdaCalls) }
-}
-
-func (m Member) ParentCalls() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().parentCalls) }
-}
-
-func (m Member) Lends() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().lent) }
-}
-
-func (m Member) LendsProperties() bool { return m.body().lent.count > 0 || m.Body()&LendsToCalls != 0 }
-
-func (m Member) ReturnedChain() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().chained) }
-}
-
-func (m Member) CallsAnywhere() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().calls, m.body().lambdaCalls) }
-}
-
-func (m Member) WritesAnywhere() iter.Seq[string] {
-	return func(yield func(string) bool) { m.f.nameLists(yield, m.body().writes, m.body().lambdaWrites) }
-}
+func (m Member) Stated() StatedFlags               { return m.r().stated }
 
 func (m Member) Span() ast.Span             { return m.r().span }
 func (m Member) NameSpan() ast.Span         { return m.r().nameSpan }
@@ -580,17 +638,11 @@ func (m Member) Value() types.Type          { return m.f.typ(m.r().value) }
 func (m Member) Capabilities() Capabilities { return m.signature().allows }
 func (m Member) IfThisIs() types.Type       { return m.f.typ(m.signature().ifThisIs) }
 func (m Member) SelfOut() types.Type        { return m.f.typ(m.signature().selfOut) }
+func (m Member) GlobalReturn() types.Type   { return m.f.typ(m.signature().globalReturn) }
 
-func (m Member) Throws() iter.Seq[types.Type] {
-	return func(yield func(types.Type) bool) { m.f.typeList(m.signature().throws)(yield) }
-}
+func (m Member) Throws() iter.Seq[types.Type] { return m.Code().Throws() }
 
-func (m Member) body() *bodyRecord {
-	if i := m.r().body; i > 0 {
-		return &m.f.bodies[i-1]
-	}
-	return &noBody
-}
+func (m Member) Code() Code { return Code{Member: m} }
 
 func (m Member) signature() signatureRecord {
 	if i := m.r().signature; i > 0 {
@@ -672,6 +724,7 @@ func (t Template) Default() types.Type      { return t.f.typ(t.r().def) }
 func (t Template) Variance() types.Variance { return t.r().variance }
 func (t Template) Circular() CircularParts  { return t.r().circular }
 
+// Inherit is a class above with the types that a doc comment gives for its templates.
 type Inherit struct {
 	f *File
 	i uint32
@@ -685,6 +738,7 @@ func (h Inherit) Args() iter.Seq[types.Type] { return h.f.typeList(h.r().args) }
 func (h Inherit) NumArgs() int               { return int(h.r().args.count) }
 func (h Inherit) Arg(i int) types.Type       { return h.f.typ(h.f.ids()[h.r().args.first+uint32(i)]) }
 
+// Alias is a type that a doc comment names.
 type Alias struct {
 	f *File
 	i uint32
@@ -730,6 +784,7 @@ func (a Attribute) r() *attributeRecord { return &a.f.attributes()[a.i] }
 func (a Attribute) Name() string     { return a.f.str(a.r().name) }
 func (a Attribute) Args() types.Type { return a.f.typ(a.r().args) }
 
+// Adaptation is a rule of a use of traits: an insteadof or an as.
 type Adaptation struct {
 	f *File
 	i uint32
@@ -774,6 +829,7 @@ func (c ClassLike) Excluded(trait, method string) bool {
 	return false
 }
 
+// Assertion says what a call shows about an argument or a property.
 type Assertion struct {
 	f *File
 	i uint32
@@ -789,6 +845,7 @@ func (a Assertion) Kind() AssertKind { return a.r().kind }
 func (a Assertion) Negated() bool    { return a.r().negated }
 func (a Assertion) Equality() bool   { return a.r().equality }
 
+// Constant is a constant outside of classes.
 type Constant struct {
 	f *File
 	i uint32
@@ -811,6 +868,7 @@ func (c Constant) Type() types.Type {
 	return c.Value()
 }
 
+// Issue is what is wrong with a doc comment.
 type Issue struct {
 	f *File
 	i uint32

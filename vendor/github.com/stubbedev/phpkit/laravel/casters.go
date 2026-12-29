@@ -35,6 +35,7 @@ const (
 	literalPart           = -1
 )
 
+// CasterCall is a call that makes the cast of an attribute.
 type CasterCall struct {
 	Class  string
 	Method string

@@ -16,9 +16,14 @@ func sharesKeyOrder(x, y Type) bool {
 	if x.IsList() && y.IsList() {
 		return true
 	}
+	if x.Len() > y.Len() {
+		x, y = y, x
+	}
+	keys := keyLookup{shape: y}
+	defer keys.release()
 	last := -1
 	for item := range x.Elems() {
-		at, ok := keyPosition(y, item.Key(), last+1)
+		at, ok := keys.position(item.Key(), last+1)
 		if !ok {
 			continue
 		}
@@ -30,15 +35,12 @@ func sharesKeyOrder(x, y Type) bool {
 	return true
 }
 
-func keyPosition(shape, key Type, near int) (int, bool) {
-	at := nearest.Index(shape.Len(), near, func(at int) bool { return Equal(shape.At(at).Key(), key) })
-	return at, at >= 0
-}
-
 func listsKeys(shape Type, items []Type) bool {
+	keys := keyLookup{shape: shape}
+	defer keys.release()
 	near := 0
 	for _, item := range items {
-		at, ok := keyPosition(shape, item.Key(), near)
+		at, ok := keys.position(item.Key(), near)
 		if !ok {
 			return false
 		}
@@ -49,15 +51,18 @@ func listsKeys(shape Type, items []Type) bool {
 
 func interleavedKeys(x, y Type) []Type {
 	keys := make([]Type, 0, x.Len()+y.Len())
+	inX, inY := keyLookup{shape: x}, keyLookup{shape: y}
+	defer inX.release()
+	defer inY.release()
 	for i, j := 0, 0; i < x.Len() || j < y.Len(); {
 		if i < x.Len() {
-			if key := x.At(i).Key(); !holdsKey(y, key, j) {
+			if key := x.At(i).Key(); !inY.holds(key, j) {
 				keys, i = append(keys, key), i+1
 				continue
 			}
 		}
 		if j < y.Len() {
-			if key := y.At(j).Key(); !holdsKey(x, key, i) {
+			if key := y.At(j).Key(); !inX.holds(key, i) {
 				keys, j = append(keys, key), j+1
 				continue
 			}
@@ -65,11 +70,6 @@ func interleavedKeys(x, y Type) []Type {
 		keys, i, j = append(keys, x.At(i).Key()), i+1, j+1
 	}
 	return keys
-}
-
-func holdsKey(shape, key Type, near int) bool {
-	_, ok := keyPosition(shape, key, near)
-	return ok
 }
 
 type orderedItem struct {

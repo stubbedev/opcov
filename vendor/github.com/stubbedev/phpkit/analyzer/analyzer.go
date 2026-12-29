@@ -15,18 +15,24 @@ import (
 	"github.com/stubbedev/phpkit/types"
 )
 
+// Input is what the analyzer reads of a file: its tree, its source, the names in it resolved and
+// its declarations.
 type Input struct {
 	Tree  *ast.File
 	Src   string
 	Names *names.Table
 	Scan  *codex.File
+	// Asks are where to keep what the code of the file asks the codebase for, if anywhere.
+	Asks *codex.Asks
 }
 
+// Analyzer checks the bodies of files against a codebase. It serves one goroutine at a time.
 type Analyzer struct {
 	cb         *codex.Codebase
 	check      *types.Checker
 	arena      *types.Arena
 	cases      closedClasses
+	evals      *evalCompiler
 	severities [MaxCodes]Severity
 	enabled    codeSet
 	strict     Strictness
@@ -43,60 +49,21 @@ type Analyzer struct {
 	rec             *recorder
 	recording       recorder
 	calleeSite      calleeSite
-	sources         nativeSources
-	sourced         nativeSources
-	fluent          fluentCall
+	useSite         calleeSite
 	strictTypes     bool
 	fn              function
-	impurity        impurity
-	handed          handing
-	pureCallee      pureCall
-	throwingCall    ast.NodeID
-	explicitThrows  int
-	quiet           int
-	otherVersion    bool
-	performing      int
-	rerunning       bool
-	disjuncts       int
 	connected       []ast.Binary
-	awaited         ast.Expr
-	passed          *scope
-	silent          codeSet
-	loopTail        ast.Expr
-	undefinedRead   undefinedRead
-	reread          issueRange
-	testedWhole     ast.NodeID
-	outsideRead     codeSet
-	closureThis     types.Type
-	closureScope    codex.Class
-	closureParams   []types.Type
-	closurePlace    lambdaPlace
-	itemPlace       lambdaPlace
-	closureReturn   types.Type
-	closurePriced   types.Type
-	pricing         bool
-	sends           []lambdaSend
-	branchTarget    ast.Expr
-	assigning       pendingAssignment
-	newProperty     types.Type
-	inferring       []closureSite
-	closureSite     *closureSite
+	untracked       []untrackedItem
 	templates       *templateFrame
+	spareTemplates  []*templateFrame
 	memberNames     map[ast.NodeID]types.Type
 	writeFlow       writeFlow
-	declaring       codex.Class
 	anonymous       []ast.ClassDecl
-	callScope       *scope
-	callObject      ast.Expr
-	receiverOut     types.Type
 	printfFormats   map[string]printfFormat
 	printfPieces    []string
 	placed          []placeholder
 	shapes          map[string]propertyShape
 	spareUses       []memberUses
-	chained         bool
-	contravariant   bool
-	shorted         bool
 	unknownFrom     int
 	visitUnknown    func(types.Type) bool
 	returnTarget    func() types.Type
@@ -104,13 +71,14 @@ type Analyzer struct {
 	overwritten     []overwritten
 	learned         []fact
 	guards          []guard
+	widenedFrom     []variable
+	unsettled       int
 	listed          factList
+	matched         []int32
+	cascade         cascade
 	declared        []written
-	constants       []written
 	holdsConstants  bool
 	checksResources bool
-	mapped          int
-	siblings        []variable
 	links           linkTable
 	linkBuf         []link
 	aliases         aliasStacks
@@ -120,130 +88,231 @@ type Analyzer struct {
 	doubles         []doubledVariable
 	propagations    propagations
 	apart           map[typePair]types.Type
+	ruledOutBy      map[typePair]bool
+	factsWeighed    int
+	postponed       []types.Type
+	postponedIn     map[postponedValue]struct{}
 	joinedPairs     map[[2]valued]valued
 	mirroredTypes   map[mirroring]types.Type
 	shapePairs      []shapePair
-	creating        ast.Expr
-	writing         offsetWriteBack
-	declaredFrom    int
 	exits           []exit
-	liveExits       int
 	flow            flow
 
-	spare           []*scope
-	params          []parameter
-	pairs           []pairing
-	union           unionCall
-	argBuf          []argument
-	typeBuf         []types.Type
-	brought         []broughtMethod
-	usedNames       []usedName
-	boundBuf        []int
-	rangeBuf        []types.Range
-	floatBuf        []floatInterval
-	nativeBuf       []types.Type
-	manyKeysSeen    map[types.Type]ast.Span
-	keyPlaces       map[types.Type]int
-	siblingPlaces   map[string]int
-	variablePlaces  map[string]int
-	counterparts    []counterpart
-	tellers         []teller
-	keySpans        []ast.Span
-	keysSeen        map[types.Type]ast.Span
-	bindBuf         []bound
-	textBuf         []string
-	keyBuf          []byte
-	expanded        map[types.Type]types.Type
-	asserting       assertingCalls
-	lent            lentValue
-	called          map[calledKey]calledExit
-	leaked          map[codex.Member]types.Type
-	calleeWrites    map[calleeKey]calleeWrites
-	paramWrites     map[codex.Param]paramWritten
-	setterUntolds   map[string]codex.BodyFlags
-	setterWalk      setterWalk
-	ownWalk         ownWalk
-	letOut          []string
-	printfUses      []printfUse
-	spareScans      []*classScan
-	followedReturns map[followedKey]types.Type
-	followedCalls   []ast.NodeID
-	walking         walking
-	calledPaths     []written
-	assigned        []assignment
-	widths          propertyWidths
-	calledAssigned  []assignment
-	writes          []string
-	signatures      map[paramsKey][]parameter
-	signed          []parameter
-	patterns        map[string]*pcre.Pattern
-	matchShapes     map[matchedShape]types.Type
-	analysed        func(path string) bool
-	load            func(path string) Input
-	loaded          map[string]Input
-	collected       map[string]*collectedFile
-	pure            map[callableKey]bool
-	writers         map[callableKey]bool
-	lowerNames      map[string]loweredName
-	numLowerNames   loweredName
-	usersOf         map[string][]codex.TraitUser
-	twin            *twin
-	leastTwins      int
-	refusedTwin     bool
-	targetBuf       []declared
-	targetKeys      []callableKey
-	declarationBuf  []declaration
-	dependencyBuf   []callableKey
-	spareEffects    []*effects
-	distinct        []Issue
-	distinctTexts   []string
-	distinctNext    []int
-	issueSites      map[issueSite]int
-	siteMessages    map[sitedMessage]int
-	passCounts      map[issueSite]passCount
-	keptBinds       []bound
-	deferredUnrolls int
+	spare            []*scope
+	params           []parameter
+	pairs            []pairing
+	union            unionCall
+	argBuf           []argument
+	typeBuf          []types.Type
+	overriding       overriding
+	arrayDepths      map[types.Type]int
+	arrayLevels      int
+	narrowedSubjects []narrowedSubject
+	brought          []broughtMethod
+	usedNames        []usedName
+	straightEnd      uint32
+	reachBuf         []reachedMethod
+	boundBuf         []int
+	rangeBuf         []types.Range
+	floatBuf         []floatInterval
+	nativeBuf        []types.Type
+	manyKeysSeen     map[types.Type]ast.Span
+	keyPlaces        map[types.Type]int
+	keptBits         []uint8
+	names            *nameTable
+	outerNames       []*nameTable
+	spareNames       []*nameTable
+	spareLast        []*lastNamed
+	leading          numbering
+	chunks           chunkPool
+	references       referencePool
+	caughtBefore     types.ClassSet
+	syncing          []int32
+	beside           []int32
+	synced           []int32
+	itemsWritten     bool
+	tellers          []teller
+	keySpans         []ast.Span
+	keysSeen         map[types.Type]ast.Span
+	bindBuf          []bound
+	textBuf          []string
+	keyBuf           []byte
+	expanded         map[types.Type]types.Type
+	asserting        assertingCalls
+	lent             []lentValue
+	sharing          []ast.NodeID
+	called           map[calledKey]calledExit
+	leaked           map[codex.Code][]string
+	ranHooks         map[codex.Code]ranHook
+	calleeWrites     map[calleeKey]calleeWrites
+	losses           map[string]*propertyLosses
+	lone             map[string]loneParameters
+	demands          map[demandsKey][]demanded
+	surelyReturns    map[demandsKey]bool
+	privateFollows   map[followsKey][]string
+	askingObject     map[codex.Member]bool
+	askedByPHP       map[codex.Member][]demanded
+	failsOnly        map[codex.Member]bool
+	spareDemandWalks []*demandWalk
+	lasting          []lastingPath
+	neverNullAsked   []string
+	staticUses       staticUses
+	bodyUses         bodyUses
+	classesWritten   map[string]string
+	lambdaHeld       []types.Type
+	laterWrites      []implicitWrite
+	outwritten       map[ast.NodeID]bool
+	receiversHeld    []ast.NodeID
+	kindsApart       map[taking]kindsApart
+	methodUses       methodUses
+	declaredNames    numbering
+	propertyNames    propertyNames
+	useNames         numbering
+	calledNames      numbering
+	unjoined         []int
+	passedUses       passedUses
+	setterUntolds    map[string]codex.BodyFlags
+	setterWalk       setterWalk
+	ownWalk          ownWalk
+	codeSearched     int
+	hooksSought      int
+	keyed            int
+	returnsFollowed  int
+	namesInherited   int
+	siblingsRead     int
+	printfUses       []printfUse
+	spareScans       []*classScan
+	followedReturns  map[followedKey]types.Type
+	followedKeys     map[followedKey]*yieldedKeys
+	delegates        []declared
+	given            map[followedKey]*givenValues
+	foreign          foreignCode
+	lastItems        itemsFound
+	kept             map[propertyKey]handling
+	lambdasGiven     map[lambdaKey]*givenValues
+	calledPaths      []written
+	assigned         []assignment
+	widths           propertyWidths
+	calledAssigned   []assignment
+	writes           []string
+	namesLeft        []*bodyNames
+	handing          int
+	signatures       map[paramsKey][]parameter
+	signed           []parameter
+	patterns         map[string]*pcre.Pattern
+	matchShapes      map[matchedShape]types.Type
+	analysed         func(path string) bool
+	load             func(path string) Input
+	lend             func(in Input, use func(*Analyzer)) bool
+	loaded           map[string]Input
+	bodiless         map[*codex.File]struct{}
+	asks             asks
+	shared           *Inferences
+	collected        map[string]*collectedFile
+	pure             map[callableKey]bool
+	writers          map[callableKey]bool
+	lowerNames       map[string]loweredName
+	handedDown       map[inheritedCheck][]codex.Lookup
+	numLowerNames    loweredName
+	usersOf          map[string][]codex.TraitUser
+	twin             *twin
+	leastTwins       int
+	refusedTwin      bool
+	targetBuf        []declared
+	targetKeys       []callableKey
+	declarationBuf   []declaration
+	dependencyBuf    []callableKey
+	spareEffects     []*effects
+	distinct         []Issue
+	distinctTexts    []string
+	distinctNext     []int
+	issueSites       map[issueSite]int
+	siteMessages     map[sitedMessage]int
+	passCounts       map[issueSite]passCount
+	keptBinds        []bound
+	heldItems        []valued
+	rereads          rereads
+	extenders        []Extender
+	inferred         inferring
+
+	surroundings
 }
+
+// lambdaKind tells whether the code is that of a function within another one.
+type lambdaKind uint8
+
+const (
+	noLambda lambdaKind = iota
+	closureLambda
+	arrowLambda
+)
 
 type function struct {
-	subject      subject
-	hooked       string
-	member       codex.Member
-	throws       codex.Member
-	voidThrows   bool
-	class        codex.Class
-	outer        codex.Class
-	trait        codex.Class
-	inClass      bool
-	static       bool
-	pure         bool
-	yields       [2]types.Type
-	generated    [2]types.Type
-	returns      types.Type
-	declared     types.Type
-	sentReturn   types.Type
-	body         ast.Block
-	closure      bool
-	head         bodyHead
-	lambda       bool
-	followed     bool
-	generator    generator
-	exits        int
-	exit         *scope
-	assigns      bool
-	asksUser     bool
-	gotos, back  []jumped
-	statics      []staticVar
-	globals      []string
-	closures     []closureSite
-	captured     []capturedWrite
-	effects      *effects
-	references   *references
-	unrollFactor int
+	subject    subject
+	hooked     string
+	member     codex.Member
+	throws     codex.Code
+	voidThrows bool
+	class      codex.Class
+	outer      codex.Class
+	trait      codex.Class
+	inClass    bool
+	refers     referring
+	static     bool
+	// foreign tells that the body is followed to learn whether it runs foreign code.
+	foreign     bool
+	pure        bool
+	yields      [2]types.Type
+	yieldedFrom int
+	returns     types.Type
+	promises    []promise
+	declared    types.Type
+	sentReturn  types.Type
+	body        ast.Block
+	closure     bool
+	head        bodyHead
+	lambda      lambdaKind
+	followed    bool
+	// received tells that the body is read as the class of the object runs it.
+	received    bool
+	delegating  ast.NodeID
+	generator   generator
+	returnsNew  bool
+	exits       int
+	exit        *scope
+	thrown      *thrownCaptures
+	assigns     bool
+	asksUser    bool
+	gotos, back []jumped
+	labels      *labelNames
+	found       bodyFound
+	statics     []staticVar
+	// staticObjects are the objects that static properties held which code then wrote to.
+	staticObjects []staticObject
+	globals       []string
+	closures      []closureSite
+	captured      []capturedWrite
+	effects       *effects
+	references    *references
+	unrollFactor  int
+	judgingItems  bool
+	given         *givenValues
+	templates     []types.Type
+	asksVersion   bool
 
 	capturedKnown       bool
+	creating            bool
+	creatingKnown       bool
 	capturedByReference []string
+	aliased             aliasedNames
+
+	// lambdaHeld is where the values begin that the lambdas of the body hold.
+	lambdaHeld int
+	// lentForGood tells that a callee keeps a reference to a variable of the body.
+	lentForGood bool
 }
+
+type labelNames struct{ placed, targeted map[string]bool }
 
 type jumped struct {
 	label string
@@ -259,17 +328,28 @@ const (
 	generatorYes
 )
 
+// New makes an analyzer that asks cb about all files. It serves one goroutine at a time and is
+// to be reused for many files.
 func New(cb *codex.Codebase, cfg Config) *Analyzer {
+	if cfg.Asked != nil {
+		cb = cb.View(nil)
+	}
 	a := &Analyzer{
-		cb: cb, check: types.NewChecker(cb), arena: types.NewArena(), recording: recorder{staged: types.NewArena()}, cases: closedClasses{cb: cb},
+		cb: cb, check: types.NewChecker(cb), arena: types.NewArena(), arrayDepths: map[types.Type]int{}, recording: recorder{staged: types.NewArena()}, cases: closedClasses{cb: cb},
 		severities: cfg.Severities, enabled: cfg.enabled(), strict: cfg.Strict, features: cfg.Features, hooks: newHooks(withBuiltins(cfg.extensions())),
-		printfFormats: map[string]printfFormat{}, shapes: map[string]propertyShape{}, expanded: map[types.Type]types.Type{}, apart: map[typePair]types.Type{}, places: map[string]int{}, joinedPairs: map[[2]valued]valued{}, mirroredTypes: map[mirroring]types.Type{}, asserting: newAssertingCalls(), keysSeen: map[types.Type]ast.Span{}, manyKeysSeen: map[types.Type]ast.Span{}, keyPlaces: map[types.Type]int{}, siblingPlaces: map[string]int{}, variablePlaces: map[string]int{}, called: map[calledKey]calledExit{}, signatures: map[paramsKey][]parameter{},
-		calleeWrites: map[calleeKey]calleeWrites{}, paramWrites: map[codex.Param]paramWritten{}, leaked: map[codex.Member]types.Type{}, setterUntolds: map[string]codex.BodyFlags{}, followedReturns: map[followedKey]types.Type{},
-		pragmas: pragmas{tools: cfg.Pragmas}, patterns: map[string]*pcre.Pattern{}, matchShapes: map[matchedShape]types.Type{}, analysed: cfg.Analysed, collected: map[string]*collectedFile{}, lowerNames: map[string]loweredName{}, usersOf: map[string][]codex.TraitUser{},
-		load: cfg.Load, loaded: map[string]Input{}, leastTwins: leastTwins,
+		printfFormats: map[string]printfFormat{}, shapes: map[string]propertyShape{}, expanded: map[types.Type]types.Type{}, apart: map[typePair]types.Type{}, ruledOutBy: map[typePair]bool{}, places: map[string]int{}, joinedPairs: map[[2]valued]valued{}, postponedIn: map[postponedValue]struct{}{}, mirroredTypes: map[mirroring]types.Type{}, asserting: newAssertingCalls(), keysSeen: map[types.Type]ast.Span{}, manyKeysSeen: map[types.Type]ast.Span{}, keyPlaces: map[types.Type]int{}, called: map[calledKey]calledExit{}, signatures: map[paramsKey][]parameter{},
+		calleeWrites: map[calleeKey]calleeWrites{}, losses: map[string]*propertyLosses{}, lone: map[string]loneParameters{}, demands: map[demandsKey][]demanded{}, surelyReturns: map[demandsKey]bool{}, privateFollows: map[followsKey][]string{}, askingObject: map[codex.Member]bool{}, askedByPHP: map[codex.Member][]demanded{}, failsOnly: map[codex.Member]bool{}, staticUses: staticUses{places: map[staticKey]int32{}}, bodyUses: bodyUses{bodies: map[readBody]usesOfBody{}, names: newNumbering()}, classesWritten: map[string]string{}, kindsApart: map[taking]kindsApart{}, declaredNames: newNumbering(), useNames: newNumbering(), leading: newNumbering(), propertyNames: propertyNames{numbering: newNumbering()}, calledNames: newNumbering(), methodUses: newMethodUses(), passedUses: passedUses{places: map[codex.Param]int{}}, leaked: map[codex.Code][]string{}, ranHooks: map[codex.Code]ranHook{}, setterUntolds: map[string]codex.BodyFlags{}, followedReturns: map[followedKey]types.Type{}, followedKeys: map[followedKey]*yieldedKeys{}, given: map[followedKey]*givenValues{}, foreign: foreignCode{known: map[followedKey]foreignRun{}, reaches: map[string]bool{}, destructible: map[string]spread{}}, kept: map[propertyKey]handling{}, lambdasGiven: map[lambdaKey]*givenValues{},
+		pragmas: pragmas{tools: cfg.Pragmas}, patterns: map[string]*pcre.Pattern{}, matchShapes: map[matchedShape]types.Type{}, analysed: cfg.Analysed, collected: map[string]*collectedFile{}, lowerNames: map[string]loweredName{}, handedDown: map[inheritedCheck][]codex.Lookup{}, usersOf: map[string][]codex.TraitUser{},
+		load: cfg.Load, shared: cfg.Inferences, asks: asks{tell: cfg.Asked, told: map[fileAsk]struct{}{}}, loaded: map[string]Input{}, bodiless: map[*codex.File]struct{}{}, leastTwins: leastTwins, extenders: cfg.Extenders,
 	}
 	a.normalize(a.arena)
 	a.normalize(a.recording.staged)
+	if a.lend = cfg.Lend; a.lend == nil {
+		a.lend = func(_ Input, use func(*Analyzer)) bool {
+			use(New(cb, cfg))
+			return true
+		}
+	}
 	if a.analysed == nil {
 		a.analysed = func(string) bool { return true }
 	}
@@ -277,34 +357,54 @@ func New(cb *codex.Codebase, cfg Config) *Analyzer {
 	return a
 }
 
+// File analyses a file for its issues alone, which are valid until the next call.
 func (a *Analyzer) File(in Input) Result {
 	a.arena.Reset()
 	a.run(in)
+	a.leaveFile()
 	return Result{issues: a.issues}
 }
 
+// Inspect analyses a file and also records its types and variables in the result, whose
+// types are in dst. The result stays valid after the next call. What the code uses, which
+// Uses, Callees, Throws, Origins and Text tell, is worked out by analysing the file once more
+// when one of them is first asked, with an analyzer that Config.Lend gives.
 func (a *Analyzer) Inspect(in Input, dst *types.Arena) Result {
+	r := a.inspect(in, dst, false)
+	r.inspection.later = &tracing{in: in, lend: a.lend}
+	return r
+}
+
+// InspectUses is Inspect for a caller that is going to ask what the code uses.
+func (a *Analyzer) InspectUses(in Input, dst *types.Arena) Result { return a.inspect(in, dst, true) }
+
+func (a *Analyzer) inspect(in Input, dst *types.Arena, traced bool) Result {
 	a.normalize(dst)
 	a.arena.Reset()
 	a.rec = &a.recording
 	defer func() {
 		a.recording.release()
 		a.rec = nil
+		a.leaveFile()
 	}()
-	a.rec.begin(in.Tree, a.arena, dst)
+	a.rec.begin(in, a.arena, dst, traced)
 	a.run(in)
 	return a.rec.finish(a.issues, dst)
 }
 
 // forgetTypes drops the types kept to not make them again.
 func (a *Analyzer) forgetTypes() {
+	clear(a.arrayDepths)
 	a.propagations = propagations{}
 	clear(a.apart)
+	clear(a.ruledOutBy)
 	clear(a.joinedPairs)
+	a.lastItems = itemsFound{}
 	clear(a.mirroredTypes)
 	clear(a.expanded)
 	clear(a.matchShapes)
 	clear(a.signatures)
+	clear(a.kindsApart)
 	a.signed = a.signed[:0]
 	a.forgetFollowed()
 }
@@ -313,35 +413,66 @@ func (a *Analyzer) forgetTypes() {
 func (a *Analyzer) forgetFollowed() {
 	clear(a.called)
 	clear(a.followedReturns)
+	clear(a.followedKeys)
+	clear(a.given)
+	clear(a.foreign.known)
+	clear(a.foreign.reaches)
+	clear(a.kept)
+	clear(a.lambdasGiven)
 	clear(a.calleeWrites)
-	clear(a.leaked)
+	clear(a.losses)
+	clear(a.lone)
+	clear(a.demands)
+	clear(a.surelyReturns)
+	clear(a.privateFollows)
+	clear(a.askingObject)
+	a.staticUses.reset()
+	a.bodyUses.reset()
+	clear(a.classesWritten)
+	a.foreign.resetDestructible()
+	a.methodUses.reset()
 }
 
 func (a *Analyzer) normalize(arena *types.Arena) {
 	arena.NormalizeAgainst(a.cb)
 	arena.KeepArraysApart(a.features&FeatureKeepArraysApart != 0)
+	arena.MarkJoinedMixed(a.enabled.has(MissingClosureReturnType))
+	arena.KeepSignatures(a.infersAsPsalm())
+	a.check.KeepTemplateKeysApart(a.infersAsPsalm())
+	a.check.CompareLateArguments(a.infersAsPsalm())
 }
 
-func (a *Analyzer) run(in Input) {
-	a.tree, a.issues, a.src, a.file, a.fn = in.Tree, a.issues[:0], codex.Source{Text: in.Src, Names: in.Names}, in.Scan, function{}
+// begin forgets what the last file left behind and turns to the one given.
+func (a *Analyzer) begin(in Input) {
+	a.tree, a.issues, a.src, a.file, a.fn = in.Tree, a.issues[:0], codex.Source{Path: in.Scan.Path(), Text: in.Src, Names: in.Names}, in.Scan, function{}
+	a.declaring = codex.Class{}
+	a.asks.own = in.Asks
+	a.noteIn(in.Asks)
 	a.anonymous = a.anonymous[:0]
 	a.constants, a.holdsConstants, a.checksResources = a.constants[:0], false, false
+	a.versions, a.elsewhere = versionChecks{}, elsewhere{}
 	a.links.entries = a.links.entries[:0]
 	a.aliases.reset()
 	a.forgetTypes()
 	clear(a.printfFormats)
 	a.printfPieces, a.placed = a.printfPieces[:0], a.placed[:0]
 	a.asserting.clear()
-	a.lent = lentValue{}
+	a.lent, a.sharing = a.lent[:0], a.sharing[:0]
 	clear(a.setterUntolds)
-	clear(a.ownWalk.visited)
-	a.letOut = a.letOut[:0]
+	clear(a.leaked)
+	clear(a.ranHooks)
+	clear(a.outwritten)
+	a.ranImplicitly, a.implicitWrites, a.laterWrites, a.within = false, a.implicitWrites[:0], a.laterWrites[:0], nil
+	a.passedUses.reset()
+	a.propertyNames.reset()
 	a.calledPaths = a.calledPaths[:0]
 	a.calledAssigned = a.calledAssigned[:0]
 	a.hooks.noted = a.hooks.noted[:0]
-	a.flow.points, a.flow.anything, a.flow.noted = a.flow.points[:0], false, a.flow.noted[:0]
+	a.flow.points, a.flow.anything, a.flow.open, a.flow.noted = a.flow.points[:0], false, false, a.flow.noted[:0]
+	a.flow.clauses, a.flow.atMost = a.flow.clauses[:0], thrownAtMost{}
 	a.flow.evaluated, a.flow.replaced = a.flow.evaluated[:0], a.flow.replaced[:0]
 	a.flow.mixed.reset()
+	a.flow.doubts = false
 	if f := a.collected[in.Scan.Path()]; f != nil {
 		f.empty()
 	}
@@ -350,21 +481,28 @@ func (a *Analyzer) run(in Input) {
 	a.pure, a.writers = nil, nil
 	a.pragmas.parse(in.Tree, in.Src)
 	a.strictTypes = in.Scan.StrictTypes()
+	clear(a.asks.told)
+}
+
+func (a *Analyzer) run(in Input) {
+	a.begin(in)
+	a.inferred.forget()
 	for i := range in.Scan.Issues() {
 		a.report(named(InvalidDocblock, i.Span(), i.Message()))
 	}
-	top := a.fresh()
+	top := a.enterBody()
+	top.watched.unlisted = true
 	top.set(argv, certain(a.arena.List(a.arena.String(0), types.NonEmptySize)))
 	top.set(argc, certain(a.arena.IntRange(types.Range{Min: 1, HasMin: true})))
 	a.namesInUse(in.Tree.Program())
 	a.fileWhitespace(in.Tree.Program().Stmts())
 	a.tagNames(in.Tree.Program())
+	a.fn.closures = a.closuresOfFile(in.Tree.Program(), top)
 	mixed := a.flow.mixed.nest()
-	stmts := in.Tree.Program().Stmts()
-	a.jumpsBack(stmts, top)
-	a.block(stmts, top)
+	a.fileCode(in.Tree.Program(), top)
 	a.reportMixedAssignments(mixed)
-	a.release(top)
+	a.notesReleased(in.Tree.Program().Node(), 0, top, everyVariable)
+	a.leaveBody(top)
 	for n := len(a.anonymous); n > 0; n = len(a.anonymous) {
 		c := a.anonymous[n-1].Node()
 		a.anonymous = a.anonymous[:n-1]
@@ -391,7 +529,7 @@ var (
 )
 
 func (a *Analyzer) report(i Issue) {
-	if !a.reportable(i) || a.repeatsRead(i) {
+	if !a.reportable(i) || a.repeatsRead(i) || a.onlyHere(i) {
 		return
 	}
 	i.Severity = a.severities[i.Code]
@@ -401,7 +539,7 @@ func (a *Analyzer) report(i Issue) {
 type issueRange struct{ from, to int }
 
 func (a *Analyzer) repeatsRead(i Issue) bool {
-	if i.Code == MixedArrayAccess && a.infersFromValidParts() {
+	if i.Code == MixedArrayAccess && a.infersAsPsalm() {
 		return false
 	}
 	return slices.ContainsFunc(a.issues[a.reread.from:a.reread.to], i.tellsSame)
@@ -463,18 +601,16 @@ func (a *Analyzer) enterUndefinedRead(read undefinedRead) undefinedReadScope {
 	return outer
 }
 
-// enterExistenceTest starts the operand of isset() or empty(), in which Psalm
-// takes an offset of an unknown value for tested, not for accessed.
 func (a *Analyzer) enterExistenceTest() undefinedReadScope {
 	outer := a.enterUndefinedRead(issetRead)
-	if a.infersFromValidParts() {
+	if a.infersAsPsalm() {
 		a.silence(codes(MixedArrayAccess))
 	}
 	return outer
 }
 
 func (a *Analyzer) enterUnset(target ast.Expr) undefinedReadScope {
-	if target.Kind() == ast.KindPropertyFetch && !a.infersFromValidParts() {
+	if target.Kind() == ast.KindPropertyFetch && !a.infersAsPsalm() {
 		return a.enterUndefinedRead(unsetPropertyRead)
 	}
 	return a.enterUndefinedRead(unsetRead)
@@ -485,7 +621,7 @@ func (a *Analyzer) readsMissingProperty() bool {
 	case issetRead, unsetPropertyRead:
 		return false
 	case unsetRead:
-		return !a.infersFromValidParts()
+		return !a.infersAsPsalm()
 	}
 	return true
 }
@@ -510,6 +646,9 @@ func (a *Analyzer) leaveUndefinedRead(outer undefinedReadScope) {
 	a.silent, a.outsideRead, a.undefinedRead = outer.silent, outer.outside, outer.read
 }
 
+// tells tells whether this walk of the code is the one that decides what is said of it.
+func (a *Analyzer) tells() bool { return a.quiet == 0 && !a.fn.judgingItems }
+
 func (a *Analyzer) reports(cs codeSet) bool { return a.quiet == 0 && a.enabled.intersects(cs) }
 
 func (a *Analyzer) paramType(t types.Type, flags symbols.Flags) types.Type {
@@ -523,7 +662,11 @@ func (a *Analyzer) paramType(t types.Type, flags symbols.Flags) types.Type {
 	case flags&symbols.Positional != 0 || a.cb.Version() < token.PHP80:
 		return a.arena.List(t, types.MaybeEmpty)
 	}
-	return a.arena.Array(a.argumentKey(), t, types.MaybeEmpty)
+	key := a.argumentKey()
+	if a.infersAsPsalm() {
+		key = a.arena.Benevolent(key)
+	}
+	return a.arena.Array(key, t, types.MaybeEmpty)
 }
 
 func (a *Analyzer) argumentKey() types.Type {
@@ -536,11 +679,11 @@ func (a *Analyzer) declaration(n ast.Node, s *scope) bool {
 	if !declaresClass && !declaresFunction {
 		return false
 	}
-	if a.quiet > 0 {
+	if a.quiet > 0 || a.fn.followed {
 		return true
 	}
 	outer := a.otherVersion
-	a.otherVersion = outer || a.outsideAnalysedVersion(s)
+	a.otherVersion = outer || a.infersAsPsalm() && a.releasesReaching(s).only
 	switch {
 	case declaresFunction:
 		a.functionDecl(fd)
@@ -559,45 +702,44 @@ func (a *Analyzer) functionDecl(fd ast.FunctionDecl) {
 	if a.fn.subject.name != token.TextNone {
 		a.breach(NestedFunction, fd.Span(), msgNestedFunction, fd.Name().Span().Text(a.src.Text))
 	}
-	for fn := range a.file.Functions() {
-		if fn.Span() != fd.Span() {
-			continue
-		}
-		a.checkDeclaration(Declaration{Kind: FunctionDeclaration, Member: fn, Node: fd.Node()})
-		a.noDiscardTarget(fn, fd.ReturnType(), subject{name: fn.Name()})
-		a.functionGenerics(fn)
-		a.functionMissingTypes(fn)
-		a.memberTemplateArguments(fn, memberHead(fn))
-		a.memberTemplateBounds(fn, codex.Class{}, memberHead(fn))
-		a.unknownParamTags(fd.Doc(), fd.Params(), memberHead(fn))
-		a.attributesOn(fd.Attrs(), attributePlace{target: targetFunction, name: placeFunction})
-		a.signatureDeclared(fd.Params(), fd.ReturnType())
-		a.paramInitializers(fd.Params(), fn.Name())
-		a.templateTags(fn.Templates(), subject{name: fn.Name()}, memberHead(fn))
-		a.variantTemplates(fn, subject{name: fn.Name()}, memberHead(fn))
-		a.memberTemplates(fn, codex.ClassLike{}, memberHead(fn))
-		a.memberTags(fn, codex.ClassLike{}, memberHead(fn))
-		if a.enabled.has(InvalidDocblockTag) {
-			a.resolvableMember(fn, subject{name: fn.Name()}, memberHead(fn))
-		}
-		a.misplacedVarTag(fd.Doc(), token.TextFunction, memberHead(fn))
-		a.functionAliasTags(fn, codex.Class{}, fd.Doc())
-		a.docblockSignature(fn, a.arena.Import, memberHead(fn))
-		a.assertTags(fn, a.memberParams(fn), types.Type{}, memberHead(fn))
-		f, s := a.functionEntry(fn, fd)
-		a.purityTags(fn, codex.Class{})
-		f.effects = a.functionEffects(fn, fd.Body())
-		a.declare(a.functionCallable(fn.Name()), a.watched(f, fd.Body(), s))
-		a.release(s)
+	fn, ok := a.file.FunctionAt(fd.Span())
+	if !ok {
 		return
 	}
+	a.checkDeclaration(Declaration{Kind: FunctionDeclaration, Member: fn, Node: fd.Node()})
+	a.noDiscardTarget(fn, fd.ReturnType(), subject{name: fn.Name()})
+	a.functionGenerics(fn)
+	a.functionMissingTypes(fn)
+	a.memberTemplateArguments(fn, memberHead(fn))
+	a.memberTemplateBounds(fn, codex.Class{}, memberHead(fn))
+	a.unknownParamTags(fd.Doc(), fd.Params(), memberHead(fn))
+	a.attributesOn(fd.Attrs(), attributePlace{target: targetFunction, name: placeFunction})
+	a.signatureDeclared(fd.Params(), fd.ReturnType())
+	a.paramInitializers(fd.Params(), fn.Name())
+	a.templateTags(fn.Templates(), subject{name: fn.Name()}, memberHead(fn))
+	a.variantTemplates(fn, subject{name: fn.Name()}, memberHead(fn))
+	a.memberTemplates(fn, codex.ClassLike{}, memberHead(fn))
+	a.memberTags(fn, codex.ClassLike{}, memberHead(fn))
+	if a.enabled.has(InvalidDocblockTag) {
+		a.resolvableMember(fn, subject{name: fn.Name()}, memberHead(fn))
+	}
+	a.misplacedVarTag(fd.Doc(), token.TextFunction, memberHead(fn))
+	a.functionAliasTags(fn, codex.Class{}, fd.Doc())
+	a.docblockSignature(fn, a.arena.Import, memberHead(fn))
+	a.assertTags(fn, a.memberParams(fn), types.Type{}, memberHead(fn))
+	f, s := a.functionEntry(fn, fd)
+	f.promises = a.promises(fn, f.subject, a.arena.Import)
+	a.purityTags(fn, codex.Class{})
+	f.effects = a.functionEffects(fn, fd.Body())
+	a.declare(a.functionCallable(fn.Name()), a.watched(f, fd.Body(), s))
+	a.leaveBody(s)
 }
 
 func (a *Analyzer) functionEntry(fn codex.Member, fd ast.FunctionDecl) (function, *scope) {
-	s := a.fresh()
+	s := a.enterBody()
 	params := a.memberParams(fn)
 	a.bindParams(params, fd.Params(), s)
-	return function{references: a.referencesOf(params, fd.Body()), subject: subject{name: fn.Name()}, member: fn, throws: fn, voidThrows: declaresVoidThrows(fn), returns: a.functionReturnType(fn), pure: a.checkedPure(fn, codex.Class{}), head: bodyHead{params: fd.Params(), returnsRef: fd.ByRef()}}, s
+	return function{references: a.referencesOf(params, fd.Body()), subject: subject{name: fn.Name()}, member: fn, throws: fn.Code(), voidThrows: declaresVoidThrows(fn.Code()), returns: a.functionReturnType(fn), pure: a.checkedPure(fn, codex.Class{}), head: bodyHead{params: fd.Params(), returnsRef: fd.ByRef()}}, s
 }
 
 func (a *Analyzer) classDecl(n ast.Node, decl symbols.ClassDecl) {
@@ -681,7 +823,7 @@ func (a *Analyzer) classDecl(n ast.Node, decl symbols.ClassDecl) {
 		uses.resolve(uses.dynamic, a.memberNames)
 		uses.report()
 	}
-	a.spareUses = append(a.spareUses, uses)
+	a.leaveUses(uses)
 	a.memberNames = outerNames
 	a.src.In, a.declaring = outer, outerClass
 }
@@ -725,7 +867,7 @@ func (a *Analyzer) guardingConstructor(k codex.Class, members ast.Nodes[ast.Memb
 		if !ok || method.Body().IsNil() || !strings.EqualFold(method.Name().Span().Text(a.src.Text), token.TextConstructor) {
 			continue
 		}
-		return method, setsReadonly(k) || a.checksExistence(method.Body())
+		return method, a.setsReadonly(k) || a.checksExistence(method.Body())
 	}
 	return ast.Method{}, false
 }
@@ -780,19 +922,18 @@ func (a *Analyzer) traitBodies(trait codex.Class, decl symbols.ClassDecl, users 
 		a.report(named(TraitUnused, decl.Name.Span(), trait.Name()))
 		return
 	}
-	a.issues = append(a.issues[:mark], a.traitIssues(a.issues[mark:], passes, mark)...)
+	a.mergePasses(passes, mark)
 }
 
-func (a *Analyzer) traitIssues(issues []Issue, passes []int, mark int) []Issue {
-	reporting := a.passesReporting(issues, passes, mark)
-	var out []Issue
-	for _, issue := range a.distinctIssues(issues) {
+func (a *Analyzer) mergePasses(passes []int, mark int) {
+	reporting, distinct := a.passesReporting(a.issues[mark:], passes, mark), a.distinctIssues(a.issues[mark:])
+	a.issues = a.issues[:mark]
+	for _, issue := range distinct {
 		if consensusCodes.has(issue.Code) && reporting[siteOf(issue)].passes != len(passes) {
 			continue
 		}
-		out = append(out, issue)
+		a.issues = append(a.issues, issue)
 	}
-	return out
 }
 
 type issueSite struct {
@@ -899,13 +1040,19 @@ func (a *Analyzer) classNamed(name string) (codex.Class, bool) {
 	return a.cb.Class(name)
 }
 
-func (a *Analyzer) declaredClass(at ast.Span) (codex.Class, bool) {
-	for c := range a.file.Classes() {
-		if c.Span() == at {
-			return a.cb.Declared(c), true
-		}
+func (a *Analyzer) referred(class codex.ClassRef) types.Type {
+	if original, ok := a.cb.Aliased(class.Name); ok {
+		return a.arena.Named(original, class.Late)
 	}
-	return codex.Class{}, false
+	return a.arena.Named(class.Name, class.Late)
+}
+
+func (a *Analyzer) declaredClass(at ast.Span) (codex.Class, bool) {
+	c, ok := a.file.ClassAt(at)
+	if !ok {
+		return codex.Class{}, false
+	}
+	return a.cb.Declared(c), true
 }
 
 func (a *Analyzer) declarationHooks(k codex.Class, n ast.Node, members ast.Nodes[ast.Member]) {
@@ -937,10 +1084,13 @@ func (a *Analyzer) method(k, trait codex.Class, m ast.Method) {
 	if own {
 		f.effects = a.methodEffects(k, f.member, m.Body())
 	}
-	defer a.release(s)
+	defer a.leaveBody(s)
+	if look, ok := k.Method(f.subject.name); ok && !m.Body().IsNil() {
+		f.promises = a.methodPromises(look, f.subject)
+	}
 	constructs := strings.EqualFold(f.subject.name, token.TextConstructor)
 	if !constructs && !f.static {
-		s.vars = append(s.vars, a.walking.guards...)
+		s.vars.putAll(a.walking.guards)
 	}
 	a.awaitWrites(f, s)
 	if own {
@@ -976,9 +1126,9 @@ func (a *Analyzer) methodEntry(k, trait codex.Class, m ast.Method) (function, *s
 	throws := a.inheritedThrows(look)
 	f := function{
 		subject: subject{class: k.Name(), name: name}, member: look.Member(), throws: throws, voidThrows: declaresVoidThrows(throws), class: k, trait: trait, inClass: true, static: flags&symbols.Static != 0,
-		returns: a.memberType(look), pure: a.checkedPure(look.Member(), k),
+		returns: a.memberType(look), pure: a.checkedPure(look.Member(), k), head: bodyHead{returnsRef: m.ByRef()},
 	}
-	s := a.fresh()
+	s := a.enterBody()
 	switch {
 	case f.static:
 	case k.Decl().Kind() == symbols.Trait:
@@ -988,18 +1138,31 @@ func (a *Analyzer) methodEntry(k, trait codex.Class, m ast.Method) (function, *s
 	}
 	params := a.lookupParams(declaring, look)
 	a.bindParams(params, m.Params(), s)
+	a.bindInferred(k, look, params, s)
 	f.references = a.referencesOf(params, m.Body())
 	return f, s, true
+}
+
+func boundAs(flags symbols.Flags) binding {
+	if flags&symbols.Variadic != 0 {
+		return boundByVariadic
+	}
+	return boundByParameter
 }
 
 func (a *Analyzer) bindParams(params []parameter, nodes ast.Nodes[ast.Param], s *scope) {
 	for i, p := range params {
 		s.set(p.name, normalized(p.typ, p.native).each(func(t types.Type) types.Type { return a.paramType(t, p.flags) }))
-		s.bind(p.name, boundByParameter)
+		s.bind(p.name, boundAs(p.flags))
+		if p.flags&symbols.ByRef != 0 {
+			s.expose(p.name)
+		}
 		if a.rec != nil && i < nodes.Len() {
+			a.definedIn(nodes.At(i).Var(), s)
 			a.rec.note(nodes.At(i).ID(), factEnforced, factDocumented, p.enforced)
 		}
 	}
+	a.relateConditionalParams(params, s)
 }
 
 func (a *Analyzer) requiredThis(trait codex.ClassLike) types.Type {
@@ -1045,25 +1208,30 @@ func (a *Analyzer) ownStatics(t types.Type) types.Type {
 
 func (a *Analyzer) body(f function, body ast.Block, s *scope) {
 	outer := a.fn
-	f.body, f.generator, f.exits, f.declared, f.yields, f.generated, f.gotos, f.back, f.statics, f.closures, f.captured, f.capturedByReference, f.capturedKnown = body, generatorUnknown, len(a.exits), types.Type{}, [2]types.Type{}, [2]types.Type{}, nil, nil, nil, nil, nil, nil, false
+	f.lambdaHeld = len(a.lambdaHeld)
+	f.body, f.generator, f.exits, f.declared, f.yields, f.yieldedFrom, f.gotos, f.back, f.statics, f.closures, f.captured, f.capturedByReference, f.capturedKnown, f.creating, f.creatingKnown, f.aliased, f.found = body, generatorUnknown, len(a.exits), types.Type{}, [2]types.Type{}, len(a.flow.yielded), nil, nil, nil, nil, nil, nil, false, false, false, aliasedNames{}, bodyFound{}
 	a.fn = f
 	if !f.closure {
 		frame := a.templates
-		defer func() { a.templates = frame }()
-		a.templates = nil
-		if a.observesTemplates(body) {
-			a.templates = a.inferTemplates(body, s)
-		}
+		defer func() {
+			a.leaveTemplates(a.templates)
+			a.templates = frame
+		}()
+		a.templates = a.templatesOf(body, s)
 	}
-	if sites := a.staticSites(body); len(sites) > 0 && !f.closure && a.generatorKind() != generatorYes {
-		a.fn.statics = a.inferStatics(body, s, sites)
+	if !f.closure {
+		a.fn.statics = a.staticSites(body)
+		a.inferStatics(body, s, a.fn.statics)
 	}
-	if sites := a.closureSites(body); len(sites) > 0 {
-		a.fn.closures = a.inferClosures(body, s, sites)
+	if a.fn.closures = a.closureSites(body.Node(), body.Stmts()); !allResolved(a.fn.closures) {
+		a.fn.closures = a.inferClosures(body, s, a.fn.closures)
 	}
 	statement, voided, finallies := a.flow.statement, a.flow.voided, a.flow.finallies
 	a.flow.finallies = 0
 	a.walkBody(body, s)
+	a.flow.yielded = a.flow.yielded[:f.yieldedFrom]
+	a.lambdaHeld = a.lambdaHeld[:f.lambdaHeld]
+	a.leaveLast()
 	a.fn, a.flow.statement, a.flow.voided, a.flow.finallies = outer, statement, voided, finallies
 }
 
@@ -1074,7 +1242,7 @@ func (a *Analyzer) checksReturns() bool {
 	case generatorNo:
 		return true
 	case generatorNested:
-		return a.fn.closure
+		return a.fn.closure || a.infersAsPsalm()
 	}
 	return false
 }
@@ -1100,29 +1268,15 @@ func mayYield(text string) bool {
 }
 
 func generates(n ast.Node) generator {
-	if yields(n, func(c ast.Node) bool {
-		switch c.Kind() {
-		case ast.KindClosure, ast.KindArrowFunction, ast.KindFunctionDecl:
-			return c.ID() == n.ID()
-		}
-		return !isDeclaration(c)
-	}) {
+	if ast.HasYield(n) {
 		return generatorYes
 	}
-	if yields(n, func(ast.Node) bool { return true }) {
-		return generatorNested
-	}
-	return generatorNo
-}
-
-func yields(n ast.Node, enters func(ast.Node) bool) bool {
-	found := false
+	found := generatorNo
 	ast.Walk(n, func(c ast.Node) bool {
-		switch c.Kind() {
-		case ast.KindYield, ast.KindYieldFrom:
-			found = true
+		if c.Kind() == ast.KindYield || c.Kind() == ast.KindYieldFrom {
+			found = generatorNested
 		}
-		return !found && enters(c)
+		return found == generatorNo
 	})
 	return found
 }
@@ -1133,10 +1287,15 @@ func isDeclaration(n ast.Node) bool {
 }
 
 type docScope struct {
-	names *names.Table
-	in    codex.Enclosing
-	fn    *function
-	arena *types.Arena
+	names     *names.Table
+	in        codex.Enclosing
+	fn        *function
+	arena     *types.Arena
+	templates []types.Type
+}
+
+func (a *Analyzer) docScope() docScope {
+	return docScope{a.src.Names, a.src.In, &a.fn, a.arena, a.fn.templates}
 }
 
 func (d docScope) Class(name string, at uint32) string { return d.names.Class(name, at) }
@@ -1160,6 +1319,11 @@ func (d docScope) Alias(name string) (types.Type, bool) {
 }
 
 func (d docScope) Template(name string) (types.Type, bool) {
+	for _, t := range slices.Backward(d.templates) {
+		if t.Name() == name {
+			return t, true
+		}
+	}
 	if d.fn.member != (codex.Member{}) {
 		for t := range d.fn.member.Templates() {
 			if t.Name() == name {
@@ -1293,7 +1457,7 @@ func (a *Analyzer) inlineVars(out []written) []written {
 		if t.Variable.End == t.Variable.Start && typed != 1 {
 			continue
 		}
-		typ, err := a.arena.FromDoc(t.Type, docScope{a.src.Names, a.src.In, &a.fn, a.arena})
+		typ, err := a.arena.FromDoc(t.Type, a.docScope())
 		if err != nil {
 			continue
 		}
@@ -1317,7 +1481,7 @@ func (a *Analyzer) expand(t types.Type) types.Type {
 		return e
 	}
 	e := a.arena.Evaluate(a.cb.Expand(a.arena, t))
-	if a.infersFromValidParts() {
+	if a.infersAsPsalm() {
 		e = a.shapesMerged(e)
 	}
 	e = a.arena.Normalize(e)

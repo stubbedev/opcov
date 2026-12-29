@@ -19,6 +19,8 @@ type baselineKey struct {
 	message string
 }
 
+// Baseline counts the issues that are known, by file, code and message, so that only others are
+// reported.
 type Baseline struct {
 	counts map[baselineKey]int
 }
@@ -37,6 +39,7 @@ const (
 	baselineMsgName   = "message"
 )
 
+// Add accepts the issues of a file: as many of each code and message as there are.
 func (b *Baseline) Add(path string, issues []Issue) {
 	if b.counts == nil {
 		b.counts = map[baselineKey]int{}
@@ -46,6 +49,7 @@ func (b *Baseline) Add(path string, issues []Issue) {
 	}
 }
 
+// Filter gives the issues of a file that go beyond what was accepted for it.
 func (b *Baseline) Filter(path string, issues []Issue) []Issue {
 	if len(b.counts) == 0 {
 		return issues
@@ -66,6 +70,7 @@ func (b *Baseline) Filter(path string, issues []Issue) []Issue {
 	return kept
 }
 
+// WriteTo writes the baseline as sorted text, which ReadBaseline reads.
 func (b *Baseline) WriteTo(w io.Writer) (int64, error) {
 	keys := slices.SortedFunc(maps.Keys(b.counts), func(x, y baselineKey) int {
 		return cmp.Or(cmp.Compare(x.path, y.path), cmp.Compare(x.code, y.code), cmp.Compare(x.message, y.message))
@@ -85,6 +90,7 @@ func (b *Baseline) WriteTo(w io.Writer) (int64, error) {
 	return written, nil
 }
 
+// ReadBaseline reads what Baseline.WriteTo wrote.
 func ReadBaseline(r io.Reader) (Baseline, error) {
 	b := Baseline{counts: map[baselineKey]int{}}
 	lines := bufio.NewScanner(r)

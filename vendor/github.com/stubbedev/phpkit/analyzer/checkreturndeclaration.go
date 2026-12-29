@@ -7,6 +7,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/phpdoc"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -21,21 +22,55 @@ func (a *Analyzer) returnsUndeclared(value ast.Expr, t types.Type) {
 	if !a.fn.closure && strings.EqualFold(a.fn.member.Name(), token.TextToString) {
 		declared = a.arena.String(0)
 	}
-	if !boundLater(declared) && a.accepts(declared, t) != acceptsAll && !a.returnsAsBuiltin() {
+	if a.argumentsLeftOpen(value, t) {
+		return
+	}
+	if !boundLater(declared) && a.accepts(declared, t) != acceptsAll && (!a.returnsAsBuiltin() || a.absentOnly(declared, t)) {
 		a.flow.undeclared = t
 	}
 }
 
-func (a *Analyzer) misreturnsLater(t types.Type) {
+func (a *Analyzer) argumentsLeftOpen(value ast.Expr, made types.Type) bool {
+	if !a.infersAsPsalm() || value.Kind() != ast.KindNew || made.Kind() != types.KindNamed || made.Len() == 0 {
+		return false
+	}
+	k, ok := a.classNamed(made.Class())
+	return ok && a.takesOwnTemplate(k)
+}
+
+func (a *Analyzer) takesOwnTemplate(k codex.Class) bool {
+	own := func(atom types.Type) bool { return isTemplate(atom) && strings.EqualFold(atom.Owner(), k.Name()) }
+	for look := range k.Members() {
+		m := look.Member()
+		if m.Kind() != symbols.Method || look.Visibility() != symbols.Public || strings.EqualFold(look.Name(), token.TextConstructor) {
+			continue
+		}
+		for i := range m.NumParams() {
+			if mentionsAtom(look.ParamType(a.arena, i), own) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) absentOnly(declared, t types.Type) bool {
+	return a.accepts(declared, a.filter(t, isPresent)) == acceptsAll
+}
+
+func (a *Analyzer) misreturnsLater(value ast.Expr, t types.Type) {
 	declared := a.declaredReturn()
-	if a.quiet > 0 || !a.enabled.has(InvalidReturnDeclaration) || !a.flow.undeclared.IsNil() || !a.declaresReturn() || !boundLater(declared) ||
-		a.fn.returns.Kind() == types.KindConditional || declared.Kind() == types.KindShape || a.keepsStatic(declared, t) || a.absentOfUnbound(declared, t) {
+	if a.quiet > 0 || !a.enabled.has(InvalidReturnDeclaration) || !a.flow.undeclared.IsNil() || !a.declaresReturn() || !boundLater(declared) || a.argumentsLeftOpen(value, t) ||
+		a.fn.returns.Kind() == types.KindConditional && a.check.ContainsCovariant(declared, t) || declared.Kind() == types.KindShape || a.keepsStatic(declared, t) || a.absentOfUnbound(declared, t) {
 		return
 	}
 	a.flow.undeclared = t
 }
 
 func (a *Analyzer) keepsStatic(declared, t types.Type) bool {
+	if declared.IsUnion() {
+		return a.anyOf(declared, func(atom types.Type) bool { return a.keepsStatic(atom, t) })
+	}
 	if declared.Kind() != types.KindNamed || t.Kind() != types.KindNamed || declared.Late() == types.Exact || t.Late() == types.Exact {
 		return false
 	}
@@ -84,19 +119,22 @@ func (a *Analyzer) returnsAsBuiltin() bool {
 	if a.fn.closure || a.fn.class == (codex.Class{}) || !a.fn.member.DocType().IsNil() {
 		return false
 	}
-	for ancestor := range a.fn.class.Ancestors() {
-		if _, ok := ancestor.DeclaredMethod(a.fn.member.Name()); ok && a.cb.Builtin(ancestor.File()) {
+	for ancestor := range a.fn.class.DeclaredAbove(a.fn.member.Name()) {
+		if a.cb.Builtin(ancestor.File()) {
 			return true
 		}
 	}
 	return false
 }
 
-func (a *Analyzer) returnsConverted(t types.Type) {
+func (a *Analyzer) returnsConverted(t types.Type, at ast.Span) {
+	if a.followsImplicitCalls() && !a.strictTypes && !a.fn.returns.IsNil() && !a.generator() {
+		a.textRuns(a.declaredReturn(), t, at)
+	}
 	if a.quiet > 0 || !a.enabled.has(ImplicitStringCast) || a.strictTypes || !a.declaresReturn() || !a.anyOf(a.declaredReturn(), isPlainString) {
 		return
 	}
-	if object, ok := a.convertedObject(a.declaredReturn(), t); ok && a.accepts(a.declaredReturn(), a.filter(t, isPresent)) == acceptsAll {
+	if object, ok := a.convertedObject(a.declaredReturn(), t); ok && a.absentOnly(a.declaredReturn(), t) {
 		a.flow.converted = object
 	}
 }
@@ -117,7 +155,7 @@ func (a *Analyzer) returnDeclaration(returned []types.Type) {
 		a.breach(MixedReturnCoercion, a.ownReturnDeclaration(), msgMixedReturnCoercion, a.declaredSubject(), a.arena.Union(returned...), a.declaredReturn())
 		return
 	}
-	if a.flow.undeclared.IsNil() || slices.ContainsFunc(returned, mayBeMixed) || a.togetherDeclared(returned) {
+	if a.flow.undeclared.IsNil() || slices.ContainsFunc(returned, holdsUnknown) || a.mayMissMixed(a.flow.undeclared) || a.togetherDeclared(returned) {
 		return
 	}
 	a.breach(InvalidReturnDeclaration, a.ownReturnDeclaration(), msgInvalidReturnDeclaration, a.declaredSubject(), a.declaredReturn(), a.arena.Union(returned...))
@@ -127,7 +165,7 @@ func (a *Analyzer) arrowDeclaration(value ast.Expr, t types.Type) {
 	undeclared, converted := a.flow.undeclared, a.flow.converted
 	a.flow.undeclared, a.flow.converted = types.Type{}, types.Type{}
 	a.returnsUndeclared(value, t)
-	a.returnsConverted(t)
+	a.returnsConverted(t, value.Span())
 	a.returnDeclaration([]types.Type{t})
 	a.flow.undeclared, a.flow.converted = undeclared, converted
 }
@@ -140,6 +178,10 @@ func (a *Analyzer) ownReturnDeclaration() ast.Span {
 }
 
 func boundLater(t types.Type) bool { return types.HasTemplate(t) || mentionsStatic(t) }
+
+func (a *Analyzer) mayMissMixed(returned types.Type) bool {
+	return mayBeMixed(returned) && (a.inTraitMethod() || a.coercionOf(a.declaredReturn(), returned) != fitting)
+}
 
 func mayBeMixed(t types.Type) bool { return mentionsAtom(t, isUnknown) }
 

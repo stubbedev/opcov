@@ -9,15 +9,20 @@ import (
 
 const minReadBuffer = 64 << 10
 
+// Reader reads files into a buffer that it uses again.
 type Reader struct {
 	fsys fs.FS
 	buf  []byte
 }
 
+// NewReader makes a Reader that reads every file into the same buffer. It is for one
+// goroutine: Clone makes another.
 func NewReader(fsys fs.FS) *Reader { return &Reader{fsys: fsys} }
 
+// Clone gives a Reader of the same file system with a buffer of its own.
 func (r *Reader) Clone() *Reader { return NewReader(r.fsys) }
 
+// Read gives the content of a file, which the next Read overwrites.
 func (r *Reader) Read(abs string) ([]byte, error) {
 	if _, ok := r.fsys.(host); ok {
 		return r.readHost(abs)

@@ -43,6 +43,7 @@ func identicalArrays(left, right Value) (bool, bool) {
 	return true, true
 }
 
+// LooselyEqual compares as == does, and tells whether the result is known.
 func LooselyEqual(left, right Value) (bool, bool) {
 	if !left.determinate() || !right.determinate() {
 		return false, false
@@ -53,7 +54,7 @@ func LooselyEqual(left, right Value) (bool, bool) {
 	case leftArray || rightArray:
 		return looseArrayScalarEqual(left, right)
 	}
-	order, known := looseCompare(left, right)
+	order, known := LooseOrder(left, right)
 	return order == 0, known
 }
 
@@ -103,7 +104,8 @@ func (v Value) item(key Value) (Value, bool) {
 	return Value{}, false
 }
 
-func looseCompare(left, right Value) (int, bool) {
+// LooseOrder compares as <=> does, and tells whether the result is known.
+func LooseOrder(left, right Value) (int, bool) {
 	if !left.scalar() || !right.scalar() {
 		return 0, false
 	}

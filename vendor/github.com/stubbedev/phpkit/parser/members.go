@@ -289,6 +289,8 @@ func (p *parser) repeatedHooks(hooks ast.Nodes[ast.PropertyHook]) {
 
 func (p *parser) setHookParam(param ast.Param) {
 	switch {
+	case promoted(param):
+		p.errorAt(param.Span(), msgPromotionOutsideConstructor)
 	case param.ByRef():
 		p.errorAt(param.Span(), fmt.Sprintf(msgSetHookParam, descByReference))
 	case param.Variadic():

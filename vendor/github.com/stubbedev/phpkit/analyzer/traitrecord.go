@@ -170,6 +170,7 @@ func (in *recorder) joinScopes() {
 		joined = half
 	}
 	in.scopes = append(in.scopes[:first], joined[0]...)
+	in.leavesBody(first)
 }
 
 func (u *traitUse) at(user int) int {

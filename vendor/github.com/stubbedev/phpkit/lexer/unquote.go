@@ -41,6 +41,8 @@ var doubleQuotedEscapes = map[byte]byte{
 
 const literalBuffer = 64
 
+// Unquote gives the text of a string literal in single or double quotes, and false for one
+// that is not constant.
 func Unquote(lit string) (string, bool) {
 	body, ok := quotedBody(lit)
 	if !ok || strings.IndexByte(body, token.CharBackslash) < 0 {
@@ -51,6 +53,7 @@ func Unquote(lit string) (string, bool) {
 	return string(out), ok
 }
 
+// AppendUnquoted appends what Unquote gives to dst.
 func AppendUnquoted(dst []byte, lit string) ([]byte, bool) {
 	body, ok := quotedBody(lit)
 	switch {

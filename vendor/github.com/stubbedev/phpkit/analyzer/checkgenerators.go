@@ -5,7 +5,6 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
@@ -68,25 +67,26 @@ func (a *Analyzer) yieldPlace(at ast.Span) {
 	if isUnknown(returns) {
 		return
 	}
-	fits, misses := tally(returns, a.returnsGenerator)
-	if misses > 0 && (fits == 0 || a.strict&StrictMaybes != 0) {
+	if !a.anyOf(returns, a.mayBeGenerator) {
 		a.breach(MisplacedYield, at, msgYieldReturn, returns.Describe())
 	}
 }
 
-func (a *Analyzer) returnsGenerator(atom types.Type) bool {
+// mayBeGenerator tells whether a Generator is one of what a function says to return. PHP compiles
+// no function that yields where nothing it returns is one.
+func (a *Analyzer) mayBeGenerator(atom types.Type) bool {
 	switch atom.Kind() {
-	case types.KindIterable, types.KindConditional:
+	case types.KindIterable, types.KindConditional, types.KindObjectShape:
 		return true
+	case types.KindObject:
+		return a.cb.Version() >= token.PHP80 || a.fn.member.Native().IsNil()
 	case types.KindNamed:
-		return a.unknownClass(atom) || a.traversable(atom)
-	case types.KindObject, types.KindObjectShape:
-		return a.strict&StrictMaybes == 0
+		return a.unknownClass(atom) || a.extendedByGenerator(atom.Class())
 	}
 	return isTemplate(atom) || atom.Kind() == types.KindIntersection || isUnknown(atom)
 }
 
-func (a *Analyzer) traversable(atom types.Type) bool {
-	k, ok := a.classNamed(atom.Class())
-	return ok && (k.Extends(token.TextTraversable) || a.strict&StrictMaybes == 0 && k.Decl().Flags()&symbols.Final == 0)
+func (a *Analyzer) extendedByGenerator(class string) bool {
+	k, ok := a.classNamed(token.TextGenerator)
+	return ok && k.Extends(class)
 }

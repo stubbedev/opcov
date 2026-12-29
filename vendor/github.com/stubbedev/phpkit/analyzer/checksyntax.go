@@ -28,6 +28,7 @@ const (
 	msgUnassignable      = "%s cannot be assigned to"
 	msgUndefinedLabel    = "label %s does not exist"
 	msgContinueSwitch    = "%s targets a switch, which makes it a break"
+	msgNoReference       = "%s returns by reference, and PHP warns here because no variable is returned"
 	msgReferenceReturn   = "only a variable can be returned by reference"
 	msgGlobalOutside     = "global does nothing outside of a function"
 	msgJumpOutside       = "%s is used outside of a loop or a switch"
@@ -43,6 +44,7 @@ const (
 	msgDeclareValue      = "%s must be declared with a literal, not %s"
 	msgUnsetReadonly     = "readonly property %s::$%s cannot be unset"
 	msgUnsetHooked       = "property %s::$%s has hooks and cannot be unset"
+	msgUnsetHidden       = "property %s::$%s is %s for writes, so it cannot be unset here"
 	msgUnsetMayHook      = "property %s::$%s cannot be unset, because a child class may give it hooks"
 	msgPrivateStatic     = "%s %s::%s is private, so static:: may not reach it"
 	msgStaticAccess      = "property %s::$%s is not static, but is accessed statically"
@@ -52,22 +54,15 @@ const (
 	msgInstantiated      = "cannot create an object from a value of type %s"
 )
 
-func (a *Analyzer) paramName(params ast.Nodes[ast.Param], i int) {
-	p := params.At(i)
-	name := ast.VariableName(a.src.Text, p.Var())
-	a.reservedVariable(name, useParameter, p.Span())
-	if a.paramBefore(params, i, name) {
-		a.breach(DuplicateDeclaration, p.Span(), msgRepeatedParameter, name)
-	}
-}
-
-func (a *Analyzer) paramBefore(params ast.Nodes[ast.Param], i int, name string) bool {
-	for j := range i {
-		if ast.VariableName(a.src.Text, params.At(j).Var()) == name {
-			return true
+func (a *Analyzer) paramNames(params ast.Nodes[ast.Param]) {
+	a.declaredNames.reset()
+	for _, p := range params.All() {
+		name := ast.VariableName(a.src.Text, p.Var())
+		a.reservedVariable(name, useParameter, p.Span())
+		if !a.declaredNames.add(name) {
+			a.breach(DuplicateDeclaration, p.Span(), msgRepeatedParameter, name)
 		}
 	}
-	return false
 }
 
 func (a *Analyzer) reservedVariable(name, use string, at ast.Span) bool {
@@ -160,33 +155,11 @@ func (a *Analyzer) functionRoot() ast.Node {
 	return a.fn.body.Node()
 }
 
-func (a *Analyzer) inFunctionBody(visit func(ast.Node) bool) {
-	root := a.functionRoot()
-	found := false
-	ast.Walk(root, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		switch n.Kind() {
-		case ast.KindClosure, ast.KindFunctionDecl, ast.KindMethod, ast.KindArrowFunction:
-			return n == root
-		}
-		found = visit(n)
-		return !found
-	})
-}
-
 func (a *Analyzer) jumpTarget(g ast.Goto) {
 	if a.quiet > 0 || !a.enabled.has(InvalidJump) {
 		return
 	}
-	name, found := g.Label().Span().Text(a.src.Text), false
-	a.inFunctionBody(func(n ast.Node) bool {
-		l, ok := ast.As[ast.Label](n)
-		found = ok && l.Name().Span().Text(a.src.Text) == name
-		return found
-	})
-	if !found {
+	if name := g.Label().Span().Text(a.src.Text); !a.labelNames().placed[name] {
 		a.breach(InvalidJump, g.Span(), msgUndefinedLabel, name)
 	}
 }
@@ -195,15 +168,29 @@ func (a *Analyzer) jumpedTo(l ast.Label) {
 	if a.quiet > 0 || !a.enabled.has(UnusedLabel) {
 		return
 	}
-	name, found := l.Name().Span().Text(a.src.Text), false
-	a.inFunctionBody(func(n ast.Node) bool {
-		g, ok := ast.As[ast.Goto](n)
-		found = ok && g.Label().Span().Text(a.src.Text) == name
-		return found
-	})
-	if !found {
+	if name := l.Name().Span().Text(a.src.Text); !a.labelNames().targeted[name] {
 		a.breach(UnusedLabel, l.Span(), msgUnusedLabel, name)
 	}
+}
+
+func (a *Analyzer) labelNames() *labelNames {
+	if a.fn.labels != nil {
+		return a.fn.labels
+	}
+	names := &labelNames{placed: map[string]bool{}, targeted: map[string]bool{}}
+	ast.Walk(a.functionRoot(), func(n ast.Node) bool {
+		switch n.Kind() {
+		case ast.KindClosure, ast.KindFunctionDecl, ast.KindMethod, ast.KindArrowFunction:
+			return false
+		case ast.KindLabel:
+			names.placed[ast.Narrow[ast.Label](n).Name().Span().Text(a.src.Text)] = true
+		case ast.KindGoto:
+			names.targeted[ast.Narrow[ast.Goto](n).Label().Span().Text(a.src.Text)] = true
+		}
+		return true
+	})
+	a.fn.labels = names
+	return names
 }
 
 func (a *Analyzer) classScope(ref ast.Expr) {
@@ -235,6 +222,10 @@ func (a *Analyzer) parentType(t ast.Type) {
 		a.parentType(ast.Narrow[ast.NullableType](t).Inner())
 	case ast.KindUnionType:
 		for _, member := range ast.Narrow[ast.UnionType](t).Types().All() {
+			a.parentType(member)
+		}
+	case ast.KindIntersectionType:
+		for _, member := range ast.Narrow[ast.IntersectionType](t).Types().All() {
 			a.parentType(member)
 		}
 	case ast.KindNamedType:
@@ -295,16 +286,18 @@ func (a *Analyzer) constantOperand(e ast.Expr) types.Type {
 	return types.Type{}
 }
 
+var unsetCodes = codes(InvalidUnset, RefusedByPHP)
+
 func (a *Analyzer) unsetProperty(e ast.Expr, s *scope) {
 	p, ok := ast.As[ast.PropertyFetch](e)
 	if !ok {
 		return
 	}
-	if _, named := codex.MemberName(p.Name(), a.src.Text); !named {
+	if _, named := codex.PropertyName(p, a.src.Text); !named {
 		a.dynamicName(p.Name(), accessedProperty, s)
 		return
 	}
-	if !a.enabled.has(InvalidUnset) {
+	if !a.reports(unsetCodes) {
 		return
 	}
 	fetched, ok := a.fetchedInstanceProperty(e, s)
@@ -316,10 +309,11 @@ func (a *Analyzer) unsetProperty(e ast.Expr, s *scope) {
 	switch {
 	case readonlyMember(look):
 		a.breach(InvalidUnset, p.Span(), msgUnsetReadonly, owner.Name(), look.Name())
-	case m.Body()&codex.HookedProperty != 0:
+	case m.Stated()&codex.HookedProperty != 0:
 		a.breach(InvalidUnset, p.Span(), msgUnsetHooked, owner.Name(), look.Name())
-	case fetched.receiver.Instance() && strings.EqualFold(fetched.receiver.Class(), owner.Name()):
-	case a.supports(token.PHP84, s) && look.Visibility() != symbols.Private && !implicitlyFinal(m) && !declaredFinal(owner):
+	case a.enabled.has(RefusedByPHP) && a.cb.Version() >= token.PHP84 && a.hiddenForWrites(fetched.class, look):
+		a.breach(RefusedByPHP, p.Span(), msgUnsetHidden, owner.Name(), look.Name(), m.SetVisibility())
+	case (!fetched.receiver.Instance() || !strings.EqualFold(fetched.receiver.Class(), owner.Name())) && a.supports(token.PHP84, s) && look.Visibility() != symbols.Private && !implicitlyFinal(m) && !declaredFinal(owner):
 		a.breach(InvalidUnset, p.Span(), msgUnsetMayHook, owner.Name(), look.Name())
 	}
 }
@@ -335,7 +329,7 @@ func (a *Analyzer) unsetWithin(e ast.Expr, s *scope) {
 
 func (a *Analyzer) unsetVariable(v ast.Variable, s *scope) {
 	name := ast.VariableName(a.src.Text, v)
-	if _, known := s.get(name); !known && !s.extracted() && !superglobals[name] && name != token.TextThis {
+	if _, known := s.get(name); !known && !s.mayHold(name) && !superglobals[name] && name != token.TextThis {
 		a.report(named(UndefinedVariable, v.Span(), name))
 	}
 }
@@ -406,6 +400,12 @@ func (a *Analyzer) globalPlace(st ast.Stmt, s *scope) {
 func (a *Analyzer) returnedReference(value ast.Expr) {
 	if a.fn.head.returnsRef && !refersToValue(value) {
 		a.breach(NonVariableReferenceReturn, value.Span(), msgReferenceReturn)
+	}
+}
+
+func (a *Analyzer) returnedNoReference(at ast.Span) {
+	if a.fn.head.returnsRef && (a.fn.returns.IsNil() || a.fn.returns.Kind() == types.KindVoid) && !a.generator() {
+		a.breach(RefusedByPHP, at, msgNoReference, a.fn.subject)
 	}
 }
 

@@ -2,6 +2,12 @@
 
 namespace {
 
+/**
+ * @param callable(string): mixed $callback
+ * @throws \ErrorException
+ */
+function apcu_entry($key, $callback, $ttl) {}
+
 /** @param int<1, max> $length */
 function array_chunk($array, $length, $preserve_keys) {}
 
@@ -292,14 +298,29 @@ function file($filename, $flags, $context) {}
  */
 function file_get_contents($filename, $use_include_path, $context, $offset, $length) {}
 
+/** @param non-empty-string $filename */
+function file_put_contents($filename, $data, $flags, $context) {}
+
 /** @param 0|1|2|4|5 $input_type */
 function filter_has_var($input_type, $var_name) {}
 
 /** @param 0|1|2|4|5 $type */
 function filter_input($type, $var_name, $filter, $options) {}
 
-/** @param 0|1|2|4|5 $type */
+/**
+ * @param 0|1|2|4|5 $type
+ * @param int|array<non-empty-string, mixed> $options
+ * @throws \TypeError
+ * @throws \ValueError
+ */
 function filter_input_array($type, $options, $add_empty) {}
+
+/**
+ * @param int|array<non-empty-string, mixed> $options
+ * @throws \TypeError
+ * @throws \ValueError
+ */
+function filter_var_array($array, $options, $add_empty) {}
 
 /** @param 1|2|3|5|6|7 $operation */
 function flock($stream, $operation, $would_block) {}
@@ -584,7 +605,10 @@ function gmp_sqrt($num) {}
 /** @param int<0, max> $num */
 function gmp_sqrtrem($num) {}
 
-/** @param \GMP|decimal-int-string|int $num */
+/**
+ * @param \GMP|decimal-int-string|int $num
+ * @param int<2, 62>|int<-36, -2> $base
+ */
 function gmp_strval($num, $base) {}
 
 /**
@@ -696,6 +720,12 @@ function gzuncompress($data, $max_length) {}
  * @param non-empty-string $filename
  */
 function hash_file($algo, $filename, $binary, $options) {}
+
+/**
+ * @param callable(): mixed $callback
+ * @throws \ErrorException
+ */
+function header_register_callback($callback) {}
 
 /**
  * @param non-empty-string $domain
@@ -986,7 +1016,10 @@ function intlcal_get_weekend_transition($calendar, $dayOfWeek) {}
 /** @param int<0, 23> $field */
 function intlcal_is_set($calendar, $field) {}
 
-/** @param int<0, 23> $field */
+/**
+ * @param int<0, 23> $field
+ * @param bool|int<-2147483648, 2147483647> $value
+ */
 function intlcal_roll($calendar, $field, $value) {}
 
 /**
@@ -1063,6 +1096,18 @@ function ldap_search($ldap, $base, $filter, $attributes, $attributes_only, $size
 function ldap_set_option($ldap, $option, $value) {}
 
 /**
+ * @param callable(\LDAP\Connection, string): mixed|null $callback
+ * @throws \ErrorException
+ */
+function ldap_set_rebind_proc($ldap, $callback) {}
+
+/**
+ * @param callable(string|null, string|null, array<mixed>): mixed|null $resolver_function
+ * @throws \ErrorException
+ */
+function libxml_set_external_entity_loader($resolver_function) {}
+
+/**
  * @param array<string> $languageTag
  * @throws \TypeError
  */
@@ -1102,8 +1147,10 @@ function mb_detect_encoding($string, $encodings, $strict) {}
 function mb_detect_order($encoding) {}
 
 /**
- * @param 'UTF-8'|null $charset
- * @param 'B'|'Q'|null $transfer_encoding
+ * @param 'UTF-8' $charset
+ * @param 'B'|'Q' $transfer_encoding
+ * @throws \ErrorException
+ * @throws \ValueError
  */
 function mb_encode_mimeheader($string, $charset, $transfer_encoding, $newline, $indent) {}
 
@@ -1212,6 +1259,9 @@ function memcache_pconnect($host, $port, $timeout, $unused4, $unused5, $unused6,
 /** @param int<0, max> $max_phonemes */
 function metaphone($string, $max_phonemes) {}
 
+/** @param int<1, 8>|int<10, 17>|int<19, 28> $algo */
+function mhash($algo, $data, $key) {}
+
 /** @param int<1, 1048576> $length */
 function mhash_keygen_s2k($algo, $password, $salt, $length) {}
 
@@ -1252,14 +1302,20 @@ function normalizer_is_normalized($string, $form) {}
 /** @param 4|8|16|32|48 $form */
 function normalizer_normalize($string, $form) {}
 
-/** @param 0|1|2|3|4 $type */
+/** @param 0|1|2|3 $type */
 function numfmt_format($formatter, $num, $type) {}
 
-/** @param 0|1|2|3|4 $type */
+/** @param 1|2|3 $type */
 function numfmt_parse($formatter, $string, $type, $offset) {}
 
 /** @param callable(array<mixed>): string $callback */
 function newrelic_set_error_group_callback($callback) {}
+
+/**
+ * @param callable(string, int): mixed|null $callback
+ * @throws \ErrorException
+ */
+function ob_start($callback, $chunk_size, $flags) {}
 
 /** @throws \TypeError */
 function oci_bind_array_by_name($statement, $param, $var, $max_array_length, $max_item_length, $type) {}
@@ -1528,6 +1584,9 @@ function openssl_cms_verify($input_filename, $flags, $certificates, $ca_info, $u
 /** @param non-empty-string $cipher_algo */
 function openssl_decrypt($data, $cipher_algo, $passphrase, $options, $iv, $tag, $aad) {}
 
+/** @param int<0, 2147483647> $tag_length */
+function openssl_encrypt($data, $cipher_algo, $passphrase, $options, $iv, $tag, $aad, $tag_length) {}
+
 /** @param \OpenSSLAsymmetricKey|\OpenSSLCertificate|array{mixed, mixed}|string $private_key */
 function openssl_get_privatekey($private_key, $passphrase) {}
 
@@ -1594,6 +1653,13 @@ function openssl_sign($data, $signature, $private_key, $algorithm, $padding) {}
 
 /** @param \OpenSSLAsymmetricKey|\OpenSSLCertificate|array{mixed, mixed}|string $public_key */
 function openssl_verify($data, $signature, $public_key, $algorithm, $padding) {}
+
+/**
+ * @param array<scalar|null|\Stringable> $ca_info
+ * @throws \ErrorException
+ * @throws \Error
+ */
+function openssl_x509_checkpurpose($certificate, $purpose, $ca_info, $untrusted_certificates_file) {}
 
 /**
  * @param non-empty-string $filename
@@ -1928,11 +1994,17 @@ function preg_match($pattern, $subject, $matches, $flags, $offset) {}
 /** @param 0|1|2|256|257|258|512|513|514|768|769|770 $flags */
 function preg_match_all($pattern, $subject, $matches, $flags, $offset) {}
 
+/** @param array<string, callable(array<mixed>): string> $pattern */
+function preg_replace_callback_array($pattern, $subject, $limit, &$count, $flags) {}
+
 /** @throws \TypeError */
 function proc_close($process) {}
 
 /** @throws \TypeError */
 function proc_get_status($process) {}
+
+/** @throws \TypeError */
+function proc_terminate($process, $signal) {}
 
 /** @param int<1, max> $length */
 function random_bytes($length) {}
@@ -1946,6 +2018,18 @@ function readfile($filename, $use_include_path, $context) {}
 /** @param non-empty-string $filename */
 function readgzfile($filename, $use_include_path) {}
 
+/**
+ * @param callable(string|null): mixed $callback
+ * @throws \ErrorException
+ */
+function readline_callback_handler_install($prompt, $callback) {}
+
+/**
+ * @param callable(string, int, int): mixed $callback
+ * @throws \ErrorException
+ */
+function readline_completion_function($callback) {}
+
 /** @throws \ValueError */
 function request_parse_body($options) {}
 
@@ -1958,8 +2042,26 @@ function scandir($directory, $sorting_order, $context) {}
 /** @param int<0, max>|non-empty-array $lifetime_or_options */
 function session_set_cookie_params($lifetime_or_options, $path, $domain, $secure, $httponly) {}
 
-/** @throws \TypeError */
+/**
+ * @param \SessionHandlerInterface|callable(string, string): bool $open
+ * @param bool|callable(): bool $close
+ * @param callable(string): mixed $read
+ * @param callable(string, string): mixed $write
+ * @param callable(string): mixed $destroy
+ * @param callable(int): mixed $gc
+ * @param callable(): mixed|null $create_sid
+ * @param callable(string): mixed|null $validate_sid
+ * @param callable(string, string): mixed|null $update_timestamp
+ * @throws \TypeError
+ */
 function session_set_save_handler($open, $close, $read, $write, $destroy, $gc, $create_sid, $validate_sid, $update_timestamp) {}
+
+/**
+ * @param array<non-empty-string, string|int|bool> $options
+ * @throws \TypeError
+ * @throws \ValueError
+ */
+function session_start($options) {}
 
 /** @param non-empty-string $name */
 function setcookie($name, $value, $expires_or_options, $path, $domain, $secure, $httponly) {}
@@ -2021,7 +2123,12 @@ function socket_cmsg_space($level, $type, $num) {}
 /** @param int<0, 65535> $port */
 function socket_create_listen($port, $backlog) {}
 
-/** @param 1|2|10 $domain */
+/**
+ * @param 1|2|10 $domain
+ * @param int<1, 5>|int<2049, 2053>|int<524289, 524293>|int<526337, 526341> $type
+ * @throws \ErrorException
+ * @throws \ValueError
+ */
 function socket_create_pair($domain, $type, $protocol, $pair) {}
 
 /** @param int<-2147483648, 2147483647> $flags */
@@ -2051,8 +2158,38 @@ function socket_strerror($error_code) {}
 /** @param int<0, max>|null $length */
 function socket_write($socket, $data, $length) {}
 
+/**
+ * @param non-empty-string $password
+ * @throws \ErrorException
+ */
+function sodium_crypto_pwhash($length, $password, $salt, $opslimit, $memlimit, $algo) {}
+
+/**
+ * @param non-empty-string $password
+ * @throws \ErrorException
+ */
+function sodium_crypto_pwhash_scryptsalsa208sha256($length, $password, $salt, $opslimit, $memlimit) {}
+
+/**
+ * @param non-empty-string $password
+ * @throws \ErrorException
+ */
+function sodium_crypto_pwhash_scryptsalsa208sha256_str($password, $opslimit, $memlimit) {}
+
 /** @throws \ErrorException */
 function sodium_crypto_pwhash_scryptsalsa208sha256_str_verify($hash, $password) {}
+
+/**
+ * @param non-empty-string $password
+ * @throws \ErrorException
+ */
+function sodium_crypto_pwhash_str($password, $opslimit, $memlimit) {}
+
+/**
+ * @param non-empty-string $password
+ * @throws \ErrorException
+ */
+function sodium_crypto_pwhash_str_verify($hash, $password) {}
 
 /** @throws \TypeError */
 function sqlsrv_begin_transaction($conn) {}
@@ -2243,16 +2380,56 @@ function substr_compare($haystack, $needle, $offset, $length, $case_insensitive)
 /** @param non-empty-string $needle */
 function substr_count($haystack, $needle, $offset, $length) {}
 
-/** @param non-empty-string|null $domain */
+/** @param non-falsy-string|null $domain */
 function textdomain($domain) {}
 
-/** @param non-empty-string $filename */
-function tidy_parse_file($filename, $config, $encoding, $useIncludePath) {}
-
-/** @param non-empty-string $filename */
-function tidy_repair_file($filename, $config, $encoding, $useIncludePath) {}
+/** @throws \Error */
+function tidy_get_html_ver($tidy) {}
 
 /** @throws \ValueError */
+function tidy_get_opt_doc($tidy, $option) {}
+
+/** @throws \ValueError */
+function tidy_getopt($tidy, $option) {}
+
+/** @throws \Error */
+function tidy_is_xhtml($tidy) {}
+
+/** @throws \Error */
+function tidy_is_xml($tidy) {}
+
+/**
+ * @param non-empty-string $filename
+ * @param array{}|string|null $config
+ * @throws \ValueError
+ * @throws \TypeError
+ * @throws \Error
+ */
+function tidy_parse_file($filename, $config, $encoding, $useIncludePath) {}
+
+/**
+ * @param array{}|string|null $config
+ * @throws \ValueError
+ * @throws \TypeError
+ * @throws \Error
+ */
+function tidy_parse_string($string, $config, $encoding) {}
+
+/**
+ * @param non-empty-string $filename
+ * @param array{}|string|null $config
+ * @throws \ValueError
+ * @throws \TypeError
+ * @throws \Error
+ */
+function tidy_repair_file($filename, $config, $encoding, $useIncludePath) {}
+
+/**
+ * @param array{}|string|null $config
+ * @throws \ValueError
+ * @throws \TypeError
+ * @throws \Error
+ */
 function tidy_repair_string($string, $config, $encoding) {}
 
 /** @param int $mtime */
@@ -2357,11 +2534,78 @@ function xml_parser_create($encoding) {}
 /** @param 'UTF-8'|'ISO-8859-1'|'US-ASCII'|null $encoding */
 function xml_parser_create_ns($encoding, $separator) {}
 
+/**
+ * @param callable(\XMLParser, string): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_character_data_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_default_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string, array<string, string>): mixed|string|null $start_handler
+ * @param callable(\XMLParser, string): mixed|string|null $end_handler
+ * @throws \ErrorException
+ */
+function xml_set_element_handler($parser, $start_handler, $end_handler) {}
+
+/**
+ * @param callable(\XMLParser, string|false): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_end_namespace_decl_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string, string|false, string|false, string|false): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_external_entity_ref_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string, string|false, string|false, string|false): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_notation_decl_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string, string): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_processing_instruction_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string|false, string): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_start_namespace_decl_handler($parser, $handler) {}
+
+/**
+ * @param callable(\XMLParser, string, string|false, string|false, string|false, string): mixed|string|null $handler
+ * @throws \ErrorException
+ */
+function xml_set_unparsed_entity_decl_handler($parser, $handler) {}
+
 /** @param non-empty-string $uri */
 function xmlwriter_open_uri($uri) {}
 
+/**
+ * @param scalar|null|array<mixed>|object $data
+ * @throws \ErrorException
+ */
+function yaml_emit($data, $encoding, $linebreak, $callbacks) {}
+
+/** @param non-empty-string $filename */
+function yaml_emit_file($filename, $data, $encoding, $linebreak, $callbacks) {}
+
 /** @param non-empty-string $filename */
 function yaml_parse_file($filename, $pos, $ndocs, $callbacks) {}
+
+/** @param non-empty-string $url */
+function yaml_parse_url($url, $pos, $ndocs, $callbacks) {}
 
 /** @throws \TypeError */
 function zip_entry_close($zip_entry) {}
@@ -2434,6 +2678,12 @@ class DOMDocument
      * @throws \Error
      */
     public function registerNodeClass($baseClass, $extendedClass) {}
+
+    /** @param non-empty-string $filename */
+    public function relaxNGValidate($filename) {}
+
+    /** @param non-empty-string $filename */
+    public function schemaValidate($filename, $flags) {}
 }
 
 class DOMImplementation
@@ -2467,6 +2717,24 @@ class GMP
 {
     /** @param decimal-int-string|int $num */
     public function __construct($num, $base) {}
+}
+
+class IntlBreakIterator
+{
+    /** @param int<-2147483648, 2147483647> $offset */
+    public function following($offset) {}
+
+    /** @param 0|1|2 $type */
+    public function getPartsIterator($type) {}
+
+    /** @param int<-2147483648, 2147483647> $offset */
+    public function isBoundary($offset) {}
+
+    /** @param int<-2147483648, 2147483647>|null $offset */
+    public function next($offset) {}
+
+    /** @param int<-2147483648, 2147483647> $offset */
+    public function preceding($offset) {}
 }
 
 class IntlCalendar
@@ -2516,7 +2784,10 @@ class IntlCalendar
     /** @param int<0, 23> $field */
     public function isSet($field) {}
 
-    /** @param int<0, 23> $field */
+    /**
+     * @param int<0, 23> $field
+     * @param bool|int<-2147483648, 2147483647> $value
+     */
     public function roll($field, $value) {}
 
     /**
@@ -2614,10 +2885,10 @@ class Normalizer
 
 class NumberFormatter
 {
-    /** @param 0|1|2|3|4 $type */
+    /** @param 0|1|2|3 $type */
     public function format($num, $type) {}
 
-    /** @param 0|1|2|3|4 $type */
+    /** @param 1|2|3 $type */
     public function parse($string, $type, $offset) {}
 
     /**
@@ -2673,6 +2944,9 @@ class SplFileObject
 
     /** @throws \ValueError */
     public function fscanf($format, ...$vars) {}
+
+    /** @param non-empty-string $filename */
+    public function __construct($filename, $mode, $useIncludePath, $context) {}
 }
 
 class SplFixedArray
@@ -3164,6 +3438,18 @@ class ArrayIterator
     public function natcasesort() {}
 }
 
+class CallbackFilterIterator
+{
+    /** @param callable(mixed, mixed, \Iterator<mixed, mixed>): mixed $callback */
+    public function __construct($callback) {}
+}
+
+class RecursiveCallbackFilterIterator
+{
+    /** @param callable(mixed, mixed, \RecursiveIterator<mixed, mixed>): mixed $callback */
+    public function __construct($callback) {}
+}
+
 class Closure
 {
     /** @throws \Error */
@@ -3218,6 +3504,7 @@ class Locale
 class ReflectionClass
 {
     /**
+     * @param class-string|null $name
      * @param 0|2 $flags
      * @throws \ValueError
      * @throws \Error
@@ -3261,6 +3548,7 @@ class ReflectionClass
 class ReflectionFunctionAbstract
 {
     /**
+     * @param class-string|null $name
      * @param 0|2 $flags
      * @throws \ValueError
      * @throws \Error
@@ -3271,6 +3559,7 @@ class ReflectionFunctionAbstract
 class ReflectionParameter
 {
     /**
+     * @param class-string|null $name
      * @param 0|2 $flags
      * @throws \ValueError
      * @throws \Error
@@ -3281,6 +3570,7 @@ class ReflectionParameter
 class ReflectionProperty
 {
     /**
+     * @param class-string|null $name
      * @param 0|2 $flags
      * @throws \ValueError
      * @throws \Error
@@ -3300,6 +3590,7 @@ class ReflectionProperty
 class ReflectionClassConstant
 {
     /**
+     * @param class-string|null $name
      * @param 0|2 $flags
      * @throws \ValueError
      * @throws \Error
@@ -3310,6 +3601,7 @@ class ReflectionClassConstant
 class ReflectionConstant
 {
     /**
+     * @param class-string|null $name
      * @param 0|2 $flags
      * @throws \ValueError
      * @throws \Error
@@ -3330,6 +3622,9 @@ class SplFileInfo
      * @throws \TypeError
      */
     public function getPathInfo($class) {}
+
+    /** @throws \ValueError */
+    public function openFile($mode, $useIncludePath, $context) {}
 }
 
 class WeakMap
@@ -3375,6 +3670,37 @@ class Redis
 
     /** @throws \ValueError */
     public function popen($host, $port, $timeout, $persistent_id, $retry_interval, $read_timeout, $context) {}
+
+    /** @throws \ValueError */
+    public function connect($host, $port, $timeout, $persistent_id, $retry_interval, $read_timeout, $context) {}
+
+    /** @throws \ValueError */
+    public function pconnect($host, $port, $timeout, $persistent_id, $retry_interval, $read_timeout, $context) {}
+
+    /**
+     * @param scalar|null $value
+     * @throws \ErrorException
+     * @throws \Error
+     */
+    public function setOption($option, $value) {}
+
+    /**
+     * @param callable(\Redis, string, string): mixed $cb
+     * @throws \ErrorException
+     */
+    public function subscribe($channels, $cb) {}
+
+    /**
+     * @param callable(\Redis, string, string): mixed $cb
+     * @throws \ErrorException
+     */
+    public function ssubscribe($channels, $cb) {}
+
+    /**
+     * @param callable(\Redis, string, string, string): mixed $cb
+     * @throws \ErrorException
+     */
+    public function psubscribe($patterns, $cb) {}
 }
 
 class SNMP
@@ -3424,6 +3750,7 @@ class ReflectionFunction
     /**
      * @throws \ArgumentCountError
      * @throws \TypeError
+     * @throws \Error
      */
     public function invokeArgs($args) {}
 }
@@ -3495,6 +3822,18 @@ class SimpleXMLElement
 
     /** @throws \Error */
     public function offsetUnset() {}
+
+    /** @param non-empty-string $qualifiedName */
+    public function addChild($qualifiedName, $value, $namespace) {}
+
+    /** @param non-empty-string $qualifiedName */
+    public function addAttribute($qualifiedName, $value, $namespace) {}
+
+    /** @param non-empty-string|null $filename */
+    public function asXML($filename) {}
+
+    /** @param non-empty-string|null $filename */
+    public function saveXML($filename) {}
 }
 
 class SplPriorityQueue
@@ -3507,8 +3846,110 @@ class SplPriorityQueue
     public function compare($priority1, $priority2) {}
 }
 
+class Memcached
+{
+    /**
+     * @param array<\Stringable|scalar|null> $keys
+     * @throws \ErrorException
+     */
+    public function deleteMulti($keys, $time) {}
+
+    /**
+     * @param array<\Stringable|scalar|null> $keys
+     * @throws \ErrorException
+     */
+    public function deleteMultiByKey($server_key, $keys, $time) {}
+
+    /**
+     * @param array<\Stringable|scalar|null> $keys
+     * @throws \ErrorException
+     */
+    public function getDelayed($keys, $with_cas, $value_cb) {}
+
+    /**
+     * @param array<\Stringable|scalar|null> $keys
+     * @throws \ErrorException
+     */
+    public function getDelayedByKey($server_key, $keys, $with_cas, $value_cb) {}
+
+    /**
+     * @param array<\Stringable|scalar|null> $keys
+     * @throws \ErrorException
+     */
+    public function getMulti($keys, $get_flags) {}
+
+    /**
+     * @param array<\Stringable|scalar|null> $keys
+     * @throws \ErrorException
+     */
+    public function getMultiByKey($server_key, $keys, $get_flags) {}
+
+    /**
+     * @param array<mixed>|scalar|null $value
+     * @throws \ErrorException
+     */
+    public function setOption($option, $value) {}
+}
+
+class Imagick
+{
+    /**
+     * @param array<array<mixed>|scalar|null> $color_matrix
+     * @throws \ErrorException
+     */
+    public function colorMatrixImage($color_matrix) {}
+
+    /**
+     * @param array<array<mixed>|scalar|null> $arguments
+     * @throws \ErrorException
+     */
+    public function distortImage($distortion, $arguments, $bestfit) {}
+
+    /**
+     * @param array<array<mixed>|scalar|null> $parameters
+     * @throws \ErrorException
+     */
+    public function functionImage($function, $parameters, $channel) {}
+
+    /**
+     * @param array<array<mixed>|scalar|null> $terms
+     * @throws \ErrorException
+     */
+    public function polynomialImage($terms) {}
+
+    /**
+     * @param array<array<mixed>|scalar|null> $factors
+     * @throws \ErrorException
+     */
+    public function setSamplingFactors($factors) {}
+
+    /**
+     * @param array<array<mixed>|scalar|null> $arguments
+     * @throws \ErrorException
+     */
+    public function sparseColorImage($sparsecolormethod, $arguments, $channel) {}
+}
+
 class ImagickDraw
 {
+    /**
+     * @param array<array<scalar|null>> $coordinates
+     * @throws \ErrorException
+     */
+    public function bezier($coordinates) {}
+
+    /**
+     * @param array<array<scalar|null>> $coordinates
+     * @throws \ErrorException
+     */
+    public function polygon($coordinates) {}
+
+    /**
+     * @param array<array<scalar|null>> $coordinates
+     * @throws \ErrorException
+     */
+    public function polyline($coordinates) {}
+
     /**
      * @param array<float|int> $dashes
      * @throws \ErrorException
@@ -3523,6 +3964,12 @@ class RedisArray
      * @throws \TypeError
      */
     public function _rehash($fn) {}
+
+    /**
+     * @param array<mixed> $options
+     * @throws \TypeError
+     */
+    public function __construct($name_or_hosts, $options) {}
 }
 
 class OCILob
@@ -3620,18 +4067,191 @@ class ExcimerTimer
 class MemcachePool
 {
     /**
+     * @param int $tcp_port
      * @param int $udp_port
+     * @param scalar $persistent
+     * @param int $weight
+     * @param float|int $timeout
+     * @param int $retry_interval
+     * @param scalar $status
      * @throws \TypeError
      */
     public function addserver($host, $tcp_port, $udp_port, $persistent, $weight, $timeout, $retry_interval, $status) {}
 
     /**
+     * @param int $tcp_port
      * @param int $udp_port
+     * @param scalar $persistent
+     * @param int $weight
+     * @param float|int $timeout
+     * @param int $retry_interval
      * @throws \TypeError
      */
     public function connect($host, $tcp_port, $udp_port, $persistent, $weight, $timeout, $retry_interval) {}
 }
 
+
+class tidy
+{
+    /**
+     * @param array{}|string|null $config
+     * @throws \ValueError
+     * @throws \TypeError
+     * @throws \Error
+     */
+    public function parseString($string, $config, $encoding) {}
+
+    /**
+     * @param non-empty-string $filename
+     * @param array{}|string|null $config
+     * @throws \ValueError
+     * @throws \TypeError
+     * @throws \Error
+     */
+    public function parseFile($filename, $config, $encoding, $useIncludePath) {}
+
+    /**
+     * @param array{}|string|null $config
+     * @throws \ValueError
+     * @throws \TypeError
+     * @throws \Error
+     */
+    public function repairString($string, $config, $encoding) {}
+
+    /**
+     * @param non-empty-string $filename
+     * @param array{}|string|null $config
+     * @throws \ValueError
+     * @throws \TypeError
+     * @throws \Error
+     */
+    public function repairFile($filename, $config, $encoding, $useIncludePath) {}
+
+    /** @throws \Error */
+    public function getHtmlVer() {}
+
+    /** @throws \Error */
+    public function isXhtml() {}
+
+    /** @throws \Error */
+    public function isXml() {}
+
+    /** @throws \ValueError */
+    public function getOpt($option) {}
+
+    /** @throws \ValueError */
+    public function getOptDoc($option) {}
+}
+
+class ReflectionMethod
+{
+    /**
+     * @throws \ArgumentCountError
+     * @throws \TypeError
+     */
+    public function invoke($object, ...$args) {}
+
+    /**
+     * @throws \ArgumentCountError
+     * @throws \TypeError
+     * @throws \Error
+     */
+    public function invokeArgs($object, $args) {}
+}
+
+class RedisCluster
+{
+    /**
+     * @param scalar|null $value
+     * @throws \ErrorException
+     * @throws \Error
+     */
+    public function setOption($option, $value) {}
+}
+
+class DirectoryIterator
+{
+    /** @param non-empty-string $directory */
+    public function __construct($directory) {}
+}
+
+class FilesystemIterator
+{
+    /** @param non-empty-string $directory */
+    public function __construct($directory, $flags) {}
+}
+
+class RecursiveDirectoryIterator
+{
+    /** @param non-empty-string $directory */
+    public function __construct($directory, $flags) {}
+}
+
+class GlobIterator
+{
+    /** @param non-empty-string $pattern */
+    public function __construct($pattern, $flags) {}
+}
+
+class DOMElement
+{
+    /** @param non-empty-string $qualifiedName */
+    public function setAttribute($qualifiedName, $value) {}
+
+    /** @param non-empty-string $qualifiedName */
+    public function setAttributeNS($namespace, $qualifiedName, $value) {}
+}
+
+class SQLite3
+{
+    /**
+     * @param callable(string, string): mixed $callback
+     * @throws \ErrorException
+     */
+    public function createCollation($name, $callback) {}
+
+    /**
+     * @param callable(int, string|null, string|null, string|null, string|null): mixed|null $callback
+     * @throws \ErrorException
+     */
+    public function setAuthorizer($callback) {}
+}
+
+class PDO
+{
+    /**
+     * @param callable(string, string): mixed $callback
+     * @throws \ErrorException
+     */
+    public function sqliteCreateCollation($name, $callback) {}
+
+    /** @param non-empty-string $statement */
+    public function exec($statement) {}
+
+    /** @param non-empty-string $query */
+    public function prepare($query, $options) {}
+
+    /** @param non-empty-string $query */
+    public function query($query, $fetchMode, ...$fetchModeArgs) {}
+
+    /**
+     * @throws \TypeError
+     * @throws \ValueError
+     */
+    public function setAttribute($attribute, $value) {}
+}
+
+class UConverter
+{
+    /** @param int<0, 5> $reason */
+    public function reasonText($reason) {}
+}
+
+class ResourceBundle
+{
+    /** @param int|non-empty-string $index */
+    public function get($index, $fallback) {}
+}
 }
 
 namespace BcMath {
@@ -3863,6 +4483,15 @@ class Runtime
     public function __construct() {}
 }
 
+class Table
+{
+    /**
+     * @param array<array<mixed>|scalar|null> $value
+     * @throws \ErrorException
+     */
+    public function set($key, $value) {}
+}
+
 class Timer
 {
     /** @throws \Error */
@@ -4076,6 +4705,16 @@ class CommandException
 
 }
 
+namespace MongoDB\Driver\Monitoring {
+
+/**
+ * @param int<0, 6> $level
+ * @throws \MongoDB\Driver\Exception\InvalidArgumentException
+ */
+function mongoc_log($level, $domain, $message) {}
+
+}
+
 namespace RdKafka {
 
 class Message
@@ -4201,6 +4840,13 @@ class Cluster
      * @param int<0, 2147483> $command_timeout
      */
     public function __construct($name, $seeds, $connect_timeout, $command_timeout, $persistent, $auth, $context) {}
+
+    /**
+     * @param scalar|null $value
+     * @throws \ErrorException
+     * @throws \Error
+     */
+    public function setOption($option, $value) {}
 }
 
 class Relay
@@ -4211,6 +4857,13 @@ class Relay
      * @param int<0, 2147483> $command_timeout
      */
     public function __construct($host, $port, $connect_timeout, $command_timeout, $context, $database) {}
+
+    /**
+     * @param scalar|null $value
+     * @throws \ErrorException
+     * @throws \Error
+     */
+    public function setOption($option, $value) {}
 }
 
 class Sentinel
@@ -4226,7 +4879,10 @@ class Sentinel
 
 class Table
 {
-    /** @param null $to */
+    /**
+     * @param int<0, max> $from
+     * @param null $to
+     */
     public static function getMetrics($key, $from, $to, $namespace) {}
 
     /**
@@ -4680,6 +5336,28 @@ class CouchbaseException
 {
     /** @param array<mixed> $context */
     public function __construct($message, $code, $previous, $context) {}
+}
+
+}
+
+namespace Pdo {
+
+class Sqlite
+{
+    /**
+     * @param callable(string, string): mixed $callback
+     * @throws \ErrorException
+     */
+    public function createCollation($name, $callback) {}
+
+    /**
+     * @param callable(int, string|null, string|null, string|null, string|null): mixed|null $callback
+     * @throws \ErrorException
+     */
+    public function setAuthorizer($callback) {}
+
+    /** @throws \ErrorException */
+    public function openBlob($table, $column, $rowid, $dbname, $flags) {}
 }
 
 }

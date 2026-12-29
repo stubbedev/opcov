@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Scope tells what the names in a doc comment stand for.
 type Scope interface {
 	Class(name string, at uint32) string
 	Imported(name string, at uint32) (string, bool)
@@ -64,6 +65,7 @@ type localTemplate struct {
 	typ     Type
 }
 
+// FromDoc makes the type that a docblock writes. The scope resolves its names.
 func (a *Arena) FromDoc(t phpdoc.Type, scope Scope) (Type, error) {
 	r := docReader{a: a, scope: scope}
 	out, err := r.read(t)
@@ -279,11 +281,11 @@ func (a *Arena) iteratingOnly(t, element Type) (Type, bool) {
 	case KindArray, KindShape:
 		_, value := a.arrayParams(t)
 		if (t.Kind() == KindShape || !t.NonEmpty()) && !t.IsList() && a.normalizer().Contains(value, element) {
-			return a.Array(a.ArrayKey(), element, MaybeEmpty), true
+			return a.besideUntyped(a.Array(a.ArrayKey(), element, MaybeEmpty), value), true
 		}
 	case KindIterable:
 		if a.normalizer().Contains(t.Value(), element) {
-			return a.Iterable(a.ExplicitMixed(), element), true
+			return a.besideUntyped(a.Iterable(a.ExplicitMixed(), element), t.Value()), true
 		}
 	}
 	return Type{}, false
@@ -634,7 +636,7 @@ func (r *docReader) recursion(level int64) (Type, error) {
 
 func (r *docReader) shape(t phpdoc.Type) (Type, error) {
 	word := r.word(t.Base().Text())
-	spec := ShapeSpec{Unsealed: t.Unsealed(), UnorderedKeys: true}
+	spec := ShapeSpec{Unsealed: t.Unsealed()}
 	switch word {
 	case token.TextArray:
 	case phpdoc.KeywordNonEmptyArray:
@@ -683,6 +685,7 @@ func (r *docReader) shape(t phpdoc.Type) (Type, error) {
 	if spec.Unsealed && len(spec.Items) == 0 {
 		return r.a.openArray(spec), nil
 	}
+	spec.UnorderedKeys = !sequential(len(spec.Items), func(i int) Type { return spec.Items[i] })
 	return r.a.Shape(spec), nil
 }
 
@@ -895,7 +898,7 @@ func (r *docReader) constFetch(t phpdoc.Type) (Type, error) {
 	name := t.Name().Text()
 	class := t.Class()
 	if class.IsNil() {
-		return r.a.ClassConst(token.TextNone, Exact, name), nil
+		return r.a.FallbackConstant(r.scope.Class(name, t.Span().Start)), nil
 	}
 	owner, err := r.read(class)
 	if err != nil {

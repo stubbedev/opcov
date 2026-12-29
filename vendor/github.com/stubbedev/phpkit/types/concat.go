@@ -11,7 +11,10 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
-const ScalarsLimit = 128
+const (
+	ScalarsLimit = 128
+	TextLimit    = 16384
+)
 
 const (
 	castTrue    = "1"
@@ -39,6 +42,14 @@ func (c *constantSet) add(v string) {
 	c.count++
 }
 
+func (c constantSet) longest() int {
+	n := 0
+	for v := range c.all() {
+		n = max(n, len(v))
+	}
+	return n
+}
+
 func (c constantSet) all() iter.Seq[string] {
 	return func(yield func(string) bool) {
 		if c.count == 0 || !yield(c.first) {
@@ -61,6 +72,7 @@ type stringSet struct {
 	whitespaceFree bool
 }
 
+// Concat gives the type of l . r.
 func (a *Arena) Concat(l, r Type) Type {
 	left, right := operandStrings(a.constants[0][:0], l), operandStrings(a.constants[1][:0], r)
 	a.constants[0], a.constants[1] = left.constants.rest, right.constants.rest
@@ -69,7 +81,7 @@ func (a *Arena) Concat(l, r Type) Type {
 		return a.stringsOf(right)
 	case right.emptyString():
 		return a.stringsOf(left)
-	case !left.typed && !right.typed && left.constants.count*right.constants.count <= ScalarsLimit:
+	case !left.typed && !right.typed && left.constants.count*right.constants.count <= ScalarsLimit && left.constants.longest()+right.constants.longest() <= TextLimit:
 		mark := len(a.parts)
 		defer a.drop(mark)
 		for x := range left.constants.all() {
@@ -96,6 +108,7 @@ func operandStrings(buf []string, t Type) stringSet {
 	return s
 }
 
+// ToString gives the type of (string) $value.
 func (a *Arena) ToString(t Type) Type {
 	if !t.IsNil() && onlyKinds(t, stringKinds) {
 		return t
@@ -152,6 +165,10 @@ func stringSetOf(buf []string, t Type) (stringSet, bool) {
 		case KindFloatLit:
 			text, _ := consteval.FloatValue(atom.FloatValue()).StringCast()
 			s.constants.add(text)
+			if atom.FloatValue() == 0 {
+				opposite, _ := consteval.FloatValue(-atom.FloatValue()).StringCast()
+				s.constants.add(opposite)
+			}
 		case KindTrue:
 			s.constants.add(castTrue)
 		case KindFalse, KindNull:
@@ -278,7 +295,7 @@ func (s stringSet) numberSuffix(afterInteger bool) bool {
 }
 
 func numberSuffix(v string, afterInteger bool) bool {
-	rest := strings.TrimLeft(v, decimalDigits)
+	rest := strings.TrimLeft(v, DecimalDigits)
 	if len(rest) == len(v) {
 		return false
 	}
@@ -286,7 +303,7 @@ func numberSuffix(v string, afterInteger bool) bool {
 		return rest == token.TextNone
 	}
 	if after, ok := strings.CutPrefix(rest, fractionDot); ok {
-		rest = strings.TrimLeft(after, decimalDigits)
+		rest = strings.TrimLeft(after, DecimalDigits)
 	}
 	if rest == token.TextNone {
 		return true
@@ -298,5 +315,5 @@ func numberSuffix(v string, afterInteger bool) bool {
 	if len(rest[1:])-len(exponent) > 1 {
 		return false
 	}
-	return exponent != token.TextNone && strings.TrimLeft(exponent, decimalDigits) == token.TextNone
+	return exponent != token.TextNone && strings.TrimLeft(exponent, DecimalDigits) == token.TextNone
 }

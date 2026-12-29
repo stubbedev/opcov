@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -240,14 +241,14 @@ func leadingInt(text string) int64 {
 	return n
 }
 
-func (f printfFormat) appendTo(out []byte, values []scalar) ([]byte, bool) {
+func (f printfFormat) appendTo(out []byte, values []scalar, limit int) ([]byte, bool) {
 	for i, p := range f.placeholders {
 		out = append(out, f.pieces[i]...)
 		if p.arg >= len(values) {
 			return out, false
 		}
 		text, ok := p.print(values[p.arg])
-		if !ok {
+		if !ok || len(out)+len(text) > limit {
 			return out, false
 		}
 		out = append(out, text...)
@@ -256,6 +257,9 @@ func (f printfFormat) appendTo(out []byte, values []scalar) ([]byte, bool) {
 }
 
 func (p placeholder) print(value scalar) (string, bool) {
+	if max(p.width, p.precision) > types.TextLimit {
+		return token.TextNone, false
+	}
 	text, ok := p.converted(value)
 	if !ok || len(text) >= p.width {
 		return text, ok
@@ -481,7 +485,7 @@ func (f printfFormat) appendConstantParts(out []byte, call printfCall) ([]byte, 
 		return out, false
 	}
 	var buf [printfBuffer]scalar
-	return f.appendTo(out, append(buf[:0], make([]scalar, call.count)...))
+	return f.appendTo(out, append(buf[:0], make([]scalar, call.count)...), math.MaxInt)
 }
 
 func (p printfCall) constant(formats []printfFormat) (types.Type, bool) {
@@ -527,7 +531,7 @@ func (p printfCall) constant(formats []printfFormat) (types.Type, bool) {
 			combination /= len(choices)
 		}
 		for _, f := range formats {
-			text, ok := f.appendTo(textBuf[:0], values)
+			text, ok := f.appendTo(textBuf[:0], values, types.TextLimit)
 			if !ok {
 				return types.Type{}, false
 			}
@@ -589,7 +593,7 @@ func (p printfCall) printedEach(f printfFormat, arg int, value types.Type) (type
 			return types.Type{}, false
 		}
 		values[arg], _ = scalarOf(atom)
-		text, ok := f.appendTo(textBuf[:0], values)
+		text, ok := f.appendTo(textBuf[:0], values, types.TextLimit)
 		if !ok {
 			return types.Type{}, false
 		}

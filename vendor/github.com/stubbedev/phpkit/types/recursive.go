@@ -1,5 +1,6 @@
 package types
 
+// Unfold puts a recursive type into itself once, so that its parts can be read.
 func (a *Arena) Unfold(t Type) Type {
 	if t.Kind() != KindRecursive {
 		return a.Import(t)

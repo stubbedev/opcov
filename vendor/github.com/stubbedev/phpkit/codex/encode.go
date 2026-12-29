@@ -20,7 +20,7 @@ import (
 
 const (
 	encodingMagic     = "phpcdx\x00\x01"
-	encodingFormat    = 16
+	encodingFormat    = 23
 	encodingName      = "codex file"
 	headerSize        = int(unsafe.Sizeof(header{}))
 	headerSummed      = int(unsafe.Offsetof(header{}.sum))
@@ -44,7 +44,7 @@ var fileFormat = cache.Format{Name: encodingName, Magic: encodingMagic, Number: 
 			reflect.TypeFor[adaptationRecord](), reflect.TypeFor[attributeRecord](), reflect.TypeFor[assertRecord](), reflect.TypeFor[constantRecord](), reflect.TypeFor[signatureRecord](),
 			reflect.TypeFor[issueRecord](), reflect.TypeFor[bodyRecord](), reflect.TypeFor[handedRecord](), reflect.TypeFor[text](), reflect.TypeFor[list](), reflect.TypeFor[ast.Span]())
 		types.PackedSchema(w)
-		fmt.Fprint(w, sep, Impure, sep, AllMethodsImpure, sep, TypedByProperty, sep, ReadsArguments, sep, ReturnsThis, sep, PseudoMethod, sep, AssertsIfFalse, sep, InheritSealed, sep, uint32(handedStored),
+		fmt.Fprint(w, sep, Impure, sep, AllMethodsImpure, sep, OnlyCalled, sep, ReadsArguments, sep, ReturnsThis, sep, PseudoMethod, sep, AssertsIfFalse, sep, InheritSealed, sep, uint32(handedStored),
 			sep, symbols.Enum, sep, symbols.Case, sep, symbols.Private, sep, symbols.Optional)
 	})
 })}
@@ -67,19 +67,22 @@ type layout struct {
 	ids         uint32
 	signatures  uint32
 	bodies      uint32
+	bodyNames   uint32
 	text        uint32
 	strictTypes uint32
 	fnAliases   uint32
+	unsetNames  uint32
+	movedNames  uint32
+	scope       fileScope
 	arena       types.Packed
 }
 
 type header struct {
 	cache.Header
 	layout
-	body uint32
 	path uint64
+	body uint32
 	sum  uint32
-	_    uint32
 }
 
 func (h *header) bytes() []byte { return memory.BorrowValueBytes(h) }
@@ -109,9 +112,13 @@ func layoutOf(r *records, text int, arena *types.Arena) layout {
 		ids:         uint32(len(r.ids)),
 		signatures:  uint32(len(r.signatures)),
 		bodies:      uint32(len(r.bodies)),
+		bodyNames:   uint32(len(r.bodyNames)),
 		text:        uint32(text),
 		strictTypes: strictTypesWord(r.strictTypes),
 		fnAliases:   uint32(len(r.fnAliases)),
+		unsetNames:  r.unsetNames,
+		movedNames:  r.movedNames,
+		scope:       r.scope,
 		arena:       arena.Packed(),
 	}
 }
@@ -128,7 +135,7 @@ func (l layout) size() int {
 		packed.Size[templateRecord](l.templates) + packed.Size[inheritRecord](l.inherits) + packed.Size[aliasRecord](l.aliases) +
 		packed.Size[adaptationRecord](l.adaptations) + packed.Size[attributeRecord](l.attributes) + packed.Size[assertRecord](l.asserts) + packed.Size[memberRecord](l.functions) +
 		packed.Size[constantRecord](l.constants) + packed.Size[issueRecord](l.issues) + packed.Size[text](l.names) + packed.Size[handedRecord](l.handed) +
-		packed.Size[types.ID](l.ids) + packed.Size[signatureRecord](l.signatures) + packed.Size[bodyRecord](l.bodies) + packed.Size[functionAliasRecord](l.fnAliases) + l.arena.WordSize() + int(l.text) + int(l.arena.Text)
+		packed.Size[types.ID](l.ids) + packed.Size[signatureRecord](l.signatures) + packed.Size[bodyRecord](l.bodies) + packed.Size[bodyName](l.bodyNames) + packed.Size[functionAliasRecord](l.fnAliases) + l.arena.WordSize() + int(l.text) + int(l.arena.Text)
 }
 
 func pack(r *records, text []byte, arena *types.Arena, body []byte) {
@@ -139,7 +146,7 @@ func pack(r *records, text []byte, arena *types.Arena, body []byte) {
 		memory.BorrowBytes(r.signatures), memory.BorrowBytes(r.bodies), memory.BorrowBytes(r.templates),
 		memory.BorrowBytes(r.inherits), memory.BorrowBytes(r.aliases), memory.BorrowBytes(r.adaptations), memory.BorrowBytes(r.attributes), memory.BorrowBytes(r.asserts),
 		memory.BorrowBytes(r.constants), memory.BorrowBytes(r.issues), memory.BorrowBytes(r.names), memory.BorrowBytes(r.handed),
-		memory.BorrowBytes(r.ids), memory.BorrowBytes(r.fnAliases), nodes, lists, text, arenaText,
+		memory.BorrowBytes(r.ids), memory.BorrowBytes(r.bodyNames), memory.BorrowBytes(r.fnAliases), nodes, lists, text, arenaText,
 	} {
 		at += copy(body[at:], s)
 	}
@@ -147,7 +154,7 @@ func pack(r *records, text []byte, arena *types.Arena, body []byte) {
 
 func unpack(l layout, body []byte, path string, version token.Version, mode lexer.Mode) *File {
 	f := &File{body: body, path: path, version: version, mode: mode}
-	f.strictTypes = l.strictTypes != 0
+	f.strictTypes, f.unsetNames, f.movedNames, f.scope = l.strictTypes != 0, l.unsetNames, l.movedNames, l.scope
 	rest := packed.Cut(&f.classes, body, l.classes)
 	rest = packed.Cut(&f.members, rest, l.members)
 	rest = packed.Cut(&f.params, rest, l.params)
@@ -167,6 +174,7 @@ func unpack(l layout, body []byte, path string, version token.Version, mode lexe
 		names:       sectionAt[text](&at, l.names),
 		handed:      sectionAt[handedRecord](&at, l.handed),
 		ids:         sectionAt[types.ID](&at, l.ids),
+		bodyNames:   sectionAt[bodyName](&at, l.bodyNames),
 		fnAliases:   sectionAt[functionAliasRecord](&at, l.fnAliases),
 	}
 	rest = body[at:]
@@ -176,6 +184,7 @@ func unpack(l layout, body []byte, path string, version token.Version, mode lexe
 	return f
 }
 
+// Encode writes the file for Decode, stamped with the source it was made from.
 func (f *File) Encode(w io.Writer, src lexer.Stamp) error {
 	records := f.records()
 	h := header{
@@ -194,6 +203,8 @@ func (f *File) Encode(w io.Writer, src lexer.Stamp) error {
 	return nil
 }
 
+// Decode reads what File.Encode wrote, and fails when it was made from another source or
+// version.
 func Decode(r io.Reader, path string, src lexer.Stamp, version token.Version, mode lexer.Mode) (*File, error) {
 	var h header
 	if err := cache.ReadFull(r, h.bytes()); err != nil {

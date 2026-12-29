@@ -19,6 +19,7 @@ type Environment interface {
 
 type environList map[string]string
 
+// Environ reads a list of NAME=value, as os.Environ gives it.
 func Environ(environ []string) Environment {
 	env := make(environList, len(environ))
 	for _, kv := range environ {
@@ -43,6 +44,7 @@ func (e environList) HasPrefix(prefix string) bool {
 	return false
 }
 
+// EnvInputs are the variables that were asked for, so that a cache can tell whether one changed.
 type EnvInputs struct {
 	Names    []string
 	Prefixes []string

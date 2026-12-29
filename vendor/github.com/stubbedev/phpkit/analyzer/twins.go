@@ -168,7 +168,7 @@ func (a *Analyzer) twinsOf(users []codex.Class, decl symbols.ClassDecl) []twin {
 		}
 		at := slices.IndexFunc(groups, func(g *twinGroup) bool {
 			first := g.classes[0]
-			return codex.Twins(first.Decl(), user.Decl(), func(x, y codex.Member) bool { return a.reachAlike(first, x, user, y) })
+			return codex.Twins(first.Decl(), user.Decl(), a, func(x, y codex.Member) bool { return a.reachAlike(first, x, user, y) })
 		})
 		if at < 0 {
 			at = len(groups)
@@ -214,16 +214,16 @@ func (a *Analyzer) twinMethods(decl symbols.ClassDecl) []twinMethod {
 // other comes to write the same properties.
 func (a *Analyzer) reachAlike(k codex.Class, x codex.Member, l codex.Class, y codex.Member) bool {
 	mine, theirs := a.reach(k, x), a.reach(l, y)
-	return mine.unknown == theirs.unknown && mine.escapes == theirs.escapes && slices.Equal(mine.properties, theirs.properties)
+	return mine.unknown == theirs.unknown && mine.escapes == theirs.escapes && mine.properties.equal(theirs.properties)
 }
 
-func (a *Analyzer) reach(k codex.Class, m codex.Member) ownWrites {
+func (a *Analyzer) reach(k codex.Class, m codex.Member) ownUse {
 	look, ok := k.MethodFrom(m)
 	if !ok {
-		return ownWrites{unknown: true}
+		return ownUse{unknown: true}
 	}
-	own := a.writtenBy(k, ownCall{look: look, exact: true}, a.calleeWritesOf)
-	own.properties = slices.Sorted(slices.Values(own.properties))
+	var own ownUse
+	a.callsWrite(k, []ownCall{{look: look, exact: true}}, nil, &own)
 	return own
 }
 
@@ -460,7 +460,7 @@ func (a *Analyzer) sameCallees(x, y *twinGave, forth, back *renamer) bool {
 	return slices.EqualFunc(in.sites[x.from.sites:x.to.sites], in.sites[y.from.sites:y.to.sites], func(s, t resolution) bool {
 		there, ok := forth.callee(s.callee)
 		_, known := back.callee(t.callee)
-		return ok && known && s.site.node == t.site.node && s.site.pass-x.passes == t.site.pass-y.passes && there == t.callee
+		return ok && known && s.kind == t.kind && s.site.node == t.site.node && s.site.direct == t.site.direct && s.site.pass-x.passes == t.site.pass-y.passes && there == t.callee
 	})
 }
 
@@ -526,6 +526,7 @@ func (in *recorder) takeScopes(scopes []statementScope, r *renamer) {
 	var atVars, atPaths uint32
 	in.vars, atVars = takeEntries(in.vars, vars, r)
 	in.paths, atPaths = takeEntries(in.paths, paths, r)
+	defer in.leavesBody(len(in.scopes))
 	for _, s := range scopes {
 		in.scopes = append(in.scopes, statementScope{stmt: s.stmt, vars: s.vars.moved(vars.first, atVars), paths: s.paths.moved(paths.first, atPaths)})
 	}

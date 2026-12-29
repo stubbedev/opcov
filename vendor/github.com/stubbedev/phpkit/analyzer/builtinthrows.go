@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/builtins"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
@@ -24,7 +25,6 @@ const (
 	functionFilterInput      = "filter_input"
 	functionFilterVarArray   = "filter_var_array"
 	functionFilterInputArray = "filter_input_array"
-	constantFilterThrow      = "FILTER_THROW_ON_FAILURE"
 	operatorLowerThan        = "<"
 	operatorLt               = "lt"
 	operatorLe               = "le"
@@ -84,32 +84,98 @@ var builtinThrows = map[string]builtinThrow{
 	functionTriggerError:     triggerErrorThrows,
 	functionUnserialize:      unserializeThrows,
 	functionVersionCompare:   versionCompareThrows,
-	functionFilterVar:        filterThrows,
-	functionFilterInput:      filterThrows,
-	functionFilterVarArray:   filterThrows,
-	functionFilterInputArray: filterThrows,
+	functionFilterVar:        filterThrows(thirdArg, thrownCall.filtersQuietly),
+	functionFilterInput:      filterThrows(fourthArg, thrownCall.filtersQuietly),
+	functionFilterVarArray:   filterThrows(secondArg, thrownCall.filtersItemsQuietly),
+	functionFilterInputArray: filterThrows(secondArg, thrownCall.filtersItemsQuietly),
 }
 
 func (a *Analyzer) builtinFunctionThrows(fn codex.Member, args []argument, at ast.Span) {
-	a.raised(fn, args, at)
-	call := thrownCall{from: a, args: args}
-	if call.passes(safeCalls[fn.Name()]) {
-		return
+	c := a.thrownCall(fn, args)
+	a.raised(subject{name: fn.Name()}, c, at)
+	switch thrown, origin, known := a.thrownByBuiltin(fn, c); {
+	case !thrown.IsNil():
+		a.throwsType(thrown, origin, at)
+	case !known && (len(args) > 0 || requiredParams(fn) > 0):
+		a.builtinThrowsUntold(fn, c)
 	}
-	call.declared = a.thrownType(fn)
-	declared := call.declared
-	if throws, ok := builtinThrows[fn.Name()]; ok {
-		a.extensionThrows(throws, call, at)
-		return
-	}
-	switch {
-	case tagged(fn):
-		if !declared.IsNil() {
-			a.throwsType(declared, thrownTagged, at)
-		}
-	case len(args) > 0 || requiredParams(fn) > 0:
+}
+
+// builtinThrowsUntold takes a builtin without a tag. Its stub may miss one, so for reports it
+// throws anything, but for Throws nothing more than is noted where PHP was seen to.
+func (a *Analyzer) builtinThrowsUntold(fn codex.Member, c thrownCall) {
+	if !a.traces() || !a.throwsAsNoted(fn, c.args) {
 		a.throwsAnything()
+		return
 	}
+	a.flow.anything, a.flow.threw = true, true
+	if a.rec.usesValue(a.useSite.node, UseImplicitCall) {
+		a.noteHanded()
+	}
+}
+
+// runsNoItems are the functions that run code of an object they are given, but not of one in an
+// array.
+var runsNoItems = map[string]bool{functionCount: true, functionSizeof: true}
+
+// throwsAsNoted tells whether what a builtin throws is all noted: by itself, by the code of
+// its arguments, or because a rule tells when it does.
+func (a *Analyzer) throwsAsNoted(fn codex.Member, args []argument) bool {
+	thrown, ok := builtins.ThrownBy(fn.Name())
+	if !ok || len(thrown.Classes) > 0 && !hasThrowRule(fn.Name()) {
+		return false
+	}
+	for i, arg := range args {
+		p, ok := memberParam(fn, i, arg.name)
+		written := ok && p.Flags()&symbols.ByRef != 0 && arg.typ.IsNil()
+		switch {
+		case arg.unpack, !ok, arg.typ.IsNil() && !written:
+			return false
+		case a.handsCallback(fn, i, arg):
+			recorded := a.callsAtOnce(declared{member: fn, kind: FunctionCall}, p) && a.rec.usesValue(a.useSite.node, UseImplicitCall)
+			if !recorded && !a.allOf(arg.typ, a.throwsNamed) {
+				return false
+			}
+		case thrown.RunsNone, written, runsNoItems[fn.Name()] && a.allOf(arg.typ, cannotHoldObject):
+		case !a.holdsNoObject(arg.typ):
+			return false
+		}
+	}
+	return true
+}
+
+// throwsNamed tells whether a callback is null or a function that Throws goes into.
+func (a *Analyzer) throwsNamed(callback types.Type) bool {
+	if isNull(callback) {
+		return true
+	}
+	d, ok := a.calleeOf(callback)
+	return ok && (!a.cb.Builtin(d.member.File()) || d.kind == FunctionCall && throwsNothing(d.name))
+}
+
+func throwsNothing(function string) bool {
+	thrown, ok := builtins.ThrownBy(function)
+	return ok && thrown.RunsNone && len(thrown.Classes) == 0
+}
+
+// hasThrowRule tells whether it is known which arguments make a builtin throw.
+func hasThrowRule(function string) bool {
+	_, computed := builtinThrows[function]
+	_, raised := raisedErrors[function]
+	_, accepting := codex.Accepting(token.TextNone, function)
+	_, refusesNul := codex.NullBytes(token.TextNone, function)
+	return computed || raised || accepting || refusesNul
+}
+
+func (a *Analyzer) thrownByBuiltin(fn codex.Member, c thrownCall) (thrown types.Type, origin throwOrigin, known bool) {
+	if c.passes(safeCalls[fn.Name()]) {
+		return types.Type{}, thrownDirectly, true
+	}
+	c.declared = c.withoutRefusals(subject{name: fn.Name()}, a.thrownType(fn))
+	if throws, ok := builtinThrows[fn.Name()]; ok {
+		return throws(c), thrownDirectly, true
+	}
+	return c.declared, thrownTagged, tagged(fn.Code())
 }
 
 func (a *Analyzer) thrownType(m codex.Member) types.Type {
@@ -138,9 +204,18 @@ func requiredParams(fn codex.Member) int {
 
 func (c thrownCall) since(v token.Version) bool { return c.from.cb.Version() >= v }
 
+func (a *Analyzer) thrownCall(m codex.Member, args []argument) thrownCall {
+	if slices.ContainsFunc(args, argument.named) {
+		if ordered, _, ok := a.inParameterOrder(m, args); ok {
+			args = ordered
+		}
+	}
+	return thrownCall{from: a, args: args}
+}
+
 func (c thrownCall) spread() bool {
 	for _, arg := range c.args {
-		if arg.unpack || arg.name != token.TextNone {
+		if arg.unpack || arg.named() {
 			return true
 		}
 	}
@@ -206,7 +281,7 @@ func arrayCombineThrows(c thrownCall) types.Type {
 		return c.declared
 	}
 	if keys, values := c.args[0].typ, c.args[1].typ; keys.Kind() == types.KindShape && values.Kind() == types.KindShape {
-		if keys.Len() != values.Len() {
+		if count := itemCount(keys); !count.HasMax || count.Min < count.Max || count != itemCount(values) {
 			return c.declared
 		}
 		if scalarKeys(keys) {
@@ -323,12 +398,10 @@ func jsonThrows(flagsAt int) builtinThrow {
 }
 
 func minMaxThrows(c thrownCall) types.Type {
-	switch {
-	case len(c.args) == 0:
+	if len(c.args) == 0 {
 		return c.declared
-	case !c.since(token.PHP80):
-		return types.Type{}
-	case len(c.args) > 1 && !c.spread():
+	}
+	if fewest, _ := passedLengths(c.args); fewest > 1 || !c.since(token.PHP80) {
 		return types.Type{}
 	}
 	if first, ok := c.nativeLiteral(0); ok && !c.args[0].unpack && !c.from.anyOf(first, isArray) {
@@ -417,7 +490,7 @@ func unserializeThrows(c thrownCall) types.Type {
 	if !literalArray(options.value) || options.typ.Kind() != types.KindShape || !c.from.validUnserializeOptions(options.typ) {
 		return c.declared
 	}
-	if allowed, ok := shapeEntry(options.typ, c.from.arena.StringLit(optionAllowedClasses)); ok && !allowed.Optional() && c.from.noClasses(allowed.Value()) {
+	if allowed, ok := c.from.arena.ItemOf(options.typ, c.from.arena.StringLit(optionAllowedClasses)); ok && !allowed.Optional() && c.from.noClasses(allowed.Value()) {
 		return types.Type{}
 	}
 	return c.class(token.TextTypeError)
@@ -445,13 +518,13 @@ func literalValue(e ast.Expr) bool {
 }
 
 func (a *Analyzer) validUnserializeOptions(options types.Type) bool {
-	if allowed, ok := shapeEntry(options, a.arena.StringLit(optionAllowedClasses)); ok {
+	if allowed, ok := a.arena.ItemOf(options, a.arena.StringLit(optionAllowedClasses)); ok {
 		classes := allowed.Value()
 		if !a.allOf(classes, isBoolean) && !a.classNameList(classes) {
 			return false
 		}
 	}
-	depth, ok := shapeEntry(options, a.arena.StringLit(optionMaxDepth))
+	depth, ok := a.arena.ItemOf(options, a.arena.StringLit(optionMaxDepth))
 	return !ok || a.allOf(depth.Value(), func(atom types.Type) bool {
 		r := atom.Range()
 		return isInt(atom) && r.HasMin && r.Min >= 0
@@ -507,11 +580,33 @@ func versionCompareThrows(c thrownCall) types.Type {
 	return c.declared
 }
 
-func filterThrows(c thrownCall) types.Type {
-	if _, ok := c.from.cb.Constant(constantFilterThrow); !ok || !c.since(token.PHP85) {
-		return types.Type{}
+func filterThrows(optionsAt int, quietly func(c thrownCall, options types.Type) bool) func(thrownCall) types.Type {
+	return func(c thrownCall) types.Type {
+		if !c.since(token.PHP85) || !c.spread() && c.absentOr(optionsAt, func(atom types.Type) bool { return quietly(c, atom) }) {
+			return types.Type{}
+		}
+		return c.class(token.TextFilterFailed)
 	}
-	return c.class(token.TextFilterFailed)
+}
+
+func (c thrownCall) filtersQuietly(options types.Type) bool {
+	if !types.IsSealedShape(options) {
+		return isInt(options) && !c.from.mayHoldFlag(options, filterThrowOnFailure)
+	}
+	flags, given := c.from.shapeItem(options, c.from.arena.StringLit(filterFlagsKey))
+	return !given || !isUnknown(flags) && !c.from.mayHoldFlag(flags, filterThrowOnFailure)
+}
+
+func (c thrownCall) filtersItemsQuietly(options types.Type) bool {
+	if !types.IsSealedShape(options) {
+		return isInt(options)
+	}
+	for i := range options.Len() {
+		if item := options.At(i).Value(); isUnknown(item) || !c.from.allOf(item, func(atom types.Type) bool { return isInt(atom) || c.filtersQuietly(atom) }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Analyzer) mayContainConstant(e ast.Expr, t types.Type, name string) bool {
@@ -526,10 +621,10 @@ func (a *Analyzer) mayContainConstant(e ast.Expr, t types.Type, name string) boo
 			return false
 		}
 		if r, ok := a.src.Names.Lookup(fetch.Name().ID()); ok {
-			if _, found := a.cb.Constant(r.Name); found {
+			if _, found := a.constantSeen(r.Name); found {
 				return false
 			}
-			if _, found := a.cb.Constant(r.Global()); found {
+			if _, found := a.constantSeen(r.Global()); found {
 				return false
 			}
 		}
@@ -538,7 +633,11 @@ func (a *Analyzer) mayContainConstant(e ast.Expr, t types.Type, name string) boo
 			return a.mayContainConstant(b.Left(), types.Type{}, name) || a.mayContainConstant(b.Right(), types.Type{}, name)
 		}
 	}
-	k, ok := a.cb.Constant(name)
+	return a.mayHoldFlag(t, name)
+}
+
+func (a *Analyzer) mayHoldFlag(t types.Type, name string) bool {
+	k, ok := a.constantSeen(name)
 	if !ok {
 		return false
 	}
@@ -562,7 +661,6 @@ const (
 	methodModify               = "modify"
 	methodSub                  = "sub"
 	methodCreateFromDateString = "createFromDateString"
-	methodCreateElement        = "createElement"
 	methodGet                  = "get"
 	methodRemove               = "remove"
 	methodInvoke               = "invoke"
@@ -607,18 +705,26 @@ var reflectionInvokers = [...]signatureKey{
 
 func (a *Analyzer) builtinMethodThrows(look codex.Lookup, args []argument, at ast.Span) {
 	a.raisedByMethod(look, args, at)
-	if (thrownCall{from: a, args: args}).passes(safeMemberCall(look)) {
-		return
+	c := a.thrownCall(look.Member(), args)
+	switch thrown, origin, known := a.thrownByMethod(look, c); {
+	case !thrown.IsNil():
+		a.throwsType(thrown, origin, at)
+	case !known:
+		a.throwsAnything()
+	}
+}
+
+func (a *Analyzer) thrownByMethod(look codex.Lookup, c thrownCall) (thrown types.Type, origin throwOrigin, known bool) {
+	if c.passes(safeMemberCall(look)) {
+		return types.Type{}, thrownDirectly, true
 	}
 	if throws, ok := builtinMemberThrow(look); ok {
-		a.extensionThrows(throws, thrownCall{from: a, args: args}, at)
-		return
+		return throws(c), thrownDirectly, true
 	}
 	if slices.Contains(reflectionInvokers[:], signatureKey{look.Declaring().Name(), look.Name()}) {
-		a.throwsAnything()
-		return
+		return types.Type{}, thrownDirectly, false
 	}
-	a.declaredThrows(look.Member(), at)
+	return c.withoutRefusals(calledMethod(look), a.thrownType(look.Member())), thrownTagged, tagged(look.Member().Code())
 }
 
 func (a *Analyzer) extensionThrows(throws builtinThrow, c thrownCall, at ast.Span) {
@@ -628,7 +734,7 @@ func (a *Analyzer) extensionThrows(throws builtinThrow, c thrownCall, at ast.Spa
 }
 
 func createElementThrows(c thrownCall) types.Type {
-	if c.firstText(asciiXMLName) {
+	if c.firstText(namesElement) {
 		return types.Type{}
 	}
 	return c.class(token.TextDOMException)
@@ -654,9 +760,11 @@ func (c thrownCall) dateException(since string) types.Type {
 }
 
 func (c thrownCall) firstText(parses func(string) bool) bool {
-	return len(c.args) > 0 && c.from.allOf(c.args[0].typ, func(atom types.Type) bool {
-		return atom.Kind() == types.KindStringLit && parses(atom.Literal())
-	})
+	return len(c.args) > 0 && c.from.literalText(c.args[0].typ, parses)
+}
+
+func (a *Analyzer) literalText(t types.Type, parses func(string) bool) bool {
+	return a.allOf(t, func(atom types.Type) bool { return atom.Kind() == types.KindStringLit && parses(atom.Literal()) })
 }
 
 func dateIntervalThrows(c thrownCall) types.Type {

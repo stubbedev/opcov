@@ -36,7 +36,7 @@ func (a *Analyzer) shapeModified(e ast.Expr, s *scope) {
 	if !ok {
 		return
 	}
-	name, ok := codex.MemberName(fetch.Name(), a.src.Text)
+	name, ok := codex.PropertyName(fetch, a.src.Text)
 	if !ok {
 		return
 	}
@@ -91,7 +91,7 @@ func (a *Analyzer) mayDeclare(named types.Type, name string) bool {
 
 func restrictsWrites(look codex.Lookup) bool {
 	m := look.Member()
-	if m.Body()&codex.RefGetHook != 0 {
+	if m.Stated()&codex.RefGetHook != 0 {
 		return false
 	}
 	return m.Flags()&symbols.Readonly != 0 || documentedReadonly(look) || look.Restrictions()&symbols.Unwritable != 0 || m.SetVisibility() != m.Visibility()
@@ -121,28 +121,24 @@ func (a *Analyzer) propertyReferenced(e ast.Expr, s *scope) {
 	case !ok:
 	case e.Kind() != ast.KindPropertyFetch || !readonlyMember(p.look):
 		a.referenceModifies(p, e.Span())
-	case !a.visible(p.query(), p.look.Visibility()) || a.propertyWritable(p.class, p.look, e.Span()):
+	case !a.visible(p.class, p.look, p.look.Visibility()) || a.propertyWritable(p.class, p.look, e.Span()):
 		a.report(member(readonlyCode(p.look), e.Span(), p.look.Declaring().Name(), p.look.Name()))
 	}
 }
 
 func (a *Analyzer) referenceModifies(p fetchedProperty, at ast.Span) {
-	if p.look.Member().Body()&codex.HookedProperty == 0 && !a.anyOf(a.expand(a.propertyType(p.class, p.look, p.receiver)), isObject) {
+	if p.look.Member().Stated()&codex.HookedProperty == 0 && !a.anyOf(a.expand(a.propertyType(p.class, p.look, p.receiver)), isObject) {
 		a.modified(p, at)
 	}
 }
 
 func (a *Analyzer) modified(p fetchedProperty, at ast.Span) {
-	if !a.visible(p.query(), p.look.Visibility()) {
+	if !a.visible(p.class, p.look, p.look.Visibility()) {
 		return
 	}
 	if a.propertyWritable(p.class, p.look, at) {
 		a.readonlyWrite(p.class, p.look, p.receiver, at)
 	}
-}
-
-func (p fetchedProperty) query() visibilityQuery {
-	return propertyQuery(p.class, p.look)
 }
 
 func (a *Analyzer) accessedProperty(e ast.Expr, s *scope) (fetchedProperty, bool) {
@@ -153,7 +149,7 @@ func (a *Analyzer) accessedProperty(e ast.Expr, s *scope) (fetchedProperty, bool
 
 func (a *Analyzer) settledType(e ast.Expr, s *scope) types.Type {
 	defer a.unrecorded()()
-	return a.expr(e, s)
+	return a.quietlyApart(e, s).typ
 }
 
 func (a *Analyzer) holdsValue(e ast.Expr, s *scope) bool {

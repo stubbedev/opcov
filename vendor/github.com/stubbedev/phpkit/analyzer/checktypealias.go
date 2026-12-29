@@ -70,7 +70,7 @@ func (t *aliasTags) check() {
 }
 
 func (t *aliasTags) resolve(doc phpdoc.Type) (types.Type, bool) {
-	out, err := t.a.arena.FromDoc(doc, docScope{t.a.src.Names, t.a.src.In, t.fn, t.a.arena})
+	out, err := t.a.arena.FromDoc(doc, docScope{t.a.src.Names, t.a.src.In, t.fn, t.a.arena, nil})
 	return out, err == nil
 }
 

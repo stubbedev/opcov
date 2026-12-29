@@ -19,7 +19,7 @@ const (
 func isConstantKey(key string) bool { return strings.HasPrefix(key, constantKey) }
 
 func (a *Analyzer) constantDefined(name string, value types.Type, s *scope) {
-	k, found := a.cb.Constant(name)
+	k, found := a.constantSeen(name)
 	if !found || value.IsNil() || types.Equal(a.constantType(k), value) {
 		return
 	}
@@ -49,6 +49,9 @@ func (a *Analyzer) fullyQualified(c ast.ConstFetch) bool {
 }
 
 func (a *Analyzer) heldConstant(name string, declared types.Type, qualified bool, s *scope) types.Type {
+	if assumed, ok := a.assumedConstant(name); ok {
+		return assumed
+	}
 	if !a.holdsConstants {
 		return declared
 	}
@@ -67,7 +70,7 @@ func (a *Analyzer) heldConstant(name string, declared types.Type, qualified bool
 
 func (a *Analyzer) constantAt(key []byte, s *scope) (types.Type, bool) {
 	if i := s.findKey(key); i >= 0 {
-		return s.vars[i].typ, true
+		return s.vars.at(i).typ, true
 	}
 	for _, k := range a.constants {
 		if k.variable == string(key) {
@@ -82,7 +85,7 @@ func (a *Analyzer) inheritConstants(s *scope) (outer int) {
 	if !a.holdsConstants {
 		return outer
 	}
-	for _, v := range s.vars {
+	for _, v := range s.vars.of(markedVariable) {
 		if isConstantKey(v.name) {
 			a.constants = append(a.constants, written{variable: v.name, valued: v.valued})
 		}
@@ -116,17 +119,11 @@ func (a *Analyzer) supports(v token.Version, s *scope) bool {
 	return oldest >= v.ID()
 }
 
-func (a *Analyzer) outsideAnalysedVersion(s *scope) bool {
-	if !a.infersFromValidParts() {
-		return false
-	}
-	oldest, newest := a.versionRange(s)
-	version := a.cb.Version().ID()
-	return newest < version || version < oldest
-}
-
 func (a *Analyzer) versionRange(s *scope) (oldest, newest int64) {
 	version := a.cb.Version().ID()
+	if a.features&FeatureFixVersion != 0 {
+		return version, version
+	}
 	declared, _ := codex.PredefinedConstant(a.arena, codex.ConstantPHPVersionID)
 	bounds, limited := intBounds(a.heldConstant(codex.ConstantPHPVersionID, declared, false, s))
 	since := limited && bounds.HasMin && bounds.Min > codex.MinAnalyzableVersionID

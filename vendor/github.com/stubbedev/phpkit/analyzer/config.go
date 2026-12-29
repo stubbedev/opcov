@@ -2,6 +2,7 @@ package analyzer
 
 import "slices"
 
+// Level is a level of PHPStan, from which on an issue is reported.
 type Level uint8
 
 const (
@@ -17,7 +18,8 @@ const (
 	implicitMixedLevel Level = 10
 )
 
-type Strictness uint8
+// Strictness is a set of ways to be stricter than the default rules are.
+type Strictness uint16
 
 const (
 	StrictNulls Strictness = 1 << iota
@@ -30,11 +32,25 @@ const (
 	// write it has run, or the same property of what may be the same object is
 	// written.
 	StrictAliases
-	// StrictNativeBranches checks a branch that only doc types rule out with
-	// the native types its variables have there.
 	StrictNativeBranches
+	// StrictCallees forgets what is known of a variable passed to a callee that
+	// nothing is known of, or captured by a closure that may run. PHPStan and Psalm
+	// keep its type; without this, so does the analyzer, but decides no condition
+	// by it.
+	StrictCallees
+	// StrictUnpacking expects of an unpacked argument what its type says: that it may
+	// have no value for a parameter, or one for each of several. PHPStan and Psalm take
+	// it to have one value.
+	StrictUnpacking
+	// StrictKeyOrder lets a loop come to the items of an array in any order where its type
+	// does not know theirs, or has more than it lists. PHPStan and Psalm go by the order in
+	// which the type lists them.
+	StrictKeyOrder
+
+	everyStrictness = StrictNulls | StrictMixed | StrictImplicitMixed | StrictFloats | StrictMaybes | StrictBuiltins | StrictAliases | StrictNativeBranches | StrictCallees | StrictUnpacking | StrictKeyOrder
 )
 
+// Feature is a set of what the analyzer infers or reports beyond the default rules.
 type Feature uint64
 
 const (
@@ -67,7 +83,7 @@ const (
 	FeatureKeepArraysApart
 	FeatureSealShapes
 	FeatureReportCastKeys
-	FeatureIgnoreClosedResources
+	FeatureFollowResources
 	FeatureCheckForeachReferences
 	FeatureCheckDurations
 	FeatureReportUnusedParameters
@@ -75,6 +91,9 @@ const (
 	FeatureCheckWholeVersionRange
 	FeatureReportBuiltinFailures
 	FeatureCheckCallableUnions
+	// FeatureInferFromValidParts infers as Psalm does from the parts of a type that an
+	// operation is valid for. Only the Psalm rules set it: neither the default mode nor
+	// the proof rules have it.
 	FeatureInferFromValidParts
 	FeatureReportConditionsOnce
 	FeatureCheckPlaceholderValues
@@ -84,9 +103,15 @@ const (
 	// FeatureTrustCallables keeps what is known of $this when a callable the
 	// analyzer cannot see runs.
 	FeatureTrustCallables
-	// FeatureCheckListsAmongShapes reports an item that a shape holds and a list
-	// in union with it may lack.
 	FeatureCheckListsAmongShapes
+	FeatureCheckSpreadKeys
+	// FeatureInferUndeclared reads bodies for the types that neither native
+	// declarations nor docblocks give. Configure sets it, EnableProofRules clears it.
+	FeatureInferUndeclared
+	// FeatureFixVersion takes PHP_VERSION_ID, PHP_VERSION and its parts to be those of the
+	// codebase's version, so that a branch for another version never runs. Without it they
+	// may be of any version, as the code may run on later ones too.
+	FeatureFixVersion
 )
 
 const BleedingEdge = FeatureStaticVariablesFromUsages | FeatureClosureSignaturesFromUsages |
@@ -125,8 +150,10 @@ var featureCodes = [...]struct {
 	{FeatureCheckAssertTags, codes(WeakerAssertTag)},
 }
 
+// Extender makes the extensions of an analyzer. It is called once for each.
 type Extender func() Extensions
 
+// Config tells what an analyzer reports and how it infers. Configure gives that of a level.
 type Config struct {
 	Severities [MaxCodes]Severity
 	Strict     Strictness
@@ -134,11 +161,28 @@ type Config struct {
 	Extenders  []Extender
 	Pragmas    Pragmas
 	Analysed   func(path string) bool
-	Load       func(path string) Input
+	// Load gives the file at a path for its bodies to be read, or an empty Input
+	// when only the declarations of it are kept.
+	Load func(path string) Input
+	// Lend lends an analyzer of the same configuration to trace what a file uses that was
+	// inspected before, and gives false if the file changed since. Without it a new one is
+	// made each time, and nothing may change the codebase meanwhile.
+	Lend func(in Input, use func(*Analyzer)) bool
+	// Asked is told of each file that code of another file asks something, also when
+	// the bodies asked for are not at hand. What is found in a file rests on what its
+	// asks give. Bodies rest on what their file asks in turn, and what they do does not.
+	// Analyzers on several goroutines may call it at once, and more than once for the
+	// same files.
+	Asked func(by, of string, ask Ask)
+	// Inferences are kept for all analyzers that are given them, also over changes of the
+	// codebase, after which Inferences.Forget is to be told of the files that rest on
+	// those. Without them what is inferred lives until a declaration changes.
+	Inferences *Inferences
 }
 
+// Configure gives the rules of a PHPStan level, reported as errors, with inference on.
 func Configure(level Level) Config {
-	c := Config{Pragmas: AllPragmas}
+	c := Config{Pragmas: AllPragmas, Features: FeatureInferUndeclared}
 	for code := range registeredCodes() {
 		if codeTable[code].level <= level {
 			c.Severities[code] = Error
@@ -159,15 +203,18 @@ func Configure(level Level) Config {
 	return c
 }
 
+// EnableStrictRules adds the rules of phpstan-strict-rules.
 func (c *Config) EnableStrictRules() {
 	c.Features |= strictFeatures
 	c.enableGroup(strictRules)
 }
 
+// EnablePsalmRules adds the rules that Psalm has and PHPStan lacks.
 func (c *Config) EnablePsalmRules() {
-	c.Features |= FeatureReportPurityOverrides | FeatureIgnoreClosedResources | FeatureCheckForeachReferences |
+	c.Features |= FeatureReportPurityOverrides | FeatureFollowResources | FeatureCheckForeachReferences |
 		FeatureReportMagicMethods | FeatureReportMagicProperties | FeatureReportBuiltinFailures | FeatureCheckCallableUnions |
-		FeatureInferFromValidParts | FeatureReportConditionsOnce | FeatureCheckInstantiatedTypes | FeatureCheckListsAmongShapes
+		FeatureInferFromValidParts | FeatureReportConditionsOnce | FeatureCheckInstantiatedTypes | FeatureCheckListsAmongShapes |
+		FeatureCheckSpreadKeys
 	c.Extenders = append(slices.Clone(c.Extenders), RuntimeValues)
 	c.enableGroup(psalmRules)
 	c.Severities[DeprecatedUsage] = Error

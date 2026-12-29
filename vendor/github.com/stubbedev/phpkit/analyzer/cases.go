@@ -29,9 +29,13 @@ func (e *closedClasses) Cases(dst *types.Arena, enum string) (types.Type, bool) 
 	return dst.Union(e.parts...), true
 }
 
+// nativelySealed lists the interfaces that PHP lets no class implement but these and what
+// extends them. Only an enum has the last two, and it cannot declare their methods.
 var nativelySealed = map[string][]string{
 	token.TextDateTimeInterface: {token.TextDateTimeImmutable, token.TextDateTime},
 	token.TextThrowable:         {token.TextError, token.TextException},
+	token.TextUnitEnum:          nil,
+	token.TextBackedEnum:        nil,
 }
 
 func (e *closedClasses) Permitted(dst *types.Arena, sealed string) (types.Type, bool) {

@@ -41,11 +41,15 @@ func (a *Analyzer) returnedPrefix(actual, declared types.Type) string {
 	return prefix
 }
 
-func (a *Analyzer) followed(d declared) types.Type {
-	key := followedKey{member: d.member}
-	if d.kind != FunctionCall {
-		key.class = d.class.Name()
+func followedKeyOf(d declared) followedKey {
+	if d.kind == FunctionCall {
+		return followedKey{member: d.member}
 	}
+	return followedKey{class: d.class.Name(), member: d.member}
+}
+
+func (a *Analyzer) followed(d declared) types.Type {
+	key := followedKeyOf(d)
 	if t, ok := a.followedReturns[key]; ok {
 		return t
 	}
@@ -57,16 +61,16 @@ func (a *Analyzer) followed(d declared) types.Type {
 
 func (a *Analyzer) follow(d declared) types.Type {
 	file := d.member.File()
-	if a.cb.Builtin(file) || !a.readable(file) {
+	if !a.readable(file) {
 		return types.Type{}
 	}
 	defer a.enterFile(file)()
-	defer a.enterFollowed()()
+	defer a.leaveFollowed(a.enterFollowed())
 	f, body, s, ok := a.followedEntry(d)
 	if !ok {
 		return types.Type{}
 	}
-	defer a.release(s)
+	defer a.leaveBody(s)
 	sources := prefixSources{a: a, body: body.Node()}
 	if !sources.everyReturn() {
 		return types.Type{}
@@ -76,17 +80,32 @@ func (a *Analyzer) follow(d declared) types.Type {
 	return a.flow.result.typ
 }
 
-func (a *Analyzer) enterFollowed() func() {
-	in, declaring, walk, assigning, target := a.src.In, a.declaring, a.walking, a.assigning, a.branchTarget
-	calls, rec, outs, overwritten := a.followedCalls, a.rec, a.outs, a.overwritten
+type followedFrom struct {
+	in           codex.Enclosing
+	declaring    codex.Class
+	walking      walking
+	assigning    pendingAssignment
+	branchTarget ast.Expr
+	calls        []ast.NodeID
+	rec          *recorder
+	outs         []written
+	overwritten  []overwritten
+	rereads      rereads
+	forLambda    forLambda
+}
+
+func (a *Analyzer) enterFollowed() followedFrom {
+	from := followedFrom{a.src.In, a.declaring, a.walking, a.assigning, a.branchTarget, a.followedCalls, a.rec, a.outs, a.overwritten, a.rereads, a.forLambda}
 	a.src.In, a.declaring, a.walking, a.assigning, a.branchTarget = codex.Enclosing{}, codex.Class{}, walking{}, pendingAssignment{}, ast.Expr{}
-	a.rec, a.outs, a.overwritten = nil, nil, nil
+	a.rec, a.outs, a.overwritten, a.rereads, a.forLambda = nil, nil, nil, rereads{}, forLambda{}
 	a.quiet++
-	return func() {
-		a.quiet--
-		a.src.In, a.declaring, a.walking, a.assigning, a.branchTarget = in, declaring, walk, assigning, target
-		a.followedCalls, a.rec, a.outs, a.overwritten = calls, rec, outs, overwritten
-	}
+	return from
+}
+
+func (a *Analyzer) leaveFollowed(from followedFrom) {
+	a.quiet--
+	a.src.In, a.declaring, a.walking, a.assigning, a.branchTarget = from.in, from.declaring, from.walking, from.assigning, from.branchTarget
+	a.followedCalls, a.rec, a.outs, a.overwritten, a.rereads, a.forLambda = from.calls, from.rec, from.outs, from.overwritten, from.rereads, from.forLambda
 }
 
 func (a *Analyzer) followedEntry(d declared) (function, ast.Block, *scope, bool) {
@@ -136,7 +155,7 @@ func (p *prefixSources) everyReturn() bool {
 }
 
 func (p *prefixSources) ownCode(visit func(ast.Node)) {
-	codex.WalkOwnCode(p.body, func(n ast.Node) bool {
+	ast.WalkOwnCode(p.body, func(n ast.Node) bool {
 		switch n.Kind() {
 		case ast.KindClosure, ast.KindArrowFunction, ast.KindFunctionDecl:
 			return false

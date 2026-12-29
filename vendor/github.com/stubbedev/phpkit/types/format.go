@@ -33,6 +33,7 @@ const (
 	controlLetters  = "abtnvfr"
 	octalShift      = 3
 	octalDigit      = 7
+	describedLimit  = 4096
 )
 
 var (
@@ -80,18 +81,44 @@ const (
 
 const caseFlags = Lowercase | Uppercase
 
+func (v verbosity) full(b []byte) bool { return v == valueLevel && len(b) >= describedLimit }
+
+func (v verbosity) shown(text string) (string, bool) {
+	if v != valueLevel || len(text) <= describedLimit {
+		return text, true
+	}
+	end := describedLimit
+	for !utf8.RuneStart(text[end]) && end > describedLimit-utf8.UTFMax {
+		end--
+	}
+	return text[:end], false
+}
+
+func appendText(b []byte, text string, v verbosity) []byte {
+	shown, whole := v.shown(text)
+	if b = appendQuoted(b, shown); !whole {
+		b = append(b, token.TextEllipsis...)
+	}
+	return b
+}
+
+// String writes the type as a docblock does, with all that is known of it.
 func (t Type) String() string { return string(t.AppendTo(nil)) }
 
 // Describe writes the type for a person to read, as PHPStan does in its messages:
 // a benevolent union is in parentheses, and refinements such as lowercase are
-// left out. String keeps them all, and can be parsed again.
+// left out. It stops at a length. String keeps everything, and can be parsed again.
 func (t Type) Describe() string { return string(t.appendAt(nil, valueLevel)) }
 
+// AppendTo appends String to b.
 func (t Type) AppendTo(b []byte) []byte { return t.appendAt(b, precise) }
 
 func (t Type) appendAt(b []byte, v verbosity) []byte {
-	if t.IsNil() {
+	switch {
+	case t.IsNil():
 		return b
+	case v.full(b):
+		return append(b, token.TextEllipsis...)
 	}
 	k := t.Kind()
 	if w := simpleWords[k]; w != token.TextNone {
@@ -129,7 +156,7 @@ func (t Type) appendAt(b []byte, v verbosity) []byte {
 	case KindString:
 		return appendStringFlags(b, t.StringFlags(), v)
 	case KindStringLit:
-		return appendQuoted(b, t.Literal())
+		return appendText(b, t.Literal(), v)
 	case KindClassString:
 		b = append(b, filterWords[t.Filter()]...)
 		if of := t.Of(); !of.IsNil() {
@@ -426,11 +453,18 @@ func keywordName(class string) bool {
 }
 
 func (t Type) appendElems(b []byte, v verbosity) []byte {
+	return t.appendEach(b, v, func(b []byte, elem Type) []byte { return elem.appendAt(b, v) })
+}
+
+func (t Type) appendEach(b []byte, v verbosity, write func(b []byte, elem Type) []byte) []byte {
 	for i, id := range t.ids() {
 		if i > 0 {
 			b = append(b, phpdoc.TextListSeparator...)
 		}
-		b = Type{t.a, id}.appendAt(b, v)
+		if v.full(b) {
+			return append(b, token.TextEllipsis...)
+		}
+		b = write(b, Type{t.a, id})
 	}
 	return b
 }
@@ -457,6 +491,9 @@ func (t Type) appendUnion(b []byte, v verbosity) []byte {
 	members := stack[:0]
 	text := make([]byte, 0, len(t.ids())*memberWidth)
 	for _, id := range t.ids() {
+		if v.full(text) {
+			break
+		}
 		start, member := len(text), Type{t.a, id}
 		if member.Kind() == KindCallable && member.HasSignature() {
 			text = append(member.appendAt(append(text, token.CharLeftParen), v), token.CharRightParen)
@@ -477,6 +514,9 @@ func (t Type) appendUnion(b []byte, v verbosity) []byte {
 			continue
 		}
 		b = append(b, text[m.start:m.end]...)
+	}
+	if len(members) < len(t.ids()) {
+		b = append(append(b, phpdoc.TextUnion...), token.TextEllipsis...)
 	}
 	return b
 }
@@ -524,7 +564,7 @@ func (t Type) describedAsList() bool {
 func sequential(n int, at func(int) Type) bool {
 	for i := range n {
 		item := at(i)
-		if item.Optional() || item.Key().Kind() != KindIntLit || item.Key().IntValue() != int64(i) {
+		if item.Optional() || !isPlace(item.Key(), i) {
 			return false
 		}
 	}
@@ -534,12 +574,7 @@ func sequential(n int, at func(int) Type) bool {
 func (t Type) appendShape(b []byte, v verbosity) []byte {
 	b = append(b, token.CharLeftBrace)
 	if t.Kind() == KindShape && sequential(t.Len(), t.At) {
-		for i, id := range t.ids() {
-			if i > 0 {
-				b = append(b, phpdoc.TextListSeparator...)
-			}
-			b = Type{t.a, id}.Value().appendAt(b, v)
-		}
+		b = t.appendEach(b, v, func(b []byte, item Type) []byte { return item.Value().appendAt(b, v) })
 	} else {
 		b = t.appendElems(b, v)
 	}
@@ -680,9 +715,11 @@ func (t Type) appendConditional(b []byte, v verbosity) []byte {
 
 func (t Type) appendOperator(b []byte, v verbosity) []byte {
 	switch t.Operator() {
-	case OffsetOf:
+	case OffsetOf, Item:
 		b = t.At(0).appendAt(b, v)
 		return append(t.At(1).appendAt(append(b, token.CharLeftBracket), v), token.CharRightBracket)
+	case Spread:
+		return append(t.appendElems(append(append(b, token.CharLeftBracket), token.TextEllipsis...), v), token.CharRightBracket)
 	case CovariantArg, ContravariantArg:
 		return t.At(0).appendAt(append(append(b, operatorWords[t.Operator()]...), token.CharSpace), v)
 	case AnyArg:

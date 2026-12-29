@@ -52,7 +52,7 @@ func (a *Analyzer) classTemplateTags(decl codex.ClassLike, contexts []codex.Clas
 	if len(contexts) == 0 {
 		return
 	}
-	for m := range decl.Members() {
+	for m := range decl.Members(a) {
 		if m.Kind() != symbols.Method {
 			continue
 		}
@@ -172,7 +172,7 @@ func (a *Analyzer) memberGenerics(in codex.Class, m codex.Member, at ast.Span) {
 			return
 		}
 		for i := range m.NumParams() {
-			a.typeGenerics(look.ParamType(a.arena, i), missingType{where, place{tag: whereParameter, name: m.Param(i).Name()}, at})
+			a.typeGenerics(a.memberParamType(look, i), missingType{where, place{tag: whereParameter, name: m.Param(i).Name()}, at})
 		}
 		a.typeGenerics(look.Type(a.arena), missingType{where, place{tag: whereReturn}, at})
 		a.taggedGenerics(m, where, at)
@@ -365,13 +365,14 @@ func (a *Analyzer) templateArguments(outOfBound Code, t types.Type, at ast.Span)
 			if _, inner, ok := arg.Projection(); ok {
 				arg = inner
 			}
-			if arg.IsNil() || isUnknown(arg) && !arg.Explicit() || a.anyOf(arg, isConditional) {
+			if arg.IsNil() || isUnknown(arg) && !arg.Explicit() {
 				continue
 			}
-			if checkedBound(bound) && !a.check.Contains(a.expand(bound), a.expand(a.templateBounds(arg))) {
+			given := a.conditionalsOf(arg, conditionSubjects{})
+			if checkedBound(bound) && !a.check.Contains(a.expand(bound), a.expand(a.templateBounds(given))) {
 				a.reportFormatted(outOfBound, at, []any{arg, atom, bound, tpl.Name(), g.Name()})
 			}
-			if lower := a.arena.Import(tpl.Lower()); checkedBound(lower) && !types.HasTemplate(arg) && !a.check.Contains(a.expand(arg), a.expand(lower)) {
+			if lower := a.arena.Import(tpl.Lower()); checkedBound(lower) && !types.HasTemplate(given) && !a.check.Contains(a.expand(given), a.expand(lower)) {
 				a.reportFormatted(TemplateArgumentBelowLowerBound, at, []any{arg, atom, lower, tpl.Name(), g.Name()})
 			}
 		}
@@ -656,7 +657,7 @@ func (a *Analyzer) classTemplateArguments(decl codex.ClassLike, contexts []codex
 			a.docClasses(subject{class: decl.Name()}, mixin, InvalidDocblockTag, head)
 		}
 	}
-	for m := range decl.Members() {
+	for m := range decl.Members(a) {
 		at := memberHead(m)
 		if m.Origin() != codex.Declared {
 			at = head

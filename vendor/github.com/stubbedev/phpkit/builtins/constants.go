@@ -19,6 +19,7 @@ type constant struct {
 	from, to token.Version
 }
 
+// Constant gives the value of a constant of PHP in a version.
 func Constant(v token.Version, name string) (consteval.Value, bool) {
 	for c := range constantsNamed(name) {
 		if v >= c.from && v <= c.to {
@@ -28,7 +29,7 @@ func Constant(v token.Version, name string) (consteval.Value, bool) {
 	return consteval.Value{}, false
 }
 
-// LaterConstant gives the value of a constant that only a version after v has.
+// LaterConstant gives the value of a constant that PHP got only after v.
 func LaterConstant(v token.Version, name string) (consteval.Value, bool) {
 	for c := range constantsNamed(name) {
 		if v < c.from {

@@ -32,7 +32,17 @@ func (a *Analyzer) grownShapes(before, after types.Type, depth int) types.Type {
 		return a.grownKeys(before, after, depth)
 	}
 	filled := func(atom types.Type) bool { return !types.IsEmptyShape(atom) }
-	return a.arena.Union(a.grownKeys(a.filter(before, filled), a.filter(after, filled), depth), a.arena.Shape(types.ShapeSpec{}))
+	empty := a.arena.Shape(types.ShapeSpec{NextKey: a.grownNextKey(a.filter(before, types.IsEmptyShape), a.filter(after, types.IsEmptyShape))})
+	return a.arena.Union(a.grownKeys(a.filter(before, filled), a.filter(after, filled), depth), empty)
+}
+
+// grownNextKey gives the next key of shapes that a loop goes on changing.
+func (a *Analyzer) grownNextKey(before, after types.Type) types.Type {
+	was, now := a.arena.NextKeys(before), a.arena.NextKeys(after)
+	if was.IsNil() && now.IsNil() || !was.IsNil() && !now.IsNil() && types.Equal(was, now) {
+		return was
+	}
+	return a.arena.Union(a.arena.Int(), a.arena.Null())
 }
 
 func splitsEmptyShape(shapes types.Type) bool {
@@ -78,9 +88,9 @@ func (a *Analyzer) grownArray(shapes types.Type) types.Type {
 		size = types.NonEmptySize
 	}
 	if a.allOf(shapes, types.Type.IsList) {
-		return a.arena.List(value, size)
+		return a.arena.CountingLike(a.arena.List(value, size), shapes)
 	}
-	return a.arena.Array(key, value, size)
+	return a.arena.Array(a.arena.EveryKey(shapes, key), value, size)
 }
 
 type shapePair struct{ before, after types.Type }
@@ -106,7 +116,7 @@ func (a *Analyzer) partnerShape(shape, among types.Type, mark int) (types.Type, 
 	var alike, holding types.Type
 	similar, holders := 0, 0
 	for other := range among.Atoms() {
-		if !sameRequiredKeys(shape, other) || slices.ContainsFunc(a.shapePairs[mark:], func(p shapePair) bool { return p.after == other }) {
+		if !a.sameRequiredKeys(shape, other) || slices.ContainsFunc(a.shapePairs[mark:], func(p shapePair) bool { return p.after == other }) {
 			continue
 		}
 		alike = other
@@ -122,7 +132,7 @@ func (a *Analyzer) partnerShape(shape, among types.Type, mark int) (types.Type, 
 	return alike, similar == 1
 }
 
-func sameRequiredKeys(x, y types.Type) bool {
+func (a *Analyzer) sameRequiredKeys(x, y types.Type) bool {
 	if requiredItems(x) != requiredItems(y) {
 		return false
 	}
@@ -130,7 +140,7 @@ func sameRequiredKeys(x, y types.Type) bool {
 		if item.Optional() {
 			continue
 		}
-		if other, ok := shapeEntry(y, item.Key()); !ok || other.Optional() {
+		if other, ok := a.arena.ItemOf(y, item.Key()); !ok || other.Optional() {
 			return false
 		}
 	}
@@ -161,6 +171,7 @@ func (a *Analyzer) grownItems(pair, all shapePair, depth int) types.Type {
 		Items:         a.typeBuf[mark:],
 		List:          a.allOf(pair.before, types.Type.IsList) && a.allOf(pair.after, types.Type.IsList),
 		UnorderedKeys: !sameKeyOrder(pair.before, pair.after),
+		NextKey:       a.grownNextKey(pair.before, pair.after),
 	})
 }
 
@@ -187,7 +198,7 @@ func (a *Analyzer) heldItem(shapes, key types.Type) (types.Type, presence) {
 	defer func() { a.typeBuf = a.typeBuf[:mark] }()
 	held := present
 	for shape := range shapes.Atoms() {
-		item, ok := shapeEntry(shape, key)
+		item, ok := a.arena.ItemOf(shape, key)
 		if ok {
 			a.typeBuf = append(a.typeBuf, item.Value())
 		}
@@ -215,12 +226,45 @@ func (a *Analyzer) widenedAt(before, after types.Type, depth int) types.Type {
 	switch {
 	case a.bothShaped(before, after):
 		return a.widenedShapes(before, after, depth)
+	case isOpenShape(before) && isOpenShape(after) && a.sameOpenKeys(before, after):
+		return a.grownOpenShape(before, after, depth)
 	case a.anyOf(before, generalArray) && a.anyOf(after, isArray):
 		return a.widenedArrays(before, after, depth)
 	case a.anyOf(after, generalArray), a.anyOf(after, isArray) && !a.anyOf(before, isArray):
 		return a.besides(a.filter(after, isArray), before, after)
 	}
 	return a.widenedAtoms(before, after)
+}
+
+func isOpenShape(t types.Type) bool { return t.Kind() == types.KindShape && t.Unsealed() }
+
+func (a *Analyzer) sameOpenKeys(x, y types.Type) bool {
+	if x.Len() != y.Len() || !sameOrNone(x.Key(), y.Key()) || !sameOrNone(x.Value(), y.Value()) {
+		return false
+	}
+	for item := range x.Elems() {
+		if _, ok := a.arena.ItemOf(y, item.Key()); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func sameOrNone(x, y types.Type) bool {
+	if x.IsNil() || y.IsNil() {
+		return x.IsNil() && y.IsNil()
+	}
+	return types.Equal(x, y)
+}
+
+func (a *Analyzer) grownOpenShape(before, after types.Type, depth int) types.Type {
+	mark := len(a.typeBuf)
+	defer func() { a.typeBuf = a.typeBuf[:mark] }()
+	pair := shapePair{before, after}
+	for item := range after.Elems() {
+		a.typeBuf = append(a.typeBuf, a.grownItem(item.Key(), pair, pair, depth))
+	}
+	return a.arena.Shape(after.SpecWith(a.typeBuf[mark:]))
 }
 
 func (a *Analyzer) besides(arrays, before, after types.Type) types.Type {
@@ -254,19 +298,24 @@ func (a *Analyzer) widenedArrays(before, after types.Type, depth int) types.Type
 }
 
 func (a *Analyzer) arrayDepth(t types.Type) int {
-	depth := 0
-	for a.anyOf(t, isArray) {
-		depth++
-		if !a.allOf(t, isArray) {
-			break
-		}
-		_, t = a.keyValue(t)
+	switch {
+	case !a.anyOf(t, isArray):
+		return 0
+	case !a.allOf(t, isArray):
+		return 1
 	}
+	a.arrayLevels++
+	if depth, known := a.arrayDepths[t]; known {
+		return depth
+	}
+	_, value := a.keyValue(t)
+	depth := 1 + a.arrayDepth(value)
+	a.arrayDepths[t] = depth
 	return depth
 }
 
 func sameKeyOrder(x, y types.Type) bool {
-	if x.IsUnion() || y.IsUnion() || x.Len() != y.Len() {
+	if x.IsUnion() || y.IsUnion() || !x.KeyOrderKnown() || !y.KeyOrderKnown() || x.Len() != y.Len() {
 		return false
 	}
 	for i := range x.Len() {

@@ -41,10 +41,6 @@ type Option uint8
 
 const (
 	ParseModelCastsMethod Option = 1 << iota
-	// ReportUnknownBuilderMethods reports a method that an Eloquent builder does
-	// not know. Laravel lets any code add one, so this holds only when every file
-	// that does is among the sources of the project and no method name that adds
-	// one comes from another file or from outside the code.
 	ReportUnknownBuilderMethods
 )
 
@@ -319,7 +315,7 @@ func (r *resolver) params(look codex.Lookup, via forwarding, skip int) []types.T
 		typ, _ := r.bound(via.sig.param(r.arena, look, i), via)
 		params = append(params, extension.Param(r.arena, m.Param(i), typ))
 	}
-	if m.Body()&codex.ReadsArguments != 0 {
+	if m.Stated()&codex.ReadsArguments != 0 {
 		params = append(params, extension.Rest(r.arena, extraArguments))
 	}
 	return params

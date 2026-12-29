@@ -16,15 +16,19 @@ import (
 const (
 	msgBuiltinFunction   = "PHP has a function %s, so it cannot be declared"
 	msgBuiltinClass      = "PHP has a class %s, so it cannot be declared"
-	msgCustomAssert      = "assert() cannot be declared in a namespace, because PHP compiles calls of it specially"
+	msgBuiltinConstant   = "PHP has a constant %s, so it cannot be declared"
+	msgCustomAssert      = "assert() cannot be declared, because PHP compiles calls of it specially"
+	msgCustomAutoload    = "__autoload() cannot be declared, because PHP no longer calls it: use spl_autoload_register()"
+	msgConstantKept      = "constant %s is already defined, so PHP warns and keeps its first value"
 	msgDuplicateFunction = "function %s is already declared in this file"
+	msgDeclaredByFile    = "%s cannot be declared when this runs, because the code around it declares it too"
 	msgNameInUse         = "%s cannot be declared, because the name is already in use"
 	msgImportInUse       = "%s cannot be imported, because the name is already in use"
 )
 
 const classAliasName = 1
 
-var usedNameCodes = codes(DuplicateDeclaration, DuplicateFunction)
+var usedNameCodes = codes(DuplicateDeclaration, DuplicateFunction, RefusedByPHP)
 
 type nameSpace uint8
 
@@ -65,6 +69,8 @@ const (
 	// of a namespace with capitals counts as one, since PHP only compares constants
 	// with later imports under the lowercase name of the namespace.
 	nameNested
+	// nameInBody is declared whenever the function around it runs.
+	nameInBody
 )
 
 func (o nameOrigin) imports() bool { return o == nameImported || o == nameOwnImport }
@@ -82,14 +88,17 @@ func (a *Analyzer) namesInUse(program ast.Program) {
 	}
 	scope := nameScope{end: program.Span().End}
 	a.usedNames = a.usedNames[:0]
-	a.customAsserts()
+	a.refusedFunctions()
+	a.straightEnd = program.Span().End
+	if start, ok := a.mayLeave(program.Stmts()); ok {
+		a.straightEnd = start
+	}
 	for _, st := range program.Stmts().All() {
 		ns, ok := ast.As[ast.Namespace](st)
 		if !ok {
 			if scope.namespace == token.TextNone {
-				a.redeclaredBuiltin(st, scope.runs)
+				a.redeclaredBuiltin(st)
 			}
-			scope.runs = scope.runs || runsAtOnce(st)
 			scope.imports = a.usedName(st, scope.namespace) || scope.imports
 			continue
 		}
@@ -100,9 +109,8 @@ func (a *Analyzer) namesInUse(program ast.Program) {
 		}
 		for _, inner := range ns.Stmts().All() {
 			if scope.namespace == token.TextNone {
-				a.redeclaredBuiltin(inner, scope.runs)
+				a.redeclaredBuiltin(inner)
 			}
-			scope.runs = scope.runs || runsAtOnce(inner)
 			scope.imports = a.usedName(inner, scope.namespace) || scope.imports
 		}
 	}
@@ -114,8 +122,6 @@ type nameScope struct {
 	namespace  string
 	start, end uint32
 	imports    bool
-	// runs is set after a statement that runs code, which may leave the file.
-	runs bool
 }
 
 func (s nameScope) until(end uint32) nameScope {
@@ -135,10 +141,6 @@ func (a *Analyzer) usedName(st ast.Stmt, namespace string) bool {
 			a.usedNames = append(a.usedNames, a.importedName(use, item, namespace))
 		}
 		return true
-	case ast.KindFunctionDecl:
-		if name := ast.Narrow[ast.FunctionDecl](st).Name(); !name.IsNil() {
-			a.usedNames = append(a.usedNames, usedName{name: name.Span().Text(a.src.Text), at: name.Span(), space: functionNames, origin: nameDeclared})
-		}
 	case ast.KindConst:
 		origin := nameNested
 		if namespace == strings.ToLower(namespace) {
@@ -147,39 +149,107 @@ func (a *Analyzer) usedName(st ast.Stmt, namespace string) bool {
 		for _, item := range ast.Narrow[ast.Const](st).Items().All() {
 			a.usedNames = append(a.usedNames, usedName{name: item.Name().Span().Text(a.src.Text), at: item.Name().Span(), space: constNames, origin: origin})
 		}
+	case ast.KindFunctionDecl:
+		a.declaredName(st, nameDeclared)
+		a.namesInBody(ast.Narrow[ast.FunctionDecl](st).Body())
 	case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
-		if decl, _ := symbols.ClassDeclOf(st.Node()); !decl.Name.IsNil() {
-			a.usedNames = append(a.usedNames, usedName{name: decl.Name.Span().Text(a.src.Text), at: decl.Name.Span(), origin: nameDeclared})
+		a.declaredName(st, nameDeclared)
+		decl, _ := symbols.ClassDeclOf(st.Node())
+		for _, m := range decl.Members.All() {
+			if method, ok := ast.As[ast.Method](m); ok {
+				a.namesInBody(method.Body())
+			}
 		}
 	}
 	return false
 }
 
-func (a *Analyzer) customAsserts() {
+func (a *Analyzer) declaredName(st ast.Stmt, origin nameOrigin) {
+	var name ast.Identifier
+	space := classNames
+	if fn, ok := ast.As[ast.FunctionDecl](st); ok {
+		name, space = fn.Name(), functionNames
+	} else if decl, ok := symbols.ClassDeclOf(st.Node()); ok {
+		name = decl.Name
+	}
+	if !name.IsNil() {
+		a.usedNames = append(a.usedNames, usedName{name: name.Span().Text(a.src.Text), at: name.Span(), space: space, origin: origin})
+	}
+}
+
+func (a *Analyzer) namesInBody(body ast.Block) {
+	if body.IsNil() || !a.enabled.has(RefusedByPHP) {
+		return
+	}
+	end := body.Span().End
+	if start, ok := a.mayLeave(body.Stmts()); ok {
+		end = start
+	}
+	for _, st := range body.Stmts().All() {
+		if st.Span().Start >= end {
+			return
+		}
+		a.declaredName(st, nameInBody)
+	}
+}
+
+func (a *Analyzer) refusedFunctions() {
 	for fn := range a.file.Functions() {
-		if name := fn.NameSpan().Text(a.src.Text); token.EqualFoldASCII(name, token.TextAssert) && len(fn.Name()) > len(name) {
-			a.breach(DuplicateFunction, fn.NameSpan(), msgCustomAssert)
+		switch at := fn.NameSpan(); {
+		case a.refusesAssert(at.Text(a.src.Text)):
+			a.breach(DuplicateFunction, at, msgCustomAssert)
+		case a.cb.Version() >= token.PHP80 && token.EqualFoldASCII(fn.Name(), token.TextAutoload):
+			a.breach(DuplicateFunction, at, msgCustomAutoload)
 		}
 	}
 }
 
-func runsAtOnce(st ast.Stmt) bool {
-	switch st.Kind() {
-	case ast.KindUse, ast.KindDeclare, ast.KindConst, ast.KindFunctionDecl, ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
+func (a *Analyzer) refusesAssert(name string) bool {
+	return a.cb.Version() >= token.PHP80 && token.EqualFoldASCII(name, token.TextAssert)
+}
+
+func (a *Analyzer) mayLeave(stmts ast.Nodes[ast.Stmt]) (start uint32, found bool) {
+	for _, st := range stmts.All() {
+		switch st.Kind() {
+		case ast.KindUse, ast.KindDeclare, ast.KindConst, ast.KindFunctionDecl, ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
+			continue
+		case ast.KindNamespace:
+			if start, found := a.mayLeave(ast.Narrow[ast.Namespace](st).Stmts()); found {
+				return start, true
+			}
+			continue
+		case ast.KindExprStmt:
+			if a.defines(ast.Narrow[ast.ExprStmt](st).Expr()) {
+				continue
+			}
+		}
+		return st.Span().Start, true
+	}
+	return 0, false
+}
+
+func (a *Analyzer) defines(e ast.Expr) bool {
+	call, ok := ast.As[ast.Call](e)
+	if !ok {
 		return false
 	}
-	return true
+	name, ok := ast.As[ast.ConstFetch](call.Callee())
+	return ok && token.EqualFoldASCII(lexer.TrimLeadingSeparator(name.Name().Span().Text(a.src.Text)), token.TextDefine)
+}
+
+func (a *Analyzer) runsStraight(at ast.Span) bool {
+	return a.fn.body.IsNil() && at.Start < a.straightEnd
 }
 
 // redeclaredBuiltin reports a global declaration with the name of a builtin that
 // no build of PHP lacks. PHP declares functions before it runs the file, but a
-// class only when it gets there.
-func (a *Analyzer) redeclaredBuiltin(st ast.Stmt, ran bool) {
+// class or a constant only when it gets there.
+func (a *Analyzer) redeclaredBuiltin(st ast.Stmt) {
 	switch st.Kind() {
 	case ast.KindFunctionDecl:
 		at := ast.Narrow[ast.FunctionDecl](st).Name().Span()
 		name := at.Text(a.src.Text)
-		if !builtins.PermanentFunction(name) {
+		if !builtins.PermanentFunction(name) || a.refusesAssert(name) {
 			return
 		}
 		for fn := range a.cb.Builtins().Functions() {
@@ -190,7 +260,7 @@ func (a *Analyzer) redeclaredBuiltin(st ast.Stmt, ran bool) {
 		}
 	case ast.KindClassDecl, ast.KindInterfaceDecl, ast.KindTraitDecl, ast.KindEnumDecl:
 		decl, _ := symbols.ClassDeclOf(st.Node())
-		if ran || !builtins.PermanentClass(decl.Name.Span().Text(a.src.Text)) {
+		if !a.runsStraight(st.Span()) || !builtins.PermanentClass(decl.Name.Span().Text(a.src.Text)) {
 			return
 		}
 		at := decl.Name.Span()
@@ -200,7 +270,28 @@ func (a *Analyzer) redeclaredBuiltin(st ast.Stmt, ran bool) {
 				return
 			}
 		}
+	case ast.KindConst:
+		if !a.runsStraight(st.Span()) {
+			return
+		}
+		for _, item := range ast.Narrow[ast.Const](st).Items().All() {
+			if at := item.Name().Span(); a.permanentConstant(at.Text(a.src.Text)) {
+				a.breach(DuplicateDeclaration, at, msgBuiltinConstant, at.Text(a.src.Text))
+			}
+		}
 	}
+}
+
+func (a *Analyzer) permanentConstant(name string) bool {
+	if !builtins.PermanentConstant(name) {
+		return false
+	}
+	for k := range a.cb.Builtins().Constants() {
+		if k.Name() == name {
+			return true
+		}
+	}
+	return false
 }
 
 // repeatedInBlock reports functions and classes that a block declares twice. The
@@ -223,7 +314,7 @@ func (a *Analyzer) repeatedInBlock(stmts ast.Nodes[ast.Stmt]) {
 func (a *Analyzer) nestedNames(scope nameScope) {
 	top := a.usedNames
 	add := func(at ast.Span, space nameSpace) {
-		if at != (ast.Span{}) && scope.holds(at) && !slices.ContainsFunc(top, func(u usedName) bool { return u.at == at }) {
+		if at != (ast.Span{}) && scope.holds(at) && !slices.ContainsFunc(top, func(u usedName) bool { return u.at == at && u.origin != nameInBody }) {
 			a.usedNames = append(a.usedNames, usedName{name: at.Text(a.src.Text), at: at, space: space, origin: nameNested})
 		}
 	}
@@ -242,7 +333,7 @@ func (a *Analyzer) importedName(use ast.Use, item ast.UseItem, namespace string)
 	}
 	space := importedSpace(use, item)
 	if space == classNames {
-		a.prefixedClass(full, item.Span())
+		a.importedCase(full, item.Span())
 	}
 	last := strings.LastIndexByte(full, token.CharBackslash) + 1
 	name, origin := full[last:], nameImported
@@ -282,9 +373,18 @@ func (a *Analyzer) repeatedNames(scope nameScope) {
 
 func (a *Analyzer) repeatedName(u, earlier usedName) bool {
 	switch {
+	case u.origin == nameInBody && earlier.origin == nameDeclared:
+		a.breach(RefusedByPHP, u.at, msgDeclaredByFile, u.name)
+	case u.origin == nameDeclared && earlier.origin == nameInBody:
+		a.breach(RefusedByPHP, earlier.at, msgDeclaredByFile, earlier.name)
+		return false
+	case u.origin == nameInBody, earlier.origin == nameInBody:
+		return false
+	case u.space == constNames && !u.origin.imports() && !earlier.origin.imports():
+		a.breach(RefusedByPHP, u.at, msgConstantKept, u.name)
 	case u.origin.imports() && earlier.origin.imports(), u.origin == nameImported && earlier.origin == nameDeclared:
 		a.breach(DuplicateDeclaration, u.at, msgImportInUse, u.name)
-	case u.origin.imports(), earlier.origin == nameOwnImport, earlier.origin == nameNested, u.origin == nameNested && earlier.origin == nameDeclared, u.space == constNames && earlier.origin == nameDeclared:
+	case u.origin.imports(), earlier.origin == nameOwnImport, earlier.origin == nameNested, u.origin == nameNested && earlier.origin == nameDeclared:
 		return false
 	case u.space == functionNames && earlier.origin == nameDeclared:
 		a.breach(DuplicateFunction, u.at, msgDuplicateFunction, u.name)
@@ -299,11 +399,25 @@ type classAliasChecking struct{}
 func (classAliasChecking) Callees() []Callee { return []Callee{{Name: token.TextClassAlias}} }
 
 func (classAliasChecking) CheckCall(c Call) {
-	if len(c.Args) <= classAliasName || c.Args[classAliasName].Kind() != types.KindStringLit {
+	if len(c.Args) <= classAliasName {
 		return
 	}
-	alias := c.Args[classAliasName].Literal()
-	if name := alias[strings.LastIndexByte(alias, token.CharBackslash)+1:]; token.IsReservedClassName(name, c.from.cb.Version()) {
+	if alias, ok := c.from.classFetched(c.args[classAliasName].value); ok {
+		c.from.checkAliasExists(alias, c.args[classAliasName].span)
+	}
+	if name := c.Args[classAliasName]; name.Kind() == types.KindStringLit {
+		c.checkAliasName(name.Literal())
+	}
+}
+
+func (a *Analyzer) checkAliasExists(alias string, at ast.Span) {
+	if k, known := a.classNamed(alias); known && !strings.EqualFold(k.Name(), alias) && !a.infersAsPsalm() {
+		a.report(named(NonExistentClass, at, alias))
+	}
+}
+
+func (c Call) checkAliasName(alias string) {
+	if name := lexer.LastSegment(alias); token.IsReservedClassName(name, c.from.cb.Version()) {
 		c.Report(InvalidClassAlias, classAliasName, name)
 	}
 }

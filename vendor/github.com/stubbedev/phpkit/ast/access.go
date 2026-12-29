@@ -1,5 +1,7 @@
 package ast
 
+// MemberAccess gives the object or class and the name of a call, a fetch or a class
+// constant, and whether it is written with ::. Both are nil for any other node.
 func MemberAccess(n Node) (receiver, name Expr, static bool) {
 	switch n.Kind() {
 	case KindMethodCall:
@@ -21,11 +23,14 @@ func MemberAccess(n Node) (receiver, name Expr, static bool) {
 	return Expr{}, Expr{}, false
 }
 
+// IsMissing tells whether the parser put the expression where the source has none.
 func IsMissing(e Expr) bool {
 	span := e.Span()
 	return e.Kind() == KindBadExpr && span.Start == span.End
 }
 
+// ExprSpanning finds the outermost expression below root, or root, that spans exactly span.
+// It is nil when there is none.
 func ExprSpanning(root Node, span Span) Expr {
 	var found Expr
 	Walk(root, func(n Node) bool {

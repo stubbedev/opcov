@@ -47,6 +47,9 @@ func (a *Analyzer) checkSet(e ast.Expr, check setCheck, s *scope) setness {
 	a.quiet++
 	found := a.setness(e, check, maybeSet, s)
 	a.quiet--
+	if found != maybeSet && a.doubtful(e, s) || found == alwaysSet && a.quietly(e, s).missable {
+		found = maybeSet
+	}
 	text := func() string { return e.Span().Text(a.src.Text) }
 	switch {
 	case found == alwaysSet:
@@ -67,6 +70,7 @@ type coalescing struct {
 	op          token.Kind
 	left, right ast.Expr
 	held        setness
+	reached     bool
 	fallback    types.Type
 }
 
@@ -103,11 +107,33 @@ func (a *Analyzer) unrecorded() func() {
 func (a *Analyzer) allSet(vars ast.Nodes[ast.Expr], s *scope) bool {
 	defer a.unrecorded()()
 	for _, v := range vars.All() {
-		if a.setness(v, issetCheck, maybeSet, s) != alwaysSet {
+		if !a.issetGives(alwaysSet, v, s) {
+			return false
+		}
+		if held := a.quietly(v, s); held.missable || a.doubtsTags() && a.onlyDocumentedSet(v, held, alwaysSet, s) {
 			return false
 		}
 	}
 	return true
+}
+
+// oneUnset tells whether one of the expressions is surely not set.
+func (a *Analyzer) oneUnset(vars ast.Nodes[ast.Expr], s *scope) bool {
+	defer a.unrecorded()()
+	for _, v := range vars.All() {
+		if a.issetGives(neverSet, v, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Analyzer) issetGives(found setness, e ast.Expr, s *scope) bool {
+	return a.setness(e, issetCheck, maybeSet, s) == found && !a.doubtful(e, s)
+}
+
+func (a *Analyzer) doubtful(e ast.Expr, s *scope) bool {
+	return a.flow.doubts && a.quietly(e, s).doubted
 }
 
 func (a *Analyzer) exists(e ast.Expr, s *scope) bool {
@@ -194,7 +220,9 @@ func (a *Analyzer) variableSetness(v ast.Variable, check setCheck, found setness
 	return found
 }
 
-func (a *Analyzer) atFileLevel() bool { return a.fn.subject.name == token.TextNone && !a.fn.lambda }
+func (a *Analyzer) atFileLevel() bool {
+	return a.fn.subject.name == token.TextNone && a.fn.lambda == noLambda
+}
 
 func (a *Analyzer) presenceOf(name string, s *scope) presence {
 	global := a.atFileLevel()
@@ -204,7 +232,7 @@ func (a *Analyzer) presenceOf(name string, s *scope) presence {
 		return maybePresent
 	case ok && !found.maybe || superglobals[name]:
 		return present
-	case ok || s.extracted() || global:
+	case ok || s.mayHold(name) || global || s.creates():
 		return maybePresent
 	}
 	return absent
@@ -237,7 +265,7 @@ func (a *Analyzer) offsetSetness(d ast.ArrayDimFetch, check setCheck, found setn
 
 func (a *Analyzer) heldValue(d ast.ArrayDimFetch, container, key types.Type, s *scope) types.Type {
 	if a.anyOf(container, isObject) {
-		return a.offsetValue(d, container, key)
+		return a.offsetValue(offsetSiteOf(d), container, key)
 	}
 	if a.allOf(key, literalKey) {
 		return a.expr(d.Expr(), s)
@@ -283,6 +311,15 @@ func (a *Analyzer) undefinedWithin(e ast.Expr, s *scope) setness {
 	return maybeSet
 }
 
+func (a *Analyzer) heldByProperty(e ast.Expr, p fetchedProperty, s *scope) types.Type {
+	if a.infersAsPsalm() {
+		if held, tracked := a.pathType(e, s); tracked {
+			return held
+		}
+	}
+	return a.propertyType(p.class, p.look, p.receiver)
+}
+
 type fetchedProperty struct {
 	class    codex.Class
 	look     codex.Lookup
@@ -302,7 +339,7 @@ func (a *Analyzer) propertySetness(e ast.Expr, check setCheck, found setness, s 
 		return maybeSet
 	}
 	if found == maybeSet {
-		found = check.holds(a, a.propertyType(p.class, p.look, p.receiver))
+		found = check.holds(a, a.heldByProperty(e, p, s))
 	}
 	if found == maybeSet || p.object.IsNil() {
 		return found
@@ -317,8 +354,8 @@ func (a *Analyzer) fetchedProperty(e ast.Expr, s *scope) (fetchedProperty, bool)
 	case ast.KindPropertyFetch:
 		fetch := ast.Narrow[ast.PropertyFetch](e)
 		p.object = fetch.Object()
-		written, named := codex.MemberName(fetch.Name(), a.src.Text)
-		p.receiver = a.expr(p.object, s)
+		written, named := codex.PropertyName(fetch, a.src.Text)
+		p.receiver = a.quietlyApart(p.object, s).typ
 		if !named || p.receiver.NumAtoms() != 1 || p.receiver.Kind() != types.KindNamed {
 			return p, false
 		}
@@ -326,7 +363,7 @@ func (a *Analyzer) fetchedProperty(e ast.Expr, s *scope) (fetchedProperty, bool)
 		if !known {
 			return p, false
 		}
-		name, p.class = written, class
+		name, p.class = written, a.reachedOn(class, written, codex.Class.Property)
 	case ast.KindStaticPropertyFetch:
 		fetch := ast.Narrow[ast.StaticPropertyFetch](e)
 		if _, byName := codex.ClassOf(fetch.Class(), a.src); !byName {
@@ -338,6 +375,8 @@ func (a *Analyzer) fetchedProperty(e ast.Expr, s *scope) (fetchedProperty, bool)
 			return p, false
 		}
 		name, p.class, p.receiver = ast.VariableName(a.src.Text, v), target.class, target.receiver
+	default:
+		return p, false
 	}
 	look, ok := a.reachedProperty(p.class, name, token.TextGet)
 	p.look = look
@@ -357,10 +396,9 @@ func (a *Analyzer) mayBeUninitialized(e ast.Expr, p fetchedProperty, s *scope) b
 
 func (a *Analyzer) fetchable(e ast.Expr, p fetchedProperty) bool {
 	m := p.look.Member()
-	q := p.query()
 	static := m.Flags()&symbols.Static != 0
-	return m.Origin() != codex.PseudoProperty && static == (e.Kind() == ast.KindStaticPropertyFetch) &&
-		(q.owner.Name() == p.class.Name() || a.visible(q, p.look.Visibility()))
+	return m.Origin() == codex.Declared && static == (e.Kind() == ast.KindStaticPropertyFetch) &&
+		(p.look.Declaring().Name() == p.class.Name() || a.visible(p.class, p.look, p.look.Visibility()))
 }
 
 func isThis(e ast.Expr, src string) bool {
@@ -370,11 +408,14 @@ func isThis(e ast.Expr, src string) bool {
 
 func (a *Analyzer) constructorSets(property codex.Lookup) bool {
 	w := a.walking
-	if a.fn.closure || a.fn.lambda || a.fn.static || strings.EqualFold(a.fn.subject.name, token.TextUnserializeMethod) || w.trait != (codex.Class{}) || property.Declaring().Name() != w.class.Name() || w.class != a.fn.class {
+	if !a.fn.inClass || w.class != a.fn.class || a.fn.closure || a.fn.lambda != noLambda || a.fn.static || strings.EqualFold(a.fn.subject.name, token.TextUnserializeMethod) || w.trait != (codex.Class{}) || property.Declaring().Name() != w.class.Name() {
 		return false
 	}
 	if property.Member().Flags()&symbols.Promoted != 0 {
 		return true
+	}
+	if strings.EqualFold(a.fn.subject.name, token.TextConstructor) {
+		return false
 	}
 	for _, m := range w.members.All() {
 		if method, ok := ast.As[ast.Method](m); ok && strings.EqualFold(method.Name().Span().Text(a.src.Text), token.TextConstructor) {
@@ -389,7 +430,7 @@ func (a *Analyzer) sets(body ast.Block, property string) bool {
 		if a.assignsOwn(statement, property) {
 			return true
 		}
-		if returns(statement) {
+		if ast.HasReturn(statement) {
 			return false
 		}
 	}
@@ -424,17 +465,8 @@ func (a *Analyzer) targetsOwn(target ast.Expr, property string) bool {
 	if !ok || !isThis(fetch.Object(), a.src.Text) {
 		return false
 	}
-	name, ok := codex.MemberName(fetch.Name(), a.src.Text)
+	name, ok := codex.PropertyName(fetch, a.src.Text)
 	return ok && name == property
-}
-
-func returns(statement ast.Stmt) bool {
-	found := false
-	ast.Walk(statement, func(n ast.Node) bool {
-		found = found || n.Kind() == ast.KindReturn
-		return !found && n.Kind() != ast.KindClosure
-	})
-	return found
 }
 
 func (a *Analyzer) offsetContainer(atom types.Type) bool {
@@ -547,7 +579,7 @@ func (a *Analyzer) shapeHolds(shape, key types.Type) presence {
 }
 
 func (a *Analyzer) keyPresence(held, key types.Type) presence {
-	if held.IsNil() || a.check.Intersect(a.arena, a.expand(held), a.expand(key)).Kind() != types.KindNever {
+	if held.IsNil() || !a.check.Disjoint(a.expand(held), a.expand(key)) {
 		return maybePresent
 	}
 	return absent

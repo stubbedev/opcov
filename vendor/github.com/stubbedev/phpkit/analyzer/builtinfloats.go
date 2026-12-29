@@ -10,6 +10,11 @@ import (
 const (
 	functionHrtime       = "hrtime"
 	functionMicrotime    = "microtime"
+	functionTimeOfDay    = "gettimeofday"
+	timeSeconds          = "sec"
+	timeMicroseconds     = "usec"
+	timeMinutesWest      = "minuteswest"
+	timeDaylightSaving   = "dsttime"
 	functionSqrt         = "sqrt"
 	functionFmod         = "fmod"
 	functionCeil         = "ceil"
@@ -83,6 +88,31 @@ func hrtime(c Call) (types.Type, bool) {
 	}
 	parts := ar.Shape(types.ShapeSpec{Items: items, List: true})
 	number := ar.Benevolent(ar.IntRange(types.Range{Min: 1, HasMin: true}), ar.FloatRange(types.FloatRange{Min: 1, Max: math.Inf(1)}))
+	if read, known := c.clockRead(parts, number); known {
+		return read, true
+	}
+	return ar.Union(parts, number), true
+}
+
+func microtime(c Call) (types.Type, bool) {
+	ar := c.Arena
+	return c.wallClockRead(ar.String(types.NonFalsy), ar.FloatRange(types.FloatRange{Min: 0, Max: math.Inf(1)})), true
+}
+
+var timeOfDayParts = [...]string{timeSeconds, timeMicroseconds, timeMinutesWest, timeDaylightSaving}
+
+func timeOfDay(c Call) (types.Type, bool) {
+	ar := c.Arena
+	var items [len(timeOfDayParts)]types.Type
+	for i, part := range timeOfDayParts {
+		items[i] = ar.ShapeItem(ar.StringLit(part), ar.Int(), false)
+	}
+	return c.wallClockRead(ar.Shape(types.ShapeSpec{Items: items[:]}), ar.Float()), true
+}
+
+// clockRead gives what a clock that is told whether to give a number gives, where the
+// argument tells which.
+func (c Call) clockRead(parts, number types.Type) (types.Type, bool) {
 	if len(c.Args) == 0 {
 		return parts, true
 	}
@@ -93,27 +123,18 @@ func hrtime(c Call) (types.Type, bool) {
 	case no > yes:
 		return parts, true
 	}
-	return ar.Union(parts, number), true
+	return types.Type{}, false
 }
 
-func microtime(c Call) (types.Type, bool) {
-	ar := c.Arena
-	text := ar.String(types.NonFalsy)
-	seconds := ar.FloatRange(types.FloatRange{Min: 0, Max: math.Inf(1)})
-	if len(c.Args) == 0 {
-		return text, true
-	}
-	arg := c.Args[0]
-	yes, no := isTrue(arg), isFalse(arg)
+func (c Call) wallClockRead(parts, number types.Type) types.Type {
+	read, known := c.clockRead(parts, number)
 	switch {
-	case yes > no:
-		return seconds, true
-	case no > yes:
-		return text, true
-	case isUnknown(arg):
-		return ar.Benevolent(text, seconds), true
+	case known:
+		return read
+	case isUnknown(c.Args[0]):
+		return c.Arena.Benevolent(parts, number)
 	}
-	return ar.Union(text, seconds), true
+	return c.Arena.Union(parts, number)
 }
 
 func (a *Analyzer) toFloat(t types.Type) types.Type {
@@ -266,7 +287,7 @@ func (r rounding) returns(c Call) (types.Type, bool) {
 	switch {
 	case isUnknown(first):
 		return types.Type{}, false
-	case stricter && a.check.Intersect(ar, a.roundable(), first).Kind() == types.KindNever:
+	case stricter && a.check.Disjoint(a.roundable(), first):
 		return ar.Never(), true
 	case !stricter && a.allOf(first, isArray):
 		return ar.False(), true

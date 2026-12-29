@@ -8,6 +8,7 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// Capabilities is a set of what code that is declared to be pure to some degree may still do.
 type Capabilities uint16
 
 const (

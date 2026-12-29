@@ -40,7 +40,7 @@ func (throwableReturning) ReturnType(c Call) (types.Type, bool) {
 
 func (a *Analyzer) errorCode(k codex.Class) types.Type {
 	ar := a.arena
-	if m, ok := k.Decl().DeclaredMethod(methodGetCode); ok && m.Origin() == codex.PseudoMethod {
+	if m, ok := k.Decl().DeclaredMethod(a, methodGetCode); ok && m.Origin() == codex.PseudoMethod {
 		return ar.Import(m.DocType())
 	}
 	if k.Extends(classPDOException) || isLooselyCoded(k.Name()) {

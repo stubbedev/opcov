@@ -1,13 +1,17 @@
 package analyzer
 
 import (
+	"slices"
+
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
+	"github.com/stubbedev/phpkit/types"
 )
 
 type lentValue struct {
 	lambda ast.NodeID
-	left   valued
+	left   types.Type
 }
 
 func (a *Analyzer) lentFirst(params ast.Nodes[ast.Param], body ast.Node) string {
@@ -23,20 +27,44 @@ func (a *Analyzer) lentFirst(params ast.Nodes[ast.Param], body ast.Node) string 
 }
 
 func (a *Analyzer) noteLeft(lambda ast.Expr, lent string, exit *scope) {
-	a.lent = lentValue{lambda: lambda.ID()}
-	if lent == token.TextNone || exit.exited {
+	if lent == token.TextNone {
 		return
 	}
-	if v, ok := exit.get(lent); ok && !v.maybe {
-		a.lent.left = v.valued
+	left := lentValue{lambda: lambda.ID()}
+	if v, ok := exit.get(lent); ok && !v.maybe && !exit.exited {
+		left.left = v.typ
 	}
+	if i := a.lentBy(lambda); i >= 0 {
+		a.lent[i] = left
+		return
+	}
+	a.lent = append(a.lent, left)
 }
 
-func (a *Analyzer) leftBy(lambda ast.Expr) (left valued, known bool) {
-	if lambda.IsNil() || a.lent.lambda != lambda.ID() || a.lent.left.typ.IsNil() {
-		return valued{}, false
+func (a *Analyzer) lentBy(lambda ast.Expr) int {
+	return slices.IndexFunc(a.lent, func(l lentValue) bool { return !lambda.IsNil() && l.lambda == lambda.ID() })
+}
+
+func (a *Analyzer) leftBy(callback argument, s *scope) (types.Type, bool) {
+	if i := a.lentBy(a.held(callback.value, s)); i >= 0 {
+		return a.lent[i].left, !a.lent[i].left.IsNil()
 	}
-	return a.lent.left, true
+	if callback.typ.IsNil() {
+		return types.Type{}, false
+	}
+	left := a.arena.Never()
+	for atom := range callback.typ.Atoms() {
+		callee, ok := a.knownCallee(atom)
+		if !ok {
+			return types.Type{}, false
+		}
+		params := a.calleeParams(callee)
+		if len(params) == 0 || params[0].flags&symbols.ByRef == 0 || params[0].written.IsNil() || !a.known(params[0].written) {
+			return types.Type{}, false
+		}
+		left = a.arena.Union(left, params[0].written)
+	}
+	return left, true
 }
 
 func (a *Analyzer) rebinds(body ast.Node, name string) bool {

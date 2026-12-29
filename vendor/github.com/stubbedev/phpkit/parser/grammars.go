@@ -7,6 +7,8 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
+// GrammarRange is the versions of PHP of which a source may be, narrowed by what it was seen to
+// need.
 type GrammarRange struct {
 	oldest      token.Version
 	belowLatest token.Version

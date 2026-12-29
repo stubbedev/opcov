@@ -171,7 +171,7 @@ func (c boundCall) release() { c.from.boundBuf = c.from.boundBuf[:len(c.from.bou
 func boundArguments(bound []int, fn codex.Member, args []argument) ([]int, bool) {
 	for i, arg := range args {
 		at := i
-		if arg.name != token.TextNone {
+		if arg.named() {
 			j, ok := paramPosition(fn, arg.name)
 			if !ok {
 				return nil, false
@@ -272,6 +272,9 @@ func (castableChecking) CheckCall(c Call) {
 		if cast.to != castToFloat {
 			_, values := a.keyValue(arrays)
 			a.provenText(values, c.args[cast.arg].span)
+			if a.reports(codes(UncaughtError)) {
+				a.conversionRuns(values, c.args[cast.arg].span)
+			}
 		}
 		if a.uncastableValues(arrays, cast.to) {
 			c.Report(UncastableArrayValues, WholeCall, cast.position+1, c.Callee.Name, castTargetNames[cast.to], arrays.Describe())
@@ -310,7 +313,7 @@ func (a *Analyzer) keysMeet(args []types.Type, at int) bool {
 		if i == at || at > 0 && i > 0 {
 			continue
 		}
-		if other, _ := a.keyValue(t); a.check.Intersect(a.arena, keys, other).Kind() != types.KindNever {
+		if other, _ := a.keyValue(t); !a.check.Disjoint(keys, other) {
 			return true
 		}
 	}
@@ -394,5 +397,5 @@ func (a *Analyzer) floatable(atom types.Type) bool {
 
 func (a *Analyzer) convertsToNumber(class string) bool {
 	k, ok := a.classNamed(class)
-	return !ok || k.Extends(classGMP) || k.Extends(token.TextSimpleXMLElement)
+	return !ok || k.Extends(token.TextGMP) || k.Extends(token.TextSimpleXMLElement)
 }

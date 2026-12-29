@@ -1,6 +1,7 @@
 package consteval
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/stubbedev/phpkit/ast"
@@ -14,22 +15,31 @@ const (
 	decimal          = 10
 	anyBase          = 0
 	minDirnameLevels = 1
+	maxDirnameLevels = 4096
 	argStackSize     = 8
 	doubleQuote      = string(rune(token.CharDoubleQuote))
 )
 
 var scopeWriters = map[string]bool{token.TextExtract: true, token.TextParseStr: true}
 
+// Options are what the evaluator needs to know of where the code is.
 type Options struct {
 	File      Value
 	Self      string
 	Functions Functions
 	Constant  func(name names.Resolved) (Value, bool)
+	// Member gives what a class has, which the evaluator does not know by itself.
+	Member func(Member) (Value, bool)
+	// Keeps tells that a call leaves the variable alone that it is given at a place, which it may
+	// otherwise write by reference.
+	Keeps     func(call ast.Node, arg int) bool
 	IndexRule IndexRule
 }
 
 var symbolicFunctions = Functions{token.TextDirname: dirnameBuiltin}
 
+// Symbolic gives options that know no path, constant or function of a machine and keep each as
+// a part of the result.
 func Symbolic(rule IndexRule) Options {
 	return Options{File: Value{kind: ThisFile}, Functions: symbolicFunctions, Constant: symbolicConstant, IndexRule: rule}
 }
@@ -49,16 +59,20 @@ func constantReference(r names.Resolved) Value {
 	return Value{kind: Composite, parts: &[]Part{{kind, r.Name}}}
 }
 
+// Evaluator computes what constant expressions are worth. What it does not know gives Unknown.
 type Evaluator struct {
 	src   string
 	names *names.Table
 	machine
 }
 
+// New makes an evaluator for statements and expressions of one file.
 func New(src string, table *names.Table, opts Options) Evaluator {
-	return Evaluator{src: src, names: table, opts: opts, opaque: true}
+	return Evaluator{src: src, names: table, opts: opts, opaque: true, limit: arrayLimit(src)}
 }
 
+// Returned evaluates what a file returns at its end, as a config file does, and tells whether
+// all of it is known.
 func Returned(tree *ast.File, src string, table *names.Table) (Value, bool) {
 	e := New(src, table, Symbolic(IndexRuleUnknown))
 	for s := range tree.Program().TopLevel() {
@@ -71,10 +85,12 @@ func Returned(tree *ast.File, src string, table *names.Table) (Value, bool) {
 	return Value{}, false
 }
 
+// Exec runs a statement: it keeps the value of a simple assignment and forgets the variables
+// that any other may write.
 func (e *Evaluator) Exec(s ast.Stmt) {
 	name, value, ok := e.assignment(s)
 	if !ok {
-		e.forgetWrites(s.Node())
+		e.Forget(s.Node())
 		return
 	}
 	if v := e.Eval(value); v.Known() {
@@ -101,6 +117,7 @@ func (e *Evaluator) assignment(s ast.Stmt) (string, ast.Expr, bool) {
 	return ast.VariableName(e.src, v), assign.Value(), true
 }
 
+// Eval evaluates an expression with the variables that Exec has seen.
 func (e *Evaluator) Eval(x ast.Expr) Value {
 	c := scratchCode.Get().(*code)
 	v := e.eval(c, compiler{e.src, e.names, e.opts.Self, c}.compile(x))
@@ -108,6 +125,16 @@ func (e *Evaluator) Eval(x ast.Expr) Value {
 	scratchCode.Put(c)
 	return v
 }
+
+// Fork gives an evaluator that goes on from here by itself, as for a branch.
+func (e *Evaluator) Fork() Evaluator {
+	forked := *e
+	forked.vars, forked.argStack = maps.Clone(e.vars), nil
+	return forked
+}
+
+// Bind gives a variable a value, as a parameter gets one from a call.
+func (e *Evaluator) Bind(name string, v Value) { e.set(name, v) }
 
 func (e *Evaluator) drop(name string) {
 	if e.opaque {
@@ -157,38 +184,33 @@ func knownConstant(name string) (Value, bool) {
 	return Value{}, false
 }
 
-func (c compiler) classConstant(fetch ast.ClassConstFetch) Value {
+func (c compiler) classConstant(fetch ast.ClassConstFetch) int32 {
 	id, ok := ast.As[ast.IdentifierExpr](fetch.Name())
-	if !ok || !strings.EqualFold(id.Span().Text(c.src), token.TextClass) {
-		return UnknownValue()
+	class, named := c.memberClass(fetch.Class())
+	if !ok || !named {
+		return c.unknown()
 	}
-	if class, ok := ast.As[ast.ConstFetch](fetch.Class()); ok && c.self != token.TextNone && strings.EqualFold(class.Span().Text(c.src), token.TextSelf) {
-		return StringValue(c.self)
+	name := id.Span().Text(c.src)
+	if strings.EqualFold(name, token.TextClass) {
+		if c.self != token.TextNone && strings.EqualFold(class, token.TextSelf) {
+			return c.constant(StringValue(c.self))
+		}
+		if !token.IsClassFetchWord(class) {
+			return c.constant(StringValue(class))
+		}
 	}
-	if class, ok := className(c.names, fetch.Class()); ok {
-		return StringValue(class)
-	}
-	return UnknownValue()
-}
-
-func className(table *names.Table, x ast.Expr) (string, bool) {
-	class, ok := ast.As[ast.ConstFetch](x)
-	if !ok {
-		return token.TextNone, false
-	}
-	r, ok := table.Lookup(class.Name().ID())
-	if !ok || token.IsClassFetchWord(r.Name) {
-		return token.TextNone, false
-	}
-	return r.Name, true
+	return c.member(Member{Kind: MemberConstant, Class: class, Name: name}, ast.ArgList{})
 }
 
 func concat(left, right Value) Value {
 	r, rightText := right.StringCast()
 	if l, ok := left.StringCast(); ok && rightText {
+		if len(l)+len(r) > maxText {
+			return UnknownValue()
+		}
 		return StringValue(l + r)
 	}
-	if left.kind == Path && rightText {
+	if left.kind == Path && rightText && len(left.text)+len(r) <= maxText {
 		if v, ok := appendToPath(left.text, r); ok {
 			return v
 		}

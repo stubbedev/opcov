@@ -6,7 +6,8 @@ import (
 	"github.com/stubbedev/phpkit/token"
 )
 
-func (a *Arena) Generalize(t Type) Type { return a.Map(t, a.generalized) }
+// Generalize gives int for 1, string for 'a' and array<string, int> for array{a: 1}.
+func (a *Arena) Generalize(t Type) Type { return a.MapWider(t, a.generalized) }
 
 func (a *Arena) generalized(atom Type) (Type, bool) {
 	switch atom.Kind() {
@@ -22,24 +23,61 @@ func (a *Arena) generalized(atom Type) (Type, bool) {
 		key, value := a.shapeParams(atom)
 		s := size(atom.NonEmpty())
 		if atom.IsList() {
-			return a.List(a.Generalize(value), s), true
+			return a.CountingLike(a.List(a.Generalize(value), s), atom), true
 		}
 		return a.Array(a.Generalize(key), a.Generalize(value), s), true
 	}
 	return Type{}, false
 }
 
+// GeneralizeInferred gives what a template is taken to be when it was inferred from a value:
+// string for 'a', unless its bound asks for scalars.
 func (a *Arena) GeneralizeInferred(template, value Type) Type {
 	bound := template.Bound()
 	scalar := !bound.IsNil() && within(bound, scalarKinds)
 	switch {
 	case scalar && within(value, scalarKinds) && bound.Kind() == KindArrayKey:
 		return a.GeneralizeLessSpecific(value)
-	case !scalar && within(value, constantKinds):
+	case !scalar && isConstant(value):
 		return a.GeneralizeTemplateArgument(value)
 	}
 	return value
 }
+
+func isConstant(t Type) bool {
+	for at := range t.NumAtoms() {
+		if atom := t.Atom(at); !atom.is(constantKinds) && !narrowedToLiteral(atom) {
+			return false
+		}
+	}
+	return true
+}
+
+func narrowedToLiteral(t Type) bool {
+	switch t.Kind() {
+	case KindTemplate:
+		return t.Narrowed() && t.Bound().is(literalKinds)
+	case KindIntersection:
+		return !templateOfLiteral(t).IsNil()
+	}
+	return false
+}
+
+func templateOfLiteral(intersection Type) Type {
+	if intersection.Len() != templateAndLiteral {
+		return Type{}
+	}
+	template, literal := intersection.At(0), intersection.At(1)
+	if literal.Kind() == KindTemplate {
+		template, literal = literal, template
+	}
+	if template.Kind() != KindTemplate || !literal.is(literalKinds) {
+		return Type{}
+	}
+	return template
+}
+
+const templateAndLiteral = 2
 
 func within(t Type, of kindSet) bool {
 	for at := range t.NumAtoms() {
@@ -51,7 +89,7 @@ func within(t Type, of kindSet) bool {
 }
 
 func (a *Arena) GeneralizeTemplateArgument(t Type) Type {
-	return a.Map(t, a.generalizedTemplateArgument)
+	return a.MapWider(t, a.generalizedTemplateArgument)
 }
 
 func (a *Arena) generalizedTemplateArgument(atom Type) (Type, bool) {
@@ -60,6 +98,13 @@ func (a *Arena) generalizedTemplateArgument(atom Type) (Type, bool) {
 		return a.Int(), true
 	case KindClassStringLit:
 		return a.String(0), true
+	case KindIntersection:
+		template := templateOfLiteral(atom)
+		return template, !template.IsNil()
+	case KindTemplate:
+		if narrowedToLiteral(atom) {
+			return a.generalized(atom.Bound())
+		}
 	case KindShape:
 		mark := len(a.parts)
 		defer a.drop(mark)
@@ -76,7 +121,7 @@ func (a *Arena) generalizedTemplateArgument(atom Type) (Type, bool) {
 	return a.generalized(atom)
 }
 
-func (a *Arena) GeneralizeLessSpecific(t Type) Type { return a.Map(t, a.generalizedLessSpecific) }
+func (a *Arena) GeneralizeLessSpecific(t Type) Type { return a.MapWider(t, a.generalizedLessSpecific) }
 
 func (a *Arena) generalizedLessSpecific(atom Type) (Type, bool) {
 	switch atom.Kind() {
@@ -88,18 +133,24 @@ func (a *Arena) generalizedLessSpecific(atom Type) (Type, bool) {
 	return a.generalized(atom)
 }
 
-func (a *Arena) GeneralizeSpecific(t Type) Type { return a.Map(t, a.generalizedSpecific) }
+// GeneralizeSpecific gives int for 1 and keeps what is known of the content of 'a'. It leaves
+// true and false, of which there are no more to come.
+func (a *Arena) GeneralizeSpecific(t Type) Type { return a.MapWider(t, a.generalizedSpecific) }
 
 func (a *Arena) generalizedSpecific(atom Type) (Type, bool) {
-	if atom.Kind() != KindStringLit {
+	switch {
+	case boolLiterals.has(atom.Kind()):
+		return Type{}, false
+	case atom.Kind() != KindStringLit:
 		return a.generalized(atom)
-	}
-	if atom.Literal() == token.TextNone {
+	case atom.Literal() == token.TextNone:
 		return a.String(Literal), true
 	}
 	return a.String(literalFlags(atom.Literal()) &^ decimalFlags), true
 }
 
+// Evaluate replaces operators such as key-of<...> and conditional types whose operands are
+// known.
 func (a *Arena) Evaluate(t Type) Type { return a.Map(t, a.evaluated) }
 
 func (a *Arena) evaluated(atom Type) (Type, bool) {
@@ -217,7 +268,7 @@ func (a *Arena) offsetAtom(container, key Type) (Type, bool) {
 		return container.Value(), true
 	case KindShape:
 		k := a.CastKey(key)
-		if k.Kind() != KindIntLit && k.Kind() != KindStringLit {
+		if !k.is(literalKeys) {
 			return Type{}, false
 		}
 		if item, ok := findItem(container, k, 0); ok {
@@ -240,9 +291,11 @@ func (a *Arena) instantiated(of Type) (Type, bool) {
 			a.parts = append(a.parts, a.Named(atom.Class(), Exact))
 		case KindClassString:
 			if atom.Of().IsNil() {
-				return Type{}, false
+				return a.Object(), true
 			}
 			a.parts = append(a.parts, a.Import(atom.Of()))
+		case KindString:
+			return a.Object(), true
 		default:
 			return Type{}, false
 		}

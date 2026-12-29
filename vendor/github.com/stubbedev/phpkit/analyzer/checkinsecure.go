@@ -78,7 +78,8 @@ func (a *Analyzer) insecureCall(c callee, matched []pairing, at ast.Span) {
 	if !a.reports(insecureCodes) || !a.builtin(c) {
 		return
 	}
-	if check, ok := securityChecks[c.subject.String()]; ok {
+	var buf [foldBuffer]byte
+	if check, ok := securityChecks[string(c.subject.appendName(buf[:0]))]; ok {
 		check(a, c, matched, at)
 	}
 }
@@ -132,7 +133,7 @@ func setsPlainCookie(a *Analyzer, c callee, matched []pairing, at ast.Span) {
 		if options.Kind() != types.KindShape || options.Unsealed() {
 			return
 		}
-		secure, _ = shapeItem(options, a.arena.StringLit(paramSecure))
+		secure, _ = a.shapeItem(options, a.arena.StringLit(paramSecure))
 	}
 	if secure.IsNil() || secure.Kind() == types.KindFalse {
 		a.breach(InsecureCookie, at, msgInsecureCookie, c.subject)

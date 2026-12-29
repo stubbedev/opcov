@@ -3,7 +3,6 @@ package analyzer
 import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
-	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
 )
 
@@ -73,7 +72,7 @@ func (a *Analyzer) comparatorParams(fn codex.Member, params []parameter, args as
 	}
 	arrays := make([]types.Type, 0, len(given))
 	for _, arg := range given {
-		if arg.unpack || arg.name != token.TextNone {
+		if arg.unpack || arg.named() {
 			return params
 		}
 		arrays = append(arrays, arg.typ)

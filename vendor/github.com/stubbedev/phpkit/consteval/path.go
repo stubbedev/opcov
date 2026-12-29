@@ -11,7 +11,7 @@ var dirnameBuiltin = Strict(1, 2, func(args []Value) Value {
 	levels := int64(minDirnameLevels)
 	if len(args) > 1 {
 		n, ok := args[1].Int()
-		if !ok || n < minDirnameLevels {
+		if !ok || n < minDirnameLevels || n > maxDirnameLevels {
 			return UnknownValue()
 		}
 		levels = n
