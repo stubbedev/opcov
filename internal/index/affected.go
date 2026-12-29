@@ -443,10 +443,10 @@ func differing[K, V comparable](a, b map[K]V) map[K]bool {
 	return found
 }
 
-func altered(before, after map[classMember]string) map[classMember]bool {
+func altered(before, after map[classMember]effect) map[classMember]bool {
 	found := map[classMember]bool{}
 	for method, effect := range before {
-		if now, kept := after[method]; kept && now != effect {
+		if now, kept := after[method]; kept && !now.same(effect) {
 			found[method] = true
 		}
 	}
@@ -508,7 +508,7 @@ func (r revisions) member(key signatureKey) bool {
 }
 
 func (r revisions) bodies(changed []string, absent map[string]bool) {
-	effects := [2]map[classMember]string{{}, {}}
+	effects := [2]map[classMember]effect{{}, {}}
 	for _, path := range changed {
 		var written [2]map[classMember]string
 		for i, x := range []*Index{r.base, r.head} {
@@ -564,24 +564,28 @@ func ownCalls(body codex.Body) iter.Seq[string] {
 	}
 }
 
-func (s *Source) effects(into map[classMember]string) {
+type effect struct {
+	method   codex.Member
+	returned []string
+}
+
+func (e effect) same(other effect) bool {
+	return e.method.Flags() == other.method.Flags() && e.method.Visibility() == other.method.Visibility() && e.method.Stated() == other.method.Stated() &&
+		slices.EqualFunc(slices.Collect(e.method.Params()), slices.Collect(other.method.Params()), func(x, y codex.Param) bool { return x.Flags() == y.Flags() }) &&
+		e.method.Body(codex.Unnoted{}).DoesAs(other.method.Body(codex.Unnoted{})) && slices.Equal(e.returned, other.returned)
+}
+
+func (s *Source) effects(into map[classMember]effect) {
 	for class := range s.Scan.Classes() {
 		for m := range class.Members(codex.Unnoted{}) {
-			if m.Kind() == symbols.Method {
-				var returned []string
-				if leavesClassOpen(m) {
-					returned, _ = s.returnedClasses(class.Name(), m)
-				}
-				var params []symbols.Flags
-				for param := range m.Params() {
-					params = append(params, param.Flags())
-				}
-				body := m.Body(codex.Unnoted{})
-				into[methodOf(class, m)] = fmt.Sprint(
-					m.Flags(), m.Visibility(), params, m.Stated(), body.Flags(), slices.Collect(body.Writes()), slices.Collect(body.LambdaWrites()), slices.Collect(ownCalls(body)),
-					slices.Collect(body.Lends()), slices.Collect(body.Stores()), slices.Collect(body.PassesThroughChain()), slices.Collect(body.ReturnedChain()), returned,
-				)
+			if m.Kind() != symbols.Method {
+				continue
 			}
+			found := effect{method: m}
+			if leavesClassOpen(m) {
+				found.returned, _ = s.returnedClasses(class.Name(), m)
+			}
+			into[methodOf(class, m)] = found
 		}
 	}
 }
@@ -595,7 +599,7 @@ func methodOf(class codex.ClassLike, m codex.Member) classMember {
 	return memberOf(class.Name(), strings.ToLower(m.Name()))
 }
 
-func (r revisions) oneSided(effects [2]map[classMember]string, absent map[string]bool) [2][]classMember {
+func (r revisions) oneSided(effects [2]map[classMember]effect, absent map[string]bool) [2][]classMember {
 	var found [2][]classMember
 	for i, x := range []*Index{r.base, r.head} {
 		for method := range effects[i] {
