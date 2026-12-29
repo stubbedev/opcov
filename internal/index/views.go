@@ -59,7 +59,7 @@ func (s *shapes) lookup(name string) (codex.ClassLike, bool) {
 }
 
 func constructorParameters(class codex.ClassLike) ([]string, bool) {
-	for m := range class.Members() {
+	for m := range class.Members(codex.Unnoted{}) {
 		if m.Kind() != symbols.Method || !strings.EqualFold(m.Name(), token.TextConstructor) {
 			continue
 		}

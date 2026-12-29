@@ -408,7 +408,7 @@ func (f *file) propertyDisturbs(fetch ast.PropertyFetch) bool {
 		own = name == token.TextThis
 	}
 	return !resolved || slices.ContainsFunc(members, func(m codex.Member) bool {
-		return m.Origin() != codex.Declared || m.Body()&codex.GetHook != 0 || !own && m.Visibility() != symbols.Public
+		return m.Origin() != codex.Declared || m.Stated()&codex.GetHook != 0 || !own && m.Visibility() != symbols.Public
 	})
 }
 

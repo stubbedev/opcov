@@ -188,7 +188,7 @@ func (r revisions) lent(changed []string, oneSided [2][]codex.ClassLike) {
 			}
 		}
 		for _, class := range classes {
-			for m := range class.Members() {
+			for m := range class.Members(codex.Unnoted{}) {
 				if m.Kind() == symbols.Method {
 					takes[i][memberOf(class.Name(), token.ToLowerASCII(m.Name()))] = takesReference(m)
 				}
@@ -322,8 +322,8 @@ func (r revisions) hookedDiffer(changed []string) bool {
 				continue
 			}
 			for class := range source.Scan.Classes() {
-				for m := range class.Members() {
-					if m.Kind() == symbols.Property && m.Body()&codex.HookedProperty != 0 {
+				for m := range class.Members(codex.Unnoted{}) {
+					if m.Kind() == symbols.Property && m.Stated()&codex.HookedProperty != 0 {
 						hooked[i][memberOf(class.Name(), m.Name())] = true
 					}
 				}
@@ -552,9 +552,9 @@ func (x *Index) extends(source *Source, bases []string) bool {
 	return false
 }
 
-func ownCalls(m codex.Member) iter.Seq[string] {
+func ownCalls(body codex.Body) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for _, calls := range []iter.Seq[string]{m.Calls(), m.LambdaCalls()} {
+		for _, calls := range []iter.Seq[string]{body.Calls(), body.LambdaCalls()} {
 			for name := range calls {
 				if !yield(strings.ToLower(name)) {
 					return
@@ -566,7 +566,7 @@ func ownCalls(m codex.Member) iter.Seq[string] {
 
 func (s *Source) effects(into map[classMember]string) {
 	for class := range s.Scan.Classes() {
-		for m := range class.Members() {
+		for m := range class.Members(codex.Unnoted{}) {
 			if m.Kind() == symbols.Method {
 				var returned []string
 				if leavesClassOpen(m) {
@@ -576,9 +576,10 @@ func (s *Source) effects(into map[classMember]string) {
 				for param := range m.Params() {
 					params = append(params, param.Flags())
 				}
+				body := m.Body(codex.Unnoted{})
 				into[methodOf(class, m)] = fmt.Sprint(
-					m.Flags(), m.Visibility(), params, m.Body(), slices.Collect(m.Writes()), slices.Collect(m.LambdaWrites()), slices.Collect(ownCalls(m)),
-					slices.Collect(m.Lends()), slices.Collect(m.Stores()), slices.Collect(m.PassesThroughChain()), slices.Collect(m.ReturnedChain()), returned,
+					m.Flags(), m.Visibility(), params, m.Stated(), body.Flags(), slices.Collect(body.Writes()), slices.Collect(body.LambdaWrites()), slices.Collect(ownCalls(body)),
+					slices.Collect(body.Lends()), slices.Collect(body.Stores()), slices.Collect(body.PassesThroughChain()), slices.Collect(body.ReturnedChain()), returned,
 				)
 			}
 		}
@@ -681,11 +682,11 @@ func (x *Index) ownCallers() map[string][]ownCaller {
 		if !ok {
 			continue
 		}
-		for m := range class.Members() {
+		for m := range class.Members(codex.Unnoted{}) {
 			if m.Kind() != symbols.Method {
 				continue
 			}
-			for called := range ownCalls(m) {
+			for called := range ownCalls(m.Body(codex.Unnoted{})) {
 				callers[called] = append(callers[called], ownCaller{class: class, method: m})
 			}
 		}

@@ -34,7 +34,7 @@ func (s *Searcher) givenParameters(given *supply) map[int][]givenParameter {
 		if !ok || h.IsTrait(at.class) {
 			continue
 		}
-		constructor, ok := k.Decl().DeclaredMethod(token.TextConstructor)
+		constructor, ok := k.Decl().DeclaredMethod(codex.Unnoted{}, token.TextConstructor)
 		if !ok {
 			continue
 		}

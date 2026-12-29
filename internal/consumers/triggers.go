@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/symbols"
 
 	"github.com/stubbedev/opcov/internal/changes"
@@ -465,7 +466,7 @@ func (f *framework) methodsOf(class string) []string {
 		return nil
 	}
 	var methods []string
-	for m := range k.Decl().Members() {
+	for m := range k.Decl().Members(codex.Unnoted{}) {
 		if m.Kind() == symbols.Method {
 			methods = append(methods, m.Name())
 		}

@@ -251,7 +251,7 @@ func leavesTypeOpen(m codex.Member) bool {
 		return false
 	}
 	initial := m.Value()
-	return m.Flags()&(symbols.Static|symbols.Promoted) == 0 && m.Body()&codex.HookedProperty == 0 && (initial.IsNil() || initial.Kind() == types.KindNull)
+	return m.Flags()&(symbols.Static|symbols.Promoted) == 0 && m.Stated()&codex.HookedProperty == 0 && (initial.IsNil() || initial.Kind() == types.KindNull)
 }
 
 func inheritsWrites(k codex.Class, property string) bool {
@@ -259,13 +259,17 @@ func inheritsWrites(k codex.Class, property string) bool {
 		if strings.EqualFold(ancestor.Name(), k.Name()) {
 			continue
 		}
-		for m := range ancestor.Members() {
-			if m.Kind() == symbols.Method && slices.Contains(slices.Concat(slices.Collect(m.WritesAnywhere()), slices.Collect(m.Lends())), property) {
+		for m := range ancestor.Members(codex.Unnoted{}) {
+			if m.Kind() == symbols.Method && WritesOrLends(m.Body(codex.Unnoted{}), property) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func WritesOrLends(body codex.Body, property string) bool {
+	return slices.Contains(slices.Concat(slices.Collect(body.WritesAnywhere()), slices.Collect(body.Lends())), property)
 }
 
 func (h *Hierarchy) withTraits(scopes []string, class string) ([]string, bool) {
@@ -369,7 +373,7 @@ func (x *Index) writtenOtherwise(before, after map[classMember]string, names Nam
 		}
 		for _, name := range x.hierarchy.classes {
 			if class, ok := x.hierarchy.Declaration(name); ok {
-				for m := range class.Members() {
+				for m := range class.Members(codex.Unnoted{}) {
 					if m.Kind() == symbols.Property && (leavesTypeOpen(m) || mayKeepDefault(m)) {
 						names.Add(m.Name())
 					}
@@ -443,7 +447,7 @@ func (h *Hierarchy) readLendingMethods(classes []string) map[string]bool {
 		if !ok {
 			continue
 		}
-		for m := range class.Members() {
+		for m := range class.Members(codex.Unnoted{}) {
 			if m.Kind() != symbols.Method {
 				continue
 			}

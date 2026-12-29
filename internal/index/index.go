@@ -314,7 +314,7 @@ func (w *walker) declarers(methods map[string]bool) map[string]int {
 	found := make([][]string, len(w.files))
 	parallel.For(len(w.files), func(i int) {
 		for class := range w.files[i].source.Scan.Classes() {
-			for m := range class.Members() {
+			for m := range class.Members(codex.Unnoted{}) {
 				if m.Kind() != symbols.Method {
 					continue
 				}

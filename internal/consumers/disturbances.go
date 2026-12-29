@@ -123,7 +123,7 @@ type nameTakers struct{ methods map[string][]codex.Member }
 func readNameTakers(h *index.Hierarchy) *nameTakers {
 	found := &nameTakers{methods: map[string][]codex.Member{}}
 	add := func(class codex.ClassLike) {
-		for m := range class.Members() {
+		for m := range class.Members(codex.Unnoted{}) {
 			if m.Kind() == symbols.Method && takesNames(m) {
 				name := strings.ToLower(m.Name())
 				found.methods[name] = append(found.methods[name], m)
@@ -143,7 +143,7 @@ func readNameTakers(h *index.Hierarchy) *nameTakers {
 
 func namesTaken(class codex.ClassLike) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for m := range class.Members() {
+		for m := range class.Members(codex.Unnoted{}) {
 			if m.Kind() == symbols.Method && takesNames(m) && !yield(m.Name()) {
 				return
 			}

@@ -168,7 +168,7 @@ func (e *Evaluator) methodWriters(name string) []writer {
 			if !ok {
 				continue
 			}
-			for m := range declared.Members() {
+			for m := range declared.Members(codex.Unnoted{}) {
 				if m.Kind() == symbols.Method {
 					if found := writersOf(m); len(found) > 0 {
 						at := strings.ToLower(m.Name())

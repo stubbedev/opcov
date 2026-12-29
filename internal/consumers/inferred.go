@@ -464,7 +464,7 @@ type ownBody struct {
 func ownBodies(source *index.Source) iter.Seq[ownBody] {
 	return func(yield func(ownBody) bool) {
 		for class := range source.Scan.Classes() {
-			for member := range class.Members() {
+			for member := range class.Members(codex.Unnoted{}) {
 				if member.Kind() == symbols.Method && !yield(ownBody{class: class.Name(), member: member}) {
 					return
 				}

@@ -82,7 +82,7 @@ func scanHooks(source *index.Source) *hooks {
 }
 
 func (s *hookScan) properties(class codex.ClassLike) {
-	for m := range class.Members() {
+	for m := range class.Members(codex.Unnoted{}) {
 		if m.Kind() != symbols.Property {
 			continue
 		}

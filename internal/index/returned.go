@@ -21,7 +21,7 @@ func (x *Index) UntypedMethods() []Method {
 	var found []Method
 	for _, s := range x.sources {
 		for class := range s.Scan.Classes() {
-			for m := range class.Members() {
+			for m := range class.Members(codex.Unnoted{}) {
 				if m.Kind() == symbols.Method && leavesClassOpen(m) {
 					found = append(found, Method{Class: class.Name(), Name: m.Name()})
 				}

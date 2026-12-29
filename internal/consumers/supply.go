@@ -236,11 +236,12 @@ func (s *supply) rewrites(class, property string) bool {
 	if scanned && writes.covers(property) {
 		return true
 	}
-	for m := range k.Decl().Members() {
+	for m := range k.Decl().Members(codex.Unnoted{}) {
 		if m.Kind() != symbols.Method {
 			continue
 		}
-		if lends(m, property) || !scanned && (m.Body()&codex.WritesAnyProperty != 0 || slices.Contains(slices.Collect(m.Writes()), property) || slices.Contains(slices.Collect(m.LambdaWrites()), property)) {
+		body := m.Body(codex.Unnoted{})
+		if lends(body, property) || !scanned && (body.Flags()&codex.WritesAnyProperty != 0 || slices.Contains(slices.Collect(body.WritesAnywhere()), property)) {
 			return true
 		}
 	}
@@ -321,7 +322,7 @@ func (f filling) written(class string, constructor codex.Member, value func(at i
 		return found, true
 	}
 	if writes.constructed[f.slot.property] == 1 {
-		for stored := range constructor.Stores() {
+		for stored := range constructor.Body(codex.Unnoted{}).Stores() {
 			if stored.Property == f.slot.property {
 				held, ok := value(stored.Param)
 				return append(found, held...), ok
@@ -560,7 +561,8 @@ func (s *supply) storedBy(class string, m codex.Member, through []codex.Member) 
 	if slices.Contains(through, m) {
 		return stored
 	}
-	for p := range m.Passes() {
+	body := m.Body(codex.Unnoted{})
+	for p := range body.Passes() {
 		if called, ok := s.h.Lookup(target.Method, class, p.Method); ok {
 			for property, at := range s.storedBy(class, called.Member(), append(through, m)) {
 				if at == p.Arg {
@@ -569,7 +571,7 @@ func (s *supply) storedBy(class string, m codex.Member, through []codex.Member) 
 			}
 		}
 	}
-	for direct := range m.Stores() {
+	for direct := range body.Stores() {
 		stored[direct.Property] = direct.Param
 	}
 	return stored

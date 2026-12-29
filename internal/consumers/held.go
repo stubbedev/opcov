@@ -1,7 +1,6 @@
 package consumers
 
 import (
-	"iter"
 	"slices"
 	"strings"
 
@@ -18,7 +17,7 @@ type propertySlot struct{ class, property string }
 
 func slotOf(h *index.Hierarchy, class, property string) (propertySlot, bool) {
 	found, ok := h.Lookup(target.Property, class, property)
-	if !ok || found.Member().Body()&codex.HookedProperty != 0 {
+	if !ok || found.Member().Stated()&codex.HookedProperty != 0 {
 		return propertySlot{}, false
 	}
 	return propertySlot{class: strings.ToLower(found.Declaring().Name()), property: property}, true
@@ -103,7 +102,7 @@ func keepsProperty(h *index.Hierarchy, class, method, property string) bool {
 
 func storesProperty(h *index.Hierarchy, class string, call memberCall, slot propertySlot) bool {
 	found, ok := h.Lookup(target.Method, class, call.member)
-	if !ok || call.used && found.Member().Body()&codex.LetsThisOut != 0 || !stores(h, class, found, slot, nil) {
+	if !ok || call.used && found.Member().Body(codex.Unnoted{}).Flags()&codex.LetsThisOut != 0 || !stores(h, class, found, slot, nil) {
 		return false
 	}
 	return !slices.ContainsFunc(h.Descendants(class), func(runtime string) bool {
@@ -114,19 +113,20 @@ func storesProperty(h *index.Hierarchy, class string, call memberCall, slot prop
 
 func stores(h *index.Hierarchy, runtime string, method codex.Lookup, slot propertySlot, through []codex.Member) bool {
 	m := method.Member()
-	if slices.Contains(through, m) || m.Body()&codex.WritesUnnamed != 0 || lends(m, slot.property) {
+	body := m.Body(codex.Unnoted{})
+	if slices.Contains(through, m) || body.Flags()&codex.WritesUnnamed != 0 || lends(body, slot.property) {
 		return false
 	}
 	if declared, ok := slotOf(h, method.Declaring().Name(), slot.property); !ok || declared != slot {
 		return false
 	}
 	setter := ""
-	for stored := range m.Stores() {
+	for stored := range body.Stores() {
 		if stored.Property == slot.property {
 			setter = m.Name()
 		}
 	}
-	for passed := range m.Passes() {
+	for passed := range body.Passes() {
 		if setter != "" {
 			break
 		}
@@ -134,18 +134,16 @@ func stores(h *index.Hierarchy, runtime string, method codex.Lookup, slot proper
 		if !ok || passed.Arg >= called.Member().NumParams() || called.Member().Param(passed.Arg).Flags()&symbols.ByRef != 0 {
 			return false
 		}
-		if stores(h, runtime, called, slot, append(through, m)) && !slices.Contains(slices.Collect(m.Writes()), slot.property) {
+		if stores(h, runtime, called, slot, append(through, m)) && !slices.Contains(slices.Collect(body.Writes()), slot.property) {
 			setter = passed.Method
 		}
 	}
 	if setter == "" {
 		return false
 	}
-	for _, calls := range []iter.Seq[string]{m.Calls(), m.LambdaCalls()} {
-		for name := range calls {
-			if !strings.EqualFold(name, setter) && !keptRunning(h, runtime, name, slot.property) {
-				return false
-			}
+	for name := range body.CallsAnywhere() {
+		if !strings.EqualFold(name, setter) && !keptRunning(h, runtime, name, slot.property) {
+			return false
 		}
 	}
 	return true
@@ -165,24 +163,17 @@ func keptRunning(h *index.Hierarchy, runtime, method, property string) bool {
 		if !ok {
 			return false
 		}
-		m := found.Member()
-		if m.Body()&(codex.WritesAnyProperty|codex.LetsThisOut) != 0 {
+		body := found.Member().Body(codex.Unnoted{})
+		if body.Flags()&(codex.WritesAnyProperty|codex.LetsThisOut) != 0 || index.WritesOrLends(body, property) {
 			return false
 		}
-		for _, writes := range []iter.Seq[string]{m.Writes(), m.LambdaWrites(), m.Lends()} {
-			for written := range writes {
-				if written == property {
-					return false
-				}
-			}
-		}
-		pending = slices.AppendSeq(slices.AppendSeq(pending, m.Calls()), m.LambdaCalls())
+		pending = slices.AppendSeq(pending, body.CallsAnywhere())
 	}
 	return true
 }
 
-func lends(m codex.Member, property string) bool {
-	return slices.Contains(slices.Collect(m.Lends()), property)
+func lends(body codex.Body, property string) bool {
+	return slices.Contains(slices.Collect(body.Lends()), property)
 }
 
 type memberCall struct {
