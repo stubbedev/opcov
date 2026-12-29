@@ -676,16 +676,17 @@ func referencedClasses(tree *ast.File, src string, resolved *names.Table, r reac
 			found = append(found, name.Name)
 		}
 	}
-	var doc phpdoc.Doc
-	for comment := range tree.Docs() {
-		if inBody(comment.Doc.Start) {
-			continue
+	phpdoc.Inspect(func(doc *phpdoc.Doc) {
+		for comment := range tree.Docs() {
+			if inBody(comment.Doc.Start) {
+				continue
+			}
+			doc.Parse(src, comment.Doc)
+			for name := range doc.Names() {
+				found = append(found, resolved.Class(name.Span().Text(src), name.Span().Start))
+			}
 		}
-		doc.Parse(src, comment.Doc)
-		for name := range doc.Names() {
-			found = append(found, resolved.Class(name.Span().Text(src), name.Span().Start))
-		}
-	}
+	})
 	slices.Sort(found)
 	return slices.Compact(found)
 }
