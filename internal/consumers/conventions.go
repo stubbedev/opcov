@@ -10,7 +10,6 @@ import (
 	"github.com/stubbedev/phpkit/types"
 
 	"github.com/stubbedev/opcov/internal/routes"
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -199,12 +198,12 @@ func (c *collector) bound(call conventionCall, parameter string) (ast.Expr, bool
 		i := 0
 		for param := range member.Params() {
 			if bareName(param.Name()) == parameter {
-				return scripts.Argument(call.args, c.source.Src, i, parameter)
+				return call.args.Find(i, parameter, c.source.Src)
 			}
 			i++
 		}
 	}
-	return scripts.Argument(call.args, c.source.Src, -1, parameter)
+	return call.args.Find(-1, parameter, c.source.Src)
 }
 
 func (c *collector) invokedMembers(i invokable, call conventionCall) ([]string, bool) {
@@ -360,7 +359,7 @@ func viaOf(call ast.MethodCall, src string) (pipeVia, bool) {
 	if !ok || !strings.EqualFold(member, methodVia) {
 		return pipeVia{}, false
 	}
-	method, given := scripts.Argument(call.Args(), src, 0, parameterMethod)
+	method, given := call.Args().Find(0, parameterMethod, src)
 	if !given {
 		return pipeVia{}, false
 	}

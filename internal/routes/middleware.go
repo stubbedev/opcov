@@ -448,7 +448,7 @@ func firstClasses(pairs []keyedNames) []alias {
 }
 
 func (c *configurer) argument(args ast.ArgList, position int, name string) (ast.Expr, bool) {
-	return scripts.Argument(args, c.src.Text, position, name)
+	return args.Find(position, name, c.src.Text)
 }
 
 func (c *configurer) text(args ast.ArgList, position int, name string) (string, bool) {

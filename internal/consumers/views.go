@@ -7,7 +7,6 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/token"
 
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 	"github.com/stubbedev/opcov/internal/views"
 )
@@ -313,7 +312,7 @@ func (c *collector) renderedByArguments(classes Classes, list ast.ArgList, slots
 	}
 	var names []string
 	for _, slot := range slots {
-		if value, ok := scripts.Argument(list, c.source.Src, slot.position, slot.name); ok {
+		if value, ok := list.Find(slot.position, slot.name, c.source.Src); ok {
 			names = append(names, literalTexts(c.typeOf(value.ID()))...)
 		}
 	}

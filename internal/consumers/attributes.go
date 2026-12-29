@@ -10,7 +10,6 @@ import (
 
 	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -424,7 +423,7 @@ func attributeKeys(t types.Type) []attributeKey {
 
 func (c *collector) namedKeys(args ast.ArgList, position int, parameters []string) []attributeKey {
 	for _, parameter := range parameters {
-		if value, given := scripts.Argument(args, c.source.Src, position, parameter); given {
+		if value, given := args.Find(position, parameter, c.source.Src); given {
 			return c.literalKeys(value)
 		}
 	}

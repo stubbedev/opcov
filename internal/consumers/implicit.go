@@ -97,7 +97,7 @@ type implicitFunction struct {
 
 func onArgument(parameter string, use func(c *collector, value ast.Expr)) func(*collector, ast.Node, ast.ArgList) {
 	return func(c *collector, _ ast.Node, args ast.ArgList) {
-		if value, given := scripts.Argument(args, c.source.Src, 0, parameter); given {
+		if value, given := args.Find(0, parameter, c.source.Src); given {
 			use(c, value)
 		}
 	}
@@ -244,10 +244,10 @@ func (c *collector) iterated(value ast.Expr, it iteration) {
 
 func (c *collector) iteratorToArray(_ ast.Node, args ast.ArgList) {
 	it := iterationEntries
-	if preserve, given := scripts.Argument(args, c.source.Src, 1, parameterPreserveKeys); given && c.typeOf(preserve.ID()).Kind() == types.KindFalse {
+	if preserve, given := args.Find(1, parameterPreserveKeys, c.source.Src); given && c.typeOf(preserve.ID()).Kind() == types.KindFalse {
 		it = iterationValues
 	}
-	if value, given := scripts.Argument(args, c.source.Src, 0, parameterIterator); given {
+	if value, given := args.Find(0, parameterIterator, c.source.Src); given {
 		c.iterated(value, it)
 	}
 }
@@ -299,7 +299,7 @@ func (c *collector) dumped(value ast.Expr) {
 
 func (c *collector) unserialized(call ast.Node, args ast.ArgList) {
 	created := unknownClasses()
-	if options, given := scripts.Argument(args, c.source.Src, 1, parameterOptions); given {
+	if options, given := args.Find(1, parameterOptions, c.source.Src); given {
 		created = c.allowedClasses(c.typeOf(options.ID()))
 	}
 	c.called(call, token.TextUnserializeMethod, created)

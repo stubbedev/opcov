@@ -10,7 +10,6 @@ import (
 	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
 	"github.com/stubbedev/opcov/internal/routes"
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -216,7 +215,7 @@ func (c *collector) validatedByFunction(candidates []string, args ast.ArgList) {
 	if !slices.ContainsFunc(candidates, func(candidate string) bool { return strings.EqualFold(index.ShortName(candidate), validatorFunction) }) {
 		return
 	}
-	if value, ok := scripts.Argument(args, c.source.Src, 1, rulesParameter); ok {
+	if value, ok := args.Find(1, rulesParameter, c.source.Src); ok {
 		c.rules(value.Node(), value, target.Typed)
 	}
 }
@@ -229,7 +228,7 @@ func (c *collector) validatedByMethod(member string, receivers Classes, args ast
 		if !strings.EqualFold(v.method, member) {
 			continue
 		}
-		value, ok := scripts.Argument(args, c.source.Src, v.position, rulesParameter)
+		value, ok := args.Find(v.position, rulesParameter, c.source.Src)
 		if !ok {
 			continue
 		}

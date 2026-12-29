@@ -6,6 +6,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/target"
@@ -140,10 +141,7 @@ func (r signatureReader) body(kind target.Kind, class, name string, span ast.Spa
 }
 
 func (r signatureReader) resolved(name ast.Identifier) string {
-	if found, ok := r.source.Names().Lookup(name.ID()); ok {
-		return found.Name
-	}
-	return name.Span().Text(r.source.Src)
+	return names.NameOf(r.source.Names(), name, r.source.Src)
 }
 
 func (r signatureReader) variable(v ast.Variable) string {

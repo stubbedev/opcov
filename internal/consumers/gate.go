@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/lexer"
+	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
@@ -625,10 +626,7 @@ func (s *gateScan) gatesOf(params ast.Nodes[ast.Param]) []string {
 }
 
 func (s *gateScan) resolvedName(name ast.Name) string {
-	if resolved, ok := s.source.Names().Lookup(name.ID()); ok {
-		return resolved.Name
-	}
-	return lexer.TrimLeadingSeparator(name.Span().Text(s.source.Src))
+	return names.NameOf(s.source.Names(), name, s.source.Src)
 }
 
 func isGate(class string) bool {

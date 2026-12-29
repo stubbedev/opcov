@@ -5,6 +5,7 @@ import (
 
 	"github.com/stubbedev/phpkit/ast"
 	"github.com/stubbedev/phpkit/codex"
+	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 	"github.com/stubbedev/phpkit/types"
@@ -257,10 +258,7 @@ func (s *hookScan) attributes(groups ast.Nodes[ast.AttributeGroup]) {
 }
 
 func (s *hookScan) className(name ast.Name) string {
-	if resolved, ok := s.source.Names().Lookup(name.ID()); ok {
-		return resolved.Name
-	}
-	return name.Span().Text(s.source.Src)
+	return names.NameOf(s.source.Names(), name, s.source.Src)
 }
 
 func (s *hookScan) methodDecl(m ast.Method) {

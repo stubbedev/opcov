@@ -216,22 +216,7 @@ type reader struct {
 }
 
 func (r reader) argument(list ast.ArgList, position int, name string) (ast.Expr, bool) {
-	return Argument(list, r.src, position, name)
-}
-
-func Argument(list ast.ArgList, src string, position int, name string) (ast.Expr, bool) {
-	for at, arg := range list.Args().All() {
-		if !arg.Name().IsNil() {
-			if arg.Name().Span().Text(src) == name {
-				return arg.Value(), true
-			}
-			continue
-		}
-		if at == position && !arg.Unpack() && !arg.Placeholder() {
-			return arg.Value(), true
-		}
-	}
-	return ast.Expr{}, false
+	return list.Find(position, name, r.src)
 }
 
 func ArgumentValues(list ast.ArgList) []ast.Expr {
@@ -282,10 +267,7 @@ func classNameNode(e ast.Expr) (ast.Name, bool) {
 }
 
 func (r reader) resolved(name ast.Name) string {
-	if resolved, ok := r.names.Lookup(name.ID()); ok {
-		return resolved.Name
-	}
-	return strings.TrimPrefix(r.text(name.Node()), token.TextNamespaceSeparator)
+	return names.NameOf(r.names, name, r.src)
 }
 
 func (r reader) namedClass(e ast.Expr) (string, bool) {

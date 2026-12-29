@@ -15,7 +15,6 @@ import (
 
 	"github.com/stubbedev/opcov/internal/fold"
 	"github.com/stubbedev/opcov/internal/index"
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -215,7 +214,7 @@ func (c *collector) writtenPaths(args ast.ArgList, wanted positions) []relationP
 }
 
 func (c *collector) morphed(args ast.ArgList) []Reference {
-	given, ok := scripts.Argument(args, c.source.Src, morphMapPosition, parameterRelations)
+	given, ok := args.Find(morphMapPosition, parameterRelations, c.source.Src)
 	if !ok {
 		return nil
 	}
@@ -245,7 +244,7 @@ func (c *collector) belonging(naming relationNaming, args ast.ArgList) []relatio
 	if named := c.namedPaths(args); named != nil {
 		return named
 	}
-	given, ok := scripts.Argument(args, c.source.Src, 0, parameterRelated)
+	given, ok := args.Find(0, parameterRelated, c.source.Src)
 	if naming == namesAttachedTo || !ok {
 		return []relationPath{nil}
 	}

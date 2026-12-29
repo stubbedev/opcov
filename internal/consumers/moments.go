@@ -9,7 +9,6 @@ import (
 
 	"github.com/stubbedev/opcov/internal/evaluate"
 	"github.com/stubbedev/opcov/internal/index"
-	"github.com/stubbedev/opcov/internal/scripts"
 	"github.com/stubbedev/opcov/internal/target"
 )
 
@@ -306,7 +305,7 @@ func (c *collector) handedArguments(function string, args ast.ArgList) {
 		if !strings.EqualFold(function, h.function) {
 			continue
 		}
-		if value, ok := scripts.Argument(args, c.source.Src, h.position, h.parameter); ok {
+		if value, ok := args.Find(h.position, h.parameter, c.source.Src); ok {
 			c.hand(h.moment, value)
 		}
 	}
