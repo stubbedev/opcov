@@ -1,8 +1,6 @@
 package index
 
 import (
-	"iter"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -13,35 +11,26 @@ import (
 	"github.com/stubbedev/opcov/internal/fold"
 )
 
-// descent finds the classes below another from the names their declarations
-// write, so that only those classes are linked. Classes below a name the
-// declarations do not settle, such as an alias, are linked once to learn their
-// ancestors.
+// descent answers from what the declarations write, so that only the classes
+// below one that is asked for are linked.
 type descent struct {
-	cb       *codex.Codebase
-	classes  []string
-	declared func() declaredDescent
-	linked   func() map[string][]string
-	found    sync.Map
-}
-
-type declaredDescent struct {
-	names     map[string]string
-	alone     map[string]codex.ClassLike
-	below     map[string][]string
-	uncertain map[string]bool
-	settled   map[string][]string
+	cb      *codex.Codebase
+	written map[string][]string
+	alone   func() map[string]codex.ClassLike
+	found   sync.Map
 }
 
 func newDescent(cb *codex.Codebase, classes []string, files []scanned) *descent {
-	d := &descent{cb: cb, classes: classes}
-	d.declared = sync.OnceValue(func() declaredDescent { return d.readDeclared(files) })
-	d.linked = sync.OnceValue(func() map[string][]string { return d.link(classes) })
-	return d
+	written := make(map[string][]string, len(classes))
+	for _, name := range classes {
+		key := strings.ToLower(name)
+		written[key] = append(written[key], name)
+	}
+	return &descent{cb: cb, written: written, alone: sync.OnceValue(func() map[string]codex.ClassLike { return declaredAlone(cb, files) })}
 }
 
 func (d *descent) of(class string) []string {
-	key := strings.ToLower(class)
+	key := strings.ToLower(strings.TrimLeft(class, token.TextNamespaceSeparator))
 	if found, ok := d.found.Load(key); ok {
 		return found.([]string)
 	}
@@ -50,144 +39,60 @@ func (d *descent) of(class string) []string {
 }
 
 func (d *descent) read(key string) []string {
-	if implicitAncestor(key) {
-		return d.linked()[key]
-	}
-	declared := d.declared()
-	found := slices.Clone(declared.settled[key])
-	for below := range declared.reached([]string{key}) {
-		name, scanned := declared.names[below]
-		if !scanned || declared.uncertain[below] || below == key {
+	var found []string
+	declared, _ := d.cb.Below(key)
+	seen := map[string]bool{key: true}
+	for _, below := range declared {
+		name := strings.ToLower(below.Name())
+		if seen[name] {
 			continue
 		}
-		if class, ok := d.cb.Class(name); ok && class.Extends(key) {
-			found = append(found, name)
+		seen[name] = true
+		if class, ok := d.cb.Class(below.Name()); ok && class.Extends(key) {
+			found = append(found, d.written[name]...)
 		}
 	}
 	slices.Sort(found)
 	return slices.Clip(found)
 }
 
-func implicitAncestor(key string) bool {
-	switch key {
-	case strings.ToLower(token.TextUnitEnum), strings.ToLower(token.TextBackedEnum), strings.ToLower(token.TextStringable):
-		return true
-	}
-	return false
-}
-
-func (d *descent) link(classes []string) map[string][]string {
-	descendants := map[string][]string{}
-	for _, name := range classes {
-		class, ok := d.cb.Class(name)
-		if !ok {
-			continue
-		}
-		for ancestor := range class.Ancestors() {
-			at := strings.ToLower(ancestor.Name())
-			descendants[at] = append(descendants[at], name)
-		}
-	}
-	return descendants
-}
-
-func (d *descent) readDeclared(files []scanned) declaredDescent {
-	found := declaredDescent{names: make(map[string]string, len(d.classes)), below: make(map[string][]string, len(d.classes)), alone: make(map[string]codex.ClassLike, len(d.classes))}
-	var ambiguous []string
-	for _, name := range d.classes {
-		key := strings.ToLower(name)
-		if _, taken := found.names[key]; taken {
-			ambiguous = append(ambiguous, key)
-		}
-		found.names[key] = name
-	}
-	builtin, contested := map[string]bool{}, map[string]bool{}
-	add := func(class codex.ClassLike) {
-		key := strings.ToLower(class.Name())
-		for above := range directAncestors(class) {
-			at := strings.ToLower(strings.TrimLeft(above, token.TextNamespaceSeparator))
-			found.below[at] = append(found.below[at], key)
-		}
-	}
-	for class := range d.cb.Builtins().Classes() {
-		builtin[strings.ToLower(class.Name())] = true
-		add(class)
-	}
-	aliased := map[string]bool{}
+// declaredAlone gives the classes of which nothing else in the project
+// declares or aliases the name.
+func declaredAlone(cb *codex.Codebase, files []scanned) map[string]codex.ClassLike {
+	alone, times := map[string]codex.ClassLike{}, map[string]int{}
 	for _, f := range files {
 		for class := range f.source.Scan.Classes() {
-			add(class)
 			key := strings.ToLower(class.Name())
-			if _, declared := found.alone[key]; declared || builtin[key] {
-				contested[key] = true
-			}
-			found.alone[key] = class
+			alone[key] = class
+			times[key]++
 		}
+	}
+	for key, count := range times {
+		if count > 1 {
+			delete(alone, key)
+		}
+	}
+	for class := range cb.Builtins().Classes() {
+		delete(alone, strings.ToLower(class.Name()))
+	}
+	for _, f := range files {
 		for alias := range f.table.Aliases() {
-			aliased[strings.ToLower(alias.Name())] = true
+			delete(alone, strings.ToLower(alias.Name()))
 		}
 	}
-	maps.DeleteFunc(found.alone, func(key string, _ codex.ClassLike) bool { return contested[key] || aliased[key] })
-	for above := range found.below {
-		if _, scanned := found.names[above]; aliased[above] || !scanned && !builtin[above] {
-			ambiguous = append(ambiguous, above)
-		}
-	}
-	found.uncertain = found.reached(ambiguous)
-	var uncertain []string
-	for _, name := range d.classes {
-		if found.uncertain[strings.ToLower(name)] {
-			uncertain = append(uncertain, name)
-		}
-	}
-	found.settled = d.link(uncertain)
-	return found
+	return alone
 }
 
-func directAncestors(class codex.ClassLike) iter.Seq[string] {
-	return func(yield func(string) bool) {
-		if parent := class.Parent(); parent != "" && !yield(parent) {
-			return
-		}
-		for name := range class.Interfaces() {
-			if !yield(name) {
-				return
-			}
-		}
-		for name := range class.Traits() {
-			if !yield(name) {
-				return
-			}
-		}
-	}
-}
-
-// declaration is the class a name declares when nothing else in the project
-// declares or aliases that name.
 func (d *descent) declaration(name string) (codex.ClassLike, bool) {
-	return fold.Lookup(d.declared().alone, strings.TrimLeft(name, token.TextNamespaceSeparator))
+	return fold.Lookup(d.alone(), strings.TrimLeft(name, token.TextNamespaceSeparator))
 }
 
 func (d *descent) edited(f *codex.File) {
-	alone := d.declared().alone
+	alone := d.alone()
 	for class := range f.Classes() {
 		key := strings.ToLower(class.Name())
 		if _, ok := alone[key]; ok {
 			alone[key] = class
 		}
 	}
-}
-
-func (d declaredDescent) reached(from []string) map[string]bool {
-	reached := make(map[string]bool, len(from))
-	for len(from) > 0 {
-		key := from[len(from)-1]
-		from = from[:len(from)-1]
-		if reached[key] {
-			continue
-		}
-		reached[key] = true
-		from = append(from, d.below[key]...)
-	}
-	return reached
 }

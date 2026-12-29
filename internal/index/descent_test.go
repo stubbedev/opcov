@@ -12,6 +12,21 @@ import (
 	"testing/fstest"
 )
 
+func linkedDescendants(h *Hierarchy) map[string][]string {
+	descendants := map[string][]string{}
+	for _, name := range h.Classes() {
+		class, ok := h.cb.Class(name)
+		if !ok {
+			continue
+		}
+		for ancestor := range class.Ancestors() {
+			at := strings.ToLower(ancestor.Name())
+			descendants[at] = append(descendants[at], name)
+		}
+	}
+	return descendants
+}
+
 func assertDescentIsLinked(t *testing.T, root string) (compared int) {
 	t.Helper()
 	p, err := Open(root)
@@ -29,7 +44,10 @@ func assertDescentIsLinked(t *testing.T, root string) (compared int) {
 		}
 	}()
 	h := x.Hierarchy()
-	linked := h.descent.linked()
+	for _, class := range h.Classes() {
+		h.Descendants(class)
+	}
+	linked := linkedDescendants(h)
 	asked := slices.Clone(h.Classes())
 	for ancestor := range linked {
 		asked = append(asked, ancestor)
@@ -84,6 +102,7 @@ func TestDescendantsFollowAliasesAndNamesDeclaredTwice(t *testing.T) {
 		"src/TwiceMore.php": {Data: []byte("<?php\nnamespace App;\nif (!class_exists('App\\\\Twice')) { class Twice extends Other {} }\n")},
 		"src/Cased.php":     {Data: []byte("<?php\nnamespace App;\nclass TWICE extends Other {}\n")},
 		"src/Orphan.php":    {Data: []byte("<?php\nnamespace App;\nclass Orphan extends Missing implements \\IteratorAggregate { function getIterator(): \\Iterator {} }\n")},
+		"src/Makes.php":     {Data: []byte("<?php\nnamespace App;\nfunction make() { return new class extends Base {}; }\n")},
 		"src/Loop.php":      {Data: []byte("<?php\nnamespace App;\nclass LoopA extends LoopB {}\nclass LoopB extends LoopA {}\n")},
 		"src/Suit.php":      {Data: []byte("<?php\nnamespace App;\nenum Suit: string { use Named; case A = 'a'; }\ntrait Named { function __toString(): string { return ''; } }\nclass Says { use Named; }\n")},
 	})
