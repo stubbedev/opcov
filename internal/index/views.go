@@ -7,7 +7,6 @@ import (
 
 	"github.com/stubbedev/phpkit/codex"
 	"github.com/stubbedev/phpkit/hostfs"
-	"github.com/stubbedev/phpkit/symbols"
 	"github.com/stubbedev/phpkit/token"
 
 	"github.com/stubbedev/opcov/internal/blade"
@@ -59,17 +58,15 @@ func (s *shapes) lookup(name string) (codex.ClassLike, bool) {
 }
 
 func constructorParameters(class codex.ClassLike) ([]string, bool) {
-	for m := range class.Members(codex.Unnoted{}) {
-		if m.Kind() != symbols.Method || !strings.EqualFold(m.Name(), token.TextConstructor) {
-			continue
-		}
-		var parameters []string
-		for param := range m.Params() {
-			parameters = append(parameters, strings.TrimPrefix(param.Name(), token.TextVariablePrefix))
-		}
-		return parameters, true
+	constructor, declared := class.DeclaredMethod(codex.Unnoted{}, token.TextConstructor)
+	if !declared {
+		return nil, false
 	}
-	return nil, false
+	var parameters []string
+	for param := range constructor.Params() {
+		parameters = append(parameters, strings.TrimPrefix(param.Name(), token.TextVariablePrefix))
+	}
+	return parameters, true
 }
 
 func (s *shapes) shape(name string, depth int) (blade.ClassShape, bool) {
