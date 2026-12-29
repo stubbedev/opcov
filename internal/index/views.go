@@ -132,7 +132,6 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 		hooks.Extend(found)
 	}
 	app := follower.Application()
-	namespace, _ := w.p.AppNamespace(app.Base(), app.App())
 	classes := make([]string, len(providers))
 	for i, provider := range providers {
 		classes[i] = provider.Class
@@ -144,7 +143,7 @@ func (w *walker) templates(follower *scripts.Follower, providers []scripts.Provi
 		Hooks:        hooks,
 		Paths:        follower.Views(),
 		Providers:    classes,
-		AppNamespace: namespace,
+		AppNamespace: w.p.AppNamespace(app.App()),
 		Lookup:       newShapes(w.p, w.scans, w.files),
 		Kept:         w.scans.previous.keptTemplates(),
 	}, w.p)

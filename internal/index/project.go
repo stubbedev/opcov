@@ -1,7 +1,6 @@
 package index
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,25 +45,12 @@ type Project struct {
 	autoload    *composer.Autoload
 	scope       []string
 	development []string
-	psr4        map[string]json.RawMessage
 	developed   bool
 	overlay     map[string]Overlaid
 	disk        disk
 	fsys        fs.FS
 	lookups     *lookups
 	env         composer.Environment
-}
-
-type autoloadRules struct {
-	PSR4     map[string]json.RawMessage `json:"psr-4"`
-	PSR0     map[string]json.RawMessage `json:"psr-0"`
-	ClassMap []string                   `json:"classmap"`
-	Files    []string                   `json:"files"`
-}
-
-type manifest struct {
-	Autoload autoloadRules `json:"autoload"`
-	Develop  autoloadRules `json:"autoload-dev"`
 }
 
 func Open(root string) (*Project, error) {
@@ -83,79 +69,29 @@ func Open(root string) (*Project, error) {
 }
 
 func (p *Project) load(fsys fs.FS) error {
-	sections, err := readManifest(fsys, filepath.Join(p.root, RootManifest))
-	if err != nil {
-		return err
-	}
 	host := composer.OSHost()
 	host.FS = fsys
 	autoload, err := composer.Load(host, p.root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf(errNotComposer, ErrNotComposer, filepath.Join(p.root, RootManifest))
+	}
 	if err != nil {
 		return fmt.Errorf(errAutoload, p.root, err)
 	}
 	if autoload.Source() != composer.Generated {
 		return fmt.Errorf(errNotDumped, p.root)
 	}
-	p.autoload, p.scope, p.development = autoload, sections.Autoload.scope(p.root), sections.Develop.scope(p.root)
-	p.psr4 = sections.Autoload.PSR4
+	rules := autoload.Root()
+	p.autoload, p.scope, p.development = autoload, rules.Autoload.Roots(), rules.AutoloadDev.Roots()
 	if p.developed {
 		p.scope = p.withDevelopment()
 	}
 	return nil
 }
 
-func readManifest(fsys fs.FS, path string) (manifest, error) {
-	var sections manifest
-	data, err := hostfs.ReadFile(fsys, path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return sections, fmt.Errorf(errNotComposer, ErrNotComposer, path)
-	}
-	if err != nil {
-		return sections, fmt.Errorf(errManifest, path, err)
-	}
-	if err := json.Unmarshal(data, &sections); err != nil {
-		return sections, fmt.Errorf(errManifest, path, err)
-	}
-	return sections, nil
-}
-
-func directoriesOf(directories json.RawMessage) []string {
-	var one string
-	if json.Unmarshal(directories, &one) == nil {
-		return []string{one}
-	}
-	var several []string
-	if json.Unmarshal(directories, &several) == nil {
-		return several
-	}
-	return nil
-}
-
-func (r autoloadRules) scope(root string) []string {
-	var entries []string
-	for _, prefixes := range []map[string]json.RawMessage{r.PSR4, r.PSR0} {
-		for _, directories := range prefixes {
-			entries = append(entries, directoriesOf(directories)...)
-		}
-	}
-	entries = slices.Concat(entries, r.ClassMap, r.Files)
-	scope := make([]string, len(entries))
-	for i, entry := range entries {
-		scope[i] = filepath.Join(root, entry)
-	}
-	slices.Sort(scope)
-	return slices.Compact(scope)
-}
-
-func (p *Project) AppNamespace(base, app string) (string, bool) {
-	for _, namespace := range slices.Sorted(maps.Keys(p.psr4)) {
-		for _, directory := range directoriesOf(p.psr4[namespace]) {
-			if filepath.Join(base, directory) == filepath.Clean(app) {
-				return namespace, true
-			}
-		}
-	}
-	return "", false
+func (p *Project) AppNamespace(app string) string {
+	namespace, _ := p.autoload.Root().Autoload.Namespace(app)
+	return namespace
 }
 
 func (p *Project) WithDevelopment() *Project {
