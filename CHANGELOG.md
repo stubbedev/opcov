@@ -11,6 +11,25 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-29
+
+### Changed
+
+- `opcov convert` parses each source once for the formats that need
+  php-code-coverage's analysis, instead of reading its tokens twice: 4.7% fewer
+  instructions for that analysis.
+- `opcov consumers`, `graph` and `check` do less work on a first run in code with
+  large union types: joining their members is no longer quadratic.
+
+### Fixed
+
+- An edit that only changes which method of the parent a method calls, such as
+  `parent::one()` to `parent::two()`, also updates the files that rest on that
+  method. They kept the types stored before the edit.
+- The gate reads what the closure given to a collection's `map()` returns when
+  a function inside that closure is a generator. The closure itself was taken
+  for one.
+
 ## [0.8.1] - 2026-12-24
 
 ### Changed
@@ -1225,7 +1244,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.1...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.2...main
+[0.8.2]: https://github.com/stubbedev/opcov/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/stubbedev/opcov/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/stubbedev/opcov/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stubbedev/opcov/compare/v0.6.13...v0.7.0
