@@ -21,10 +21,6 @@ type source struct {
 	lines  ast.Lines
 }
 
-func newSource(text string, version token.Version) source {
-	return source{text: text, tokens: lexer.Lex(text, version), lines: ast.NewLines(text)}
-}
-
 func (s source) sentinel() int { return len(s.tokens) }
 
 func (s source) kind(t int) token.Kind { return s.tokens[t].Kind }

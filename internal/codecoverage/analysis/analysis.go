@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/stubbedev/phpkit/ast"
+	"github.com/stubbedev/phpkit/lexer"
 	"github.com/stubbedev/phpkit/names"
 	"github.com/stubbedev/phpkit/parser"
 	"github.com/stubbedev/phpkit/token"
@@ -126,8 +127,8 @@ func (e *SyntaxError) Error() string {
 func inspect[T any](text string, version token.Version, analyse func(*ast.File, source) (T, error)) (T, error) {
 	var result T
 	var analyseErr error
-	if err := parser.Inspect(text, version, func(file *ast.File) {
-		src := newSource(text, version)
+	if err := parser.InspectTokens(text, version, nil, func(file *ast.File, tokens []lexer.Token) {
+		src := source{text: text, tokens: tokens, lines: ast.NewLines(text)}
 		if problems := slices.Concat(file.Errors, file.Warnings); len(problems) > 0 {
 			analyseErr = &SyntaxError{Version: file.Version, Line: src.startLine(problems[0].Span), Message: problems[0].Message}
 			return
