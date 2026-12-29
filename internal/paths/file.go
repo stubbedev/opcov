@@ -17,7 +17,7 @@ const (
 	grammar            = index.Version
 	namespaceSeparator = "\\"
 	errParse           = "cannot read the conditions of %s: %w"
-	errSyntax          = "PHP %s does not accept it: %s"
+	errSyntax          = "PHP %s does not accept it: %w"
 	errNoFunction      = "cannot read the conditions of %s: no declaration spans %s"
 )
 
@@ -39,8 +39,8 @@ func Read(path, src string) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf(errParse, path, err)
 	}
-	if len(tree.Errors) > 0 {
-		return nil, fmt.Errorf(errParse, path, errors.Join(fmt.Errorf(errSyntax, grammar, tree.Errors[0].Message), tree.Close()))
+	if refused := tree.Err(path, src); refused != nil {
+		return nil, fmt.Errorf(errParse, path, errors.Join(fmt.Errorf(errSyntax, grammar, refused), tree.Close()))
 	}
 	f := &File{tree: tree, src: src, names: names.Resolve(tree, src), lines: ast.NewLines(src)}
 	f.declare(tree.Program().Node(), ast.Node{})
