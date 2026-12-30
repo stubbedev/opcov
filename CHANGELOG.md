@@ -11,6 +11,17 @@ as the release notes, and refuses to release a version that has no section here.
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-30
+
+### Fixed
+
+- A constant made with `define()` has its type in functions declared after an
+  `exit` or `return` of the file. It was unknown there.
+- Such a constant is no longer taken to be possibly `false` after a check like
+  `if (BASE === false) { exit(1); }`.
+- An array that is written through a reference which a loop binds anew has the
+  type that PHP gives it.
+
 ## [0.8.2] - 2026-12-29
 
 ### Changed
@@ -1244,7 +1255,8 @@ changed-code gate's coverage step is about 314x faster than Xdebug path
 coverage. On a 4.97M-line corpus, compiling with every file selected takes
 about 1.6x plain compilation (`docs/scale.md`).
 
-[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.2...main
+[Unreleased]: https://github.com/stubbedev/opcov/compare/v0.8.3...main
+[0.8.3]: https://github.com/stubbedev/opcov/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/stubbedev/opcov/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/stubbedev/opcov/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/stubbedev/opcov/compare/v0.7.0...v0.8.0
